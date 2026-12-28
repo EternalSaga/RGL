@@ -12,8 +12,8 @@ module;
 #include <string_view>
 
 // glTF 标准属性/材质元数据回归（P1，docs/编辑器通用设计.md §6）：
-// 被测对象 = rgl/base/gltf_loader_impl.cppm 的 TANGENT 读取 + fillTangents（手性），
-// rgl/base/gltf_material_parse.cppm 的 textures[]→images[] 间接层 / samplers[] / KHR 扩展。
+// 被测对象 = kdx/base/gltf_loader_impl.cppm 的 TANGENT 读取 + fillTangents（手性），
+// kdx/base/gltf_material_parse.cppm 的 textures[]→images[] 间接层 / samplers[] / KHR 扩展。
 //
 // ## 夹具设计
 //
@@ -45,10 +45,10 @@ module;
 
 export module test_gltf_attributes;
 
-import rlstd;
+import kdxstd;
 import gltf_loader;  // loadGltfModel / GltfPrimitive / GltfSampler / GltfMaterialExtensions
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /* ────────────────────────── GLB 手构 ────────────────────────── */
@@ -85,7 +85,7 @@ class TempGlb {
   public:
 	explicit TempGlb(std::string_view bytes)
 	: path_(std::filesystem::temp_directory_path()
-			/ ("rgl_test_gltf_attr_"
+			/ ("kdx_test_gltf_attr_"
 				+ std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())
 				+ ".glb")) {
 		FILE* f = std::fopen(path_.string().c_str(), "wb");
@@ -415,4 +415,4 @@ TEST_CASE("KHR 扩展缺省 = 零扩展；int 型数值与 float 同样读入") 
 
 }  // TEST_SUITE("gltf_attributes")
 
-}  // namespace RGL
+}  // namespace Knodax

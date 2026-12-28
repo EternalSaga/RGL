@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# QA 合成场景生成器：为 qa/ 图像回归层（测试分层见 skill rgl-build）程序化生产
+# QA 合成场景生成器：为 qa/ 图像回归层（测试分层见 skill kdx-build）程序化生产
 # 「几何完全已知、无外部素材依赖、逐字节可复现」的 .glb + manifest。**stdlib-only**
 # （struct/json/math/argparse/dataclasses/pathlib）——qa 场景是测试基准自身，基准不能
 # 依赖第三方库的浮点实现/版本行为（numpy 不同版本的 sin 末位可差，逐字节复现即破）。
@@ -16,7 +16,7 @@
 #
 # ## piece = 独立 mesh（单 primitive）+ 独立 material + 独立 node
 #
-# 引擎加载器（rgl/gltf_loader_impl.cppm）把 mesh-major 展平所有 primitive，每 primitive
+# 引擎加载器（kdx/gltf_loader_impl.cppm）把 mesh-major 展平所有 primitive，每 primitive
 # 成为一个可拾取对象；本文件保持「1 piece = 1 mesh = 1 primitive = 1 material」，
 # 则 manifest 里的 piece 序 = 展平后 globalPrimitiveIndex = node/mesh/material 下标，
 # harness 拿名字反查任何一条都是同一个数。刻意**不**用「一个 mesh 多 primitive 靠材质区分」：
@@ -64,10 +64,10 @@
 # ## 各场景的诚实定位
 #
 # - cornell_box：**只是 Cornell box 的几何**。真正的标志性特征是面光源 + 颜色溢出，
-#   本引擎没有面光源（只有方向光 + 环境 cubemap，见 assets/bistro_exterior.rgl.lua 的 scene.light 段），
+#   本引擎没有面光源（只有方向光 + 环境 cubemap，见 assets/bistro_exterior.kdx.lua 的 scene.light 段），
 #   所以它验证的是「几何正确性 + 双色墙 + 多材质 + AO 接触」，**不是**辐射度量学意义上的
 #   Cornell box 基准，不要拿它跟经典 radiance 参考图对比。
-# - shadow_rig：最重要。按 skill rgl-verify「阴影验收判据」硬要求 1-3 设计（阳性锚点 /
+# - shadow_rig：最重要。按 skill kdx-verify「阴影验收判据」硬要求 1-3 设计（阳性锚点 /
 #   跨级联分布 / 远景取景），逐物体的失效模式在场景函数注释里。
 # - d1_parity / env_band：已随图变体收敛刀②.2 删除（git:docs/archive/图变体收敛_plan.md §6.1-3：
 #   d1_parity = forward/deferred 两路对拍，forward 已不存在；env_band = 实验已结案的
@@ -436,7 +436,7 @@ def png_decode_rgb(blob: bytes) -> tuple[int, int, list[bytes]]:
 #
 # ## 约定：写 **DirectX 约定**（G = +Y 朝下），与引擎 decodeNormalDx 精确互逆
 #
-# 引擎（rgl/shaders/normalmap.slang）：`x = r*2-1; y = -(g*2-1); z = sqrt(saturate(1-x²-y²))`
+# 引擎（kdx/shaders/normalmap.slang）：`x = r*2-1; y = -(g*2-1); z = sqrt(saturate(1-x²-y²))`
 # ⟹ 想让解码后的切线法线等于设计值 (X, Y)，必须写 `R = (1+X)/2`、`G = (1-Y)/2`（B 随意，
 # 被 sqrt 重建忽略）。写反 G 的后果不是报错而是**图案上下镜像**——本 rig 的图案 Y 恒 0，
 # 镜像不可见，但 sine 图案一旦引入 Y 分量就会静默反向，故此处按互逆写死并自检。
@@ -571,7 +571,7 @@ def _normal_rows(texels: int, amp_deg: float, block: int, pattern: str) -> tuple
         # 8bit 量化的**与幅度无关**的步长（主论证：常数误差不可能造出随幅度单调的曲线）
         "quantStepDeg": round(math.degrees(math.atan2(2.0 / 255.0, 1.0)), 6),
         "encodingConvention": "DirectX (G=+Y down); exact inverse of decodeNormalDx "
-                              "(rgl/shaders/normalmap.slang)",
+                              "(kdx/shaders/normalmap.slang)",
     }
 
 
@@ -699,7 +699,7 @@ class Scene:
     # 刻意与 name 分开：manifest 里的 scene 字段要能带上参数（自描述），文件名也要，
     # 但 SCENES 注册表要求 name 是稳定键。
     out_name: str | None = None
-    # 非 None = 同时写同名 `.rgl.lua` sidecar 的 materials 段（数值 render_mode 通道）。
+    # 非 None = 同时写同名 `.kdx.lua` sidecar 的 materials 段（数值 render_mode 通道）。
     # 条目 shape = {"name": str, "style": str, "render_mode": int}；默认 None = 既有场景
     # 不产出 sidecar，字节不变。
     sidecar_materials: list | None = None
@@ -709,7 +709,7 @@ class Scene:
 # 场景 1：cornell_box —— 只有几何是 Cornell 的
 # ---------------------------------------------------------------------------
 # 诚实声明（务必读）：经典 Cornell box 的标志性物理 = **面光源** + 墙间**颜色溢出**
-# （color bleeding）。本引擎没有面光源（只有方向光 + 环境 cubemap，assets/bistro_exterior.rgl.lua），
+# （color bleeding）。本引擎没有面光源（只有方向光 + 环境 cubemap，assets/bistro_exterior.kdx.lua），
 # 所以本场景实际验证的是：闭合几何正确性、红/绿双色墙 + 多材质、接触区 AO（SSAO
 # 盒角/球底梯度）、以及「纯色块 ↔ objectID」反解链路本身。不要拿它和经典 radiance
 # 参考图对比，那是在比一个本引擎没有的功能。
@@ -766,15 +766,15 @@ def scene_cornell_box() -> Scene:
 # ---------------------------------------------------------------------------
 # 场景 2：shadow_rig —— 阴影验收专用装置（最重要）
 # ---------------------------------------------------------------------------
-# 按 skill rgl-verify「阴影验收判据」硬要求设计，逐条对应：
+# 按 skill kdx-verify「阴影验收判据」硬要求设计，逐条对应：
 #
-# 【要求 1 阳性锚点】anchor_cube_near：在默认主光（assets/bistro_exterior.rgl.lua
+# 【要求 1 阳性锚点】anchor_cube_near：在默认主光（assets/bistro_exterior.kdx.lua
 #   direction = (0.5,-0.75,-0.45)，仰角 ≈ 48°）下**必然**投影。影位移精确值 =
 #   高度 h × (d.x/|d.y|, d.z/|d.y|) = h × (2/3, -3/5)，即朝 (+X,-Z)；该象限内
 #   所有遮挡体的影锥两两不相交、锚点影区内只有地面（构建期 assert，见下方校验环）。
 #
 # 【要求 2 跨级联分布 —— 设计对边界免疫，这是 2026-09-30 复盘后的定稿】
-#   级联边界**不是常数**：near/far 由运行时自适应推导（rgl/ecs_impl.cppm projectionSystem：
+#   级联边界**不是常数**：near/far 由运行时自适应推导（kdx/ecs_impl.cppm projectionSystem：
 #   near = max(0.05, dist−radius)，far = dist + radius，dist = 相机到场景包围球心、
 #   radius = 各 primitive 包围球 unionSphere 合并），再经 cascadeSplitDistance
 #   （practical split，count = kActiveShadowCascades = 4）切分。
@@ -804,7 +804,7 @@ def scene_cornell_box() -> Scene:
 # 地面刻意取亮黄而非白：阴影验收的度量口径是「同材质阴影/受光比」（AGENTS.md 运行
 # 要点——跨图全局百分位不可比），接收面需要亮、纯色、非近白。
 
-SUN = (0.5, -0.75, -0.45)  # assets/bistro_exterior.rgl.lua 的 scene.light.direction（锚点判据的前提）
+SUN = (0.5, -0.75, -0.45)  # assets/bistro_exterior.kdx.lua 的 scene.light.direction（锚点判据的前提）
 # 单位高度影位移 = (d.x/|d.y|, d.z/|d.y|) = (2/3, -3/5)，与归一化无关（比例式）
 SHADOW_OFF = (SUN[0] / -SUN[1], SUN[2] / -SUN[1])
 
@@ -847,14 +847,14 @@ def scene_shadow_rig() -> Scene:
         cascade_camera=cam_a,
         extra={
             "defaultLight": {"direction": list(SUN), "intensity": 12.0,
-                             "source": "assets/bistro_exterior.rgl.lua 的 scene.light 段（锚点判据的前提）"},
+                             "source": "assets/bistro_exterior.kdx.lua 的 scene.light 段（锚点判据的前提）"},
             "shadowOffsetPerMeterOfHeight": [SHADOW_OFF[0], SHADOW_OFF[1]],
             "cascadeReference": {
                 "runtimeAdaptive": True,
                 "formula": "split_c = 0.5*near*(far/near)^(c/count) "
                            "+ 0.5*(near + (far-near)*(c+1)/count)，count=kActiveShadowCascades=4"
                            "（scene_context.cppm cascadeSplitDistance / scene_data.cppm）",
-                "nearFarSource": "rgl/ecs_impl.cppm projectionSystem：near=max(0.05, dist-radius)、"
+                "nearFarSource": "kdx/ecs_impl.cppm projectionSystem：near=max(0.05, dist-radius)、"
                                  "far=dist+radius；dist=相机→SceneBounds 球心；"
                                  "SceneBounds = 各 primitive 包围球 unionSphere 合并",
                 "design": "遮挡体按 ~x2 等比梯布置（12→1024 m，跨 ~2 数量级）。边界不做预测、"
@@ -1010,7 +1010,7 @@ def scene_izb_rig() -> Scene:
         cascade_camera=None,  # 场景仅数十米，跨级联不是本 rig 的断言对象（那是 shadow_rig 职责）
         extra={
             "defaultLight": {"direction": list(SUN), "intensity": 12.0,
-                             "source": "assets/bistro_exterior.rgl.lua 的 scene.light 段（全部影位移判据的前提）"},
+                             "source": "assets/bistro_exterior.kdx.lua 的 scene.light 段（全部影位移判据的前提）"},
             "shadowOffsetPerMeterOfHeight": [SHADOW_OFF[0], SHADOW_OFF[1]],
             "thicknessLadder": [
                 {"name": "bar_thick", "sectionMeters": 0.4, "heightMeters": 2.0},
@@ -1163,7 +1163,7 @@ def scene_izb_rig() -> Scene:
 #
 # env_band 的 honesty 已把那条构造性局限写进文件：本引擎无 normal map 时
 # `geoN = worldNormal(M, normalize(input.normal))`、`N = geoN`
-# （rgl/shaders/deferred_geometry.frag.slang，原 forward 的 model_pbr_ibl.frag 已随刀②.2 删除）
+# （kdx/shaders/deferred_geometry.frag.slang，原 forward 的 model_pbr_ibl.frag 已随刀②.2 删除）
 # ⟹ **shading 法线与 specular AA 的输入
 # 是同一个量**。而 specular AA（normalFiltering）在平坦面上 ddx/ddy(geoN) ≈ 0 ⟹ 零增强。
 # 于是"法线高频变化而 specular AA 完全不察觉"这一类噪点**在没有 normal map 的靶上
@@ -1512,7 +1512,7 @@ def scene_penumbra_ladder() -> Scene:
         },
         extra={
             "defaultLight": {"direction": list(SUN), "intensity": 12.0,
-                             "source": "assets/bistro_exterior.rgl.lua 的 scene.light 段（闭式解的前提）"},
+                             "source": "assets/bistro_exterior.kdx.lua 的 scene.light 段（闭式解的前提）"},
             "sunElevationDeg": math.degrees(LADDER_SUN_ELEV),
             "penumbraPerMeterOfGap": {
                 "formula": "W/h = cot(e-a/2) - cot(e+a/2)，a = pcss.sun_degrees",
@@ -1625,7 +1625,7 @@ def scene_penumbra_ladder() -> Scene:
 #
 # 地面是 metallic=1，方向光在它上面本来就有 specular 高光；env 也非全黑。所以
 # 「倒影区变亮」这种绝对判据会把太阳高光算进来。正确算子 = **因果泄漏恒等式**
-# （skill rgl-verify）：SSR 关时，闭式掩码**之外**的像素交付图必须逐位不变；
+# （skill kdx-verify）：SSR 关时，闭式掩码**之外**的像素交付图必须逐位不变；
 # 掩码**之内**必须出现显著变化（阳性锚点）。共同项在差分里天然抵消。
 #
 # ## 两条诚实声明（harness 必须处理，否则会得出假结论）
@@ -1959,7 +1959,7 @@ def scene_blend_sort() -> Scene:
                 "期望像素由闭式混合式给出，翻转 renderListSystem 的排序比较子必须让它红",
         honesty="只测**合成次序**这一件事。三层全 unlit ⟹ 不覆盖：透明体的光照/阴影/自发光、"
                 "MASK discard、velocity、picking（透明不入 picking）、GPU culling 候选（透明不入）。"
-                "且 alpha 混合是非预乘 SRC_ALPHA/ONE_MINUS_SRC_ALPHA（rgl/shader.cppm 的 "
+                "且 alpha 混合是非预乘 SRC_ALPHA/ONE_MINUS_SRC_ALPHA（kdx/shader.cppm 的 "
                 "colorBlend 分支），换混合方程则本闭式作废。",
         cameras={"sort": dict(BLEND_SORT_CAM)},
     )
@@ -1981,7 +1981,7 @@ def scene_blend_sort() -> Scene:
         "camera": dict(BLEND_SORT_CAM),
         "halfTanHalfFov": BLEND_SORT_HALF_TAN,
         "aspect": [1280, 720],
-        "blend": "non-premultiplied over: out = a*src + (1-a)*dst (rgl/shader.cppm colorBlend)",
+        "blend": "non-premultiplied over: out = a*src + (1-a)*dst (kdx/shader.cppm colorBlend)",
         "regions": ["far_only", "overlap", "near_only", "bg_only"],
         "orderCorrect": ["layer_far", "layer_near"],
         "orderFlipped": ["layer_near", "layer_far"],
@@ -2010,7 +2010,7 @@ def scene_blend_sort() -> Scene:
 # 任何"只给一臂改几何"的写法都会让另一臂跟着变，所以想不同源都难。
 #
 # ## 为什么是三支 lit 变体、为什么 α 取两档
-# 三个 pane 的**数值渲染模式**由生成器同时写出的同名 sidecar（`.rgl.lua` 的
+# 三个 pane 的**数值渲染模式**由生成器同时写出的同名 sidecar（`.kdx.lua` 的
 # `materials[].render_mode`，固定数值 anchor：Vegetation=2 / Light=5）声明；材质名仍故意
 # 保留 Foliage/Emissive 子串作反例载荷（证明名字/style 不再影响渲染模式）。⟹ 一次运行把
 # transparent / transparent_vegetation / transparent_light 三支 SPV 全打上像素。
@@ -2108,8 +2108,8 @@ def scene_blend_lit(blend: bool = True) -> Scene:
             alpha=(alpha if blend else 1.0),
             translation=(x, 0.0, BLEND_LIT_Z), radial=False, closed=False, roughness=0.35,
             intent=intent + ("" if blend else "（OPAQUE 臂：α 归 1，本件走 deferred 族）")))
-    # 数值渲染模式走同名 sidecar（models/<stem>.rgl.lua 的 materials 段）：名字/style 只作
-    # 显示与反例载荷。固定数值 anchor = rgl/base/render_mode.cppm（0=OpaquePbr,
+    # 数值渲染模式走同名 sidecar（models/<stem>.kdx.lua 的 materials 段）：名字/style 只作
+    # 显示与反例载荷。固定数值 anchor = kdx/base/render_mode.cppm（0=OpaquePbr,
     # 2=Vegetation, 5=Light）——与 tests/test_render_mode.cppm 的锚点对账。
     s.sidecar_materials = [
         {"name": name, "style": ("pbr" if name == "pane_pbr"
@@ -2213,7 +2213,7 @@ def scene_blend_lit_opaque() -> Scene:
 #
 # ## 靶子加密：从单缝深到多缝深（2026-10-19 本批，用户点名）
 # 首版只有 0.30 m 一个缝深——出厂 slope_bias 定档 8 的实测表（configs/shadow.lua）只证明了
-# 「d=0.30 的真影带在 8 之下存活率 100%」，而 `rgl/shadow_config.cppm::slopeBias` 注释自己
+# 「d=0.30 的真影带在 8 之下存活率 100%」，而 `kdx/shadow_config.cppm::slopeBias` 注释自己
 # 登记了盲区：「更细的缝会不会在 8 之下就被提前抹掉，现在没有东西在守」。本靶把缝深做成
 # **多档交错排在同一行**（每档一条缝；**不是**每组四条横向铺开——铺到 5 m 宽会撑大
 # SceneBounds、推高级联 span、分离窗整体右移，d=0.30 在 slope=0 下都被 PCF 糊死，
@@ -2344,7 +2344,7 @@ def scene_shadow_grain() -> Scene:
                            "target": list(C), "fovDegrees": GRAIN_FOV}},
         extra={
             "defaultLight": {"direction": list(SUN), "intensity": 12.0,
-                             "source": "assets/bistro_exterior.rgl.lua 的 scene.light 段（= ProfileOpts::lightDir 同值）"},
+                             "source": "assets/bistro_exterior.kdx.lua 的 scene.light 段（= ProfileOpts::lightDir 同值）"},
             "wallDn": GRAIN_DN,
             "grooves": [{"depthM": _f32(g["depth"]), "bandM": _f32(g["band"]),
                          "gapWM": _f32(g["gapW"]), "cellM": _f32(g["cell"]),
@@ -2462,7 +2462,7 @@ def scene_shadow_grain() -> Scene:
 #   ② 绝对仪器的**本影面积存活率是反向误导的**：那个坏形态读 **1.0022（比参照还"好"）**
 #     ——粗簇轮廓比原始几何略胖，把丢掉的影子补回来还倒赚。
 # **根因是参照本身也是渲染。** 本靶把真值换成算术：本文件上方
-# `SUN = (0.5,-0.75,-0.45)`（= assets/bistro_exterior.rgl.lua 的 scene.light.direction，仰角 48.11°）与
+# `SUN = (0.5,-0.75,-0.45)`（= assets/bistro_exterior.kdx.lua 的 scene.light.direction，仰角 48.11°）与
 # `SHADOW_OFF = (SUN.x/−SUN.y, SUN.z/−SUN.y) = (0.6667,-0.6)`（单位高度的影位移），
 # 于是**高度 H 的竖直挡板，其远侧影边落在 u = 板远侧面 + |SHADOW_OFF|·H**
 # （u = 光的水平行进方向单位线；|SHADOW_OFF| = 0.90140）。闭式，无参照渲染。
@@ -2474,7 +2474,7 @@ def scene_shadow_grain() -> Scene:
 #   ② 一排竖直挡板：长边 ⊥ 光的水平行进方向（把影边钉成直线、且垂直于扫描线 → 精度
 #      最高）；**厚度 = 本靶自变量**；高度 H 全同。每板 = 1 piece = 1 primitive =
 #      独立簇 DAG——阴影簇 LOD 的选级是**逐图元** `min(D, 自身最深级)`
-#      （rgl/main_meshlet_tables.cppm 启动对账行），若把八块板合成一个 primitive，
+#      （kdx/main_meshlet_tables.cppm 启动对账行），若把八块板合成一个 primitive，
 #      它们共享同一张 DAG、在同一级一起塌，自变量在物理上失去意义。
 #      每板 ~1920 三角（大面 36×12 网格）：>128 三角才有 ≥2 个 L0 簇、DAG 才有深度
 #      （1 簇的 primitive 恒走 L0 = 全量几何 = 恒绿仪器）；cornell_box 2242 三角出
@@ -2891,7 +2891,7 @@ def scene_shadow_edge_rig(thicknesses: list | None = None, scan: bool = False,
                  "y=0（本靶唯一平地，无起伏）——接收面一斜，影边在世界 u 上的落点带 "
                  "Δz·cot 项，误差随板位系统漂移；② 板的远侧影缘**竖直且垂直于光的水平"
                  "行进方向**（长边 ⊥ u 由几何钉死）——板转个角，影边成斜线，扫描线读到"
-                 "的是混合位置；③ 光方向 = SUN=(0.5,−0.75,−0.45)（assets/bistro_exterior.rgl.lua "
+                 "的是混合位置；③ 光方向 = SUN=(0.5,−0.75,−0.45)（assets/bistro_exterior.kdx.lua "
                  "light 段）——harness/RPC 改光后一切真值坐标必须按新光向重算，本 manifest "
                  "全部作废；④ 板是**不透明竖直板**，材质非 doubleSided（双面条目不进簇 "
                  "LOD 路径 = 判据恒绿的静默失效，loader 契约见 qa_scenes 头注）。"
@@ -2932,7 +2932,7 @@ def scene_shadow_edge_rig(thicknesses: list | None = None, scan: bool = False,
         },
         extra={
             "defaultLight": {"direction": list(SUN), "intensity": 12.0,
-                             "source": "assets/bistro_exterior.rgl.lua 的 scene.light 段（闭式解的前提③）"},
+                             "source": "assets/bistro_exterior.kdx.lua 的 scene.light 段（闭式解的前提③）"},
             "sunElevationDeg": math.degrees(math.asin(-SUN[1] / math.sqrt(sum(v * v for v in SUN)))),
             "shadowOffsetPerMeterOfHeight": [SHADOW_OFF[0], SHADOW_OFF[1]],
             "edgeOffsetPerPlate": band,
@@ -3459,7 +3459,7 @@ def scene_shadow_wall_rig() -> Scene:
                  "「射线命中门面矩形」这条闭式判据，画内混进别的几何它认不出来；"
                  "③ 杆影是竖直线段（e1·L = 0，由法线选型钉死）——杆影一旦斜了，接缝与影缘的夹角"
                  "就小，受影响的像素面积塌成一条线；④ 光方向 = SUN=(0.5,−0.75,−0.45)"
-                 "（assets/bistro_exterior.rgl.lua 的 scene.light 段），改光后本 manifest 全部作废；⑤ 末级淡出"
+                 "（assets/bistro_exterior.kdx.lua 的 scene.light 段），改光后本 manifest 全部作废；⑤ 末级淡出"
                  "（shadow.slang ⑦，t>0.866 吃 cov）由 assert ④ 把全部档挡在射程内；"
                  "⑥ 级联 splits/texel 是**闭式预测**（公式链 = 引擎复刻），运行期相机或内容变了"
                  "会漂——仪器按 manifest 机位采集并逐数对账，漂移即红。"
@@ -3469,7 +3469,7 @@ def scene_shadow_wall_rig() -> Scene:
         cameras=cams,
         extra={
             "defaultLight": {"direction": list(SUN), "intensity": 12.0,
-                             "source": "assets/bistro_exterior.rgl.lua 的 scene.light 段（闭式解的前提④）"},
+                             "source": "assets/bistro_exterior.kdx.lua 的 scene.light 段（闭式解的前提④）"},
             "measure": {
                 "captureSize": list(WALL_CAPTURE),
                 "fovDegrees": WALL_FOV,
@@ -3605,7 +3605,7 @@ def scene_shadow_wall_rig() -> Scene:
 # 阴影 depth pass 若把 MASK 材质当 OPAQUE 画，叶片/栅栏/贴图镂空的遮挡体会投出**实心**
 # 影子。主 agent 在 commit 62bb181 给阴影 depth pass 补了 alpha-test（门控 SPV 变体
 # `shadow.mesh/frag_SHADOW_ALPHA_TEST`，管线条目 spec 名 = `shadow_mask`，装配点 =
-# `rgl/main_assets.cppm` 的 `if (prim.alphaModeMask)`），但当时只有单测与三枚截图锚在管——
+# `kdx/main_assets.cppm` 的 `if (prim.alphaModeMask)`），但当时只有单测与三枚截图锚在管——
 # shader 里那行 `discard` 写坏了没有任何判据会喊。本靶 = 两台仪器共用的几何：
 #   · 左卡片 alphaMode = MASK + 4×4 棋盘 alpha（不透明占比 0.5）⟹ 影子必须是**镂空**的；
 #   · 右卡片 OPAQUE、**共用同一张**贴图 ⟹ 影子是实心的。
@@ -3613,7 +3613,7 @@ def scene_shadow_wall_rig() -> Scene:
 # 直接把「MASK 到底有没有做 alpha-test」读成一个数：比值 ≈ alphaCoverage = 0.5。
 #
 # ## 几何与闭式
-# 光方向 = `assets/bistro_exterior.rgl.lua` 的 scene.light.direction = (0.5, -0.75, -0.45)（引擎消费时归一化，
+# 光方向 = `assets/bistro_exterior.kdx.lua` 的 scene.light.direction = (0.5, -0.75, -0.45)（引擎消费时归一化，
 # 比值 (x,z)/(-y) 与归一化无关）。卡片是水平面（法线 +Y）、高 h = 1.0、半边长 0.3。
 # 世界点 p 沿光落到 y=0 的落点 = p + t·d，t = h/(-d.y) ⟹ 水平偏移
 #   off = (d.x, d.z)·h/(-d.y) = (0.6667, -0.6)·1.0
@@ -3633,7 +3633,7 @@ def scene_shadow_wall_rig() -> Scene:
 #   ④ 两个落区之间、落区与任一卡片之间，屏幕四边形**不交**（SAT）；
 #   ⑤ 每个落区投影面积 ≥ 2500 px²、bbox 两边 ≥ 40 px（满足 J1 的 0.10 容差推导：
 #      PCF 边缘带 / 纹素对齐差是**边缘**量，区域太小会被它主导）。
-CUTOUT_SUN = SUN                      # 与 assets/bistro_exterior.rgl.lua 的 scene.light.direction 同源
+CUTOUT_SUN = SUN                      # 与 assets/bistro_exterior.kdx.lua 的 scene.light.direction 同源
 CUTOUT_GROUND_HALF = 10.0             # 地面半边长（m）；20×20
 CUTOUT_CARD_HALF = 0.3                # 卡片半边长（m）⟹ 0.6×0.6
 CUTOUT_HEIGHT = 1.0                   # 卡片离地高度（m）
@@ -3786,7 +3786,7 @@ def scene_shadow_cutout() -> Scene:
         cameras={"cutout": dict(CUTOUT_CAM)},
         extra={
             "defaultLight": {"direction": list(CUTOUT_SUN), "intensity": 12.0,
-                             "source": "assets/bistro_exterior.rgl.lua 的 scene.light 段（= ProfileOpts::lightDir 同值）"},
+                             "source": "assets/bistro_exterior.kdx.lua 的 scene.light 段（= ProfileOpts::lightDir 同值）"},
             "measure": {
                 "captureSize": list(CUTOUT_CAPTURE),
                 "lightDir": list(CUTOUT_SUN),
@@ -5081,7 +5081,7 @@ def validate_glb_bytes(glb: bytes, manifest: dict) -> list[str]:
 # ---------------------------------------------------------------------------
 
 def _engine_union_sphere(a, b):
-    """rgl/ecs_impl.cppm unionSphere 的逐式复刻（SceneBounds 聚合方式）。"""
+    """kdx/ecs_impl.cppm unionSphere 的逐式复刻（SceneBounds 聚合方式）。"""
     (ac, ar), (bc, br) = a, b
     if ar == 0.0:
         return b
@@ -5309,7 +5309,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         description="程序化 QA 场景生成器（场景清单 = --only 的取值，即 SCENES 注册表键，"
                     "此处不抄名单）。输出默认落 build/qa_scenes/（gitignore 内；引擎 "
-                    "CWD=build/rgl/，harness 用绝对路径或拷入 build/rgl/models/ 加载）。")
+                    "CWD=build/kdx/，harness 用绝对路径或拷入 build/kdx/models/ 加载）。")
     ap.add_argument("--out", default="build/qa_scenes", help="输出目录（默认 build/qa_scenes）")
     ap.add_argument("--only", choices=sorted(SCENES), help="只生成指定场景")
     # ── nm_rig 的自变量（仅 --only nm_rig 时生效；文件名自带参数，可一族并存）──────
@@ -5344,8 +5344,8 @@ def main(argv=None) -> int:
         (out / f"{stem}.manifest.json").write_text(manifest_json, encoding="ascii")
         if scene.sidecar_materials is not None:
             lines = [
-                "-- %s.rgl.lua —— tools/qa_scenes.py 生成（同名 glb 的 sidecar）。" % stem,
-                "-- 渲染模式只走数值 render_mode（固定 anchor = rgl/base/render_mode.cppm）；",
+                "-- %s.kdx.lua —— tools/qa_scenes.py 生成（同名 glb 的 sidecar）。" % stem,
+                "-- 渲染模式只走数值 render_mode（固定 anchor = kdx/base/render_mode.cppm）；",
                 "-- style 只是显示标签。材质名里的 Foliage/Emissive 是反例载荷（不再参与匹配）。",
                 "return {",
                 "    materials = {",
@@ -5363,9 +5363,9 @@ def main(argv=None) -> int:
                                 repr(float(wf["ior"])), repr(float(wf["roughness"]))))
                 lines.append(base + " },")
             lines += ["    },", "}"]
-            (out / f"{stem}.rgl.lua").write_text("\n".join(lines) + "\n", encoding="utf-8")
-        # transparent_gi 另发一张**暗中性程序化 HDR**：它放在 build/rgl/env/（引擎
-        # `environment.hdr` 的相对根 = CWD=build/rgl），与 glb/manifest 同一次生成。
+            (out / f"{stem}.kdx.lua").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        # transparent_gi 另发一张**暗中性程序化 HDR**：它放在 build/kdx/env/（引擎
+        # `environment.hdr` 的相对根 = CWD=build/kdx），与 glb/manifest 同一次生成。
         # 为什么必须程序化：RTGI 天空表直接解码这张 HDR，而 IBL 另受 intensity 缩放；
         # 亮天穹素材会把红弹射冲淡（本文件 TG_ENV_RADIANCE 注释）。stdlib-only。
         if name == "transparent_gi":

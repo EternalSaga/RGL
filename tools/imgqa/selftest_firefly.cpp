@@ -15,7 +15,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 合成一帧：默认 15×15 暗面（luma=0.001、metal=1、rough=0.25、法线朝相机、PBR、有效）。
@@ -213,4 +213,4 @@ void testFireflyMetric(Checker& c)
     checkFireflyBinsAndGuards(c, p);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

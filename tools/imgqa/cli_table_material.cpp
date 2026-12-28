@@ -8,7 +8,7 @@
 
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::vector<SubcommandSpec> materialSwimSpecs()
 {
@@ -26,7 +26,7 @@ std::vector<SubcommandSpec> materialSwimSpecs()
                 "门开 vs 门关比静态图」，而一个会滑的图案**在每一帧单独看都是合理的湿面图案**"
                 "——斑块只是换了位置，静态对比只看到很小的差。⟹ 静态单姿态对比对「只在运动中"
                 "出现」的缺陷结构性不可见；再怎么换判据算子也没用，必须换**激励**（把相机动起来）。",
-                "缺陷本体 = `rgl/shaders/deferred_geometry.frag.slang:156` 的 `float2 q = "
+                "缺陷本体 = `kdx/shaders/deferred_geometry.frag.slang:156` 的 `float2 q = "
                 "P.xz * freq;`：水洼掩码 = 低频值噪声（世界 xz），而 P 在 rebase 之后是**相对"
                 "渲染原点**的坐标，原点每帧 snap 到级联纹素粒度并跟着相机走 ⟹ 噪声场整片随相机"
                 "平移。同一个 q 还喂 :168 的水膜法线波纹（一处病灶两个症状）。",
@@ -94,4 +94,4 @@ std::vector<SubcommandSpec> materialSwimSpecs()
     };
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

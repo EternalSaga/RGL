@@ -15,7 +15,7 @@
 #include <nlohmann/json.hpp>
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 using nlohmann::json;
@@ -127,4 +127,4 @@ int cmdFirefly(const std::string& dir, const std::string& imagePath, const std::
     return 0;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

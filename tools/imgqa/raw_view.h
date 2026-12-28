@@ -10,7 +10,7 @@
 // 出三个数」。中间缺的正是**两者都不吃也不产**的那一步：把 `rgba16_sfloat` 的 2 字节 payload
 // 变成能进 OpenCV 的单通道浮点图，以及把 `rgba32_sfloat` 的位置变成「这个像素离相机多远」。
 // 两种写法此前都在 /tmp 的 Python 里（`p0_raw/analyze.py` 的 `load_bin`、`p2_detail/detail.py`
-// 的 `load_position`），每批重写一份 = skill `rgl-diag` 点名的病。
+// 的 `load_position`），每批重写一份 = skill `kdx-diag` 点名的病。
 //
 // 缝成立的判据在这里说清：**改动原因不同轴**。改「half 的位怎么解 / luma 用哪套权重 / 距离加
 // 不加渲染原点」只动这里；改「跑哪台引擎、点哪几枚附件、产物落哪」只动 `regions_capture.cpp`；
@@ -52,7 +52,7 @@
 #include "half_bits.h"  // halfBitsToFloat（全仓唯一 half 解码；本层 include 它是为了转出去）
 #include "readback.h"   // ReadbackLayer（已解析的容器，本层只吃它的 payload，不再解析头）
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 一个**浮点**附件层（`rgba16_sfloat` 或 `rgba32_sfloat`）→ 单通道 `CV_32FC1` 线性域
 /// Rec.709 luma（口径见文件头第 2 条）。两种格式各解自己的 payload（half 位模式 / 原生 float），
@@ -115,4 +115,4 @@ struct RawFieldStats {
 /// 数非有限格（给「这张附件有没有 NaN」那一条回显用；与 `fireflyMetric.nonFinite` 同定义）。
 [[nodiscard]] int64_t rawViewCountNonFinite(const cv::Mat& luma);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

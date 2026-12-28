@@ -14,12 +14,12 @@
 // 用法（`just lua-stub` 封装了两步）：
 //   ./build/tools/play_ffi_contract_dump --dump-contract > /tmp/play_contract.json
 import play_script;
-import rlstd;
+import kdxstd;
 
 #include <cstdio>
 
 int main() {
-	const std::string contract = RGL::PlayScript::ffiContractJson();
+	const std::string contract = Knodax::PlayScript::ffiContractJson();
 	if (contract.empty())
 		return 1;
 	std::fwrite(contract.data(), 1, contract.size(), stdout);

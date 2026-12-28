@@ -46,7 +46,7 @@
    `deferred_styles` 连连接走 5-MRT 的 `deferred_geometry*`，那是「编译得过、VVL 才炸」的形态。
    堵法 = 风格→规格名派生里 blend 分支**排在** material_rules 连连看**之前**（顺序即护栏），
    且该派生函数从 `main`（不可单测：FILE_SET 只有可执行文件能 import）搬进 `scene_config`
-   （rlbase，`just test` 可测）——把「blend 永远拿不到 G-buffer 规格」写成断言。
+   （kdxbase，`just test` 可测）——把「blend 永远拿不到 G-buffer 规格」写成断言。
    代价：`grass_variations`（材质名 `Foliage` 且全 BLEND）走的是**透明侧植被变体**，
    不是 opaque 那支——所以四支全做不是贪多，是让 blend 与类别两个维度**各自独立成立**。
    风格→透明规格名新增一张 `transparent_styles` 配置表（与 `deferred_styles` 对称，
@@ -104,7 +104,7 @@
 
 ### 刀0（2026-10-18 已落地）：抽 `pbr.slang`，逐位探针四档全绿
 
-搬进 `rgl/shaders/pbr.slang` 的四段（**搬字不改式**，表达式与累加次序逐字保留）：
+搬进 `kdx/shaders/pbr.slang` 的四段（**搬字不改式**，表达式与累加次序逐字保留）：
 `EnvParamsL` + `readEnvParamsL`、`shadeLight`、`shadeLightVeg`、环境光项（原 main 内 ambient 块）、
 直接光多灯循环（原 main 内 `shadowFactor` 之后那段）。`light.frag` 剩下 G-buffer 读取、
 材质类别分支、天穹合成、IZB 消费。
@@ -131,9 +131,9 @@
 四档 = `light.frag` 的四个消费 `pbr.slang` 的 SPV 变体族（IZB×PCSS / IZB×EVSSM 组合共用同一份
 `pbr` 代码路径，未单列）。同构建地板三档均 0 像素漂移。
 
-**踩到的一条工具坑**（记一笔，别再撞）：`regress ab` 起跑前 `pgrep -x rgl` 有残留即拒跑，
-而它**自己**就是 rgl 的父进程——两次 ab 叠着跑（前一次还没收口就起后一次）会让后一次
-静默拿到「已有 rgl 进程在跑」的失败，而失败信息混在自检噪声里不显眼。判据 =
+**踩到的一条工具坑**（记一笔，别再撞）：`regress ab` 起跑前 `pgrep -x kdx` 有残留即拒跑，
+而它**自己**就是 kdx 的父进程——两次 ab 叠着跑（前一次还没收口就起后一次）会让后一次
+静默拿到「已有 kdx 进程在跑」的失败，而失败信息混在自检噪声里不显眼。判据 =
 `pgrep -af "regress.py|[r]gl$"` 为空再起跑。
 
 ### 刀1（2026-10-18 已落地）：透明段进内建图，出厂图逐位不变 + 透明资产出图
@@ -212,7 +212,7 @@ E 透明段挪到 ao 之后 / F 透明段多挂一张色附件。
 G 锚点退化回「首个采色 pass」→ RED（旧 7 条同时全绿，见上）/ H 谓词读 `state` 而非 `drawSource`
 → RED / I 删「装饰太晚」早退 → RED。
 ⚠ G 的第一版变异（把 `writesSwapchain` 从条件里摘掉）拿到的是**编译失败**而不是判据红
-（`-Wunused-variable`）——正是 skill `rgl-test-discipline` 那条「谓词类变异要保留参数使用」；
+（`-Wunused-variable`）——正是 skill `kdx-test-discipline` 那条「谓词类变异要保留参数使用」；
 改成 `true || any_of(...)` 才量到判据本身。
 
 **端到端三档读数**（`just smoke`，配置临时改、跑完逐字节还原核对）：
@@ -253,8 +253,8 @@ just imgqa blend-sort    # 四区逐字节对拍，任一不符 rc=1；无 flag�
 just imgqa selftest      # 闭式算式本体的自检：不启引擎、不读文件，无 GPU 的机器上照样断言那四个数
 ```
 
-缺 `build/rgl/models/blend_sort.glb` 时命令**直接 FAIL 不 SKIP**，并把生成命令打在错误消息里
-（`python3 tools/qa_scenes.py --out build/rgl/models --only blend_sort`）。
+缺 `build/kdx/models/blend_sort.glb` 时命令**直接 FAIL 不 SKIP**，并把生成命令打在错误消息里
+（`python3 tools/qa_scenes.py --out build/kdx/models --only blend_sort`）。
 `just gates` 第四步 `tools-check` 会编 imgqa 并跑它的自检（债-133 已结案：本任务接线时实测
 刀1 那次提交起 `imgqa selftest` 就已异常退出、其后测试一条不跑，而当时三道门禁连编三次全绿）。
 但**跑这条命令本身要 GPU**，gates 只保证它编得过、算式自检过，不保证它跑过。
@@ -292,7 +292,7 @@ JSON 写了 `alphaMode="BLEND"` 而 manifest 未申报 → 红 / 写了 `KHR_mat
 velocity、picking、GPU culling 候选（§4 那几条边界一条没被这份输入碰到）。
 
 **判据本体写在哪**（债-132 结案，2026-10-18）：仪器 = `tools/imgqa/blend_sort.cpp`（复制冻结配置
-到 `build/rgl/imgqa_blend_sort_profile` → 跑引擎 → 取四区像素 → 比字节 → 落台账），闭式算式 =
+到 `build/kdx/imgqa_blend_sort_profile` → 跑引擎 → 取四区像素 → 比字节 → 落台账），闭式算式 =
 `tools/imgqa/blend_sort_metric.h`(+`.cpp`)（投影 / 合成 / 判别力 / 三条拒跑，**不启引擎、不读文件、
 不碰 OpenCV**），契约表 = `tools/imgqa/data/judgments.lua`（四条，族 = Foundation，阈值同
 1 LSB），自检 = `tools/imgqa/selftest_blend_sort.cpp`。三条前置自检**不做成 PASS/FAIL，做成立即抛**
@@ -347,5 +347,5 @@ MASK discard、velocity/TAA、picking / object_id、GPU culling 候选、多层�
 
 **顺带的两处共用改动**（不是本批的意图，但别当成误改）：`parseLuaVec3` 从 `blend_sort.cpp` 的匿名
 namespace 提到 `engine_lua_edit.{h,cpp}`（两条仪器要做同一条 camera.lua ↔ manifest 对账）；
-`buildRglDir()` 从 `engine.cpp` 提到 `imgqa.h`（自己再拼一遍 `projectRoot()+"/build/rgl"` 会丢掉
-`RGL_ROOT` 运行期覆盖那条性质）。
+`buildKdxDir()` 从 `engine.cpp` 提到 `imgqa.h`（自己再拼一遍 `projectRoot()+"/build/kdx"` 会丢掉
+`KDX_ROOT` 运行期覆盖那条性质）。

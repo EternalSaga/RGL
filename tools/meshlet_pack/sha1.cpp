@@ -4,7 +4,7 @@
 
 #include <cstring>
 
-namespace RGL::meshpack {
+namespace Knodax::meshpack {
 
 namespace {
 
@@ -93,4 +93,4 @@ std::string sha1ToHex(const uint8_t digest[20])
     return out;
 }
 
-}  // namespace RGL::meshpack
+}  // namespace Knodax::meshpack

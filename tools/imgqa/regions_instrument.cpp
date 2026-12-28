@@ -21,7 +21,7 @@
 import raw_image;  // rawImageFormatBytes（格式→字节数：容器的表，不在这里抄第二份）
 
 namespace fs = std::filesystem;
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 using nlohmann::json;
@@ -414,7 +414,7 @@ std::vector<GraphAttachmentInfo> parseStateAttachments(const std::string& stateJ
         info.format = att.value("format", std::string());
         info.width = att.value("width", 0u);
         info.height = att.value("height", 0u);
-        info.bpp = RGL::rawImageFormatBytes(info.format);
+        info.bpp = Knodax::rawImageFormatBytes(info.format);
         if (info.name.empty())
             planFail("capabilities.attachments 里有一项没有 `name`（回包形状不符，别猜它是谁）");
         out.push_back(std::move(info));
@@ -461,4 +461,4 @@ AttachmentPlan planCaptureAttachments(const std::vector<std::string>& tierNames,
     return plan;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

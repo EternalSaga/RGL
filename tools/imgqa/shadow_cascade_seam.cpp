@@ -2,7 +2,7 @@
 //
 // ── 这台仪器防的是哪一个缺陷类 ──────────────────────────────────────────────────
 // **缺陷类 = 相邻级联对同一块表面的「有没有影子」给出不同答案。** 已定死的实例 = 债-104 的
-// 远级簇 LOD：`rgl/render_list_mdi.cppm:284` 的 `if (c >= 1u && cd.meshletPipeline != …)`
+// 远级簇 LOD：`kdx/render_list_mdi.cppm:284` 的 `if (c >= 1u && cd.meshletPipeline != …)`
 // ⟹ **级 0 画全量几何、级 1..3 画粗簇 LOD**，于是 c0 的阴影图里有某个遮挡体、c1 的图里没有它。
 // 用户报障（债-139）= 那块地面随相机移动突然出现/消失一片阴影，肉眼可见；主 agent 用级号
 // 哨兵把交界定死在第 476 行，台阶是其他所有行的 4–5 倍。
@@ -34,8 +34,8 @@
 // ① `engine_profile.cpp` 那条既有红线：**判据跑在合成 profile 上得出的绿不算绿**
 //    （`temporal-identity` 用它换过一整轮假绿）。
 // ② 🔴 更要命的一条是本仪器特有的：**簇产物清单只有 `assets/bistro_exterior.glb`**
-//    （`cmake/RglMeshlets.cmake` 的 RGL_MESHLET_MODELS）。合成靶（shadow_grain.glb 之类）
-//    旁没有 `.meshlets.bin` ⟹ 引擎只打一条 INFO 就静默回落旧路径（`rgl/main_scene.cppm:85`）
+//    （`cmake/KdxMeshlets.cmake` 的 KDX_MESHLET_MODELS）。合成靶（shadow_grain.glb 之类）
+//    旁没有 `.meshlets.bin` ⟹ 引擎只打一条 INFO 就静默回落旧路径（`kdx/main_scene.cppm:85`）
 //    ⟹ **LOD 根本不生效** ⟹ 两臂逐位相同 ⟹ 本判据恒绿 = 一台永远绿的仪器。恒绿比红危险得多。
 // 代价是臂表只能改交付配置的两枚键（第 6/7 例外门），不能换场景、不能换尺寸之外的任何事。
 //
@@ -176,7 +176,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
@@ -246,13 +246,13 @@ void requireArmEcho(const SeamArm& a, const std::string& logText)
     const std::string want = "shadow: mode=" + a.wantMode;
     if (logText.find(want) == std::string::npos)
         throw std::runtime_error("臂 " + a.name + " 的引擎回显里没有 `" + want
-            + "` ⟹ shadow.lua 覆写没生效（静默换臂），全部读数作废，见 build/rgl/imgqa_run.log");
+            + "` ⟹ shadow.lua 覆写没生效（静默换臂），全部读数作废，见 build/kdx/imgqa_run.log");
     if (a.overrideForce) {
         const std::string f = "csm.force_cascade=" + std::to_string(a.force);
         if (logText.find(f) == std::string::npos)
             throw std::runtime_error("臂 " + a.name + " 的引擎回显里没有 `" + f
                 + "` ⟹ csm.force_cascade 键没被解析器读到（拼错键 = 静默拿出厂值 -1 = 全屏按"
-                  "现行选级跑），差分仪器名不副实，见 build/rgl/imgqa_run.log");
+                  "现行选级跑），差分仪器名不副实，见 build/kdx/imgqa_run.log");
     }
     if (!a.overrideLod)
         return;  // 覆盖度分母臂：mode=none 下 D 不被消费，没有 shadow_lod 证据可查
@@ -262,11 +262,11 @@ void requireArmEcho(const SeamArm& a, const std::string& logText)
             throw std::runtime_error("臂 " + a.name + " 的引擎回显里没有 `" + e
                 + "` ⟹ meshlet.shadow_lod 没生效为 " + std::to_string(a.lod)
                 + "（拼错键 / 簇路径没生效 / 选级表全零任一），LOD 臂不是 LOD 臂，见 "
-                  "build/rgl/imgqa_run.log");
+                  "build/kdx/imgqa_run.log");
     } else if (logText.find("min(D=") != std::string::npos) {
         throw std::runtime_error("臂 " + a.name + "（参照臂 D=-1）的引擎回显里**出现了** "
             "`min(D=` ⟹ shadow_lod 没被写成 -1（覆写打偏或被后面的门盖掉），几何一致参照臂"
-            "其实带着 LOD，J1 的减法失去参照，见 build/rgl/imgqa_run.log");
+            "其实带着 LOD，J1 的减法失去参照，见 build/kdx/imgqa_run.log");
     }
 }
 
@@ -297,7 +297,7 @@ cv::Mat captureArm(const SeamArm& a, const std::string& profileDir)
     const std::string logText = readEngineLog();
     requireClusterPathLive("shadow-cascade-seam", a.name, logText);  // 🔴 先过闸门：它一失效，后面全部读数无意义
     requireArmEcho(a, logText);
-    const std::string png = projectRoot() + "/build/rgl/" + o.shotFile;
+    const std::string png = projectRoot() + "/build/kdx/" + o.shotFile;
     if (!fs::exists(png))
         throw std::runtime_error("臂 " + a.name + " 没出图: " + png);
     return readPngBgr(png);
@@ -441,7 +441,7 @@ SeamReadout collectReadout(const std::vector<cv::Mat>& img, const std::vector<cv
 
 int cmdShadowCascadeSeam()
 {
-    const std::string profile = projectRoot() + "/build/rgl/imgqa_shadow_cascade_seam_profile";
+    const std::string profile = projectRoot() + "/build/kdx/imgqa_shadow_cascade_seam_profile";
     std::printf("shadow-cascade-seam —— 相邻级联对阴影的分歧：**远级簇 LOD 不许造出缝**"
                 "（债-110 / 债-104 / 债-139）\n");
     std::printf("  仪器 = 强制选级差分（csm.force_cascade）；单张屏幕空间统计量已被实测证伪"
@@ -522,4 +522,4 @@ int cmdShadowCascadeSeam()
     return ok ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

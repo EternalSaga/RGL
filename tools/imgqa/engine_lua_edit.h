@@ -22,7 +22,7 @@
 #include <cstddef>
 #include <string>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 文本里**有没有**一条未注释的 `key =` 行（判据与 `subLuaLine` 同一个）。调用侧据此在
 /// 「原地替换真键」与「插一行」之间选路——见 `applyCameraLua`：`frame_yaw` 在交付配置里是
@@ -121,4 +121,4 @@ void forceValueInTable(std::string& text, const std::string& file, const std::st
 /// 花括号是否配对（跳过 `--` 行注释后计数）。生成期语法护栏的判据本体，见实现处注释。
 [[nodiscard]] bool bracesBalanced(const std::string& src);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

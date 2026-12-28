@@ -41,7 +41,7 @@
 //     而本条要抓的失效是「B 臂动了 camera.lua / 两臂根本是两个实验」= 米量级，与 2 帧的量差三个
 //     数量级以上。A/A 下「逐位同一台相机」这种强性质归 G5，不在这里冒充。
 //   G4 VVL/错误：两臂引擎日志 `[error]` 行数 = 0、VVL 行数 = 0。VVL 行的标记 = `Vulkan-Validation`
-//     （`rgl/utils.cppm` vulkanDebugCallback 把日志源文件名写成它）；同时数全大写 `VALIDATION`，
+//     （`kdx/utils.cppm` vulkanDebugCallback 把日志源文件名写成它）；同时数全大写 `VALIDATION`，
 //     两种形态都在，日志格式漂了会从这里而不是从绿守卫里露出来。读不到日志 = 抛——「0 行」的
 //     判据不能建立在没测上（先例 = `blend_lit.cpp::countErrorLines`）。
 //   G5 A/A 确定性：A/A 模式下两臂 PNG 逐字节比对，允许落在**噪声地板**内
@@ -76,7 +76,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// A/A 自检的**噪声地板**（仪器噪声，不是画质阈值）。实测（16 帧、1280×720、两臂同配置）：
@@ -278,7 +278,7 @@ bool guardClean(RtgiMotionReport& r, const RtgiMotionArm& a, const RtgiMotionArm
     const bool ok = err == 0 && vvl == 0;
     r.print("  G4 VVL/错误：[error] %d+%d 行｜VVL %d+%d 行 … %s\n", a.log.errorLines,
         b.log.errorLines, a.log.vvlLines, b.log.vvlLines,
-        ok ? okText(true) : "**FAIL：日志不干净，读数不可信**（见 build/rgl/imgqa_run.log）");
+        ok ? okText(true) : "**FAIL：日志不干净，读数不可信**（见 build/kdx/imgqa_run.log）");
     return ok;
 }
 
@@ -394,4 +394,4 @@ bool runRtgiMotionGuards(RtgiMotionReport& r, const RtgiMotionArm& a, const Rtgi
     return ok;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

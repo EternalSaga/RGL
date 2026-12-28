@@ -40,7 +40,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::string edgeMm(double v)
 {
@@ -208,4 +208,4 @@ void printCascadeAgreementInfo(const EdgeReadout& r)
                 "前提不存在；LOD 画质/成本 = 下一台「细附属结构」靶）\n");
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

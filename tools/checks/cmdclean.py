@@ -12,7 +12,7 @@
    败报；编译产物就绪后自然恢复全量检查。
 4c. BMI 竞态（2026-09-23 确诊）：检查目标与编译并行时读到 ninja 半写 .pcm/
    .modmap → parse NULL 甚至 libclang crash。对策 = CMake 侧 source_checks 挂
-   add_dependencies(rgl) 串行化 + 本模块产物稳定性双采样（bmi_stable）兜底手动
+   add_dependencies(kdx) 串行化 + 本模块产物稳定性双采样（bmi_stable）兜底手动
    并行场景（just checks 撞上别的构建进程）。
 """
 

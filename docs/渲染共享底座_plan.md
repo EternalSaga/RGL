@@ -44,7 +44,7 @@
 
 ### 3.1 设计
 
-- 唯一数值分类通道 = `rgl/base/render_mode.cppm` 的 `RenderMode`（固定数值 anchor：OpaquePbr/TransmissivePbr/
+- 唯一数值分类通道 = `kdx/base/render_mode.cppm` 的 `RenderMode`（固定数值 anchor：OpaquePbr/TransmissivePbr/
   Vegetation/UnlitEmissive/WaterBody/Light + proc_* 变体）；`RenderMode → MaterialClass`（管线/着色类别）与
   `RenderMode → SurfaceModel`（GPU 派生）都是纯派生投影。`style`/材质名只作显示标签，不参与分类或管线路由。
 - 解析边界：CPU 装载/资产边界只解析一次 `RenderMode`（`resolveRenderMode`）：显式数值 `render_mode` 覆盖 >
@@ -64,7 +64,7 @@
   （`amount`/`thickness`/`absorption`/`ior`/`roughness`）全必填，`amount=0` 是显式关闭。
 - 两条湿面机制独立并存：全局 `WetTuning` 是场景级程序化湿面（`deferred_geometry` 按 roughness 门控写 G-buffer），
   逐资产 `wet_film` 是显式 overlay；两者都只在 G-buffer 写入者施加一次，透明/水面不吃水膜。
-- 材质公式两侧同步：`rgl/shaders/material_lobes.slang`（GPU）与 `rgl/base/material_lobes.cppm`（CPU 镜像）
+- 材质公式两侧同步：`kdx/shaders/material_lobes.slang`（GPU）与 `kdx/base/material_lobes.cppm`（CPU 镜像）
   用共享探针向量对账；新增派生规则先改契约与两侧镜像再接线，禁止第三套材质语义。
 - 消费者接线：`pbr.slang` / `light.frag.slang` / `transparent.frag.slang` / `ssr_trace.frag.slang` /
   `rtgi_units.slang` / `rtgi_hit_lighting.slang` 等统一从 `MaterialLobes` 取 `diffuseBase`/`specBase`/`specRoughness`。
@@ -82,10 +82,10 @@ A3 材质接线按正确性优先，允许并预期画面漂移——每刀单�
 
 | 消费者 | 文件 | motion/矩阵来源 | 历史/网格 |
 |---|---|---|---|
-| TAA | `rgl/shaders/taa.frag.slang` | `prevViewProj`（抖动后）+ `readTaaMotion`，减 `contentShiftPrev` 得 `prevUvBase` | base 空间、CR 4×4、颜色历史 |
-| ReSTIR GI temporal | `rgl/shaders/restir_temporal.comp.slang` | 同 `prevViewProj` + `readTaaMotion`，不减 contentShift | 半分辨率 `floor` 左代表纹素、表面 G-buffer + reservoir |
-| ReSTIR DI temporal | `rgl/shaders/rtgi_di_temporal.comp.slang` | 同 `prevViewProj` + `readTaaMotion`，单候选 `prevPos` | 全分辨率、previous TLAS 可见性 |
-| 降噪尾 | `rgl/shaders/rtgi_denoise_temporal.comp.slang` + `rtgi_denoise_pack.comp.slang` | `velocity` 图 UV 位移 + pack 用 `prevViewProj` 算的 `mvZ` | 半分辨率样本点 `denoiseHalfSampleUv`/`denoiseHalfTexelAt`、historyLen/confidence |
+| TAA | `kdx/shaders/taa.frag.slang` | `prevViewProj`（抖动后）+ `readTaaMotion`，减 `contentShiftPrev` 得 `prevUvBase` | base 空间、CR 4×4、颜色历史 |
+| ReSTIR GI temporal | `kdx/shaders/restir_temporal.comp.slang` | 同 `prevViewProj` + `readTaaMotion`，不减 contentShift | 半分辨率 `floor` 左代表纹素、表面 G-buffer + reservoir |
+| ReSTIR DI temporal | `kdx/shaders/rtgi_di_temporal.comp.slang` | 同 `prevViewProj` + `readTaaMotion`，单候选 `prevPos` | 全分辨率、previous TLAS 可见性 |
+| 降噪尾 | `kdx/shaders/rtgi_denoise_temporal.comp.slang` + `rtgi_denoise_pack.comp.slang` | `velocity` 图 UV 位移 + pack 用 `prevViewProj` 算的 `mvZ` | 半分辨率样本点 `denoiseHalfSampleUv`/`denoiseHalfTexelAt`、historyLen/confidence |
 | SSGI（未来） | — | 共享契约 + 自有 motion 供给 | 新数据、`rtgi_signal_grid` 半分辨率网格口径 |
 
 公共件：`scene.slang` 的 `sceneTaa`（`prevViewProj`/`contentShiftPx`/`sceneViewDepth`）、`taa_jitter.cppm`、
@@ -129,7 +129,7 @@ V17 不与 RTGI 降噪尾混源；V23 阶段 A 现有锚逐位零漂移；V24 �
 
 ### 5.2 场契约与烘焙设计
 
-- `rgl/shaders/scene_radiance_field.slang` 是零 binding/零 import 纯契约：
+- `kdx/shaders/scene_radiance_field.slang` 是零 binding/零 import 纯契约：
   - `SceneRadianceFieldHeader` 64B（16×4B 标量）：magic `'SRF1'`、version、flags（Diffuse/Specular/
     SkyFallbackSkybox/SkyFallbackSkyTable/IncludesDirect/SunInSkySH/EnvIntensityAtBake）、bounceCount、
     diffuseProbeCount、specularProbeCount/FaceSize/MipCount/AtlasLayers/AtlasProbes、skyFallbackMode、units、envIntensity。
@@ -168,10 +168,10 @@ V17 不与 RTGI 降噪尾混源；V23 阶段 A 现有锚逐位零漂移；V24 �
     实例变换、湿面参数、specular（开关/四项精度参数/三枚镜面 SPV 内容哈希）、emissive（方案 A：开关/scale/range/
     全部发射样本 pos/normal/color/area/自发光 SPV 内容哈希）。
   - payload = 漫反射平面（9×probeCount×4×float32 小端，已含方案 A 前置并入的自发光场）+ 64B specular 段头 +
-    内嵌 64B header + probe 表 + atlas0/atlas1 全 mip 原始字节；头部 200B（magic `'RLRTGI01'`、版本、键哈希、
+    内嵌 64B header + probe 表 + atlas0/atlas1 全 mip 原始字节；头部 200B（magic `'KDXRTGI1'`、版本、键哈希、
     payload 字节数/校验和、形状、15 组哈希至偏移 192，保留至 200）。
   - 冷路径原子写（tmp+rename）；命中路径读盘上传并跳过射线/预滤波/诊断 dump；损坏/缺失 WARN + 删除 + 点名变化组；
-    `RGL_RTGI_CACHE=0`/动态 BLAS/`cacheBypass` 旁路并出声；缓存不可写只 WARN 不阻断。
+    `KDX_RTGI_CACHE=0`/动态 BLAS/`cacheBypass` 旁路并出声；缓存不可写只 WARN 不阻断。
   - 缓存键当前未含设备 `maxArrayLayers`；跨设备容量不足由安装路径校验后跳过并 WARN（见 §9.2）。
 - 预算策略：先在 `strixhalo-gentoo`（8060S ≈ RTX4060 级主流 RT，**不是最弱档**）实测；最弱档是 9950X 的
   Raphael 核显，不能拿 8060S 读数冒充最弱基线；超预算先降探针密度/面分辨率/射线数/迭代/预滤波样本（参数组合），
@@ -212,7 +212,7 @@ V22 冷/热载入与换场景缓存命中、键变化/损坏可观测；V9 天�
 
 #### C3d 消费者设计
 
-- **统一查询模块**：`rgl/shaders/specular_field.slang`（绑定 75..80；纯数学仍住 `scene_radiance_field.slang`）：
+- **统一查询模块**：`kdx/shaders/specular_field.slang`（绑定 75..80；纯数学仍住 `scene_radiance_field.slang`）：
   - `sceneSpecularFieldReady()`：header magic/version/Specular 位/维度自洽 + 当前网格分辨率与 header 探针数一致；
   - 唯一查询入口 `sceneSpecularFieldRadiance(P, R, roughness, out L)`：同格点三线性混合，mip LOD =
     `roughness × (specularMipCount−1)`；返回值是已含烘焙 `envIntensity` 的 L；按 `header.specularAtlasProbes`
@@ -350,28 +350,28 @@ VVL errors=0；`just regress` 相关锚不漂或重锚有记录；门禁 `just b
 ## 10. 指针
 
 - `docs/ssgi_gtao_plan.md`（§2.3 辐亮度场/缓存、§4.6 重投影、§5 材质分账、§7 分阶段、§8 判据）
-- 材质相关：`rgl/base/render_mode.cppm`、`rgl/shaders/material_class.slang`、`rgl/base/material_lobes.cppm`、
-  `rgl/base/material_wiring.cppm`、`rgl/shaders/pbr.slang`、`rgl/shaders/light.frag.slang`、
-  `rgl/shaders/transparent.frag.slang`、`rgl/shaders/rtgi_hit_lighting.slang`、`rgl/shaders/material_transport.slang`
-- 重投影相关：`rgl/shaders/taa.frag.slang`、`rgl/shaders/restir_temporal.comp.slang`、
-  `rgl/shaders/rtgi_di_temporal.comp.slang`、`rgl/shaders/rtgi_denoise_temporal.comp.slang`、
-  `rgl/shaders/rtgi_denoise_pack.comp.slang`、`rgl/shaders/scene.slang`、`rgl/base/taa_jitter.cppm`、
-  `rgl/base/restir_window.cppm`、`rgl/base/history_events.cppm`
-- 辐亮度场/缓存相关：`rgl/shaders/scene_radiance_field.slang`、`rgl/shaders/ggx_prefilter.slang`、
-  `rgl/shaders/rtgi_hit_path.slang`、`rgl/shaders/rtgi_specular_probe.comp.slang`、
-  `rgl/shaders/rtgi_specular_box.comp.slang`、`rgl/shaders/rtgi_specular_prefilter.comp.slang`、
-  `rgl/shaders/specular_field.slang`、`rgl/gfx/rtgi_bake.cppm`、`rgl/gfx/rtgi_bake_cache.cppm`、
-  `rgl/gfx/rtgi_bake_cache_disk.cppm`、`rgl/gfx/rtgi_bake_cache_spec.cppm`、`rgl/gfx/rtgi_specular_bake.cppm`、
-  `rgl/gfx/rtgi_specular_bake_gpu.cppm`、`rgl/gfx/rtgi_specular_bake_impl.cppm`、
-  `rgl/gfx/rtgi_specular_bake_cache_ops.cppm`、`rgl/gfx/vkresources_scene_field.cppm`、
-  `rgl/gfx/vkresources.cppm`、`rgl/app/main_rtgi_boot.cppm`、`rgl/frame/shader_registry_impl.cppm`、
-  `rgl/frame/water_pass.cppm`
-- EVSSM/图内化相关：`rgl/scene/render_graph_impl.cppm`、`rgl/scene/render_graph_compute.cppm`、
-  `rgl/scene/render_graph_usage.cppm`、`rgl/scene/render_graph_model.cppm`、`rgl/frame/vkrenderer_passrec.cppm`、
-  `rgl/frame/vkrenderer_offgraph.cppm`、`rgl/frame/graphics_registry.cppm`、
-  `rgl/scene/render_graph_feature_compiler_plans_point_shadows.cppm`、
-  `rgl/scene/render_graph_feature_compiler_plans.cppm`、`rgl/gfx/evssm_shadow.cppm`、
-  `rgl/gfx/evssm_shadow_impl.cppm`、`rgl/frame/evssm_moments_body.cppm`、`rgl/frame/point_evssm_bodies.cppm`、
-  `rgl/frame/point_evssm_shadow.cppm`、`rgl/frame/point_evssm_shadow_impl.cppm`、`rgl/gfx/render_target_cache.cppm`
+- 材质相关：`kdx/base/render_mode.cppm`、`kdx/shaders/material_class.slang`、`kdx/base/material_lobes.cppm`、
+  `kdx/base/material_wiring.cppm`、`kdx/shaders/pbr.slang`、`kdx/shaders/light.frag.slang`、
+  `kdx/shaders/transparent.frag.slang`、`kdx/shaders/rtgi_hit_lighting.slang`、`kdx/shaders/material_transport.slang`
+- 重投影相关：`kdx/shaders/taa.frag.slang`、`kdx/shaders/restir_temporal.comp.slang`、
+  `kdx/shaders/rtgi_di_temporal.comp.slang`、`kdx/shaders/rtgi_denoise_temporal.comp.slang`、
+  `kdx/shaders/rtgi_denoise_pack.comp.slang`、`kdx/shaders/scene.slang`、`kdx/base/taa_jitter.cppm`、
+  `kdx/base/restir_window.cppm`、`kdx/base/history_events.cppm`
+- 辐亮度场/缓存相关：`kdx/shaders/scene_radiance_field.slang`、`kdx/shaders/ggx_prefilter.slang`、
+  `kdx/shaders/rtgi_hit_path.slang`、`kdx/shaders/rtgi_specular_probe.comp.slang`、
+  `kdx/shaders/rtgi_specular_box.comp.slang`、`kdx/shaders/rtgi_specular_prefilter.comp.slang`、
+  `kdx/shaders/specular_field.slang`、`kdx/gfx/rtgi_bake.cppm`、`kdx/gfx/rtgi_bake_cache.cppm`、
+  `kdx/gfx/rtgi_bake_cache_disk.cppm`、`kdx/gfx/rtgi_bake_cache_spec.cppm`、`kdx/gfx/rtgi_specular_bake.cppm`、
+  `kdx/gfx/rtgi_specular_bake_gpu.cppm`、`kdx/gfx/rtgi_specular_bake_impl.cppm`、
+  `kdx/gfx/rtgi_specular_bake_cache_ops.cppm`、`kdx/gfx/vkresources_scene_field.cppm`、
+  `kdx/gfx/vkresources.cppm`、`kdx/app/main_rtgi_boot.cppm`、`kdx/frame/shader_registry_impl.cppm`、
+  `kdx/frame/water_pass.cppm`
+- EVSSM/图内化相关：`kdx/scene/render_graph_impl.cppm`、`kdx/scene/render_graph_compute.cppm`、
+  `kdx/scene/render_graph_usage.cppm`、`kdx/scene/render_graph_model.cppm`、`kdx/frame/vkrenderer_passrec.cppm`、
+  `kdx/frame/vkrenderer_offgraph.cppm`、`kdx/frame/graphics_registry.cppm`、
+  `kdx/scene/render_graph_feature_compiler_plans_point_shadows.cppm`、
+  `kdx/scene/render_graph_feature_compiler_plans.cppm`、`kdx/gfx/evssm_shadow.cppm`、
+  `kdx/gfx/evssm_shadow_impl.cppm`、`kdx/frame/evssm_moments_body.cppm`、`kdx/frame/point_evssm_bodies.cppm`、
+  `kdx/frame/point_evssm_shadow.cppm`、`kdx/frame/point_evssm_shadow_impl.cppm`、`kdx/gfx/render_target_cache.cppm`
 - 判据/基线：`docs/rtao_plan.md`、`docs/rtgi_plan.md`、`docs/画面基线.md`、`docs/技术概念.md`
 - 相关设计：`docs/子系统化_shader_playground_设计.md`

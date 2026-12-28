@@ -17,7 +17,7 @@
 // 像素明显变亮**；近场本影连通块 84 → 75（小块 72 → 65）。
 // **结论：一台只看「一致性」的仪器，对「四级一起变差」给满分。** 本判据就是来补这个洞的。
 // ⚠ 顺带记一条：现有 `imgqa shadow-grain` 在这里**也是瞎的**——它跑合成靶，而合成靶没有簇产物
-// （`cmake/RglMeshlets.cmake:28-31` 的清单只有 bistro；缺产物时 `rgl/main_scene.cppm:79-87` 只打
+// （`cmake/KdxMeshlets.cmake:28-31` 的清单只有 bistro；缺产物时 `kdx/main_scene.cppm:79-87` 只打
 // 一条 INFO 就静默回落旧路径）⟹ **根本不进簇路径**。所以本判据**必须跑真资产**。
 //
 // ── 判据要回答的问题（决定读数形态；口径与边界归属的全文住 shadow_survival_metric.h）──────
@@ -138,7 +138,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
@@ -210,12 +210,12 @@ void requireArmEcho(const SurvArm& a, const std::string& logText)
     const std::string want = "shadow: mode=" + a.wantMode;
     if (logText.find(want) == std::string::npos)
         throw std::runtime_error("臂 " + a.name + " 的引擎回显里没有 `" + want
-            + "` ⟹ shadow.lua 覆写没生效（静默换臂），全部读数作废，见 build/rgl/imgqa_run.log");
+            + "` ⟹ shadow.lua 覆写没生效（静默换臂），全部读数作废，见 build/kdx/imgqa_run.log");
     if (logText.find("csm.force_cascade=") != std::string::npos)
         throw std::runtime_error("臂 " + a.name
             + " 的引擎回显里**出现了** `csm.force_cascade=` 差集行 ⟹ 级被钉住了（交付配置写了"
               "非默认值 / 上一台仪器的覆写残留）——本仪器测的是「现行选级」，钉级 = 静默换臂，"
-              "全部读数作废，见 build/rgl/imgqa_run.log");
+              "全部读数作废，见 build/kdx/imgqa_run.log");
     if (!a.overrideLod)
         return;  // 覆盖度分母臂：mode=none 下 D 不被消费，没有 shadow_lod 证据可查
     if (a.lod >= 0) {
@@ -224,11 +224,11 @@ void requireArmEcho(const SurvArm& a, const std::string& logText)
             throw std::runtime_error("臂 " + a.name + " 的引擎回显里没有 `" + e
                 + "` ⟹ meshlet.shadow_lod 没生效为 " + std::to_string(a.lod)
                 + "（拼错键 / 簇路径没生效 / 选级表全零任一），候选臂不是候选臂，见 "
-                  "build/rgl/imgqa_run.log");
+                  "build/kdx/imgqa_run.log");
     } else if (logText.find("min(D=") != std::string::npos) {
         throw std::runtime_error("臂 " + a.name + "（参照臂 D=-1）的引擎回显里**出现了** "
             "`min(D=` ⟹ shadow_lod 没被写成 -1（覆写打偏或被后面的门盖掉），参照臂其实带着 "
-            "LOD，「阴影的应有样子」名不副实，整张表的分母错了，见 build/rgl/imgqa_run.log");
+            "LOD，「阴影的应有样子」名不副实，整张表的分母错了，见 build/kdx/imgqa_run.log");
     }
 }
 
@@ -261,7 +261,7 @@ cv::Mat captureArm(const SurvArm& a, const SurvCamera& cam, const std::string& p
     const std::string logText = readEngineLog();
     requireClusterPathLive("shadow-caster-survival", a.name, logText);  // 🔴 闸门 1
     requireArmEcho(a, logText);
-    const std::string png = projectRoot() + "/build/rgl/" + o.shotFile;
+    const std::string png = projectRoot() + "/build/kdx/" + o.shotFile;
     if (!fs::exists(png))
         throw std::runtime_error("臂 " + a.name + "（机位 " + cam.name + "）没出图: " + png);
     return readPngBgr(png);
@@ -429,7 +429,7 @@ size_t SurvCameraReadout::rowOf(int lod) const
 int cmdShadowCasterSurvival()
 {
     const std::string profile
-        = projectRoot() + "/build/rgl/imgqa_shadow_caster_survival_profile";
+        = projectRoot() + "/build/kdx/imgqa_shadow_caster_survival_profile";
     std::printf("shadow-caster-survival —— 阴影遮挡体存活率：**绝对量**，参照 = D=%d 全量几何"
                 "（补 shadow-cascade-seam 对「四级一起变差」的结构失明）\n", kSurvRefD);
     std::printf("  仪器 = 现行选级（不钉级，csm.force_cascade 回显核对**缺席**）；配置 = 交付配置"
@@ -475,4 +475,4 @@ int cmdShadowCasterSurvival()
     return ok ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

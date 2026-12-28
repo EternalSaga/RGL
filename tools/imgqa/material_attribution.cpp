@@ -19,7 +19,7 @@
 
 #include <nlohmann/json.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 using nlohmann::json;
@@ -364,4 +364,4 @@ void printMaterialTable(const std::string& title, const std::vector<MaterialRow>
     std::printf("       表里若出现 unnamed，说明 objectID 序与 glb 摊平序**不一致**，名字不可信。\n");
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

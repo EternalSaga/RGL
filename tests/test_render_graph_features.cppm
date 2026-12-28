@@ -2,7 +2,7 @@ module;
 /**
  * test_render_graph_features —— S0 特性层地基（纯 CPU，无设备）
  *
- * 被测 = rgl/scene/render_graph_features.cppm + :impl：
+ * 被测 = kdx/scene/render_graph_features.cppm + :impl：
  *   ① 目录自洽（每个语义档的候选都在实现组里、每个前置特性都存在）；
  *   ② 配置 → 艺术意图的映射（不含实现 id）；
  *   ③ resolve 纯函数 / 确定性 hash / 不降级；
@@ -16,7 +16,7 @@ module;
 #include <doctest/doctest.h>
 export module test_render_graph_features;
 
-import rlstd;
+import kdxstd;
 import render_graph;
 import render_graph_features;
 import runtime_config;
@@ -25,7 +25,7 @@ import scene_config;                  // SceneConfig{}：aa / ao 节点参数默
 import render_graph_feature_compiler;  // adoptFeature / compileFeatures（provenance 整条序列）
 import offgraph_contract;  // S4a：五个申报名常量 + RgOffGraphWorkDecl 锚点字段
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 所有能力都可用（阳性基线；反向用例再逐项清零）。 */
@@ -1337,4 +1337,4 @@ TEST_CASE("S4b-1 resolver：dynamic_tlas 前置由 gi.realtime 与 rtgiBake 裁�
 	CHECK_FALSE(has(noBakeReport.activeFeatures, "rtgi.dynamic_tlas"));
 }
 
-}  // namespace RGL
+}  // namespace Knodax

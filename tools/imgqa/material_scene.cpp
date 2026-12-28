@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 std::vector<std::string> sceneModelFiles(const LuaValue& sceneRoot)
 {
     const LuaValue* entities = sceneRoot.find("entities");
@@ -50,7 +50,7 @@ std::vector<GlbPrim> loadScenePrimitives(const std::string& scenePath,
     const LuaValue root = parseLuaFile(effectivePath);
     const std::vector<std::string> files = sceneModelFiles(root);
     const std::filesystem::path dir = modelsDir.empty()
-        ? std::filesystem::path(projectRoot()) / "build/rgl/models"
+        ? std::filesystem::path(projectRoot()) / "build/kdx/models"
         : std::filesystem::path(modelsDir);
     std::map<std::string, std::vector<GlbPrim>> cache;
     std::vector<GlbPrim> out;
@@ -68,4 +68,4 @@ std::vector<GlbPrim> loadScenePrimitives(const std::string& scenePath,
     return out;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

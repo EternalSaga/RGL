@@ -16,7 +16,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 [[noreturn]] void badInput(const std::string& what)
@@ -234,4 +234,4 @@ std::optional<BandCuts> parseBandThresholds(const std::string& text, std::string
     }
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -2,8 +2,8 @@
 
 > 🔴 **术语，先对齐，别再混**：本文件说的「**自研尾**」= **我们自己实现的 denoise 形状尾**
 > （旧称 NRD 形状尾；2026-12-09 起实现名 = `denoise`。配置门 `rtgi.denoise_shape`；代码
-> `rgl/frame/rtgi_denoise*.cppm` + `rgl/shaders/rtgi_denoise_*.slang`，没有一行 NVIDIA 代码）。
-> **不是** NVIDIA NRD：那条 vendor 路径（原 `rtgi.nrd_external` + `RGL_NRD`，**2026-11-20
+> `kdx/frame/rtgi_denoise*.cppm` + `kdx/shaders/rtgi_denoise_*.slang`，没有一行 NVIDIA 代码）。
+> **不是** NVIDIA NRD：那条 vendor 路径（原 `rtgi.nrd_external` + `KDX_NRD`，**2026-11-20
 > 用户拍板全删**）**受许可证约束，不可交付**，它从未进本路线。正文与读数表里凡是提到
 > 「真 NRD / `--nrd` vendor 臂」的条目都是**历史读数**（采集于删除前），只作归因参考，
 > 不可复跑。`imgqa` 现存的旗标只有一个：`temporal-tail --motion step --denoise`（旧名 `--nrd`），
@@ -24,12 +24,12 @@
 - 标识符：`RtgiNrd*`/`kRtgiNrd*`/`rtgiNrd*` → `RtgiDenoise*`/`kRtgiDenoise*`/`rtgiDenoise*`（含 `rtgiNrdShape` 等运行时字段）。
 - pass/attachment/state/函数名：`rtgi_nrd_*` → `rtgi_denoise_*`（如 `rtgi_nrd_pack` → `rtgi_denoise_pack`、`nrdNormHitDist` → `denoiseNormHitDist`）。
 - 配置键：`rtgi.nrd_shape` / `rtgi.nrd_split_tail` → `rtgi.denoise_shape` / `rtgi.denoise_split_tail`（旧键不静默别名，启动日志明确报改名）。
-- 源文件：`rgl/frame/rtgi_nrd*.cppm` → `rtgi_denoise*.cppm`；shader：`rgl/shaders/rtgi_nrd_*.slang` → `rtgi_denoise_*.slang`；`tools/imgqa/temporal_step_denoise.cpp`（原名 temporal_step_nrd.cpp）；imgqa 旗标 `--nrd` → `--denoise`。
+- 源文件：`kdx/frame/rtgi_nrd*.cppm` → `rtgi_denoise*.cppm`；shader：`kdx/shaders/rtgi_nrd_*.slang` → `rtgi_denoise_*.slang`；`tools/imgqa/temporal_step_denoise.cpp`（原名 temporal_step_nrd.cpp）；imgqa 旗标 `--nrd` → `--denoise`。
 - 文档：`docs/denoise_shape_plan.md`（原名 nrd_shape_plan.md；全仓链接已更新）。
 
 保留 `nrd` 的位置（明确是外部参考/历史）：`docs/nrd_public_algorithm_survey.md`、
 `docs/nrd_shape_math_review.md`、`review/nrd_math/`（外部 NRD 算法调研/数学复核）；
-`docs/restir_cleanroom_plan.md`、`docs/restir_standard_adoption.md` 与 `qa/log/**` 的历史读数。
+`git:docs/restir_cleanroom_plan.md`、`docs/restir_standard_adoption.md` 与 `qa/log/**` 的历史读数。
 
 ## 0. 口径（用户裁决，2026-11-15）
 
@@ -53,7 +53,7 @@
 ## 1. 三条结构事实（决定路线，别重新推）
 
 1. **两条尾共用同一份 à-trous SPV**，只换喂进去的图
-   （`rgl/frame/rtgi_realtime_denoise.cppm::atrousInputNames`：门关 = `rtgi_fixed`/`rtgi_fixed2`，
+   （`kdx/frame/rtgi_realtime_denoise.cppm::atrousInputNames`：门关 = `rtgi_fixed`/`rtgi_fixed2`，
    门开 = `rtgi_denoise_accum`/`rtgi_denoise_accum2`）。⟹「à-trous 不可用」与「à-trous 可用」是**同一份
    代码**上的两个读数 ⟹ 嫌疑首先在**喂给它的信号**，不在核本身。这也解释了为什么调核形 / 半径 /
    轮数 / 权重阈值一直按不动东西（§5）。
@@ -196,7 +196,7 @@ ReSTIR 臂的默认尾换掉**不动出厂锚**：出厂档是 `restir=false`，
    归一化（P1，2026-11-17）；这条仍是水洼/高光的地基。
 3. **虚拟运动重投影** —— 表面不动但反射在动（水洼糊/鬼影的根因）。
 4. **分辨率**（需先砍 `rtgi_trace` 的预算：满分辨率 31.7 ms，8 条射线/像素）。
-5. **按材质常驻量具**（imgqa 子命令 `gi-tail`）—— 见 skill `rgl-diag`。
+5. **按材质常驻量具**（imgqa 子命令 `gi-tail`）—— 见 skill `kdx-diag`。
 
 ## 6. 止损线
 
@@ -220,7 +220,7 @@ ReSTIR 臂的默认尾换掉**不动出厂锚**：出厂档是 `restir=false`，
 用户口径：**半分辨率光追带来的模糊可以接受**；1280×720 是超分前的基准分辨率，默认 720P 可接受。
 若要不糊，两条路都以**本机实测帧数 ≥60** 为准，不看 CPU/GPU 预算。
 
-现状三个旋钮（读自 `configs/runtime.lua` 与 `rgl/shaders/rtgi_denoise_shape.slang`）：
+现状三个旋钮（读自 `configs/runtime.lua` 与 `kdx/shaders/rtgi_denoise_shape.slang`）：
 - `headless_size = {1280,720}`：渲染网格 / headless 显示尺寸；
 - `render_scale = 1.0`：内部渲染分辨率倍率（渲染网格 / 窗口像素）；
 - `kRtgiSignalScale = 0.5`：RTGI 信号 = 渲染网格的一半 ⟹ 光追实际在 **640×360**。
@@ -307,7 +307,7 @@ push 字段——通路是通的，本刀只是把"数值常数"补进去，不�
    vs 28 枚实参**（"🔴 上面那三个数回声的是配置生效值…"那句因**上一行行末多一个逗号**而成了
    第一枚实参）。按 fmt 的按序取参，后果是**全行数值错位一格 + 末位 float 没人吃**——这条是
    结构推导（我手上没有 HEAD 时代这张日志的落盘物可对照），但它确实在场：
-   `python3 - <<PY` 数出来的 27/28 打的是 `git show HEAD:rgl/frame/rtgi_denoise_impl.cppm`。
+   `python3 - <<PY` 数出来的 27/28 打的是 `git show HEAD:kdx/frame/rtgi_denoise_impl.cppm`。
    处置：逗号拿掉、句子并回格式串（= 它本来的意图）。修复后同一调用 27/27，实测打印对位
    （`… half-res 640x360 … 慢历史 A≤12 与快历史 A_f≤6 … μ±2σ`，落盘在 matrix.log）。
    ⚠ **没有机器判据**：本仓没有 clang-tidy / fmt 编译期检查（`third_party/lua_cpp` 里那几条
@@ -346,7 +346,7 @@ push 字段——通路是通的，本刀只是把"数值常数"补进去，不�
 
 `/home/robin/program/kajiya/docs/gi-overview.md`：粗糙面更难降噪、显式偏置会扭曲反射形状/强度、细线特征消失来自 **BRDF 采样偏置**
 而非过滤波、间接阴影偏糊、反射不递归、**尺度以下的复杂几何会漏光 + 时域不稳**。
-⟹ 以后若有人拿"我们比 Kajiya 好"当结论，先按 skill `rgl-copy-homework` §3 怀疑测试条件退化。
+⟹ 以后若有人拿"我们比 Kajiya 好"当结论，先按 skill `kdx-copy-homework` §3 怀疑测试条件退化。
 
 ### 取用方式
 
@@ -505,7 +505,7 @@ P1 的读数与量级失配推导 → `denoise_shape_plan.md` §6.1.0.21；P1.5�
 理由：P2 的 split/demod 参数只该在最终世界尺度上调一遍。
 🔴 本批的连带义务（漏了就是叠两次抵消）：`unitScale` 改 1.0 时把 `rtgi.denoise.hitdist_meter_scale`
 **一并改回 1.0**，并同步 `tests/test_scene_config.cppm` 的五枚默认值用例与
-`rgl/shaders/rtgi_denoise_shape.slang` / `rgl/base/runtime_config.cppm` / `configs/runtime.lua` 三处注释。
+`kdx/shaders/rtgi_denoise_shape.slang` / `kdx/base/runtime_config.cppm` / `configs/runtime.lua` 三处注释。
 
 ## 15. 当前状态（2026-11-22 后，压缩上下文入口）
 

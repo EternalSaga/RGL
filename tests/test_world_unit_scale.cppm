@@ -6,7 +6,7 @@
 // 近平面下限写 5 cm 实际 5 m、`kShadowDepthBiasWorld` 写"米"实际 58.5 cm —— 全靠人肉读
 // 注释才发现，而注释本身可以是假的。所以本文件立的判据必须是**数值**不是文字。
 //
-// ## 为什么住在 rlbase 可测层（不进 `TEST_SUITE("gpu")`）
+// ## 为什么住在 kdxbase 可测层（不进 `TEST_SUITE("gpu")`）
 //
 // 分流判据 = 「需不需要一个 VkDevice 才能跑」= **不需要**。
 // 运行时 `SceneBounds.radius` 要 GPU + 全量装配（`boundsSystem` 吃 registry），那半边的实测
@@ -44,9 +44,9 @@ export module test_world_unit_scale;
 
 import asset_profile;  // loadAssetProfile（出厂 sidecar 的解析入口，与本文件同层）
 import gltf_loader;    // Aabb3（sidecar asset.aabb 的值类型）
-import rlstd;
+import kdxstd;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /// 测试从**仓库根**跑（`just test` 的既有事实，同 test_asset_profile 的出厂草稿用例），
@@ -68,7 +68,7 @@ class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
 	: path_(std::filesystem::temp_directory_path()
-	        / ("rgl_wus_" + std::string(tag) + ".lua")) {  // 前缀与别的文件隔开 = 不互相踩踏
+	        / ("kdx_wus_" + std::string(tag) + ".lua")) {  // 前缀与别的文件隔开 = 不互相踩踏
 		std::ofstream out(path_);
 		REQUIRE(out.is_open());
 		out << body;
@@ -100,14 +100,14 @@ class TempLua {
 }  // namespace
 
 TEST_CASE("尺度正锚①：出厂 sidecar 的 unitScale = 1.0（把世界写回 1:100 微缩 ⟹ 这条红）") {
-	const auto r = loadAssetProfile("assets/bistro_exterior.rgl.lua");
+	const auto r = loadAssetProfile("assets/bistro_exterior.kdx.lua");
 	REQUIRE(r.has_value());
 	REQUIRE(r->has_value());
 	CHECK((*r)->asset.unitScale == 1.0f);
 	// 🔴 逃生口本身还在（plan §2.2 的硬约束：不许删键、不许提成全局常数）。
 	//    这条钉的是**能力**不是**取值**：缺省 1.0 由「空表 = 1.0f」那条用例守，
 	//    恒等早退由 applyUnitScale 那组守；这里只保证键与语义没被顺手删掉。
-	const std::string sidecar = readRepoFile("assets/bistro_exterior.rgl.lua");
+	const std::string sidecar = readRepoFile("assets/bistro_exterior.kdx.lua");
 	CHECK(sidecar.find("unitScale") != std::string::npos);
 	CHECK(sidecar.find("1.0") != std::string::npos);
 }
@@ -115,7 +115,7 @@ TEST_CASE("尺度正锚①：出厂 sidecar 的 unitScale = 1.0（把世界写�
 TEST_CASE("尺度正锚②：出厂场景包围盒尺度落在**米制区间** [50, 500]（闭式 = sidecar AABB 半跨度 × unitScale）") {
 	// 运行时 SceneBounds 要 GPU；这里吃 AABB 的闭式尺度（sidecar `aabb` 是 loader 世界顶点
 	// 实算、不含 entity 变换；unitScale 把它换成米）。
-	const auto r = loadAssetProfile("assets/bistro_exterior.rgl.lua");
+	const auto r = loadAssetProfile("assets/bistro_exterior.kdx.lua");
 	REQUIRE(r.has_value());
 	REQUIRE(r->has_value());
 	REQUIRE((*r)->asset.aabb.has_value());
@@ -139,7 +139,7 @@ TEST_CASE("尺度耦合：hitdist_meter_scale 与 asset.unitScale 是同一事�
 	// 为什么这条值得存在：两枚键分属两个文件（资产元数据 / 运行配置），谁单独漂都不会有
 	// 编译或启动错误，画面上只表现成去噪权重不对 —— 原本"写不出断言"，这里就是把它写出来。
 	const double unitScale = [] {
-		const auto r = loadAssetProfile("assets/bistro_exterior.rgl.lua");
+		const auto r = loadAssetProfile("assets/bistro_exterior.kdx.lua");
 		REQUIRE(r.has_value());
 		REQUIRE(r->has_value());
 		return static_cast<double>((*r)->asset.unitScale);
@@ -164,10 +164,10 @@ TEST_CASE("尺度红线：不许把 0.01 提成全局常数 / 不许有第二份
 	// 刻意只扫 base/gfx/scene/frame/app 五层源码、只认**命名**形态：注释与 lua 数据档里出现
 	// 0.01 是合法的（历史读数、别的资产），所以不做全文 grep —— 全文 grep 会把历史注释
 	// 全判成违规，那种判据一周内就会被绕过或删掉。
-	// 刻意只扫 rgl/ 下的 .cppm/.cpp、只认**命名声明**形态：注释与 lua 数据档里出现 0.01 是
+	// 刻意只扫 kdx/ 下的 .cppm/.cpp、只认**命名声明**形态：注释与 lua 数据档里出现 0.01 是
 	// 合法的（历史读数、别的资产的 unitScale），全文 grep 会把历史注释全判成违规——
 	// 那种判据一周内就会被绕过或删掉。
-	const std::filesystem::path root("rgl");
+	const std::filesystem::path root("kdx");
 	REQUIRE(std::filesystem::exists(root));
 	int scanned = 0;
 	std::string offenders;
@@ -196,7 +196,7 @@ TEST_CASE("逃生口可用（验收 5 的最小验证）：同一份 sidecar 只
 	// 就已经是"世界尺度由这一枚键决定"的闭环证明。
 	// 把出厂 sidecar 原样读进来 → 沙箱里写一份**只把 unitScale 改成 0.01** 的副本。
 	// 不手抄文件内容（手抄 = 第二份真相，出厂 sidecar 一改这里就假绿），而是真读真写。
-	const std::string factory = readRepoFile("assets/bistro_exterior.rgl.lua");
+	const std::string factory = readRepoFile("assets/bistro_exterior.kdx.lua");
 	REQUIRE(factory.find("unitScale = 1.0") != std::string::npos);
 	std::string shrunk = factory;
 	const auto pos = shrunk.find("unitScale = 1.0");
@@ -214,7 +214,7 @@ TEST_CASE("逃生口可用（验收 5 的最小验证）：同一份 sidecar 只
 	const double escapeRadius = halfSpanOf(**r) * static_cast<double>((*r)->asset.unitScale);
 
 	// 出厂（1.0）那一侧的同一算式：
-	const auto r0 = loadAssetProfile("assets/bistro_exterior.rgl.lua");
+	const auto r0 = loadAssetProfile("assets/bistro_exterior.kdx.lua");
 	REQUIRE(r0.has_value());
 	REQUIRE(r0->has_value());
 	const double factoryRadius = halfSpanOf(**r0) * static_cast<double>((*r0)->asset.unitScale);
@@ -242,11 +242,11 @@ TEST_CASE("尺度正锚②：自交地板族 = 0.1 m、近平面下限 = 0.043R�
 	// 判据形态 = 源树锚：shader 常量没有 C++ 符号可链，只能读源文本；读不到 = 红（不许静默）。
 	struct Site { const char* file; const char* name; };
 	const Site sites[] = {
-		{"rgl/shaders/rtgi_probe.comp.slang",      "kProbeTMin"},
-		{"rgl/shaders/rtgi_probe_grid.comp.slang", "kGridTMin"},
-		{"rgl/shaders/restir_init.comp.slang",     "kTraceTMin"},
-		{"rgl/shaders/restir_resolve.comp.slang",  "kNeeTMin"},
-		{"rgl/shaders/restir_resolve.comp.slang",  "kFinalVisTMin"},
+		{"kdx/shaders/rtgi_probe.comp.slang",      "kProbeTMin"},
+		{"kdx/shaders/rtgi_probe_grid.comp.slang", "kGridTMin"},
+		{"kdx/shaders/restir_init.comp.slang",     "kTraceTMin"},
+		{"kdx/shaders/restir_resolve.comp.slang",  "kNeeTMin"},
+		{"kdx/shaders/restir_resolve.comp.slang",  "kFinalVisTMin"},
 	};
 	for (const auto& s : sites) {
 		const std::string text = readRepoFile(s.file);
@@ -261,8 +261,8 @@ TEST_CASE("尺度正锚②：自交地板族 = 0.1 m、近平面下限 = 0.043R�
 	}
 	// 近平面下限：场景半径比例，bistro 上 = 5 m。写死 5.0 会让小场景 near>far；
 	// 写回 0.05 会让深度精度掉 100 倍（实测交付面 dcr −88%）。
-	const std::string ecs = readRepoFile("rgl/frame/ecs_impl.cppm");
+	const std::string ecs = readRepoFile("kdx/frame/ecs_impl.cppm");
 	CHECK(ecs.find("kNearFloorRadii = 0.043f") != std::string::npos);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -1,7 +1,7 @@
 // gi_gt_probe_direct.cpp —— bistro **同探针 direct 两档**：文件解析 + 逐对统计 + 打印 + J1/J2。
 // 体探针档（per-probe-*）与**表面探针档**（per-surface-probe-total）共用同一套
 // `GiGtPair*` 统计与 `probeBothAlive` 阳性锚点——「同一把尺子」不是注释，是这两个符号本身。
-// 缝与读数边界 → gi_gt_probe_direct.h；落盘格式的唯一出处 = rgl/rt_gt_probe_math.cppm（引擎写侧）。
+// 缝与读数边界 → gi_gt_probe_direct.h；落盘格式的唯一出处 = kdx/rt_gt_probe_math.cppm（引擎写侧）。
 //
 // 这里只做四件事：
 //  ① 头守卫（magic/version/计数互推/长度）——坏头/截断**抛**，不进统计；
@@ -12,7 +12,7 @@
 //  ④ J2 阳性锚点（direct 与 GT SH9 都有空间变化、可比 ≥ 90%）。
 //
 // 🔴 配对只由 (probe, normal) 的下标算术决定：第 j 行配 `rtgiL1Normals()[j]`——两侧（引擎上传
-// 的 g_normals 与本层的法向集）都吃 rlbase `rtgi_l1_normals`，行序契约因此是**同一份数据**，
+// 的 g_normals 与本层的法向集）都吃 kdxbase `rtgi_l1_normals`，行序契约因此是**同一份数据**，
 // 不是"两份实现看起来一样"。
 #include "gi_gt_probe_direct.h"
 
@@ -25,7 +25,7 @@
 #include <cstring>
 #include <stdexcept>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 bool finite3(const double v[3])
@@ -106,8 +106,8 @@ GiGtProbeFile parseGiGtProbeFile(std::span<const uint8_t> bytes)
         std::to_string(bytes.size()) + " B");
     GiGtProbeFile file;
     if (std::memcmp(bytes.data(), kGiGtProbeFileMagic.data(), kGiGtProbeFileMagic.size()) != 0)
-        throw std::runtime_error("gi-gt[probe]: 文件头坏了——magic 不是 \"RGLGTP1\"（读错文件？"
-            "引擎写侧 = rgl/rt_gt_probe_math.cppm）");
+        throw std::runtime_error("gi-gt[probe]: 文件头坏了——magic 不是 \"KDXGTP1\"（读错文件？"
+            "引擎写侧 = kdx/rt_gt_probe_math.cppm）");
     file.probeCount = probeReadAt<uint32_t>(bytes, 12);
     file.normalCount = probeReadAt<uint32_t>(bytes, 16);
     file.floatsPerPair = probeReadAt<uint32_t>(bytes, 20);
@@ -272,7 +272,7 @@ std::vector<Verdict> judgeGiGtProbe(const GiGtProbeArm& arm)
 {
     std::vector<Verdict> vs;
     vs.push_back(verdictFor("gi-gt-probe-inputs", arm.j1Ok,
-        arm.j1Ok ? "direct 头（RGLGTP1/version/normalCount=10/floatsPerPair=6/长度互推）/ "
+        arm.j1Ok ? "direct 头（KDXGTP1/version/normalCount=10/floatsPerPair=6/长度互推）/ "
                    "probeCount = cells 探针数 = 配置 res 乘积 / 格点 1e-5 / payload 有限且非负"
                  : arm.j1Why));
     vs.push_back(verdictFor("gi-gt-probe-both-alive", arm.j2Ok,
@@ -285,4 +285,4 @@ std::vector<Verdict> judgeGiGtProbe(const GiGtProbeArm& arm)
     return vs;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

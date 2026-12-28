@@ -49,7 +49,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
@@ -132,7 +132,7 @@ bool grabAfter(const std::string& text, const std::string& needle, uint64_t& int
 }
 
 /// 从引擎 stdout 日志里取**最后一条**探针汇总行（重试/多跑都在同一份日志里追加）。
-/// 行格式的唯一出处 = rgl/rtgi_probe_impl.cppm 的 logProbeSummary（改那边先看这里）。
+/// 行格式的唯一出处 = kdx/rtgi_probe_impl.cppm 的 logProbeSummary（改那边先看这里）。
 ProbeSummary parseProbeSummary(const std::string& logPath)
 {
     std::ifstream in(logPath, std::ios::binary);
@@ -165,7 +165,7 @@ std::string stageRtgiProfile(const std::string& configDir)
     // 展开口径 = `pathUnderProjectRoot`（唯一实现住 `engine.cpp`，契约 → `imgqa.h`）；这里原先
     // 只判 `starts_with('/')`，Windows 盘符/UNC 会被错拼到工程根下。
     const fs::path src(pathUnderProjectRoot(configDir));
-    const fs::path dst = fs::path(buildRglDir()) / "imgqa_rtgi_hits_profile";
+    const fs::path dst = fs::path(buildKdxDir()) / "imgqa_rtgi_hits_profile";
     std::error_code ec;
     fs::remove_all(dst, ec);
     fs::create_directories(dst);
@@ -488,7 +488,7 @@ int cmdRtgiHits(const std::string& configDir)
     }
 
     // ② 起跑前删掉四件探针产物（陈旧文件能长得和新鲜的一模一样——删除是唯一可靠证据）。
-    const fs::path run = buildRglDir();
+    const fs::path run = buildKdxDir();
     std::error_code ec;
     for (const char* name : {kRaysName, kHitsName, kInstancePpmName, kDistancePpmName})
         fs::remove(run / name, ec);
@@ -527,4 +527,4 @@ int cmdRtgiHits(const std::string& configDir)
     return cmdRtgiHitsFull(configDir, facts, summary, rays, hits, hitsBytes, geom);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

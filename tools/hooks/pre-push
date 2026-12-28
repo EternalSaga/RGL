@@ -12,7 +12,7 @@
 钩子的**响应时间决定它能活多久**：慢到让人难受，所有人学会 `--no-verify`，护栏就死了
 （这类工具最常见的死法）。所以射程刻意窄：
 
-- 构建只到 `--target rgl_tests`（= `just test` 自己的第一行），**不碰 rgl 可执行 / imgqa /
+- 构建只到 `--target kdx_tests`（= `just test` 自己的第一行），**不碰 kdx 可执行 / imgqa /
   fsr_smoke**，更不碰 `just build` 的全量；
 - 跑的是 `--test-suite-exclude=gpu` 的无设备子集（无 GPU、无窗口、毫秒级）；
 - 真设备那 38 例（`TEST_SUITE("gpu")`）留给 `just test-all` / `just smoke`，**不进钩子**。
@@ -28,7 +28,7 @@
 | 测试目标编译不过 | **构建红**，不是用例红 → 看它贴出的 ninja 输出 |
 | 用例红 | 用例红 → 贴 doctest 的失败段 |
 
-「测试二进制过期」**不是**错误状态：钩子每次都先构建 `rgl_tests`，过期就重建
+「测试二进制过期」**不是**错误状态：钩子每次都先构建 `kdx_tests`，过期就重建
 （modules 环境下"改了没重建照样全绿"那个坑，正是靠这一步挡掉的）。
 
 ## 逃生门
@@ -53,8 +53,8 @@ import time
 from pathlib import Path
 
 IS_WIN = os.name == "nt"
-TEST_TARGET = "rgl_tests"
-TEST_BIN = "rgl_tests.exe" if IS_WIN else "rgl_tests"
+TEST_TARGET = "kdx_tests"
+TEST_BIN = "kdx_tests.exe" if IS_WIN else "kdx_tests"
 TEST_TIMEOUT_S = 600          # 与 tests/CMakeLists.txt 的 CTest TIMEOUT 同量级（无设备子集实测量级 ~1s）
 TAIL_LINES = 40               # 兜底回吐的行数（digest 抓不到东西时才用；再多就没人读了）
 DOCTEST_SEP = re.compile(r"={15,}\n")
@@ -213,7 +213,7 @@ def _chain(root: Path, argv: list[str], stdin_data: bytes) -> int:
 
 
 _BIG_LFS_BYTES = 50 * 1024 * 1024
-_BIG_LFS_ACK = "RGL_PUSH_ALLOW_BIG_LFS"
+_BIG_LFS_ACK = "KDX_PUSH_ALLOW_BIG_LFS"
 
 
 def _lfs_guard(root: Path, stdin_data: bytes) -> None:
@@ -221,7 +221,7 @@ def _lfs_guard(root: Path, stdin_data: bytes) -> None:
 
     为什么拦而不是警告（项目哲学第 4 条：让错的东西编不过 > 让错的东西被看见）：26.2 的
     bistro_exterior.glb 五枚版本 = 2.25GB，每一枚当年都"看见了"。逃生门是**定向**的
-    （`RGL_PUSH_ALLOW_BIG_LFS=1 git push`），比 `--no-verify` 好——后者把回归网一起拆了。
+    （`KDX_PUSH_ALLOW_BIG_LFS=1 git push`），比 `--no-verify` 好——后者把回归网一起拆了。
 
     口径：只算 stdin ref 行里 `远端..本地` 差分新增的 LFS 指针（pointer 文本里的 size）；
     新分支（远端 OID 全零）无差分基准，跳过并在 stderr 说明——宁可漏报新分支，不在

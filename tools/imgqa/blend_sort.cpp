@@ -2,7 +2,7 @@
 //
 // ── 这台仪器防的是哪一类错 ─────────────────────────────────────────────────────
 // 透明混合没有深度排序，正确性**全靠绘制次序**。引擎的次序来自
-// `rgl/render_list_impl.cppm` 的 `stable_sort(a.distanceSq > b.distanceSq)`（远先画），
+// `kdx/render_list_impl.cppm` 的 `stable_sort(a.distanceSq > b.distanceSq)`（远先画），
 // 而排序代理是 entity 世界矩阵的平移列（旧 float 派生字段 `world` 的 [3] 已随债-219 删除），
 // 不是几何中心。把那个 `>` 写成
 // `<`、或代理键退化成几何中心、或分桶时漏掉一层——四种错法在交付图上都是"有两层玻璃，
@@ -52,7 +52,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
@@ -62,9 +62,9 @@ using Vec3d = std::array<double, 3>;
 constexpr const char* kConfigDir = "qa/configs/blend_sort";
 constexpr const char* kGlbStem = "blend_sort";
 /// 副本目录（**不改仓库里的冻结目录**，同 `probe.cpp` 的 stageProbeProfile 那条线）。
-constexpr const char* kProfileDir = "build/rgl/imgqa_blend_sort_profile";
+constexpr const char* kProfileDir = "build/kdx/imgqa_blend_sort_profile";
 /// 出图名（`POST /shot` 的请求字段）：用专用文件名，免得和手工 `just shot --name blend_sort`
-/// 的产物互串。基准 = 引擎 CWD（build/rgl），见 `Engine::shotTo`。
+/// 的产物互串。基准 = 引擎 CWD（build/kdx），见 `Engine::shotTo`。
 constexpr const char* kShotFile = "screenshots/imgqa_blend_sort.png";
 /// 采集帧号（量具的一部分，原冻结配置里的 `delay_frames` 同值；口径见 `ShotOnce::frame`）。
 constexpr int32_t kShotFrame = 8;
@@ -89,7 +89,7 @@ std::string vecText(const Vec3d& v)
 
 // ── 采集形态：整目录复制（一个键都不改，RPC 形态由 `runEngineOnce` 铺在副本上）────
 
-/// 把冻结目录整份复制到 build/rgl 下。
+/// 把冻结目录整份复制到 build/kdx 下。
 /// 为什么还要复制：`runEngineOnce` 会在**副本**上打开 `diagnostics.rpc`/`rpc_port`，
 /// 而仓库里的冻结目录一个键不碰（它是冻结的已知量集合，改了就没有"冻结"这回事）。
 std::string stageBlendSortProfile()
@@ -173,11 +173,11 @@ BlendPiece readPiece(const json& p)
  */
 BlendTarget loadBlendTarget()
 {
-    const fs::path dir = fs::path(projectRoot()) / "build/rgl/models";
+    const fs::path dir = fs::path(projectRoot()) / "build/kdx/models";
     const fs::path glb = dir / (std::string(kGlbStem) + ".glb");
     const fs::path manifestPath = dir / (std::string(kGlbStem) + ".manifest.json");
     const std::string gen
-        = "python3 tools/qa_scenes.py --out build/rgl/models --only blend_sort";
+        = "python3 tools/qa_scenes.py --out build/kdx/models --only blend_sort";
     if (!fs::exists(glb))
         throw std::runtime_error("测试输入不存在: " + glb.string() + "\n  生成：" + gen
             + "（缺输入必须 FAIL，不许 SKIP——跳过等于判据在「什么都没测」的状态下报绿）");
@@ -272,7 +272,7 @@ void requireCameraAgreement(const BlendCamera& declared)
  */
 cv::Mat captureBlendSort(const std::string& profileDir)
 {
-    const std::string png = projectRoot() + "/build/rgl/" + kShotFile;
+    const std::string png = projectRoot() + "/build/kdx/" + kShotFile;
     std::error_code ec;
     fs::remove(png, ec);
     runEngineOnce(profileDir, ShotOnce{.file = kShotFile, .frame = kShotFrame});
@@ -411,4 +411,4 @@ int cmdBlendSort()
     return ok ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -14,14 +14,14 @@ module;
 module rpc_host:impl;
 
 import rpc_host;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
-import rlstd;
-import rllogger;
+import kdxstd;
+import kdxlogger;
 import rpc_api;             // 宿主↔插件窄 ABI 契约
 import debug_rpc;           // RpcRequest / RpcReply / RpcResponder / RpcProvider
 import debug_rpc_payload;   // rpcReject / rpcQuitReplyJson（运输层统一错误体与 /quit 回包）
 import rpc_schema_generated;  // 每端点超时档 + 路由身份（routeId 从插件注册闭包带下来）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 using PluginEntryFn = RpcPluginEntry;
@@ -406,7 +406,7 @@ bool RpcHost::start(std::string bindHost, int port, std::string_view pluginPath,
 		p->library.close();
 		return false;
 	}
-	if (auto* logger = RLLogger::getInstance()) {
+	if (auto* logger = KDXLogger::getInstance()) {
 		if (isNonLoopback(bindHost))
 			logger->warn("rpc: 绑定非 loopback 地址 {}（调试面无鉴权，只应在可信网络使用）",
 				bindHost);
@@ -448,7 +448,7 @@ void RpcHost::stop() {
 		p->started = false;
 		p->stopping = false;
 	}
-	if (auto* logger = RLLogger::getInstance())
+	if (auto* logger = KDXLogger::getInstance())
 		logger->info("rpc: 已停机（在途请求全部 503）");
 }
 
@@ -476,4 +476,4 @@ void RpcHost::poll() {
 	}
 }
 
-}  // namespace RGL
+}  // namespace Knodax

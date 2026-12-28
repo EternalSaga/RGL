@@ -26,7 +26,7 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 定点短格式（同 diff_struct / diff_block 的读数格式：进台账与肉眼都读这一份）。
@@ -152,4 +152,4 @@ int cmdMeanDiff(const std::string& aPath, const std::string& bPath, double core,
     return 0;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

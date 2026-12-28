@@ -6,7 +6,7 @@
 // 为什么单立这台仪器（P1-F1 色调映射标定）：交付面亮度分布此前只有两条来源——
 // `tools/smoke.py` 的 p50/p95/纯白/纯黑（判据用，但只有两个分位），与资产侧
 // `previews/stats.json`（Cycles 参考图，含 p05/p99/mean/clip/dark）。要拿同一把尺子
-// 同时量 RGL 与参考图、比较不同曲线/曝光档的**暗部与高光尾部**，就需要一个任意 PNG 的
+// 同时量 Knodax 与参考图、比较不同曲线/曝光档的**暗部与高光尾部**，就需要一个任意 PNG 的
 // 全分布读数。口径刻意与 `tools/regress.py` 的 `luma_percentiles` / `clamp_stats`
 // **逐式相同**（见下），这样新读数与既有冒烟数字可直接对账。
 //
@@ -19,7 +19,7 @@
 #include <stdexcept>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 交付面亮度分布读数（**Rec.709 亮度，sRGB 字节域，不做反伽马**）。
 /// 字段名对齐资产侧 `village_fantasy/previews/stats.json`（p05/p50/p95/p99/mean/
@@ -100,4 +100,4 @@ inline LumaStats computeLumaStats(const unsigned char* rgb, std::size_t pixelCou
     return st;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -10,7 +10,7 @@
 #include <iterator>
 #include <stdexcept>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::string readTextFile(const std::filesystem::path& p, const char* errorPrefix)
 {
@@ -38,4 +38,4 @@ void writeTextFile(const std::filesystem::path& p, std::string_view text,
     out << text;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

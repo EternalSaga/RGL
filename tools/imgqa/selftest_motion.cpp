@@ -32,7 +32,7 @@
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 namespace {
 
@@ -187,7 +187,7 @@ void checkYawHomographyClosedForm(Checker& c)
 // ── 批 13.14a：带 pitch 的解析 yaw 重映射（temporal_yaw_remap）────────────────
 //
 // 金标准 = **显式构造两帧相机基**（yaw 与 yaw+δ 各建一次，经世界系回投）。基的三列
-// **逐字照抄** `rgl/camera.cppm` 的 `cameraRight/Up/Forward`（见 `engineBasis`），
+// **逐字照抄** `kdx/camera.cppm` 的 `cameraRight/Up/Forward`（见 `engineBasis`），
 // 与被测实现（合并成 `R_x(p)·R_y(−δ)·R_x(−p)` 一步）之间**没有任何可共享的中间约定**。
 // 两者的公共假设只剩「yaw 会消掉」——那正是本判据要验的命题，所以这个对照**是独立的**。
 //
@@ -213,7 +213,7 @@ void checkYawHomographyClosedForm(Checker& c)
 // | `Ksi` 主点 y 符号写反（推导时差点写错的那一位） | ② δ=0 恒等 720px ＋ ① 730.9px ＋ ③b ＋ maxShiftPx |
 //
 // ⚠ 变异 2 的第一版写成把 `rotX` 整个删掉，拿到的是 `-Werror=unused-parameter` **编译红**
-//   而不是判据红（skill `rgl-test-discipline` 记的那条坑）。改成 `pitchRad * 0.0`
+//   而不是判据红（skill `kdx-test-discipline` 记的那条坑）。改成 `pitchRad * 0.0`
 //   保留参数使用，才拿到真正的判据红。
 // ⚠ 变异 3 那一行**在修正前也存在**（当时读数 54.93px），却仍然没拦住这个错——因为它
 //   只说「与金标准不符」，而金标准与实现共享同一个反了的约定。⟹ 入账时把「变红」与
@@ -229,7 +229,7 @@ struct YawRemapFixture {
     inline static const double kPts[5][2] = { { 0, 0 }, { 640, 360 }, { 1279, 719 },
         { 100, 700 }, { 1200, 20 } };
 
-    /// 引擎相机基：三列**逐字照抄** `rgl/camera.cppm` 的 `cameraRight/Up/Forward`。
+    /// 引擎相机基：三列**逐字照抄** `kdx/camera.cppm` 的 `cameraRight/Up/Forward`。
     /// ⚠ 金标准必须用这个而不是 `rotY(yaw)·rotX(pitch)`——后者的第三列是 `−fwd`
     ///   （z 轴朝后），拿它配 `u = cx + c[0]/c[2]·f` 会把 yaw 符号静默反掉。金标准若与
     ///   被测实现**共用同一个朝后的基**，对拍再准也测不出符号（首轮 2.3e-13px 全绿的真相）。
@@ -449,4 +449,4 @@ void testSmearPhiChain(Checker& c)
     checkRegionsAll(c);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

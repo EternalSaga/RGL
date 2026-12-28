@@ -17,7 +17,7 @@
 namespace fs = std::filesystem;
 using nlohmann::json;
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::string Verdict::line() const
 {
@@ -340,7 +340,7 @@ constexpr std::array<AntiPatternInfo, 8> kAntiAll = {{
             "（变化像素**占比** + 幅度分层 + 闭式 ρ*）= `temporal-residual-*` 家族，也是唯一抓到"
             "批 13.10/13.11「静止机位仍闪」根因的判据。**登记反模式必须写明被否的是算子还是激励**"
             "——作用域写宽一格，防腐条款就连带冻掉后来真正需要的激励"
-            "（同纪律见 skill `rgl-test-discipline` §负知识的作用域）。",
+            "（同纪律见 skill `kdx-test-discipline` §负知识的作用域）。",
             "被否的是「屏幕空间 L1 总量」这个**算子**，**静止机位 + jitter 这个激励没有被否**：它是 `temporal-residual-*` 家族的地基，也是唯一抓到批 13.10/13.11「静止机位仍闪」根因的判据；抑制比换了算子后重立为 `temporal-suppression-sqrtN`。"},
 }};
 }  // namespace
@@ -545,4 +545,4 @@ int noteLastCall(const std::string& text)
     return 0;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -1,23 +1,23 @@
 # vfx_demo —— VFX 粒子的 P1 真机验收场景
 
 固定机位 headless 场景，给 `fireball` / `ice_spike` 出关键帧截图。触发 = 环境变量
-`RGL_VFX_PROBE=<效果 id>`（P1 QA 探针，读点 `rgl/app/main_vfx.cppm`；P3 由 play_script 的
+`KDX_VFX_PROBE=<效果 id>`（P1 QA 探针，读点 `kdx/app/main_vfx.cppm`；P3 由 play_script 的
 `play_vfx` 取代）。无 env = 空场景（只画地面与参考物）。
 
 ## 跑法
 
 `just shot`（tools/smoke.py）会在 staging 副本里自动把 `headless` 改成 true 并打开 RPC，
-`--config-base` 把本目录（含 `data/vfx/`）整个拷进 `build/rgl/.smoke/`，所以效果数据从
-`configDir()/data/vfx/<id>.rgl.lua` 正常加载。
+`--config-base` 把本目录（含 `data/vfx/`）整个拷进 `build/kdx/.smoke/`，所以效果数据从
+`configDir()/data/vfx/<id>.kdx.lua` 正常加载。
 
 ```sh
 # 本机三卡轮换：不加 VK_DRIVER_FILES 时打分器今天选 RTX 5090；下面钉 Arc Pro B50。
 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/intel_icd.x86_64.json \
-  RGL_VFX_PROBE=fireball just shot --config-base qa/configs/vfx_demo \
+  KDX_VFX_PROBE=fireball just shot --config-base qa/configs/vfx_demo \
   --name vfx_fireball_f36 --start-frame 36
 
 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/intel_icd.x86_64.json \
-  RGL_VFX_PROBE=ice_spike just shot --config-base qa/configs/vfx_demo \
+  KDX_VFX_PROBE=ice_spike just shot --config-base qa/configs/vfx_demo \
   --name vfx_ice_f30 --start-frame 30
 ```
 
@@ -45,5 +45,5 @@ VK_DRIVER_FILES=/usr/share/vulkan/icd.d/intel_icd.x86_64.json \
 `runtime.lua`（`vfx.enabled = true`、headless 1280×720、湿面关）· `scene.lua`（暗背景 +
 地面 + 两枚参考物）· `camera.lua` · `shadow.lua`（关）· `sim.lua`（60 Hz 确定性）·
 `diagnostics.lua`（全关，RPC 由 smoke 打开）· `render_graph.lua`（空 = 内建图）·
-`log_level.json` / `shaderRefLogLevel.json` · `data/vfx/{fireball,ice_spike}.rgl.lua`
+`log_level.json` / `shaderRefLogLevel.json` · `data/vfx/{fireball,ice_spike}.kdx.lua`
 （`tests/fixtures/vfx/` 的真导出产物副本）。

@@ -4,14 +4,14 @@
 // 下的 SPIR-V？rtgi_plan.md §8 拍板⑤ 把 ray_query 定为三形式统一原语，整个阶梯 1→3→2 全压在
 // 这一条上——编不出来就不是"换个写法"的问题，是路线要重开。
 //
-// 2026-10-27 实测结论：**能**。用 `SLANG_FLAGS`（cmake/RglSlang.cmake 唯一声明点）原样编译通过，
+// 2026-10-27 实测结论：**能**。用 `SLANG_FLAGS`（cmake/KdxSlang.cmake 唯一声明点）原样编译通过，
 // 产物含 `OpCapability RayQueryKHR` + `OpExtension "SPV_KHR_ray_query"`，且
 // `RaytracingAccelerationStructure` 落成 `OpTypeAccelerationStructureKHR` 的 UniformConstant，
 // 带常规 `Binding/DescriptorSet` 装饰 ⟹ 与本项目 shader-object + descriptor heap 的
 // 「set → heap 偏移」映射同形（env_prefilter 的 binding 0/1/2 就是这么接的），**不需要新绑定模型**。
 //
 // ⚠ 本文件刻意不用 `[[vk::binding]]`：探针只验前端与后端能不能过，不验绑定形态。
-//   真正接线时按 rgl-shader-contract 的契约走（schema 登记 + 生成物），不在探针里抄配方。
+//   真正接线时按 kdx-shader-contract 的契约走（schema 登记 + 生成物），不在探针里抄配方。
 
 RaytracingAccelerationStructure g_tlas;
 RWStructuredBuffer<uint> g_out;

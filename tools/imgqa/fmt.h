@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_FMT_H
-#define RGL_IMGQA_FMT_H
+#ifndef KDX_IMGQA_FMT_H
+#define KDX_IMGQA_FMT_H
 // fmt.h —— double → 读数文案的**格式化单点**（实现 = `fmt.cpp`）。只用 `<string>` + `<cstdio>`：
 // 不碰 OpenCV、不碰磁盘、不碰引擎，所以纯判据层与 selftest 都能吃它。
 //
@@ -37,7 +37,7 @@
 // 而"两种机制在极端值上是否逐字节相同"是要实测才能写的结论。
 #include <string>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// `snprintf("%.2f", v)`。
 [[nodiscard]] std::string fx2(double v);
@@ -53,6 +53,6 @@ namespace RGL::imgqa {
 /// `dbNum` / `mdNum` / `dsNum` 一致；反过来传会把精度当值打出来，而两个都是 int 编译器不报）。
 [[nodiscard]] std::string fixedN(double v, int precision);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 
 #endif

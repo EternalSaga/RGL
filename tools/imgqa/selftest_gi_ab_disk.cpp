@@ -32,7 +32,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace fs = std::filesystem;
 
 namespace {
@@ -315,4 +315,4 @@ void checkGiAbDiskAll(Checker& c)
     checkGiAbConfigSemantics(c);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

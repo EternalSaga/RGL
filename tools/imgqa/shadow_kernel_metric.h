@@ -20,7 +20,7 @@
 #include <limits>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 「取不到」的表示。⚠ 必须是 NaN 不能是 0：0 = 「影缘无限硬」，而缺陷态（影根本没画出来）
 /// 想伪装成的恰恰是它。打印层把 NaN 打成 `—`（见仪器侧 `fixed2`）。
@@ -97,4 +97,4 @@ std::vector<ShadowScanSample> scanShadowProfile(const cv::Mat& refLuma, const cv
 // 剖面 → 读数的三个算子（shadowCrossing / shadowPenumbraWidth / shadowUmbraFraction）
 // 声明在 `imgqa.h`（selftest 直接吃它们，本头不重复声明）。
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

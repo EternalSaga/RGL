@@ -9,7 +9,7 @@
 //     **1.0022（比参照还"好"）**——粗簇轮廓比原始几何略胖，把丢掉的影子补回来还倒赚。
 // **根因是参照本身也是渲染。** 本仪器把真值换成算术：qa_scenes.py 的 `shadow_edge_rig`
 // 靶里，高度 H 的竖直挡板其远侧影边落在世界 u = 板远侧面 + |SHADOW_OFF|·H
-// （SHADOW_OFF = (SUN.x/−SUN.y, SUN.z/−SUN.y)，SUN = assets/bistro_exterior.rgl.lua 的 scene.light.direction）。
+// （SHADOW_OFF = (SUN.x/−SUN.y, SUN.z/−SUN.y)，SUN = assets/bistro_exterior.kdx.lua 的 scene.light.direction）。
 // 读数 = cov 沿世界扫描线的 50% 过零点（线性插值）〔🔴 此句为立项原文，「50% 绝对」已被
 // E1 修正为**自身过渡中点（相对阈值）**——真值定义不变，变的只是影边在 cov 上的取点法〕；
 // 误差 = 实测 − 真值（世界 mm）。
@@ -130,7 +130,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
@@ -175,7 +175,7 @@ void requireArmEcho(const EdgeArm& a, const std::string& logText)
     const std::string want = "shadow: mode=" + a.wantMode;
     if (logText.find(want) == std::string::npos)
         throw std::runtime_error("臂 " + a.name + " 的引擎回显里没有 `" + want
-            + "` ⟹ shadow.lua 覆写没生效（静默换臂），全部读数作废，见 build/rgl/imgqa_run.log");
+            + "` ⟹ shadow.lua 覆写没生效（静默换臂），全部读数作废，见 build/kdx/imgqa_run.log");
     const std::string forceNeedle = "csm.force_cascade=";
     if (a.force < 0) {
         if (logText.find(forceNeedle) != std::string::npos)
@@ -187,7 +187,7 @@ void requireArmEcho(const EdgeArm& a, const std::string& logText)
         if (logText.find(e) == std::string::npos)
             throw std::runtime_error("臂 " + a.name + " 的引擎回显里没有 `" + e
                 + "` ⟹ csm.force_cascade 覆写打偏（钉错了级或没生效），交叉核对的级归属不可信，"
-                  "见 build/rgl/imgqa_run.log");
+                  "见 build/kdx/imgqa_run.log");
     }
     if (!a.overrideLod)
         return;  // 覆盖度分母臂：mode=none 下 D 不被消费，没有 shadow_lod 证据可查
@@ -196,11 +196,11 @@ void requireArmEcho(const EdgeArm& a, const std::string& logText)
         if (logText.find(e) == std::string::npos)
             throw std::runtime_error("臂 " + a.name + " 的引擎回显里没有 `" + e
                 + "` ⟹ meshlet.shadow_lod 没生效为 " + std::to_string(a.lod)
-                + "（拼错键 / 簇路径没生效 / 选级表全零任一），见 build/rgl/imgqa_run.log");
+                + "（拼错键 / 簇路径没生效 / 选级表全零任一），见 build/kdx/imgqa_run.log");
     } else if (logText.find("min(D=") != std::string::npos) {
         throw std::runtime_error("臂 " + a.name + "（D=-1）的引擎回显里**出现了** `min(D=`"
             " ⟹ shadow_lod 没被写成 -1（覆写打偏或被后面的门盖掉），「LOD 关」名不副实，见 "
-              "build/rgl/imgqa_run.log");
+              "build/kdx/imgqa_run.log");
     }
 }
 
@@ -234,7 +234,7 @@ cv::Mat captureArm(const EdgeArm& a, const EdgeTarget& target, const std::string
     const std::string logText = readEngineLog();
     requireClusterPathLive("shadow-edge-ruler", a.name, logText);  // 🔴 闸门 1
     requireArmEcho(a, logText);
-    const std::string png = projectRoot() + "/build/rgl/" + o.shotFile;
+    const std::string png = projectRoot() + "/build/kdx/" + o.shotFile;
     if (!fs::exists(png))
         throw std::runtime_error("臂 " + a.name + " 没出图: " + png);
     return readPngBgr(png);
@@ -580,7 +580,7 @@ bool plateMeasurableInCascade(const EdgeCascadeModel& m, double depth, int c)
 
 int cmdShadowEdgeRuler()
 {
-    const std::string profile = projectRoot() + "/build/rgl/imgqa_shadow_edge_ruler_profile";
+    const std::string profile = projectRoot() + "/build/kdx/imgqa_shadow_edge_ruler_profile";
     std::printf("shadow-edge-ruler —— 影边世界位置**绝对尺**：真值 = 闭式算术（竖直板远侧影边"
                 " = 板远侧面 + |SHADOW_OFF|·H），不是参照渲染\n");
     std::printf("  靶 = models/%s.glb（tools/qa_scenes.py）；配置 = 交付配置仓库 configs/"
@@ -650,4 +650,4 @@ int cmdShadowEdgeRuler()
     return 0;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

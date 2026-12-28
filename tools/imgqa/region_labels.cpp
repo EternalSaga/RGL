@@ -20,7 +20,7 @@
 
 #include <nlohmann/json.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 using nlohmann::json;
@@ -187,7 +187,7 @@ ScanTotals writeLabels(const cv::Mat& ids, const std::vector<uint16_t>& oidLabel
 /// 逐区域「本帧哪个材质占了多少像素」的账（按 oid 汇总后折到材质名；越界 id 记
 /// `unnamed#<oid>`，与 `material_attribution.cpp` 同一个表示）。
 /// 每个区域一份，含 `other` ——「这个区域里是谁在占面积」必须有落盘的载体，否则每批都要
-/// 再写一遍解码 object_id 的 /tmp 脚本（skill `rgl-diag` 点名的病）。
+/// 再写一遍解码 object_id 的 /tmp 脚本（skill `kdx-diag` 点名的病）。
 std::vector<std::vector<MaterialPixels>> materialPxByRegion(
     const std::map<int32_t, int64_t>& pixelsByOid, const std::vector<GlbPrim>& prims,
     const std::vector<RegionRule>& rules, uint16_t otherId)
@@ -486,4 +486,4 @@ std::string legendJson(const Labeling& lab, const std::vector<RegionRule>& rules
     return j.dump(1);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

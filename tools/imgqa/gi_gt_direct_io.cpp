@@ -1,8 +1,8 @@
 // gi_gt_direct_io.cpp —— 直接辐照度 GT 臂的**输入布局层**实现（缝与理由 → gi_gt_direct_io.h）。
 //
 // 这一层只做「字节 → 类型化记录 + 布局守卫」，不做任何积分/可见性算术。五张表的文件名与
-// 记录尺寸的唯一出处：`rgl/rt_gt_dump.cppm`（samples / probes / sky cells / total cells）与
-// `rgl/rtgi_bake_dump.cppm`（rays）；本文件按字段偏移读，尺寸守卫在入口处逐条点名。
+// 记录尺寸的唯一出处：`kdx/rt_gt_dump.cppm`（samples / probes / sky cells / total cells）与
+// `kdx/rtgi_bake_dump.cppm`（rays）；本文件按字段偏移读，尺寸守卫在入口处逐条点名。
 #include "gi_gt_direct_io.h"
 
 #include <algorithm>
@@ -14,7 +14,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace fs = std::filesystem;
 
 namespace {
@@ -155,7 +155,7 @@ std::vector<float> parseGtCells(const std::vector<uint8_t>& bytes, uint32_t prob
 GiGtDirectTables giGtReadDirectTables(const RtgiSceneFacts& facts, uint32_t probes, uint32_t rays,
     std::span<const uint8_t> probesBytes)
 {
-    const fs::path root = fs::path(buildRglDir());
+    const fs::path root = fs::path(buildKdxDir());
     const std::vector<uint8_t> skyBytes =
         readBytes(root / "rt_gt_sky_samples.bin", "GT 天空采样表没落盘（rtgi.reference 没开？）");
     const std::vector<uint8_t> rayBytes =
@@ -183,4 +183,4 @@ GiGtDirectTables giGtReadDirectTables(const RtgiSceneFacts& facts, uint32_t prob
     return out;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

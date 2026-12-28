@@ -9,7 +9,7 @@ module;
 
 /**
  * test_fragment_bindings —— 债-185：fragment binding 接口表
- * （`rgl/generated/fragment_bindings_generated.cppm`）与它的消费点。
+ * （`kdx/generated/fragment_bindings_generated.cppm`）与它的消费点。
  *
  * ## 被测对象
  * - `resolveFragmentBinding(shader, name)`（`shader.cppm`，纯函数）与它查的那张表；
@@ -21,7 +21,7 @@ module;
  * `VUID-VkShaderCreateInfoEXT-flags-11292`（no mapping for [Set 0, Binding 6, variable
  * "normalTex"]）才炸。本文件钉的是**表的内容**与**消费点吃表**两件事。
  *
- * 期望值出处 = `rgl/shaders/rtao.frag.slang` 与它 import 的 `scene.slang` 的源码行，
+ * 期望值出处 = `kdx/shaders/rtao.frag.slang` 与它 import 的 `scene.slang` 的源码行，
  * **不抄生成物、不抄记忆**。
  *
  * ## 🔴 变异红线声明（哪个变异让我红）
@@ -29,7 +29,7 @@ module;
  *      守卫 FATAL 拦下（本文件根本跑不到）。这条红的是护栏，不是本文件。
  *   ② **shader 改 binding 号并重新 reflect** → 「阳性锚点」红（期望号来自 shader 源码，
  *      表跟着 shader 变而期望不变）。
- *   ③ **把 rtao.frag.slang 从 `cmake/RglReflection.cmake` 的 fragment 名单里摘掉** →
+ *   ③ **把 rtao.frag.slang 从 `cmake/KdxReflection.cmake` 的 fragment 名单里摘掉** →
  *      「覆盖锚点」红（shader 数 1 → 0）；产品侧同时抛「不在表里」。
  *   ④ **把 addRtaoEntry 的某条改回手抄号（`.binding = 6`）** → 「消费点吃生成物」红
  *      （数字字面量扫描 + 名字计数）。
@@ -43,12 +43,12 @@ module;
  */
 export module test_fragment_bindings;
 
-import rlstd;
+import kdxstd;
 import compute_bindings_generated;   // 与 fragment 表同 TU 共存 = 命名族不二义的判据
 import fragment_bindings_generated;  // 被测的表
 import shader;  // resolveFragmentBinding / computeShaderKey / resolveComputeBinding（纯函数）
 
-namespace RGL {
+namespace Knodax {
 
 namespace {
 
@@ -98,7 +98,7 @@ size_t countOf(const std::string& text, std::string_view needle) {
 }  // namespace
 
 TEST_CASE("阳性锚点：rtao.frag.slang 的 binding 名→号（期望值 = shader 源码逐行）") {
-	// 出处 = rgl/shaders/rtao.frag.slang:63-66：
+	// 出处 = kdx/shaders/rtao.frag.slang:63-66：
 	//   [[vk::binding(4, 0)]] Texture2D<float> depthTex;
 	//   [[vk::binding(5, 0)]] SamplerState pointSampler;
 	//   [[vk::binding(6, 0)]] Texture2D<float2> normalTex;
@@ -146,9 +146,9 @@ TEST_CASE("与 compute 表同 TU 共存不二义（命名族判据）") {
 }
 
 TEST_CASE("消费点吃生成物（源树对账）：addRtaoEntry 里没有手抄 binding 号") {
-	// RGL_MODULE_SRC_DIR = <repo>/rgl（tests/CMakeLists.txt 定义；先例 = test_env_sh_band_gain）。
+	// KDX_MODULE_SRC_DIR = <repo>/kdx（tests/CMakeLists.txt 定义；先例 = test_env_sh_band_gain）。
 	const std::string src =
-		stripComments(readText(fs::path{ RGL_MODULE_SRC_DIR } / "frame/shader_registry_fullscreen.cppm"));
+		stripComments(readText(fs::path{ KDX_MODULE_SRC_DIR } / "frame/shader_registry_fullscreen.cppm"));
 	REQUIRE(src.size() > 10000u);  // 先自证读到了整份文件（否则下面的"零命中"是假绿）
 
 	// 截 addRtaoEntry 函数体 = 签名 → 下一条顶层函数（"uint32_t ShaderRegistry::"）。
@@ -181,4 +181,4 @@ TEST_CASE("消费点吃生成物（源树对账）：addRtaoEntry 里没有手�
 	}
 }
 
-}  // namespace RGL
+}  // namespace Knodax

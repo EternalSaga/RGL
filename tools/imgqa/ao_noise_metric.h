@@ -22,7 +22,7 @@
 //
 //   ⚠ 本头**不是** ao-noise 的对外接口：命令入口 `cmdAoNoise` 声明在 `imgqa.h`（本仓惯例
 //   「实现分散、声明集中」）。这里声明的东西只给 ao_noise*.cpp 三个 TU 用，别的 TU 别接。
-//   跨 TU 的名字一律 `RGL::imgqa` 作用域（匿名 namespace 的成员跨不了 TU）；只被单个 TU 用的
+//   跨 TU 的名字一律 `Knodax::imgqa` 作用域（匿名 namespace 的成员跨不了 TU）；只被单个 TU 用的
 //   小函数仍留在各自文件里的匿名 namespace。
 //
 #include "ao_metrics.h"
@@ -37,13 +37,13 @@
 #include <utility>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 // ───────────────────── 阈值与定位（全命令唯一出处）─────────────────────
 
 inline constexpr int kAoSize[2] = {1280, 720};
 inline constexpr double kAoFovDeg = 45.0;
-/// 抖动周期（Halton(2,3)×16，= rgl/taa_jitter.cppm::kTaaJitterPeriod）。此处**不 import**
+/// 抖动周期（Halton(2,3)×16，= kdx/taa_jitter.cppm::kTaaJitterPeriod）。此处**不 import**
 /// 引擎头（imgqa 是独立二进制、刻意不链引擎），值与之一致并由④的窗口对齐检查兜底。
 inline constexpr int kJitterPeriod = 16;
 
@@ -51,8 +51,8 @@ inline constexpr int kJitterPeriod = 16;
 /// 不需要亚像素插值（插值自己会引入高频，把被测项淹掉）。
 inline constexpr double kShiftPx = 1.0;
 
-/// AO 强度滑杆的定位。真相源 = `rgl/generated/param_semantics_generated.cppm` 的
-/// `kAoStrength`（label）+ `rgl/param_pages_impl.cppm` 的 `renderPage.name`（page）。
+/// AO 强度滑杆的定位。真相源 = `kdx/generated/param_semantics_generated.cppm` 的
+/// `kAoStrength`（label）+ `kdx/param_pages_impl.cppm` 的 `renderPage.name`（page）。
 /// 写错不会静默：`/param` 对未知 label 回 404，`Engine::setParam` 抛异常。
 /// 定义在 `ao_noise.cpp`（**不在本头**：字面量留在 .cpp，文案对账只比 .cpp 就能红）。
 extern const char* const kAoPage;
@@ -219,4 +219,4 @@ void group5Grazing(const Ctx& ctx, const Collected& col, const Results& res);
 void group4Temporal(const Ctx& ctx, const Collected& col, Results& res);
 void group6Delivery(const Ctx& ctx, Results& res);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

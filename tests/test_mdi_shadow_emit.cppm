@@ -66,11 +66,11 @@ module;
  *     ← `prepareMdiShadowRows` 累加 ← flush 推第五条 CounterRecord）在单测射程外：它要 Renderer
  *     录制一帧。验收按债-113 原文走实机读数（同配置两次逐次相同 + 门关档恒 0），不硬凑假绿。
  *   · 「回落时 WARNING 出声」断言的是**形态**（segments 清空 + 逐条 draw 原样），文案归因
- *     靠人工读日志（RLLogger 是进程单例，不适合在单测里劫持）。
+ *     靠人工读日志（KDXLogger 是进程单例，不适合在单测里劫持）。
  */
 export module test_mdi_shadow_emit;
 
-import rlstd;
+import kdxstd;
 import render_list;                   // emitShadowCasters / MdiShadowEmitContext / ShadowCandidate
 import frame_draw_list;               // DrawCall / MdiShadowSegment / ShadowMeshletDrawArgs
 import scene_context;                 // ShadowVolume
@@ -79,7 +79,7 @@ import asset_table;                   // kInvalidPipelineIndex
 import mdi_rows;                      // MdiShadowRow / kMdiShadowRowStride / kMdiShadowCommandBytes
 import meshlet_cull_types_generated;  // schema 侧的三枚生成常量（桥的另一端）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 constexpr uint32_t kMdiEntry = 475;   // MDI 条目下标（假值即可，被测侧只搬运）
@@ -140,14 +140,14 @@ std::vector<ShadowCandidate> makeCands() {
 }
 
 struct MdiFixture {
-	std::vector<RGL::ShadowDrawArgs> old8;
-	std::vector<RGL::ShadowMeshletDrawArgs> meshlet12;
+	std::vector<Knodax::ShadowDrawArgs> old8;
+	std::vector<Knodax::ShadowMeshletDrawArgs> meshlet12;
 	/// N10 P3 钉段 draw 的 push（🔴 与 meshlet12 **分开两块**，同 resize-before-loop 契约）
-	std::vector<RGL::ShadowMeshletDrawArgs> pinned12;
-	std::array<std::vector<RGL::DrawCall>, kActiveShadowCascades> out{};
-	std::vector<RGL::ShadowMeshletDrawArgs> mdiPush;
-	std::vector<RGL::MdiShadowRow> rows;
-	std::vector<RGL::MdiShadowSegment> segments;
+	std::vector<Knodax::ShadowMeshletDrawArgs> pinned12;
+	std::array<std::vector<Knodax::DrawCall>, kActiveShadowCascades> out{};
+	std::vector<Knodax::ShadowMeshletDrawArgs> mdiPush;
+	std::vector<Knodax::MdiShadowRow> rows;
+	std::vector<Knodax::MdiShadowSegment> segments;
 	MdiShadowEmitContext ctx{
 		.sliceRows = 12u, .slices = 2u, .frameSlot = 1u,
 		.rows = &rows, .segments = &segments, .pushArgs = &mdiPush,
@@ -172,14 +172,14 @@ const T& peek(std::span<const std::byte> bytes) {
 }
 
 /// 本级联第一条 drawCount>1 的条目下标（nullopt = 该级联没有 MDI draw）。
-std::optional<size_t> firstMdi(const std::vector<RGL::DrawCall>& seg) {
+std::optional<size_t> firstMdi(const std::vector<Knodax::DrawCall>& seg) {
 	for (size_t i = 0; i < seg.size(); ++i)
 		if (seg[i].drawCount > 1u)
 			return i;
 	return std::nullopt;
 }
 
-uint32_t countMdi(const std::vector<RGL::DrawCall>& seg) {
+uint32_t countMdi(const std::vector<Knodax::DrawCall>& seg) {
 	uint32_t n = 0;
 	for (const auto& cd : seg)
 		if (cd.drawCount > 1u)
@@ -236,7 +236,7 @@ TEST_CASE("生效档：每级联恰一条 MDI DrawCall + 同源 pair 闭式字�
 		CHECK(call.argsOffset == expArgs[i]);   // pair.argsOffset（M3 的换位探测面）
 		CHECK(static_cast<uint64_t>(call.argsOffset)
 			== static_cast<uint64_t>(expRow[i]) * kMdiShadowRowStride);  // 同源不变量
-		const auto& push = peek<RGL::ShadowMeshletDrawArgs>(call.pushData);
+		const auto& push = peek<Knodax::ShadowMeshletDrawArgs>(call.pushData);
 		CHECK(push.objectIndex == expRow[i]);   // word0 = rowBase（M4：写 objectIndex 就红）
 		CHECK(push.cascadeIndex == c);
 		CHECK(push.clusterStart == 0u);         // reserved
@@ -250,7 +250,7 @@ TEST_CASE("生效档：每级联恰一条 MDI DrawCall + 同源 pair 闭式字�
 	CHECK(f.out[1][2].pipeline == kOldEntry);      // D 的旧 8B draw 原样
 	CHECK(f.out[1][1].drawCount == 1u);
 	CHECK(f.out[1][2].drawCount == 1u);
-	CHECK(peek<RGL::ShadowMeshletDrawArgs>(f.out[1][1].pushData).objectIndex == 3u);  // N 的槽
+	CHECK(peek<Knodax::ShadowMeshletDrawArgs>(f.out[1][1].pushData).objectIndex == 3u);  // N 的槽
 }
 
 TEST_CASE("生效档：行内容 = 构建器闭式（可见 gcX=1、不可见 0；身份字段与 word[5] 照写）") {
@@ -478,7 +478,7 @@ TEST_CASE("两帧轮转：frameSlot 0 的第二帧 pair 数字 = 闭式另一半
 		const auto idx = firstMdi(f.out[c]);
 		REQUIRE(idx.has_value());
 		CHECK(f.out[c][*idx].argsOffset == expRow[c - 1u] * kMdiShadowRowStride);
-		CHECK(peek<RGL::ShadowMeshletDrawArgs>(f.out[c][*idx].pushData).objectIndex == expRow[c - 1u]);
+		CHECK(peek<Knodax::ShadowMeshletDrawArgs>(f.out[c][*idx].pushData).objectIndex == expRow[c - 1u]);
 		CHECK(f.segments[c - 1u].loc.rowBase == expRow[c - 1u]);
 		CHECK(f.segments[c - 1u].loc.argsOffset == expRow[c - 1u] * kMdiShadowRowStride);
 		// 段的 pair 与 draw 的字段**同一次产出**：两处必须一字不差
@@ -694,4 +694,4 @@ TEST_CASE("跨帧复用：连续两帧 emit，行存储不 realloc 且第二帧�
 		CHECK(seg.rows.data() == f.rows.data() + seg.firstRow);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

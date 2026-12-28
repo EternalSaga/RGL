@@ -3,7 +3,7 @@ module;
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
 /**
- * test_param_pages —— 渲染参数页的**场景上下文可见性**（rlframe 的 param_pages + 游戏侧参数快照，纯 CPU、零设备）。
+ * test_param_pages —— 渲染参数页的**场景上下文可见性**（kdxframe 的 param_pages + 游戏侧参数快照，纯 CPU、零设备）。
  *
  * 覆盖用户 usability 裁决（2026-12-16）：
  * - 场景没有启用全局水面（WaterTuning.enabled=false）→ 不生成“水面”页/窗口；
@@ -18,14 +18,14 @@ module;
  */
 export module test_param_pages;
 
-import rlstd;
+import kdxstd;
 import param_registry;
 import param_pages;
 import scene_context;
 import runtime_config;
 import asset_table;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 bool hasPage(const std::vector<ParamPage>& pages, std::string_view name) {
@@ -224,4 +224,4 @@ TEST_CASE("param_pages：水面/材质写回只在值变化时推进 MaterialEpo
 	CHECK(f.assets.getMaterial(matId).baseColor.r == doctest::Approx(matBase.r + 0.25f));
 }
 
-}  // namespace RGL
+}  // namespace Knodax

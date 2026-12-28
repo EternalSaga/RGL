@@ -3,7 +3,7 @@ module;
 #include <filesystem>  // 临时项目目录（GMF 例外清单成员，同 test_scene_profile）
 /**
  * test_project_model —— 项目模型（project_model）与项目 CPU 健康检查
- * （project_model_health）的判据（rlgame，纯 CPU、零设备）。
+ * （project_model_health）的判据（kdxgame，纯 CPU、零设备）。
  *
  * ## 判据
  * 项目层不是「能读一个 project.lua」：它的失效形态全是**静默的半坏项目**——
@@ -29,19 +29,19 @@ module;
  */
 export module test_project_model;
 
-import rlstd;
+import kdxstd;
 import vkerror;
 import project_model;
 import project_model_health;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 一份一次性临时项目目录：每个用例唯一 tag，析构整棵删除（同 TempProfileRoot）。 */
 class TempProject {
   public:
 	explicit TempProject(std::string_view tag)
-	: root_(std::filesystem::temp_directory_path() / ("rgl_project_" + std::string(tag))) {
+	: root_(std::filesystem::temp_directory_path() / ("kdx_project_" + std::string(tag))) {
 		std::error_code ec;
 		std::filesystem::remove_all(root_, ec);
 		std::filesystem::create_directories(root_, ec);
@@ -79,7 +79,7 @@ class TempProject {
 /** 合法清单：一条场景、入口显式。 */
 constexpr const char* kValidManifest = R"lua(
 return {
-    format = "rgl.project.v1",
+    format = "kdx.project.v1",
     id = "demo",
     name = "演示项目",
     entry_scene = "main",
@@ -208,7 +208,7 @@ TEST_CASE("project_model：显式清单逐字段解析（声明序、entry_scene
 	TempProject project("manifest_valid");
 	project.write("project.lua", R"lua(
 return {
-    format = "rgl.project.v1",
+    format = "kdx.project.v1",
     id = "demo",
     name = "演示项目",
     entry_scene = "b",
@@ -222,7 +222,7 @@ return {
 	const ProjectCatalog catalog = catalogOrFail(project);
 	CHECK(catalog.hasExplicitManifest);
 	REQUIRE(catalog.manifest.has_value());
-	CHECK(catalog.manifest->format == "rgl.project.v1");
+	CHECK(catalog.manifest->format == "kdx.project.v1");
 	CHECK(catalog.manifest->id == "demo");
 	CHECK(catalog.manifest->name == "演示项目");
 	REQUIRE(catalog.manifest->entryScene.has_value());
@@ -246,7 +246,7 @@ TEST_CASE("project_model：清单缺省值（name/label/kind/默认入口）") {
 	TempProject project("manifest_defaults");
 	project.write("project.lua", R"lua(
 return {
-    format = "rgl.project.v1",
+    format = "kdx.project.v1",
     id = "demo",
     scenes = { { id = "s1" }, { id = "s2" } },
 }
@@ -267,37 +267,37 @@ return {
 // ── ③ 清单反向：未知键 / 坏 format / 重复 id / 空 id / 坏 entry / 类型错 ──────────
 TEST_CASE("project_model：清单反向用例逐条点名字段（不静默）") {
 	expectManifestError("bad_root_key", R"lua(
-return { format = "rgl.project.v1", id = "d", bogus = 1, scenes = { { id = "s" } } }
+return { format = "kdx.project.v1", id = "d", bogus = 1, scenes = { { id = "s" } } }
 )lua", "bogus");
 	expectManifestError("bad_scene_key", R"lua(
-return { format = "rgl.project.v1", id = "d", scenes = { { id = "s", icon = "x" } } }
+return { format = "kdx.project.v1", id = "d", scenes = { { id = "s", icon = "x" } } }
 )lua", "icon");
 	expectManifestError("bad_format", R"lua(
-return { format = "rgl.project.v2", id = "d", scenes = { { id = "s" } } }
-)lua", "rgl.project.v2");
+return { format = "kdx.project.v2", id = "d", scenes = { { id = "s" } } }
+)lua", "kdx.project.v2");
 	expectManifestError("missing_format", R"lua(
 return { id = "d", scenes = { { id = "s" } } }
 )lua", "format");
 	expectManifestError("dup_scene", R"lua(
-return { format = "rgl.project.v1", id = "d", scenes = { { id = "s" }, { id = "s" } } }
+return { format = "kdx.project.v1", id = "d", scenes = { { id = "s" }, { id = "s" } } }
 )lua", "重复的场景 id 's'");
 	expectManifestError("empty_scene_id", R"lua(
-return { format = "rgl.project.v1", id = "d", scenes = { { id = "" } } }
+return { format = "kdx.project.v1", id = "d", scenes = { { id = "" } } }
 )lua", "scenes[0].id");
 	expectManifestError("unsafe_scene_id", R"lua(
-return { format = "rgl.project.v1", id = "d", scenes = { { id = "../escape" } } }
+return { format = "kdx.project.v1", id = "d", scenes = { { id = "../escape" } } }
 )lua", "..");
 	expectManifestError("bad_entry", R"lua(
-return { format = "rgl.project.v1", id = "d", entry_scene = "ghost", scenes = { { id = "s" } } }
+return { format = "kdx.project.v1", id = "d", entry_scene = "ghost", scenes = { { id = "s" } } }
 )lua", "ghost");
 	expectManifestError("empty_scenes", R"lua(
-return { format = "rgl.project.v1", id = "d", scenes = {} }
+return { format = "kdx.project.v1", id = "d", scenes = {} }
 )lua", "不能为空");
 	expectManifestError("scene_not_table", R"lua(
-return { format = "rgl.project.v1", id = "d", scenes = { 5 } }
+return { format = "kdx.project.v1", id = "d", scenes = { 5 } }
 )lua", "scenes[0]");
 	expectManifestError("bad_label_type", R"lua(
-return { format = "rgl.project.v1", id = "d", scenes = { { id = "s", label = 7 } } }
+return { format = "kdx.project.v1", id = "d", scenes = { { id = "s", label = 7 } } }
 )lua", "label");
 }
 
@@ -370,7 +370,7 @@ TEST_CASE("project_model：入口优先级四条规则逐条可观测") {
 	// manifest 没写 entry：scene_profile 接手。
 	TempProject noManifestEntry("entry_priority_profile");
 	noManifestEntry.write("project.lua", R"lua(
-return { format = "rgl.project.v1", id = "d", scenes = { { id = "main" } } }
+return { format = "kdx.project.v1", id = "d", scenes = { { id = "main" } } }
 )lua");
 	noManifestEntry.write("scene.lua", "return { scene_profile = \"other\" }\n");
 	noManifestEntry.write("scenes/main.lua", "return {}\n");
@@ -413,7 +413,7 @@ TEST_CASE("project_model_health：入口场景档缺失点名 entry_scene") {
 	TempProject project("health_missing_entry");
 	project.write("project.lua", R"lua(
 return {
-    format = "rgl.project.v1", id = "d", entry_scene = "ghost",
+    format = "kdx.project.v1", id = "d", entry_scene = "ghost",
     scenes = { { id = "ghost" } },
 }
 )lua");
@@ -602,7 +602,7 @@ TEST_CASE("project_model_health：带 terrain_source 的地图经 sidecar 合并
 	project.write("maps/terrain_doc.lua", R"lua(
 return {
     cell_map_version = 3,
-    terrain_source = "terrain.rgl.lua",
+    terrain_source = "terrain.kdx.lua",
     unit_meters = 0.5,
     level_height = 0.5,
     origin_x = 0, origin_z = 0, base_y = 0,
@@ -615,7 +615,7 @@ return {
     },
 }
 )lua");
-	project.write("maps/terrain.rgl.lua", R"lua(
+	project.write("maps/terrain.kdx.lua", R"lua(
 return {
     terrain_version = 1,
     mesh = "models/terrain.glb",
@@ -637,4 +637,4 @@ return {
 	CHECK(report.issues.empty());
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -9,7 +9,7 @@
 #include "imgqa.h"
 
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 面指纹 = 「`<附件名> (`」。括号是**槽行形态**的判点：实时门关时打的
@@ -65,4 +65,4 @@ std::vector<RtgiLogNeedle> rtgiRequiredLogNeedles(const std::string& cliAttachme
     return need;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

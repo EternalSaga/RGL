@@ -146,7 +146,7 @@ class SpikeApp : public wxApp
         std::signal(SIGABRT, &SpikeApp::OnFatalSignal);
         std::signal(SIGBUS, &SpikeApp::OnFatalSignal);
 
-        m_frame = new wxFrame(nullptr, wxID_ANY, wxString::FromUTF8("RGL spike — wx + Vulkan 视口"),
+        m_frame = new wxFrame(nullptr, wxID_ANY, wxString::FromUTF8("Knodax spike — wx + Vulkan 视口"),
                               wxDefaultPosition, wxSize(g_cfg.clientW + 16, g_cfg.clientH + 48));
         m_frame->SetClientSize(g_cfg.clientW, g_cfg.clientH);
 

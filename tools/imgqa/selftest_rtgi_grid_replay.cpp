@@ -27,7 +27,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// ④ 与 ④a 共用的射线集：每探针 raysHigh 条，方向只由 i 决定（与探针号无关 ⟹ 两探针同分布）。
@@ -496,4 +496,4 @@ void testRtgiGridInject(Checker& c)
         rtgiGridTightTol(raysHigh * 4, maxL) > tol, std::to_string(tol));
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

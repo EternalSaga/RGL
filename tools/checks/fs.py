@@ -30,9 +30,9 @@ def rel_posix(path: Path) -> str:
     return path.resolve().relative_to(Path(ROOT).resolve()).as_posix()
 
 
-def rgl_cppm_files() -> list[str]:
-    """rgl/ 下全部 .cppm（含 rlvk，排除 generated/），仓库相对 POSIX 路径。"""
-    base = Path(ROOT) / "rgl"
+def kdx_cppm_files() -> list[str]:
+    """kdx/ 下全部 .cppm（含 kdxvk，排除 generated/），仓库相对 POSIX 路径。"""
+    base = Path(ROOT) / "kdx"
     out = [
         rel_posix(p)
         for p in base.rglob("*.cppm")
@@ -41,9 +41,9 @@ def rgl_cppm_files() -> list[str]:
     return sorted(out)
 
 
-def rgl_tree_files(*suffixes: str) -> list[str]:
-    """rgl/ 下给定后缀的文件（排除 generated/），仓库相对 POSIX 路径（排序）。"""
-    base = Path(ROOT) / "rgl"
+def kdx_tree_files(*suffixes: str) -> list[str]:
+    """kdx/ 下给定后缀的文件（排除 generated/），仓库相对 POSIX 路径（排序）。"""
+    base = Path(ROOT) / "kdx"
     out = [
         rel_posix(p)
         for p in base.rglob("*")
@@ -85,7 +85,7 @@ def doc_pointer_files() -> list[str]:
     """文档指针扫描面：白名单目录 × 白名单后缀 + 散文件（排除生成物/依赖/日志/文献）。
 
     与 docs_markdown_files 的区别：那条只扫 docs 的 .md，本条要覆盖**代码注释里
-    的文档指针**（rgl/*.cppm、tests/、tools/、configs/*.lua 都写着 `docs/….md`）。
+    的文档指针**（kdx/*.cppm、tests/、tools/、configs/*.lua 都写着 `docs/….md`）。
     """
     out = []
     for d in DOC_POINTER_DIRS:

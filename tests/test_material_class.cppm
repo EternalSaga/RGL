@@ -2,12 +2,12 @@ module;
 #include <doctest/doctest.h>
 export module test_material_class;
 
-import rlstd;
+import kdxstd;
 import render_mode;
 import material_lobes;
 import scene_forward_types_generated;
 
-using namespace RGL;
+using namespace Knodax;
 
 // 唯一数值渲染模式通道（RenderMode）+ 派生投影（MaterialClass / SurfaceModel）的纯函数判据。
 // 旧的 classFromStyle（按风格键/材质名子串猜类别）已删除；字符串只在 renderModeName/FromName

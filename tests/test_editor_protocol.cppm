@@ -4,7 +4,7 @@ module;
 export module test_editor_protocol;
 
 /**
- * wx ↔ 内核协议契约（被测 = rgl/game/editor/editor_protocol.cppm + _impl.cppm，纯 CPU）。
+ * wx ↔ 内核协议契约（被测 = kdx/game/editor/editor_protocol.cppm + _impl.cppm，纯 CPU）。
  *
  * 设计稿 = docs/控制入口与编辑器协议_设计.md §4.2（四条车道）/ §4.3（帧边界）/ §4.4（失败与校验）：
  * 意图 LWW、命令有序 FIFO 且满即拒、观测整快照且 revision 单调、稳定 asset id、拒绝可归因。
@@ -29,14 +29,14 @@ export module test_editor_protocol;
  *  P-M17 submitSceneActivation 丢掉 spawn 载荷或重号        → 机位往返/请求号用例红
  */
 
-import rlstd;
+import kdxstd;
 import control_dispatch;
 import editor_protocol;
 import mesh_cell_map;  // CellMapStyle（P4 SetStyle 载荷）
 import mode_stack;  // ShellModeCommand（外壳模式命令队列的元素）
 import runtime_scene;  // SceneCommand / SceneSpawnPoint / SceneHostSnapshot（运行期换场车道）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 constexpr std::array<EditorCommandKind, 10> kAllCommands{{
@@ -349,14 +349,14 @@ TEST_CASE("editor_protocol：面板请求形状是契约（wx 来源 / Editor ow
 }
 
 TEST_CASE("editor_protocol：wx 面板只 import 协议，不碰 EditorUiLink（源树判据）") {
-	const std::string source = readSource(std::string(RGL_MODULE_SRC_DIR) + "/game/editor/editor_cell_panel.cppm");
+	const std::string source = readSource(std::string(KDX_MODULE_SRC_DIR) + "/game/editor/editor_cell_panel.cppm");
 	REQUIRE_FALSE(source.empty());  // 阳性锚点：真的读到了那份文件
 	const std::string code = stripComments(source);
 	CHECK(code.find("import editor_protocol;") != std::string::npos);
 	// 反向：面板不许再认识内部状态面（import 或直接用都算；注释不算）
 	CHECK(code.find("editor_ui_link") == std::string::npos);
 	CHECK(code.find("EditorUiLink") == std::string::npos);
-	const std::string styleSource = readSource(std::string(RGL_MODULE_SRC_DIR)
+	const std::string styleSource = readSource(std::string(KDX_MODULE_SRC_DIR)
 		+ "/game/editor/editor_cell_style_panel.cppm");
 	REQUIRE_FALSE(styleSource.empty());
 	const std::string styleCode = stripComments(styleSource);
@@ -698,4 +698,4 @@ TEST_CASE("editor_protocol：新载荷命令（脚本/Portal/Link/摄像机/场�
 	CHECK(protocol.observation().sceneEntities[0].yawDeg == 90.0);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

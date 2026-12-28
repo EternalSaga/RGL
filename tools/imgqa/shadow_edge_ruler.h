@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_SHADOW_EDGE_RULER_H
-#define RGL_IMGQA_SHADOW_EDGE_RULER_H
+#ifndef KDX_IMGQA_SHADOW_EDGE_RULER_H
+#define KDX_IMGQA_SHADOW_EDGE_RULER_H
 // shadow-edge-ruler 仪器内部头 —— 量具常数 + 读数类型 + 判决线声明的唯一出处；
 // 全部论证（两台参照渲染仪器的两次翻车 / 为什么真值必须是算术 / 机位为什么在下游）
 // 住 `shadow_edge_ruler.cpp` 头注释，本文件不重述。
@@ -19,7 +19,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 // ── 量具常数（改动 = 改判据；每条阈值的出处 = tools/imgqa/data/judgments.lua 的容差理由）────
 /// 采集尺寸（= 靶 manifest 的 captureSize；不一致 = 抛，生成器的取景 assert 按它算）。
@@ -149,5 +149,5 @@ void printCascadeAgreementInfo(const EdgeReadout& r);
 [[nodiscard]] std::string edgeMm(double v);    ///< "−12.345"；NaN → "—"
 [[nodiscard]] std::string edgePct(double v);   ///< "1.23%"；NaN → "—"
 
-}  // namespace RGL::imgqa
-#endif  // RGL_IMGQA_SHADOW_EDGE_RULER_H
+}  // namespace Knodax::imgqa
+#endif  // KDX_IMGQA_SHADOW_EDGE_RULER_H

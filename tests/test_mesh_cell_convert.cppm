@@ -5,7 +5,7 @@ module;
 #include <glm/gtc/constants.hpp>
 #include <cmath>
 /**
- * test_mesh_cell_convert —— 场景实体 → Placement 纯换算的机器判据（rlgame，零设备）。
+ * test_mesh_cell_convert —— 场景实体 → Placement 纯换算的机器判据（kdxgame，零设备）。
  *
  * 变异红线：
  *  M1 分解 yaw 符号写反（atan2(+col0.z, col0.x)）→ 90° 朝向用例红（yaw 变 270°）；
@@ -17,12 +17,12 @@ module;
  */
 export module test_mesh_cell_convert;
 
-import rlstd;
+import kdxstd;
 import mesh_cell_map;
 import mesh_cell_apply;
 import mesh_cell_convert;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 constexpr uint32_t kW = 32;
@@ -199,4 +199,4 @@ TEST_CASE("mesh_cell_convert：整组同 asset 成功计划，id 留给调用方
 	CHECK_FALSE(overlap);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

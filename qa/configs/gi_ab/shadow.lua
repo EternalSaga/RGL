@@ -1,6 +1,6 @@
 -- configs/shadow.lua — 阴影路线选择与逐档调参（批 N6a，定案 = docs/shadow_routes_plan.md §2）
 -- 全字段可选：缺文件/缺段/缺键 = 回落代码默认（= 本文件写着的这套值 = 交付形态，
--- 解析器 = rgl/shadow_config.cppm，回显见启动日志 "shadow: mode=... izb.on=..."）。
+-- 解析器 = kdx/shadow_config.cppm，回显见启动日志 "shadow: mode=... izb.on=..."）。
 --
 -- 为什么 izb 是**正交布尔**而不是 mode 枚举的第五值（shadow_routes_plan.md §2 红线 1）：
 -- 「IZB 近场细影 + 远场软影」混接（evssm_plan.md 11.6e）要求两者共存 ⟹ 枚举管**软影滤波轴**
@@ -11,7 +11,7 @@
 -- ⚠ 旧键（shadow_pass / shadow_pcss / shadow_evssm / pcss_* / izb_*）已从 diagnostics.lua
 -- 删除且**出现即启动失败**（红线 2：不静默映射；fail-fast 永久保留）。N6b 起本文件是阴影
 -- 门的**唯一**真相源：DiagnosticsConfig 的九个旧字段已删除，六处消费点一律经
--- shadowConfig() + shadowFormPlan()（形态决策表的唯一实现体在 rgl/shadow_config_impl.cppm，
+-- shadowConfig() + shadowFormPlan()（形态决策表的唯一实现体在 kdx/shadow_config_impl.cppm，
 -- 本文件不抄映射——红线 4）。
 return {
     -- 软影滤波轴（四值互斥；未知值 = 启动失败并列出合法值，不静默回落——"你以为在测
@@ -48,7 +48,7 @@ return {
     -- 三档都要画图集，所以三档都吃这里的键；mode = "none" 时段必空 = gate_lint 的 inertNote）。
     -- 批 N6a 的定案形状里这里是预留空块（"暂无调参键"），本批填入第一枚键；顺带旧注释里
     -- 「写了不认识的子键不报错也不生效」那句不再成立——csm 现在有 `csm.` 点分回显成员，
-    -- 未知键护栏会对它下钻一层并 warn（判据 → rgl/shadow_config_impl.cppm declaresNestedKeys）。
+    -- 未知键护栏会对它下钻一层并 warn（判据 → kdx/shadow_config_impl.cppm declaresNestedKeys）。
     --   slope_bias = 硬件**斜率深度偏置**（slope-scaled depth bias）。单位 = Vulkan 的
     --     depthBiasSlopeFactor（**无量纲斜率系数**，不是深度值也不是纹素数）：光栅阶段给每个
     --     片元的深度加 offset = m·dZ/dpixel，深度测试与写入都用加完之后的值。clamp [0, 64]
@@ -70,9 +70,9 @@ return {
     -- ⟹ **本键的收益区间与它的真影子损失区间重合**：任何非零值都会把某个量级的真实遮挡带整条
     -- 抹光（0.00 = 抹光，不是变淡），而稳定性收益只有 17%（0→8）——拿 17% 换掉一档真实遮挡不
     -- 划算。🔴 护栏 = `imgqa shadow-grain` J1 就是守这张表的，把本值调大它**立刻红**并点名
-    -- 被抹光的那条缝；改本值前先跑它。逐字段语义与接线史 → rgl/shadow_config.cppm 的
+    -- 被抹光的那条缝；改本值前先跑它。逐字段语义与接线史 → kdx/shadow_config.cppm 的
     -- ShadowCsmTuning；⚠ 接线坑（vkCmdSetDepthBias 的形参顺序把 slope 送进过 clamp 位）
-    -- → rgl/shader.cppm applyDynamicState 的 setDepthBias 注释。
+    -- → kdx/shader.cppm applyDynamicState 的 setDepthBias 注释。
     --   force_cascade = **强制选级诊断键**（不是画质旋钮！）。-1 = 关（出厂，逐位不变）；
     --     0..3 = 把**全场景**钉到该级采样。clamp [-1, 7] 防手滑（上限 7 与 slope_bias 的 64
     --     同性质：只是"手滑多写一个 0"的闸门，不代表 7 处有语义；真射程 = 生效级数，判据在
@@ -100,7 +100,7 @@ return {
     --    「单纹素深度比较」= CSM 去掉 PCF（实测太阳角敏感度恰好 0.000%）。
     -- ⚠ 16 = 实测**唯一贴上 CSM 形态**的点（带核比 1.000、每影像素深度 50 vs CSM 52 LSB）。
     --    核宽是「覆盖 ↔ 不透明度」的单调权衡，不是越宽越好：foot=32 覆盖率比涨到 .845 但黑度比
-    --    掉到 .608 = 把影冲淡。**改这个数前先看 rgl/shaders/shadow.slang STEP 2.5 的权衡表**。
+    --    掉到 .608 = 把影冲淡。**改这个数前先看 kdx/shaders/shadow.slang STEP 2.5 的权衡表**。
     -- ⚠ 曾有第二键 coherence_texels（跨断崖抽点一致性闸门），实测**净负作用**（foot=32 时
     --    覆盖率比 0.845→0.526：被剔的抽点恰是能提供遮挡的那些）已删。归因 →
     --    docs/shadow_routes_plan.md §4.2。

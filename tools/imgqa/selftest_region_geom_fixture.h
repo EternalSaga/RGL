@@ -31,7 +31,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 自检用的「不可判」标记（与被测层的 `quiet_NaN()` 同一形态；两枚 TU 各自 `const double kNaN`
 /// 引它，避免同值常数写两遍而其中一处悄悄换成 signaling NaN）。
@@ -111,4 +111,4 @@ inline cv::Mat mask4x4ByQuarters(const std::array<int, 4>& quarters)
     return mask;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

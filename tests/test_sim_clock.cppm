@@ -1,7 +1,7 @@
 module;
 #include <doctest/doctest.h>
 /**
- * test_sim_clock —— 每帧调度器（rgl/base/sim_clock.cppm）的**无设备判据**。
+ * test_sim_clock —— 每帧调度器（kdx/base/sim_clock.cppm）的**无设备判据**。
  *
  * ## 期望值出处（独立于被测实现）
  *
@@ -20,11 +20,11 @@ module;
  */
 export module test_sim_clock;
 
-import rlstd;
+import kdxstd;
 import sim_config;   // SimTuning / SimMode
 import sim_clock;    // SimClockState / SimControl / SimStepPlan / advanceSim
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 显式构造（SimTuning 无成员初始化器 = 不许漏填）；每个用例自己写全四字段。 */
@@ -171,4 +171,4 @@ TEST_CASE("sim_clock：stepIndex 单调、u64、跨帧累加（含 2^32 以上�
 	CHECK(state.stepIndex == big + 1u);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

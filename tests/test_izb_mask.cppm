@@ -70,12 +70,12 @@ module;
 
 export module test_izb_mask;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import test_device_primitives;
 import test_support;
 
-namespace RGL::testing::izbmask {
+namespace Knodax::testing::izbmask {
 
 using testing::gpu::Fixture;
 
@@ -243,15 +243,15 @@ float fragDepthAt(const Tri& t, const glm::vec2& c) {
 
 }  // namespace
 
-}  // namespace RGL::testing::izbmask
+}  // namespace Knodax::testing::izbmask
 
 TEST_SUITE("gpu") {
 
-using RGL::testing::gpu::makeImage;
-using RGL::testing::izbmask::kTriCount;
+using Knodax::testing::gpu::makeImage;
+using Knodax::testing::izbmask::kTriCount;
 
 TEST_CASE("izb_1d：光空间保守光栅 × IZB 走链 mask（OVER/DISABLED 双跑对拍）") {
-    using namespace RGL::testing::izbmask;
+    using namespace Knodax::testing::izbmask;
     const Fixture fx;
 
     // ── 相机与光（与 1c 完全同口径：eye 水平、光正上方方向光）──────────────
@@ -415,9 +415,9 @@ TEST_CASE("izb_1d：光空间保守光栅 × IZB 走链 mask（OVER/DISABLED 双
     plci.pSetLayouts = &*dsLayout;
     const vk::raii::PipelineLayout pipeLayout(fx.device(), plci);
 
-    const auto modCreate = makeModule(fx, RGL_TEST_SHADER_DIR "/izb_create.comp.spv");
-    const auto modMaskMesh = makeModule(fx, RGL_TEST_SHADER_DIR "/izb_mask.mesh.spv");
-    const auto modMaskFrag = makeModule(fx, RGL_TEST_SHADER_DIR "/izb_mask.frag.spv");
+    const auto modCreate = makeModule(fx, KDX_TEST_SHADER_DIR "/izb_create.comp.spv");
+    const auto modMaskMesh = makeModule(fx, KDX_TEST_SHADER_DIR "/izb_mask.mesh.spv");
+    const auto modMaskFrag = makeModule(fx, KDX_TEST_SHADER_DIR "/izb_mask.frag.spv");
     const vk::raii::Pipeline pipeCreate([&] {
         vk::PipelineShaderStageCreateInfo st{};
         st.stage = vk::ShaderStageFlagBits::eCompute;

@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_GRID_SAMPLE_H
-#define RGL_IMGQA_GRID_SAMPLE_H
+#ifndef KDX_IMGQA_GRID_SAMPLE_H
+#define KDX_IMGQA_GRID_SAMPLE_H
 // grid_sample.h —— 探针网格上的**中性采样骨架**（三线性寻址 + octahedral 编解码 + 网格收窄）。
 //
 // ## 为什么单独一层（这里就是那条缝）
@@ -22,7 +22,7 @@
 
 #include <cstdint>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 探针网格（从 `RtgiGridParams` 收窄；AABB 是**绝对层**，与落盘的 probes.bin 同源）。
 struct ProbeGrid {
@@ -60,6 +60,6 @@ struct TrilinearWeights {
 /// 角点 = clamp(i0 + {0,1}, 0, res−1)。探针在格单元中心，越界按 clamp 落到边界节点。
 [[nodiscard]] TrilinearWeights trilinearAt(const double p[3], const ProbeGrid& grid);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 
-#endif  // RGL_IMGQA_GRID_SAMPLE_H
+#endif  // KDX_IMGQA_GRID_SAMPLE_H

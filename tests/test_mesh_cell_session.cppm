@@ -4,7 +4,7 @@ module;
 #include <fstream>           // 保存/读回文件
 #include <initializer_list>  // modules 环境坑：initializer_list 不随 import 带进来
 /**
- * test_mesh_cell_session —— CellMap 会话层的判据（rlgame，纯 CPU）。
+ * test_mesh_cell_session —— CellMap 会话层的判据（kdxgame，纯 CPU）。
  *
  * ## 失效形态（全都不崩，只是发布/撤销悄悄错一格或错一版）
  * 撤销复用旧发布序号 ⇒ 引擎按"最大序号"把回退当过期丢弃；被拒/无变化的编辑也发布
@@ -41,7 +41,7 @@ module;
  */
 export module test_mesh_cell_session;
 
-import rlstd;
+import kdxstd;
 import mesh_cell_map;
 import mesh_cell_map_io;
 import mesh_cell_map_doc;
@@ -51,7 +51,7 @@ import mesh_cell_session;
 import editor_channel;
 import lua_config;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 constexpr uint8_t kLevelBit = static_cast<uint8_t>(CellChannel::Level);
@@ -114,7 +114,7 @@ void checkRoundTrip(const DocSnapshot& snapshot, const CellMap& doc) {
 class TempDir {
   public:
 	explicit TempDir(std::string_view tag)
-	: path_(std::filesystem::temp_directory_path() / ("rgl_session_" + std::string(tag))) {
+	: path_(std::filesystem::temp_directory_path() / ("kdx_session_" + std::string(tag))) {
 		std::error_code ec;
 		std::filesystem::remove_all(path_, ec);
 		std::filesystem::create_directories(path_, ec);
@@ -675,4 +675,4 @@ TEST_CASE("mesh_cell_session：addLink/removeLink 的 undo/redo/dirty 与重复�
 	CHECK(session.doc().links.size() == 1u);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

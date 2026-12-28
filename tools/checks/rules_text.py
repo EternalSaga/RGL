@@ -1,7 +1,7 @@
 """纯文本样式规则：模块结构解析 + 分层/模块优先 + modern C++ + 旧式 Vulkan API 名单
 （主进程直读源码，不走 libclang）。
 
-- text_checks：A3 分层零 entt + 点名禁止 import 边 + 模块优先（rgl/ 禁 .h/.hpp/.hh、
+- text_checks：A3 分层零 entt + 点名禁止 import 边 + 模块优先（kdx/ 禁 .h/.hpp/.hh、
   .cpp 白名单、禁内部头 #include "）+ GMF STL 白名单 + 模块结构四条
 - modern_cpp_checks / forbidden_vulkan_checks /
   agents_doc_index_checks / agents_index_status_checks / doc_pointer_checks：见各自
@@ -71,8 +71,8 @@ from config import (ALLOWED_CPP, AGENTS_DOC_INDEX_SECTION, AGENTS_FILE,
                     STL_GMF_EXCEPTIONS,
                     STL_HEADERS, USING_NAMESPACE_EXEMPT, VULKAN_HPP_INCLUDE_FILES,
                     ZERO_ENTT_MODULES)
-from fs import (docs_markdown_files, doc_pointer_files, rgl_cppm_files,
-                rgl_tree_files, read_text, rel_posix)
+from fs import (docs_markdown_files, doc_pointer_files, kdx_cppm_files,
+                kdx_tree_files, read_text, rel_posix)
 from models import Warning
 
 MODULE_LINE_RE = re.compile(r"^\s*(?:export\s+)?module\s*([\w:]+)?\s*;")
@@ -142,7 +142,7 @@ def is_internal_header(rel: str, inc: str) -> bool:
     for cand in (base / inc, Path(ROOT) / inc):
         p = cand.resolve()
         if p.is_file() and p.is_relative_to(root):
-            # C ABI 边界头（rgl_basisu_bridge 那份）不是"模块间的内部头"：它跨的是**编译标准**
+            # C ABI 边界头（kdx_basisu_bridge 那份）不是"模块间的内部头"：它跨的是**编译标准**
             # 的边界（C++17 库 ↔ C++23 模块），import 表达不了这件事。逐文件名精确匹配，
             # 理由 → config.C_ABI_BRIDGE_HEADERS。
             if p.name in C_ABI_BRIDGE_HEADERS:
@@ -155,7 +155,7 @@ def text_checks() -> list[Warning]:
     """A3 分层依赖 + B1 模块优先 + B2 GMF STL 白名单 + 模块结构四条。"""
     warnings: list[Warning] = []
     mods: dict[str, tuple[str, dict[str, int], list[tuple[str, int, str]]]] = {}
-    for rel in rgl_cppm_files():
+    for rel in kdx_cppm_files():
         src = read_text(Path(ROOT) / rel)
         if src is None:
             continue
@@ -174,8 +174,8 @@ def text_checks() -> list[Warning]:
             elif (delim == "<" and "/" not in inc
                   and inc in STL_HEADERS and inc not in STL_GMF_EXCEPTIONS):
                 warnings.append(Warning(rel, i,
-                    f"GMF #include <{inc}>——STL 走 import rlstd"
-                    f"（例外仅 ranges/filesystem/chrono；rlstd 缺名则补入 rlstd.cppm）"))
+                    f"GMF #include <{inc}>——STL 走 import kdxstd"
+                    f"（例外仅 ranges/filesystem/chrono；kdxstd 缺名则补入 kdxstd.cppm）"))
         # 模块结构：GMF 外 include + partition 四条（见 docs/风格检查规则.md §1）
         warnings.extend(_module_structure_checks(
             rel, name, imps, scan.post_incs, scan.module_line, scan.is_partition, src))
@@ -185,19 +185,19 @@ def text_checks() -> list[Warning]:
             if "ecs" in imps:
                 warnings.append(Warning(rel, imps["ecs"],
                     f"模块 '{name}' import ecs——底层渲染层不得依赖 ECS"
-                    f"（entity/component/system 归场景层，分层判据见 rgl/CMakeLists.txt 六份清单）"))
+                    f"（entity/component/system 归场景层，分层判据见 kdx/CMakeLists.txt 六份清单）"))
             for inc, i, _ in gmf_incs:
                 if inc.startswith("entt/"):
                     warnings.append(Warning(rel, i,
                         f"模块 '{name}' GMF #include <{inc}>"
-                        f"——底层渲染层零 entt（分层判据见 rgl/CMakeLists.txt 六份清单）"))
+                        f"——底层渲染层零 entt（分层判据见 kdx/CMakeLists.txt 六份清单）"))
         for target in sorted(FORBIDDEN_EDGES.get(name, ())):
             if target in imps:
                 warnings.append(Warning(rel, imps[target],
                     f"模块 '{name}' import '{target}'——禁止依赖边"
                     f"（见 AGENTS.md 构造依赖图原则）"))
-    # B1：rgl/ 下 .h/.hpp/.hh/.cpp 文件
-    for rel in rgl_tree_files(".h", ".hpp", ".hh", ".cpp"):
+    # B1：kdx/ 下 .h/.hpp/.hh/.cpp 文件
+    for rel in kdx_tree_files(".h", ".hpp", ".hh", ".cpp"):
         fn = Path(rel).name
         if fn in C_ABI_BRIDGE_HEADERS:
             continue  # C ABI 边界头（跨 C++ 标准边界的第三方 glue），理由 → config 该常量处
@@ -211,7 +211,7 @@ def text_checks() -> list[Warning]:
     return warnings
 
 
-# ─── 编辑器 UI 归位（2026-12-16）：rgl/app 零 ImGui；裸 ImGui 仅 allowed in editor::imgui/hud::imgui ──
+# ─── 编辑器 UI 归位（2026-12-16）：kdx/app 零 ImGui；裸 ImGui 仅 allowed in editor::imgui/hud::imgui ──
 _APP_IMGUI_INCLUDE_RE = re.compile(r"^\s*#\s*include\s*[<\"][^>\"]*imgui[^>\"]*[>\"]", re.M)
 _APP_IMGUI_IMPORT_RE = re.compile(r"^\s*import\s+imgui(?:\s*:|::|\s*;)", re.M)
 _APP_IMGUI_CODE_RE = re.compile(
@@ -237,42 +237,42 @@ def _scan_app_imgui(files: dict[str, str]) -> list[Warning]:
 # 自检锚点：(名字, {路径: 源码}, 是否必须报)。第一条 = 阳性对照，后两条 = 合规阴性。
 _APP_IMGUI_ANCHORS: tuple[tuple[str, dict[str, str], bool], ...] = (
     ("违规样本：#include <imgui.h> 必须报（阳性对照）",
-     {"rgl/app/probe.cppm": "module;\n#include <imgui.h>\nexport module probe;\nvoid f() {}\n"},
+     {"kdx/app/probe.cppm": "module;\n#include <imgui.h>\nexport module probe;\nvoid f() {}\n"},
      True),
     ("违规样本：ImGui::GetIO() 必须报",
-     {"rgl/app/probe.cppm": "module;\nexport module probe;\nvoid f() { ImGui::GetIO(); }\n"},
+     {"kdx/app/probe.cppm": "module;\nexport module probe;\nvoid f() { ImGui::GetIO(); }\n"},
      True),
     ("合规样本：wx/SDL 与 editor::imgui 包装引用不报",
-     {"rgl/app/probe.cppm": "module;\nexport module probe;\nimport editor_imgui;\n"
+     {"kdx/app/probe.cppm": "module;\nexport module probe;\nimport editor_imgui;\n"
                             "void f(editor::imgui::Layer& layer) { layer.setCustomDraw({}); }\n"},
      False),
     ("合规样本：注释里的 ImGui 字样不报（剥注释生效）",
-     {"rgl/app/probe.cppm": "module;\nexport module probe;\n// #include <imgui.h>\n"
+     {"kdx/app/probe.cppm": "module;\nexport module probe;\n// #include <imgui.h>\n"
                             "/* ImGui::GetIO() */\nvoid f() {}\n"},
      False),
 )
 
 
 def app_no_imgui_checks() -> list[Warning]:
-    """债-226 护栏：`rgl/app` 不许 include/使用 ImGui（规则自检 + 实际扫描）。"""
+    """债-226 护栏：`kdx/app` 不许 include/使用 ImGui（规则自检 + 实际扫描）。"""
     out: list[Warning] = []
     # 先自检规则本体：阳性样本必须红、阴性样本必须绿；自检失败 = 规则不可信。
     for name, files, want in _APP_IMGUI_ANCHORS:
         hits = _scan_app_imgui(files)
         if want and not hits:
             out.append(Warning("tools/checks/config.py", 0,
-                f"rgl/app 零 ImGui 规则自检失败：「{name}」没报——规则失效", "error"))
+                f"kdx/app 零 ImGui 规则自检失败：「{name}」没报——规则失效", "error"))
         if not want and hits:
             out.append(Warning("tools/checks/config.py", 0,
-                f"rgl/app 零 ImGui 规则自检失败：「{name}」误报——规则误伤合规代码", "error"))
-    # 实际扫描 rgl/app 全部 .cppm（读失败静默跳过是 fs.read_text 口径；扫描面为空要出声）。
+                f"kdx/app 零 ImGui 规则自检失败：「{name}」误报——规则误伤合规代码", "error"))
+    # 实际扫描 kdx/app 全部 .cppm（读失败静默跳过是 fs.read_text 口径；扫描面为空要出声）。
     prefix = APP_IMGUI_SCAN_DIR.rstrip("/") + "/"
-    paths = [rel for rel in rgl_tree_files(".cppm") if rel.startswith(prefix)]
+    paths = [rel for rel in kdx_tree_files(".cppm") if rel.startswith(prefix)]
     APP_IMGUI_SCAN_NOTES.clear()
     APP_IMGUI_SCAN_NOTES["文件"] = len(paths)
     if not paths:
         out.append(Warning("tools/checks/config.py", 0,
-            f"rgl/app 零 ImGui 检查**未执行**：{APP_IMGUI_SCAN_DIR} 下扫不到 .cppm"
+            f"kdx/app 零 ImGui 检查**未执行**：{APP_IMGUI_SCAN_DIR} 下扫不到 .cppm"
             "（规则静默失效，别把 0 警告读成干净）", "error"))
         return out
     files: dict[str, str] = {}
@@ -295,7 +295,7 @@ def app_no_imgui_readout() -> str:
 
 
 # ─── ImGui 命名空间即依赖判据（2026-12-16 用户裁决）：所有编辑器 UI 归 game/editor；
-# 裸用 `ImGui::` / imgui 头只允许出现在 `RGL::editor::imgui`（未来 `RGL::hud::imgui`）包装里。 ──
+# 裸用 `ImGui::` / imgui 头只允许出现在 `Knodax::editor::imgui`（未来 `Knodax::hud::imgui`）包装里。 ──
 _IMGUI_INCLUDE_RE = _APP_IMGUI_INCLUDE_RE
 _IMGUI_IMPORT_RE = _APP_IMGUI_IMPORT_RE
 _IMGUI_CODE_RE = re.compile(
@@ -311,13 +311,13 @@ def _imgui_wrapper_allowed(rel: str, code: str) -> bool:
     scan = parse_module_file(code)
     module = (scan.name or "").split(":", 1)[0]
     if module == "editor_imgui":
-        return rel.startswith("rgl/game/editor/") and (
-            "namespace RGL::editor::imgui" in code
-            or re.search(r"namespace\s+RGL\s*::\s*editor\s*::\s*imgui", code) is not None)
+        return rel.startswith("kdx/game/editor/") and (
+            "namespace Knodax::editor::imgui" in code
+            or re.search(r"namespace\s+Knodax\s*::\s*editor\s*::\s*imgui", code) is not None)
     if module == "hud_imgui":
-        return rel.startswith("rgl/game/") and (
-            "namespace RGL::hud::imgui" in code
-            or re.search(r"namespace\s+RGL\s*::\s*hud\s*::\s*imgui", code) is not None)
+        return rel.startswith("kdx/game/") and (
+            "namespace Knodax::hud::imgui" in code
+            or re.search(r"namespace\s+Knodax\s*::\s*hud\s*::\s*imgui", code) is not None)
     return False
 
 
@@ -342,29 +342,29 @@ def _scan_imgui_namespace(files: dict[str, str]) -> list[Warning]:
 
 IMGUI_ANCHORS: tuple[tuple[str, dict[str, str], bool], ...] = (
     ("违规样本：kernel 文件 #include <imgui.h> 必须报",
-     {"rgl/frame/probe.cppm": "module;\n#include <imgui.h>\nexport module probe;\n"
-                              "namespace RGL { void f() {} }\n"},
+     {"kdx/frame/probe.cppm": "module;\n#include <imgui.h>\nexport module probe;\n"
+                              "namespace Knodax { void f() {} }\n"},
      True),
     ("违规样本：非包装模块裸用 ImGui:: 必须报",
-     {"rgl/app/probe.cppm": "export module probe;\nnamespace RGL { void f() { ImGui::NewFrame(); } }\n"},
+     {"kdx/app/probe.cppm": "export module probe;\nnamespace Knodax { void f() { ImGui::NewFrame(); } }\n"},
      True),
     ("合规样本：editor_imgui 模块 + editor::imgui 命名空间不报",
-     {"rgl/game/editor/editor_imgui_probe.cppm":
+     {"kdx/game/editor/editor_imgui_probe.cppm":
       "module;\n#include <imgui.h>\nexport module editor_imgui;\n"
-      "namespace RGL::editor::imgui { void f() { ImGui::NewFrame(); } }\n"},
+      "namespace Knodax::editor::imgui { void f() { ImGui::NewFrame(); } }\n"},
      False),
     ("合规样本：hud_imgui 模块 + hud::imgui 命名空间（未来 HUD）不报",
-     {"rgl/game/hud/hud_imgui_probe.cppm":
+     {"kdx/game/hud/hud_imgui_probe.cppm":
       "module;\n#include <imgui.h>\nexport module hud_imgui;\n"
-      "namespace RGL::hud::imgui { void f() { ImGui::NewFrame(); } }\n"},
+      "namespace Knodax::hud::imgui { void f() { ImGui::NewFrame(); } }\n"},
      False),
     ("合规样本：项目枚举名 ControlSource::ImGuiOverlay 不是裸用 ImGui 不报",
-     {"rgl/base/probe.cppm":
-      "export module probe;\nnamespace RGL { enum class ControlSource { ImGuiOverlay }; "
+     {"kdx/base/probe.cppm":
+      "export module probe;\nnamespace Knodax { enum class ControlSource { ImGuiOverlay }; "
       "const char* name() { return \"ImGuiOverlay\"; } }\n"},
      False),
     ("合规样本：注释里的 ImGui 字样不报（剥注释生效）",
-     {"rgl/frame/probe.cppm": "export module probe;\n// #include <imgui.h> ImGui::NewFrame()\n"
+     {"kdx/frame/probe.cppm": "export module probe;\n// #include <imgui.h> ImGui::NewFrame()\n"
                               "void f() {}\n"},
      False),
 )
@@ -381,12 +381,12 @@ def imgui_namespace_checks() -> list[Warning]:
         if not want and hits:
             out.append(Warning("tools/checks/config.py", 0,
                 f"ImGui 命名空间规则自检失败：「{name}」误报——规则误伤合规代码", "error"))
-    paths = rgl_cppm_files()
+    paths = kdx_cppm_files()
     IMGUI_SCAN_NOTES.clear()
     IMGUI_SCAN_NOTES["文件"] = len(paths)
     if not paths:
         out.append(Warning("tools/checks/config.py", 0,
-            "ImGui 命名空间规则**未执行**：rgl/ 下扫不到 .cppm", "error"))
+            "ImGui 命名空间规则**未执行**：kdx/ 下扫不到 .cppm", "error"))
         return out
     files: dict[str, str] = {}
     for rel in paths:
@@ -404,28 +404,28 @@ def imgui_namespace_readout() -> str:
     n = IMGUI_SCAN_NOTES.get("文件", 0)
     if not n:
         return ""
-    return f"rgl 扫描 {n} 个 .cppm / 裸 ImGui 越界 {IMGUI_SCAN_NOTES.get('命中', 0)} 条"
+    return f"kdx 扫描 {n} 个 .cppm / 裸 ImGui 越界 {IMGUI_SCAN_NOTES.get('命中', 0)} 条"
 
 
 # ─── 编辑器 UI 归位（2026-12-16）：wx 控件/头只允许住 game/editor 或 app 的 wx 外壳；
-# 内核四库（rlbase/rlgfx/rlscene/rlframe）与游戏领域层 rlgame 不许直接链接 imgui / wx。 ──
+# 内核四库（kdxbase/kdxgfx/kdxscene/kdxframe）与游戏领域层 kdxgame 不许直接链接 imgui / wx。 ──
 _WX_INCLUDE_RE = re.compile(r"^\s*#\s*include\s*[<\"](wx/[^>\"]+)[>\"]", re.M)
 _WX_SHELL_FILES = frozenset(
-    {"rgl/app/main_wx.cppm", "rgl/app/wx_input.cppm", "rgl/app/wx_ui_shot.cppm",
-     "rgl/app/wx_project_create.cppm"})
-_KERNEL_LIBS = ("rlbase", "rlgfx", "rlscene", "rlframe", "rlgame")
+    {"kdx/app/main_wx.cppm", "kdx/app/wx_input.cppm", "kdx/app/wx_ui_shot.cppm",
+     "kdx/app/wx_project_create.cppm"})
+_KERNEL_LIBS = ("kdxbase", "kdxgfx", "kdxscene", "kdxframe", "kdxgame")
 _EDITOR_UI_HOME_ANCHORS: tuple[tuple[str, dict[str, str], bool], ...] = (
     ("违规样本：内核模块 #include <wx/button.h> 必须报",
-     {"rgl/frame/probe.cppm": "module;\n#include <wx/button.h>\nexport module probe;\n"},
+     {"kdx/frame/probe.cppm": "module;\n#include <wx/button.h>\nexport module probe;\n"},
      True),
     ("违规样本：app 普通分区 #include <wx/button.h> 必须报",
-     {"rgl/app/probe.cppm": "module;\n#include <wx/button.h>\nexport module probe;\n"},
+     {"kdx/app/probe.cppm": "module;\n#include <wx/button.h>\nexport module probe;\n"},
      True),
     ("合规样本：game/editor 的 wx 面板不报",
-     {"rgl/game/editor/probe.cppm": "module;\n#include <wx/button.h>\nexport module probe;\n"},
+     {"kdx/game/editor/probe.cppm": "module;\n#include <wx/button.h>\nexport module probe;\n"},
      False),
     ("合规样本：app 的 wx 外壳 main_wx 不报",
-     {"rgl/app/main_wx.cppm": "module;\n#include <wx/frame.h>\nexport module main:wx;\n"},
+     {"kdx/app/main_wx.cppm": "module;\n#include <wx/frame.h>\nexport module main:wx;\n"},
      False),
 )
 
@@ -435,12 +435,12 @@ EDITOR_UI_HOME_SCAN_NOTES: dict[str, int] = {}
 def _scan_wx_home(files: dict[str, str]) -> list[Warning]:
     warnings: list[Warning] = []
     for rel, src in sorted(files.items()):
-        if rel.startswith("rgl/game/editor/") or rel in _WX_SHELL_FILES:
+        if rel.startswith("kdx/game/editor/") or rel in _WX_SHELL_FILES:
             continue
         for m in _WX_INCLUDE_RE.finditer(src):
             line = src[:m.start()].count("\n") + 1
             warnings.append(Warning(rel, line,
-                f"#include <{m.group(1)}>——wx 编辑器 UI 只允许住 rgl/game/editor（或 app 的 "
+                f"#include <{m.group(1)}>——wx 编辑器 UI 只允许住 kdx/game/editor（或 app 的 "
                 "wx 外壳 main_wx / wx_input）；内核四库零 wx", "error"))
     return warnings
 
@@ -457,14 +457,14 @@ def _scan_kernel_gui_links(cmake: str) -> list[Warning]:
             if idx < 0:
                 continue
             line = cmake[:m.start(2) + idx].count("\n") + 1
-            warnings.append(Warning("rgl/CMakeLists.txt", line,
-                f"内核/游戏领域库 {target} 链接了 {token}——ImGui/wx 只允许链 rleditor"
-                "（editor::imgui / game/editor 面板）或 rgl 可执行外壳", "error"))
+            warnings.append(Warning("kdx/CMakeLists.txt", line,
+                f"内核/游戏领域库 {target} 链接了 {token}——ImGui/wx 只允许链 kdxeditor"
+                "（editor::imgui / game/editor 面板）或 kdx 可执行外壳", "error"))
     return warnings
 
 
 def editor_ui_home_checks() -> list[Warning]:
-    """2026-12-16 护栏：编辑器 wx UI 归 game/editor；内核库与 rlgame 不链 imgui/wx（规则自检 + 全仓扫描）。"""
+    """2026-12-16 护栏：编辑器 wx UI 归 game/editor；内核库与 kdxgame 不链 imgui/wx（规则自检 + 全仓扫描）。"""
     out: list[Warning] = []
     for name, files, want in _EDITOR_UI_HOME_ANCHORS:
         hits = _scan_wx_home(files)
@@ -476,27 +476,27 @@ def editor_ui_home_checks() -> list[Warning]:
                 f"编辑器 UI 归位规则自检失败：「{name}」误报——规则误伤合规代码", "error"))
     # CMake 链接面规则自检（合成输入喂规则本体；真实 CMake 走同一套解析）
     bad_link = _scan_kernel_gui_links(
-        "target_link_libraries(rlframe PUBLIC rlbase)\n"
-        "target_link_libraries(rlframe PRIVATE imgui::imgui)\n")
+        "target_link_libraries(kdxframe PUBLIC kdxbase)\n"
+        "target_link_libraries(kdxframe PRIVATE imgui::imgui)\n")
     good_link = _scan_kernel_gui_links(
-        "target_link_libraries(rleditor PRIVATE imgui::imgui)\n"
-        "target_link_libraries(rgl PRIVATE wx::core wx::base)\n")
+        "target_link_libraries(kdxeditor PRIVATE imgui::imgui)\n"
+        "target_link_libraries(kdx PRIVATE wx::core wx::base)\n")
     if not bad_link or good_link:
         out.append(Warning("tools/checks/config.py", 0,
             "编辑器 UI 归位规则自检失败：内核库链接 imgui/wx 的合成样本未按预期判定", "error"))
 
-    cmake = read_text(Path(ROOT) / "rgl/CMakeLists.txt")
+    cmake = read_text(Path(ROOT) / "kdx/CMakeLists.txt")
     if cmake is None:
-        out.append(Warning("rgl/CMakeLists.txt", 0,
-            "编辑器 UI 归位检查**未执行**：读不到 rgl/CMakeLists.txt", "error"))
+        out.append(Warning("kdx/CMakeLists.txt", 0,
+            "编辑器 UI 归位检查**未执行**：读不到 kdx/CMakeLists.txt", "error"))
     else:
         out.extend(_scan_kernel_gui_links(cmake))
-    paths = rgl_cppm_files()
+    paths = kdx_cppm_files()
     EDITOR_UI_HOME_SCAN_NOTES.clear()
     EDITOR_UI_HOME_SCAN_NOTES["文件"] = len(paths)
     if not paths:
         out.append(Warning("tools/checks/config.py", 0,
-            "编辑器 UI 归位检查**未执行**：rgl/ 下扫不到 .cppm", "error"))
+            "编辑器 UI 归位检查**未执行**：kdx/ 下扫不到 .cppm", "error"))
         return out
     files: dict[str, str] = {}
     for rel in paths:
@@ -514,7 +514,7 @@ def editor_ui_home_readout() -> str:
     n = EDITOR_UI_HOME_SCAN_NOTES.get("文件", 0)
     if not n:
         return ""
-    return f"rgl 扫描 {n} 个 .cppm / wx 越界 {EDITOR_UI_HOME_SCAN_NOTES.get('命中', 0)} 条"
+    return f"kdx 扫描 {n} 个 .cppm / wx 越界 {EDITOR_UI_HOME_SCAN_NOTES.get('命中', 0)} 条"
 
 
 def _module_structure_checks(
@@ -523,15 +523,15 @@ def _module_structure_checks(
     module_line: int | None, is_partition: bool, src: str,
 ) -> list[Warning]:
     """模块结构四条（§1.1–1.4）：partition export / 主接口 import / GMF 外 include /
-    vulkan.hpp 仅 rlvk。name 形如 `foo:impl`（partition）或 `foo`（主接口）。"""
+    vulkan.hpp 仅 kdxvk。name 形如 `foo:impl`（partition）或 `foo`（主接口）。"""
     warnings: list[Warning] = []
-    # §1.4 vulkan C++ 头仅 rlvk
+    # §1.4 vulkan C++ 头仅 kdxvk
     if rel not in VULKAN_HPP_INCLUDE_FILES:
         for inc, i, _delim in post_incs:
             if inc in ("vulkan/vulkan.hpp", "vulkan/vulkan_raii.hpp"):
                 warnings.append(Warning(rel, i,
-                    f"#include <{inc}>——Vulkan C++ 头一律 import rlvk"
-                    f"（仅 rlvk.cppm 可 include hpp；C 头 vulkan.h 仍允许）"))
+                    f"#include <{inc}>——Vulkan C++ 头一律 import kdxvk"
+                    f"（仅 kdxvk.cppm 可 include hpp；C 头 vulkan.h 仍允许）"))
     # §1.3 具名模块声明之后的任何 #include（GMF 外）
     for inc, i, _delim in post_incs:
         warnings.append(Warning(rel, i,
@@ -569,7 +569,7 @@ _EXPORT_NS_RX = re.compile(r"^export namespace\s+", re.M)
 def modern_cpp_checks() -> list[Warning]:
     """§2.1–2.2：剥注释后 token 级现代 C++ 护栏 + new/delete 豁免 + namespace 豁免。"""
     warnings: list[Warning] = []
-    for rel in rgl_cppm_files():
+    for rel in kdx_cppm_files():
         if rel in EXCLUDE_FILES:
             continue
         src = read_text(Path(ROOT) / rel)
@@ -600,7 +600,7 @@ def modern_cpp_checks() -> list[Warning]:
             for m in _EXPORT_NS_RX.finditer(clean):
                 lineno = clean[:m.start()].count("\n") + 1
                 warnings.append(Warning(rel, lineno,
-                    "export namespace——仅 rlvk 的 vk re-export 豁免"))
+                    "export namespace——仅 kdxvk 的 vk re-export 豁免"))
     return warnings
 
 
@@ -639,7 +639,7 @@ def agents_doc_index_checks() -> list[Warning]:
         if not (Path(ROOT) / path).exists():
             warnings.append(Warning(AGENTS_FILE, 1,
                 f"AGENTS 本节写出的 {path} 磁盘上不存在——悬空指针（先补目的地再修指针，"
-                "见 skill rgl-doc-placement）", "error"))
+                "见 skill kdx-doc-placement）", "error"))
     return warnings
 
 
@@ -665,7 +665,7 @@ def doc_pointer_checks() -> list[Warning]:
     2. **退役**：出现 `config.RETIRED_DOC_NAMES` 里的文件名（裸名或带目录都算）。
        删文档的复发形态是"从 git 捞回来重建一份"，只查悬空查不到（文件一回来指针就"有效"了），
        故退役名单单独点名，并在消息里给出**现在的归宿**。
-    3. **反引号内的项目路径**（债-111）：`` `tools/x/` `` / `` `rgl/x.cppm` `` / `` `docs/x.md` ``
+    3. **反引号内的项目路径**（债-111）：`` `tools/x/` `` / `` `kdx/x.cppm` `` / `` `docs/x.md` ``
        这类形态磁盘上不存在。判据形态与**排除形态**见 `_bad_backtick_path`。
     4. **反引号内的命令名**（债-111）：`` `just <配方>` `` / `` `imgqa <子命令>` `` 的第二 token
        不在真相源（Justfile / imgqa 注册表）里。
@@ -685,7 +685,7 @@ def doc_pointer_checks() -> list[Warning]:
        只认仓库根起的项目目录，`/tmp/...` **结构性**不在 ③ 的扫描面里——所以「0 警告」
        与「43 条悬空」可以同时成立，这条就是补那个盲区。
        **给出路（不是只说"不许写"）**：要当证据的东西要么**进仓库**（小文本 / 读数表，
-       直接写进任务文档或台账），要么落 `~/program/rgl-artifacts/<日期>_<主题>/` 并在
+       直接写进任务文档或台账），要么落 `~/program/kdx-artifacts/<日期>_<主题>/` 并在
        文档里写**相对主题名**而不是绝对路径（绝对路径绑的是这台机器）。
 
     扫描面/排除面见 `config.DOC_POINTER_*`（tools/checks/ 自身不扫：规则必然写出被禁名）。
@@ -708,7 +708,7 @@ def doc_pointer_checks() -> list[Warning]:
             if not _rel_path_exists(path):
                 warnings.append(Warning(rel, src[:m.start()].count("\n") + 1,
                     f"悬空文档指针 {path} 磁盘上不存在——先补目的地再修指针"
-                    "（见 skill rgl-doc-placement）", "error"))
+                    "（见 skill kdx-doc-placement）", "error"))
     warnings.extend(_backtick_pointer_checks(files))
     return warnings
 
@@ -717,8 +717,8 @@ def doc_pointer_checks() -> list[Warning]:
 
 # 反引号片段。单行、上限 120 字符：跨行反引号在本仓是排版事故，不是指针。
 _BACKTICK_RX = re.compile(r"`([^`\n]{1,120})`")
-# 出现即**不是路径**的字符：通配与占位 ⟹ 那是模式（`docs/*.md`、`rgl/scene_config*.cppm`、
-# `third_party/{meshoptimizer,vcpkg-ports}/`、`build/rgl/*`），按存在性判必误报。
+# 出现即**不是路径**的字符：通配与占位 ⟹ 那是模式（`docs/*.md`、`kdx/scene_config*.cppm`、
+# `third_party/{meshoptimizer,vcpkg-ports}/`、`build/kdx/*`），按存在性判必误报。
 _MODE_CHARS = frozenset("*?[]{}~<>$%…")
 # `x.cppm:12-30` / `x.cppm::Sym` / `docs/x.md §段` —— 行号 / 符号 / 段号后缀不是路径的一部分。
 # 🔴 只截到路径为止：**符号存在性是台账明写的第二步**（要 grep/ctags 兜底，误报面大）。
@@ -793,8 +793,8 @@ def _rel_path_exists(s: str) -> bool:
     三层判定：① 字面路径在；② 补上已知扩展名后在（`tests/test_scene_config` 就是
     `test_scene_config.cppm`）；③ 都不在，但**末段基名在同一个根目录下唯一命中**。
 
-    ③ 是为 2026-11-12 那笔分层目录搬迁开的（`rgl/` 根下 281 个 `.cppm` 按四库搬进
-    `rgl/{base,gfx,scene,frame,app}/`）：指针写的是「模块名 + 落笔当时的目录」，目录那一层
+    ③ 是为 2026-11-12 那笔分层目录搬迁开的（`kdx/` 根下 281 个 `.cppm` 按四库搬进
+    `kdx/{base,gfx,scene,frame,app}/`）：指针写的是「模块名 + 落笔当时的目录」，目录那一层
     是装饰，而搬一次目录要跟着改的指针实测 351 处——用户拍板不改文档，故让判据吃基名。
     🔴 只放**唯一命中**：零命中仍悬空；多命中（同名两份）也算悬空——指针的价值是可导航，
     两条落点让人自己挑 = 把护栏哑掉。
@@ -839,7 +839,7 @@ def _basename_index() -> set[str]:
 
     裸名指针（`` `render_graph.cppm` ``）写的时候不带目录，存在性只能问"全仓有没有这个文件"；
     索引面 = `config.DOC_POINTER_PATH_ROOTS` **再加仓库根散文件**（实测踩过两次：漏了 `logger/`
-    把真存在的 `rllogger.cppm` 判成悬空、漏了仓库根把 `AGENTS.md` 判成悬空 ×27）。
+    把真存在的 `kdxlogger.cppm` 判成悬空、漏了仓库根把 `AGENTS.md` 判成悬空 ×27）。
     """
     out: set[str] = {p.name for p in Path(ROOT).iterdir() if p.is_file()}
     out |= set(_repo_path_index())
@@ -860,7 +860,7 @@ def _bad_backtick_path(span: str, names: set[str]) -> tuple[bool, str | None, st
     - 含 `xxx` / `yyy`：示例占位（`xxx_impl.cppm`）；
     - 斜杠路径但首段不是项目根：外部与系统路径（`vulkan/vulkan.hpp`、`glm/glm.hpp`、
       `github.com/…`、`~/…`、`C:/…`），以及 `build/…`（构建产物随机器漂，不是源码指针）；
-    - 斜杠路径的中间段带扩展名：`rgl/diagnostics.cppm/_impl.cppm` 是「主接口 + 实现单元」
+    - 斜杠路径的中间段带扩展名：`kdx/diagnostics.cppm/_impl.cppm` 是「主接口 + 实现单元」
       **两个文件**的简写，不是路径（本仓 7 处，全在 archive）；
     - 裸名但扩展名不是项目自有（`.h` / `.hpp` / `.cpp` / `.glsl` / `.json`）：本仓大量按裸名
       引用**上游与 SDK 文件**（`ShadowMap.cpp` = Filament、`vulkan_core.h` = SDK、
@@ -1098,7 +1098,7 @@ def _backtick_pointer_checks(files: list[str]) -> list[Warning]:
                 tmp_hits.setdefault(rel, []).append((line,
                     f"反引号里的 /tmp 路径 {span.strip()}：/tmp 是机器本地临时盘（重启即蒸发），"
                     "下一个会话会把它当权威出处却读不到。要当证据的东西要么**进仓库**"
-                    "（小文本/读数表），要么落 `~/program/rgl-artifacts/<日期>_<主题>/` 并在文档里"
+                    "（小文本/读数表），要么落 `~/program/kdx-artifacts/<日期>_<主题>/` 并在文档里"
                     "写**相对主题名**而不是绝对路径（绝对路径绑这台机器）——债-176"))
             cand, bad, pth = _bad_backtick_path(span, names)
             kind = "项目路径"
@@ -1301,7 +1301,7 @@ def strip_comments(src: str) -> str:
     """剥离 // 行注释与 /* */ 块注释（字符置空格、换行保留——行号不漂移）。
 
     字符串/字符字面量内的 // 与 /* 不进注释态（match 单遍状态机）；
-    raw string R"(...)" 不特殊处理——当前 rgl/*.cppm 无出现，若未来引入
+    raw string R"(...)" 不特殊处理——当前 kdx/*.cppm 无出现，若未来引入
     含 vk 旧 API 字样的 shader 内嵌源再补。
     """
     out: list[str] = []
@@ -1404,7 +1404,7 @@ def _module_base(code: str) -> str:
 
 
 def forbidden_vulkan_checks() -> list[Warning]:
-    """禁用旧式 Vulkan API 扫描：全部 rgl/*.cppm（排除 rlvk 包装层与 generated/），
+    """禁用旧式 Vulkan API 扫描：全部 kdx/*.cppm（排除 kdxvk 包装层与 generated/），
     剥注释后按行匹配名单。
 
     🔴 **唯一的射程收窄 = 建 RT 管线的那个模块里的 RT 结构性必需 token**（判据与三条理由住在
@@ -1421,7 +1421,7 @@ def forbidden_vulkan_checks() -> list[Warning]:
     """
     # 生产入口：读真实文件清单，规则本体交给 _scan_forbidden（锚点喂合成输入走同一个函数）。
     files: dict[str, str] = {}
-    for rel in rgl_cppm_files():
+    for rel in kdx_cppm_files():
         if rel in EXCLUDE_FILES:
             continue
         src = read_text(Path(ROOT) / rel)
@@ -1470,28 +1470,28 @@ _RT_MARKER_LINE = "vk::RayTracingPipelineCreateInfoKHR info{};"
 # 后面几条"没报"全都无法与"规则根本没跑 / 正则坏了"区分——那正是本项目反复踩的假绿形态。
 _RT_EXEMPTION_CASES: tuple[tuple[str, dict[str, str], str | None, str | None], ...] = (
     ("非 RT 模块用 bindDescriptorSets 必须报（阳性对照）",
-     {"rgl/probe_a.cppm": "module;\nexport module probe_a;\n"
+     {"kdx/probe_a.cppm": "module;\nexport module probe_a;\n"
                           "void f() { cmd.bindDescriptorSets(a); }\n"},
      "bindDescriptorSets", None),
     ("建 RT 管线的模块用 bindDescriptorSets 才放行",
-     {"rgl/probe_b.cppm": "module;\nexport module probe_b;\nvoid f() { " + _RT_MARKER_LINE +
+     {"kdx/probe_b.cppm": "module;\nexport module probe_b;\nvoid f() { " + _RT_MARKER_LINE +
                           " cmd.bindDescriptorSets(a); }\n"},
      None, "bindDescriptorSets"),
     ("豁免不含 graphics 管线创建",
-     {"rgl/probe_c.cppm": "module;\nexport module probe_c;\nvoid f() { " + _RT_MARKER_LINE +
+     {"kdx/probe_c.cppm": "module;\nexport module probe_c;\nvoid f() { " + _RT_MARKER_LINE +
                           " vkCreateGraphicsPipelines(d, l, 1, &ci, a, &p); }\n"},
      "vkCreateGraphicsPipelines", None),
     ("豁免不含 render pass",
-     {"rgl/probe_d.cppm": "module;\nexport module probe_d;\nvoid f() { " + _RT_MARKER_LINE +
+     {"kdx/probe_d.cppm": "module;\nexport module probe_d;\nvoid f() { " + _RT_MARKER_LINE +
                           " VkRenderPass rp; }\n"},
      "VkRenderPass", None),
     ("marker 只出现在注释里换不来豁免（否则等于开'抑制注释'这条路）",
-     {"rgl/probe_e.cppm": "module;\nexport module probe_e;\n// " + _RT_MARKER_LINE +
+     {"kdx/probe_e.cppm": "module;\nexport module probe_e;\n// " + _RT_MARKER_LINE +
                           "\nvoid f() { cmd.bindDescriptorSets(a); }\n"},
      "bindDescriptorSets", None),
     ("按模块判定：marker 在 :pipeline、经典描述符在 :impl，impl 仍放行（拆文件不该变成护栏回归）",
-     {"rgl/probe_f1.cppm": "module;\nexport module probe_f:pipeline;\nvoid f() { " + _RT_MARKER_LINE + " }\n",
-      "rgl/probe_f2.cppm": "module;\nmodule probe_f:impl;\nvoid g() { cmd.bindDescriptorSets(a); }\n"},
+     {"kdx/probe_f1.cppm": "module;\nexport module probe_f:pipeline;\nvoid f() { " + _RT_MARKER_LINE + " }\n",
+      "kdx/probe_f2.cppm": "module;\nmodule probe_f:impl;\nvoid g() { cmd.bindDescriptorSets(a); }\n"},
      None, "bindDescriptorSets"),
 )
 
@@ -1545,8 +1545,8 @@ def _scan_raw_vulkan(files: dict[str, str], exempt: frozenset[str]) -> dict[str,
 
 
 def raw_vulkan_scan() -> dict[str, list[tuple[int, str]]]:
-    """扫 rgl/*.cppm（减 VAM 包装层与 EXCLUDE_FILES）→ 命中表；记读数与计数。"""
-    all_cppm = rgl_cppm_files()
+    """扫 kdx/*.cppm（减 VAM 包装层与 EXCLUDE_FILES）→ 命中表；记读数与计数。"""
+    all_cppm = kdx_cppm_files()
     paths = [f for f in all_cppm
              if f not in VAM_WRAPPER_FILES and f not in EXCLUDE_FILES]
     RAW_VULKAN_SCAN_NOTES["files"] = len(paths)
@@ -1638,21 +1638,21 @@ _RAW_VK_PROBE = "void f() { vkCreateBuffer(dev, &info, nullptr, &buf); }\n"
 
 # 锚点形如 (名字, {路径: 源码}, 豁免集, 基线, 必须报出的 token / None = 必须不报)
 _RAW_VK_ANCHORS: tuple[tuple[str, dict[str, str], frozenset[str], dict[str, int], str | None], ...] = (
-    ("非 VAM 文件裸调必须报", {"rgl/frame/probe.cppm": _RAW_VK_PROBE},
+    ("非 VAM 文件裸调必须报", {"kdx/frame/probe.cppm": _RAW_VK_PROBE},
      frozenset(), {}, "vkCreateBuffer"),
-    ("VAM 包装层放行", {"rgl/gfx/VmaBuffer.cppm": _RAW_VK_PROBE},
+    ("VAM 包装层放行", {"kdx/gfx/VmaBuffer.cppm": _RAW_VK_PROBE},
      VAM_WRAPPER_FILES, {}, None),
     ("注释里的 token 不算命中",
-     {"rgl/frame/probe.cppm": "// vkCreateBuffer(dev, &info, nullptr, &buf);\n"},
+     {"kdx/frame/probe.cppm": "// vkCreateBuffer(dev, &info, nullptr, &buf);\n"},
      frozenset(), {}, None),
     ("旧式 API 归上一条规则管，本条不重复报",
-     {"rgl/frame/probe.cppm": "void g() { VkDescriptorPool p; vkCmdBindDescriptorSets(c); }\n"},
+     {"kdx/frame/probe.cppm": "void g() { VkDescriptorPool p; vkCmdBindDescriptorSets(c); }\n"},
      frozenset(), {}, None),
     ("名单不许放宽到任意 vkCreate*",
-     {"rgl/frame/probe.cppm": "void f() { vkCreateShaderModule(d, &i, nullptr, &m); }\n"},
+     {"kdx/frame/probe.cppm": "void f() { vkCreateShaderModule(d, &i, nullptr, &m); }\n"},
      frozenset(), {}, None),
-    ("命中数 == 基线 = 存量，不报", {"rgl/frame/probe.cppm": _RAW_VK_PROBE},
-     frozenset(), {"rgl/frame/probe.cppm": 1}, None),
+    ("命中数 == 基线 = 存量，不报", {"kdx/frame/probe.cppm": _RAW_VK_PROBE},
+     frozenset(), {"kdx/frame/probe.cppm": 1}, None),
 )
 
 
@@ -1712,7 +1712,7 @@ def meshlet_spec_checks() -> list[Warning]:
     2. 🔴 **关系对账 ①**（比数值更要命）：`3 × kTaskTris ≤ kMeshletMaxOutputVertices`。
        去索引发射下每任务顶点数 = 3×三角数；这条破了 = mesh shader **越界写顶点输出**，
        不报错、只画垃圾或崩。数值各自"看着都对"而关系破了是真实形态（85→86 就是）。
-    3. 🔴 **关系对账 ②**（★M-3T-b 的再武装路径，与关系对账 ① 同族）：任一 `rgl/shaders/*.mesh.slang`
+    3. 🔴 **关系对账 ②**（★M-3T-b 的再武装路径，与关系对账 ① 同族）：任一 `kdx/shaders/*.mesh.slang`
        的 `[numthreads(N, …)]` 之 **N ≤ `kMeshletMaxWorkGroupInvocations`**（= 我们支持的
        设备下限，三机最小值 = NVIDIA 的 128）。
        **为什么规则 1 管不到这一半**：规则 1 是「出现才对账」——它只在 `.slang` 里真出现
@@ -1728,7 +1728,7 @@ def meshlet_spec_checks() -> list[Warning]:
        schema 常量缺失、某枚 `.mesh.slang` 解析不到 `[numthreads(…)]`、线程数是个还原不出数值
        的标识符 ⟹ 三种情形都出警告，不许静默跳过本条。
     4. **死常量**：schema 常量既不出现在任何 `.slang`、也不被任何非生成 `.cppm` 使用
-       = 本表已漂成小说（生成物 `rgl/generated/` 排除，否则它永远"被使用"）。
+       = 本表已漂成小说（生成物 `kdx/generated/` 排除，否则它永远"被使用"）。
 
     ## 本规则**管不到**的那一半（别把它当设备安全保证）
     `kMeshletMaxOutputVertices = 256` 是**本机实测下限的钉值**，不是设备保证。引擎至今
@@ -1737,7 +1737,7 @@ def meshlet_spec_checks() -> list[Warning]:
     （`docs/mdi_plan.md` §17.4）。
     """
     warnings: list[Warning] = []
-    schema_rel = "rgl/shaders/meshlet_cull_schema.lua"
+    schema_rel = "kdx/shaders/meshlet_cull_schema.lua"
     schema_src = read_text(Path(ROOT) / schema_rel)
     if schema_src is None:
         return warnings  # 文件不在 = 别的规则会点名，这里不重复出声
@@ -1765,15 +1765,15 @@ def meshlet_spec_checks() -> list[Warning]:
     decl_rx = {name: re.compile(rf"\bconst\s+uint\s+{name}\s*=\s*(\d+)u?\s*;")
                for name in schema_consts}
     cppm_text: list[tuple[str, str]] = []
-    for rel in rgl_tree_files(".cppm"):
-        if rel.startswith("rgl/generated/"):
+    for rel in kdx_tree_files(".cppm"):
+        if rel.startswith("kdx/generated/"):
             continue
         text = read_text(Path(ROOT) / rel)
         if text is not None:
             cppm_text.append((rel, text))
 
     used: set[str] = set()
-    for rel in rgl_tree_files(".slang"):
+    for rel in kdx_tree_files(".slang"):
         src = read_text(Path(ROOT) / rel)
         if src is None:
             continue
@@ -1817,7 +1817,7 @@ def meshlet_spec_checks() -> list[Warning]:
             "meshlet schema 缺常量 kMeshletMaxWorkGroupInvocations ⟹ 「mesh 线程数 ≤ 设备下限」"
             f"这条对账无上限可比（本批刚为它加判据，别让它空跑）：{schema_rel} 的 constants 补回来"))
         return warnings
-    for rel in rgl_tree_files(".slang"):
+    for rel in kdx_tree_files(".slang"):
         if not rel.endswith(".mesh.slang"):
             continue
         src = read_text(Path(ROOT) / rel)
@@ -1857,7 +1857,7 @@ def meshlet_spec_checks() -> list[Warning]:
 
 
 def slang_load_bitcast_checks() -> list[Warning]:
-    """rgl/shaders/*.slang：floatN 直接 = ByteAddressBuffer.Load…（无 asfloat）→ 警告。
+    """kdx/shaders/*.slang：floatN 直接 = ByteAddressBuffer.Load…（无 asfloat）→ 警告。
 
     缓冲名 = **全仓 .slang 声明的并集**（sceneData 声明在 scene.slang、经 import
     跨文件使用——只收本文件声明会漏掉主犯，首版实测踩过）。同名异型（如某文件把
@@ -1867,7 +1867,7 @@ def slang_load_bitcast_checks() -> list[Warning]:
     """
     warnings: list[Warning] = []
     srcs = {}
-    for rel in rgl_tree_files(".slang"):
+    for rel in kdx_tree_files(".slang"):
         src = read_text(Path(ROOT) / rel)
         if src is not None:
             srcs[rel] = src
@@ -2016,7 +2016,7 @@ def _color_literal_warnings(code: str) -> tuple[list[Warning], int, int]:
             f"[{PROCEDURAL_COLOR_MIN}, {PROCEDURAL_COLOR_MAX}]）"
             "——底色必须从材质底色相对派生（乘一个至少一分量 ≥1 的乘子，或先按 "
             "baseColor 亮度派生再加权）；写死绝对色会在别的底色上露出不属于它的色相"
-            "（skill rgl-procedural-texture §1）"))
+            "（skill kdx-procedural-texture §1）"))
     return warnings, triples, in_range
 
 
@@ -2159,7 +2159,7 @@ def agents_index_status_checks() -> list[Warning]:
             warnings.append(Warning(AGENTS_FILE, head_line + offset,
                 "「其他文档」条目写状态摘要（" + "、".join(hits) + "）——状态只住文档头部，"
                 "本节只写「什么时候该读它」与「读哪一节省钱」；文档一推进这条就静默变错"
-                "（写法 → skill rgl-doc-placement）"))
+                "（写法 → skill kdx-doc-placement）"))
     return warnings
 
 
@@ -2174,7 +2174,7 @@ _RETIRED_BACKTICK_RX = re.compile(r"`([^`\n]{1,200})`")
 SCAN_RETIRED_KEY: dict[str, int] = {}
 
 # 现代入口（消息里给的是**今天真能跑**的形态：`--gbuf` 见 tools/smoke.py，`/shot` 族见
-# rgl/capture_sink.cppm；旧键的运行时响声 = tools/smoke.py::patch_lua 的「键命中 ≠ 1 即 FAIL」）
+# kdx/capture_sink.cppm；旧键的运行时响声 = tools/smoke.py::patch_lua 的「键命中 ≠ 1 即 FAIL」）
 _RETIRED_KEY_MODERN = ("G-buffer 直读 = `--gbuf N`（→ `POST /shot {\"gbuf\": N}`），"
                        "截图 = RPC `/shot` / `/shotburst`（模块 `capture_sink`）")
 
@@ -2374,7 +2374,7 @@ def rg_enum_vocab_checks() -> list[Warning]:
       漂了（比如和别的表重名/改拼写）本规则看不见；拼写是 Lua 配置面的 API，改动会
       红在配置解析期（parseEnum 报词表错），不归本条。
     - 反向不查：词表右值引用了枚举里没有的档 = 编译不过（C++ 类型检查），不需要本条。
-    - 枚举体里的 `#if` 条件编译档会扫不到（本仓 rgl/*.cppm 无此形态）。
+    - 枚举体里的 `#if` 条件编译档会扫不到（本仓 kdx/*.cppm 无此形态）。
     """
     src = read_text(Path(ROOT) / RG_ENUM_VOCAB_SOURCE_FILE)
     tbl = read_text(Path(ROOT) / RG_ENUM_VOCAB_TABLE_FILE)
@@ -2990,7 +2990,7 @@ def graph_fact_predicate_checks() -> list[Warning]:
     ## 判据
     - 谓词名单的真相源 = `render_graph.cppm` 的**命名约定**（`export <返回类型> graph<大写>(`）。
       🔴 名单不抄进任何地方（含 config.py）：抄一份「哪些是谓词」正是本规则要防的副本。
-    - 问者 = `rgl/` 下除提供方两文件（接口 + impl 分区）外，**剥注释后**出现 `name(` 的文件。
+    - 问者 = `kdx/` 下除提供方两文件（接口 + impl 分区）外，**剥注释后**出现 `name(` 的文件。
       剥注释是必须的：接口注释里满是在解释这些谓词的名字，不剥 = 每条都自带一个假问者。
     - 🔴 **tests/ 不在问者扫描面**：测试调用者不算消费者（isSchedulable 的调用者全在 tests，
       一条生产路径也没守住）。
@@ -3029,7 +3029,7 @@ def graph_fact_predicate_checks() -> list[Warning]:
     callers: dict[str, list[str]] = {n: [] for n in names}
     provider_src = ""
     scanned = 0
-    for rel in rgl_cppm_files():
+    for rel in kdx_cppm_files():
         text = strip_comments(read_text(Path(ROOT) / rel) or "")
         if Path(rel).name in GRAPH_FACT_PROVIDER_FILES:
             provider_src += text + "\n"  # 提供方内部引用走下面的「函数体」判据，不算问者
@@ -3040,7 +3040,7 @@ def graph_fact_predicate_checks() -> list[Warning]:
                 callers[n].append(rel)
     if scanned == 0:
         return [Warning("tools/checks/config.py", 0,
-            "图事实谓词对账**本次未做任何对账**：问者扫描面（rgl/ 的 .cppm）解析出 0 个文件"
+            "图事实谓词对账**本次未做任何对账**：问者扫描面（kdx/ 的 .cppm）解析出 0 个文件"
             "——「零警告」不是「每条谓词都有人问」", "error")]
     # 传递存活：从「有生产问者」的谓词出发，沿**调用边的反方向**做闭包——
     # 「活的 m 调用了 n」才让 n 活（方向写反 = 被调用者点亮调用者，一条死谓词只要调用了
@@ -3150,7 +3150,7 @@ def production_decorator_checks() -> list[Warning]:
     - **只认命名约定**：一枚改真实 desc 的函数若改叫 `applyFooPassLater` 就扫不到。刻意如此——
       判"它改不改 desc"要跨过程数据流，静态做不动；命名约定是本仓一贯的入口纪律（§13 / §14 同口径），
       review 看得见改名，机器看不见改名。
-    - **只扫 `rgl/`**：`tests/` 里的夹具函数不算生产入口（本规则的射程 = 生产路径）。测试侧对旧
+    - **只扫 `kdx/`**：`tests/` 里的夹具函数不算生产入口（本规则的射程 = 生产路径）。测试侧对旧
       装饰器的调用因此不在账上，那是 §4 P2 各刀的迁移清单要管的事，不是这条。
     - allowlist 的**理由内容**机器不判（只判非空）：写一句废话也算登记。裁决权在 review。
     """
@@ -3217,7 +3217,7 @@ def production_decorator_checks() -> list[Warning]:
     return out + stale_warnings
 
 
-# ─── 对话黑话冻结（§16；对照表 = skill rgl-glossary）─────────────────────────────
+# ─── 对话黑话冻结（§16；对照表 = skill kdx-glossary）─────────────────────────────
 
 JARGON_SCAN_NOTES: dict[str, str] = {}
 
@@ -3225,10 +3225,10 @@ _JARGON_ROW_RE = re.compile(r"^\|(.+)\|\s*$")
 
 
 def jargon_terms() -> tuple[dict[str, str], str | None]:
-    """解析 skill `rgl-glossary` 的对照表 → ({术语: 处置}, 失效原因)。
+    """解析 skill `kdx-glossary` 的对照表 → ({术语: 处置}, 失效原因)。
 
     🔴 **表就是名单的唯一真相源**，config 里不抄词表——抄一份就得再写一条规则去对账两份副本，
-    而那正是本项目反复红过的「抄名单」形态（`rgl-doc-placement` §反模式）。表第一列 = 术语
+    而那正是本项目反复红过的「抄名单」形态（`kdx-doc-placement` §反模式）。表第一列 = 术语
     （` / ` 分隔同义写法，各自独立成条），第三列 = 处置（`config.JARGON_DISPOSITIONS`）。
 
     失效一律带原因返回：表读不到 / 找不到 `## 对照表` / 解析出 0 条 / 处置不在词表里。本规则的
@@ -3267,7 +3267,7 @@ def jargon_terms() -> tuple[dict[str, str], str | None]:
 def jargon_scan_files() -> tuple[list[str], str | None]:
     """棘轮扫描面 = **驱动对话文体的那一层**（AGENTS + docs + skills 的 .md）。
 
-    不含 `rgl/` 与 `tools/` 的源码注释：那边这套词有局部上下文、单条读得懂，一次性清洗是纯
+    不含 `kdx/` 与 `tools/` 的源码注释：那边这套词有局部上下文、单条读得懂，一次性清洗是纯
     churn；而对话文体只由每次开工都进上下文的那一层决定，钉那里才命中成因。
     对照表本体排除——它必须把这些词写出来才能翻译它们（否则它自己就是最大的"违规"文件）。
     """
@@ -3392,7 +3392,7 @@ def jargon_ratchet_checks() -> list[Warning]:
                 warnings.append(Warning(rel, 1,
                     f"新增对话黑话「{term}」：{allowed} → {n} 次。这个词在对照表里的处置是「换掉」"
                     "（纯隐喻、无代码锚点，删掉不丢信息）——**改写成本句的白话**，不是来基线里"
-                    f"登记额度；白话写法 → skill rgl-glossary（真清掉一批后 `{JARGON_UPDATE_CMD}` 收账）"))
+                    f"登记额度；白话写法 → skill kdx-glossary（真清掉一批后 `{JARGON_UPDATE_CMD}` 收账）"))
     return warnings
 
 
@@ -3612,7 +3612,7 @@ def wallclock_checks() -> list[Warning]:
     名单里的旧路径若被删掉，读数会把"允许 N 个文件"印成 N，但扫描面只会命中 N-1 个，
     这个差额本身就是审计线索（与规则失效一起看）。
     """
-    paths = rgl_cppm_files()
+    paths = kdx_cppm_files()
     files = {rel: src for rel in paths if (src := read_text(Path(ROOT) / rel)) is not None}
     hits = _scan_wallclock(files)
     allowed_hits = sum(len(v) for rel, v in hits.items() if rel in WALLCLOCK_ALLOWED_FILES)
@@ -3661,15 +3661,15 @@ def wallclock_readout() -> str:
 # 锚点形如 (名字, {路径: 源码}, 是否必须报)。第一条 = 规则自身的阳性对照。
 _WALLCLOCK_ANCHORS: tuple[tuple[str, dict[str, str], bool], ...] = (
     ("名单外文件读墙钟必须报（阳性对照）",
-     {"rgl/scene/probe.cppm": "void f() { SDL_GetTicks(); }\n"}, True),
+     {"kdx/scene/probe.cppm": "void f() { SDL_GetTicks(); }\n"}, True),
     ("唯一采样入口放行",
-     {"rgl/frame/ecs_impl.cppm": "void f() { SDL_GetTicks(); }\n"}, False),
+     {"kdx/frame/ecs_impl.cppm": "void f() { SDL_GetTicks(); }\n"}, False),
     ("其他合法读者放行",
-     {"rgl/base/profiler_impl.cppm": "void f() { std::chrono::steady_clock::now(); }\n"}, False),
+     {"kdx/base/profiler_impl.cppm": "void f() { std::chrono::steady_clock::now(); }\n"}, False),
     ("注释里的 token 不算（剥注释生效）",
-     {"rgl/scene/probe.cppm": "// SDL_GetTicks();\n/* steady_clock */\n"}, False),
+     {"kdx/scene/probe.cppm": "// SDL_GetTicks();\n/* steady_clock */\n"}, False),
     ("名单不许放宽到任意 *Ticks 名",
-     {"rgl/scene/probe.cppm": "void f() { SDL_GetTicksXYZ(); }\n"}, False),
+     {"kdx/scene/probe.cppm": "void f() { SDL_GetTicksXYZ(); }\n"}, False),
 )
 
 
@@ -3748,7 +3748,7 @@ def coordinate_subtraction_checks() -> list[Warning]:
     最后一条是关键：coordinate_rebase 是唯一换算模块，它里面必然有减法；数到 0 =
     正则被改坏或文件搬走了，此时「名单外 0 条」是假的干净。
     """
-    paths = rgl_cppm_files()
+    paths = kdx_cppm_files()
     files = {rel: src for rel in paths if (src := read_text(Path(ROOT) / rel)) is not None}
     hits = _scan_coordinate_subtraction(files)
     allowed_hits = sum(len(v) for rel, v in hits.items()
@@ -3797,21 +3797,21 @@ def coordinate_subtraction_readout() -> str:
 # raw_min 让「允许文件放行」必须建立在**规则确实认出了它**之上，而不是规则失明。
 _COORDINATE_ANCHORS: tuple[tuple[str, dict[str, str], bool, int], ...] = (
     ("名单外 origin.value 作被减数必须报（阳性对照）",
-     {"rgl/scene/probe.cppm": "void f() { auto d = origin.value - p; }\n"}, True, 0),
+     {"kdx/scene/probe.cppm": "void f() { auto d = origin.value - p; }\n"}, True, 0),
     ("名单外 origin.value 作减数必须报（另一侧）",
-     {"rgl/scene/probe.cppm": "void f() { auto d = p - origin.value; }\n"}, True, 0),
+     {"kdx/scene/probe.cppm": "void f() { auto d = p - origin.value; }\n"}, True, 0),
     ("跨行减法必须报（整份 clean 文本判定）",
-     {"rgl/scene/probe.cppm": "void f() {\n\tauto d = p\n\t\t- origin.value;\n}\n"}, True, 0),
+     {"kdx/scene/probe.cppm": "void f() {\n\tauto d = p\n\t\t- origin.value;\n}\n"}, True, 0),
     ("字段后缀形态必须报（snapshot->origin.value）",
-     {"rgl/scene/probe.cppm": "void f() { auto d = snapshot->origin.value - p; }\n"}, True, 0),
+     {"kdx/scene/probe.cppm": "void f() { auto d = snapshot->origin.value - p; }\n"}, True, 0),
     ("唯一换算模块内放行（原始命中 ≥1：是名单放行，不是没认出来）",
-     {"rgl/base/coordinate_rebase.cppm":
+     {"kdx/base/coordinate_rebase.cppm":
       "glm::dvec3 h(const Origin<SpaceRender>& origin, const Origin<SpaceWet>& anchor) {\n"
       "\treturn origin.value - anchor.value;\n}\n"}, False, 1),
     ("注释里的减法不报（剥注释生效）",
-     {"rgl/scene/probe.cppm": "// origin.value - p\nvoid f() {}\n"}, False, 0),
+     {"kdx/scene/probe.cppm": "// origin.value - p\nvoid f() {}\n"}, False, 0),
     ("普通非原点 .value 不报（ActionValue / optional 方法）",
-     {"rgl/scene/probe.cppm":
+     {"kdx/scene/probe.cppm":
       "void f() { auto d = action.value - 1.0f; auto e = opt.value() - 1; }\n"}, False, 0),
 )
 

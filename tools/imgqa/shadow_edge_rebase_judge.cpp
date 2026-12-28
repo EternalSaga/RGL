@@ -42,7 +42,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 double plateBoundMm(const Cell& c, std::size_t p)
 {
@@ -206,7 +206,7 @@ void requireFarIsTranslatedCopy(const EdgeTarget& base, const EdgeTarget& far,
         throw std::runtime_error("G1: 远点靶 " + std::string(kFarStem)
             + " 的 manifest 没有 measure.worldOffset（或它是零）⟹ 它不是远工作点，四格只剩"
               "两格。重新生成：python3 tools/qa_scenes.py --only "
-            + std::string(kFarStem) + " --out build/rgl/models");
+            + std::string(kFarStem) + " --out build/kdx/models");
     requireFarWorkingPointProperties(far);  // 🔴 债-159：工作点的数值性质（拆出去的理由见该函数）
     const auto shifted = [&](const char* what, const std::array<double, 3>& got,
                               const std::array<double, 3>& exp) {
@@ -302,7 +302,7 @@ Verdict judgeShadowPresent(const std::vector<Cell>& cells)
     return { "shadow-edge-rebase-shadow-present", all, obs.str(), why,
         { "本批实测（2026-10-25）：|offset| ≥ 280 m 时 csm 臂与 none 臂逐位相同（128/192/256 m"
             " 正常），+X/+Y/+Z 三轴同阈值；ULP(280)=0.03mm 解释不了 ⟹ 新缺陷，另立案",
-            "skill rgl-test-discipline「0 差异的两种解释」+ skill rgl-verify「永不触发的分支与"
+            "skill kdx-test-discipline「0 差异的两种解释」+ skill kdx-verify「永不触发的分支与"
             "坏掉的分支同形」",
             "变异红线：`shadowPx == 0` 改成 `< 某小数` → 恰 0 那格被放行，本条从红变绿" } };
 }
@@ -409,4 +409,4 @@ Verdict judgeBenefit(const Cell& base, const Cell& farOff, const Cell& farOn)
             "文件重新推导" } };
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

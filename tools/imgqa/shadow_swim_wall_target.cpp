@@ -43,7 +43,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
@@ -83,7 +83,7 @@ WallTarget loadWallTarget()
     const fs::path mf = fs::path(dir) / (std::string(kWallStem) + ".manifest.json");
     if (!fs::exists(glb) || !fs::exists(mf))
         throw std::runtime_error(std::string("找不到靶 ") + kWallStem + "（需要 " + glb.string()
-            + " 与 .manifest.json）——先跑 python3 tools/qa_scenes.py --out build/rgl/models --only "
+            + " 与 .manifest.json）——先跑 python3 tools/qa_scenes.py --out build/kdx/models --only "
             + kWallStem);
     const json m = json::parse(readTextFile(mf, "读不到 "));
     const json& ms = m.at("measure");
@@ -214,4 +214,4 @@ WallCamera makeWallCamera(const WallTarget& t, const std::string& name)
     return c;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

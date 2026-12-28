@@ -15,7 +15,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace fs = std::filesystem;
 
 namespace {
@@ -114,7 +114,7 @@ std::string giAbStagedConfigDir(GiAbArm arm)
 {
     // path 在Windows 的 string_type 是 wstring，不能隐式转成 std::string；
     // generic_string() 还顺手固定正斜杠（配置目录的对外口径）。
-    return (fs::path(buildRglDir()) / kGiAbOutRoot
+    return (fs::path(buildKdxDir()) / kGiAbOutRoot
         / (arm == GiAbArm::Gt ? kGiAbCfgOnDir : kGiAbCfgOffDir)).generic_string();
 }
 
@@ -154,10 +154,10 @@ void clearGiAbStaleArtifacts()
 {
     std::error_code ec;
     // 产物根（配置副本 + readback 目录 + 配对图 + key.json + README 都在它下面）。
-    fs::remove_all(fs::path(buildRglDir()) / kGiAbOutRoot, ec);
+    fs::remove_all(fs::path(buildKdxDir()) / kGiAbOutRoot, ec);
     // 截图单独在 screenshots/ 下（`Engine::shot` 的前缀写死在那），必须一起删：
     // 陈旧 PNG 在场时，本轮一帧没截出来也读得到图 = 拿上一轮的图给这一轮发绿。
-    fs::remove_all(fs::path(buildRglDir()) / "screenshots" / "imgqa_gi_ab", ec);
+    fs::remove_all(fs::path(buildKdxDir()) / "screenshots" / "imgqa_gi_ab", ec);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

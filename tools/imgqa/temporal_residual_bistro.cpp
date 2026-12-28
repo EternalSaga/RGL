@@ -21,7 +21,7 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 // ── 批 13.7b `--bistro` 变体：**真实场景** bistro（债-48 主体，**只出数不判** + 两条量具守卫）──
 //
@@ -426,4 +426,4 @@ RejectReport reportRejectAttribution(const BistroReject& R, const cv::Mat& swing
     return rep;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

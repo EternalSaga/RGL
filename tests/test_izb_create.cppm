@@ -69,14 +69,14 @@ module;
 
 export module test_izb_create;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import test_device_primitives;  // Fixture / submitAndWait（引擎同款引导链路）
 import test_support;            // expectNear（明面断言：实际/期望/容差全打出来）
 
-namespace RGL::testing::izbcreate {
+namespace Knodax::testing::izbcreate {
 
-using testing::gpu::Fixture;  // 引擎同款夹具在 RGL::testing::gpu（本文件命名空间内先解锁）
+using testing::gpu::Fixture;  // 引擎同款夹具在 Knodax::testing::gpu（本文件命名空间内先解锁）
 
 namespace {
 
@@ -193,23 +193,23 @@ constexpr float zToD(float z) { return (9.99f - z) / 99.99f; }
 
 }  // namespace
 
-}  // namespace RGL::testing::izbcreate
+}  // namespace Knodax::testing::izbcreate
 
 TEST_SUITE("gpu") {
 
-using RGL::testing::gpu::Fixture;
-using RGL::testing::izbcreate::kDepthBytes;
-using RGL::testing::izbcreate::kEmptyDepth;
-using RGL::testing::izbcreate::kGrid;
-using RGL::testing::izbcreate::kHeadBytes;
-using RGL::testing::izbcreate::kNodeBytes;
-using RGL::testing::izbcreate::kNone;
-using RGL::testing::izbcreate::kPrimedBytes;
-using RGL::testing::izbcreate::kRes;
-using RGL::testing::izbcreate::zToD;
+using Knodax::testing::gpu::Fixture;
+using Knodax::testing::izbcreate::kDepthBytes;
+using Knodax::testing::izbcreate::kEmptyDepth;
+using Knodax::testing::izbcreate::kGrid;
+using Knodax::testing::izbcreate::kHeadBytes;
+using Knodax::testing::izbcreate::kNodeBytes;
+using Knodax::testing::izbcreate::kNone;
+using Knodax::testing::izbcreate::kPrimedBytes;
+using Knodax::testing::izbcreate::kRes;
+using Knodax::testing::izbcreate::zToD;
 
 TEST_CASE("izb_1c：IZB 原子链表创建 + priming 全语义（合成场景，闭式锚点）") {
-    using namespace RGL::testing::izbcreate;
+    using namespace Knodax::testing::izbcreate;
     const Fixture fx;
 
     // ── 相机与光（闭式口径见文件头）────────────────────────────────────────
@@ -265,10 +265,10 @@ TEST_CASE("izb_1c：IZB 原子链表创建 + priming 全语义（合成场景，
     REQUIRE(expectCells[2].size() == 3);  // 先钉大小，锚点索引不越界
     REQUIRE(expectCells[37].size() == 1);
     REQUIRE(expectCells[14].size() == 1);
-    RGL::testing::expectNear(expectCells[2][0] + expectCells[2][1] + expectCells[2][2],
+    Knodax::testing::expectNear(expectCells[2][0] + expectCells[2][1] + expectCells[2][2],
         21.125 + 19.875 + 18.625, 1e-5);
-    RGL::testing::expectNear(expectCells[37][0], 20.625, 1e-5);
-    RGL::testing::expectNear(expectCells[14][0], 18.875, 1e-5);
+    Knodax::testing::expectNear(expectCells[37][0], 20.625, 1e-5);
+    Knodax::testing::expectNear(expectCells[14][0], 18.875, 1e-5);
 
     // ── GPU 资源 ───────────────────────────────────────────────────────────
     std::vector<uint32_t> headInit(kGrid * kGrid, kNone);
@@ -338,8 +338,8 @@ TEST_CASE("izb_1c：IZB 原子链表创建 + priming 全语义（合成场景，
     plci.pSetLayouts = &*dsLayout;
     const vk::raii::PipelineLayout pipeLayout(fx.device(), plci);
 
-    const auto modCreate = makeModule(fx, RGL_TEST_SHADER_DIR "/izb_create.comp.spv");
-    const auto modPrime = makeModule(fx, RGL_TEST_SHADER_DIR "/izb_prime.comp.spv");
+    const auto modCreate = makeModule(fx, KDX_TEST_SHADER_DIR "/izb_create.comp.spv");
+    const auto modPrime = makeModule(fx, KDX_TEST_SHADER_DIR "/izb_prime.comp.spv");
     const auto pipeCreate = makeCompute(fx, pipeLayout, modCreate);
     const auto pipePrime = makeCompute(fx, pipeLayout, modPrime);
 
@@ -450,7 +450,7 @@ TEST_CASE("izb_1c：IZB 原子链表创建 + priming 全语义（合成场景，
                 continue;
             }
             for (size_t i = 0; i < depths.size(); ++i)
-                RGL::testing::expectNear(depths[i], exp[i], 1e-5);  // 判据①（多重集）
+                Knodax::testing::expectNear(depths[i], exp[i], 1e-5);  // 判据①（多重集）
         } else {
             CHECK(expectCells.count(static_cast<int>(c)) == 0);  // 空格必须真空
         }
@@ -478,7 +478,7 @@ TEST_CASE("izb_1c：IZB 原子链表创建 + priming 全语义（合成场景，
             CHECK(got == 0.0f);  // 空格恰为 0（early-Z 语义要求精确 0）
         } else {
             const float want = *std::ranges::max_element(it->second);
-            RGL::testing::expectNear(got, want, 1e-5);
+            Knodax::testing::expectNear(got, want, 1e-5);
             ++primedNonZero;
         }
     }

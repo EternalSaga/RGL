@@ -1,7 +1,7 @@
 module;
 #include <doctest/doctest.h>
 /**
- * test_sim_control —— 会话级模拟控制（T2a，rgl/base/sim_clock.cppm）的**无设备判据**。
+ * test_sim_control —— 会话级模拟控制（T2a，kdx/base/sim_clock.cppm）的**无设备判据**。
  *
  * ## 期望值出处（独立于被测实现）
  *
@@ -19,11 +19,11 @@ module;
  */
 export module test_sim_control;
 
-import rlstd;
+import kdxstd;
 import sim_config;   // SimTuning / SimMode
 import sim_clock;    // SimClockState / SimControl / SimControlEdit / applySimControl / advanceSim
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 显式构造（SimTuning 无成员初始化器 = 不许漏填）；每个用例自己写全四字段。 */
@@ -196,4 +196,4 @@ TEST_CASE("sim_control：speed <= 0 视为 0 步 / dt=0，不碰累积器也不�
 	}
 }
 
-}  // namespace RGL
+}  // namespace Knodax

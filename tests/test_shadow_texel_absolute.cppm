@@ -159,7 +159,7 @@ module;
 
 export module test_shadow_texel_absolute;
 
-import rlstd;
+import kdxstd;
 import test_support;       // testing::Lcg / expectNear
 import scene_context;      // buildShadowVolume / quantizeShadowDistance / ShadowVolume / Light / Bounds
 import scene_data;         // kActiveShadowCascades
@@ -167,7 +167,7 @@ import render_graph;       // shadowAtlasColumns / shadowTileSize
 import render_list;        // computeCascadeSpheres / shadowTexelSize
 import coordinate_rebase;  // rebaseSnapGranularity / snapOriginToGranularity / toRelative
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 using testing::Lcg;
@@ -187,7 +187,7 @@ constexpr float kAspect = 16.0f / 9.0f;
 /** `configs/camera.lua` 的交付机位（绝对层，double）。 */
 const glm::dvec3 kEyeAbs{1.1, 0.75, 1.05};
 const glm::dvec3 kTargetAbs{0.14, 0.12, 0.02};
-/** 出厂主光方向 = `assets/bistro_exterior.rgl.lua` 的 scene.light.direction（消费时归一化）。 */
+/** 出厂主光方向 = `assets/bistro_exterior.kdx.lua` 的 scene.light.direction（消费时归一化）。 */
 const glm::vec3 kSunDir{0.5f, -0.75f, -0.45f};
 
 /**
@@ -1702,4 +1702,4 @@ TEST_CASE("测 1 的阈值推导：H3 残余的实测最大值 × 10 倍余量�
 	CHECK(threshold * 10.0 < kPublishedH0Jump);  // 阈值与要拦的东西之间还有一个数量级
 }
 
-}  // namespace RGL
+}  // namespace Knodax

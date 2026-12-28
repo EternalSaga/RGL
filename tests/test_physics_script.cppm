@@ -7,14 +7,14 @@ module;
 #include <string>
 
 /**
- * test_physics_script —— 物理脚本 system（`rgl/scene/physics_script.cppm`）的**无设备**契约判据。
+ * test_physics_script —— 物理脚本 system（`kdx/scene/physics_script.cppm`）的**无设备**契约判据。
  *
  * 这一轮 lua_cpp 升级把脚本入口从「每帧 `run("on_frame()")` + 写全局表」换成
  * `LuaFunction` + `State::call` 的类型化实参，并删掉了文件静态 `g_context`
  * （改用 `Extern(name, context, fn)`）；同时 embedding 默认**严格全局**（与 CLI 同档）。
  * 本文件钉住这三件事的**可观察行为**，不需要 GPU / 窗口：
  *
- * 1. 真实脚本（源树 `rgl/data/scripts/physics_demo.lua`）能装载、取到入口函数、每帧调用
+ * 1. 真实脚本（源树 `kdx/data/scripts/physics_demo.lua`）能装载、取到入口函数、每帧调用
  *    —— 形态 = `local function … end` + `return { on_start = …, on_frame = … }`；
  * 2. 未声明全局 = **装载失败**（反向用例：同一形状去掉 `foo = 1` 必须成功）；
  * 3. 入口表缺 `on_frame` = 装载期点名失败（不是跑到某一帧才炸）；
@@ -44,7 +44,7 @@ module;
  */
 export module test_physics_script;
 
-import rlstd;
+import kdxstd;
 import physics;
 import physics_script;
 import camera;         // Camera（FFI 的投球/推塔 kernel 要吃它）
@@ -52,7 +52,7 @@ import physics_types;       // RigidBody（刚体组件；2026-11-20 起住物�
 import physics_scene_types; // PhysicsActions / PhysicsMeshTemplates
 import scene_context; // Transform / MeshRef / MaterialRef / CullSphere / NextObjectSlot
 
-using namespace RGL;
+using namespace Knodax;
 
 namespace {
 
@@ -64,7 +64,7 @@ class TempScript {
   public:
 	TempScript(std::string_view tag, std::string_view body)
 	: path_(std::filesystem::temp_directory_path()
-		  / ("rgl_phys_script_" + std::string(tag) + ".lua")) {
+		  / ("kdx_phys_script_" + std::string(tag) + ".lua")) {
 		std::ofstream out(path_);
 		out << body;
 	}
@@ -94,7 +94,7 @@ const nlohmann::json* findFunction(const nlohmann::json& contract, std::string_v
 
 TEST_CASE("physics_script：真实脚本装载并按帧调用（入口表 + local function + 严格全局）") {
 	// 阳性锚点：宏没传 = 判据失去输入，直接失败（跑不了 ≠ 不存在）。
-	REQUIRE(std::string_view{RGL_PHYSICS_DEMO_SCRIPT}.find("physics_demo.lua")
+	REQUIRE(std::string_view{KDX_PHYSICS_DEMO_SCRIPT}.find("physics_demo.lua")
 		!= std::string_view::npos);
 	entt::registry rg;
 	rg.ctx().emplace<Camera>(); // 有动作的帧会走 camera_position / physics_throw
@@ -102,7 +102,7 @@ TEST_CASE("physics_script：真实脚本装载并按帧调用（入口表 + loca
 	PhysicsScript script;
 	std::string error;
 
-	REQUIRE(script.load(RGL_PHYSICS_DEMO_SCRIPT, rg, world, error));
+	REQUIRE(script.load(KDX_PHYSICS_DEMO_SCRIPT, rg, world, error));
 	CHECK(script.loaded());
 	CHECK(error.empty());
 

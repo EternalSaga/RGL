@@ -22,7 +22,7 @@
 #include "format.h"
 #include "glb_source.h"
 
-namespace RGL::meshpack {
+namespace Knodax::meshpack {
 
 // scene.lua 的 scale=0.01（源单位 → 世界单位）。只服务 --stats 的世界米制读数
 // （§7.2 的簇半径 p50 0.39m 那一行）；产物本体恒为源单位（format.h 坐标系）。
@@ -103,8 +103,8 @@ uint32_t configFingerprint();
 //        **0 = 关闭判定**：仍算分量划分供 verify 用，但不排序、MustL0 段为空、簇序与 v1 逐位相同。
 //        🔴 它**不进** configFingerprint：那个指纹钉的是 clodConfig（改了 DAG 就换口径），而本
 //        门槛只改分组不改 DAG，且任务红线明写"configFingerprint 缓存键不能变"。构建期的缓存键
-//        另有其人 = ninja 的 COMMAND 里带着这个参数（改 RglMeshlets.cmake 那行即重跑打包）。
+//        另有其人 = ninja 的 COMMAND 里带着这个参数（改 KdxMeshlets.cmake 那行即重跑打包）。
 PackedAsset packAsset(const std::vector<SourcePrim>& prims, const uint8_t sourceSha1[20],
     double mustL0Diag = 0.0);
 
-}  // namespace RGL::meshpack
+}  // namespace Knodax::meshpack

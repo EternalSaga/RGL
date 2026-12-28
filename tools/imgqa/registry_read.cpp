@@ -17,7 +17,7 @@
 #include <cstdio>
 #include <string>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 int cmdCheck()
 {
@@ -85,4 +85,4 @@ int cmdRefuse(const std::string& name)
     return 2;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

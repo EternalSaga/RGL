@@ -44,7 +44,7 @@
 
 #include "material_attribution.h"
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 一条区域规则：区域名 + 「材质名命中其中任一子串就算这一类」的集合。
 /// 🔴 没有 `depthBand` 字段 = 本轮只按材质分。加了没人消费的键就是"配置里写了、没人读"。
@@ -78,7 +78,7 @@ struct RegionLegend {
     bool isOther = false;          ///< true = `other`（缺口桶，不是规则行）
     std::vector<std::string> materials;  ///< 归到本区域的材质名（升序去重，**含本帧 0 像素的**）
     ///< 本帧**有像素**的材质逐条账（按像素降序）。加这一列的判据 = 没有它，「这个区域里是谁在
-    /// 占面积」只能再写一遍 /tmp 里的 Python 去解码 object_id（skill `rgl-diag` 点名的病）。
+    /// 占面积」只能再写一遍 /tmp 里的 Python 去解码 object_id（skill `kdx-diag` 点名的病）。
     std::vector<MaterialPixels> materialPx;
     int64_t pixels = 0;
     double share = 0.0;            ///< pixels / **全帧**像素
@@ -150,4 +150,4 @@ struct RegionProvenance {
 [[nodiscard]] std::string legendJson(const Labeling& lab, const std::vector<RegionRule>& rules,
     const RegionProvenance& prov);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

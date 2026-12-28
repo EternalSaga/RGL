@@ -173,7 +173,7 @@ add_executable(imgqa
     #   · engine_profile_gates.cpp = **例外门**（第 4..8 枚：写盘后的 read-modify-write +
     #                            写后读回自检；护栏逼的一刀——加第 8 枚门后 521 代码行 > 500。
     #                            共同契约「门闭 = 逐位不变」与调用顺序语义见其头注）
-    #   · engine.cpp           = **引擎会话**——SPV 新鲜度守卫 + rgl 子进程生命周期 + RPC 客户端
+    #   · engine.cpp           = **引擎会话**——SPV 新鲜度守卫 + kdx 子进程生命周期 + RPC 客户端
     # 依赖只向下：会话层不认识任何一份 lua 文件的名字，配置层不 fork 进程。
     engine_lua_edit.cpp
     engine_profile.cpp
@@ -728,12 +728,12 @@ add_executable(imgqa
     # 与 proc 段分 TU 的缝 = 直接 GT 的来源（工具闭式积分 vs 引擎 GPU 落盘）。
     gi_gt_bistro.cpp
     # bistro **同探针臂**（2a：bistro 的纯 SH9 截断）= 引擎 `RtGtProbe` 落盘的
-    # `rt_gt_probe_direct.bin`（RGLGTP1，6 float/对）× GT 两份 SH9 cells，在共享 10 法向上出
+    # `rt_gt_probe_direct.bin`（KDXGTP1，6 float/对）× GT 两份 SH9 cells，在共享 10 法向上出
     # `per-probe-total` / `per-probe-sky`。缝 = 失效形态：逐像素臂坏在 G-buffer 解码/覆盖守卫，
-    # 本层坏在文件头/对序/法向行序（两侧同吃 rlbase `rtgi_l1_normals`）。纯函数，selftest 直打。
+    # 本层坏在文件头/对序/法向行序（两侧同吃 kdxbase `rtgi_l1_normals`）。纯函数，selftest 直打。
     gi_gt_probe_direct.cpp
-    # **表面探针臂**（阶段 3：表面位置上的纯 SH9 截断）= 表面两文件的读入守卫（RGLSPC1 /
-    # RGLSPV1）+ 三方 count 互推 + 逐对统计 + 打印 + J1/J2。声明面与体探针档共用
+    # **表面探针臂**（阶段 3：表面位置上的纯 SH9 截断）= 表面两文件的读入守卫（KDXSPC1 /
+    # KDXSPV1）+ 三方 count 互推 + 逐对统计 + 打印 + J1/J2。声明面与体探针档共用
     # `gi_gt_probe_direct.h`（两档共用一把尺子的机器形态）；拆 TU 的缝 = 哪一档臂——体探针档坏在
     # GT cells 配对/格点/配置 res，表面档坏在互推/烘焙 cells 读法/天空子场缺失被读成 0，
     # 而统计核（`GiGtPair*`）与 `probeBothAlive` 是共享的（共享尺子，分开测量）。
@@ -915,7 +915,7 @@ add_executable(imgqa
     #     是因为它被「场景事实装配」与「配置门位语义」两条访问路径共用，且失效形态不同：
     #     这里坏在读不懂却静默读成缺省值，装配层坏在把读对的表装错。
     #   · rtgi_scene_facts.cpp  = **数据消费层**——两份数据档
-    #     （rgl/data/presets/procedural_presets.lua + <config>/scene.lua/camera.lua）→ 带类型场景事实。
+    #     （kdx/data/presets/procedural_presets.lua + <config>/scene.lua/camera.lua）→ 带类型场景事实。
     #     🔴 闭式侧不 import 引擎、不手抄数值（刀 4b-0 把参数搬进数据档就是为了这条路）。
     #   · rtgi_closed_form.cpp  = **闭式追交层**（纯函数，selftest 直接打）：射线→期望命中 +
     #     逐像素容差（盒 = float32 舍入；球 = 由生成器参数化枚举出的弦高界，决定 C）。
@@ -1023,20 +1023,20 @@ add_executable(imgqa
 
 target_compile_features(imgqa PRIVATE cxx_std_23)
 target_include_directories(imgqa PRIVATE ${OpenCV_INCLUDE_DIRS})
-# 工程根 = 找 build/rgl / qa/configs / rgl 源码（键名校验扫解析器源码）的位置；
-# 运行期可用 RGL_ROOT 环境变量覆盖（产物可搬运）。
-target_compile_definitions(imgqa PRIVATE RGL_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+# 工程根 = 找 build/kdx / qa/configs / kdx 源码（键名校验扫解析器源码）的位置；
+# 运行期可用 KDX_ROOT 环境变量覆盖（产物可搬运）。
+target_compile_definitions(imgqa PRIVATE KDX_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 
 target_link_libraries(imgqa PRIVATE
-    # rlbase：只为一件事——时域判据要**预测**引擎的抖动再去抖，预测必须与引擎同式。
+    # kdxbase：只为一件事——时域判据要**预测**引擎的抖动再去抖，预测必须与引擎同式。
     # 此前 imgqa 手抄 Halton（`temporal.cpp` 一个 lambda、`temporal_motion.cpp` 一个函数），
     # 漂移不会报错，只会让仪器静默量到另一个东西。
-    # 「imgqa 不链 rgl」从来不是决策（建项提交 ca18627 拍的是 C++/vcpkg 而非 Python），
+    # 「imgqa 不链 kdx」从来不是决策（建项提交 ca18627 拍的是 C++/vcpkg 而非 Python），
     # 是从 `analytic.cpp`「闭式解必须是独立第二实现」那一条**泛化**出来的惯性。实测代价：
     # 二进制体积 0（21M→21M，静态库只拉被引用目标文件）、ldd 0（6 条不变）、
-    # 改不相干 rlbase 模块时 imgqa 重编 0 个 TU。唯一成本是一条构建图边。
+    # 改不相干 kdxbase 模块时 imgqa 重编 0 个 TU。唯一成本是一条构建图边。
     # ⚠ 闭式解 `analytic.cpp` 仍**不得** import 引擎——那条边界有真理由，别照本行推广。
-    rlbase
+    kdxbase
     ${OpenCV_LIBS}
     httplib::httplib
     nlohmann_json::nlohmann_json

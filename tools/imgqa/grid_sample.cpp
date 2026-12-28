@@ -21,7 +21,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 namespace {
 
@@ -150,4 +150,4 @@ TrilinearWeights trilinearAt(const double p[3], const ProbeGrid& grid)
     return out;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

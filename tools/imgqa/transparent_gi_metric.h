@@ -27,7 +27,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 单像素红度：`r / max(r+g+b, ε)`。入参是 **sRGB 字节域**的 0..255 浮点值
 /// （与图像算子逐像素同式；selftest 用 50% 红 + 50% 白 的闭式锚点直接打它）。
@@ -46,4 +46,4 @@ namespace RGL::imgqa {
 [[nodiscard]] double transparentGiRegionMean(const cv::Mat& field,
     const std::vector<cv::Point2d>& poly);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

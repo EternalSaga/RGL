@@ -14,7 +14,7 @@ module;
 #include <doctest/doctest.h>
 export module test_render_graph_commit;
 
-import rlstd;
+import kdxstd;
 import render_graph;
 import render_graph_features;
 import render_graph_assembly;
@@ -22,7 +22,7 @@ import render_graph_editor_service;
 import runtime_config;
 import shadow_config;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 RgCapability allCapabilities() {
@@ -395,4 +395,4 @@ TEST_CASE("S5b commit：A→B→A 由调用方重提交实现，摘要回到 A �
 	CHECK(back.snapshot.revision == a.revision + 2);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -41,7 +41,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 constexpr double kAbs1e9 = 1e-9;
@@ -377,4 +377,4 @@ void checkGiAbAll(Checker& c)
     checkGiAbDiskAll(c);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -14,7 +14,7 @@
 // 抖动相位 = Halton(**绝对帧号**)，机位 = 帧号的纯函数 ⟹ 两臂在同一个绝对帧号上量的就是同一台
 // 相机（A/A 才可能逐位相同，A/B 才是同一实验）。dt 驱动 ⟹ 两条时间轴在两个进程里根本不对齐
 // （`tools/imgqa/temporal.cpp` 头注释记的就是这件事；推拉档同理：位移 = 每帧量 × 帧号）。
-// 两枚门共用引擎里那一枚帧号计数器（`rgl/base/camera.cppm::applyFrameDrivenMotion`）⟹ 偏航与
+// 两枚门共用引擎里那一枚帧号计数器（`kdx/base/camera.cppm::applyFrameDrivenMotion`）⟹ 偏航与
 // 推拉描述的是**同一段时间**，不是两条各自的时间轴。
 //
 // ## 两档激励量的不是同一件事（读表的人必须先知道这一条）
@@ -40,7 +40,7 @@
 //
 // ## 已知局限（随输出回显，不许忘）
 //   · 字节域 = 交付链已把 HDR 压进 8bit：削顶（255 堆积）与暗部量化不可逆，贴在 0/255 上的像素
-//     其噪声与残差被系统性**低估**（与 `build/rgl/rtgi_tools/rtgi_denoise_arm.py` 同口径的固有
+//     其噪声与残差被系统性**低估**（与 `build/kdx/rtgi_tools/rtgi_denoise_arm.py` 同口径的固有
 //     代价——那份工装是机器本地产物、不在仓库里，口径以本头注为准）；
 //   · 边缘带定在**被采帧自身**的梯度上（本量具无参考图）⟹ 带随内容移动，「两臂同式」的对比才作数，
 //     绝对带内读数只作形状不作分数；
@@ -54,7 +54,7 @@
 //   anchor = kBurstAnchorBase + warm；`advanceToFrame(anchor − kAnchorLead)` → `shotBurstAt(anchor)`。
 //   三闸门（发请求前预检 / 引擎 409 / 应答回显）全在 `Engine::shotBurstAt` 内，**不绕过**
 //   （不用相对锚的 `shotBurst`）。两臂**串行**、同一个端口 8788；起跑前的残留进程守卫由 `Engine`
-//   构造函数的 `pgrep -x rgl` 单实例纪律兑现。两臂锚点**必须相同**：抖动相位 = Halton(绝对帧号)、
+//   构造函数的 `pgrep -x kdx` 单实例纪律兑现。两臂锚点**必须相同**：抖动相位 = Halton(绝对帧号)、
 //   机位 = 帧号纯函数，同锚才谈得上逐像素 A/B。
 //   回显读序（两臂、前后**完全同一种顺序**）：姿态 → 机位 → 帧计数。三次 RPC 各自落在第几帧不
 //   确定，但同一顺序 ⟹ 差值里的偏移相消（偏航档当年就靠这条；推拉档同理，见守卫头 G1 的不确定度账）。
@@ -78,13 +78,13 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
 
 /// 逐行计数那一遍（error / VVL / ReSTIR 生产段）。VVL 的两种形态都数（标记来源 =
-/// `rgl/utils.cppm` 的 vulkanDebugCallback 把日志源文件名写成 `Vulkan-Validation`；同一条线
+/// `kdx/utils.cppm` 的 vulkanDebugCallback 把日志源文件名写成 `Vulkan-Validation`；同一条线
 /// 两种都命中只记一次）。口径逐字同 `rtgi-dolly` 的那份。
 void scanEngineLine(const std::string& line, RtgiMotionLogScan& s)
 {
@@ -122,7 +122,7 @@ void scanEngineLine(const std::string& line, RtgiMotionLogScan& s)
     return hit;
 }
 
-/// 扫**最后一次**引擎运行的日志（`build/rgl/imgqa_run.log` 每次启动覆盖 ⟹ 必须在两臂之间读）。
+/// 扫**最后一次**引擎运行的日志（`build/kdx/imgqa_run.log` 每次启动覆盖 ⟹ 必须在两臂之间读）。
 /// 读不到 = 抛：守卫的「0 行」与「链在场」都不能建立在没测上。
 /// `needles` = 本次采集口径下**必须真出现过**的指纹清单（`rtgiRequiredLogNeedles` 现算），逐条扫。
 /// 另外单独记 `restirArm`（`rtgi restir:` 在不在）：它不在清单里也照样要读 —— 两臂里只有一臂出现
@@ -130,10 +130,10 @@ void scanEngineLine(const std::string& line, RtgiMotionLogScan& s)
 /// 引擎报，不能由命令行猜。
 RtgiMotionLogScan scanEngineLog(const std::vector<RtgiLogNeedle>& needles)
 {
-    std::ifstream in(fs::path(buildRglDir()) / "imgqa_run.log", std::ios::binary);
+    std::ifstream in(fs::path(buildKdxDir()) / "imgqa_run.log", std::ios::binary);
     if (!in)
         throw std::runtime_error(
-            "rtgi-motion：读不到 build/rgl/imgqa_run.log——VVL/error 与「链在场」守卫不能建立在没测上");
+            "rtgi-motion：读不到 build/kdx/imgqa_run.log——VVL/error 与「链在场」守卫不能建立在没测上");
     const std::string body{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
     RtgiMotionLogScan s;
     std::istringstream lines(body);
@@ -319,16 +319,16 @@ void printDomainCaveat(RtgiMotionReport& r, const RtgiMotionArm& a, const RtgiMo
     r.print("\n── 🔴 两臂**不同域**（这条链上的 meanLuma / p50 / p95 比值因此不可读，先读这段）──\n");
     r.print("  事实：臂 %s 的日志里有 \"%s\"（ReSTIR 生产段），臂 %s 没有 ⟹ 两臂跑的是两条生产段。\n",
         a.log.restirArm ? "A" : "B", kRtgiLogRestir, a.log.restirArm ? "B" : "A");
-    r.print("  写这一面的 pass：**同一个**（`rgl/scene/render_graph_feature_compiler_plans_rtgi_passes.cppm` 的 "
+    r.print("  写这一面的 pass：**同一个**（`kdx/scene/render_graph_feature_compiler_plans_rtgi_passes.cppm` 的 "
             "`rtgi_upsample` 写 `rtgi_diffuse_full`，两条臂共用同一张 `rtgi_upsample.comp.slang`）。\n");
     r.print("  但**喂进去的量不同域**：对照臂 `rtgi_fixed` ← `rtgi_history_fix`（入射辐亮度 L）；"
             "ReSTIR 臂 `rtgi_fixed` ← `restir_resolve`（**出射 radiance**，已乘 BRDF·visibility）"
-            "——口径见 `rgl/shaders/restir_resolve.comp.slang` 文件头与 "
-            "`rgl/frame/rtgi_restir_impl.cppm::resolve` 的启动日志原文。\n");
-    r.print("  消费者按一个位选路：`rgl/shaders/scene.slang::RtgiParamsBlock::finalParams.x`"
-            "（CPU 侧 = `rgl/app/main_impl.cppm` 的 `tuning.restirFinalBrdf = rtgiTraceDecorated "
-            "&& rtgi.restir`，经 `rgl/scene/render_list_scene_tail.cppm` 写入）。读取面 = "
-            "`rgl/shaders/rtgi.slang`：对照臂走 `rtgiIrradiance`（返回 `π·L`，随后 `rtgiDiffuse` "
+            "——口径见 `kdx/shaders/restir_resolve.comp.slang` 文件头与 "
+            "`kdx/frame/rtgi_restir_impl.cppm::resolve` 的启动日志原文。\n");
+    r.print("  消费者按一个位选路：`kdx/shaders/scene.slang::RtgiParamsBlock::finalParams.x`"
+            "（CPU 侧 = `kdx/app/main_impl.cppm` 的 `tuning.restirFinalBrdf = rtgiTraceDecorated "
+            "&& rtgi.restir`，经 `kdx/scene/render_list_scene_tail.cppm` 写入）。读取面 = "
+            "`kdx/shaders/rtgi.slang`：对照臂走 `rtgiIrradiance`（返回 `π·L`，随后 `rtgiDiffuse` "
             "除 π、乘 albedo/π），ReSTIR 臂走 `rtgiRealtimeRadiance`（**原样加**，再乘一次就是双乘）。\n");
     r.print("  ⟹ 附件上 ReSTIR 臂比对照臂**恰好少乘一次 π、多乘一次 albedo**（净 ≈ ×albedo），"
             "所以链上任何一级的 meanLuma 比值都不是「谁丢了能量」。可比的两格 = **交付面**"
@@ -586,7 +586,7 @@ int cmdRtgiMotion(const std::string& configDir, const std::string& configBDir, i
     run.outRoot = (fs::path(outDir).is_absolute() ? fs::path(outDir)
                                                   : fs::path(projectRoot()) / outDir)
                       .string();
-    run.profileBase = buildRglDir();
+    run.profileBase = buildKdxDir();
 
     std::error_code ec;
     fs::remove_all(run.outRoot, ec);  // 陈旧 burst 不清掉，读者会把上一次的图当这次的
@@ -621,4 +621,4 @@ int cmdRtgiMotion(const std::string& configDir, const std::string& configBDir, i
     return allOk ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

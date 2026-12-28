@@ -7,7 +7,7 @@
 // clusterStart 是另一行的合法值）。截图判据看不见（本批零消费者 ⟹ 图像逐位不变），只能在这里量。
 //
 // ## 与 mdi_spike.mesh.slang 的区别（为什么要另开一份，而不是给 spike 加个宏）
-//   · 行步长 **24B**（= `RGL::kMdiShadowRowStride`，6 word），spike 那份是 16B 旧形态；
+//   · 行步长 **24B**（= `Knodax::kMdiShadowRowStride`，6 word），spike 那份是 16B 旧形态；
 //   · 载荷 = word[3] `objectIndex` **与** word[4] `clusterStart` **与** word[5] `meshGroupCount`
 //     **三个**字段（spike 只读一枚 tag；🔴 ★M-3T-c 起 word[5] 是真载荷——真机上 task 读它当
 //     `DispatchMesh` 的 X，读歪它 = 发错 mesh 组数）⟹ 「字段互换」与「整行读歪」两种坏形态可分辨；
@@ -25,7 +25,7 @@
 //     的 `wantTag`）。
 //
 // ## 手工同源的常量（🔴 与 C++ 侧改动必须同步，否则列映射整体错位 = 本探针立刻红）
-//   kRowBytes        = 24 = `RGL::kMdiShadowRowStride`
+//   kRowBytes        = 24 = `Knodax::kMdiShadowRowStride`
 //   kObjBytes        = 12 = `offsetof(MdiShadowRow, objectIndex)`（word[3]）
 //   kStartBytes      = 16 = `offsetof(MdiShadowRow, clusterStart)`（word[4]）
 //   kMeshGroupsBytes = 20 = `offsetof(MdiShadowRow, meshGroupCount)`（word[5]，★M-3T-c 新增）

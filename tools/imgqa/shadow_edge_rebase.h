@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_SHADOW_EDGE_REBASE_H
-#define RGL_IMGQA_SHADOW_EDGE_REBASE_H
+#ifndef KDX_IMGQA_SHADOW_EDGE_REBASE_H
+#define KDX_IMGQA_SHADOW_EDGE_REBASE_H
 // shadow-edge-rebase 仪器内部头 —— 四格对拍的读数类型 + 闸门/判决线声明的唯一出处。
 // 全部论证（判据为什么从「图集逐位」换成「闭式绝对尺」/ 远点门关态实测是「阴影整块消失」
 // 而不是厘米级抖动 / 平移量为什么不烘进 GLB 顶点）住 `shadow_edge_rebase.cpp` 头注释，
@@ -23,7 +23,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 一「格」= (工作点靶, rebase 开关态) 的一整套采集与读数。四格编号 = ①②③④，
 /// 顺序在 `cmdShadowEdgeRebase` 里钉死（主表列序与三条判决的取数都按它）。
@@ -170,5 +170,5 @@ void requireEveryPlateMeasured(const std::vector<Cell>& cells);
 /// J-R2 `shadow-edge-rebase-benefit` 🔴：远点门开把影边精度买回出厂水平（可量 + 界内）。
 [[nodiscard]] Verdict judgeBenefit(const Cell& base, const Cell& farOff, const Cell& farOn);
 
-}  // namespace RGL::imgqa
-#endif  // RGL_IMGQA_SHADOW_EDGE_REBASE_H
+}  // namespace Knodax::imgqa
+#endif  // KDX_IMGQA_SHADOW_EDGE_REBASE_H

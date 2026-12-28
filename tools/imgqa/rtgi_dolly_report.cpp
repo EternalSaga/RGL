@@ -47,7 +47,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
@@ -316,4 +316,4 @@ std::string rtgiDollyNum(double v, int digits)
     return b;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

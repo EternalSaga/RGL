@@ -11,7 +11,7 @@
 
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::vector<SubcommandSpec> blendSortSpecs()
 {
@@ -23,7 +23,7 @@ std::vector<SubcommandSpec> blendSortSpecs()
             {
             },
             {
-                "输入来自仓库里两份东西：`build/rgl/models/blend_sort.glb` + 同名 "
+                "输入来自仓库里两份东西：`build/kdx/models/blend_sort.glb` + 同名 "
                 "`.manifest.json`（`tools/qa_scenes.py` 的 scene_blend_sort 生成：OPAQUE 背景 + "
                 "α=0.25 远层 + α=0.5 近层，三层全 unlit ⟹ 着色链塌成「baseColor → 非预乘 over "
                 "→ 曝光 → ACES → sRGB」），以及冻结配置目录 `qa/configs/blend_sort`（headless 靶，"
@@ -52,4 +52,4 @@ std::vector<SubcommandSpec> blendSortSpecs()
     };
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

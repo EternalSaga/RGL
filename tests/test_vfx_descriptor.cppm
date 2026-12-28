@@ -7,11 +7,11 @@ module;
 #include <numbers>                // std::numbers::pi（闭式角度期望值）
 
 /**
- * test_vfx_descriptor —— VFX 运行时描述（vfx_descriptor，rlbase，零设备）的解析/校验/采样判据。
+ * test_vfx_descriptor —— VFX 运行时描述（vfx_descriptor，kdxbase，零设备）的解析/校验/采样判据。
  *
  * ## 被测
  *
- * `rgl/base/vfx_descriptor.cppm`（接口）+ 四个分区：`:values`（值形状）、`:emitters`
+ * `kdx/base/vfx_descriptor.cppm`（接口）+ 四个分区：`:values`（值形状）、`:emitters`
  * （发射器 schema）、`:document`（文档自洽性 + 三个入口）、`:sample`（采样数学）。
  *
  * ## 期望值出处（独立于被测实现）
@@ -34,12 +34,12 @@ module;
  */
 export module test_vfx_descriptor;
 
-import rlstd;
+import kdxstd;
 import lua_config;
 import vfx_descriptor;
 import test_support;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 解析一段 Lua 源（chunk 名固定 "test"，错误消息断言据此对账）。 */
@@ -812,7 +812,7 @@ TEST_CASE("vfx_descriptor：轨迹采样逐分量（transform/between、loop 回
 
 TEST_CASE("vfx_descriptor：文件入口 id 对账与读失败点名") {
 	const std::filesystem::path dir =
-		std::filesystem::temp_directory_path() / "rgl_vfx_descriptor_test";
+		std::filesystem::temp_directory_path() / "kdx_vfx_descriptor_test";
 	std::filesystem::remove_all(dir);
 	std::filesystem::create_directories(dir);
 	constexpr std::string_view kSource = R"(
@@ -829,27 +829,27 @@ return {
 		std::ofstream out{dir / std::string(name)};
 		out << text;
 	};
-	writeFile("demo.rgl.lua", kSource);
-	const auto ok = loadVfxDescriptorFile((dir / "demo.rgl.lua").string());
+	writeFile("demo.kdx.lua", kSource);
+	const auto ok = loadVfxDescriptorFile((dir / "demo.kdx.lua").string());
 	REQUIRE(ok.has_value());
 	CHECK(ok->id == "demo");
 	// id 与文件名基名不一致：点名两边。
-	writeFile("other.rgl.lua", kSource);
-	const auto mismatch = loadVfxDescriptorFile((dir / "other.rgl.lua").string());
+	writeFile("other.kdx.lua", kSource);
+	const auto mismatch = loadVfxDescriptorFile((dir / "other.kdx.lua").string());
 	REQUIRE_FALSE(mismatch.has_value());
 	CHECK(mismatch.error().find("other") != std::string::npos);
 	CHECK(mismatch.error().find("demo") != std::string::npos);
 	// 文件不存在：点名路径。
-	const auto missing = loadVfxDescriptorFile((dir / "missing.rgl.lua").string());
+	const auto missing = loadVfxDescriptorFile((dir / "missing.kdx.lua").string());
 	REQUIRE_FALSE(missing.has_value());
-	CHECK(missing.error().find("missing.rgl.lua") != std::string::npos);
+	CHECK(missing.error().find("missing.kdx.lua") != std::string::npos);
 	std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("vfx_descriptor：真导出产物夹具（fireball / ice_spike）装载与关键读数") {
-	const std::filesystem::path dir{RGL_VFX_FIXTURE_DIR};
+	const std::filesystem::path dir{KDX_VFX_FIXTURE_DIR};
 	// fireball：5 个 emitter；markers 0.2/0.6/1.2；projectile 是 between、13 个 track key。
-	const auto fireball = loadVfxDescriptorFile((dir / "fireball.rgl.lua").string());
+	const auto fireball = loadVfxDescriptorFile((dir / "fireball.kdx.lua").string());
 	REQUIRE_MESSAGE(fireball.has_value(), "fireball fixture must load: "
 		<< (fireball.has_value() ? std::string{} : fireball.error()));
 	CHECK(fireball->id == "fireball");
@@ -902,7 +902,7 @@ TEST_CASE("vfx_descriptor：真导出产物夹具（fireball / ice_spike）装�
 	CHECK(atHit.offset.y == doctest::Approx(1.0));
 
 	// ice_spike：5 个 emitter；markers 0.2/0.5/1.0；mesh 档 + 缺省 blend/soft 落地。
-	const auto ice = loadVfxDescriptorFile((dir / "ice_spike.rgl.lua").string());
+	const auto ice = loadVfxDescriptorFile((dir / "ice_spike.kdx.lua").string());
 	REQUIRE_MESSAGE(ice.has_value(), "ice_spike fixture must load: "
 		<< (ice.has_value() ? std::string{} : ice.error()));
 	CHECK(ice->id == "ice_spike");
@@ -932,4 +932,4 @@ TEST_CASE("vfx_descriptor：真导出产物夹具（fireball / ice_spike）装�
 	CHECK(ice->events.at("hit").at == doctest::Approx(0.5));  // = markers.hit
 }
 
-}  // namespace RGL
+}  // namespace Knodax

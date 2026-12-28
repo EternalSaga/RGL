@@ -17,7 +17,7 @@
 #include <sstream>
 #include <stdexcept>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 std::string mmStr(double v)
@@ -45,7 +45,7 @@ bool sampleCovBilinear(const cv::Mat& cov, double fx, double fy, double& out)
     return true;
 }
 
-/// quantizeShadowDistance 的 double 版（rgl/scene_context.cppm 的逐式复刻：向上取整到
+/// quantizeShadowDistance 的 double 版（kdx/scene_context.cppm 的逐式复刻：向上取整到
 /// 2 的幂；mantissa == 0.5 ⟺ 恰为 2 的幂，取自身）。
 double quantShadowDistance(double d)
 {
@@ -67,7 +67,7 @@ double splitDistance(double nearQ, double farQ, int c)
     return 0.5 * logSplit + 0.5 * uniSplit;
 }
 
-/// frustumBoundingSphere 半径的 double 版（rgl/scene_context.cppm 4 参重载逐式：
+/// frustumBoundingSphere 半径的 double 版（kdx/scene_context.cppm 4 参重载逐式：
 /// cornerScale = tanHalf·√(aspect²+1)，zc 闭式，×1.001 余量同引擎）。
 double frustumRadius(double tanHalf, double aspect, double n, double f)
 {
@@ -331,4 +331,4 @@ void requireReferenceEdgeAtTruth(
     }
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

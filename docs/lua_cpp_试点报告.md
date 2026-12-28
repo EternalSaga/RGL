@@ -20,7 +20,7 @@
 
 ### 0.1 2026-12-07 更新：Lua 已用于「玩法控制器」，不再只是数据/试点
 
-- 第二个真实消费者 = **村庄试玩控制器**（`rgl/data/scripts/play_demo.lua` + `play_script` 宿主）。
+- 第二个真实消费者 = **村庄试玩控制器**（`kdx/data/scripts/play_demo.lua` + `play_script` 宿主）。
   它在帧边界的 postCamera 每帧跑 `on_frame`，用 17 条类型化 FFI 读输入/格子、写
   `Transform`/`AnimationState`；走格、朝向、E 开箱的决策全部在 Lua，C++ 只保留
   `mesh_play_rules` 查询层与写状态原语。
@@ -42,8 +42,8 @@
 | **imgqa CLI 表** | 21 个 TU、2308 行，纯数据（子命令/flag/默认值/help） | 高，但 `-h`/`args` 输出要逐字节对账 | 下一候选（预计再省 ~14.5 秒 CPU） |
 | **imgqa 判据阈值** | 散在各命令的 `constexpr`，与实测读数绑定 | 中：能外置，但「阈值 + 理由 + 变异判据」要一起搬，不能只搬数 | 暂缓，先定 schema |
 | **单元测试** | 124 个 TU、517587 断言，运行仅 ~2 秒 | 纯数学/数据表类可迁；entt/JSON/设备类要 C++ 场景适配器 | `已删除的探针体积单测` 是干净的首发候选（24 例、纯 CPU、~2 秒 TU） |
-| **rgl 核心动态面** | 配置层已跑 lua_cpp（`rgl/base/lua_config.cppm`）；procedural preset 已是 Lua 数据；typed FFI 有两个真实消费者：`physics_script`（物理编排）+ `play_script`（村庄试玩控制器，每帧跑） | 配置读取、`LuaFunction`/`State::call`、extern context、严格全局都已就位；每帧 O(输入+格子查询) 次 FFI 已验证可用 | 阶梯 5 只剩 **play 热重载（跨帧状态归属）** + **每帧指令预算**；不要为「测 FFI」硬造消费者 |
-| **gate lint 规则表** | `rgl/scene/gate_lint.cppm` 的 C++ 谓词表 | 低：规则是 C++ 谓词，Lua 只能读数据、不能回调 C++ | 不是当前候选 |
+| **kdx 核心动态面** | 配置层已跑 lua_cpp（`kdx/base/lua_config.cppm`）；procedural preset 已是 Lua 数据；typed FFI 有两个真实消费者：`physics_script`（物理编排）+ `play_script`（村庄试玩控制器，每帧跑） | 配置读取、`LuaFunction`/`State::call`、extern context、严格全局都已就位；每帧 O(输入+格子查询) 次 FFI 已验证可用 | 阶梯 5 只剩 **play 热重载（跨帧状态归属）** + **每帧指令预算**；不要为「测 FFI」硬造消费者 |
+| **gate lint 规则表** | `kdx/scene/gate_lint.cppm` 的 C++ 谓词表 | 低：规则是 C++ 谓词，Lua 只能读数据、不能回调 C++ | 不是当前候选 |
 | **imgqa selftest** | 1234 条断言、多个 TU | 中：适合把**数据表**外置，不适合把 `cv::Mat` 合成场景搬进 Lua | 与 CLI 表同批评估 |
 
 ### 为什么先选判据表，而不是测试
@@ -137,11 +137,11 @@
 
 **背景**：用户明确要求游戏逻辑用 Lua，不用 C++。第一版 C++ 状态机被推翻；重做后：
 
-- **玩法**：`rgl/data/scripts/play_demo.lua`（`on_start`/`on_frame`；状态机、常量、日志都在这）。
-- **宿主**：`rgl/game/mesh_editor/play_script.cppm` + `play_script_impl.cppm`（pimpl、
+- **玩法**：`kdx/data/scripts/play_demo.lua`（`on_start`/`on_frame`；状态机、常量、日志都在这）。
+- **宿主**：`kdx/game/mesh_editor/play_script.cppm` + `play_script_impl.cppm`（pimpl、
   `load`/`frame`/`ffiContractJson`；17 条 `Extern`，context 不进脚本签名）。
-- **规则**：`rgl/game/mesh_editor/mesh_play_rules.cppm`（11 条纯查询；`canStep` 仍留引擎）。
-- **接线**：`rgl/app/main_play.cppm`（认池、挂组件、postCamera；不含玩法）。
+- **规则**：`kdx/game/mesh_editor/mesh_play_rules.cppm`（11 条纯查询；`canStep` 仍留引擎）。
+- **接线**：`kdx/app/main_play.cppm`（认池、挂组件、postCamera；不含玩法）。
 - **配置**：`qa/configs/village_play/scene.lua` 的 `play` 块只说脚本路径 + 两枚 asset id；
   出生格/速度/交互距离只在 `play_demo.lua` 顶部，配置不镜像。
 
@@ -150,8 +150,8 @@
 1. typed FFI 不只适合物理演示：输入电平/边沿、格子查询、写 Transform/AnimationState
    都能用同一种 `Extern(name, context, fn)` + `Result<T,E>` 形态表达。
 2. 严格全局在真脚本里能兜住拼写错误：未声明全局在装载期就是解析错；17 条 extern 免声明。
-3. host 住 rlgame 是可行的：FFI 要调编辑器层规则，测试链又链不到 `main:play`；
-   `physics_script` 住 rlscene 的先例不能照抄，放哪由依赖方向和测试可达性决定。
+3. host 住 kdxgame 是可行的：FFI 要调编辑器层规则，测试链又链不到 `main:play`；
+   `physics_script` 住 kdxscene 的先例不能照抄，放哪由依赖方向和测试可达性决定。
 4. 契约校验能从 1 份扩到 N 份：`just lua-stub` 同时生成 physics/play 两份 stub，
    `just lua-stub-check` 逐字节对账；没有为省一个 producer 去改 lua_cpp 的 apigen 命令行。
 5. 无头验收可以只注入输入：探针写 `PlayProbeInput`，FFI 的 `input_held`/`input_pressed`
@@ -211,22 +211,22 @@ cmake --build build --target imgqa --parallel 20
 ./build/tools/imgqa/imgqa selftest
 python3 tools/checks/main.py --strict
 
-# P3-play 控制器（无头；脚本 = rgl/data/scripts/play_demo.lua）
-./build/tests/rgl_tests -tc='*play_script*'
+# P3-play 控制器（无头；脚本 = kdx/data/scripts/play_demo.lua）
+./build/tests/kdx_tests -tc='*play_script*'
 just lua-stub-check
 just shot --config-base qa/configs/village_play --name play_base --start-frame 3000
-RGL_EDITOR_PROBE=cell-play-walk just shot --config-base qa/configs/village_play \
+KDX_EDITOR_PROBE=cell-play-walk just shot --config-base qa/configs/village_play \
     --name play_walk --start-frame 1245
-RGL_EDITOR_PROBE=cell-play-open just shot --config-base qa/configs/village_play \
+KDX_EDITOR_PROBE=cell-play-open just shot --config-base qa/configs/village_play \
     --name play_open --start-frame 1400
 
 # 改判据零重编
 touch tools/imgqa/data/judgments.lua
 cmake --build build --target imgqa --parallel 20   # 应为 no-op
 
-# 负对照：坏 schema 必须在启动期点名（RGL_ROOT 指向临时根，不动仓库数据）
+# 负对照：坏 schema 必须在启动期点名（KDX_ROOT 指向临时根，不动仓库数据）
 mkdir -p /tmp/fake_root/tools/imgqa/data
 printf 'return { { name = "a", family = "wrong", why = "long enough reason text here", guards = { "g" } } }\n' \
   > /tmp/fake_root/tools/imgqa/data/judgments.lua
-RGL_ROOT=/tmp/fake_root ./build/tools/imgqa/imgqa check   # rc=3，点名第 0 条 + family
+KDX_ROOT=/tmp/fake_root ./build/tools/imgqa/imgqa check   # rc=3，点名第 0 条 + family
 ```

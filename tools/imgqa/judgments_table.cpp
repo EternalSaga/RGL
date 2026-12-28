@@ -52,11 +52,11 @@
 
 import lua_config;
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 namespace {
 
-/// 数据档路径（相对工程根；`RGL_ROOT` 可覆盖 `projectRoot()`，与其余数据档同一条惯例）。
+/// 数据档路径（相对工程根；`KDX_ROOT` 可覆盖 `projectRoot()`，与其余数据档同一条惯例）。
 constexpr std::string_view kJudgmentDataRelative = "tools/imgqa/data/judgments.lua";
 
 std::string readWholeFile(const std::string& path)
@@ -219,4 +219,4 @@ const char* judgmentFamilyCondition(JudgmentFamily family)
     return "?";
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

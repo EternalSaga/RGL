@@ -17,7 +17,7 @@
 #include <iterator>
 #include <stdexcept>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 constexpr uint32_t kK[64] = {
@@ -194,4 +194,4 @@ bool sha256SelfTest()
     return true;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

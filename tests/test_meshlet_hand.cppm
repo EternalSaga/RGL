@@ -5,7 +5,7 @@ module;
 
 /**
  * test_meshlet_hand —— UV 手性 CPU 参考实现 + 簇→三角寻址遍历（簇化轴 ★0.5-c）
- * 被测对象 = `rgl/meshlet_hand.cppm` + `rgl/meshlet_hand_impl.cppm`（rlbase，纯 CPU 无设备）。
+ * 被测对象 = `kdx/meshlet_hand.cppm` + `kdx/meshlet_hand_impl.cppm`（kdxbase，纯 CPU 无设备）。
  *
  * ## 这批为什么值得单独一层测试（而不是等 ★1-a1ii 的 shader 一起验）
  * mesh shader 沿簇寻址 + 逐三角重算手性，错了**不报错、只是图像静默错**。本模块是它的对账
@@ -76,14 +76,14 @@ module;
  */
 export module test_meshlet_hand;
 
-import rlstd;
+import kdxstd;
 import meshlet_asset;    // MeshletAsset / parseMeshletAsset / kMeshletVertexStride
 import meshlet_hand;     // traverseClusterHandedness / MeshletHandFilter / 常量
 import uv_handedness;    // 手性公式的单一来源（判据 3 只对拍接线）
 import model_types_generated;  // ModelVertex（只做一件事：把 uv 偏移常量钉到反射产物上）
 import test_support;     // Lcg（确定性采样器，种子写死）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 // 布局常量 ↔ 反射产物对账：模块常量若与 model_schema.lua 经反射生成的 ModelVertex 分家，
@@ -597,4 +597,4 @@ TEST_CASE("两种输出形态一致：统计形态与逐三角形态聚合相等
 		                          kMeshletHandPositive });
 }
 
-}  // namespace RGL
+}  // namespace Knodax

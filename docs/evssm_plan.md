@@ -131,7 +131,7 @@ sampler2DArray + RT 缓存改造）推迟为后续优化：
   采样端 textureLod + 块内 0.5 texel inset）；
 - 消费 = shadow.slang 新变体 `-DEVSSM_SOFT`（O(1) mip 搜索 + soft clamp +
   quincunx 5 抽头，Filament 公式直抄）；变体组合 = forward×3 + light×{base,izb}×EVSSM
-  （rgl_shader_defined2 已备）；
+  （kdx_shader_defined2 已备）；
 - scene data 新 EVSSM 块 32B @722048：参数 vec4（半坡 tan(θ/2) / 搜索半径 / 半影上限 /
   最大 mip）+ 常量 vec4 @722064（x = EVSM 指数 c，host kEvssmExponent 唯一权威源下发，
   生产/消费/fallback 三方同源）；配置
@@ -150,7 +150,7 @@ AGENTS 已定「机器不著书」纪律）；Raphael/NVIDIA 跨机复测仍列�
   EVSSM 变体走同一路；教训入册：**变体分支必须各自完整持有源文本，
   语义等价的汇合重构也破逐位**——`af5811a` commit message）。
 - 每步 commit 绿树（just test/test-gpu/checks）；测试纪律 → skill
-  rgl-test-discipline；截图/读图/回归 → skill rgl-verify。
+  kdx-test-discipline；截图/读图/回归 → skill kdx-verify。
 - 阶段 2（IZB 性能）与本批解耦，不互为前置。
 
 ## 6. 已知遗留（未排期，登记勿丢）

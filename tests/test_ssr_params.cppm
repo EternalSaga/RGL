@@ -69,7 +69,7 @@ module;
 
 export module test_ssr_params;
 
-import rlstd;
+import kdxstd;
 import render_list;      // fillSsrParams（可测接缝，fillSsrViewProj 同款先例）
 import frame_draw_list;  // FrameDrawList / SceneFrameData.ssrParams / ssrGate
 import scene_context;    // SceneBounds
@@ -77,7 +77,7 @@ import runtime_config;   // SsrTuning（默认值唯一出处）
 import scene_data;       // kSceneDataSsrOffset / kSceneDataSsrBytes / kSceneDataWetOffset / kSceneRegionAlign
 import scene_forward_types_generated;  // SsrParamsBlock（契约生成物，字段偏移双钉的对象）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /// scene.slang `sceneSsr.params` 的 struct 字段偏移（两源结构的 shader 侧镜像：手抄
@@ -219,7 +219,7 @@ TEST_CASE("fillSsrParams：空场景 radius=0 原样透传、系数不受 bounds
 }
 
 TEST_CASE("SsrTuning 出厂默认值钉死（红线 A 前提，变异⑤）") {
-	// 字面量手抄：maxDistanceRadii/biasPx/roughFull/roughCutoff = git 里 rgl/shaders/ssr.frag.slang
+	// 字面量手抄：maxDistanceRadii/biasPx/roughFull/roughCutoff = git 里 kdx/shaders/ssr.frag.slang
 	// 批 15.1 版本常量原值（kMaxDistanceRadii / kBiasPx / kRoughFull / kRoughCutoff）；
 	// thicknessPx = **15.3C 重定值 12.0**（窗口跟住 15.3B 半分辨率 march 网格，理由 →
 	// runtime_config.cppm 字段注释）。**这里必须是字面量**：写成 SsrTuning{} 的字段引用就成了
@@ -249,4 +249,4 @@ TEST_CASE("SsrTuning 出厂默认值钉死（红线 A 前提，变异⑤）") {
 	CHECK(d.blurScale != 0.0f);  // 出厂非零（0 是消融档，但默认必须是有效半径）
 }
 
-}  // namespace RGL
+}  // namespace Knodax

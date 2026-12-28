@@ -11,7 +11,7 @@ module;
  * （零设备、零窗口，`just test` 就跑）。
  *
  * ## 被测对象
- * `rgl/rtgi_surface_bake.cppm` 的纯函数组：`surfaceBakeRays`（探针集 → 烘焙射线）/
+ * `kdx/rtgi_surface_bake.cppm` 的纯函数组：`surfaceBakeRays`（探针集 → 烘焙射线）/
  * `encodeSurfaceProbeCellsFile` ↔ `decodeSurfaceProbeCellsFile`（落盘头编解码往返）+
  * `kSurfaceProbeCellsRecordBytes` 的闭式对账。
  * **不是** `TEST_SUITE("gpu")`：这几段一个 VkDevice 都不碰（分流判据 = 「这段逻辑需不需要一个
@@ -31,11 +31,11 @@ module;
  * ⟹ 这些只能在这里钉（期望值全部闭式手算或位型对账，出处见各用例注释；不抄被测码、不抄生成物）。
  *
  * ## 🔴 变异红线声明（本文件的存在理由；每条 = 一个改坏形态 → 哪几条用例红）
- * 方法学照 skill `rgl-test-discipline`：备份/还原用不带 mtime 的 copy、显式
- * `cmake --build build --target rgl_tests`（tests/ 是 EXCLUDE_FROM_ALL，`just build` 不编它）、
+ * 方法学照 skill `kdx-test-discipline`：备份/还原用不带 mtime 的 copy、显式
+ * `cmake --build build --target kdx_tests`（tests/ 是 EXCLUDE_FROM_ALL，`just build` 不编它）、
  * 核对**构建自身**的返回码、每条还原后重跑全量基线断言全绿、变异保留变量使用。
  *
- * | # | 变异（改坏 `rgl/rtgi_surface_bake.cppm`）| 红在哪 |
+ * | # | 变异（改坏 `kdx/rtgi_surface_bake.cppm`）| 红在哪 |
  * |---|---|---|
  * | M1 | `surfaceBakeRays` 原点取 `normal`（两个 vec3 接串）| 「原点逐位 = pos」用例（bit_cast 位型不符）|
  * | M2 | 原点加/减一个常量偏移（模拟"再减一次 rtOrigin"）| 同上（正负位置都红；-0.0 也被 bit_cast 抓）|
@@ -54,12 +54,12 @@ module;
  */
 export module test_rtgi_surface_bake;
 
-import rlstd;
+import kdxstd;
 import rtgi_surface_bake;
 import rtgi_surface_probe;  // SurfaceProbe（surfaceBakeRays 的输入元素）
 import rtgi_bake;           // gridGoldenRay（dir 对账的"同一生成器"参照）+ kGridCellFloats
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** float 逐位相同（bit_cast 位型比较——IEEE ±0.0 数值相等而位型不同，"逐位照抄"必须区分它们）。 */
@@ -146,7 +146,7 @@ TEST_CASE("cells 头 encode→decode 往返：头字段自描述（count/cellFlo
 	CHECK(kSurfaceProbeCellsRecordBytes == 108u);
 	CHECK(bytes.size() == 32u + 3u * kSurfaceProbeCellsRecordBytes);
 	// 头字段逐offset闭式对账（期望值 = 头布局图的偏移，不抄被测码）。
-	CHECK(std::memcmp(bytes.data(), "RGLSPC1\0", 8) == 0);
+	CHECK(std::memcmp(bytes.data(), "KDXSPC1\0", 8) == 0);
 	CHECK(u32At(bytes, 8) == 1u);                    // version
 	CHECK(u32At(bytes, 12) == 3u);                   // count（M5/M6 类偏移漂在此也藏不住长度）
 	CHECK(u32At(bytes, 16) == kGridCellFloats);      // cellFloats = 27（M6 写 9 在此红）
@@ -228,4 +228,4 @@ TEST_CASE("RtgiSurfaceBakeInput / RtgiBakeInput envIntensity 默认 = 0（漏传
 	CHECK_FALSE(std::signbit(surfIn.envIntensity));
 }
 
-}  // namespace RGL
+}  // namespace Knodax

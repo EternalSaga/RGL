@@ -34,7 +34,7 @@
 #include <utility>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 // ──────────── 组 4 / 组 6 的私有小工具（原顺序里就在各自组之前）────────────
@@ -314,10 +314,10 @@ void group6Delivery(const Ctx& ctx, Results& res)
     cv::absdiff(b.colorOff, b.on.frame.bgr, dev);
     cv::convertScaleAbs(dev, dAbs, 8.0);
     cv::imwrite(outDir + "/g6_bistro_color_diff_x8.png", dAbs);
-    keep(projectRoot() + "/build/rgl/screenshots/imgqa_g6_on_color.png", outDir,
+    keep(projectRoot() + "/build/kdx/screenshots/imgqa_g6_on_color.png", outDir,
         "g6_bistro_color_on.png");
-    keep(projectRoot() + "/build/rgl/screenshots/imgqa_g6_coloroff.png", outDir,
+    keep(projectRoot() + "/build/kdx/screenshots/imgqa_g6_coloroff.png", outDir,
         "g6_bistro_color_off.png");
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

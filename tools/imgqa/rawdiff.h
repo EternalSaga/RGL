@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_RAWDIFF_H
-#define RGL_IMGQA_RAWDIFF_H
+#ifndef KDX_IMGQA_RAWDIFF_H
+#define KDX_IMGQA_RAWDIFF_H
 // rawdiff.h —— `imgqa rawdiff` 的**跨 TU 面**（类型 + 纯判据函数声明）。
 //
 // ## 这台判据防的是哪一个真实缺陷（债-199，docs/denoiser_replay_plan.md §8.10/§8.11）
@@ -32,7 +32,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 一枚已解析的 raw 容器（payload 从 64 字节头后切出；头字段是解析结果，不抄偏移）。
 struct RawDiffLayer {
@@ -126,6 +126,6 @@ struct RawDiffVerdict {
 int cmdRawdiff(const std::string& a1, const std::string& a2, const std::string& b1,
     const std::string& b2, const std::string& attachmentsCsv, const std::string& jsonPath);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 
-#endif  // RGL_IMGQA_RAWDIFF_H
+#endif  // KDX_IMGQA_RAWDIFF_H

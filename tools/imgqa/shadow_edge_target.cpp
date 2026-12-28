@@ -23,7 +23,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
@@ -90,14 +90,14 @@ EdgePlate parseEdgePlate(const json& p, const std::array<double, 2>& vv, double 
  */
 EdgeTarget loadEdgeTarget(const std::string& stem)
 {
-    const fs::path dir = fs::path(projectRoot()) / "build/rgl/models";
+    const fs::path dir = fs::path(projectRoot()) / "build/kdx/models";
     const fs::path glb = dir / (stem + ".glb");
     const fs::path manifestPath = dir / (stem + ".manifest.json");
     const fs::path meshlets = dir / (stem + ".glb.meshlets.bin");
     if (!fs::exists(glb))
         throw std::runtime_error("靶不存在: " + glb.string()
             + "\n  生成：python3 tools/qa_scenes.py --only " + stem
-              + " --out build/rgl/models（缺靶必须 FAIL，不许 SKIP）");
+              + " --out build/kdx/models（缺靶必须 FAIL，不许 SKIP）");
     if (!fs::exists(manifestPath))
         throw std::runtime_error("靶的 manifest 不存在: " + manifestPath.string()
             + "\n  只有 .glb 没有 manifest ⟹ 测量接口（measure 块）没有来源，拒绝猜几何");
@@ -176,4 +176,4 @@ void requireCascadeModelAgreement(const EdgeTarget& t, const EdgeCascadeModel& m
     }
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

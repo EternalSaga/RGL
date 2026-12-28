@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_GI_AB_CONFIG_H
-#define RGL_IMGQA_GI_AB_CONFIG_H
+#ifndef KDX_IMGQA_GI_AB_CONFIG_H
+#define KDX_IMGQA_GI_AB_CONFIG_H
 // gi_ab_config.h —— 2AFC 盲选仪的**冻结配置语义自检**（形态照 `gi_gt_config.*`）。
 //
 // ## 为什么不是按 lua 字符格式钉键
@@ -25,7 +25,7 @@
 
 #include <string>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 一份配置目录在本次出题里扮演的臂位。
 enum class GiAbArm {
@@ -51,6 +51,6 @@ void requireGiAbConfigSemantics(const RtgiSceneFacts& facts, GiAbArm arm,
 /// 仓库里的冻结配置目录绝对路径（= `qa/configs/gi_ab`，两臂共同的源）。
 [[nodiscard]] std::string giAbFrozenConfigDir();
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 
-#endif  // RGL_IMGQA_GI_AB_CONFIG_H
+#endif  // KDX_IMGQA_GI_AB_CONFIG_H

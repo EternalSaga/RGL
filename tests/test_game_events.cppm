@@ -1,7 +1,7 @@
 module;
 #include <doctest/doctest.h>
 /**
- * test_game_events —— 中性语义事件队列的纯逻辑判据（rlbase，零设备、毫秒级）。
+ * test_game_events —— 中性语义事件队列的纯逻辑判据（kdxbase，零设备、毫秒级）。
  *
  * ## 变异红线
  *
@@ -13,10 +13,10 @@ module;
  */
 export module test_game_events;
 
-import rlstd;
+import kdxstd;
 import game_events;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 }  // namespace
@@ -88,4 +88,4 @@ TEST_CASE("game_events：clear 丢弃全部事件（G5）") {
 	CHECK(queue.drain().empty());
 }
 
-}  // namespace RGL
+}  // namespace Knodax

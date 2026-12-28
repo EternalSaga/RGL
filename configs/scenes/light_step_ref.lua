@@ -15,7 +15,7 @@ return {
         -- 两个盒子一高一矮，给地面投影用；position.y = 各自半高，底面贴 y=0。
         { type = "proc_box", position = { 1.3, 0.7, -0.9 }, scale = 1.4 },
         { type = "proc_box", position = { -1.5, 0.25, 1.0 }, scale = 0.5 },
-        -- 这枚 model 只用来带 assets/Fox.rgl.lua 的 scene 段（天空 HDR 回落 + 主光/曝光），
+        -- 这枚 model 只用来带 assets/Fox.kdx.lua 的 scene 段（天空 HDR 回落 + 主光/曝光），
         -- 否则纯 proc_* 场景没有 sidecar，RTGI 烘焙会因 skyHdrPath 为空拒启动（anim_fox 同款做法）。
         -- 放远处、scale 0.01（Fox 原生厘米单位）⟹ 不抢画面，只提供环境。
         { type = "model", file = "models/Fox.glb", position = { 0, 0, -6.5 }, scale = 0.01 },

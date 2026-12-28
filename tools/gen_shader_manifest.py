@@ -5,15 +5,15 @@ stdlib-only（AGENTS.md 工具语言纪律：留在 Python 的工具只准 stdli
 
 ## 输入 → 输出
 
-输入 = `cmake/RglSlang.cmake` 的 `rgl_shader*` 配方在 configure 期写出的基础配方 TSV
-（`build/rgl/generated_shaders/shader_recipes.tsv`，由 `rgl_write_shader_recipes()` 生成）：
+输入 = `cmake/KdxSlang.cmake` 的 `kdx_shader*` 配方在 configure 期写出的基础配方 TSV
+（`build/kdx/generated_shaders/shader_recipes.tsv`，由 `kdx_write_shader_recipes()` 生成）：
 
     #COMMON<TAB><SLANG_FLAGS_STR>        ← 与 CMake SLANG_FLAGS 同源（唯一声明点）
     <src><TAB><out_stem><TAB><extra_flags>
 
 本脚本对每条基础配方：
 - `source_rel = <src>.slang`（相对 `--shaders-dir`）；
-- `output_rel = generated_shaders/<out_stem>.spv`（相对构建 CWD = build/rgl）；
+- `output_rel = generated_shaders/<out_stem>.spv`（相对构建 CWD = build/kdx）；
 - `stage` 从源文件名后缀推断：`.mesh.slang`→mesh、`.frag.slang`→frag、`.comp.slang`→comp、
   `.task.slang`→task、`.trace.slang`→trace、其它→unknown；
 - `flags = #COMMON 行 + extra_flags`（**不在 Python 里抄一份 SLANG_FLAGS**）；
@@ -33,9 +33,9 @@ recipes 为空 / 缺 `#COMMON` 行 / 配方行格式错 / 重复 out_stem / shad
 
 用法：
     python3 tools/gen_shader_manifest.py \\
-        --recipes build/rgl/generated_shaders/shader_recipes.tsv \\
-        --shaders-dir rgl/shaders \\
-        --output build/rgl/generated_shaders/shader_manifest.tsv
+        --recipes build/kdx/generated_shaders/shader_recipes.tsv \\
+        --shaders-dir kdx/shaders \\
+        --output build/kdx/generated_shaders/shader_manifest.tsv
 """
 
 from __future__ import annotations
@@ -161,10 +161,10 @@ def write_manifest(output: Path, rows: list[dict]) -> None:
     """写带注释头的 5 列 tab 清单（先写临时文件再原子替换）。"""
     header = [
         "# shader_manifest —— 构建期由 tools/gen_shader_manifest.py 生成，勿手改。",
-        "# 生成来源：CMake rgl_shader* 配方登记（generated_shaders/shader_recipes.tsv）"
-        " + SLANG_FLAGS（#COMMON）+ rgl/shaders import 闭包。",
+        "# 生成来源：CMake kdx_shader* 配方登记（generated_shaders/shader_recipes.tsv）"
+        " + SLANG_FLAGS（#COMMON）+ kdx/shaders import 闭包。",
         "# 列（5 列 tab 分隔）：output_rel<TAB>source_rel<TAB>stage<TAB>flags<TAB>deps_comma",
-        "#   output_rel : 相对构建 CWD（build/rgl）的输出 SPV 路径",
+        "#   output_rel : 相对构建 CWD（build/kdx）的输出 SPV 路径",
         "#   source_rel : 相对 shaders 目录的主源路径",
         "#   stage      : mesh | frag | comp | task | trace | unknown（源文件名后缀推断）",
         "#   flags      : 完整 slangc flags（公共 flags 空格拼接配方额外 flags）",
@@ -225,11 +225,11 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="生成 shader 编译配方清单（基础配方 TSV + import 闭包 → shader_manifest.tsv）")
     ap.add_argument("--recipes", required=True, metavar="PATH",
-                    help="基础配方 TSV（rgl_write_shader_recipes 产物）")
+                    help="基础配方 TSV（kdx_write_shader_recipes 产物）")
     ap.add_argument("--shaders-dir", required=True, metavar="DIR",
-                    help="shader 源目录（rgl/shaders）")
+                    help="shader 源目录（kdx/shaders）")
     ap.add_argument("--output", required=True, metavar="PATH",
-                    help="输出 manifest TSV（build/rgl/generated_shaders/shader_manifest.tsv）")
+                    help="输出 manifest TSV（build/kdx/generated_shaders/shader_manifest.tsv）")
     args = ap.parse_args(argv)
 
     errors: list[str] = []
@@ -246,7 +246,7 @@ def main(argv: list[str] | None = None) -> int:
         errors.append(f"基础配方缺少 `#COMMON<TAB><SLANG_FLAGS_STR>` 行（{recipes_path}）——"
                       "公共 flags 必须来自 CMake 单一来源，不能在 Python 里补默认值")
     if not recipes and not parse_errors:
-        errors.append(f"基础配方为空（0 条 rgl_shader* 配方）: {recipes_path}")
+        errors.append(f"基础配方为空（0 条 kdx_shader* 配方）: {recipes_path}")
 
     shaders_dir = Path(args.shaders_dir).resolve()
     if not shaders_dir.is_dir():

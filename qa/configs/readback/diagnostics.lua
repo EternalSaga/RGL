@@ -14,7 +14,7 @@
 -- 诊断门**全部关**（rpc 是唯一例外，见下）：`imgqa readback` 量的是交付渲染路径的
 -- G-buffer / AO，任何诊断 dump 都会改变图或额外占带宽。
 --
--- 保留显式写出的理由与 proc_scene 同：整目录 RGL_CONFIG_DIR 用法下，缺键 = 回落默认，
+-- 保留显式写出的理由与 proc_scene 同：整目录 KDX_CONFIG_DIR 用法下，缺键 = 回落默认，
 -- 而"回落"与"我关掉了它"在画面上可能同形、在归因上完全不同。
 --
 -- ⚠ 阴影键不在本文件（批 N6b 起住同目录 shadow.lua）；旧键 shadow_pass 在这里出现即启动失败。

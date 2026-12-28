@@ -95,12 +95,12 @@ Descriptor heap 模式下 shader 侧缓冲访问的**现状**是三种方式并�
 
 **旧结论（错）**：「HLSL `StructuredBuffer<T>` 强制元素 stride ≥16 字节对齐，与 C++
 `sizeof(T)` 不一致，导致静默数据损坏」——那是 **std430 口径**的行为，不是这种访问方式的固有属性。
-项目全量带 `-fvk-use-scalar-layout`（`cmake/RglSlang.cmake` 的 `SLANG_FLAGS` 唯一声明点），
+项目全量带 `-fvk-use-scalar-layout`（`cmake/KdxSlang.cmake` 的 `SLANG_FLAGS` 唯一声明点），
 scalar layout 下 `ArrayStride` **就是** `sizeof(T)`：同一个 `struct { float3; float3; }`
 （`sizeof` 24），带 scalar layout 编出 `ArrayStride 24`、不带编出 `32`。
 
 **现行边界**：`StructuredBuffer<T>` 的 `T` **必须是反射契约类型**（`R3`，集合机械取自
-`rgl/generated/*_types_generated.cppm`），且 `ArrayStride == sizeof` 由 **`R4`**
+`kdx/generated/*_types_generated.cppm`），且 `ArrayStride == sizeof` 由 **`R4`**
 （`tools/check_spirv_stride.py`，每次 `just build` 现场编探针对账）+ 设备端往返
 （`just test-gpu -tc="*stride*"`，stride 8 / 44）两道护栏守着。无契约的裸 struct 仍然红。
 完整实测与理由 → `git:docs/archive/constantbuffer_迁移计划.md` §8。

@@ -6,8 +6,8 @@ module;
 
 /**
  * test_sky_coarse_grid —— 债-173 经纬粗网格天空表判据
- * 被测 = rgl/env_sh.cppm 的 skyCoarseGrid / skyCoarseGridSolidAngles / skyCoarseGridIndex
- * （rlbase，纯数学，零设备，`just test` 毫秒级）。
+ * 被测 = kdx/env_sh.cppm 的 skyCoarseGrid / skyCoarseGridSolidAngles / skyCoarseGridIndex
+ * （kdxbase，纯数学，零设备，`just test` 毫秒级）。
  *
  * ## 为什么值得钉（这张表的两端在不同模块里）
  * 烘焙（CPU，texel 侧）写这张表，着色器（GPU，方向侧）查这张表。两侧只要有一份映射漂移，
@@ -79,17 +79,17 @@ module;
  */
 export module test_sky_coarse_grid;
 
-import rlstd;
+import kdxstd;
 import test_support;
 import env_sh;
 import image_codec;  // DecodedImageF（被测函数入参形态）
 
-using RGL::DecodedImageF;
-using RGL::skyCoarseGrid;
-using RGL::skyCoarseGridIndex;
-using RGL::skyCoarseGridSolidAngles;
-using RGL::testing::expectNear;
-using RGL::testing::Lcg;
+using Knodax::DecodedImageF;
+using Knodax::skyCoarseGrid;
+using Knodax::skyCoarseGridIndex;
+using Knodax::skyCoarseGridSolidAngles;
+using Knodax::testing::expectNear;
+using Knodax::testing::Lcg;
 
 namespace {
 

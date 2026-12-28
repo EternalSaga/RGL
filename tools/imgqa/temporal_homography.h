@@ -21,7 +21,7 @@
 
 #include <string>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 原地 yaw 的闭式单应（帧 k → 帧 k+1，Δψ = yawRadPerFrame）。返回 3×3（作用在齐次像素 [x,y,1]）。
 [[nodiscard]] cv::Matx33d yawHomography(double yawRadPerFrame, double focalPx, double cxPx, double cyPx);
@@ -43,4 +43,4 @@ int cmdTemporalHomography(const std::string& target, double sweepPxPerFrame, int
     const std::string& outPrefix, bool bands = false, double envIntensity = -1.0,
     double aoStrength = -1.0);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

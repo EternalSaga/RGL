@@ -14,39 +14,39 @@
 
 **核心运行时拥有运行中的基础语义并装配子系统；渲染器内核只是被加载的渲染子系统；编辑器拥有作者数据与意图；三者只经类型化协议和单向投影相接。**
 
-- **核心运行时**（`rgl/app` 组合根 + 通用基础机制）：持久设备/窗口层、输入权威与模式栈、帧号与时间/
+- **核心运行时**（`kdx/app` 组合根 + 通用基础机制）：持久设备/窗口层、输入权威与模式栈、帧号与时间/
   固定步调度、场景激活生命周期、子系统装配与卸载；它随成品交付给用户，按游戏需要加载或跳过子系统。
-- **子系统**（渲染、资产、物理、音频、玩法脚本、渲染图扩展）：由核心运行时装配；渲染子系统（`rlbase`/`rlgfx`/`rlscene`/`rlframe`）
+- **子系统**（渲染、资产、物理、音频、玩法脚本、渲染图扩展）：由核心运行时装配；渲染子系统（`kdxbase`/`kdxgfx`/`kdxscene`/`kdxframe`）
   只消费中性的场景资源、可见性掩码、绘制契约与渲染图声明，**不 import CellMap/Editor，不认识场景档/出生点语义**；
   物理/音频/玩法脚本等按配置或场景声明挂载或完全跳过（见 `docs/架构.md` §1.4）。
-- **编辑器/文档**（`rlgame`、`rleditor`）：CellMap doc、编辑会话/撤销/保存/脏位、场景激活意图的提交方；
+- **编辑器/文档**（`kdxgame`、`kdxeditor`）：CellMap doc、编辑会话/撤销/保存/脏位、场景激活意图的提交方；
   不直接碰 Vulkan、registry、Renderer、GPU 句柄；编辑器产出的 doc/配置/Lua 脚本/渲染图扩展/资产 sidecar
   随成品一起打包，由核心运行时加载（见 `docs/架构.md` §3）。
 - **协议/纯值层**（`runtime_scene`、`editor_protocol`）：跨线程场景意图、场景宿主快照、状态机；
   零设备、零 I/O、零 ECS。
 - **app 运行时**（`main:scene_host` / `main:scene_world` / `main:impl`）：唯一执行场景装载/卸载事务、
-  把 doc/配置单向投影成中立场景与渲染状态的地方；渲染子系统内核不反向 import app/rlgame/rleditor。
+  把 doc/配置单向投影成中立场景与渲染状态的地方；渲染子系统内核不反向 import app/kdxgame/kdxeditor。
 
 ### 1.1 模块归属与依赖方向
 
 | 模块 | 层 | 职责 | 明确不做 |
 |---|---|---|---|
-| `runtime_scene` | rlbase | `SceneSpawnPoint` / `SceneLoadRequest` / `SceneUnloadRequest` / `SceneActivationIntent` / `SceneHostSnapshot` / `RuntimeSceneState`（单槽 latest-wins 状态机） | 不读文件、不碰设备、不建 registry、不做跨线程锁 |
-| `editor_protocol` | rleditor（rlgame/editor） | 线程安全单槽场景意图提交/取走、场景快照发布、请求号分配、编辑命令 FIFO 保持原样 | 不执行换场、不校验场景档、不碰渲染器 |
+| `runtime_scene` | kdxbase | `SceneSpawnPoint` / `SceneLoadRequest` / `SceneUnloadRequest` / `SceneActivationIntent` / `SceneHostSnapshot` / `RuntimeSceneState`（单槽 latest-wins 状态机） | 不读文件、不碰设备、不建 registry、不做跨线程锁 |
+| `editor_protocol` | kdxeditor（kdxgame/editor） | 线程安全单槽场景意图提交/取走、场景快照发布、请求号分配、编辑命令 FIFO 保持原样 | 不执行换场、不校验场景档、不碰渲染器 |
 | `main:scene_host` | app（持久层） | 意图来源（协议 / 无头探针）、来源期望对账、CPU 预检、先校验后卸旧、空场景等待、驱动世界循环 | 不把场景业务规则塞进渲染内核；不持有场景 GPU 资源 |
 | `main:scene_world` | app（场景实例） | 单个场景世界的一次装配 + 帧循环；返回即整个场景世界析构 | 不跨场景保留状态（除经持久层传入的引用） |
 | `main:impl` | app（持久层） | 配置/窗口、Vulkan 实例/设备/交换链/Resources、`GpuProfiler`、编辑器协议宿主、`runSceneHost` 外层 | 不持有场景 registry / 渲染器 / 资产表 |
-| `scene_config` / `scene_config_profile` | rlbase | `loadSceneConfigProfile(path, profileOverride)` 支持按名字覆盖场景档选择键 | 不改既有 `loadSceneConfig` 语义；不碰设备 |
-| `subsystem_manifest` | rlbase | 受支持子系统完整清单 + `subsystems.lua` 子集/配置路径/依赖校验（纯 CPU，无文件 IO） | 不加载子系统实现、不碰 registry/设备 |
-| `playground_config` | rlbase | `shader_playground` 配置 `playground.lua` 的纯值类型 + 严格解析/装载（`profile` → `scene_profile` + 可选 `anchor` / `rtgi_di`；纯 CPU） | 不加载子系统实现、不碰设备/相机/热重载状态 |
-| `camera_rpc` | rlbase | 相机姿态快照的唯一编码 `rpcCameraPoseJson`（`/state` 与 `/camera` 共用）+ 中性 `CameraRpcService` 服务契约（registry ctx：`snapshot` / `apply`） | 不加载子系统实现、不认子系统名/相机所有权；`/camera` 命令语义归 `shader_playground` |
-| `camera` | rlbase | 通用 `Camera` 数据、投影、fps/trackball 数学与动作消费纯函数 `applyCameraActions`（一份）+ 中性 `CameraControlHook` 挂点（registry ctx：`step(Camera&, entt::registry&, float dt)`；`cameraSystem` 只按 hook 调用，无 hook 不读 `InputActions`） | 不认子系统名/模式归属/输入回落；动作由当前相机 owner 的子系统 controller 决定消费 |
+| `scene_config` / `scene_config_profile` | kdxbase | `loadSceneConfigProfile(path, profileOverride)` 支持按名字覆盖场景档选择键 | 不改既有 `loadSceneConfig` 语义；不碰设备 |
+| `subsystem_manifest` | kdxbase | 受支持子系统完整清单 + `subsystems.lua` 子集/配置路径/依赖校验（纯 CPU，无文件 IO） | 不加载子系统实现、不碰 registry/设备 |
+| `playground_config` | kdxbase | `shader_playground` 配置 `playground.lua` 的纯值类型 + 严格解析/装载（`profile` → `scene_profile` + 可选 `anchor` / `rtgi_di`；纯 CPU） | 不加载子系统实现、不碰设备/相机/热重载状态 |
+| `camera_rpc` | kdxbase | 相机姿态快照的唯一编码 `rpcCameraPoseJson`（`/state` 与 `/camera` 共用）+ 中性 `CameraRpcService` 服务契约（registry ctx：`snapshot` / `apply`） | 不加载子系统实现、不认子系统名/相机所有权；`/camera` 命令语义归 `shader_playground` |
+| `camera` | kdxbase | 通用 `Camera` 数据、投影、fps/trackball 数学与动作消费纯函数 `applyCameraActions`（一份）+ 中性 `CameraControlHook` 挂点（registry ctx：`step(Camera&, entt::registry&, float dt)`；`cameraSystem` 只按 hook 调用，无 hook 不读 `InputActions`） | 不认子系统名/模式归属/输入回落；动作由当前相机 owner 的子系统 controller 决定消费 |
 | `main:subsystem_contract` | app（分区接口） | 子系统身份与启动 profile 契约：`ActiveSubsystems` / `StartupProfileSelection` / `StartupProfileState` + `resolveSubsystemStartupProfile` / `subsystemShaderHotReloadAllowed` 声明（由 `main.cppm` `export import` 转出口，既有 `import main` 零改动） | 不含实现/不认具体子系统；生命周期阶段分发仍在 `main:subsystems` |
 | `main:subsystems` | app（通用挂点） | 按 `ActiveSubsystems`（来自 `subsystems.lua`）在固定生命周期阶段分发到子系统实现；唯一知道子系统名与实现对应的分区（含启动期 profile 选择挂点 `resolveSubsystemStartupProfile`、热重载中性查询 `subsystemShaderHotReloadAllowed` 与后端装配后的阶段挂点） | 不定义子系统业务规则；主路径其它分区不 import 子系统实现 |
-| `main:playground` | app（子系统实现） | `shader_playground` 在 app 侧的实现分区：启动 profile 解析/投影（`resolvePlaygroundProfile`：scene_profile / profile 名 / anchor / rtgi_di）+ `/camera` 相机命令语义（请求解析、fps `target`→`cameraAimAt`、`yaw_at_frame` 锚点、`frameDolly`）；`wirePlaygroundSubsystem` 装配 `CameraRpcService` 与（非锚点 profile 且 `cellmap` 未声明时）`CameraControlHook`（锚点 profile 下不注册 hook 且 `/camera` 409；`cellmap` 声明在场时按既有过渡规则 409 且不注册 hook） | 未声明 `shader_playground` 一行不进；清单驱动 shader 热重载机制留公共内核 `rlframe`（`ShaderHotReloader`），子系统只决定开关与锚点结构性约束 |
-| `vk_resources` | rlgfx | `beginSceneScope` / `endSceneScope` 场景槽记账与回收；持久缓存槽走持久分配口 | 不回收持久槽；不在帧路径做批量回收 |
-| `ecs::renderSystem` | rlframe | 新增可选 `frameBoundaryLeave` 帧边界退出判据（默认空 = 零变化） | 不认识场景宿主/场景档 |
-| `compute_access_log` | rlbase | `clear()` 只在场景重建边界调用（槽号跨场景复用，避免旧记录派生假 hazard） | 不做每帧清空 |
+| `main:playground` | app（子系统实现） | `shader_playground` 在 app 侧的实现分区：启动 profile 解析/投影（`resolvePlaygroundProfile`：scene_profile / profile 名 / anchor / rtgi_di）+ `/camera` 相机命令语义（请求解析、fps `target`→`cameraAimAt`、`yaw_at_frame` 锚点、`frameDolly`）；`wirePlaygroundSubsystem` 装配 `CameraRpcService` 与（非锚点 profile 且 `cellmap` 未声明时）`CameraControlHook`（锚点 profile 下不注册 hook 且 `/camera` 409；`cellmap` 声明在场时按既有过渡规则 409 且不注册 hook） | 未声明 `shader_playground` 一行不进；清单驱动 shader 热重载机制留公共内核 `kdxframe`（`ShaderHotReloader`），子系统只决定开关与锚点结构性约束 |
+| `vk_resources` | kdxgfx | `beginSceneScope` / `endSceneScope` 场景槽记账与回收；持久缓存槽走持久分配口 | 不回收持久槽；不在帧路径做批量回收 |
+| `ecs::renderSystem` | kdxframe | 新增可选 `frameBoundaryLeave` 帧边界退出判据（默认空 = 零变化） | 不认识场景宿主/场景档 |
+| `compute_access_log` | kdxbase | `clear()` 只在场景重建边界调用（槽号跨场景复用，避免旧记录派生假 hazard） | 不做每帧清空 |
 
 > 子系统加载/跳过的条件：`subsystems.lua` 是必需启动文件，声明的子集必须命中 `subsystem_manifest::supportedSubsystems()`（当前已接线：`audio` 需要 config 路径，`cellmap` 无清单 config 路径、doc 由场景档 `cell_map` 决定，`shader_playground` 需要 config 路径且由其 `playground.lua` 当前 profile 投影默认场景档 + `anchor` / 可选 `rtgi_di`）。
 > 未声明 = 零挂载（即使配置目录里存在 `audio.lua` / `playground.lua` / `data/cell_map.lua` 也不读、不接线）；其它子系统门（渲染常驻、物理按 `entities[].physics`、玩法脚本按 `play` 块、渲染图 Lua 扩展按配置门）见 `docs/架构.md` §1.4；打包边界与编辑器产物目录见同文 §3。
@@ -65,7 +65,7 @@
   `ensureFsrSampleSlot` / `ensureRtgiGridSlots` / `ensureRtgiSurfaceSlots` / `ensureDiLightSlot` /
   `ensureVelocityHistorySlots` / `ensureDirectGtSlot`（走持久分配口，不入场景账）；
 - **`AppRpc`**（`main:rpc`）：可选动态插件 RPC 宿主 + 场景 provider 单槽 + `/quit` 分流，跨场景世界存活
-  （门 = `diagnostics.rpc`；门关/缺插件零监听，`RpcHost` 宿主支持库 + 独立 `rglrpc` 插件）。
+  （门 = `diagnostics.rpc`；门关/缺插件零监听，`RpcHost` 宿主支持库 + 独立 `kdxrpc` 插件）。
 
 ### 2.2 场景世界（`runSceneWorld`，每次加载新建、卸载整份销毁）
 
@@ -94,7 +94,7 @@
 
 ## 3. API 手册
 
-### 3.1 `runtime_scene`（rlbase，纯值/状态机）
+### 3.1 `runtime_scene`（kdxbase，纯值/状态机）
 
 ```cpp
 enum class SceneHostPhase : uint8_t { Unloaded, Loaded, Failed };
@@ -211,8 +211,8 @@ class EditorProtocol {
   `availableScripts` / `scriptsDir` / `sceneEntities` / `selectedWidth|Depth|Yaw`。
 - **脏 doc 换场**：面板与 `main:scene_host` 都拒绝 dirty doc 的换场请求（`scene.dirty_doc`），
   由作者先保存（或撤销）再切换；SceneHost 不替编辑器保存/回滚。
-- **分层现状与待修项**：`editor_protocol` 属 rleditor（可用 rlbase 的控制裁决/模式/输入原语与 rlgame 的纯值类型），
-  不是 rlbase 模块；当前它同时携带 CellMap 专属载荷（`CellMapStyle`/`Portal`/`CellLink` 等），第二个编辑器不能直接复用。
+- **分层现状与待修项**：`editor_protocol` 属 kdxeditor（可用 kdxbase 的控制裁决/模式/输入原语与 kdxgame 的纯值类型），
+  不是 kdxbase 模块；当前它同时携带 CellMap 专属载荷（`CellMapStyle`/`Portal`/`CellLink` 等），第二个编辑器不能直接复用。
   通用协议与专属载荷的拆分目标见 `docs/编辑器通用设计.md` §7 与 `docs/控制入口与编辑器协议_设计.md` §4.5；
   拆分前不要复制本模块作为通用协议。
 
@@ -255,7 +255,7 @@ int runSceneHost(AppContext&, DeviceContext&, Swapchain&, Resources&,
   读 `StartupProfileState` ctx；`anchor=true` 返回 false，`wireShaderHotReload` 在
   `diagnostics.shader_reload=true` 时也不构造/不启动热重载并打一行原因日志；未声明或
   default profile 行为不变（仍按诊断门）。
-- **Shader 热重载（内核机制，`ShaderHotReloader`）**：启动读 `RGL_SHADER_MANIFEST_PATH`
+- **Shader 热重载（内核机制，`ShaderHotReloader`）**：启动读 `KDX_SHADER_MANIFEST_PATH`
   指向的构建期 `shader_manifest.tsv`（字段/生成链见 `docs/检查机制.md`），按清单监视全部
   `deps` 闭包、只重编受影响 recipe（含 specialize/`-D` 变体）、按 output 做接口契约守卫并
   在帧边界换入 mesh/frag/可选 task 管线；编译/产物失败或契约变化保留旧管线并点名原因，
@@ -289,7 +289,7 @@ int runSceneHost(AppContext&, DeviceContext&, Swapchain&, Resources&,
   `interior/door` 退役。
 - **场景档**新增 `cell_map`（相对配置目录的 doc 路径）、`camera.follow`（固定高度跟随 rig 基线）、
   `play`（每场景 `script/hero_asset/chest_asset`，与全局 `scene.lua` 的 `play` 互斥）。
-- **每实体脚本**：`entity_script`（rlgame）按脚本文件去重共享 Lua State，钩子 `on_start(id)` /
+- **每实体脚本**：`entity_script`（kdxgame）按脚本文件去重共享 Lua State，钩子 `on_start(id)` /
   `on_interact(id)`（无 `on_frame`）；`play_script` FFI 新增 `portal_near(x,z,level)`、
   `request_portal(id)`、`nearest_scripted_placement(x,z,range)`、`entity_event(event,id)`。
 - **跟随相机**：`camera::applyCameraFollowRig` + `followCameraRequest`（不新增 CameraMode）；
@@ -305,7 +305,7 @@ int runSceneHost(AppContext&, DeviceContext&, Swapchain&, Resources&,
   `wireCellMapStartup` 注册（联合配置按过渡判据 cellmap 优先，`/camera` 同时 409；
   完整联合模式裁决留后续 ModeStack）。
 
-### 3.4 无头探针 `RGL_SCENE_PROBE`
+### 3.4 无头探针 `KDX_SCENE_PROBE`
 
 语法：`tick:action[;tick:action…]`，`tick` 非降序，`action`：
 
@@ -316,7 +316,7 @@ int runSceneHost(AppContext&, DeviceContext&, Swapchain&, Resources&,
 
 例：
 ```bash
-RGL_SCENE_PROBE="8:load:sceneflow_b@1,2,3;16:loadstale:sceneflow_bad;24:unload;28:load:sceneflow_a;36:quit" \
+KDX_SCENE_PROBE="8:load:sceneflow_b@1,2,3;16:loadstale:sceneflow_bad;24:unload;28:load:sceneflow_a;36:quit" \
 python3 tools/smoke.py shot --config-base qa/configs/sceneflow --name sceneflow --frames 36 --sync
 ```
 日志关键行：`scene: 加载 '…' 完成（request=… generation=…）`、
@@ -373,7 +373,7 @@ python3 tools/smoke.py shot --config-base qa/configs/sceneflow --name sceneflow 
 - **空场景等待态**：不泵 SDL 事件（窗口模式关闭按钮不响应；wx 外壳经 `stopRequested` 正常退出）；
   RPC 端点随场景世界销毁（RPC 属于场景世界）。
 - **文档会话**：CellMap 文档按场景档 `cell_map` 指定的磁盘路径重建会话；运行时不会保存/回滚未保存编辑。
-  项目清单/项目大厅/项目健康检查/从地形新建项目住游戏/编辑器层（`rlgame` 的 `project_model` +
+  项目清单/项目大厅/项目健康检查/从地形新建项目住游戏/编辑器层（`kdxgame` 的 `project_model` +
   `project_model_health` + `project_create`、app 的 `main:shell_state` + `main:wx` +
   `wx_project_create`），核心运行时仍只认 `configDir`；编辑器没有默认项目，启动项目由命令行
   显式传入，否则进项目大厅（见 `docs/编辑器通用设计.md` §2.1/§2.4）。
@@ -393,5 +393,5 @@ python3 tools/smoke.py shot --config-base qa/configs/sceneflow --name sceneflow 
 - `tests/test_scene_profile.cppm`：`loadSceneConfigProfile` 覆盖/空串原语义/缺档响亮失败。
 - `tests/test_playground_config.cppm`：`playground.lua` 严格解析/装载（多 profile、`anchor`/`rtgi_di` 可选字段与类型错、必填、未知键（含 `capture_frame`/`hot_reload` 假字段）、类型/空串、引用不存在、仓库 `configs/playground.lua` 真实三 profile、读/语法失败带路径）。
 - `tests/test_subsystem_manifest.cppm`：受支持子系统清单不重不漏（`audio`/`cellmap`/`shader_playground`）与声明校验。
-- 无头换场冒烟：`qa/configs/sceneflow` 配 `RGL_SCENE_PROBE`（见 §3.4），验证换场、坏档保留旧场景、
+- 无头换场冒烟：`qa/configs/sceneflow` 配 `KDX_SCENE_PROBE`（见 §3.4），验证换场、坏档保留旧场景、
   陈旧来源拒绝、卸载后再加载、`--sync` 0 hazard 与默认路径冒烟不变。

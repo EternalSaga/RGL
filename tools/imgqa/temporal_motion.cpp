@@ -194,7 +194,7 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 using namespace tmotion;  // 本族跨 TU 的类型 / 常量 / 算子（唯一出处 = 本文件的第一条 include）
 
 namespace tmotion {
@@ -750,4 +750,4 @@ int cmdTemporalMotion(const std::string& cameraName, const std::string& motion,
     return allOk ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

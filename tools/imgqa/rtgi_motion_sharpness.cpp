@@ -22,7 +22,7 @@
 
 #include "temporal_residual.h"  // percentileOf（分位下标口径与本命令其余读数同一支，不抄第二份）
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 // `kNaN` = `kRtgiMotionNaN` 的别名（同 `rtgi_motion_metric.cpp` 的做法：口径只有一枚值，
@@ -281,4 +281,4 @@ void printRtgiMotionSharpTable(RtgiMotionReport& r, const RtgiMotionSharpSeries&
         rtgiMotionNum(pair.p95AbsDelta, 3).c_str());
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

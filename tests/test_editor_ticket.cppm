@@ -3,9 +3,9 @@ module;
 #include <glm/glm.hpp>
 #include <glm/gtc/constants.hpp>
 /**
- * test_editor_ticket —— 跨所有权边界的一次性操作票据（rleditor，纯 CPU、零设备）。
+ * test_editor_ticket —— 跨所有权边界的一次性操作票据（kdxeditor，纯 CPU、零设备）。
  *
- * 被测 = rgl/game/editor/editor_ticket.cppm + editor_camera_pose.cppm：
+ * 被测 = kdx/game/editor/editor_ticket.cppm + editor_camera_pose.cppm：
  *  - TicketChannel 恰好一次、严格 FIFO、容量 8 满即拒、退场取消、二次 poll 为空；
  *  - submit/poll 任意线程、drain/cancelPending 仅 owner 线程（跨线程提交 + owner 守卫）；
  *  - 两个真实消费者：性能汇总查询只读 FramePerfTracker 唯一口径；F1 机位回执读取
@@ -22,13 +22,13 @@ module;
  */
 export module test_editor_ticket;
 
-import rlstd;
+import kdxstd;
 import editor_ticket;
 import editor_camera_pose;
 import frame_perf;
 import camera;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 struct TestOp {
@@ -267,4 +267,4 @@ TEST_CASE("editor_ticket：F1 机位回执读当前 Camera，保留历史 fps �
 	CHECK(wrongKind.refusal.code == "ticket.kind_mismatch");
 }
 
-}  // namespace RGL
+}  // namespace Knodax

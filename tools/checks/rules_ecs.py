@@ -49,7 +49,7 @@ from pathlib import Path
 from config import (ECS_BANNED_TOKENS, ECS_COMPONENT_MODULES,
                     ECS_GLOBAL_BASELINE_COMMENT, ECS_GLOBAL_BASELINE_FILE,
                     ECS_GLOBAL_UPDATE_CMD, ROOT)
-from fs import rgl_cppm_files, read_text
+from fs import kdx_cppm_files, read_text
 from models import Warning
 from rules_text import strip_comments
 
@@ -176,10 +176,10 @@ _ENTITY_REMOVE = re.compile(r"(?<!ctx\(\)\.)\bremove<\s*([A-Za-z_]\w*)\s*>\s*\("
 
 
 def _collect_component_names() -> tuple[dict[str, set[str]], str | None]:
-    """扫 rgl/*.cppm 的实体级 entt 调用 → ({组件名: {引用它的 rel}}, 失效原因)。"""
-    files = rgl_cppm_files()
+    """扫 kdx/*.cppm 的实体级 entt 调用 → ({组件名: {引用它的 rel}}, 失效原因)。"""
+    files = kdx_cppm_files()
     if not files:
-        return {}, "rgl/*.cppm 一个都扫不到（rgl_cppm_files 失效？）"
+        return {}, "kdx/*.cppm 一个都扫不到（kdx_cppm_files 失效？）"
     users: dict[str, set[str]] = {}
     for rel in files:
         src = read_text(Path(ROOT) / rel)
@@ -188,10 +188,10 @@ def _collect_component_names() -> tuple[dict[str, set[str]], str | None]:
         clean = strip_comments(src)
         for rx in (_ENTITY_EMPLACE, _ENTITY_PRED, _ENTITY_GET, _ENTITY_REMOVE):
             for m in rx.finditer(clean):
-                users.setdefault(m.group(1).removeprefix("RGL::"), set()).add(rel)
+                users.setdefault(m.group(1).removeprefix("Knodax::"), set()).add(rel)
         for m in _ENTITY_VIEW.finditer(clean):
             for part in m.group(1).split(","):
-                name = part.strip().removeprefix("RGL::").strip()
+                name = part.strip().removeprefix("Knodax::").strip()
                 if re.fullmatch(r"\w+", name):
                     users.setdefault(name, set()).add(rel)
     return users, None
@@ -246,7 +246,7 @@ def ecs_scheduler_ban_checks() -> list[Warning]:
                for tok in ECS_BANNED_TOKENS]
     warnings: list[Warning] = []
     scanned = 0
-    for rel in rgl_cppm_files():
+    for rel in kdx_cppm_files():
         src = read_text(Path(ROOT) / rel)
         if src is None:
             continue
@@ -260,7 +260,7 @@ def ecs_scheduler_ban_checks() -> list[Warning]:
                         "执行顺序无保证，见 ecs_compliance_review 处置记录）", "error"))
     if not scanned:
         return [Warning("tools/checks/config.py", 0,
-            "ECS 调度器禁令（R-EC3）**本次未做任何对账**：扫描面为空（rgl/*.cppm 扫不到）",
+            "ECS 调度器禁令（R-EC3）**本次未做任何对账**：扫描面为空（kdx/*.cppm 扫不到）",
             "error")]
     SCAN_ECS_RULES["禁令token"] = len(ECS_BANNED_TOKENS)
     return warnings
@@ -317,9 +317,9 @@ def _is_global_mutable_decl(s: str) -> bool:
 
 def _global_mutable_hits() -> tuple[dict[str, list[tuple[int, str]]], str | None]:
     """全仓列 0 可变全局普查 → {rel: [(行号, 行)]}；扫描面塌了给原因。"""
-    files = rgl_cppm_files()
+    files = kdx_cppm_files()
     if not files:
-        return {}, "rgl/*.cppm 一个都扫不到（rgl_cppm_files 失效？）"
+        return {}, "kdx/*.cppm 一个都扫不到（kdx_cppm_files 失效？）"
     hits: dict[str, list[tuple[int, str]]] = {}
     scanned = 0
     for rel in files:
@@ -335,7 +335,7 @@ def _global_mutable_hits() -> tuple[dict[str, list[tuple[int, str]]], str | None
                 continue
             hits.setdefault(rel, []).append((i, s[:100]))
     if not scanned:
-        return {}, "rgl/*.cppm 一个都读不进去"
+        return {}, "kdx/*.cppm 一个都读不进去"
     return hits, None
 
 

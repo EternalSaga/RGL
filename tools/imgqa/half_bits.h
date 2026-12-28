@@ -26,10 +26,10 @@
 //      「这一片本来就没有反弹」与「反弹小到量不出来」在表里长得一样。
 #include <cstdint>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// IEEE binary16 → float。位模式 = 符号 1 | 指数 5（偏置 15）| 尾数 10；
 /// `exp == 31` 是 Inf/NaN；`exp == 0` 走次正规。口径见文件头三条承重口径。
 [[nodiscard]] float halfBitsToFloat(uint16_t bits);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

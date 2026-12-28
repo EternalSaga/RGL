@@ -29,15 +29,15 @@ module;
  *   - **把 parseAnimationChannel 的未知 path/插值 skip 分支改回 unexpected（整体失败）**
  *     → "兼容性阳性锚"用例必须红（实测红行与回滚 sha 见交付报告）。
  *
- * 变异必须显式建 rgl_tests 目标（tests/ 是 EXCLUDE_FROM_ALL），取构建 RC 后再读输出。
+ * 变异必须显式建 kdx_tests 目标（tests/ 是 EXCLUDE_FROM_ALL），取构建 RC 后再读输出。
  */
 export module test_animation_asset;
 
-import rlstd;
+import kdxstd;
 import test_support;
 import gltf_loader;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 namespace fs = std::filesystem;
@@ -95,7 +95,7 @@ std::string glbFromParts(std::string json, std::string bin) {
 class TempGlb {
   public:
 	explicit TempGlb(const std::string& bytes)
-	: path_(fs::temp_directory_path() / ("rgl_test_anim_" +
+	: path_(fs::temp_directory_path() / ("kdx_test_anim_" +
 		std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".glb")) {
 		FILE* f = std::fopen(path_.string().c_str(), "wb");
 		REQUIRE(f != nullptr);
@@ -452,4 +452,4 @@ TEST_CASE("反向用例：GLB 结构畸形（无效 skin / JOINTS_1 / 越界关�
 
 }  // TEST_SUITE("animation_asset")
 
-}  // namespace RGL
+}  // namespace Knodax

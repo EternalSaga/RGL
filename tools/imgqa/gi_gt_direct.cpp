@@ -36,7 +36,7 @@
 #include <stdexcept>
 #include <thread>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 namespace {
 
@@ -409,4 +409,4 @@ void giGtPrintTriple(const GiGtStats& estimator, const GiGtDirectArm& arm)
                 "（探针 y=3.5~5.5、像素在地面）——不是纯 SH9 截断；纯截断见下一行。\n");
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

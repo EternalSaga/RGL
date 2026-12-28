@@ -6,7 +6,7 @@
 
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 // ───────────────────────────── 区域 ─────────────────────────────
 
@@ -227,7 +227,7 @@ LinStat statLinearDiff(const cv::Mat& d64f, const cv::Mat& mask)
 
 /**
  * **字节域**的 A/B 幅度（回答「AO 把交付像素挪动了几个 LSB」——线性亮度域的数字回答不了
- * 「看不看得见」，人眼与 8bit 帧缓冲都在字节域；skill rgl-verify 的「比较域 = 观测域」）。
+ * 「看不看得见」，人眼与 8bit 帧缓冲都在字节域；skill kdx-verify 的「比较域 = 观测域」）。
  *
  * 逐像素取三通道 |Δ| 的**最大值**（不是均值）：AO 是乘数、三通道同向缩放，取最大通道就是
  * 「这个像素最坏挪动了多少」，不会被暗通道稀释成 0。
@@ -371,4 +371,4 @@ cv::Mat shiftX(const cv::Mat& src, int dx)
     return dst;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

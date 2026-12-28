@@ -6,7 +6,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 uint32_t readU32(const uint8_t* p)
@@ -31,7 +31,7 @@ GiGtDirectFile parseGiGtDirectFile(std::span<const uint8_t> bytes)
         throw std::runtime_error("rt_gt_pixel_direct.bin: 文件只有 " + std::to_string(bytes.size())
             + " B，不足 32 B 头（截断 / 写盘没完成？）");
     if (std::memcmp(bytes.data(), kGiGtDirectFileMagic.data(), kGiGtDirectFileMagic.size()) != 0)
-        throw std::runtime_error("rt_gt_pixel_direct.bin: magic 不是 \"RGLGTD1\\0\"（读错文件？）");
+        throw std::runtime_error("rt_gt_pixel_direct.bin: magic 不是 \"KDXGTD1\\0\"（读错文件？）");
     const uint32_t version = readU32(bytes.data() + 8);
     if (version != kGiGtDirectFileVersion)
         throw std::runtime_error("rt_gt_pixel_direct.bin: version = " + std::to_string(version)
@@ -83,4 +83,4 @@ bool giGtDirectPayloadSane(const GiGtDirectFile& file, std::string& why)
     return true;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

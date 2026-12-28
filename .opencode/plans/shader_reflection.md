@@ -212,7 +212,7 @@ matrix 4x4 float32 → glm::mat4
 
 ```cpp
 // Generated from cube.mesh.reflection.json
-namespace RGL {
+namespace Knodax {
 namespace CubeMesh {
 
 struct PushConstants {
@@ -224,7 +224,7 @@ struct PushConstants {
 static_assert(sizeof(PushConstants) == 80,
     "PushConstants size mismatch with shader reflection");
 
-}} // namespace RGL::CubeMesh
+}} // namespace Knodax::CubeMesh
 ```
 
 **注意**：生成的 `.hpp` 在 `.cppm` 中通过 `#include` 引入。
@@ -276,7 +276,7 @@ endfunction()
 ### 6.2 目录结构
 
 ```
-RGL/
+Knodax/
 ├── tools/                          # 新增工具目录
 │   ├── schema_validator.py         # Lua schema → reflection JSON 校验
 │   ├── generate_layout.py          # reflection JSON → C++ struct

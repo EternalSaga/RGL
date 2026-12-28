@@ -284,7 +284,7 @@ Sequence 命令层
 | `sead` TaskMgr / MethodTreeMgr / Root→Sys→App 阶段 | ECS 显式 system 列表 + render graph | Knodax 更扁平；任天堂的“方法树”适合大量插件式模块，可对照是否需要阶段/任务树 |
 | `agl` 模块注册 + `agl__*Param` + `agl_technique_*` | render graph passes + shader 变体 + gate_lint | 方向一致；agl 的“每模块 typed param + 技术分类”值得对照 Knodax 的配置块 |
 | RSDB 生成式数据表 | `configs/*.lua` + sidecar + reflection 生成物 | Knodax 是小型版；可往“每个 actor/event/场景一张 typed 表 + 生成式校验”走 |
-| `Work/` 作者数据树 | `configs/` + `assets/*.rgl.lua` + `procedural_presets.lua` | Knodax 已分离“源配置/构建副本”；任天堂把每个 actor/event 拆成独立文件 + 类型后缀，可读性/可校验性更强 |
+| `Work/` 作者数据树 | `configs/` + `assets/*.kdx.lua` + `procedural_presets.lua` | Knodax 已分离“源配置/构建副本”；任天堂把每个 actor/event 拆成独立文件 + 类型后缀，可读性/可校验性更强 |
 | 场景 Banc + `ResourceSizeTable` | `AssetTable` / `AssetCache` / `TexturePool` | **缺场景资源银行 + 构建期大小表**；这是 streaming / 内存预算的关键 |
 | `agl::FrameHeap` / `WorkHeap` / `CompactibleHeap` | VMA 分配 | **缺帧作用域堆**；帧尾整体重置能消掉碎片与泄漏 |
 | EventFlow 图 VM | 无 | **明确缺口**：Knodax 没有“过场/任务/演出”的中间层，C++ system 与 Lua 之间是空的 |

@@ -52,7 +52,7 @@
 #include <cstdint>
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// SSIM 窗宽（像素）。11×11 = 原文（Wang et al. 2004）与 scikit-image 的默认档。
 inline constexpr int kSsimWindowSize = 11;
@@ -106,4 +106,4 @@ struct SsimStat {
 [[nodiscard]] SsimStat ssimStat(const cv::Mat& a, const cv::Mat& b, const cv::Mat& valid,
     double range);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

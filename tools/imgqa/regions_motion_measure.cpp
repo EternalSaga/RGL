@@ -78,7 +78,7 @@
 #include "regions_pose.h"
 
 namespace fs = std::filesystem;
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 using nlohmann::json;
@@ -513,4 +513,4 @@ int runRegionsMotionMeasure(const Args& args)
     return rc;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

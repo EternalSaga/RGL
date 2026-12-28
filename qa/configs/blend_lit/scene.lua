@@ -46,7 +46,7 @@ return {
     ao = { strength = 0.0 },
 
     -- 材质渲染模式的路由表照旧不写（缺省 = deferredModeMap / transparentModeMap）。
-    -- 本靶三支 pane 的数值 render_mode 在同名 sidecar（models/blend_lit.rgl.lua，
+    -- 本靶三支 pane 的数值 render_mode 在同名 sidecar（models/blend_lit.kdx.lua，
     -- 由 tools/qa_scenes.py 生成）：pane_pbr=0 / pane_Foliage=2 / pane_Emissive=5。
     -- 不再写 material_styles（名称 pattern 兜底已删除，不参与渲染）。
 }

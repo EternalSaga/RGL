@@ -25,10 +25,10 @@ module;
  */
 export module test_vma_readback_contract;
 
-import rlstd;
+import kdxstd;
 import VmaRaii;
 
-namespace RGL {
+namespace Knodax {
 
 TEST_CASE("VmaBuffer 回读契约：invalidate() 在 const 面、返回 bool、空分配安全") {
 	// 接口面：回读缓冲通常以 const 引用/指针持有，invalidate 必须是 const 成员。
@@ -43,4 +43,4 @@ TEST_CASE("VmaBuffer 回读契约：invalidate() 在 const 面、返回 bool、�
 	CHECK_FALSE(invalidateAllocation(nullptr, nullptr));
 }
 
-}  // namespace RGL
+}  // namespace Knodax

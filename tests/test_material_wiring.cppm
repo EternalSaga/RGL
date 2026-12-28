@@ -6,7 +6,7 @@ module;
 #include <string>
 
 // 材质接线表（configs/material_wiring.lua）装载器判据。零设备（Lua 解析 + 查表 + dump）。
-// 被测 = rgl/base/material_wiring.cppm(:impl)。
+// 被测 = kdx/base/material_wiring.cppm(:impl)。
 //
 // ## 变异步红线（每条变异 → 哪条用例红）
 // 1. 未知键 lint 删掉 → 「未知键拒收 + 点名」红。
@@ -23,11 +23,11 @@ module;
 // 12. mode 名解析放宽（接受任意字符串/不查 RenderMode 清单）→ 「非法 mode 拒收」红。
 export module test_material_wiring;
 
-import rlstd;
+import kdxstd;
 import render_mode;
 import material_wiring;
 
-using namespace RGL;
+using namespace Knodax;
 
 namespace {
 
@@ -71,7 +71,7 @@ std::string sub(std::string src, const std::string& from, const std::string& to)
 
 TEST_CASE("material wiring：合法档装载 + 四段条数")
 {
-	const auto path = writeTemp("rgl_wiring_good.lua", kGood);
+	const auto path = writeTemp("kdx_wiring_good.lua", kGood);
 	auto w = loadMaterialWiring(path);
 	REQUIRE(w.has_value());
 	CHECK(w->fallback.deferred == "d0");
@@ -83,7 +83,7 @@ TEST_CASE("material wiring：合法档装载 + 四段条数")
 
 TEST_CASE("material wiring：resolveSpecName 命中/缺格回落/pbr 回落")
 {
-	const auto path = writeTemp("rgl_wiring_resolve.lua", kGood);
+	const auto path = writeTemp("kdx_wiring_resolve.lua", kGood);
 	auto w = loadMaterialWiring(path);
 	REQUIRE(w.has_value());
 	CHECK(w->routes[0].mode == RenderMode::Vegetation);
@@ -102,7 +102,7 @@ TEST_CASE("material wiring：resolveSpecName 命中/缺格回落/pbr 回落")
 
 TEST_CASE("material wiring：未知顶层键拒收")
 {
-	const auto path = writeTemp("rgl_wiring_unknown.lua", sub(kGood, "fallback =", "foobar ="));
+	const auto path = writeTemp("kdx_wiring_unknown.lua", sub(kGood, "fallback =", "foobar ="));
 	auto w = loadMaterialWiring(path);
 	CHECK(!w.has_value());
 	fs::remove(path);
@@ -112,11 +112,11 @@ TEST_CASE("material wiring：必填键缺失/空串/非串三种拒收")
 {
 	// 非串 / 空串各改一处名为 d0 的 fallback.deferred（同一个键的三种坏形态）。
 	// CHECK 是函数式宏：嵌套调用里的逗号会被拆成宏参数，故先算到变量再断言。
-	const auto p1 = writeTemp("rgl_wiring_nonstring.lua",
+	const auto p1 = writeTemp("kdx_wiring_nonstring.lua",
 		sub(kGood, "deferred = \"d0\"", "deferred = 42"));
-	const auto p2 = writeTemp("rgl_wiring_empty.lua",
+	const auto p2 = writeTemp("kdx_wiring_empty.lua",
 		sub(kGood, "deferred = \"d0\"", "deferred = \"\""));
-	const auto p3 = writeTemp("rgl_wiring_missing.lua",
+	const auto p3 = writeTemp("kdx_wiring_missing.lua",
 		sub(kGood, "deferred = \"d0\"", ""));
 	CHECK(!loadMaterialWiring(p1).has_value());
 	CHECK(!loadMaterialWiring(p2).has_value());
@@ -126,7 +126,7 @@ TEST_CASE("material wiring：必填键缺失/空串/非串三种拒收")
 
 TEST_CASE("material wiring：spec 重名拒收")
 {
-	const auto path = writeTemp("rgl_wiring_dup_spec.lua", sub(kGood,
+	const auto path = writeTemp("kdx_wiring_dup_spec.lua", sub(kGood,
 		"{ name = \"d1\", mesh = \"m.spv\", frag = \"d1.spv\" }",
 		"{ name = \"d0\", mesh = \"m.spv\", frag = \"d1.spv\" }"));
 	CHECK(!loadMaterialWiring(path).has_value());
@@ -135,7 +135,7 @@ TEST_CASE("material wiring：spec 重名拒收")
 
 TEST_CASE("material wiring：route 指向不存在的 spec 拒收")
 {
-	const auto path = writeTemp("rgl_wiring_ghost_spec.lua",
+	const auto path = writeTemp("kdx_wiring_ghost_spec.lua",
 		sub(kGood, "spec = \"d1\"", "spec = \"ghost\""));
 	CHECK(!loadMaterialWiring(path).has_value());
 	fs::remove(path);
@@ -143,7 +143,7 @@ TEST_CASE("material wiring：route 指向不存在的 spec 拒收")
 
 TEST_CASE("material wiring：非法族拒收")
 {
-	const auto path = writeTemp("rgl_wiring_bad_family.lua",
+	const auto path = writeTemp("kdx_wiring_bad_family.lua",
 		sub(kGood, "family = \"deferred\"", "family = \"deffered\""));
 	CHECK(!loadMaterialWiring(path).has_value());
 	fs::remove(path);
@@ -161,7 +161,7 @@ return {
   routes = { { mode = "light", family = "transparent", spec = "t0" } },
 }
 )";
-	const auto path = writeTemp("rgl_wiring_single_family.lua", src);
+	const auto path = writeTemp("kdx_wiring_single_family.lua", src);
 	auto w = loadMaterialWiring(path);
 	REQUIRE(w.has_value());
 	CHECK(w->routes.size() == 1);
@@ -181,7 +181,7 @@ return {
              { mode = "unlit_emissive", family = "transparent", spec = "t0" } },
 }
 )";
-	const auto path = writeTemp("rgl_wiring_unpaired.lua", src);
+	const auto path = writeTemp("kdx_wiring_unpaired.lua", src);
 	auto w = loadMaterialWiring(path);
 	CHECK(w.has_value());  // 新版：两族不再要求成对
 	fs::remove(path);
@@ -199,7 +199,7 @@ return {
              { mode = "unlit_emissive", family = "transparent", spec = "t0" } },
 }
 )";
-	const auto path = writeTemp("rgl_wiring_dup_route.lua", src);
+	const auto path = writeTemp("kdx_wiring_dup_route.lua", src);
 	CHECK(!loadMaterialWiring(path).has_value());
 	fs::remove(path);
 }
@@ -215,7 +215,7 @@ return {
              { mode = "unlit_emissive", family = "transparent", spec = "t0" } },
 }
 )";
-	const auto path = writeTemp("rgl_wiring_synth.lua", src);
+	const auto path = writeTemp("kdx_wiring_synth.lua", src);
 	auto w = loadMaterialWiring(path);
 	REQUIRE(w.has_value());
 	const std::string lua = syntheticStyleLua(*w);
@@ -246,11 +246,11 @@ return {
 TEST_CASE("material wiring：mode 非法/旧 style 键拒收（只接受 RenderMode canonical 名）")
 {
 	// 旧 style 值（"unlit"）与拼错值都不是 RenderMode 显示名 ⟹ 装载期拒（不静默回落）。
-	const auto p1 = writeTemp("rgl_wiring_bad_mode.lua",
+	const auto p1 = writeTemp("kdx_wiring_bad_mode.lua",
 		sub(kGood, "mode = \"vegetation\"", "mode = \"unlit\""));
-	const auto p2 = writeTemp("rgl_wiring_ghost_mode.lua",
+	const auto p2 = writeTemp("kdx_wiring_ghost_mode.lua",
 		sub(kGood, "mode = \"vegetation\"", "mode = \"proc_ghost\""));
-	const auto p3 = writeTemp("rgl_wiring_style_key.lua",
+	const auto p3 = writeTemp("kdx_wiring_style_key.lua",
 		sub(kGood, "mode = \"vegetation\"", "style = \"vegetation\""));
 	CHECK(!loadMaterialWiringText(sub(kGood, "mode = \"vegetation\"", "mode = \"unlit\""), "bad_mode").has_value());
 	CHECK(!loadMaterialWiringText(sub(kGood, "mode = \"vegetation\"", "mode = \"proc_ghost\""), "ghost_mode").has_value());
@@ -269,7 +269,7 @@ return {
              { mode = "unlit_emissive", family = "transparent", spec = "t0" } },
 }
 )";
-	const auto path = writeTemp("rgl_wiring_dump.lua", src);
+	const auto path = writeTemp("kdx_wiring_dump.lua", src);
 	auto w = loadMaterialWiring(path);
 	REQUIRE(w.has_value());
 	const auto d = dumpWiring(*w, "");  // 纯文本：不查盘
@@ -277,7 +277,7 @@ return {
 	CHECK(d.text.find("d0 <- m.spv | d0.spv") != std::string::npos);
 	CHECK(d.text.find("MISSING") == std::string::npos);
 
-	fs::path dir = fs::temp_directory_path() / "rgl_wiring_spv";
+	fs::path dir = fs::temp_directory_path() / "kdx_wiring_spv";
 	fs::create_directories(dir);
 	{ std::ofstream(dir / "m.spv") << "x"; }
 	{ std::ofstream(dir / "d0.spv") << "yy"; }

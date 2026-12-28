@@ -18,16 +18,16 @@
 
 ## 资产准备（不把 glb 提交进仓）
 
-运行期 CWD = `build/rgl/`，模型按既有惯例放 `build/rgl/models/`：
+运行期 CWD = `build/kdx/`，模型按既有惯例放 `build/kdx/models/`：
 
 ```bash
 NAS=/home/robin/mounts/robin-nas/raid5/goldensun_assets/two_story_interior
-mkdir -p build/rgl/models
-cp "$NAS"/export/*.glb "$NAS"/export/*.rgl.lua "$NAS"/export/*.glb.meshlets.bin build/rgl/models/
+mkdir -p build/kdx/models
+cp "$NAS"/export/*.glb "$NAS"/export/*.kdx.lua "$NAS"/export/*.glb.meshlets.bin build/kdx/models/
 # 主角（室内档只引用，不新增资产）
 cp /home/robin/mounts/robin-nas/raid5/goldensun_assets/export/village_hero.glb \
-   /home/robin/mounts/robin-nas/raid5/goldensun_assets/export/village_hero.rgl.lua \
-   build/rgl/models/
+   /home/robin/mounts/robin-nas/raid5/goldensun_assets/export/village_hero.kdx.lua \
+   build/kdx/models/
 ```
 
 ## 运行
@@ -39,8 +39,8 @@ python tools/run_engine.py --config-dir qa/configs/interior_upper
 just wx-editor qa/configs/interior_upper
 ```
 
-控制器脚本源文件 = `rgl/data/scripts/play_interior_upper.lua`（由主 agent 维护，运行期由 CMake
-拷到 `build/rgl/data/scripts/`）；本目录只保留 `play.script` 路径。
+控制器脚本源文件 = `kdx/data/scripts/play_interior_upper.lua`（由主 agent 维护，运行期由 CMake
+拷到 `build/kdx/data/scripts/`）；本目录只保留 `play.script` 路径。
 
 ## 坐标与 id（生成时的读数）
 

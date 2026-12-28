@@ -34,14 +34,14 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 namespace {
 
 /// `--config` 的展开口径 = `pathUnderProjectRoot`（唯一实现住 `engine.cpp`，契约四条见
 /// `imgqa.h`）。这里只留一个**调用点名字**，不再自己判绝对性：原先本函数与
 /// `regionPathUnderRoot`、`rtgi_grid_engine` / `rtgi_hits` 的 `src` 是四套不一致的判据，而
-/// 「绝对目录被拼成 `/home/…/RGL//tmp/…/scene.lua`、报出来却像配置读不到」那条实测踩过的坑
+/// 「绝对目录被拼成 `/home/…/Knodax//tmp/…/scene.lua`、报出来却像配置读不到」那条实测踩过的坑
 /// （`imgqa rtgi-grid` rc=3 停在读盘）正是"四份里有一份不对"能长出来的形态。
 std::string configDirOrRoot(const std::string& configDir)
 {
@@ -363,11 +363,11 @@ int dispatch(const std::string& cmd, const Args& P)
 }
 }  // namespace
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 
 int main(int argc, char** argv)
 {
-    using namespace RGL::imgqa;
+    using namespace Knodax::imgqa;
     const std::vector<std::string> args(argv + 1, argv + argc);
     if (args.empty() || args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
         // 带子命令名 = 只看那一条（含每个 flag 的一行说明）；不带 = 全表。

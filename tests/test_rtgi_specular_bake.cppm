@@ -21,19 +21,19 @@ module;
  */
 export module test_rtgi_specular_bake;
 
-import rlstd;
+import kdxstd;
 import runtime_config;
 import rtgi_bake;
 import rtgi_specular_bake;
 import scene_radiance_field_types_generated;
 
-using namespace RGL;
+using namespace Knodax;
 namespace fs = std::filesystem;
 
 namespace {
 
 std::string readShader(const std::string& file) {
-	std::ifstream in(std::string(RGL_SHADER_SRC_DIR) + "/" + file);
+	std::ifstream in(std::string(KDX_SHADER_SRC_DIR) + "/" + file);
 	std::string out;
 	in.seekg(0, std::ios::end);
 	out.resize(static_cast<size_t>(in.tellg()));
@@ -82,7 +82,7 @@ size_t countAll(const std::string& text, std::string_view needle) {
 class TempLua {
    public:
 	TempLua(std::string_view tag, std::string_view body)
-		: path_(fs::temp_directory_path() / ("rgl_specular_cfg_" + std::string(tag) + ".lua")) {
+		: path_(fs::temp_directory_path() / ("kdx_specular_cfg_" + std::string(tag) + ".lua")) {
 		std::ofstream out(path_);
 		out << body;
 	}
@@ -349,7 +349,7 @@ TEST_CASE("C2c 分批烘焙与硬失败契约：probeBase 偏移 / 分批独立�
 	CHECK(kSpecularProbeFlagSlotBytes == sizeof(SceneSpecularProbeFlag));
 	CHECK(probe.find("RWStructuredBuffer<SceneSpecularProbeFlag> g_probeFlags") != std::string::npos);
 
-	const fs::path gfxDir = fs::path(RGL_SHADER_SRC_DIR).parent_path() / "gfx";
+	const fs::path gfxDir = fs::path(KDX_SHADER_SRC_DIR).parent_path() / "gfx";
 	const auto readStripped = [&](const char* name) {
 		std::ifstream in(gfxDir / name, std::ios::binary);
 		std::string all((std::istreambuf_iterator<char>(in)),

@@ -1,5 +1,5 @@
 // Slang C API 反射 spike 测试 shader：
-// 镜像 rgl 实际契约（scene.slang SceneLight 4×float3 / lights.slang GpuLight 4×float4
+// 镜像 kdx 实际契约（scene.slang SceneLight 4×float3 / lights.slang GpuLight 4×float4
 // + sceneData binding 3 + 常量），验证 C API 能否直接查出非资源 struct 的
 // 编译器实际布局（scalar layout 下偏移 0/12/24/36 与 0/16/32/48）。
 

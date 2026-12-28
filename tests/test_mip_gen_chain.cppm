@@ -4,7 +4,7 @@ module;
  *
  * ## 为什么必须有这条测试（历史 bug 一句话）
  *
- * `rgl/shaders/mip_gen.comp.slang` 原写 `uv = (float2(gid) + 0.25f) / float2(dstW, dstH)`，
+ * `kdx/shaders/mip_gen.comp.slang` 原写 `uv = (float2(gid) + 0.25f) / float2(dstW, dstH)`，
  * 正确常数是 **0.5**（本提交 e098932 修好）。0.25 让双线性落到 src texel `2x` 的**正中心**
  * （权重 1/0/0/0）⟹ 整条 mip 链退化成隔行点抽样、**零滤波**——而"滤波"是这个模块存在的唯一
  * 理由（缩小面散斑）。症状是「albedo 干净、normal 碎」，曾被整轮误诊成材质/光照问题
@@ -13,10 +13,10 @@ module;
  *
  * ## 跑的是引擎真产物，不是测试侧副本
  *
- * 加载 `RGL_ENGINE_SHADER_DIR "/mip_gen.comp.spv"`（= `build/rgl/generated_shaders/`，rgl 目标
- * 的真编译产物；`rgl_tests` 已 `add_dependencies(rgl_tests rgl)`）。测试侧另编一份"等价
+ * 加载 `KDX_ENGINE_SHADER_DIR "/mip_gen.comp.spv"`（= `build/kdx/generated_shaders/`，kdx 目标
+ * 的真编译产物；`kdx_tests` 已 `add_dependencies(kdx_tests kdx)`）。测试侧另编一份"等价
  * shader"等于测自己——那条盲区与记法先例见 `test_izb_engine_contract.cppm` 文件头（它同样用
- * `RGL_ENGINE_SHADER_DIR` 而非 `RGL_TEST_SHADER_DIR`：后者是 tests/ 自己的 spike 产物目录，
+ * `KDX_ENGINE_SHADER_DIR` 而非 `KDX_TEST_SHADER_DIR`：后者是 tests/ 自己的 spike 产物目录，
  * 里面根本没有引擎 shader）。
  *
  * ## 场景与判据（三条用例，各自独立可归因；合成、确定性、零 RNG、零墙钟）
@@ -24,7 +24,7 @@ module;
  * 8×8 `R8G8B8A8_UNORM`，2 个 mip 级；sampled view 覆盖 level 0、storage view 覆盖 level 1
  *（= 引擎 `MipGen::recordChain` 的 per-level 视图形态：视图范围 = 精确访问子资源，VVL 逐
  * subresource 布局检查天然干净）。push 12B = `{srcMip, dstWidth, dstHeight}`，**类型直接吃反射
- * 生成物** `RGL::MipGenPush`（`compute_push_types_generated`，自带 sizeof/offsetof assert）——
+ * 生成物** `Knodax::MipGenPush`（`compute_push_types_generated`，自带 sizeof/offsetof assert）——
  * 测试不手抄布局。dispatch 1×1×1（`[numthreads(8,8,1)]` ≥ 4×4 目标级，每线程一个 dst texel）。
  * 回读 **level 1**（4×4）。level 1 在 dispatch 前被 clear 成 **255 哨兵**并**回读自证**
  *（判据 ⓪④）：三条用例的期望值没有一条等于 255 ⟹「compute 从未写目标级」是**确定可观测**
@@ -42,7 +42,7 @@ module;
  *   ② 水平梯度 `v = 32x`（沿 y 恒定）：mip1(x,·) = **64x + 16**（x 轴偏移错会得 64x 或 64x+32）。
  *   ③ 垂直梯度 `v = 32y`（沿 x 恒定）：mip1(·,y) = **64y + 16**。
  *
- * **② 与 ③ 是刻意的对称对**（skill `rgl-test-discipline`：「对称判据的每一半边各要一条用例」）：
+ * **② 与 ③ 是刻意的对称对**（skill `kdx-test-discipline`：「对称判据的每一半边各要一条用例」）：
  * 只把 x 轴改对、y 轴留错，必须让 ③ 红——一条"半边"用例会被后来人读成"整条已验"。
  *
  * ## 判据 ⓪：判据工具自检（三条用例各自开头都跑，先于任何 GPU 断言）
@@ -64,8 +64,8 @@ module;
  *
  * ## 变异红线声明（哪个变异让我红 —— 全部**实测**于本机 AMD Radeon 8060S / RADV STRIX_HALO）
  *
- * M1–M3 改 `rgl/shaders/mip_gen.comp.slang`（→ `just reflect` → `cmake --build build --target
- * rgl_tests`），M4–M5 改本文件的调用点（那两件事在 shader 侧结构上写不出来：dispatch 与视图
+ * M1–M3 改 `kdx/shaders/mip_gen.comp.slang`（→ `just reflect` → `cmake --build build --target
+ * kdx_tests`），M4–M5 改本文件的调用点（那两件事在 shader 侧结构上写不出来：dispatch 与视图
  * 级号都由宿主给）。每条还原后都重跑过基线并断言全绿。
  *
  *   M1 偏移 0.5→0.25（**历史 bug 本体**，两轴同时）    → 用例①②③ **全红**。实测 ① 126→**0**（点抽样取 (2x,2y)，其 x+y 恒为偶数 ⟹ 恒 0）、② 64x+16→**64x**（实读 0 64 128 192）、③ 64y+16→**64y**
@@ -107,13 +107,13 @@ module;
 
 export module test_mip_gen_chain;
 
-import rlstd;
-import rlvk;
-import compute_push_types_generated;  // RGL::MipGenPush（反射生成物 = 布局单一来源）
+import kdxstd;
+import kdxvk;
+import compute_push_types_generated;  // Knodax::MipGenPush（反射生成物 = 布局单一来源）
 import test_device_primitives;  // Fixture / Image2D / writeImage / submitAndWait
 import test_support;            // expectNear（明面断言：实际/期望/容差全打出来）
 
-namespace RGL::testing::mipgen {
+namespace Knodax::testing::mipgen {
 
 namespace {
 
@@ -517,7 +517,7 @@ std::vector<uint8_t> runMipGen(const Fixture& fx, Pattern pattern) {
     const vk::raii::PipelineLayout pipeLayout(fx.device(), plci);
 
     // **引擎真产物**（非测试侧副本）——本测试的全部意义在这一行
-    const auto mod = makeModule(fx, RGL_ENGINE_SHADER_DIR "/mip_gen.comp.spv");
+    const auto mod = makeModule(fx, KDX_ENGINE_SHADER_DIR "/mip_gen.comp.spv");
     const auto pipe = makeCompute(fx, pipeLayout, mod);
 
     // 指定初始化器 = 「shader 改字段名/换序」在**本调用点**编译期红（位置聚合初始化与字段名
@@ -560,7 +560,7 @@ void checkChain(const Fixture& fx, Pattern p, const std::vector<uint8_t>& px) {
                                     << fx.deviceName());
                 if (v == kSentinel)
                     ++unwritten;  // 哨兵未动 = compute 从未写这个通道
-                RGL::testing::expectNear(static_cast<double>(v), static_cast<double>(want), 0.0, 1.0);
+                Knodax::testing::expectNear(static_cast<double>(v), static_cast<double>(want), 0.0, 1.0);
             }
             got += std::to_string(px[(static_cast<size_t>(dy) * kDstSize + dx) * kBpp]);
             got += ' ';
@@ -577,14 +577,14 @@ void checkChain(const Fixture& fx, Pattern p, const std::vector<uint8_t>& px) {
 
 }  // namespace
 
-}  // namespace RGL::testing::mipgen
+}  // namespace Knodax::testing::mipgen
 
 TEST_SUITE("gpu") {
 
-using namespace RGL::testing::mipgen;  // 图案 / 参考实现 / 设备脚手架（同 TU 内部名）
+using namespace Knodax::testing::mipgen;  // 图案 / 参考实现 / 设备脚手架（同 TU 内部名）
 
 TEST_CASE("mip_gen_chain 棋盘（两轴同时）：2×2 盒平均 = 126（点抽样会得 0 或 252）") {
-    const RGL::testing::gpu::Fixture fx;  // 无设备 / 缺 VVL 即抛（**不 skip**，gpu 套件纪律）
+    const Knodax::testing::gpu::Fixture fx;  // 无设备 / 缺 VVL 即抛（**不 skip**，gpu 套件纪律）
     selfCheckReference(Pattern::Checker);
     // 输入设计自证：棋盘沿 x、沿 y **都**交替（只在图内判——图外的值不属于本测试的输入）。
     // 若图案退化成全同，126 这条期望就白给（盒平均与点抽样会算出同一个数）。
@@ -596,7 +596,7 @@ TEST_CASE("mip_gen_chain 棋盘（两轴同时）：2×2 盒平均 = 126（点�
 }
 
 TEST_CASE("mip_gen_chain 水平梯度：mip1(x,·) = 64x + 16（x 轴偏移错会得 64x 或 64x+32）") {
-    const RGL::testing::gpu::Fixture fx;
+    const Knodax::testing::gpu::Fixture fx;
     selfCheckReference(Pattern::GradX);
     // 输入设计自证：沿 x 变、沿 y 恒定（否则这条用例根本测不到 x 轴，会被读成"测过了"）
     for (uint32_t y = 0; y + 1 < kSrcSize; ++y) {
@@ -607,7 +607,7 @@ TEST_CASE("mip_gen_chain 水平梯度：mip1(x,·) = 64x + 16（x 轴偏移错�
 }
 
 TEST_CASE("mip_gen_chain 垂直梯度：mip1(·,y) = 64y + 16（y 轴偏移错会得 64y 或 64y+32）") {
-    const RGL::testing::gpu::Fixture fx;
+    const Knodax::testing::gpu::Fixture fx;
     selfCheckReference(Pattern::GradY);
     // 输入设计自证：沿 y 变、沿 x 恒定 —— 与上一条**刻意对称**（只改对 x 轴的变异必须让这条红）
     for (uint32_t x = 0; x + 1 < kSrcSize; ++x) {

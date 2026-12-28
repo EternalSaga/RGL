@@ -25,7 +25,7 @@
 #include <cstring>
 #include <stdexcept>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 头守卫（表面两文件共用；与体探针档 `requireProbeHeader` 同一条「坏头 = 抛，不进统计」纪律）。
@@ -80,8 +80,8 @@ GiGtSurfaceCells parseGiGtSurfaceCells(std::span<const uint8_t> bytes)
     GiGtSurfaceCells cells;
     if (std::memcmp(bytes.data(), kGiGtSurfaceCellsMagic.data(), kGiGtSurfaceCellsMagic.size())
         != 0)
-        throw std::runtime_error("gi-gt[surface]: 文件头坏了——cells magic 不是 \"RGLSPC1\"（读错"
-            "文件？引擎写侧 = rgl/rtgi_surface_bake.cppm）");
+        throw std::runtime_error("gi-gt[surface]: 文件头坏了——cells magic 不是 \"KDXSPC1\"（读错"
+            "文件？引擎写侧 = kdx/rtgi_surface_bake.cppm）");
     const uint32_t version = surfaceReadU32(bytes, 8);
     requireSurfaceHeader(version == kGiGtSurfaceCellsVersion, "cells version = ",
         std::to_string(version) + " ≠ " + std::to_string(kGiGtSurfaceCellsVersion));
@@ -110,8 +110,8 @@ uint32_t parseGiGtSurfaceProbesCount(std::span<const uint8_t> bytes)
         "probes 文件不足 32 B 头：", std::to_string(bytes.size()) + " B");
     if (std::memcmp(bytes.data(), kGiGtSurfaceProbesMagic.data(),
             kGiGtSurfaceProbesMagic.size()) != 0)
-        throw std::runtime_error("gi-gt[surface]: 文件头坏了——probes magic 不是 \"RGLSPV1\"（读错"
-            "文件？引擎写侧 = rgl/rtgi_surface_probe.cppm）");
+        throw std::runtime_error("gi-gt[surface]: 文件头坏了——probes magic 不是 \"KDXSPV1\"（读错"
+            "文件？引擎写侧 = kdx/rtgi_surface_probe.cppm）");
     const uint32_t version = surfaceReadU32(bytes, 8);
     requireSurfaceHeader(version == kGiGtSurfaceProbesVersion, "probes version = ",
         std::to_string(version) + " ≠ " + std::to_string(kGiGtSurfaceProbesVersion));
@@ -221,8 +221,8 @@ std::vector<Verdict> judgeGiGtSurfaceProbe(const GiGtSurfaceProbeArm& out)
     const GiGtProbeArm& arm = out.arm;
     std::vector<Verdict> vs;
     vs.push_back(verdictFor("gi-gt-surface-probe-inputs", arm.j1Ok,
-        arm.j1Ok ? "表面 direct 头（RGLGTP1/normalCount=10/长度互推）/ 表面 cells 头（RGLSPC1/"
-                   "cellFloats=27）/ 表面 probes 头（RGLSPV1/recordBytes=32）三方 count 互推 /"
+        arm.j1Ok ? "表面 direct 头（KDXGTP1/normalCount=10/长度互推）/ 表面 cells 头（KDXSPC1/"
+                   "cellFloats=27）/ 表面 probes 头（KDXSPV1/recordBytes=32）三方 count 互推 /"
                    " direct payload 有限且非负 / cells 系数有限"
                  : arm.j1Why));
     vs.push_back(verdictFor("gi-gt-surface-probe-both-alive", arm.j2Ok,
@@ -235,4 +235,4 @@ std::vector<Verdict> judgeGiGtSurfaceProbe(const GiGtSurfaceProbeArm& out)
     return vs;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

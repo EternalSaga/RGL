@@ -185,7 +185,7 @@ Wayland 原生 + engine-present + MAILBOX，chrome / nochrome 各 3 轮：**6/6 
 - 中文 IME 输入（需人工交互；headless 测不了）。
 - HiDPI / 分数缩放（XWayland `scale=1` vs Wayland `scale=2`；`GDK_SCALE` 行为）。
 - 多显示器、长时间运行（内存/句柄增长；本 spike 只跑 10 秒）。
-- 真实引擎集成（用 `rlgfx` 的 device/swapchain 替换 spike 的独立 Vulkan 代码）。
+- 真实引擎集成（用 `kdxgfx` 的 device/swapchain 替换 spike 的独立 Vulkan 代码）。
 - 用户拖拽窗口触发的合成器 configure（程序化 resize 被忽略）。
 - 原生 Wayland 下「视口独立顶层窗口」形态（自建 subsurface 路径已验，不再需要它）。
 - 输入穿透的真实点击/键盘事件（空输入区域机制已建，自动点击未验）。

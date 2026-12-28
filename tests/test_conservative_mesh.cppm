@@ -49,7 +49,7 @@ module;
  * 先响，别让 1d 拿旧假设写代码。
  */
 #include <doctest/doctest.h>
-#include <vulkan/vulkan.h>  // VK_QUEUE_FAMILY_IGNORED 等宏（rlvk 不含宏）
+#include <vulkan/vulkan.h>  // VK_QUEUE_FAMILY_IGNORED 等宏（kdxvk 不含宏）
 #include <initializer_list>
 #include <format>
 #include <fstream>
@@ -57,11 +57,11 @@ module;
 
 export module test_conservative_mesh;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import test_device_primitives;  // Fixture / makeImage / readImage（引擎同款 instance→device 链路）
 
-namespace RGL::testing::izb {
+namespace Knodax::testing::izb {
 
 using testing::gpu::Fixture;  // 引擎同款 AppContext→DeviceContext 夹具（gpu 套件共享）
 
@@ -271,21 +271,21 @@ Counts countCoverage(const Fixture& fx, const Target& t) {
 
 }  // namespace
 
-}  // namespace RGL::testing::izb
+}  // namespace Knodax::testing::izb
 
 TEST_SUITE("gpu") {
 
-using RGL::testing::gpu::Fixture;
-using RGL::testing::izb::countCoverage;
-using RGL::testing::izb::kBigCenter;
-using RGL::testing::izb::kBigConservative;
-using RGL::testing::izb::kSubpxX;
-using RGL::testing::izb::kSubpxY;
-using RGL::testing::izb::makeModule;
-using RGL::testing::izb::makePipeline;
-using RGL::testing::izb::makeTarget;
-using RGL::testing::izb::renderOnce;
-using RGL::testing::izb::Target;
+using Knodax::testing::gpu::Fixture;
+using Knodax::testing::izb::countCoverage;
+using Knodax::testing::izb::kBigCenter;
+using Knodax::testing::izb::kBigConservative;
+using Knodax::testing::izb::kSubpxX;
+using Knodax::testing::izb::kSubpxY;
+using Knodax::testing::izb::makeModule;
+using Knodax::testing::izb::makePipeline;
+using Knodax::testing::izb::makeTarget;
+using Knodax::testing::izb::renderOnce;
+using Knodax::testing::izb::Target;
 
 TEST_CASE("izb_1b 能力面：EDS3 保守动态模式 + §9 vulkaninfo 事实钉成 golden") {
     const Fixture fx;
@@ -304,8 +304,8 @@ TEST_CASE("izb_1b 能力面：EDS3 保守动态模式 + §9 vulkaninfo 事实钉
 
 TEST_CASE("izb_1b 基线（harness 阳性锚点）：非保守 mesh 管线 = 中心采样 0 / 300") {
     const Fixture fx;
-    const auto mesh = makeModule(fx, RGL_TEST_SHADER_DIR "/izb_spike.mesh.spv");
-    const auto frag = makeModule(fx, RGL_TEST_SHADER_DIR "/izb_spike.frag.spv");
+    const auto mesh = makeModule(fx, KDX_TEST_SHADER_DIR "/izb_spike.mesh.spv");
+    const auto frag = makeModule(fx, KDX_TEST_SHADER_DIR "/izb_spike.frag.spv");
     const vk::raii::PipelineLayout layout(fx.device(), vk::PipelineLayoutCreateInfo{});
     const auto pipe = makePipeline(fx, layout, mesh, frag,
         vk::ConservativeRasterizationModeEXT::eDisabled, false);
@@ -319,8 +319,8 @@ TEST_CASE("izb_1b 基线（harness 阳性锚点）：非保守 mesh 管线 = 中
 
 TEST_CASE("izb_1b 成败门：静态 OVERESTIMATE × mesh shader = 恰 1 像素 @(17,13) / 325") {
     const Fixture fx;
-    const auto mesh = makeModule(fx, RGL_TEST_SHADER_DIR "/izb_spike.mesh.spv");
-    const auto frag = makeModule(fx, RGL_TEST_SHADER_DIR "/izb_spike.frag.spv");
+    const auto mesh = makeModule(fx, KDX_TEST_SHADER_DIR "/izb_spike.mesh.spv");
+    const auto frag = makeModule(fx, KDX_TEST_SHADER_DIR "/izb_spike.frag.spv");
     const vk::raii::PipelineLayout layout(fx.device(), vk::PipelineLayoutCreateInfo{});
     const auto pipe = makePipeline(fx, layout, mesh, frag,
         vk::ConservativeRasterizationModeEXT::eOverestimate, false);
@@ -337,8 +337,8 @@ TEST_CASE("izb_1b 成败门：静态 OVERESTIMATE × mesh shader = 恰 1 像素 
 
 TEST_CASE("izb_1b 动态态：EDS3 保守模式在 mesh 管线上双向切换均生效") {
     const Fixture fx;
-    const auto mesh = makeModule(fx, RGL_TEST_SHADER_DIR "/izb_spike.mesh.spv");
-    const auto frag = makeModule(fx, RGL_TEST_SHADER_DIR "/izb_spike.frag.spv");
+    const auto mesh = makeModule(fx, KDX_TEST_SHADER_DIR "/izb_spike.mesh.spv");
+    const auto frag = makeModule(fx, KDX_TEST_SHADER_DIR "/izb_spike.frag.spv");
     const vk::raii::PipelineLayout layout(fx.device(), vk::PipelineLayoutCreateInfo{});
     // 正向：静态 DISABLED + 动态切 OVERESTIMATE → 应出保守结果（1/325）
     const auto pipeD = makePipeline(fx, layout, mesh, frag,

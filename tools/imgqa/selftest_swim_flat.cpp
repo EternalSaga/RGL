@@ -54,7 +54,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 // 画幅取 480×320 而不是更小：像素足迹必须与**实机同量级**，否则侵蚀带的语义会变。本几何下
@@ -503,4 +503,4 @@ void testShadowTransportGuards(Checker& c)
         c.chk("挂号：shadow-swim-flat 五条判决线在注册表里", hasJudgment(name), name);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -67,7 +67,7 @@
 import raw_image;  // kRawReadbackAttachments（固定三项名单的唯一来源，不按位置抄字面量）
 
 namespace fs = std::filesystem;
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 发 `/readback` 前留给「请求送达 + drain + 结算」的帧数余量。本机 headless 实时 RTGI 下一次
@@ -91,7 +91,7 @@ constexpr int kReadbackAttempts = 12;
 std::vector<std::string> requiredAttachmentNames(const AttachmentPlan& plan)
 {
     std::vector<std::string> names;
-    for (const auto name : RGL::kRawReadbackAttachments)
+    for (const auto name : Knodax::kRawReadbackAttachments)
         names.push_back(std::string(name));
     for (const auto& name : plan.requested)
         names.push_back(name);
@@ -359,4 +359,4 @@ int runRegionsCapture(const Args& args, const RegionPose& pose, const std::strin
     return rc;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

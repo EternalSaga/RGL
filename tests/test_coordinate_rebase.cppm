@@ -8,7 +8,7 @@ module;
 
 /**
  * test_coordinate_rebase —— 债-85 批 1 护栏 + 批 3 唯一换算入口
- * （被测模块 = rgl/coordinate_rebase.cppm，rlbase）
+ * （被测模块 = kdx/coordinate_rebase.cppm，kdxbase）
  *
  * 被测 = kVisibleCrawlCameraDistance / distanceFromOrigin / coordinateHeadroom /
  * rebaseSnapGranularity / snapOriginToGranularity 五个纯函数（零运行期消费者是故意的：
@@ -55,30 +55,30 @@ module;
  */
 export module test_coordinate_rebase;
 
-import rlstd;
+import kdxstd;
 import test_support;
 import coordinate_rebase;
 import coordinate_space;  // 债-219 刀B：Origin<Tag> / Space*（跨空间不可转换的 static_assert 判据）
 
-using RGL::coordinateHeadroom;
-using RGL::distanceFromOrigin;
-using RGL::kVisibleCrawlCameraDistance;
-using RGL::motionWithOriginShift;
-using RGL::Origin;
-using RGL::originDelta;
-using RGL::rebaseSnapGranularity;
-using RGL::SpaceAbs;
-using RGL::SpacePrev;
-using RGL::SpaceRender;
-using RGL::SpaceRt;
-using RGL::SpaceWet;
-using RGL::toRelativeModel;
-using RGL::snapOriginToGranularity;
-using RGL::testing::expectNear;
-using RGL::testing::Lcg;
-using RGL::toRelative;
-using RGL::wetAnchorOffset;  // 债-152：湿面图案的世界锚定偏移（原点 − 锚）
-using RGL::wetSceneAnchor;   // 债-152：湿面图案的世界锚（各 entity 根平移的均值）
+using Knodax::coordinateHeadroom;
+using Knodax::distanceFromOrigin;
+using Knodax::kVisibleCrawlCameraDistance;
+using Knodax::motionWithOriginShift;
+using Knodax::Origin;
+using Knodax::originDelta;
+using Knodax::rebaseSnapGranularity;
+using Knodax::SpaceAbs;
+using Knodax::SpacePrev;
+using Knodax::SpaceRender;
+using Knodax::SpaceRt;
+using Knodax::SpaceWet;
+using Knodax::toRelativeModel;
+using Knodax::snapOriginToGranularity;
+using Knodax::testing::expectNear;
+using Knodax::testing::Lcg;
+using Knodax::toRelative;
+using Knodax::wetAnchorOffset;  // 债-152：湿面图案的世界锚定偏移（原点 − 锚）
+using Knodax::wetSceneAnchor;   // 债-152：湿面图案的世界锚（各 entity 根平移的均值）
 
 namespace {
 
@@ -674,7 +674,7 @@ TEST_CASE("🔴 motionWithOriginShift 恒等早退的专属锚点：平移列带
 	// 有 2 个是 −0.0），所以「入参带 −0.0」这个输入形态离生产并不远 —— 少一次乘法就进来了。
 	glm::mat4 negZeroTranslation{1.0f};
 	negZeroTranslation[3] = glm::vec4{-0.0f, -0.0f, -0.0f, 1.0f};
-	// 锚点回读自证（rgl-test-discipline §锚点回读）：铺进去的确实是 −0.0，且只有第 3 列有
+	// 锚点回读自证（kdx-test-discipline §锚点回读）：铺进去的确实是 −0.0，且只有第 3 列有
 	for (int row = 0; row < 3; ++row)
 		REQUIRE(std::signbit(negZeroTranslation[3][row]));
 	for (int col = 0; col < 3; ++col)
@@ -736,7 +736,7 @@ TEST_CASE("motionWithOriginShift 反向用例：摘掉 ΔO 项（只喂纯旋转
 	// （spinRatio 本身，不复合原点）算映射差，结果必须是 0，而真值是 ΔO ≠ 0。
 	// ⟹ 断言的是「两者不同」，所以任何把 motionWithOriginShift 改成 `return spinRatio;` 的
 	// 变异都会让上面那条红；而这条自己钉的是「错法给出的量级确实差一个 ΔO」，
-	// 用来证明上面那条的容差不是空的（rgl-test-discipline：容差必须远小于信号）。
+	// 用来证明上面那条的容差不是空的（kdx-test-discipline：容差必须远小于信号）。
 	const glm::dvec3 prevOrigin{-512.0, 256.0, 128.0};
 	const glm::dvec3 curOrigin{512.0, 0.0, -128.0};
 	const glm::dvec3 delta = curOrigin - prevOrigin;  // (1024, -256, 256)，全 float 精确

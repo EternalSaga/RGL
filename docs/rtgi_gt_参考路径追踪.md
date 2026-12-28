@@ -31,7 +31,7 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
 | 刀 | 交付 | 关键读数 |
 |---|---|---|
 | 6-A | RT pipeline 三入口 + 经典描述符集 | 与 ray query 同一批 90000 射线：hits 30849 / miss 59151，`rt_gt_hits.bin` SHA256 `69cab2fe…`，rays 逐字节同 |
-| 6-B | 天空采样器 `skyStratifiedSamples`（像素级 CDF，rlbase）+ 4 条单测 | 太阳型尖峰 c0 偏 0.004%（分箱版 15.1%）；平滑场 c0 0.002%、c1 0.034%、高阶最差 0.15% of c0；均匀采样对照臂 >50% |
+| 6-B | 天空采样器 `skyStratifiedSamples`（像素级 CDF，kdxbase）+ 4 条单测 | 太阳型尖峰 c0 偏 0.004%（分箱版 15.1%）；平滑场 c0 0.002%、c1 0.034%、高阶最差 0.15% of c0；均匀采样对照臂 >50% |
 | 6-C | 命中面项 `RtGtBounce`（单次弹射）+ 天空遮挡重放 + 总传输 | 天空自证 1.08e-07；天空遮挡重放 1.36e-07；命中面重放 2.19e-07；命中面 vs 烘焙高档 7.05e-08；总 c0 1.2104/2.5963/2.9642 |
 | 6-D | `rtgi-grid-gt-sky-visibility`（imgqa rtgi-grid 的判据） | 0/6912 格红，最大 偏差/容差 0.002688；变异（把命中当天空）6786/6912 红、1663× |
 | 6-E | L1 辐照度域读数（report-only） | 实时GI(bake) vs GT 总传输 **RMS 74.06%**；阳性对照（vs GT 面项）**0.0000%**；天空份额 **74.06%** |
@@ -42,7 +42,7 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
 | 6-J | **根因归因**：逐像素三段分解 + 加密 / AABB / AO 三组消融 | SH9 截断 9%（corr +0.94）· **格点→表面 15–37%**（corr 0.28–0.58）· 总 17–42%；均匀加密 8 倍（16×8×16→32×16×32）**无效**（格点真值场 std/mean 15% 且收敛）；**90% 探针射线不碰几何**（中位天空可见度 0.98）；corr(残差, AO) = −0.04/+0.05/+0.03；收紧 AABB 20.1%→17.1%（corr 0→0.23） |
 | 6-K | **表面探针三步**（播种 / SH9 烘焙 / 最近 K 消费，门默认关） | 端到端 vs `direct_gt` 真 GT 渲染：平均绝对误差 **8.49 → 5.42 LSB（−36.2%）**，最坏机位 18.69 → 9.97；表面位置截断 p50 5.88%（体探针 5.89%，同）；35902 枚 / 10 s 启动 / +0.59 ms@720p（格宽改后未复测） |
 
-- 6-C 产物（`build/rgl/`）：`rt_gt_sky_probes.bin`(12B/探针)、`rt_gt_sky_samples.bin`(24B/样本)、
+- 6-C 产物（`build/kdx/`）：`rt_gt_sky_probes.bin`(12B/探针)、`rt_gt_sky_samples.bin`(24B/样本)、
   `rt_gt_sky_cells.bin`、`rt_gt_sky_cells_unocc.bin`、`rt_gt_sky_hits.bin`、
   `rt_gt_sky_analytic.bin`(108B)、`rt_gt_bounce_cells.bin`、`rt_gt_bounce_hits.bin`、
   `rt_gt_cells.bin`（总传输）。
@@ -64,7 +64,7 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
 - 只有全局旋钮时：最优 `sh_band_gain` = **(0.7901, 0.9549, 0.8304)**，残差 **30.63%**。
 - 逐探针 AO（`E_sky_occluded / E_sky_global`）：min/mean/max = **0.072 / 0.841 / 0.965**，
   p10 0.243、p50 0.946（生成脚本 `tools/gt_ibl_maps.py`）。全局一个数只能取 ~0.84；靠墙的低值必须由 AO/空间项给。
-- AO 目标图：`build/rgl/screenshots/gt_ibl_ao.png`（2×2 = 4 个 y 层，8×8 = x×z；
+- AO 目标图：`build/kdx/screenshots/gt_ibl_ao.png`（2×2 = 4 个 y 层，8×8 = x×z；
   红≈0.9、蓝≈0.1）。同目录还有 `gt_sky_fraction.png`、`gt_ibl_raw.png`、`gt_ibl_residual.png`。
 
 **RTGI 下还需要 IBL 吗？按光瓣分开看：**
@@ -133,40 +133,40 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
 
 | 文件 | 关键符号 / 行 | 作用 |
 |---|---|---|
-| `rgl/gfx/rt_gt.cppm` | 105/130 `RtGtInput`/`RtGt`；175/214 `RtGtSkyInput`/`RtGtSky`；266/293 `RtGtBounceInput`/`RtGtBounce` | 接口 + 生命周期注释 |
-| `rgl/gfx/rt_gt_impl.cppm` | 476 `RtGt::run`；250–470 分配/描述符/SBT/trace | 6-A 相机主射线 |
-| `rgl/gfx/rt_gt_pipeline.cppm` | 115 `queryGtSbtGeometry`；146 `makeGtSetLayoutImpl`；176/190 sky/bounce layout；240–258 shader module；303–329 SBT | 管线/SBT 构建 |
-| `rgl/gfx/rt_gt_shared.cppm` | 46 `makeGtBuffer`；82 `gtBindingNumber`；101 `emitBarrier` | 两路共用原语 |
-| `rgl/gfx/rt_gt_sky.cppm` | 61 `Impl`；417 `buildGtSkyCpuInputs`；466 `RtGtSky::run` | 天空项 |
-| `rgl/gfx/rt_gt_bounce.cppm` | 54 `Impl`；375 `buildGtBounceCpuInputs`；410 `RtGtBounce::run` | 命中面项 |
-| `rgl/gfx/rt_gt_dump.cppm` | 155/211 sky dump/log；276/310 bounce dump/log | 落盘 + 汇总 |
-| `rgl/gfx/rt_gt_sky_math.cppm` | 44 `gtSkyCellFloats`；55/70/251/265 打包；97 求积误差；212/340 重放；383 求和 | 纯数学（可测） |
-| `rgl/shaders/rtgi.slang` | 绑定 36–45；`rtgiIrradiance` / `rtgiGridReady` / `rtgiDiffuse` | GI 取样面（不透明 + 透明共用同一份） |
-| `rgl/shaders/light.frag.slang` | `rtgiGridReady` / `rtgiDiffuse` 调用点；AO + GI 相加 | 不透明段 GI 消费 + RTAO 施加点 |
-| `rgl/shaders/transparent.frag.slang` | `rtgiGridReady` / `rtgiDiffuse` 调用点（shadeAmbient 之后、shadeLights 之前） | 透明段 GI 消费（2026-11-02） |
-| `rgl/shaders/scene.slang` | 354 `sh9Irradiance`（唯一卷积式）；690–720 `RtgiParamsBlock` / `readAoInLighting` | 参数契约 + 共享卷积 |
-| `rgl/gfx/vkresources.cppm` / `_impl.cppm` | `ensureRtgiGridSlots`（界面 325 / 实现 342）；`installRtgiGridImages`（424） | 9 枚采样槽 + 占位/装槽 |
-| `rgl/scene/scene_data.cppm` | 715 `kSceneDataRtgiOffset`（@790016，64B） | 参数尾区 |
-| `rgl/gfx/rtgi_bake.cppm` / `_impl.cppm` | `consumable()`（接口 292）；装槽在 `copyPlanesToImages` 收尾 | 烘焙可用性 + 接线 |
-| `rgl/base/scene_context.cppm` | 937 `RtgiGridTuning`；`SceneEnv::aoInLighting` | 装配 → system 的参数 |
-| `rgl/scene/render_list_impl.cppm` | 625 `fillRtgiParams`（绝对 AABB − 渲染原点） | 每帧参数 |
-| `rgl/scene/render_graph_builtin.cppm` | 125–132 pass 序 `geometry→ao→light→transparent→tonemap` | AO 提前到 light 前 |
-| `rgl/frame/shader_registry_impl.cppm` | `addModelEntry` / `addLightEntry`：binding 36–45 + 共享 sampler | light + model（透明）条目映射 |
-| `rgl/base/scene_config_impl.cppm` | 598–604 `ao.in_lighting` 解析 | 配置面 |
-| `rgl/base/env_sh.cppm` | 76 `shBasis`；97 `projectRadianceSH9`；385 `skyStratifiedSamples`；480 `skySamplesToSH9` | 天空 SH/采样 |
-| `rgl/shaders/rt_gt.trace.slang` | 34/44 push/payload；52–54 bindings；68/79/93 入口 | 6-A 三入口 |
-| `rgl/shaders/rt_gt_sky.trace.slang` | 32 push；44–49 bindings；57 payload；63/71/95 入口 | 天空项 |
-| `rgl/shaders/rt_gt_bounce.trace.slang` | 32 push；44–49 bindings；53 payload；59/66/89 入口 | 命中面项 |
-| `rgl/shaders/rt_gt_sky.slang` + `rt_gt_sky_schema.lua` | 24/36/46 `RtGtSkySample`/`RtGtSkyProbe`/`RtGtDirection` | 元素契约 |
+| `kdx/gfx/rt_gt.cppm` | 105/130 `RtGtInput`/`RtGt`；175/214 `RtGtSkyInput`/`RtGtSky`；266/293 `RtGtBounceInput`/`RtGtBounce` | 接口 + 生命周期注释 |
+| `kdx/gfx/rt_gt_impl.cppm` | 476 `RtGt::run`；250–470 分配/描述符/SBT/trace | 6-A 相机主射线 |
+| `kdx/gfx/rt_gt_pipeline.cppm` | 115 `queryGtSbtGeometry`；146 `makeGtSetLayoutImpl`；176/190 sky/bounce layout；240–258 shader module；303–329 SBT | 管线/SBT 构建 |
+| `kdx/gfx/rt_gt_shared.cppm` | 46 `makeGtBuffer`；82 `gtBindingNumber`；101 `emitBarrier` | 两路共用原语 |
+| `kdx/gfx/rt_gt_sky.cppm` | 61 `Impl`；417 `buildGtSkyCpuInputs`；466 `RtGtSky::run` | 天空项 |
+| `kdx/gfx/rt_gt_bounce.cppm` | 54 `Impl`；375 `buildGtBounceCpuInputs`；410 `RtGtBounce::run` | 命中面项 |
+| `kdx/gfx/rt_gt_dump.cppm` | 155/211 sky dump/log；276/310 bounce dump/log | 落盘 + 汇总 |
+| `kdx/gfx/rt_gt_sky_math.cppm` | 44 `gtSkyCellFloats`；55/70/251/265 打包；97 求积误差；212/340 重放；383 求和 | 纯数学（可测） |
+| `kdx/shaders/rtgi.slang` | 绑定 36–45；`rtgiIrradiance` / `rtgiGridReady` / `rtgiDiffuse` | GI 取样面（不透明 + 透明共用同一份） |
+| `kdx/shaders/light.frag.slang` | `rtgiGridReady` / `rtgiDiffuse` 调用点；AO + GI 相加 | 不透明段 GI 消费 + RTAO 施加点 |
+| `kdx/shaders/transparent.frag.slang` | `rtgiGridReady` / `rtgiDiffuse` 调用点（shadeAmbient 之后、shadeLights 之前） | 透明段 GI 消费（2026-11-02） |
+| `kdx/shaders/scene.slang` | 354 `sh9Irradiance`（唯一卷积式）；690–720 `RtgiParamsBlock` / `readAoInLighting` | 参数契约 + 共享卷积 |
+| `kdx/gfx/vkresources.cppm` / `_impl.cppm` | `ensureRtgiGridSlots`（界面 325 / 实现 342）；`installRtgiGridImages`（424） | 9 枚采样槽 + 占位/装槽 |
+| `kdx/scene/scene_data.cppm` | 715 `kSceneDataRtgiOffset`（@790016，64B） | 参数尾区 |
+| `kdx/gfx/rtgi_bake.cppm` / `_impl.cppm` | `consumable()`（接口 292）；装槽在 `copyPlanesToImages` 收尾 | 烘焙可用性 + 接线 |
+| `kdx/base/scene_context.cppm` | 937 `RtgiGridTuning`；`SceneEnv::aoInLighting` | 装配 → system 的参数 |
+| `kdx/scene/render_list_impl.cppm` | 625 `fillRtgiParams`（绝对 AABB − 渲染原点） | 每帧参数 |
+| `kdx/scene/render_graph_builtin.cppm` | 125–132 pass 序 `geometry→ao→light→transparent→tonemap` | AO 提前到 light 前 |
+| `kdx/frame/shader_registry_impl.cppm` | `addModelEntry` / `addLightEntry`：binding 36–45 + 共享 sampler | light + model（透明）条目映射 |
+| `kdx/base/scene_config_impl.cppm` | 598–604 `ao.in_lighting` 解析 | 配置面 |
+| `kdx/base/env_sh.cppm` | 76 `shBasis`；97 `projectRadianceSH9`；385 `skyStratifiedSamples`；480 `skySamplesToSH9` | 天空 SH/采样 |
+| `kdx/shaders/rt_gt.trace.slang` | 34/44 push/payload；52–54 bindings；68/79/93 入口 | 6-A 三入口 |
+| `kdx/shaders/rt_gt_sky.trace.slang` | 32 push；44–49 bindings；57 payload；63/71/95 入口 | 天空项 |
+| `kdx/shaders/rt_gt_bounce.trace.slang` | 32 push；44–49 bindings；53 payload；59/66/89 入口 | 命中面项 |
+| `kdx/shaders/rt_gt_sky.slang` + `rt_gt_sky_schema.lua` | 24/36/46 `RtGtSkySample`/`RtGtSkyProbe`/`RtGtDirection` | 元素契约 |
 | `tools/imgqa/rtgi_grid_gt_sky.cpp` | 71 `rtgiGridGtSkyReference` | 独立可见性 |
 | `tools/imgqa/rtgi_grid_judge.cpp` | 105 `judgeGtSky` | 判据包装 |
 | `tools/imgqa/rtgi_grid_l1.cpp` | 196 `rtgiIrradianceAt`；208 `rtgiFitBandGain`；232 `reportGtL1` | L1/IBL 读数 |
 | `tools/imgqa/rtgi_grid.cpp` | 325 `judgeGtSky` 调用；340 `reportGtL1`；60–100 读 GT 三件 | 仪器编排 |
 | `tools/imgqa/data/judgments.lua` | 87 `rtgi-grid-gt-sky-visibility` | 判据表 |
-| `rgl/app/main_impl.cppm` | 219 `buildSceneTlas`；244 `runRtgiProbe`；268 `collectRtgiInstanceColors`；299 `gridParamsFrom`；325 `runRtGt`；390 `runRtgiGridBake` | 启动装配 |
-| `rgl/gfx/rtgi_bake.cppm` / `_impl.cppm` | 261 `RtgiBake`；`_impl:66` `gridImages`；`_impl:97` planes→9 张 3D 纹理 | 静态烘焙（**当前出厂 GI 的消费源**；表面探针为离线臂） |
-| `rgl/shaders/pbr.slang` / `scene.slang` | `pbr:110` `shadeAmbient`；`scene:354` `irradianceSH` | 镜面 IBL（屏幕漫反射已退场）+ GI 天空/探针输入 |
-| `rgl/shaders/ao_apply.frag.slang` | 72 整图后乘 AO | 退役前 SSAO 组合（历史） |
+| `kdx/app/main_impl.cppm` | 219 `buildSceneTlas`；244 `runRtgiProbe`；268 `collectRtgiInstanceColors`；299 `gridParamsFrom`；325 `runRtGt`；390 `runRtgiGridBake` | 启动装配 |
+| `kdx/gfx/rtgi_bake.cppm` / `_impl.cppm` | 261 `RtgiBake`；`_impl:66` `gridImages`；`_impl:97` planes→9 张 3D 纹理 | 静态烘焙（**当前出厂 GI 的消费源**；表面探针为离线臂） |
+| `kdx/shaders/pbr.slang` / `scene.slang` | `pbr:110` `shadeAmbient`；`scene:354` `irradianceSH` | 镜面 IBL（屏幕漫反射已退场）+ GI 天空/探针输入 |
+| `kdx/shaders/ao_apply.frag.slang` | 72 整图后乘 AO | 退役前 SSAO 组合（历史） |
 | `qa/configs/proc_scene/runtime.lua` | 32–56 rtgi 块；38 `reference`；50–55 `grid` | 一期场景 |
 | `qa/configs/proc_scene/scene.lua` | 114–118 environment；117 `intensity` | 环境 |
 | `tests/test_env_sh.cppm` | 用例 7–10 | 采样器 |
@@ -179,13 +179,13 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
   --set rtgi.reference=true`；`just shot --config-base qa/configs/proc_scene
   --name proc_scene_gt --set rtgi.reference=true`。
 - 仪器：`just imgqa rtgi-grid`（含 `gt-sky-visibility` 与 L1/IBL 读数）；`just tools-check`（selftest）。
-- 图：`build/rgl/screenshots/proc_scene_gt.png`、`gt_sky_fraction.png`、`gt_ibl_raw.png`、
+- 图：`build/kdx/screenshots/proc_scene_gt.png`、`gt_sky_fraction.png`、`gt_ibl_raw.png`、
   `gt_ibl_residual.png`、`gt_ibl_ao.png`。
 - 🔴 **GI + SSAO 组合与 SSAO 施加点 A/B 的复现命令已失效**（`rtgi.enabled` / `ao.mode` /
   `ao.in_lighting` 全退役）：旧读数留在 §2/§3 作历史。现行 AO 只有 RTAO，
   关法 = `--set scene:ao.strength=0`。
 - **AO 附件回读**（已存在的独立通道）：RPC `POST /shot {"attachment":"ao"}` → PNG；
-  r8_unorm 原字节直接灌进 RGB（不过 gamma），见 `rgl/frame/capture_sink_impl.cppm` 的 r8 分支。
+  r8_unorm 原字节直接灌进 RGB（不过 gamma），见 `kdx/frame/capture_sink_impl.cppm` 的 r8 分支。
 
 ## 5. 下一步（按依赖序）
 

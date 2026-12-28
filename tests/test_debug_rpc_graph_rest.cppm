@@ -18,7 +18,7 @@ module;
 #include <nlohmann/json.hpp>
 export module test_debug_rpc_graph_rest;
 
-import rlstd;
+import kdxstd;
 import render_graph;
 import render_graph_features;
 import render_graph_assembly;
@@ -32,7 +32,7 @@ import debug_rpc_graph_codec;
 import debug_rpc_graph_rest;
 import rpc_schema_generated;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 RgCapability allCapabilities() {
@@ -343,4 +343,4 @@ TEST_CASE("S5b-4 没有 commit 目标 → PUT 503；队满 → 429 当场回") {
 	CHECK(overflow.error().status == 429);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -5,7 +5,7 @@
 -- 池容量 = 最多同时摆放数 + 余量；摆放数超容量 = apply 整次拒绝（不截断）。
 -- 初始 position 全部停在地形板下方 (0,-3,0)：地形顶面 y=0 遮住 ⟹ 首版 doc 发布前画面干净。
 -- （apply 之后闲置槽由 mesh_cell_apply 停到 y=-50，沿用既有先例。）
--- 摆放的位置/朝向/缩放唯一来源 = data/cell_map.lua（terrain_source → terrain.rgl.lua）。
+-- 摆放的位置/朝向/缩放唯一来源 = data/cell_map.lua（terrain_source → terrain.kdx.lua）。
 return {
     entities = {
         { type = "model", file = "models/village_terrain.glb", position = { 0.0, 0.0, 0.0 }, scale = 1.0 },

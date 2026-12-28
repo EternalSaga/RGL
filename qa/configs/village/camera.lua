@@ -9,7 +9,7 @@
 -- 判据一起失效。换到对角 (-x,-z) 角后落点直面相机（差 9506 像素、位置与闭式投影对得上）。
 -- 归因与四组对照实验的落盘物 = /tmp/opencode/w3/（pngcmp.py 差分 + predict.py 闭式投影 +
 -- cfg_* 诊断副本），全文见本文 P3-village 一节「判据 (c) 不成立」段。
--- ⚠ 只改本机 RGL 侧副本；资产侧 rgl_config_draft/camera.lua 由主 agent 同步。
+-- ⚠ 只改本机 Knodax 侧副本；资产侧 kdx_config_draft/camera.lua 由主 agent 同步。
 return {
     mode = "fps",
     position = { -14.0, 10.0, -14.0 },

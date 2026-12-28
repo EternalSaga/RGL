@@ -201,7 +201,7 @@ peter-panning，两档在那里都**不该**改变画面，也确实不改变。
 坐标一猜，「pass 没生效」与「没压到位置」在差分里长得一模一样（本刀第一版就栽在这里，
 两枚猜出来的裁片 0 差异像素被读成了「pass 没生效」）。真位置由**偏置归零对照**给出：
 把 `shadowParams.x/.y` 同时归零跑一张，与出厂图差分，**变暗处就是偏置从真实交点推开的那一段**
-（量具 `build/rgl/contact_ring_probe.py`）。⚠ 那条对照**同时**放出痤疮，所以它是「偏置影响域」
+（量具 `build/kdx/contact_ring_probe.py`）。⚠ 那条对照**同时**放出痤疮，所以它是「偏置影响域」
 的**上界**而非缝的精确定义 —— 下面的「精度」因此是**软指标**，不是判决。
 
 | 档 | 压暗像素（≥8 LSB） | 落在影响域内（精度） | 覆盖影响域 |
@@ -226,7 +226,7 @@ peter-panning，两档在那里都**不该**改变画面，也确实不改变。
 
 - **ss 的压暗全部落在偏置归零影响域内**（逐区域交集 321/321、416/416）⟹ 没有假阳性；
   召回率低是因为影响域是「整条影子边缘被偏置推开」的上界（含远超 14 cm 的部分），本 pass
-  只负责近接触段。4× 放大对比见 `build/rgl/screenshots/contact_crop_*_montage` 同族裁片。
+  只负责近接触段。4× 放大对比见 `build/kdx/screenshots/contact_crop_*_montage` 同族裁片。
 - **rt 档当时在中景桩/路灯底座是 0 命中**（本表那一列）：不是「弱」，是射线**原点**错了。
   🔴 原稿在这里写的「剩余嫌疑 = TLAS 对这些小 primitive 的 BLAS 几何与光栅几何不一致」
   **是错的，已推翻**（2026-11-07 同日诊断，全文 → §7.2b + 台账 债-187）：BLAS/TLAS 几何逐字段
@@ -318,7 +318,7 @@ y[+0.57,+1.59] m、z[+5.79,+6.70] m ⟹ **背景绿篱/墙**。它出现在那�
   桩根左侧出现与 ss 同侧的接触阴影。
 - 确定性：**rt 档 9 次独立进程逐位相同**；**ss 档 7 次里 2 次漂 1–2 字节 × 1 LSB**
   （形态同债-88，非本修复引入）⟹ 详见 §7.5 那一行，别把 ss 的「逐位相同」当硬判据用。
-- ⚠ **口径提醒**：本表用 **8 LSB** 阈值（`build/rgl/contact_overlap.py` 的「刚好可觉」口径）。
+- ⚠ **口径提醒**：本表用 **8 LSB** 阈值（`build/kdx/contact_overlap.py` 的「刚好可觉」口径）。
   §7.2 那张旧表的 ss 命中数（321 / 416）是 **2 LSB** 阈值下的读数——同一批图在 T=2 下复算
   得 321 / 386（域 3413 / 2815），与旧表一致 ⟹ 两处的差别是阈值不是图。跨表比数前先看阈值。
 
@@ -416,11 +416,11 @@ python3 tools/smoke.py shot --name contact_ss  --start-frame 64 $CAM --set 'shad
 python3 tools/smoke.py shot --name contact_rt  --start-frame 64 $CAM --set 'shadow:contact_shadow="rt"'
 # 用户机位 2（§7.2b 那批读数）：把 $CAM 换成
 #   CAM2="--set 'camera:position={ -0.007377, 0.045207, 0.066063 }' --set 'camera:target={ -0.040449, -0.010915, 0.224784 }'"
-python3 build/rgl/contact_ring_probe.py                                       # 偏置归零对照（临时改 shadow.slang，跑完还原）
-python3 build/rgl/contact_overlap.py build/rgl/screenshots/contact_off.png \
-        build/rgl/screenshots/contact_biaszero.png ss=…/contact_ss.png rt=…/contact_rt.png
-python3 build/rgl/contact_sweep2.py ss kContactThicknessRadii 0.00005 0.0001 0.0002 0.0006 0.002
-python3 build/rgl/contact_sweep2.py rt kContactLiftRadii 0.0001 0.0006 0.002
+python3 build/kdx/contact_ring_probe.py                                       # 偏置归零对照（临时改 shadow.slang，跑完还原）
+python3 build/kdx/contact_overlap.py build/kdx/screenshots/contact_off.png \
+        build/kdx/screenshots/contact_biaszero.png ss=…/contact_ss.png rt=…/contact_rt.png
+python3 build/kdx/contact_sweep2.py ss kContactThicknessRadii 0.00005 0.0001 0.0002 0.0006 0.002
+python3 build/kdx/contact_sweep2.py rt kContactLiftRadii 0.0001 0.0006 0.002
 python3 tools/cpu_baseline.py --arms no-vvl,contact-ss,contact-rt --repeat 3 --json /tmp/contact_cpu.json
 ```
 

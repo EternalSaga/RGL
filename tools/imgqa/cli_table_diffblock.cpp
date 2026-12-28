@@ -9,7 +9,7 @@
 
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::vector<SubcommandSpec> diffBlockSpecs()
 {
@@ -88,4 +88,4 @@ std::vector<SubcommandSpec> diffBlockSpecs()
     };
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

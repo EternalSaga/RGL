@@ -5,9 +5,9 @@ module;
 #include <initializer_list>  // modules 坑：range-for 的花括号列表要真 STL 头（只 include doctest 不够）
 
 /**
- * test_gpu_poison —— 债-140 H3 毒化实验的**纯函数面**（rlbase，零设备依赖）。
+ * test_gpu_poison —— 债-140 H3 毒化实验的**纯函数面**（kdxbase，零设备依赖）。
  *
- * 被测对象 = `rgl/diagnostics.cppm` + `diagnostics_impl.cppm` 里新增的四件：
+ * 被测对象 = `kdx/diagnostics.cppm` + `diagnostics_impl.cppm` 里新增的四件：
  *   `gpuPoisonWordAt` / `fillGpuPoison` / `parsePoisonScope` / `poisonActiveFor`
  * 判据 = 「需不需要一个 VkDevice 才能跑」= 不需要 ⟹ 纯 CPU 套件（不进 `TEST_SUITE("gpu")`）。
  *
@@ -26,8 +26,8 @@ module;
  *
  * ## 变异红线声明（**2026-10-21 实测**；harness = `/home/robin/program/ab/poison/mutate_poison.py`，
  * 原文读数 = 同目录 `mutate_results.txt`。本文件共 **6** 条 TEST_CASE，编号 ①–⑥ 对应用例顺序）
- * 方法学四条防线（skill `rgl-test-discipline`）：备份/还原用 `shutil.copyfile`（**不带 mtime**）
- * + 还原后 `touch`；显式 `cmake --build build --target rgl_tests`（tests/ 是 EXCLUDE_FROM_ALL，
+ * 方法学四条防线（skill `kdx-test-discipline`）：备份/还原用 `shutil.copyfile`（**不带 mtime**）
+ * + 还原后 `touch`；显式 `cmake --build build --target kdx_tests`（tests/ 是 EXCLUDE_FROM_ALL，
  * `just build` 不编它）并核对**构建自身**返回码（构建红 ≠ 判据红）；每条还原后重跑基线断言全绿；
  * 🔴 禁 `git checkout`/`git stash`（工作树有本批未提交的实现体，会被一起卷走）。
  * harness 另加两条**本批现场烧出来**的防线：
@@ -55,11 +55,11 @@ module;
  */
 export module test_gpu_poison;
 
-import rlstd;
+import kdxstd;
 import diagnostics;
 import test_support;  // Lcg（写死种子，禁真随机）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 毒值基准字的**期望**小端字节序（出处 = 契约"填 base+idx 并按小端落盘"，不是抄被测码）。 */
@@ -341,4 +341,4 @@ TEST_CASE("⑥ 🔴 poisonActiveFor = 门 ∧ scope 的合取（门关 = 三个�
 	CHECK_FALSE(poisonActiveFor(PoisonTarget::cullChain));
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -4,7 +4,7 @@ module;
  *
  * ## 被测对象与它存在的理由
  *
- * `rgl/procedural_geometry.cppm`。RTGI 的验证场景要用程序化几何（`docs/rtgi_plan.md` §9.5：真实
+ * `kdx/procedural_geometry.cppm`。RTGI 的验证场景要用程序化几何（`docs/rtgi_plan.md` §9.5：真实
  * 资产 bistro 有四条光追前置没解，第一批 GI 判据只在程序化场景上写得出来）。本文件钉的就是
  * "程序化"三个字相对于扫描资产的**全部优势**：四条性质可以闭式判定，而它们在 bistro 上要么
  * 判不了、要么已经坏了。
@@ -97,10 +97,10 @@ module;
 
 export module test_procedural_geometry;
 
-import rlstd;
+import kdxstd;
 import procedural_geometry;
 
-namespace RGL {
+namespace Knodax {
 
 namespace {
 
@@ -629,4 +629,4 @@ TEST_CASE("pg 阳性锚点：同一个绕序检查必须把已知朝内的立方
 
 TEST_SUITE_END();
 
-}  // namespace RGL
+}  // namespace Knodax

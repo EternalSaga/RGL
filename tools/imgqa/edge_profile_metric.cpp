@@ -22,7 +22,7 @@
 #include <sstream>
 #include <stdexcept>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::optional<EdgeTransitionSpan> edgeTransitionSpan(
     const EdgeProfile& prof, double walkFraction)
@@ -262,4 +262,4 @@ EdgeRiseWidth edgeRiseWidth(const EdgeProfile& prof, const EdgeRiseWidthSpec& sp
     return out;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

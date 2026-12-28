@@ -2,12 +2,12 @@ module;
 #include <doctest/doctest.h>
 #include <initializer_list>  // modules 坑：range-for 的花括号列表要真 STL 头（只 include doctest 不够）
 #include <cmath>
-#include <glm/glm.hpp>  // glm 值类型（rlstd 不导出 glm；与 test_render_list_shadow 同形，GMF 直接进）
+#include <glm/glm.hpp>  // glm 值类型（kdxstd 不导出 glm；与 test_render_list_shadow 同形，GMF 直接进）
 
 /**
  * test_shadow_lod_emit —— 簇化轴 §18 批 B2：阴影段 c1..c3 的 draw 构造（collect/emit 接缝）。
  *
- * 被测对象 = `rgl/render_list_impl.cppm` 的 `collectShadowCasters` + `emitShadowCasters`
+ * 被测对象 = `kdx/render_list_impl.cppm` 的 `collectShadowCasters` + `emitShadowCasters`
  * （★18-B2 抬为 render_list 导出接缝，12.3d `fillShadowData` 先例：接口声明 export、
  * impl partition 定义、测试直打）。
  *
@@ -34,7 +34,7 @@ module;
  *
  * ## 变异红线声明（每条"哪个变异让我红"；**全部实测** 2026-10-12，13/13 红）
  * 执行方式 = `/tmp/opencode/mutate_b2.py`（`cp` 语义用 `shutil.copyfile` **不带 mtime**、禁 git
- * checkout；每条显式 `cmake --build build --target rgl_tests` 并核对**构建自身**返回码；
+ * checkout；每条显式 `cmake --build build --target kdx_tests` 并核对**构建自身**返回码；
  * 每条还原后重跑全量基线并断言全绿）。执行记录 = `/tmp/opencode/mutation_b2_results.txt`。
  * ⚠ 上面两个 `/tmp` 路径随重启已失——**留的是那段可复现配方**（缺了它，"13/13 红"就退化成
  * 一句无法重跑的自述），不是留指针。
@@ -86,7 +86,7 @@ module;
  */
 export module test_shadow_lod_emit;
 
-import rlstd;
+import kdxstd;
 import test_support;                  // Lcg（写死种子，禁真随机）
 import render_list;                   // collectShadowCasters / emitShadowCasters / ShadowCandidate
 import frame_draw_list;               // DrawCall / ShadowDrawArgs / ShadowMeshletDrawArgs
@@ -97,7 +97,7 @@ import shadow_config;                 // ShadowConfig / ShadowMode / setShadowCo
 import meshlet_lod;                   // MeshletShadowLodTable
 import meshlet_cull_types_generated;  // kSlotsPerCluster（×2 契约的 CPU 端规格常量）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 未被 emit 写过的哨兵值：断言「这一行本帧不该被碰」的唯一手段（0 是合法值，挡不住）。 */
@@ -755,4 +755,4 @@ TEST_CASE("MASK cutout：collect 搬 maskPipeline、emit 换管线（条数不�
 	setShadowConfig(ShadowConfig{});
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -3,7 +3,7 @@ module;
 #include <filesystem>
 #include <fstream>
 /**
- * test_project_create —— 从地形导出物创建最小项目（project_create，rlgame 纯 CPU）的判据。
+ * test_project_create —— 从地形导出物创建最小项目（project_create，kdxgame 纯 CPU）的判据。
  *
  * ## 判据
  * 项目不是空白开始：编辑器不做 DCC，新建项目必须先把地形（glb + sidecar）接进来。
@@ -25,7 +25,7 @@ module;
  */
 export module test_project_create;
 
-import rlstd;
+import kdxstd;
 import vkerror;
 import lua_config;
 import mesh_cell_map;
@@ -36,7 +36,7 @@ import project_create;
 import runtime_config;
 import subsystem_manifest;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 constexpr const char* kSha1Abc = "a9993e364706816aba3e25717850c26c9cd0d89d";
@@ -45,7 +45,7 @@ constexpr const char* kSha1Abc = "a9993e364706816aba3e25717850c26c9cd0d89d";
 class TempWorkspace {
   public:
 	explicit TempWorkspace(std::string_view tag)
-	: root_(std::filesystem::temp_directory_path() / ("rgl_project_create_" + std::string(tag))) {
+	: root_(std::filesystem::temp_directory_path() / ("kdx_project_create_" + std::string(tag))) {
 		std::error_code ec;
 		std::filesystem::remove_all(root_, ec);
 		std::filesystem::create_directories(root_, ec);
@@ -118,12 +118,12 @@ std::string upper(std::string text) {
 TEST_CASE("project_create：从地形 sidecar + glb 生成项目骨架并通过健康检查") {
 	TempWorkspace ws("happy");
 	writeMesh(ws);
-	ws.write("terrain.rgl.lua", sidecarWith(upper(kSha1Abc)));
+	ws.write("terrain.kdx.lua", sidecarWith(upper(kSha1Abc)));
 	const std::string projectDir = ws.pathOf("newproj");
 
 	TerrainProjectOptions options;
 	options.meshRoot = ws.pathOf("meshroot");
-	auto created = createProjectFromTerrain(projectDir, ws.pathOf("terrain.rgl.lua"), options);
+	auto created = createProjectFromTerrain(projectDir, ws.pathOf("terrain.kdx.lua"), options);
 	REQUIRE(created.has_value());
 	CHECK(created->projectId == "newproj");
 	CHECK(created->name == "newproj");
@@ -198,11 +198,11 @@ TEST_CASE("project_create：从地形 sidecar + glb 生成项目骨架并通过�
 TEST_CASE("project_create：不覆盖非空目录，错误点名目录") {
 	TempWorkspace ws("nonempty");
 	writeMesh(ws);
-	ws.write("terrain.rgl.lua", sidecarWith(kSha1Abc));
+	ws.write("terrain.kdx.lua", sidecarWith(kSha1Abc));
 	ws.write("existing/note.txt", "keep me");
 	TerrainProjectOptions options;
 	options.meshRoot = ws.pathOf("meshroot");
-	auto created = createProjectFromTerrain(ws.pathOf("existing"), ws.pathOf("terrain.rgl.lua"), options);
+	auto created = createProjectFromTerrain(ws.pathOf("existing"), ws.pathOf("terrain.kdx.lua"), options);
 	REQUIRE(!created.has_value());
 	CHECK(created.error().message.find("必须为空") != std::string::npos);
 	CHECK(ws.exists("existing/note.txt"));
@@ -212,10 +212,10 @@ TEST_CASE("project_create：不覆盖非空目录，错误点名目录") {
 TEST_CASE("project_create：mesh 哈希不符被拒（错误点名 SHA1/期望实得）") {
 	TempWorkspace ws("hash");
 	writeMesh(ws);
-	ws.write("terrain.rgl.lua", sidecarWith("0000000000000000000000000000000000000000"));
+	ws.write("terrain.kdx.lua", sidecarWith("0000000000000000000000000000000000000000"));
 	TerrainProjectOptions options;
 	options.meshRoot = ws.pathOf("meshroot");
-	auto created = createProjectFromTerrain(ws.pathOf("badhash"), ws.pathOf("terrain.rgl.lua"), options);
+	auto created = createProjectFromTerrain(ws.pathOf("badhash"), ws.pathOf("terrain.kdx.lua"), options);
 	REQUIRE(!created.has_value());
 	CHECK(created.error().message.find("SHA1") != std::string::npos);
 	CHECK(created.error().message.find("0000000000000000000000000000000000000000") != std::string::npos);
@@ -225,7 +225,7 @@ TEST_CASE("project_create：mesh 哈希不符被拒（错误点名 SHA1/期望�
 TEST_CASE("project_create：坏 sidecar / 缺 links 各自点名，不落盘") {
 	TempWorkspace ws("badsidecar");
 	writeMesh(ws);
-	ws.write("bad_version.rgl.lua", R"lua(return {
+	ws.write("bad_version.kdx.lua", R"lua(return {
     terrain_version = 2,
     mesh = "models/t.glb",
     mesh_hash = ")lua" + std::string{kSha1Abc} + R"lua(",
@@ -238,11 +238,11 @@ TEST_CASE("project_create：坏 sidecar / 缺 links 各自点名，不落盘") {
 )lua");
 	TerrainProjectOptions options;
 	options.meshRoot = ws.pathOf("meshroot");
-	auto badVersion = createProjectFromTerrain(ws.pathOf("v2"), ws.pathOf("bad_version.rgl.lua"), options);
+	auto badVersion = createProjectFromTerrain(ws.pathOf("v2"), ws.pathOf("bad_version.kdx.lua"), options);
 	REQUIRE(!badVersion.has_value());
 	CHECK(badVersion.error().message.find("terrain_version") != std::string::npos);
 
-	ws.write("no_links.rgl.lua", R"lua(return {
+	ws.write("no_links.kdx.lua", R"lua(return {
     terrain_version = 1,
     mesh = "models/t.glb",
     mesh_hash = ")lua" + std::string{kSha1Abc} + R"lua(",
@@ -252,11 +252,11 @@ TEST_CASE("project_create：坏 sidecar / 缺 links 各自点名，不落盘") {
     level_runs = { {0, 1} }, flags_runs = { {1, 1} }, terrain_runs = { {0, 1} },
 }
 )lua");
-	auto noLinks = createProjectFromTerrain(ws.pathOf("nolinks"), ws.pathOf("no_links.rgl.lua"), options);
+	auto noLinks = createProjectFromTerrain(ws.pathOf("nolinks"), ws.pathOf("no_links.kdx.lua"), options);
 	REQUIRE(!noLinks.has_value());
 	CHECK(noLinks.error().message.find("links") != std::string::npos);
 	CHECK(!ws.exists("v2/project.lua"));
 	CHECK(!ws.exists("nolinks/project.lua"));
 }
 
-}  // namespace RGL
+}  // namespace Knodax

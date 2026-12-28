@@ -24,7 +24,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 std::array<double, 3> unit(double x, double y, double z)
@@ -240,4 +240,4 @@ void testAoGtMutationAndRegistration(Checker& c)
         spec != nullptr && spec->flags.empty());
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

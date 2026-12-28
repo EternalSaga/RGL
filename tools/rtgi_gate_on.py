@@ -30,14 +30,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BUILD_RGL = ROOT / "build" / "rgl"
-SMOKE_LOG = BUILD_RGL / "smoke_run.log"
-ANCHOR_TSV = BUILD_RGL / ".regress" / "rtgi_gate_on_anchor.tsv"
-GT_CELLS = BUILD_RGL / "rt_gt_cells.bin"
+BUILD_KDX = ROOT / "build" / "kdx"
+SMOKE_LOG = BUILD_KDX / "smoke_run.log"
+ANCHOR_TSV = BUILD_KDX / ".regress" / "rtgi_gate_on_anchor.tsv"
+GT_CELLS = BUILD_KDX / "rt_gt_cells.bin"
 
 # 两条基线共同要证明的实时 GI 链（缺任一条 = grep 绿但像素不是那一版，硬 FAIL）。
 # 烘焙判据只认**冷跑汇总行**（`rtgi: grid bake N 探针 (…)`）——缓存命中行不以这个形态出现，
-# 且本脚本把 `RGL_RTGI_CACHE=0` 注进子进程环境，确保门验的是真烘焙而不是缓存载荷。
+# 且本脚本把 `KDX_RTGI_CACHE=0` 注进子进程环境，确保门验的是真烘焙而不是缓存载荷。
 GRID_BAKE_COLD_PATTERN = r"rtgi: grid bake \d+ 探针 \("
 GI_CHAIN_CHECKS = (
     (r"Device rtgi gate: .* -> enabled=true",
@@ -45,7 +45,7 @@ GI_CHAIN_CHECKS = (
     (GRID_BAKE_COLD_PATTERN,
      "🔴 门开冒烟没跑真烘焙（errors=0 是假绿；只认冷跑汇总行，缓存命中不算）"),
     (r"rtgi: grid bake cache bypass",
-     "🔴 门禁没强制冷跑缓存（RGL_RTGI_CACHE=0 没传进子进程 / 旁路没生效）"),
+     "🔴 门禁没强制冷跑缓存（KDX_RTGI_CACHE=0 没传进子进程 / 旁路没生效）"),
     (r"rtgi restir: init",
      "🔴 出厂 ReSTIR 生产段没进图（rtgi.realtime 被关？）"),
     (r"rtgi restir: temporal",
@@ -122,7 +122,7 @@ BASELINES = (
 SELFTEST_SAMPLES = {
     r"Device rtgi gate: .* -> enabled=true": "Device rtgi gate: rtgi=1 -> enabled=true",
     GRID_BAKE_COLD_PATTERN: "rtgi: grid bake 2048 探针 (8x4x8) / 射线 256→1024",
-    r"rtgi: grid bake cache bypass": "rtgi: grid bake cache bypass：RGL_RTGI_CACHE=0（本次不读不写缓存）",
+    r"rtgi: grid bake cache bypass": "rtgi: grid bake cache bypass：KDX_RTGI_CACHE=0（本次不读不写缓存）",
     r"rtgi restir: init": "rtgi restir: init",
     r"rtgi restir: temporal": "rtgi restir: temporal",
     r"rtgi: denoise_shape pack": "rtgi: denoise_shape pack",
@@ -163,18 +163,18 @@ def check_log(checks: tuple[tuple[str, str], ...], label: str) -> bool:
 
 def check_residual_processes() -> bool:
     if shutil.which("pgrep") is None:
-        print("[rtgi-gate-on] ⚠ pgrep 不在 PATH，跳过残留 rgl 进程检查")
+        print("[rtgi-gate-on] ⚠ pgrep 不在 PATH，跳过残留 kdx 进程检查")
         return True
-    probe = subprocess.run(["pgrep", "-cx", "rgl"], capture_output=True, text=True)
+    probe = subprocess.run(["pgrep", "-cx", "kdx"], capture_output=True, text=True)
     if probe.returncode == 0:
-        print("🔴 有残留 rgl 进程（先 pkill）")
+        print("🔴 有残留 kdx 进程（先 pkill）")
         return False
     return True
 
 
 def check_anchor(baseline: Baseline) -> bool:
     """第 64 帧逐位锚：命中即报；不命中只 WARN + 落盘（债-196 的用户裁决）。"""
-    shot_path = BUILD_RGL / "screenshots" / f"{baseline.image_name}.png"
+    shot_path = BUILD_KDX / "screenshots" / f"{baseline.image_name}.png"
     if not shot_path.is_file():
         print(f"🔴 {baseline.label}：截图不在场：{shot_path}")
         return False
@@ -190,7 +190,7 @@ def check_anchor(baseline: Baseline) -> bool:
           f"期望 {baseline.expected_anchor}… "
           "⟹ **只 WARN 不 FAIL**（2026-11-17 用户裁决：逐位哈希降级为旁证，"
           "判定改「SSIM ≥ 标定档」；边界原文见 `imgqa refuse ssim`，账 → 债-196）")
-    print("[rtgi-gate-on]   实际哈希已记入 build/rgl/.regress/rtgi_gate_on_anchor.tsv"
+    print("[rtgi-gate-on]   实际哈希已记入 build/kdx/.regress/rtgi_gate_on_anchor.tsv"
           "（旁证要落盘，别只在终端滚过去）")
     print("[rtgi-gate-on]   🔴 WARN 不等于「锚不用管」：这枚锚守的是「这张基线画出来的是这一版」，"
           "上面那组 grep 只证明链跑了。要判「画面变了还是末位漂」→ 同会话双构建加 SSIM："
@@ -201,7 +201,7 @@ def check_anchor(baseline: Baseline) -> bool:
 
 def capture_baseline(baseline: Baseline) -> bool:
     # 直接起 smoke.py 而不是经 just shot：`--set` 的 Lua 字符串值要带引号，just 的
-    # `{{ ARGS }}` 会把引号再剥一层（rgl-verify 的已知坑）⟹ 这里用参数数组避开 sh。
+    # `{{ ARGS }}` 会把引号再剥一层（kdx-verify 的已知坑）⟹ 这里用参数数组避开 sh。
     args = [sys.executable, str(ROOT / "tools" / "smoke.py"), "shot",
             "--name", baseline.image_name, "--start-frame", "64"]
     for item in baseline.sets:
@@ -253,8 +253,8 @@ def main(argv: list[str]) -> int:
 
     # W-C4：门禁必须验证**真烘焙**（冷跑日志/锚/诊断产物），不吃磁盘缓存。
     # 子进程（smoke.py / just smoke）继承本进程环境 ⟹ 这一行覆盖全部判据路径。
-    os.environ["RGL_RTGI_CACHE"] = "0"
-    print("[rtgi-gate-on] 强制冷跑：RGL_RTGI_CACHE=0（不读不写 RTGI 网格缓存）")
+    os.environ["KDX_RTGI_CACHE"] = "0"
+    print("[rtgi-gate-on] 强制冷跑：KDX_RTGI_CACHE=0（不读不写 RTGI 网格缓存）")
 
     for baseline in BASELINES:
         if not capture_baseline(baseline):

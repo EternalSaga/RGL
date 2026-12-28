@@ -5,7 +5,7 @@ module;
 /**
  * test_shadow_proxy_types —— shadow proxy 批次 N10 的 P2：钉段表建表纯函数 + texel 门。
  *
- * 被测对象 = `rgl/shadow_proxy_types.cppm` + `rgl/shadow_proxy_types_impl.cppm`（rlbase）。
+ * 被测对象 = `kdx/shadow_proxy_types.cppm` + `kdx/shadow_proxy_types_impl.cppm`（kdxbase）。
  *
  * ## 输入 = 合成 v2 产物字节流经 `parseMeshletAsset` + `scanClusterRanges` 进建表器
  * 与 `test_meshlet_lod` 同法：合成缓冲按 format.h 段序铺字节（v2 尾部多一段 MustL0），走**真实
@@ -48,7 +48,7 @@ module;
  * 逆向 import 会在链接期点名，那条是 GUARD 不在这里重复）。
  *
  * ## 变异红线（哪个变异让我红；**全部实测** 2026-10-20，`cp` 备份还原（不带 mtime）、
- * 禁 git checkout；每条显式 `cmake --build build --target rgl_tests` 并核对构建返回码；
+ * 禁 git checkout；每条显式 `cmake --build build --target kdx_tests` 并核对构建返回码；
  * 每条还原后重跑基线全绿。执行记录 = /tmp/opencode/n10p2/mutation_results.txt）
  *   ① invariant 1 判据短路（`e.clusterOffset != range.base` 前加 `false &&`）
  *     → 红 2 条（反向表 inv1 + 两两不同）
@@ -61,7 +61,7 @@ module;
  *   ⑤ `count > 0` 前置短路（恒真）→ 红 1 条（无钉段条目在 texel=0 下必须恒 false）
  *   ⑥ 输入同源前置短路 → 红 1 条（手搭 ranges 的 primCount 不符用例）
  *
- * ## 真产物端到端变异（引擎侧，2026-10-20 实测；改 build/rgl/models/ 下的 v2 产物本体）
+ * ## 真产物端到端变异（引擎侧，2026-10-20 实测；改 build/kdx/models/ 下的 v2 产物本体）
  *   · 头部 `mustL0Count` 改 0 → INFO「MustL0 条目=0 被钉 objectSlot=0 Σ被钉簇数=0」+ WARNING
  *     「门开了但产物没有 MustL0 段」（= 空表不是错误这条在真产物上成立）
  *   · 第一条 `clusterOffset` 0→1 → ERROR「invariant 1 … prim 696 pins from cluster 1 but its
@@ -72,12 +72,12 @@ module;
  */
 export module test_shadow_proxy_types;
 
-import rlstd;
+import kdxstd;
 import meshlet_asset;      // MeshletAsset / parseMeshletAsset / MeshletDiskMustL0
 import meshlet_ranges;     // scanClusterRanges / MeshletRangeScan
 import shadow_proxy_types; // buildShadowProxyTable / ShadowProxyTable / pinActive
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 // ─── 合成产物（规格常量按 format.h 头注释手抄 = 期望值的独立出处，不取被测模块常量）─────
@@ -477,7 +477,7 @@ TEST_CASE("反向：全部变异的错误串两两不同（可归因判据本体
 // 🔴 签名里没有相机 / far / 时间：判据的入参面**恰好**是 (条目, 世界换算, 本级纹素)。
 // 这条函数指针声明本身就是机器判据（编译期）：`&pinActive` 的类型必须**逐字**等于它——
 // 加一枚必传参数、改任一参数类型、甚至**加一枚带默认值的第四参数**（函数指针类型仍带四个
-// 槽位）都会让这行编不过。比 `is_invocable_v` 强（后者被默认参数放过），且不需要往 rlstd
+// 槽位）都会让这行编不过。比 `is_invocable_v` 强（后者被默认参数放过），且不需要往 kdxstd
 // 补 <type_traits> 的名字。用例里通过 fnPinActive 调用它，判据与用例共用同一份类型。
 bool (*const fnPinActive)(const ShadowProxyTable::Entry&, float, float) = &pinActive;
 
@@ -533,4 +533,4 @@ TEST_CASE("R2 反向：count == 0 的条目在任何 texel 下恒 false（含 te
 	CHECK_FALSE(fnPinActive(ShadowProxyTable::Entry {}, 0.25f, 0.0f));
 }
 
-}  // namespace RGL
+}  // namespace Knodax

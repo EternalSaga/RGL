@@ -3,8 +3,8 @@ module;
  * test_tonemap_curve —— **tonemap 曲线档**（configs/runtime.lua `tonemap.curve`，P1-F1）
  * 的纯逻辑层：两态键解析 + 出厂默认 + 「不冒充 AgX」的命名边界。
  *
- * 被测对象 = `rgl/base/runtime_config.cppm`（`TonemapCurve`）+
- * `rgl/base/runtime_config_failfast.cppm`（`applyTonemapCurveKey`，经 `loadRuntimeConfig` 打）。
+ * 被测对象 = `kdx/base/runtime_config.cppm`（`TonemapCurve`）+
+ * `kdx/base/runtime_config_failfast.cppm`（`applyTonemapCurveKey`，经 `loadRuntimeConfig` 打）。
  * **不是** `TEST_SUITE("gpu")`：一个设备都不碰（判据 = 「需不需要一个 VkDevice 才能跑」）。
  *
  * ## 为什么值得测（截图与 gates 都看不出来的那类）
@@ -34,10 +34,10 @@ module;
 
 export module test_tonemap_curve;
 
-import rlstd;
+import kdxstd;
 import runtime_config;  // TonemapCurve / loadRuntimeConfig
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 临时 lua 配置（先例 test_ao_mode::TempLua，同路径同纪律）。 */
@@ -45,7 +45,7 @@ class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
 	: path_(std::filesystem::temp_directory_path()
-		/ ("rgl_cfg_" + std::string(tag) + ".lua")) {
+		/ ("kdx_cfg_" + std::string(tag) + ".lua")) {
 		std::ofstream out(path_);
 		out << body;
 	}
@@ -130,4 +130,4 @@ TEST_CASE("tonemap.curve 未知值 = 启动失败且点名键与全部合法值�
 	}
 }
 
-}  // namespace RGL
+}  // namespace Knodax

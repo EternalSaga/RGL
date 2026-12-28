@@ -12,10 +12,10 @@ module;
 /**
  * test_history_events —— 渲染共享底座 B2：历史 reset 事件 / 世代快照 / velocity 多消费者。
  *
- * 被测 = `rgl/base/history_events.cppm`（事件词表 + 失效策略 + 世代快照 + 通知位快照）、
- *        `rgl/base/taa_jitter.cppm::historyEventsFor`（事件探测）、
- *        `rgl/base/runtime_config.cppm::velocityConsumers`（速度场多消费者推导）、
- *        `rgl/frame/ecs_impl.cppm::taaSystem`（MaterialEpoch 单帧脉冲接线与帧尾推进）。
+ * 被测 = `kdx/base/history_events.cppm`（事件词表 + 失效策略 + 世代快照 + 通知位快照）、
+ *        `kdx/base/taa_jitter.cppm::historyEventsFor`（事件探测）、
+ *        `kdx/base/runtime_config.cppm::velocityConsumers`（速度场多消费者推导）、
+ *        `kdx/frame/ecs_impl.cppm::taaSystem`（MaterialEpoch 单帧脉冲接线与帧尾推进）。
  * 全都不需要 VkDevice。
  *
  * ## 期望值出处（独立于被测实现）
@@ -38,7 +38,7 @@ module;
  */
 export module test_history_events;
 
-import rlstd;
+import kdxstd;
 import history_events;
 import taa_jitter;  // historyEventsFor / cameraJumps（事件探测的唯一实现）
 import runtime_config;  // velocityConsumers / VelocityConsumer
@@ -47,7 +47,7 @@ import ecs;            // taaSystem / RenderExtent
 import camera;         // Camera（taaSystem 跳切判据输入）
 import frame_time;     // FrameTime（taaSystem 帧号输入）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 const glm::vec3 kPos{0.0f};
@@ -66,7 +66,7 @@ HistoryEvents events(uint32_t frameIndex = 1u, glm::ivec2 prevExtent = kExtent,
 }
 
 std::string readSource(std::string_view relativePath) {
-	const std::string path = std::string{RGL_MODULE_SRC_DIR} + "/" + std::string{relativePath};
+	const std::string path = std::string{KDX_MODULE_SRC_DIR} + "/" + std::string{relativePath};
 	std::ifstream in{path};
 	if (!in.is_open())
 		return {};
@@ -470,4 +470,4 @@ TEST_CASE("B2 接线源树契约：taaSystem 算一次事件，TAA/去噪/ReSTIR
 	CHECK(countOf(cfg, "cfg.velocityObjectMotion = cfg.aaWantsFsr();") == 1u);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

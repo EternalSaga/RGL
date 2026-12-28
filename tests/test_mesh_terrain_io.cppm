@@ -20,7 +20,7 @@ module;
  *    并把 mesh/mesh_hash 两个字符串逐值比到（只比"非空"的话，读错键也会绿）。
  *  - 「空 links 表 = 收」与「缺 links 键 = 拒」成对：少一条就分不清"必填"是查键还是查内容。
  *  - 「表头对账」七个字段**逐个**改（含 level_height 的缺省半边），
- *    只改一个字段的话，其余六个比较被删掉也照样绿（`rgl-test-discipline`「对称判据的每半边」）。
+ *    只改一个字段的话，其余六个比较被删掉也照样绿（`kdx-test-discipline`「对称判据的每半边」）。
  *  - 「哈希对账」的期望值来自 `python3 hashlib` 与 coreutils `sha1sum`（外部实现，不抄被测码）。
  *  - 派生列/列来源：先断言 sidecar 与 doc 的列值**不同**，再断言合并结果等于 sidecar 的
  *    —— 否则"两边都全零"也能绿（铺哨兵再回读）。
@@ -45,13 +45,13 @@ module;
  *
  * ## 期望值出处
  *  - SHA1 向量：FIPS 180-1 / RFC 3174 公开向量，本机用 `python3 hashlib` + `sha1sum` 各算一遍对账。
- *  - 32×32 真实形态：逐字取自 /home/robin/program/goldensun_assets/export/terrain.rgl.lua
+ *  - 32×32 真实形态：逐字取自 /home/robin/program/goldensun_assets/export/terrain.kdx.lua
  *    （导出器产出的第一份真 sidecar）；四列的 64/1049/355 三个和由 `python3` 独立展开算出。
  *  - 小图哨兵值：手推（run 展开 + `index = z*width+x`），不跑被测代码取数。
  */
 export module test_mesh_terrain_io;
 
-import rlstd;
+import kdxstd;
 import lua_config;
 import vkerror;  // Error / ErrorCode（模块 import 不传递传递依赖的名字）
 import mesh_cell_map;
@@ -59,7 +59,7 @@ import mesh_cell_map_io;
 import mesh_terrain_io;
 import file_sha1;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 装载 Lua 源码（语法错直接 FAIL，保证后续错误来自解析而非 Lua VM）。 */
@@ -84,7 +84,7 @@ std::string replaced(std::string source, std::string_view from, std::string_view
 	return source;
 }
 
-/** 一列的和（独立于被测码的聚合量；`std::accumulate` 需要 <numeric>，rlstd 不收，这里手写循环）。 */
+/** 一列的和（独立于被测码的聚合量；`std::accumulate` 需要 <numeric>，kdxstd 不收，这里手写循环）。 */
 size_t columnSum(const std::vector<uint8_t>& column) {
 	size_t sum = 0;
 	for (const uint8_t value : column)
@@ -96,7 +96,7 @@ size_t columnSum(const std::vector<uint8_t>& column) {
 class TempFile {
   public:
 	TempFile(std::string_view tag, std::string_view body)
-	: path_(std::filesystem::temp_directory_path() / ("rgl_w2_" + std::string(tag) + ".glb")) {
+	: path_(std::filesystem::temp_directory_path() / ("kdx_w2_" + std::string(tag) + ".glb")) {
 		std::ofstream out(path_, std::ios::binary);
 		out << body;
 	}
@@ -142,7 +142,7 @@ return {
 constexpr const char* kDoc = R"(
 return {
     cell_map_version = 2,
-    terrain_source = "w2_terrain.rgl.lua",
+    terrain_source = "w2_terrain.kdx.lua",
     unit_meters = 0.5,
     level_height = 0.5,
     origin_x = -8.0, origin_z = -8.0, base_y = 0.0,
@@ -367,10 +367,10 @@ TEST_CASE("mesh_terrain_io：mergeTerrainDoc 反向 — doc 带列/links 任一�
 	// 摆放越界（doc 侧的摆放落在 sidecar 的 3×2 之外）⟹ 合并后校验点名
 	expectMergeError(replaced(kDoc, "x = 2, z = 1", "x = 9, z = 1"), terrain, "越界");
 	// doc 缺 terrain_source ⟹ 不是地形 doc（普通 doc 该走 parseCellMap）
-	expectMergeError(replaced(kDoc, "    terrain_source = \"w2_terrain.rgl.lua\",\n", ""),
+	expectMergeError(replaced(kDoc, "    terrain_source = \"w2_terrain.kdx.lua\",\n", ""),
 		terrain, "terrain_source");
 	// 脏值（空串）也被 readTerrainSource 的同一份判据点名
-	expectMergeError(replaced(kDoc, "terrain_source = \"w2_terrain.rgl.lua\"",
+	expectMergeError(replaced(kDoc, "terrain_source = \"w2_terrain.kdx.lua\"",
 		"terrain_source = \"\""), terrain, "非空字符串");
 	// doc 的未知键仍拒（复用 cell_map 白名单，不是另一套 lint）
 	expectMergeError(replaced(kDoc, "    width = 3, height = 2,", "    width = 3, height = 2,\n    bogus = 1,"),
@@ -468,7 +468,7 @@ TEST_CASE("mesh_terrain_io：verifyTerrainMeshHash 正反 + 文件缺失 + 形�
 	CHECK(verifyTerrainMeshHash(mesh.pathStr(),
 		"A9993E364706816ABA3E25717850C26C9CD0D89D").has_value());
 	// 文件不存在：点名路径，而不是给一个"实得 da39…"（空文件的哈希）
-	const std::string absent = (std::filesystem::temp_directory_path() / "rgl_w2_absent.glb").string();
+	const std::string absent = (std::filesystem::temp_directory_path() / "kdx_w2_absent.glb").string();
 	auto missing = verifyTerrainMeshHash(absent, kSha1Abc);
 	REQUIRE(!missing.has_value());
 	CHECK(msgHas(missing.error(), absent));
@@ -494,24 +494,24 @@ TEST_CASE("mesh_terrain_io：parseCellMap 遇 terrain_source = 拒（不许静�
 	// 那种输入如果被放行，解析会**成功**并得到一张带地形列的普通地图（会话/apply 照吃），
 	// 也就是"走错路径但没人报错"。这条把 M7 变成会红的断言，而不是只换个错误串。
 	const std::string fullDocWithSource = replaced(kDocNoLinks, "cell_map_version = 2",
-		"cell_map_version = 2,\n    terrain_source = \"w2_terrain.rgl.lua\"");
+		"cell_map_version = 2,\n    terrain_source = \"w2_terrain.kdx.lua\"");
 	auto smuggled = parseCellMap(rootOf(fullDocWithSource));
 	REQUIRE(!smuggled.has_value());
 	CHECK(msgHas(smuggled.error(), "导入路径"));
 	// 同一条 doc 去掉 terrain_source 后仍解析失败（缺 runs），点名的是 runs 不是分流。
 	auto ordinary = parseCellMap(rootOf(replaced(kDoc,
-		"    terrain_source = \"w2_terrain.rgl.lua\",\n", "")));
+		"    terrain_source = \"w2_terrain.kdx.lua\",\n", "")));
 	REQUIRE(!ordinary.has_value());
 	CHECK(msgHas(ordinary.error(), "level_runs"));
 	// 脏值（非串）的措辞仍只有一处：readTerrainSource 那一份
-	auto dirty = parseCellMap(rootOf(replaced(kDoc, "terrain_source = \"w2_terrain.rgl.lua\"",
+	auto dirty = parseCellMap(rootOf(replaced(kDoc, "terrain_source = \"w2_terrain.kdx.lua\"",
 		"terrain_source = 3")));
 	REQUIRE(!dirty.has_value());
 	CHECK(msgHas(dirty.error(), "非空字符串"));
 }
 
 TEST_CASE("mesh_terrain_io：真实导出形态（32×32 村庄 sidecar 逐字解析）") {
-	// 逐字取自导出器产出的第一份真 sidecar（goldensun_assets/export/terrain.rgl.lua），
+	// 逐字取自导出器产出的第一份真 sidecar（goldensun_assets/export/terrain.kdx.lua），
 	// 只把 mesh 路径换成占位串（本刀不把村庄资产接进构建）。
 	constexpr const char* kVillage = R"(
 return {
@@ -604,10 +604,10 @@ TEST_CASE("file_sha1：已知答案三条（FIPS 180-1 / RFC 3174 公开向量�
 	REQUIRE(sha1HexOfFile(empty.pathStr()).has_value());
 	CHECK(sha1HexOfFile(empty.pathStr()).value() == "da39a3ee5e6b4b0d3255bfef95601890afd80709");
 	// 读不到 = Error 点名路径（不是返回空串的哈希）
-	const std::string absent = (std::filesystem::temp_directory_path() / "rgl_w2_no_such_file.bin").string();
+	const std::string absent = (std::filesystem::temp_directory_path() / "kdx_w2_no_such_file.bin").string();
 	auto missing = sha1HexOfFile(absent);
 	REQUIRE(!missing.has_value());
 	CHECK(msgHas(missing.error(), absent));
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -29,7 +29,7 @@
 
 #include "imgqa.h"  // EngineCamPos（引擎回显的形状）
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 位姿 + 溯源（manifest 与预设两条路的共同出口）。
 struct RegionPose {
@@ -61,4 +61,4 @@ inline constexpr double kPoseEchoTolM = 1e-4;
  */
 void requireEchoedPose(const EngineCamPos& echo, const RegionPose& pose, const char* who);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

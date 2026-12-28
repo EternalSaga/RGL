@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_GI_AB_POSES_H
-#define RGL_IMGQA_GI_AB_POSES_H
+#ifndef KDX_IMGQA_GI_AB_POSES_H
+#define KDX_IMGQA_GI_AB_POSES_H
 // gi_ab_poses.h —— 2AFC 盲选仪的**机位表**（量具的固定输入，不是 flag）。
 //
 // ## 为什么这张表住独立 TU（缝 = 生命周期，不是行数）
@@ -26,7 +26,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 机位数（= 配对图张数 = 答案行数）。量具的组成部分，**不做 flag**。
 inline constexpr uint32_t kGiAbPoseCount = 12;
@@ -55,6 +55,6 @@ struct GiAbPose {
 /// 12 个机位（顺序 = pair 编号 = `key.json` 的 `pose`）。函数内 static，一次构造。
 [[nodiscard]] const std::vector<GiAbPose>& giAbPoses();
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 
-#endif  // RGL_IMGQA_GI_AB_POSES_H
+#endif  // KDX_IMGQA_GI_AB_POSES_H

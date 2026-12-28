@@ -7,7 +7,7 @@
 #include <sstream>
 #include <stdexcept>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 // Knuth MMIX 的 LCG 参数（64 位回绕 = 模 2^64，无符号溢出是**定义行为**，不是 UB）。
@@ -290,4 +290,4 @@ std::string giAbPadCells(const std::string& text, int cells)
     return w >= cells ? text : text + std::string(static_cast<size_t>(cells - w), ' ');
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

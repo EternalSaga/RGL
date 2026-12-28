@@ -5,12 +5,12 @@ module;
  * ## 为什么 1c 测过了还要再测（缺口实证）
  *
  * tests/test_izb_create.cppm 加载的是 **spike 自己的 shader**（tests/shaders/），
- * 钉的是链表机制；引擎 shader（rgl/shaders/izb_create.comp.slang → 真 SPV）的
+ * 钉的是链表机制；引擎 shader（kdx/shaders/izb_create.comp.slang → 真 SPV）的
  * **屏幕 ndc 口径 / 字节偏移 / guard 语义**没有任何测试覆盖——2026-10-02「影子几何
  * 严重错位」正是从这条缝里过的：create 用 ndc 直式（fb 行 0 = ndc.y −1），而引擎负
  * viewport 惯例是 fb 行 0 ↔ ndc.y +1（worldFromDepth 的既有先例）→ 深度重建世界
  * 位置上下镜像 → 节点光空间 uv 落错世界点。spike 的自洽场景（自己的约定自己测）
- * 结构上测不到这条契约。本文件把**引擎产物本体**（build/rgl/generated_shaders/
+ * 结构上测不到这条契约。本文件把**引擎产物本体**（build/kdx/generated_shaders/
  * izb_create.comp.spv）拉上设备，用闭式解钉死它。
  *
  * ## 场景（合成，确定性，零 RNG；正交相机 = 无透视除法干扰）
@@ -79,8 +79,8 @@ module;
 
 export module test_izb_engine_contract;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import test_device_primitives;  // Fixture / submitAndWait / makeImage / writeImage
 import test_support;            // expectNear
 
@@ -88,9 +88,9 @@ TEST_SUITE("gpu") {
 
 namespace {
 
-using RGL::testing::gpu::Fixture;
-using RGL::testing::gpu::makeImage;
-using RGL::testing::gpu::writeImage;
+using Knodax::testing::gpu::Fixture;
+using Knodax::testing::gpu::makeImage;
+using Knodax::testing::gpu::writeImage;
 
 constexpr uint32_t kRes = 16;        // 深度图边长（像素）
 constexpr uint32_t kGrid = 8;        // 光空间网格 G
@@ -248,12 +248,12 @@ TEST_CASE("izb 引擎契约：真 izb_create.comp.spv 的 ndc 口径/字节偏�
         const auto ndc = glm::vec2((pl.px + 0.5f) / kRes * 2.f - 1.f, 1.f - (pl.py + 0.5f) / kRes * 2.f);
         const glm::vec4 w = invViewProj * glm::vec4(ndc.x, ndc.y, pl.d, 1.f);
         const glm::vec4 ls = lightVP * (w / w.w);
-        RGL::testing::expectNear(w.x / w.w, e.x, 1e-5);
-        RGL::testing::expectNear(w.y / w.w, e.y, 1e-5);
-        RGL::testing::expectNear(w.z / w.w, e.z, 1e-5);
-        RGL::testing::expectNear(ls.x * 0.5f + 0.5f, e.u, 1e-5);
-        RGL::testing::expectNear(ls.y * 0.5f + 0.5f, e.v, 1e-5);
-        RGL::testing::expectNear(ls.z, e.lightDepth, 1e-5);
+        Knodax::testing::expectNear(w.x / w.w, e.x, 1e-5);
+        Knodax::testing::expectNear(w.y / w.w, e.y, 1e-5);
+        Knodax::testing::expectNear(w.z / w.w, e.z, 1e-5);
+        Knodax::testing::expectNear(ls.x * 0.5f + 0.5f, e.u, 1e-5);
+        Knodax::testing::expectNear(ls.y * 0.5f + 0.5f, e.v, 1e-5);
+        Knodax::testing::expectNear(ls.z, e.lightDepth, 1e-5);
         // 镜像口径（被修掉的 bug）必须给出**不同**的 y——否则判据③对镜像不敏感。
         // 只对建节点像素判（guard 像素的 cell 归属与 y 无关，镜像不镜像都不可达）
         if (e.inserted) {
@@ -365,7 +365,7 @@ TEST_CASE("izb 引擎契约：真 izb_create.comp.spv 的 ndc 口径/字节偏�
     const vk::raii::PipelineLayout pipeLayout(fx.device(), plci);
 
     // **引擎真产物**（非 spike 副本）——本测试的全部意义在这行
-    const auto mod = makeModule(fx, RGL_ENGINE_SHADER_DIR "/izb_create.comp.spv");
+    const auto mod = makeModule(fx, KDX_ENGINE_SHADER_DIR "/izb_create.comp.spv");
     const auto pipe = makeCompute(fx, pipeLayout, mod);
 
     CreatePush push{};
@@ -449,9 +449,9 @@ TEST_CASE("izb 引擎契约：真 izb_create.comp.spv 的 ndc 口径/字节偏�
     for (const auto& n : nodes3) {
         const uint32_t id = pixelId(n.px, n.py);
         INFO("node " << id << " (pixel " << n.px << "," << n.py << ")");
-        RGL::testing::expectNear(nodeFloat(id, 0), n.e.u, 1e-5);
-        RGL::testing::expectNear(nodeFloat(id, 1), n.e.v, 1e-5);
-        RGL::testing::expectNear(nodeFloat(id, 2), n.e.lightDepth, 1e-5);
+        Knodax::testing::expectNear(nodeFloat(id, 0), n.e.u, 1e-5);
+        Knodax::testing::expectNear(nodeFloat(id, 1), n.e.v, 1e-5);
+        Knodax::testing::expectNear(nodeFloat(id, 2), n.e.lightDepth, 1e-5);
         // cell 归属（head 字节偏移契约）：节点必须挂在闭式 cell 的链上
         CHECK(head[n.e.cell] != kNone);
         bool onChain = false;

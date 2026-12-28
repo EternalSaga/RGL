@@ -61,7 +61,7 @@
 #include "regions_pose.h"  // `runRegionsMotionMeasure` 的声明在 `regions_instrument.h`（同一枚入口）
 
 namespace fs = std::filesystem;
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 // 裁剪图的放大倍数（任务钦定 2×）与最近邻口径的理由 → 文件头第 2 条。
@@ -292,4 +292,4 @@ int runRegionsMeasure(const Args& args)
     return rc;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

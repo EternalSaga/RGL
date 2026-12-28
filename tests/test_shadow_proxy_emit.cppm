@@ -47,7 +47,7 @@ module;
  *
  * ## 变异红线声明（每条"哪个变异让我红"；**七条全部实测** 2026-10-20，7/7 有红）
  * 执行方式 = `/tmp/opencode/n10p3/mutate{,3}.py`（配方留这里，别只留指针：`shutil.copyfile`
- * 备份/还原不带 mtime 坑、禁 git checkout、每条显式 `cmake --build build --target rgl_tests`
+ * 备份/还原不带 mtime 坑、禁 git checkout、每条显式 `cmake --build build --target kdx_tests`
  * 并核对**构建自身**返回码、全部还原后重跑全量断言全绿）。执行记录同目录 `mutation_results*.txt`
  * （⚠ `/tmp` 随重启即失，下面逐条写的是**改在源码上的那一行**，照抄即可重放）。
  *   ① `pinActive(pin, worldScale, texel)` 弱化成只看 `count`（丢掉纹素那一维）
@@ -67,7 +67,7 @@ module;
  */
 export module test_shadow_proxy_emit;
 
-import rlstd;
+import kdxstd;
 import render_list;   // collectShadowCasters / emitShadowCasters / ShadowCandidate / shadowTexelSize
 import frame_draw_list;  // DrawCall / ShadowDrawArgs / ShadowMeshletDrawArgs
 import scene_context;    // ShadowVolume
@@ -78,7 +78,7 @@ import meshlet_lod;      // MeshletShadowLodTable
 import shadow_proxy_types;  // ShadowProxyTable / pinActive / ShadowProxyTable::Entry
 import meshlet_cull_types_generated;  // kSlotsPerCluster（×2 契约的 CPU 端规格常量）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 未被 emit 写过的哨兵值（0 是合法值，挡不住"这一行本帧不该被碰"）。 */
@@ -447,4 +447,4 @@ TEST_CASE("texel 门与 emit 的口径一致：判据说钉 ⟹ 真发第二条�
 	}
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -127,7 +127,7 @@ module;
  * 同下标 ⟹ dheap 5 恰好在被改的两个槽位红。
  */
 #include <doctest/doctest.h>
-#include <vulkan/vulkan.h>      // vkGetPhysicalDeviceDescriptorSizeEXT（rlvk 只出类型不出 C 函数）
+#include <vulkan/vulkan.h>      // vkGetPhysicalDeviceDescriptorSizeEXT（kdxvk 只出类型不出 C 函数）
 #include <vk_mem_alloc.h>       // VmaAllocationCreateInfo / VMA_* 宏（同 vkresources.cppm 的 GMF 形态）
 #include <cstddef>
 #include <cstring>
@@ -138,15 +138,15 @@ module;
 
 export module test_descriptor_heap_ubo;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import vkerror;                 // Error（createDescriptorHeap 的 expected 错误分支）
 import VmaRaii;                 // VmaAllocatorRAII / VmaDescriptorHeap（引擎 heap 封装）
 import shader;                  // makeMappedCompute（引擎 binding→heap mapping 烘焙）
 import meshlet_cull_types_generated;  // 反射生成物本体 = stride 往返用例的 C++ 侧真相
 import test_device_primitives;  // Fixture（引擎同款 headless 引导）
 
-namespace RGL::testing::dheap {
+namespace Knodax::testing::dheap {
 
 using testing::gpu::Fixture;
 
@@ -264,7 +264,7 @@ inline float bitsToFloat(uint32_t bits) {
  * @param addr 目标 buffer 的 device address
  * @param size 范围长度
  */
-void writeDesc(const RGL::VmaDescriptorHeap& heap, vk::raii::Device& device, uint32_t slot,
+void writeDesc(const Knodax::VmaDescriptorHeap& heap, vk::raii::Device& device, uint32_t slot,
     vk::DescriptorType type, uint64_t addr, uint64_t size) {
     vk::DeviceAddressRangeEXT range{addr, size};
     vk::ResourceDescriptorInfoEXT desc{};
@@ -278,7 +278,7 @@ void writeDesc(const RGL::VmaDescriptorHeap& heap, vk::raii::Device& device, uin
 
 /** 一块 host 可写 + BDA 的 VMA buffer（描述符指向它）。 */
 struct GpuBuf {
-    RGL::VmaBuffer buf;
+    Knodax::VmaBuffer buf;
     void* mapped = nullptr;
     uint64_t address = 0;
     uint64_t size = 0;
@@ -291,7 +291,7 @@ struct GpuBuf {
  * SSBO 描述符的目标，两个 usage 都给 ⟹ 排除「描述符类型对，但 buffer 建的时候没声明对应
  * usage」这一层混淆（那是另一个问题，会污染本次结论）。
  */
-GpuBuf makeBuf(const RGL::VmaAllocatorRAII& alloc, vk::raii::Device& device, uint64_t bytes,
+GpuBuf makeBuf(const Knodax::VmaAllocatorRAII& alloc, vk::raii::Device& device, uint64_t bytes,
     const void* src) {
     vk::BufferCreateInfo bi{};
     bi.size = bytes;
@@ -367,8 +367,8 @@ class Harness {
 
   private:
     const Fixture& fx_;
-    RGL::VmaAllocatorRAII alloc_;
-    RGL::VmaDescriptorHeap heap_;
+    Knodax::VmaAllocatorRAII alloc_;
+    Knodax::VmaDescriptorHeap heap_;
     GpuBuf ubo_;
     GpuBuf mvps_;
     GpuBuf raw_;
@@ -477,14 +477,14 @@ void Harness::writeAllDescriptors(bool withUbo, bool decoys) {
 void Harness::runDispatch(const std::string& spvPath, const std::string& entryName) {
     // 引擎的 mapping 烘焙：binding → 真槽号（**不是** binding == 槽；HeapSlot 强类型
     // 声明"这里传槽"，×descriptorSize 在 makeMappedCompute 内——坑 5 护栏）
-    const std::array<std::pair<uint32_t, RGL::HeapSlot>, 4> bindingToSlot{{
-        {0, RGL::HeapSlot{slotHdr_}},
-        {1, RGL::HeapSlot{slotMvps_}},
-        {2, RGL::HeapSlot{slotRaw_}},
-        {3, RGL::HeapSlot{slotOut_}},
+    const std::array<std::pair<uint32_t, Knodax::HeapSlot>, 4> bindingToSlot{{
+        {0, Knodax::HeapSlot{slotHdr_}},
+        {1, Knodax::HeapSlot{slotMvps_}},
+        {2, Knodax::HeapSlot{slotRaw_}},
+        {3, Knodax::HeapSlot{slotOut_}},
     }};
-    auto shaderObj = RGL::makeMappedComputeByBinding(fx_.device(), spvPath,
-        std::span<const std::pair<uint32_t, RGL::HeapSlot>>(bindingToSlot), descriptorSize());
+    auto shaderObj = Knodax::makeMappedComputeByBinding(fx_.device(), spvPath,
+        std::span<const std::pair<uint32_t, Knodax::HeapSlot>>(bindingToSlot), descriptorSize());
 
     fx_.submitAndWait([&](vk::raii::CommandBuffer& cmd) {
         // host 写（描述符 + buffer 内容）→ GPU 读。dst 必须含 eResourceHeapReadEXT：
@@ -620,21 +620,21 @@ enum StrideOutSlot : uint32_t {
  * `offsetof(生成物类型, …)`。契约改了这张表自动跟着走，而 shader 侧不跟 ⟹ 用例红。
  */
 inline std::array<uint32_t, kStrideOutLast + 1> strideExpectedMain() {
-    constexpr uint32_t kItem = sizeof(RGL::MeshletCullItem);
-    constexpr uint32_t kHeader = sizeof(RGL::MeshletClusterHeader);
-    constexpr uint32_t kCenter = offsetof(RGL::MeshletClusterHeader, center);
+    constexpr uint32_t kItem = sizeof(Knodax::MeshletCullItem);
+    constexpr uint32_t kHeader = sizeof(Knodax::MeshletClusterHeader);
+    constexpr uint32_t kCenter = offsetof(Knodax::MeshletClusterHeader, center);
     return {{
-        strideWord(1, kItem, offsetof(RGL::MeshletCullItem, clusterIdx)),
-        strideWord(1, kItem, offsetof(RGL::MeshletCullItem, objectSlot)),
-        strideWord(2, kItem, offsetof(RGL::MeshletCullItem, clusterIdx)),
-        strideWord(1, kHeader, offsetof(RGL::MeshletClusterHeader, group)),
-        strideWord(1, kHeader, offsetof(RGL::MeshletClusterHeader, remapOffset)),
+        strideWord(1, kItem, offsetof(Knodax::MeshletCullItem, clusterIdx)),
+        strideWord(1, kItem, offsetof(Knodax::MeshletCullItem, objectSlot)),
+        strideWord(2, kItem, offsetof(Knodax::MeshletCullItem, clusterIdx)),
+        strideWord(1, kHeader, offsetof(Knodax::MeshletClusterHeader, group)),
+        strideWord(1, kHeader, offsetof(Knodax::MeshletClusterHeader, remapOffset)),
         strideWord(1, kHeader, kCenter + 0),
         strideWord(1, kHeader, kCenter + 4),
         strideWord(1, kHeader, kCenter + 8),
-        strideWord(1, kHeader, offsetof(RGL::MeshletClusterHeader, radius)),
-        strideWord(1, kHeader, offsetof(RGL::MeshletClusterHeader, error)),
-        strideWord(2, kHeader, offsetof(RGL::MeshletClusterHeader, group)),
+        strideWord(1, kHeader, offsetof(Knodax::MeshletClusterHeader, radius)),
+        strideWord(1, kHeader, offsetof(Knodax::MeshletClusterHeader, error)),
+        strideWord(2, kHeader, offsetof(Knodax::MeshletClusterHeader, group)),
     }};
 }
 
@@ -649,8 +649,8 @@ inline std::vector<uint32_t> strideFillWords(size_t words) {
 /**
  * stride 往返夹具：两块 `StructuredBuffer` + out，全部走引擎 descriptor heap 通路。
  *
- * 元素类型的 C++ 侧**直接用反射生成物本体**（`RGL::MeshletCullItem` /
- * `RGL::MeshletClusterHeader`），不自造镜像 struct ⟹ 本用例量的就是"实际在用的 stride"，
+ * 元素类型的 C++ 侧**直接用反射生成物本体**（`Knodax::MeshletCullItem` /
+ * `Knodax::MeshletClusterHeader`），不自造镜像 struct ⟹ 本用例量的就是"实际在用的 stride"，
  * 而不是某个恰好长得像的 struct。shader 侧是镜像（tests/shaders 的 compile_slang 只 -I
  * 自己目录，import 不到引擎契约文件），两侧漂移正是本用例要抓的东西。
  *
@@ -670,8 +670,8 @@ class StrideHarness {
 
   private:
     const Fixture& fx_;
-    RGL::VmaAllocatorRAII alloc_;
-    RGL::VmaDescriptorHeap heap_;
+    Knodax::VmaAllocatorRAII alloc_;
+    Knodax::VmaDescriptorHeap heap_;
     GpuBuf items_;
     GpuBuf headers_;
     GpuBuf out_;
@@ -700,8 +700,8 @@ StrideHarness::StrideHarness(const Fixture& fx)
 
     // 两块 buffer 的大小 = 元素数 × sizeof(生成物类型)，**不向上取整到 16**：
     // 44×3 = 132B 就是 132B。取整等于替驱动把越界读藏起来，本用例要的是"按 stride 数数"。
-    const auto itemWords = strideFillWords(kElements * sizeof(RGL::MeshletCullItem) / 4);
-    const auto headerWords = strideFillWords(kElements * sizeof(RGL::MeshletClusterHeader) / 4);
+    const auto itemWords = strideFillWords(kElements * sizeof(Knodax::MeshletCullItem) / 4);
+    const auto headerWords = strideFillWords(kElements * sizeof(Knodax::MeshletClusterHeader) / 4);
     items_ = makeBuf(alloc_, fx.device(), itemWords.size() * 4, itemWords.data());
     headers_ = makeBuf(alloc_, fx.device(), headerWords.size() * 4, headerWords.data());
     out_ = makeBuf(alloc_, fx.device(), sizeof(uint32_t) * kStrideOutCount, nullptr);
@@ -723,13 +723,13 @@ void StrideHarness::writeDescriptors() {
 }
 
 void StrideHarness::runDispatch(const std::string& spvPath) {
-    const std::array<std::pair<uint32_t, RGL::HeapSlot>, 3> bindingToSlot{{
-        {0, RGL::HeapSlot{slotItems_}},
-        {1, RGL::HeapSlot{slotHeaders_}},
-        {2, RGL::HeapSlot{slotOut_}},
+    const std::array<std::pair<uint32_t, Knodax::HeapSlot>, 3> bindingToSlot{{
+        {0, Knodax::HeapSlot{slotItems_}},
+        {1, Knodax::HeapSlot{slotHeaders_}},
+        {2, Knodax::HeapSlot{slotOut_}},
     }};
-    auto shaderObj = RGL::makeMappedComputeByBinding(fx_.device(), spvPath,
-        std::span<const std::pair<uint32_t, RGL::HeapSlot>>(bindingToSlot), heap_.getDescriptorSize());
+    auto shaderObj = Knodax::makeMappedComputeByBinding(fx_.device(), spvPath,
+        std::span<const std::pair<uint32_t, Knodax::HeapSlot>>(bindingToSlot), heap_.getDescriptorSize());
 
     fx_.submitAndWait([&](vk::raii::CommandBuffer& cmd) {
         // host 写（描述符 + buffer 内容）→ GPU 读。dst 必须含 eResourceHeapReadEXT：
@@ -771,7 +771,7 @@ std::array<uint32_t, kStrideOutCount> StrideHarness::readOut() const {
 
 }  // namespace
 
-}  // namespace RGL::testing::dheap
+}  // namespace Knodax::testing::dheap
 
 // ═══════════════════════════════════════════════════════════════════════════
 // 用例
@@ -779,17 +779,17 @@ std::array<uint32_t, kStrideOutCount> StrideHarness::readOut() const {
 
 TEST_SUITE("gpu") {
 
-using RGL::testing::dheap::expectedMain;
-using RGL::testing::dheap::kOutAnchor;
-using RGL::testing::dheap::kOutAnchorValue;
-using RGL::testing::dheap::kOutRaw0;
-using RGL::testing::dheap::kStrideOutAnchor;
-using RGL::testing::dheap::kStrideOutAnchorValue;
-using RGL::testing::dheap::kStrideOutLast;
-using RGL::testing::dheap::strideExpectedMain;
-using RGL::testing::dheap::Harness;
-using RGL::testing::dheap::StrideHarness;
-using RGL::testing::gpu::Fixture;
+using Knodax::testing::dheap::expectedMain;
+using Knodax::testing::dheap::kOutAnchor;
+using Knodax::testing::dheap::kOutAnchorValue;
+using Knodax::testing::dheap::kOutRaw0;
+using Knodax::testing::dheap::kStrideOutAnchor;
+using Knodax::testing::dheap::kStrideOutAnchorValue;
+using Knodax::testing::dheap::kStrideOutLast;
+using Knodax::testing::dheap::strideExpectedMain;
+using Knodax::testing::dheap::Harness;
+using Knodax::testing::dheap::StrideHarness;
+using Knodax::testing::gpu::Fixture;
 
 TEST_CASE("dheap 0：heap 属性与逐类型描述符尺寸读数（UBO 有无专属对齐要求）") {
     const Fixture fx;
@@ -802,7 +802,7 @@ TEST_CASE("dheap 1：主判据 —— ConstantBuffer<T> 经 resource heap 逐字
     Harness h(fx);
     // 诱饵一起写：主判据同时担保「取的是 mapping 的 heapOffset，不是 binding 号」
     h.writeAllDescriptors(/*withUbo=*/true, /*decoys=*/true);
-    h.runDispatch(RGL_TEST_SHADER_DIR "/dheap_ubo.comp.spv");
+    h.runDispatch(KDX_TEST_SHADER_DIR "/dheap_ubo.comp.spv");
 
     const auto got = h.readOut();
     const auto want = expectedMain();
@@ -827,7 +827,7 @@ TEST_CASE("dheap 2：阳性对照 —— 读错误成员/错误索引必须 ≠ 
     const Fixture fx;
     Harness h(fx);
     h.writeAllDescriptors(/*withUbo=*/true, /*decoys=*/false);
-    h.runDispatch(RGL_TEST_SHADER_DIR "/dheap_ubo_wrong.comp.spv");
+    h.runDispatch(KDX_TEST_SHADER_DIR "/dheap_ubo_wrong.comp.spv");
 
     const auto got = h.readOut();
     const auto want = expectedMain();
@@ -852,7 +852,7 @@ TEST_CASE("dheap 3：反向对照 —— UBO 槽不写描述符，不得恰好�
     const Fixture fx;
     Harness h(fx);
     h.writeAllDescriptors(/*withUbo=*/false, /*decoys=*/false);
-    h.runDispatch(RGL_TEST_SHADER_DIR "/dheap_ubo.comp.spv");
+    h.runDispatch(KDX_TEST_SHADER_DIR "/dheap_ubo.comp.spv");
 
     const auto got = h.readOut();
     const auto want = expectedMain();
@@ -904,16 +904,16 @@ TEST_CASE("dheap 4：stride 往返主判据 —— 8B 与 44B 元素经 Structur
     // MeshletClusterHeader 改成 16 的倍数，本用例会**悄悄退化成**"又一个 16 对齐 stride
     // 的往返"，而它要抓的那类错位（float3 被补到 16B）根本不再发生 —— 那时"绿"会被读成
     // "还在守"，实际守的是一句空话。缺这几条，用例失效是完全无声的。
-    CHECK(sizeof(RGL::MeshletCullItem) == 8);
-    CHECK(sizeof(RGL::MeshletClusterHeader) == 44);
-    CHECK(sizeof(RGL::MeshletClusterHeader) % 16 != 0);  // 关键：非 16 倍数的奇数 stride
-    CHECK(offsetof(RGL::MeshletClusterHeader, center) == 24);
-    CHECK(offsetof(RGL::MeshletClusterHeader, radius) == 36);  // float3 占 12B，不占 16B
+    CHECK(sizeof(Knodax::MeshletCullItem) == 8);
+    CHECK(sizeof(Knodax::MeshletClusterHeader) == 44);
+    CHECK(sizeof(Knodax::MeshletClusterHeader) % 16 != 0);  // 关键：非 16 倍数的奇数 stride
+    CHECK(offsetof(Knodax::MeshletClusterHeader, center) == 24);
+    CHECK(offsetof(Knodax::MeshletClusterHeader, radius) == 36);  // float3 占 12B，不占 16B
 
     const Fixture fx;
     StrideHarness h(fx);
     h.writeDescriptors();
-    h.runDispatch(RGL_TEST_SHADER_DIR "/dheap_stride.comp.spv");
+    h.runDispatch(KDX_TEST_SHADER_DIR "/dheap_stride.comp.spv");
 
     const auto got = h.readOut();
     const auto want = strideExpectedMain();
@@ -923,8 +923,8 @@ TEST_CASE("dheap 4：stride 往返主判据 —— 8B 与 44B 元素经 Structur
         "派发锚点缺失（got=" << got[kStrideOutAnchor] << "）⟹ dispatch/out 描述符未生效，"
         "本次不构成对 stride 的任何结论");
     MESSAGE("stride 往返（本机 " << fx.deviceName() << "，元素数 " << StrideHarness::kElements
-        << "）：sizeof(MeshletCullItem)=" << sizeof(RGL::MeshletCullItem)
-        << " sizeof(MeshletClusterHeader)=" << sizeof(RGL::MeshletClusterHeader));
+        << "）：sizeof(MeshletCullItem)=" << sizeof(Knodax::MeshletCullItem)
+        << " sizeof(MeshletClusterHeader)=" << sizeof(Knodax::MeshletClusterHeader));
     for (uint32_t i = 0; i <= kStrideOutLast; ++i) {
         INFO("stride 往返槽位 " << i << "（got=" << got[i] << " want=" << want[i] << "）");
         CHECK(got[i] == want[i]);
@@ -938,7 +938,7 @@ TEST_CASE("dheap 5：stride 往返阳性对照 —— 读错元素下标必须 �
     const Fixture fx;
     StrideHarness h(fx);
     h.writeDescriptors();
-    h.runDispatch(RGL_TEST_SHADER_DIR "/dheap_stride_wrong.comp.spv");
+    h.runDispatch(KDX_TEST_SHADER_DIR "/dheap_stride_wrong.comp.spv");
 
     const auto got = h.readOut();
     const auto want = strideExpectedMain();

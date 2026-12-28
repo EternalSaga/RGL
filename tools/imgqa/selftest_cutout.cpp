@@ -30,7 +30,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 cv::Point2d pt(double x, double y)
@@ -127,4 +127,4 @@ void testShadowCutout(Checker& c)
     }
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

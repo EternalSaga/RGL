@@ -38,7 +38,7 @@
 #include <vector>
 #include <cstdio>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 constexpr uint32_t kCoef = 9u;
@@ -171,4 +171,4 @@ Verdict judgeSky(const GridCtx& c)
     return verdictFor(name, true, buf);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

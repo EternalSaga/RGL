@@ -9,7 +9,7 @@ module;
 export module test_camera_follow;
 
 /**
- * 相机动作消费 + 跟随姿态契约（被测 = rgl/base/camera.cppm，纯 CPU 零设备）。
+ * 相机动作消费 + 跟随姿态契约（被测 = kdx/base/camera.cppm，纯 CPU 零设备）。
  *
  * 变异红线：
  *  M1  applyCameraFollow 删掉 `!valid` 早退                          → invalid 逐位不动用例红
@@ -30,7 +30,7 @@ export module test_camera_follow;
  *  M16 dispatcher 的 owner 模式一致性对 Playtest owner 放行             → 编辑器模式门用例红
  */
 
-import rlstd;
+import kdxstd;
 import test_support;
 import camera;
 import camera_config;  // follow.rotate / follow.sensitivity 的解析契约
@@ -39,7 +39,7 @@ import vkerror;  // ConfigLoadFailed 的错误通道
 import input_types;
 import input_map;  // 默认绑定表 + resolveActions（合成手柄快照 → 相机动作的接线）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 using testing::expectNear;
@@ -56,7 +56,7 @@ double horizontalRadius(const Camera& camera, const glm::dvec3& point) {
 class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
-	: path_(std::filesystem::temp_directory_path() / ("rgl_cfg_" + std::string(tag) + ".lua")) {
+	: path_(std::filesystem::temp_directory_path() / ("kdx_cfg_" + std::string(tag) + ".lua")) {
 		std::ofstream out(path_);
 		out << body;
 	}
@@ -247,7 +247,7 @@ TEST_CASE("cameraSystem：无 CameraControlHook 不消费 InputActions（无 own
 }
 
 TEST_CASE("合成手柄快照 → 默认动作表 → cameraSystem：左摇杆前进、右摇杆+肩键轨道公转") {
-	const auto map = loadInputMap("/tmp/rgl_no_such_input_config_2026.lua");
+	const auto map = loadInputMap("/tmp/kdx_no_such_input_config_2026.lua");
 	REQUIRE(map.has_value());
 	InputSnapshot pad;
 	pad.gamepadAxes[static_cast<size_t>(GamepadAxis::LeftY)] =
@@ -528,4 +528,4 @@ TEST_CASE("camera_config follow：缺省默认不变；显式键生效；类型/
 	}
 }
 
-}  // namespace RGL
+}  // namespace Knodax

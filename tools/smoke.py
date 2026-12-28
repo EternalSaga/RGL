@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """agent 冒烟 / 截图一次性运行器（`just smoke` / `just shot` 的实现体，stdlib-only）。
 
-**解决的痛点**（2026-10-03）：既有流程要手改 `build/rgl/configs/` 副本（headless /
+**解决的痛点**（2026-10-03）：既有流程要手改 `build/kdx/configs/` 副本（headless /
 一次性截图 / aa 档），跑完再手 `cp` 复原——配置于是有两个真相源，而"忘复原"是静默的。
-引擎早有 `RGL_CONFIG_DIR`（契约见 `rgl/main.cppm` configDir 注释：只覆盖配置目录，
-资产仍按 CWD 相对解析），本工具用它把一次性配置落到 `build/rgl/.smoke/`，
+引擎早有 `KDX_CONFIG_DIR`（契约见 `kdx/main.cppm` configDir 注释：只覆盖配置目录，
+资产仍按 CWD 相对解析），本工具用它把一次性配置落到 `build/kdx/.smoke/`，
 **全程不碰任何配置副本**，也就没有需要"复原"的状态。
 
 同时把三机轮换下每次开工都要先问的事打在输出开头（省掉"我这台是哪台 / 跑的是新二进制吗"）：
@@ -15,7 +15,7 @@
 干净退出），区别只在 PNG 留不留——于是"进程还活着"与"渲染链跑通了"不是两回事，也不靠超时
 猜"该渲染完了吧"。
 errors 计数抓 `[error]` 级日志行：引擎自身 error 与 VVL 的 VUID 都落这一级（severity
-映射见 `rgl/utils.cppm` vulkanDebugCallback）。
+映射见 `kdx/utils.cppm` vulkanDebugCallback）。
 
 陈旧产物（2026-10-19 起**默认拦下**，此前只 print 一行"注意"就照常出图报 PASS）：
 SPV 旧于源、或二进制旧于 .cppm 源 ⟹ 跑引擎之前就 FAIL，**磁盘上不留那张误导人的图**。
@@ -59,14 +59,14 @@ ssr_trace / taa 的 RT、render scale、后缓冲尺寸、FSR 的 context/时域
 `*_HAZARD detected` 落 `[error]` 级 ⟹ **hazard 天然计入 errors**，无需另设计数。
 三条必须知道的坑：
   1. 本机 VVL 层清单自述 `validate_sync` **default = false**，而引擎只
-     `setPEnabledLayerNames`（`rgl/vkinstance.cppm`）、项目无 `vk_layer_settings`
+     `setPEnabledLayerNames`（`kdx/vkinstance.cppm`）、项目无 `vk_layer_settings`
      ⟹ **不开这个 env 就等于同步验证从来没开过**（"VVL 常开"给人的一切安全感里，
      同步这一维是空的）。
   2. SDK 文档里那几个写法（`VK_LAYER_ENABLES=VK_ENABLE_SYNCHRONIZATION_VALIDATION`、
      `VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT`）在本机层清单里
      **不存在 = no-op**，照抄会得到"开了也抓不到"的假结论。
   3. 阳性锚点（**改完 barrier 相关代码后照此重验一次闸门本身**，别只信 errors=0）：
-     把 `rgl/render_graph_impl.cppm` 的 `usageInfo(depthWrite).stage` 里的
+     把 `kdx/render_graph_impl.cppm` 的 `usageInfo(depthWrite).stage` 里的
      `Stage::eLateFragmentTests` 删掉（`cp` 备份，验完还原）→ `just build` →
      `just smoke --sync` **必须 FAIL**（阴影图 DSAO→SRO 报 WRITE_AFTER_WRITE）；
      还原 → 重新 `just build` → 必须回 PASS。闸门不红 = 开关漂了或本档没生效。
@@ -146,10 +146,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-BUILD_RGL = ROOT / "build" / "rgl"
-STAGING = BUILD_RGL / ".smoke"
-LOG_PATH = BUILD_RGL / "smoke_run.log"
-EXE_NAME = "rgl.exe" if os.name == "nt" else "rgl"
+BUILD_KDX = ROOT / "build" / "kdx"
+STAGING = BUILD_KDX / ".smoke"
+LOG_PATH = BUILD_KDX / "smoke_run.log"
+EXE_NAME = "kdx.exe" if os.name == "nt" else "kdx"
 # configDir() 里必须齐的配置（少一个引擎就启动失败，见 main_impl.cppm loadAllConfigs）
 CONFIG_FILES = ("subsystems.lua", "camera.lua", "scene.lua", "runtime.lua", "diagnostics.lua", "render_graph.lua", "shadow.lua", "sim.lua")
 # `--set [FILE:]KEY=VALUE` 的目标文件白名单（批 15.2 子步 D1）。为什么要有这张表而不是
@@ -193,23 +193,23 @@ def rel(path: Path) -> str:
 
 def check_prereq() -> Path:
     """前置：构建产物与运行资源齐备（缺了直接指路，不让引擎去报模糊错）。"""
-    exe = BUILD_RGL / EXE_NAME
+    exe = BUILD_KDX / EXE_NAME
     if not exe.is_file():
         fail(f"找不到 {exe.relative_to(ROOT)}——先 just build")
-    shaders = BUILD_RGL / "generated_shaders"
+    shaders = BUILD_KDX / "generated_shaders"
     if not any(shaders.glob("*.spv")):
-        fail("build/rgl/generated_shaders/ 下没有 spv——先 just build")
-    if not (BUILD_RGL / "configs" / "log_level.json").is_file():
-        fail("build/rgl/configs/log_level.json 缺失（日志器按 CWD 读它）——先 just build")
+        fail("build/kdx/generated_shaders/ 下没有 spv——先 just build")
+    if not (BUILD_KDX / "configs" / "log_level.json").is_file():
+        fail("build/kdx/configs/log_level.json 缺失（日志器按 CWD 读它）——先 just build")
     return exe
 
 
 def single_instance_or_die() -> None:
-    """单实例纪律（并行实例互相遮挡合成，画面与帧率双双失真——见 rgl-verify 测量纪律）。"""
+    """单实例纪律（并行实例互相遮挡合成，画面与帧率双双失真——见 kdx-verify 测量纪律）。"""
     if os.name == "nt":
         return  # 无 pgrep；tasklist 解析留到有需求再做（宁缺不假实现）
     if subprocess.run(["pgrep", "-x", EXE_NAME], capture_output=True).returncode == 0:
-        fail("已有 rgl 进程在跑——先等它退出（pgrep -x rgl），并行跑出来的东西不可信")
+        fail("已有 kdx 进程在跑——先等它退出（pgrep -x kdx），并行跑出来的东西不可信")
 
 
 def stale_shaders() -> list[str]:
@@ -218,7 +218,7 @@ def stale_shaders() -> list[str]:
     与 imgqa `checkShadersFresh` 同判据：任一源比 spv 新 = 引擎将跑陈旧着色器。
     清单缺失**报问题而不是跳过**——跳过会被读成"着色器是新的"。
     """
-    manifest = BUILD_RGL / "shader_deps.txt"
+    manifest = BUILD_KDX / "shader_deps.txt"
     if not manifest.is_file():
         return ["shader_deps.txt 缺失（随 shader_dep_check 生成）——先 just build"]
     stale: list[str] = []
@@ -226,7 +226,7 @@ def stale_shaders() -> list[str]:
         if not line or line.startswith("#"):
             continue
         cols = line.split()
-        spv = BUILD_RGL / "generated_shaders" / cols[0]
+        spv = BUILD_KDX / "generated_shaders" / cols[0]
         if not spv.is_file():
             continue
         spv_t = spv.stat().st_mtime
@@ -242,13 +242,13 @@ def stale_binary() -> list[str]:
     """引擎二进制是否落后于源（返回清单，**处置在 `guard_freshness`**：.cppm 拦、其余只提示）。
 
     截前 5 条给人看，但排序**把 .cppm 放最前**：guard_freshness 的"拦"就吃这份清单，
-    按字母序 configs/*.lua 恒排在 rgl/ 前——改配置不重编是常态，五个槽位可能被无害条目
+    按字母序 configs/*.lua 恒排在 kdx/ 前——改配置不重编是常态，五个槽位可能被无害条目
     占满，把真正要拦的 .cppm 挤出清单 = 拦截静默失效（写拦截时推出来的洞，就地堵掉）。
     """
-    exe_t = (BUILD_RGL / EXE_NAME).stat().st_mtime
+    exe_t = (BUILD_KDX / EXE_NAME).stat().st_mtime
     newer = [
         src.relative_to(ROOT).as_posix()
-        for pat in ("rgl/**/*.cppm", "rgl/**/*.slang", "configs/*.lua")
+        for pat in ("kdx/**/*.cppm", "kdx/**/*.slang", "configs/*.lua")
         for src in ROOT.glob(pat)
         if "generated" not in src.parts and src.is_file() and src.stat().st_mtime > exe_t
     ]
@@ -312,7 +312,7 @@ def git_state() -> str:
 
 def dirty_build_copy() -> list[str]:
     """仓库 configs/ 与 build 副本内容不一致的项（副本 = 手工调试现场 = 双源实况）。"""
-    src_dir, dst_dir = ROOT / "configs", BUILD_RGL / "configs"
+    src_dir, dst_dir = ROOT / "configs", BUILD_KDX / "configs"
     if not dst_dir.is_dir():
         return []
     diff = [f.name for f in sorted(src_dir.glob("*"))
@@ -636,7 +636,7 @@ def stage_configs(from_build: bool,
     if config_base is not None and not config_base.is_dir():
         fail(f"--config-base {config_base} 不是目录")
     base = config_base if config_base is not None else \
-        ((BUILD_RGL / "configs") if from_build else (ROOT / "configs"))
+        ((BUILD_KDX / "configs") if from_build else (ROOT / "configs"))
     if missing := [f for f in CONFIG_FILES if not (base / f).is_file()]:
         # 不用 relative_to(base)：--config-base 允许指到仓库外，那时它会抛 ValueError
         # 而不是报出"缺哪几个文件"这条真正有用的信息。
@@ -726,23 +726,23 @@ def stage_configs(from_build: bool,
 def engine_env(syncval: bool) -> dict[str, str]:
     """引擎运行环境：配置目录**恒**指向本工具的 staging。
 
-    🔴 外部设的 `RGL_CONFIG_DIR` 在这里会被**忽略**，且现在会**出声**（以前是静默覆盖）。
+    🔴 外部设的 `KDX_CONFIG_DIR` 在这里会被**忽略**，且现在会**出声**（以前是静默覆盖）。
     原因是本工具把「配置基准 + `--set` 注入」铺进 staging 后再注入引擎；外部值若生效，
     `--set` 就白写了。两条正路：
 
       - 要基于别的配置目录跑冒烟/截图 → `--config-base <目录>`（它就是"staging 从哪儿铺"的开关）。
-      - 要不经本工具直接开引擎（窗口模式）→ 那才轮得到 `RGL_CONFIG_DIR=<目录> ./rgl`，
-        因为**环境变量是引擎自己的契约**（`rgl/main_startup.cppm` 的 getenv），
+      - 要不经本工具直接开引擎（窗口模式）→ 那才轮得到 `KDX_CONFIG_DIR=<目录> ./kdx`，
+        因为**环境变量是引擎自己的契约**（`kdx/main_startup.cppm` 的 getenv），
         `--config-base` 只是本工具在它上面包的一层。
 
-    实测踩过的坑：`RGL_CONFIG_DIR=<某目录> just shot` 看着生效，截到的其实是默认出厂场景
+    实测踩过的坑：`KDX_CONFIG_DIR=<某目录> just shot` 看着生效，截到的其实是默认出厂场景
     （日志会打「配置 : 基准=仓库 configs/」）——静默覆盖最容易导致错误归因。
     """
-    external = os.environ.get("RGL_CONFIG_DIR")
+    external = os.environ.get("KDX_CONFIG_DIR")
     if external:
-        print(f"[smoke] 注意：忽略外部 RGL_CONFIG_DIR={external}；本工具恒用 staging "
+        print(f"[smoke] 注意：忽略外部 KDX_CONFIG_DIR={external}；本工具恒用 staging "
               f"{STAGING}，换配置基准请走 --config-base", file=sys.stderr)
-    env = dict(os.environ, RGL_CONFIG_DIR=str(STAGING))
+    env = dict(os.environ, KDX_CONFIG_DIR=str(STAGING))
     if syncval:
         env["VK_LAYER_VALIDATE_SYNC"] = "1"
     return env
@@ -797,7 +797,7 @@ def capture_exact_frame(port: int, shot_file: str, start_frame: int,
     """`/shotburst {"start_frame": N, "n": 1}` 出一张**钉在绝对帧号 N** 的图，落到 `shot_file`。
 
     为什么走 scratch 目录再 move：`/shotburst` 的出图名是引擎定的 `<prefix><序号>.png`
-    （`rgl/debug_rpc_exec_impl.cppm`），而 `--name foo` 的契约是 `screenshots/foo.png`。
+    （`kdx/debug_rpc_exec_impl.cppm`），而 `--name foo` 的契约是 `screenshots/foo.png`。
     在引擎侧为「n=1」加一条命名特例 = 把工具的形状需求写进引擎；这里收在工具侧。
 
     🔴 **回包的 `startFrame` 必须回显成 N 才算数**：引擎在锚已过时回 409（不静默退回相对），
@@ -822,10 +822,10 @@ def capture_exact_frame(port: int, shot_file: str, start_frame: int,
         raise CaptureError(f"/shotburst n=1 却交了 {len(files)} 张：{files}")
     got = Path(files[0])
     if not got.is_absolute():
-        got = BUILD_RGL / got
+        got = BUILD_KDX / got
     if not got.is_file():
         raise CaptureError(f"/shotburst 说写了 {got}，磁盘上没有")
-    dest = BUILD_RGL / shot_file
+    dest = BUILD_KDX / shot_file
     dest.parent.mkdir(parents=True, exist_ok=True)
     got.replace(dest)
     return shot_file
@@ -850,7 +850,7 @@ def run_engine(exe: Path, timeout: int, syncval: bool, port: int, frames: int,
         Popen → 等 RPC 端口 → 轮 /state 到 frame >= frames → POST /shot
               → GET /state（能力快照）→ POST /quit → wait
 
-    两处不显然的时序，都是引擎侧契约（`rgl/debug_rpc_exec_impl.cppm`）：
+    两处不显然的时序，都是引擎侧契约（`kdx/debug_rpc_exec_impl.cppm`）：
     ① 端口在**帧循环之前** bind（`wireDebugRpc` 先于 `renderSystem`），所以"端口通了"
        不等于"有帧边界"——`/state` 在帧边界兑现，没到就 504，那是「还没到时候」；
     ② `/shot` 是**跨帧**的：本帧收单、本帧 drawFrame 回读、下帧帧首结算才写盘应答
@@ -867,10 +867,10 @@ def run_engine(exe: Path, timeout: int, syncval: bool, port: int, frames: int,
     # stdout 落文件而不是 PIPE：PIPE 版要有人持续读，而我们忙着轮 RPC，日志一填满管道缓冲
     # 引擎就卡 write（帧边界停摆 ⟹ /state 504，判据自己制造超时）。
     with open(LOG_PATH, "w", encoding="utf-8", errors="replace") as logf:
-        # 用绝对路径而不是 `./rgl.exe`：Windows 的 CreateProcess 不做 POSIX 的
-        # 「相对路径按 cwd 解释」，`./` 前缀会直接 WinError 2（cwd=BUILD_RGL 只设
+        # 用绝对路径而不是 `./kdx.exe`：Windows 的 CreateProcess 不做 POSIX 的
+        # 「相对路径按 cwd 解释」，`./` 前缀会直接 WinError 2（cwd=BUILD_KDX 只设
         # 子进程工作目录，不参与可执行文件解析）。
-        proc = subprocess.Popen([str(exe)], cwd=BUILD_RGL, env=env,
+        proc = subprocess.Popen([str(exe)], cwd=BUILD_KDX, env=env,
                                 stdout=logf, stderr=subprocess.STDOUT)
         try:
             # ① 等 RPC 端口（起不来 = 本次既没图也没能力快照，直接判死，不回落捞日志）
@@ -957,14 +957,14 @@ def quit_and_wait(proc: subprocess.Popen, port: int, rpc_alive: bool = True) -> 
         proc.kill()
         proc.wait()
         return (f"{'POST /quit 后' if rpc_alive else 'RPC 没起来、直接收尾时'}"
-                f" {grace}s 没退出（已 kill）——先 pgrep -x rgl 清残留再重跑（并行红线）")
+                f" {grace}s 没退出（已 kill）——先 pgrep -x kdx 清残留再重跑（并行红线）")
     return None
 
 
 def count_severities(log: str) -> tuple[list[str], list[str]]:
     """数 error / warning 级日志行（**不打印**，给只要计数不要现场的工具用）。
 
-    severity 映射见 `rgl/utils.cppm` vulkanDebugCallback：引擎自身 error 与 VVL 的 VUID
+    severity 映射见 `kdx/utils.cppm` vulkanDebugCallback：引擎自身 error 与 VVL 的 VUID
     都落 `[error]`。拆出来是为了让 `tools/regress.py` 复用同一口径——两处各写一遍
     `"[error]" in ln` 迟早漂成两个判据。
     """
@@ -985,7 +985,7 @@ def caps_of(log: str) -> str:
     **不准把数值抄进文档**：换机器就漂（三机轮换 + `run-igpu/dgpu/intel` 强制换设备），
     而漂了的能力列会被下一个会话当权威读。
 
-    数值本体 = `rgl/utils.cppm::logMeshTaskDeviceCaps`（选完设备**无条件**打，与配置门无关，
+    数值本体 = `kdx/utils.cppm::logMeshTaskDeviceCaps`（选完设备**无条件**打，与配置门无关，
     描述的是引擎**实际选中**的那台）；`graphicsIndirect` 取自 `DGC path:` 行（三条分支都带）。
     """
     m = re.search(r"Mesh/task device caps: (.+)", log)
@@ -1110,7 +1110,7 @@ class VerdictCfg:
     26 条判据的用例会长成 26 份参数表，而参数表本身没人校验。
     """
 
-    expect_file: str = ".smoke/probe.png"     # 该出现在磁盘上的出图名（相对 build/rgl）
+    expect_file: str = ".smoke/probe.png"     # 该出现在磁盘上的出图名（相对 build/kdx）
     shot_exists: bool = True                  # 那张图真在磁盘上吗（main 读）
     # `POST /shot` 回包里的 `file`（引擎写盘后的**绝对路径**）。None = 没拿到回包。
     # 只有 gbuf 直读档拿它做判据（那一档引擎忽略请求里的 file、自己定名字 ⟹ "名字口径变了"
@@ -1622,7 +1622,7 @@ def image_verdict(png, *, judge_band: bool, judge_black: bool | None = None,
 
 def parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(
-        description="RGL 一次性 headless 冒烟 / 截图（走 RGL_CONFIG_DIR，不碰配置副本）")
+        description="Knodax 一次性 headless 冒烟 / 截图（走 KDX_CONFIG_DIR，不碰配置副本）")
     ap.add_argument("mode", choices=("smoke", "shot"))
     ap.add_argument("--frames", type=int, default=8,
                     help="第 N 帧截图（默认 8 = 出厂交付帧口径）。轮 `GET /state` 到 "
@@ -1678,7 +1678,7 @@ def parse_args() -> argparse.Namespace:
                          "只会让输入图整体亚像素平移而没有任何东西去抵消。⚠ 它与 taa.jitter_scale "
                          "是**两个独立旋钮**，不是同一个的别名")
     ap.add_argument("--from-build", action="store_true",
-                    help="以 build/rgl/configs 副本为基准（跑调试现场；默认用仓库 configs/）。"
+                    help="以 build/kdx/configs 副本为基准（跑调试现场；默认用仓库 configs/）。"
                          "⚠ 它**不**豁免陈旧产物检查——换的是配置基准，不是产物新鲜度；"
                          "要跑旧 SPV/旧二进制请显式 --allow-stale")
     ap.add_argument("--allow-stale", action="store_true",
@@ -1809,7 +1809,7 @@ def main() -> int:
     code, log, secs, state, shot_reply = run_engine(
         exe, args.timeout, args.sync, rpcPort, args.frames, shot_file, gbuf,
         args.start_frame)
-    shot_path = BUILD_RGL / expect_file
+    shot_path = BUILD_KDX / expect_file
     # 判据段整体住进 verdicts()（债-130①），它自己不碰磁盘 ⟹ 图在不在、PNG 多大由这里读好传进
     # 去。🔴 **顺序是隐式契约，别把这两行挪进 verdicts 之后再算**：
     #   · 为什么必须先读：verdicts 里「没拿到截图」那条判据要在缺图时干净红掉，而 `png_size`
@@ -2167,7 +2167,7 @@ def selftest(quiet: bool = False) -> list[str]:
         """
         default_overrides = ["rtgi.denoise_shape=false"]
         base = dict(expect_file=".smoke/probe.png", shot_exists=True, dims=(1280, 720),
-                    shot_reply="/abs/build/rgl/.smoke/probe.png", state=vstate(),
+                    shot_reply="/abs/build/kdx/.smoke/probe.png", state=vstate(),
                     overrides=list(default_overrides))
         base.update(kw)
         base["overrides"] = [*default_overrides, *(base["overrides"] or [])]
@@ -2179,7 +2179,7 @@ def selftest(quiet: bool = False) -> list[str]:
         gbuf 直读档引擎忽略请求里的 file、名字写死 gbuffer_N.png ⟹ 出图名判据只能问它，
         而"名字口径变了"的形态（多挂字 / 换目录 / 换通道号）都在这一个字符串里（⑥⑭ 组）。
         """
-        return "/abs/build/rgl/screenshots/" + name
+        return "/abs/build/kdx/screenshots/" + name
 
     # 日志侧夹具：只留**仍在吃日志**的判据所需（运行模式类 + 设备现场）。末尾七行
     # VEL/SSR/SSR_TRACE/TAA/FSR/TEMP_ON/JIT 是引擎今天真发的 RT / FSR 生效行，但批 2 起
@@ -2195,7 +2195,7 @@ def selftest(quiet: bool = False) -> list[str]:
     #     长得跟真行一样（同一个落盘模块的名字），承重的那半边因此更硬：不是"旧格式认不出"，
     #     而是"任何一条说存好了的日志都不算数"。
     #   · SHOT_FAIL —— 落盘模块 capture_sink（writeCapturePng 的家）在写盘失败时发的 error 行
-    #     （`rgl/capture_sink_impl.cppm` 的 writePng failed），照旧走 errors 通道：图在盘上时
+    #     （`kdx/capture_sink_impl.cppm` 的 writePng failed），照旧走 errors 通道：图在盘上时
     #     不 fail()，但 errors 非空 = main 判 FAIL。
     SHOT_SAVED_LEGACY = ("[0] [info] [capture_sink_impl.cppm:89] capture_sink: 截图已保存 "
                          "(/abs/.smoke/probe.png) — render 1280x720 / swapchain 1280x720")
@@ -2575,7 +2575,7 @@ def selftest(quiet: bool = False) -> list[str]:
         return next((ln[len("[smoke] FAIL: "):] for ln in out
                      if ln.startswith("[smoke] FAIL: ")), ""), out
 
-    STALE_SPV = "light.frag.spv 旧于 rgl/shaders/shadow.slang"
+    STALE_SPV = "light.frag.spv 旧于 kdx/shaders/shadow.slang"
     # 新鲜（两份清单都空）⟹ 不红、也不多打一行
     msg, out = fresh_out()
     vok(not msg and not out, f"全新鲜不该红、不该有输出：msg={msg!r} out={out}")
@@ -2583,8 +2583,8 @@ def selftest(quiet: bool = False) -> list[str]:
     msg, _ = fresh_out(stale_spv=[STALE_SPV])
     vok("陈旧 SPV" in msg and STALE_SPV in msg, f"陈旧 SPV 必须拦且点名条目：{msg[:80]!r}")
     # 二进制早于 .cppm 源 ⟹ 二进制里没有那次改动，同一个病，也必须拦
-    msg, _ = fresh_out(stale_src=["rgl/ecs/foo.cppm"])
-    vok("rgl/ecs/foo.cppm" in msg, f"二进制早于 .cppm 源必须拦：{msg[:80]!r}")
+    msg, _ = fresh_out(stale_src=["kdx/ecs/foo.cppm"])
+    vok("kdx/ecs/foo.cppm" in msg, f"二进制早于 .cppm 源必须拦：{msg[:80]!r}")
     # 清单读不到（stale_shaders 把"缺失"也做成一条）⟹ 拦——跳过会被读成"着色器是新的"
     msg, _ = fresh_out(stale_spv=["shader_deps.txt 缺失（随 shader_dep_check 生成）——先 just build"])
     vok("shader_deps.txt" in msg, f"清单缺失必须拦：{msg[:80]!r}")
@@ -2596,7 +2596,7 @@ def selftest(quiet: bool = False) -> list[str]:
     # 反向用例（输入**非空**，不是"空清单恒真"那种假断言）：configs/*.lua 与 .slang 比
     # 二进制新只提示不拦——配置是启动时现读的、.slang 的产物是 SPV（已按 SPV 清单单独核过）。
     # 钉住这条，"清单非空即拦"的一刀切改法会红在这里。
-    msg, out = fresh_out(stale_src=["configs/runtime.lua", "rgl/shaders/shadow.slang"])
+    msg, out = fresh_out(stale_src=["configs/runtime.lua", "kdx/shaders/shadow.slang"])
     vok(not msg and any("二进制早于源" in ln for ln in out),
         f"配置/着色器源比二进制新不该拦、但注意行要在：msg={msg!r} out={out}")
     done.append("陈旧产物检查 guard_freshness：三态（拦/放行/豁免降级）+ 反向用例（非空但无害）逐条钉住")
@@ -2604,7 +2604,7 @@ def selftest(quiet: bool = False) -> list[str]:
     # ⑯ 出图像素自检（债-141 工作包 2）：钳位 + 曝光带。
     #    为什么这组必须存在：本债的原始失效形态是「全白帧上 smoke/test/regress 全绿 8 天」，
     #    而当时的判据一条都**看不见像素**。新判据若自己没有用例，下一个改它的人同样看不见
-    #    "它已经瞎了"——判据工具自己要有自检（skill `rgl-test-discipline` 最后一条）。
+    #    "它已经瞎了"——判据工具自己要有自检（skill `kdx-test-discipline` 最后一条）。
     #    变异红线（改坏下面任何一处，必须有一条用例红，答不出就是摆设）：
     #      · `regress.CLAMP_WHITE_MAX` 调大（0.99）→ ⑯「92% 案发档」用例红（**全白 100% 那条
     #        不会红**：1.0 ≥ 0.99 照样成立，所以阈值宽度必须由案发档那条钉）

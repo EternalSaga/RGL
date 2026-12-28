@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_GI_GT_BISTRO_H
-#define RGL_IMGQA_GI_GT_BISTRO_H
+#ifndef KDX_IMGQA_GI_GT_BISTRO_H
+#define KDX_IMGQA_GI_GT_BISTRO_H
 // gi_gt_bistro.h —— `imgqa gi-gt` 的 **bistro 段**：GPU 逐像素直接 GT。
 //
 // ## 与 proc 段的分工
@@ -40,13 +40,13 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 // ── 量具常数（改动 = 改判据）────────────────────────────────────────────────
 inline constexpr const char* kGiGtBistroConfigDir = "qa/configs/gi_gt_bistro";
 inline constexpr const char* kGiGtBistroOutRoot = "gi_gt_bistro";
 inline constexpr const char* kGiGtBistroReadbackDir = "gi_gt_bistro/readback";
-/// 直接 GT 落盘文件（相对引擎 CWD = build/rgl；文件名唯一出处 = rgl/rt_gt_pixel_math.cppm）。
+/// 直接 GT 落盘文件（相对引擎 CWD = build/kdx；文件名唯一出处 = kdx/rt_gt_pixel_math.cppm）。
 inline constexpr const char* kGiGtBistroDirectRel = "gt_pixel_direct/rt_gt_pixel_direct.bin";
 
 /// **direct 完成度守卫**（前置，不是画质阈值）：direct 的亮度均值必须与 bake/GT 同量级。
@@ -113,6 +113,6 @@ void printGiGtBistro(const GiGtBistroRun& run);
 /// 两条判据（J1 / J2）。
 [[nodiscard]] std::vector<Verdict> judgeGiGtBistro(const GiGtBistroRun& run);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 
-#endif  // RGL_IMGQA_GI_GT_BISTRO_H
+#endif  // KDX_IMGQA_GI_GT_BISTRO_H

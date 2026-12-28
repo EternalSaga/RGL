@@ -6,7 +6,7 @@
 
 ### 0.1 TAA 冻结（2026-10-07 用户拍板）
 
-- **冻结的是"继续调自研 TAA"**，不是"删掉 TAA"。`rgl/shaders/taa.frag.slang` 与全部 imgqa
+- **冻结的是"继续调自研 TAA"**，不是"删掉 TAA"。`kdx/shaders/taa.frag.slang` 与全部 imgqa
   时域判据**保留**——它们是下一根线的尺子（§4 迁移表）。
 - 台账终态 = **降级**（不是否决）：触发条件 = 逐像素速度场落地（= 本 phase 批 14.4）。
 - **不许做的三件事**：① 删 `clip_mode` 消融臂集（债-68 已裁：该删的是"默认"不是"选择器"，
@@ -238,10 +238,10 @@
 债-37 的三条连带（imgui 钉像素 / 字号 ×scale / 鼠标点选 ×scale）**无回退**：
 renderScale=1 时比值恰为 1，行为逐位同前。
 
-**纯算术住 rlbase**：`computeRenderSize` / `clampRenderScale` 落 `runtime_config`
+**纯算术住 kdxbase**：`computeRenderSize` / `clampRenderScale` 落 `runtime_config`
 （它本就持有区间常量 `kRenderScaleMin/Max`）⟹ `just test` 覆盖得到、配置侧与构造侧
-共用同一函数。放 rlgfx 就得把 SDL 链进测试；返回 `vk::Extent2D` 会把 rlvk 拖进
-rlbase（分层红线），故用 `RenderSize` 值类型，转换只在 `Swapchain::toExtent` 一处。
+共用同一函数。放 kdxgfx 就得把 SDL 链进测试；返回 `vk::Extent2D` 会把 kdxvk 拖进
+kdxbase（分层红线），故用 `RenderSize` 值类型，转换只在 `Swapchain::toExtent` 一处。
 
 **顺带被文件长度红线逼出来的两个分区**（搬移均逐字核对为原样，只差 `export` 关键字）：
 `vk_renderer:offgraph` = 图外 compute 编舞（IZB / EVSSM；**批 14.5 的 FSR 接线代码的家**，
@@ -295,7 +295,7 @@ taa.frag.slang:530-540   depth = depthTex.Load(像素)
 （它不接受"你在 shader 内部自己算"）；② per-entity 动画的硬前置。
 判据 ④ 照跑，但**结论预期为否**，且那是**信息论事实**不是实现缺陷。
 
-#### 本批已落地：纯函数层（`rgl/base/velocity_field.cppm`，rlbase）+ 9 用例
+#### 本批已落地：纯函数层（`kdx/base/velocity_field.cppm`，kdxbase）+ 9 用例
 
 - 口径四条（framebuffer uv / Vulkan 深度 / 像素·prev−cur·Y向下 / 两帧矩阵同口径成对）
   逐条有用例；FSR 侧口径出处 = `docs/FSR输入契约.md`。
@@ -600,7 +600,7 @@ tonemap 的色输入槽号换成它。原计划的「copy 进图附件」被放�
 
 **判据口径**：本批第一次让画面真的变化，红线基线 `fdece9d0…` 只约束**门关**那一档（实测
 门关仍逐位 = 基线 ✅）。门开的量化用**边缘能量 mean|∇|**（PIL `FIND_EDGES` 均值）——
-它是**报告值不是红线**（`rgl-test-discipline` 的口径），用途仅限"FSR 该比双线性锐"这一条
+它是**报告值不是红线**（`kdx-test-discipline` 的口径），用途仅限"FSR 该比双线性锐"这一条
 方向性判断。
 
 | 配置（1280×720 上屏，静态场景） | 边缘能量 |
@@ -682,7 +682,7 @@ tonemap 继续自己施加 = 图与命令流零变化。
 
 ### 落地形态（八处）
 
-- **shader** `rgl/shaders/ao_apply.frag.slang`：色采 `input.uv`（留在抖动空间）、AO 采
+- **shader** `kdx/shaders/ao_apply.frag.slang`：色采 `input.uv`（留在抖动空间）、AO 采
   `baseUv = saturate(uv + readTaaParams().zw * texel)` + **线性采**。两条纪律从 taa.frag 批 13.6
   原样继承。**TAA 关时 c_t 恒 0 ⟹ baseUv == input.uv**，与 tonemap 今天的采法逐位等价——
   这句不是为今天写的，是为了**接 FSR 抖动线那天**：届时色带抖动而 AO 不会。
@@ -828,9 +828,9 @@ jitter=(0,-0.1667) (-0.25,0.1667) (0.25,-0.3889) (-0.375,-0.0556) (0.125,0.2778)
 **方法论（本批，第 7、8 次踩同一坑，换了两个新马甲）**：
 ① 临时实验补丁花括号不平衡 ⟹ build 失败被 `>/dev/null` 吞 ⟹ 我拿旧二进制跑完了整组实验，
 是在**刚写完**"这条该升级成硬断言"之后发生的。② 变异测试用 `just build` ⟹ **`tests/` 是
-`EXCLUDE_FROM_ALL`，`just build` 根本不编 `rgl_tests`** ⟹ 变异同样没进二进制。
+`EXCLUDE_FROM_ALL`，`just build` 根本不编 `kdx_tests`** ⟹ 变异同样没进二进制。
 本批起实验一律走带断言的 build 包装（失败即停 + 二进制新鲜度检查），变异一律
-`cmake --build build --target rgl_tests`。**"没红"的两种成因必须用工具消灭，不是用提醒。**
+`cmake --build build --target kdx_tests`。**"没红"的两种成因必须用工具消灭，不是用提醒。**
 
 ## 1.17 批 14.5 第五批（诊断批，**无产品代码改动**）：时域档的**测量方式**本身是错的，纠正后病灶收窄到一处（2026-10-08，本机 STRIX_HALO）
 
@@ -857,7 +857,7 @@ jitter=(0,-0.1667) (-0.25,0.1667) (0.25,-0.3889) (-0.375,-0.0556) (0.125,0.2778)
 
 `POST /shotburst`（RPC；`diagnostics.rpc` 默认关）。它与 `/shot` 的本质区别 = 「下一张」由
 **帧首结算钩子**登记 ⟹ 帧号连续；`/shot` 每张的帧号取决于请求落在帧首钩子前还是后（= 墙钟）。
-skill `rgl-verify` 明写了这条（"凡被测项本身是时域的，必须走 shotburst 连拍"），本批是撞上才用对的。
+skill `kdx-verify` 明写了这条（"凡被测项本身是时域的，必须走 shotburst 连拍"），本批是撞上才用对的。
 
 **对照连拍是判据成立的前提**：同配置时域**关**连拍 4 帧，相邻帧**逐位相同**（差异像素 0）
 ⟹ 场景确实静止、采集机制不引入差异。缺这条，下面所有数字都没有意义。
@@ -991,7 +991,7 @@ RPC 的 `/shot` + `/shotburst` 覆盖得了 `llm_debug` 的截图职责，且**�
 ### 二、判决表（静止机位、render_scale=1.0、抖动关、warm 30 + n 8、`/shotburst` 连拍；指标 = mean|∇|）
 
 每一行都过**两道可观测性断言**：① SPIR-V 产物字节相对 HEAD 变了 ② `libffx_fsr3upscaler_vk.a`
-与 `rgl` 二进制都比产物新。基线本轮**复跑得 6.014**（上一批 6.01）⟹ 判据可复现。
+与 `kdx` 二进制都比产物新。基线本轮**复跑得 6.014**（上一批 6.01）⟹ 判据可复现。
 
 | 配置 | 边缘能量 | 相对无 FSR | 判什么 |
 |---|---|---|---|
@@ -1127,7 +1127,7 @@ FSR context 创建时跑 ⟹ FSR 关时根本不执行、逐位不变。**形式
 
 ### 八、判据载体（**一次性，不进仓库**）
 
-`/tmp/opencode/fsrlab.py`（渲染器侧 shotburst 实验台：铺一次性 `RGL_CONFIG_DIR` → headless +
+`/tmp/opencode/fsrlab.py`（渲染器侧 shotburst 实验台：铺一次性 `KDX_CONFIG_DIR` → headless +
 `diagnostics.rpc=true` → 一次连拍 warm+n 帧 → numpy 算 mean|∇| 与相邻帧差）、`/tmp/opencode/abl.sh`
 （消融闭环 = 重排 → 编译 → 两道可观测性断言 → 跑 → 指标）、`/tmp/opencode/b.sh`（带断言的 build
 包装）。**符合工具语言纪律**：留在 Python 的只用 stdlib + PIL/numpy，且**不入库**；要入库的判据
@@ -1217,7 +1217,7 @@ LUT 是 host 生成的、直接决定时域锐度的常量，却没有任何护�
 独立佐证：`spat_jit` 的相邻帧差从 5.5/7.29 掉到 **3.0/3.36**（**残余相位相关性降一半**）⟹
 EASU 的 un-jitter 开始起作用；修复前那个更高的边缘值是**错位振铃**，不是锐。
 
-**冻结相位臂**（`RGL_FSR_JFREEZE`，1:1）：14.44 / 14.49（两种申报约定无差别，因为相位恒定时
+**冻结相位臂**（`KDX_FSR_JFREEZE`，1:1）：14.44 / 14.49（两种申报约定无差别，因为相位恒定时
 两侧用同一个 J，误差自动抵消）。它的作用是**把病灶定位到「逐帧抖动差」**而非抖动本身。
 ⚠ 它**不能**用来判申报值对不对——恒定误差只是整体平移，梯度类指标对它近似平移不变。
 
@@ -1289,10 +1289,10 @@ EASU 的 un-jitter 开始起作用；修复前那个更高的边缘值是**错�
 > 不可比）、`diagnostics.rpc` 默认 **false**。矩阵里已把这两条做成 `BASE` 常量强制铺上。
 > 另：`fsrlab.py` 的 `metrics` 子命令**不接** `--skip`（`run` 自己已按 warm 跳过并打印 JSON）。
 
-**临时探针已全部撤除**（三个文件 `grep -c RGL_FSR` = 0）。要复现本批的两个关键观测，加法是：
+**临时探针已全部撤除**（三个文件 `grep -c KDX_FSR` = 0）。要复现本批的两个关键观测，加法是：
 
 - **debug view**：在 `fsr_upscaler_impl.cppm` 的 `dd.jitterOffset` 之后加
-  `if (getenv("RGL_FSR_DEBUG_VIEW")) dd.flags |= FFX_FSR3UPSCALER_DISPATCH_DRAW_DEBUG_VIEW;`
+  `if (getenv("KDX_FSR_DEBUG_VIEW")) dd.flags |= FFX_FSR3UPSCALER_DISPATCH_DRAW_DEBUG_VIEW;`
 - **冻结抖动相位**（**本批定位病灶的关键仪器**：它把问题从"抖动本身"切到"逐帧抖动差"）：
   在 `ecs_impl.cppm::taaSystem` 里把 `taaJitterPixels(taa.frameIndex, 1.0f, …)` 的帧号换成
   常量 5（双轴皆非零），并用 env 门控。相位恒定 ⟹ 抖动差 `prev − cur` 恒 0 ⟹ 两条检测路径
@@ -1350,7 +1350,7 @@ EASU 的 un-jitter 开始起作用；修复前那个更高的边缘值是**错�
 | `aa = fsr` 时域+抖动 @0.75 | `--aa fsr --fsr-temporal --fsr-jitter --render-scale 0.75` | `4d2c21e9` |
 
 四条在**动引擎前**用旧 binary + 旧工具复现一次，改完后用新 binary + 新工具再复现一次，逐位相同
-（串行跑，起跑前 `pgrep -cx rgl` = 0）。其余闸门：`just test` 230 例 / **62839** 断言全绿（基线
+（串行跑，起跑前 `pgrep -cx kdx` = 0）。其余闸门：`just test` 230 例 / **62839** 断言全绿（基线
 62803，新增 aa 与 fsr 块两条用例 +36）· `just smoke` PASS errors=0 warnings=0 · style-check
 .cppm 0 警告 · doc-check 0 警告 · imgqa 工具侧 69 警告（与基线持平）· `imgqa selftest` 0 失败。
 
@@ -1481,7 +1481,7 @@ FSR 的 velocity 护栏（改前）：转换块把 barrier 的 `newLayout` 与�
   与 `VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT`（清单里仍在、标
   DEPRECATED）。⟹ **开关名查本机清单，别抄 SDK 文档。**
  - ✅ **一开 syncval 引擎必崩**（本批发现**并已修**，2026-10-09）：VVL 回调 `vulkanDebugCallback`
-   （`rgl/gfx/utils.cppm`）曾把 `pMessage` 直接当 **fmt 格式串**——`RLLogger::log` 里的 `fmt::runtime`
+   （`kdx/gfx/utils.cppm`）曾把 `pMessage` 直接当 **fmt 格式串**——`KDXLogger::log` 里的 `fmt::runtime`
    只绕开编译期检查、运行时照旧解析花括号——而 syncval 的消息体带 `pImageMemoryBarriers[6]: {`
    ⟹ `std::runtime_error("invalid format string")` 直接 terminate（实测崩在**第一条** syncval
    消息：`what(): invalid format string [Vulkan-Validation(0)]`）。**任何含花括号的 VVL 消息都会
@@ -1496,7 +1496,7 @@ FSR 的 velocity 护栏（改前）：转换块把 barrier 的 `newLayout` 与�
    ⚠ 本条**未硬凑单测**：回调体没有可断言的逻辑，能断言的只有「含花括号的消息不炸」，而那要真跑
    VVL 才量得到 ⟹ 验收走上面的端到端判据（还债总账 §3「给写不出断言的东西硬凑测试」）。
 - 读消息原文的**零重建**办法（不改产品代码时用得上）：binary 带 debug_info，
-  `lldb -b -o "breakpoint set --name RGL::vulkanDebugCallback" -o "breakpoint command add -F …"`；参数在
+  `lldb -b -o "breakpoint set --name Knodax::vulkanDebugCallback" -o "breakpoint command add -F …"`；参数在
   `-O2` 下无 DWARF 位置（`frame variable` 为空），按 SysV ABI 从 `$rdx` 读
   `VkDebugUtilsMessengerCallbackDataEXT`（`pMessageIdName` 偏移 24、`pMessage` 40）。
 
@@ -1570,7 +1570,7 @@ FSR 的 velocity 护栏（改前）：转换块把 barrier 的 `newLayout` 与�
 ## 3. 红线与纪律
 
 - **关 = 逐位不变**：TAA 关（沿用 `fdece9d0…`）与 FSR 关各自一条，**必须用基线配置**
-  （`cp configs/*.lua build/rgl/configs/` 之后）。
+  （`cp configs/*.lua build/kdx/configs/` 之后）。
 - **FSR 走 graphics 队列，不用那个闲置的 compute 队列**（债-24 的 compute/transfer 队列与命令池
   全仓零调用，本 phase **明确仍然不用**）。理由：FSR 的输入（scene_hdr / depth / velocity）与输出
   全在 graphics 侧，同队列执行序天然有序（`izb_shadow_impl.cppm:353` 原话），换队列 = 引入跨队列

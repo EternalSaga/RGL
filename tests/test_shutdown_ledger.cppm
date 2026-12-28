@@ -4,7 +4,7 @@ module;
 /**
  * test_shutdown_ledger —— 诊断账注册表（债-140 第四击 ③）的机制面。
  *
- * 被测对象 = `rgl/shutdown_ledger.cppm` 的 `ShutdownLedger`（纯逻辑、零设备 ⟹ 跑在
+ * 被测对象 = `kdx/shutdown_ledger.cppm` 的 `ShutdownLedger`（纯逻辑、零设备 ⟹ 跑在
  * `just test` 子集里）。这个类存在的唯一理由是**读数偏差**：诊断账原先只在 main 的退出
  * 收口打印，而 device lost 时那条路执行不到（收尾 `waitIdle` 抛异常直接跳过），于是
  * "审了 2055 帧零不符"这个数**恰好排除了正在调查的那些轮**——表里 4 个挂的轮次全报 0。
@@ -29,10 +29,10 @@ module;
  */
 export module test_shutdown_ledger;
 
-import rlstd;
+import kdxstd;
 import shutdown_ledger;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /* 三组计数器：reporter 是函数指针，只能写文件作用域的可变状态。
@@ -123,4 +123,4 @@ TEST_CASE("ShutdownLedger 去重标志先于调用置位：reporter 抛了也不
 	CHECK_MESSAGE(throwHits == 1, "置位若在调用之后，抛过一次会重印（变异红线 Ⓑ）");
 }
 
-}  // namespace RGL
+}  // namespace Knodax

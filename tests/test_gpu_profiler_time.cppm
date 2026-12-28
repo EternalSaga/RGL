@@ -3,7 +3,7 @@ module;
 #include <cstdint>  // uint64_t/int64_t 字面量与极值（宏/自由函数不经 BMI 保证传递，GMF 自带）
 
 /**
- * test_gpu_profiler_time —— GPU 时间戳换算口径（rgl/gpu_profiler.cppm 的
+ * test_gpu_profiler_time —— GPU 时间戳换算口径（kdx/gpu_profiler.cppm 的
  * `gpuTicksToNs` / `gpuEpochShiftNs`，债-87 根因回归）。
  *
  * ## 为什么值得钉（债-87：per-pass GPU 读数全灭）
@@ -36,10 +36,10 @@ module;
  */
 export module test_gpu_profiler_time;
 
-import rlstd;
+import kdxstd;
 import gpu_profiler;
 
-namespace RGL {
+namespace Knodax {
 
 namespace {
 
@@ -129,4 +129,4 @@ TEST_CASE("债-87 回归：纪元错乱输入下，时长与绝对定位同时�
 	CHECK(later + gpuEpochShiftNs(calibratedStart, kHostAnchorNs) > anchored);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -1,10 +1,10 @@
 module;
 #include <doctest/doctest.h>
-#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import rlstd 带进来
+#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import kdxstd 带进来
 #include <entt/entt.hpp>     // entt 非模块化（被测模块同款 GMF include）
 
 /**
- * test_frame_hooks —— 帧槽顺序契约（被测 = `rgl/base/frame_hooks.cppm`）。
+ * test_frame_hooks —— 帧槽顺序契约（被测 = `kdx/base/frame_hooks.cppm`）。
  *
  * ## 这个文件守的是哪条承重顺序
  *
@@ -41,18 +41,18 @@ module;
  *   Ⓒ `framePhaseOrder(true, true)` 里删掉可选相的 push（无条件只返回六相）→ 「只 pre」「只 post」
  *      「两槽」三条全红
  *   ⓓ `FrameHooks::hasPreCamera()` 的 `&& static_cast<bool>(preCamera->fn)` 摘掉 → 「槽填了但动作
- *      是空的 = 视同没填」那条红（这条判据本体在 rlbase，`ecs_impl` 调的就是它，不是测试副本）
+ *      是空的 = 视同没填」那条红（这条判据本体在 kdxbase，`ecs_impl` 调的就是它，不是测试副本）
  *   ⓔ `ensureFrameHooks` 的 `find` 早退删掉（改成无条件 `emplace`）→ 「第二次取不覆盖已填的槽」
  *      那条红（entt context 对同类型重复 emplace 会当场 assert，同样红，只是红法不同）
  *   ⓕ `hasPreCamera()` / `hasPostCamera()` 的返回**互换** → 两条 hasXxx 用例各红一条
  */
 export module test_frame_hooks;
 
-import rlstd;
+import kdxstd;
 import frame_time;   // FrameTime（postCamera 钩子新签名）
 import frame_hooks;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 相位 → 标签（**只用于让失败消息可读**；所有判据都比较 `FramePhase` 值本身，
@@ -277,4 +277,4 @@ TEST_CASE("framePhaseOrder 第三槽：postRenderList 只排在 renderlist 之�
 		"postRenderList 没排在 renderlist 之后 —— 时间轴读不到本帧绘制列表");
 }
 
-}  // namespace RGL
+}  // namespace Knodax

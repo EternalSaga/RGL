@@ -35,7 +35,7 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 // ── izb：IZB 消费域判据（mask↔画面寻址一致性；11.3 补账 B）─────────────────
 // CSM 基线截图 vs IZB 门开截图 + izb_mask.ppm（门开跑内 dump 产出）三方对拍：
@@ -69,12 +69,12 @@ int cmdIzb(const std::string& glb, const std::string& camera)
         o.izbDumpFrame = 5;
         makeProfile(projectRoot() + "/build/imgqa_profile_izb_on", o);
         // 删陈旧 ppm（首跑实锤：dump 不生效时旧文件会伪装成"本轮产物"）
-        std::filesystem::remove(std::filesystem::path(projectRoot()) / "build/rgl/izb_mask.ppm");
+        std::filesystem::remove(std::filesystem::path(projectRoot()) / "build/kdx/izb_mask.ppm");
         Engine eng(projectRoot() + "/build/imgqa_profile_izb_on");
         fIzb = captureFrame(eng, it->second, "izb_on");
     }
     // mask PPM（遮挡=黑）→ 8UC1（遮=255）；尺寸必须与截图一致（extent 失配 = 采集错帧）
-    const std::string ppm = projectRoot() + "/build/rgl/izb_mask.ppm";
+    const std::string ppm = projectRoot() + "/build/kdx/izb_mask.ppm";
     cv::Mat gray = cv::imread(ppm, cv::IMREAD_GRAYSCALE);
     if (gray.empty())
         throw std::runtime_error("izb_mask.ppm 不存在/读失败（shadow.lua 的 izb.dump_frame 未生效？）");
@@ -267,4 +267,4 @@ int cmdSwim(const std::string& glb, const std::string& camera, double dx, bool i
     return v.ok ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

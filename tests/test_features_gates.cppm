@@ -9,9 +9,9 @@ module;
  * = 调用违 VUID），而 vkrenderer_impl 只传了 depthClipEnable 单 bit。代码就范后
  * 把双条件钉进真值表，防止再次漂移。
  *
- * features 模块在 rlgfx（import rlvk），但三个被测函数都是**纯函数**（吃
+ * features 模块在 kdxgfx（import kdxvk），但三个被测函数都是**纯函数**（吃
  * OptionalFeatureSupport 值 → bool / vector\<const char*\>），不碰任何 VkDevice
- * ——先例 = test_render_graph import rlvk 类型（"import rlvk 是编译期依赖，
+ * ——先例 = test_render_graph import kdxvk 类型（"import kdxvk 是编译期依赖，
  * 需要 VkDevice 才是运行期依赖"）。
  *
  * ## 变异红线声明（哪个变异让我红）
@@ -45,15 +45,15 @@ module;
  */
 #include <doctest/doctest.h>
 #include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import 带进来
-#include <vulkan/vulkan.h>   // VK_*_EXTENSION_NAME 宏（rlvk 不含宏；features 同款 C 头）
+#include <vulkan/vulkan.h>   // VK_*_EXTENSION_NAME 宏（kdxvk 不含宏；features 同款 C 头）
 
 export module test_features_gates;
 
-import rlstd;
+import kdxstd;
 import features;  // presentTimingSupported / depthClipDynamicSupported / getDeviceExtensions
                   // （export import features_generated → OptionalFeatureSupport 可见）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 扩展名按**值**比较（const char* 的 == 是指针相等，必须经 string_view）。 */
@@ -308,4 +308,4 @@ TEST_CASE("getDeviceExtensions(opt, rtgiWanted)：RT 三扩展整组启用 / 门
 	}
 }
 
-}  // namespace RGL
+}  // namespace Knodax

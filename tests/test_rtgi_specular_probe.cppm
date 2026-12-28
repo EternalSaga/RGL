@@ -8,7 +8,7 @@ module;
 /**
  * test_rtgi_specular_probe —— C2c-0 镜面探针 CPU 侧契约（纯 CPU、零设备）。
  *
- * 被测 = `rgl/gfx/rtgi_bake.cppm` 的 `specularProbeRadius` / `sceneSpecularAtlasLayers` /
+ * 被测 = `kdx/gfx/rtgi_bake.cppm` 的 `specularProbeRadius` / `sceneSpecularAtlasLayers` /
  * `buildSceneSpecularProbes` + `scene_radiance_field_types_generated` 的镜面探针契约常量。
  *
  * ## 为什么单独钉
@@ -29,11 +29,11 @@ module;
  */
 export module test_rtgi_specular_probe;
 
-import rlstd;
+import kdxstd;
 import rtgi_bake;  // 被测：specularProbeRadius / sceneSpecularAtlasLayers / buildSceneSpecularProbes
 import scene_radiance_field_types_generated;  // SceneSpecularProbe / 常量（re-export 自 rtgi_bake，显式再 import 便于读）
 
-using namespace RGL;
+using namespace Knodax;
 
 namespace {
 

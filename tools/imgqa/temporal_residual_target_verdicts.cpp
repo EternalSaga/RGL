@@ -21,7 +21,7 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 // ── 合成靶主路径（现行 7 条判据）的函数边界 ────────────────────────────────────────
 //
@@ -356,4 +356,4 @@ int runTargetResidual(
     return ok ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

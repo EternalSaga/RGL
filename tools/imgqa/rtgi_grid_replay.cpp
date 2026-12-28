@@ -35,7 +35,7 @@
 #include <stdexcept>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 constexpr double kPi = std::numbers::pi_v<double>;
@@ -387,4 +387,4 @@ void rtgiGridReferenceProbe(const double probePos[3], const std::vector<RtgiInst
         }
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

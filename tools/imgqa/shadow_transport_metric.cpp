@@ -18,7 +18,7 @@
 #include <stdexcept>
 #include <utility>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 双线性取 CV_64FC1 的 cov 值。2×2 邻域不全在图内 = false（不夹到边缘：夹 = 把屏外读成边缘值）。
@@ -342,4 +342,4 @@ ShiftCandidate searchWorldShift(const cv::Mat& covA, const cv::Mat& covB, const 
     return best;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

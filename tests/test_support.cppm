@@ -1,6 +1,6 @@
 module;
 #include <doctest/doctest.h>  // doctest 宏声明（实现见 test_main.cppm；GMF 收敛：第三方头）
-#include <glm/glm.hpp>        // glm 值类型（rlstd 不导出 glm；测试 TU 与引擎同形，GMF 直接进）
+#include <glm/glm.hpp>        // glm 值类型（kdxstd 不导出 glm；测试 TU 与引擎同形，GMF 直接进）
 #include <glm/gtc/matrix_transform.hpp>  // 测试内构造 view/proj（与 scene_context 同款入口）
 #include <glm/gtc/matrix_inverse.hpp>   // glm::inverse（反投影 NDC→世界，见 frustumCorners）
 
@@ -19,9 +19,9 @@ module;
 // 这里只放断言函数与采样器。
 export module test_support;
 
-import rlstd;
+import kdxstd;
 
-namespace RGL::testing {
+namespace Knodax::testing {
 
 /**
  * 浮点近似相等断言（相对 + 绝对双阈）。
@@ -185,4 +185,4 @@ export std::vector<glm::vec3> frustumCorners(const glm::mat4& view, const glm::m
 	return out;
 }
 
-}  // namespace RGL::testing
+}  // namespace Knodax::testing

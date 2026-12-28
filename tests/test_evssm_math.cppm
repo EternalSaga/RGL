@@ -4,7 +4,7 @@ module;
 #include <cmath>                  // std::exp/std::log/std::sqrt（自由函数同上）
 #include <algorithm>              // std::clamp/std::max/std::min（同上）
 
-// EVSSM 消费端公式（rgl/shaders/shadow.slang 的 chebyshevUpperBound / evaluateEvssm /
+// EVSSM 消费端公式（kdx/shaders/shadow.slang 的 chebyshevUpperBound / evaluateEvssm /
 // zBlocker 解码 / evssm_moments 的矩编码）的数学契约回归——本文件是这些式的 **C++ 侧
 // 镜像复刻**（同 test_shadow_forward 的先例）：shader 侧公式任何改动必须同步本文件。
 //
@@ -31,11 +31,11 @@ module;
 
 export module test_evssm_math;
 
-import rlstd;
+import kdxstd;
 import test_support;
-import vk_resources;  // kEvssmExponent（唯一权威源；rlgfx 编译期依赖，运行期零设备接触）
+import vk_resources;  // kEvssmExponent（唯一权威源；kdxgfx 编译期依赖，运行期零设备接触）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 using testing::expectNear;
@@ -181,4 +181,4 @@ TEST_CASE("EVSSM: LBR 饱和端点（chebyshevUpperBound 独立契约）") {
 }
 
 }  // namespace
-}  // namespace RGL
+}  // namespace Knodax

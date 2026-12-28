@@ -36,7 +36,7 @@
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 void testTemporalDiff(Checker& c)
 {
@@ -483,7 +483,7 @@ void testLuaEditBlockBoundary(Checker& c)
     // 真交付靶（selftest_shadow「交付配置改了形」同款形状）：消费方 = makeProfile 的
     // envIntensity / aoStrength 覆写门（engine_profile.cpp）。
     // 🔴 2026-11-21 场景默认下沉：这两枚键**不再**写出厂 configs/scene.lua（值搬进
-    //   models/bistro_exterior.rgl.lua 的 `scene` 段当**默认**，规则 → docs/场景配置下沉_plan.md），
+    //   models/bistro_exterior.kdx.lua 的 `scene` 段当**默认**，规则 → docs/场景配置下沉_plan.md），
     //   而门要的语义本来就是"这次运行显式用这个值" ⟹ 调用方改走 `forceValueInTable`
     //   （缺席即插）。本锚因此钉四件事：
     //   ① 前提守卫：出厂文件里这两枚键**确实不在**（若哪天又写回来，"缺席即插"的路径就没跑在
@@ -593,4 +593,4 @@ void testGlbChunkValidation(Checker& c)
         "实得 " + std::to_string(prims.size()) + " 条");
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

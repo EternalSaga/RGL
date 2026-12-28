@@ -39,7 +39,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 cv::Point2d pt(double x, double y)
@@ -169,7 +169,7 @@ void testTransparentGiGuards(Checker& c)
     // ── ④ 前置守卫：缺靶 / 尺寸 / 摆反 / 相交 / 相机，各一条抛 ──────────────────
     {
         const std::filesystem::path models
-            = std::filesystem::path(projectRoot()) / "build/rgl/models";
+            = std::filesystem::path(projectRoot()) / "build/kdx/models";
         c.chk("transparent-gi 前置：缺靶文件即抛（消息给生成命令）",
             throwsStd([&] { requireTransparentGiTargetFiles(models, "transparent_gi_selftest_missing"); }));
         c.chk("transparent-gi 前置：采集尺寸与 manifest 不符即抛",
@@ -224,4 +224,4 @@ void testTransparentGiGuards(Checker& c)
     c.chk("transparent-gi 子命令已进 CLI 注册表", findSubcommand("transparent-gi") != nullptr);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

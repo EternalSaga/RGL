@@ -66,8 +66,8 @@ module;
 
 export module test_render_target_cache;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import vkerror;
 import vk_instance;    // AppContext（headless 引导）
 import vk_device;      // DeviceContext
@@ -76,9 +76,9 @@ import vulkan_window;  // SDLWindow 前置类型（Swapchain 形参，本层传 
 import vk_resources;   // Resources（allocator + descriptor heap + 分用途段领槽）
 import render_target_cache;  // 被测者：RenderTargetCache / RtAttachmentSpec / RtDescriptor
 
-namespace RGL::testing::rtcache {
+namespace Knodax::testing::rtcache {
 
-/** 最小值（modules 坑：rlstd 不导出 <algorithm>，std::ranges::min_element 在测试 TU 里不可见；手写，先例 = Resources::allocSlot）。 */
+/** 最小值（modules 坑：kdxstd 不导出 <algorithm>，std::ranges::min_element 在测试 TU 里不可见；手写，先例 = Resources::allocSlot）。 */
 uint32_t minOf(const std::vector<uint32_t>& v) {
 	uint32_t m = ~uint32_t{0};
 	for (const auto x : v)
@@ -106,8 +106,8 @@ constexpr vk::Extent2D kExtentA{16, 16};
 constexpr vk::Extent2D kExtentB{32, 24};  // 与 A **两轴都不同**（单轴相同会被"只比一轴"蒙过）
 
 /** 一个 per-mip storage 描述符规格（GENERAL，与矩图同形态）。 */
-RGL::RtDescriptorSpec storageItem(uint32_t mip) {
-	return RGL::RtDescriptorSpec{
+Knodax::RtDescriptorSpec storageItem(uint32_t mip) {
+	return Knodax::RtDescriptorSpec{
 		.range = {vk::ImageAspectFlagBits::eColor, mip, 1, 0, 1},
 		.type = vk::DescriptorType::eStorageImage,
 		.layout = vk::ImageLayout::eGeneral,
@@ -116,8 +116,8 @@ RGL::RtDescriptorSpec storageItem(uint32_t mip) {
 }
 
 /** 一个全 mip sampled 描述符规格；slot 有值 = 外部台账预发号。 */
-RGL::RtDescriptorSpec sampledItem(uint32_t mipLevels, std::optional<uint32_t> slot) {
-	return RGL::RtDescriptorSpec{
+Knodax::RtDescriptorSpec sampledItem(uint32_t mipLevels, std::optional<uint32_t> slot) {
+	return Knodax::RtDescriptorSpec{
 		.range = {vk::ImageAspectFlagBits::eColor, 0, mipLevels, 0, 1},
 		.type = vk::DescriptorType::eSampledImage,
 		.layout = vk::ImageLayout::eGeneral,
@@ -129,8 +129,8 @@ RGL::RtDescriptorSpec sampledItem(uint32_t mipLevels, std::optional<uint32_t> sl
  * 多描述符规格：4 个 per-mip storage + 1 个全 mip sampled。
  * 🔴 sampled 刻意放在 **index 1**（不是首项也不是末项）——"取第 0 项"的实现必须红。
  */
-RGL::RtAttachmentSpec multiSpec(std::optional<uint32_t> sampledSlot = std::nullopt) {
-	RGL::RtAttachmentSpec spec{};
+Knodax::RtAttachmentSpec multiSpec(std::optional<uint32_t> sampledSlot = std::nullopt) {
+	Knodax::RtAttachmentSpec spec{};
 	spec.mipLevels = 4;
 	spec.usage = vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled;
 	spec.dedicatedMemory = true;  // 与矩图同档（顺带覆盖这个 flag 的创建路径）
@@ -140,20 +140,20 @@ RGL::RtAttachmentSpec multiSpec(std::optional<uint32_t> sampledSlot = std::nullo
 	return spec;
 }
 
-std::vector<uint32_t> slotsOf(const RGL::RtAttachment& rt) {
+std::vector<uint32_t> slotsOf(const Knodax::RtAttachment& rt) {
 	std::vector<uint32_t> out;
 	for (const auto& d : rt.descriptors)
 		out.push_back(d.heapSlot);
 	return out;
 }
 
-uint32_t takeSlot(RGL::Resources& resources, const char* name) {
-	const auto slot = resources.allocSlot(RGL::SlotSegment::Runtime, name);
+uint32_t takeSlot(Knodax::Resources& resources, const char* name) {
+	const auto slot = resources.allocSlot(Knodax::SlotSegment::Runtime, name);
 	REQUIRE(slot.has_value());
 	return *slot;
 }
 
-}  // namespace RGL::testing::rtcache
+}  // namespace Knodax::testing::rtcache
 
 // ═══════════════════════════════════════════════════════════════════════════
 // 用例
@@ -161,25 +161,25 @@ uint32_t takeSlot(RGL::Resources& resources, const char* name) {
 
 TEST_SUITE("gpu") {
 
-using RGL::testing::rtcache::EngineStack;
-using RGL::testing::rtcache::kExtentA;
-using RGL::testing::rtcache::kExtentB;
-using RGL::testing::rtcache::kFmt;
-using RGL::testing::rtcache::multiSpec;
-using RGL::testing::rtcache::minOf;
-using RGL::testing::rtcache::slotsOf;
-using RGL::testing::rtcache::takeSlot;
+using Knodax::testing::rtcache::EngineStack;
+using Knodax::testing::rtcache::kExtentA;
+using Knodax::testing::rtcache::kExtentB;
+using Knodax::testing::rtcache::kFmt;
+using Knodax::testing::rtcache::multiSpec;
+using Knodax::testing::rtcache::minOf;
+using Knodax::testing::rtcache::slotsOf;
+using Knodax::testing::rtcache::takeSlot;
 
 TEST_CASE("RT 缓存多描述符：逐项独立领号 + 类型对位 + heapSlot 指名 sampled 项") {
 	EngineStack engine;
 	const auto spec = multiSpec();
 	const auto made = engine.cache.ensure("test.multi", kExtentA, kFmt, spec);
 	REQUIRE(made.has_value());
-	RGL::RtAttachment* rt = *made;
+	Knodax::RtAttachment* rt = *made;
 
 	REQUIRE(rt->descriptors.size() == spec.descriptors.size());
 	// ① 逐项：类型 / layout / 子资源范围与规格对位，槽号落在 Runtime 段
-	const auto runtimeBegin = engine.resources.segmentBegin(RGL::SlotSegment::Runtime);
+	const auto runtimeBegin = engine.resources.segmentBegin(Knodax::SlotSegment::Runtime);
 	for (size_t i = 0; i < spec.descriptors.size(); ++i) {
 		INFO("descriptor index " << i);
 		CHECK(rt->descriptors[i].type == spec.descriptors[i].type);
@@ -300,7 +300,7 @@ TEST_CASE("RT 缓存规格漂移：多于一个采样项 / 换描述符规格 �
 	REQUIRE_FALSE(badLayout.has_value());
 
 	// 报错半边：三次失败都**没有**动已有附件（不留下"图已换、描述符没写"的半态）
-	RGL::RtAttachment* rt = engine.cache.find("test.drift");
+	Knodax::RtAttachment* rt = engine.cache.find("test.drift");
 	REQUIRE(rt != nullptr);
 	CHECK(rt->generation == gen);
 	CHECK(rt->extent == extent);
@@ -327,13 +327,13 @@ TEST_CASE("RT 缓存 erase：毁图 + 归还自有槽（allocSlot 最小号复�
 	// 🔴 归还判据：allocSlot **最小号优先**复用 ⟹ 下一个领到的槽就是刚还的自有槽里
 	// 最小的那个；预发号槽**不在**归还集合里（归属没变，还了就是把别人的槽发两次）。
 	const uint32_t smallestOwned = minOf({slots[0], slots[2], slots[3], slots[4]});
-	const auto reused = engine.resources.allocSlot(RGL::SlotSegment::Runtime, "test.erase.reuse");
+	const auto reused = engine.resources.allocSlot(Knodax::SlotSegment::Runtime, "test.erase.reuse");
 	REQUIRE(reused.has_value());
 	CHECK(*reused == smallestOwned);
 	// 预发号槽没被归还的机器证据：再领一次**不会**拿到它（它比 smallestOwned 小或大
 	// 都不重要——重要的是归还集合里没有它）。取规格首项槽做对照：若实现把预发号也还了，
 	// 连续领两次会先领到 preIssued（它更小）或把它混进台账；这里领两次断言都不是它。
-	const auto second = engine.resources.allocSlot(RGL::SlotSegment::Runtime, "test.erase.reuse2");
+	const auto second = engine.resources.allocSlot(Knodax::SlotSegment::Runtime, "test.erase.reuse2");
 	REQUIRE(second.has_value());
 	CHECK(*second != preIssued);
 }
@@ -364,7 +364,7 @@ TEST_CASE("RT 退役窗口：retire 立刻摘活动表；due 前销毁不落账�
 	engine.cache.processRetired(10);
 	CHECK_FALSE(engine.cache.retiredPending("test.retire"));
 	const uint32_t smallestOwned = minOf(slots);
-	const auto reused = engine.resources.allocSlot(RGL::SlotSegment::Runtime, "test.retire.reuse");
+	const auto reused = engine.resources.allocSlot(Knodax::SlotSegment::Runtime, "test.retire.reuse");
 	REQUIRE(reused.has_value());
 	CHECK(*reused == smallestOwned);
 
@@ -403,7 +403,7 @@ TEST_CASE("RT 退役重建继承描述符链：due 前同名 ensure 复用槽号
 	//    同一槽发两次）。到期收割只毁旧图，不还已被继承的槽。
 	engine.cache.processRetired(10);
 	CHECK_FALSE(engine.cache.retiredPending("test.inherit"));
-	const auto probe = engine.resources.allocSlot(RGL::SlotSegment::Runtime, "test.inherit.probe");
+	const auto probe = engine.resources.allocSlot(Knodax::SlotSegment::Runtime, "test.inherit.probe");
 	REQUIRE(probe.has_value());
 	for (const auto s : slotsBefore)
 		CHECK(*probe != s);  // 领到的新号不等于任何继承槽 = 它们没被错误归还
@@ -430,7 +430,7 @@ TEST_CASE("RT 缓存 storageSlot：恰好一个 STORAGE_IMAGE 才指名；0 个 
 	CHECK_FALSE(engine.cache.storageSlot("test.storage.multi").has_value());
 
 	// ── 恰好一个 storage（RTGI 链的真实形态：storageImage=true 自动追加一项）──
-	RGL::RtAttachmentSpec one{};
+	Knodax::RtAttachmentSpec one{};
 	one.storageImage = true;
 	const auto single = engine.cache.ensure("test.storage.one", kExtentA, kFmt, one);
 	REQUIRE(single.has_value());
@@ -438,7 +438,7 @@ TEST_CASE("RT 缓存 storageSlot：恰好一个 STORAGE_IMAGE 才指名；0 个 
 	const auto got = engine.cache.storageSlot("test.storage.one");
 	REQUIRE(got.has_value());
 	CHECK(*got == (*single)->descriptors[0].heapSlot);
-	CHECK(*got >= engine.resources.segmentBegin(RGL::SlotSegment::Runtime));
+	CHECK(*got >= engine.resources.segmentBegin(Knodax::SlotSegment::Runtime));
 	CHECK_FALSE(engine.cache.heapSlot("test.storage.one").has_value());  // 无采样项 → 对称拿不到
 
 	// ── 零个 storage（老入口 = 一个全图采样项，没有 storage）──
@@ -466,7 +466,7 @@ TEST_CASE("场景槽作用域：整批归还 + 最小号复用；freeSlot 过的
 	const uint32_t c = takeSlot(engine.resources, "scene.c");
 	CHECK(engine.resources.sceneOwnedSlotCount() == 3);
 	// freeSlot 归还过的从场景账移除（M11b：不移除 = end 时二次归还）。
-	engine.resources.freeSlot(RGL::SlotSegment::Runtime, b);
+	engine.resources.freeSlot(Knodax::SlotSegment::Runtime, b);
 	CHECK(engine.resources.sceneOwnedSlotCount() == 2);
 
 	// 嵌套：内层结束不归还，外层结束才整批归还。

@@ -10,7 +10,7 @@
 
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::vector<SubcommandSpec> shadowEdgeRulerSpecs()
 {
@@ -30,7 +30,7 @@ std::vector<SubcommandSpec> shadowEdgeRulerSpecs()
                 "没有分歧）；`shadow-caster-survival` 的本影面积存活率被「粗簇轮廓略胖」读"
                 "到 1.0022（比参照还\"好\"）。本命令的真值是算术：靶 `shadow_edge_rig`"
                 "（tools/qa_scenes.py 生成）上，高度 H 的竖直挡板其远侧影边落在世界 u = 板"
-                "远侧面 + |SHADOW_OFF|·H（SHADOW_OFF 由 assets/bistro_exterior.rgl.lua 的 scene.light.direction "
+                "远侧面 + |SHADOW_OFF|·H（SHADOW_OFF 由 assets/bistro_exterior.kdx.lua 的 scene.light.direction "
                 "闭式导出，= (0.6667, −0.6)）。",
                 "读数 = cov 沿世界扫描线的**自身过渡中点**（相对阈值：最大梯度处定过渡区，"
                 "两侧平台中位数得 lit/umbra，阈值 = 两者中点，邻域内线性插值取过零；cov 与 "
@@ -75,7 +75,7 @@ std::vector<SubcommandSpec> shadowEdgeRulerSpecs()
                 "不判）· J3 `shadow-edge-cascade-agreement`（seam / max(两纹素) 的无量纲比值；"
                 "N 的推导两头住注册表。原「误差随 D 单调」退役——本靶上 D 无影响，前提不存在）。",
                 "靶 = 程序化 `models/shadow_edge_rig.glb`（`python3 tools/qa_scenes.py --only "
-                "shadow_edge_rig --out build/rgl/models` + meshlet_pack 出簇产物）。零起伏"
+                "shadow_edge_rig --out build/kdx/models` + meshlet_pack 出簇产物）。零起伏"
                 "平地 + 一排竖直挡板（长边 ⊥ 光的水平行进方向；每板独立 primitive）。机位在"
                 "**下游**低位朝上游看（影边视线不经过自己的板）。测量常量一律从 manifest 的 "
                 "measure 块读，C++ 不重抄几何；级联/texel 由仪器从机位闭式再算一遍并与生成器"
@@ -170,4 +170,4 @@ std::vector<SubcommandSpec> shadowEdgeRebaseSpecs()
     };
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

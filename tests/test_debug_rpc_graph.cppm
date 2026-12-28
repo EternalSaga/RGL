@@ -2,7 +2,7 @@ module;
 /**
  * test_debug_rpc_graph —— /graph 三个只读面的 JSON 投影（纯 CPU，无设备 / 无 registry）
  *
- * 被测 = rgl/frame/debug_rpc_graph.cppm：
+ * 被测 = kdx/frame/debug_rpc_graph.cppm：
  *   ① catalog 只读面投影（6 语义槽 / 能力键 / base 名字）；
  *   ② state 结构齐全且 **state 段递归无 implementation 键**（实现名只在 resolution）；
  *   ③ resolution 的 aa → aa.off / resolved、provenance.unknownCount = 0。
@@ -16,7 +16,7 @@ module;
 #include <nlohmann/json.hpp>  // 协议 JSON（与被测模块同款第三方头）
 export module test_debug_rpc_graph;
 
-import rlstd;
+import kdxstd;
 import render_graph;
 import render_graph_features;
 import render_graph_assembly;
@@ -27,7 +27,7 @@ import debug_rpc;
 import debug_rpc_payload;
 import debug_rpc_graph;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 RgCapability allCapabilities() {
@@ -135,4 +135,4 @@ TEST_CASE("S5a-4 graph RPC：resolution 的 aa 实现与 provenance") {
 	CHECK(body["snapshot"]["stateHash"] == rpcGraphState(service).body["snapshot"]["stateHash"]);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

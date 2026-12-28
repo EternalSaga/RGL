@@ -12,12 +12,12 @@
 // 用法（`just lua-stub` 封装了两步）：
 //   ./build/tools/ffi_contract_dump --dump-contract > /tmp/contract.json
 import physics_script;
-import rlstd;
+import kdxstd;
 
 #include <cstdio>
 
 int main() {
-	const std::string contract = RGL::PhysicsScript::ffiContractJson();
+	const std::string contract = Knodax::PhysicsScript::ffiContractJson();
 	if (contract.empty())
 		return 1;
 	std::fwrite(contract.data(), 1, contract.size(), stdout);

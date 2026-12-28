@@ -2,7 +2,7 @@ module;
 /**
  * test_offgraph_contract —— 图外工作申报面（批次 B1 第一刀 → docs/compute_调研.md §7）
  *
- * 被测 = rgl/offgraph_contract.cppm（rlscene 成员）的**纯数据**部分：建表（锚点 → 相位）、
+ * 被测 = kdx/offgraph_contract.cppm（kdxscene 成员）的**纯数据**部分：建表（锚点 → 相位）、
  * 位置契约（enter）、覆盖对账（checkCoverage）。零 `VkDevice` 调用 ⟹ 进 `just test` 子集。
  *
  * ## 为什么值得测
@@ -74,19 +74,19 @@ module;
  */
 #include <doctest/doctest.h>
 #include <array>             // 帧末门位数组（vector<bool> 构不成 span<const bool>）
-#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import rlstd 带进来
+#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import kdxstd 带进来
 #include <string>
 #include <vector>
 
 export module test_offgraph_contract;
 
-import rlstd;
+import kdxstd;
 import offgraph_contract;
 import render_graph;  // RgPassPlan / RgPassKind（建表的输入）
 import render_graph_features;  // S4a/S4b-1：offGraphWorkDecls(catalog)（目录四项特性申报）
 import vkerror;       // Error（expected 的失败侧）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 造一个 pass 计划（只填锚点会读的三个字段，其余默认）。 */
@@ -973,4 +973,4 @@ TEST_CASE("P3a1/P3a2c2 rtgi.dynamic_tlas 的 writes 在收集结果里可读：s
 	CHECK(it->reads.empty());
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_IO_H
-#define RGL_IMGQA_IO_H
+#ifndef KDX_IMGQA_IO_H
+#define KDX_IMGQA_IO_H
 // imgqa_io —— 文件读写的**唯一口径层**（不属于任何一台仪器，故单独一个 TU）。
 //
 // ## 为什么这是一条缝（判据 = 职责边界，不是"哪个文件有空位"）
@@ -55,7 +55,7 @@
 #include <string_view>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 整份读一个文本文件（**一律以二进制模式打开**：文本模式在 Windows 上会把 `CRLF` 折成 `LF`，
 /// 而这里的返回值常被拿去逐子串对账（键行、回显 needle、花括号配对），换行形态不该由 IO 层决定）。
@@ -87,6 +87,6 @@ namespace RGL::imgqa {
 void writeTextFile(const std::filesystem::path& p, std::string_view text,
     const char* errorPrefix = "写不进文件: ");
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 
 #endif

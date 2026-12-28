@@ -1,11 +1,11 @@
-// engine_proc.cpp —— rgl 子进程生命周期（从 `engine.cpp` 拆出的第六层缝）。
+// engine_proc.cpp —— kdx 子进程生命周期（从 `engine.cpp` 拆出的第六层缝）。
 //
 // 拆的判据 = 会话层与进程层的寿命不同：`engine.cpp` 管 HTTP/JSON/超时/重试，本层只管
 // 「起进程 / 收尸 / 读退出码」。触发点 = Windows 支持并进来后 engine.cpp 到 541 代码行
 // 顶到工具侧 500 上限；但真正的收益是 `_WIN32` 从此只剩这一个落点——会话侧两平台共用。
 #include "engine_proc.h"
 
-#include "imgqa.h"  // buildRglDir
+#include "imgqa.h"  // buildKdxDir
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -20,14 +20,14 @@
 #include <stdexcept>
 #include <string>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::string engineBinaryPath()
 {
 #ifdef _WIN32
-    return buildRglDir() + "/rgl.exe";
+    return buildKdxDir() + "/kdx.exe";
 #else
-    return buildRglDir() + "/rgl";
+    return buildKdxDir() + "/kdx";
 #endif
 }
 
@@ -86,17 +86,17 @@ std::string signalText(int st) { return std::to_string(WIFSIGNALED(st) ? WTERMSI
 #endif
 
 #ifdef _WIN32
-/// Windows 子进程：CreateProcess 接 logPath 做 stdout/stderr，cwd = build/rgl，
-/// RGL_CONFIG_DIR 临时写进父进程环境块（子进程继承），返回后恢复。fork+exec 在
+/// Windows 子进程：CreateProcess 接 logPath 做 stdout/stderr，cwd = build/kdx，
+/// KDX_CONFIG_DIR 临时写进父进程环境块（子进程继承），返回后恢复。fork+exec 在
 /// Windows 没有等价语义，故单列一档；失败一律抛，不让"会话没起来"伪装成 RPC 超时。
 ProcId spawnEngine(const std::string& bin, const std::string& logPath,
     const std::string& profileDir)
 {
     char prev[4096]{};
-    const DWORD n = ::GetEnvironmentVariableA("RGL_CONFIG_DIR", prev, sizeof prev);
+    const DWORD n = ::GetEnvironmentVariableA("KDX_CONFIG_DIR", prev, sizeof prev);
     const bool hadPrev = n > 0 && n < sizeof prev;
     const std::string oldValue = hadPrev ? std::string(prev, n) : std::string{};
-    ::SetEnvironmentVariableA("RGL_CONFIG_DIR", profileDir.c_str());
+    ::SetEnvironmentVariableA("KDX_CONFIG_DIR", profileDir.c_str());
 
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
     HANDLE log = ::CreateFileA(logPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa,
@@ -110,14 +110,14 @@ ProcId spawnEngine(const std::string& bin, const std::string& logPath,
     PROCESS_INFORMATION pi{};
     std::string cmd = "\"" + bin + "\"";
     const BOOL ok = ::CreateProcessA(nullptr, cmd.data(), nullptr, &sa, TRUE, 0, nullptr,
-        buildRglDir().c_str(), &si, &pi);
+        buildKdxDir().c_str(), &si, &pi);
     const DWORD err = ok ? 0 : ::GetLastError();
     if (log != INVALID_HANDLE_VALUE)
         ::CloseHandle(log);
     if (hadPrev)
-        ::SetEnvironmentVariableA("RGL_CONFIG_DIR", oldValue.c_str());
+        ::SetEnvironmentVariableA("KDX_CONFIG_DIR", oldValue.c_str());
     else
-        ::SetEnvironmentVariableA("RGL_CONFIG_DIR", nullptr);
+        ::SetEnvironmentVariableA("KDX_CONFIG_DIR", nullptr);
     if (!ok)
         throw std::runtime_error("CreateProcess 引擎失败（GetLastError="
             + std::to_string(err) + "）");
@@ -130,13 +130,13 @@ ProcId spawnEngine(const std::string& bin, const std::string& logPath,
 void execEngineChild(const std::string& bin, const std::string& logPath,
     const std::string& profileDir)
 {
-    if (::chdir(buildRglDir().c_str()) != 0)
+    if (::chdir(buildKdxDir().c_str()) != 0)
         _exit(120);
     if (freopen(logPath.c_str(), "wb", stdout) == nullptr)
         _exit(121);
     dup2(fileno(stdout), fileno(stderr));
-    setenv("RGL_CONFIG_DIR", profileDir.c_str(), 1);
-    execl(bin.c_str(), "rgl", static_cast<char*>(nullptr));
+    setenv("KDX_CONFIG_DIR", profileDir.c_str(), 1);
+    execl(bin.c_str(), "kdx", static_cast<char*>(nullptr));
     _exit(127);
 }
 
@@ -153,4 +153,4 @@ ProcId spawnEngine(const std::string& bin, const std::string& logPath,
 }
 #endif
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -15,7 +15,7 @@
 #include <stdexcept>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 std::vector<GlbPrim> samplePrims()
@@ -248,4 +248,4 @@ void testMaterialMask(Checker& c)
     sceneChecks(c);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -31,7 +31,7 @@
 #include <nlohmann/json.hpp>
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
@@ -300,7 +300,7 @@ int runMotionNoise(const std::string& configDirArg, double amplitude, int period
     validateMotionNoiseOpts(amplitude, period, cycles);
     const std::string configDir = pathUnderProjectRoot(configDirArg);
     const MotionNoiseFocusBox focus = parseFocusBox(focusBoxText);
-    const fs::path outRoot = prepareMotionNoiseOutRoot(buildRglDir());
+    const fs::path outRoot = prepareMotionNoiseOutRoot(buildKdxDir());
 
     const std::string profileDir = projectRoot() + "/build/imgqa_motion_noise";
     std::error_code ec;
@@ -345,4 +345,4 @@ int cmdMotionNoise(const std::string& configDir, double amplitude, int period, i
     }
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

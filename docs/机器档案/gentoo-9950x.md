@@ -13,7 +13,7 @@
 | CPU | AMD Ryzen 9 9950X（16C/32T） |
 | 内存 | 61 GiB |
 | 编译器 / 构建 | clang 22.1.8 · CMake 4.3.4 · Ninja 1.13.2 · Release |
-| 构建目录 | `build/`（配置在仓库根，CWD = `build/rgl/`） |
+| 构建目录 | `build/`（配置在仓库根，CWD = `build/kdx/`） |
 
 ## 三块 GPU
 
@@ -31,7 +31,7 @@
 
 ## 默认设备选择（`just run`）
 
-`pickPhysicalDevice` 打分式（`rgl/gfx/utils.cppm`）：
+`pickPhysicalDevice` 打分式（`kdx/gfx/utils.cppm`）：
 `coreCount×1000 + 显存GiB×10 + 类型分（dGPU +500 / iGPU +200）`，取最高。
 
 按本机实测值算：
@@ -53,14 +53,14 @@ NVIDIA 卡）都可能翻盘。**别把「默认是 5090」当常量**；每次�
 | 配方 | 实际设备 | 关键 env |
 |---|---|---|
 | `just run` / `just smoke` / `just shot` | 打分选中的（今天 = 5090） | 无（全 ICD 可见） |
-| `just run-dgpu` | RTX 5090 | `VK_DRIVER_FILES=<nvidia_icd>` + `__NV_PRIME_RENDER_OFFLOAD=1` + `__NV_PRIME_RENDER_OFFLOAD_PROVIDER=${RGL_DGPU_PROVIDER:-3}` + `__GLX_VENDOR_LIBRARY_NAME=zink` + `__VK_LAYER_NV_optimus=NVIDIA_only` |
+| `just run-dgpu` | RTX 5090 | `VK_DRIVER_FILES=<nvidia_icd>` + `__NV_PRIME_RENDER_OFFLOAD=1` + `__NV_PRIME_RENDER_OFFLOAD_PROVIDER=${KDX_DGPU_PROVIDER:-3}` + `__GLX_VENDOR_LIBRARY_NAME=zink` + `__VK_LAYER_NV_optimus=NVIDIA_only` |
 | `just run-igpu` | Raphael iGPU | `VK_DRIVER_FILES=<radeon_icd>` |
 | `just run-intel` | Arc Pro B50 | `VK_DRIVER_FILES=<intel_icd>` |
 
 - `run-dgpu` 的 prime env 是给 **Wayland/XWayland 合成路径**用的；`VK_DRIVER_FILES` 已经让它
   只看见 NVIDIA，`__NV_PRIME_RENDER_OFFLOAD_PROVIDER` 的默认值 3 是本机沿用，不是跨机契约。
 - `just smoke` / `just shot` 若走 headless，见下一节：NVIDIA 上今天还跑不了。
-- **跑前查残留**：`pgrep -ax rgl`。`tools/smoke.py` 看到任何 `rgl` 在跑会直接 FAIL（防并行
+- **跑前查残留**：`pgrep -ax kdx`。`tools/smoke.py` 看到任何 `kdx` 在跑会直接 FAIL（防并行
   污染）；窗口模式的旧进程也会挡住它。
 
 ## Headless（离屏）能力矩阵

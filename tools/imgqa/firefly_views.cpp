@@ -13,7 +13,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 cv::Mat decodeRgba8(const ReadbackLayer& layer, const char* wantFormat)
@@ -200,4 +200,4 @@ FireflyViews buildFireflyViews(const std::string& dir, const FrameManifest& man,
     return v;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

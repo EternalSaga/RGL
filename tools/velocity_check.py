@@ -38,7 +38,7 @@ import regress  # noqa: E402  RPC / 等帧 / 等端口（stdlib-only 采集层�
 import smoke  # noqa: E402  配置 staging / 引擎可执行名
 
 ROOT = smoke.ROOT
-BUILD_RGL = smoke.BUILD_RGL
+BUILD_KDX = smoke.BUILD_KDX
 IMGQA = ROOT / "build/tools/imgqa/imgqa"
 SCENE = "velocity_rigid_up"
 FRAME = 64
@@ -46,7 +46,7 @@ SIZE = (1280, 720)
 MASK_ID = 2          # proc_sphere 是 entities[1] ⟹ object_id = index+1 = 2
 ENVELOPE_PX = 0.98   # 出处见模块 docstring / docs/在飞帧_plan.md §4.2.4
 PORT_FIRST = 8981   # 专用端口段起点；TIME_WAIT 会让固定口短时不可绑，向上找一对空闲口
-SCRATCH = BUILD_RGL / ".velocity_check"
+SCRATCH = BUILD_KDX / ".velocity_check"
 ORACLES = re.compile(
     # T1b-1：日志字段从 frame= 改成 step=（步号是动画/灯/刚体激励的唯一自变量；
     # QA deterministic 档 1 步/帧，故 FRAME=64 仍对应 step=64）。
@@ -73,8 +73,8 @@ def ports_free_or_die() -> tuple[int, int]:
     固定口在连跑两次时会撞上一次自己的 TIME_WAIT（引擎 listener 没置 SO_REUSEADDR），
     所以「专用端口」是**段**不是死数；向上挪一个口比等 60s 的 TIME_WAIT 更可靠。
     """
-    if subprocess.run(["pgrep", "-cx", "rgl"], capture_output=True, text=True).stdout.strip() != "0":
-        raise CheckFail("已有 rgl 进程在跑（pgrep -cx rgl ≠ 0）；本工具只按自己 Popen 的 PID 收尸")
+    if subprocess.run(["pgrep", "-cx", "kdx"], capture_output=True, text=True).stdout.strip() != "0":
+        raise CheckFail("已有 kdx 进程在跑（pgrep -cx kdx ≠ 0）；本工具只按自己 Popen 的 PID 收尸")
     for base in range(PORT_FIRST, PORT_FIRST + 20):
         if port_bindable(base) and port_bindable(base + 100):
             return base, base + 100
@@ -100,12 +100,12 @@ def stage(port: int) -> Path:
 
 
 def start_engine(cfgdir: Path, port: int, logname: str) -> tuple[subprocess.Popen, object]:
-    log = (BUILD_RGL / logname).open("w", encoding="utf-8", errors="replace")
-    env = dict(os.environ, RGL_CONFIG_DIR=str(cfgdir))
-    proc = subprocess.Popen([f"./{smoke.EXE_NAME}"], cwd=BUILD_RGL, env=env,
+    log = (BUILD_KDX / logname).open("w", encoding="utf-8", errors="replace")
+    env = dict(os.environ, KDX_CONFIG_DIR=str(cfgdir))
+    proc = subprocess.Popen([f"./{smoke.EXE_NAME}"], cwd=BUILD_KDX, env=env,
                             stdout=log, stderr=subprocess.STDOUT)
     try:
-        regress._wait_rpc(port, proc, 120, log_hint=str(BUILD_RGL / logname))
+        regress._wait_rpc(port, proc, 120, log_hint=str(BUILD_KDX / logname))
     except Exception:
         log.close()
         if proc.poll() is None:
@@ -131,12 +131,12 @@ def stop_engine(proc: subprocess.Popen, log, port: int) -> None:
 
 def resolve_file(value: str) -> Path:
     p = Path(value)
-    return p if p.is_absolute() else BUILD_RGL / p
+    return p if p.is_absolute() else BUILD_KDX / p
 
 
 def oracle_vy() -> tuple[float, str]:
     """同帧 MOVED_ORACLE 的闭式 vy（期望值独立于被测附件）。"""
-    text = (BUILD_RGL / "velocity_check_engine.log").read_text(encoding="utf-8", errors="replace")
+    text = (BUILD_KDX / "velocity_check_engine.log").read_text(encoding="utf-8", errors="replace")
     hit = None
     for m in ORACLES.finditer(text):
         if int(m.group(1)) == FRAME and int(m.group(2)) == 1:
@@ -151,7 +151,7 @@ def oracle_vy() -> tuple[float, str]:
 
 def main() -> int:
     try:
-        if not (BUILD_RGL / smoke.EXE_NAME).is_file() or not IMGQA.is_file():
+        if not (BUILD_KDX / smoke.EXE_NAME).is_file() or not IMGQA.is_file():
             raise CheckFail("引擎或 imgqa 不在场；先 `just build && just tools-build`（BUILD_RC 必须 = 0）")
         port, id_port = ports_free_or_die()
         if SCRATCH.exists():

@@ -19,8 +19,8 @@
      1/4 个像素」——两者都是 ~100 % 逐位不同。所以同时给平均通道差、>32 LSB 面积、以及
      **配准无关的锐度**（天穹区梯度能量：糊了就是低，不需要跟任何一张图比）。
 
-用法：python3 tools/shadow_edge_regions.py [--root build/rgl] [--selftest]
-只读 build/rgl/screenshots/imgqa_shadow_edge_rebase_*.png 与 build/rgl/models/*.manifest.json；
+用法：python3 tools/shadow_edge_regions.py [--root build/kdx] [--selftest]
+只读 build/kdx/screenshots/imgqa_shadow_edge_rebase_*.png 与 build/kdx/models/*.manifest.json；
 零写入、零依赖（stdlib）、不启引擎。
 """
 from __future__ import annotations
@@ -571,7 +571,7 @@ def _f32(x: float) -> float:
 def fps_pose_displacement(man_base, man_far):
     """闭式预测：出厂 fps 机位在 1e6 处被 float32 收窄后，画面要平移多少像素。
 
-    代码事实（rgl/camera_config_impl.cppm::readCameraPlacement，configs/camera.lua 出厂
+    代码事实（kdx/camera_config_impl.cppm::readCameraPlacement，configs/camera.lua 出厂
     `mode = "fps"`）：朝向由
         glm::vec3 fwd = glm::vec3(camera.target) - glm::vec3(camera.position);
         pitch = asin(fwd.y/|fwd|);  yaw = atan2(-fwd.x, -fwd.z);
@@ -1083,7 +1083,7 @@ def selftest() -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="把逐位不同像素按内容类别拆开（只读诊断）")
-    ap.add_argument("--root", default="build/rgl", help="构建产物根（默认 build/rgl）")
+    ap.add_argument("--root", default="build/kdx", help="构建产物根（默认 build/kdx）")
     ap.add_argument("--selftest", action="store_true", help="只跑闭式输入自检（不读引擎产物）")
     a = ap.parse_args()
     return selftest() if a.selftest else run(a.root)

@@ -39,7 +39,7 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 constexpr int kSize[2] = { 1280, 720 };
@@ -47,8 +47,8 @@ constexpr float kFovDeg = 45.0f;
 constexpr double kTaaFeedback = 0.12;     ///< 交付默认（configs 未写 taa 段 ⟹ 引擎结构体默认）
 constexpr int kWarm = 16;                 ///< 一个抖动周期（历史先动起来）
 
-/// `taa.feedback` 滑杆 label（真相源 = `rgl/generated/param_semantics_generated.cppm`；
-/// imgqa 不链 rgl，同值重抄，先例 = temporal_motion.cpp 的 kTaaFeedbackLabel）。
+/// `taa.feedback` 滑杆 label（真相源 = `kdx/generated/param_semantics_generated.cppm`；
+/// imgqa 不链 kdx，同值重抄，先例 = temporal_motion.cpp 的 kTaaFeedbackLabel）。
 constexpr const char* kTaaFeedbackLabel = "TAA 记忆 taa.feedback";
 
 /// aa_target 白板左边缘的参考机位：把**边缘本身**钉到主点（不是白板中心）。
@@ -643,4 +643,4 @@ int cmdTemporalFlicker(const std::string& target, double sweepPxPerFrame, int fr
     return 0;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

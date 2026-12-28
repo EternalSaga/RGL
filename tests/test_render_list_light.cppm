@@ -19,14 +19,14 @@ module;
 
 export module test_render_list_light;
 
-import rlstd;
+import kdxstd;
 import test_support;
 import render_list;            // fillLightData
 import frame_draw_list;        // FrameDrawList / SceneFrameData
 import scene_context;          // Light
 import lights_types_generated; // GpuLight / kGpuLightStride
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 using testing::expectNear;
@@ -479,4 +479,4 @@ TEST_CASE("fillLightData：VfxFlashLights 追加为额外点光（相对原点/�
 	CHECK(flashList.sceneData.lightArray[0].color.x == doctest::Approx(4.0f));
 }
 
-}  // namespace RGL
+}  // namespace Knodax

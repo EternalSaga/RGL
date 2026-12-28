@@ -459,7 +459,7 @@ SSIM 恒 1.0（同构建地板也是 0 像素差异），钳位自检两侧一�
 
 1. ~~**逐像素的 hitDist 归一化对账做不了**：`smc` 吃 roughness，而 `metalrough` 不在读回白名单里。~~
    **已关闭**（2026-11-18 P4 预飞行）：`gbuffer_metalrough` / `gbuffer_albedo` 与 `_spec` 那三枚
-   一起进了白名单（枚数不抄，唯一名单 = `rgl/base/raw_image.cppm` 那个数组）。
+   一起进了白名单（枚数不抄，唯一名单 = `kdx/base/raw_image.cppm` 那个数组）。
    ⚠ 8-bit 的 G-buffer 两枚**不能**走原来那档 log2 拉伸（`v` 已经是量化到 [0,1] 的字节），
    PNG 映射因此改成三档、由 `raw_image::rawReadbackPngMapping` 显式声明 —— 第一版把"白名单外"
    当成"落到数据档"，固定三项里的 `ao`（`r8_unorm`）当场被送进数据观察档，实机 `/readback` 500
@@ -751,7 +751,7 @@ remod 关掉反向区动得比目标区多（墙 −61.6%、木 −79.4% vs 干�
 显式置 0，"掠射天空镜像 = 油亮湿感"），ReSTIR 又把这份高光加了回来 ⟹ **一个光瓣只留一个估计器**：
 交付臂 GI 只出漫反射，镜面由 IBL 提供（SSR 打开后由 IBL+SSR 提供）。
 
-**实现**：`rgl/shaders/rtgi_denoise_unpack.comp.slang` 的 `splitTail != 0` 支只合成
+**实现**：`kdx/shaders/rtgi_denoise_unpack.comp.slang` 的 `splitTail != 0` 支只合成
 `diffuseDemod · diffuseScale`，镜面项不参与；`splitTail == 0` 支逐字不动。
 
 **读数**：dry_mid mean **−13.99%** / hp5 **+24.37%** / 块 std **+8.43%**（与归因批 P2 行 36 格全等，

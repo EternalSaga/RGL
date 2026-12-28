@@ -56,7 +56,7 @@
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 namespace {
 
@@ -620,4 +620,4 @@ void testDeliveryEntitiesGate(Checker& c)
     writeSelftestText(base + "/scene.lua", sceneLua);  // 还原（后续用例/复用同一基底时不留脏）
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

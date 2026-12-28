@@ -70,11 +70,11 @@
 
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 namespace {
 
-// ── 靶机位（与 rgl/aa_target.cppm 头注释的推荐机位同源）───────────────────────
+// ── 靶机位（与 kdx/aa_target.cppm 头注释的推荐机位同源）───────────────────────
 constexpr double kFovDeg = 45.0;
 constexpr int kSize[2] = {1280, 720};
 constexpr std::array<double, 3> kCamPos{0.0, 0.0, 2.0};
@@ -358,4 +358,4 @@ int cmdTemporal(int pairs, int warm, bool baseSpace)
     const bool ok = std::ranges::all_of(vs, [](const Verdict& v) { return v.ok; });
     return ok ? 0 : 1;
 }
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

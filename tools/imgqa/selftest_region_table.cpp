@@ -60,7 +60,7 @@
 
 import raw_image;  // kRawReadbackOptionalAttachments（引擎落盘侧认识的 debug 附件白名单）
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 表结构 fixture：64×64 全分辨率。区域 1 = 上半 32 行；区域 2 = 行 40–41 × 列 4–5（4 个像素，
@@ -322,7 +322,7 @@ void checkLadderAndArgs(Checker& c)
         [&] {
             for (const auto& tier : ladder) {
                 const std::string_view name(tier.name);
-                const auto& whitelist = RGL::kRawReadbackOptionalAttachments;
+                const auto& whitelist = Knodax::kRawReadbackOptionalAttachments;
                 if (std::find(whitelist.begin(), whitelist.end(), name) == whitelist.end())
                     return false;
             }
@@ -338,7 +338,7 @@ void checkLadderAndArgs(Checker& c)
     c.chk("登记表：每一档的名字都在引擎落盘侧 debug 白名单里（否则 /readback 直接 400，表永远出不来）",
         [&] {
             for (const auto& spec : reg) {
-                const auto& whitelist = RGL::kRawReadbackOptionalAttachments;
+                const auto& whitelist = Knodax::kRawReadbackOptionalAttachments;
                 if (std::find(whitelist.begin(), whitelist.end(), spec.name) == whitelist.end())
                     return false;
             }
@@ -367,7 +367,7 @@ void checkLadderAndArgs(Checker& c)
     // 的数（火点阈值 1/2/4/16），而它存的是米制距离（`.x` = m）——16 m 不是火点。给它出一列
     // 假数比不给它出列更坏，所以它只走「采集 + 单通道统计」那条路（`rawViewFieldStats`）。
     c.chk("`rtgi_hitdist` 在白名单里，但**不在**阶梯登记表里（不给距离场出辐亮度语义的假表）",
-        RGL::isRawReadbackOptionalAttachment("rtgi_hitdist")
+        Knodax::isRawReadbackOptionalAttachment("rtgi_hitdist")
             && std::find_if(reg.begin(), reg.end(), [](const TierSpec& x) {
                    return x.name == "rtgi_hitdist";
                })
@@ -444,4 +444,4 @@ void checkRegionTableAll(Checker& c)
     checkLadderAndArgs(c);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

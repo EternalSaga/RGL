@@ -2,7 +2,7 @@ module;
 /**
  * test_render_graph_editor_service —— S5a 第二刀：只读面 + 队列 + trial（纯 CPU，无设备）
  *
- * 被测 = rgl/scene/render_graph_editor_service.cppm + :impl：
+ * 被测 = kdx/scene/render_graph_editor_service.cppm + :impl：
  *   ① 构造时 baseline = assembleGraph 的启动形态，state() 不含实现 id；
  *   ② trial 只试算：diff 出现 taa/taa_commit/taa_out，committed 状态与解析不变；
  *   ③ 拒绝面：未知槽/未知特性不改 hash、revision、pending，diff 空；
@@ -13,7 +13,7 @@ module;
 #include <doctest/doctest.h>
 export module test_render_graph_editor_service;
 
-import rlstd;
+import kdxstd;
 import render_graph;
 import render_graph_features;
 import render_graph_assembly;
@@ -21,7 +21,7 @@ import render_graph_editor_service;
 import runtime_config;
 import shadow_config;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 RgCapability allCapabilities() {
@@ -470,4 +470,4 @@ TEST_CASE("S5b 影子档：默认 csm → soft 成功，very_soft 缺 evssmModul
 	CHECK(verySoft.refusal.anchor == "evssmModule");
 }
 
-}  // namespace RGL
+}  // namespace Knodax

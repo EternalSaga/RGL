@@ -22,7 +22,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::string transparentGiFixed4(double v)
 {
@@ -50,7 +50,7 @@ void pushTransparentGiConsumedVerdict(std::vector<Verdict>& vs, double paneBlend
     if (!ok)
         obs += "\n  归因：比值贴近 1−alpha ⟹ 透明板的漫反射没有来自 GI（旧形态或 "
                "`color += rtgiDiffuse(...)` 没接进 transparent.frag）；先查 "
-               "`rgl/shaders/transparent.frag.slang` 的 `rtgiGridReady()` / `rtgiDiffuse()` "
+               "`kdx/shaders/transparent.frag.slang` 的 `rtgiGridReady()` / `rtgiDiffuse()` "
                "调用点与 `shadeAmbient(..., diffuseWeight)` 的那一枚权重";
     vs.push_back(verdictFor("transparent-gi-consumed", ok, std::move(obs)));
 }
@@ -93,4 +93,4 @@ void pushTransparentGiOpaqueVerdict(std::vector<Verdict>& vs, double paneOpaque,
     vs.push_back(verdictFor("transparent-gi-opaque-twin", ok, std::move(obs)));
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -22,7 +22,7 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 // ═══════════════════════════════════════════ 纯度量层（selftest 直接打得到）
 
@@ -381,4 +381,4 @@ ResidualStat phaseSwingStat(const std::vector<Frame>& shots, const cv::Mat& mask
     return s;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

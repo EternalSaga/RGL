@@ -35,7 +35,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// -h 里 summary 的起始列（与原 -h 对齐：短 synopsis 补空格到这一列，长的空两格）。
@@ -279,4 +279,4 @@ int cmdArgs(const std::vector<std::string>& argv)
     return 0;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

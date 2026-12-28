@@ -2,12 +2,12 @@ module;
 #include <doctest/doctest.h>
 export module test_control_registry;
 
-import rlstd;
+import kdxstd;
 import control_dispatch;
 import controller_registry;
 
 /**
- * 控制器清单与校验契约（被测 = rgl/base/controller_registry.cppm + _impl.cppm，纯 CPU 零设备）。
+ * 控制器清单与校验契约（被测 = kdx/base/controller_registry.cppm + _impl.cppm，纯 CPU 零设备）。
  *
  * 设计稿 = docs/控制入口与编辑器协议_设计.md §3.1/§3.2：清单是**声明**，不是调度器；
  * Legacy 是统一兜底桶（无正式模式、必须写 legacyReason、不参与正式域承诺）。
@@ -30,7 +30,7 @@ import controller_registry;
  *  V15 native.follow_camera 的 inputs 加 look_y/orbit      → 固定高度/不抢键用例红
  */
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 constexpr std::array<ControlMode, 1> kEditorMode{ControlMode::Editor};
@@ -296,4 +296,4 @@ TEST_CASE("controller_registry：合成坏表逐项被抓（每条只改一处�
 	}
 }
 
-}  // namespace RGL
+}  // namespace Knodax

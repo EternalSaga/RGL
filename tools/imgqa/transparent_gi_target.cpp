@@ -32,7 +32,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
@@ -76,7 +76,7 @@ void requireTransparentGiTargetFiles(const fs::path& dir, const std::string& ste
 {
     const fs::path glb = dir / (stem + ".glb");
     const fs::path manifestPath = dir / (stem + ".manifest.json");
-    const std::string gen = "python3 tools/qa_scenes.py --out build/rgl/models --only " + stem;
+    const std::string gen = "python3 tools/qa_scenes.py --out build/kdx/models --only " + stem;
     if (!fs::exists(glb))
         throw std::runtime_error("靶不存在: " + glb.string() + "\n  生成：" + gen
             + "（缺靶必须 FAIL，不许 SKIP）");
@@ -88,7 +88,7 @@ void requireTransparentGiTargetFiles(const fs::path& dir, const std::string& ste
 
 TransparentGiTarget loadTransparentGiTarget()
 {
-    const fs::path dir = fs::path(projectRoot()) / "build/rgl/models";
+    const fs::path dir = fs::path(projectRoot()) / "build/kdx/models";
     const std::string stem = kTransparentGiGlbStem;
     requireTransparentGiTargetFiles(dir, stem);
     const fs::path manifestPath = dir / (stem + ".manifest.json");
@@ -244,4 +244,4 @@ void requireTransparentGiCameraAgreement(const Engine::Camera& manifest,
             "camera.lua 与 tools/qa_scenes.py 的 TG_CAM");
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

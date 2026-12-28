@@ -5,7 +5,7 @@ module;
 #include <limits>
 
 /**
- * test_uv_handedness -- `rgl/base/uv_handedness.cppm` 的闭式判据（纯 CPU，零设备，`just test` 就跑）
+ * test_uv_handedness -- `kdx/base/uv_handedness.cppm` 的闭式判据（纯 CPU，零设备，`just test` 就跑）
  *
  * ## 全仓唯一一份「对拍公式」的判据（债-163 收口后的结构）
  *
@@ -32,11 +32,11 @@ module;
  */
 export module test_uv_handedness;
 
-import rlstd;
+import kdxstd;
 import uv_handedness;  // 被测（全仓唯一实现）
 import test_support;   // Lcg（确定性采样器，种子写死）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** UV 三角形行列式（double 域；本文件的独立期望值出处）。 */
@@ -106,4 +106,4 @@ TEST_CASE("随机 UV 三元组与独立手算逐条一致（Lcg 种子 20261222�
 
 TEST_SUITE_END();
 
-}  // namespace RGL
+}  // namespace Knodax

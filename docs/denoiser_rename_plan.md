@@ -4,14 +4,14 @@
 > 执行时点 = ReSTIR/DI ops 化 T3 收口之后、Lua 计划之前；与行为改动分开。
 > 触发：用户指出这条链不是 NVIDIA NRD，而是净室重写的自研尾；实现里到处叫 `nrd`
 > 既误导，也会让人以为我们在蹭/冒充厂商产品。
-> 相关指针：`docs/denoiser_completion_plan.md` 顶部术语、`docs/restir_cleanroom_plan.md`、
-> skill `rgl-copy-homework`。
+> 相关指针：`docs/denoiser_completion_plan.md` 顶部术语、`git:docs/restir_cleanroom_plan.md`、
+> skill `kdx-copy-homework`。
 
 ## 0. 先对齐事实
 
-- 本仓的去噪尾是**自己写的**：`rgl/frame/rtgi_nrd*.cppm` + `rgl/shaders/rtgi_nrd_*.slang`，
+- 本仓的去噪尾是**自己写的**：`kdx/frame/rtgi_nrd*.cppm` + `kdx/shaders/rtgi_nrd_*.slang`，
   没有一行 NVIDIA 代码。
-- NVIDIA vendor 路径（原 `rtgi.nrd_external` + `RGL_NRD`）已于 **2026-11-20 用户拍板全删**；
+- NVIDIA vendor 路径（原 `rtgi.nrd_external` + `KDX_NRD`）已于 **2026-11-20 用户拍板全删**；
   `third_party/` 下没有 nrd 目录，`git submodule status` 里也没有 nrd。
 - `docs/denoiser_completion_plan.md` 已经写明“不是 NVIDIA NRD”；这次改名是把**代码/配置/
   用户可见名字**也统一到同一口径，不是改变算法或历史。
@@ -25,16 +25,16 @@
 | pass / attachment / state 名 | `rtgi_nrd_pack` / `rtgi_nrd_temporal` / `rtgi_nrd_unpack` / `rtgi_nrd_radiance` … | `rtgi_denoise_pack` / `rtgi_denoise_temporal` / `rtgi_denoise_unpack` / `rtgi_denoise_radiance` … |
 | 特性 id | `rtgi.nrd_shape` / `rtgi.nrd_split_tail` | `rtgi.denoise_shape` / `rtgi.denoise_split_tail` |
 | 配置键 | `rtgi.nrd_shape` / `rtgi.nrd_split_tail` | `rtgi.denoise_shape` / `rtgi.denoise_split_tail` |
-| 源文件 | `rgl/frame/rtgi_nrd*.cppm` | `rgl/frame/rtgi_denoise*.cppm` |
-| shader 文件 | `rgl/shaders/rtgi_nrd_*.slang` | `rgl/shaders/rtgi_denoise_*.slang` |
+| 源文件 | `kdx/frame/rtgi_nrd*.cppm` | `kdx/frame/rtgi_denoise*.cppm` |
+| shader 文件 | `kdx/shaders/rtgi_nrd_*.slang` | `kdx/shaders/rtgi_denoise_*.slang` |
 | 项目侧文档 | 原名 nrd_shape_plan.md | `docs/denoise_shape_plan.md`（R4 已落地） |
-| 生成物 | `rgl/generated/*` 里的 `rtgi_nrd_*` 名字 | 由 `just reflect` 重生成，不手改 |
+| 生成物 | `kdx/generated/*` 里的 `rtgi_nrd_*` 名字 | 由 `just reflect` 重生成，不手改 |
 
 保留 `nrd` 的地方（明确写“参考/历史”，不冒充实现）：
 
 - `docs/nrd_public_algorithm_survey.md`、`docs/nrd_shape_math_review.md`：对公开 NRD 算法的
   调研与数学复核，文件名保留 `nrd` 是**引用**，不是我们的实现名。
-- `docs/restir_cleanroom_plan.md`、`docs/restir_standard_adoption.md` 里的历史读数与提交记录：
+- `git:docs/restir_cleanroom_plan.md`、`docs/restir_standard_adoption.md` 里的历史读数与提交记录：
   保留原词 + 一句“历史记录，vendor 路径已删”。
 - `qa/log/**` 历史日志：不改；新日志用新名字。
 
@@ -60,7 +60,7 @@
 ### R0 盘点与冻结
 
 - `git grep -il nrd` 落盘；按“实现 / 测试 / 配置 / 参考文档 / 历史日志”分类。
-- 复核：`third_party/` 下没有 nrd 目录、无 nrd submodule、无 `RGL_NRD` /
+- 复核：`third_party/` 下没有 nrd 目录、无 nrd submodule、无 `KDX_NRD` /
   `rtgi.nrd_external` 残留；cleanroom 记录仍指向“vendor 路径已删”。
 - 产出：一份 old→new 清单（本文 §1 的落地版）+ 基线图哈希/像素锚。
 
@@ -76,7 +76,7 @@
 - catalog id、`runtime_config` 字段名（`rtgiNrdShape` → `rtgiDenoiseShape` 等）、
   `configs/runtime.lua`、全部 `qa/configs/*/runtime.lua`。
 - 旧键迁移提示（见 §2）；`just test` + 启动期配置解析用例。
-- 更新 `docs/rtgi_*` 与 `rgl/base/runtime_config*.cppm` 的注释。
+- 更新 `docs/rtgi_*` 与 `kdx/base/runtime_config*.cppm` 的注释。
 
 ### R3 测试 / 源树锚点 / 哈希
 
@@ -87,7 +87,7 @@
 
 - 项目侧文档改名/改词；`docs/denoiser_completion_plan.md` 顶部加一句
   “实现名 = `denoise`；文中 NRD 是历史/参考词”。
-- `docs/技术概念.md`、skill `rgl-render-feature`、`docs/Lua渲染图_提议.md` 里的
+- `docs/技术概念.md`、skill `kdx-render-feature`、`docs/Lua渲染图_提议.md` 里的
   “NRD 形状尾”改成“自研去噪尾（旧称 NRD 形状尾）”。
 - 参考文档与历史日志保留 `nrd`，加“参考/历史”标签。
 

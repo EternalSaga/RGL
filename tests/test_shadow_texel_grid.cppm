@@ -35,7 +35,7 @@ module;
  *    模型先算，实机后读。
  *  - 拟合球半径的独立第二实现 = 「视锥 8 角共球」这个几何定义本身（在 double 域解等距方程，
  *    出处 = 球心到近角与远角等距），**不是** `frustumBoundingSphere` 的那两行代数。
- *  - 出厂配置读数：fov / 机位 = `configs/camera.lua`；太阳方向 = `assets/bistro_exterior.rgl.lua`
+ *  - 出厂配置读数：fov / 机位 = `configs/camera.lua`；太阳方向 = `assets/bistro_exterior.kdx.lua`
  *    的 scene.light.direction（2026-11-21 场景默认下沉批起，出厂 light 块不住 scene.lua）；
  *    宽高比 = `configs/runtime.lua` 的 `headless_size = {1280, 720}`；
  *    级联深度界 = 债-139 实机读数（`docs/还债总账.md` 债-139 行，自适应 near 落在 0.05 下限、
@@ -56,7 +56,7 @@ module;
  *      ⚠ 首轮这条被读成「全绿」= **harness 自己的假绿**：构建命令写成 `cmake ... | tail -25`
  *        ⟹ 拿到的是 tail 的退出码，而那次构建其实 RC=1（clang 22 SIGSEGV 抖动）。
  *        去掉管道 + 加「同 TU 反复崩就先 `just build` 重建引擎库」的重试后重跑，才拿到上面的红。
- *        skill `rgl-test-discipline` 第 ③ 条写的就是这个坑，本轮又踩一次，可见它多容易复发。
+ *        skill `kdx-test-discipline` 第 ③ 条写的就是这个坑，本轮又踩一次，可见它多容易复发。
  *  - **M3** 测 3 的 H1 臂偷偷退回世界轴吸附（`snapInLightBasis` → `snapOriginToGranularity`）
  *      → 「测 3 三假设对照」红 3 条（H1 吸附自检：dot(结果, 每根光基轴) 必须是 G 的整数倍）
  *  - **M4** 量具的 readback 把 d 轴符号写反（`-row(2)` → `row(2)`，行 2 存的是 −f）
@@ -91,7 +91,7 @@ module;
 
 export module test_shadow_texel_grid;
 
-import rlstd;
+import kdxstd;
 import test_support;       // testing::Lcg / expectNear
 import scene_context;      // buildShadowVolume / quantizeShadowDistance / ShadowVolume / Light / Bounds
 import scene_data;         // kActiveShadowCascades
@@ -99,7 +99,7 @@ import render_graph;       // shadowAtlasColumns / shadowTileSize / kShadowMapSi
 import render_list;        // computeCascadeSpheres / shadowTexelSize
 import coordinate_rebase;  // rebaseSnapGranularity / snapOriginToGranularity / toRelative
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 using testing::Lcg;
@@ -121,7 +121,7 @@ constexpr float kAspect = 16.0f / 9.0f;
 /** `configs/camera.lua` 的交付机位（绝对层，double）。 */
 const glm::dvec3 kEyeAbs{1.1, 0.75, 1.05};
 const glm::dvec3 kTargetAbs{0.14, 0.12, 0.02};
-/** 出厂主光方向 = `assets/bistro_exterior.rgl.lua` 的 scene.light.direction（消费时归一化）。 */
+/** 出厂主光方向 = `assets/bistro_exterior.kdx.lua` 的 scene.light.direction（消费时归一化）。 */
 const glm::vec3 kSunDir{0.5f, -0.75f, -0.45f};
 
 /**
@@ -922,4 +922,4 @@ TEST_CASE("测 4 的补充：吸附格距与纹素**互质**时跳变量随原�
 	CHECK(hi - lo > 0.05);  // 读数确实在变（恒等于同一个数 = 扫的是一维假样本）
 }
 
-}  // namespace RGL
+}  // namespace Knodax

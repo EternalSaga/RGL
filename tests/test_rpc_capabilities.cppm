@@ -1,6 +1,6 @@
 module;
 /**
- * test_rpc_capabilities —— `/state` 能力段拼装（rgl/debug_rpc_capabilities.cppm，
+ * test_rpc_capabilities —— `/state` 能力段拼装（kdx/debug_rpc_capabilities.cppm，
  * `git:docs/archive/能力观测_plan.md` 批 1）
  *
  * ## 被测契约（三句话）
@@ -50,7 +50,7 @@ module;
  *      正是用户 2026-10-19 定原则要禁的东西）。
  */
 #include <doctest/doctest.h>
-#include <initializer_list>  // 🔴 modules 坑：initializer_list 不从 import rlstd 带进来
+#include <initializer_list>  // 🔴 modules 坑：initializer_list 不从 import kdxstd 带进来
 #include <nlohmann/json.hpp>
 #include <set>
 #include <string>
@@ -58,8 +58,8 @@ module;
 
 export module test_rpc_capabilities;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import vkerror;
 import render_graph;
 import render_graph_features;           // RgRefusal（ssr 门开半边落图要用的拒绝类型）
@@ -68,7 +68,7 @@ import dynamic_render_graph;
 import frame_capture;            // CaptureFailureKind（批 3：类别 → 状态码的入参）
 import debug_rpc_capabilities;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 渲染网格基准（用例内闭式换算用：半档 = 640×360）。 */
@@ -500,4 +500,4 @@ TEST_CASE("捕获失败类别 → 状态码：两半边各钉一格，404 与 40
 		!= rpcStatusForCaptureFailure(CaptureFailureKind::invalidArgument));
 }
 
-}  // namespace RGL
+}  // namespace Knodax

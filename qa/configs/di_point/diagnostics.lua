@@ -15,7 +15,7 @@ return {
     profiler = 0,           -- Phase 9 CPU zone profiler：帧窗口 N（0=关；最近 N 帧，退出 dump 到 profiles/，见 git:docs/archive/phase9_plan.md）
     imgui = false,          -- Phase 10 IMGUI 调试面板总开关（true=帧末渲染 UI + 输入拦截；headless 无窗天然关，见 git:docs/archive/phase10_plan.md）
     config_reload = false,  -- Phase 10 批 10.3 配置热重载（true=帧边界轮询源 configs/：scene.lua spin/exposure/env 强度、camera.lua 调参、log_level.json、runtime.lua 的 **rtgi.denoise 四枚**（降噪尾可调常数，扫参不重启，2026-11-17）；其余 runtime 键 = 图形态只有重启才成立，imgui 开关本身也需重启，见 git:docs/archive/phase10_plan.md）
-    shader_reload = false,  -- Phase 10 批 10.4 shader 热重载 L1（true=帧边界 fork slangc 全量重编源 rgl/shaders/ 并同签名守卫换入；接口契约变化保留旧管线提示重启；slangc/源目录缺失降级关，见 git:docs/archive/phase10_plan.md）
+    shader_reload = false,  -- Phase 10 批 10.4 shader 热重载 L1（true=帧边界 fork slangc 全量重编源 kdx/shaders/ 并同签名守卫换入；接口契约变化保留旧管线提示重启；slangc/源目录缺失降级关，见 git:docs/archive/phase10_plan.md）
     picking = false,  -- Phase 10 批 10.5 GPU id 点选 + 批 10.7 选中高亮（true=编译图期追加 object_id pass（r32ui 写 objectIndex+1，点选回读 1 texel 反查 entity 进面板）+ highlight pass（琥珀高亮叠加成片，按材质过滤=同材质实体一起发光）+ 面板自动切"选中"页 + Esc 取消；默认关=图逐位同，见 git:docs/archive/phase10_plan.md）
     -- ── 阴影键已迁出（批 N6a 迁出、N6b 断根，docs/shadow_routes_plan.md §2 红线 2）──
     -- shadow_pass / shadow_pcss / shadow_evssm / pcss_sun_degrees / pcss_search_radius /
@@ -25,7 +25,7 @@ return {
     -- 它是阴影门的**唯一**真相源：DiagnosticsConfig 里那九个字段已删除，消费点一律经
     -- shadowConfig() + shadowFormPlan() 读形态。
 
-    -- 债-30：遮挡剔除结果的**驱动方式**（三态互斥，语义 → rgl/diagnostics.cppm `CullReplayMode`；
+    -- 债-30：遮挡剔除结果的**驱动方式**（三态互斥，语义 → kdx/diagnostics.cppm `CullReplayMode`；
     -- 定价与方案推导 → docs/cpu_perf_plan.md §4）。为什么默认不是"最忠实"的 gpu_sync：
     -- 读回重放要在帧首同步等上一帧的 cull 结果，而 cull GPU 本身只 ~14µs —— 等的其实是
     -- "上一帧整帧 GPU 排空"（实测 = gpu.frame 的几乎全部，跨 3.6× GPU 跨度成立）。
@@ -54,7 +54,7 @@ return {
     rpc = false,      -- Phase 10b HTTP POST RPC 调试通道（true=帧边界命令队列，仅绑 127.0.0.1；GET /state 发现参数，POST /camera /param /shot；独立于 imgui 门，headless 可用，见 git:docs/archive/phase10b_plan.md）
     rpc_port = 8788,  -- RPC 监听端口（bind 失败只降级关，不崩）
 
-    -- GPU fault masked 轮询（rgl/device_fault.cppm；查偶发 GPU hang 用，默认关）：
+    -- GPU fault masked 轮询（kdx/device_fault.cppm；查偶发 GPU hang 用，默认关）：
     -- true = 每帧 vkGetDeviceFaultReportsKHR(timeout=0) 轮一次，把驱动**自己内部恢复掉、
     -- 没上报 device lost** 的 masked fault 打成 ERROR。🔴 语义代价：启用该 feature 后驱动
     -- **可以**选择内部恢复而不报 device lost —— 开这道门有可能把"炸给你看"变成"悄悄恢复 +
@@ -63,7 +63,7 @@ return {
     -- 实测两者都有；探测结果看启动日志 "Device device_fault:" 那行）。
     fault_poll = false,
 
-    -- VVL GPU-AV 兼容模式（rgl/shader.cppm 的 shader object 创建标志；默认关）：
+    -- VVL GPU-AV 兼容模式（kdx/shader.cppm 的 shader object 创建标志；默认关）：
     -- true = 创建 shader object 时**不带** VK_SHADER_CREATE_INDIRECT_BINDABLE_BIT_EXT。
     -- 为什么需要这一枚：GPU-AV 装不了带该 bit 的 shader object，会打一条 Internal Error 然后
     -- **自行关闭 GPU-AV**（实测原文："Unable to instrument shader using
@@ -77,7 +77,7 @@ return {
     --   VK_KHRONOS_VALIDATION_GPUAV_ENABLE=1 just smoke --set gpuav_compat=true
     gpuav_compat = false,
 
-    -- 描述符堆**槽内容**对账（rgl/meshlet_shadow_args.cppm 的 auditSlot；默认关，债-140 第三击 ①）：
+    -- 描述符堆**槽内容**对账（kdx/meshlet_shadow_args.cppm 的 auditSlot；默认关，债-140 第三击 ①）：
     -- true = 每帧在 MDI 行表 upload 之前，把行表绑定的那个 heap 槽读回来与构造期快照逐字节对账。
     -- 抓的是"槽里现在是 0 / 是陈旧值"——devcoredump 实测 fault 地址恰 = 0x0 的直接对应形态。
     -- 为什么两网都替代不了：ASan 不插桩描述符堆（mmap 的设备可见内存），GPU-AV 只查描述符

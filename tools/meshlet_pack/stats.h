@@ -11,8 +11,8 @@
 #include "glb_source.h"
 #include "packer.h"
 
-namespace RGL::meshpack {
+namespace Knodax::meshpack {
 
 void printStats(const PackedAsset& asset, const std::vector<SourcePrim>& prims, const char* sourcePath, std::FILE* out);
 
-}  // namespace RGL::meshpack
+}  // namespace Knodax::meshpack

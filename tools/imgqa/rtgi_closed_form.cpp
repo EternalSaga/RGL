@@ -37,7 +37,7 @@
 #include <numbers>
 #include <stdexcept>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 struct V3 {
@@ -58,13 +58,13 @@ struct V3 {
     return {a.x / n, a.y / n, a.z / n};
 }
 
-/// 探针 shader 的 t 地板（rgl/shaders/rtgi_probe.comp.slang 的 kProbeTMin = 1mm 防自交）。
+/// 探针 shader 的 t 地板（kdx/shaders/rtgi_probe.comp.slang 的 kProbeTMin = 1mm 防自交）。
 /// 闭式侧必须吃**同一条**地板，否则「t < 1mm 的交点」两侧语义不同；它是文件布局同级的
 /// 契约常数（出处点名），不是场景数值。
 constexpr double kProbeTMin = 0.001;
 
 /// 与引擎 `rootTransformOf` 逐字同构的位姿契约：M = T(position) · Rx · Ry · Rz · S
-/// （度、X→Y→Z、均匀缩放；契约原文 = rgl/scene_config.cppm 的头注释）。世界→局部：
+/// （度、X→Y→Z、均匀缩放；契约原文 = kdx/scene_config.cppm 的头注释）。世界→局部：
 /// local = S⁻¹ · Rz(−rz) · Ry(−ry) · Rx(−rx) · (world − p)，先 Rx⁻¹ 后 Ry⁻¹ 后 Rz⁻¹。
 struct Pose {
     V3 p;
@@ -198,7 +198,7 @@ double rtgiFloatTol(double t)
 
 double rtgiSphereMaxGap(double radius, uint32_t stacks, uint32_t slices)
 {
-    // 逐三角形枚举生成器（参数化出处 = rgl/procedural_geometry_impl.cppm 的 makeUVSphere：
+    // 逐三角形枚举生成器（参数化出处 = kdx/procedural_geometry_impl.cppm 的 makeUVSphere：
     // θ = π·i/stacks，φ = 2π·(j mod slices)/slices，北极带三角形 / 中腰 quad 沿 v0→v2 剖 /
     // 南极带三角形）。G = max(r − 平面距离)。这是**精确的最大径向缝隙**，不是上界近似——
     // 上界近似（拿弦矢高当 G）会在掠对角线面时把界立小了（红假案），下界更不行。
@@ -315,7 +315,7 @@ void countHitRecord(const RtgiGpuHit& h, uint64_t instanceCount, double tMax, Rt
         ++w.outOfRange;
 }
 
-/// 一条 miss 记录的格式计数（哨兵四元组 = 探针 shader 写侧常数，rgl/shaders/
+/// 一条 miss 记录的格式计数（哨兵四元组 = 探针 shader 写侧常数，kdx/shaders/
 /// rtgi_probe.comp.slang：distanceT=−1 / hitKind=0 / instanceIndex=primitiveIndex=0xFFFFFFFF）。
 void countMissRecord(const RtgiGpuHit& h, RtgiWeakCounts& w)
 {
@@ -421,4 +421,4 @@ RtgiPixelVerdict rtgiComparePixel(const RtgiRay& /*ray*/, const RtgiGpuHit& gpu,
     return v;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

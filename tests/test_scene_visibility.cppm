@@ -6,7 +6,7 @@ module;
 #include <string>
 
 // P3 主相机剖视/可见性（docs/编辑器通用设计.md §6）：
-// 被测 = rgl/base/scene_visibility.cppm（策略 + 纯函数）+ MeshAsset::visibility 载体 +
+// 被测 = kdx/base/scene_visibility.cppm（策略 + 纯函数）+ MeshAsset::visibility 载体 +
 // render_list::collectShadowCasters 的通道分离（隐藏元数据不进入阴影判据）。
 //
 // ## 变异红线声明（改哪个 → 哪条红）
@@ -25,7 +25,7 @@ module;
 // - collectShadowCasters 误读 visibility 隐藏 → 「隐藏组资产仍进阴影候选」红。
 export module test_scene_visibility;
 
-import rlstd;
+import kdxstd;
 import scene_visibility;
 import gltf_material;
 import asset_table;
@@ -35,7 +35,7 @@ import shadow_config;   // setShadowConfig
 import material_types_generated;  // HeapSlotGeometryBase（addMesh 间接）
 import model_types_generated;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 GltfVisibilityMeta ceilingMeta() {
@@ -193,7 +193,7 @@ TEST_CASE("scene_visibility：collectHideableGroups 去重保序并跳过不可�
 }
 
 TEST_CASE("point_shadow shader：FORCE_NO_OPAQUE 用 ray flag 0x2（错写成几何实例 0x8 会让点光阴影整体失效）") {
-	std::ifstream in(std::string{RGL_SHADER_SRC_DIR} + "/point_shadow.frag.slang");
+	std::ifstream in(std::string{KDX_SHADER_SRC_DIR} + "/point_shadow.frag.slang");
 	REQUIRE(in.is_open());  // 读不到 shader = 判据不存在，FAIL 不 SKIP
 	const std::string src{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 	CHECK(src.find("kPointRayFlagsNonOpaque = 2u") != std::string::npos);
@@ -204,10 +204,10 @@ TEST_CASE("point_shadow shader：FORCE_NO_OPAQUE 用 ray flag 0x2（错写成几
 }
 
 TEST_CASE("point_shadow 策略变体：RT 多 SSP 走共享几何，旧 8 射线分支原样保留") {
-	std::ifstream in(std::string{RGL_SHADER_SRC_DIR} + "/point_shadow.frag.slang");
+	std::ifstream in(std::string{KDX_SHADER_SRC_DIR} + "/point_shadow.frag.slang");
 	REQUIRE(in.is_open());
 	const std::string src{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-	std::ifstream rtIn(std::string{RGL_SHADER_SRC_DIR} + "/point_shadow_rt.slang");
+	std::ifstream rtIn(std::string{KDX_SHADER_SRC_DIR} + "/point_shadow_rt.slang");
 	REQUIRE(rtIn.is_open());
 	const std::string rt{std::istreambuf_iterator<char>(rtIn), std::istreambuf_iterator<char>()};
 
@@ -251,7 +251,7 @@ TEST_CASE("point_shadow 策略变体：RT 多 SSP 走共享几何，旧 8 射线
 }
 
 TEST_CASE("point_shadow_evssm 采样器：绑定面 / 可用性 / 面序 / 线性化 / 镜像常数出处") {
-	std::ifstream in(std::string{RGL_SHADER_SRC_DIR} + "/point_shadow_evssm.slang");
+	std::ifstream in(std::string{KDX_SHADER_SRC_DIR} + "/point_shadow_evssm.slang");
 	REQUIRE(in.is_open());
 	const std::string src{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 	// 绑定面：15 = 全 mip 矩图（Texture2D，可过滤），16 = 线性 clamp sampler。号 = 两个消费者
@@ -333,4 +333,4 @@ TEST_CASE("MeshAsset::visibility 载体往返 + 隐藏组资产仍进入阴影 c
 	setShadowConfig(ShadowConfig{});
 }
 
-}  // namespace RGL
+}  // namespace Knodax

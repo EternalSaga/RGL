@@ -1,7 +1,7 @@
 module;
 /**
  * test_taa_cross_frame —— 相对坐标批 4 第一刀的**接线**判据（被测 = `taaSystem`，
- * rgl/ecs.cppm 声明、ecs:impl 定义）
+ * kdx/ecs.cppm 声明、ecs:impl 定义）
  *
  * ## 为什么需要这个文件（纯函数测不到的那一格）
  * `motionWithOriginShift` 的闭式判据在 tests/test_coordinate_rebase.cppm，它只保证
@@ -45,14 +45,14 @@ module;
 
 export module test_taa_cross_frame;
 
-import rlstd;
+import kdxstd;
 import frame_time;   // FrameTime（taaSystem 新签名：相位从 ft.frameId 取）
 import test_support;    // testing::expectNear
 import scene_context;   // SceneEnv / SceneSpin / TaaState / RenderOrigin / ViewProjection / SceneBounds
 import ecs;             // taaSystem / RenderExtent
 import camera;         // Camera
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 逐分量判 float 矩阵 16 个分量逐位相等（== 对有限 float 即逐位相同；NaN 恒 false = 必红，
@@ -367,4 +367,4 @@ TEST_CASE("denoiseHistoryValid：首帧 / resize / 相机跳切换历史，静�
 	CHECK(taa.denoiseHistoryValid == false);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -1,16 +1,16 @@
-#ifndef RGL_IMGQA_GI_GT_PROBE_DIRECT_H
-#define RGL_IMGQA_GI_GT_PROBE_DIRECT_H
+#ifndef KDX_IMGQA_GI_GT_PROBE_DIRECT_H
+#define KDX_IMGQA_GI_GT_PROBE_DIRECT_H
 // gi_gt_probe_direct.h —— `imgqa gi-gt` bistro 段的**同探针 direct 两档**：
 //  · 体探针档（2a：bistro 体网格点上的纯 SH9 截断，`per-probe-total` / `per-probe-sky`）；
 //  · **表面探针档**（阶段 3 判据：几何表面点上的纯 SH9 截断，`per-surface-probe-total`；
 //    输入 = `rtgi_surface_probe_cells.bin` × `rt_gt_probe_direct_surface.bin` ×
 //    `rtgi_surface_probes.bin` 三方互推，统计与法向集与体探针档**同一把尺子**）。
-// 缝与读数边界 → 下文各节；落盘格式的唯一出处 = rgl/rt_gt_probe_math.cppm（引擎写侧）。
+// 缝与读数边界 → 下文各节；落盘格式的唯一出处 = kdx/rt_gt_probe_math.cppm（引擎写侧）。
 //
 // ## 它回答的问题（与 proc 段第四路 `gi_gt_truncation.cpp` 同形，直接侧换成 GPU）
 // bistro 的逐像素 `representation`（E_gt_SH9 vs E_direct，像素位置）混着**探针垂直放置**
 // （网格 y≤1.16、立面 clamp 到顶层）。本臂把位置挪回**探针自己**、法向换成共享的 10 条固定集
-// （`rtgiL1Normals()` = rlbase `rtgi_l1_normals`），两侧只剩「同一 SH9 表示 vs 同一采样表的
+// （`rtgiL1Normals()` = kdxbase `rtgi_l1_normals`），两侧只剩「同一 SH9 表示 vs 同一采样表的
 // 直接积分」——差 = **纯 SH9 截断**（同位置、同采样表、同 TLAS；求积方差两侧同表同序）。
 // proc 场景这条臂是 CPU 闭式（`gi_gt_truncation.cpp`）；bistro 是 glb，闭式侧无模型 ⟹ 直接侧
 // 由引擎 `RtGtProbe` 在 GPU 上追好落盘（`rt_gt_probe_direct.bin`，启动期与三条探针 GT 同一段）。
@@ -22,7 +22,7 @@
 //    法向 E_sky≈0，逐通道相对差被分母地板放大，p50/globalRms 才是有量纲意义的读数）。
 //
 // ## 判据（report-only，无画质阈值）
-//  J1 `gi-gt-probe-inputs`     —— 文件头（magic `RGLGTP1` / version / normalCount=10 /
+//  J1 `gi-gt-probe-inputs`     —— 文件头（magic `KDXGTP1` / version / normalCount=10 /
 //     floatsPerPair=6 / payloadBytes 与 probeCount×normalCount 互推）+ cells 尺寸互推 +
 //     probeCount = cells 的探针数 = 配置 res 乘积 + 格点 1e-5（**复用** `giGtCheckLattice`）+
 //     payload 有限非负。
@@ -34,7 +34,7 @@
 //    直打，不启引擎）——坏在「读错文件 / 对序 / 配对」；
 //  · 采集编排住 `gi_gt_bistro.cpp`（同一次引擎会话读盘后调用本臂；陈旧产物删除走
 //    `clearGiGtStaleArtifacts`）。
-// 落盘格式的唯一出处 = `rgl/rt_gt_probe_math.cppm`（引擎写侧）；本层是独立读侧，互不 import。
+// 落盘格式的唯一出处 = `kdx/rt_gt_probe_math.cppm`（引擎写侧）；本层是独立读侧，互不 import。
 #include "gi_gt.h"
 #include "gi_gt_direct.h"  // GiGtPairAccumulator / GiGtPairStats / giGtPrintPairLine
 
@@ -44,36 +44,36 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 // ── 量具常数（改动 = 改判据；与引擎写侧 rt_gt_probe_math.cppm 逐字同值）─────────
-/// 同探针 direct 落盘文件（相对引擎 CWD = build/rgl；起跑前一并删除）。
+/// 同探针 direct 落盘文件（相对引擎 CWD = build/kdx；起跑前一并删除）。
 inline constexpr const char* kGiGtProbeDirectName = "rt_gt_probe_direct.bin";
 /// **表面档**同探针 direct（`RtGtProbe` 的 `GtProbeSource::Surface` 落盘；与体探针那份**同格式**、
-/// 只差探针集 = 阶段 1 的表面探针。名字唯一出处 = rgl/rt_gt_probe_math.cppm::gtProbeOutputFile）。
+/// 只差探针集 = 阶段 1 的表面探针。名字唯一出处 = kdx/rt_gt_probe_math.cppm::gtProbeOutputFile）。
 inline constexpr const char* kGiGtProbeDirectSurfaceName = "rt_gt_probe_direct_surface.bin";
 /// 表面探针 SH9 cells（阶段 2 烘焙；32B 头自带 count/raysPerProbe——探针枚数是运行期事实）。
 inline constexpr const char* kGiGtSurfaceCellsName = "rtgi_surface_probe_cells.bin";
 /// 表面探针坐标（阶段 1 落盘，**绝对空间**；本臂只用它的 count 做三方互推，不读坐标——
 /// 「同位置」由引擎侧构造性保证：cells 射线原点与 direct 探针坐标都是内存表的逐位拷贝）。
 inline constexpr const char* kGiGtSurfaceProbesName = "rtgi_surface_probes.bin";
-/// 表面 cells 头（引擎侧唯一出处 = rgl/rtgi_surface_bake.cppm；本层是独立读侧，互不 import）。
-inline constexpr std::array<char, 8> kGiGtSurfaceCellsMagic{'R', 'G', 'L', 'S', 'P', 'C', '1',
+/// 表面 cells 头（引擎侧唯一出处 = kdx/rtgi_surface_bake.cppm；本层是独立读侧，互不 import）。
+inline constexpr std::array<char, 8> kGiGtSurfaceCellsMagic{'K', 'D', 'X', 'S', 'P', 'C', '1',
     '\0'};
 inline constexpr uint32_t kGiGtSurfaceCellsVersion = 1u;
 inline constexpr size_t kGiGtSurfaceCellsHeaderBytes = 32u;
-/// 表面坐标文件头（引擎侧唯一出处 = rgl/rtgi_surface_probe.cppm；本层只读 count，按前 7 字符比对）。
-inline constexpr std::array<char, 8> kGiGtSurfaceProbesMagic{'R', 'G', 'L', 'S', 'P', 'V', '1',
+/// 表面坐标文件头（引擎侧唯一出处 = kdx/rtgi_surface_probe.cppm；本层只读 count，按前 7 字符比对）。
+inline constexpr std::array<char, 8> kGiGtSurfaceProbesMagic{'K', 'D', 'X', 'S', 'P', 'V', '1',
     '\0'};
 inline constexpr uint32_t kGiGtSurfaceProbesVersion = 1u;
 inline constexpr size_t kGiGtSurfaceProbesHeaderBytes = 32u;
 inline constexpr uint32_t kGiGtSurfaceProbesRecordBytes = 32u;
-inline constexpr std::array<char, 8> kGiGtProbeFileMagic{'R', 'G', 'L', 'G', 'T', 'P', '1',
+inline constexpr std::array<char, 8> kGiGtProbeFileMagic{'K', 'D', 'X', 'G', 'T', 'P', '1',
     '\0'};
 inline constexpr uint32_t kGiGtProbeFileVersion = 1u;
 inline constexpr size_t kGiGtProbeHeaderBytes = 32u;
 /// 每对的 float 数：E_sky RGB + E_bounce RGB（总 E = 相加，本层现算）。
-/// @parallel_group gt_probe_file_contract —— 与 `rgl/base/rt_gt_probe_math.cppm` 的
+/// @parallel_group gt_probe_file_contract —— 与 `kdx/base/rt_gt_probe_math.cppm` 的
 /// `kGtProbeFloatsPerPair` 刻意平行：本层是独立读侧，与引擎写侧互不 import（文件头第 37 行）。
 inline constexpr uint32_t kGiGtProbeFloatsPerPair = 6u;
 
@@ -103,12 +103,12 @@ struct GiGtSurfaceCells {
     std::vector<float> values;  ///< count×27（探针主序，与体 cells 同布局）
 };
 
-/// 解析并守卫表面 cells 头：magic `RGLSPC1` / version 1 / cellFloats = 27 /
+/// 解析并守卫表面 cells 头：magic `KDXSPC1` / version 1 / cellFloats = 27 /
 /// count×108 = payload 长 / 文件总长 = 32 + payload / reserved 全 0。任一不成立 = 抛。
 /// （与引擎 `decodeSurfaceProbeCellsFile` 同一条读入守卫——两侧独立实现、互不 import。）
 [[nodiscard]] GiGtSurfaceCells parseGiGtSurfaceCells(std::span<const uint8_t> bytes);
 
-/// 表面探针坐标文件的**计数守卫**（三方互推的第三边）：magic `RGLSPV1` / version 1 /
+/// 表面探针坐标文件的**计数守卫**（三方互推的第三边）：magic `KDXSPV1` / version 1 /
 /// 文件总长 = 32 + count×32。只读 count——「同位置」由引擎侧构造性保证（cells 射线原点与
 /// direct 探针坐标都是阶段 1 内存表的逐位拷贝），本层不重复解坐标。不成立 = 抛。
 [[nodiscard]] uint32_t parseGiGtSurfaceProbesCount(std::span<const uint8_t> bytes);
@@ -175,8 +175,8 @@ void giGtPrintProbeArm(const GiGtProbeArm& arm);
 // 存在；打印行随读数一起交付这条说明，`hasSky = false` 钉住它（体探针臂仍 true，两路逐字不变）。
 //
 // ## 判据（report-only，无画质阈值；与体探针臂同形）
-//  J1 `gi-gt-surface-probe-inputs` —— 表面 direct 头（同 `RGLGTP1` 格式）+ 表面 cells 头
-//     （`RGLSPC1`）+ 表面坐标头（`RGLSPV1`）三方 count 互推 + payload 有限非负 + cells 有限。
+//  J1 `gi-gt-surface-probe-inputs` —— 表面 direct 头（同 `KDXGTP1` 格式）+ 表面 cells 头
+//     （`KDXSPC1`）+ 表面坐标头（`KDXSPV1`）三方 count 互推 + payload 有限非负 + cells 有限。
 //  J2 `gi-gt-surface-probe-both-alive` —— direct 与 SH9 的总 E 亮度都有空间变化（p95−p5 ≥ 0.1），
 //     可比对 ≥ 90%。🔴 J2 红时分布不许被读成「SH9 精度」。
 struct GiGtSurfaceProbeArm {
@@ -197,6 +197,6 @@ void giGtPrintSurfaceProbeArm(const GiGtSurfaceProbeArm& arm);
 /// 两条判据（J1 / J2）。
 [[nodiscard]] std::vector<Verdict> judgeGiGtSurfaceProbe(const GiGtSurfaceProbeArm& arm);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 
-#endif  // RGL_IMGQA_GI_GT_PROBE_DIRECT_H
+#endif  // KDX_IMGQA_GI_GT_PROBE_DIRECT_H

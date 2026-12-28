@@ -37,7 +37,7 @@
 
 import raw_image;  // kRawReadbackAttachments（附件顺序契约；与 readback 同一份）
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace fs = std::filesystem;
 using nlohmann::json;
 
@@ -87,7 +87,7 @@ void requireConfigPinned()
 /// 起跑前删掉 GT 三件与输出根：陈旧文件能长得和新鲜产物一模一样。
 void clearStaleArtifacts()
 {
-    const fs::path root = fs::path(buildRglDir());
+    const fs::path root = fs::path(buildKdxDir());
     std::error_code ec;
     for (const char* name : {kAoGtCellsName, kAoGtUnoccName, kAoGtProbesName})
         fs::remove(root / name, ec);
@@ -176,7 +176,7 @@ AoGtManifestView parseManifestView(const std::string& body,
 
 void requireBundleFiles(const ReadbackBundle& bundle)
 {
-    const size_t n = RGL::kRawReadbackAttachments.size();
+    const size_t n = Knodax::kRawReadbackAttachments.size();
     if (bundle.files.size() != n || bundle.pngs.size() != n || bundle.manifest.empty())
         throw std::runtime_error("ao-gt: /readback 回包条数不对（files/pngs/manifest）");
     for (const auto& f : bundle.files)
@@ -247,9 +247,9 @@ AoGtRun measureAoGt()
     run.render = ReadbackFrameSize{run.state.renderWidth, run.state.renderHeight};
     for (size_t i = 0; i < run.bundle.files.size(); ++i)
         run.layers.push_back(parseReadbackLayer(readBinaryFile(run.bundle.files[i], kIoErr),
-            std::string(RGL::kRawReadbackAttachments[i])));
+            std::string(Knodax::kRawReadbackAttachments[i])));
 
-    const fs::path root = fs::path(buildRglDir());
+    const fs::path root = fs::path(buildKdxDir());
     const std::vector<uint8_t> probes = readBin(root / kAoGtProbesName);
     const std::vector<uint8_t> cells = readBin(root / kAoGtCellsName);
     const std::vector<uint8_t> unocc = readBin(root / kAoGtUnoccName);
@@ -402,4 +402,4 @@ int cmdAoGt()
     return ok ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

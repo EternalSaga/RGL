@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_SHADOW_SURVIVAL_METRIC_H
-#define RGL_IMGQA_SHADOW_SURVIVAL_METRIC_H
+#ifndef KDX_IMGQA_SHADOW_SURVIVAL_METRIC_H
+#define KDX_IMGQA_SHADOW_SURVIVAL_METRIC_H
 //
 // shadow_survival_metric.h — `shadow-caster-survival`（阴影遮挡体存活率）的**度量口径层**
 //
@@ -77,7 +77,7 @@
 #include <utility>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 本影二值化阈值（**严格 >**，恰 0.5 不计影——与 `kSeamBin` / `kGrainBin` 同口径同理由）。
 inline constexpr double kSurvivalUmbraBin = 0.5;
@@ -166,5 +166,5 @@ void requireReferenceSelfConsistent(double areaFull, double areaNear,
  */
 void requireLodChangesImage(const std::vector<std::pair<std::string, std::int64_t>>& diffByArm);
 
-}  // namespace RGL::imgqa
-#endif  // RGL_IMGQA_SHADOW_SURVIVAL_METRIC_H
+}  // namespace Knodax::imgqa
+#endif  // KDX_IMGQA_SHADOW_SURVIVAL_METRIC_H

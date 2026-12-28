@@ -8,7 +8,7 @@ module;
  * 没有任何报错——正是本项目最贵的那类 bug（阴影链 5a-3→5a-9 七轮里有若干轮是状态
  * 被改坏，而当时所有数值指标全绿）。
  *
- * 本模块 import rlvk（RenderState 里全是 vk:: 枚举），但**不需要任何 VkDevice**：
+ * 本模块 import kdxvk（RenderState 里全是 vk:: 枚举），但**不需要任何 VkDevice**：
  * 构造与查表都是纯内存操作。故它能在 `just test`（无 GPU 子集）里跑。
  *
  * ## 状态名从哪来（2026-10-02）
@@ -50,21 +50,21 @@ module;
  *   对所有 pass 生效 → 同一条用例末尾的 13 名反向锚点红。
  */
 #include <doctest/doctest.h>
-#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import rlstd 带进来
+#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import kdxstd 带进来
                          // （clang 需要本 TU 的 GMF 里有一个真 STL 头才声明它；只 include
                          //  doctest 不够）——少了这行，`for (x : {a, b})` 报 "initializer_list
                          //  was not found"。同文件用 <cmath> 的 test_camera 是巧合受益者。
 
 export module test_state_kit;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import state_kit;
 import shader;  // RenderState
 import shadow_config;      // setShadowConfig / ShadowConfig（消费点接线的输入面）
 import pass_vocabulary;  // kAllPassStates（状态名词表单一真相源；本文件的名单由它派生）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 逐字段比对两个 RenderState（19 个可见字段），失败时指名道姓而不是只报 "!="。 */
@@ -260,7 +260,7 @@ TEST_CASE("shadow 段吃 csm.slope_bias：出厂 16 开 enable、0 连 enable �
     //（配置写了、什么都没发生）。本用例把那条贵判据的**最小替身**放进 just test。
     // 变异红线：① 删掉 StateKit ctor 里 shadowState 的 depthBias* 两行 → 前三条断言全红
     //（enable 恒 false、slope 恒 0）；② `depthBiasEnable = (slope > 0)` 改成恒 true → 0 档
-    // 那条红（门关红线从此关不拢）；③ 值错投进 depthBiasScale（rgl/shader.cppm 注释记的那个
+    // 那条红（门关红线从此关不拢）；③ 值错投进 depthBiasScale（kdx/shader.cppm 注释记的那个
     // 形参顺序坑的同款错位）→ slope==16 与 scale==0 两条红；④ 消费点改读 pcss/evssm 块 →
     // 两档断言全红；⑤ 把两行写进**所有** pass（而不是 shadowState）→ 末尾 13 名反向锚点红。
     // ⚠ 单例是进程级的：本用例**只用 CHECK**（REQUIRE 失败会跳过末尾的还原，把脏值留给后续用例）。
@@ -408,4 +408,4 @@ TEST_CASE("depthClipDynamicEnabled 忠实反映构造入参（edS3 能力门）"
     CHECK(StateKit{false}.stateFor("shadow").depthClipEnable == true);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

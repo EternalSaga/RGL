@@ -15,7 +15,7 @@
 #include <stdexcept>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 namespace {
 /// 命名面静态检查的载体（债-221）：requires 里的表达式必须依赖模板参数，失败才会成 false
@@ -118,4 +118,4 @@ void testAttachmentStats(Checker& c)
     }
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

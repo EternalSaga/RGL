@@ -3,9 +3,9 @@ module;
 #include <initializer_list>  // modules 环境坑：花括号列表不随 import 带进来
 #include <cmath>             // std::fmod（闭式期望的独立来源，不抄被测实现）
 /**
- * test_animation_state —— **逐实例**动画状态的时间数学判据（rlbase，零设备）。
+ * test_animation_state —— **逐实例**动画状态的时间数学判据（kdxbase，零设备）。
  *
- * 被测 = rgl/base/animation.cppm 的 `sampleTime` / `instanceFrameTime` / `animationFinished`
+ * 被测 = kdx/base/animation.cppm 的 `sampleTime` / `instanceFrameTime` / `animationFinished`
  * （P3-play 新增）+ `wrapTime`（既有，作为循环臂的对照）。全部输入是浮点与步号，
  * 期望值写成闭式常量（手算的 0.35 / 1.0 / 0.0），不从被测函数反推。
  *
@@ -27,10 +27,10 @@ module;
  */
 export module test_animation_state;
 
-import rlstd;
+import kdxstd;
 import animation;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 constexpr float kEps = 1e-6f;
@@ -95,4 +95,4 @@ TEST_CASE("animationFinished：只有 loop=false 且真越过末帧才算播完"
 	CHECK(animationFinished(99.0f, 0.0f, false) == false);  // 零时长不算"播完"，它恒在 0
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -6,7 +6,7 @@
 // 空间层级），布局契约 = format.h；统计表 = --stats（与 docs/mdi_plan.md §7.2 逐项
 // 对拍）；自检 = --verify（三条 + 结构辅助，变异红线全文见 verify.cpp 头注释）。
 //
-// 依赖红线（§7.8 拍板 3）：只链 meshoptimizer + tinygltf，**不链任何 rgl 引擎库**
+// 依赖红线（§7.8 拍板 3）：只链 meshoptimizer + tinygltf，**不链任何 kdx 引擎库**
 // ——引擎侧只读产物、不链 meshoptimizer，两侧不共享代码只共享格式契约。
 //
 // TU 切缝（tools/ 侧样式规则：单文件 < 500 代码行；缝按改动面切，imgqa 先例）：
@@ -40,7 +40,7 @@
 #include "stats.h"
 #include "verify.h"
 
-using namespace RGL::meshpack;
+using namespace Knodax::meshpack;
 
 namespace {
 

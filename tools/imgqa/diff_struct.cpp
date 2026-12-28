@@ -4,7 +4,7 @@
 // /tmp/opencode/ssr_subtract_check.py 升成常驻算子；该脚本自此作废。
 //
 // **场景无关是设计约束**：bistro 没有 manifest（`imgqa switch` 等靶算子是 manifest/glb
-// 机位驱动，loadManifest 只认 build/rgl/models/*.manifest.json）⟹ 本算子的输入 =
+// 机位驱动，loadManifest 只认 build/kdx/models/*.manifest.json）⟹ 本算子的输入 =
 // 磁盘上两张 PNG，**不启动引擎、不读 manifest**。A/B 两档怎么来的（just shot --ssr
 // 开/关、参数臂、任意机位）不归本算子管——它只回答「这两张图的差长什么结构」。
 //
@@ -28,7 +28,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 定点短格式（与一次性脚本的 %.6f 读数对账用；inf 显式写 inf，别打 1.#inf）。
@@ -184,4 +184,4 @@ int cmdDiffStruct(const std::string& aPath, const std::string& bPath,
     return allOk ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

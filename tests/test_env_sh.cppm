@@ -4,7 +4,7 @@ module;
 #include <cmath>        // std::pow / std::sqrt / std::acos（double 闭式期望；宏与自由函数不经 BMI 保证传递，GMF 自带）
 
 /**
- * test_env_sh —— 债-141 工作包 1 判据（被测模块 = rgl/env_sh.cppm，rlbase）
+ * test_env_sh —— 债-141 工作包 1 判据（被测模块 = kdx/env_sh.cppm，kdxbase）
  *
  * 被测 = srgbByteToLinearTable / projectFacesSH9 / projectRadianceSH9 / cubeFaceDir
  * 四个导出函数（shBasis 留模块内部，本测试用闭式 √(1/4π) 写期望，不抄它的字面量）。
@@ -47,20 +47,20 @@ module;
  */
 export module test_env_sh;
 
-import rlstd;
+import kdxstd;
 import test_support;
 import env_sh;
 import image_codec;  // DecodedImageF（等距柱状投影的输入形态，被测函数入参）
 
-using RGL::cubeFaceDir;
-using RGL::DecodedImageF;
-using RGL::projectFacesSH9;
-using RGL::projectRadianceSH9;
-using RGL::SkySample;
-using RGL::skySamplesToSH9;
-using RGL::skyStratifiedSamples;
-using RGL::srgbByteToLinearTable;
-using RGL::testing::expectNear;
+using Knodax::cubeFaceDir;
+using Knodax::DecodedImageF;
+using Knodax::projectFacesSH9;
+using Knodax::projectRadianceSH9;
+using Knodax::SkySample;
+using Knodax::skySamplesToSH9;
+using Knodax::skyStratifiedSamples;
+using Knodax::srgbByteToLinearTable;
+using Knodax::testing::expectNear;
 
 namespace {
 

@@ -11,7 +11,7 @@
 // （闭式推导），本文件不引入任何新的场景常数。
 #include "rtgi_hits.h"
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::vector<RtgiInstanceGeom> rtgiBuildGeomView(const RtgiSceneFacts& facts)
 {
@@ -28,4 +28,4 @@ std::vector<RtgiInstanceGeom> rtgiBuildGeomView(const RtgiSceneFacts& facts)
     return geom;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

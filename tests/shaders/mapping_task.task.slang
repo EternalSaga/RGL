@@ -2,7 +2,7 @@
 //
 // ## 为什么仓内既有 task 产物不够用
 //
-// 被测对象 = `rgl/shader.cppm` 的 `declaredBindingsUnion`（批 M：只给 SPV 真声明的 binding 烘
+// 被测对象 = `kdx/shader.cppm` 的 `declaredBindingsUnion`（批 M：只给 SPV 真声明的 binding 烘
 // mapping）。要钉住"task 的声明有没有进并集"，task 必须声明一个**同用例的 mesh/frag 都不声明**的
 // binding —— 否则并集不增，"task 被漏掉"和"task 进了并集"两种实现给出**同一个集合**，测不出来。
 // 实测：`mdi_task_probe.task.slang` 声明 binding 0，而 tests 里每个 mesh 产物也都声明 binding 0

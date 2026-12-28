@@ -28,7 +28,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 点是否在简单多边形内（射线法，边界不算内部）。多边形按顶点序给出，平面坐标 = 像素。
 [[nodiscard]] bool cutoutPointInPolygon(const std::vector<cv::Point2d>& poly, double x, double y);
@@ -71,4 +71,4 @@ struct CutoutOutsideStat {
  */
 [[nodiscard]] double cutoutAlphaCoverage(const cv::Mat& rgba, double cutoff);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -5,7 +5,7 @@
 // ## 为什么不能直接用 temporal_homography 的 yawHomography
 //
 // 那条闭式假设旋转轴 = 相机 up（等价于 pitch = 0）。但引擎的 `frame_yaw` 动的是
-// `camera.yaw` 而 **pitch 不变**（`rgl/camera.cppm` 的 cameraForward =
+// `camera.yaw` 而 **pitch 不变**（`kdx/camera.cppm` 的 cameraForward =
 // (−sin yaw·cos pitch, sin pitch, −cos yaw·cos pitch)）⟹ 实际旋转轴是**世界 Y**，
 // 在相机系里是一条倾斜的轴。bistro 机位的 pitch ≈ −23°，每帧 0.2° 的 yaw 在 v 方向
 // 会带出 ≈1.2px 的位移 ⟹ **拿 pitch=0 的闭式做分母 = 把 1.2px/帧的系统误差灌进判据**。
@@ -47,7 +47,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 解析 yaw 映射展平后的 remap 素材。
 struct YawMap {
@@ -76,4 +76,4 @@ struct YawMap {
 /// 把 src 按 map 搬到目标网格（双线性；边界外填 0 并由 mask 排除）。
 [[nodiscard]] cv::Mat remapWith(const cv::Mat& src, const YawMap& map);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

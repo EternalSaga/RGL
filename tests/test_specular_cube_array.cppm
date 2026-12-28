@@ -47,7 +47,7 @@ module;
  *      → 对应 case 红；哨兵仍为 0（证明红来自判据不是通路断）。
  */
 #include <doctest/doctest.h>
-#include <vulkan/vulkan.h>  // VK_* 宏（rlvk 不导出宏）
+#include <vulkan/vulkan.h>  // VK_* 宏（kdxvk 不导出宏）
 #include <vk_mem_alloc.h>   // VmaAllocationCreateInfo / VMA_* 宏
 #include <glm/glm.hpp>
 #include <algorithm>
@@ -62,8 +62,8 @@ module;
 
 export module test_specular_cube_array;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import vkerror;
 import VmaRaii;
 import vulkan_utils;
@@ -71,9 +71,9 @@ import shader;
 import env_sh;
 import test_device_primitives;
 
-using namespace RGL;
+using namespace Knodax;
 
-namespace RGL::testing::specular_cube {
+namespace Knodax::testing::specular_cube {
 
 using testing::gpu::Fixture;
 
@@ -113,7 +113,7 @@ struct CubeSamplePushData {
     uint32_t heapIndex;
 };
 static_assert(sizeof(CubeSamplePushData) == 24, "读侧 push 须 24B");
-static_assert(offsetof(CubeSamplePushData, heapIndex) == RGL::kPushIndexByte,
+static_assert(offsetof(CubeSamplePushData, heapIndex) == Knodax::kPushIndexByte,
     "CubeSamplePushData.heapIndex 必须落在 push data offset 20（与 mapping.pushOffset 同频）");
 static_assert(offsetof(CubeSamplePushData, faceSize) == 0);
 static_assert(offsetof(CubeSamplePushData, lod) == 4);
@@ -203,7 +203,7 @@ CubeSel selectCube(const glm::vec3& d, uint32_t size) {
 
 }  // namespace
 
-}  // namespace RGL::testing::specular_cube
+}  // namespace Knodax::testing::specular_cube
 
 // ═══════════════════════════════════════════════════════════════════════════
 // 用例
@@ -211,8 +211,8 @@ CubeSel selectCube(const glm::vec3& d, uint32_t size) {
 
 TEST_SUITE("gpu") {
 
-using namespace RGL::testing::specular_cube;
-using RGL::testing::gpu::Fixture;
+using namespace Knodax::testing::specular_cube;
+using Knodax::testing::gpu::Fixture;
 
 TEST_CASE("TextureCubeArray 可行性探针：写/布局/同图 cube 采样/回读（C2c-0）") {
     const Fixture fx;
@@ -244,14 +244,14 @@ TEST_CASE("TextureCubeArray 可行性探针：写/布局/同图 cube 采样/回�
         << "B reserved=" << samplerReserved << " align=" << hp.samplerHeapAlignment << "B}");
 
     // ── 分配器 + 两个 heap（容量 reserved+16 小裕量）────────────────────────────
-    RGL::VmaAllocatorRAII alloc(*fx.instance(), *fx.physical(), *fx.device(), fx.apiVersion());
+    Knodax::VmaAllocatorRAII alloc(*fx.instance(), *fx.physical(), *fx.device(), fx.apiVersion());
 
     auto resourceHeapRes = alloc.createDescriptorHeap(fx.device(), resourceReserved + 16u,
         resourceDescSize, vk::BufferUsageFlagBits::eDescriptorHeapEXT, resourceReserved,
         hp.resourceHeapAlignment, "test/specular_cube_resource_heap");
     REQUIRE_MESSAGE(resourceHeapRes.has_value(),
         "resource heap 创建失败: " << resourceHeapRes.error().describe());
-    RGL::VmaDescriptorHeap resourceHeap = std::move(*resourceHeapRes);
+    Knodax::VmaDescriptorHeap resourceHeap = std::move(*resourceHeapRes);
     std::memset(resourceHeap.pMappedData, 0, static_cast<size_t>(resourceHeap.getHeapSize()));
 
     auto samplerHeapRes = alloc.createDescriptorHeap(fx.device(), samplerReserved + 16u,
@@ -259,7 +259,7 @@ TEST_CASE("TextureCubeArray 可行性探针：写/布局/同图 cube 采样/回�
         hp.samplerHeapAlignment, "test/specular_cube_sampler_heap");
     REQUIRE_MESSAGE(samplerHeapRes.has_value(),
         "sampler heap 创建失败: " << samplerHeapRes.error().describe());
-    RGL::VmaDescriptorHeap samplerHeap = std::move(*samplerHeapRes);
+    Knodax::VmaDescriptorHeap samplerHeap = std::move(*samplerHeapRes);
     std::memset(samplerHeap.pMappedData, 0, static_cast<size_t>(samplerHeap.getHeapSize()));
 
     // 槽位：写侧每 mip 一个 storage 槽；采样/输出各一个；sampler 一个。
@@ -292,7 +292,7 @@ TEST_CASE("TextureCubeArray 可行性探针：写/布局/同图 cube 采样/回�
     gpuOnlyAlloc.usage = VMA_MEMORY_USAGE_GPU_ONLY;
     auto cubeRes = alloc.createImage(cubeInfo, gpuOnlyAlloc, nullptr, "test/specular_cube_image");
     REQUIRE_MESSAGE(cubeRes.has_value(), "cube 图创建失败: " << cubeRes.error().describe());
-    RGL::VmaImage cubeImage = std::move(*cubeRes);
+    Knodax::VmaImage cubeImage = std::move(*cubeRes);
 
     // ── 输出 2D RGBA32F storage 图：宽 = 108，高 = 1 ─────────────────────────────
     const vk::Format outFormat = vk::Format::eR32G32B32A32Sfloat;
@@ -309,12 +309,12 @@ TEST_CASE("TextureCubeArray 可行性探针：写/布局/同图 cube 采样/回�
     outInfo.initialLayout = vk::ImageLayout::eUndefined;
     auto outRes = alloc.createImage(outInfo, gpuOnlyAlloc, nullptr, "test/specular_cube_out");
     REQUIRE_MESSAGE(outRes.has_value(), "输出图创建失败: " << outRes.error().describe());
-    RGL::VmaImage outImage = std::move(*outRes);
+    Knodax::VmaImage outImage = std::move(*outRes);
 
     // ── 描述符链（稳定存储；不得放进 std::vector）─────────────────────────────────
-    std::array<RGL::ImageDescChain, kMipLevels> writeChains{};
+    std::array<Knodax::ImageDescChain, kMipLevels> writeChains{};
     for (uint32_t m = 0; m < kMipLevels; ++m) {
-        auto w = RGL::writeImageDescriptorToHeap(fx.device(), resourceHeap, writeChains[m],
+        auto w = Knodax::writeImageDescriptorToHeap(fx.device(), resourceHeap, writeChains[m],
             slotWriteBase + m, *cubeImage, cubeFormat, vk::ImageViewType::e2DArray, m, 1u, 0u,
             kLayers, vk::ImageAspectFlagBits::eColor, vk::DescriptorType::eStorageImage,
             vk::ImageLayout::eGeneral);
@@ -322,8 +322,8 @@ TEST_CASE("TextureCubeArray 可行性探针：写/布局/同图 cube 采样/回�
             "写侧 mip " << m << " e2DArray storage 描述符写入失败: " << w.error().describe());
     }
 
-    RGL::ImageDescChain cubeChain{};
-    auto cubeSampleWrite = RGL::writeImageDescriptorToHeap(fx.device(), resourceHeap, cubeChain,
+    Knodax::ImageDescChain cubeChain{};
+    auto cubeSampleWrite = Knodax::writeImageDescriptorToHeap(fx.device(), resourceHeap, cubeChain,
         slotCubeSample, *cubeImage, cubeFormat, vk::ImageViewType::eCubeArray, 0u, kMipLevels, 0u,
         kLayers, vk::ImageAspectFlagBits::eColor, vk::DescriptorType::eSampledImage,
         vk::ImageLayout::eShaderReadOnlyOptimal);
@@ -331,8 +331,8 @@ TEST_CASE("TextureCubeArray 可行性探针：写/布局/同图 cube 采样/回�
         "eCubeArray sampled 描述符写入失败（TextureCubeArray 容器不可行的精确出口）: "
             << cubeSampleWrite.error().describe());
 
-    RGL::ImageDescChain outChain{};
-    auto outWrite = RGL::writeImageDescriptorToHeap(fx.device(), resourceHeap, outChain, slotOut,
+    Knodax::ImageDescChain outChain{};
+    auto outWrite = Knodax::writeImageDescriptorToHeap(fx.device(), resourceHeap, outChain, slotOut,
         *outImage, outFormat, vk::ImageViewType::e2D, 0u, 1u, 0u, 1u,
         vk::ImageAspectFlagBits::eColor, vk::DescriptorType::eStorageImage,
         vk::ImageLayout::eGeneral);
@@ -364,20 +364,20 @@ TEST_CASE("TextureCubeArray 可行性探针：写/布局/同图 cube 采样/回�
     std::vector<vk::raii::ShaderEXT> writeShaders;
     writeShaders.reserve(kMipLevels);
     for (uint32_t m = 0; m < kMipLevels; ++m) {
-        const std::array<std::pair<uint32_t, RGL::HeapSlot>, 1> bindings{{
-            {0u, RGL::HeapSlot{slotWriteBase + m}},
+        const std::array<std::pair<uint32_t, Knodax::HeapSlot>, 1> bindings{{
+            {0u, Knodax::HeapSlot{slotWriteBase + m}},
         }};
-        writeShaders.push_back(RGL::makeMappedComputeByBinding(fx.device(),
-            RGL_TEST_SHADER_DIR "/specular_cube_write.comp.spv",
-            std::span<const std::pair<uint32_t, RGL::HeapSlot>>(bindings),
+        writeShaders.push_back(Knodax::makeMappedComputeByBinding(fx.device(),
+            KDX_TEST_SHADER_DIR "/specular_cube_write.comp.spv",
+            std::span<const std::pair<uint32_t, Knodax::HeapSlot>>(bindings),
             resourceHeap.getDescriptorSize()));
     }
 
     // ── shader object：读侧（binding0 sampled / 1 storage / 2 sampler，push-index）──
-    auto sampleCode = RGL::loadShaderSpv(RGL_TEST_SHADER_DIR "/specular_cube_sample.comp.spv");
+    auto sampleCode = Knodax::loadShaderSpv(KDX_TEST_SHADER_DIR "/specular_cube_sample.comp.spv");
     REQUIRE_MESSAGE(sampleCode.has_value(),
         "打不开 specular_cube_sample.comp.spv: " << sampleCode.error().describe());
-    auto sampleShaderRes = RGL::makePerLevelComputeShader(fx.device(), *sampleCode, slotCubeSample,
+    auto sampleShaderRes = Knodax::makePerLevelComputeShader(fx.device(), *sampleCode, slotCubeSample,
         slotOut, slotSampler, resourceHeap.getDescriptorSize(), samplerHeap.getDescriptorSize(), 0u,
         "specular_cube_probe");
     REQUIRE_MESSAGE(sampleShaderRes.has_value(),
@@ -398,7 +398,7 @@ TEST_CASE("TextureCubeArray 可行性探针：写/布局/同图 cube 采样/回�
     auto rbRes = alloc.createBuffer(rbInfo, rbAlloc, &rbAllocInfo,
         "test/specular_cube_readback");
     REQUIRE_MESSAGE(rbRes.has_value(), "回读 buffer 创建失败: " << rbRes.error().describe());
-    RGL::VmaBuffer readback = std::move(*rbRes);
+    Knodax::VmaBuffer readback = std::move(*rbRes);
     REQUIRE(rbAllocInfo.pMappedData != nullptr);
     float* const rbPtr = static_cast<float*>(rbAllocInfo.pMappedData);
     const float kSentinel = std::numeric_limits<float>::quiet_NaN();
@@ -408,19 +408,19 @@ TEST_CASE("TextureCubeArray 可行性探针：写/布局/同图 cube 采样/回�
     // ── 单 CB：布局转换 → 写 3 mip → 采样 3 mip → 拷贝回读 ───────────────────────
     fx.submitAndWait([&](vk::raii::CommandBuffer& cmd) {
         // 整图 Undefined→General（3 mip × 12 层一次覆盖）
-        RGL::emitImageBarrier(cmd, RGL::createImageBarrier(*cubeImage,
+        Knodax::emitImageBarrier(cmd, Knodax::createImageBarrier(*cubeImage,
             vk::ImageLayout::eUndefined, vk::ImageLayout::eGeneral,
             vk::ImageAspectFlagBits::eColor, vk::PipelineStageFlagBits2::eTopOfPipe,
             vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eNone,
             vk::AccessFlagBits2::eShaderStorageWrite, 0u, kMipLevels, 0u, kLayers));
-        RGL::emitImageBarrier(cmd, RGL::createImageBarrier(*outImage,
+        Knodax::emitImageBarrier(cmd, Knodax::createImageBarrier(*outImage,
             vk::ImageLayout::eUndefined, vk::ImageLayout::eGeneral,
             vk::ImageAspectFlagBits::eColor, vk::PipelineStageFlagBits2::eTopOfPipe,
             vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eNone,
             vk::AccessFlagBits2::eShaderStorageWrite, 0u, 1u, 0u, 1u));
 
         // heap 读侧依赖 + 绑定两个 heap（引擎共享原语）
-        RGL::beginComputeHeapPass(cmd, resourceHeap, samplerHeap);
+        Knodax::beginComputeHeapPass(cmd, resourceHeap, samplerHeap);
 
         const std::array<vk::ShaderStageFlagBits, 1> stages{vk::ShaderStageFlagBits::eCompute};
 
@@ -437,7 +437,7 @@ TEST_CASE("TextureCubeArray 可行性探针：写/布局/同图 cube 采样/回�
         }
 
         // 写完成 → 采样读：同时换布局与可见性（全 mip / 全层）
-        RGL::emitImageBarrier(cmd, RGL::createImageBarrier(*cubeImage,
+        Knodax::emitImageBarrier(cmd, Knodax::createImageBarrier(*cubeImage,
             vk::ImageLayout::eGeneral, vk::ImageLayout::eShaderReadOnlyOptimal,
             vk::ImageAspectFlagBits::eColor, vk::PipelineStageFlagBits2::eComputeShader,
             vk::PipelineStageFlagBits2::eComputeShader,
@@ -456,7 +456,7 @@ TEST_CASE("TextureCubeArray 可行性探针：写/布局/同图 cube 采样/回�
         }
 
         // 输出图 General→TransferSrc + 拷贝到 host buffer
-        RGL::emitImageBarrier(cmd, RGL::createImageBarrier(*outImage,
+        Knodax::emitImageBarrier(cmd, Knodax::createImageBarrier(*outImage,
             vk::ImageLayout::eGeneral, vk::ImageLayout::eTransferSrcOptimal,
             vk::ImageAspectFlagBits::eColor, vk::PipelineStageFlagBits2::eComputeShader,
             vk::PipelineStageFlagBits2::eTransfer,
@@ -505,7 +505,7 @@ TEST_CASE("TextureCubeArray 可行性探针：写/布局/同图 cube 采样/回�
                 for (uint32_t posIdx = 0; posIdx < kPosCount; ++posIdx) {
                     const uint32_t i = (probe * kFaceCount + face) * kPosCount + posIdx;
                     const TexelPos pos = posFor(fs, posIdx);
-                    const glm::vec3 dirRaw = RGL::cubeFaceDir(face, pos.x, pos.y, fs);
+                    const glm::vec3 dirRaw = Knodax::cubeFaceDir(face, pos.x, pos.y, fs);
                     const glm::vec3 dir = glm::normalize(dirRaw);
                     const CubeSel sel = selectCube(dir, fs);
                     INFO("mip=" << m << " probe=" << probe << " face=" << face

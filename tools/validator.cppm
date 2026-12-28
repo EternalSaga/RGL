@@ -4,15 +4,15 @@ module;
 
 export module validator;
 
-import rlstd;
-import rllogger;
+import kdxstd;
+import kdxlogger;
 import schema_loader;
 
-namespace RGL {
+namespace Knodax {
 
 export bool validateSchema(const nlohmann::json& reflection, const Schema& schema) {
 	bool ok = true;
-	auto* logger = RLLogger::getInstance();
+	auto* logger = KDXLogger::getInstance();
 	auto& params = reflection["parameters"];
 
 	std::map<std::string, const nlohmann::json*> pushConstMap;
@@ -241,4 +241,4 @@ export bool validateSchema(const nlohmann::json& reflection, const Schema& schem
 	return ok;
 }
 
-}  // namespace RGL
+}  // namespace Knodax

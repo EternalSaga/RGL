@@ -27,7 +27,7 @@
 //     影带被抹到 0% 发生在**同一段**——那不是治好，是把产生对比的阴影本身压掉了。
 // 所以判据该守的是「**出厂档不许吃掉真实影带**」（存活率下限），不是「出厂档密度必须低」
 // （抹得越干净越绿的旧方向，会把「把影子整个抹掉」这种最坏的「修法」判成满分）。
-// 出厂值 csm.slope_bias = 8.0 的定档依据（configs/shadow.lua / rgl/shadow_config.cppm）
+// 出厂值 csm.slope_bias = 8.0 的定档依据（configs/shadow.lua / kdx/shadow_config.cppm）
 // 引用的就是这张表；本判据是那条定档的**机器判据**——出厂值改大偷吃真影带时它必须红。
 //
 // ── 与 `imgqa swim` 的分工（务必读，别写成谁替代谁）───────────────────────────
@@ -55,7 +55,7 @@
 // 影带被斜率偏置抹除。常驻靶 = `tools/qa_scenes.py` 场景 10 把该形态程序化重造：朝光墙
 // （N·L̂ = 0.6）+ **多缝深交错缝槽**（每档缝深一条缝、背板各退本组 d；2026-10-19 加密，
 // 首版只有 0.30 m 一个缝深——出厂定档 8 只守住了那一个深度，「更细的缝会不会在 8 之下就
-// 会被提前抹掉」是 rgl/shadow_config.cppm 注释里挂号的无人守盲区，本批把它变成有人守；
+// 会被提前抹掉」是 kdx/shadow_config.cppm 注释里挂号的无人守盲区，本批把它变成有人守；
 // 每档一条而非每组四条横向铺开，是实机翻车后定的——宽度撑大 SceneBounds 会漂 span，
 // 见 qa_scenes.py 常量注释）。
 // 槽底闭式影带 s = d·du/dn；分离窗 d ∈ W/dn + span·(1.5/1024, 17.5/1024)，W = 世界偏置
@@ -80,7 +80,7 @@
 //    **逐位相同**：csm0 臂（shadow.lua 显式写 0.0）⟹ 证明「引擎代码默认确实是 0」；
 //    deliv 臂（仓库 configs/shadow.lua 全文）⟹ 证明「交付出厂值确实是 0、且与代码默认
 //    同值」。默认漂了（改代码默认或改 configs），J3 立刻红，J1 的读数失去解释——
-//    这条对账本身要能红：把 rgl/shadow_config.cppm 的默认改 8 → 默认臂变、csm0 臂不变
+//    这条对账本身要能红：把 kdx/shadow_config.cppm 的默认改 8 → 默认臂变、csm0 臂不变
 //    ⟹ J3 红且 J1 同红；把 configs/shadow.lua 的出厂值改 8 → deliv 臂变 ⟹ J3 红。
 //    ⚠ csm0 臂**没有**回显差集行（0 = 出厂默认 ⟹ 差集为空、引擎不打第二行），它的证据
 //    就是本条的逐位对账；csm32 臂仍带差集行（32 ≠ 默认 ⟹ 必打）。
@@ -105,7 +105,7 @@
 // shadow-kernel-scale）。帧号写死，经 RPC `/shot` 采集（口径：第 ≥N 的下一帧，靶静态 ⟹ 可重放）。
 //
 // ── 变异红线（哪个变异让我红；实跑读数见 2026-10-19 交付记录，弱化形态在内）──────
-//   · 灵魂变异：rgl/shadow_config.cppm 出厂默认 0.0 → 16.0（重编）→ **J1 红**（靶上带
+//   · 灵魂变异：kdx/shadow_config.cppm 出厂默认 0.0 → 16.0（重编）→ **J1 红**（靶上带
 //     被抹光，存活率 → 0）**且 J3 红**（默认臂 ≠ csm0 臂）。这条红不了本判据就是摆设。
 //     调到 8.0 同样红（d ≤ 0.20 三条缝存活率 0）——**本判据守的是"出厂档不许吃真影子"，
 //     任何非零默认值都过不了 5 档扫描面**。
@@ -156,7 +156,7 @@
 #include <utility>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
@@ -213,7 +213,7 @@ const std::vector<GrainArm>& grainArms()
  */
 void requireShadowEcho(const GrainArm& a)
 {
-    const fs::path log = fs::path(projectRoot()) / "build/rgl/imgqa_run.log";
+    const fs::path log = fs::path(projectRoot()) / "build/kdx/imgqa_run.log";
     std::ifstream in(log, std::ios::binary);
     if (!in)
         throw std::runtime_error("读不到引擎日志: " + log.string());
@@ -249,7 +249,7 @@ cv::Mat captureArm(const GrainArm& a, const GrainTarget& t, const std::string& p
     makeProfile(profileDir, o);
     runEngineOnce(profileDir, ShotOnce{.file = o.shotFile, .frame = o.shotFrame});
     requireShadowEcho(a);
-    const std::string png = projectRoot() + "/build/rgl/" + o.shotFile;
+    const std::string png = projectRoot() + "/build/kdx/" + o.shotFile;
     if (!fs::exists(png))
         throw std::runtime_error("臂 " + a.name + " 没出图: " + png);
     return readPngBgr(png);
@@ -345,7 +345,7 @@ std::vector<GrainBandReadout> collectBandReadouts(const GrainTarget& t,
 
 int cmdShadowGrain()
 {
-    const std::string profile = projectRoot() + "/build/rgl/imgqa_shadow_grain_profile";
+    const std::string profile = projectRoot() + "/build/kdx/imgqa_shadow_grain_profile";
     std::printf("shadow-grain —— 影场颗粒度：**出厂档不许吃掉真实影带**（靶 = shadow_grain）\n");
     std::printf("  判决方向（2026-10-19 纠正）：守「出厂档真影带存活率下限」，不是「出厂档密度必须低」\n");
     std::printf("  帧号 = 第 %d 帧（写死，走 RPC `/shot` 采集）；采集 %dx%d\n", kDelayFrames,
@@ -430,4 +430,4 @@ int cmdShadowGrain()
     return ok ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

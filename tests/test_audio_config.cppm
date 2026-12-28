@@ -1,7 +1,7 @@
 module;
 #include <doctest/doctest.h>
 /**
- * test_audio_config —— 独立可选配置文件 audio.lua 的严格解析判据（rlbase，零设备、毫秒级）。
+ * test_audio_config —— 独立可选配置文件 audio.lua 的严格解析判据（kdxbase，零设备、毫秒级）。
  *
  * ## 期望值出处（独立于被测实现）
  *
@@ -21,12 +21,12 @@ module;
  */
 export module test_audio_config;
 
-import rlstd;
+import kdxstd;
 import lua_config;
 import audio_config;
 import vkerror;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 执行一段 Lua 文本 → 解析 AudioConfig（语法错也折叠成 ConfigLoadFailed）。 */
@@ -257,4 +257,4 @@ TEST_CASE("audio_config：基线只改一处仍合法（fixture 自证）") {
 	CHECK(ok->masterVolume == doctest::Approx(0.7));
 }
 
-}  // namespace RGL
+}  // namespace Knodax

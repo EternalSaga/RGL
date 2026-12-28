@@ -4,9 +4,9 @@ module;
 #include <string>     // std::string / std::to_string（同上：modules 下自由函数要真 STL 头）
 
 /**
- * test_layout_drift —— 图外布局对账护栏的**判定 + 值可读化**（rgl/utils.cppm，rlgfx）
+ * test_layout_drift —— 图外布局对账护栏的**判定 + 值可读化**（kdx/utils.cppm，kdxgfx）
  *
- * 被测 = `RGL::layoutDrift(what, expected, actual)`：布局一致 → `nullopt`；不一致 →
+ * 被测 = `Knodax::layoutDrift(what, expected, actual)`：布局一致 → `nullopt`；不一致 →
  * 含对象名与两个布局数值的可读消息。它曾是两处护栏（IZB 的深度 sandwich、
  * `fsrTonemapPassPre` 的色输入/深度）共用的**唯一有对错的部分**；IZB 自下一批收口第 2 刀起
  * 收进图（深度布局归图），生产调用点只剩 FSR。日志发射与后果说明刻意留在调用方。
@@ -47,11 +47,11 @@ module;
  */
 export module test_layout_drift;
 
-import rlstd;
-import rlvk;           // vk::ImageLayout（被测函数的参数类型）
+import kdxstd;
+import kdxvk;           // vk::ImageLayout（被测函数的参数类型）
 import vulkan_utils;   // layoutDrift
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 抠出消息里所有**连续数字串**（独立于被测的第二判据：只认"消息里有哪几个数"）。
@@ -169,4 +169,4 @@ TEST_CASE("layoutDrift ④对象名原样进消息（两处调用点靠它点名
 	}
 }
 
-}  // namespace RGL
+}  // namespace Knodax

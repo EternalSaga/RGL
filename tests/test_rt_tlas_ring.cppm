@@ -3,7 +3,7 @@ module;
  * test_rt_tlas_ring —— 骨骼动画 C2a 的**纯 CPU** 轮换判据（零设备、零窗口，`just test` 就跑）。
  *
  * ## 被测对象
- * `rgl/rt_assembly.cppm` 的 `kTlasFrameSlots` / `kPreviousTlasRingSlots` / `PreviousTlasRing`
+ * `kdx/rt_assembly.cppm` 的 `kTlasFrameSlots` / `kPreviousTlasRingSlots` / `PreviousTlasRing`
  * 三个名字。这一段是本批唯一"错了以后截图与 VVL 都看不见"的面：地址轮换写死成常量、
  * ring 枚数与帧槽数脱钩、或把"两枚地址非 0"这道建成检查去掉，画面照常、`--sync` 也不响
  * （C2a 还没有消费者），只有真机日志里两枚 addr 与 frameSlot 的对应关系能看出来。
@@ -20,10 +20,10 @@ module;
 
 export module test_rt_tlas_ring;
 
-import rlstd;
+import kdxstd;
 import rt_assembly;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 两枚可辨地址（低位故意不同：轮换错一格就读出另一个值，不是靠"非零"蒙过去）。 */
@@ -82,4 +82,4 @@ TEST_CASE("rt_tlas_ring: 建成判定 = size 非 0 **且**两枚地址都非 0�
 	CHECK_FALSE(noAddr0.ready());
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -5,7 +5,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 网格 AABB 的 decimal 字面量由同一个 lua 解析器读成 double；1e-9 只吸收十进制→二进制的
@@ -97,4 +97,4 @@ void requireGiGtConfigSemantics(const RtgiSceneFacts& facts, const GiGtConfigExp
             + why + "。这些键是量具前提，改它必须重推判据");
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

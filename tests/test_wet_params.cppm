@@ -7,7 +7,7 @@ module;
  * 消费者 = deferred_geometry 湿面 G-buffer 调制（15.2B 已接线，默认开）。消费端载体自
  * **scene data 迁移批 1** 起 = scene.slang `ConstantBuffer<WetParamsBlock> sceneWet`
  * （binding 32 子范围 UBO 描述符，shader 侧零字节字面量）。红线 A（出厂画面逐位不变）
- * 由锚点截图钉（skill rgl-verify 口径），本文件钉的是**管线本身**：六枚系数从 WetTuning
+ * 由锚点截图钉（skill kdx-verify 口径），本文件钉的是**管线本身**：六枚系数从 WetTuning
  * 到 scene data 字节的映射正确。
  *
  * ## 钉什么
@@ -65,7 +65,7 @@ module;
  *      「两子区读回互不相等」红。
  *   ⑥ writeSceneStaging 用错基址（如误写 SSR 区基址）→ 本测试**不红**，与
  *      test_ssr_params 同款已知覆盖缺口（单测复刻 memcpy 而非调用它）；端到端护栏 =
- *      红线 A 锚（出厂画面逐位）+ imgqa 影响域判据（skill rgl-verify）。
+ *      红线 A 锚（出厂画面逐位）+ imgqa 影响域判据（skill kdx-verify）。
  *   ⑦（债-152）锚定偏移改回吃相对坐标（`fillWetParams` 里把 origin/anchor 传成两个 0，
  *      或 shader 侧退回 `P.xz * freq`）→ 本文件的 (e)「原点==锚 ⟹ zw 恰 +0」与 (f)「远
  *      工作点偏移是小量且 double 域做差」两条红；⚠ 但**图像级**的红由 `imgqa material-swim`
@@ -84,14 +84,14 @@ module;
 
 export module test_wet_params;
 
-import rlstd;
+import kdxstd;
 import render_list;      // fillWetParams（可测接缝，fillSsrParams 同款先例）
 import frame_draw_list;  // FrameDrawList / SceneFrameData.wetParams / wetSpatial
 import runtime_config;   // WetTuning（默认值唯一出处）
 import scene_data;       // kSceneDataWetOffset / kSceneDataWetBytes / kSceneRegionAlign
 import scene_forward_types_generated;  // WetParamsBlock（契约生成物，③ 段钉的对象）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /// scene.slang `sceneWet.params` 的 struct 字段偏移（两源结构的 shader 侧镜像：手抄
@@ -338,4 +338,4 @@ TEST_CASE("fillWetParams：远工作点（1e6）下偏移是**小量**且逐位�
 	CHECK(driftFloatOrder != list.sceneData.wetSpatial.z);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

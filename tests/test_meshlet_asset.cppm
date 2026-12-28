@@ -4,7 +4,7 @@ module;
 
 /**
  * test_meshlet_asset —— meshlet_pack 产物**读取侧**的健壮性契约（★0-b1）
- * 被测对象 = `rgl/meshlet_asset.cppm` + `rgl/meshlet_asset_impl.cppm`（rlbase，纯 CPU 无设备）。
+ * 被测对象 = `kdx/meshlet_asset.cppm` + `kdx/meshlet_asset_impl.cppm`（kdxbase，纯 CPU 无设备）。
  *
  * ## 本文件验什么、不验什么（🔴 裁决 2 的口径，读之前先立住）
  * 验的是「**读取器对字节流的健壮性**」：最小合法合成缓冲必须过校验且各段视图正确；
@@ -40,10 +40,10 @@ module;
  */
 export module test_meshlet_asset;
 
-import rlstd;
+import kdxstd;
 import meshlet_asset;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 // ─── 规格常量（按 format.h 头注释手抄 = 期望值的独立出处，不取被测模块常量）─────────
@@ -341,7 +341,7 @@ TEST_CASE("正向：v2 产物（尾部多一段 MustL0）照旧解析成功，�
 
 TEST_CASE("正向：loadMeshletAsset 磁盘往返成功；不存在的文件被拒且错误可归因") {
 	BuiltAsset b = makeValid();
-	const auto path = std::filesystem::temp_directory_path() / "rgl_meshlet_asset_roundtrip.bin";
+	const auto path = std::filesystem::temp_directory_path() / "kdx_meshlet_asset_roundtrip.bin";
 	{
 		std::ofstream out(path, std::ios::binary | std::ios::trunc);
 		out.write(reinterpret_cast<const char*>(b.bytes.data()), long(b.bytes.size()));
@@ -354,7 +354,7 @@ TEST_CASE("正向：loadMeshletAsset 磁盘往返成功；不存在的文件被�
 	std::filesystem::remove(path);
 
 	auto missing = loadMeshletAsset(
-	    (std::filesystem::temp_directory_path() / "rgl_meshlet_no_such_file.bin").string());
+	    (std::filesystem::temp_directory_path() / "kdx_meshlet_no_such_file.bin").string());
 	REQUIRE_FALSE(missing.has_value());
 	CHECK(missing.error().find("file not found") != std::string::npos);
 }
@@ -442,4 +442,4 @@ TEST_CASE("反向：全部变异的错误串两两不同（可归因判据本体
 		}
 }
 
-}  // namespace RGL
+}  // namespace Knodax

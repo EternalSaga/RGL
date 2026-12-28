@@ -23,7 +23,7 @@
 
 #include <stdexcept>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 cv::Mat grainCoverage(const cv::Mat& onBgr, const cv::Mat& offBgr)
 {
@@ -93,4 +93,4 @@ double grainBandSurvival(const cv::Mat& cov, const cv::Range& cols, const cv::Re
         / (2.0 * static_cast<double>(win.height));
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

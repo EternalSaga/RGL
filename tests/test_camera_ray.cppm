@@ -3,7 +3,7 @@ module;
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 /**
- * test_camera_ray —— 相机/投影/屏幕射线三条共享判据（rlbase camera）。
+ * test_camera_ray —— 相机/投影/屏幕射线三条共享判据（kdxbase camera）。
  *
  * ## 为什么这一条是编辑器拾取的命门
  * 点击要落在"看到的那个像素"上，靠的不是拾取算法，而是**编辑器与渲染器用了同一套
@@ -24,10 +24,10 @@ module;
  */
 export module test_camera_ray;
 
-import rlstd;
+import kdxstd;
 import camera;  // Camera / CameraMode / cameraView / composeProj / screenRay
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 constexpr glm::uvec2 kViewport{800u, 600u};
@@ -128,4 +128,4 @@ TEST_CASE("screenRay：退化的视口/矩阵返回 nullopt（不返回 NaN 方�
 }
 
 }  // namespace
-}  // namespace RGL
+}  // namespace Knodax

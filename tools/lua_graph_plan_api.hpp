@@ -2,11 +2,11 @@
 //
 // 用途：给 lua_cpp 的 `third_party/lua_cpp/tools/ffi/apigen.py` 提供类/方法/参数名与字符串分类。语义来源
 // （哪些方法真的注册、脚本可见名字）由本文件 + 生成物逐字节 check 钉住；生成物 =
-//   - `rgl/scene/lua_graph_plan_bindings.gen.cppm`（C++ 注册片段）
+//   - `kdx/scene/lua_graph_plan_bindings.gen.cppm`（C++ 注册片段）
 //   - `tools/lua/lua_graph_plan_api.lua`（`---@meta` stub）
 //   - `tools/lua/lua_graph_plan_api.meta.json`（数据档 lint 用的机器元数据）
 //
-// **为什么住 tools/ 而不是 rgl/scene/**：rgl/ 禁 .h/.hpp/.hh（模块优先，见
+// **为什么住 tools/ 而不是 kdx/scene/**：kdx/ 禁 .h/.hpp/.hh（模块优先，见
 // docs/风格检查规则.md）；同一类"只给生成器看的契约头"已有两份先例
 // （physics_script_api.hpp / play_script_api.hpp）。本文件不被任何 TU include。
 //
@@ -25,7 +25,7 @@
 #include <cstdint>
 #include <string_view>
 
-namespace RGL::graph_plan_api {
+namespace Knodax::graph_plan_api {
 
 struct GraphPlan;
 struct PassBuilder;
@@ -41,19 +41,19 @@ struct Borrowed;
 template <class V, class E>
 struct Result;
 
-/// 强类型标量：pass 种类（真实类型 `RGL::RgPassKind`）。
+/// 强类型标量：pass 种类（真实类型 `Knodax::RgPassKind`）。
 enum class RgPassKind : std::int32_t;
-/// 强类型标量：附件用途（真实类型 `RGL::RgUsage`）。
+/// 强类型标量：附件用途（真实类型 `Knodax::RgUsage`）。
 enum class RgUsage : std::int32_t;
-/// 强类型标量：loadOp（真实类型 `RGL::RgLoadOp`）。
+/// 强类型标量：loadOp（真实类型 `Knodax::RgLoadOp`）。
 enum class RgLoadOp : std::int32_t;
-/// 强类型标量：storeOp（真实类型 `RGL::RgStoreOp`）。
+/// 强类型标量：storeOp（真实类型 `Knodax::RgStoreOp`）。
 enum class RgStoreOp : std::int32_t;
-/// 强类型标量：附件种类（真实类型 `RGL::RgAttachmentKind`）。
+/// 强类型标量：附件种类（真实类型 `Knodax::RgAttachmentKind`）。
 enum class RgAttachmentKind : std::int32_t;
-/// 强类型标量：拒绝码（真实类型 `RGL::RgRefusalCode`）。
+/// 强类型标量：拒绝码（真实类型 `Knodax::RgRefusalCode`）。
 enum class RgRefusalCode : std::int32_t;
-/// 强类型标量：`color_input` 的失败码（真实类型 `RGL::PlanLookupError`）。
+/// 强类型标量：`color_input` 的失败码（真实类型 `Knodax::PlanLookupError`）。
 enum class PlanLookupError : std::int32_t;
 
 // ─── GraphPlan：一次 plan 调用的入口 ─────────────────────────────────────────
@@ -215,4 +215,4 @@ class AttachmentBuilder {
 	Borrowed<AttachmentBuilder> resident(bool on);
 };
 
-}  // namespace RGL::graph_plan_api
+}  // namespace Knodax::graph_plan_api

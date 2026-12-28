@@ -3,7 +3,7 @@
 ## 0. 结论速览
 
 1. **变体的正确形态是编译期泛型特化**：入口写 `void main<V : I某Variant>(...)`，差异住在
-   各变体的**实现体**里，构建侧用 `cmake/RglSlang.cmake::rgl_shader_specialize` 传
+   各变体的**实现体**里，构建侧用 `cmake/KdxSlang.cmake::kdx_shader_specialize` 传
    `-entry main -specialize <类型>`。产物名沿用 `<主源>_<档>.spv` ⟹ C++ 侧 registry、配置、
    测试全部一字不改。
 2. **`#if` 不是一律不合法，但它只在「接口本身随门变化」时才成立**：binding 声明 / varying
@@ -54,7 +54,7 @@ if (v.debugOffset())      // → 产物里是 OpBranchConditional %false + 一�
 
 只给 `-specialize X` 而没给 `-entry`，slangc 仍报
 `E38014: generic entry point used without specialization arguments`（实测）。这条写进了
-`rgl_shader_specialize` 的实现，注释里也留了原因 —— 否则下一个人会以为是 flag 没生效。
+`kdx_shader_specialize` 的实现，注释里也留了原因 —— 否则下一个人会以为是 flag 没生效。
 
 ### 事实 4：特化后的产物与手写原版**指令流等价**
 
@@ -85,8 +85,8 @@ if (v.debugOffset())      // → 产物里是 OpBranchConditional %false + 一�
 
 | 变体改变了什么 | 机制 | 判据 |
 |---|---|---|
-| 只有实现体（代码） | `rgl_shader_specialize` + `-specialize <类型>` | 交付态特化指令流与原版逐条相同；产物体差（`tests/test_shader_variants.cppm`） |
-| binding 声明 / varying 集合 / 入口签名 / push 块大小 | `#if` + `rgl_shader_defined`（**豁免表**） | R8 源码条数棘轮 + R9 产物棘轮 |
+| 只有实现体（代码） | `kdx_shader_specialize` + `-specialize <类型>` | 交付态特化指令流与原版逐条相同；产物体差（`tests/test_shader_variants.cppm`） |
+| binding 声明 / varying 集合 / 入口签名 / push 块大小 | `#if` + `kdx_shader_defined`（**豁免表**） | R8 源码条数棘轮 + R9 产物棘轮 |
 
 ⚠ 事实 5 让"binding 声明"这一类**有条件**变成可泛型的：只要源码恒声明、反射表恒含它、
 装配层恒烘 mapping，逐位臂的 SPV 自己会把声明 DCE 掉（`binding 14/15/16/7/4` 都属于这一类）。
@@ -99,7 +99,7 @@ if (v.debugOffset())      // → 产物里是 OpBranchConditional %false + 一�
 `vertexTangent`），三个实现：`MeshletDelivery`（全恒等）/ `MeshletDebugOffset`（翻法线 +
 `clip.z *= 0.999`）/ `MeshletTint`（着色输入写常数）。原来的
 `#if defined(MESHLET_DEBUG_OFFSET)` ×2 与 `#if defined(MESHLET_TINT)` 全部消失，
-`rgl_shader_defined` 两个调用点换成 `rgl_shader_specialize`。
+`kdx_shader_defined` 两个调用点换成 `kdx_shader_specialize`。
 
 ### 2.2 `transparent.frag`（2 个产物，删掉一个 wrapper 文件）
 
@@ -107,14 +107,14 @@ if (v.debugOffset())      // → 产物里是 OpBranchConditional %false + 一�
 `TransparentUnlit` 只有一行 `return float4(albedo, alpha)`。
 
 - **删掉原 wrapper 文件**（transparent_unlit.frag.slang，已随本批删除）：它是
-  `#define RGL_TRANSPARENT_UNLIT 1` + `#include` 本体的形态 —— skill `rgl-shader-style`
+  `#define KDX_TRANSPARENT_UNLIT 1` + `#include` 本体的形态 —— skill `kdx-shader-style`
   §2 点名的最后一份。
   旧形态要两个文件，新形态一份源 + 两个特化，产物名仍是 `transparent_unlit.frag.spv`
   ⟹ `configs/material_wiring.lua` / `scene_config_impl.cppm` / 测试一字不改。
 - **unlit 的早退语义没变**：`TransparentUnlit::shade` 的编译单元里光照段**不存在**
   （产物体差 483 vs 13507 words），而不是"有分支但走不到"。
 
-### 2.3 `rtgi` 三件套（`RGL_NORMAL_ROUGH_OFF`，22 条 `#if` → 0）
+### 2.3 `rtgi` 三件套（`KDX_NORMAL_ROUGH_OFF`，22 条 `#if` → 0）
 
 - `rtgi_atrous_kernel.slang`：`IEdgeStop` 三个实现（`EdgeStopBaseline` = 逐位档 /
   `EdgeStopRelative` = à-trous 交付档 / `EdgeStopRoughAbsolute` = 湿面滤波与设备探针），
@@ -184,7 +184,7 @@ I2 Phase 3a（2026-12-21，点光 EVSSM face 深度变体）再加两个 `-D` �
 - **MDI payload / `SV_DrawIndex` ↔ `SV_GroupID`**：入口签名没有运行时等价物。
   真要统一只能选一种派发形态，那会改变 MDI 的机制本身（`docs/mdi_plan.md` §19 有实测代价）。
 - **SELFCHECK 的 push 块**：可以恒 3 word（多 8B push 对阴影 MDI 可忽略），
-  但要同步 `rgl/base/mdi_rows.cppm` 与执行器的 argsSize 契约 —— 收益只是少 10 条 `#if`，
+  但要同步 `kdx/base/mdi_rows.cppm` 与执行器的 argsSize 契约 —— 收益只是少 10 条 `#if`，
   优先级排在 §5 批次 3 之后。
 
 ## 4. 机器判据（本轮落地）
@@ -192,7 +192,7 @@ I2 Phase 3a（2026-12-21，点光 EVSSM face 深度变体）再加两个 `-D` �
 | 判据 | 位置 | 阳性锚 / 失效出声 |
 |---|---|---|
 | **R8** 条件指令棘轮 | `tools/check_shader_deps.py`（每次 `just build` 跑） | 基线按**文件**记（全局总数会让"A 删 3 条、B 加 3 条"互相抵消）；上升 ERROR、下降 WARN + 收账命令；基线缺失/坏 JSON ⟹ ERROR「本次未做任何对账」；漂移自检 = 扫描面有 `#` 行却解析不出指令即 ERROR。变异实测：给 `rtao.frag.slang` 加 `#if 1/#endif` → 该文件 0→2 条，ERROR 点名行号 |
-| **R9** `-D` 变体产物棘轮 | 同上 | 键 = `<主源>::<宏1[+宏2]>`（= SPV 基名的抽象），新增键 ERROR。变异实测：给 CMake 加一条 `rgl_shader_defined(rtao.frag ...)` → ERROR 点名调用行；`rgl_shader_specialize` 不计数（目标形态不设上限） |
+| **R9** `-D` 变体产物棘轮 | 同上 | 键 = `<主源>::<宏1[+宏2]>`（= SPV 基名的抽象），新增键 ERROR。变异实测：给 CMake 加一条 `kdx_shader_defined(rtao.frag ...)` → ERROR 点名调用行；`kdx_shader_specialize` 不计数（目标形态不设上限） |
 | **产物体差** | `tests/test_shader_variants.cppm` | unlit 臂 < 800 words 且 < 交付臂的 1/5（实测 483 vs 13507）⟹ "光照段没进去"是量出来的。变异实测：unlit 目标改特化 `TransparentLit` → 正好红 1 条 |
 | **不折叠的 `if`** | 同上 | 交付态产物不许出现 `OpConstantFalse`（`meshlet.mesh` 两臂实测 = 0）。变异：交付态实现体里加 `if (编译期常量)` → 红 |
 
@@ -218,7 +218,7 @@ I2 Phase 3a（2026-12-21，点光 EVSSM face 深度变体）再加两个 `-D` �
 
 - **不把 `#if` 改写成 `if (编译期常数)`**（事实 2）：产物多一条恒假分支，偏导早退的语义也
   跟着从"编不进去"退化成"编进去但走不到"。
-- **不给 `rgl_shader_specialize` 设数量上限**：泛型特化是目标形态，变体多不是病，
+- **不给 `kdx_shader_specialize` 设数量上限**：泛型特化是目标形态，变体多不是病，
   "变体无法解释自己是哪一种接口差"才是病。
 - **不把 `-D` 变体当性能开关的默认手段**：每多一个产物就多一份陈旧 SPV 风险
   （`check_shader_deps.py` 的 R1 DEP 闭包与 `just reflect` 的 SHA1 守卫都在替这件事兜底，
@@ -228,6 +228,6 @@ I2 Phase 3a（2026-12-21，点光 EVSSM face 深度变体）再加两个 `-D` �
 
 - `docs/风格检查规则.md`：C++ 侧规则全景（本文是 shader 侧，规则主体住
   `tools/check_shader_deps.py` 的 R8/R9 与两份基线 JSON）。
-- skill `rgl-shader-style`：写 shader 时的表达纪律（enum 谓词、不用 `#define` 造变体、
+- skill `kdx-shader-style`：写 shader 时的表达纪律（enum 谓词、不用 `#define` 造变体、
   偏导早退必须编译期折叠）；本文是它的**机器判据层**。
 - `docs/mdi_plan.md` §19：MDI 变体的实测代价（§3.1 引用）。

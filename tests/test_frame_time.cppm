@@ -2,7 +2,7 @@ module;
 #include <doctest/doctest.h>
 
 /**
- * test_frame_time —— 确定性 T0 的**纯函数判据**（被测 = rgl/base/frame_time.cppm）
+ * test_frame_time —— 确定性 T0 的**纯函数判据**（被测 = kdx/base/frame_time.cppm）
  *
  * 期望值出处（独立于被测实现的手算值）：
  * - 首帧 now=1000、prev=1000 ⟹ 间隔 0 ⟹ dt=0、frameId=0（0 起）。
@@ -27,10 +27,10 @@ module;
  */
 export module test_frame_time;
 
-import rlstd;
+import kdxstd;
 import frame_time;
 
-namespace RGL {
+namespace Knodax {
 
 TEST_CASE("advanceFrame：首帧 dt=0 / frameId=0，第二帧 dt≈16.7ms（阳性锚点：先钉初值）") {
 	FrameClock clock;
@@ -99,4 +99,4 @@ TEST_CASE("advanceFrame：帧号从 0 起、逐帧 +1、单调连续") {
 	CHECK(clock.nextFrameId == 12u);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

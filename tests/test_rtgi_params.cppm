@@ -87,7 +87,7 @@ module;
 
 export module test_rtgi_params;
 
-import rlstd;
+import kdxstd;
 import render_list;      // fillRtgiParams（可测接缝）
 import frame_draw_list;  // FrameDrawList / SceneFrameData.rtgi*
 import scene_context;    // RtgiGridTuning
@@ -96,7 +96,7 @@ import render_graph;     // kRtgiSignalScale（aoParams.w 的**唯一来源**，
 import scene_forward_types_generated;  // RtgiParamsBlock（契约生成物）
 import rtgi_bake;  // RtgiGridParams / gridProbePosition（格点定义真相源）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 // scene.slang `RtgiParamsBlock` 的 struct 字段偏移（手抄镜像：改 shader 字段序必须同步改这里）
@@ -699,4 +699,4 @@ TEST_CASE("transmissionViewportOf：viewport=(w,h,1/w,1/h)，0 尺寸不产生 i
 	CHECK(sizeof(TransmissionParamsBlock) == kSceneDataTransmissionBytes);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

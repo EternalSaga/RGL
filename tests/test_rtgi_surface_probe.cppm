@@ -9,7 +9,7 @@ module;
  * （零设备、零窗口，`just test` 就跑）。
  *
  * ## 被测对象
- * `rgl/rtgi_surface_probe.cppm` 的纯函数组：`surfaceProbeLcgNext` / `surfaceProbeLcg01` /
+ * `kdx/rtgi_surface_probe.cppm` 的纯函数组：`surfaceProbeLcgNext` / `surfaceProbeLcg01` /
  * `surfaceProbeUniformDir` / `surfaceProbeSeedRays` / `buildSurfaceProbes`（去重）/
  * `surfaceProbeNormalBuckets` / `surfaceProbeAabb` / `surfaceProbeAbsoluteRecords` /
  * `encodeSurfaceProbeFile` ↔ `decodeSurfaceProbeFile`（落盘头编解码往返）。
@@ -32,11 +32,11 @@ module;
  * ⟹ 这些只能在这里钉（期望值全部闭式手算，出处见各用例注释；不抄被测码、不抄 schema、不抄生成物）。
  *
  * ## 🔴 变异红线声明（本文件的存在理由；每条 = 一个改坏形态 → 哪几条用例红）
- * 方法学照 skill `rgl-test-discipline`：备份/还原用不带 mtime 的 copy、显式
- * `cmake --build build --target rgl_tests`（tests/ 是 EXCLUDE_FROM_ALL，`just build` 不编它）、
+ * 方法学照 skill `kdx-test-discipline`：备份/还原用不带 mtime 的 copy、显式
+ * `cmake --build build --target kdx_tests`（tests/ 是 EXCLUDE_FROM_ALL，`just build` 不编它）、
  * 核对**构建自身**的返回码、每条还原后重跑全量基线断言全绿、变异保留变量使用。
  *
- * | # | 变异（改坏 `rgl/rtgi_surface_probe.cppm`）| 红在哪 |
+ * | # | 变异（改坏 `kdx/rtgi_surface_probe.cppm`）| 红在哪 |
  * |---|---|---|
  * | M1 | LCG 常数改（a=1664525 → 别的）| 「LCG 首步闭式」用例（state 期望值实算不符）|
  * | M2 | 均匀球面 z = 2u（去翻转/去偏移）| 「方向单位长 + z 均匀覆盖 ±1」用例（|dir|≠1 或 z 不落 [−1,1]）|
@@ -55,10 +55,10 @@ module;
  */
 export module test_rtgi_surface_probe;
 
-import rlstd;
+import kdxstd;
 import rtgi_surface_probe;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 绝对容差比较（本构建 doctest::Approx 无 margin；这里要绝对容差，方向分量/坐标都是 O(1)）。 */
@@ -385,4 +385,4 @@ TEST_CASE("落盘头反向：坏 magic / 坏 version / 坏 recordBytes / 长度�
 	}
 }
 
-}  // namespace RGL
+}  // namespace Knodax

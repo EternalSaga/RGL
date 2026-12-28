@@ -60,8 +60,8 @@ module;
  * 字节数改小于写上界 ⟹ 启动 throw 点名两侧字节数），口径见交付报告与 §7.1 的"门开才测"。
  */
 #include <doctest/doctest.h>
-#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import rlstd 带进来
-#include <vulkan/vulkan.h>   // VK_WHOLE_SIZE / VK_QUEUE_FAMILY_IGNORED 等宏（rlvk 不含宏）
+#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import kdxstd 带进来
+#include <vulkan/vulkan.h>   // VK_WHOLE_SIZE / VK_QUEUE_FAMILY_IGNORED 等宏（kdxvk 不含宏）
 #include <cstdint>
 #include <fstream>
 #include <filesystem>
@@ -70,13 +70,13 @@ module;
 
 export module test_attachment_buffer;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import render_graph;
 import render_graph_config;  // loadRenderGraphConfig（Lua 词表那组的入口）
 import vkerror;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /**
@@ -86,7 +86,7 @@ namespace {
 class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
-	: path_(std::filesystem::temp_directory_path() / ("rgl_bufcfg_" + std::string(tag) + ".lua")) {
+	: path_(std::filesystem::temp_directory_path() / ("kdx_bufcfg_" + std::string(tag) + ".lua")) {
 		std::ofstream out(path_);
 		out << body;
 	}
@@ -288,7 +288,7 @@ TEST_CASE("kind=buffer 未注册名即拒；消息点名注册表与注册入口
 		== "render graph: buffer attachment 'rtmpTypoName' is not registered in the C++ buffer "
 		   "registry (register it with registerBufferAttachment before compiling the graph; the "
 		   "registry is the only place a buffer's byte size may come from — see "
-		   "rgl/render_graph_buffers.cppm)");
+		   "kdx/render_graph_buffers.cppm)");
 
 	// 阳性锚点（变异 1 的反向配对）：同一个名字登记之后**必须**编译得过。
 	// 少了这条，上面那条红可能只是"buffer 档整个编不过"而不是"名字没登记"。
@@ -647,4 +647,4 @@ TEST_CASE("resident buffer 仍必须按名注册：注册表是唯一尺寸来�
 	CHECK(msg.find("registerBufferAttachment") != std::string::npos);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

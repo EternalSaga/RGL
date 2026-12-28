@@ -6,7 +6,7 @@
 
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::vector<SubcommandSpec> motionNoiseSpecs()
 {
@@ -40,7 +40,7 @@ std::vector<SubcommandSpec> motionNoiseSpecs()
                 "Unlit）。**越大越坏**，report-only 不设画质判决线。",
                 "采集需要配置的 diagnostics.lua 里有 rpc_port 键（与其它 imgqa 引擎驱动命令同一条"
                 "前置）；相机需为 fps 模式且 camera.lua 可注入往返键。",
-                "输出/临时产物在 build/rgl/motion_noise/（每次起跑前整棵删除）；无判据阈值，"
+                "输出/临时产物在 build/kdx/motion_noise/（每次起跑前整棵删除）；无判据阈值，"
                 "退出码 0 = 出了读数，2 = 用法，3 = 采集/读盘失败。",
             },
             false,
@@ -49,4 +49,4 @@ std::vector<SubcommandSpec> motionNoiseSpecs()
     };
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

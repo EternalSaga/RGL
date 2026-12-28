@@ -45,7 +45,7 @@
 #include "readback.h"    // parseReadbackLayer（.bin 容器的唯一解析口，不在这里算头偏移）
 #include "ssim_metric.h"
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 亮度域标签（进 JSON，也进「两侧同域」守卫）。
@@ -296,4 +296,4 @@ int cmdSsim(const std::string& aPath, const std::string& bPath, double minSsim,
     return pass ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

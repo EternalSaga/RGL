@@ -3,7 +3,7 @@ module;
 #include <initializer_list>  // modules 环境坑：initializer_list 不随 import 带进来
 #include <glm/glm.hpp>      // cellUnderRay 的射线形参类型
 /**
- * test_mesh_placement_tool —— 摆放工具纯函数与 checkPlacement 的判据（rlgame，纯 CPU）。
+ * test_mesh_placement_tool —— 摆放工具纯函数与 checkPlacement 的判据（kdxgame，纯 CPU）。
  *
  * ## 失效形态（这些错都不崩，只会把建筑放到错格/错层/错尺寸）
  * 吸附 floor 写成 round/trunc → 拖到格中间跳格；漏掉负坐标或右/下边界检查 → uint32
@@ -48,11 +48,11 @@ module;
  */
 export module test_mesh_placement_tool;
 
-import rlstd;
+import kdxstd;
 import mesh_cell_map;
 import mesh_placement_tool;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 5×5 地形：左下角一小块平层，右上起伏；摆放为空。 */
@@ -547,4 +547,4 @@ TEST_CASE("mesh_placement_tool：checkPlacement 覆盖 P1 全字段并支持 ign
 	expectCheckError(map, moved, "在格 (1, 1) 重叠");
 }
 
-}  // namespace RGL
+}  // namespace Knodax

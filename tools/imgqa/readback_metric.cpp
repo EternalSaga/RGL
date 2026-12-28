@@ -32,7 +32,7 @@
 // 🔴 只 import `raw_image`——不 import `capture_sink`（投影转换正是 J2 要拍的对象）。
 import raw_image;
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 // ═══════════════════════════════════════════ 纯判据层
 
@@ -49,7 +49,7 @@ uint32_t readbackFormatBpp(const std::string& tag)
 
 ReadbackLayer parseReadbackLayer(std::span<const uint8_t> bytes, const std::string& name)
 {
-    const auto header = RGL::parseRawImageHeader(bytes);
+    const auto header = Knodax::parseRawImageHeader(bytes);
     if (!header)
         throw std::runtime_error("raw 容器解析失败: " + name
             + "（magic / 头布局 / payloadBytes / 文件长度任一不符；常见原因 = 工具侧抄了头偏移"
@@ -62,7 +62,7 @@ ReadbackLayer parseReadbackLayer(std::span<const uint8_t> bytes, const std::stri
     layer.formatTag = header->formatTag;
     layer.payloadBytes = header->payloadBytes;
     layer.fileBytes = bytes.size();
-    const auto begin = bytes.begin() + RGL::kRawImageHeaderBytes;
+    const auto begin = bytes.begin() + Knodax::kRawImageHeaderBytes;
     layer.payload.assign(begin, bytes.end());
     return layer;
 }
@@ -197,7 +197,7 @@ namespace {
 bool checkLayerIdentity(const ReadbackLayer& layer, const ReadbackManifestEntry& entry,
     size_t index, std::string& why)
 {
-    const std::string expected = std::string(RGL::kRawReadbackAttachments[index]);
+    const std::string expected = std::string(Knodax::kRawReadbackAttachments[index]);
     if (layer.name != expected) {
         why = "第 " + std::to_string(index) + " 个容器名 `" + layer.name + "` ≠ `" + expected
             + "`（顺序契约 = kRawReadbackAttachments）";
@@ -266,7 +266,7 @@ bool checkLayerPayload(const ReadbackLayer& layer, std::string& why)
             + " ≠ 头里的 " + std::to_string(layer.payloadBytes);
         return false;
     }
-    if (layer.fileBytes != RGL::kRawImageHeaderBytes + layer.payloadBytes) {
+    if (layer.fileBytes != Knodax::kRawImageHeaderBytes + layer.payloadBytes) {
         why = layer.name + " 文件长度 " + std::to_string(layer.fileBytes) + " ≠ 64 + "
             + std::to_string(layer.payloadBytes);
         return false;
@@ -280,9 +280,9 @@ bool checkReadbackContainer(const std::vector<ReadbackLayer>& layers,
     const std::vector<ReadbackManifestEntry>& entries, ReadbackFrameSize render,
     std::string& why)
 {
-    if (layers.size() != RGL::kRawReadbackAttachments.size()) {
+    if (layers.size() != Knodax::kRawReadbackAttachments.size()) {
         why = "附件数 " + std::to_string(layers.size()) + " ≠ "
-            + std::to_string(RGL::kRawReadbackAttachments.size());
+            + std::to_string(Knodax::kRawReadbackAttachments.size());
         return false;
     }
     if (entries.size() != layers.size()) {
@@ -300,4 +300,4 @@ bool checkReadbackContainer(const std::vector<ReadbackLayer>& layers,
     return true;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""RTGI 批 2 刀 4b-0：独立解析**预设数据档**（`rgl/data/presets/procedural_presets.lua`）。
+"""RTGI 批 2 刀 4b-0：独立解析**预设数据档**（`kdx/data/presets/procedural_presets.lua`）。
 
 存在理由（→ `git:docs/rtgi批2_场景TLAS.md` §1.9.2 第 5 条）：本刀把预设的几何参数与外观从
 C++ constexpr 搬进一份 lua 数据档，代价是**必须证明这份档可被独立解析**——否则"两侧消费
@@ -12,7 +12,7 @@ C++ constexpr 搬进一份 lua 数据档，代价是**必须证明这份档可�
 用法：
     python3 tools/proc_preset_data.py                     # 打印四枚预设参数（与引擎日志同格式）
     python3 tools/proc_preset_data.py --compare-engine < 引擎日志里的 proc_preset: 行
-    python3 tools/proc_preset_data.py --data rgl/data/presets/procedural_presets.lua
+    python3 tools/proc_preset_data.py --data kdx/data/presets/procedural_presets.lua
 
 口径：数值按 **6 位有效数字**打印（与引擎 `proc_preset:` 那几行的 `{:.6g}` 同格式），
 比对时按**数值**比（不是按字节），因为两侧格式化器（libstdc++/fmt 与 CPython）在极端值上
@@ -29,7 +29,7 @@ import re
 import sys
 from pathlib import Path
 
-DEFAULT_DATA = Path(__file__).resolve().parent.parent / "rgl" / "data" / "procedural_presets.lua"
+DEFAULT_DATA = Path(__file__).resolve().parent.parent / "kdx" / "data" / "procedural_presets.lua"
 
 # 盒与墙共用的键名集合按 shape 区分；这里只**原样搬运**，不做值域校验（校验是引擎的判据，
 # 工具侧再写一遍 = 第二份会漂的判据）。

@@ -17,7 +17,7 @@ import image_codec;
 
 #include "rtgi_grid.h"  // rtgiSh9Basis（工具侧唯一的基函数出处）
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 constexpr double kPi = std::numbers::pi_v<double>;
 
@@ -30,7 +30,7 @@ uint32_t wrapIndex(int64_t i, int n)
 
 RtgiSkyField RtgiSkyField::load(const std::string& path)
 {
-    auto decoded = RGL::decodeHdr(path);
+    auto decoded = Knodax::decodeHdr(path);
     if (!decoded)
         throw std::runtime_error("rtgi-grid: 天空 HDR 解码失败：" + path);
     RtgiSkyField f;
@@ -102,4 +102,4 @@ void RtgiSkyField::sample(const double dir[3], double outRgb[3]) const
     }
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -28,7 +28,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::string survFixed3(double v)
 {
@@ -144,4 +144,4 @@ void pushMonotoneVerdict(std::vector<Verdict>& vs, const std::vector<SurvCameraR
                                 "而不是先查阴影质量。"))));
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -24,9 +24,9 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
-// ── 靶机位（与 temporal.cpp 的 kCamPos / `rgl/aa_target.cppm` 头注释推荐机位同源）─────────
+// ── 靶机位（与 temporal.cpp 的 kCamPos / `kdx/aa_target.cppm` 头注释推荐机位同源）─────────
 constexpr double kFovDeg = 45.0;
 const Engine::Camera kTargetCamera{
     {0.0, 0.0, 2.0}, {0.0, 0.0, -1.0}, kFovDeg};
@@ -267,4 +267,4 @@ int runWindowSweep(const std::string& root, int periods, double warmMult,
     return 0;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

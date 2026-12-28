@@ -15,7 +15,7 @@
 
 #include "region_bands.h"  // maskBBox（包围盒的唯一出处，本层不另写一份 min/max 扫描）
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 [[noreturn]] void badInput(const std::string& what)
@@ -394,4 +394,4 @@ std::vector<int> parseCropSlots(const std::string& text, std::string& why)
     return out;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

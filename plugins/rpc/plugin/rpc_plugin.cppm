@@ -1,12 +1,12 @@
 module;
 #include <httplib.h>  // cpp-httplib（header-only；只活在本插件动态库，不进任何引擎库）
 /**
- * rpc_plugin —— RPC 调试/自动化子系统的**HTTP 插件**（独立动态库 `rglrpc`）。
+ * rpc_plugin —— RPC 调试/自动化子系统的**HTTP 插件**（独立动态库 `kdxrpc`）。
  *
  * ## 为什么是插件
  *
  * HTTP 服务器（cpp-httplib）、监听线程和端口探测都是调试/自动化面的全部运行时成本，
- * 而它们对渲染内核零贡献。做成动态库后，打包版可以不装（CMake `RGL_RPC_PLUGIN=OFF`
+ * 而它们对渲染内核零贡献。做成动态库后，打包版可以不装（CMake `KDX_RPC_PLUGIN=OFF`
  * 或缺文件），攻击面只剩一个降级日志；开发版照常开。
  *
  * ## 契约
@@ -22,11 +22,11 @@ module;
  */
 export module rpc_plugin;
 
-import rlstd;
+import kdxstd;
 import rpc_api;
-import rpc_schema_generated;  // 路由表（注册循环的唯一来源；真相源 = rgl/rpc_schema.lua）
+import rpc_schema_generated;  // 路由表（注册循环的唯一来源；真相源 = kdx/rpc_schema.lua）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 插件句柄：HTTP 服务 + 监听线程（宿主只经 rpc_api 持有它的 void*）。 */
@@ -129,7 +129,7 @@ void* rpcCreate(const RpcHostApi* host, void* hostCtx, const char* bindHost, uin
 			if (probe.Get("/")) {
 				writeError(error, errorSize,
 					"another process is already listening (SO_REUSEPORT would split "
-					"requests); stop it first (pgrep -cx rgl)");
+					"requests); stop it first (pgrep -cx kdx)");
 				return nullptr;
 			}
 		}
@@ -174,13 +174,13 @@ const RpcPluginApi* pluginTable() {
 }
 
 }  // namespace
-}  // namespace RGL
+}  // namespace Knodax
 
 extern "C" {
 /** 插件入口：`RpcPluginEntry` 的 C 符号（名字与签名见 rpc_api）。 */
-export const RGL::RpcPluginApi* rgl_rpc_plugin_v1(uint32_t hostAbiVersion) noexcept {
-	if (hostAbiVersion != RGL::kRpcApiVersion)
+export const Knodax::RpcPluginApi* kdx_rpc_plugin_v1(uint32_t hostAbiVersion) noexcept {
+	if (hostAbiVersion != Knodax::kRpcApiVersion)
 		return nullptr;
-	return RGL::pluginTable();
+	return Knodax::pluginTable();
 }
 }

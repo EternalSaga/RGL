@@ -50,7 +50,7 @@
 #include <utility>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 namespace {
 
@@ -62,7 +62,7 @@ constexpr int kW = 1280, kH = 720;
 constexpr double kFov = 45.0;
 
 /// 确定性伪随机二值场（Knuth MMIX LCG，写死种子——不许用 `std::random_device`：自检必须
-/// 跨机器逐位可复现，同 skill rgl-test-discipline 的确定性条）。
+/// 跨机器逐位可复现，同 skill kdx-test-discipline 的确定性条）。
 GroundField synthField(int w, int h, uint64_t seed)
 {
     GroundField f;
@@ -299,4 +299,4 @@ void testGroundFieldCellGrid(Checker& c)
         std::to_string(wide.first) + "/50 vs " + std::to_string(c1.first));
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

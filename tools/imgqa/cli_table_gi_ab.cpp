@@ -9,7 +9,7 @@
 
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::vector<SubcommandSpec> giAbSpecs()
 {
@@ -28,7 +28,7 @@ std::vector<SubcommandSpec> giAbSpecs()
                 "forced choice）把「好不好看」换成「二选一选不选得中」，才有可算的命中率。",
                 "跑法：冻结配置 `qa/configs/gi_ab/`（= 仓库 `configs/` 的副本，差异只有 "
                 "rpc / headless / rtgi.reference 三枚门 + **删掉** `rtgi.direct_gt`）复制到两臂"
-                "目录 `build/rgl/gi_ab/cfg_off`（原样 = bake）与 `cfg_on`（工具在 `rtgi` 表的 "
+                "目录 `build/kdx/gi_ab/cfg_off`（原样 = bake）与 `cfg_on`（工具在 `rtgi` 表的 "
                 "`reference = true,` 后插一行 `direct_gt = true,`）。**其余键全部出厂默认**："
                 "2AFC 量的是交付画面能不能分辨，不是消融实验。插入后必须读回再验语义（锚不唯一 /"
                 " 插错表 / 同名两枚键都在这里抛，而不是跑到引擎里去出两张一样的图）。",
@@ -47,11 +47,11 @@ std::vector<SubcommandSpec> giAbSpecs()
                 "重读**交付物：12 对齐全、画布 = 2W+4、左右半与 `_L`/`_R` 单张逐像素相同、每对"
                 "差异像素 > 0、GT 在左恰好一半）· J2 `gi-ab-arms`（每臂 12 张互不相同 = 机位真的"
                 "动了 + 各遍逐位相同）。🔴 两条都**不是画质判据**：它们绿只说明「题出得可信」。",
-                "产物（固定路径，无参数）：`build/rgl/gi_ab/pairs/pair_01.png …`（并排：左 | 4px "
+                "产物（固定路径，无参数）：`build/kdx/gi_ab/pairs/pair_01.png …`（并排：左 | 4px "
                 "黑缝 | 右，2560×720，**图上没有任何标记/文字/水印**）· 同名的 `_L.png`/`_R.png`"
-                "（单张，便于放大看）· `build/rgl/gi_ab/key.json`（答案键：seed、每对的 pose、"
+                "（单张，便于放大看）· `build/kdx/gi_ab/key.json`（答案键：seed、每对的 pose、"
                 "左右各是哪一臂、该对的差异像素数与最大 LSB）· `pairs/README.txt`（给被试的一句话"
-                "说明，中文、无暗示性文字）。作答写 `build/rgl/gi_ab/answers.txt`（工具**永不写"
+                "说明，中文、无暗示性文字）。作答写 `build/kdx/gi_ab/answers.txt`（工具**永不写"
                 "它**——写了就是自己造答案），然后跑 `just imgqa gi-ab-score`。",
                 "**无 flag 是设计**：配置目录、机位表、种子（`kGiAbSeed`）、缝宽（4px）、帧数"
                 "（热身 8 / 安装后 2）、每臂遍数（2）都是量具的组成部分，能调 = 能调绿。变异红线："
@@ -69,8 +69,8 @@ std::vector<SubcommandSpec> giAbSpecs()
             {
             },
             {
-                "输入两份，都是固定路径：`build/rgl/gi_ab/answers.txt`（人写的，一行一对"
-                "「<序号> <L|R>」，大小写不敏感）与 `build/rgl/gi_ab/key.json`（出题端写的答案键）。"
+                "输入两份，都是固定路径：`build/kdx/gi_ab/answers.txt`（人写的，一行一对"
+                "「<序号> <L|R>」，大小写不敏感）与 `build/kdx/gi_ab/key.json`（出题端写的答案键）。"
                 "缺对 / 重复 / 非法字母 / 序号越界 → **rc=3 并点名第几行第几对**——「少一行」若被"
                 "静默当成「那对没答」继续算，分母就悄悄变了，而 12 与 11 的 CI 差别足以把结论挪一格。",
                 "输出：逐对（你的选择 / 真值 / 命中 ✓✗）+ 命中数 h/n + 命中率 + **Wilson 95% 置信"
@@ -93,4 +93,4 @@ std::vector<SubcommandSpec> giAbSpecs()
     };
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

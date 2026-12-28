@@ -1,6 +1,6 @@
 module;
 #include <doctest/doctest.h>
-#include <vulkan/vulkan.h>  // VK_DESCRIPTOR_MAPPING_SOURCE_* / VK_SPIRV_RESOURCE_TYPE_* 枚举常量（rlvk 只出类型不出这些）
+#include <vulkan/vulkan.h>  // VK_DESCRIPTOR_MAPPING_SOURCE_* / VK_SPIRV_RESOURCE_TYPE_* 枚举常量（kdxvk 只出类型不出这些）
 #include <fstream>
 #include <initializer_list>  // 范围 for / 聚合初始化的花括号列表（modules 下不从 import 带进来）
 #include <set>
@@ -29,7 +29,7 @@ module;
  *      → 用例 4 红。这是"烘错集合"最真实的漂移形态。
  *   5. 弱化成 `declared->empty()`（非空就全烘，= 过滤失效）→ 用例 4 红。
  * ⚠ 想验的"把过滤整条删掉"**编不过**：`filter` 与 `declared` 双双变 unused 撞 `-Werror`，拿到的是
- *   「编译失败」不是「判据红」。谓词类变异必须保留参数使用（→ skill rgl-test-discipline），
+ *   「编译失败」不是「判据红」。谓词类变异必须保留参数使用（→ skill kdx-test-discipline），
  *   本用例因此用 4/5 两种"保留使用的失效形态"覆盖同一维度。
  * 期望值出处 = 产物的 SPIR-V 接口（`spirv-dis` 数 `OpDecorate ... Binding`），不抄被测码。
  *
@@ -46,7 +46,7 @@ module;
  * 与"边界删了"。变异红线（逐条实测，2026-10-14）：
  *   6. slotBytes 忘乘（实跑形态 `* (descriptorSize / descriptorSize)` 保留参数使用——
  *      直接 `return {slot}` 撞 -Wunused-parameter，拿到的是"编译失败"不是"判据红"
- *      → skill rgl-test-discipline 谓词类变异条）→ 「字节单位」用例红
+ *      → skill kdx-test-discipline 谓词类变异条）→ 「字节单位」用例红
  *      （heapOffset 拿到 8 ≠ 512）。
  *   7. extra 的 sampler 分支改走 slotBytes（单位互换）→ 同条用例红（binding 3 的
  *      heapOffset 拿到 0 ≠ 96——正是 shader_registry_fullscreen.cppm 头注释 15.1 事故的
@@ -61,16 +61,16 @@ module;
 
 export module test_shader_mapping;
 
-import rlstd;
-import rlvk;    // vk::DeviceSize（PipelineBindings/ExtraBinding 的字段类型）
+import kdxstd;
+import kdxvk;    // vk::DeviceSize（PipelineBindings/ExtraBinding 的字段类型）
 import shader;  // ShaderEffect / PipelineBindings / 被测两函数
 
-using RGL::PipelineBindings;
-using RGL::PipelineExtraBinding;
-using RGL::ShaderEffect;
+using Knodax::PipelineBindings;
+using Knodax::PipelineExtraBinding;
+using Knodax::ShaderEffect;
 // 两函数住在 shader 模块的内部细节命名空间（导出仅为可测性，不是给运行时调用面的）
-using RGL::shaderDetail::bakeBindingMappings;
-using RGL::shaderDetail::declaredBindingsUnion;
+using Knodax::shaderDetail::bakeBindingMappings;
+using Knodax::shaderDetail::declaredBindingsUnion;
 
 namespace {
 
@@ -98,15 +98,15 @@ namespace {
 	/** mesh + frag 两阶段（taskSpv 留空 = 绝大多数条目的形态）。 */
 	ShaderEffect makeNoTask() {
 		ShaderEffect e;
-		e.meshStageSpv = readSpv(RGL_TEST_SHADER_DIR "/mdi_shadow_rows.mesh.spv");
-		e.fragStageSpv = readSpv(RGL_TEST_SHADER_DIR "/mdi_spike.frag.spv");
+		e.meshStageSpv = readSpv(KDX_TEST_SHADER_DIR "/mdi_shadow_rows.mesh.spv");
+		e.fragStageSpv = readSpv(KDX_TEST_SHADER_DIR "/mdi_spike.frag.spv");
 		return e;
 	}
 
 	/** 在上面那份上挂 task 码流（= ★M-3T-a 的 `shadow_meshlet_mdi` 条目形态）。 */
 	ShaderEffect makeWithTask() {
 		ShaderEffect e = makeNoTask();
-		e.taskStageSpv = readSpv(RGL_TEST_SHADER_DIR "/mapping_task.task.spv");
+		e.taskStageSpv = readSpv(KDX_TEST_SHADER_DIR "/mapping_task.task.spv");
 		return e;
 	}
 
@@ -131,7 +131,7 @@ TEST_CASE("mapping_union：task 声明的 binding 必须进并集（漏掉 = VUI
 	// 前提守卫：mesh + frag 这一对**不**声明 3，否则"加了 task 集合才含 3"这个判据是空的。
 	CHECK(before->count(3u) == 0);
 
-	effect.taskStageSpv = readSpv(RGL_TEST_SHADER_DIR "/mapping_task.task.spv");
+	effect.taskStageSpv = readSpv(KDX_TEST_SHADER_DIR "/mapping_task.task.spv");
 	const auto after = declaredBindingsUnion(effect, "with_task");
 	REQUIRE(after.has_value());  // 有 task 也不得退全烘（用例 1 的对称半边）
 	CHECK(*after == kWithTaskDeclared);

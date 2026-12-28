@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_LUA_DATA_H
-#define RGL_IMGQA_LUA_DATA_H
+#ifndef KDX_IMGQA_LUA_DATA_H
+#define KDX_IMGQA_LUA_DATA_H
 // imgqa_lua_data.h —— imgqa 的**数据档读取**（`rtgi_scene_facts` / `gi_ab_capture` 共用）。
 //
 // ## 这是什么、为什么不再是「lua 子集解析器」
@@ -24,7 +24,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 struct LuaValue {
     enum class Kind { Bool, Number, String, Table } kind = Kind::Table;
@@ -53,6 +53,6 @@ struct LuaValue {
 /// 非数据类型 = 抛（消息带文件与 lua_cpp 给的 chunk 位置）。
 [[nodiscard]] LuaValue parseLuaFile(const std::string& path);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 
-#endif  // RGL_IMGQA_LUA_DATA_H
+#endif  // KDX_IMGQA_LUA_DATA_H

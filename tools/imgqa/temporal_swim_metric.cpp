@@ -25,7 +25,7 @@
 // 引擎真值：Halton 序列与抖动周期（理由同 `temporal_motion.cpp` 的对应处——预测必须同式）。
 import taa_jitter;
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// Halton(2,3) 抖动（像素单位，值域 ±0.5）——直接取引擎真值：`kTaaJitterPeriod` 与
@@ -106,7 +106,7 @@ HaltonMatch matchHaltonPhase(const std::vector<AbsRow>& rows, double js)
 ///
 /// ⚠ 2026-10-04 更正口径（此前本注释自称「图像位移」，方向写反了；数值读数全部不受影响，
 /// 因为匹配器拿本函数与 `freeShift` 的 d 在**同一口径**内比较，且模长与符号无关）。逐轴推导
-/// （与 `rgl/render_list_impl.cppm::taaResolveOffset` 同式，那边的裁决更强 = 基空间输出实测）：
+/// （与 `kdx/render_list_impl.cppm::taaResolveOffset` 同式，那边的裁决更强 = 基空间输出实测）：
 ///   · `applyProjectionJitter` 做 `proj[2][0] -= 2jx/W`（glm 列主序 ⟹ 这是 **clip.x 的 v.z
 ///     系数**，不是 w 行！），`clip.w = −v.z` 带来一次翻号 ⟹ `Δndc = (+2jx/W, +2jy/H)`；
 ///   · x：列 = (ndc.x+1)/2·W 不翻 ⟹ **列位移 = +jx**；
@@ -455,4 +455,4 @@ AbsMeasure absMeasure(const cv::Mat& ref, const std::vector<cv::Mat>& frames, do
     return out;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -7,7 +7,7 @@ module;
 #include <cstring>              // memcpy（判据侧自己拼 BC 头部字节）
 
 /**
- * test_asset_cache —— 资产衍生产物磁盘缓存（rgl/asset_cache.cppm，rlbase：纹理解码 RGBA8 +
+ * test_asset_cache —— 资产衍生产物磁盘缓存（kdx/asset_cache.cppm，kdxbase：纹理解码 RGBA8 +
  * 环境重投影 SH9+6 面）的**拒绝面**
  *
  * ## 这条通路真正会错在哪
@@ -90,14 +90,14 @@ module;
  */
 export module test_asset_cache;
 
-import rlstd;
+import kdxstd;
 import image_codec;    // DecodedImage —— 缓存的载荷类型
 import asset_cache;
 
 namespace {
 
-using RGL::DecodedImage;
-using RGL::AssetCacheKey;
+using Knodax::DecodedImage;
+using Knodax::AssetCacheKey;
 
 constexpr uint32_t kW = 4;
 constexpr uint32_t kH = 3;
@@ -199,7 +199,7 @@ void writeAll(const std::string& p, const std::vector<uint8_t>& bytes) {
 
 /** 作用域守卫：析构时删掉缓存文件（用例中途红也要清场）。 */
 struct ScopedCacheFile {
-	explicit ScopedCacheFile(const AssetCacheKey& key) : path(RGL::assetCachePath(key)) {}
+	explicit ScopedCacheFile(const AssetCacheKey& key) : path(Knodax::assetCachePath(key)) {}
 	~ScopedCacheFile() {
 		std::error_code ec;
 		std::filesystem::remove(path, ec);
@@ -222,10 +222,10 @@ bool operator==(const Delta& a, const Delta& b) {
 		a.writes == b.writes;
 }
 Delta snap() {
-	const auto& c = RGL::assetCacheCounters();
+	const auto& c = Knodax::assetCacheCounters();
 	return {c.hits, c.misses, c.corrupt, c.writes};
 }
-Delta operator-(const RGL::AssetCacheCounters& now, const Delta& before) {
+Delta operator-(const Knodax::AssetCacheCounters& now, const Delta& before) {
 	return {now.hits - before.hits, now.misses - before.misses,
 		now.corrupt - before.corrupt, now.writes - before.writes};
 }
@@ -249,8 +249,8 @@ TEST_SUITE_BEGIN("asset_cache");
 
 TEST_CASE("键是源字节的纯函数，且源长度参与") {
 	const auto a = makeBytes(4096, 7);
-	const auto k1 = RGL::assetCacheKey(a.data(), a.size());
-	const auto k2 = RGL::assetCacheKey(a.data(), a.size());
+	const auto k1 = Knodax::assetCacheKey(a.data(), a.size());
+	const auto k2 = Knodax::assetCacheKey(a.data(), a.size());
 	// 阳性锚点：命中路径全靠"同一份字节两次算出同一个键"。这条不成立 ⟹ 缓存永远不命中，
 	// 而除了汇总行以外没有任何症状（正是"看起来已完工"那种形态）。
 	CHECK(k1.hash == k2.hash);
@@ -258,40 +258,40 @@ TEST_CASE("键是源字节的纯函数，且源长度参与") {
 
 	auto flipped = a;
 	flipped[a.size() / 2] ^= 0xFF;  // 改一个字节
-	CHECK(RGL::assetCacheKey(flipped.data(), flipped.size()).hash != k1.hash);
+	CHECK(Knodax::assetCacheKey(flipped.data(), flipped.size()).hash != k1.hash);
 
 	// 同前缀、不同长度 ⟹ 不同键。⚠ 这条**不是**"size 参与了哈希混合"的判据（FNV 的乘法链
 	// 本身就使长度可见，把 size 从混合里删掉这条照样绿——实测变异读的就是 GREEN）。
 	// 它验的是更弱但确实需要的一条：截短输入不会被算成同一个键。
 	const std::vector<uint8_t> shorter(a.begin(), a.begin() + 4095);
-	const auto ks = RGL::assetCacheKey(shorter.data(), shorter.size());
+	const auto ks = Knodax::assetCacheKey(shorter.data(), shorter.size());
 	CHECK(ks.hash != k1.hash);
 	CHECK(ks.srcSize == 4095);  // 键里必须含 size（任务书红线；承重核实在 parseHeader，见下）
 
 	// 空输入也要有确定值，且与"一个 0 字节"区分开（否则空图与单字节图会并成同一个键）
-	const auto empty = RGL::assetCacheKey(nullptr, 0);
+	const auto empty = Knodax::assetCacheKey(nullptr, 0);
 	const std::vector<uint8_t> one(1, 0);
-	CHECK(empty.hash != RGL::assetCacheKey(one.data(), one.size()).hash);
+	CHECK(empty.hash != Knodax::assetCacheKey(one.data(), one.size()).hash);
 	CHECK(empty.srcSize == 0);
 }
 
 TEST_CASE("store → load 逐字节往返，且头部就是磁盘契约声明的布局") {
 	const auto src = makeBytes(1234, 3);
-	const auto key = RGL::assetCacheKey(src.data(), src.size());
+	const auto key = Knodax::assetCacheKey(src.data(), src.size());
 	const ScopedCacheFile guard{key};
 	const auto img = makeImage(kW, kH, 0x5A);
 
 	const Delta before = snap();
-	RGL::assetCacheStore(key, img, "test.roundtrip");
+	Knodax::assetCacheStore(key, img, "test.roundtrip");
 	CHECK(guard.exists());
 
-	const auto back = RGL::assetCacheLoad(key, "test.roundtrip");
+	const auto back = Knodax::assetCacheLoad(key, "test.roundtrip");
 	REQUIRE(back.has_value());
 	CHECK(back->width == kW);
 	CHECK(back->height == kH);
 	CHECK(back->rgba == img.rgba);  // 逐字节，不是"大小相同"
 
-	const Delta d = RGL::assetCacheCounters() - before;
+	const Delta d = Knodax::assetCacheCounters() - before;
 	CHECK(d.writes == 1);
 	CHECK(d.hits == 1);
 	CHECK(d.misses == 0);
@@ -300,7 +300,7 @@ TEST_CASE("store → load 逐字节往返，且头部就是磁盘契约声明的
 	// 头部逐字段核对（期望值出处 = 文件头声明的磁盘契约，不读实现）
 	const auto raw = readAll(guard.path);
 	REQUIRE(raw.size() == kHeaderBytes + kW * kH * 4);
-	CHECK(std::string_view(reinterpret_cast<const char*>(raw.data()), 8) == "RGLTEX01");
+	CHECK(std::string_view(reinterpret_cast<const char*>(raw.data()), 8) == "KDXTEX01");
 	CHECK(headU32(raw, 8) == kVersion);
 	CHECK(headU32(raw, 12) == kW);
 	CHECK(headU32(raw, 16) == kH);
@@ -316,9 +316,9 @@ TEST_CASE("store → load 逐字节往返，且头部就是磁盘契约声明的
 
 TEST_CASE("截断的文件被拒、并删除") {
 	const auto src = makeBytes(777, 11);
-	const auto key = RGL::assetCacheKey(src.data(), src.size());
+	const auto key = Knodax::assetCacheKey(src.data(), src.size());
 	ScopedCacheFile guard{key};
-	RGL::assetCacheStore(key, makeImage(kW, kH, 1), "test.truncate");
+	Knodax::assetCacheStore(key, makeImage(kW, kH, 1), "test.truncate");
 	REQUIRE(guard.exists());
 
 	// 截掉最后 8 个像素字节：头部完好 ⟹ 只有"文件长度 vs 头部声明"这条判据拦得住
@@ -327,8 +327,8 @@ TEST_CASE("截断的文件被拒、并删除") {
 	writeAll(guard.path, raw);
 
 	const Delta before = snap();
-	CHECK_FALSE(RGL::assetCacheLoad(key, "test.truncate").has_value());
-	CHECK(RGL::assetCacheCounters() - before == Delta{0, 1, 1, 0});
+	CHECK_FALSE(Knodax::assetCacheLoad(key, "test.truncate").has_value());
+	CHECK(Knodax::assetCacheCounters() - before == Delta{0, 1, 1, 0});
 	// 🔴 拒了还必须**消失**：不删的话下次跑还是同一个坏文件，"重建"永远不会发生
 	CHECK_FALSE(guard.exists());
 }
@@ -339,10 +339,10 @@ TEST_CASE("payload 翻一个字节（头部逐位不动）必须被拒并删除"
 	// = 零 warn、汇总报「命中 405」、静默用错像素；本条断言当时根本写不出来。
 	// 构造要点：**只改 payload 区，头部一个字节都不动**——否则退化成上一条（改头）的复述。
 	const auto src = makeBytes(888, 53);
-	const auto key = RGL::assetCacheKey(src.data(), src.size());
+	const auto key = Knodax::assetCacheKey(src.data(), src.size());
 	ScopedCacheFile guard{key};
 	const auto img = makeImage(kW, kH, 9);
-	RGL::assetCacheStore(key, img, "test.bitflip");
+	Knodax::assetCacheStore(key, img, "test.bitflip");
 	REQUIRE(guard.exists());
 
 	auto raw = readAll(guard.path);
@@ -353,8 +353,8 @@ TEST_CASE("payload 翻一个字节（头部逐位不动）必须被拒并删除"
 	writeAll(guard.path, raw);
 
 	const Delta before = snap();
-	CHECK_FALSE(RGL::assetCacheLoad(key, "test.bitflip").has_value());
-	CHECK(RGL::assetCacheCounters() - before == Delta{0, 1, 1, 0});
+	CHECK_FALSE(Knodax::assetCacheLoad(key, "test.bitflip").has_value());
+	CHECK(Knodax::assetCacheCounters() - before == Delta{0, 1, 1, 0});
 	CHECK_FALSE(guard.exists());  // 拒了必须消失，否则"重建"永远不会发生
 }
 
@@ -362,47 +362,47 @@ TEST_CASE("payload 校验和被改坏（像素完好）也被拒并删除") {
 	// 反向半边：上一条证"像素变了、校验和没变"被拒，这条证"像素没变、校验和变了"同样被拒。
 	// 只留上一条的话，"校验和恒不核对"这种实现（例如把比较写成 `!= 0`）照样全绿。
 	const auto src = makeBytes(444, 59);
-	const auto key = RGL::assetCacheKey(src.data(), src.size());
+	const auto key = Knodax::assetCacheKey(src.data(), src.size());
 	ScopedCacheFile guard{key};
-	RGL::assetCacheStore(key, makeImage(kW, kH, 10), "test.chksum");
+	Knodax::assetCacheStore(key, makeImage(kW, kH, 10), "test.chksum");
 
 	auto raw = readAll(guard.path);
 	pokeU64(raw, 48, headU64(raw, 48) ^ 0x1ull);  // 只动校验和，payload 一个字节没碰
 	writeAll(guard.path, raw);
 
 	const Delta before = snap();
-	CHECK_FALSE(RGL::assetCacheLoad(key, "test.chksum").has_value());
-	CHECK(RGL::assetCacheCounters() - before == Delta{0, 1, 1, 0});
+	CHECK_FALSE(Knodax::assetCacheLoad(key, "test.chksum").has_value());
+	CHECK(Knodax::assetCacheCounters() - before == Delta{0, 1, 1, 0});
 	CHECK_FALSE(guard.exists());
 }
 
 TEST_CASE("版本不符的文件被拒并删除") {
 	const auto src = makeBytes(512, 13);
-	const auto key = RGL::assetCacheKey(src.data(), src.size());
+	const auto key = Knodax::assetCacheKey(src.data(), src.size());
 	ScopedCacheFile guard{key};
-	RGL::assetCacheStore(key, makeImage(kW, kH, 2), "test.version");
+	Knodax::assetCacheStore(key, makeImage(kW, kH, 2), "test.version");
 
 	auto raw = readAll(guard.path);
 	pokeU32(raw, 8, kVersion + 99);
 	writeAll(guard.path, raw);
 
 	const Delta before = snap();
-	CHECK_FALSE(RGL::assetCacheLoad(key, "test.version").has_value());
-	CHECK(RGL::assetCacheCounters() - before == Delta{0, 1, 1, 0});
+	CHECK_FALSE(Knodax::assetCacheLoad(key, "test.version").has_value());
+	CHECK(Knodax::assetCacheCounters() - before == Delta{0, 1, 1, 0});
 	CHECK_FALSE(guard.exists());
 }
 
 TEST_CASE("头部自相矛盾（pixelBytes ≠ w×h×4）的文件被拒并删除") {
 	const auto src = makeBytes(300, 17);
-	const auto key = RGL::assetCacheKey(src.data(), src.size());
+	const auto key = Knodax::assetCacheKey(src.data(), src.size());
 	ScopedCacheFile guard{key};
-	RGL::assetCacheStore(key, makeImage(kW, kH, 3), "test.selfconsistent");
+	Knodax::assetCacheStore(key, makeImage(kW, kH, 3), "test.selfconsistent");
 
 	auto raw = readAll(guard.path);
 	pokeU64(raw, 40, static_cast<uint64_t>(kW) * kH * 4 + 4);
 	writeAll(guard.path, raw);
 
-	CHECK_FALSE(RGL::assetCacheLoad(key, "test.selfconsistent").has_value());
+	CHECK_FALSE(Knodax::assetCacheLoad(key, "test.selfconsistent").has_value());
 	CHECK_FALSE(guard.exists());
 }
 
@@ -412,19 +412,19 @@ TEST_CASE("文件身份与键不符（改名 / 拷错 / 64 位哈希碰撞）被
 	// 一处"格式读对了、图读错了"的失效形态。
 	const auto srcA = makeBytes(640, 19);
 	const auto srcB = makeBytes(640, 23);  // 同长度，逼判据去认哈希而不是长度
-	const auto keyA = RGL::assetCacheKey(srcA.data(), srcA.size());
-	const auto keyB = RGL::assetCacheKey(srcB.data(), srcB.size());
+	const auto keyA = Knodax::assetCacheKey(srcA.data(), srcA.size());
+	const auto keyB = Knodax::assetCacheKey(srcB.data(), srcB.size());
 	REQUIRE(keyA.hash != keyB.hash);
 
 	ScopedCacheFile guardA{keyA};
 	ScopedCacheFile guardB{keyB};
-	RGL::assetCacheStore(keyA, makeImage(kW, kH, 4), "test.collision");
+	Knodax::assetCacheStore(keyA, makeImage(kW, kH, 4), "test.collision");
 	REQUIRE(guardA.exists());
 	writeAll(guardB.path, readAll(guardA.path));
 
 	const Delta before = snap();
-	CHECK_FALSE(RGL::assetCacheLoad(keyB, "test.collision").has_value());
-	CHECK(RGL::assetCacheCounters() - before == Delta{0, 1, 1, 0});
+	CHECK_FALSE(Knodax::assetCacheLoad(keyB, "test.collision").has_value());
+	CHECK(Knodax::assetCacheCounters() - before == Delta{0, 1, 1, 0});
 	CHECK_FALSE(guardB.exists());
 	CHECK(guardA.exists());  // 反向半边：别人的文件不许被误删
 }
@@ -436,9 +436,9 @@ TEST_CASE("头部源长度与键不符（哈希完好）被拒并删除") {
 	// 用"整份文件搬错路径"的写法照样全绿）。
 	// 两支各要一条独立用例：srcHash 支 = 上一条（同长度、身份不符），srcSize 支 = 本条。
 	const auto src = makeBytes(640, 43);
-	const auto key = RGL::assetCacheKey(src.data(), src.size());
+	const auto key = Knodax::assetCacheKey(src.data(), src.size());
 	ScopedCacheFile guard{key};
-	RGL::assetCacheStore(key, makeImage(kW, kH, 7), "test.size");
+	Knodax::assetCacheStore(key, makeImage(kW, kH, 7), "test.size");
 	REQUIRE(guard.exists());
 
 	auto raw = readAll(guard.path);
@@ -447,55 +447,55 @@ TEST_CASE("头部源长度与键不符（哈希完好）被拒并删除") {
 	writeAll(guard.path, raw);
 
 	const Delta before = snap();
-	CHECK_FALSE(RGL::assetCacheLoad(key, "test.size").has_value());
-	CHECK(RGL::assetCacheCounters() - before == Delta{0, 1, 1, 0});
+	CHECK_FALSE(Knodax::assetCacheLoad(key, "test.size").has_value());
+	CHECK(Knodax::assetCacheCounters() - before == Delta{0, 1, 1, 0});
 	CHECK_FALSE(guard.exists());
 }
 
 TEST_CASE("magic 不符的文件被拒并删除") {
 	const auto src = makeBytes(200, 29);
-	const auto key = RGL::assetCacheKey(src.data(), src.size());
+	const auto key = Knodax::assetCacheKey(src.data(), src.size());
 	ScopedCacheFile guard{key};
 	writeAll(guard.path, std::vector<uint8_t>(kHeaderBytes + kW * kH * 4, 0x42));
 
 	const Delta before = snap();
-	CHECK_FALSE(RGL::assetCacheLoad(key, "test.magic").has_value());
-	CHECK(RGL::assetCacheCounters() - before == Delta{0, 1, 1, 0});
+	CHECK_FALSE(Knodax::assetCacheLoad(key, "test.magic").has_value());
+	CHECK(Knodax::assetCacheCounters() - before == Delta{0, 1, 1, 0});
 	CHECK_FALSE(guard.exists());
 }
 
 TEST_CASE("自相矛盾的解码结果拒写——不产出下次必被自己拒掉的文件") {
 	const auto src = makeBytes(96, 31);
-	const auto key = RGL::assetCacheKey(src.data(), src.size());
+	const auto key = Knodax::assetCacheKey(src.data(), src.size());
 	ScopedCacheFile guard{key};
 	auto bad = makeImage(kW, kH, 5);
 	bad.rgba.pop_back();  // w×h×4 与 payload 差一个字节
 
 	const Delta before = snap();
-	RGL::assetCacheStore(key, bad, "test.rejectstore");
+	Knodax::assetCacheStore(key, bad, "test.rejectstore");
 	CHECK_FALSE(guard.exists());
-	CHECK(RGL::assetCacheCounters() - before == Delta{0, 0, 0, 0});
+	CHECK(Knodax::assetCacheCounters() - before == Delta{0, 0, 0, 0});
 }
 
 TEST_CASE("未命中不创建文件（反向半边：早退分支真的在）") {
 	const auto src = makeBytes(128, 37);
-	const auto key = RGL::assetCacheKey(src.data(), src.size());
+	const auto key = Knodax::assetCacheKey(src.data(), src.size());
 	const ScopedCacheFile guard{key};  // 析构顺手清场，即使用例中途红
 
 	const Delta before = snap();
-	CHECK_FALSE(RGL::assetCacheLoad(key, "test.miss").has_value());
-	CHECK(RGL::assetCacheCounters() - before == Delta{0, 1, 0, 0});
+	CHECK_FALSE(Knodax::assetCacheLoad(key, "test.miss").has_value());
+	CHECK(Knodax::assetCacheCounters() - before == Delta{0, 1, 0, 0});
 	CHECK_FALSE(guard.exists());
 }
 
 TEST_CASE("重复 store 是覆盖不是追加，且不留下临时文件") {
 	const auto src = makeBytes(256, 41);
-	const auto key = RGL::assetCacheKey(src.data(), src.size());
+	const auto key = Knodax::assetCacheKey(src.data(), src.size());
 	ScopedCacheFile guard{key};
 	const auto img = makeImage(kW, kH, 6);
-	RGL::assetCacheStore(key, img, "test.idempotent");
+	Knodax::assetCacheStore(key, img, "test.idempotent");
 	const auto first = readAll(guard.path);
-	RGL::assetCacheStore(key, img, "test.idempotent");
+	Knodax::assetCacheStore(key, img, "test.idempotent");
 	const auto second = readAll(guard.path);
 	CHECK(first == second);  // 逐字节相同 = 覆盖而非追加/半写
 	CHECK(first.size() == kHeaderBytes + kW * kH * 4);
@@ -551,13 +551,13 @@ std::vector<uint8_t> shBytesForCheck(const std::array<glm::vec4, 9>& sh) {
 }
 
 /** 环境缓存键（源字节 + 面边长）。 */
-RGL::EnvCacheKey makeEnvKey(const std::vector<uint8_t>& src, uint32_t faceSize) {
-	return RGL::envCacheKey(src.data(), src.size(), faceSize);
+Knodax::EnvCacheKey makeEnvKey(const std::vector<uint8_t>& src, uint32_t faceSize) {
+	return Knodax::envCacheKey(src.data(), src.size(), faceSize);
 }
 
 /** 作用域守卫（env 目录版）：析构删掉缓存文件（用例中途红也要清场）。 */
 struct ScopedEnvCacheFile {
-	explicit ScopedEnvCacheFile(const RGL::EnvCacheKey& key) : path(RGL::envCachePath(key)) {}
+	explicit ScopedEnvCacheFile(const Knodax::EnvCacheKey& key) : path(Knodax::envCachePath(key)) {}
 	~ScopedEnvCacheFile() {
 		std::error_code ec;
 		std::filesystem::remove(path, ec);
@@ -577,11 +577,11 @@ std::vector<uint8_t> concatFaces(const std::array<std::vector<uint8_t>, 6>& face
 }
 
 /** store 的便捷包装（指针数组形态与 texture_pool 喂 uploadCubeMap16F 的同构）。 */
-void storeEnv(const RGL::EnvCacheKey& key, const std::array<glm::vec4, 9>& sh,
+void storeEnv(const Knodax::EnvCacheKey& key, const std::array<glm::vec4, 9>& sh,
 	const std::array<std::vector<uint8_t>, 6>& faces, uint32_t srcWidth, const char* name) {
 	std::array<const uint8_t*, 6> ptrs;
 	for (uint32_t f = 0; f < 6; ++f) ptrs[f] = faces[f].data();
-	RGL::envCacheStore(key, sh, ptrs, srcWidth, name);
+	Knodax::envCacheStore(key, sh, ptrs, srcWidth, name);
 }
 
 /** 逐 float 位模式比较 SH9（"逐字节往返"在 vec4 上的形态；−0.0 与 0.0 必须可分）。 */
@@ -602,7 +602,7 @@ TEST_CASE("env 键是源字节 + faceSize 的纯函数") {
 	// 阳性锚点：命中路径全靠"同一份 HDR 字节 + 同一个 faceSize 两次算出同一个键"。
 	CHECK(k1.src.hash == k2.src.hash);
 	CHECK(k1.src.srcSize == a.size());
-	CHECK(RGL::envCachePath(k1) == RGL::envCachePath(k2));
+	CHECK(Knodax::envCachePath(k1) == Knodax::envCachePath(k2));
 
 	auto flipped = a;
 	flipped[a.size() / 2] ^= 0xFF;
@@ -613,9 +613,9 @@ TEST_CASE("env 键是源字节 + faceSize 的纯函数") {
 	// 分开靠文件名 + 头部逐位核对（下面「faceSize 与键不符」那条测的就是核对）。
 	const auto k512 = makeEnvKey(a, 512);
 	CHECK(k512.src.hash == k1.src.hash);  // 同图：哈希同（口径明写，不是 bug）
-	CHECK(RGL::envCachePath(k512) != RGL::envCachePath(k1));
-	CHECK(RGL::envCachePath(k1).find("-2048-v1.rgba16f") != std::string::npos);  // 名字含 faceSize + 重投影版本
-	CHECK(RGL::envCachePath(k1).starts_with(".cache/env/"));
+	CHECK(Knodax::envCachePath(k512) != Knodax::envCachePath(k1));
+	CHECK(Knodax::envCachePath(k1).find("-2048-v1.rgba16f") != std::string::npos);  // 名字含 faceSize + 重投影版本
+	CHECK(Knodax::envCachePath(k1).starts_with(".cache/env/"));
 }
 
 TEST_CASE("env store → load：SH9 逐 float 位模式 + 6 面逐字节往返，头部就是磁盘契约") {
@@ -629,7 +629,7 @@ TEST_CASE("env store → load：SH9 逐 float 位模式 + 6 面逐字节往返�
 	storeEnv(key, sh, faces, 4096, "env.roundtrip");
 	CHECK(guard.exists());
 
-	const auto back = RGL::envCacheLoad(key, "env.roundtrip");
+	const auto back = Knodax::envCacheLoad(key, "env.roundtrip");
 	REQUIRE(back.has_value());
 	CHECK(back->faceSize == kEnvFace);
 	CHECK(back->srcWidth == 4096);
@@ -641,7 +641,7 @@ TEST_CASE("env store → load：SH9 逐 float 位模式 + 6 面逐字节往返�
 	for (uint32_t f = 0; f < 6; ++f)
 		CHECK(std::vector<uint8_t>(ptrs[f], ptrs[f] + kEnvFaceBytes) == faces[f]);
 
-	const Delta d = RGL::assetCacheCounters() - before;
+	const Delta d = Knodax::assetCacheCounters() - before;
 	CHECK(d.writes == 1);
 	CHECK(d.hits == 1);
 	CHECK(d.misses == 0);
@@ -650,7 +650,7 @@ TEST_CASE("env store → load：SH9 逐 float 位模式 + 6 面逐字节往返�
 	// 头部逐字段核对（期望值出处 = 文件头「环境缓存格式」的磁盘契约，不读实现）
 	const auto raw = readAll(guard.path);
 	REQUIRE(raw.size() == 64 + kEnvShBytes + 6 * kEnvFaceBytes);
-	CHECK(std::string_view(reinterpret_cast<const char*>(raw.data()), 8) == "RGLENV01");
+	CHECK(std::string_view(reinterpret_cast<const char*>(raw.data()), 8) == "KDXENV01");
 	CHECK(headU32(raw, 8) == kEnvVersion);
 	CHECK(headU32(raw, 12) == kEnvFace);
 	CHECK(headU32(raw, 16) == kEnvReprojectVersion);
@@ -686,8 +686,8 @@ TEST_CASE("env 截断的文件被拒、并删除") {
 	writeAll(guard.path, raw);
 
 	const Delta before = snap();
-	CHECK_FALSE(RGL::envCacheLoad(key, "env.truncate").has_value());
-	CHECK(RGL::assetCacheCounters() - before == Delta{0, 1, 1, 0});
+	CHECK_FALSE(Knodax::envCacheLoad(key, "env.truncate").has_value());
+	CHECK(Knodax::assetCacheCounters() - before == Delta{0, 1, 1, 0});
 	CHECK_FALSE(guard.exists());
 }
 
@@ -702,8 +702,8 @@ TEST_CASE("env 版本不符的文件被拒并删除") {
 	writeAll(guard.path, raw);
 
 	const Delta before = snap();
-	CHECK_FALSE(RGL::envCacheLoad(key, "env.version").has_value());
-	CHECK(RGL::assetCacheCounters() - before == Delta{0, 1, 1, 0});
+	CHECK_FALSE(Knodax::envCacheLoad(key, "env.version").has_value());
+	CHECK(Knodax::assetCacheCounters() - before == Delta{0, 1, 1, 0});
 	CHECK_FALSE(guard.exists());
 }
 
@@ -720,8 +720,8 @@ TEST_CASE("env 重投影版本不符的文件被拒并删除") {
 	writeAll(guard.path, raw);
 
 	const Delta before = snap();
-	CHECK_FALSE(RGL::envCacheLoad(key, "env.reproject").has_value());
-	CHECK(RGL::assetCacheCounters() - before == Delta{0, 1, 1, 0});
+	CHECK_FALSE(Knodax::envCacheLoad(key, "env.reproject").has_value());
+	CHECK(Knodax::assetCacheCounters() - before == Delta{0, 1, 1, 0});
 	CHECK_FALSE(guard.exists());
 }
 
@@ -733,7 +733,7 @@ TEST_CASE("env faceSize 与键不符（文件对另一 faceSize 完全自洽）�
 	const auto src = makeBytes(600, 23);
 	const auto key8 = makeEnvKey(src, 8);
 	const auto key4 = makeEnvKey(src, 4);
-	REQUIRE(RGL::envCachePath(key8) != RGL::envCachePath(key4));
+	REQUIRE(Knodax::envCachePath(key8) != Knodax::envCachePath(key4));
 
 	ScopedEnvCacheFile guard8{key8};
 	ScopedEnvCacheFile guard4{key4};
@@ -742,8 +742,8 @@ TEST_CASE("env faceSize 与键不符（文件对另一 faceSize 完全自洽）�
 	writeAll(guard8.path, readAll(guard4.path));  // 搬到 fs=8 的键路径上
 
 	const Delta before = snap();
-	CHECK_FALSE(RGL::envCacheLoad(key8, "env.facesize").has_value());
-	CHECK(RGL::assetCacheCounters() - before == Delta{0, 1, 1, 0});
+	CHECK_FALSE(Knodax::envCacheLoad(key8, "env.facesize").has_value());
+	CHECK(Knodax::assetCacheCounters() - before == Delta{0, 1, 1, 0});
 	CHECK_FALSE(guard8.exists());
 	CHECK(guard4.exists());  // 反向半边：别人的文件不许被误删
 	std::error_code ec;
@@ -764,8 +764,8 @@ TEST_CASE("env 文件身份与键不符（改名 / 拷错 / 64 位哈希碰撞�
 	writeAll(guardB.path, readAll(guardA.path));
 
 	const Delta before = snap();
-	CHECK_FALSE(RGL::envCacheLoad(keyB, "env.collision").has_value());
-	CHECK(RGL::assetCacheCounters() - before == Delta{0, 1, 1, 0});
+	CHECK_FALSE(Knodax::envCacheLoad(keyB, "env.collision").has_value());
+	CHECK(Knodax::assetCacheCounters() - before == Delta{0, 1, 1, 0});
 	CHECK_FALSE(guardB.exists());
 	CHECK(guardA.exists());  // 反向半边
 }
@@ -783,8 +783,8 @@ TEST_CASE("env 头部源长度与键不符（哈希完好）被拒并删除") {
 	writeAll(guard.path, raw);
 
 	const Delta before = snap();
-	CHECK_FALSE(RGL::envCacheLoad(key, "env.size").has_value());
-	CHECK(RGL::assetCacheCounters() - before == Delta{0, 1, 1, 0});
+	CHECK_FALSE(Knodax::envCacheLoad(key, "env.size").has_value());
+	CHECK(Knodax::assetCacheCounters() - before == Delta{0, 1, 1, 0});
 	CHECK_FALSE(guard.exists());
 }
 
@@ -806,8 +806,8 @@ TEST_CASE("env payload 翻一个字节（SH 区与面区各翻一处，头部逐
 		writeAll(guard.path, raw);
 
 		const Delta before = snap();
-		CHECK_FALSE(RGL::envCacheLoad(key, "env.bitflip").has_value());
-		CHECK(RGL::assetCacheCounters() - before == Delta{0, 1, 1, 0});
+		CHECK_FALSE(Knodax::envCacheLoad(key, "env.bitflip").has_value());
+		CHECK(Knodax::assetCacheCounters() - before == Delta{0, 1, 1, 0});
 		CHECK_FALSE(guard.exists());  // 拒了必须消失
 	}
 }
@@ -825,8 +825,8 @@ TEST_CASE("env payload 校验和被改坏（产物完好）也被拒并删除") 
 	writeAll(guard.path, raw);
 
 	const Delta before = snap();
-	CHECK_FALSE(RGL::envCacheLoad(key, "env.chksum").has_value());
-	CHECK(RGL::assetCacheCounters() - before == Delta{0, 1, 1, 0});
+	CHECK_FALSE(Knodax::envCacheLoad(key, "env.chksum").has_value());
+	CHECK(Knodax::assetCacheCounters() - before == Delta{0, 1, 1, 0});
 	CHECK_FALSE(guard.exists());
 }
 
@@ -837,8 +837,8 @@ TEST_CASE("env magic 不符的文件被拒并删除") {
 	writeAll(guard.path, std::vector<uint8_t>(64 + kEnvShBytes + 6 * kEnvFaceBytes, 0x42));
 
 	const Delta before = snap();
-	CHECK_FALSE(RGL::envCacheLoad(key, "env.magic").has_value());
-	CHECK(RGL::assetCacheCounters() - before == Delta{0, 1, 1, 0});
+	CHECK_FALSE(Knodax::envCacheLoad(key, "env.magic").has_value());
+	CHECK(Knodax::assetCacheCounters() - before == Delta{0, 1, 1, 0});
 	CHECK_FALSE(guard.exists());
 }
 
@@ -852,9 +852,9 @@ TEST_CASE("env 空面指针拒写——不产出下次必被自己拒掉的文�
 	ptrs[3] = nullptr;  // 缺一个面
 
 	const Delta before = snap();
-	RGL::envCacheStore(key, makeSh(9), ptrs, 2048, "env.nullface");
+	Knodax::envCacheStore(key, makeSh(9), ptrs, 2048, "env.nullface");
 	CHECK_FALSE(guard.exists());
-	CHECK(RGL::assetCacheCounters() - before == Delta{0, 0, 0, 0});
+	CHECK(Knodax::assetCacheCounters() - before == Delta{0, 0, 0, 0});
 }
 
 TEST_CASE("env 未命中不创建文件（反向半边：早退分支真的在）") {
@@ -863,8 +863,8 @@ TEST_CASE("env 未命中不创建文件（反向半边：早退分支真的在�
 	const ScopedEnvCacheFile guard{key};
 
 	const Delta before = snap();
-	CHECK_FALSE(RGL::envCacheLoad(key, "env.miss").has_value());
-	CHECK(RGL::assetCacheCounters() - before == Delta{0, 1, 0, 0});
+	CHECK_FALSE(Knodax::envCacheLoad(key, "env.miss").has_value());
+	CHECK(Knodax::assetCacheCounters() - before == Delta{0, 1, 0, 0});
 	CHECK_FALSE(guard.exists());
 }
 
@@ -921,7 +921,7 @@ constexpr uint64_t kBcLevelOffsetBase = 96, kBcLevelBlocksBase = 224, kBcAlphaHi
 
 /** 闭式 BC 块载荷（无随机源）：`levels` 级、每级 1 个 block 的极简自洽链。 */
 struct BcFixture {
-	RGL::BcCacheInfo info;
+	Knodax::BcCacheInfo info;
 	std::vector<uint8_t> blocks;
 };
 
@@ -950,13 +950,13 @@ BcFixture makeBc(uint8_t salt, uint32_t levels = 2) {
 	return f;
 }
 
-RGL::BcCacheKey makeBcKey(const std::vector<uint8_t>& src, uint32_t format, uint32_t role) {
-	return RGL::bcCacheKey(src.data(), src.size(), format, role);
+Knodax::BcCacheKey makeBcKey(const std::vector<uint8_t>& src, uint32_t format, uint32_t role) {
+	return Knodax::bcCacheKey(src.data(), src.size(), format, role);
 }
 
 /** 作用域守卫：析构时删掉 BC 缓存文件（用例中途红也要清场）。 */
 struct ScopedBcCacheFile {
-	explicit ScopedBcCacheFile(const RGL::BcCacheKey& key) : path(RGL::bcCachePath(key)) {}
+	explicit ScopedBcCacheFile(const Knodax::BcCacheKey& key) : path(Knodax::bcCachePath(key)) {}
 	~ScopedBcCacheFile() {
 		std::error_code ec;
 		std::filesystem::remove(path, ec);
@@ -976,27 +976,27 @@ bool operator==(const BcDelta& a, const BcDelta& b) {
 		&& a.writes == b.writes;
 }
 BcDelta bcSnap() {
-	const auto& c = RGL::bcCacheCounters();
+	const auto& c = Knodax::bcCacheCounters();
 	return {c.hits, c.misses, c.corrupt, c.writes};
 }
-BcDelta operator-(const RGL::BcCacheCounters& now, const BcDelta& before) {
+BcDelta operator-(const Knodax::BcCacheCounters& now, const BcDelta& before) {
 	return {now.hits - before.hits, now.misses - before.misses, now.corrupt - before.corrupt,
 		now.writes - before.writes};
 }
 
 /** 造一个"在磁盘上完全自洽"的 BC 文件（头 + payload），用于逐条打坏某一个判据。 */
-std::vector<uint8_t> buildBcFile(const RGL::BcCacheKey& key, const BcFixture& f) {
+std::vector<uint8_t> buildBcFile(const Knodax::BcCacheKey& key, const BcFixture& f) {
 	std::vector<uint8_t> out(kBcHeaderBytes + f.blocks.size(), 0);
 	auto put32 = [&](size_t off, uint32_t v) { pokeU32(out, off, v); };
 	auto put64 = [&](size_t off, uint64_t v) { pokeU64(out, off, v); };
-	std::memcpy(out.data(), "RGLBCX01", 8);
+	std::memcpy(out.data(), "KDXBCX01", 8);
 	put32(8, kBcFormatVersion);
 	put32(12, f.info.width);
 	put32(16, f.info.height);
 	put32(20, f.info.levels);
 	put32(24, f.info.format);
 	put32(28, f.info.role);
-	put32(32, RGL::kBcEncoderVersion);
+	put32(32, Knodax::kBcEncoderVersion);
 	put32(36, kBcBytesPerBlock);
 	put64(40, key.src.srcSize);
 	put64(48, key.src.hash);
@@ -1021,18 +1021,18 @@ std::vector<uint8_t> buildBcFile(const RGL::BcCacheKey& key, const BcFixture& f)
 TEST_CASE("bc 键是（源字节 + format + role）的纯函数，三者都参与") {
 	const auto src = makeBytes(2048, 5);
 	const auto a = makeBcKey(src, 0, 0);
-	CHECK(a.src.hash == RGL::assetCacheKey(src.data(), src.size()).hash);  // 同一族哈希不另造
+	CHECK(a.src.hash == Knodax::assetCacheKey(src.data(), src.size()).hash);  // 同一族哈希不另造
 	CHECK(a.src.srcSize == src.size());
 	// 只换 format / 只换 role 都必须得到不同的**文件**（键相同就分不开，判据在路径上）
 	const auto b = makeBcKey(src, 1, 0);
 	const auto c = makeBcKey(src, 0, 2);
-	CHECK(RGL::bcCachePath(a) != RGL::bcCachePath(b));
-	CHECK(RGL::bcCachePath(a) != RGL::bcCachePath(c));
+	CHECK(Knodax::bcCachePath(a) != Knodax::bcCachePath(b));
+	CHECK(Knodax::bcCachePath(a) != Knodax::bcCachePath(c));
 	// 源字节不同 ⟹ 键不同（纯函数那一半）
 	const auto other = makeBytes(2048, 6);
-	CHECK(RGL::bcCachePath(makeBcKey(other, 0, 0)) != RGL::bcCachePath(a));
+	CHECK(Knodax::bcCachePath(makeBcKey(other, 0, 0)) != Knodax::bcCachePath(a));
 	// 同输入同输出（确定性，否则缓存每次启动都重建）
-	CHECK(RGL::bcCachePath(makeBcKey(src, 0, 0)) == RGL::bcCachePath(a));
+	CHECK(Knodax::bcCachePath(makeBcKey(src, 0, 0)) == Knodax::bcCachePath(a));
 }
 
 TEST_CASE("bc 同图不同 role 是两个条目——baseColor 与 orm 不许互相顶替（实测回来的判据）") {
@@ -1043,13 +1043,13 @@ TEST_CASE("bc 同图不同 role 是两个条目——baseColor 与 orm 不许互
 	auto f1 = makeBc(1), f2 = makeBc(2);
 	f1.info.role = 0;  // 载荷描述里的 role 必须与键一致（不一致就是上面那条顶替判据该拒的）
 	f2.info.role = 2;
-	RGL::bcCacheStore(base, f1.info, f1.blocks, "t.base");
-	RGL::bcCacheStore(orm, f2.info, f2.blocks, "t.orm");
+	Knodax::bcCacheStore(base, f1.info, f1.blocks, "t.base");
+	Knodax::bcCacheStore(orm, f2.info, f2.blocks, "t.orm");
 	// 两份都在（若文件名不含 role，第二条 store 会**覆盖**第一条）
-	CHECK(std::filesystem::exists(RGL::bcCachePath(base)));
-	CHECK(std::filesystem::exists(RGL::bcCachePath(orm)));
-	const auto l1 = RGL::bcCacheLoad(base, "t.base");
-	const auto l2 = RGL::bcCacheLoad(orm, "t.orm");
+	CHECK(std::filesystem::exists(Knodax::bcCachePath(base)));
+	CHECK(std::filesystem::exists(Knodax::bcCachePath(orm)));
+	const auto l1 = Knodax::bcCacheLoad(base, "t.base");
+	const auto l2 = Knodax::bcCacheLoad(orm, "t.orm");
 	REQUIRE(l1.has_value());
 	REQUIRE(l2.has_value());
 	CHECK(l1->info.role == 0u);
@@ -1064,18 +1064,18 @@ TEST_CASE("bc store → load：头部就是磁盘契约，payload 逐字节往�
 	ScopedBcCacheFile guard{key};
 	const auto f = makeBc(9);
 	const auto before = bcSnap();
-	RGL::bcCacheStore(key, f.info, f.blocks, "t");
-	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 0, 0, 1});
-	const auto bytes = readAll(RGL::bcCachePath(key));
+	Knodax::bcCacheStore(key, f.info, f.blocks, "t");
+	CHECK(Knodax::bcCacheCounters() - before == BcDelta{0, 0, 0, 1});
+	const auto bytes = readAll(Knodax::bcCachePath(key));
 	REQUIRE(bytes.size() == kBcHeaderBytes + f.blocks.size());
-	CHECK(std::string_view(reinterpret_cast<const char*>(bytes.data()), 8) == "RGLBCX01");
+	CHECK(std::string_view(reinterpret_cast<const char*>(bytes.data()), 8) == "KDXBCX01");
 	CHECK(headU32(bytes, 8) == kBcFormatVersion);
 	CHECK(headU32(bytes, 12) == f.info.width);
 	CHECK(headU32(bytes, 16) == f.info.height);
 	CHECK(headU32(bytes, 20) == f.info.levels);
 	CHECK(headU32(bytes, 24) == f.info.format);
 	CHECK(headU32(bytes, 28) == f.info.role);
-	CHECK(headU32(bytes, 32) == RGL::kBcEncoderVersion);
+	CHECK(headU32(bytes, 32) == Knodax::kBcEncoderVersion);
 	CHECK(headU32(bytes, 36) == kBcBytesPerBlock);
 	CHECK(headU64(bytes, 40) == key.src.srcSize);
 	CHECK(headU64(bytes, 48) == key.src.hash);
@@ -1096,12 +1096,12 @@ TEST_CASE("bc store → load：头部就是磁盘契约，payload 逐字节往�
 	CHECK(std::equal(f.blocks.begin(), f.blocks.end(),
 		bytes.begin() + static_cast<ptrdiff_t>(kBcHeaderBytes)));
 
-	const auto hit = RGL::bcCacheLoad(key, "t");
+	const auto hit = Knodax::bcCacheLoad(key, "t");
 	REQUIRE(hit.has_value());
 	CHECK(hit->blocks == f.blocks);
 	CHECK(hit->info.levelOffset == f.info.levelOffset);
 	CHECK(hit->info.alphaHist == f.info.alphaHist);
-	CHECK(RGL::bcCacheCounters() - before == BcDelta{1, 0, 0, 1});
+	CHECK(Knodax::bcCacheCounters() - before == BcDelta{1, 0, 0, 1});
 }
 
 TEST_CASE("bc 截断的文件被拒、并删除") {
@@ -1111,10 +1111,10 @@ TEST_CASE("bc 截断的文件被拒、并删除") {
 	const auto f = makeBc(4);
 	auto bytes = buildBcFile(key, f);
 	bytes.resize(bytes.size() - 8);  // 砍掉最后 8 个 payload 字节（头部逐位不动）
-	writeAll(RGL::bcCachePath(key), bytes);
+	writeAll(Knodax::bcCachePath(key), bytes);
 	const auto before = bcSnap();
-	CHECK_FALSE(RGL::bcCacheLoad(key, "t").has_value());
-	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
+	CHECK_FALSE(Knodax::bcCacheLoad(key, "t").has_value());
+	CHECK(Knodax::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
 	CHECK_FALSE(guard.exists());
 }
 
@@ -1122,10 +1122,10 @@ TEST_CASE("bc 不足头部长度的文件被拒并删除（1328 字节头是硬�
 	const auto src = makeBytes(900, 14);
 	const auto key = makeBcKey(src, 0, 0);
 	ScopedBcCacheFile guard{key};
-	writeAll(RGL::bcCachePath(key), std::vector<uint8_t>(kBcHeaderBytes - 1, 0xAB));
+	writeAll(Knodax::bcCachePath(key), std::vector<uint8_t>(kBcHeaderBytes - 1, 0xAB));
 	const auto before = bcSnap();
-	CHECK_FALSE(RGL::bcCacheLoad(key, "t").has_value());
-	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
+	CHECK_FALSE(Knodax::bcCacheLoad(key, "t").has_value());
+	CHECK(Knodax::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
 	CHECK_FALSE(guard.exists());
 }
 
@@ -1135,10 +1135,10 @@ TEST_CASE("bc 载荷版本不符的文件被拒并删除") {
 	ScopedBcCacheFile guard{key};
 	auto bytes = buildBcFile(key, makeBc(6));
 	pokeU32(bytes, 8, kBcFormatVersion + 1);
-	writeAll(RGL::bcCachePath(key), bytes);
+	writeAll(Knodax::bcCachePath(key), bytes);
 	const auto before = bcSnap();
-	CHECK_FALSE(RGL::bcCacheLoad(key, "t").has_value());
-	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
+	CHECK_FALSE(Knodax::bcCacheLoad(key, "t").has_value());
+	CHECK(Knodax::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
 	CHECK_FALSE(guard.exists());
 }
 
@@ -1147,11 +1147,11 @@ TEST_CASE("bc magic 不符的文件被拒并删除") {
 	const auto key = makeBcKey(src, 0, 0);
 	ScopedBcCacheFile guard{key};
 	auto bytes = buildBcFile(key, makeBc(7));
-	std::memcpy(bytes.data(), "RGLBCX99", 8);
-	writeAll(RGL::bcCachePath(key), bytes);
+	std::memcpy(bytes.data(), "KDXBCX99", 8);
+	writeAll(Knodax::bcCachePath(key), bytes);
 	const auto before = bcSnap();
-	CHECK_FALSE(RGL::bcCacheLoad(key, "t").has_value());
-	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
+	CHECK_FALSE(Knodax::bcCacheLoad(key, "t").has_value());
+	CHECK(Knodax::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
 	CHECK_FALSE(guard.exists());
 }
 
@@ -1162,10 +1162,10 @@ TEST_CASE("bc format 与键不符（同图不同格式互相顶替）被拒并�
 	auto f = makeBc(8);
 	f.info.format = 0;  // 文件里写的是 BC7 —— 其余全部自洽
 	auto bytes = buildBcFile(key, f);
-	writeAll(RGL::bcCachePath(key), bytes);
+	writeAll(Knodax::bcCachePath(key), bytes);
 	const auto before = bcSnap();
-	CHECK_FALSE(RGL::bcCacheLoad(key, "t").has_value());
-	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
+	CHECK_FALSE(Knodax::bcCacheLoad(key, "t").has_value());
+	CHECK(Knodax::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
 	CHECK_FALSE(guard.exists());
 }
 
@@ -1176,10 +1176,10 @@ TEST_CASE("bc role 与键不符（同图同格式、不同语义槽互相顶替�
 	auto f = makeBc(8);
 	f.info.role = 0;  // 文件里写的是 baseColor，format 与键相同 ⟹ 只有 role 这条拦得住
 	auto bytes = buildBcFile(key, f);
-	writeAll(RGL::bcCachePath(key), bytes);
+	writeAll(Knodax::bcCachePath(key), bytes);
 	const auto before = bcSnap();
-	CHECK_FALSE(RGL::bcCacheLoad(key, "t").has_value());
-	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
+	CHECK_FALSE(Knodax::bcCacheLoad(key, "t").has_value());
+	CHECK(Knodax::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
 	CHECK_FALSE(guard.exists());
 }
 
@@ -1189,10 +1189,10 @@ TEST_CASE("bc 文件身份与键不符（改名 / 拷错 / 64 位哈希碰撞）
 	ScopedBcCacheFile guard{key};
 	auto bytes = buildBcFile(key, makeBc(10));
 	pokeU64(bytes, 48, headU64(bytes, 48) ^ 0x1ull);  // 只动 srcHash，srcSize 保持正确
-	writeAll(RGL::bcCachePath(key), bytes);
+	writeAll(Knodax::bcCachePath(key), bytes);
 	const auto before = bcSnap();
-	CHECK_FALSE(RGL::bcCacheLoad(key, "t").has_value());
-	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
+	CHECK_FALSE(Knodax::bcCacheLoad(key, "t").has_value());
+	CHECK(Knodax::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
 	CHECK_FALSE(guard.exists());
 }
 
@@ -1202,10 +1202,10 @@ TEST_CASE("bc 头部源长度与键不符（哈希完好）被拒并删除") {
 	ScopedBcCacheFile guard{key};
 	auto bytes = buildBcFile(key, makeBc(11));
 	pokeU64(bytes, 40, key.src.srcSize + 1);  // 只动 srcSize，srcHash 逐位保持正确
-	writeAll(RGL::bcCachePath(key), bytes);
+	writeAll(Knodax::bcCachePath(key), bytes);
 	const auto before = bcSnap();
-	CHECK_FALSE(RGL::bcCacheLoad(key, "t").has_value());
-	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
+	CHECK_FALSE(Knodax::bcCacheLoad(key, "t").has_value());
+	CHECK(Knodax::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
 	CHECK_FALSE(guard.exists());
 }
 
@@ -1216,10 +1216,10 @@ TEST_CASE("bc payload 翻一个字节（头部逐位不动）必须被拒并删�
 	const auto f = makeBc(12);
 	auto bytes = buildBcFile(key, f);
 	bytes[kBcHeaderBytes + 3] ^= 0xFF;  // 只翻 BC 块里一个字节
-	writeAll(RGL::bcCachePath(key), bytes);
+	writeAll(Knodax::bcCachePath(key), bytes);
 	const auto before = bcSnap();
-	CHECK_FALSE(RGL::bcCacheLoad(key, "t").has_value());
-	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
+	CHECK_FALSE(Knodax::bcCacheLoad(key, "t").has_value());
+	CHECK(Knodax::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
 	CHECK_FALSE(guard.exists());
 }
 
@@ -1229,10 +1229,10 @@ TEST_CASE("bc payload 校验和被改坏（产物完好）也被拒并删除") {
 	ScopedBcCacheFile guard{key};
 	auto bytes = buildBcFile(key, makeBc(12));
 	pokeU64(bytes, 64, headU64(bytes, 64) ^ 0x2ull);
-	writeAll(RGL::bcCachePath(key), bytes);
+	writeAll(Knodax::bcCachePath(key), bytes);
 	const auto before = bcSnap();
-	CHECK_FALSE(RGL::bcCacheLoad(key, "t").has_value());
-	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
+	CHECK_FALSE(Knodax::bcCacheLoad(key, "t").has_value());
+	CHECK(Knodax::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
 	CHECK_FALSE(guard.exists());
 }
 
@@ -1244,10 +1244,10 @@ TEST_CASE("bc 级偏移写歪（头部内部不自洽）必须被拒——上传
 	// 把 level1 的偏移从 16 改成 24：payloadBytes 与 alphaHistSum 都逐位不动，
 	// 只有"级偏移必须从前级末尾续上"这一条内部判据能拦住它。
 	pokeU64(bytes, kBcLevelOffsetBase + 8, 24);
-	writeAll(RGL::bcCachePath(key), bytes);
+	writeAll(Knodax::bcCachePath(key), bytes);
 	const auto before = bcSnap();
-	CHECK_FALSE(RGL::bcCacheLoad(key, "t").has_value());
-	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
+	CHECK_FALSE(Knodax::bcCacheLoad(key, "t").has_value());
+	CHECK(Knodax::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
 	CHECK_FALSE(guard.exists());
 }
 
@@ -1257,10 +1257,10 @@ TEST_CASE("bc payloadBytes 与各级 block 数之和不符被拒并删除") {
 	ScopedBcCacheFile guard{key};
 	auto bytes = buildBcFile(key, makeBc(14));
 	pokeU64(bytes, 56, kBcBytesPerBlock * 2 + 16);  // 声明得比级和多
-	writeAll(RGL::bcCachePath(key), bytes);
+	writeAll(Knodax::bcCachePath(key), bytes);
 	const auto before = bcSnap();
-	CHECK_FALSE(RGL::bcCacheLoad(key, "t").has_value());
-	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
+	CHECK_FALSE(Knodax::bcCacheLoad(key, "t").has_value());
+	CHECK(Knodax::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
 	CHECK_FALSE(guard.exists());
 }
 
@@ -1270,10 +1270,10 @@ TEST_CASE("bc alphaHist 桶数和与头部字段不符被拒并删除（payload 
 	ScopedBcCacheFile guard{key};
 	auto bytes = buildBcFile(key, makeBc(15));
 	pokeU32(bytes, kBcAlphaHistBase + 4 * 77, 5);  // 往一个空桶里加 5，sum 字段不动
-	writeAll(RGL::bcCachePath(key), bytes);
+	writeAll(Knodax::bcCachePath(key), bytes);
 	const auto before = bcSnap();
-	CHECK_FALSE(RGL::bcCacheLoad(key, "t").has_value());
-	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
+	CHECK_FALSE(Knodax::bcCacheLoad(key, "t").has_value());
+	CHECK(Knodax::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
 	CHECK_FALSE(guard.exists());
 }
 
@@ -1281,46 +1281,46 @@ TEST_CASE("bc 未命中不创建文件（反向半边：早退分支真的在，
 	const auto src = makeBytes(64, 26);
 	const auto key = makeBcKey(src, 0, 0);
 	const auto before = bcSnap();
-	CHECK_FALSE(RGL::bcCacheLoad(key, "t").has_value());
-	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 1, 0, 0});
-	CHECK_FALSE(std::filesystem::exists(RGL::bcCachePath(key)));
+	CHECK_FALSE(Knodax::bcCacheLoad(key, "t").has_value());
+	CHECK(Knodax::bcCacheCounters() - before == BcDelta{0, 1, 0, 0});
+	CHECK_FALSE(std::filesystem::exists(Knodax::bcCachePath(key)));
 }
 
 TEST_CASE("bc 不自洽的载荷拒写——不产出下次必被自己拒掉的文件") {
 	const auto src = makeBytes(64, 27);
 	const auto key = makeBcKey(src, 0, 0);
 	ScopedBcCacheFile guard{key};
-	const uint64_t beforeWrites = RGL::bcCacheCounters().writes;
+	const uint64_t beforeWrites = Knodax::bcCacheCounters().writes;
 	// ① levels = 0（级链为空，payloadBytes 恒 0，与真实 blocks 长度矛盾）
 	auto empty = makeBc(16);
 	empty.info.levels = 0;
-	RGL::bcCacheStore(key, empty.info, empty.blocks, "t");
+	Knodax::bcCacheStore(key, empty.info, empty.blocks, "t");
 	CHECK_FALSE(guard.exists());
 	// ② 偏移不连续（level1 指到 999）
 	auto crooked = makeBc(17);
 	crooked.info.levelOffset[1] = 999;
-	RGL::bcCacheStore(key, crooked.info, crooked.blocks, "t");
+	Knodax::bcCacheStore(key, crooked.info, crooked.blocks, "t");
 	CHECK_FALSE(guard.exists());
 	// ③ blocks 长度与级和不符
 	auto shorty = makeBc(18);
 	shorty.blocks.resize(kBcBytesPerBlock);  // 两级要 32B，只给 16B
-	RGL::bcCacheStore(key, shorty.info, shorty.blocks, "t");
+	Knodax::bcCacheStore(key, shorty.info, shorty.blocks, "t");
 	CHECK_FALSE(guard.exists());
 	// 三条都没计 writes：写盘失败不计数（与「写成功才 +1」是同一条判据的两半）
-	CHECK(RGL::bcCacheCounters().writes - beforeWrites == 0u);
+	CHECK(Knodax::bcCacheCounters().writes - beforeWrites == 0u);
 }
 
 TEST_CASE("bc 重复 store 是覆盖不是追加，且不留下临时文件") {
 	const auto src = makeBytes(64, 28);
 	const auto key = makeBcKey(src, 0, 0);
 	ScopedBcCacheFile guard{key};
-	RGL::bcCacheStore(key, makeBc(19).info, makeBc(19).blocks, "t");
+	Knodax::bcCacheStore(key, makeBc(19).info, makeBc(19).blocks, "t");
 	const auto second = makeBc(20);
-	RGL::bcCacheStore(key, second.info, second.blocks, "t");
-	const auto bytes = readAll(RGL::bcCachePath(key));
+	Knodax::bcCacheStore(key, second.info, second.blocks, "t");
+	const auto bytes = readAll(Knodax::bcCachePath(key));
 	CHECK(bytes.size() == kBcHeaderBytes + second.blocks.size());  // 覆盖，不是两份拼起来
 	bool readable = false;
-	CHECK_FALSE(anyTmpLeftover(RGL::bcCachePath(key), readable));
+	CHECK_FALSE(anyTmpLeftover(Knodax::bcCachePath(key), readable));
 	CHECK(readable);
 }
 

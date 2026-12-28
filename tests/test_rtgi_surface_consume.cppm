@@ -10,7 +10,7 @@ module;
  * （零设备、零窗口，`just test` 就跑）。
  *
  * ## 被测对象
- * `rgl/rtgi_surface_consume.cppm` 的纯函数组：`buildSurfaceConsumeLookup`（哈希格建表）/
+ * `kdx/rtgi_surface_consume.cppm` 的纯函数组：`buildSurfaceConsumeLookup`（哈希格建表）/
  * `surfaceConsumeQuery`（shader 查找的 CPU 镜像）/ `countSurfaceConsumeHoles`（启动期覆盖
  * 自检）/ `surfaceConsumeSh9Irradiance`（辐照度卷积镜像）。设备侧（buffer 上传/描述符安装）
  * 的判据 = 门开冒烟 + 退出回退计数，不在这里做。
@@ -24,11 +24,11 @@ module;
  * （scene.slang sh9Irradiance 的转录声明）与算术本身，不抄被测码、不抄 schema、不抄生成物。
  *
  * ## 🔴 变异红线声明（本文件的存在理由；每条 = 一个改坏形态 → 哪几条用例红）
- * 方法学照 skill `rgl-test-discipline`：备份/还原用不带 mtime 的 cp、显式
- * `cmake --build build --target rgl_tests`、核对**构建自身**的返回码、每条还原后重跑基线
+ * 方法学照 skill `kdx-test-discipline`：备份/还原用不带 mtime 的 cp、显式
+ * `cmake --build build --target kdx_tests`、核对**构建自身**的返回码、每条还原后重跑基线
  * 全绿、谓词变异保留参数使用。
  *
- * | # | 变异（改坏 `rgl/rtgi_surface_consume.cppm`）| 红在哪 |
+ * | # | 变异（改坏 `kdx/rtgi_surface_consume.cppm`）| 红在哪 |
  * |---|---|---|
  * | M1 | 建表只查第 0 槽（`perCell` 计数删掉，格满判定退化）| 「每格容量 8：第 9 枚才溢出」用例（第 2 枚就被判溢出）|
  * | M2 | 溢出改成线性探测（往下一格搬家）| 同上用例（overflow 恒 0）+「丢弃的探针仍被邻域查到、不算洞」用例 |
@@ -51,11 +51,11 @@ module;
  */
 export module test_rtgi_surface_consume;
 
-import rlstd;
+import kdxstd;
 import rtgi_surface_consume;
 import rtgi_surface_probe;  // SurfaceProbe（建表输入的元素类型）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 绝对容差比较（期望值都是 O(1)~O(1e4) 的 float 算术，1e-3 相对档足够分开信号）。 */
@@ -393,4 +393,4 @@ TEST_CASE("sh9 卷积镜像：DC / l=1 单分量（y,z,x 序！）/ 负值钳制
 	CHECK(e.x == 0.0f);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

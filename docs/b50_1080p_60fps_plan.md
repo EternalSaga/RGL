@@ -31,7 +31,7 @@ B50 硬件 RT 有效吞吐实测约 **1.15 Grays/s**（3320 万条早停射线 =
 
 ### Phase A：深挖 `restir_init`（9.77 ms → ~4.0 ms）
 1. **非 MASK 命中面改采粗 mip（治 L1/L2 缓存击穿与走样）**：
-   - `rgl/shaders/restir_init.comp.slang` 当前对 207 万次非相干命中全部用 `NonUniformResourceIndex` 读 MIP-0 的 `baseColor` 与 `ORM`（跨 201 张 2K/4K 纹理），严重打穿 B50 L2 缓存并引入 MIP-0 走样。
+   - `kdx/shaders/restir_init.comp.slang` 当前对 207 万次非相干命中全部用 `NonUniformResourceIndex` 读 MIP-0 的 `baseColor` 与 `ORM`（跨 201 张 2K/4K 纹理），严重打穿 B50 L2 缓存并引入 MIP-0 走样。
    - 仅 MASK 材质保留 MIP-0 做 alpha-test；非 MASK 漫反射反弹改按粗 mip 采样（将纹理工作集压进 L2），同时合并 `rtgiHitUv` 与 `rtgiHitNormal` 避免二次读 `g_instances[idx]`。
 2. **拆分/压低 `restir_init` 寄存器占用与 EU 驻留率**：
    - 检查 `RestirInitLightVisibility::occluded` 与主循环两套 16 轮 `RayQuery` 并存于同一 mega-kernel 导致的 Xe2 寄存器溢出（可用 `INTEL_DEBUG=cs` 或编译期分支特化验证）；当场景无命中面直接光时走无次级阴影射线特化变体。
@@ -55,7 +55,7 @@ B50 硬件 RT 有效吞吐实测约 **1.15 Grays/s**（3320 万条早停射线 =
    - 对 18 盏灯先做球体范围（`dist >= range`）与背面（`dot(N, L) <= 0`）快速剔除，跳过不必要的完整 GGX BRDF 计算。
 
 ### Phase D：`rtao` 硬件快路径与数据布局微调（~2.72 ms → <1.0 ms）
-1. `rgl/shaders/rtao.frag.slang` 射线启用 `RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH`，并评估在实时 ReSTIR GI 开启时的半分辨率/合并方案。
+1. `kdx/shaders/rtao.frag.slang` 射线启用 `RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH`，并评估在实时 ReSTIR GI 开启时的半分辨率/合并方案。
 2. 全链路复核 `GpuLight` / `RtgiInstanceRecord` / `RtgiProbeGridColor` 的结构体对齐（16B/64B cacheline 边界）与热冷字段分离。
 
 ## 4. 验收口径

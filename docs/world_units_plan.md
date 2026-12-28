@@ -10,7 +10,7 @@
 | glb 顶点包围盒 | 10860 × 11526 × 3193 | `POSITION` accessor 的 min/max 聚合 |
 | glb 根节点 `BistroExterior` 自带 scale | **0.016** | 资产内部节点，改不了也不该改 |
 | 节点缩放后的世界尺寸 | 174 × 184 × 51 | **这就是真实米**：与 Bistro 街区约 200 m 相符 |
-| sidecar `asset.unitScale` | **0.01** | `assets/bistro_exterior.rgl.lua` |
+| sidecar `asset.unitScale` | **0.01** | `assets/bistro_exterior.kdx.lua` |
 | 运行时尺寸 | **1.74 × 1.84 × 0.51** | `SceneBounds.radius` 实测 **1.176** |
 | 包围球反算 | 116.26 / 1.176 = **98.9** | ⟹ 1 世界单位 ≈ **100 m** |
 | glb 自带相机节点高度 | 4.3（节点缩放后） | 街景相机 4.3 m，合理 |
@@ -41,7 +41,7 @@
 ## 2. 决定
 
 1. **标准：1 引擎单位 = 1 米。** 所有世界长度常数、相机机位、距离分带、文档里的「米」都按这个读。
-2. **逃生口 = 每个模型自己的 sidecar**：`assets/<model>.rgl.lua` 的 `asset.unitScale` **保留**，
+2. **逃生口 = 每个模型自己的 sidecar**：`assets/<model>.kdx.lua` 的 `asset.unitScale` **保留**，
    语义 = 「该模型资产单位 → 米」的修正；缺省 `1.0`（`applyUnitScale` 的恒等早退继续保留）。
    - 本场景 `unitScale` 改成 **`1.0`**（资产节点缩放后本来就是米）。
    - 别的模型若是厘米资产，写 `0.01` 即可，**不需要改引擎任何代码**。
@@ -61,7 +61,7 @@
 > 逐个判定「它是米？是场景半径比例？还是像素/NDC/无量纲？」——**判定结果写进代码注释**，
 > 再决定「留原值（现在含义变正确）」「×100（保持旧行为）」「重新标定」。
 
-- `assets/bistro_exterior.rgl.lua`：`unitScale 0.01 → 1.0`；改正「厘米单位修正」那句注释；
+- `assets/bistro_exterior.kdx.lua`：`unitScale 0.01 → 1.0`；改正「厘米单位修正」那句注释；
   `asset.aabb` 与 `unitScale` 同为资产空间事实（`aabb` 不含 entity 变换）。
 - `tests/test_asset_profile.cppm`：钉住的 sidecar 数值同步（含恒等早退用例）。
 - 相机：`configs/camera.lua` 的 `position` / `target` / `fpsSpeed` / `frame_dolly` ×100；
@@ -123,13 +123,13 @@ SP `squarepatch`（= `/home/robin/program/nrd_run/poseW`，§6.1.0.20/22 量湿�
 
 | 位置 | 常数 | 判定 | 动作 |
 |---|---|---|---|
-| `assets/bistro_exterior.rgl.lua` | `asset.unitScale` | 资产单位→米 | **0.01 → 1.0**；改正"厘米单位修正"那句（实测：glb 根节点自带 scale 0.016，节点缩放后 174×184 m **已是米**，0.01 是把世界缩成 1:100 微缩）。语义改写 = **每模型的逃生口**，缺省 1.0 与恒等早退都保留 |
+| `assets/bistro_exterior.kdx.lua` | `asset.unitScale` | 资产单位→米 | **0.01 → 1.0**；改正"厘米单位修正"那句（实测：glb 根节点自带 scale 0.016，节点缩放后 174×184 m **已是米**，0.01 是把世界缩成 1:100 微缩）。语义改写 = **每模型的逃生口**，缺省 1.0 与恒等早退都保留 |
 | `configs/runtime.lua` + `runtime_config.cppm` | `rtgi.denoise.hitdist_meter_scale` | 引擎单位/真实米 | **0.01 → 1.0**（两处成对改：`test_scene_config` 的「出厂 lua == 空配置」把配置值与成员默认钉成一侧改不动） |
 | `configs/camera.lua` | `position`/`target`、`fps.speed`、`frame_dolly` 参考档 | 米 / 米每秒 / 米每帧 | **×100** |
 | `configs/camera.lua` | `trackball.zoom` | **无量纲比例** | **不动**。⚠ 任务书把 `fpsSpeed`/`zoomSpeed` 并列写 ×100，**只有一半成立**：zoom 的消费点是 `radius×(1∓wheel·zoomSpeed)`，×100 = 每格滚轮 300% ⟹ 一滚穿到相机背后 |
 | `configs/camera.lua` | `sensitivity`（两模式） | 角度 rad/px | 不动 |
 | `configs/camera.lua` | `near 0.1` / `far 8000` | 米 | 不动（有 SceneBounds 时被自适应覆盖，出厂路径不读；归一后 0.1 m / 8 km 才有意义） |
-| `rgl/frame/ecs_impl.cppm` | 自适应近平面下限 | 米 | **改成场景半径比例 0.043R（bistro = 5 m）**。旧世界 0.05 单位的物理值就是 5 m；先按"5 cm 本意"留 0.05 实测**深度精度掉 100 倍**（W 交付面 GI 的 dcr 0.0182→0.0021，−88%），恢复 5 m 后回到 0.0088、再配 tMin 10 cm 回到 0.0183 ⟹ **不是可选项**。比例化是为了不让半径 <5 m 的合成场景 near>far（`test_render_origin` 当场红） |
+| `kdx/frame/ecs_impl.cppm` | 自适应近平面下限 | 米 | **改成场景半径比例 0.043R（bistro = 5 m）**。旧世界 0.05 单位的物理值就是 5 m；先按"5 cm 本意"留 0.05 实测**深度精度掉 100 倍**（W 交付面 GI 的 dcr 0.0182→0.0021，−88%），恢复 5 m 后回到 0.0088、再配 tMin 10 cm 回到 0.0183 ⟹ **不是可选项**。比例化是为了不让半径 <5 m 的合成场景 near>far（`test_render_origin` 当场红） |
 | tMin 族 **10 枚**（`rtgi_trace`/`restir_init`/`rtgi_probe`/`rtgi_probe_grid`/`rtgi_skynee`/`restir_resolve`×2/`探针追踪 pass`/`探针 GI 重定位`/`探针体积模块`） | `0.001 → 0.1` | 米 | **改成 0.1 m（10 cm）**。旧世界 `0.001 单位` 的物理值是 10 cm，而那一档的 GI 读数是调参基准；先按"1 mm 本意"留 0.001 实测**自交**：W 进尾前 dcr 0.020236→0.004809（−76%）、均值 −19%；回 1 cm 只回一半（0.008666），回 10 cm 才逐项回到基线（0.020058/0.018334，均值 −2.3%）⟹ **1 mm 在 174 m 场景的 float32 精度下挡不住自交**。权威裁决与推导 → `rtgi_probe.comp.slang::kProbeTMin` |
 | `scene_data.cppm` | `kShadowDepthBiasWorld 0.0058543543` | 米 | 不动 ⟹ **验收差异源之一**。消费点除以**本帧**级 0 跨度 ⟹ 跨度 ×100 自动跟上（这正是债-150 搬到世界域的目的）；旧 = 58.5 cm、新 = 真 5.854 mm ⟹ 影子更贴地 |
 | `scene_data.cppm` | `kShadowNormalOffsetScale 1.5` | 图集纹素数 | 不动。`texelSizes[c]` 每帧现算 ⟹ 物理外推随世界 **×100**，与上一条**反向**（一贴地一回撤）⟹ 归因时两条合起来看 |
@@ -147,7 +147,7 @@ SP `squarepatch`（= `/home/robin/program/nrd_run/poseW`，§6.1.0.20/22 量湿�
 | 探针体积模块.cppm | `kShadowNormalBias 0.01→1.0`、`kNormalBias/kSurfaceBias 0.1→10.0`、`kShadowRayTMin 0.001→0.1` | 米 | **全部 ×100，保留旧物理行为**。旧物理值 = 1 m / 10 m / 10 m / 10 cm；本批没有 探针 GI（已删除） 判据臂（出厂 `旧 GI 来源选路键（已删除）="sh9"`），所以不借机"修正"成更物理的数——那会是无判据调参。接 探针 GI（已删除） 时按米制重标（判据 = 自阴影条纹 + 薄几何漏光） |
 | `tools/imgqa/temporal_residual.h` | `kBistroCams` 六枚 position/target | 米 | **×100**（原值留行尾注释做溯源）。不 ×100 = 相机埋进放大 100 倍的场景里，**无报错**、只是取景不对 |
 | `tools/imgqa/region_bands.{h,cpp}` | 距离带切点 | 数据驱动三分位 | **不动**——核实结论：区域表默认 `tertileCuts(本帧有效几何像素距离)`，**没有写死的 viewZ 阈值**，随世界自动缩；只有 `--band-thresholds a,b` 覆盖档才是米（本批没用覆盖档） |
-| sidecar `pack.mustL0Diag` / `cmake/RglMeshlets.cmake` / `meshlet_pack --must-l0-diag` / `shadow_proxy_probe.py --glb-scale` | `100` / `0.01` | **源 glb 单位** | 值不动、**注释与 help 全部改正**。pack 只读 POSITION accessor、不套 node transform、不认 `unitScale` ⟹ 与运行时尺度**无因果关系**（改 unitScale 不必重打包 184MB 产物）。物理口径实测 = `100 × 0.016 = 1.6 m`，旧注释"100 × 0.01 = 世界 1m"**两道都错**（① 错把 unitScale 当换算、pack 看不到它；② 那时"1 世界单位"≈100 m 不是 1 m），两个错叠一起刚好蒙出"1m" |
+| sidecar `pack.mustL0Diag` / `cmake/KdxMeshlets.cmake` / `meshlet_pack --must-l0-diag` / `shadow_proxy_probe.py --glb-scale` | `100` / `0.01` | **源 glb 单位** | 值不动、**注释与 help 全部改正**。pack 只读 POSITION accessor、不套 node transform、不认 `unitScale` ⟹ 与运行时尺度**无因果关系**（改 unitScale 不必重打包 184MB 产物）。物理口径实测 = `100 × 0.016 = 1.6 m`，旧注释"100 × 0.01 = 世界 1m"**两道都错**（① 错把 unitScale 当换算、pack 看不到它；② 那时"1 世界单位"≈100 m 不是 1 m），两个错叠一起刚好蒙出"1m" |
 | 光源 | — | — | **无需重标定（本条与任务书预期不同）**：`configs/` 与 `qa/configs/` 全文 grep `lights =`/`range =` **零命中** ⟹ 出厂只有定向太阳（方向归一化 + 线性 intensity，无距离项）。另核实本仓点光是**线性衰减** `max(0, 1−dist/range)`（`pbr.slang`、`rtgi_di_light.slang`），**不是平方反比**，所以"世界 ×100 ⟹ 照度按 1/r² 掉"这条在本仓不成立 |
 | 大气 / 雾 / 距离淡出 | — | — | 不适用：全仓无 fog/atmosphere 模块（`ssr_trace` 的 `singularityFade` 是尺度无关的朝相机淡出） |
 | `configs/scene.lua` | `entities[]` | 实例缩放 | 不动——bistro 行本来就没写 scale，×100 的账全在 sidecar 一枚上，**不能两处各乘一半** |

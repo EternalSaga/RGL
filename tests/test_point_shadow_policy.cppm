@@ -30,13 +30,13 @@ module;
 
 export module test_point_shadow_policy;
 
-import rlstd;
+import kdxstd;
 import frame_draw_list;  // pointShadowPolicyBlockOf / emptyPointShadowPolicyBlock / SceneFrameData
 import shadow_config;    // PointShadowMode / PointShadowPolicy / PointShadowBackend / ...
 import scene_data;       // kSceneDataPointShadowPolicy* / kSceneDataBytes / alignUp
 import scene_forward_types_generated;  // PointShadowPolicyBlock（契约生成物）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 非退化策略：每个字段都偏离默认，任何"串位/漏写"都改变可观察值。 */
@@ -127,7 +127,7 @@ TEST_CASE("pointShadowPolicyBlockOf：默认策略的交付值（hybrid preset �
 TEST_CASE("point_shadow_policy：rt_ssp / evssm 档强制全灯走本档后端（不被 hybrid 的 near/far 字段劫持）") {
 	// 变异红线：删掉 mode 分派、回到无条件读 selection.x/y → 本用例红（rt_ssp/evssm 两档会
 	// 悄悄变成 hybrid 默认的 near rt_ssp / far evssm，模式选择名不副实）。
-	std::ifstream in(std::string{RGL_SHADER_SRC_DIR} + "/point_shadow_policy.slang");
+	std::ifstream in(std::string{KDX_SHADER_SRC_DIR} + "/point_shadow_policy.slang");
 	REQUIRE(in.is_open());
 	const std::string src{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 	CHECK(src.find("const uint mode = pointShadowPolicyUint(p.evssm.z);") != std::string::npos);
@@ -153,4 +153,4 @@ TEST_CASE("pointShadowPolicyBlockOf：覆盖数防御性夹到数组长度（写
 	CHECK(b.overrides[7] == glm::vec4(7.0f, 2.0f, 8.0f, 7.0f));
 }
 
-}  // namespace RGL
+}  // namespace Knodax

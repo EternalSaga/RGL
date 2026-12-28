@@ -1,7 +1,7 @@
 // wiring —— 材质接线表的逐字节 dump（元命令，不起引擎、不读图像）。
 //
 // 为什么是 imgqa 而不是 /tmp Python：这是"要用来做搬家对账决定"的读数（形态 A 的金标准），
-// 按 rgl-diag 的硬规则必须由仓库量具产出。共享装载器 = rlbase 的 `material_wiring`，
+// 按 kdx-diag 的硬规则必须由仓库量具产出。共享装载器 = kdxbase 的 `material_wiring`，
 // 于是 imgqa 与引擎侧未来消费方读的是同一张表、同一套 schema 校验，不可能各说各话。
 #include "imgqa.h"
 
@@ -9,10 +9,10 @@
 #include <expected>
 #include <string>
 
-import rlstd;
+import kdxstd;
 import material_wiring;
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 namespace {
 
@@ -22,10 +22,10 @@ std::string wiringPath()
     return projectRoot() + "/configs/material_wiring.lua";
 }
 
-/// 引擎 CWD（build/rgl）——数据档里的 SPV 路径已含 `generated_shaders/` 前缀，基址就用 CWD。
+/// 引擎 CWD（build/kdx）——数据档里的 SPV 路径已含 `generated_shaders/` 前缀，基址就用 CWD。
 std::string spvDir()
 {
-    return buildRglDir();
+    return buildKdxDir();
 }
 
 }  // namespace
@@ -45,4 +45,4 @@ int cmdWiring()
     return d.allSpvPresent ? 0 : 3;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

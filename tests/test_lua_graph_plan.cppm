@@ -8,7 +8,7 @@ module;
  *
  * ## 被测
  *
- * `rgl/scene/lua_graph_plan.cppm`（接口）+ `lua_graph_plan_impl.cppm`（FFI 面 / builder）。
+ * `kdx/scene/lua_graph_plan.cppm`（接口）+ `lua_graph_plan_impl.cppm`（FFI 面 / builder）。
  * 判据分四组：
  *  ① **正向等价**：同一份编辑（append water_out + insert compute water before tonemap +
  *    两条 sampleRead 输入 + storageImageWrite 输出 + redirect tonemap 的场景色输入）
@@ -25,7 +25,7 @@ module;
  */
 export module test_lua_graph_plan;
 
-import rlstd;
+import kdxstd;
 import render_graph;
 import render_graph_features;
 import render_graph_feature_compiler;
@@ -35,7 +35,7 @@ import lua_graph_plan;
 import lua_plan_provider;  // W2b：生产 water_plan.lua 的 provider
 import vkerror;  // Error（compileRenderGraph 的 expected 失败侧）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 临时 Lua 档（仓库外；析构删除）。 */
@@ -43,7 +43,7 @@ class TempLuaFile {
   public:
 	TempLuaFile(std::string_view tag, std::string_view body)
 		: path_(std::filesystem::temp_directory_path()
-			/ ("rgl_lua_graph_" + std::string{tag} + ".lua")) {
+			/ ("kdx_lua_graph_" + std::string{tag} + ".lua")) {
 		std::ofstream out(path_);
 		out << body;
 	}
@@ -124,12 +124,12 @@ end
 return { plan = plan }
 )lua";
 
-/** 生产 water_plan.lua 的源树路径（测试 target 有 RGL_MODULE_SRC_DIR）。 */
+/** 生产 water_plan.lua 的源树路径（测试 target 有 KDX_MODULE_SRC_DIR）。 */
 std::string waterPlanPath() {
-#ifdef RGL_MODULE_SRC_DIR
-	return std::string{RGL_MODULE_SRC_DIR} + "/data/plans/water_plan.lua";
+#ifdef KDX_MODULE_SRC_DIR
+	return std::string{KDX_MODULE_SRC_DIR} + "/data/plans/water_plan.lua";
 #else
-	return "rgl/data/plans/water_plan.lua";
+	return "kdx/data/plans/water_plan.lua";
 #endif
 }
 
@@ -1032,4 +1032,4 @@ TEST_CASE("W2b LuaPlanProvider：坏脚本不破坏已装载 feature；同 id �
 		"water_reloaded_out"));
 }
 
-}  // namespace RGL
+}  // namespace Knodax

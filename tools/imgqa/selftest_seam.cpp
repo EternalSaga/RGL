@@ -53,7 +53,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 按闭式公式铺 cov / 差分场：f(x, y)（自检输入全部解析构造，不吃截图）。
@@ -395,4 +395,4 @@ void testShadowSeamSignalGates(Checker& c)
         throwsStd([&] { requireCoveragePresent({}, kSeamCoverageFloor); }));
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -8,8 +8,8 @@
 
 **口径（三条不可谈，写死在这里）**：
 
-1. **单实例串行**：帧率 / present timing 是被测对象本身，争用直接扭曲它（→ skill `rgl-verify`
-   §测量纪律）。起跑前 `pgrep -x rgl` 双检，跑完再双检（日志终值行）。
+1. **单实例串行**：帧率 / present timing 是被测对象本身，争用直接扭曲它（→ skill `kdx-verify`
+   §测量纪律）。起跑前 `pgrep -x kdx` 双检，跑完再双检（日志终值行）。
 2. **退出走 RPC `/quit`，不走任何配置驱动的截图模式**：截图帧自带一次 fence 等待 + 全幅回读，而
    `FrameCapturer::collect` 就在 `drawFrame` 区间**之内** ⟹ 用截图退出 = 窗口里必然混进一帧
    被回读污染的 `drawFrame` 样本（实测该帧 290ms，把 `frame_ms` 的 p95 整个抬走）。RPC 门
@@ -26,7 +26,7 @@
 `docs/还债实测数据.md` 的基线表全部引用它，改口径 = 让所有历史读数失效。
 
 **观察者效应**：profiler 开着的开销实测 +0.20%（债-01 收账），且 profiler 关时交付逐位不变。
-本工具**只读**：不改任何配置副本（`RGL_CONFIG_DIR` 注入 staging 目录，契约见 `rgl/main.cppm`
+本工具**只读**：不改任何配置副本（`KDX_CONFIG_DIR` 注入 staging 目录，契约见 `kdx/main.cppm`
 configDir 注释），不写 golden，不存基线哈希。
 
 **未归因怎么算**（这是本工具唯一不显然的一步）：不是"把 stats JSON 里所有 zone 加起来"——
@@ -68,10 +68,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import smoke  # 采集层复用：staging / patch_lua / 单实例检查 / error 计数 / 设备行 / git 现场
 
 ROOT = smoke.ROOT
-BUILD_RGL = smoke.BUILD_RGL
-STAGING = BUILD_RGL / ".cpu"
-LOG_PATH = BUILD_RGL / "cpu_baseline_run.log"
-PROFILES = BUILD_RGL / "profiles"
+BUILD_KDX = smoke.BUILD_KDX
+STAGING = BUILD_KDX / ".cpu"
+LOG_PATH = BUILD_KDX / "cpu_baseline_run.log"
+PROFILES = BUILD_KDX / "profiles"
 # 与 just smoke（不用 RPC）和交互跑（默认 8788）错开的专用端口；起跑前核对没人占。
 RPC_PORT = 8790
 # 启动到 RPC 可用的上限：shader object 376 条目纯创建就 1.13s（债-04），整段启动实测 ~10s。
@@ -229,10 +229,10 @@ ARMS["velocity-motion-off"] = (
 # ─── N10 P3 shadow proxy 四臂（整条线的生死判据）────────────────────────────────
 # 判据 = **arm2 vs arm0 的阴影逐 pass GPU 合计**（`gpu:shadow1..4`，p50）；arm1/arm3 只做
 # 归因，不许拿差值凑净账（任务书红线）。口径三条写在这里而不是抄进文档：
-#  · 单实例串行（本工具逐臂串行跑，跑期间别起别的 rgl）；主口径 p50；
+#  · 单实例串行（本工具逐臂串行跑，跑期间别起别的 kdx）；主口径 p50；
 #  · 🔴 每臂跑 **VVL 开与关两档**。VVL 只吃 CPU，但它改变 CPU/GPU 的相对位置：两档的
 #    `gpu:shadow*` 读数若明显不一致，说明测到的不是阴影 pass 自身的工作（GPU 被 CPU 侧卡住），
-#    那就要停下来查量具，不下结论 —— 这条对照本身就是判据（skill rgl-verify：CPU 读数必须带
+#    那就要停下来查量具，不下结论 —— 这条对照本身就是判据（skill kdx-verify：CPU 读数必须带
 #    VVL 档；本批把同一条纪律用到 GPU 读数上）。
 #  · 目标形态 = 门开 D=7（数 6 的代价账以 D=7 为基准）。D=5 + 钉段是**归因臂**不是目标形态。
 for _name, _desc, _proxy, _lod in [
@@ -299,9 +299,9 @@ def rpc(port: int, path: str, method: str = "GET", timeout: float = 3.0) -> dict
 
 
 def port_free_or_die(port: int) -> None:
-    """端口没人占才开跑：被占 = 有别的 rgl 在跑（或上次没退干净），此时读数不可信。"""
+    """端口没人占才开跑：被占 = 有别的 kdx 在跑（或上次没退干净），此时读数不可信。"""
     if rpc(port, "/", timeout=1.0) is not None:
-        smoke.fail(f"端口 {port} 上已有 RPC 应答——先退掉在跑的 rgl（pgrep -x rgl），并行跑不可信")
+        smoke.fail(f"端口 {port} 上已有 RPC 应答——先退掉在跑的 kdx（pgrep -x kdx），并行跑不可信")
 
 
 def clear_staging(dst: Path) -> None:
@@ -367,13 +367,13 @@ def newest_profile(after: float) -> tuple[Path, Path]:
 def run_engine(arm: str, window: int, warmup: int, timeout: int) -> tuple[Path, Path, dict]:
     """跑一臂到 `/quit` 退出，返回 (stats 路径, trace 路径, 现场信息)。
 
-    节奏按**帧数**不按墙钟（→ skill `rgl-verify`：按墙钟睡会在争用下量到未收敛的瞬态）。
+    节奏按**帧数**不按墙钟（→ skill `kdx-verify`：按墙钟睡会在争用下量到未收敛的瞬态）。
     """
     stage(arm, window)
     started_wall = time.time() - 1
     log = LOG_PATH.open("w", encoding="utf-8")
-    env = dict(os.environ, RGL_CONFIG_DIR=str(STAGING))
-    proc = subprocess.Popen([f"./{smoke.EXE_NAME}"], cwd=BUILD_RGL, env=env,
+    env = dict(os.environ, KDX_CONFIG_DIR=str(STAGING))
+    proc = subprocess.Popen([f"./{smoke.EXE_NAME}"], cwd=BUILD_KDX, env=env,
                             stdout=log, stderr=subprocess.STDOUT)
     try:
         # ① 等 RPC 起来（启动 ~10s：376 条 shader object 纯创建就 1.13s）

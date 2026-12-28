@@ -25,7 +25,7 @@
 //   两条分位口径（`histPercentile` 直方图法 / `fieldPercentile` 排序法）也**不在**本头统一尺度：
 //   本仓有过 0–100 与 0–1 两种分位尺度混用的前科，插值方式与"第几个序"本身就是判据。
 //
-//   ⚠ 读数格式化 `d4` / `d2` **故意不在这里**：`temporal_swim.h` 已在 `RGL::imgqa` 作用域放了
+//   ⚠ 读数格式化 `d4` / `d2` **故意不在这里**：`temporal_swim.h` 已在 `Knodax::imgqa` 作用域放了
 //   `inline d2`（`"%.2f"`），而本命令的 `d2` 是 `"%.2f%%"`（乘 100 带百分号）。同名同签名不同体
 //   ⟹ 提到本头 = 跨 TU 的 ODR 冲突（链接器挑走一个，另一台仪器静默换口径）。既有惯例就是每个 TU
 //   在匿名 namespace 里各留一份（`temporal_motion.cpp` / `temporal_residual.cpp` /
@@ -37,7 +37,7 @@
 //   ⚠ 本头**不是** temporal-homography 的对外接口：对外声明（`yawHomography` /
 //   `cmdTemporalHomography`）全在 `temporal_homography.h`（selftest 与 temporal_yaw_remap 吃
 //   yawHomography）。这里声明的东西只给 temporal_homography*.cpp 三个 TU 用，别的 TU 别接。
-//   跨 TU 的名字一律 `RGL::imgqa` 作用域（匿名 namespace 的成员跨不了 TU）；只被单个 TU 用的
+//   跨 TU 的名字一律 `Knodax::imgqa` 作用域（匿名 namespace 的成员跨不了 TU）；只被单个 TU 用的
 //   小件（重建核权重函数、warpTaps / warpBilinear、命令层的采集结构）仍留在各自文件里面。
 //
 #include "material_attribution.h"
@@ -50,7 +50,7 @@
 #include <utility>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 // ───────────────────────── 常量（全命令唯一出处）─────────────────────────
 
@@ -182,4 +182,4 @@ struct MovingBandReport {
 /// 出「亮度 × 梯度」六格表（四数）+ 三分支判决。返回判决文字供台账。
 std::string reportMovingBandsFromHomography(const MovingBandReport& rep);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

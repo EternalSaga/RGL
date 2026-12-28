@@ -48,7 +48,7 @@
 #include "region_bands.h"
 #include "region_metric.h"
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 占比地板（默认值）：低于它的行不进 stdout 表，仍进 JSON 并带标记。
 inline constexpr double kRegionMinShare = 0.005;
@@ -190,4 +190,4 @@ struct TierSpec {
 
 [[nodiscard]] std::vector<TierInput> regionDefaultLadder();
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

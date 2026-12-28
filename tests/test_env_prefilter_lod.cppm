@@ -4,7 +4,7 @@ module;
  *
  * ## 为什么必须有这条测试（历史 bug 一句话）
  *
- * `rgl/shaders/env_prefilter.comp.slang` 的逐样本 LOD 写成 `0.5·log2(6W²/(N·pdf))`，而**同一份
+ * `kdx/shaders/env_prefilter.comp.slang` 的逐样本 LOD 写成 `0.5·log2(6W²/(N·pdf))`，而**同一份
  * 文件头的推导**写的是 `saSample/saTexel`、`saTexel = 4π/(6W²)` ⟹ 分母少 4π ⟹ LOD 恒偏大
  * `0.5·log2(4π) = 1.83` 级，整张预滤波图偏糊（债-144，活了七天）。**推导一直写在文件头且是对的，
  * 错的是代码与它自己的单一真相源不一致**——AGENTS 哲学 §1 点名的形态（注释里的推导像护栏）。
@@ -63,9 +63,9 @@ module;
  *
  * ## 变异红线声明（哪个变异让我红 —— 全部**实测**于本机 AMD 8060S / RADV STRIX_HALO）
  *
- * 改 `rgl/shaders/env_prefilter.comp.slang` → `just reflect` → `cmake --build build --target
- * rgl_tests` → 跑 gpu 用例；每条还原后重跑基线并断言全绿（工装 = 一次性脚本，纪律见
- * skill `rgl-test-discipline`）。
+ * 改 `kdx/shaders/env_prefilter.comp.slang` → `just reflect` → `cmake --build build --target
+ * kdx_tests` → 跑 gpu 用例；每条还原后重跑基线并断言全绿（工装 = 一次性脚本，纪律见
+ * skill `kdx-test-discipline`）。
  *
  *   M1 `saTexel` 分子拿掉 4π（**债-144 案发态本体**）           → 🔴 **红**（level 2 起即出声）
  *   M2 LOD 恒减 1 级（`lod - 1.0`，方向相反的一半）              → 🟢 **绿** ⟹ 见下「单向性」
@@ -114,14 +114,14 @@ module;
 
 export module test_env_prefilter_lod;
 
-import rlstd;
-import rlvk;
-import env_sh;                          // cubeFaceDir = 纹素→方向映射的唯一真相源（rlbase）
-import compute_push_types_generated;    // RGL::EnvPrefilterPush（反射生成物 = 布局单一来源）
+import kdxstd;
+import kdxvk;
+import env_sh;                          // cubeFaceDir = 纹素→方向映射的唯一真相源（kdxbase）
+import compute_push_types_generated;    // Knodax::EnvPrefilterPush（反射生成物 = 布局单一来源）
 import test_device_primitives;          // gpu::Fixture / submitAndWait
 import test_support;                    // expectNear
 
-namespace RGL::testing::envlod {
+namespace Knodax::testing::envlod {
 
 namespace {
 
@@ -215,7 +215,7 @@ double ggxWeightExpectation(double roughness) {
  *
  * 🔴 刻意与被积函数的闭式推导**换变量**（闭式在 θ_h 域解）。第一版两处用了同一个变量，
  *   结果闭式推错、数值积分跟着一起错、⓪ 自检**全绿放过了一个 20% 的归一化错**——
- *   这正是 skill rgl-test-discipline 说的"参考实现自己写错"的形态，换变量是它的对策。
+ *   这正是 skill kdx-test-discipline 说的"参考实现自己写错"的形态，换变量是它的对策。
  */
 double ggxWeightExpectationNumeric(double roughness, int n = 40000) {
     double s = 0.0;
@@ -238,7 +238,7 @@ double sourceAnalytic(double thetaDeg) {
 /**
  * 数值积分自证 `∫D(h)·cosθ_h·dω_h = 1`（梯形，n=20000）。
  * 这是**模型自己的凭证**：叶形若归一化写错，下面所有"理想积分"期望一起错，而判据会跟着一起
- * 绿——所以它必须先单独过。skill `rgl-test-discipline`「辅助函数也要有独立判据」。
+ * 绿——所以它必须先单独过。skill `kdx-test-discipline`「辅助函数也要有独立判据」。
  */
 double ggxNormalization(double roughness, int n = 20000) {
     double s = 0.0;
@@ -484,7 +484,7 @@ struct CubeImage {
 CubeImage makeCubeLike(const Fixture& fx, uint32_t size, uint32_t mipLevels,
     vk::ImageUsageFlags usage, bool cube) {
     vk::ImageCreateInfo ii{};
-    if (cube)  // rlvk 字典只导出单数 ImageCreateFlagBits（复数形式缺，勿引入第二个来源）
+    if (cube)  // kdxvk 字典只导出单数 ImageCreateFlagBits（复数形式缺，勿引入第二个来源）
         ii.flags = vk::ImageCreateFlagBits::eCubeCompatible;
     ii.imageType = vk::ImageType::e2D;
     ii.format = vk::Format::eR16G16B16A16Sfloat;
@@ -634,7 +634,7 @@ void buildBoxMipChain(const Fixture& fx, const CubeImage& img) {
                            vk::AccessFlagBits2::eTransferWrite));
             for (uint32_t layer = 0; layer < 6u; ++layer) {
                 // C API（引擎 mip 链同款 ::vkCmdBlitImage）：raii 版 regions 是 ArrayProxy，
-                // 而 vk::ImageBlit 不在 rlvk 导出字典里——不为一条 blit 去扩字典。
+                // 而 vk::ImageBlit 不在 kdxvk 导出字典里——不为一条 blit 去扩字典。
                 VkImageBlit blit{};
                 blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, m - 1u, layer, 1};
                 blit.srcOffsets[0] = VkOffset3D{0, 0, 0};
@@ -883,7 +883,7 @@ double bugEffectVsModel(uint32_t level, double* gammaAtWorst) {
  * 「删掉逐样本 LOD」后剖面的最低比值（= 1.0 ⟹ 完全不可见）。**在核心 γ 集合上求**。
  *
  * ⚠ 第一版这里遍历的是**远尾**（判据不看的 γ），而 level 6 以上的远尾是**空集** ⟹ 循环一次不跑、
- *   返回初值 1e30 ⟹ 断言恒真（skill `rgl-test-discipline`「对空集合的断言要加前提守卫」）。
+ *   返回初值 1e30 ⟹ 断言恒真（skill `kdx-test-discipline`「对空集合的断言要加前提守卫」）。
  *   改成核心集合后两个问题一起消失：核心是判据真正求值的地方，且 `keptGammas` 保证非空。
  */
 double lodRemovalRatio(uint32_t level) {
@@ -922,7 +922,7 @@ double maxDeviationVsIdeal(
 
 void selfCheckMath() {
     // ⓪① 模型自己的凭证：叶形必须归一。否则"理想积分"这个期望值整个失去意义，而判据会跟着
-    //     一起绿——辅助函数自己也要有独立判据（skill rgl-test-discipline）。
+    //     一起绿——辅助函数自己也要有独立判据（skill kdx-test-discipline）。
     for (const double r : {0.1, 0.25, 0.5, 0.75, 1.0}) {
         const double n = ggxNormalization(r);
         INFO("roughness=" << r);
@@ -1167,7 +1167,7 @@ TEST_CASE("env_lod J1+J2：引擎真 env_prefilter.comp.spv 的角剖面 vs 理�
     plci.pPushConstantRanges = &pcr;
     const vk::raii::PipelineLayout pipeLayout(fx.device(), plci);
 
-    const auto mod = makeModule(fx, RGL_ENGINE_SHADER_DIR "/env_prefilter.comp.spv");
+    const auto mod = makeModule(fx, KDX_ENGINE_SHADER_DIR "/env_prefilter.comp.spv");
     vk::PipelineShaderStageCreateInfo st{};
     st.stage = vk::ShaderStageFlagBits::eCompute;
     st.module = *mod;
@@ -1200,13 +1200,13 @@ TEST_CASE("env_lod J1+J2：引擎真 env_prefilter.comp.spv 的角剖面 vs 理�
             REQUIRE_MESSAGE(!(p.measured != p.measured),
                 "level " << lv << " γ=" << p.gamma << " 环内没有纹素（网格/太阳方向不对）");
             // J1 主判据：实测 vs **理想积分**（不含 LOD）
-            RGL::testing::expectNear(p.measured, p.ideal, kJ1Tol[i], 0.0);
+            Knodax::testing::expectNear(p.measured, p.ideal, kJ1Tol[i], 0.0);
             // J2 副判据：实测 vs LOD 物理定义（更锐，容差另给）
-            RGL::testing::expectNear(p.measured, p.model, kJ2Tol[i], 0.0);
+            Knodax::testing::expectNear(p.measured, p.model, kJ2Tol[i], 0.0);
         }
     }
 }
 
 }  // TEST_SUITE("gpu")
 
-}  // namespace RGL::testing::envlod
+}  // namespace Knodax::testing::envlod

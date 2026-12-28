@@ -25,7 +25,7 @@
 #include <stdexcept>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 小窗中位数（**偶数个取中间两个的平均**，与 numpy `np.median` 同口径——参考实现吃的
@@ -199,7 +199,7 @@ void requireBandValid(double refStep, int refRow, const cv::Rect& band, double f
         + "（台阶出现在行 " + std::to_string(refRow) + "）。\n"
         "  参照臂 = 四级同一套全量几何（LOD 关）⟹ 跨级分歧**只可能**来自纹素量化，而一个纹素\n"
         "  折成 cov 台阶就是上面那个界 ⟹ 超界 = 带子里混进了**不是纹素量化**的跨级分歧。\n"
-        "  首要嫌疑 = `rgl/shaders/shadow.slang` ④ 出块旁路：远端像素被钉进近级后落在该级盒子\n"
+        "  首要嫌疑 = `kdx/shaders/shadow.slang` ④ 出块旁路：远端像素被钉进近级后落在该级盒子\n"
         "  外、返回全亮，而这在**两个臂里都**造台阶；`maxRowStep` 取的是逐行最大，最大项一旦被\n"
         "  污染行抢走，缝的信号就从统计量里整个消失，剩下的两臂残差盖不住上限 = **缺陷在场的\n"
         "  静默假绿**（2026-10-19 实测：同一批 13 臂图只换带子，x∈[160,1440) 给参照臂 0.239 @ 行\n"
@@ -250,7 +250,7 @@ void requireDenominatorAlive(const std::vector<std::pair<std::string, std::int64
         "  失效形态：把 seamCovField 的分母换成分子自身 ⟹ 全绿 rc=0。\n"
         "  三种成因逐个查（按可能性排序）：① `shadow:mode=\"none\"` 没真的关掉阴影段 ⟹ 去引擎\n"
         "  日志看该臂的 `shadow: mode=` 回显，并数阴影段的 draw 数（该为 0）；② 阴影段**上游**\n"
-        "  被禁（izb 门 / 形态决策表那条链，`rgl/shadow_config_impl.cppm`）⟹ 两臂都拿不到阴影，\n"
+        "  被禁（izb 门 / 形态决策表那条链，`kdx/shadow_config_impl.cppm`）⟹ 两臂都拿不到阴影，\n"
         "  于是两臂相同；③ 这个机位/场景本来没影 ⟹ 换一台有影的机位（本仪器钉的是债-139 第三\n"
         "  机位，它的影是实测过的）。⚠ 本闸门抓不到「两臂图不同、但差异不在阴影上」——那是\n"
         "  覆盖度非零闸门的活，两道都要过。");
@@ -290,4 +290,4 @@ void requireCoveragePresent(const std::vector<std::pair<std::string, double>>& f
           "  回显；③ 换一台有影的机位。");
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

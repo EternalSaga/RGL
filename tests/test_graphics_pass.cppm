@@ -24,14 +24,14 @@ module;
  */
 #include <doctest/doctest.h>
 #include <cstring>  // std::memcpy：假句柄按位造值（VkImageView 可能是整数或指针）
-#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import rlstd 带进来
+#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import kdxstd 带进来
 #include <string>
 #include <string_view>
 
 export module test_graphics_pass;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import vkerror;
 import render_graph;
 import graphics_registry;
@@ -39,7 +39,7 @@ import frame_draw_list;
 import state_kit;        // record 签名的动态状态参数（fake 不读值）
 import pass_vocabulary;  // kIzbMaskState（graphicsPass 档的合法 state 样例）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 无设备假 body：只验注册表的所有权与注入，不验录制（录制要真 CommandBuffer）。 */
@@ -384,4 +384,4 @@ TEST_CASE("buildGraphicsPassTargets：pass.colors/depth → targets 逐字段；
 	CHECK_FALSE(colorTargets.depth.has_value());
 }
 
-}  // namespace RGL
+}  // namespace Knodax

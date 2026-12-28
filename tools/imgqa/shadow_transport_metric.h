@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_SHADOW_TRANSPORT_METRIC_H
-#define RGL_IMGQA_SHADOW_TRANSPORT_METRIC_H
+#ifndef KDX_IMGQA_SHADOW_TRANSPORT_METRIC_H
+#define KDX_IMGQA_SHADOW_TRANSPORT_METRIC_H
 //
 // shadow_transport_metric.h — **像素域地面搬运**的度量口径层（债-139 结案批的共用算子）
 //
@@ -76,7 +76,7 @@
 #include <cstddef>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /**
  * 一枚机位下「像素 → 世界 y=0 平面」的采样点集（double 域，见头注 ①）。预计算一次、平移搜索
@@ -207,5 +207,5 @@ struct ShiftCandidate {
     const std::vector<std::vector<std::array<double, 2>>>& rounds, double coverageFloor,
     const std::array<double, 2>& center = { 0.0, 0.0 });
 
-}  // namespace RGL::imgqa
-#endif  // RGL_IMGQA_SHADOW_TRANSPORT_METRIC_H
+}  // namespace Knodax::imgqa
+#endif  // KDX_IMGQA_SHADOW_TRANSPORT_METRIC_H

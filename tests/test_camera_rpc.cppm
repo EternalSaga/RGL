@@ -3,7 +3,7 @@ module;
 #include <glm/glm.hpp>
 #include <nlohmann/json.hpp>
 /**
- * test_camera_rpc —— RPC 相机姿态编码（rgl/base/camera_rpc.cppm 的 rpcCameraPoseJson）契约
+ * test_camera_rpc —— RPC 相机姿态编码（kdx/base/camera_rpc.cppm 的 rpcCameraPoseJson）契约
  *
  * 被测 = `/state` 与 `/camera` 共用的**唯一一份**相机姿态编码。判据钉四件事：
  *   ① 字段集恰为 mode/position/target/up/yawDegrees/pitchDegrees/fovDegrees（不多不少）；
@@ -23,11 +23,11 @@ module;
  */
 export module test_camera_rpc;
 
-import rlstd;
+import kdxstd;
 import camera;       // Camera / CameraMode
 import camera_rpc;  // 被测：rpcCameraPoseJson
 
-namespace RGL {
+namespace Knodax {
 
 namespace {
 
@@ -106,4 +106,4 @@ TEST_CASE("camera_rpc：fps 档 mode 映射正确 + 绝对层 position/target �
 	CHECK(pose.at("fovDegrees").get<double>() == doctest::Approx(45.0).epsilon(1e-5));
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -10,7 +10,7 @@
 // 一次性 Python 脚手架能量（`/tmp/opencode/p2_detail/detail.py`），它有三条搬不进仓库的性质：
 //   ① 只能全屏一个掩膜（判据要求「按区域」——湿滑面 / 白墙 / 影区各自的细节量不同，混在一起
 //      平均 = 把「白墙糊了」和「湿面本来就平」读成同一个数）；
-//   ② 每次在 /tmp 里重写一份（skill `rgl-diag` 点名的病）；
+//   ② 每次在 /tmp 里重写一份（skill `kdx-diag` 点名的病）；
 //   ③ 没有任何自检（Python 侧的五条自证写在脚本的 print 里，跑不过就静默出数）。
 // 本层答的是一件与任何具体仪器无关的事：**给一张已有网格上的亮度图 + 一个几何掩膜，出三个数**。
 // 输入/输出全是 `cv::Mat`，不读盘、不解析 `.bin`、不启引擎 ⟹ 下一轮的 `regions` 子命令、闭式
@@ -100,7 +100,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 引擎 PNG 那把尺子的顶 = `analyze.py: TOP`（与 `capture_sink:pixel` 的 `kRawVizTop` 同值）。
 inline constexpr double kFireflyTop = 16.0;
@@ -281,4 +281,4 @@ struct BlockStdField {
  */
 [[nodiscard]] FireflyResult fireflyMetric(const cv::Mat& luma, const cv::Mat& mask);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

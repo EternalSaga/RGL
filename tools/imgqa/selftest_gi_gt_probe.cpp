@@ -31,7 +31,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 using namespace probe_fixture;
 
 void checkGiGtProbeFile(Checker& c)
@@ -190,4 +190,4 @@ void checkGiGtProbeArmStats(Checker& c)
         spec != nullptr && spec->flags.empty());
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

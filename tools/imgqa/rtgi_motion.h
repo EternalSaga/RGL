@@ -41,7 +41,7 @@
 #include "rtgi_motion_metric.h"  // 逐级结果表要吃的两族读数（亮度分布 / 尖峰突出度）
 #include "rtgi_motion_sharpness.h"  // 边宽列（10–90% 上升宽度）的窗口口径与逐帧/配对读数
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 弧度 → 度（表与守卫都按度打印/判，命令行按 rad 收）。
 inline constexpr double kRtgiMotionRad2Deg = 57.29577951308232087680;
@@ -157,7 +157,7 @@ struct RtgiMotionRun {
     std::string configDir;   ///< A 臂配置基底（绝对路径）
     std::string configBDir;  ///< B 臂配置基底（空 = A/A 自检）
     std::string outRoot;     ///< 输出根（绝对；单面跑写 `arm_a`/`arm_b`，逐级跑再按面分目录）
-    std::string profileBase; ///< `buildRglDir()`：profile 目录的公共前缀
+    std::string profileBase; ///< `buildKdxDir()`：profile 目录的公共前缀
     RtgiMotionStimulusSpec stim;
     uint32_t anchor = 0;     ///< 绝对帧锚（= kBurstAnchorBase + warm）
     uint32_t burst = 0;
@@ -253,4 +253,4 @@ bool runRtgiMotionGuards(RtgiMotionReport& r, const RtgiMotionArm& a, const Rtgi
 void printRtgiMotionLadderTable(
     RtgiMotionReport& r, const std::vector<RtgiMotionLevelResult>& levels);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

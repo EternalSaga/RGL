@@ -4,7 +4,7 @@ module;
 #include <cstring>  // memcmp（GMF 真 STL 头——modules 下自由函数不从 import 带来）
 
 /**
- * test_scene_spin —— 帧驱动 spin 的纯函数层（rgl/scene_context.cppm::frameDrivenSpinAngle，rlbase）
+ * test_scene_spin —— 帧驱动 spin 的纯函数层（kdx/scene_context.cppm::frameDrivenSpinAngle，kdxbase）
  *
  * 被测 = 「angle = anglePerFrame · frameIndex」这一条闭式。它是门 `spin_frame_angle`
  * （诊断激励，默认关）的判据本体：imgqa temporal-motion 的**跨进程 A/B 对齐**完全建立在
@@ -30,11 +30,11 @@ module;
  */
 export module test_scene_spin;
 
-import rlstd;
+import kdxstd;
 import scene_context;
 import test_support;  // testing::expectNear
 
-namespace RGL {
+namespace Knodax {
 
 TEST_CASE("scene_spin：帧驱动角 = 每帧角 × 帧号（闭式手算；恰等断言靠 2 的幂）") {
 	constexpr float a = 0.00349066f;  // 0.2°/帧（imgqa temporal-motion 默认激励步长）
@@ -93,4 +93,4 @@ TEST_CASE("scene_spin：步号 u64——2^32 处仍按闭式取值、单调，�
 	CHECK(atBig != 0.0f);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

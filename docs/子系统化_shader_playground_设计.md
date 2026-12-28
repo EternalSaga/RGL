@@ -66,7 +66,7 @@
 - 编辑器专用摄像机控制器、`input_editor.lua` 绑定与编辑器模式归属；
 - wx 外壳里的 CellMap 面板适配。
 
-核心运行时和通用场景世界保留：中性的场景配置/场景世界装载、ECS、资产与渲染管线、通用 `Camera` 数学/投影、输入快照、控制裁决器与模式栈、通用 `frame_hooks`、编辑器协议类型（`rleditor` 作为中性协议层可以保留，供任意编辑器使用）。
+核心运行时和通用场景世界保留：中性的场景配置/场景世界装载、ECS、资产与渲染管线、通用 `Camera` 数学/投影、输入快照、控制裁决器与模式栈、通用 `frame_hooks`、编辑器协议类型（`kdxeditor` 作为中性协议层可以保留，供任意编辑器使用）。
 
 ### 3.2 去掉的隐式判据
 
@@ -93,7 +93,7 @@
 - 随便改 `.slang`，编译后随时热重载 SPV 查看效果；
 - 承载当前 `just gates` 的画面锚点职能。
 
-“第 0 个编辑器”不意味着它要拥有完整项目/文档/撤销栈，也不意味着它依赖 `rleditor` 的 wx 面板。它拥有自己的小型工作状态（模型/profile、观察相机模式与参数、要监视的 shader、热重载开关与编译状态），单向投影到中立的场景世界；渲染仍走同一条渲染器与渲染图路径，不另开渲染循环。
+“第 0 个编辑器”不意味着它要拥有完整项目/文档/撤销栈，也不意味着它依赖 `kdxeditor` 的 wx 面板。它拥有自己的小型工作状态（模型/profile、观察相机模式与参数、要监视的 shader、热重载开关与编译状态），单向投影到中立的场景世界；渲染仍走同一条渲染器与渲染图路径，不另开渲染循环。
 
 ### 4.2 出内核的部分刻意很小
 
@@ -122,7 +122,7 @@
 
 由 playground 子系统决定启用与监视范围；底层热重载机制留在公共内核并绑定到场景世界的帧边界。要解决当前 L1 的三个限制：
 
-1. **编译配方单一来源**：CMake 里 `rgl_shader` / `rgl_shader_specialize` / `rgl_shader_defined` 的产物声明在构建期生成清单（源文件、输出 SPV、特化/宏定义、依赖闭包）。热重载器按清单编译，不再从 SPV 文件名反推 `.slang`，也不复制一份 `SLANG_FLAGS`。
+1. **编译配方单一来源**：CMake 里 `kdx_shader` / `kdx_shader_specialize` / `kdx_shader_defined` 的产物声明在构建期生成清单（源文件、输出 SPV、特化/宏定义、依赖闭包）。热重载器按清单编译，不再从 SPV 文件名反推 `.slang`，也不复制一份 `SLANG_FLAGS`。
 2. **覆盖各种变体与阶段**：mesh、frag、compute、task 等阶段与特化/宏定义变体都按清单处理；无法安全热换的条目明确点名跳过。
 3. **失败保留旧管线**：编译失败、接口签名变化、新管线创建失败都保留在役管线并上报原因；接口契约变化的第一版明确提示需要重启/重建，不静默换半套。
 
@@ -132,9 +132,9 @@
 
 RPC 做过两层重构，但**只拆了传输与 schema，没有改场景能力归属**：
 
-- **传输/宿主流**：HTTP 服务器在独立插件 `plugins/rpc/plugin`（`rglrpc`）；队列、超时、停机结算、帧边界 `poll()` 在 `plugins/rpc/host`（`rlrpc_host`）；纯值类型在 `rgl/base/debug_rpc.cppm`；app 持久的插件宿主与 `/quit` 分流在 `rgl/app/main_rpc.cppm`（`AppRpc`），由 `main_scene_host` 启动和驱动。
-- **协议单源化**（`docs/rpc_单源_plan.md`）：端点、方法、超时、请求/响应字段的唯一来源是 `rgl/rpc_schema.lua`，经 `just reflect` 生成 `rgl/generated/rpc_schema_generated.cppm`、`rpc_schema.json`、`rpc_schema.md`，注册、分发、超时和形状校验都消费生成物。
-- **场景 provider 本体**仍在 `rgl/frame/debug_rpc_exec.cppm` / `debug_rpc_exec_impl.cppm` 的 `makeSceneRpcProvider`，由 `main_scene_world::wireFrameBoundaryServices` 注册到 `SceneWorldIo::rpcSetProvider`；相机端点仍住在 `git:rgl/frame/debug_rpc_camera.cppm`，直接读写内核 `Camera` ctx，并假定 `fps` / `trackball` / `frameDolly` 那套渲染研发相机语义。
+- **传输/宿主流**：HTTP 服务器在独立插件 `plugins/rpc/plugin`（`kdxrpc`）；队列、超时、停机结算、帧边界 `poll()` 在 `plugins/rpc/host`（`kdxrpc_host`）；纯值类型在 `kdx/base/debug_rpc.cppm`；app 持久的插件宿主与 `/quit` 分流在 `kdx/app/main_rpc.cppm`（`AppRpc`），由 `main_scene_host` 启动和驱动。
+- **协议单源化**（`docs/rpc_单源_plan.md`）：端点、方法、超时、请求/响应字段的唯一来源是 `kdx/rpc_schema.lua`，经 `just reflect` 生成 `kdx/generated/rpc_schema_generated.cppm`、`rpc_schema.json`、`rpc_schema.md`，注册、分发、超时和形状校验都消费生成物。
+- **场景 provider 本体**仍在 `kdx/frame/debug_rpc_exec.cppm` / `debug_rpc_exec_impl.cppm` 的 `makeSceneRpcProvider`，由 `main_scene_world::wireFrameBoundaryServices` 注册到 `SceneWorldIo::rpcSetProvider`；相机端点仍住在 `git:kdx/frame/debug_rpc_camera.cppm`，直接读写内核 `Camera` ctx，并假定 `fps` / `trackball` / `frameDolly` 那套渲染研发相机语义。
 
 所以“RPC 会操控摄像机”这条线今天没有归属：`/camera` 绕过了未来 playground 的相机控制器，直接改通用 `Camera` 上下文。
 
@@ -142,9 +142,9 @@ RPC 做过两层重构，但**只拆了传输与 schema，没有改场景能力�
 
 - **核心/通用场景层保留 RPC 传输底座与场景 provider 挂载**：插件加载、请求队列、超时、`/quit`、无场景时保持可退出的能力；场景作用域 provider 的注册/注销与非相机端点继续中性，`CellMap` 或以后别的编辑器加载时也照常拿到 RPC，不依赖 playground 在场。`/quit` 没有场景世界也要能用，自动化工具也依赖它，不应绑在 playground 上。跨 shared library 的线程边界（HTTP 插件线程 ↔ 引擎线程）属于 §0 要求单独审查的那一类，继续单独审查。
 - **`shader_playground` 只拥有 `/camera` 这类“渲染研发观察相机”的命令语义**：它写入/读取的是 playground 相机状态（模式、位置/目标/朝向、fov、帧驱动等），经 playground 的相机控制器生效；`/camera` 不是直接改通用 `Camera` 上下文的通用命令。`/state` 的 playground 相机快照也从同一份编码生成（若其它编辑器需要自己的相机状态输出，由该编辑器提供符合自身语义的段/端点，不假装成 playground 语义）。未声明 playground 时场景 RPC 仍可按通用能力提供非相机端点，但 `/camera` 不是 playground 的可用端点（明确 404/不可用）。
-- **/camera 变成 playground 相机命令**：`debug_rpc_camera` 从 `rlframe` 的通用层迁到 playground 子系统。只有 playground 是当前相机所有者时它才接受；否则明确拒绝（409/不可用 + 原因），不能绕过模式裁决直接写 `Camera`。
+- **/camera 变成 playground 相机命令**：`debug_rpc_camera` 从 `kdxframe` 的通用层迁到 playground 子系统。只有 playground 是当前相机所有者时它才接受；否则明确拒绝（409/不可用 + 原因），不能绕过模式裁决直接写 `Camera`。
 - **相机所有者冲突显式处理**：如果当前是 CellMap 编辑器拥有相机（编辑器模式），`/camera` 必须明确拒绝。CellMap 自己若需要 RPC 操控相机，走自己的摄像机控制语义/端点，不复用 playground 的观察相机语义。
-- **端点实现不必全部搬进 playground**：`/shot`、`/shotburst`、`/readback`、`/gt-direct`、`/resize`、`/param`、`/graph/*`、`/sim/*`、`/decorate` 等处理器继续住各自的中性模块；场景 RPC provider 的挂载也留在通用层。`rgl/rpc_schema.lua` 仍是所有端点的唯一来源；覆盖检查要保证已挂载场景 RPC 时完整注册 schema 声明的可用端点，缺注册直接报错而不是 404 悬空（playground 专属的 `/camera` 只在其声明/所有者条件满足时开放）。
+- **端点实现不必全部搬进 playground**：`/shot`、`/shotburst`、`/readback`、`/gt-direct`、`/resize`、`/param`、`/graph/*`、`/sim/*`、`/decorate` 等处理器继续住各自的中性模块；场景 RPC provider 的挂载也留在通用层。`kdx/rpc_schema.lua` 仍是所有端点的唯一来源；覆盖检查要保证已挂载场景 RPC 时完整注册 schema 声明的可用端点，缺注册直接报错而不是 404 悬空（playground 专属的 `/camera` 只在其声明/所有者条件满足时开放）。
 - **自动化工具同步**：`tools/smoke.py`、`tools/regress.py`、`tools/velocity_check.py`、`tools/cpu_baseline.py` 等通过 RPC 采集的工具，其 staging 配置必须显式声明 `shader_playground`（它们本来就跑 playground profile/锚点）；漏声明会导致 `/camera` 等 playground 端点不可用或场景能力缺失并响亮失败，不能回落到通用内核。其它编辑器（如 CellMap）的 staging 配置则必须声明 `cellmap`，且它们的 RPC 采集不依赖 playground 相机语义。
 
 ### 4.6 命令与 profile

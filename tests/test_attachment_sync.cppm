@@ -12,7 +12,7 @@ module;
  *     与反向（表行指向的附件出现在图里 ⟹ 两侧声明都必须存在）各配反向用例；
  *     附件不在 desc 里 = 休眠（门关档形态），不报。
  *  3. 附件↔边表（人工半边）：数量锚 + **名字钉死**——表行写的是字面量（offgraph_sync 在
- *     rlgfx，逆向 import 不了 rlscene 的模块常量），本文件是两侧唯一的相遇点。
+ *     kdxgfx，逆向 import 不了 kdxscene 的模块常量），本文件是两侧唯一的相遇点。
  *
  * ## 为什么带 EVSSM 探针（实测锚点）
  *
@@ -44,7 +44,7 @@ module;
  * fail-fast 抓：读前置 / countRole 两条用例各自红）。
  */
 #include <doctest/doctest.h>
-#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import rlstd 带进来
+#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import kdxstd 带进来
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -52,8 +52,8 @@ module;
 
 export module test_attachment_sync;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import vkerror;
 import render_graph;
 import dynamic_render_graph;
@@ -61,7 +61,7 @@ import offgraph_sync;
 import meshlet_cull_service;  // kMeshletVisibleFlagsAttachment（名字钉死的另一侧）
 import pass_vocabulary;       // kIzb*Attachment（下一批收口第 2 刀的表行另一侧）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 注册一张 buffer（注册表进程级单例 ⟹ 名字逐用例唯一，先例同 test_attachment_buffer）。 */
@@ -111,7 +111,7 @@ TEST_CASE("附件↔边表：数量锚 5 + 名字钉死 + 边指向对应门") {
 	// 两种都必须在这里出声（数量锚口径同 hazard 表）。
 	const auto edges = attachmentSyncEdges();
 	REQUIRE(edges.size() == 5);
-	// 🔴 两侧唯一相遇点：表行是字面量（rlgfx 侧不 import 归属模块），模块常量改名 /
+	// 🔴 两侧唯一相遇点：表行是字面量（kdxgfx 侧不 import 归属模块），模块常量改名 /
 	// 表行手滑，都在这一条红（变异 10）。
 	CHECK(edges[0].attachment == kMeshletVisibleFlagsAttachment);
 	CHECK(edges[0].edge == RgSyncEdgeId::meshletVisibleWriteToMesh);
@@ -405,4 +405,4 @@ TEST_CASE("carryOver：buffer 附件首现拿默认值（与 RT 新名同一机�
 	CHECK(carried[2] == 0u);  // 新名 = 默认值（重置与结转的差别在旧名，不在新名）
 }
 
-}  // namespace RGL
+}  // namespace Knodax

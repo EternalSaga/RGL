@@ -8,7 +8,7 @@
 
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::vector<SubcommandSpec> swimWallSpecs()
 {
@@ -33,9 +33,9 @@ std::vector<SubcommandSpec> swimWallSpecs()
                 "A = 4 级 + 门开（缺陷总量）· B = 单级联 + 门开（S 被消掉，剩 T）· "
                 "C = 4 级 + 门关（看 C 有没有掺进来）· D = 单级联 + 门关（纯 T）"
                 "⟹ S ≈ A−B、T ≈ B（或 D）、C ≈ C−A。**只说「主要是接缝」不算验证。**",
-                "「单级联」用的是**既有配置门** `csm.force_cascade`（rgl/shadow_config.cppm：它"
+                "「单级联」用的是**既有配置门** `csm.force_cascade`（kdx/shadow_config.cppm：它"
                 "只覆写写进 scene data 的 splits，级联几何与阴影图内容一个字都不动）。"
-                "🔴 本批**没有为此改一行生产码**，也没有 `.slang` / `rgl/generated/` 改动。",
+                "🔴 本批**没有为此改一行生产码**，也没有 `.slang` / `kdx/generated/` 改动。",
                 "🔴🔴 **因果实验（本批最重要的一条，与「看着像」的分界）**：相关性证据"
                 "（「观测到的不连续位置与预测的接缝位置重合」）对任何共线机制都成立，切不出"
                 "因果。本命令做**干预**：沿门面法线推拉相机 → 量化分桶翻不翻 → 级联切分距离 "
@@ -87,4 +87,4 @@ std::vector<SubcommandSpec> swimWallSpecs()
     };
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

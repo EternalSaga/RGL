@@ -8,14 +8,14 @@ module;
 #include <initializer_list>            // 必须：modules 下 std::initializer_list 不从 import 带进来
 
 // 阴影几何回归测试（批 12.1 · B1）——把 Phase 11 批 11.2 的 5a-3→5a-9 七轮排障
-// 固化成断言。被测对象全在 rgl/scene_context.cppm（rlcore 成员，纯函数，零 GPU）。
+// 固化成断言。被测对象全在 kdx/scene_context.cppm（kdxcore 成员，纯函数，零 GPU）。
 //
 // ## 为什么要固化这一段
 //
 // git:调试历史 里阴影链的代价是全项目最高的：七轮修复、基线连续作废 7 次、
 // 且**两轮"修一个丢一个"**（5a-7 修好游动却引入 guard 反向，5a-8 修好平移却漏掉旋转）。
 // 每一轮当时都"验过了"——三机位一致、开关对拍 6.17%、D1 0.005%、BIT-IDENTICAL 全绿。
-// 共同死法（rgl-verify skill 硬要求 1-7 条已逐条记录）：指标全绿而 bug 在场。
+// 共同死法（kdx-verify skill 硬要求 1-7 条已逐条记录）：指标全绿而 bug 在场。
 //
 // 本文件的写法就是照着那份硬要求反着来：
 //   · 每条断言都问"如果这条路径从未生效，这条断言会绿吗"——不会绿才算有效断言；
@@ -23,12 +23,12 @@ module;
 //   · 种子写死的 LCG 属性测试，失败可重放。
 export module test_shadow_geometry;
 
-import rlstd;
+import kdxstd;
 import test_support;
 import scene_context;
 import scene_data;  // kActiveShadowCascades（级联级数；本文件组 3 的同档判据要逐级走一遍）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 using testing::Lcg;
@@ -110,9 +110,9 @@ glm::vec3 supportPoint(const Aabb& box, const glm::vec3& d) {
 }
 
 /**
- * 采样端选级的**独立第二实现**（逐行转录 `rgl/shaders/shadow.slang` 的三段无条件比较）。
+ * 采样端选级的**独立第二实现**（逐行转录 `kdx/shaders/shadow.slang` 的三段无条件比较）。
  *
- * 期望值出处 = shader 源码，**不抄被测 C++ 码**（skill rgl-test-discipline「断言独立于实现」）：
+ * 期望值出处 = shader 源码，**不抄被测 C++ 码**（skill kdx-test-discipline「断言独立于实现」）：
  * forceShadowCascadeSplits 写出的 splits 让片元落到哪一级，只有拿 shader 那份逻辑去判才算
  * 判据——两边都抄同一个 C++ 实现的话，编码写反也照样"对得上"。
  * ⚠ 改 shader 选级逻辑必须同步本函数（同 test_shadow_forward 那条"提取式与测试同改"的契约）。
@@ -617,7 +617,7 @@ TEST_CASE("forceShadowCascadeSplits：编码 = (i<force)?0:1e9，四档互不相
 }
 
 TEST_CASE("forceShadowCascadeSplits：拿 shader 那三段比较验钉级真的改选级（真实 splits）") {
-	// 判据出处 = `rgl/shaders/shadow.slang` 的选级逻辑（selectCascade 是它的**独立转录**），
+	// 判据出处 = `kdx/shaders/shadow.slang` 的选级逻辑（selectCascade 是它的**独立转录**），
 	// 不是被测 C++ 码——两边都抄同一份实现的话，编码写反也照样"对得上"。
 	// 真实 splits = 用户报障机位（债-139 两机位）count=4、量化后 n/f 的产物，2026-10-19 读数。
 	const glm::vec4 real{0.3047f, 0.5900f, 0.9346f, 1e9f};
@@ -927,4 +927,4 @@ TEST_CASE("casterInShadowVolume：近平面侧的大物体不被 tMin 误剔（5
 	CHECK(casterInShadowVolume(v, top, 0.5f));
 }
 
-}  // namespace RGL
+}  // namespace Knodax

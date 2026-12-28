@@ -25,7 +25,7 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 using namespace tmotion;  // 本族跨 TU 的类型 / 常量 / 算子（唯一出处 = 本文件的第一条 include）
 
 namespace tmotion {
@@ -57,7 +57,7 @@ namespace tmotion {
 // A 的收敛值 ⟹ `ghost(n) = (1−α)ⁿ` **精确** ⟹ n₅₀ = `ln0.5/ln0.99` = 69 帧（α=0.01）。
 // 门关臂必须**精确**落在它上面，否则说明历史通道上还有别的东西在动 ⟹ 整表作废。
 //
-// 【一条会造假绿的坑】引擎有跳切判据 `cameraJumps`（`rgl/taa_jitter.cppm`）：单帧位移
+// 【一条会造假绿的坑】引擎有跳切判据 `cameraJumps`（`kdx/taa_jitter.cppm`）：单帧位移
 // > 0.25·sceneRadius ⟹ `historyValid = 0` ⟹ 历史**直接作废** ⟹ 残影恒 0 = 满分假绿。
 // 本仪器不读那个阈值（读的是 CPU 侧 `bounds.radius`，imgqa 拿不到），改成**当场量**：
 // 门关臂的 `ghost(0)` 必须 ≥ 0.5（纯 EMA 预测 = 0.99）。掉到 0 = 这一刀被引擎当跳切切了，
@@ -561,4 +561,4 @@ int cmdTemporalTailStep(const std::string& cameraName, double stepDist, int burs
 }
 
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

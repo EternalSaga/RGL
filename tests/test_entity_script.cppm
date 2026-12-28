@@ -5,7 +5,7 @@ module;
 #include <glm/gtc/matrix_transform.hpp>  // 闭式期望（self_position 的平移列）
 #include <nlohmann/json.hpp>            // FFI 契约清单对账（照 test_play_script 同一条）
 /**
- * test_entity_script —— 每实体脚本**宿主**的机器判据（rlgame，零设备、毫秒级）。
+ * test_entity_script —— 每实体脚本**宿主**的机器判据（kdxgame，零设备、毫秒级）。
  *
  * ## 这条判据在测什么（三样都是真的）
  *  1. **真宿主**：`EntityScriptHost`（不是替身），FFI 注册、每文件一台 State、钩子分发全走生产路径；
@@ -35,7 +35,7 @@ module;
  */
 export module test_entity_script;
 
-import rlstd;
+import kdxstd;
 import entity_script;    // 被测宿主（EntityScriptHost / Binding / Targets / Error）
 import mesh_cell_map;    // CellMap / Placement / Portal / makeCellMap / rebuildPlacementColumn
 import mesh_cell_apply;  // writeTransform（与 applyCellMap 同一份拼写）
@@ -44,7 +44,7 @@ import runtime_scene;    // SceneActivationMailbox / SceneLoadRequest
 import input_types;      // InputActions
 import game_events;      // GameEventQueue
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 临时 Lua 文件（RAII：析构删除；文件名由用例给，互不重名）。 */
@@ -96,7 +96,7 @@ struct Fixture {
 }  // namespace
 
 TEST_CASE("entity_script：同一脚本文件两条绑定共享 State（on_start 每绑定一次、状态按 id 分开）") {
-	const TempScript script{"rgl_entity_shared.lua", R"(
+	const TempScript script{"kdx_entity_shared.lua", R"(
 local starts = 0
 local total = 0
 local per = {}
@@ -137,7 +137,7 @@ return { on_start = on_start, on_interact = on_interact }
 TEST_CASE("entity_script：入口表只认 on_start/on_interact（至少一个），坏脚本逐条点名") {
 	// ① 只有 on_interact：接受。
 	{
-		const TempScript script{"rgl_entity_only_interact.lua",
+		const TempScript script{"kdx_entity_only_interact.lua",
 			"return { on_interact = function(id) end }\n"};
 		Fixture f;
 		const EntityScriptBinding bindings[] = {{.placementId = 11, .scriptPath = script.path()}};
@@ -146,7 +146,7 @@ TEST_CASE("entity_script：入口表只认 on_start/on_interact（至少一个�
 	}
 	// ② 只有 on_start：接受。
 	{
-		const TempScript script{"rgl_entity_only_start.lua",
+		const TempScript script{"kdx_entity_only_start.lua",
 			"return { on_start = function(id) end }\n"};
 		Fixture f;
 		const EntityScriptBinding bindings[] = {{.placementId = 12, .scriptPath = script.path()}};
@@ -155,7 +155,7 @@ TEST_CASE("entity_script：入口表只认 on_start/on_interact（至少一个�
 	}
 	// ③ 两个都没有：拒绝并点名两个钩子名。
 	{
-		const TempScript script{"rgl_entity_no_hooks.lua", "return {}\n"};
+		const TempScript script{"kdx_entity_no_hooks.lua", "return {}\n"};
 		Fixture f;
 		const EntityScriptBinding bindings[] = {{.placementId = 13, .scriptPath = script.path()}};
 		CHECK(f.load(bindings) == 0u);
@@ -173,7 +173,7 @@ TEST_CASE("entity_script：入口表只认 on_start/on_interact（至少一个�
 	}
 	// ⑤ 语法错误：拒绝。
 	{
-		const TempScript script{"rgl_entity_syntax.lua", "return { on_start = function(id)\n"};
+		const TempScript script{"kdx_entity_syntax.lua", "return { on_start = function(id)\n"};
 		Fixture f;
 		const EntityScriptBinding bindings[] = {{.placementId = 15, .scriptPath = script.path()}};
 		CHECK(f.load(bindings) == 0u);
@@ -181,7 +181,7 @@ TEST_CASE("entity_script：入口表只认 on_start/on_interact（至少一个�
 	}
 	// ⑥ 严格全局：未声明全局赋值是解析错误（ADR-0011），消息点名 foo。
 	{
-		const TempScript script{"rgl_entity_strict_global.lua",
+		const TempScript script{"kdx_entity_strict_global.lua",
 			"foo = 1\nreturn { on_start = function(id) end }\n"};
 		Fixture f;
 		const EntityScriptBinding bindings[] = {{.placementId = 16, .scriptPath = script.path()}};
@@ -191,7 +191,7 @@ TEST_CASE("entity_script：入口表只认 on_start/on_interact（至少一个�
 }
 
 TEST_CASE("entity_script：on_interact 运行期错误返回 false，同一台 State 的其他绑定仍可用") {
-	const TempScript script{"rgl_entity_runtime_error.lua", R"(
+	const TempScript script{"kdx_entity_runtime_error.lua", R"(
 local function on_interact(id)
   if id == 1 then error("boom from script") end
   emit_event("ok." .. tostring(id))
@@ -216,7 +216,7 @@ return { on_interact = on_interact }
 }
 
 TEST_CASE("entity_script：on_start 运行期错误把共享脚本标 inactive（后续绑定跳过）") {
-	const TempScript script{"rgl_entity_start_error.lua", R"(
+	const TempScript script{"kdx_entity_start_error.lua", R"(
 local function on_start(id)
   if id == 2 then error("start boom") end
 end
@@ -242,7 +242,7 @@ return { on_start = on_start, on_interact = on_interact }
 }
 
 TEST_CASE("entity_script：self_* 读写绑定实体，cell 查询转发整图，log 前缀分拣") {
-	const TempScript script{"rgl_entity_self.lua", R"(
+	const TempScript script{"kdx_entity_self.lua", R"(
 local function on_interact(id)
   emit_event("id." .. tostring(self_id()))
   local p = self_position()
@@ -300,7 +300,7 @@ return { on_interact = on_interact }
 }
 
 TEST_CASE("entity_script：self_position 无实体时回落到摆放世界中心（层表面 y）") {
-	const TempScript script{"rgl_entity_center.lua", R"(
+	const TempScript script{"kdx_entity_center.lua", R"(
 local function on_interact(id)
   local p = self_position()
   if p == nil then emit_event("nil") else emit_event_at("pos", p.x, p.y, p.z) end
@@ -339,7 +339,7 @@ return { on_interact = on_interact }
 }
 
 TEST_CASE("entity_script：request_portal 把目标场景/出生机位提交给 mailbox") {
-	const TempScript script{"rgl_entity_portal.lua", R"(
+	const TempScript script{"kdx_entity_portal.lua", R"(
 local function on_interact(id)
   local ok = request_portal(7)
   emit_event("portal." .. tostring(ok))
@@ -379,7 +379,7 @@ return { on_interact = on_interact }
 }
 
 TEST_CASE("entity_script：request_portal 的失败半边（无 mailbox / 无此 portal）不抛不炸") {
-	const TempScript script{"rgl_entity_portal_fail.lua", R"(
+	const TempScript script{"kdx_entity_portal_fail.lua", R"(
 local function on_interact(id)
   local ok = request_portal(9)
   emit_event("portal." .. tostring(ok))
@@ -416,7 +416,7 @@ TEST_CASE("entity_script：未知 id / 装载前分发 / 重复 load 都点名�
 	CHECK_FALSE(f.host.interact(f.rg, 99, error));
 	CHECK(error.find("99") != std::string::npos);
 	CHECK_FALSE(f.host.hasBinding(99));
-	const TempScript script{"rgl_entity_reload.lua",
+	const TempScript script{"kdx_entity_reload.lua",
 		"return { on_interact = function(id) end }\n"};
 	const EntityScriptBinding bindings[] = {{.placementId = 1, .scriptPath = script.path()}};
 	REQUIRE(f.load(bindings) == 1u);
@@ -475,4 +475,4 @@ TEST_CASE("entity_script：契约清单是注册表现量（18 条 extern 的名
 	CHECK(hasErr);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

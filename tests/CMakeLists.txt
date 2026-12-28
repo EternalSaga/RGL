@@ -1,4 +1,4 @@
-# tests/ — RGL 单元测试层（批 12.1 基建 / 12.2c 边界随四库分层 / 12.2d 链接面 = 全部四层）
+# tests/ — Knodax 单元测试层（批 12.1 基建 / 12.2c 边界随四库分层 / 12.2d 链接面 = 全部四层）
 #
 # ## 定位与边界
 #
@@ -14,43 +14,43 @@
 # 本构建 doctest 2.5.3 的 `TEST_CASE` 宏只接受一个参数（tag 形态不存在），套件过滤是
 # 一等公民：`just test` = `--test-suite-exclude=gpu`。
 #
-# 需要 GPU 的图像/场景级回归不在这里：那条线走 qa/（外部 harness 起 rgl 进程 +
+# 需要 GPU 的图像/场景级回归不在这里：那条线走 qa/（外部 harness 起 kdx 进程 +
 # RPC 驱动 + OpenCV 量化），现状机制描述见 AGENTS.md §测试体系。
 #
 # ## 复用方式：链全部四层，不重编（批 12.2d 起）
 #
-# 被测模块来自**引擎四库**（rlbase / rlgfx / rlscene / rlframe，rgl/CMakeLists.txt
+# 被测模块来自**引擎四库**（kdxbase / kdxgfx / kdxscene / kdxframe，kdx/CMakeLists.txt
 # 定义），即**与引擎同一次编译产物**——不是"把源码再编一份"。这一点是硬要求：
 # 重编会引入两份可能漂移的构建配置（GLM 深度宏、编译选项），而本项目已经吃过
 # "同源漂移"的亏（git:调试历史 2026-09-08 跨日 ±1LSB 条目）。链接面 = 全部
-# 四层，理由（"import rlvk" 是编译期依赖 ≠ "需要 VkDevice" 是运行期依赖）见下方
+# 四层，理由（"import kdxvk" 是编译期依赖 ≠ "需要 VkDevice" 是运行期依赖）见下方
 # 链接注释。
 #
 # ## 边界由库边界直接保证（批 12.2c 起不再靠"闭包判据 + 排除清单"）
 #
-# 引擎分四库（rlbase / rlgfx / rlscene / rlframe），依赖只向下。**rlbase 的 import
-# 闭包不含 rlvk / VmaRaii / QueueFamilyManager**——这条性质由库边界保证，是逐条
+# 引擎分四库（kdxbase / kdxgfx / kdxscene / kdxframe），依赖只向下。**kdxbase 的 import
+# 闭包不含 kdxvk / VmaRaii / QueueFamilyManager**——这条性质由库边界保证，是逐条
 # import 边在真实依赖图上验证过的（74 模块 / 442 边，零逆向边、库级无环）。
 # 测试层的划分判据只有一个：**这段逻辑需不需要一个 VkDevice 才能跑**。需要 →
-# `TEST_SUITE("gpu")` 或 qa/；不需要 → 进本目录无设备子集（不必属于 rlbase：
-# render_graph / state_kit 都 import rlvk 却一个设备都不碰，见下方链接注释）。
+# `TEST_SUITE("gpu")` 或 qa/；不需要 → 进本目录无设备子集（不必属于 kdxbase：
+# render_graph / state_kit 都 import kdxvk 却一个设备都不碰，见下方链接注释）。
 #
 # 头文件约定：doctest 是第三方头，走 GMF include（见各测试文件顶部）。
 
 find_package(doctest CONFIG REQUIRED)
 # 设备级用例（[gpu] tag）要真设备：Vulkan / VMA / SDL3 / imgui 的 find_package
-# 在这里补一遍（rgl/CMakeLists.txt 里的那些在它自己作用域，不传递到兄弟目录）。
+# 在这里补一遍（kdx/CMakeLists.txt 里的那些在它自己作用域，不传递到兄弟目录）。
 find_package(Vulkan REQUIRED)
 find_package(VulkanMemoryAllocator CONFIG REQUIRED)
 find_package(SDL3 CONFIG REQUIRED)
 find_package(imgui CONFIG REQUIRED)
-find_package(nlohmann_json CONFIG REQUIRED)  # test_burst_protocol 的入参类型（rlbase 里 PRIVATE 链接，不传递到测试）
+find_package(nlohmann_json CONFIG REQUIRED)  # test_burst_protocol 的入参类型（kdxbase 里 PRIVATE 链接，不传递到测试）
 
 # ─── 编译器自身崩溃的重试包装（只包测试 target）───────────────────────────────
 # 症状：**未打补丁的** clang 22.1.8 编译若干 `tests/test_*.cppm` 时**非确定性**崩在 LLVM
 # 优化器构造调用图处（`llvm::LazyCallGraph::visitReferences`，exit 135/139）——同一份输入、
 # 同一串 flag，重跑就过。观测过的 TU 不止一个（test_render_origin / test_taa_cross_frame
-# / test_root_transform_absolute），而引擎 `rgl` 用 -j8 构建从不崩。
+# / test_root_transform_absolute），而引擎 `kdx` 用 -j8 构建从不崩。
 # 上游同签名 issue = **llvm/llvm-project#170099**（clang: crash in
 # LazyCallGraph::visitReferences (using modules)），其修复 PR #186752 于 2026-03-16
 # 合入主干。本机旧的 binpkg build 2 不含（实测：上游最小复现 20/20 必崩）；
@@ -73,38 +73,38 @@ find_package(nlohmann_json CONFIG REQUIRED)  # test_burst_protocol 的入参类�
 #     点名"这是确定性崩溃，需就地改写法或补 clang 补丁"。判据与代价的完整推导见脚本头注释，
 #     读数表与复现/验收命令 → docs/技术概念.md §测试构建的编译器崩溃重试。
 # 作用域：`CMAKE_CXX_COMPILER_LAUNCHER` 是本目录变量 ⟹ 只有下面两个 target
-# （rgl_test_support / rgl_tests）经过包装，引擎四库与 rgl 可执行不受影响。
+# （kdx_test_support / kdx_tests）经过包装，引擎四库与 kdx 可执行不受影响。
 # Windows 不启用（Ninja + clang-cl 下 .sh 不可用；该崩溃目前只在 linux/llvm-22 实测到）。
-set(RGL_CLANG_CRASH_RETRY "")
+set(KDX_CLANG_CRASH_RETRY "")
 if(NOT CMAKE_HOST_WIN32)
-    set(RGL_CLANG_CRASH_RETRY "${CMAKE_SOURCE_DIR}/tools/clang_crash_retry.sh")
-    if(NOT EXISTS "${RGL_CLANG_CRASH_RETRY}")
+    set(KDX_CLANG_CRASH_RETRY "${CMAKE_SOURCE_DIR}/tools/clang_crash_retry.sh")
+    if(NOT EXISTS "${KDX_CLANG_CRASH_RETRY}")
         message(FATAL_ERROR
-            "缺少编译器崩溃重试包装 ${RGL_CLANG_CRASH_RETRY}\n"
+            "缺少编译器崩溃重试包装 ${KDX_CLANG_CRASH_RETRY}\n"
             "tests/ 的构建在未打补丁的 clang 上依赖它才能稳定通过（理由见本文件上方注释块）。"
             "不要靠删掉本段让 configure 变绿——那等于把'just test 能不能跑'交回运气。")
     endif()
-    set(CMAKE_CXX_COMPILER_LAUNCHER "${RGL_CLANG_CRASH_RETRY}")
+    set(CMAKE_CXX_COMPILER_LAUNCHER "${KDX_CLANG_CRASH_RETRY}")
 endif()
 
-set(RGL_TEST_SOURCES
+set(KDX_TEST_SOURCES
     test_main.cppm              # DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN + main()
     test_frame_time.cppm        # 确定性 T0/T1a：advanceFrame 单入口（正常 / 上限恰好 / 负增量夹 0 / 帧号 0 起单调连续）+ 显式 maxDeltaSeconds（0.1 与 0.05 两档）+ 阳性锚点先钉初值；四条变异红线（去掉上/下限 clamp、返回前自增帧号、硬编码 0.1）
     test_frame_perf.cppm        # frame_perf 高频性能测量源（纯 CPU）：空/reset 全 0 + 16ms→62.5 + 600 环形覆盖只留最近 + 1% low 阳性锚点（100 样本 99×10+1×100 / 600 混 6×94 / 150 样本 ceil=2）+ 99 样本反向 + 非法输入 + 时钟倒退基准不变；M1–M6 变异红线
     test_sim_config.cppm        # 确定性 T1a/T1b-1：configs/sim.lua 严格解析（四键必填 / 未知键 fail-fast / 类型错 / 三范围两端接受与越界拒绝 / mode 闭集合 / fixedStepSeconds 逐位 + 120Hz 派生）+ 阳性锚点先解析字段再派生；变异红线 M3（忽略未知键）/ 删范围检查 / 硬编码 1/60
-    test_audio_config.cppm      # 独立音频配置 audio.lua 的严格解析（rlbase，零设备）：合法档逐字段 + 缺省值（省略 enabled=true、spatial=false、volume=1）+ enabled=false 合法但仍校验 + 未知根/clip 键 + listener 只认 camera + 音量非负有限（负值/NaN）+ events/music 引用不存在 clip + 类型错与空串逐项点名；M1–M7 变异红线
-    test_subsystem_manifest.cppm  # 受支持子系统完整清单 + subsystems.lua 子集校验（rlbase，纯 CPU 零设备）：合法单条/多条保序/空表 + 未知名字/重复/非数组根/非表元素/未知键/缺 name/缺或空 config/非法相对路径/依赖缺失逐条拒绝 + requiresConfig 与依赖用自造 catalog + supportedSubsystems 不重不漏阳性锚点；M1–M12 变异红线见文件头
-    test_shader_manifest.cppm  # shader 编译配方清单 shader_manifest.tsv 纯解析（rlbase，纯 CPU 零设备）：六阶段名称/解析 + 正例（各阶段/多 deps/flags 含空格/注释/空行/空 flags/空 deps）+ 列数错/stage 非法/空 output·source/duplicate output/空条目/deps 空段/行号累计逐条拒绝；M1–M11 变异红线见文件头
-    test_playground_config.cppm  # shader_playground 配置 playground.lua 严格解析/装载（rlbase，纯 CPU 零设备）：合法默认多 profile + anchor/rtgi_di 可选字段 + 缺省/必填（profile/profiles/scene_profile）+ 未知根键/profile 子键（含 capture_frame/hot_reload）+ 类型错/空串/引用不存在 profile + 仓库 configs/playground.lua 真实三 profile 解析 + 语法错/读文件失败带路径；M1–M11 变异红线见文件头
-    test_vfx_descriptor.cppm    # VFX 运行时描述（rlbase，纯 CPU 零设备）：完整导出产物逐字段 + 缺省落地（budget 2048 / end=duration / blend·soft 材质表）+ budget 边界与 burst 总和 + 各层未知键/非法枚举/交叉字段/曲线严格性/track 时间序逐条拒绝 + 错误消息点名路径 + 标量/vec4 曲线与四元数/yaw/轨迹采样闭式（端点夹取、clamp vs loop、最短弧）；M1–M7 变异红线（见文件头）
+    test_audio_config.cppm      # 独立音频配置 audio.lua 的严格解析（kdxbase，零设备）：合法档逐字段 + 缺省值（省略 enabled=true、spatial=false、volume=1）+ enabled=false 合法但仍校验 + 未知根/clip 键 + listener 只认 camera + 音量非负有限（负值/NaN）+ events/music 引用不存在 clip + 类型错与空串逐项点名；M1–M7 变异红线
+    test_subsystem_manifest.cppm  # 受支持子系统完整清单 + subsystems.lua 子集校验（kdxbase，纯 CPU 零设备）：合法单条/多条保序/空表 + 未知名字/重复/非数组根/非表元素/未知键/缺 name/缺或空 config/非法相对路径/依赖缺失逐条拒绝 + requiresConfig 与依赖用自造 catalog + supportedSubsystems 不重不漏阳性锚点；M1–M12 变异红线见文件头
+    test_shader_manifest.cppm  # shader 编译配方清单 shader_manifest.tsv 纯解析（kdxbase，纯 CPU 零设备）：六阶段名称/解析 + 正例（各阶段/多 deps/flags 含空格/注释/空行/空 flags/空 deps）+ 列数错/stage 非法/空 output·source/duplicate output/空条目/deps 空段/行号累计逐条拒绝；M1–M11 变异红线见文件头
+    test_playground_config.cppm  # shader_playground 配置 playground.lua 严格解析/装载（kdxbase，纯 CPU 零设备）：合法默认多 profile + anchor/rtgi_di 可选字段 + 缺省/必填（profile/profiles/scene_profile）+ 未知根键/profile 子键（含 capture_frame/hot_reload）+ 类型错/空串/引用不存在 profile + 仓库 configs/playground.lua 真实三 profile 解析 + 语法错/读文件失败带路径；M1–M11 变异红线见文件头
+    test_vfx_descriptor.cppm    # VFX 运行时描述（kdxbase，纯 CPU 零设备）：完整导出产物逐字段 + 缺省落地（budget 2048 / end=duration / blend·soft 材质表）+ budget 边界与 burst 总和 + 各层未知键/非法枚举/交叉字段/曲线严格性/track 时间序逐条拒绝 + 错误消息点名路径 + 标量/vec4 曲线与四元数/yaw/轨迹采样闭式（端点夹取、clamp vs loop、最短弧）；M1–M7 变异红线（见文件头）
     test_vfx_plan.cppm          # VFX 图侧（P2 图形侧，纯 CPU 零设备）：生产 vfx_plan.lua 经真 LuaPlanProvider 落内建 deferred 图的形状 golden（五附件逐档 / 三 pass 逐字段 / 线性序 / consumer redirect / 可编译 / 幂等）+ 自定义 Lua 图兼容 + 拒绝面（缺消费者 missingAnchor / 缺 depth missingRole）+ 目录次序（vfx before bloom，错误序 orderConflict）+ 门映射 + buffer 字节契约；变异红线见文件头
-    test_vfx_runtime.cppm       # VFX 时间轴运行时（rlbase，纯 CPU 零设备）：真夹具装载 + 固定/变 dt 总发射对闭式 + burst 只发一次 + between/caster 变换列（减渲染原点）+ LUT 与采样器逐点一致 + 材质/形状/标志映射 + 槽位复用与世代递增 + 同输入同输出 + oneshot 回收 + loop 回卷 + 未知 id 点名 + 池耗尽显式拒绝 + P3-a 暂停/倍速/skip/事件发射/取消；M1–M11 变异红线（见文件头）
-    test_vfx_preview.cppm       # 编辑器 VFX 预览纯值控制器（rlgame，纯 CPU 零设备）：两格锚点换算闭式 + 越界格/空 id/坏 id 点名 + VfxPreviewSession 起/替换/停 与 fireball hit 闪光世界位置对账；M1–M4 变异红线
-    test_game_events.cppm       # 中性语义事件队列（rlbase，零设备）：带/不带位置事件逐字段与顺序 + drain 取走后清空不串帧 + 空名字/NaN/±inf 丢弃 + clear；G1–G5 变异红线
-    test_audio_host.cppm        # 音频宿主（rlaudio_host，不属于引擎七层）+ 假插件真 dlopen：相机→监听者闭式、mount 的 clips 编号/流式标志/音量、startMusic 循环 2D、update 事件→play 请求逐字段与队列清空/未映射忽略、缺插件/入口空/ABI 版本/结构大小/空函数表/创建失败/加载失败/播放失败；H1–H7 变异红线
+    test_vfx_runtime.cppm       # VFX 时间轴运行时（kdxbase，纯 CPU 零设备）：真夹具装载 + 固定/变 dt 总发射对闭式 + burst 只发一次 + between/caster 变换列（减渲染原点）+ LUT 与采样器逐点一致 + 材质/形状/标志映射 + 槽位复用与世代递增 + 同输入同输出 + oneshot 回收 + loop 回卷 + 未知 id 点名 + 池耗尽显式拒绝 + P3-a 暂停/倍速/skip/事件发射/取消；M1–M11 变异红线（见文件头）
+    test_vfx_preview.cppm       # 编辑器 VFX 预览纯值控制器（kdxgame，纯 CPU 零设备）：两格锚点换算闭式 + 越界格/空 id/坏 id 点名 + VfxPreviewSession 起/替换/停 与 fireball hit 闪光世界位置对账；M1–M4 变异红线
+    test_game_events.cppm       # 中性语义事件队列（kdxbase，零设备）：带/不带位置事件逐字段与顺序 + drain 取走后清空不串帧 + 空名字/NaN/±inf 丢弃 + clear；G1–G5 变异红线
+    test_audio_host.cppm        # 音频宿主（kdxaudio_host，不属于引擎七层）+ 假插件真 dlopen：相机→监听者闭式、mount 的 clips 编号/流式标志/音量、startMusic 循环 2D、update 事件→play 请求逐字段与队列清空/未映射忽略、缺插件/入口空/ABI 版本/结构大小/空函数表/创建失败/加载失败/播放失败；H1–H7 变异红线
     test_sim_clock.cppm         # 确定性 T1b-1：advanceSim 调度（deterministic 1 步/帧 + 步号 1..10 + 不碰累积器；realtime 逐字复刻累积器：60/120Hz、上限 1 vs 4 丢 5 vs 2、夹 0.01 vs 0.1、负/零 dt、u64 跨帧累加） + M1–M3 变异红线
     test_sim_control.cppm       # 确定性 T2a：会话控制纯逻辑 + advanceSim 消费（pause 0 步/dt=0/不动累积器；step(3) 排队逐帧 1 步；恢复清 pending；step+paused=false 互斥拒绝；step/speed 会话边界；deterministic 拒 speed!=1；空 edit 只读；realtime speed=2 步数与 dt 翻倍；speed<=0 不崩） + M1–M4 变异红线
-    test_runtime_scene.cppm     # 运行期场景状态机（rgl/base/runtime_scene.cppm，纯 CPU）：初值阳性锚点 / spawn 字段往返 / pending·accepted 占用期第二条 submit 被拒 / generation 单次 +1 与重复 commit 无效 / 校验失败保留旧场景（active/generation 不动、只有 lastError 变）/ 无场景失败落 Failed / unload→load 次序与 generation 单调 / 越步调用一律无效 / GPU 失败 phase=Failed 不跳号；M1–M6 变异红线（见文件头）
+    test_runtime_scene.cppm     # 运行期场景状态机（kdx/base/runtime_scene.cppm，纯 CPU）：初值阳性锚点 / spawn 字段往返 / pending·accepted 占用期第二条 submit 被拒 / generation 单次 +1 与重复 commit 无效 / 校验失败保留旧场景（active/generation 不动、只有 lastError 变）/ 无场景失败落 Failed / unload→load 次序与 generation 单调 / 越步调用一律无效 / GPU 失败 phase=Failed 不跳号；M1–M6 变异红线（见文件头）
     test_sim_schedule.cppm      # 确定性 T1b-2b：sim_schedule 环形缓冲（空快照/初始 total+mode 阳性锚点、连续 3 条逐字段、kCapacity+5 覆盖顺序首条第 6/末条第 517、dropped 交错累加、mode+total）+ M1–M5 变异红线
     test_sim_hash.cppm          # 确定性 T1b-2a：sim_hash 摘要（阳性锚点先回读 16 位小写 hex / 同状态同哈希；步号与三处 ctx 相位、Transform.absolute、灯 position/intensity 各自承重；不同插入序同哈希且先自证 view 序不同；空 registry 稳定；相机不进摘要）+ M1–M4 变异红线
     test_shadow_geometry.cppm   # 级联拟合球/切分/光空间盒/剔除（5a-3→5a-9 回归链）
@@ -118,7 +118,7 @@ set(RGL_TEST_SOURCES
     test_scene_config.cppm      # 四份配置解析契约
     test_scene_profile.cppm     # 场景档层（configs/scenes/<name>.lua）：合法档合并（太阳+点光/spin/entities/modelPath/camera）+ 无选择键逐位今天 + 未知键/灯类型/数量/机位反向 + 两来源冲突点名 + 缺文件点名路径 + 机位写 camera.lua 与写场景档的 Camera 全字段逐位等价
     test_light_orbit.cppm       # 点光按帧绕圈（在飞帧计划 §3.2 的激励源）：位置是帧号纯函数的三个锚 + 场景档 orbit 解析正反用例 + direction 仍被拒
-    test_scene_sidecar_defaults.cppm  # 场景配置下沉批 1：sidecar `scene` 段 → SceneConfig 的**合并优先级**（全局显式标志 > sidecar 默认，四块各一条正反两例 + 🔴 只有 sh_band_gain 不算覆盖 + lights[0] 同步正反两例 + 多模型冲突点名两个文件 + enabled 三源派生 + 空 sources 门关）。规则本体 = rgl/base/scene_sidecar_defaults.cppm；判据分工：标志置位在 test_scene_config，sidecar 解析在 test_asset_profile
+    test_scene_sidecar_defaults.cppm  # 场景配置下沉批 1：sidecar `scene` 段 → SceneConfig 的**合并优先级**（全局显式标志 > sidecar 默认，四块各一条正反两例 + 🔴 只有 sh_band_gain 不算覆盖 + lights[0] 同步正反两例 + 多模型冲突点名两个文件 + enabled 三源派生 + 空 sources 门关）。规则本体 = kdx/base/scene_sidecar_defaults.cppm；判据分工：标志置位在 test_scene_config，sidecar 解析在 test_asset_profile
     test_physics.cppm           # 刚体物理世界（Jolt pimpl）：落体/堆叠/冲量扭矩/推塔/确定性/句柄生命周期；纯 CPU 无设备
     test_physics_input.cppm     # 物理输入翻译（physicsInputSystem，纯 CPU 零设备）：physics.* 的 pressed 边沿 → PhysicsActions 三标志 / held-only 不触发（反向半边，钉边沿不钉电平）/ 缺 InputActions 或 PhysicsActions 安全 no-op / 动作名不匹配不置位；P-M1–P-M4 变异红线
     test_physics_script.cppm    # 物理脚本 system 的入口契约：LuaFunction/State::call 装载与每帧调用 + 严格全局反向用例 + 入口表缺函数点名 + FFI 契约清单是注册表现量（context 不进脚本面）
@@ -126,31 +126,31 @@ set(RGL_TEST_SOURCES
     test_lua_config.cppm        # 2026-11-10 sol2→lua_cpp 迁移：`LuaValue` 的 nil / false / 类型不符 三态边界（false 是值不是缺键；非布尔一律 nullopt 不做 truthiness 转换）——全项目每枚可选键的「缺省回落」都踩在这个判据上，而它由 VM 语义决定，不由读取侧的 `if` 决定
     test_gpu_poison.cppm        # 债-140 H3 毒化实验的纯函数面：毒值恒非零 + 逐字节小端 + 尾部不留洞不越界 + scope fail-fast + 🔴 门关三目标全 false（"门关=逐位不变"的唯一机器判据）
     test_blackbox.cppm          # 债-140 A1/A2：FNV 摘要公开向量 + 首末行摘取 hasRows 反向 + ndjson 里 COUNT 与 rows 各自在场 + 自证 push 超限不截断 + 🔴 五条自证谓词的 CPU 镜像（每条含相邻合法界；shader 侧判据唯一可单测的那一份）
-    test_editor_channel.cppm    # 编辑器→引擎通道的所有权与合并语义（rleditor）：1000 版覆盖写只留最新 + take 不重复给 + 后发布覆盖先发布（不比较 generation、不加守卫）+ view/doc 独立 + 编辑器侧撤销重放旧内容领新序号 101..180 且哈希 = 第 80 版 + view 适用性正反两半 + 本地拾取纯函数（签名不许带通道）+ 试玩生命周期 + 队满返回 false + 双线程 10000 版单调/无撕裂。契约九例原样保留，只改 CMake 归属
-    test_editor_protocol.cppm   # wx ↔ 内核协议（rleditor，纯 CPU）：意图 LWW 不累积 / 命令 FIFO 且序号单调、满 32 当场拒绝、取空 nullopt / 观测整快照与 revision 单调（publish 不抹 engineState、拒绝账、资产表）/ 拒绝原因与累计计数 / 资产表按稳定 asset id 而非下标 / 面板请求形状契约（wx 来源、Editor owner、命令不可丢弃）且真 dispatcher 全准入 / 并发提交与取走不丢命令；外壳模式命令 FIFO/容量满拒绝/取空、模式观测字段（publish 不抹）、并发不丢；P-M1–P-M14 变异红线
-    test_editor_ui_link.cppm    # wx 外壳 ↔ 引擎线程命令面（rleditor）：计数信号并发自增不丢步（4 线程 × 2000）+ 水平量 last-write-wins + 状态行覆盖/清空 + 双线程写读不撕裂
-    test_mesh_cell_edit.cppm    # P1 撤销命令格式 apply/revert（rleditor，纯 CPU）：单/三通道 cell 改值整体比回原件 + Add/Remove/Modify 三种摆放编辑 + 过期/重叠/越界/重复 cell/改 id/二次 apply 失败且 map 逐字段不变 + 空命令 + 1500² 边界格与跨块足迹脏集合正反同集；M1–M9 变异红线
-    test_mesh_cell_map_io.cppm  # P1 CellMap Lua wire format（rlgame，纯 CPU）：小地图/1500² 九带往返逐字段恒等 + 两次序列化字节相同 + payload < 32KiB + 相邻同值 run 归一化 + level_height 缺省；反向覆盖未知键（含派生列 placement）/版本/run 形态/placement 与 link 坏值；M1–M9 变异红线
-    test_mesh_cell_map_doc.cppm  # 网格编辑器 doc 磁盘出口（rlgame，纯 CPU）：FNV-1a 64 公开向量 + 原子 tmp/rename 写出规范化字节 + 重读往返/覆盖写 + 非法地图/缺目录/rename 失败不改已有文件且不留 tmp；D-M1–D-M7 变异红线
-    test_project_create.cppm    # 从地形导出物创建最小项目（rlgame 纯 CPU）：合法 sidecar+glb 生成骨架经 loadProjectCatalog/checkProjectHealth 0 Error + 生成 doc 四列/links/provenance 逐字段等于 sidecar；非空目录拒（不覆盖）；mesh 哈希不符/坏 terrain_version/缺 links 各自点名且不落盘；M1–M4 变异红线见文件头
-    test_project_model.cppm     # 项目模型 + 项目 CPU 健康检查（rlgame，纯 CPU）：显式 project.lua 逐字段/缺省/反向（未知键/坏 format/重复与空 id/坏 entry/坏类型）+ 隐式三支（scene_profile / scenes 扫描 / 单场景空入口）+ 入口优先级四条 + 健康检查阳性锚点与九类可归因失败（缺场景档/坏场景档/缺图/坏图/缺 play 脚本/缺 placement 脚本/portal 目标/池超容/池缺 asset/模型 assetRoot 正反）；M1–M11 变异红线见文件头
-    test_mesh_terrain_io.cppm  # P3-minimal 地形 sidecar 导入（rlgame，纯 CPU）：sidecar 四列逐格 + links 排序规范化 + mesh 身份逐值；links 键必填与空表可收成对；表头七字段逐个失配点名两边值；doc 带列/links = 两份真相拒；摆放叠加 + 派生列手铺锚 + 列只来自 sidecar；mesh_hash 正反（临时文件，期望值取自 python/sha1sum/openssl 三方一致）+ 缺失/脏形态各点名；parseCellMap 遇 terrain_source 拒（含"列齐全夹带该键会被静默收下"那条阳性锚点）；file_sha1 已知答案（空串 / "abc" / 56B 跨块填充 / 1e6 长输入 / 64KiB+7 流式）；文件头声明 M1–M9 变异红线，本刀实跑 M1–M6 各自红
-    test_mesh_cell_map.cppm     # P1 CellMap SoA 数据层（rlgame，纯 CPU）：非方形/1500² 行主序索引 + 四列 11.25MB 锚 + 四 yaw 足迹 + 派生列重建（填/清/越界/重叠点名）+ validate 全规则反向（尺寸/上限/单位/原点/列长/id/足迹/yaw/scale/door/重叠/漂移/links）+ 576 脏块边界与跨块裁剪；M1–M9 变异红线
-    test_mesh_placement_tool.cppm  # P2a 摆放工具纯函数（rleditor，纯 CPU）：吸附 floor 边界/负坐标/右或下界外/非整数 origin/unit 0.33 + 足迹层号平与起伏 + id 分配与耗尽 + yaw 四档与负/400 步 + 2.2×3.2 适配 0.33/1.1 闭式与上下界 clamp + 缩放手柄往返/非法值 + checkPlacement 全字段与 ignoreId；M1–M8 变异红线
-    test_mesh_gizmo_hit.cppm       # 三向箭头屏幕命中纯算术（rleditor，纯 CPU）：线段距离夹端点/退化线段 + 命中半径外不认 + 共用原点按方向破平局（次序反过来仍取对的那根）+ 步数半步进位与负向对称/非法步长 + 格线窗口小图整图/大图 ±16 夹图界；M1–M5 变异红线
-    test_mesh_cell_overlay.cppm   # 债-226：叠加层中性原语构建（rleditor，纯 CPU、零 ImGui）：空状态 + 辅助线样式/文字 + 放置工具不画箭头 + 三轴次序与颜色 + 活动轴优先悬停 + 无效/退化轴过滤；M1–M5 变异红线
-    test_mesh_cell_session.cppm  # P2a 会话层（rleditor，纯 CPU）：首版 gen1/payload 往返 + 自动与显式 id + add/remove/move/rotate/scale/level/fit 各自 doc 正确、undo/redo 逐字段还原 + 新编辑截断重做 + 拒绝/无变化/空命令不领序号 + 旋转后越界或重叠拒绝 + 混合命令一条撤销 + 内容哈希脏判断（编辑脏/保存干净/撤销回保存点干净/加载旧格式按规范化字节干净/保存失败不改保存点）；M1–M9 变异红线
-    test_mesh_cell_apply.cppm   # P2b-1 CellMap → ECS 投影（rlgame，零设备）：闭式矩阵逐列（yaw=90 足迹交换、中心 x/z + 视觉三轴×scale + 层高半高）+ 三份 Transform 派生 + CullSphere 不变 + 同资产 id 升序占槽/删后重排/旧槽 y=-50 保留 baseScale + 多资产不串池 + 容量/缺 info/缺池/缺 Transform/非法尺寸失败且哨兵逐位不变 + bindings 与纯查询一致/空摆放空绑定 + 按 objectSlot 升序与失败分布；M1–M10 变异红线
-    test_mesh_cell_convert.cppm # 场景实体 → Placement 纯换算（rlgame，零设备）：世界矩阵分解（平移/最近 90° yaw/scale）+ 占格/层/中心闭式 + yaw 90 占格交换 + 偏差 warnings/significantSnap + 越界/重叠/非法拒绝 + 同 asset 整组计划不互相重叠；M1–M6 变异红线
-    test_camera_ray.cppm        # 相机/投影/射线共享判据（rlbase camera）：composeProj 与 glm::perspective 逐位同 + 中心像素方向 + Y 翻转/非对称视口 + 投影→反投影往返 + 退化视口/奇异矩阵 nullopt
-    test_highlight_filter.cppm  # 高亮选择两条纯判据（rlscene）：highlightMatches 空集合/多槽命中/邻槽不亮 + collectHighlightSlots 选根亮子树（深度 2）/选枝只亮一枝/空选中；旧「按材质过滤」的失效形态（选中就全亮）在这里必红
+    test_editor_channel.cppm    # 编辑器→引擎通道的所有权与合并语义（kdxeditor）：1000 版覆盖写只留最新 + take 不重复给 + 后发布覆盖先发布（不比较 generation、不加守卫）+ view/doc 独立 + 编辑器侧撤销重放旧内容领新序号 101..180 且哈希 = 第 80 版 + view 适用性正反两半 + 本地拾取纯函数（签名不许带通道）+ 试玩生命周期 + 队满返回 false + 双线程 10000 版单调/无撕裂。契约九例原样保留，只改 CMake 归属
+    test_editor_protocol.cppm   # wx ↔ 内核协议（kdxeditor，纯 CPU）：意图 LWW 不累积 / 命令 FIFO 且序号单调、满 32 当场拒绝、取空 nullopt / 观测整快照与 revision 单调（publish 不抹 engineState、拒绝账、资产表）/ 拒绝原因与累计计数 / 资产表按稳定 asset id 而非下标 / 面板请求形状契约（wx 来源、Editor owner、命令不可丢弃）且真 dispatcher 全准入 / 并发提交与取走不丢命令；外壳模式命令 FIFO/容量满拒绝/取空、模式观测字段（publish 不抹）、并发不丢；P-M1–P-M14 变异红线
+    test_editor_ui_link.cppm    # wx 外壳 ↔ 引擎线程命令面（kdxeditor）：计数信号并发自增不丢步（4 线程 × 2000）+ 水平量 last-write-wins + 状态行覆盖/清空 + 双线程写读不撕裂
+    test_mesh_cell_edit.cppm    # P1 撤销命令格式 apply/revert（kdxeditor，纯 CPU）：单/三通道 cell 改值整体比回原件 + Add/Remove/Modify 三种摆放编辑 + 过期/重叠/越界/重复 cell/改 id/二次 apply 失败且 map 逐字段不变 + 空命令 + 1500² 边界格与跨块足迹脏集合正反同集；M1–M9 变异红线
+    test_mesh_cell_map_io.cppm  # P1 CellMap Lua wire format（kdxgame，纯 CPU）：小地图/1500² 九带往返逐字段恒等 + 两次序列化字节相同 + payload < 32KiB + 相邻同值 run 归一化 + level_height 缺省；反向覆盖未知键（含派生列 placement）/版本/run 形态/placement 与 link 坏值；M1–M9 变异红线
+    test_mesh_cell_map_doc.cppm  # 网格编辑器 doc 磁盘出口（kdxgame，纯 CPU）：FNV-1a 64 公开向量 + 原子 tmp/rename 写出规范化字节 + 重读往返/覆盖写 + 非法地图/缺目录/rename 失败不改已有文件且不留 tmp；D-M1–D-M7 变异红线
+    test_project_create.cppm    # 从地形导出物创建最小项目（kdxgame 纯 CPU）：合法 sidecar+glb 生成骨架经 loadProjectCatalog/checkProjectHealth 0 Error + 生成 doc 四列/links/provenance 逐字段等于 sidecar；非空目录拒（不覆盖）；mesh 哈希不符/坏 terrain_version/缺 links 各自点名且不落盘；M1–M4 变异红线见文件头
+    test_project_model.cppm     # 项目模型 + 项目 CPU 健康检查（kdxgame，纯 CPU）：显式 project.lua 逐字段/缺省/反向（未知键/坏 format/重复与空 id/坏 entry/坏类型）+ 隐式三支（scene_profile / scenes 扫描 / 单场景空入口）+ 入口优先级四条 + 健康检查阳性锚点与九类可归因失败（缺场景档/坏场景档/缺图/坏图/缺 play 脚本/缺 placement 脚本/portal 目标/池超容/池缺 asset/模型 assetRoot 正反）；M1–M11 变异红线见文件头
+    test_mesh_terrain_io.cppm  # P3-minimal 地形 sidecar 导入（kdxgame，纯 CPU）：sidecar 四列逐格 + links 排序规范化 + mesh 身份逐值；links 键必填与空表可收成对；表头七字段逐个失配点名两边值；doc 带列/links = 两份真相拒；摆放叠加 + 派生列手铺锚 + 列只来自 sidecar；mesh_hash 正反（临时文件，期望值取自 python/sha1sum/openssl 三方一致）+ 缺失/脏形态各点名；parseCellMap 遇 terrain_source 拒（含"列齐全夹带该键会被静默收下"那条阳性锚点）；file_sha1 已知答案（空串 / "abc" / 56B 跨块填充 / 1e6 长输入 / 64KiB+7 流式）；文件头声明 M1–M9 变异红线，本刀实跑 M1–M6 各自红
+    test_mesh_cell_map.cppm     # P1 CellMap SoA 数据层（kdxgame，纯 CPU）：非方形/1500² 行主序索引 + 四列 11.25MB 锚 + 四 yaw 足迹 + 派生列重建（填/清/越界/重叠点名）+ validate 全规则反向（尺寸/上限/单位/原点/列长/id/足迹/yaw/scale/door/重叠/漂移/links）+ 576 脏块边界与跨块裁剪；M1–M9 变异红线
+    test_mesh_placement_tool.cppm  # P2a 摆放工具纯函数（kdxeditor，纯 CPU）：吸附 floor 边界/负坐标/右或下界外/非整数 origin/unit 0.33 + 足迹层号平与起伏 + id 分配与耗尽 + yaw 四档与负/400 步 + 2.2×3.2 适配 0.33/1.1 闭式与上下界 clamp + 缩放手柄往返/非法值 + checkPlacement 全字段与 ignoreId；M1–M8 变异红线
+    test_mesh_gizmo_hit.cppm       # 三向箭头屏幕命中纯算术（kdxeditor，纯 CPU）：线段距离夹端点/退化线段 + 命中半径外不认 + 共用原点按方向破平局（次序反过来仍取对的那根）+ 步数半步进位与负向对称/非法步长 + 格线窗口小图整图/大图 ±16 夹图界；M1–M5 变异红线
+    test_mesh_cell_overlay.cppm   # 债-226：叠加层中性原语构建（kdxeditor，纯 CPU、零 ImGui）：空状态 + 辅助线样式/文字 + 放置工具不画箭头 + 三轴次序与颜色 + 活动轴优先悬停 + 无效/退化轴过滤；M1–M5 变异红线
+    test_mesh_cell_session.cppm  # P2a 会话层（kdxeditor，纯 CPU）：首版 gen1/payload 往返 + 自动与显式 id + add/remove/move/rotate/scale/level/fit 各自 doc 正确、undo/redo 逐字段还原 + 新编辑截断重做 + 拒绝/无变化/空命令不领序号 + 旋转后越界或重叠拒绝 + 混合命令一条撤销 + 内容哈希脏判断（编辑脏/保存干净/撤销回保存点干净/加载旧格式按规范化字节干净/保存失败不改保存点）；M1–M9 变异红线
+    test_mesh_cell_apply.cppm   # P2b-1 CellMap → ECS 投影（kdxgame，零设备）：闭式矩阵逐列（yaw=90 足迹交换、中心 x/z + 视觉三轴×scale + 层高半高）+ 三份 Transform 派生 + CullSphere 不变 + 同资产 id 升序占槽/删后重排/旧槽 y=-50 保留 baseScale + 多资产不串池 + 容量/缺 info/缺池/缺 Transform/非法尺寸失败且哨兵逐位不变 + bindings 与纯查询一致/空摆放空绑定 + 按 objectSlot 升序与失败分布；M1–M10 变异红线
+    test_mesh_cell_convert.cppm # 场景实体 → Placement 纯换算（kdxgame，零设备）：世界矩阵分解（平移/最近 90° yaw/scale）+ 占格/层/中心闭式 + yaw 90 占格交换 + 偏差 warnings/significantSnap + 越界/重叠/非法拒绝 + 同 asset 整组计划不互相重叠；M1–M6 变异红线
+    test_camera_ray.cppm        # 相机/投影/射线共享判据（kdxbase camera）：composeProj 与 glm::perspective 逐位同 + 中心像素方向 + Y 翻转/非对称视口 + 投影→反投影往返 + 退化视口/奇异矩阵 nullopt
+    test_highlight_filter.cppm  # 高亮选择两条纯判据（kdxscene）：highlightMatches 空集合/多槽命中/邻槽不亮 + collectHighlightSlots 选根亮子树（深度 2）/选枝只亮一枝/空选中；旧「按材质过滤」的失效形态（选中就全亮）在这里必红
     test_render_scale.cppm      # 批 14.3 渲染倍率纯算术：1.0 档逐像素红线 / 取整 / 钳制 / 非退化
     test_velocity_field.cppm    # 批 14.4 逐像素速度场：显式相机基参考 / 旋转光流闭式 / 天空与无效判据
     test_coordinate_rebase.cppm # 债-85 批 1 护栏：触发常数钉值 / 距离余量标定（625→≥3、1e6→<0）/ 粒度取最粗级（最大值居中反向）+ 相机 ULP 错法对照 / 非法输入不出 0 / snap 格点闭式 + 嵌套；批 3 toRelative：门关恒等 / 顺序承重阳性锚点（先减后收窄≠先收窄后减）/ 只动平移列四列断言 / 提升无损 / 组合恒等
     test_restir_window.cppm      # 债-215：ReSTIR 运动自适应窗纯函数判据（未抖矩阵 + taaMotion 后的代表点重投影位移）——中心投像素闭式 / y 向下 / 静止逐位 0 / 纯 dolly 对 0.25·W·Δ/(d+Δ) / 原点补偿不污染 / 阶跃边界 0.99→8 与 1.0→2 / 配置 0/1 不被抬高 / 退化不出 NaN / 单一真相源接线对账（渲染器不算位移）
-    test_env_sh.cppm            # 债-141 工作包 1（被测 = rgl/env_sh.cppm）：LUT 逐项对闭式 EOTF / 常数 faces 闭式尺度 + 高阶纯噪声 / faces 与等距柱状同尺度（②）/ srgb 旗标语义（①）+ 反向半边 / 面序契约（Vulkan 层序）
-    test_env_sh_band_gain.cppm  # 债-175 量具的引擎侧旋钮（被测 = rgl/env_sh.cppm 的三带增益）：恒等档逐位 + applied 早退自证（阳性锚点先铺哨兵再回读）/ 三条单带映射各配反向半边 / 九格全钉（三带三个倍率，认每一格属于哪一带）/ isIdentity 是 == 不是容差 / 🔴 接线唯一（源树对账：镜面文件与 .slang 零命中）
-    test_sky_coarse_grid.cppm   # 债-173（被测 = rgl/env_sh.cppm 的 skyCoarseGrid / skyCoarseGridIndex）：🔴 逐格定位钉序钉轴（转置/对调/纬度翻转/经度反号四类漂移，聚合量一位不变也能红）/ 常数场闭式 / 能量守恒 / ΣΩ=4π / 全零与暗格反向 / 1×1 与细于 texel 的退化（空格不许 NaN）/ 钳制口径（上界**不许**钳、下界必须钳）/ 早退哨兵正反两半
+    test_env_sh.cppm            # 债-141 工作包 1（被测 = kdx/env_sh.cppm）：LUT 逐项对闭式 EOTF / 常数 faces 闭式尺度 + 高阶纯噪声 / faces 与等距柱状同尺度（②）/ srgb 旗标语义（①）+ 反向半边 / 面序契约（Vulkan 层序）
+    test_env_sh_band_gain.cppm  # 债-175 量具的引擎侧旋钮（被测 = kdx/env_sh.cppm 的三带增益）：恒等档逐位 + applied 早退自证（阳性锚点先铺哨兵再回读）/ 三条单带映射各配反向半边 / 九格全钉（三带三个倍率，认每一格属于哪一带）/ isIdentity 是 == 不是容差 / 🔴 接线唯一（源树对账：镜面文件与 .slang 零命中）
+    test_sky_coarse_grid.cppm   # 债-173（被测 = kdx/env_sh.cppm 的 skyCoarseGrid / skyCoarseGridIndex）：🔴 逐格定位钉序钉轴（转置/对调/纬度翻转/经度反号四类漂移，聚合量一位不变也能红）/ 常数场闭式 / 能量守恒 / ΣΩ=4π / 全零与暗格反向 / 1×1 与细于 texel 的退化（空格不许 NaN）/ 钳制口径（上界**不许**钳、下界必须钳）/ 早退哨兵正反两半
     test_sky_table.cppm          # 债-172 修法（被测 = env_sh 的均匀多面体天空表）：1280 面铺装 ΣΩ=4π / 细面按基面分组 / 定位是划分（含非有限输入落哨兵）/ 常数场逐面均值 / 单 texel 太阳能量守恒 / 空图未填 / golden 方向集估计 vs projectRadianceSH9
     test_render_origin.cppm     # 相对坐标批 3 立、批 5 第 1 刀改写（originSystem 已删，原点生产者 = projectionSystem）：RenderOrigin 默认 = 门关画像 / 门关铺垃圾→恰为逐位零 + view 逐位不变 / 🔴 门开原点闭式 + 每分量落在 G 格上 / 🔴 精度收益（ULP 比值，非「非零」）/ 🔴 两条粒度路径一致 + G·2、G/2 区分力守卫 / 🔴 粒度 NaN 必须抛且消息点名 coordinate.rebase（反向半边：粒度正常不许抛）/ 幂等（= 第 2 刀跨进程复现的进程内对应物）
     test_taa_cross_frame.cppm   # 相对坐标批 4 第一刀 taaSystem **接线**判据：门关 motion 逐位 = 改前纯旋转比 / 🔴 ΔO 方向（两原点传反=变号）/ prevOrigin 帧尾推进 / 原点差不被 historyValid·motion_compensation 门掉（velocity 链不吃门）/ 自旋+移动原点对上按定义算的两帧世界坐标
@@ -167,9 +167,9 @@ set(RGL_TEST_SOURCES
     test_root_transform_absolute.cppm  # 相对坐标批 3 第二刀：绝对层是不是**真** double 位姿——1e6 工作点上「配置小数 → 相对值」的闭式保真度（含 float 影子反向半边 + 在网格上的控制样本否掉断言恒真）/ rootTransformOf 的乘法顺序 T·Rx·Ry·Rz·S（线性部分逐位 + 与换序形态分家 + 出厂形态逐位相同 = 出厂锚不必改的机器理由）（生产点落库那条随内建 cube 一并删除）
     test_input_map.cppm         # 规范化输入值 + Lua 动作映射：解析正反（未知前缀/键名/手柄按钮/非法死区/actions 非表/重复动作/空动作）+ 求解（多绑定 OR、键盘/鼠标/手柄、冲量 vs level、± 轴、pressed/released 边沿、上一帧状态）+ 死区闭式 + 缺文件默认表复现 WASD/左键/滚轮；M1–M10 变异红线
     test_input_sdl.cppm         # SDL 设备层（不依赖窗口）：P0 跨帧 KeyDown 持有 / KeyUp 清除 / 失焦清键鼠保手柄；P1 摇杆成对径向死区闭式 + 扳机不套死区
-    test_control_dispatch.cppm  # 控制裁决内核（rlbase，纯 CPU 零设备）：模式门（试玩 Refuse 编辑器写控制且非 Drop / 生命周期命令放行 / 编辑器不激活试玩控制器）+ 来源权威（编辑器控制压 SDL3 相机连续量 Drop、无占用反向 Accept、ImGui > wx、试玩游戏设计 > ImGui）+ 域内重要度与跨域不比较 + coalesceKey 同帧最新 revision 与跨帧重置 + 命令/边沿只 Refuse 绝不 Drop + owner 冲突点名双方/不同模式不误报 + owner.mode 必须等于当前模式（modeLifecycle 也不绕过）+ Routed<T> 不可伪造且 payload 零拷贝 + 四态统计正反读数；M1–M14 变异红线
-    test_control_registry.cppm  # 控制器清单与元数据（rlbase，纯 CPU 零设备）：六条当前控制器全部在册（含 native.follow_camera）且 order 严格升序 / 域分类（physics 演示与遗留 F-G-R 在 Legacy、play_demo 在 Field、跟随相机与相机/编辑器工具在 Native，前两者的正式模式分别是 Playtest / Editor）/ Legacy 不进正式模式查询 / 默认表校验零问题（同一校验器对坏表必须出声）/ 合成坏表九种形态逐项点名（空 id、重复 id、Legacy 带模式、Legacy 缺 reason、非 Legacy 缺模式、非 Legacy 缺 consumer、Lua 缺 script、Native 带 script、modes 重复）；V1–V15 变异红线
-    test_mode_stack.cppm        # 模式栈骨架（rlbase，纯 CPU 零设备）：Editor 唯一底层且不能弹、回编辑器幂等 / Start-Stop-Return 与重复压栈、非法命令 / Continue 只是数据、激活被拒且不静默当 Paused / 外壳生命周期请求形状（Shell 来源、ModeLifecycle 目标、editor.shell owner、Single 不可丢弃、通道互异）/ 试玩下 Shell 生命周期 Accept 而普通来源（owner 不匹配或同模式）仍被拒、Shell 非生命周期被拒、未标 modeLifecycle 被拒 / 外壳命令可用性（Start 需要已装载 play 控制器、拒绝码、退出试玩标记）与模式谓词；S-M1–S-M14 变异红线
+    test_control_dispatch.cppm  # 控制裁决内核（kdxbase，纯 CPU 零设备）：模式门（试玩 Refuse 编辑器写控制且非 Drop / 生命周期命令放行 / 编辑器不激活试玩控制器）+ 来源权威（编辑器控制压 SDL3 相机连续量 Drop、无占用反向 Accept、ImGui > wx、试玩游戏设计 > ImGui）+ 域内重要度与跨域不比较 + coalesceKey 同帧最新 revision 与跨帧重置 + 命令/边沿只 Refuse 绝不 Drop + owner 冲突点名双方/不同模式不误报 + owner.mode 必须等于当前模式（modeLifecycle 也不绕过）+ Routed<T> 不可伪造且 payload 零拷贝 + 四态统计正反读数；M1–M14 变异红线
+    test_control_registry.cppm  # 控制器清单与元数据（kdxbase，纯 CPU 零设备）：六条当前控制器全部在册（含 native.follow_camera）且 order 严格升序 / 域分类（physics 演示与遗留 F-G-R 在 Legacy、play_demo 在 Field、跟随相机与相机/编辑器工具在 Native，前两者的正式模式分别是 Playtest / Editor）/ Legacy 不进正式模式查询 / 默认表校验零问题（同一校验器对坏表必须出声）/ 合成坏表九种形态逐项点名（空 id、重复 id、Legacy 带模式、Legacy 缺 reason、非 Legacy 缺模式、非 Legacy 缺 consumer、Lua 缺 script、Native 带 script、modes 重复）；V1–V15 变异红线
+    test_mode_stack.cppm        # 模式栈骨架（kdxbase，纯 CPU 零设备）：Editor 唯一底层且不能弹、回编辑器幂等 / Start-Stop-Return 与重复压栈、非法命令 / Continue 只是数据、激活被拒且不静默当 Paused / 外壳生命周期请求形状（Shell 来源、ModeLifecycle 目标、editor.shell owner、Single 不可丢弃、通道互异）/ 试玩下 Shell 生命周期 Accept 而普通来源（owner 不匹配或同模式）仍被拒、Shell 非生命周期被拒、未标 modeLifecycle 被拒 / 外壳命令可用性（Start 需要已装载 play 控制器、拒绝码、退出试玩标记）与模式谓词；S-M1–S-M14 变异红线
     test_camera_follow.cppm     # 相机动作消费纯函数 + 跟随姿态：目标 A→B 收敛 / 无输入与 invalid 逐位不动 / 60Hz vs 120Hz <1mm / 硬跟随与退化点不出 NaN / fps 平移与 zoom 半径闭式 / registry 夹具只装 Camera+Actions+Follow / 固定高度 rig（高度差与水平半径守恒、rotate 开关不抢键、坏目标与坏 rig 逐位不动、pitch 偏移） / 控制收敛（真实 dispatcher：模式门 Refuse + 重要度 Drop 带原因） / camera.lua follow 段解析正反；M1–M16 变异红线
     test_camera.cppm            # 相机数学
     test_camera_absolute_domain.cppm  # 债-151 的守卫：绝对层量不许先收窄成 float32 再相减（一族四处）
@@ -209,9 +209,9 @@ set(RGL_TEST_SOURCES
     test_render_graph_commit.cppm  # S5b-2：commit 写者契约（fake sink 的成功/拒绝/无 sink/常驻门先于写者/混合队列/取消/幂等/A→B→A）；按职责从 editor 用例拆出（事务时序 vs 队列副作用），原文件已贴 500 行护栏
     test_render_graph_params.cppm  # S5 最后一刀：参数面（hot-only / 图提交 / 无操作三分类，效果门与实现门，节点新激活全量同步）；fake sink 纯 CPU
     test_scene_param_mirror.cppm   # S5 最后一刀：hot 参数镜像表（目录全覆盖 + 非默认逐字段读回 + 未知参数响亮拒绝）；拆自参数面用例的判据 = 输入输出对象不同（ctx 字段 vs service 事务）
-    test_editor_ticket.cppm     # 跨所有权边界票据通道（rleditor: game/editor，纯 CPU）：TicketChannel 恰好一次 / 严格 FIFO / 容量 8 满即拒 / 退场取消 / 二次 poll 空 / 跨线程 submit+poll 同 API / 非 owner drain 守卫 / 性能汇总只读 FramePerfTracker 唯一口径（含 1% low 与拒绝面）/ F1 机位回执保留 fps 假想 target 口径；T-M1–T-M7 变异红线
-    test_param_bridge.cppm      # 参数面板值通道（rleditor: game/editor，纯 CPU）：六类 ParamPage → 纯值快照 / 写回按 page+label+kind 精确匹配并夹范围 / 写请求同 key 合并与容量拒绝 / 快照 revision 单调 + 双线程读写不撕裂；B-M1–B-M5 变异红线
-    test_param_pages.cppm       # 参数页可见性（rlframe，纯 CPU）：水面仅在 WaterTuning.enabled=true 出现且控件写回真实参数 / 无灯光无材质无选中不留空页 / “选中”页只在有选中实体时出现，选中变化只触发一次 selectOnPick、取消选中后重置可再弹；P-M1–P-M3 变异红线
+    test_editor_ticket.cppm     # 跨所有权边界票据通道（kdxeditor: game/editor，纯 CPU）：TicketChannel 恰好一次 / 严格 FIFO / 容量 8 满即拒 / 退场取消 / 二次 poll 空 / 跨线程 submit+poll 同 API / 非 owner drain 守卫 / 性能汇总只读 FramePerfTracker 唯一口径（含 1% low 与拒绝面）/ F1 机位回执保留 fps 假想 target 口径；T-M1–T-M7 变异红线
+    test_param_bridge.cppm      # 参数面板值通道（kdxeditor: game/editor，纯 CPU）：六类 ParamPage → 纯值快照 / 写回按 page+label+kind 精确匹配并夹范围 / 写请求同 key 合并与容量拒绝 / 快照 revision 单调 + 双线程读写不撕裂；B-M1–B-M5 变异红线
+    test_param_pages.cppm       # 参数页可见性（kdxframe，纯 CPU）：水面仅在 WaterTuning.enabled=true 出现且控件写回真实参数 / 无灯光无材质无选中不留空页 / “选中”页只在有选中实体时出现，选中变化只触发一次 selectOnPick、取消选中后重置可再弹；P-M1–P-M3 变异红线
     test_render_graph_concurrency.cppm  # S5b-3：整份状态 + 单所有者跨线程读（T1 版本自洽 / T2 跨类型 FIFO / T3 owner 守卫 / T4 并发压力 / T5 停机终态 / submitState 校验 / overrides 随操作走）；失效形态 = 读回复混版与 ticket 悬挂，独立成文件
     test_render_graph_feature_compiler.cppm  # S1 特性契约：plan/ops 与旧装饰器逐字段等价（velocity / velocity_skinned / contact_shadow / point_shadows）+ adoptFeature/adoptIntentSlot 拒绝面 + 每种 edit op 的校验
     test_render_graph_order.cppm  # 长程计划 §4 P2-c / §7 T7b2a：目录次序（`RgImplementationDesc::after`）的**行为矩阵**——链上各对前驱/后继（含 P1-E1 的水面链尾）按两种顺序落图（装配序成且位置稳定 / 错序 `orderConflict` 且不动图）+ 组 1 的申报面独立见证 + 组 3 的自敏感变异（删一条 after/before 边 ⟹ 错序放行、坏图 compile 照样过）。旧护栏 `decoration_order_predicate_checks` 退役后，**次序**这一半由本文件承担（入口那一半 = checks 的 `production_decorator_checks`，docs/风格检查规则.md §15）
@@ -259,10 +259,10 @@ set(RGL_TEST_SOURCES
     test_camera_frame_dolly.cppm # 帧驱动相机**推拉**闭式 + system 推进（门 frame_dolly 判据本体：position/target
                                  # 同步平移不改朝向、与 frame_yaw 共用一枚帧号、外部写机位 = 天然新基准；
                                  # imgqa rtgi-motion 推拉档的 G1/G3 反推进就建立在这四条性质上）
-    test_camera_rpc.cppm        # 相机姿态编码唯一一份（rgl/base/camera_rpc.cppm 的 rpcCameraPoseJson）：字段集恰等七枚 / 角度弧度→度换算+反例 / trackball·fps 两档 mode / 绝对层 position·target 保 double（16777217 不被 float 收窄）；M1–M4 变异红线见文件头
+    test_camera_rpc.cppm        # 相机姿态编码唯一一份（kdx/base/camera_rpc.cppm 的 rpcCameraPoseJson）：字段集恰等七枚 / 角度弧度→度换算+反例 / trackball·fps 两档 mode / 绝对层 position·target 保 double（16777217 不被 float 收窄）；M1–M4 变异红线见文件头
     test_burst_protocol.cppm     # /shotburst 协议判据：形状六反向 + 绝对帧号锚点三态（债-89，跨进程逐帧复现的地基）
     test_rpc_contract.cppm       # RPC 路由单源生成物内部契约：唯一性 + 查表可逆 + 回包逐条同序（批 1）
-    test_rpc_host.cppm           # RPC 宿主支持库（rlrpc_host，不属于引擎七层）+ 假插件真 dlopen：插件缺失/ABI 握手五种失败、请求入队→poll 兑现、超时 504、停机 503 结算、RpcRouter 的 /quit 无场景可用与 provider 注销后 503；R1–R6 变异红线
+    test_rpc_host.cppm           # RPC 宿主支持库（kdxrpc_host，不属于引擎七层）+ 假插件真 dlopen：插件缺失/ABI 握手五种失败、请求入队→poll 兑现、超时 504、停机 503 结算、RpcRouter 的 /quit 无场景可用与 provider 注销后 503；R1–R6 变异红线
     test_rpc_capabilities.cppm   # 能力观测批 1：/state.capabilities 拼装——内容只吃编译图（脏窗口判据 ①）
                                  # + rtBuilt 两半边（恒 true 判据 ②）+ 门关无 ssr_*（判据 ③）+ kind 矩阵 + 空图退化
     test_debug_rpc_decorate.cppm # 能力观测批 4：/decorate 探针分类（决策顺序 + 词表覆盖双向 = 变异④的常驻判据）+ 快照差异四半边 + 回包条件性
@@ -295,10 +295,10 @@ set(RGL_TEST_SOURCES
     test_gltf_visibility.cppm    # P1 节点 extras 可见性元数据：two_story 风格全量映射（hide_group/kind/hideable/cutaway_default_hidden/inward_normal/light_persists）+ 缺 extras/非对象 extras 全默认 + 字段坏类型逐个回落（合法邻居仍生效）+ 同 mesh 多 node 只取首个
     test_scene_visibility.cppm  # P3 主相机剖视/可见性纯函数：总开关/自动规则（default hidden + -0.2 近墙阈值）/不可隐藏组拒绝/手动追加/collectHideableGroups 去重保序 + MeshAsset.visibility 载体往返 + collectShadowCasters 通道分离
     test_animation_asset.cppm    # 骨骼动画 A 批：补法线面积加权阳性锚 + 反向（展开后累加必红）/ Fox 真实资产 24 joints·3 clips·1728 顶点权重和 65535 / LFS 指针检测 / 纯函数与 GLB 结构畸形反向用例
-    test_animation_state.cppm   # P3-play 逐实例动画状态的**时间数学**（rlbase，零设备）：sampleTime 两条臂（loop=false 夹到末帧 / loop=true 与 wrapTime 逐位同）+ duration<=0 兜底 + instanceFrameTime 步号差在整数域算（1e7 量级步号）+ 回退按 0 + animationFinished 只在一次性片段为真；M1–M6 变异红线（回卷/夹取互换、删零时长兜底、先转 float 再相减、去 !loop 守卫）
-    test_mesh_play_rules.cppm  # P3-play 试玩**格子规则查询层**（rlgame，零设备）：越界/层号/标志/派生列的安全默认值 + 通行三判据（Walkable 必要位 / Blocked 一票否决 / placement==kNoPlacement 挡 footprint）+ canStep 同层正交与跨层 link 正反 + 斜走/跳格/原地一律拒 + 格心与摆放中心闭式坐标 + yaw 90 足迹交换；M1–M6 变异红线。🔴 不测玩法状态机（那住 rgl/data/scripts/play_demo.lua，判据 = test_play_script.cppm）
-    test_play_script.cppm  # P3-play 试玩控制器**宿主**（rlgame，零设备）：真宿主跑真 play_demo.lua —— 装载/入口表/严格全局（缺 on_frame、未声明全局各点名）、on_start 把主角放到出生格并定 idle/base、按住前进 2 格后停在宝箱 footprint 前（脚本删 can_step 即红）、E 在射程内 toggle 与射程外不触发（脚本删射程判定即红）、缺组件/缺 SceneAnimation 的失败半边、FFI 契约清单 17 条名字+arity+has_context 与脚本调用点对账、reset 三例（真脚本回到 on_start 起点、换新 State 且帧号归零、on_start 失败保留旧 State）；M1–M8 变异红线
-    test_entity_script.cppm  # P3 每实体脚本**宿主**（rlgame，零设备）：真宿主读临时目录里的真 .lua 文件 —— 同一脚本两条绑定共享一台 State（on_start 每绑定一次、per-id 状态分开、跨 id 计数连续）、入口表只认 on_start/on_interact（至少一个；`return {}`/缺文件/语法错/严格全局逐条点名）、on_interact 运行期错误返回 false 而同一 State 其他绑定仍可用、on_start 失败把共享脚本标 inactive、self_* 读写绑定实体（AnimationState 的 clip/loop/startStep=ctx 步号）与无实体时回落摆放中心、cell 查询转发整图、request_portal 提交 SceneActivationMailbox（目标场景/spawn 三字段）与失败半边（无 mailbox / 无此 portal）、未知 id/重复 load 点名、契约清单 18 条名字+arity+has_context；M1–M8 变异红线
+    test_animation_state.cppm   # P3-play 逐实例动画状态的**时间数学**（kdxbase，零设备）：sampleTime 两条臂（loop=false 夹到末帧 / loop=true 与 wrapTime 逐位同）+ duration<=0 兜底 + instanceFrameTime 步号差在整数域算（1e7 量级步号）+ 回退按 0 + animationFinished 只在一次性片段为真；M1–M6 变异红线（回卷/夹取互换、删零时长兜底、先转 float 再相减、去 !loop 守卫）
+    test_mesh_play_rules.cppm  # P3-play 试玩**格子规则查询层**（kdxgame，零设备）：越界/层号/标志/派生列的安全默认值 + 通行三判据（Walkable 必要位 / Blocked 一票否决 / placement==kNoPlacement 挡 footprint）+ canStep 同层正交与跨层 link 正反 + 斜走/跳格/原地一律拒 + 格心与摆放中心闭式坐标 + yaw 90 足迹交换；M1–M6 变异红线。🔴 不测玩法状态机（那住 kdx/data/scripts/play_demo.lua，判据 = test_play_script.cppm）
+    test_play_script.cppm  # P3-play 试玩控制器**宿主**（kdxgame，零设备）：真宿主跑真 play_demo.lua —— 装载/入口表/严格全局（缺 on_frame、未声明全局各点名）、on_start 把主角放到出生格并定 idle/base、按住前进 2 格后停在宝箱 footprint 前（脚本删 can_step 即红）、E 在射程内 toggle 与射程外不触发（脚本删射程判定即红）、缺组件/缺 SceneAnimation 的失败半边、FFI 契约清单 17 条名字+arity+has_context 与脚本调用点对账、reset 三例（真脚本回到 on_start 起点、换新 State 且帧号归零、on_start 失败保留旧 State）；M1–M8 变异红线
+    test_entity_script.cppm  # P3 每实体脚本**宿主**（kdxgame，零设备）：真宿主读临时目录里的真 .lua 文件 —— 同一脚本两条绑定共享一台 State（on_start 每绑定一次、per-id 状态分开、跨 id 计数连续）、入口表只认 on_start/on_interact（至少一个；`return {}`/缺文件/语法错/严格全局逐条点名）、on_interact 运行期错误返回 false 而同一 State 其他绑定仍可用、on_start 失败把共享脚本标 inactive、self_* 读写绑定实体（AnimationState 的 clip/loop/startStep=ctx 步号）与无实体时回落摆放中心、cell 查询转发整图、request_portal 提交 SceneActivationMailbox（目标场景/spawn 三字段）与失败半边（无 mailbox / 无此 portal）、未知 id/重复 load 点名、契约清单 18 条名字+arity+has_context；M1–M8 变异红线
     test_animation_eval.cppm     # 骨骼动画 B 批前置：clip 采样 → 调色板纯函数闭式判据（绑定姿态严格单位/单关节 90°/父链/关键帧/slerp 短弧/循环/CUBICSPLINE/确定性/畸形点名）
     test_meshlet_asset.cppm      # ★0-b1 meshlet 产物读取侧：合成缓冲正向 + 21 条反向（错误串两两不同 = 可归因）
     test_meshlet_cull.cppm       # ★0.5-a CPU 参考簇剔除器：六面逐条归因 + 保守判据 + 半径缩放上界 + 三角合计
@@ -310,8 +310,8 @@ set(RGL_TEST_SOURCES
     test_shadow_proxy_emit.cppm   # N10 P3 钉段 draw 的采集与发射：c0 恒一条 + c1..c3 两条 / push 独立块指针身份 / texel 门两态 / collect 宿主嵌套三态 / 门关与空表形状相等
     test_device_fault.cppm       # GPU fault 诊断通路的纯函数面：后端优先级真值表 / 枚举翻译两两不同 / 地址区间 spec 闭式 / 空报告与查询失败两条出口可分 / EXT 两段式容量决策
     test_shutdown_ledger.cppm      # 诊断账注册表：幂等（两条路只结算一次）/ 顺序=登记顺序 / 空表不印 / 置位先于调用
-    test_frame_hooks.cppm       # 物理模块化第 2 段（被测 = rgl/base/frame_hooks.cppm，**纯 CPU** 零设备）：🔴 四种槽组合各钉**一条完整相位序列**（逐项比较，不是查"包含"——查包含挡不住把 postCamera 挪到 camera 之前，而那一改正是本文件存在的理由）/ 承重要求另写成不等式 preCamera < camera < postCamera（物理输入必须在相机前：cameraSystem 消费即清空 InputEvents；物理步进必须在相机后：投球方向吃本帧相机）/ 反向半边两条（只给 pre 时 postCamera 一次都不许出现，反之亦然）/ camera 与五枚必选相在四种组合里各恰好一次 / 槽可用性（未填 与 填了但 fn 为空 两种都判"没活"——ecs_impl 调的就是这份判据）/ ensureFrameHooks 幂等（同 registry 两次同地址 + 第二次不覆盖已填的槽 + 取前回读 ctx 里没有 FrameHooks 作阳性锚点自证）/ 两个 registry 各自一份容器
-    test_config_reload_hook.cppm  # 帧边界挂点组合追加（被测 = rgl/frame/ecs.cppm appendConfigReloadHook）：装配序=执行序 ABC / 空动作不建钩子 / 已有空钩子时补进去不崩 / 不去重 / 两 registry 隔离；实测 bug = wireHotReload 末尾 ctx().emplace 走 try_emplace，后挂的文件热重载被静默丢弃（日志仍喊“已启动”）。M1 改回 emplace → ABC 变 A；M2 换 prev/next 序 → CBA；M3 删空动作早退 → 空 registry 建钩子；M4 对空 prev 调用 → bad_function_call；M5 去重 → 两次变一次
+    test_frame_hooks.cppm       # 物理模块化第 2 段（被测 = kdx/base/frame_hooks.cppm，**纯 CPU** 零设备）：🔴 四种槽组合各钉**一条完整相位序列**（逐项比较，不是查"包含"——查包含挡不住把 postCamera 挪到 camera 之前，而那一改正是本文件存在的理由）/ 承重要求另写成不等式 preCamera < camera < postCamera（物理输入必须在相机前：cameraSystem 消费即清空 InputEvents；物理步进必须在相机后：投球方向吃本帧相机）/ 反向半边两条（只给 pre 时 postCamera 一次都不许出现，反之亦然）/ camera 与五枚必选相在四种组合里各恰好一次 / 槽可用性（未填 与 填了但 fn 为空 两种都判"没活"——ecs_impl 调的就是这份判据）/ ensureFrameHooks 幂等（同 registry 两次同地址 + 第二次不覆盖已填的槽 + 取前回读 ctx 里没有 FrameHooks 作阳性锚点自证）/ 两个 registry 各自一份容器
+    test_config_reload_hook.cppm  # 帧边界挂点组合追加（被测 = kdx/frame/ecs.cppm appendConfigReloadHook）：装配序=执行序 ABC / 空动作不建钩子 / 已有空钩子时补进去不崩 / 不去重 / 两 registry 隔离；实测 bug = wireHotReload 末尾 ctx().emplace 走 try_emplace，后挂的文件热重载被静默丢弃（日志仍喊“已启动”）。M1 改回 emplace → ABC 变 A；M2 换 prev/next 序 → CBA；M3 删空动作早退 → 空 registry 建钩子；M4 对空 prev 调用 → bad_function_call；M5 去重 → 两次变一次
     test_heap_slot_audit.cppm   # 债-140 第三击①：描述符堆槽内容对账（恒等 / 清零 / 快照本身是零 / 陈旧地址 / 长度不符 五种现场两两可分）+ 第四击Ⓐ：烘入 mapping 对账（六种现场两两可分）
     test_mdi_rows.cppm           # ★M-0（§19.3）MDI 行表构建器：行序=候选序 + 前 12B 对账 Vk 结构 + stride 合法性 + 四条不变量反向用例（错误串两两不同）+ 配置键探针
                                  # + ★M-1a（§19.5）尺寸/偏移算术：🔴 argsOffset 与 rowBase 同源 + 07089/07090 合一闭式边界 + 容量少 1 字节必红
@@ -384,52 +384,52 @@ set(RGL_TEST_SOURCES
                                       # —— 调色板前 9 色互异（免费强判据载体）+ miss 黑 + 取模确定性；距离灰度单调
                                       # —— analyzeProbeHits 合成场景（直方图/dominant 同计数取小/越界/planeMatch/中心越界防御）
     test_rtgi_l1_normals.cppm      # RTGI L1 共享 10 法向（**纯 CPU**，零设备）：形状/单位长度/前 6 条 ±轴逐位/后 4 条四面体 + 1/√3 字面量与运行时 1.0/std::sqrt(3.0) 的逐位对账（引擎 g_normals 与工具行序契约的数值唯一出处）
-    test_rt_gt_probe.cppm          # GT 同探针 direct（**纯 CPU**，零设备）：RGLGTP1 32B 头逐字节对账（floatsPerPair=6/payloadBytes=对数×24）/ 长度不符=空表不截断 / 非有限·负值·全零计数 / 总 E = E_sky+E_bounce 口径
+    test_rt_gt_probe.cppm          # GT 同探针 direct（**纯 CPU**，零设备）：KDXGTP1 32B 头逐字节对账（floatsPerPair=6/payloadBytes=对数×24）/ 长度不符=空表不截断 / 非有限·负值·全零计数 / 总 E = E_sky+E_bounce 口径
     test_mdi_drawindex.cppm          # gpu 套件 MDI 门：DrawIndex 语义 × stride16 × 零计数不跳号（docs/mdi_plan.md §6）
     test_mdi_task_probe.cppm         # gpu 套件 ★M-2 task 路机制探针：DrawIndex 只在 task 入口 + payload 通路自证 + 守卫 mesh 毒化检测器（docs/mdi_plan.md §19.12）
     test_meshlet_geometry.cppm       # gpu 套件 ★1-a0：簇产物 4 段 GPU 上传的设备级逐字节回读校验
     test_meshlet_shadow_args.cppm    # gpu 套件 ★M-1a（§19.5）：MDI 行表 GPU 载体的**设备侧往返** + 🔴 argsOffset↔rowBase 同源的自证回路（一次真 MDI 展开 + 孔洞行阳性对照）
     test_descriptor_heap_ubo.cppm    # gpu 套件能力 spike：resource heap 能否放 eUniformBuffer 并被 ConstantBuffer<T> 读（+ binding→槽机制证伪）；dheap 4/5 = StructuredBuffer 元素 stride 8/44 设备端往返（R3 撤销条件第 2 条）
     test_render_target_cache.cppm    # gpu 套件 RT 缓存多描述符：跨重建槽复用（EVSSM 矩图迁入的结构性收益）+ 逐项独立领号 + 预发号不重复领 + 规格漂移报错不动已有附件
-    test_render_graph_lifetime.cppm  # 长程计划 §P4a（只分析）：生产装配（仓库 configs）下逐附件生命周期/首末 pass/读写者/字节估算 + 结构排除面 + 可别名分组（保守=同格式同尺寸 / 上限=同尺寸同 bpp）与理想/贪心上界；完整表经 RGL_RG_LIFETIME_OUT 落盘，日常只跑不变量
+    test_render_graph_lifetime.cppm  # 长程计划 §P4a（只分析）：生产装配（仓库 configs）下逐附件生命周期/首末 pass/读写者/字节估算 + 结构排除面 + 可别名分组（保守=同格式同尺寸 / 上限=同尺寸同 bpp）与理想/贪心上界；完整表经 KDX_RG_LIFETIME_OUT 落盘，日常只跑不变量
 )
 
-# ── 测试归属完整性闸门（与 rgl/CMakeLists.txt 的引擎模块闸门同款理由）────────────
+# ── 测试归属完整性闸门（与 kdx/CMakeLists.txt 的引擎模块闸门同款理由）────────────
 # 磁盘上每个 `test_*.cppm` 必须**恰好登记一次**。漏登记**不会有人红**：那个文件只是不再
 # 编译，而 "663 passed" 与 "680 passed" 在门禁眼里一样绿 —— 少了东西同样让判据失效而
 # 不出声。2026-10-20 实测踩到（债-140 第四击批）：一次批量编辑把已存在的条目整行吞掉
 #（替换而非追加），configure 与 `just gates` 四道全绿，17 条用例静默消失，
 # 直到对比测试总数才发现。反向（清单有、磁盘无）CMake 自己会报 "Cannot find source
 # file"，不必重复。
-file(GLOB RGL_TEST_FILES_ON_DISK CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/test_*.cppm")
-# 非用例 TU：支撑模块挂 rgl_test_support（见下方 target_sources），不进 RGL_TEST_SOURCES
-set(RGL_TEST_NON_CASE_FILES test_support.cppm)
-set(RGL_TEST_REGISTERED_ABS "")
-# 🔴 `IN LISTS` 后面接的是**变量名**而不是值：写成 ${RGL_TEST_NON_CASE_FILES} 会去找一个
+file(GLOB KDX_TEST_FILES_ON_DISK CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/test_*.cppm")
+# 非用例 TU：支撑模块挂 kdx_test_support（见下方 target_sources），不进 KDX_TEST_SOURCES
+set(KDX_TEST_NON_CASE_FILES test_support.cppm)
+set(KDX_TEST_REGISTERED_ABS "")
+# 🔴 `IN LISTS` 后面接的是**变量名**而不是值：写成 ${KDX_TEST_NON_CASE_FILES} 会去找一个
 # 名叫 `test_support.cppm` 的变量（恒空）⟹ 闸门反过来误报（本批实测踩过）。
-foreach(_t IN LISTS RGL_TEST_SOURCES RGL_TEST_NON_CASE_FILES)
-    list(APPEND RGL_TEST_REGISTERED_ABS "${CMAKE_CURRENT_SOURCE_DIR}/${_t}")
+foreach(_t IN LISTS KDX_TEST_SOURCES KDX_TEST_NON_CASE_FILES)
+    list(APPEND KDX_TEST_REGISTERED_ABS "${CMAKE_CURRENT_SOURCE_DIR}/${_t}")
 endforeach()
 set(_test_unregistered "")
-foreach(_f IN LISTS RGL_TEST_FILES_ON_DISK)
-    if(NOT _f IN_LIST RGL_TEST_REGISTERED_ABS)
+foreach(_f IN LISTS KDX_TEST_FILES_ON_DISK)
+    if(NOT _f IN_LIST KDX_TEST_REGISTERED_ABS)
         list(APPEND _test_unregistered "${_f}")
     endif()
 endforeach()
 if(_test_unregistered)
     string(REPLACE ";" "\n    " _test_pretty "${_test_unregistered}")
     message(FATAL_ERROR
-        "以下测试 TU 未登记进 tests/CMakeLists.txt 的 RGL_TEST_SOURCES：\n    ${_test_pretty}\n"
+        "以下测试 TU 未登记进 tests/CMakeLists.txt 的 KDX_TEST_SOURCES：\n    ${_test_pretty}\n"
         "它现在**根本不编译**，而 `just test` 依旧全绿 —— 用例数会静默变少。"
         "加进去时顺手写一行「测什么」的说明（本清单每条都带）。")
 endif()
 
 
 # ─── 11.3-1b 探针 SPIR-V（izb_spike mesh/frag，测试专用不入引擎 SPV 面）──────
-# 复用 cmake/RglSlang.cmake（SLANG_FLAGS 唯一声明点，勿在此内联 flag）；本目录
+# 复用 cmake/KdxSlang.cmake（SLANG_FLAGS 唯一声明点，勿在此内联 flag）；本目录
 # include 后 GEN_DIR = build/tests/generated_shaders，与引擎产物分目录。
-# 产物经 target_sources 挂进 rgl_tests 依赖（与 rgl 可执行挂 SPV 同款做法）。
-include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/RglSlang.cmake)
+# 产物经 target_sources 挂进 kdx_tests 依赖（与 kdx 可执行挂 SPV 同款做法）。
+include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/KdxSlang.cmake)
 compile_slang("${CMAKE_CURRENT_SOURCE_DIR}/shaders/izb_spike.mesh.slang" IZB_SPIKE_MESH_SPV)
 compile_slang("${CMAKE_CURRENT_SOURCE_DIR}/shaders/izb_spike.frag.slang" IZB_SPIKE_FRAG_SPV)
 # 11.3-1c：IZB 创建 + priming compute（grid-of-lists spike）
@@ -469,50 +469,50 @@ compile_slang("${CMAKE_CURRENT_SOURCE_DIR}/shaders/dheap_ubo_wrong.comp.slang" D
 compile_slang("${CMAKE_CURRENT_SOURCE_DIR}/shaders/dheap_stride.comp.slang" DHEAP_STRIDE_COMP_SPV)
 compile_slang("${CMAKE_CURRENT_SOURCE_DIR}/shaders/dheap_stride_wrong.comp.slang" DHEAP_STRIDE_WRONG_COMP_SPV)
 # ReSTIR GI 代数探针（tests/test_restir_gi_algebra.cppm）：测试 shader `import restir_gi;`
-# 用的是**引擎真模块**（rgl/shaders/restir_gi.slang），故走 compile_slang_imports 多给一条
+# 用的是**引擎真模块**（kdx/shaders/restir_gi.slang），故走 compile_slang_imports 多给一条
 # `-I`；dep 显式列 restir_gi.slang 与 rtgi_units.slang，改任一份必须重编测试 SPV（否则拿到
 # 过期代数，红/绿都无意义 —— rtgi_units 是 op14 那条测度口径判据的依赖）。
 compile_slang_imports("${CMAKE_CURRENT_SOURCE_DIR}/shaders/restir_gi_algebra.comp.slang"
-    RESTIR_GI_ALGEBRA_SPV "${CMAKE_SOURCE_DIR}/rgl/shaders"
-    "${CMAKE_SOURCE_DIR}/rgl/shaders/restir_gi.slang"
-    "${CMAKE_SOURCE_DIR}/rgl/shaders/rtgi_units.slang"
-    "${CMAKE_SOURCE_DIR}/rgl/shaders/rtgi_denoise_shape.slang"
-    "${CMAKE_SOURCE_DIR}/rgl/shaders/rtgi_signal_grid.slang"
-    "${CMAKE_SOURCE_DIR}/rgl/shaders/rtgi_di_light.slang"
-    "${CMAKE_SOURCE_DIR}/rgl/shaders/rtgi_di_reservoir.slang"
-    "${CMAKE_SOURCE_DIR}/rgl/shaders/point_light_model.slang")
+    RESTIR_GI_ALGEBRA_SPV "${CMAKE_SOURCE_DIR}/kdx/shaders"
+    "${CMAKE_SOURCE_DIR}/kdx/shaders/restir_gi.slang"
+    "${CMAKE_SOURCE_DIR}/kdx/shaders/rtgi_units.slang"
+    "${CMAKE_SOURCE_DIR}/kdx/shaders/rtgi_denoise_shape.slang"
+    "${CMAKE_SOURCE_DIR}/kdx/shaders/rtgi_signal_grid.slang"
+    "${CMAKE_SOURCE_DIR}/kdx/shaders/rtgi_di_light.slang"
+    "${CMAKE_SOURCE_DIR}/kdx/shaders/rtgi_di_reservoir.slang"
+    "${CMAKE_SOURCE_DIR}/kdx/shaders/point_light_model.slang")
 
 # 重投影纯数学探针（tests/test_temporal_reprojection.cppm）：测试 shader import 引擎真模块
 # `temporal_reprojection.slang`。它不 import scene（零 binding），所以这里只列它自己一条 dep：
 # 改 helper 必须重编本探针 SPV，否则对拍的是过期数学，红/绿都无意义。
 compile_slang_imports("${CMAKE_CURRENT_SOURCE_DIR}/shaders/temporal_reprojection.comp.slang"
-    TEMPORAL_REPROJECTION_COMP_SPV "${CMAKE_SOURCE_DIR}/rgl/shaders"
-    "${CMAKE_SOURCE_DIR}/rgl/shaders/temporal_reprojection.slang")
+    TEMPORAL_REPROJECTION_COMP_SPV "${CMAKE_SOURCE_DIR}/kdx/shaders"
+    "${CMAKE_SOURCE_DIR}/kdx/shaders/temporal_reprojection.slang")
 
 # 材质光瓣分账探针（tests/test_material_lobes.cppm）：测试 shader import 引擎真模块
 # `material_lobes.slang`（零 binding、不 import scene）⟹ 只列它自己一条 dep：改契约必须重编
 # 本探针 SPV，否则对拍的是过期公式，红/绿都无意义。
 compile_slang_imports("${CMAKE_CURRENT_SOURCE_DIR}/shaders/material_lobes.comp.slang"
-    MATERIAL_LOBES_COMP_SPV "${CMAKE_SOURCE_DIR}/rgl/shaders"
-    "${CMAKE_SOURCE_DIR}/rgl/shaders/material_lobes.slang")
+    MATERIAL_LOBES_COMP_SPV "${CMAKE_SOURCE_DIR}/kdx/shaders"
+    "${CMAKE_SOURCE_DIR}/kdx/shaders/material_lobes.slang")
 
 # 场景辐亮度场契约探针（tests/test_scene_radiance_field.cppm）：测试 shader import 引擎真模块
 # `scene_radiance_field.slang`（零 binding、零 import）⟹ 只列它自己一条 dep：改契约必须重编
 # 本探针 SPV，否则对拍的是过期数学，红/绿都无意义。
 compile_slang_imports("${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_radiance_field.comp.slang"
-    SCENE_RADIANCE_FIELD_COMP_SPV "${CMAKE_SOURCE_DIR}/rgl/shaders"
-    "${CMAKE_SOURCE_DIR}/rgl/shaders/scene_radiance_field.slang")
+    SCENE_RADIANCE_FIELD_COMP_SPV "${CMAKE_SOURCE_DIR}/kdx/shaders"
+    "${CMAKE_SOURCE_DIR}/kdx/shaders/scene_radiance_field.slang")
 compile_slang_imports("${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_radiance_field_math.comp.slang"
-    SCENE_RADIANCE_FIELD_MATH_COMP_SPV "${CMAKE_SOURCE_DIR}/rgl/shaders"
-    "${CMAKE_SOURCE_DIR}/rgl/shaders/scene_radiance_field.slang")
+    SCENE_RADIANCE_FIELD_MATH_COMP_SPV "${CMAKE_SOURCE_DIR}/kdx/shaders"
+    "${CMAKE_SOURCE_DIR}/kdx/shaders/scene_radiance_field.slang")
 # C2c-0 TextureCubeArray 可行性探针（tests/test_specular_cube_array.cppm）：
 # 写侧逐一 mip 的 RWTexture2DArray storage 视图（不 import）；读侧 import 引擎真模块
 # scene_radiance_field.slang 用新纯函数生成方向并以 TextureCubeArray 采样（同图）。
 compile_slang("${CMAKE_CURRENT_SOURCE_DIR}/shaders/specular_cube_write.comp.slang"
     SPECULAR_CUBE_WRITE_COMP_SPV)
 compile_slang_imports("${CMAKE_CURRENT_SOURCE_DIR}/shaders/specular_cube_sample.comp.slang"
-    SPECULAR_CUBE_SAMPLE_COMP_SPV "${CMAKE_SOURCE_DIR}/rgl/shaders"
-    "${CMAKE_SOURCE_DIR}/rgl/shaders/scene_radiance_field.slang")
+    SPECULAR_CUBE_SAMPLE_COMP_SPV "${CMAKE_SOURCE_DIR}/kdx/shaders"
+    "${CMAKE_SOURCE_DIR}/kdx/shaders/scene_radiance_field.slang")
 compile_slang("${CMAKE_CURRENT_SOURCE_DIR}/shaders/specular_atlas_fill.comp.slang"
     SPECULAR_ATLAS_FILL_COMP_SPV)
 
@@ -521,32 +521,32 @@ compile_slang("${CMAKE_CURRENT_SOURCE_DIR}/shaders/specular_atlas_fill.comp.slan
 # 元模式「验证工具自己错」——属性测试用真随机时，失败无法重跑，"上次跑过"也不等于
 # "这次验的是同一组输入"。固定种子 LCG 让失败可重放。
 # 单独成模块而非 .hpp：测试代码与项目同走 C++20 modules 工具链（AGENTS.md 模块优先）。
-add_library(rgl_test_support STATIC)
-target_sources(rgl_test_support PUBLIC
+add_library(kdx_test_support STATIC)
+target_sources(kdx_test_support PUBLIC
     FILE_SET CXX_MODULES
     FILES test_support.cppm
 )
-target_compile_features(rgl_test_support PUBLIC cxx_std_23)
+target_compile_features(kdx_test_support PUBLIC cxx_std_23)
 # 不在 target 上 -D DOCTEST_CONFIG_IMPLEMENT*：doctest 默认就是"只有声明"，而各测试 TU
 # 需要**注册** TEST_CASE（须 `#define DOCTEST_CONFIG_IMPLEMENT`）、test_main 需要出
 # main（须 `_WITH_MAIN`）——都由各自文件在 GMF 里按需定义。若在 target 上 -D，会与文件
 # 内的 #define 撞出 macro redefined 警告（-Werror 直接挂）。
-target_include_directories(rgl_test_support SYSTEM PUBLIC ${DOCTEST_INCLUDE_DIRS})
-target_link_libraries(rgl_test_support PUBLIC doctest::doctest rlstd)
-# 🔴 必须带 GLM 宏（清单在顶层 `RGL_GLM_DEFINES`，债-147）：本库 link 的是 **rlstd**，
-# 而宏挂在 **rlbase** 上 ⟹ 不显式加就**不继承**。实测漏掉时本库是唯一一个「真 include glm
+target_include_directories(kdx_test_support SYSTEM PUBLIC ${DOCTEST_INCLUDE_DIRS})
+target_link_libraries(kdx_test_support PUBLIC doctest::doctest kdxstd)
+# 🔴 必须带 GLM 宏（清单在顶层 `KDX_GLM_DEFINES`，债-147）：本库 link 的是 **kdxstd**，
+# 而宏挂在 **kdxbase** 上 ⟹ 不显式加就**不继承**。实测漏掉时本库是唯一一个「真 include glm
 # 却不受管」的引擎侧 TU，而 `eyePlanes` / `frustumCorners` 这些共用几何 helper 的产出正是
 # 各测试的**期望值来源**——helper 里若静默收窄，测试会跟着一起错而不报。
-target_compile_definitions(rgl_test_support PUBLIC ${RGL_GLM_DEFINES})
+target_compile_definitions(kdx_test_support PUBLIC ${KDX_GLM_DEFINES})
 
-add_executable(rgl_tests)
-target_sources(rgl_tests PUBLIC
+add_executable(kdx_tests)
+target_sources(kdx_tests PUBLIC
     FILE_SET CXX_MODULES
-    FILES ${RGL_TEST_SOURCES}
+    FILES ${KDX_TEST_SOURCES}
 )
-target_compile_features(rgl_tests PRIVATE cxx_std_23)
-# 探针 SPV 挂进依赖（add_executable 之后；与 rgl 可执行挂 SPV 同款做法）
-target_sources(rgl_tests PRIVATE ${IZB_SPIKE_MESH_SPV} ${IZB_SPIKE_FRAG_SPV}
+target_compile_features(kdx_tests PRIVATE cxx_std_23)
+# 探针 SPV 挂进依赖（add_executable 之后；与 kdx 可执行挂 SPV 同款做法）
+target_sources(kdx_tests PRIVATE ${IZB_SPIKE_MESH_SPV} ${IZB_SPIKE_FRAG_SPV}
     ${IZB_CREATE_SPV} ${IZB_PRIME_SPV} ${IZB_MASK_MESH_SPV} ${IZB_MASK_FRAG_SPV}
     ${MDI_SPIKE_MESH_SPV} ${MDI_SPIKE_FRAG_SPV} ${MDI_GROUPS_MESH_SPV}
     ${MDI_SHADOW_ROWS_MESH_SPV}
@@ -563,11 +563,11 @@ target_sources(rgl_tests PRIVATE ${IZB_SPIKE_MESH_SPV} ${IZB_SPIKE_FRAG_SPV}
     ${SPECULAR_CUBE_SAMPLE_COMP_SPV}
     ${SPECULAR_ATLAS_FILL_COMP_SPV}
     ${RT_HIT_COMP_SPV})
-# 链接面：rlbase 之外**也**链 rlgfx/rlscene/rlframe（批 12.2d）。
+# 链接面：kdxbase 之外**也**链 kdxgfx/kdxscene/kdxframe（批 12.2d）。
 #
-# 为什么不只链 rlbase（那样测试二进制里 Vulkan 符号恒 0，看起来更干净）：
-# **「import rlvk」是编译期依赖，「需要一个 VkDevice」才是运行期依赖**，两者不是一回事。
-# render_graph / state_kit / frame_draw_list 都 import rlvk（要 `vk::Format` 等类型），
+# 为什么不只链 kdxbase（那样测试二进制里 Vulkan 符号恒 0，看起来更干净）：
+# **「import kdxvk」是编译期依赖，「需要一个 VkDevice」才是运行期依赖**，两者不是一回事。
+# render_graph / state_kit / frame_draw_list 都 import kdxvk（要 `vk::Format` 等类型），
 # 但它们的逻辑是纯计算 —— compileRenderGraph 推导 barrier、StateKit 搭九段状态表，
 # 一个设备都不碰。把它们挡在门外等于"因为类型依赖里有 Vulkan，所以不许测"，
 # 那正是 12.1→12.2c 一直在纠正的那个混淆。
@@ -578,98 +578,98 @@ target_sources(rgl_tests PRIVATE ${IZB_SPIKE_MESH_SPV} ${IZB_SPIKE_FRAG_SPV}
 # 的那批写在 `TEST_SUITE("gpu")` 里，由 `just test-all` 显式跑。
 # 判别 = doctest 测试套件（本构建 TEST_CASE 宏只接受一个参数，tag 形态不存在），
 # 不是 tag，也不是链接面。
-target_link_libraries(rgl_tests
-    PUBLIC rgl_test_support rlbase rlgfx rlscene rlframe rlgame rleditor rlaudio_host rlrpc_host
+target_link_libraries(kdx_tests
+    PUBLIC kdx_test_support kdxbase kdxgfx kdxscene kdxframe kdxgame kdxeditor kdxaudio_host kdxrpc_host
     PRIVATE Vulkan::Vulkan GPUOpen::VulkanMemoryAllocator SDL3::SDL3 imgui::imgui
-            nlohmann_json::nlohmann_json)  # test_burst_protocol 的入参类型（rlbase 里是 PRIVATE，不传递）
-# 图像编解码/tinygltf 随 rlbase 传递（静态库 PRIVATE 链接经 $<LINK_ONLY:…> 保序），
+            nlohmann_json::nlohmann_json)  # test_burst_protocol 的入参类型（kdxbase 里是 PRIVATE，不传递）
+# 图像编解码/tinygltf 随 kdxbase 传递（静态库 PRIVATE 链接经 $<LINK_ONLY:…> 保序），
 # 这里不重复列出。
 
 # 设备级用例的开关：默认 `just test` 跑无 tag 子集（无 GPU、无窗口、毫秒级）；
 # `just test-all` 加 --gpu 跑全部，含 [gpu] 用例。
 # 刻意**不做**"无设备就 skip"——静默跳过是假绿，正是本项目反复吃亏的那类事
 # （"上次跑过"≠"这次验的是同一组输入"）。[gpu] 用例在无设备机器上必须**响亮失败**。
-target_compile_definitions(rgl_tests PRIVATE RGL_TESTS_HAVE_GPU_TESTS=1)
+target_compile_definitions(kdx_tests PRIVATE KDX_TESTS_HAVE_GPU_TESTS=1)
 # 1b 探针 SPIR-V 绝对路径（构建产物目录；测试读文件建 shader module，spv 缺失 = 响亮失败）
-target_compile_definitions(rgl_tests PRIVATE RGL_TEST_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/generated_shaders")
+target_compile_definitions(kdx_tests PRIVATE KDX_TEST_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/generated_shaders")
 # 11.3 补账：引擎**真产物**目录（izb_engine_contract 测的就是这份 SPV 本体——测
 # spike 副本会重演「两份实现漂移」的 1c 盲区，2026-10-02 ndc 镜像 bug 实证）。
-target_compile_definitions(rgl_tests PRIVATE RGL_ENGINE_SHADER_DIR="${CMAKE_BINARY_DIR}/rgl/generated_shaders")
+target_compile_definitions(kdx_tests PRIVATE KDX_ENGINE_SHADER_DIR="${CMAKE_BINARY_DIR}/kdx/generated_shaders")
 # compute-push 生成物的**源树路径**（tests/test_compute_push_layout.cppm 的总数锚与反向锚要数
 # 产物文本里的 `export struct`）。「恰好 8 个 struct」「没有 MeshletCullPush」这两条在 C++ 类型
-# 层面写不出来——探测一个未声明的名字是**硬错误**而不是 SFINAE（`requires { typename RGL::X; }`
+# 层面写不出来——探测一个未声明的名字是**硬错误**而不是 SFINAE（`requires { typename Knodax::X; }`
 # 里 X 不依赖模板参数 ⟹ 名字查找失败落在概念定义点，clang 22 实测直接报 "no type named"），
 # 所以只能读文本。生成物是已提交文件，源树路径稳定。
-target_compile_definitions(rgl_tests PRIVATE
-    RGL_COMPUTE_PUSH_CPPM="${CMAKE_SOURCE_DIR}/rgl/generated/compute_push_types_generated.cppm")
+target_compile_definitions(kdx_tests PRIVATE
+    KDX_COMPUTE_PUSH_CPPM="${CMAKE_SOURCE_DIR}/kdx/generated/compute_push_types_generated.cppm")
 # cull_tables 生成物的**源树路径**（tests/test_cull_tables_layout.cppm 的总数锚与反向锚同样要数
 # 产物文本里的 `export struct`，理由与上面那条完全相同：探测未声明的名字是硬错误而非 SFINAE）。
-target_compile_definitions(rgl_tests PRIVATE
-    RGL_CULL_TABLES_CPPM="${CMAKE_SOURCE_DIR}/rgl/generated/cull_tables_types_generated.cppm")
+target_compile_definitions(kdx_tests PRIVATE
+    KDX_CULL_TABLES_CPPM="${CMAKE_SOURCE_DIR}/kdx/generated/cull_tables_types_generated.cppm")
 # gate_lint 金标准目录的**源树绝对路径**（tests/test_gate_lint.cppm 的默认校验模式靠它定位
 # committed golden，🔴 **无需任何 env 就跑**——旧形态「env 未设 = no-op」是实测咬过人的假绿：
 # d5cb02b 改门名 izb→izb.on 没重生成，committed golden 静默陈旧无人验。env
-# RGL_GATE_LINT_GOLDEN=<dir> 保留为重生成模式。定位机制先例 = 上面两条源树路径宏）。
-target_compile_definitions(rgl_tests PRIVATE RGL_GATE_LINT_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tests/golden")
+# KDX_GATE_LINT_GOLDEN=<dir> 保留为重生成模式。定位机制先例 = 上面两条源树路径宏）。
+target_compile_definitions(kdx_tests PRIVATE KDX_GATE_LINT_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tests/golden")
 # RTGI 批 2 刀 4b-0：程序化预设**数据档**的**源树绝对路径**（tests/test_procedural_preset_data.cppm
-# 用它装载内置档）。形态照上面 RGL_GATE_LINT_GOLDEN_DIR：**只定义在 rgl_tests 上，引擎侧没有**
-# ——引擎按 CWD 相对路径读（`rgl/CMakeLists.txt` 里那条被删掉的绝对路径定义就是没走这条惯例，
-# 后果与判据 → `cmake/RglRuntimeAssets.cmake` 的 `copy_proc_preset_data` 段注）。
+# 用它装载内置档）。形态照上面 KDX_GATE_LINT_GOLDEN_DIR：**只定义在 kdx_tests 上，引擎侧没有**
+# ——引擎按 CWD 相对路径读（`kdx/CMakeLists.txt` 里那条被删掉的绝对路径定义就是没走这条惯例，
+# 后果与判据 → `cmake/KdxRuntimeAssets.cmake` 的 `copy_proc_preset_data` 段注）。
 # ⚠ 这里给的是**源树**那份（工具侧 `tools/proc_preset_data.py` 读的也是它）；引擎读的是
-# `build/rgl/data/` 那份拷贝。两份由 `copy_if_different` 保持一致，而"改源 → just build →
+# `build/kdx/data/` 那份拷贝。两份由 `copy_if_different` 保持一致，而"改源 → just build →
 # 引擎加载行跟着变"是**实测**判据（→ git:docs/rtgi批2_场景TLAS.md §1.9.6），不靠单元测试假装钉住。
-target_compile_definitions(rgl_tests PRIVATE
-    RGL_PROCEDURAL_PRESET_DATA="${CMAKE_SOURCE_DIR}/rgl/data/presets/procedural_presets.lua")
+target_compile_definitions(kdx_tests PRIVATE
+    KDX_PROCEDURAL_PRESET_DATA="${CMAKE_SOURCE_DIR}/kdx/data/presets/procedural_presets.lua")
 # 物理脚本 system 的**示例脚本源树路径**（tests/test_physics_script.cppm 用它装载真实脚本）。
-# 同一条惯例：只定义在 rgl_tests 上；引擎按 CWD 相对 `data/scripts/physics_demo.lua` 读的是
-# `build/rgl/data/` 那份拷贝（cmake/RglRuntimeAssets.cmake 的 copy_physics_script 段）。
-target_compile_definitions(rgl_tests PRIVATE
-    RGL_PHYSICS_DEMO_SCRIPT="${CMAKE_SOURCE_DIR}/rgl/data/scripts/physics_demo.lua")
+# 同一条惯例：只定义在 kdx_tests 上；引擎按 CWD 相对 `data/scripts/physics_demo.lua` 读的是
+# `build/kdx/data/` 那份拷贝（cmake/KdxRuntimeAssets.cmake 的 copy_physics_script 段）。
+target_compile_definitions(kdx_tests PRIVATE
+    KDX_PHYSICS_DEMO_SCRIPT="${CMAKE_SOURCE_DIR}/kdx/data/scripts/physics_demo.lua")
 # P3-play 试玩**控制器**的脚本源树路径（tests/test_play_script.cppm 用它装载真实脚本）。
-# 同一条惯例：只定义在 rgl_tests 上；引擎按 CWD 相对 `data/scripts/play_demo.lua` 读的是
-# `build/rgl/data/` 那份拷贝（cmake/RglRuntimeAssets.cmake 的 copy_play_script 段）。
+# 同一条惯例：只定义在 kdx_tests 上；引擎按 CWD 相对 `data/scripts/play_demo.lua` 读的是
+# `build/kdx/data/` 那份拷贝（cmake/KdxRuntimeAssets.cmake 的 copy_play_script 段）。
 # 🔴 判据测的是**真脚本**：夹具里再写一份"长得一样的"Lua 就等于没测（脚本改了测试不红 = 假绿）。
-target_compile_definitions(rgl_tests PRIVATE
-    RGL_PLAY_DEMO_SCRIPT="${CMAKE_SOURCE_DIR}/rgl/data/scripts/play_demo.lua")
+target_compile_definitions(kdx_tests PRIVATE
+    KDX_PLAY_DEMO_SCRIPT="${CMAKE_SOURCE_DIR}/kdx/data/scripts/play_demo.lua")
 # P3-play 试玩宿主判据的**真地图夹具**：qa/configs/village_play/data 目录（cell_map.lua +
-# terrain.rgl.lua）。测试用引擎自己的 `parseTerrainSidecar` + `mergeTerrainDoc` 读它，
+# terrain.kdx.lua）。测试用引擎自己的 `parseTerrainSidecar` + `mergeTerrainDoc` 读它，
 # 而不是手铺一份"看起来一样"的 32×32 —— 后者会让"doc 里把宝箱挪走"这种改动在测试里绿、
 # 在端到端里坏（两份真相）。
-target_compile_definitions(rgl_tests PRIVATE
-    RGL_VILLAGE_PLAY_DATA="${CMAKE_SOURCE_DIR}/qa/configs/village_play/data")
+target_compile_definitions(kdx_tests PRIVATE
+    KDX_VILLAGE_PLAY_DATA="${CMAKE_SOURCE_DIR}/qa/configs/village_play/data")
 # 债-140 mesh 自证的 **latch-once 结构护栏**要读 .slang 源本体（shader 里的"验的就是用的那一份"
 # 是源码级性质，编译产物判不了）。定位机制与上面源树路径宏同源。
 # 🔴 测试**运行时**读源文件 ⟹ 变异 .slang 不需要重编就能生效（也正因为如此，变异 harness 对这条
 #    必须跳过构建，否则改的是 SPV 生效前的源、量的却是重编后的产物，读数会自相矛盾）。
-target_compile_definitions(rgl_tests PRIVATE RGL_SHADER_SRC_DIR="${CMAKE_SOURCE_DIR}/rgl/shaders")
+target_compile_definitions(kdx_tests PRIVATE KDX_SHADER_SRC_DIR="${CMAKE_SOURCE_DIR}/kdx/shaders")
 # 债-175 量具旋钮的**射程**判据要扫引擎 .cppm 源树（"增益只作用在漫反射 SH 那一个写点，
 # 镜面立方图那条设备路零命中"——镜面路是设备路径，`just test` 里跑不到，只能钉源码结构。
-# 定位机制与上面几条源树路径宏同源：只定义在 rgl_tests 上，引擎侧没有）。
-target_compile_definitions(rgl_tests PRIVATE RGL_MODULE_SRC_DIR="${CMAKE_SOURCE_DIR}/rgl")
+# 定位机制与上面几条源树路径宏同源：只定义在 kdx_tests 上，引擎侧没有）。
+target_compile_definitions(kdx_tests PRIVATE KDX_MODULE_SRC_DIR="${CMAKE_SOURCE_DIR}/kdx")
 # S5b-3 并发/整份状态用例的出厂图源路径：要钉 T1 的 33/35 pass 与三枚 hash，不能用
 # deferredRenderGraphDesc() 那份 9 pass 的测试最小图；机制同上面的源树路径宏。
-target_compile_definitions(rgl_tests PRIVATE
-    RGL_TEST_CONFIG_DIR="${CMAKE_SOURCE_DIR}/configs")
-# VFX 导出产物夹具（真产物：NAS `goldensun_assets/vfx/export/<id>.rgl.lua` 的逐字节副本）。
+target_compile_definitions(kdx_tests PRIVATE
+    KDX_TEST_CONFIG_DIR="${CMAKE_SOURCE_DIR}/configs")
+# VFX 导出产物夹具（真产物：NAS `goldensun_assets/vfx/export/<id>.kdx.lua` 的逐字节副本）。
 # 测试运行时读源树文件，不另写一份"长得一样"的手写假夹具（同 procedural_preset_data 惯例）。
-target_compile_definitions(rgl_tests PRIVATE
-    RGL_VFX_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/vfx")
-# 引擎 SPV 由 rgl 目标的 slang 规则产出：rgl_tests 直接依赖它，否则 `just test-gpu`
+target_compile_definitions(kdx_tests PRIVATE
+    KDX_VFX_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/vfx")
+# 引擎 SPV 由 kdx 目标的 slang 规则产出：kdx_tests 直接依赖它，否则 `just test-gpu`
 # 单测目标时拿到陈旧 SPV（"改完 shader 没重建就报全通过"的 modules 环境坑同款）。
-add_dependencies(rgl_tests rgl)
-# 音频宿主测试用假插件（不碰声卡；动态库目标 EXCLUDE_FROM_ALL，靠依赖随 rgl_tests 构建）。
+add_dependencies(kdx_tests kdx)
+# 音频宿主测试用假插件（不碰声卡；动态库目标 EXCLUDE_FROM_ALL，靠依赖随 kdx_tests 构建）。
 # 真插件也必须先建好：真 miniaudio 插件测试用 Null 后端加载 WAV/MP3，不依赖声卡。
-add_dependencies(rgl_tests rgl_audio_fake_plugin rgliaudio rgl_rpc_fake_plugin)
-target_compile_definitions(rgl_tests PRIVATE
-    RGL_FAKE_AUDIO_PLUGIN_PATH="$<TARGET_FILE:rgl_audio_fake_plugin>"
-    RGL_REAL_AUDIO_PLUGIN_PATH="$<TARGET_FILE:rgliaudio>"
-    RGL_AUDIO_ASSET_DIR="${CMAKE_SOURCE_DIR}/assets/audio/village_play"
-    RGL_FAKE_RPC_PLUGIN_PATH="$<TARGET_FILE:rgl_rpc_fake_plugin>")
+add_dependencies(kdx_tests kdx_audio_fake_plugin kdxaudio kdx_rpc_fake_plugin)
+target_compile_definitions(kdx_tests PRIVATE
+    KDX_FAKE_AUDIO_PLUGIN_PATH="$<TARGET_FILE:kdx_audio_fake_plugin>"
+    KDX_REAL_AUDIO_PLUGIN_PATH="$<TARGET_FILE:kdxaudio>"
+    KDX_AUDIO_ASSET_DIR="${CMAKE_SOURCE_DIR}/assets/audio/village_play"
+    KDX_FAKE_RPC_PLUGIN_PATH="$<TARGET_FILE:kdx_rpc_fake_plugin>")
 
-# 测试代码不纳入 source_checks（tools/checks 扫的是 rgl/）：doctest 宏会触发大量
+# 测试代码不纳入 source_checks（tools/checks 扫的是 kdx/）：doctest 宏会触发大量
 # 误报（GMF 白名单、行数阈值、函数长度对 TEST_CASE 全是噪声）。测试代码的质量由
 # review 保证，不由静态规则保证——这是有意识的取舍，写在这里以免日后有人"顺手加回"。
 
 include(CTest)
-add_test(NAME rgl_unit COMMAND rgl_tests)
-set_tests_properties(rgl_unit PROPERTIES TIMEOUT 300)
+add_test(NAME kdx_unit COMMAND kdx_tests)
+set_tests_properties(kdx_unit PROPERTIES TIMEOUT 300)

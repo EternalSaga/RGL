@@ -25,7 +25,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 void pushU32(std::vector<uint8_t>& out, uint32_t v)
@@ -239,4 +239,4 @@ void checkGiGtBistroRegistration(Checker& c)
         spec != nullptr && spec->flags.empty());
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

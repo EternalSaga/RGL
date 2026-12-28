@@ -67,11 +67,11 @@ x64-windows-static`，`just config msvc` 走 Visual Studio generator），本机
 | vcpkg | `VCPKG_ROOT=E:\program\vcpkg`（已设；也是 `tools/configure.py` 的默认值） |
 | Vulkan SDK | `VULKAN_SDK=C:\VulkanSDK\1.4.357.0`（`slangc.exe` / `vulkaninfoSDK.exe` 在这） |
 
-- 仓库现状（2026-11-27 实测）：已同步到 `f9a5f47f`（render_graph S5，`rgl/` 新布局），
-  `just config` + `just build` 全绿，产物 `build/rgl/rgl.exe`（24 MB）。Windows 移植改动在
+- 仓库现状（2026-11-27 实测）：已同步到 `f9a5f47f`（render_graph S5，`kdx/` 新布局），
+  `just config` + `just build` 全绿，产物 `build/kdx/kdx.exe`（24 MB）。Windows 移植改动在
   分支 `windows_test`（父仓 + 子模块 `third_party/lua_cpp` 同名分支，待 Linux 侧合并）。
 - 本机 Windows 构建的两条环境前提（缺一会红；均已在 `windows_test` 落码/落配置）：
-  - **`core.eol=lf`**：`rgl/generated/reflection_manifest.txt` 的 SHA1 按 LF 算，Windows 默认
+  - **`core.eol=lf`**：`kdx/generated/reflection_manifest.txt` 的 SHA1 按 LF 算，Windows 默认
     `core.eol=native` 会检出成 CRLF ⟹ `reflection_check` 全红。
   - **`PYTHONUTF8=1`**：控制台默认 GBK（cp936），构建期 Python 判据打印 U+2212 等字符会
     `UnicodeEncodeError`；Justfile 已 export（Linux 上 no-op）。
@@ -83,8 +83,8 @@ x64-windows-static`，`just config msvc` 走 Visual Studio generator），本机
   `windows_test` + 2026-12-07 治理：`Justfile` 的 `WORKSPACE` 用
   `replace(justfile_directory(), ...)`，`tools/configure.py` 的 vcpkg/LLVM/ninja 路径统一 `fwd()`
   转正斜杠。
-- 运行入口 `just run`（Windows 分支用 `rgl.exe`，CWD = `build\rgl`；`tools/run_engine.py` 用
-  **绝对路径 + `cwd=`**，并把引擎退出码透传——原先的 `./rgl.exe` + 不透传会让 Windows 上启动失败或引擎崩了
+- 运行入口 `just run`（Windows 分支用 `kdx.exe`，CWD = `build\kdx`；`tools/run_engine.py` 用
+  **绝对路径 + `cwd=`**，并把引擎退出码透传——原先的 `./kdx.exe` + 不透传会让 Windows 上启动失败或引擎崩了
   还报 0）。HDR / 合成器路径本机未测，先按 README 的冒烟口径走。
 
 ## 测试 / 运行时读数（2026-11-27，f9a5f47f + `windows_test`）
@@ -110,8 +110,8 @@ x64-windows-static`，`just config msvc` 走 Visual Studio generator），本机
 host 域（Windows → QPC，用 `QueryPerformanceFrequency` 换算 ns；Linux 仍 CLOCK_MONOTONIC）。
 
 imgqa 的引擎会话层原本是 fork/exec（POSIX-only）：`windows_test` 用 CreateProcess +
-STARTF_USESTDHANDLES（stdout/stderr → `build/rgl/imgqa_run.log`，cwd = `build/rgl`，
-`RGL_CONFIG_DIR` 临时写进环境块）接上，闭式探针三锚全过。selftest 的 stdout 捕获走
+STARTF_USESTDHANDLES（stdout/stderr → `build/kdx/imgqa_run.log`，cwd = `build/kdx`，
+`KDX_CONFIG_DIR` 临时写进环境块）接上，闭式探针三锚全过。selftest 的 stdout 捕获走
 `_dup2` + CRLF 归一，台账 env 覆写用 `_putenv_s(name, "")`（传 `nullptr` 触发 fast-fail）。
 
 ## WSL2（Linux 侧）

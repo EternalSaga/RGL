@@ -59,12 +59,12 @@ module;
 
 export module test_root_transform_absolute;
 
-import rlstd;
+import kdxstd;
 import test_support;       // testing::Lcg（写死种子的属性扫描）
 import scene_config;       // SceneEntityDesc / rootTransformOf（**被测的生产路径本体**）
 import coordinate_rebase;  // toRelative（全仓唯一的「绝对 → 相对」减法点）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 远工作点：|position| = 1e6（债-85 的「该开工」量级；float32 在此处 ULP = 0.0625 m）。 */
@@ -111,7 +111,7 @@ SceneEntityDesc entityAt(double x, double y = 0.0, double z = 0.0) {
 /**
  * 「float 影子」形态的**独立转录** = 第二刀之前那条生产式，逐字照抄。
  *
- * 它在测试里的身份是**被禁止形态的对照**（阳性锚点，rgl-test-discipline：先问「代码从未
+ * 它在测试里的身份是**被禁止形态的对照**（阳性锚点，kdx-test-discipline：先问「代码从未
  * 生效时这条会绿吗」）：主断言「拿得回 0.3」只有在这条转录**拿不回**的前提下才算数，
  * 否则「拿得回」可能只是量具看不见误差。第二刀落地后生产式不再长成这样，本函数**不许删**。
  */
@@ -392,4 +392,4 @@ TEST_CASE("rootTransformOf 的乘法顺序 = T·Rx·Ry·Rz·S（第二刀前后�
 	}
 }
 
-}  // namespace RGL
+}  // namespace Knodax

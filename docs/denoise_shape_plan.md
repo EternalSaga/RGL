@@ -1,6 +1,6 @@
 
 > ⚠ **2026-12-09 历史命令标注**：legacy 动态 RTGI 退役后 `rtgi.restir` / `rtgi.sky_nee` / `rtgi.history_fix` 键已删除；`rtgi.realtime` 开即 ReSTIR。本文里 `--set rtgi.restir=...` 的历史命令不再有效；自研 denoise 尾的设计与读数仍有效。
-> 🔴 **vendor NV NRD 路径（third_party/nrd 子模块 + `RGL_NRD` 开关 + nrd_backend* 模块 +
+> 🔴 **vendor NV NRD 路径（third_party/nrd 子模块 + `KDX_NRD` 开关 + nrd_backend* 模块 +
 > `rtgi.nrd_external` 门 + adapter / external / external_unpack shader 与三条图 pass）已于
 > 2026-11-20 用户拍板全删。** 本文凡是记「真 NRD / vendor / `rtgi.nrd_external`」的检查点、
 > 契约对照表与读数都是**删除前的历史记录**（保留作归因参考，不可复跑、不构成现行指令）；
@@ -22,7 +22,7 @@
 - **2026-11-11 用户拍板**：直接开始接真 NRD，**先以 descriptor set 模式 vendor**，确保
   标准 ReSTIR 链路无误；**许可证重写是后续独立阶段**（不阻塞本轮接线）。
 - **vendor 形态**（独立 vendor 路径，不借用任何外部工程里随附的副本）：third_party/nrd
-  git submodule 钉 `c862a54`（v4.18.0，§1 的契约表按这个版本复核）；CMake 开关 `RGL_NRD`
+  git submodule 钉 `c862a54`（v4.18.0，§1 的契约表按这个版本复核）；CMake 开关 `KDX_NRD`
   （默认 **OFF**，出厂构建不拉网络依赖）；`=ON` 时用 NRD 内嵌 SPIR-V + ShaderMake/DXC/MathLib
   （由 NRD CMake 拉取）。
 - **出厂默认**：新尾必须门控，门关 = 旧 à-trous 尾**逐位不变**；默认仍是旧尾。
@@ -47,13 +47,13 @@
   ⚠ 附件/ pass 数以启动日志 `RenderGraph:` 行为准；下面第二/第三检查点里的
   `7/5`、`21/7`、`REBLUR_DIFFUSE` 是**历史形态**，当前是 `13/8`、`31/7`、
   `REBLUR_DIFFUSE_SPECULAR`（第四检查点）。
-- **2026-11-11 真 NRD vendor 检查点**：third_party/nrd submodule + CMake `RGL_NRD`；
-  `NrdBackend`（rgl/nrd_backend.cppm / `:impl`）从 NRD `InstanceDesc` 建
+- **2026-11-11 真 NRD vendor 检查点**：third_party/nrd submodule + CMake `KDX_NRD`；
+  `NrdBackend`（kdx/nrd_backend.cppm / `:impl`）从 NRD `InstanceDesc` 建
   set0（资源）/ set1（CB+samplers）descriptor set layout，并用 `VK_EXT_shader_object`
   的 **descriptor set 模式**（不带 heap 标志）创建 `REBLUR_DIFFUSE` 的 14 条 pipeline。
   设备测试 tests/test_nrd_backend.cppm（`TEST_SUITE("gpu")`）：14 pipeline / 2 samplers /
   spaces 0/1 / 三个 binding offset 全过；`just test-gpu` **71/71、31111 断言**
-  （RGL_NRD=ON 的构建）。
+  （KDX_NRD=ON 的构建）。
   - **binding offset 是布局的一部分**：NRD 构建用 `--sRegShift 0 --bRegShift 2
     --uRegShift 3 --tRegShift 20`，所以 set0 的 SRV 从 20、UAV 从 3 起，set1 的 CB 在 2；
     `InstanceDesc` 里的 base register 全是 0，只抄 base 会得到一套与 SPIR-V 差位的布局，
@@ -62,10 +62,10 @@
   - **资源范围按描述符展开**：NRD 的 HLSL 是 `register(t0)/t1/…` 逐个声明，DXC 把它们变成
     binding 20/21/…；descriptor set layout 必须一个描述符一个 binding，写成「一个 binding +
     count=N」的数组形态同样是「建得出、dispatch 才红」。
-  - **默认 OFF 已验证**：`-DRGL_NRD=OFF` 配置 / `just build` / `just gates` 全绿，
-    `rgl` 与 `rgl_tests` 里 `NrdBackend` 符号数为 0；nrd_backend*.cppm 仍登记在归属清单里
+  - **默认 OFF 已验证**：`-DKDX_NRD=OFF` 配置 / `just build` / `just gates` 全绿，
+    `kdx` 与 `kdx_tests` 里 `NrdBackend` 符号数为 0；nrd_backend*.cppm 仍登记在归属清单里
     （否则归属闸门会把默认 OFF 变成 configure FATAL），只是不进编译面。
-- **2026-11-11 第二检查点：资源池 + dispatch 全链路已通**（rgl/nrd_backend_*.cppm 三个
+- **2026-11-11 第二检查点：资源池 + dispatch 全链路已通**（kdx/nrd_backend_*.cppm 三个
   分区：主接口 / `:resources` / `:dispatch`）：
   - 按 `InstanceDesc` 分配 permanent pool **7** 张、transient pool **5** 张（格式/下采样因子
     全部走 `denoise::Format → vk::Format` 的逐个枚举映射，缺一档编译期 `-Wswitch` 红）；
@@ -201,7 +201,7 @@
   `just gates` 五绿。静态 64 帧读数与自研对照见上面「split/demod 第一版」表。
 - 移动读数（2026-11-11 落地）：`just imgqa rtgi-dolly`（doorframe + RPC 推拉，全屏逐帧
   `meanLuma` / 相邻 `|Δluma|`；A/A 两臂 + 七道仪器守卫，只出数、无画质线）。`--denoise` 需
-  `RGL_NRD=ON`；同一默认计划（step 0.002 / 8 跳往返 / stride 32 / dwell 8 / ref-warm 48）：
+  `KDX_NRD=ON`；同一默认计划（step 0.002 / 8 跳往返 / stride 32 / dwell 8 / ref-warm 48）：
   全屏相邻 `|Δluma|` mean **14.12** / p99 **15.57** LSB、Δ(a) absMean **0.5685**、
   lag/signal p50 **0.0645**、Δ(b) absMean **0.4952** / max **0.8975**（自研尾同批
   19.35 / 20.99、0.7347、0.0811、0.3387 / 0.8602）。🔴 只出数；G6 历史在场性在本场景
@@ -220,7 +220,7 @@
   **裁决：不落地**。下一步要接就先 port 梯度管线（或至少用上一帧数据做 temporal gradient），
   不要在空间梯度上继续调 sensitivity/darknessBias。
   读数落盘：`/tmp/opencode/restir_spike/readings/denoise_confidence_static.json`；
-  dolly `build/rgl/build/rgl/rtgi_dolly/result.txt`。
+  dolly `build/kdx/build/kdx/rtgi_dolly/result.txt`。
 - **full-res remod v1/v2（v2 加材质权重）**：external_unpack 改全分辨率 dispatch，2×2 tent +
   深度/法向（v2 再加材质）gather demod，再按当前全像素材质 remod；upsample 走全分辨率拷贝。
   静态读数：p99 **0.4737→0.5770→0.5761**、W8 **0.5507→0.6163→0.6146**、p99.9
@@ -235,7 +235,7 @@
 
 ### 2026-11-14 自研补齐 A：variance clip + 时域 confidence（**两刀都试过、两刀都已回退**）
 
-只改自研尾、没接厂商库。**现场**：`rgl/` 与 `tests/` 已全部还原到 `349006cf`，树里**不留**
+只改自研尾、没接厂商库。**现场**：`kdx/` 与 `tests/` 已全部还原到 `349006cf`，树里**不留**
 任何这一刀的代码、常量、纯函数或判据（本仓不许"未使用但已测"的死代码）。留这一节是因为
 **两刀的负读数本身是资产** —— 下一条动这条 pass 的刀必须先读它，别把同两条路再走一遍。
 
@@ -306,7 +306,7 @@
 
 按上面「下一步 ①」做：只修 σ 的**输入**（不再由 `m2 − fp16(m1)²` 反解），然后把 A1 那一刀重做一遍。
 **不重做 A2**（时域 confidence 保持回退状态，本轮只把它钉成"不许半套回来"的反向锚点）。
-现场已还原：`git diff 300cfcf9 --stat -- rgl tests` 为空，只剩本文件。
+现场已还原：`git diff 300cfcf9 --stat -- kdx tests` 为空，只剩本文件。
 
 #### 改了什么（四处；代码与判据全部随本刀退掉）
 
@@ -324,7 +324,7 @@
    `accum.rgb = lerp(cur, hClamped, 1 − α)`；`kClipSigma = 3.0`（本仓第一档，不是任何标准默认，
    可扫 2 / 2.5 / 3 / 4）。`alpha` / `n` / `kAlphaScale` / `kMaxHistoryLength` / 两条 disocclusion
    阈值 / m2 那条 lerp **一条没动**（m2 仍混**未钳**历史；`.a` 跟着同一条 lerp 不额外处理，
-   方差界只读**本帧**那一格，`g_history2.a` 不读）。`rgl/CMakeLists.txt` 给本 pass 补登 DEP。
+   方差界只读**本帧**那一格，`g_history2.a` 不读）。`kdx/CMakeLists.txt` 给本 pass 补登 DEP。
 4. 判据两批：源树锚点「denoise 自研尾时域源树契约」57 断言（σ 的来源 + 三种 `.a` 语义按名各钉 +
    钳位先于 lerp + m2 不吃钳位后的历史 + `kClipSigma > 0` + A2 那四个名字 0 次）；GPU 探针 **op22**
    9 档 / 598 断言（σ 的 `max(0,·)` 与反查格、方差盒两条边、σ=0 逐位等于 `cur`、半宽 = `k·σ`、
@@ -340,7 +340,7 @@ p99.9 9.3006 / 最坏单像素 std 48.3630 / 块 std max 1.2793 / 相邻帧 mean
 落盘 `/tmp/opencode/nrd_b/logs/{head_recheck,aprime,k30,k30b}_static.log` +
 `/tmp/opencode/restir_spike/readings/{head_recheck,aprime,k30,k30b}_static.json`。
 
-##### 静态（用户机位 1566×1080，`start_frame=128`，`n=64`；量具 = 构建产物 `build/rgl/restir_gi/tools/burst_measure.py`）
+##### 静态（用户机位 1566×1080，`start_frame=128`，`n=64`；量具 = 构建产物 `build/kdx/restir_gi/tools/burst_measure.py`）
 
 | 臂 | p50 | p90 | p99 | p99.9 | 32×32 块 std **max** | 相邻帧 mean\|Δluma\| | 全帧均值 |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -392,7 +392,7 @@ before 那列取自 §6.1.0.5 的同表同量具（同日同机、代码 = `3490
 | **S2** 边宽 10–90% 中位｜可测条数 | 3.995 px｜53/560 | 3.740 px｜47/560 | **更锐** |
 | meanLuma（16 帧均值） | 48.6291 | 47.3808 | 暗 1.25 |
 
-两列并排读（口径 = `docs/restir_cleanroom_plan.md` §10.10）：P1/S1 同向变差、S2 同向**变锐**
+两列并排读（口径 = `git:docs/restir_cleanroom_plan.md` §10.10）：P1/S1 同向变差、S2 同向**变锐**
 ⟹ 变差不是"糊出来的改善被反向抵消"，而是**时域累积真的少了**（方差盒把历史拽向本帧）——
 与 A1 那次逐字相同，与静态的形状自洽。落盘 `logs/{aprime_motion.log}`（before 列 = §6.1.0.5 同表同量具，
 本轮另跑 `logs/head_recheck_static.log` 证过这两台的跨构建确定性）。
@@ -595,7 +595,7 @@ AMD Radeon 8060S）：
 
 ### 2026-11-15 自研补齐 C′：上一帧法向从**硬否决**改成**软权重**（判决：**两档都退让 → 已回退**）
 
-「接线（第 12 张历史）+ 软权重 + 两档读数」这一整套**已整体回退**，`rgl/` 与 `tests/` 回到 `9403a452`
+「接线（第 12 张历史）+ 软权重 + 两档读数」这一整套**已整体回退**，`kdx/` 与 `tests/` 回到 `9403a452`
 （= 现在 HEAD 里那两层的原样，`dd827070` 只动了 skill）；留档与可重放方式见本节最后一条。
 改动分两步（先接线、再改判据），判决是**两步都退**，理由在本节末尾。
 
@@ -739,8 +739,8 @@ C1/C2 那节留的第 ① 条：「把法向差做成 alpha 的**软权重**（�
   ② 编译级——同一套 patch 在真树上重放后 `just reflect` + `just build` + `just test` +
   `just test-gpu` **全绿**：非设备套件 **1253 例 / 520369 断言**（HEAD 是 1252 / 520284，差的就是
   本刀新增的两条用例与其断言）、设备套件 **79 例 / 37156 断言**（HEAD 是 78 / 36350），
-  日志 `logs/rp_test.log`、`logs/rp_testgpu.log`（03:36 那一轮）；跑完 `git checkout -- rgl tests`
-  + `just reflect` + `just build` 无条件退回，退回后的 `build/rgl/rgl` 指纹与门禁那次**同一个**
+  日志 `logs/rp_test.log`、`logs/rp_testgpu.log`（03:36 那一轮）；跑完 `git checkout -- kdx tests`
+  + `just reflect` + `just build` 无条件退回，退回后的 `build/kdx/kdx` 指纹与门禁那次**同一个**
   （`d754edc65f901057`，见 `logs/after_replay_binary.txt`）⟹ 上面那五个 `ok` 仍绑这份产物。
   🔴 这一步不是保险，是**它抓出了 patch 的缺陷**：第一版 `P4_step2_tests.patch` 缺两处编译修正
   （中文提示串里的 ASCII 双引号被当成字符串字面量的后缀；`CHECK_MESSAGE` 吃了 `a > 0 && a < 1`
@@ -761,7 +761,7 @@ C1/C2 那节列的第 ③ 条：「先修重投影的半像素/边缘对齐（�
 
 | 环节 | 出处 | 口径 |
 |---|---|---|
-| 速度场生产 | `rgl/shaders/velocity.frag.slang`（文件头 + :85） | **全分辨率逐像素**的 `prev − cur`（像素单位、y 向下、基空间）；像素 `p` 那一份描述的是重建 `baseUv = (p+0.5)/full` 的那个世界点 |
+| 速度场生产 | `kdx/shaders/velocity.frag.slang`（文件头 + :85） | **全分辨率逐像素**的 `prev − cur`（像素单位、y 向下、基空间）；像素 `p` 那一份描述的是重建 `baseUv = (p+0.5)/full` 的那个世界点 |
 | 半分辨率 pack | `rtgi_denoise_pack.comp.slang:137` | `gpix = min(px * 2, full-1)` = **取 2×2 块左上纹素**；uv 取**那个纹素自己的中心** `(gpix+0.5)/full`；深度/法向/roughness/速度**四张全读同一个 `gpix`**（`int3(gpix, 0)` 共 4 处）⟹ 四格说的是同一个世界点 |
 | 半分辨率 radiance | `restir_resolve.comp.slang:251`（`rtgi_fixed` 唯一写者）、`rtgi_trace:146`、`restir_init:172` | 同一个 `gpix = px * 2` 口径 |
 | 时域重投影（改前=现状） | `rtgi_denoise_temporal.comp.slang:301` | 原点写 `(px + 0.5)/halfSize` = **块中心**假设 |
@@ -927,13 +927,13 @@ A/B/A 三台对照（同一台机器、同一会话、串行；日志见 §6.1.0
 ### 接续要读的文件
 
 - 本文件 §2.5（FSR/velocity）、§4（假数据）、§5（风险）、§6.1.0/§6.1.0.0（读数）。
-- `rgl/shaders/rtgi_denoise_pack.comp.slang` / `rtgi_denoise_temporal.comp.slang`（真/假数据边界在文件头）。
-- `rgl/frame/rtgi_denoise.cppm` / `_impl.cppm`（pack/temporal/unpack 节点体）、`rgl/frame/rtgi_realtime_denoise.cppm`
-  （à-trous/upsample 选槽）、rgl/rtgi_nrd_external.cppm / `_impl.cppm`（adapter/external/unpack）、
-  `rgl/frame/rtgi_restir.cppm` / `_impl.cppm`（resolve 的 splitSpecular）。
-- `git:rgl/scene/render_graph_decorate_rtgi_denoise.cppm`（附件/ pass / commit 的唯一图声明）。
-- `rgl/scene/render_graph_contracts.cppm`（纯契约常量分区；主接口 350 行）、
-  `git:rgl/scene/render_graph_decorate_rtgi_denoise.cppm`（denoise 尾的图声明）。
+- `kdx/shaders/rtgi_denoise_pack.comp.slang` / `rtgi_denoise_temporal.comp.slang`（真/假数据边界在文件头）。
+- `kdx/frame/rtgi_denoise.cppm` / `_impl.cppm`（pack/temporal/unpack 节点体）、`kdx/frame/rtgi_realtime_denoise.cppm`
+  （à-trous/upsample 选槽）、kdx/rtgi_nrd_external.cppm / `_impl.cppm`（adapter/external/unpack）、
+  `kdx/frame/rtgi_restir.cppm` / `_impl.cppm`（resolve 的 splitSpecular）。
+- `git:kdx/scene/render_graph_decorate_rtgi_denoise.cppm`（附件/ pass / commit 的唯一图声明）。
+- `kdx/scene/render_graph_contracts.cppm`（纯契约常量分区；主接口 350 行）、
+  `git:kdx/scene/render_graph_decorate_rtgi_denoise.cppm`（denoise 尾的图声明）。
 
 ### 文档分工（本次规划各写在哪）
 
@@ -954,9 +954,9 @@ just build && just test && just test-gpu && just gates
 just shot --name denoise_on --start-frame 64 \
   --set 'rtgi.restir=true' --set 'rtgi.restir_spatial=false' \
   --set 'rtgi.restir_history=8' --set 'rtgi.denoise_shape=true'
-# 64 帧 burst（用户机位）→ build/rgl/doorway_metric/<tag>/
-python3 build/rgl/restir_gi/tools/burst_measure.py --tag denoise_on --start-frame 128 --n 64 \
-  --size 1566x1080 --outdir build/rgl/doorway_metric/user_wall \
+# 64 帧 burst（用户机位）→ build/kdx/doorway_metric/<tag>/
+python3 build/kdx/restir_gi/tools/burst_measure.py --tag denoise_on --start-frame 128 --n 64 \
+  --size 1566x1080 --outdir build/kdx/doorway_metric/user_wall \
   --set 'camera:mode="fps"' \
   --set 'camera:position={ 0.628196, 0.174497, 0.305885 }' \
   --set 'camera:target={ 0.267147, 0.016088, -0.103488 }' \
@@ -988,8 +988,8 @@ python3 build/rgl/restir_gi/tools/burst_measure.py --tag denoise_on --start-fram
 - 输入 = `rtgi_fixed`（L）、`rtgi_fixed2`（L²+方差）、depth、gbuffer_normal；
 - 输出 = A/B/`rtgi_diffuse`，再由 `rtgi_upsample` 写全分辨率 `rtgi_diffuse_full`；
 - 只有入射 L / diffuse，没有 specular、viewZ、normal+roughness 合并图、MV、hitDist、confidence。
-- 接线表单一真相源 = `rgl/scene/render_graph.cppm` 的 `kRtgiAtrousStages`；节点体实际吃
-  `rtgi_fixed`/`rtgi_fixed2`（`rgl/frame/rtgi_realtime_denoise.cppm:531-541`）。shader 文件头仍写
+- 接线表单一真相源 = `kdx/scene/render_graph.cppm` 的 `kRtgiAtrousStages`；节点体实际吃
+  `rtgi_fixed`/`rtgi_fixed2`（`kdx/frame/rtgi_realtime_denoise.cppm:531-541`）。shader 文件头仍写
   `rtgi_accum/accum2`，是过期注释。
 
 ## 2.5 FSR / velocity 依赖（为什么 MV 现在还是假 0）
@@ -997,7 +997,7 @@ python3 build/rgl/restir_gi/tools/burst_measure.py --tag denoise_on --start-fram
 本仓有 **`aa` 三态**（`RuntimeConfig::AaMode`：`off` / `fsr` / `taa`），`velocityField` 是
 **派生件**，不是独立配置键：
 
-- `deriveVelocityField`（`rgl/base/runtime_config_impl.cppm`，所有键解析完后调一次）今天有**两条**
+- `deriveVelocityField`（`kdx/base/runtime_config_impl.cppm`，所有键解析完后调一次）今天有**两条**
   来源：`aa = "fsr"` **或** `rtgi.denoise_shape`（RT 恒前置）。旧的 `velocity_field` lua 键已撤并。
 - 图侧只在 `runtime.velocityField` 为真时落 `velocity` pass（门在目录：`velocityField` 不置位 =
   该特性不生效 = `compileFeatures` 不落它）；
@@ -1120,7 +1120,7 @@ python3 build/rgl/restir_gi/tools/burst_measure.py --tag denoise_on --start-fram
 | motionVectorScale | 标准集成示例用像素 MV + `1/size` | 本仓 pack 已转 UV，scale = 1（nrd_backend_dispatch.cppm 的 `motionVectorScale`） | **等价（数据域不同）** | — |
 | CommonSettings 矩阵语义 | `viewToClipMatrix` = **投影**（view→clip，NRD 官方集成示例）；`worldToViewMatrixPrev` = 上一帧 view | 第一版误传 `proj·view` 到 `viewToClipMatrix`、只传 `prevView` 到 `worldToViewPrev`；2026-11-11 改为 `projUnjittered` 与 `prevView · payloadMotion` | **已修（2026-11-11）** | 高：NRD 的 `gFrustumPrev` / `mv.z` / `Xprev` 重建都吃这两条 |
 | camera jitter | `view.GetPixelOffset()`（NRD 官方集成示例） | `ViewProjection::jitterPx`（`fillDenoiseCamera`），单位 = 像素；NRD 的 `gJitter` 也是像素 | **已对齐（符号/单位未实机验）** | 低：aa=off 恒 0；TAA/FSR 档要专门对 |
-| quad intrinsics | NRD 默认 `NRD_SUPPORTS_QUAD_INTRINSICS=ON`（NRD `CMakeLists.txt:14`） | 本仓 ON 构建显式设 `OFF`（`CMakeLists.txt` 的 `RGL_NRD` 段） | **设备/构建约束 + scope** | 中：RADV 的 `VK_KHR_compute_shader_derivatives` 未验；影响质量/性能 |
+| quad intrinsics | NRD 默认 `NRD_SUPPORTS_QUAD_INTRINSICS=ON`（NRD `CMakeLists.txt:14`） | 本仓 ON 构建显式设 `OFF`（`CMakeLists.txt` 的 `KDX_NRD` 段） | **设备/构建约束 + scope** | 中：RADV 的 `VK_KHR_compute_shader_derivatives` 未验；影响质量/性能 |
 | NRD validation / debug | `enableValidation` 可开（NRD 官方集成示例） | 固定 false（nrd_backend_dispatch.cppm:88） | 诊断缺口 | 低：不判画质，但排查少一层 |
 
 **这张表怎么用**：逐行「scope cut」才是可以按顺序接回来的；「架构」行要先解决它点名的子系统，
@@ -1133,7 +1133,7 @@ python3 build/rgl/restir_gi/tools/burst_measure.py --tag denoise_on --start-fram
 
 ### 第一步：数据契约层（本文件落地）
 
-- `rgl/shaders/rtgi_denoise_shape.slang`：denoise 形状的纯函数单一来源
+- `kdx/shaders/rtgi_denoise_shape.slang`：denoise 形状的纯函数单一来源
   （normal+roughness / radiance+hitDist / motion / confidence / demodulation）。
 - `tests/shaders/restir_gi_algebra.comp.slang` 新增 op 8..12，GPU 探针直接 import 真模块；
   `tests/test_restir_gi_algebra.cppm` 新增「denoise 形状契约」用例。
@@ -1261,7 +1261,7 @@ python3 build/rgl/restir_gi/tools/burst_measure.py --tag denoise_on --start-fram
 
 > 第二刀（2026-11-10）后的状态列已就地改过一遍——**被实测推翻的旧结论直接删**，不留"旧值 + 更正"
 > 双层误导后来者（AGENTS §其他文档` 那条「教训写哪」的纪律）。逐格的机制与"为什么是这个数"
-> 以 `rgl/shaders/rtgi_denoise_pack.comp.slang` 文件头那张真/假表为权威，本表只是台账。
+> 以 `kdx/shaders/rtgi_denoise_pack.comp.slang` 文件头那张真/假表为权威，本表只是台账。
 
 | 缺什么 | 假值 | 能接受的原因 | 什么测试会暴露 |
 |---|---|---|---|
@@ -1281,7 +1281,7 @@ python3 build/rgl/restir_gi/tools/burst_measure.py --tag denoise_on --start-fram
 
 1. **NRD 许可**：proprietary；真接库前需要用户明确同意分发条款。
 2. **Slang 编 NRD HLSL**：只有 `__SLANG__` 分支，未实机编译。
-3. **两个 descriptor space**：Knodax 当前写死 `descriptorSet=0`（`rgl/gfx/shader.cppm:142`）。
+3. **两个 descriptor space**：Knodax 当前写死 `descriptorSet=0`（`kdx/gfx/shader.cppm:142`）。
 4. **`VK_KHR_compute_shader_derivatives`**：RADV STRIX_HALO 未验；不可用则 quad intrinsics 关档。
 5. **hitT 语义**：NRD 对 ReSTIR 选中样本的 hitT 有“in-lobe/概率性接受”要求
    （`NRD/README.md:521-522`）；本仓 `length(reservoir.position−P)` 是否满足**未验**。
@@ -1340,7 +1340,7 @@ python3 build/rgl/restir_gi/tools/burst_measure.py --tag denoise_on --start-fram
   外部 import 不到），所以两侧各钉一次源文本锚。
 - 门禁：`just build` RC=0、`just test` **1208/1208 用例 / 516669 断言**全绿、
   `just checks --strict` RC=0。反射：只改了 shader 注释 ⟹ `just reflect` 后**生成码位级不变**、
-  仅清单哈希更新（`git diff --stat rgl/generated/` 与改注释前同一形状）。
+  仅清单哈希更新（`git diff --stat kdx/generated/` 与改注释前同一形状）。
 - 变异实测（三条新的，全部红）：
   - 图侧 accum2 格式改回 signal → **编译失败**（新 static_assert），测试根本没机会跑；
   - 装饰器不读表（循环里硬编码 signal）→ 2 条格式断言红（accum2 + hist2）；
@@ -1526,7 +1526,7 @@ A2 更差（p50 再 ×2.3、相邻帧再 +63%）。**这两档当初都回退了
 读数裁决回退）。形状值得记：p50 只 +7% 而尾部/低频炸掉 = "**大面积像素不再累积**"，
 不是"少数离群格被裁"——它后面那条 σ 口径的死因就是从这里推出来的（§0.5 那一节）。
 落盘：`/tmp/opencode/restir_spike/readings/{a_before_static,a1_static,a2_static}.json`
-+ `/tmp/opencode/nrd_a/logs/*_static.log`（含逐帧表），连拍 PNG 在 `build/rgl/doorway_metric/denoise_a/<tag>/`。
++ `/tmp/opencode/nrd_a/logs/*_static.log`（含逐帧表），连拍 PNG 在 `build/kdx/doorway_metric/denoise_a/<tag>/`。
 
 #### 运动（`imgqa rtgi-motion --dolly 0.001 --burst 16 --warm 0 --config <denoise 副本>`，六条守卫全绿，A/A 两臂逐字节相同）
 
@@ -1540,7 +1540,7 @@ A2 更差（p50 再 ×2.3、相邻帧再 +63%）。**这两档当初都回退了
 | **S2** 边宽 10–90% 中位｜可测条数 | 3.995 px｜53/560 | 3.887 px｜50/560 | 3.519 px｜54/560 |
 | meanLuma（16 帧均值） | 48.6291 | 47.3797 | 47.5417 |
 
-**两列并排读**（口径 = `docs/restir_cleanroom_plan.md` 的 §10.10：只看尖峰列会奖励「糊掉的改善」）：P1/S1 同向变差、S2 同向**变锐** ⟹ 变差的那部分不是"糊出来的
+**两列并排读**（口径 = `git:docs/restir_cleanroom_plan.md` 的 §10.10：只看尖峰列会奖励「糊掉的改善」）：P1/S1 同向变差、S2 同向**变锐** ⟹ 变差的那部分不是"糊出来的
 改善"被反向抵消，而是**时域累积真的少了**（方差盒把历史拽向本帧）。
 `motion_a1final` 与 `motion_a1` 两次读数逐位相同（后者 = A1+A2 一起在场时跑的，前者 = 只还原 A2
 之后重跑的，落盘 `/tmp/opencode/nrd_a/logs/{a1,a1final}_motion.log`）
@@ -1570,7 +1570,7 @@ N0 自己跨批复现**就有 1.529–1.531 的散布；ghost(n) 曲线三档都
 
 ⚠ 这三枚**都不是**当年 §6.1.0 那批的哈希（净室批 1–2 之后 ReSTIR 臂本来就换了一版），
 这里的判据只是"同一台机器、同一批构建、改前 vs 改后逐位相同"。默认档还另外在**四种构建状态 × 六次独立进程**上都复现了同一个哈希
-（HEAD 两次、A1、A1+A2、回退 A2 之后两次；PNG = `build/rgl/screenshots/` 下
+（HEAD 两次、A1、A1+A2、回退 A2 之后两次；PNG = `build/kdx/screenshots/` 下
 `base_default64` / `head_default64b` / `a1_default64` / `a2_default64` / `a1final_default64` /
 `a1final_default64b` 六张，全部 16 位前缀 `a7f66306a94ffb6e`）。
 门开那三档的启动日志里 temporal 行都真出现（§6.1.0.5 上面那些读数不是跑在旧着色器上：
@@ -1754,7 +1754,7 @@ S2 边宽中位/可测 = 3.996 / 54
 
 #### 判据与变异实测（四条，全部真红过）
 
-加载机制按 skill `rgl-test-discipline` 的表选：**shader 函数体/常量的变异只重编消费它的 entry 的
+加载机制按 skill `kdx-test-discipline` 的表选：**shader 函数体/常量的变异只重编消费它的 entry 的
 SPV**（`restir_gi_algebra.comp.spv`，一次 slangc），不跑 `just reflect`、不重编 C++；源树锚点连
 构建都不需要（它读源文件文本）。工装内置：备份用不带 `-p` 的 `cp`、构建 RC≠0 不读输出、
 断言探针 SPV 哈希真的变了、**每条还原后重跑基线必须全绿**。
@@ -1808,8 +1808,8 @@ op23 用例 +876 断言，同时删掉一条**同名同 op22 的重复用例** �
 `/tmp/opencode/nrd_a/cfg_nrd`。`before` = `9403a452` 现测；`plumb` = 只接线的中性档；
 `w06` / `w08` = `kNormalSoftLo` 取 0.6 / 0.8。
 ⚠ 这批读数跑完之前 HEAD 就从 `9403a452` 前进到了 `dd827070`（02:25:37，只改
-`.opencode/skills/rgl-test-discipline/SKILL.md`）⟹ 判定办法是
-`git diff --stat 9403a452..HEAD -- rgl tests` **为空** = 这批读数绑的还是同一份代码，照旧有效；
+`.opencode/skills/kdx-test-discipline/SKILL.md`）⟹ 判定办法是
+`git diff --stat 9403a452..HEAD -- kdx tests` **为空** = 这批读数绑的还是同一份代码，照旧有效；
 同一条检查在别的批次里不成立就得整批作废（构建产物会跟着提交漂）。
 工装：`/tmp/opencode/nrd_soft/`（`step1_plumbing.sh` / `step2_soft.sh` / `step3_sweep.sh` 一条命令
 走完"落改动 → reflect → build → 测试 → 量具"；`arm.sh` = 四台 + 自证 + **臂头/臂尾 shader mtime
@@ -1916,7 +1916,7 @@ op23 用例 +876 断言，同时删掉一条**同名同 op22 的重复用例** �
 
 #### 变异实测（四条，全部真跑；日志 `logs/mut_*.log`）
 
-加载机制按 skill `rgl-test-discipline` 的表选：**shape 里函数体的变异只重编消费它的 entry 的
+加载机制按 skill `kdx-test-discipline` 的表选：**shape 里函数体的变异只重编消费它的 entry 的
 SPV**（`restir_gi_algebra.comp.spv`，一次 slangc），不跑 `just reflect`、不重编 C++；**temporal 里
 的组合式变异连探针都不需要**（探针 import 不到入口单元），只走源树锚。工装内置：备份用不带 `-p`
 的 `cp`、构建 RC≠0 不读测试输出、断言探针 SPV 哈希**真的变了**、**每条还原后重跑基线必须全绿**。
@@ -1937,14 +1937,14 @@ SPV**（`restir_gi_algebra.comp.spv`，一次 slangc），不跑 `just reflect`�
 
 #### 这台仪器本轮新记的四条口径
 
-1. 🔴 **臂运行期间改 `rgl/shaders/**` = 半条臂**（本轮实测两次，代价是重跑 20 分钟）：imgqa 与
-   `just shot` 的 SPV 新鲜度守卫按 `build/rgl/shader_deps.txt` 的**逐 spv 源闭包**比 mtime，所以改
+1. 🔴 **臂运行期间改 `kdx/shaders/**` = 半条臂**（本轮实测两次，代价是重跑 20 分钟）：imgqa 与
+   `just shot` 的 SPV 新鲜度守卫按 `build/kdx/shader_deps.txt` 的**逐 spv 源闭包**比 mtime，所以改
    `rtgi_denoise_shape.slang` 这种"被多个入口 import"的文件会让**其后每一个**引擎启动当场拒跑
    （rc=3），而日志前面几台看着全绿 ⟹ 半条臂静默产生。`arm.sh` 现在臂头臂尾各存一份
-   `rgl/shaders` 的 mtime 快照并 `diff`，不一致就 `exit 5` 判这条臂作废 ——
+   `kdx/shaders` 的 mtime 快照并 `diff`，不一致就 `exit 5` 判这条臂作废 ——
    **守卫只保证"不测旧着色器"，不保证"这条臂是完整的"**，后者要自己钉。
-2. 🔴 **测量期间连 `cmake --build build --target rgl_tests` 都不行**：测试目标会把引擎四库
-   重编一遍并**连带重链 `build/rgl/rgl`**（`rgl_tests` 链的就是那四库），于是跑到一半的量具
+2. 🔴 **测量期间连 `cmake --build build --target kdx_tests` 都不行**：测试目标会把引擎四库
+   重编一遍并**连带重链 `build/kdx/kdx`**（`kdx_tests` 链的就是那四库），于是跑到一半的量具
    后半程换成另一份二进制；如果那半份是"混搭态"（例如 C++ 已经有第 4 张历史而 SPV 还没有
    binding 11），引擎在门开档直接抛、整条臂当场死。本轮实测：一次"我只编测试不编引擎"的
    想法就废掉了 `before` 的 tail×2 + 三枚锚。**判据**：测量链与构建链**永不重叠**，
@@ -1958,7 +1958,7 @@ SPV**（`restir_gi_algebra.comp.spv`，一次 slangc），不跑 `just reflect`�
    匹配 0 例直接判废返回 1。**「基线全绿」必须写成「匹配 ≥1 例且 0 失败」**，否则变异工装可以
    永久地什么都不测。
 5. ⚠ **测量期间 HEAD 会前进**（本轮实测：`dd827070` 在链跑到第 ④ 步时落库）。只改文档的提交不影响
-   读数，但**要现算才知道**：`git diff --stat <本批基线>..HEAD -- rgl tests` 为空 ⟹ 同一份代码；
+   读数，但**要现算才知道**：`git diff --stat <本批基线>..HEAD -- kdx tests` 为空 ⟹ 同一份代码；
    非空 ⟹ 这批读数与当前工作树脱钩，重来。顺手一条后果：那枚提交把两条**仓库外**文件的裸名
    （mutate.py / readings.md，都在 `/home/robin/program/RGL-mutboost/mut_boost_spike/`）写进了 skill 的反引号里 ⟹ `just checks --strict` 从此红 3 条
    （反引号指针对账只认仓库内的基名索引），本轮 `just gates` 因此只到 **4/5** ——
@@ -1969,12 +1969,12 @@ SPV**（`restir_gi_algebra.comp.spv`，一次 slangc），不跑 `just reflect`�
 口径：`restir=true + restir_spatial=false + denoise_shape=true + sky_nee=true`、`aa=off`，配置目录
 `/tmp/opencode/nrd_a/cfg_nrd`；`before` = `88015581` 现测、`after` = 本刀（3×3 + `kAtrousRadiusK=1.0`），
 同一会话**串行**同批（04:00–05:14；二进制两份都是 `d754edc65f901057`）。工装在仓库外
-/tmp/opencode/nrd_sk/（arm.sh 四台 + tail×2 + 臂头/臂尾 `rgl/shaders` mtime 快照对账、anchors.sh 三枚×2、
+/tmp/opencode/nrd_sk/（arm.sh 四台 + tail×2 + 臂头/臂尾 `kdx/shaders` mtime 快照对账、anchors.sh 三枚×2、
 collect.py / diff.py 从日志渲染下面全部表格、diag_run.sh = 逐轮 scale 诊断、mut.py + mut_all.sh +
 mut_probe2.sh = 变异；落地整份 patch = 同目录 spatial_knife.patch）。**数字不手抄**：每格可按
 `grep -n '<字段>' /tmp/opencode/nrd_sk/logs/<tag>_<量具>.log` 回读原始行。
 
-**判决 = 回退**（`rgl/` 与 `tests/` 已 `git checkout` 回 HEAD，`just gates` 五绿、三枚锚 ×2 逐位复现，
+**判决 = 回退**（`kdx/` 与 `tests/` 已 `git checkout` 回 HEAD，`just gates` 五绿、三枚锚 ×2 逐位复现，
 `just test` 1252/520284、`just test-gpu` 78/36350 = §6.1.0.7 记的 HEAD 门牌逐字相同）。
 **留下的是机理，不是一个失败的 k 值**（见下面「逐轮 scale 诊断」的第 2、3 条）。
 
@@ -2133,22 +2133,22 @@ M27、§6.1.0.7 的变异 C 同一个洞）。这四条只能红在源树锚点�
   磁盘上仍是变异那份 SPV，打印出来的失败数与变异态**逐字相同**（4/13/10）——这正是"陈旧产物"
   那一族的新形态（前三种是 `.o`/BMI/SPV 的 mtime，这里是"SPV 是变异的、源已还原"）。
   修法 = 还原后**必须**重编 + 断言 SPV 哈希回到 pristine，见 mut_probe2.sh。
-- ⚠ 变异工装**不许**与量具链重叠：mut.py 会短暂改 `rgl/shaders/**`，而 imgqa / `just shot`
+- ⚠ 变异工装**不许**与量具链重叠：mut.py 会短暂改 `kdx/shaders/**`，而 imgqa / `just shot`
   按逐 SPV 源闭包比 mtime ⟹ 臂中途会当场拒跑（本轮实测过一次，代价 = 三枚锚重跑）。
 
 #### 这台仪器本轮新记的三条口径
 
 1. 🔴 **"三枚锚不变"对任何动 à-trous 的刀按构造不可能满足**（本轮实测，不是推测）：出厂
    `denoise_shape=false` 那条路**也在跑 à-trous** —— `appendRtgiDenoiseTail` 的 `else` 分支 =
-   `appendRtgiAtrousOnly`（`git:rgl/scene/render_graph_decorate_rtgi.cppm:489`），`rtgi.realtime` 出厂
-   `true`（`configs/runtime.lua:375`），本会话 gates 冒烟后的 `build/rgl/logs/gllog.txt` 里
+   `appendRtgiAtrousOnly`（`git:kdx/scene/render_graph_decorate_rtgi.cppm:489`），`rtgi.realtime` 出厂
+   `true`（`configs/runtime.lua:375`），本会话 gates 冒烟后的 `build/kdx/logs/gllog.txt` 里
    `rtgi: realtime atrous0/1/2` 三行都在。三枚锚与 `just gates` 第五步的门开锚**是同一枚**
    （`Justfile` 的 `rtgi-gate-on` 硬编码）。所以将来谁要把这刀捡回来：要么按 `Justfile` 自己写的流程换代出厂锚并
    同步 `docs/还债总账.md` 里那条"不许动出厂锚"的硬约束（那是主 agent/用户的决定，不是 worker 的授权面），
    要么把改动**只**接在 `denoise_shape=true` 那条尾上（`RtgiAtrousPush.pad0` 当年就是为"核形状进 push"
    留的格子）。本轮没有擅自动任何锚。
 2. 🔴 **测量链 / 构建链 / 变异链三者永不重叠，且"臂头臂尾快照"要覆盖的通道不止 shader**：
-   本轮在臂运行期间编辑了 `rgl/frame/rtgi_realtime_denoise.cppm`（没构建 ⟹ 二进制没变 ⟹ 臂的读数
+   本轮在臂运行期间编辑了 `kdx/frame/rtgi_realtime_denoise.cppm`（没构建 ⟹ 二进制没变 ⟹ 臂的读数
    其实仍然有效），但 `just smoke` 的"二进制早于源"守卫从此**拒跑** `just shot`，把三枚锚挡了两次。
    还有一条同族新坑：`git checkout -- <file>` 会把恢复出来的文件写成**新 mtime** ⟹ 内容已是
    构建所用那份、守卫却认为它更新 ⟹ 照样拒跑；本轮靠把 mtime 改回诚实值才跑通。
@@ -2180,7 +2180,7 @@ M27、§6.1.0.7 的变异 C 同一个洞）。这四条只能红在源树锚点�
 | 新增附件 / state | — | `rtgi_atrous_c` / `rtgi_atrous_d`；词表 `kComputePassStates` 25 → 27 条 |
 | 权重四项 / 6 枚绑定 / push 布局 / 上采样 / 时域 | — | **一字未改** |
 
-运行期自证（`build/rgl/smoke_run.log`）：五条 pass 齐、步长逐条 = 1/2/4/8/16、存储槽 8299/8301/
+运行期自证（`build/kdx/smoke_run.log`）：五条 pass 齐、步长逐条 = 1/2/4/8/16、存储槽 8299/8301/
 8303/8305/8307 **各不相同**（若 C/D 撞到同一枚槽，症状就是"内容错但没人出声"，所以这行必须看）。
 
 #### ReSTIR 臂（判据主档；`--attachment rtgi_diffuse_full`，其余同 §6.1.0.9）
@@ -2331,7 +2331,7 @@ rtgi_diffuse_full,delivery`（臂 A，16 帧；落盘 `logs/after_ladder.log` �
   下面表体（全部从日志 grep，不手抄）
 - `/tmp/opencode/nrd_vf/land.py` + `/tmp/opencode/nrd_vf/land_tests.py`：锚点式落盘（19 条锚点 / 6 文件）
 - `/tmp/opencode/nrd_vf/ctl1.py` + `/tmp/opencode/nrd_vf/ctl_switch.py`：对照档开关——`.slang` 改动
-  连 `just reflect` 一起走，并按快照逐字节还原 `rgl/generated`
+  连 `just reflect` 一起走，并按快照逐字节还原 `kdx/generated`
 - `/tmp/opencode/nrd_vf/synctest.py`（落地前用 slangc 在沙箱里编三份 shader）+
   `/tmp/opencode/nrd_vf/anchors_selfcheck.py`（落地前把 49 条源树断言逐条预跑）
 - `/tmp/opencode/nrd_vf/mut_vf.py` + `mut_shader.sh`：变异与对照档逐条真跑
@@ -2343,7 +2343,7 @@ rtgi_diffuse_full,delivery`（臂 A，16 帧；落盘 `logs/after_ladder.log` �
 before 列**逐字相同**（都是 HEAD `5ba0cad2` 那一份源）⟹ 这三台量具跨批可比；门洞鬼影那台的 N0/N1
 绝对值跨批仍带 ±0.4% 抖动（`2.822 / 2.817` vs 上一代的 `2.824 / 2.817`）⟹ 照旧**只读同批配对
 Δ(N1−N0)**。（"同源码 = 同产物"这件事只在**回退重编**那一步被逐位验过，见下面「逐位指纹」那节：
-HEAD 源两次编译的 `rgl` 与 atrous SPV 哈希逐位相同；`before` 批本身没有单独记 SPV 哈希。）
+HEAD 源两次编译的 `kdx` 与 atrous SPV 哈希逐位相同；`before` 批本身没有单独记 SPV 哈希。）
 
 #### 这一刀改了什么（只有一个自由度：σ² 的**输入**）
 
@@ -2373,8 +2373,8 @@ HEAD 源两次编译的 `rgl` 与 atrous SPV 哈希逐位相同；`before` 批�
 
 | 档 | 引擎启动日志里的 à-trous 行 | 落盘物 |
 |---|---|---|
-| ReSTIR 臂（denoise_shape 开） | `m2 rtgi_denoise_accum2` … `σ² 来源 = g_m2.a 的 3×3 平均` | `build/rgl/doorway_metric/denoise_vf/vf_after_restir_static/burst.log` |
-| 交付档（legacy 尾） | `m2 rtgi_fixed2` … `σ² 来源 = max(0, m2 − m1²)` | `build/rgl/doorway_metric/denoise_vf/vf_after_del_static/burst.log` |
+| ReSTIR 臂（denoise_shape 开） | `m2 rtgi_denoise_accum2` … `σ² 来源 = g_m2.a 的 3×3 平均` | `build/kdx/doorway_metric/denoise_vf/vf_after_restir_static/burst.log` |
+| 交付档（legacy 尾） | `m2 rtgi_fixed2` … `σ² 来源 = max(0, m2 − m1²)` | `build/kdx/doorway_metric/denoise_vf/vf_after_del_static/burst.log` |
 
 ⚠ 这一行日志是**本刀新加的** ⟹ 回退之后它就没有了（实测：`vf_reverted_del_static_r3/burst.log` 里
 `σ² 来源` 出现 0 次，那行仍写"方差引导边缘停止，本 pass 自身纯逐帧无历史"）。
@@ -2621,21 +2621,21 @@ before 批同一台是 3 px / 0.000026 LSB（在地板内）。`max meanD` 只�
 
 M1/M3/M4/M5 只改 `.slang` ⟹ 源树锚点是**运行时**读源文件 ⟹ 不必重编，也不必 `just reflect`
 （没跑构建，反射护栏不参与）。同一条脚本里每条前后各跑一次：**基线 49/49 绿 → 变异红 → 还原
-49/49 绿**，且整批前后 `git status --porcelain rgl/shaders` 逐字一致。
+49/49 绿**，且整批前后 `git status --porcelain kdx/shaders` 逐字一致。
 M2 改的是 `.cppm` ⟹ 要重建；它除了红点还额外取一枚**污染读数**——因为 ⑤ 那条判据声称的是
 "门开错档 = 画面真的坏"，只红一条断言撑不起那句话。
 
 #### M2 为什么不能只钉源码：门开错档的**读数**
 
 M2 把 `record` 里的门写死成 `1u`（= 违反本刀"改动只在 ReSTIR 臂生效"那条承诺的那一档）。
-重建之后（`rgl/frame/*.cppm` 的改动要重建才生效，其余四条变异不用）：
+重建之后（`kdx/frame/*.cppm` 的改动要重建才生效，其余四条变异不用）：
 
 - **锚点红**：`test_restir_gi.cppm:4935` `REQUIRE( pushLine.find("varFilterOn ? 1u : 0u") )` 红
   （FATAL ⟹ 用例停在 34 条断言）—— 原始行 `logs/mut_M2_gate_hard1.log`
 - **出厂锚当场改掉**：`just shot --start-frame 64` 的 sha16 = **`23e7d5d311d2497f`**，而现役是
   `a7f66306a94ffb6e` ⟹ 门开错档**动了交付面**。
 - 🔴 **但那行运行期自证抓不到 M2**：M2 之下引擎日志**照旧**打
-  `σ² 来源 = max(0, m2 − m1²)`（实测 `build/rgl/doorway_metric/denoise_vf/vf_mutM2_del_static_r1/burst.log`）。
+  `σ² 来源 = max(0, m2 − m1²)`（实测 `build/kdx/doorway_metric/denoise_vf/vf_mutM2_del_static_r1/burst.log`）。
   原因就在那行字的位置——它打的是**构造期成员** `RtgiAtrous::varFilterOn`，而 M2 改的是 `record`
   往 push 常量里写的**那一格**（`253: .varFilterOn = 1u`）。日志与真值就此分岔，**画面已经坏了、
   日志还说没事**。所以这条自证能覆盖的范围是"证明门开在对的档"，**不是**"证明门没被别处改写"；
@@ -2683,9 +2683,9 @@ M2 把 `record` 里的门写死成 `1u`（= 违反本刀"改动只在 ReSTIR 臂
   藏起来）。**跨批比第四位小数之前，必须先在同构建上重复一遍取散布**，而且要比**逐帧序列**、
   不能只比汇总行。逐位证据只认 8-bit 锚（`just shot` 的 PNG 逐字节：本轮 4 枚 ×2 + 回退态 3 枚 ×2
   全部相同）。
-- **引擎二进制哈希盖不住着色器**（这条独立成立，本轮只是没用上它当判据）：`build/rgl/rgl` 的 sha16
+- **引擎二进制哈希盖不住着色器**（这条独立成立，本轮只是没用上它当判据）：`build/kdx/kdx` 的 sha16
   只说明 C++ 那侧是哪一份，SPV 是运行时加载的独立文件。⟹ "哪一份着色器在跑"的抓手是
-  `rgl/generated/reflection_manifest.txt` 的 SHA1 护栏（改 `.slang` 不 `just reflect` 直接建不过去）
+  `kdx/generated/reflection_manifest.txt` 的 SHA1 护栏（改 `.slang` 不 `just reflect` 直接建不过去）
   + 臂脚本的 mtime 快照（`logs/{before,after}_shaders_{before,after}.txt`）+ 下面那枚逐位指纹。
 - **归因要跑到"两种解释分岔的那一格"为止**：这里分岔点就是"同一状态跨批能否复现"，
   只有回退重编那一跑能分开"抖动"与"改动"。在那之前写下的任何一边都是猜测，不该带读数。
@@ -2693,23 +2693,23 @@ M2 把 `record` 里的门写死成 `1u`（= 违反本刀"改动只在 ReSTIR 臂
 **逐位指纹**（三种源码状态下 `rtgi_atrous` 的 SPV 哈希；跑法 `bash spv_fingerprint.sh`，
 每步只 build，日志 `logs/spv_fingerprint.txt`）：
 
-  - `A_HEAD`：rgl=d754edc65f901057 spv=c43faef28ff04c45 size=6668 manifest=bff6a5f6ab4d6698
-  - `B_patched`：rgl=8ff929e825881e2c spv=4f0f6a472fdc43df size=8880 manifest=472eec0ec1429e4d
-  - `C_HEAD_again`：rgl=d754edc65f901057 spv=c43faef28ff04c45 size=6668 manifest=bff6a5f6ab4d6698
+  - `A_HEAD`：kdx=d754edc65f901057 spv=c43faef28ff04c45 size=6668 manifest=bff6a5f6ab4d6698
+  - `B_patched`：kdx=8ff929e825881e2c spv=4f0f6a472fdc43df size=8880 manifest=472eec0ec1429e4d
+  - `C_HEAD_again`：kdx=d754edc65f901057 spv=c43faef28ff04c45 size=6668 manifest=bff6a5f6ab4d6698
 
 （另有对照档 C1 的一枚顺手记着：`atrous SPV = ee35347c7bebd052` / 8864 B，08:37 现测于
 `logs/ctl_arm.out` 那批。它和上面任何一枚都不同 ⟹ 半径这一档确实进了代码，不是被优化掉的死支。）
 
 **这张指纹同时说明两件事**：① `A_HEAD` 与 `C_HEAD_again` **逐位相同** ⟹ 编译可复现，"回退 = 回到
-原产物"是**验过**的（`rgl` 与 SPV 两枚都回来，`just shot` 的三枚锚也回来）；② 本刀那一份 SPV 从
+原产物"是**验过**的（`kdx` 与 SPV 两枚都回来，`just shot` 的三枚锚也回来）；② 本刀那一份 SPV 从
 6668 B 涨到 8880 B、哈希完全不同 ⟹ **交付档跑的确实是另一份二进制级别的代码**，只是在这条场景上
 它给出的数与 HEAD 那份一致（逐帧 0/63 不同）。所以"门是关的"这件事**不能**当"交付路径没被重编"讲——
 它只保证语义走的是旧式子，不保证产物逐字未动。
 
 #### 门禁（改动在场那批）与回退后的现场
 
-改动在场时（`rgl/` + `tests/` 带本刀）：`just gates` `build → test → tools-check → checks --strict → rtgi-gate-on` 五步全 ok、`[gates] 全绿`（rc=0，`logs/landed_gates.log`；当时的 `just test` = 1253 用例 / 520333 断言，比 HEAD 多 1 用例 / 49 断言 = 本刀那组源树锚点；`just test-gpu` = 78 / 36350）。
-回退后（`git checkout -- rgl tests` 之后）：`just gates` `build → test → tools-check → checks --strict → rtgi-gate-on` 五步全 ok、`[gates] 全绿`（rc=0，`logs/reverted_gates.log`）；`just test` 回到 1252 / 520284、`just test-gpu` 78 / 36350；三枚锚两遍逐位 = `default` `a7f66306a94ffb6e`×2；`restir` `eb35e367f7de1fc7`×2；`spatial` `54ce5bd9e64d16ef`×2；
+改动在场时（`kdx/` + `tests/` 带本刀）：`just gates` `build → test → tools-check → checks --strict → rtgi-gate-on` 五步全 ok、`[gates] 全绿`（rc=0，`logs/landed_gates.log`；当时的 `just test` = 1253 用例 / 520333 断言，比 HEAD 多 1 用例 / 49 断言 = 本刀那组源树锚点；`just test-gpu` = 78 / 36350）。
+回退后（`git checkout -- kdx tests` 之后）：`just gates` `build → test → tools-check → checks --strict → rtgi-gate-on` 五步全 ok、`[gates] 全绿`（rc=0，`logs/reverted_gates.log`）；`just test` 回到 1252 / 520284、`just test-gpu` 78 / 36350；三枚锚两遍逐位 = `default` `a7f66306a94ffb6e`×2；`restir` `eb35e367f7de1fc7`×2；`spatial` `54ce5bd9e64d16ef`×2；
 二进制回到 `d754edc65f901057`（= before 批那枚 ⟹ C++ 侧产物也回到 HEAD 的样子，SPV 那侧见上面指纹的 `A_HEAD` / `C_HEAD_again`）。
 **本节落盘之后再跑一遍 `just gates`：五步全 ok、`[gates] 全绿`**（`/tmp/opencode/nrd_vf/logs/gates_very_final.log`，
 `just checks --strict` 与 `just doc-check` 各 0 警告）。
@@ -2757,8 +2757,8 @@ D 组三枚锚 + 交付档静态不动。
 而 k=4 的静态 p99/p99.9 反而 +5.6% / +6.9% ⟹ 按止损线回退。**
 
 口径：`restir=true + restir_spatial=false + denoise_shape=true + sky_nee=true`、`aa=off`，配置目录
-`/tmp/opencode/nrd_a/cfg_nrd`；`before` = HEAD `b1ed02dc` **本轮现测**（rgl `b957fa4f552e98e5`），
-`after` = 本刀 k=8（rgl `1e3aa6cae34ba191`）与 k=4（同一个 rgl、à-trous SPV
+`/tmp/opencode/nrd_a/cfg_nrd`；`before` = HEAD `b1ed02dc` **本轮现测**（kdx `b957fa4f552e98e5`），
+`after` = 本刀 k=8（kdx `1e3aa6cae34ba191`）与 k=4（同一个 kdx、à-trous SPV
 `ec926b589fe85ba4`，`logs/sweep_k4_hash.txt`），同一会话**串行**同批（14:02–15:2x）。工装在仓库外 `/tmp/opencode/p1_firefly/`（下文所有 `logs/x` 都指该目录下的 `logs/x`）：
 `{arm_restir,arm_del,sweep_k,mut}.sh` 负责跑臂 —— 读回 + 四台（鬼影那台两遍）｜三枚锚 ×2 + 交付档
 静态与运动｜换档 = 改常量 + reflect + build + 读回 + 静态｜变异逐条真跑；
@@ -2774,13 +2774,13 @@ D 组三枚锚 + 交付档静态不动。
 ⟹ 照旧只读同批配对 Δ。② 同一二进制、同一目标帧 64 的**两次独立 `/readback`**，六个共同附件的
 SHA 逐一相同（`logs/before_readback_determinism.txt`），且 `raw_rtgi_fixed.bin = 9ed10b6d0cbc6287…`
 与 P0 台账记的那枚**同一个数** ⟹ 形状判据的分母跨批逐位可复现，A 组那条"+0.0%"不是采出来的。
-**第三条**（补测于变异扫之后）：把落过的变异按替换对**反向**还原、重编，rgl 的 sha256 前 16 位回到
+**第三条**（补测于变异扫之后）：把落过的变异按替换对**反向**还原、重编，kdx 的 sha256 前 16 位回到
 `1e3aa6cae34ba191`，再跑一次 `/readback`，七个附件与 k=8 那批的 `.bin` **逐位相同**
 （`logs/k8_restore_vs_k8.txt`）——同一份改动隔着 1 小时、重编、重跑，GPU 侧输出可复现。
 ⚠ **别拿 shader 产物的哈希当状态指纹**：本批没有给 à-trous 的 SPV 逐次记哈希，事后补测同一份刀态
 源两次重编都给 `78c70abf3a5d5510`（`logs/spv_det_1.log` / `spv_det_2.log`），而中间某次重编给的是
 另一个数——那次编译吃的到底是哪一版源已无法判定（当时树里还有变异残余）。**能当指纹的是回读图内容
-与引擎二进制哈希**（`build/rgl/rgl` 的 sha256 前 16 位在两轮构建里逐字回到记录值 ⟹ 它可复现）；
+与引擎二进制哈希**（`build/kdx/kdx` 的 sha256 前 16 位在两轮构建里逐字回到记录值 ⟹ 它可复现）；
 SPV 只被 `arm_restir.sh:46-47` 那两条"SPV 必须比两份源都新"的新鲜度守卫护着（本轮它没报错）。
 下一批的抽头级刀：**每台量具的日志里都得写 SPV 哈希**，别再靠事后补测。
 
@@ -2794,14 +2794,14 @@ SPV 只被 `arm_restir.sh:46-47` 那两条"SPV 必须比两份源都新"的新�
 | 未命中时 | — | **原样返回**（直接 `return tapLinear`，不乘 1.0）⟹ 门开了但不该动的格子逐位不变（探针按喂进去的原值**逐位**判这一条） |
 | 门 | `pad0 = 0u` | `fireflyClampOn = fireflyClampOn ? 1u : 0u`，成员在构造期 = `denoiseShape`（**不新开配置键**：一条尾的输入口径与它的邻居钳位不该有两个开关，两个门就有四种组合、其中两种没人量过） |
 | 亮度系数 | `rtgi_atrous` 自己写一份 Rec.709 | 数值搬进 `rtgi_denoise_shape.slang::kDenoiseLumaCoef`，`rtgi_atrous` 的 `kLumaCoef` 改成它的**别名**（边缘停止与上限必须同一个"亮度"）。⚠ `restir_gi.slang::kRestirGiLuma` 与 `探针 GI 辐照度混合::kLuma` 那两份同值系数**本刀不并**：那两处不在去噪尾的读路径上，并它要给它们添 import 边 = 第二个自由度 |
-| 核形 / 轮数 / step / 方差来源 / 四项阈值 / `upsample` / `pack` / `temporal` / `resolve` | 5×5、3 轮、`1/2/4`、`m2−m1²`、`0.001/0.05/1.0/0.001` | **一字未改**（源树锚点 ⑤ 反向钉；另有 DEP 一条：à-trous 的 `rgl_shader` 多列了 `rtgi_denoise_shape`） |
+| 核形 / 轮数 / step / 方差来源 / 四项阈值 / `upsample` / `pack` / `temporal` / `resolve` | 5×5、3 轮、`1/2/4`、`m2−m1²`、`0.001/0.05/1.0/0.001` | **一字未改**（源树锚点 ⑤ 反向钉；另有 DEP 一条：à-trous 的 `kdx_shader` 多列了 `rtgi_denoise_shape`） |
 
 #### 量具先自证：门开在谁身上（不靠读代码下结论）
 
 | 档 | 三轮 à-trous 的启动日志 | 落盘物 |
 |---|---|---|
-| ReSTIR 臂（denoise_shape 开） | `… 邻居火点限幅 = 开（单边上限，比值档见 shader 的 kFireflyRatio）` ×3 轮 | `build/rgl/doorway_metric/p1_ff/ff_k8_restir_static/burst.log` |
-| 交付档（legacy 尾） | `… 邻居火点限幅 = 关（旧路径逐字不动）` | `build/rgl/doorway_metric/p1_ff/ff_k8_del_static/burst.log` |
+| ReSTIR 臂（denoise_shape 开） | `… 邻居火点限幅 = 开（单边上限，比值档见 shader 的 kFireflyRatio）` ×3 轮 | `build/kdx/doorway_metric/p1_ff/ff_k8_restir_static/burst.log` |
+| 交付档（legacy 尾） | `… 邻居火点限幅 = 关（旧路径逐字不动）` | `build/kdx/doorway_metric/p1_ff/ff_k8_del_static/burst.log` |
 
 ⚠ 与 §6.1.0.10 同一条限制：这行日志打的是**构造期成员**，不是 `record` 写进 push 的那一格 ⟹
 它只证明"门开在对的档"，不证明"push 那格没被别处改写"；后者只有出厂锚与静态读数拦得住。
@@ -3018,7 +3018,7 @@ slangc flag 在沙箱里编三份 shader（à-trous：HEAD 6668 B → 刀态 722
 | M5 | atrous：`sum += w * cQ` 回头吃 `cQ0.rgb`（钳了权重、没钳平均） | 源树 **1/41** 红：`:4897 noRawInSum`（「平均或亮度项回头吃了未限幅的那份 ⟹ 钳了个寂寞」）｜探针 **803/803 不红**：算式本身没变 ⟹ 只有源树锚点看得见产品侧接线 |
 | M6 | atrous：亮度系数在 pass 里再抄一份（"单一来源"退化成副本） | 源树 **2/41** 红：`:4946` 要求 à-trous 里 `0.2126` 出现 0 次，实得 1；`:4948` `kLumaCoef` 不再是 `kDenoiseLumaCoef` 的别名｜探针 **803/803 不红**（同上） |
 
-六条**都是真跑**：`.slang` 那几条走 `just reflect` + 重编 `rgl_tests`（测试 SPV 的 DEPENDS 里
+六条**都是真跑**：`.slang` 那几条走 `just reflect` + 重编 `kdx_tests`（测试 SPV 的 DEPENDS 里
 有 `rtgi_denoise_shape.slang`），M2 走 `just build`（门在 `.cppm` 里 ⟹ 要重编引擎才有画面）。
 每条还原后都复验：锚点 41/41 + 探针 803/803 **全绿**、`mutate.py status` 三份文件与快照逐字节相同
 （各日志尾段 `--- 还原后复验 ---`）。
@@ -3052,11 +3052,11 @@ k=8 连火点都没压出可见差，k=4 压出来了但 A 组不动、p99/p99.9
 `/tmp/opencode/p1_firefly/{apply_knife,mutate}.py`（14 条替换，先校验后写｜六条变异）+
 `logs/` 与 `/tmp/opencode/p1_firefly/judge_lines.md`（跑前写死的判决线），重开这条路比重写快。
 
-**回退后现场**：`git checkout -- rgl tests`（11 份文件）+ `just build` 之后：`just test`
+**回退后现场**：`git checkout -- kdx tests`（11 份文件）+ `just build` 之后：`just test`
 **1256 case 全绿**、`just test-gpu` **78 case / 36350 断言全绿**、`just gates` **五步全绿**（同一份日志
 `logs/revert_gates.log`，16:27–16:31）；三枚出厂锚各**两遍独立进程**逐字复现（default
 `a7f66306a94ffb6e`×2、restir `eb35e367f7de1fc7`×2、spatial `54ce5bd9e64d16ef`×2，
-`logs/anchors_reverted.txt`）；`build/rgl/rgl` 的 sha256 前 16 位**逐字回到** `before` 那批记的
+`logs/anchors_reverted.txt`）；`build/kdx/kdx` 的 sha256 前 16 位**逐字回到** `before` 那批记的
 `b957fa4f552e98e5` ⟹ 回退是内容级的，不是"文件看着恢复了"。
 
 交付档静态与运动三批对照（before / k8 / reverted，`logs/*_del_static.log`、`*_del_motion.log`）：
@@ -3151,7 +3151,7 @@ knife_ff.patch`（901 行）**通过** ⟹ 想重开这条路，落补丁 + `jus
 此前**仓库里没有任何读数**。本刀只回答：**模糊是哪一个阶段丢的、丢的是哪个频段、丢了多少**。
 没有这个读数，P2 的 specular 分离 / full-res 都是猜的。
 
-`rgl/` 与 `configs/` **一字未动**；量具与全部读数落仓库外 **`/tmp/opencode/p2_detail/`**
+`kdx/` 与 `configs/` **一字未动**；量具与全部读数落仓库外 **`/tmp/opencode/p2_detail/`**
 （`README.md` = 文件清单与复现；**口径只写在一处 = `/tmp/opencode/p2_detail/detail.py` 的文件头**，本文只指过去不复抄公式）。
 
 #### 6.1.0.12.1 量具（一句话）与五条自证
@@ -3275,11 +3275,11 @@ C/A 成品 2.7375→2.7922、C/B 0.9223→0.9385 ⟹ **方向全部同向**，�
 
 **读法**：C 链上**时域只拿走 3.0%**（0.9705）、**à-trous 拿走 18.2%**（0.8178）——一步顶六级。
 「A 的 `rtgi_fixed` 已是时域输出」是**代码事实**：legacy 路径那一格的写者是
-`rgl/shaders/restir_resolve.comp.slang`，restir 臂那一格由 `restir_resolve.comp.slang` 写
+`kdx/shaders/restir_resolve.comp.slang`，restir 臂那一格由 `restir_resolve.comp.slang` 写
 ⟹ A 臂 `fixed→diffuse` **就是纯空间那一步**。而「同一把 à-trous」也是**代码事实**：两档走
 **同一份** `rtgi_atrous.comp.spv` 与同一组 step，`denoise_shape` 只换**喂哪三张图**
-（`rgl/frame/rtgi_realtime_denoise.cppm` 的 `atrousInputNames(stage.prevName, denoiseShape)`，
-step 1/2/4 见 `rgl/base/pass_vocabulary.cppm`）⟹ **同一把 à-trous、四臂各算各的比值**
+（`kdx/frame/rtgi_realtime_denoise.cppm` 的 `atrousInputNames(stage.prevName, denoiseShape)`，
+step 1/2/4 见 `kdx/base/pass_vocabulary.cppm`）⟹ **同一把 à-trous、四臂各算各的比值**
 （分子分母同域同网格同掩膜 ⟹ 域差被除掉）：
 
 | à-trous 那一步的 keep | A 交付档 | B legacy 尾 | **C denoise 尾** | D（输入噪声 2.6×） |
@@ -3396,7 +3396,7 @@ C **0.9888** / A 0.9783 / B 0.9824 ⟹ 在**已被去噪抹平**的图面上再�
   读数**偏保守**而非偏乐观（被剔带上同一级拿得更多）。
 - **域**（`rtgi_diffuse_full` 入射 L vs 出射 radiance）、**单帧单机位**、**没有 specular 通道**、
   **没有全分辨率 GI 参考**：四条都是量具边界，登记在案，不在本刀修。
-- **现场自证**：`rgl/` 与 `configs/` 一字未动；出厂锚 `just shot --start-frame 64` **连跑两次**均
+- **现场自证**：`kdx/` 与 `configs/` 一字未动；出厂锚 `just shot --start-frame 64` **连跑两次**均
   `a7f66306a94ffb6e5157a60a18e6a7f3e6b7342e6e4131ea36babf796381baff` = 出厂逐位锚（落盘
   `/tmp/opencode/p2_detail/anchor_recheck.txt` + 两份 PNG 副本）；出场 `just test` **1256/1256 通过 /
   0 失败 / 78 跳过（520368 断言）**、`--only style` 与 `--only style --strict`、`--only doc` 全部
@@ -3630,7 +3630,7 @@ C **0.9888** / A 0.9783 / B 0.9824 ⟹ 在**已被去噪抹平**的图面上再�
   「尾在动」与「上游 `rtgi_fixed` 在动」，本批只证明了尾的选择能把逐帧残差降 2–3 倍。
   止损线（`docs/denoiser_completion_plan.md` §6 第 2 条）要的正是这一格，**没触发也不判**。
 
-**现场自证**：`rgl/`、`configs/`、`tools/` 一字未动（出场 `git status --porcelain` 只有
+**现场自证**：`kdx/`、`configs/`、`tools/` 一字未动（出场 `git status --porcelain` 只有
 `.opencode/agents/worker.md` 的既有改动）；出厂锚 `just shot --start-frame 64` **连跑两次**均
 `a7f66306a94ffb6e5157a60a18e6a7f3e6b7342e6e4131ea36babf796381baff` = 出厂逐位锚（`logs/anchors.txt`）；
 出场 `just test` **1256/1256 通过 / 0 失败 / 78 跳过（520 368 断言）**；
@@ -3666,7 +3666,7 @@ C **0.9888** / A 0.9783 / B 0.9824 ⟹ 在**已被去噪抹平**的图面上再�
 
 **处置先说**：主指标与六列里的大多数列大幅变好，但**两条成对守卫变差**（`lag/signal` ↑9.0%/+26.9%、
 面内中频带 DCR ↓9.9%）⟹ 按 §0 与规格 §0 那句「任何一列变差 = 跷跷板 = 回退」执行
-`git checkout -- rgl tests`。patch 与全部读数保留（复现命令在下面），要不要为重递归改守卫口径
+`git checkout -- kdx tests`。patch 与全部读数保留（复现命令在下面），要不要为重递归改守卫口径
 是主 agent/用户的决定，不是 worker 的授权面。
 
 ##### 接线（改了什么，为什么改在这四处）
@@ -3781,7 +3781,7 @@ C **0.9888** / A 0.9783 / B 0.9824 ⟹ 在**已被去噪抹平**的图面上再�
 ##### 复现 / 捡回来的路径
 
 - patch：`/tmp/opencode/rec_hist/recursive_history.patch`（14 文件 / +356 −36；含 `just reflect`
-  重出的 `rgl/generated/compute_push_types_generated.cppm` 与 `reflection_manifest.txt`，
+  重出的 `kdx/generated/compute_push_types_generated.cppm` 与 `reflection_manifest.txt`，
   已在本轮回退态上 `git apply --check` 验过可干净应用）。
   应用 = `git apply /tmp/opencode/rec_hist/recursive_history.patch && just reflect && just build`。
 - 工装（全部 stdlib，口径 import 现成的、不抄第二份）：`/tmp/opencode/rec_hist/run_arm.py`
@@ -3835,8 +3835,8 @@ C **0.9888** / A 0.9783 / B 0.9824 ⟹ 在**已被去噪抹平**的图面上再�
 
 | 改在哪 | 改动 |
 |---|---|
-| `rgl/shaders/rtgi_denoise_shape.slang` | 新增四条**零绑定纯函数**：`denoiseHalfTapGrid` / `denoiseHalfTapBase` / `denoiseHalfTapFrac`（样本点格网上的 2×2 左下角与亚格位置）与 `denoiseTapWeight(spatialW, inside, depthOk, normalOk)`（缺一枚有效位 ⟹ 权重恰为 0）。**为什么住 shape**：① 那个"先减样本偏移 `0.5 / kDenoiseHalfDownscale`"是 §「半分辨率对齐口径」那一刀修出来的口径，抄进消费者 = 第二份真相，而且错位**只在运动时**看得见 ⟹ 静态锚一条都不会红；② 有效位判断住在这里才有数值判据（探针 import shape，import 不到入口单元）——与 `denoiseChanStatsAdd` 的"闸门不许挪到调用点 `continue`"是同一条纪律。 |
-| `rgl/shaders/rtgi_denoise_temporal.comp.slang` | ① 三枚阈值 `kReprojDepthRelTol = 0.01` / `kReprojNormalCos = 0.95` / `kReprojWeightFloor = 0.01`，**旧的单格两枚（`kDepthRelTol = 0.1` / `kNormalThreshold = 0.9`）整条删掉**（留着 = 两份真相，读代码的人不知道谁生效）；② 新增 `struct DenoiseReprojTaps` + `denoiseReprojGather(...)`：两档（2×2 双线性 → 3×3 等权）、逐格三判据、一次读满五张图；③ main 里三条历史（慢颜色 / 二阶矩 / 快颜色）改为吃**同一次**加权结果、只归一化一次（`1.0 / rp.sum`）。纹理作函数参数的先例 = legacy 尾 `bilerpHist`、`探针GIBilinearLoad`。 |
+| `kdx/shaders/rtgi_denoise_shape.slang` | 新增四条**零绑定纯函数**：`denoiseHalfTapGrid` / `denoiseHalfTapBase` / `denoiseHalfTapFrac`（样本点格网上的 2×2 左下角与亚格位置）与 `denoiseTapWeight(spatialW, inside, depthOk, normalOk)`（缺一枚有效位 ⟹ 权重恰为 0）。**为什么住 shape**：① 那个"先减样本偏移 `0.5 / kDenoiseHalfDownscale`"是 §「半分辨率对齐口径」那一刀修出来的口径，抄进消费者 = 第二份真相，而且错位**只在运动时**看得见 ⟹ 静态锚一条都不会红；② 有效位判断住在这里才有数值判据（探针 import shape，import 不到入口单元）——与 `denoiseChanStatsAdd` 的"闸门不许挪到调用点 `continue`"是同一条纪律。 |
+| `kdx/shaders/rtgi_denoise_temporal.comp.slang` | ① 三枚阈值 `kReprojDepthRelTol = 0.01` / `kReprojNormalCos = 0.95` / `kReprojWeightFloor = 0.01`，**旧的单格两枚（`kDepthRelTol = 0.1` / `kNormalThreshold = 0.9`）整条删掉**（留着 = 两份真相，读代码的人不知道谁生效）；② 新增 `struct DenoiseReprojTaps` + `denoiseReprojGather(...)`：两档（2×2 双线性 → 3×3 等权）、逐格三判据、一次读满五张图；③ main 里三条历史（慢颜色 / 二阶矩 / 快颜色）改为吃**同一次**加权结果、只归一化一次（`1.0 / rp.sum`）。纹理作函数参数的先例 = legacy 尾 `bilerpHist`、`探针GIBilinearLoad`。 |
 
 **一条刻意没跟着改的东西**（承重，不是遗漏）：**只有帧数**仍读最近格 `prevPx` —— `g_historyLen.r`
 与快历史的 `.a` 都不吃加权，界那 3×3 的中心也仍是 `prevPx`。理由是**计数不是信号**：加权会造出
@@ -3954,7 +3954,7 @@ DCR〔median3〕rms −0.0%、med −0.2…−0.4%）。按 §4.4 的处置规�
    改动反打回、再 `cp -p` 从备份还原 ⟹ 源文件 mtime 比 00:41 那次 `rtgi_atrous.comp.spv` 还早
    ⟹ ninja 判定"无需重编"，**构建 rc=0 而改动根本不在产物里**（SPV sha 一字未变才发现）。
    `just build` 的反射护栏按**内容**判，抓不到这一类；能抓的只有"重编后比对 SPV 哈希"。
-   skill `rgl-test-discipline` ①记过 `cp -p` / `mv` 两种，这是第三种触发场景（跨"反打回"往返）。
+   skill `kdx-test-discipline` ①记过 `cp -p` / `mv` 两种，这是第三种触发场景（跨"反打回"往返）。
 3. 🔴 **自守语句（"两档必须分得开"）不许要求逐通道都不同。** op22 那条就是被这种写法挡在
    首次执行之外；闭式解对消在 YCoCg 这类线性变换里是常态。判"分得开"要指名**哪几条**分得开。
 
@@ -4124,7 +4124,7 @@ max +48.6% / p99 +93.6%）。四处实质差别：
 | 2（M3 的拷贝轮） | 4 | —— | —— | `0` / `0` | 早退，不读不写 |
 | legacy 尾 / 出厂档（`denoise_shape=false`）**每一轮** | 1/2/4 | —— | —— | `0` / `0` | `max(0, m2 − m1²)`（本刀之前那条） |
 
-· 唯一决定点 = `rgl/scene/render_graph.cppm::rtgiAtrousVarStage(round, denoiseShape)`（纯 constexpr）。
+· 唯一决定点 = `kdx/scene/render_graph.cppm::rtgiAtrousVarStage(round, denoiseShape)`（纯 constexpr）。
   三个消费者吃同一行：图装饰器按它挂边、节点体按它领堆槽并填两枚 push 位、测试按它取期望。
   同文件 `static_assert(rtgiAtrousVarChainClosed())` 钉六条不变式（写了必须被下一轮读 / 读了必须被
   上一轮写过 / 同一轮不许读写同一枚 / 播种档位只可能是第 0 轮 / **门关三档结构性无链** / 名字池装得下
@@ -4146,8 +4146,8 @@ max +48.6% / p99 +93.6%）。四处实质差别：
   （先例 = round 0 的 `g_m1`/`g_prev` 同槽）⟹ 不派生新 hazard 类，不必往 `offgraph_sync` 塞假边；
   新开占位图还要额外背一条"UNDEFINED 布局的 storage image 被绑进 dispatch"的账（先例 `evssmFallback`）。
 · 门控用 **push 位**而不是 `#ifdef` 出第二份 SPV（`light.frag` 的 IZB_CONSUME 先例）：本仓
-  compute-binding 接口表按 **`.slang` 源文件名**建（`cmake/RglReflection.cmake` 的
-  `rgl_reflect_compute_access` 只列源文件），变体 SPV 的表键查不到 ⟹ 要用变体得先扩反射管线。
+  compute-binding 接口表按 **`.slang` 源文件名**建（`cmake/KdxReflection.cmake` 的
+  `kdx_reflect_compute_access` 只列源文件），变体 SPV 的表键查不到 ⟹ 要用变体得先扩反射管线。
   🔴 **代价 = 门关逐位不变不是构造性的**：SPV 恒声明那两枚 binding、恒带那两枚 push 位（36→40B），
   不变性靠"两枚位恒 0 + 那两枚槽是别名"共同成立 ⟹ 判据只能是像素锚 + 源树计数（mut3 就是这条的正面对证）。
 
@@ -4196,7 +4196,7 @@ max +48.6% / p99 +93.6%）。四处实质差别：
 
 ⚠ **改 `.slang` 的变异必须连 `just reflect` 一起走**（本刀实测：只改 shader 就 `just build` ⟹
 `reflection_check` 的 SHA1 护栏 **FATAL 挡住构建**，`build_mut2.log:12`），还原则必须连
-`rgl/generated/` 一起按快照还原（本刀用 `rsync -a --delete /tmp/opencode/varm/gen_baseline/ rgl/generated/`）。
+`kdx/generated/` 一起按快照还原（本刀用 `rsync -a --delete /tmp/opencode/varm/gen_baseline/ kdx/generated/`）。
 §6.1.0.10 的 mut 工装已经写过这条，本刀是第二次踩在同一处 —— 说明它该进 skill 而不只是任务文档。
 
 ##### 读数（before/after 同会话串行同批，四列；机器读的表 = `python3 /tmp/opencode/varm/compare.py before after`）
@@ -4229,7 +4229,7 @@ dfe07b91c25d7e0a`、门洞 `3e36f7767ab561ce → e077194bd55a9ab0`（`over_top=0
 
 **量具地板（这一档决定上面那些 ±1% 能不能算数）**：
 
-- **同构建两遍**（after vs `after2`，同一份 `rgl` 二进制 `41b1a532c1279fd9`，帧 64 全图逐像素比）：
+- **同构建两遍**（after vs `after2`，同一份 `kdx` 二进制 `41b1a532c1279fd9`，帧 64 全图逐像素比）：
   亮度 `|Δ|` p50 = 0、p99 = 0、**max = 4.4e-05**（fp16 末位级），`>1e-3` 的像素 **0 个**；raw sha 却
   **不同**（`cb754ce4…` vs `9a1d1b95…`）⟹ 这台量具的**聚合统计跨进程稳定到打印精度**，而
   "raw sha 逐位相同"在 `denoise_shape=true` 臂上不是必然（帧 256 这次反而逐位相同）。**以后这条链上
@@ -4247,7 +4247,7 @@ dfe07b91c25d7e0a`、门洞 `3e36f7767ab561ce → e077194bd55a9ab0`（`over_top=0
 | 单测 | `just test` | **1260 例 / 520717 断言全绿**（`/tmp/opencode/varm/test3.log`；新增 1 例源树锚 + 1 例 op24 + 改了 3 例） |
 | 设备原语 | `just test-gpu` | **79 例 / 37674 断言全绿**（`testgpu1.log`；+1 例 = op24，13 个 case 跑在 AMD Radeon 8060S 上） |
 | 五道门禁 | `just gates` | **五步全 ok、`[gates] 全绿`**（`gates_final.log`，GATES_RC=0；第五步含出厂逐位锚 `a7f66306a94ffb6e`） |
-| 门关三枚锚 ×2 | `just shot --start-frame 64`（default / `rtgi.restir=true` / 再加 `restir_spatial=true`） | **6/6 逐位复现**：`a7f66306a94ffb6e` ×2 / `eb35e367f7de1fc7` ×2 / `54ce5bd9e64d16ef` ×2，**在含本刀的最终构建上**（`build/rgl/rgl` sha16 `41b1a532c1279fd9`，13:45 那份；`/tmp/opencode/varm/anchors_134814/anchors.txt`）。机制之前那批也各 6/6（`anchors_131858`）⟹ 门关不变在"二进制 + SPV 都换过"的两次构建上都成立 |
+| 门关三枚锚 ×2 | `just shot --start-frame 64`（default / `rtgi.restir=true` / 再加 `restir_spatial=true`） | **6/6 逐位复现**：`a7f66306a94ffb6e` ×2 / `eb35e367f7de1fc7` ×2 / `54ce5bd9e64d16ef` ×2，**在含本刀的最终构建上**（`build/kdx/kdx` sha16 `41b1a532c1279fd9`，13:45 那份；`/tmp/opencode/varm/anchors_134814/anchors.txt`）。机制之前那批也各 6/6（`anchors_131858`）⟹ 门关不变在"二进制 + SPV 都换过"的两次构建上都成立 |
 | 门开交付态 | —— | 🔴 **仍然没有逐位锚**（§6.1.0.15 口径② 那条既有缺口，本刀没补；`gates` 第五步那枚 `a7f66306a94ffb6e` 是出厂配置 = `denoise_shape=false`，不覆盖这条链） |
 
 ##### 处置：**按验收列不合格 → 已裁决 = 回退（2026-11-16 主 agent 拍板，回退已于同日执行）**
@@ -4267,13 +4267,13 @@ dfe07b91c25d7e0a`、门洞 `3e36f7767ab561ce → e077194bd55a9ab0`（`over_top=0
 **裁决 = 回退**（2026-11-16 主 agent 拍板）：收益/代价比≈1 意味着噪声-细节曲线**没有向内移动**，
 只是沿既有曲线挪了一个点——这一族的曲线本身要靠 §6.1.0.10 第三条（空间统计量 + 逐像素去相关）才谈得上移。
 
-**回退执行记录（同日，工作树 = HEAD `6430475c` 的 `rgl` / `tests`）**：
+**回退执行记录（同日，工作树 = HEAD `6430475c` 的 `kdx` / `tests`）**：
 
-- 命令：`git checkout -- rgl tests` + 删除新分区文件 + `just reflect && just build && just test && just gates`。
+- 命令：`git checkout -- kdx tests` + 删除新分区文件 + `just reflect && just build && just test && just gates`。
 - `just test`：**1259 例 / 520616 断言全绿**（回退掉本刀新增的 1 例源树锚 + 1 例 op24 ⟹ 比上表少 1 例）；
   `just gates`：**五步全 ok、`[gates] 全绿`、退出码 0**（`/tmp/opencode/sigma_sweep/revert_gates.log`）。
 - 门关三枚锚 ×2 **6/6 逐位复现**：`a7f66306a94ffb6e` / `eb35e367f7de1fc7` / `54ce5bd9e64d16ef` 各两次
-  （`/tmp/opencode/sigma_sweep/anchors_revert_*/anchors.txt`）；重建后的 `build/rgl/rgl` sha16
+  （`/tmp/opencode/sigma_sweep/anchors_revert_*/anchors.txt`）；重建后的 `build/kdx/kdx` sha16
   = `657326fa428184c6`，与本批开工前记录的 HEAD 二进制同一枚 ⟹ 回退是**逐位**回退，不是"重新立锚"。
 - 落回 / 继续做 = `git apply /tmp/opencode/varm/knife_varprop.patch`（1514 行新增、20 个文件，含新分区
   全文与全部测试；`.slang` 在内 ⟹ 落回后要 `just reflect`）+ `just build`。
@@ -4295,10 +4295,10 @@ dfe07b91c25d7e0a`、门洞 `3e36f7767ab561ce → e077194bd55a9ab0`（`over_top=0
    上一版、push 布局已经换"。`tools/smoke.py` 的两条守卫只分别拦"SPV 旧于源"与"二进制旧于 **.cppm**
    源"（`.slang` 故意不算，见那个 docstring），所以**只改 `.slang` 的接口/布局而构建失败**时，
    两条都不响，画面却会变（本会话差点把这种漂移记成"legacy 逐位不变失败"）。补法候选（未做，留给
-   主 agent 定）：`guard_freshness` 再加一条"SPV 比 `rgl` 二进制新 ⟹ 出声（push/接口表都是两侧契约）"。
+   主 agent 定）：`guard_freshness` 再加一条"SPV 比 `kdx` 二进制新 ⟹ 出声（push/接口表都是两侧契约）"。
 3. ⚠ **本会话中途有一段工具输出无法在磁盘上复核**（一次"构建失败"的日志、一批"锚点漂移"的日志、
-   以及那次报错里点名的一个文件——报错文本写作「rgl/gfx/restir_di_reuse.cppm 找不到
-   gbuffer_semantics.h」，而这两个路径在本仓磁盘上都不存在，`rgl/gfx/` 下也没有同名文件）。处置 =
+   以及那次报错里点名的一个文件——报错文本写作「kdx/gfx/restir_di_reuse.cppm 找不到
+   gbuffer_semantics.h」，而这两个路径在本仓磁盘上都不存在，`kdx/gfx/` 下也没有同名文件）。处置 =
    全部当**没发生**，
    重跑并逐条落盘（`build_mech.log` / `anchors_131858` / `anchors_134814` / `test*.log` /
    `gates_final.log`），报告里的每个数都能指到一个文件。**记这条不是甩锅，是给"子 agent 把预期写成
@@ -4434,7 +4434,7 @@ f256 的 `>2` 从 7 颗变 25 颗、`>4` 从 0 颗变 5 颗、最亮那颗 3.63�
 **门禁与锚**（先说清**哪一枚二进制守的是哪批读数**——本刀中途只改注释措辞也重编过一次，不写清
 就是给下一位留悬案）：
 
-| 阶段 | `rgl` sha16 | `rtgi_atrous.comp.spv` sha16 | 跑过什么 |
+| 阶段 | `kdx` sha16 | `rtgi_atrous.comp.spv` sha16 | 跑过什么 |
 |---|---|---|---|
 | 两臂测量 + 第一轮门禁/锚 | `b0fb55a197236443` | `e6f98efa32b76ef5` | `legs.sh before/after`、`just gates` 五绿、三枚门关锚 ×2（6/6） |
 | 之后（唯一变化 = 两处 `.cppm` + `.slang` 的**注释措辞**：把"var 偏大 ~4 倍"改准成"`sqrt(var)` 当噪声尺度用偏长 ~4 倍"）`just reflect && just build` | `3b6dd0a8bc171900` | **`e6f98efa32b76ef5`（逐字节不变）** | `just gates` 五绿（`gates3.log`）、三枚门关锚 ×2 再 6/6（`anchors_final2.txt`）、`just test` 1260/520628、`just test-gpu` 78/36811 |
@@ -4480,7 +4480,7 @@ SPV 逐字节不变 ⟹ 上面两臂的**着色器语义**没被那次改注释�
 是 −0.2%（**这条我起初写成"在量具散布内"，那是没跑过的推测**；补跑同构建重采腿之后判掉：静态列
 的跨进程差为 0，所以 −0.2% 是真实效应，只是它没有方向可讲，别读成收益）。
 
-**处置 = 保留**；回退 = `git checkout -- rgl tests`（含生成物）+ `just reflect && just build`。
+**处置 = 保留**；回退 = `git checkout -- kdx tests`（含生成物）+ `just reflect && just build`。
 patch 落 `/tmp/opencode/k025/k025.patch`（7 文件，含 `.slang` ⟹ 落回后必须 `just reflect`）。
 
 **落盘**（每个读数都指得到文件，目录 `/tmp/opencode/k025/`）：`before|after/provenance.txt`
@@ -4587,8 +4587,8 @@ M4（§6.1.0.15）量的是重投影**取格位置**的对齐口径（`denoiseHa
 | M-C 产品侧不调 shape 的权重函数（自己抄一份 2×2） | op24 **不红**（探针按定义只看得见 shape）⟹ 源树锚红 1 条，这就是那条锚存在的理由 |
 | M-D CR 取格调用挪到 `mvOk && depthOk && normalOk` 之外（"提前算好备用"） | 源树锚的偏移判据红（gate@6134 / cr@6025） |
 
-**读数**（before = HEAD `07d6de82` 的现成构建，rgl sha16 `255aa4cca1728605`、temporal SPV
-`87bc6511db5e5fb0`；after = 本刀，rgl sha16 `25d36634d307e3de`、SPV `fc2726d28282bf01`；同批串行、
+**读数**（before = HEAD `07d6de82` 的现成构建，kdx sha16 `255aa4cca1728605`、temporal SPV
+`87bc6511db5e5fb0`；after = 本刀，kdx sha16 `25d36634d307e3de`、SPV `fc2726d28282bf01`；同批串行、
 同机位、同远景掩膜字节（三枚与上一批逐位同）、绝对帧 64/256）：
 
 | 列（f64） | 湿面 | 门洞 | 门板 |
@@ -4625,7 +4625,7 @@ med 是逐像素比值的 p50 ⟹ 两者反向（rms 涨、p50 跌）说的是**
 
 **一条没量到的，不许被读成已验**：`16 格全过`这条门在噪声区到底有多少像素真的通过（**生效**率）
 ——**未实测**（`rtgi_denoise_len` 今天**已在** `/readback` 的 debug 白名单里（P4，2026-11-18；枚数不在
-这里抄，唯一名单 = `rgl/base/raw_image.cppm` 那个数组），静态机位实测它**恒等于 12.0**，
+这里抄，唯一名单 = `kdx/base/raw_image.cppm` 那个数组），静态机位实测它**恒等于 12.0**，
 = E0 的 `slow_history` 帽 ⟹ 它读的是"慢历史攒到几帧"，**不是**"这条门通过了没有"，
 那条 engage 位仍然没进任何可读附件）。而且现有读数对"这条门几乎不成立"是**反向的**：远景 rms / med / 孤立极值三列都动了，
 说明 CR 至少在远景相当一部分格子上生效了；若那条门真的几乎从不通过，这几列应当逐位不变。要钉死它得先把
@@ -4641,8 +4641,8 @@ engage 位编进一个可读附件再采一次；回退后更不该做，故只�
 ⟹ 按这个比 CR 让滞后 +27% / +21%；两数不同批，只作方向提示，**不入判定**。
 
 **门禁与门关锚（回退之后跑的，用来确认树真回到了 `07d6de82` 的逐位状态）**：`just reflect` 后
-`rgl/generated/` 零漂移（`git status` 干净）、重跑的构建复现 before 臂三枚产物一字不差
-（rgl `255aa4cca1728605` / temporal SPV `87bc6511db5e5fb0` / à-trous SPV `473b349e61f53bf1`）、
+`kdx/generated/` 零漂移（`git status` 干净）、重跑的构建复现 before 臂三枚产物一字不差
+（kdx `255aa4cca1728605` / temporal SPV `87bc6511db5e5fb0` / à-trous SPV `473b349e61f53bf1`）、
 `just test` 1260 例 520658 断言全绿、`just gates` 五步全绿。门关三枚锚各两遍：`restir`
 `eb35e367f7de1fc7` 2/2、`spatial` `54ce5bd9e64d16ef` 2/2、`default` 第一遍 `a7f66306a94ffb6e`
 而第二遍漂成 `ae65d6bb3e7b82c3`；追加三遍（同构建）全部 = 期望值 ⟹ 5 遍里 1 遍漂。
@@ -4662,7 +4662,7 @@ h.rgb, …)` 的入参、"全文件一个 `continue` 都不许"、`g_historyFast
 剩下那条可推广的形状就在本刀自己新建的锚里：`push.historyCatmullRom` 在 shader 里**恰被读一次**——
 钉的是"只有这一个开关"这个性质，不关心那行怎么写。
 
-**处置与下一刀的方向**：整刀 `git checkout -- rgl tests` 回退，不留"默认关的门 + 无人调的函数"这种
+**处置与下一刀的方向**：整刀 `git checkout -- kdx tests` 回退，不留"默认关的门 + 无人调的函数"这种
 半成品；实现与全部判据（op24 + 源树锚 + push 位 + 决定点）在 **/tmp/opencode/catmull/catmull_code.patch**
 （988 行，sha256 前缀 `bebf0ed4b28b2b26`；回退后 `git apply --check` 通过，可整块捡回）。
 §6.1.0.18 的归因（细节丢在**时域累积**这一环）**没有被这一刀推翻**——它推翻的是"提高重采样阶数"这条
@@ -4789,7 +4789,7 @@ SPV 仍声明 binding 15 ⟹ 节点体把描述符**别名**到 `rtgi_fixed` 的
   ⟹ 本刀确实只动了 `.w`。
 - 自研尾的静态阶梯表**没重跑**，改用更强的两条（表就是这几张面的分位数，面既然没动，表就不可能动）：
   · 同一台机器、同一配置（`cfg/N0ref`）、同一机位 W，本刀构建连采两趟 —— 一趟落帧 **256**、
-    一趟落帧 **257**（`/readback` 没有 `start_frame` 闸门，落帧随墙钟变，见 skill `rgl-verify`）。
+    一趟落帧 **257**（`/readback` 没有 `start_frame` 闸门，落帧随墙钟变，见 skill `kdx-verify`）。
   · **落帧 257 那一趟**的 `raw_rtgi_fixed.bin` = `8d7fadc5d816c4a4…`、`raw_rtgi_diffuse_full.bin`
     = `d4e884ae1a301c5d…`，与**上一批（pre-P1 构建，今天 20:19）落帧同为 257** 的归档
     （`denoise_run/st0b/W/frame256/`）**逐位相同**；而落帧 256 那趟与它们**不同**（`b1ddb3fb…` /
@@ -4807,7 +4807,7 @@ SPV 仍声明 binding 15 ⟹ 节点体把描述符**别名**到 `rtgi_fixed` 的
 `sampled slot 8321`；别名档（`restir=true`、`denoise_shape=false`）`hitdist out=false slot 8317` 与
 `rtgi_fixed storage 8317` **同号**（别名成立、`rtgi_hitdist` 整张图不在）。三档 `just smoke` 均
 `errors=0`（唯一 warning 是既有的天空亮格方向那条）：**尾开自研** / **尾开外部 NRD**
-（`nrd_external=true`，本机 RGL_NRD=ON；adapter + REBLUR_DIFFUSE_SPECULAR + unpack 三条都在，附件 44 枚，
+（`nrd_external=true`，本机 KDX_NRD=ON；adapter + REBLUR_DIFFUSE_SPECULAR + unpack 三条都在，附件 44 枚，
 `hitdist out=true slot 8322` ≠ `rtgi_fixed storage 8318` ⟹ 外部表那张 hitdist 也真在图里）/
 **`restir && !denoiseShape`**（别名档，`out=false`）。P2 要撞的那条臂本刀已经跑通过一次启动。新判据：设备探针 **op26**（`denoiseNormHitDist` 在
 此之前**一个判据都没有**：两个调用点都在门后进图，而 pack 连调用都没有）、`test_compute_bindings`
@@ -4845,24 +4845,24 @@ h   = saturate(t_e / max(f_e, 1e-6))
 
 **🔴 s 的语义本刀写错过一次，就地更正（数值对、推导反）**：初稿在三处注释里写"出厂 0.01
 **不是**从 `asset.unitScale = 0.01` 推来的，那枚做的是 cm→m、换算完 1 引擎单位 ≈ 1 真实米、
-照那条读法 s 该是 1" —— 那是跟着 `assets/bistro_exterior.rgl.lua` 里"厘米单位修正被写成了实例变换"
+照那条读法 s 该是 1" —— 那是跟着 `assets/bistro_exterior.kdx.lua` 里"厘米单位修正被写成了实例变换"
 那条注释的旧解释走的。主 agent 的世界单位立项批（`docs/world_units_plan.md`，HEAD `6a50c1ef`）实测：
 glb 节点缩放后自身 extent **174×184（按米读）**，`unitScale = 0.01` 把它缩成 1.74×1.84 个单位
 ⟹ **1 引擎单位 ≈ 100 真实米** ⟹ **`s = 0.01` 恰恰就是"引擎单位 / 真实米"的字面值**（不是
-"经验标定值撞上了同一个数"）。三处注释（`rgl/shaders/rtgi_denoise_shape.slang` /
-`rgl/base/runtime_config.cppm` / `configs/runtime.lua`）已按正确读法改写，并写死一条硬约束：
+"经验标定值撞上了同一个数"）。三处注释（`kdx/shaders/rtgi_denoise_shape.slang` /
+`kdx/base/runtime_config.cppm` / `configs/runtime.lua`）已按正确读法改写，并写死一条硬约束：
 **world_units 那一批把 `unitScale` 改 1.0 时必须同时把本键改回 1.0** —— 否则同一件事抵消两次，
 分母反而小 100 倍、`h` 大面积顶到 1（饱和占比在 s=0.01 下已经是 16~24%，见下面读数 2）。
 "注释里的推导"没有机器判据（债-118 同族），本刀能做的只有把**两种读法各自的实测来源**都留在注释里。
 
-**实现面**：`rgl/shaders/rtgi_denoise_shape.slang`（形参 + 推导全文）；`rtgi_denoise_pack.comp.slang`
+**实现面**：`kdx/shaders/rtgi_denoise_shape.slang`（形参 + 推导全文）；`rtgi_denoise_pack.comp.slang`
 push 16→**20 B**（末格 `hitDistMeterScale`）、`restir_resolve.comp.slang` push 60→**64 B**（末格同名）
 ⟹ `just reflect` 生成物：`RtgiDenoisePackPush` 20 B / 5 字段、`RestirResolvePush` 64 B / 16 字段。
 两枚新格都**追加在末尾**（前段一格不许动 = 门关逐位不变的构造性依据）。`RtgiDenoisePack` 与
 `RtgiRestirResolve` 各持 `std::shared_ptr<RtgiDenoiseLive>`、`record()` 里**逐帧现取活值**（不构造期
 拷档），nullptr 在门关早退**之前** refuse（照搬 `RtgiDenoiseTemporal` 那条：那里记着一次同名形参遮蔽
 导致的实测 SIGSEGV，所以形参叫 `denoiseLive`）；`main_gi` 两处传的是**同一个** shared_ptr
-（`rgl/app/main_gi.cppm:215` 与 pack 那处）⟹ 两条路同档是机器保证，不是约定。
+（`kdx/app/main_gi.cppm:215` 与 pack 那处）⟹ 两条路同档是机器保证，不是约定。
 值域判点在解析期（`> 0`；**0 与负同效**：`3·s` 塌成 ≤0 后被 `max(f,1e-6)` 兜住 ⟹ 整屏判成
 "命中无穷远"，与"忘了接 s"在画面上长得一样，所以两种都得拒，不是凑数的两条）。
 启动回声两处（pack 那行 `米刻度 hitdist_meter_scale=` / resolve 那行 `米刻度=`），热载回声点名**五枚**生效值。
@@ -4931,7 +4931,7 @@ HEAD 是纯文档提交）：出厂档 `just regress ab --start-frame 64 --runs 
 `--set 'rtgi.restir=true' --set 'rtgi.denoise_shape=true'` → A/B 4 跑**同一枚 `f8f12747`**，与 §6.1.0.21
 那批同值（`log/regress_ab_tail_p15.txt`）；`just rtgi-gate-on` **三次**均命中门开锚
 `a7f66306a94ffb6e`（改注释前两次 `log/gateon_p15_1.txt` / `log/gateon_p15_2.txt`、终构建一次
-`log/gateon_p15_final.txt`；台账 `build/rgl/.regress/rtgi_gate_on_anchor.tsv` 没被创建 = 没有一次 WARN）。
+`log/gateon_p15_final.txt`；台账 `build/kdx/.regress/rtgi_gate_on_anchor.tsv` 没被创建 = 没有一次 WARN）。
 
 **实验 — 真 NRD 的湿面方斑是不是"吃了一把被压扁的尺"**
 
@@ -5008,7 +5008,7 @@ bit 变成跨 3~4 个数量级的动态范围）；但它是**抵消**，不是�
    的 `eng.readback(dir, "raw_", { kMotionAttachment })`）；
 2. 静态采集的阶梯三枚不可覆盖，而外部臂图里没有 `rtgi_diffuse` ⟹ 整次 `/readback` 404（本批两臂的
    静态采集实测失败，日志留着当证据：`log/st_NRDs1_W.log` / `log/st_NRDs001_W.log`）；
-3. resolve 写 `rtgi_fixed2.a` 的门 `splitSpecular` **就是** `denoiseExternal`（`rgl/app/main_gi.cppm:215`
+3. resolve 写 `rtgi_fixed2.a` 的门 `splitSpecular` **就是** `denoiseExternal`（`kdx/app/main_gi.cppm:215`
    传的是同一枚）⟹ 与 à-trous 互斥，**不存在**"既写 `.a`、又让 `rtgi_diffuse` 在场"的组合。
 补法（本批没做，属工具改动）：要么让 `--attachments` 也喂 dolly 行（同一根 `/readback` 线、不多一次
 往返 ⟹ 不动落帧），要么让采集侧能把阶梯减到外部臂实际有的那两枚。**洞补上之前，"s 接进了外部臂"

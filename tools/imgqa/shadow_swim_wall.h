@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_SHADOW_SWIM_WALL_H
-#define RGL_IMGQA_SHADOW_SWIM_WALL_H
+#ifndef KDX_IMGQA_SHADOW_SWIM_WALL_H
+#define KDX_IMGQA_SHADOW_SWIM_WALL_H
 // shadow-swim-wall 仪器内部头 —— 量具常数 + 读数类型 + 闸门/判决线声明的**唯一出处**。
 //
 // 全部论证（为什么垂直接收面要单独一台 / 为什么级联索引必须**逐位读**而不是差分 /
@@ -35,7 +35,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 struct Projector;
 
@@ -45,7 +45,7 @@ inline constexpr int kWallHeight = 900;
 inline constexpr int kWallDelayFrames = 8;  ///< 与全家族同帧号（TAA 收敛后、无窗口交互）
 inline constexpr double kWallMaxDistanceM = 500.0;  ///< 射线-平面求交的射程（靶尺度 ~1e1 m）
 inline constexpr const char* kWallStem = "shadow_wall_rig";
-inline constexpr const char* kWallGlbDir = "build/rgl/models";
+inline constexpr const char* kWallGlbDir = "build/kdx/models";
 
 /// 影缘侵蚀带半径（世界不变性对拍那一半，口径与 shadow-swim-flat 逐字相同 = 两台可比）。
 inline constexpr int kWallErodePx = 2;
@@ -175,5 +175,5 @@ void requireWallIndexReadable(const std::vector<WallCamera>& cams);
 [[nodiscard]] Verdict judgeWallOffsetSensitivity(const ShiftCandidate& best, double injectedM,
     double meanPermilleAtZero);
 
-}  // namespace RGL::imgqa
-#endif  // RGL_IMGQA_SHADOW_SWIM_WALL_H
+}  // namespace Knodax::imgqa
+#endif  // KDX_IMGQA_SHADOW_SWIM_WALL_H

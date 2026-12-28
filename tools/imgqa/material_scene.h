@@ -12,7 +12,7 @@
 //   · 顺序 = `entities` 的 Lua 位置项声明序；没有 `file` 字段的实体（灯/相机等）不占槽；
 //   · 同一 glb 多次出现 = 多次占槽（实例各自一份 `GlbPrim`，材质/隐藏组相同）；
 //   · glb 路径 = `--models-dir` + `file` 的 basename；`--models-dir` 缺省 =
-//     `<projectRoot>/build/rgl/models`（与单 `--glb` 的解析口径同源）；
+//     `<projectRoot>/build/kdx/models`（与单 `--glb` 的解析口径同源）；
 //   · 读不到 glb / 坏 glb / scene.lua 没有 `entities` 表 = 抛（不静默产出空表）。
 //
 #include <string>
@@ -21,11 +21,11 @@
 #include "imgqa_lua_data.h"
 #include "material_attribution.h"
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 解析 scene.lua 的 entities 声明序，展开成全局 primitive 表（index = 全局 objectSlot）。
 /// @param scenePath   scene 档 lua 路径
-/// @param modelsDir   模型所在目录（空 = <projectRoot>/build/rgl/models）
+/// @param modelsDir   模型所在目录（空 = <projectRoot>/build/kdx/models）
 [[nodiscard]] std::vector<GlbPrim> loadScenePrimitives(const std::string& scenePath,
     const std::string& modelsDir);
 
@@ -33,4 +33,4 @@ namespace RGL::imgqa {
 /// @throw std::invalid_argument 根表缺 entities 或 entities 不是表 / 条目非表 / file 非字符串
 [[nodiscard]] std::vector<std::string> sceneModelFiles(const LuaValue& sceneRoot);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

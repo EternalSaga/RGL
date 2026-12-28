@@ -26,11 +26,11 @@
 #include <numbers>
 #include <stdexcept>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 // hits.bin 记录布局（RtgiProbeHit = float32 + 3×uint32；字段偏移的权威出处 =
-// rgl/generated/rtgi_probe_types_generated.cppm 的 static_assert，本文件读盘守卫
+// kdx/generated/rtgi_probe_types_generated.cppm 的 static_assert，本文件读盘守卫
 // （尺寸互推）+ selftest 的往返断言兜住「布局变了没读出来」）。小端（x86-64/ARM 皆 LE）。
 constexpr size_t kHitRec = 16;
 constexpr size_t kHitT = 0, kHitKind = 4, kHitIdx = 8, kHitPrim = 12;
@@ -231,4 +231,4 @@ bool rtgiInjectionChanged(const RtgiInjection& inj, const std::vector<uint8_t>& 
     return inj.bytes != originalBytes;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

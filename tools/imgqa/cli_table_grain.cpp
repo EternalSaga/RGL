@@ -11,7 +11,7 @@
 
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::vector<SubcommandSpec> shadowGrainSpecs()
 {
@@ -67,4 +67,4 @@ std::vector<SubcommandSpec> shadowGrainSpecs()
     };
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

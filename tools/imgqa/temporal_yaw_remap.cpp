@@ -2,7 +2,7 @@
 //
 // ## 完整推导（头注释只给结论，这里给可复核的全过程）
 //
-// 引擎相机基（`rgl/camera.cppm`，世界系下的相机三轴为**列**，第三列必须是 **fwd**）：
+// 引擎相机基（`kdx/camera.cppm`，世界系下的相机三轴为**列**，第三列必须是 **fwd**）：
 //
 //     right = (  cos yaw,             0,         −sin yaw )
 //     up    = (  sin yaw·sin pitch,   cos pitch,  cos yaw·sin pitch )
@@ -55,7 +55,7 @@
 #include <cmath>
 #include <stdexcept>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 namespace {
 
@@ -125,4 +125,4 @@ cv::Mat remapWith(const cv::Mat& src, const YawMap& map)
     return dst;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

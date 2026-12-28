@@ -1,4 +1,4 @@
-// glb 读取实现。tinygltf 面 = 引擎 rgl/gltf_loader_impl.cppm 的同一条路（bufferView +
+// glb 读取实现。tinygltf 面 = 引擎 kdx/gltf_loader_impl.cppm 的同一条路（bufferView +
 // byteStride 定位元素流），但**不 import 引擎**——§7.8 拍板 3：引擎不链 meshoptimizer、
 // 工具不链引擎，两侧只共享格式契约（format.h）不共享代码，谁也不把对方的依赖面拖进来。
 // 缺 TANGENT 的输入在这里按材质合法性分流（normalTexture = 报错；否则 UV 累加生成 +
@@ -19,11 +19,11 @@
 
 #include "tangents.h"
 
-namespace RGL::meshpack {
+namespace Knodax::meshpack {
 
 namespace {
 
-// no-op image loader（v3 签名，rgl/gltf_loader_impl.cppm 同法）：契约 = "有 bufferView
+// no-op image loader（v3 签名，kdx/gltf_loader_impl.cppm 同法）：契约 = "有 bufferView
 // 的 image 须有 loader"，返回 true 但不写任何像素。默认 stb loader 会把 405 张贴图
 // 全解码 ⟹ 内存爆 + 变慢。
 bool noopImageLoader(tinygltf::Image*, const int, std::string*, std::string*, int, int, const unsigned char*, int, void*)
@@ -183,7 +183,7 @@ void readPrimIndices(const tinygltf::Model& model, size_t meshIndex, const tinyg
 }
 
 // ─── sidecar 风格表（资产合法性提示的来源，不是打包前提）─────────────────────────
-// materials 段实际形态（goldensun export/*.rgl.lua，逐行看过）：
+// materials 段实际形态（goldensun export/*.kdx.lua，逐行看过）：
 //   materials = {
 //       { name = "mat_wood", style = "proc_wood" },
 //       { name = "mat_stone", style = "proc_stone" },
@@ -214,12 +214,12 @@ std::pair<size_t, size_t> matchBraces(std::string_view text, size_t open)
     return {std::string_view::npos, std::string_view::npos};
 }
 
-/// sidecar 路径 = glb 去掉 .glb 扩展名 + `.rgl.lua`（同目录同基名）；读不到 = 空串。
+/// sidecar 路径 = glb 去掉 .glb 扩展名 + `.kdx.lua`（同目录同基名）；读不到 = 空串。
 std::string readSidecar(const std::string& glbPath)
 {
     std::string sidecar = glbPath;
     if (sidecar.ends_with(".glb")) sidecar.resize(sidecar.size() - 4);
-    sidecar += ".rgl.lua";
+    sidecar += ".kdx.lua";
     std::ifstream in(sidecar);
     if (!in) return {};
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -310,4 +310,4 @@ std::vector<SourcePrim> loadGlbSource(const std::string& path)
     return prims;
 }
 
-}  // namespace RGL::meshpack
+}  // namespace Knodax::meshpack

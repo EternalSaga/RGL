@@ -4,7 +4,7 @@
 // slangc CLI → JSON 中间层（现管线 vertexLayouts/constants 无反射端数据，纯 schema 手工信任）。
 //
 // 用法：slang_api_spike <shader> <structName> [<structName>...]
-// flags 与 rgl/CMakeLists.txt SLANG_FLAGS 逐一对齐（scalar layout 是关键）。
+// flags 与 kdx/CMakeLists.txt SLANG_FLAGS 逐一对齐（scalar layout 是关键）。
 
 #include <slang.h>
 
@@ -87,7 +87,7 @@ int main(int argc, char** argv)
 		return 1;
 	}
 
-	// 与 rgl/CMakeLists.txt SLANG_FLAGS 对齐（-fvk-use-scalar-layout 是布局关键）
+	// 与 kdx/CMakeLists.txt SLANG_FLAGS 对齐（-fvk-use-scalar-layout 是布局关键）
 	const char* cli[] = {
 		file,
 		"-target", "spirv",

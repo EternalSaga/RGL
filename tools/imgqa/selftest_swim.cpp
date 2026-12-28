@@ -21,7 +21,7 @@
 // 抖动周期取引擎真值（与 temporal_swim.cpp 同源；手抄 16 = 第二份真相）。
 import taa_jitter;
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 namespace {
 
@@ -108,4 +108,4 @@ void testSwimLagTableSurface(Checker& c)
             && a.find("→ 汇总") == a.rfind("→ 汇总") && b.find("→ 汇总") == b.rfind("→ 汇总"));
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

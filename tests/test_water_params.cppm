@@ -23,7 +23,7 @@ module;
 #include <glm/glm.hpp>
 export module test_water_params;
 
-import rlstd;
+import kdxstd;
 import frame_draw_list;
 import render_list;
 import runtime_config;
@@ -33,7 +33,7 @@ import render_graph_feature_compiler;
 import pass_vocabulary;
 import scene_data_water;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 在 desc 里找附件（找不到 = nullptr）。 */
@@ -360,4 +360,4 @@ TEST_CASE("水面 v0：默认关时图里没有 water pass/附件") {
 	CHECK(findPass(base, "tonemap") != nullptr);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -2,7 +2,7 @@ module;
 /**
  * test_offgraph_sync —— 图外同步的申报即发射（批次 B1b → docs/compute_调研.md §7.2–§7.6）
  *
- * 被测 = `rgl/offgraph_sync.cppm`（rlgfx 成员）里**零设备**的那三面：usage 词表（掩码物化）、
+ * 被测 = `kdx/offgraph_sync.cppm`（kdxgfx 成员）里**零设备**的那三面：usage 词表（掩码物化）、
  * 边表（命令流的唯一来源）、发射账（`recordEmission` / `checkEmission`）。`emit` 本体要
  * `CommandBuffer` ⟹ 不进本文件，由真程序变异覆盖（口径见文末）。
  *
@@ -15,9 +15,9 @@ module;
  * ## 期望值的出处（不抄被测码）
  *
  * 全部掩码期望值 = **迁移前**各模块代码里 barrier 调用点的字面量：EVSSM 三处 =
- * `rgl/evssm_shadow_impl.cppm` 的 `stageBarrier(...)`；IZB 十三处 = `rgl/izb_shadow_impl.cppm`
+ * `kdx/evssm_shadow_impl.cppm` 的 `stageBarrier(...)`；IZB 十三处 = `kdx/izb_shadow_impl.cppm`
  * 的 `bufferBarrier(...)`（两处 helper 现已删除，git 可查）；GpuCull 八处 =
- * `rgl/gpu_cull_impl.cppm` 的 `recordCullPass` / `recordFanoutDispatch` 里就地手写的八个
+ * `kdx/gpu_cull_impl.cppm` 的 `recordCullPass` / `recordFanoutDispatch` 里就地手写的八个
  * `vk::MemoryBarrier2` / `vk::BufferMemoryBarrier2` 现场（本就没有 helper，现已删除，git 可查）。
  * 应发次数同理：`mipLevels − 1` 来自 EVSSM ③ 那个循环的圈数（`level = 1; level < mipLevels`）。
  *
@@ -55,17 +55,17 @@ module;
  * `sync.emit` ⟹ 帧末必须红，门开配方见 §7.1）；后者是 L2 的活，本层明确不做（§7.3）。
  */
 #include <doctest/doctest.h>
-#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import rlstd 带进来
+#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import kdxstd 带进来
 #include <string_view>
 
 export module test_offgraph_sync;
 
-import rlstd;
-import rlvk;  // vk::PipelineStageFlagBits2 / vk::AccessFlagBits2（期望值字面量要用）
+import kdxstd;
+import kdxvk;  // vk::PipelineStageFlagBits2 / vk::AccessFlagBits2（期望值字面量要用）
 import offgraph_sync;
 import vkerror;  // Error（expected 的失败侧）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 using Stage = vk::PipelineStageFlagBits2;
@@ -959,4 +959,4 @@ TEST_CASE("offgraph_sync: 门位表长度不符即错（新增门而帧末没跟
 	CHECK_FALSE(sync.checkEmission(std::span<const bool>{tooFew}).has_value());
 }
 
-}  // namespace RGL
+}  // namespace Knodax

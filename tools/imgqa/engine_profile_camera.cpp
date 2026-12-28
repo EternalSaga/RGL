@@ -14,7 +14,7 @@
 #include "engine_lua_edit.h"
 #include "imgqa_io.h"  // 文件读写唯一口径层（readTextFile / writeTextFile）
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 读一份可选文件（缺文件 = false；真读失败以外的存在性判断只用于交付配置的可选清单）。
@@ -203,4 +203,4 @@ void writeCameraIntoSceneProfile(const std::string& outDir, const std::string& p
     writeTextFile(profilePath, sceneProfile);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

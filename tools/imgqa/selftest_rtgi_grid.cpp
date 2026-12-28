@@ -38,7 +38,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 球面积分 ∫ f dω 的**独立**做法：z 向 3 点 Gauss–Legendre + φ 向 16 点中点（= 周期梯形）。
@@ -594,4 +594,4 @@ void testRtgiGridWeak(Checker& c)
     checkRtgiMotionAll(c);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

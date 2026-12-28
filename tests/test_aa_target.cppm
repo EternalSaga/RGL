@@ -4,12 +4,12 @@ module;
 #include <cmath>
 
 /**
- * test_aa_target —— 批 12.6 T4 细线抗锯齿靶（rgl/aa_target.cppm，rlbase 纯函数几何）
+ * test_aa_target —— 批 12.6 T4 细线抗锯齿靶（kdx/aa_target.cppm，kdxbase 纯函数几何）
  *
  * 被测 = 程序化合成的"细线条靶"（四边形表 + 由它合成的 GltfModel）。它是 TAA 阳性
  * 锚点的**载体**：若靶本身不细（边长远大于像素）或不摊开（全部投影到同一列），无
  * TAA 时也不会有闪烁 → "开 TAA 后逐帧差下降"的判据退化成恒真（skill
- * rgl-test-discipline：判据工具自己要有自检）。本文件钉四件事：**数据自洽** /
+ * kdx-test-discipline：判据工具自己要有自检）。本文件钉四件事：**数据自洽** /
  * **确实细** / **确实摊开且亚像素** / **合成出的模型与形状表一致**。
  *
  * ## 期望值出处（独立于被测实现）
@@ -21,13 +21,13 @@ module;
  */
 export module test_aa_target;
 
-import rlstd;
+import kdxstd;
 import test_support;
 import gltf_loader;            // GltfModel / GltfPrimitive（aa_target 的产物类型）
 import model_types_generated;  // ModelVertex（顶点字段读取）
 import aa_target;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 using testing::expectNear;
@@ -92,7 +92,7 @@ TEST_CASE("aa_target：除画板外每一片都真的「细」（阳性锚点的
 	const auto& s = aaTargetShape();
 	// 阈值**取绝对值不取 kLadderWMax**：拿实现常量当阈值 = 常量与判据同源自证
 	// （把杆改粗到 0.05 也照样绿）。0.02m 的出处 = 推荐机位下 8.7px，再宽就不叫
-	// "细线条靶"了（判据出处独立于实现，skill rgl-test-discipline）。
+	// "细线条靶"了（判据出处独立于实现，skill kdx-test-discipline）。
 	constexpr double kMaxThin = 0.02;
 	size_t fat = 0;
 	for (size_t i = 0; i < s.quads.size(); ++i) {
@@ -210,9 +210,9 @@ TEST_CASE("aa_target：合成的 GltfModel 与形状表一致（模型路消费�
 }
 
 TEST_CASE("aa_target：阶梯杆常量是 imgqa 探针的第二份声明——改这里必须同步探针（绊线）") {
-	// 为什么要这条：`tools/imgqa/aa_coverage.h`（逐杆覆盖率对拍闭式）**不链 rgl 库、不能
+	// 为什么要这条：`tools/imgqa/aa_coverage.h`（逐杆覆盖率对拍闭式）**不链 kdx 库、不能
 	// import 本模块**，只能重抄一份杆表。重抄就有漂移风险，而漂移的后果是"探针量的是想象中的
-	// 靶"——比没有探针更糟（假绿）。故把常量钉死：改 `rgl/aa_target.cppm` 不改探针 → 本条红，
+	// 靶"——比没有探针更糟（假绿）。故把常量钉死：改 `kdx/aa_target.cppm` 不改探针 → 本条红，
 	// 失败消息点名同步目的地。
 	// ⚠ 下面这些字面量**必须与 tools/imgqa/aa_coverage.h 逐字相同**（那边是抄的一方）。
 	CHECK(aaTarget::kLadderRods == 12u);
@@ -228,4 +228,4 @@ TEST_CASE("aa_target：阶梯杆常量是 imgqa 探针的第二份声明——�
 	CHECK(kViewHeight == 720.0);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

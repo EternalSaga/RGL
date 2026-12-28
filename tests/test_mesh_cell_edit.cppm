@@ -2,7 +2,7 @@ module;
 #include <doctest/doctest.h>
 #include <initializer_list>  // modules 环境坑：initializer_list 不随 import 带进来
 /**
- * test_mesh_cell_edit —— CellMap 撤销命令 apply/revert 的判据（rlgame，纯 CPU）。
+ * test_mesh_cell_edit —— CellMap 撤销命令 apply/revert 的判据（kdxgame，纯 CPU）。
  *
  * ## 失效形态
  * 命令错法全都不崩却毁数据：命令过期还硬写（把别人的编辑覆盖掉）、失败留下半份修改
@@ -31,11 +31,11 @@ module;
  */
 export module test_mesh_cell_edit;
 
-import rlstd;
+import kdxstd;
 import mesh_cell_map;
 import mesh_cell_edit;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 4×4 基底：level 按行递增，flags/terrain 常量；无摆放。 */
@@ -486,4 +486,4 @@ TEST_CASE("mesh_cell_edit：link 非法（重复/越界/自环/坏 kind/过期�
 		.kind = PlacementChangeKind::Modify, .before = stale, .after = stale}}}, "不存在");
 }
 
-}  // namespace RGL
+}  // namespace Knodax

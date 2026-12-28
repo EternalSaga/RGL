@@ -114,7 +114,7 @@ return {
     family = "foundation",
     why = "**接线判据，口径 = any-diff（不是 >8LSB），下限 0.02%**。三件事分开看：① 出厂太阳角 0.53° 下 0°↔0.53° **逐位相同**（any-diff 恰 0）——因为 STEP 2.5 的核宽下限（16 图集纹素）远大于 0.53° 的物理半影（2·tan(0.265°)·Δz 在 bistro 尺度 < 1 纹素）。这是**设计事实不是缺陷**：拿它当判据 = 要求物理上不存在的软度，所以原判据（0.5% @ 0.53°、>8LSB）是**作废重定**而不是放宽。② 5° 能把半影项顶出核下限：实测 0°↔5° = 756 px any-diff，但 >8LSB = 0 px ⟹ 半影**接了线但不可见**。所以本条只保证「半影项进了计算」，可见性由 J3 的带核比负责（EVSSM 的软度来自核宽下限，不来自太阳角）。③ 0.02% = 实测 0.082% 的约 1/4：容得下驱动/量化边界抖动，又远大于 0（0 = 断线）。**为什么留着而不是删**：删掉就没有任何机器判据能发现「penumbraSquashed 被改成常量 0」这类静默断线。",
     guards = {
-      "rgl/shaders/shadow.slang STEP 2.5（核宽下限权衡表：foot=16 时 0.53° 半影被完全压住）",
+      "kdx/shaders/shadow.slang STEP 2.5（核宽下限权衡表：foot=16 时 0.53° 半影被完全压住）",
       "docs/shadow_routes_plan.md §5（J2 重定案：原判据的靶子 = 物理不存在的软度）",
       "shadow-softness 实测（2026-10-09，第 12 帧）：0°↔0.53° = 0 px any-diff；0°↔5° = 756 px any-diff / 0 px >8LSB",
     },
@@ -126,7 +126,7 @@ return {
     family = "foundation",
     why = "**两个比值都两侧有界**：覆盖率比 ∈[0.70, 1.30]、带核比 ≥0.9。① 上限 1.30 不是拍的——痤疮参照 = 实测变异「`chebyshevUpperBound` 去快路」= **1.720**，读图形态 = 整片朝光屋顶糊影（教科书自遮挡）；没有上限，下限会被痤疮刷绿。② 下限 0.70 = 实测最优工作点 0.736 的 0.95 倍，同时把改造前的 0.599 判红。③ **判据线 0.70 ≠ 转正门槛 0.9**：8 组实验 + 闭式证明「软度与不透明度同时贴上 CSM」时覆盖率比的天花板就是 0.74（权衡表在 shadow.slang STEP 2.5）。把判据线钉在够不到的 0.9 = 永久红灯 = 没有信号的红灯；0.9 作为未达门槛留在台账与打印里，不留在绿灯里。④ 带核比不给上限：糊不是痤疮形态，且核宽是明写的调参键（糊是用户自己选的）。⑤ 分母取 CSM 而不是 none：§4.1 确证 B 记着软影档丢覆盖不是 EVSSM 独有（PCSS 也丢 30%），但 CSM 是当前交付档 ⟹ 比值才是用户视角的得失。",
     guards = {
-      "rgl/shaders/shadow.slang STEP 2.5 权衡表（foot 0/4/8/16/32 的覆盖率比 · 黑度比 · 带核比 · 每影像素深度四列实测）",
+      "kdx/shaders/shadow.slang STEP 2.5 权衡表（foot 0/4/8/16/32 的覆盖率比 · 黑度比 · 带核比 · 每影像素深度四列实测）",
       "docs/shadow_routes_plan.md §4.2 三实验归因（快路 ON = 漏光 5.89%、OFF = 痤疮 16.92%）",
       "docs/shadow_routes_plan.md §5（EVSSM 转正不成立的终局裁决与证据链）",
       "变异红线：min_footprint_texels 改 0 → 本条红（实测 0.600 / 0.208）",
@@ -191,7 +191,7 @@ return {
     guards = {
       "git:docs/archive/taa_plan.md §7 第 12 条（历史销毁那次的恒等式检查）",
       "git:docs/archive/phase13_plan.md §1.8（CR 核奇偶性 bug 全案）",
-      "rgl/shaders/taa.frag.slang `clampHdr` 头注释（2026-10-04：saturate 顶平 HDR ⟹ 亮部压暗 18.5 LSB 全案）",
+      "kdx/shaders/taa.frag.slang `clampHdr` 头注释（2026-10-04：saturate 顶平 HDR ⟹ 亮部压暗 18.5 LSB 全案）",
     },
   },
 
@@ -204,7 +204,7 @@ return {
 ⚠ 旧锚点位移 (3.50, −2.25) 的 x 恰为半整数，踩在 phaseCorrelate 三点抛物线亚像素拟合的奇点上：本场景 14 组已知位移实测，半整数处误差恒 −0.320±0.002px（x∈{1.5,2.5,3.5,7.5,−3.5}），四分之一整数/整数处 ≤0.002px ⟹ 旧读数红的是**估计器奇点不是拟合器分辨率**。2026-10-04 换探针位移出奇点，**阈值 0.25px/10% 一字未动**；奇点保留为只打印诊断。实测量程（T4 = 8j ∈ ℤ、T1/T2 ∈ {±⅛,±¼,±⅜}）从不落奇点，逐帧误差 0.030~0.063px。
 为什么必须有：本命令的『实测位移』全部建立在这个拟合器上，而**辅助函数不会自己喊**。第一版是手写网格搜索，把 1/4 降采样的步长当成全分辨率像素去 warp，于是搜索域只有 ±2.25px 却报成 ±9px，打印出『拟合位移 7.9px、拟合后残差反而比不拟合更大』这种自相矛盾的数，而当时**没有任何一条判据拦它**——差一点就据此得出『抖动不产生平移』的错误结论。`resid ≤ zero` 是拟合器按构造必须成立的性质，它一破就说明拟合器坏了。]],
     guards = {
-      "本命令 `freeShift` 头注释；skill rgl-test-discipline（辅助函数也要独立判据）",
+      "本命令 `freeShift` 头注释；skill kdx-test-discipline（辅助函数也要独立判据）",
     },
   },
 
@@ -217,7 +217,7 @@ return {
 ① 实测 |d| 均值相对预测 ≤25% ⟹ 抖动确实按文档幅度把画面搬起来了（堵『注入断了』与 px/NDC 单位错配——后者至少差 2×）；
 ② 逐帧误差 ≤25% 预测均值 ⟹ 搬的**序列**就是 Halton(2,3) 周期 16（堵『搬了但不按 Halton 搬』）；
 ③ 位移把「抖动帧 ↔ R」的差压到 ≤50% ⟹ 两图之间**确实是平移**。残差地板不是零而是「按亚像素偏移重新光栅化」的覆盖翻转，**随场景内容变**：合成 profile 档 18.9%、交付配置 + 用户机位 + 整帧档 36.7%（2026-10-04）——旧 30% 阈值是前档标定的，换场景后红的是地板不是模型。区分力：搬错相位 92.1%、不搬 100%，失败模式与地板隔着 55pp；地板在场性由 `temporal-swim-discriminative` 反向守；
-④ 匹配出的**额外**符号必须是 (+1,+1) ⟹ **坐标约定守卫**：预测函数 `jitterDeltaPx` 已把 freeShift 口径（= 图像内容位移 c_t 的相反数，c_t = `scale·(+jx, −jy)`，逐轴推导与最终裁决见 `rgl/render_list_impl.cppm` 与 `temporal.cpp::jitterDeltaPx` 头注释）写进预测，匹配器再需要翻号 = 引擎改了投影/翻转/抖动符号而预测没跟上。改投影、改翻转、改抖动符号都会在这里炸。
+④ 匹配出的**额外**符号必须是 (+1,+1) ⟹ **坐标约定守卫**：预测函数 `jitterDeltaPx` 已把 freeShift 口径（= 图像内容位移 c_t 的相反数，c_t = `scale·(+jx, −jy)`，逐轴推导与最终裁决见 `kdx/render_list_impl.cppm` 与 `temporal.cpp::jitterDeltaPx` 头注释）写进预测，匹配器再需要翻号 = 引擎改了投影/翻转/抖动符号而预测没跟上。改投影、改翻转、改抖动符号都会在这里炸。
 **实测（2026-10-03 标定 / 2026-10-04 交付场景复量）**：① 2.917 vs 2.956px（1.3%）/ 2.984 vs 2.978px（0.2%）② 逐轴符号搜出后 RMS 由 1.748px 塌到亚像素 ③ 19.3% → 36.7%（场景档差，见上）④ 额外符号 (+1,+1)、φ 每次启动常数（3/11/15 实测）。
 ⚠ 搜索空间少一维，结论就会反过来：第一版只试「两轴同一符号」，永远匹配不上，于是把口径错配误读成『画面搬了但不按 Halton 搬』。]],
     guards = {
@@ -263,7 +263,7 @@ return {
 **量具自检（差分口径的相位标定）**：采集下标与引擎抖动序号之间差一个未知常数相位（引擎 `frameIndex` 自己起算 + 序号再 `+1`），而 `lag = 16 同相位差恰为 0` 那条免费标定**只能验周期、验不出常数偏移**。于是对 16 个候选相位各算一次「按预测位移搬完」的残差，argmin 必须显著塌下去（≤50% 不搬基线）且**唯一**（次小 ≥1.25×）。
 ⚠ 实测教训：本条在 ±4px 档是**浅谷**（最优与次名只差 1%），也就是说「按预测位移搬」这个差分算子根本没有足够的信息量同时定出相位——**浅谷本身就是结论**：该口径不足以检验游动假设，必须换成绝对口径（见 `temporal-jitter-transfer`）。保留本条是为了让下一个人不再把浅谷 argmin 当成测量结果。]],
     guards = {
-      "本命令头注释「两版废掉的量具」；`rgl/taa_jitter.cppm`（序号 = frameIndex%16 + 1）",
+      "本命令头注释「两版废掉的量具」；`kdx/taa_jitter.cppm`（序号 = frameIndex%16 + 1）",
     },
   },
 
@@ -274,12 +274,12 @@ return {
     why = [[
 **量具自检（λ 一维扫描）**，跑在 `feedback=1` + `jitter_scale=8` 组上。着色器尾部是 `lerp(clipped, cur, params.x)`，**fb 是本帧权重**（Filament 序）⟹ fb=1 时输出 = 本帧光栅（无累积、无糊），相邻两帧之间按构造 = 沿 Halton 闭式位移 `j_{t+1} − j_t`（×8）的**整幅平移**。于是沿该方向做带符号 λ 扫描，极小值必须落在 **λ = +1**：
 · argmin → 0 ⟹ 抖动**没有**把画面搬起来（jitter 注入断了）；
-· |argmin| 明显偏离 1 ⟹ 幅度口径与 `rgl/taa_jitter.cppm` 不符；
+· |argmin| 明显偏离 1 ⟹ 幅度口径与 `kdx/taa_jitter.cppm` 不符；
 · 只有 λ=−1 命中 ⟹ 引擎与本工具的 x/y 符号口径相反（`shiftInto` 的方向定义就错了）。
 为什么用一维扫描而不是自由拟合二维位移（那是本命令废掉的第 ① 版）：自然图像的 L1 极小值很浅，两个自由度无标定 ⟹ 拟合位移逐帧乱跳（实测对预测 RMS 0.33px）。这里方向已知、只剩一个标量，且 `λ=0` 那一档就是「不搬」的原始逐帧差 ⟹ 天然自带归一化分母。
 ⚠ 本条红 ⟹ 本命令所有「按预测位移搬」的读数（含 `temporal-swim-*`）**全部作废**。]],
     guards = {
-      "本命令头注释「两版废掉的量具」；`rgl/taa_jitter.cppm`（Halton(2,3) 周期 16）",
+      "本命令头注释「两版废掉的量具」；`kdx/taa_jitter.cppm`（Halton(2,3) 周期 16）",
     },
   },
 
@@ -583,14 +583,14 @@ Z 组 = TAA 开 + `feedback = 1` + `jitter_scale = 0`：α=1 ⟹ `lerp(·, cur, 
     family = "temporal_motion",
     why = [[
 **历史真的活过了这一刀**——本仪器唯一一条会造假绿的坑的守卫。
-引擎有跳切判据 `cameraJumps`（`rgl/taa_jitter.cppm`）：单帧位移 > 0.25·`sceneRadius` 或视线夹角 > 45° ⟹ `taaHistoryUsable` 返回 false ⟹ `taa.frag` 走 `params.y < 0.5` 早退 = **历史直接作废** ⟹ 残影恒 0 = **满分假绿**（看起来「鬼影被完全消掉了」）。
+引擎有跳切判据 `cameraJumps`（`kdx/taa_jitter.cppm`）：单帧位移 > 0.25·`sceneRadius` 或视线夹角 > 45° ⟹ `taaHistoryUsable` 返回 false ⟹ `taa.frag` 走 `params.y < 0.5` 早退 = **历史直接作废** ⟹ 残影恒 0 = **满分假绿**（看起来「鬼影被完全消掉了」）。
 imgqa 拿不到 CPU 侧的 `bounds.radius` ⟹ 不读阈值，改成**当场量**，且必须挂在预测**尖锐**的臂上 = **E 臂（关盒 + 重投影关）**：历史按屏幕坐标原样搬 ⟹ `out_0 = 0.99·A + 0.01·B` ⟹ `ghost(0) = 1−α = 0.99` **精确**。**线 ≥ 0.9**（留量给 PNG 量化与掩膜边缘）。
 🔴 **两个挂错的臂，各踩过一次**：
  · `clip_mode = 0` **不是没有裁剪**——它带默认那条 5 抽头十字盒。拿它要 `ghost(0) = 1−α`，实测 0.012~0.019 且**不随平移步长变**（0.003→0.03 全平），当时被读成「历史被跳切切了」，实际是**盒在第一帧就把历史夹进了当前邻域盒**（AAO 本该有的行为）。
  · 关盒但**重投影开着**也不成：0.01 世界单位的平移在像素上是 ~12px，重投影把历史搬到 `p+12px` 采样 ⟹ 对非去遮挡像素 `A(p+12px) ≈ B(p)` 恰好成立 ⟹ 那部分变化被重投影「解释掉」 ⟹ `ghost(0)` 实测 **0.271**。它本身是个**好数**（= 去遮挡份额），但不是 EMA 闭式。
 教训形态：**预测错了先怀疑预测的适用条件，别急着怀疑机制**；而「适用条件」必须由臂的开关组合钉死，不能靠叙述。]],
     guards = {
-      "rgl/taa_jitter.cppm `cameraJumps` / `taaHistoryUsable`；rgl/shaders/taa.frag.slang `params.y < 0.5` 早退 + 默认 5 抽头盒分支；tools/imgqa/temporal_motion.h `StepArm::reprojection` 注释",
+      "kdx/taa_jitter.cppm `cameraJumps` / `taaHistoryUsable`；kdx/shaders/taa.frag.slang `params.y < 0.5` 早退 + 默认 5 抽头盒分支；tools/imgqa/temporal_motion.h `StepArm::reprojection` 注释",
     },
   },
   {
@@ -616,7 +616,7 @@ imgqa 拿不到 CPU 侧的 `bounds.radius` ⟹ 不读阈值，改成**当场量*
 ⚠ **论域边界**：本条 = **瞬切后机位静止** ⟹ 臂 11 的 `gate = saturate(2 − motion)` 恒 1.0（记忆门全开）= 最坏情形。连续慢速平移（每帧 < 2px，同样门开）与快速平移（门关）两个工作点本条都不覆盖，别把本条读成「臂 11 在运动下没用」。
 ⚠ 同时打印**完全无裁剪**（关盒）的 AUC 作参照，它给出「盒族本身兑掉了多少」——没有这个参照，④ 的比值会被误读成「裁剪只省了一点」。]],
     guards = {
-      "tools/imgqa/temporal_step.cpp `emitStepVerdicts` 第 4 条；rgl/shaders/taa.frag.slang 臂 11 分支；docs/还债总账.md 债-63",
+      "tools/imgqa/temporal_step.cpp `emitStepVerdicts` 第 4 条；kdx/shaders/taa.frag.slang 臂 11 分支；docs/还债总账.md 债-63",
     },
   },
   {
@@ -630,7 +630,7 @@ imgqa 拿不到 CPU 侧的 `bounds.radius` ⟹ 不读阈值，改成**当场量*
 ⚠ (b) 不是 bit 级判据（跨进程本就不逐位，债-61）；真正的 bit 级红线走 `just shot` 同会话双构建。本条是**量级**检查：要抓的是「某个像素上 α 被换了个数」那种 1e-1 错。
 ⚠ 同样只在 ①②③ 三条守卫全绿时才有意义。]],
     guards = {
-      "tools/imgqa/temporal_step.cpp `emitStepVerdicts` 第 5 条与 tools/imgqa/temporal_motion_metric.cpp `staticDiff`；rgl/shaders/taa.frag.slang 臂 13 分支；git:docs/archive/phase13_plan.md §1.21",
+      "tools/imgqa/temporal_step.cpp `emitStepVerdicts` 第 5 条与 tools/imgqa/temporal_motion_metric.cpp `staticDiff`；kdx/shaders/taa.frag.slang 臂 13 分支；git:docs/archive/phase13_plan.md §1.21",
     },
   },
   {
@@ -758,7 +758,7 @@ N0 = `aa=off` + `rtgi.realtime`（ReSTIR，默认开）+ 去噪关，是去噪�
     guards = {
       "git:docs/archive/phase11_plan.md §8.4：开阔地面 AO 恒 1.000 = depth-only 的代价（契约，非 bug）",
       "git:docs/archive/phase11_plan.md:351（拿无闭式的量当主判据的反例）",
-      "rgl/shaders/rtao.frag.slang（strength≤0 位级早退）",
+      "kdx/shaders/rtao.frag.slang（strength≤0 位级早退）",
     },
   },
   {
@@ -768,7 +768,7 @@ N0 = `aa=off` + `rtgi.realtime`（ReSTIR，默认开）+ 去噪关，是去噪�
 **本条记录的是「量具有分辨力」，不是 AO 的时域结论**（初版在这里写错了前提，实测推翻）：原以为「TAA 开 + 静止机位 + AO off 时契约区逐帧差恰为 0」（纯色平面 + 无边缘 ⟹ jitter 不改颜色）。实测**地板非 0**：契约区每帧 7.45 万像素在变、灰度均值 3.176/255——因为 deferred 的 GGX 高光是视相关的，jitter 改视向量就改高光，与有没有边缘无关。地板非 0 ⟹ AO 开/关的比值（实测契约区 1.000×、接触环 1.000×，两轮 burst 从同一抖动相位起步）**不可解释**，正是已登记反模式 `screen-space-l1-frame-diff` 的形态（分母不是零），故本组不判 AO，只判量具：burst 逐帧确实在变（地板 > 0）——若 burst 交的是同一帧，「AO 没有时间噪声」会假绿。
 **AO 的时域结论改走两条恰为零的锚点**（都在 TAA 关态）：① 静止机位下同参数连拍**逐位相同**（确定性锚①）⟹ 静止时零逐帧噪声；② 机位动整 1 px 时图案**不**跟着几何走（组 3，幅度 RMS 与集合 Jaccard 两个独立算子一致）⟹ 噪声表现为「爬行」而非「闪烁」。两条都有零锚点，因此不需要任何比值。]],
     guards = {
-      "skill rgl-verify：凡被测项本身是时域的，必须 /shotburst 连拍测相邻帧差",
+      "skill kdx-verify：凡被测项本身是时域的，必须 /shotburst 连拍测相邻帧差",
       "反模式 screen-space-l1-frame-diff（分母非零的逐帧差比值）",
     },
   },
@@ -782,7 +782,7 @@ N0 = `aa=off` + `rtgi.realtime`（ReSTIR，默认开）+ 去噪关，是去噪�
 · 线取 0.50% ≈ 现状的 1/4：容得下机位与阴影图分辨率漂移，又与 0 之间隔着 4 倍——**中间没有地带**，所以这一条同时是「CSM 有影」与「量具看得见影」两句陈述。
 不给上限：本靶是四块薄板，结构上刷不出「影太多」的绿（痤疮形态在 bistro 靶上由 `shadow-softness-vs-csm` 的上限负责）。]],
     guards = {
-      "rgl/shaders/shadow.slang ⑥ 的单位注释（缺陷本体 + 4r 闭式；本条就是它登记的「靶判据」的落地）",
+      "kdx/shaders/shadow.slang ⑥ 的单位注释（缺陷本体 + 4r 闭式；本条就是它登记的「靶判据」的落地）",
       "缺陷态实测：penumbra_ladder 上 S>0.5 覆盖率 = 0.00%（相机距离 25…400 m / 场景缩放 1×~0.03× / 地面 ±200→±40 m 全档为 0）",
       "tools/qa_scenes.py 场景 6 penumbra_ladder（唯一自变量 = 间隙 h；大 h ⟹ 大级联半径 ⟹ 单位错现形）",
     },
@@ -797,7 +797,7 @@ N0 = `aa=off` + `rtgi.realtime`（ReSTIR，默认开）+ 去噪关，是去噪�
 · **缺陷态 = NaN ⟹ 红**：CSM 整片无影时 10/90 交叉不存在，宽度取不出来。NaN 既不当 0 也不当 1 用（写 0 = 「影缘无限硬」，写 1 = 「完美地平」，两种都是把失效读成满分），正文直接说「影根本没画出来，平无从谈起」。
 · 为什么下界 0.55 而不是 0.9：本靶上 CSM 的影缘只有一个像素宽的落差，W 量到的其实是**硬缘的采样量化宽度**，逐档读数 0.15/0.20/0.21/0.22 的相对散布本身就有 ±25%。0.55/1.80 = 允许比值在闭式 1 的两侧各漂一档，同时把「W 随 h 涨/塌」（= 核宽里混进了与 h 相关的量，正是单位错的中间态形态：高档抽头出图 ⟹ 高档 W 塌成 0 或爆到几米）判红。]],
     guards = {
-      "rgl/shaders/shadow.slang ⑥（核宽 = 0.5/atlas.x uv，与 h 无关；曾误写成 texel*0.5 = 世界米）",
+      "kdx/shaders/shadow.slang ⑥（核宽 = 0.5/atlas.x uv，与 h 无关；曾误写成 texel*0.5 = 世界米）",
       "tools/qa_scenes.py 场景 6 的 csmExpectation（『W 与 h 无关，判据比值应 ≈1；PCSS 应 ≈4』）",
       "变异红线：⑥ 的 halfTexelUv 改回 texel*0.5 → 本条红（CSM 无影 ⟹ 比值取不出来）",
     },
@@ -814,7 +814,7 @@ N0 = `aa=off` + `rtgi.realtime`（ReSTIR，默认开）+ 去噪关，是去噪�
     guards = {
       "tools/qa_scenes.py 场景 6 的 penumbraPerMeterOfGap（闭式 dW/dh = cot(e−α/2)−cot(e+α/2)，线性于 h）",
       "docs/shadow_routes_plan.md §5.1（阳性锚点必须走独立实现：拿被测对象当锚点 = 循环论证）",
-      "rgl/shaders/shadow.slang PCSS_SOFT 分支（blocker 搜索 clamp ⟹ 对 CSM 分支的单位错免疫）——本条在缺陷态**保持绿是设计使然**，它证明的是量具没瞎",
+      "kdx/shaders/shadow.slang PCSS_SOFT 分支（blocker 搜索 clamp ⟹ 对 CSM 分支的单位错免疫）——本条在缺陷态**保持绿是设计使然**，它证明的是量具没瞎",
     },
   },
   {
@@ -827,7 +827,7 @@ N0 = `aa=off` + `rtgi.realtime`（ReSTIR，默认开）+ 去噪关，是去噪�
 · **为什么 `> 0` 不会被噪声刷绿**：SSR-on 图确有 ~400–600 px 的进程级 run-to-run 漂移（§3.3 子步 C 登记，根因 = DDA 命中边界翻转），但漂移是**同档连拍**的量，而本条数的是「变暗」这一**方向**——只加形态下差分集里连一个负号都没有，漂移再大也造不出方向性。反向自证：同图自比（A=B）差分集合为空 ⟹ 计数恒 0。
 · 与 `-domain` 互锁：本条绿而 `-domain` 红 = 减法在但漏出湿区，**不许**拿本条的绿说「湿面生效了」；两条同绿才是「减法在且只在湿区」。]],
     guards = {
-      "变异红线：`rgl/shaders/ssr_trace.frag.slang` 的置信度混合改回「只加」→ 变暗计数 4221 → 恰 0（docs/phase15_plan.md §3.3 子步 C 变异自验行）",
+      "变异红线：`kdx/shaders/ssr_trace.frag.slang` 的置信度混合改回「只加」→ 变暗计数 4221 → 恰 0（docs/phase15_plan.md §3.3 子步 C 变异自验行）",
       "docs/phase15_plan.md §2 批次表 15.2 行 = 判据本体（2026-10-10 用户拍板：「湿区内 Δ<0（变暗）像素占比 > 0」是「命中处减 IBL specular」生效的阳性锚点）",
       "docs/phase15_plan.md §1.1 表「差分中变暗的像素 0」= 15.1 时代（只加形态）的缺陷态读数，与本条的 0 是同一件事的两个来源",
       "tools/imgqa/selftest.cpp：注入 N 个变暗像素 → 计数 == N（反向：全非负 → 恰 0）",
@@ -881,11 +881,11 @@ N0 = `aa=off` + `rtgi.realtime`（ReSTIR，默认开）+ 去噪关，是去噪�
     why = [[
 阈值 **1 LSB**，与其余三条同值。本机实测零误差，三台机器轮换 ⟹ 不写死 0；判别力最小 42 LSB，中间没有争辩空间。
 · 期望 = `toBytes(α_far·c_far + (1−α_far)·bg)`，α_far = 0.25、c_far = (0,1,0)、bg = (0,0,1) ⟹ 线性 (0, 0.25, 0.75) = 2 的幂的有限和，透明段写 RGBA16F ⟹ half 精度**逐位精确**，闭式与实机之间没有舍入差可争。
-· 本条红而 backdrop 绿 = **混合方程或 α 通路**变了（`rgl/shader.cppm` 的 colorBlend 分支：SRC_ALPHA / ONE_MINUS_SRC_ALPHA），与 tonemap 尾段无关。
+· 本条红而 backdrop 绿 = **混合方程或 α 通路**变了（`kdx/shader.cppm` 的 colorBlend 分支：SRC_ALPHA / ONE_MINUS_SRC_ALPHA），与 tonemap 尾段无关。
 · 判别力实测：把非预乘的 SRC_ALPHA 读成 ONE（预乘模型）时本区给 **95 LSB** 差（(0,0.25,0.75) 与 (0,1,0.75) 之别）——阈值 1 与 95 之间隔着 94 档。]],
     guards = {
       "docs/透明混合管线_plan.md §5 刀3（far_only 闭式 (0,113,187) = 实测 (0,113,187)；判别力读数：预乘混合 95 LSB）",
-      "rgl/shader.cppm 的 colorBlend 分支（非预乘 SRC_ALPHA/ONE_MINUS_SRC_ALPHA —— 本条钉的就是这条方程）",
+      "kdx/shader.cppm 的 colorBlend 分支（非预乘 SRC_ALPHA/ONE_MINUS_SRC_ALPHA —— 本条钉的就是这条方程）",
     },
   },
   {
@@ -907,13 +907,13 @@ N0 = `aa=off` + `rtgi.realtime`（ReSTIR，默认开）+ 去噪关，是去噪�
     why = [[
 阈值 **1 LSB**，与其余三条同值。本机实测零误差，三台机器轮换 ⟹ 不写死 0；**判别力 42 LSB**（反序模型与正确模型的最大字节差），阈值与判别力之间隔着 41 档。
 · 期望 = 重叠区按 **distanceSq 降序**（远先画）逐层 over 的闭式：先 α=0.25 的远层、再 α=0.5 的近层 ⟹ 线性 (0.5, 0.125, 0.375) = (162,73,141)。
-· 🔴 **变异实测（本条能红的直接证据）**：把 `rgl/render_list_impl.cppm` 的 `a.distanceSq > b.distanceSq` 改成 `<` 重新编译，本区实测变 **(142,115,142)** = **正好等于**按错误次序合成的闭式预测，而其余三区照旧逐字节命中。⟹ 本判据不是差分噪声计，它两种次序都预测得中，红的时候能一口咬定是次序而不是「整条链都可疑」。
+· 🔴 **变异实测（本条能红的直接证据）**：把 `kdx/render_list_impl.cppm` 的 `a.distanceSq > b.distanceSq` 改成 `<` 重新编译，本区实测变 **(142,115,142)** = **正好等于**按错误次序合成的闭式预测，而其余三区照旧逐字节命中。⟹ 本判据不是差分噪声计，它两种次序都预测得中，红的时候能一口咬定是次序而不是「整条链都可疑」。
 · 为什么前三条绿而本条红 = 合成次序错：backdrop 锚住显示链、两条 layer 各锚住「单个 α + 非预乘 over」，重叠区新增的**唯一未知量**就是逐层合成的先后。
 · 排序键退化时本命令**拒跑**（rc=3）而不是判绿：引擎用 stable_sort，相等 distanceSq 视为已序 ⟹ 比较子 `>` 与 `<` 给出同一个序列，变异结构性不红，而画面可能因作者顺序恰好正确 = 一条恒真的判据。]],
     guards = {
       "docs/透明混合管线_plan.md §5 刀3 的变异对照（> → < 之后 overlap 实测 (142,115,142) = 反序闭式预测，其余三区照旧零误差命中；还原后复绿）",
       "docs/透明混合管线_plan.md §5 刀3 的判别力自检（反序 42 / 预乘 95，阈值 8 LSB 不足即拒跑）",
-      "rgl/render_list_impl.cppm 的 stable_sort 比较子与 distanceSq 代理键（= 变异要改的那一行，也是本条唯一约束的量）",
+      "kdx/render_list_impl.cppm 的 stable_sort 比较子与 distanceSq 代理键（= 变异要改的那一行，也是本条唯一约束的量）",
       "tools/qa_scenes.py 的 Piece.translation（排序代理是 node 原点；「每层一个 node 平移」这条设计就是为了让本条**能**红）",
     },
   },
@@ -927,8 +927,8 @@ N0 = `aa=off` + `rtgi.realtime`（ReSTIR，默认开）+ 去噪关，是去噪�
 · 只认 **frame ≥ 2** 的读数：RPC 请求在帧边界被 drain，而 poll 挂在 system 链**之前** ⟹ 第 1 次 drain 读到的是装配期 emplace 的默认空表，恒 0，**不是**「场景没有透明图元」。
 · 一次都读不到 = **FAIL 而不是 SKIP**（读出口坏了与透明段没画是两件事，但都不许报绿）。]],
     guards = {
-      "rgl/debug_rpc_exec_impl.cppm 的 transparentSpan（口径本体：吃 segmentSpan(\"transparent\", …) = 执行器画那一段时用的同一个 span，所以 RPC 报的条数与透明 pass 真录的 draw 数结构上不可能各说各话）",
-      "rgl/rpc_schema.lua 的 stateRender.transparentDraws（响应字段的单一来源，生成物 rpc_schema.json/.md 由 `just reflect` 带出）",
+      "kdx/debug_rpc_exec_impl.cppm 的 transparentSpan（口径本体：吃 segmentSpan(\"transparent\", …) = 执行器画那一段时用的同一个 span，所以 RPC 报的条数与透明 pass 真录的 draw 数结构上不可能各说各话）",
+      "kdx/rpc_schema.lua 的 stateRender.transparentDraws（响应字段的单一来源，生成物 rpc_schema.json/.md 由 `just reflect` 带出）",
       "本机实测（2026-10-24，AMD Radeon 8060S Graphics）：BLEND 臂 337 次读数覆盖帧 7…1996，值集恒 {3}，与 manifest 声明一致",
       "主 agent 复核变异（2026-10-24，形态与「硬编码成 4」那条不同）：把读数口从 segmentSpan(\"transparent\") 指到 segmentSpan(\"opaque\")——一个「看着像对」的错量 ⟹ 本条红（1 ≠ 3），blend-lit-reverse 同时红（4 ≠ 0）。附带收获：回显的 1 / 4 互证了段划分正确（BLEND 臂 opaque 1 + transparent 3 = OPAQUE 臂 opaque 4）。还原后复绿",
     },
@@ -974,7 +974,7 @@ N0 = `aa=off` + `rtgi.realtime`（ReSTIR，默认开）+ 去噪关，是去噪�
     guards = {
       "本机实测（2026-10-24）：footprint(+1px) 之外 changed = **0**（背景板逐位相同），而之内 changed = 185008 —— 两桶之和恰等于总 changed，没有第三类",
       "🔴 变异实测（本条会红的直接证据）：把 qa/configs/blend_lit/shadow.lua 的 mode 在**副本**里改成 pcss → 本条红，footprint 之外 changed = **49371** 像素 / 119 LSB，而其余五条判据全部照绿（条数仍 3/0、之内仍 187212 像素不同）——「透明段一条没多画而两臂已经不一样」是实测事实，不是假想",
-      "rgl/main_meshlet_tables.cppm:283（collectShadowCasters 的第二条判据 = 非 blend，本条正文引用的那条旁路的事实依据）",
+      "kdx/main_meshlet_tables.cppm:283（collectShadowCasters 的第二条判据 = 非 blend，本条正文引用的那条旁路的事实依据）",
     },
   },
   {
@@ -984,7 +984,7 @@ N0 = `aa=off` + `rtgi.realtime`（ReSTIR，默认开）+ 去噪关，是去噪�
 阈值 = **≥ 8 LSB**（与判据 3 同一把判别力下限，同一个理由：低于它这份输入就分不开「画了」与「没画」）。
 · 口径 = **同臂自比**：BLEND 臂某支 pane 的 footprint 内**众数颜色** vs 同一张图footprint 外的众数（= 背景板）。不跨臂、不预测任何像素值。
 · 为什么是众数而不是均值：本条问的是「这块像素**是不是**背景板那个颜色」，那是二值问题；均值会被边界像素与光照梯度拖走，众数在「整块都是背景板」时**恰好**差 0。
-· 🔴 **变异实测（本条存在的全部理由）**：把 `rgl/render_list_impl.cppm` 里「透明段 append 进 calls」那个循环删掉（= 透明段整段为空，正是债-134 记的那个状态），判据 1 红，但判据 3 **照旧绿**——透明段没了之后 BLEND 臂在 footprint 里露出背景板，而 OPAQUE 臂在那儿是不透明的 pane，两臂**还是不同**（实测 changed 仍是 185008 像素，只是 max 从 165 变 226）。⟹ `contributes` 单独担不起「透明段画了」这句话。本条把这一洞补在**像素侧**，意义 = 万一引擎侧那条读数口坏了，像素侧仍然不是恒真。
+· 🔴 **变异实测（本条存在的全部理由）**：把 `kdx/render_list_impl.cppm` 里「透明段 append 进 calls」那个循环删掉（= 透明段整段为空，正是债-134 记的那个状态），判据 1 红，但判据 3 **照旧绿**——透明段没了之后 BLEND 臂在 footprint 里露出背景板，而 OPAQUE 臂在那儿是不透明的 pane，两臂**还是不同**（实测 changed 仍是 185008 像素，只是 max 从 165 变 226）。⟹ `contributes` 单独担不起「透明段画了」这句话。本条把这一洞补在**像素侧**，意义 = 万一引擎侧那条读数口坏了，像素侧仍然不是恒真。
 · 本条与判据 3 的分工：3 比「两臂之间」，6 比「同一臂之内」。两条都绿才是「透明段在自己的 footprint 上写了、写的东西与背景板不同」。]],
     guards = {
       "变异实测（2026-10-24，本机）：删掉透明段 append 循环 → blend-lit-draws 红（0 ≠ 3）、blend-lit-contributes **仍绿**（185008 像素 / 226 LSB）——本条就是为这个缺口立的；还原后复绿",
@@ -997,13 +997,13 @@ N0 = `aa=off` + `rtgi.realtime`（ReSTIR，默认开）+ 去噪关，是去噪�
     name = "blend-lit-clean",
     family = "foundation",
     why = [[
-阈值 = **0 行** `[error]`（两次启动之和）。口径与 `tools/smoke.py` 的 count_severities 逐字相同：子串匹配 `"[error]"`；severity 映射见 `rgl/utils.cppm` 的 vulkanDebugCallback——引擎自身 error 与 VVL 的 VUID 都落这一级。
+阈值 = **0 行** `[error]`（两次启动之和）。口径与 `tools/smoke.py` 的 count_severities 逐字相同：子串匹配 `"[error]"`；severity 映射见 `kdx/utils.cppm` 的 vulkanDebugCallback——引擎自身 error 与 VVL 的 VUID 都落这一级。
 · 为什么透明段特别需要它：透明是这条管线上第一次让「同一张 color attachment 被同一条 pass 以 blend 状态反复写」进入交付路径，而 barrier / layout / blend 状态三样里任何一样写错，VVL 都会报而画面可能照旧好看。
 · 读不到日志 = **抛**而不是报 0：「计数 = 0」不能建立在「没数」上。
 · 本条不覆盖 `[warning]`（交付配置本来就有若干条），也不覆盖 VVL 之外的正确性。]],
     guards = {
       "tools/smoke.py 的 count_severities（同一口径的 Python 侧实现，跨语言无法共享实现，故两处注释互指——改一处必须改另一处）",
-      "rgl/utils.cppm 的 vulkanDebugCallback（severity 映射的真相源：什么落 [error]）",
+      "kdx/utils.cppm 的 vulkanDebugCallback（severity 映射的真相源：什么落 [error]）",
       "本机实测（2026-10-24）：两臂各一次启动，[error] = 0 + 0（`just smoke` 对同一份冻结配置独立读数亦为 errors=0 warnings=0）",
       "2026-12-24 起三支 pane 的渲染模式走 tools/qa_scenes.py 同时生成的同名 sidecar 数值 render_mode（0/2/5），不再有 pattern 回落警告；material_styles 已整路删除。本条判据只看 [error]，warning 侧不覆盖",
     },
@@ -1050,11 +1050,11 @@ tools/qa_scenes.py 场景 10 shadow_grain（朝光墙 dn=0.6 + 多缝深组竖�
   = 本靶形态的发现地）]],
       [[
 主 agent 2026-10-18 slope 偏置扫描表（上面阈值出处那张；同
-  configs/shadow.lua 与 rgl/shadow_config.cppm::slopeBias 的定档表——「出厂 8 =
+  configs/shadow.lua 与 kdx/shadow_config.cppm::slopeBias 的定档表——「出厂 8 =
   零真影子损失区间的最右端」该结论**只对 d=0.30 成立**（定档表只扫过这一档），
   本条 = 那条定档的机器判据）]],
       [[
-rgl/shadow_config.cppm ShadowCsmTuning::slopeBias 注释的盲区登记（「更细的缝
+kdx/shadow_config.cppm ShadowCsmTuning::slopeBias 注释的盲区登记（「更细的缝
   会不会在 8 之下就被提前抹掉，现在没有东西在守」——本批由多缝深靶接守，
   且盲区已被证实：d≤0.20 在 8 档整条抹光，见 shadow_grain.cpp 头注扫描表）]],
       [[
@@ -1092,7 +1092,7 @@ tools/imgqa/shadow_grain.cpp 头注「三条判决线为什么这样分」+ grai
 configs/shadow.lua csm.slope_bias 段（定档表：16 抹除态实测 0.0000；0 = 关闭
   ⟹ 槽带在场是闭式结论）]],
       [[
-rgl/shader.cppm applyDynamicState setDepthBias 注释（vkCmdSetDepthBias 形参序
+kdx/shader.cppm applyDynamicState setDepthBias 注释（vkCmdSetDepthBias 形参序
   把 slope 送进过 clamp 位 = 本判据要抓的接线形态实录）]],
       [[
 变异红线：高臂写成与 0 臂同值（含 wantExtra 同步改）→ 差 = 0 本条红；只改
@@ -1112,7 +1112,7 @@ rgl/shader.cppm applyDynamicState setDepthBias 注释（vkCmdSetDepthBias 形参
   `slope_bias = 16.0` 覆写——出厂值一改（16 → 8），判据测的就不是出厂态了，
   而它自己不会出声。正确形态 = 「不写键」臂吃引擎默认 + 显式值臂对账，
   默认漂了本条立刻红。
-· 为什么对账伙伴是**两枚**而不是一枚：出厂值住在两处——rgl/shadow_config.cppm
+· 为什么对账伙伴是**两枚**而不是一枚：出厂值住在两处——kdx/shadow_config.cppm
   的代码默认（dflt 臂吃它）与 configs/shadow.lua 的交付值（用户实际跑的）。只
   对代码默认，「configs 被改成 16 而代码默认还是 8」这种交付侧漂移看不见；
   两条独立路径（不写键 / 交付文件）解析出的配置渲染出与显式 8.0 逐位相同的图，
@@ -1158,7 +1158,7 @@ tools/imgqa/shadow_grain.cpp 头注「三条判决线为什么这样分」第 3 
   把 0.5 抄进 C++ 就是第二真相；`requireCutoutTextureAgreement` 从 GLB 的实际
   内嵌 PNG 重算覆盖率并与 manifest 对账（不一致 = 前置抛，rc=3）。]],
     guards = {
-      "commit 62bb181（阴影 depth pass 补 alpha-test：门控 SPV 变体 `shadow.mesh/frag_SHADOW_ALPHA_TEST`、管线条目 `shadow_mask`、装配点 `rgl/main_assets.cppm` 的 `if (prim.alphaModeMask)`）",
+      "commit 62bb181（阴影 depth pass 补 alpha-test：门控 SPV 变体 `shadow.mesh/frag_SHADOW_ALPHA_TEST`、管线条目 `shadow_mask`、装配点 `kdx/main_assets.cppm` 的 `if (prim.alphaModeMask)`）",
       "tools/qa_scenes.py 场景 11 `shadow_cutout`（单变量对照：MASK/OPAQUE 共贴图）",
       "变异红线：`if (false && prim.alphaModeMask)`（重编）→ MASK 投实心影 → 本条红（ratio → 1）；两臂 shadow.lua 同值 → 引擎回显对账抛（静默换臂）",
     },
@@ -1296,8 +1296,8 @@ renderWidth/renderHeight）；`payloadBytes == width*height*bytesPerPixel`；文
 · **它红的形态**：写盘截断、staging 行距/偏移串道、manifest 与文件不同帧、附件顺序
   被改（例如把 normal 与 position 对调）。]],
     guards = {
-      "rgl/raw_image.cppm 头布局注释（64 字节头 + 行紧凑 payload；parseRawImageHeader 逐字段校验）",
-      "rgl/capture_sink_impl.cppm writeOneRawAttachment（encodeRawImage → 自解析 → manifest 条目）",
+      "kdx/raw_image.cppm 头布局注释（64 字节头 + 行紧凑 payload；parseRawImageHeader 逐字段校验）",
+      "kdx/capture_sink_impl.cppm writeOneRawAttachment（encodeRawImage → 自解析 → manifest 条目）",
       "自检变异：把合成容器的 width 改大 1 → payloadBytes/文件长度对不上，解析即抛/契约红",
     },
   },
@@ -1321,9 +1321,9 @@ payload 投影成 8-bit，与**同帧** PNG 比较：
   `captures->front()`）⟹ 该附件的 PNG 是 ao 的投影，J2 的 maxDiff 变正；J1/J3/J4
   不受影响（容器与两次请求都没动）。]],
     guards = {
-      "rgl/capture_sink_impl.cppm convR8Unorm（RGB 都写 raw 字节、A 保持预填 255）",
-      "rgl/capture_sink_impl.cppm convRgba32Sfloat（raw8(v) = clamp(v,0,1)*255+0.5 取整）",
-      "rgl/capture_sink_impl.cppm convRg16Snorm（int16/32767*0.5+0.5 再 raw8）",
+      "kdx/capture_sink_impl.cppm convR8Unorm（RGB 都写 raw 字节、A 保持预填 255）",
+      "kdx/capture_sink_impl.cppm convRgba32Sfloat（raw8(v) = clamp(v,0,1)*255+0.5 取整）",
+      "kdx/capture_sink_impl.cppm convRg16Snorm（int16/32767*0.5+0.5 再 raw8）",
       "自检变异：合成 PNG 改一个字节 → 纯函数判据红；实机变异 cap→front → J2 红而 J1/J3/J4 绿",
     },
   },
@@ -1345,7 +1345,7 @@ payload 投影成 8-bit，与**同帧** PNG 比较：
 · **它红的形态**：`ao.strength = 0`（全 255）、AO pass 没跑/被旁路（全 255 或全 0）、
   读错附件（读到 position 的字节，distinct 可能很高但 min/max 形态不符时同样要查）。]],
     guards = {
-      "rgl/shaders/rtao.frag.slang strength≤0 的位级早退（全 1）——proc_scene 的 ao.strength=0 即此形态",
+      "kdx/shaders/rtao.frag.slang strength≤0 的位级早退（全 1）——proc_scene 的 ao.strength=0 即此形态",
       "git:docs/archive/phase11_plan.md §8.4：开阔地面 AO 恒 1.000 是 depth-only 的契约",
       "自检两侧：全 255 → 红；含 {0,64,192,255} 且补足 16 个不同值的混合场 → 绿",
     },
@@ -1390,10 +1390,10 @@ payload 投影成 8-bit，与**同帧** PNG 比较：
   公式。任何一条不成立，下游的三线性寻址就会落到错误的探针上，而读数**看起来
   仍然合理**（只是量了别处的天空）。前置守卫在出分布读数之前抛 rc=3。]],
     guards = {
-      "rgl/rt_gt_dump.cppm::dumpGtSkyOutputs（三件文件名与 12B/108B 布局的唯一出处）",
+      "kdx/rt_gt_dump.cppm::dumpGtSkyOutputs（三件文件名与 12B/108B 布局的唯一出处）",
       "tools/imgqa/rtgi_grid_engine.cpp::guardLattice（格点公式与 1e-5 容差的既有先例）",
       "tools/imgqa/readback_metric.cpp::checkReadbackContainer（readback 容器契约的复用点）",
-      "rgl/raw_image.cppm::kRawReadbackAttachments（附件顺序契约）",
+      "kdx/raw_image.cppm::kRawReadbackAttachments（附件顺序契约）",
     },
   },
   {
@@ -1413,7 +1413,7 @@ payload 投影成 8-bit，与**同帧** PNG 比较：
 · 🔴 **J2 红时下面的分布不许被读成「SSAO 精度」**；J2 绿也只说明仪器量到了东西，
   **不**构成画质结论（定义差写在 `ao_gt.h` 与冻结配置头注）。]],
     guards = {
-      "rgl/shaders/rtao.frag.slang strength≤0 的位级早退（全 1）——readback J3 同源锚点",
+      "kdx/shaders/rtao.frag.slang strength≤0 的位级早退（全 1）——readback J3 同源锚点",
       "docs/rtgi_gt_参考路径追踪.md §5 第 1 步（逐像素 AO 对拍先 report-only）",
       "实机变异：起跑前把 rt_gt_sky_cells.bin 与 _unocc.bin 对调 → GT AO 恒 1、p95−p5=0，J2 红而 J1 绿；恢复后双绿",
       "自检变异：纯函数层喂 cells=2×unocc → 比值 >1 被 clamp，GT AO 无变化 → J2 红",
@@ -1438,8 +1438,8 @@ payload 投影成 8-bit，与**同帧** PNG 比较：
   公式。任何一条不成立，下游的逐像素寻址就会静默错位。前置守卫在出分布读数之前抛
   rc=3。]],
     guards = {
-      "rgl/rtgi_bake_impl.cppm:658（渲染器消费的是**高档** cells ⟹ 文件名 r{4R}）",
-      "rgl/rt_gt_dump.cppm::dumpGtBounceOutputs（rt_gt_cells / rt_gt_bounce_cells 的唯一出处）",
+      "kdx/rtgi_bake_impl.cppm:658（渲染器消费的是**高档** cells ⟹ 文件名 r{4R}）",
+      "kdx/rt_gt_dump.cppm::dumpGtBounceOutputs（rt_gt_cells / rt_gt_bounce_cells 的唯一出处）",
       "tools/imgqa/rtgi_grid_engine.cpp::guardLattice（格点公式与 1e-5 容差的既有先例）",
       "tools/imgqa/readback_metric.cpp::checkReadbackContainer（readback 容器契约的复用点）",
     },
@@ -1475,7 +1475,7 @@ payload 投影成 8-bit，与**同帧** PNG 比较：
 · 四份 cells（高档 total / 高档 surface / GT total / GT bounce）尺寸互推且 =
   探针数×108，探针数与 `rtgi.grid` 的 res 乘积一致；
 · 探针格点 = AABB 公式（容差 1e-5 m，只盖 float32 收窄）；
-· `/gt-direct` 落盘文件的头（magic `RGLGTD1` / version 1 / pixelCount = width×height
+· `/gt-direct` 落盘文件的头（magic `KDXGTD1` / version 1 / pixelCount = width×height
   / payloadBytes = pixelCount×12）与 readback 的尺寸一致，payload 全部有限且非负；
 · **direct 完成度**：direct 亮度均值 / bake 亮度均值、direct / GT 都必须落在
   [0.2, 5]。正常读数 direct/bake 中位约 1.0–1.2；dispatch 未完成/坏文件的实测形态
@@ -1485,8 +1485,8 @@ payload 投影成 8-bit，与**同帧** PNG 比较：
   公式。任何一条不成立，下游的逐像素寻址就会静默错位（direct 文件与 readback 不是
   同一次采集时，配对会落在别处的像素上）。前置守卫在出分布读数之前抛 rc=3。]],
     guards = {
-      "rgl/rt_gt_pixel_math.cppm::GtPixelFileHeader（32B 头与 payload 契约的唯一出处）",
-      "rgl/debug_rpc_gt_direct.cppm::rpcSettleGtDirect（/gt-direct 的前置与回包字段）",
+      "kdx/rt_gt_pixel_math.cppm::GtPixelFileHeader（32B 头与 payload 契约的唯一出处）",
+      "kdx/debug_rpc_gt_direct.cppm::rpcSettleGtDirect（/gt-direct 的前置与回包字段）",
       "tools/imgqa/gi_gt_pixel_direct_io.cpp（头解析 / 截断 / 负值守卫）",
       "tools/imgqa/readback_metric.cpp::checkReadbackContainer（容器契约的复用点）",
       "实机变异：截断 `rt_gt_pixel_direct.bin` 的 payload → 前置抛 rc=3；恢复回基线",
@@ -1519,7 +1519,7 @@ payload 投影成 8-bit，与**同帧** PNG 比较：
     family = "foundation",
     why = [[
 **无容差：bistro 同探针臂（纯 SH9 截断）的输入契约断言。** 五条同时成立：
-· `rt_gt_probe_direct.bin` 头：magic `RGLGTP1` / version 1 / probeCount、normalCount
+· `rt_gt_probe_direct.bin` 头：magic `KDXGTP1` / version 1 / probeCount、normalCount
   非零 / **normalCount = 共享法向集条数（10）** / floatsPerPair = 6 /
   payloadBytes = probeCount×normalCount×24 / 文件总长 = 32 + payloadBytes；
 · 三份字节互推：`rtgi_grid_probes.bin` = probeCount×12、`rt_gt_cells.bin` 与
@@ -1528,12 +1528,12 @@ payload 投影成 8-bit，与**同帧** PNG 比较：
 · 探针格点 = AABB 公式（**复用** `giGtCheckLattice`，容差 1e-5 m 只盖 float32 收窄）；
 · payload 全部有限且非负（辐照度物理上非负）。
 · **为什么零容差**：payload 的行序契约（第 j 行配 `rtgiL1Normals()[j]`）两侧都吃
-  rlbase `rtgi_l1_normals`——normalCount 对账钉住「同一法向集」，格点/互推钉住
+  kdxbase `rtgi_l1_normals`——normalCount 对账钉住「同一法向集」，格点/互推钉住
   「同一批探针」。任何一条不成立，配对就落在别的法向/别的探针上，而 RMS 看着仍合理。
   前置在出分布读数之前抛 rc=3。]],
     guards = {
-      "rgl/rt_gt_probe_math.cppm::GtProbeFileHeader（32B 头与 payload 契约的唯一出处）",
-      "rgl/rtgi_l1_normals.cppm（10 条法向的数值与顺序唯一出处；引擎/工具两侧 import）",
+      "kdx/rt_gt_probe_math.cppm::GtProbeFileHeader（32B 头与 payload 契约的唯一出处）",
+      "kdx/rtgi_l1_normals.cppm（10 条法向的数值与顺序唯一出处；引擎/工具两侧 import）",
       "tools/imgqa/gi_gt_probe_direct.cpp::parseGiGtProbeFile（头守卫）与 giGtCheckLattice（格点复用）",
       "实机变异：把 rt_gt_probe_direct.bin 的某通道乘 1.1 → per-probe-total 按闭式变化；截断文件 → 前置抛",
     },
@@ -1562,12 +1562,12 @@ payload 投影成 8-bit，与**同帧** PNG 比较：
     family = "foundation",
     why = [[
 **无容差：表面探针臂（表面位置上的纯 SH9 截断，阶段 3 判据）的输入契约断言。** 四条同时成立：
-· `rt_gt_probe_direct_surface.bin` 头 = 体探针档同一格式（magic `RGLGTP1` / version 1 /
+· `rt_gt_probe_direct_surface.bin` 头 = 体探针档同一格式（magic `KDXGTP1` / version 1 /
   normalCount = 共享法向集 10 / floatsPerPair = 6 / payloadBytes 与 probeCount 互推 /
   文件总长 = 32 + payloadBytes）；
-· `rtgi_surface_probe_cells.bin` 头：magic `RGLSPC1` / version 1 / cellFloats = 27 /
+· `rtgi_surface_probe_cells.bin` 头：magic `KDXSPC1` / version 1 / cellFloats = 27 /
   文件总长 = 32 + count×108 / reserved 全 0（count 是**运行期事实**，头自带）；
-· `rtgi_surface_probes.bin` 头：magic `RGLSPV1` / version 1 / recordBytes = 32 /
+· `rtgi_surface_probes.bin` 头：magic `KDXSPV1` / version 1 / recordBytes = 32 /
   文件总长 = 32 + count×32；
 · **三方 count 互推**：direct probeCount = cells count = probes count（任何一格 =
   跨轮拼配或读错文件；起跑前删除纪律钉住「同一次 run」，互推钉住「同一批探针」）；
@@ -1578,9 +1578,9 @@ payload 投影成 8-bit，与**同帧** PNG 比较：
   的逐位拷贝（`surfaceBakeRays` 零算术 + `runRtGtProbeSurface` 消费同一张表）。工具侧
   能钉的是「三份字节是同一批探针」= 三方互推。前置在出分布读数之前抛 rc=3。]],
     guards = {
-      "rgl/rtgi_surface_bake.cppm::SurfaceProbeCellsFileHeader（RGLSPC1 头唯一出处）",
-      "rgl/rtgi_surface_probe.cppm::SurfaceProbeFileHeader（RGLSPV1 头唯一出处）",
-      "rgl/rt_gt_probe_math.cppm::gtProbeOutputFile（两档 direct 文件名的唯一出处）",
+      "kdx/rtgi_surface_bake.cppm::SurfaceProbeCellsFileHeader（KDXSPC1 头唯一出处）",
+      "kdx/rtgi_surface_probe.cppm::SurfaceProbeFileHeader（KDXSPV1 头唯一出处）",
+      "kdx/rt_gt_probe_math.cppm::gtProbeOutputFile（两档 direct 文件名的唯一出处）",
       "tools/imgqa/gi_gt_surface_probe.cpp::parseGiGtSurfaceCells / parseGiGtSurfaceProbesCount（读入守卫）",
       "自检变异：三方 count 任一格改 1 → 抛；cells 截断 4 B → 抛；恢复回基线",
     },
@@ -1695,7 +1695,7 @@ commit 6cd65b4（诊断键 csm.force_cascade = 本条的唯一无偏仪器；其
 主 agent 2026-10-19 实机读数（1600×900、债-139 第三机位、交付配置）：c0↔c1 翻转率
   D=5 1.290% / D=-1 0.523%，Δ 台阶 D=5 0.379 @ 行 472 / D=-1 精确 0.000]],
       [[
-变异红线：`rgl/render_list_mdi.cppm:284` 的 `c >= 1u` 改成 `c >= 0u` → 本条转绿
+变异红线：`kdx/render_list_mdi.cppm:284` 的 `c >= 1u` 改成 `c >= 0u` → 本条转绿
   （方向自检）；上限挪到 0 仍红（红不是阈值伪影）]],
     },
   },
@@ -1728,7 +1728,7 @@ tools/imgqa/shadow_cascade_seam.cpp 头注「三条判决线为什么这样分�
 commit 6cd65b4 的仪器验证段：主 agent 把 force 恒等化做阳性对照，实测两臂塌成
   逐位相同 ⟹ 翻转率归 0（本条钉的就是那个「塌」态）]],
       [[
-skill rgl-test-discipline「阳性锚点：如果这段代码从未生效，这条断言会绿吗」——
+skill kdx-test-discipline「阳性锚点：如果这段代码从未生效，这条断言会绿吗」——
   J1 单独存在时答案是「会」，本条把它改成「不会」]],
       [[
 变异红线：把 force_cascade 的覆写值写死成同一个（连同回显证据一起改，防回显守卫
@@ -1798,7 +1798,7 @@ docs/还债总账.md 债-107（`shadow_lod` 是全局单值未逐 c1..c3 分立�
   selftest 有一条「只丢小块、总面积不变」合成对专门钉这个分家（面积存活率恰 1.000
   而小块档恰 0.000）——这条断言同时证明本判据不是 shadow-cascade-seam 的换皮。
 · **为什么必须跑真资产**：shadow-grain 跑合成靶，而合成靶没有簇产物
-  （cmake/RglMeshlets.cmake 清单只有 bistro；缺产物时 main_scene.cppm 只打一条 INFO
+  （cmake/KdxMeshlets.cmake 清单只有 bistro；缺产物时 main_scene.cppm 只打一条 INFO
   就静默回落旧路径）⟹ 根本不进簇路径 ⟹ 对这类缺陷结构性失明。本条走交付配置 +
   簇路径生效闸门（抛 rc=3），仪器头注写着全部论证。
 · 消失 vs 变淡（cov<0.2 / 0.2≤cov<0.5·ref）是**归因**读数随表打印，本批不判：
@@ -1817,7 +1817,7 @@ tools/imgqa/shadow_caster_survival.cpp 头注「为什么必须有它」与「�
 selftest_survival.cpp「只丢小块、总面积不变」合成对（立命断言：面积存活率恰 1.000
   而小块档存活率恰 0.000——只看总面积确实会漏，本判据不是换皮）]],
       [[
-skill rgl-test-discipline「阳性锚点」+ AGENTS 哲学「看起来已完工的半吊子」——阈值
+skill kdx-test-discipline「阳性锚点」+ AGENTS 哲学「看起来已完工的半吊子」——阈值
   未定期出 PASS 就是给没推导的数背书，所以运行期只出 INFO（变异红线钉在 judge 头注）]],
     },
   },
@@ -1886,7 +1886,7 @@ selftest_edge.cpp：浅/深斜坡过零闭式 <1e-9（0→1、0→0.30、0.70→
   变宽读数不动 / 常函数·平台退化·过渡过浅·多过零四类守卫 + 级联公式链闭式
   对账（算子坏了 INFO 读数也是假的，先钉算子）]],
       [[
-skill rgl-test-discipline「阳性锚点」+ AGENTS 哲学「看起来已完工的半吊子」——
+skill kdx-test-discipline「阳性锚点」+ AGENTS 哲学「看起来已完工的半吊子」——
   阈值未定期出 PASS 就是给没推导的数背书（变异红线钉在 judge 头注）]],
     },
   },
@@ -1957,7 +1957,7 @@ tools/imgqa/shadow_edge_ruler.cpp 头注「判决线」一节（两边口径必�
     family = "foundation",
     why = [[
 读数 = 四格（①出厂·门关 ②出厂·门开 ③远点·门关 ④远点·门开）各自的
-    **csm 臂与 mode=none 臂逐位不同像素数**（零容差算子，同 skill rgl-verify 的
+    **csm 臂与 mode=none 臂逐位不同像素数**（零容差算子，同 skill kdx-verify 的
     红线比对口径）。
     判据 = **每格该数 > 0**（恰 0 = 该格阴影对交付图的贡献恰为零，不是「小」）。
 🔴 为什么必须独立成一条：本批远点门关态读出的不是「影边摆偏」而是「影边根本不
@@ -1974,7 +1974,7 @@ tools/imgqa/shadow_edge_ruler.cpp 头注「判决线」一节（两边口径必�
   时 csm 臂与 none 臂**逐位相同**（128/192/256 m 正常），+X/+Y/+Z 三轴同阈值；
   ULP(280)=0.03 mm 解释不了 ⟹ 新缺陷，另立案，不许记成 rebase 的收益]],
       [[
-skill rgl-test-discipline「0 差异的两种解释」+ skill rgl-verify「永不触发的分支
+skill kdx-test-discipline「0 差异的两种解释」+ skill kdx-verify「永不触发的分支
   与坏掉的分支同形 ⟹ 断言『零』之前必须补阳性对照」]],
       "M3 变异（删掉在场性判定，`shadowAbsent` 恒 false）→ 恰 0 那格被放行、本条从红  变绿 ⟹ 承重。⚠ 反向的「`== 0` 改成 `< 某正小数`」是**强化**不是弱化（只会让  更多格被判缺席），首版把这条红线写反了、实跑才发现（实跑记录见命令文件头）",
     },
@@ -2006,7 +2006,7 @@ docs/相对坐标地基_plan.md §3 批 5 判据表第一行（出厂点 = 不�
       [[
 本命令 G4（出厂点门开 vs 门关不得逐位相同）= 本条的反向守卫：门没真开时本条
   会「全绿」而毫无意义]],
-      "skill rgl-test-discipline「断言独立于实现」+「阳性锚点」",
+      "skill kdx-test-discipline「断言独立于实现」+「阳性锚点」",
     },
   },
   {
@@ -2126,7 +2126,7 @@ selftest_material.cpp：平移场的滑移闭式回收（注入 7 格必须报�
   自己的口径漂移（若哪天有人给湿面加了帧号自变量，这条当场红）。]],
     guards = {
       [[
-skill rgl-verify「单帧截图看不见时域不稳定」+ 同相位免费标定先例（temporal-swim-anchor：
+skill kdx-verify「单帧截图看不见时域不稳定」+ 同相位免费标定先例（temporal-swim-anchor：
   fb=1 无记忆 ⟹ 同相位差须恰为 0，一个 bit 都不许差）]],
       "material_swim.cpp 头注六臂表：onA2 就是 onA 的重跑，除进程外无任何差别",
     },
@@ -2149,7 +2149,7 @@ skill rgl-verify「单帧截图看不见时域不稳定」+ 同相位免费标�
 docs/相对坐标地基_plan.md §3 批 5 第 1 刀：门关 = 原点恒零、toRelative 恒等（出厂
   三枚截图锚逐位不变就是这条的图像级对应）]],
       [[
-skill rgl-test-discipline「阳性锚点」：判据必须能在已知好坏的两种输入上分别给出
+skill kdx-test-discipline「阳性锚点」：判据必须能在已知好坏的两种输入上分别给出
   绿与红，否则「通过」可能只是量具瞎]],
     },
   },
@@ -2170,7 +2170,7 @@ skill rgl-test-discipline「阳性锚点」：判据必须能在已知好坏的�
 · 🔴 修前这条**也是红的**（报 0 而非 d），且这是设计：它证明 J1 修前的红不是量具坏。]],
     guards = {
       [[
-skill rgl-test-discipline「区分力守卫」+ 本仓库先例：`temporal-swim-discriminative`
+skill kdx-test-discipline「区分力守卫」+ 本仓库先例：`temporal-swim-discriminative`
   （搬对相位与搬错相位必须显著不同，否则算子没力气，读数不作数）]],
       "docs/相对坐标地基_plan.md §3「判据失明第三例」：注入量无区分力",
       "material_swim.cpp 头注六臂表 offS 行",
@@ -2261,7 +2261,7 @@ shadow-swim-flat-no-harm 同形态先例（J-F3：与 J-F1 同一个阈值、同
   连续量判据最贵的失效（连续量比的就是小量，小量里有噪声地板就没法判）。
 · 额外要 common > 0：空分母上「0 ‰」是恒真（本仓 skill 明写的那条）。]],
     guards = {
-      "skill rgl-test-discipline「对空集合的断言要加前提守卫」+「阳性锚点」",
+      "skill kdx-test-discipline「对空集合的断言要加前提守卫」+「阳性锚点」",
       "shadow-swim-flat-determinism 同形态先例（逐位不同像素 = 0 且翻转恰 0）",
       "本批实测：同机位两跑 mean = p99 = 0.000 ‰（连续量口径的零位标定）",
     },
@@ -2313,7 +2313,7 @@ shadow-swim-flat-no-harm 同形态先例（J-F3：与 J-F1 同一个阈值、同
 material_swim.cpp 头注「亚阈值注入臂 offT」+ engine_profile_gates.cpp 第 10 枚门
   头注（为什么必须两端等量反向的完整推导）]],
       [[
-skill rgl-test-discipline「区分力守卫」+ 本仓库先例 `temporal-swim-discriminative`、
+skill kdx-test-discipline「区分力守卫」+ 本仓库先例 `temporal-swim-discriminative`、
   `shadow-swim-flat-offset-sensitivity`（那条同样是用连续量而不是翻转率当「看得见」）]],
       [[
 selftest_field_diff.cpp 的「p99 既不是 max 也不是 median」反向用例：p99 口径被换成
@@ -2366,7 +2366,7 @@ selftest_field_diff.cpp 的「p99 既不是 max 也不是 median」反向用例�
   给阴影加了帧号自变量（时域去噪 / TAA 消费影），本条当场红，而那条改动恰恰会让所有
   单帧对比判据静默失效。]],
     guards = {
-      "skill rgl-verify「单帧截图看不见时域不稳定」+ 同相位免费标定先例（temporal-swim-anchor：fb=1 无记忆 ⟹ 同相位差须恰为 0，一个 bit 都不许差）",
+      "skill kdx-verify「单帧截图看不见时域不稳定」+ 同相位免费标定先例（temporal-swim-anchor：fb=1 无记忆 ⟹ 同相位差须恰为 0，一个 bit 都不许差）",
       "material-swim-determinism（债-152）同形态先例：同机位两跑逐位不同像素 = 0",
     },
   },
@@ -2388,7 +2388,7 @@ docs/相对坐标地基_plan.md §3 批 5 第 1 刀：门关 = 原点恒零、to
   三枚截图锚逐位不变就是这条的图像级对应）]],
       "shadow-edge-rebase-no-harm（J-R1）同形态先例：出厂点门开的逐板影边误差不得比门关变大",
       [[
-skill rgl-test-discipline「阳性锚点」：判据必须能在已知好坏的两种输入上分别给出
+skill kdx-test-discipline「阳性锚点」：判据必须能在已知好坏的两种输入上分别给出
   绿与红，否则「通过」可能只是量具瞎]],
     },
   },
@@ -2400,7 +2400,7 @@ skill rgl-test-discipline「阳性锚点」：判据必须能在已知好坏的�
     逐位相同的点数、与 ≥2 张相同的点数、与一张都不相同的点数。判据 = 不匹配点数**恰 0**
     且唯一匹配点数 > 0（多义点数是**读数**，不判）。
 · 为什么界是恰 0：`csm.force_cascade = k` 只覆写写进 scene data 的那份 splits，级联球/
-  切片/阴影图内容一个字都不动（rgl/render_list_impl.cppm 该处红字注释）⟹ 自然臂里取第
+  切片/阴影图内容一个字都不动（kdx/render_list_impl.cppm 该处红字注释）⟹ 自然臂里取第
   k 级的片元，在钉级臂里读**同一张图的同一个纹素**，采样输入逐位相同。反过来，一把都
   不匹配（unmatched）= 自然臂用了四把尺之外的东西 ⟹ 整台仪器的读法作废，必须响亮失败。
 · 多义（≥2 把尺相同）为什么**不判**：远离影缘处相邻两级给出同一个字节（本靶实测占有
@@ -2423,7 +2423,7 @@ skill rgl-test-discipline「阳性锚点」：判据必须能在已知好坏的�
     判据 = 松弛量 ≥ 0，**恰 0 容差**；只在跨两级的档上有可判边界（本批 0/4 档跨两级，
     所以本条是「守卫在场且未触发」的读数，不是「验过了接缝位置」）。
 · 为什么这是推论而不是假设：选级用视深 `dot(worldPos − eye, forward)` 的三段无条件比较
-  （rgl/shaders/shadow.slang ①），于是「索引对深度单调」与「接缝 = 等视深线」是同一件事
+  （kdx/shaders/shadow.slang ①），于是「索引对深度单调」与「接缝 = 等视深线」是同一件事
   的两种说法。读出不单调只有两种解释：选级不按视深（引擎语义变了），或闭式门面掩码进
   来了非门面几何（靶的构建期 assert ⑤ 破了）——两种都必须红，不能让接缝位置带洞报数。
 · 视深本身是闭式的（depth = c0 + gU·u + gY·v，只吃相机与平面），不吃级联模型 ⟹ 本条与
@@ -2589,7 +2589,7 @@ shadow-edge-rebase.cpp 头注：远点门关态实测是「阴影整块消失」
   红，而 J-F1/J-F3/J-F4 全部**照绿**——这正是它必须存在的理由。]],
     guards = {
       [[
-skill rgl-test-discipline「区分力守卫」+ 本仓库先例 `temporal-swim-discriminative`
+skill kdx-test-discipline「区分力守卫」+ 本仓库先例 `temporal-swim-discriminative`
   （搬对相位与搬错相位必须显著不同，否则算子没力气，读数不作数）]],
       [[
 material-swim-offset-sensitivity（债-152）同形态先例：修前**也是红的**（报 0 而非 d），
@@ -2641,7 +2641,7 @@ miss 判据双向：闭式有「网格必中」候选（盒，或穿过内接球
     family = "foundation",
     why = "反「空集上的绿」：地面/墙/盒/球(确定) 四类**各须 >0 像素**（否则 solid/sphere 两条判决线的绿不构成结论——对空集合的断言恒真，本批点名的假绿形态）+ 命中 instanceIndex 在 TLAS 实例数组内 + primitiveIndex 落在该实例的三角形合法区间 [0, triCount)（决定 B 的信息位：与三角形顺序无关的性质）。triCount 公式出处 = procedural_geometry 接口文档（盒 12 / 球 2·slices+(stacks−2)·slices·2），非抄来的数。",
     guards = {
-      "skill rgl-test-discipline「对空集合的断言要加前提守卫」+ git:docs/rtgi批2_场景TLAS.md §1.10.2 决定 B（primitiveIndex 只作信息位）",
+      "skill kdx-test-discipline「对空集合的断言要加前提守卫」+ git:docs/rtgi批2_场景TLAS.md §1.10.2 决定 B（primitiveIndex 只作信息位）",
       "变异实跑：M1（盒求交写反）与 M4（闭式恒 miss）均 ⟹ 地面/盒/墙 0 像素 ⟹ 本条红（读数行「🔴 有类别 0 像素（对应判决线的绿是空集上的绿）」）",
       "tools/imgqa/selftest_rtgi.cpp：triCountOf 闭式（盒=12、32×48 球=2976 与预设注释对账）",
     },
@@ -2701,7 +2701,7 @@ miss 判据双向：闭式有「网格必中」候选（盒，或穿过内接球
     family = "foundation",
     why = "弱模式的非平凡性：hits>0 且 miss>0（既不是「全空 = 追交没跑」也不是「全中 = 背景被错误几何糊住」）+ distinct instanceIndex 计数出读数。bistro 的 miss ≈ 5.9 万是**读数**不是判据（绑机器绑场景，写死它 = 未来的假红）。不跑反半：没有可违反的闭式期望，「必须红」在这里无从定义——这条边界写进 observed，不许被下游读成全量通过。",
     guards = {
-      "rgl/rtgi_probe.cppm logProbeSummary 头注释（「全空/越界」两条 WARN 的场景无关性同源）+ git:docs/rtgi批2_场景TLAS.md §1.10.4（反半的定义域 = 有闭式期望的场景）",
+      "kdx/rtgi_probe.cppm logProbeSummary 头注释（「全空/越界」两条 WARN 的场景无关性同源）+ git:docs/rtgi批2_场景TLAS.md §1.10.4（反半的定义域 = 有闭式期望的场景）",
       "本条的失效形态 = 「全中/全空被放行」= hits>0 && miss>0 两个计数各守一边；bistro 实跑读数 hits=30849 miss=59151（两边都非零，实机过）",
       "tools/imgqa/selftest_rtgi.cpp：合成 hits 三臂钉住 hits/miss 计数口径（全中 4/0、全空 0/4、正常混合）——非平凡性线的两个分量都有独立读数",
     },
@@ -2857,7 +2857,7 @@ GT 天空项（刀 6-C）的**独立可见性**：吃 GT 落盘的采样表（�
     family = "foundation",
     why = "M1a：命中处的**顶点池访问**这套机器接对了（MASK alpha-test 的数据通路前提）。判据 = 记录数 = 探针×4R、命中记录的重心重建残差 |局部交点 − 三顶点重心组合| ≤ 1mm、miss 记录全零。读错顶点基址/步长/三角形索引时残差会从 1e-6 跳到米级（实测 5.7e-6 m）；⚠ 不判 UV 内容（那要纹理），只判访问与插值。",
     guards = {
-      "2026-11-01 M1a 实测：proc_scene 262144 条射线 / 命中 125352 / 残差 max 5.70e-06 m / UV ∈ [0,1] 无越界；口径 → rgl/shaders/rtgi_probe_grid.comp.slang 命中分支",
+      "2026-11-01 M1a 实测：proc_scene 262144 条射线 / 命中 125352 / 残差 max 5.70e-06 m / UV ∈ [0,1] 无越界；口径 → kdx/shaders/rtgi_probe_grid.comp.slang 命中分支",
     },
   },
   {
@@ -2887,13 +2887,13 @@ GT 天空项（刀 6-C）的**独立可见性**：吃 GT 落盘的采样表（�
     family = "foundation",
     why = [[
 浅臂判据 1（产物互推）：probes.bin 尺寸必须是 12 的非零整数倍，且 探针数×{4R×24, 4R×4, 108, 108} 与 rays/hits/两档 cells 的文件尺寸逐件相符，探针数 == 日志回显。
-· 🔴 互推基准 = **日志回显**而不是配置：出厂 `configs/runtime.lua` 的 `grid = {}` 语义是「用引擎默认」，默认值唯一真相源在引擎侧（rgl/rtgi_bake.cppm::RtgiGridParams），闭式侧抄一份 = 第二个来源（rtgi_scene_facts.cpp::loadGridParams 的裁决原文）。配置 grid 在场（proc 场景跑浅臂）时**额外**对账 res 乘积/rays == 回显并跑格点阵（guardLattice，与强臂同一公式）。
+· 🔴 互推基准 = **日志回显**而不是配置：出厂 `configs/runtime.lua` 的 `grid = {}` 语义是「用引擎默认」，默认值唯一真相源在引擎侧（kdx/rtgi_bake.cppm::RtgiGridParams），闭式侧抄一份 = 第二个来源（rtgi_scene_facts.cpp::loadGridParams 的裁决原文）。配置 grid 在场（proc 场景跑浅臂）时**额外**对账 res 乘积/rays == 回显并跑格点阵（guardLattice，与强臂同一公式）。
 · 🔴 浅臂只判「烘焙跑了 + 产物不是垃圾」，**不判数值正确性**（闭式对拍在 glb 上设计性不可用），**也不判 AABB 合理性**——本臂读数不许被读成「bistro 的 GI 验过了」。
 · 抓：落盘布局漂 / 写一半 / 格式与声明处不一致（债-167 静默失败链的第一环）。]],
     guards = {
       "git:docs/rtgi批2_场景TLAS.md §1.12.2 判据 1 + §1.12.3 决定 H（浅臂在默认 AABB 下跑）",
       "tools/imgqa/selftest_rtgi_grid.cpp::testRtgiGridWeak：正常组合 → 空串（阳性锚点）+ 五处尺寸各扰动一处、点名该处（互推不是「只数 probes」的摆设）",
-      "rgl/rtgi_bake_dump.cppm::dumpGridOutputs（五件的写侧；文件名含 R/4R，倍率漂了第一现场 = 本工具读不到文件大声抛）",
+      "kdx/rtgi_bake_dump.cppm::dumpGridOutputs（五件的写侧；文件名含 R/4R，倍率漂了第一现场 = 本工具读不到文件大声抛）",
     },
   },
   {
@@ -2906,7 +2906,7 @@ GT 天空项（刀 6-C）的**独立可见性**：吃 GT 落盘的采样表（�
     guards = {
       "git:docs/rtgi批2_场景TLAS.md §1.12.2 判据 2（严格 > 0 的原文）+ 债-167",
       "tools/imgqa/selftest_rtgi_grid.cpp::testRtgiGridWeak：全零字节 → 0 / 单点 −2.5 → 2.5（绝对值与严格性的逐条回读）",
-      "rgl/rtgi_bake_dump.cppm::logGridHealth（引擎侧同族 WARN「整网格全零」——WARN 只出声不判红，本条才是机器红点；变异 ① 的红点之一）",
+      "kdx/rtgi_bake_dump.cppm::logGridHealth（引擎侧同族 WARN「整网格全零」——WARN 只出声不判红，本条才是机器红点；变异 ① 的红点之一）",
     },
   },
   {
@@ -2920,7 +2920,7 @@ GT 天空项（刀 6-C）的**独立可见性**：吃 GT 落盘的采样表（�
     guards = {
       "git:docs/rtgi批2_场景TLAS.md §1.12.2 判据 3 + §1.12.1（0.19% 命中率不是 bug——本条的设计前提，判据必须与 AABB 无关）",
       "tools/imgqa/selftest_rtgi_grid.cpp::testRtgiGridWeak：合成 hits 三计数精确值 / 全零 → total 0（反向用例）",
-      "rgl/shaders/rtgi_probe_grid.comp.slang（k+1 编码与 InterlockedAdd 的相加条件 = 「文件计数 ≠ 回显 ⟹ 红」的推导出处）",
+      "kdx/shaders/rtgi_probe_grid.comp.slang（k+1 编码与 InterlockedAdd 的相加条件 = 「文件计数 ≠ 回显 ⟹ 红」的推导出处）",
     },
   },
   {

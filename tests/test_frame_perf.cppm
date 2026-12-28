@@ -2,7 +2,7 @@ module;
 #include <doctest/doctest.h>
 
 /**
- * test_frame_perf —— 引擎侧高频性能测量源的**纯 CPU 判据**（被测 = rgl/base/frame_perf.cppm）
+ * test_frame_perf —— 引擎侧高频性能测量源的**纯 CPU 判据**（被测 = kdx/base/frame_perf.cppm）
  *
  * 期望值出处（独立于被测实现的手算闭式值）：
  * - 16 ms/帧 → frameMs = 16、fps = 1000/16 = 62.5。
@@ -29,10 +29,10 @@ module;
  */
 export module test_frame_perf;
 
-import rlstd;
+import kdxstd;
 import frame_perf;
 
-namespace RGL {
+namespace Knodax {
 
 TEST_CASE("frame_perf: 空 tracker 与 reset 后 summary 全 0、invalid") {
 	FramePerfTracker tracker;
@@ -227,4 +227,4 @@ TEST_CASE("frame_perf: recordFrameTimeNs 倒退/相等不产样本且不推进�
 	CHECK(s.lastFrameMs == doctest::Approx(16.0).epsilon(1e-12));
 }
 
-}  // namespace RGL
+}  // namespace Knodax

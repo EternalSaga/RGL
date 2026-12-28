@@ -11,7 +11,7 @@ module;
  *
  * ## 被测是什么
  *
- * ① 生产 plan `rgl/data/plans/vfx_plan.lua`（唯一 owner，经真实 `LuaPlanProvider` 装载）；
+ * ① 生产 plan `kdx/data/plans/vfx_plan.lua`（唯一 owner，经真实 `LuaPlanProvider` 装载）；
  * ② 目录条目 `vfx`（after/before/provides）与 `builtinIntent` 的门映射；
  * ③ buffer 契约 `vfx_graph_contracts`（容量 × sizeof 的字节口径 + 图侧注册）。
  *
@@ -35,8 +35,8 @@ module;
  */
 export module test_vfx_plan;
 
-import rlstd;
-import rlvk;  // vk::DeviceSize（buffer 契约的字节类型）
+import kdxstd;
+import kdxvk;  // vk::DeviceSize（buffer 契约的字节类型）
 import render_graph;
 import render_graph_features;
 import render_graph_feature_compiler;
@@ -50,24 +50,24 @@ import runtime_config;
 import shadow_config;
 import vkerror;  // Error::describe
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
-/** 生产 vfx_plan.lua 的源树路径（测试 target 有 RGL_MODULE_SRC_DIR，同 waterPlanPath）。 */
+/** 生产 vfx_plan.lua 的源树路径（测试 target 有 KDX_MODULE_SRC_DIR，同 waterPlanPath）。 */
 std::string vfxPlanPath() {
-#ifdef RGL_MODULE_SRC_DIR
-	return std::string{RGL_MODULE_SRC_DIR} + "/data/plans/vfx_plan.lua";
+#ifdef KDX_MODULE_SRC_DIR
+	return std::string{KDX_MODULE_SRC_DIR} + "/data/plans/vfx_plan.lua";
 #else
-	return "rgl/data/plans/vfx_plan.lua";
+	return "kdx/data/plans/vfx_plan.lua";
 #endif
 }
 
 /** 生产 water_plan.lua 的源树路径（多 feature 装载用例的第二个脚本）。 */
 std::string waterPlanPath() {
-#ifdef RGL_MODULE_SRC_DIR
-	return std::string{RGL_MODULE_SRC_DIR} + "/data/plans/water_plan.lua";
+#ifdef KDX_MODULE_SRC_DIR
+	return std::string{KDX_MODULE_SRC_DIR} + "/data/plans/water_plan.lua";
 #else
-	return "rgl/data/plans/water_plan.lua";
+	return "kdx/data/plans/water_plan.lua";
 #endif
 }
 
@@ -76,7 +76,7 @@ class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
 		: path_(std::filesystem::temp_directory_path()
-			/ ("rgl_vfx_plan_" + std::string{tag} + ".lua")) {
+			/ ("kdx_vfx_plan_" + std::string{tag} + ".lua")) {
 		std::ofstream out(path_);
 		out << body;
 	}
@@ -695,4 +695,4 @@ TEST_CASE("VFX 组合装配：aa=taa 时 vfx 在 TAA 之后且不碰 taa_hist；
 	}
 }
 
-}  // namespace RGL
+}  // namespace Knodax

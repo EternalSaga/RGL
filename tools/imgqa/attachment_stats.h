@@ -22,7 +22,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 struct AttachmentStats {
     uint64_t maskPx = 0;   ///< 掩膜内像素数（不管有效位）
@@ -45,4 +45,4 @@ struct AttachmentStats {
 /// 掩膜内速度统计。vel 必须 CV_32FC4、mask 必须 8UC1、尺寸相同；否则抛 std::invalid_argument。
 [[nodiscard]] AttachmentStats computeAttachmentStats(const cv::Mat& vel, const cv::Mat& mask);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

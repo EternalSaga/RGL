@@ -31,7 +31,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 倍数文本（J1 的可归因陈述：读数 / 固有下界）。下界是常数且 > 0，不需要 0 除守卫。
@@ -196,4 +196,4 @@ void pushSweepVerdict(std::vector<Verdict>& vs, const SeamReadout& r)
                   : "\n  这条红 = D 扫描的形状不对，先查选级/回落而不是先查阴影质量：" + bad)));
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

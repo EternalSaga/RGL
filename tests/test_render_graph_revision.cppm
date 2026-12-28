@@ -13,7 +13,7 @@ module;
 #include <doctest/doctest.h>
 export module test_render_graph_revision;
 
-import rlstd;
+import kdxstd;
 import render_graph;
 import render_graph_features;
 import render_graph_assembly;
@@ -21,7 +21,7 @@ import render_graph_editor_service;
 import runtime_config;
 import shadow_config;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 RgCapability allCapabilities() {
@@ -169,4 +169,4 @@ TEST_CASE("S5b-4 baseRevision 对 trial 也生效；不传则不查") {
 	CHECK(aaChoiceOf(service.state().state) == "off");  // trial 恒不改 committed
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -13,7 +13,7 @@
 // ## 度量定义（口径写死，改口径 = 改判据）
 //
 // 采集：静止机位连拍 `periods × 16` 帧，折成 `(2, 16, H, W)`——两半各含整数个抖动周期，
-// 于是**两半的同一列落在同一绝对抖动相位**（Halton 周期 16，见 `rgl/taa_jitter.cppm`）。
+// 于是**两半的同一列落在同一绝对抖动相位**（Halton 周期 16，见 `kdx/taa_jitter.cppm`）。
 // 逐像素 `swing = max_over_16 − median_over_16`（先按半折叠成 16 列）。
 //
 // 为什么是 `max − median` 而不是 `max − min`：`max − min` 被单个离群相位主导（一根杆恰好在
@@ -47,7 +47,7 @@
 // 取的，那一拍落在哪个抖动相位是随机的 ⟹ 靶轮廓随相位移动 ≤0.5px ⟹ 外扩 3px 的 mask 边界差一条
 // 1px 带（三轮 mask 面积实测 246382 / 246045 / 245751）。要彻底消掉得对全部 16 个相位取并集，而
 // `/shotburst` 的 burst 分支只支持按 gbuf 通道连拍、不支持按附件名取 object_id（见
-// `rgl/debug_rpc_exec_impl.cppm`），那要动引擎侧——本命令的纪律是**不动引擎**，故如实记录、
+// `kdx/debug_rpc_exec_impl.cppm`），那要动引擎侧——本命令的纪律是**不动引擎**，故如实记录、
 // 阈值最小余量取 3%。
 // ⚠ 唯一浮动显著的是**只打印不判**的「完全不平均的单帧」参照：它取连拍末帧，末帧相位随 burst
 // 起点浮动 ⟹ 5 次运行跨 5%（1.031–1.083）。它进不了判据，也正是收敛正确性的上界只能取 1.02
@@ -64,9 +64,9 @@
 
 #include "imgqa.h"  // Frame（luma = sRGB 解码后的 Rec.709 线性亮度）
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
-/// 抖动周期（帧）——与 `rgl/taa_jitter.cppm::kTaaJitterPeriod` 同值（imgqa 不链 rgl 库，
+/// 抖动周期（帧）——与 `kdx/taa_jitter.cppm::kTaaJitterPeriod` 同值（imgqa 不链 kdx 库，
 /// 同式重抄；先例 = `temporal.cpp::kTaaJitterPeriod`）。漂移由本命令的 R1 半折叠锚点抓：
 /// 周期若不再是 16，「两半同列 = 同相位」不成立 ⟹ 半间差不再是 IIR 尾巴而是结构错位。
 constexpr int kResidualPeriod = 16;
@@ -615,7 +615,7 @@ inline constexpr double kBoostFidelityLine = 1.5;
 /**
  * 批 13.11 **历史裁剪消融臂**（门 `taa.clip_mode` / `taa.clip_soft`）。默认 = 门关 = 逐位今天。
  *
- * 档位（权威语义 → `rgl/scene_data.cppm` TaaParamsBlock::clipControl）：
+ * 档位（权威语义 → `kdx/scene_data.cppm` TaaParamsBlock::clipControl）：
  * 0 现行 / 1 关盒（短路天花板参照）/ 2 绕 centroid 扩 1.5× / 3 box9 / 4 软裁剪（λ = soft）
  * / 5 绕 centroid 扩 K×（K = soft，参数化扩盒扫描臂）。
  */
@@ -739,4 +739,4 @@ inline const BistroCam kBistroCams[] = {
     return n;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

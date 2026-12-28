@@ -29,7 +29,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /**
  * 引擎日志尾部（「配置写出来必须能被引擎接受」这条自检的**取证**部分）。
@@ -91,7 +91,7 @@ std::string burstAnchorEchoError(uint32_t startFrame, bool echoedPresent, uint32
     if (!echoedPresent)
         return "/shotburst 应答没有 startFrame 回显（请求锚点 " + std::to_string(startFrame)
             + "）——引擎构建不认识 start_frame，连拍实际按相对锚在跑（静默退化）。"
-              "确认 rgl 是含债-89 锚点支持的构建后重跑";
+              "确认 kdx 是含债-89 锚点支持的构建后重跑";
     if (echoedFrame != startFrame)
         return "连拍首张落帧 " + std::to_string(echoedFrame) + " ≠ 锚点 "
             + std::to_string(startFrame) + "（锚帧被 acquire 跳帧？）——采集相位不是请求的"
@@ -99,4 +99,4 @@ std::string burstAnchorEchoError(uint32_t startFrame, bool echoedPresent, uint32
     return {};
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

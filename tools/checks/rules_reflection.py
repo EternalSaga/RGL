@@ -17,7 +17,7 @@
 `cmake/ReflectionManifest.cmake` 只哈希**输入**（`.slang` + `_schema.lua` + `.inja`），
 它守的是「改了输入忘了 `just reflect`」。它**看不见**的三类，正是本规则的射程：
 
-1. **生成物被手改**：manifest 里根本没有产物的哈希。有人直接编辑 `rgl/generated/*.cppm`
+1. **生成物被手改**：manifest 里根本没有产物的哈希。有人直接编辑 `kdx/generated/*.cppm`
    （文件头写着 DO NOT EDIT，但注释不夺非零码），SHA1 全绿、构建全绿，C++ 侧从此按错的
    偏移写 scene data。→ 面 1/2/4/5（generated ↔ schema ↔ shader）。
 2. **`constants` 段反射根本不校验**：`tools/generator.cppm` 原话「反射端无对应数据，直接由
@@ -71,7 +71,7 @@
 - **schema 未登记的 shader struct**：那是提取清单漏项，`reflection_tool` 查不到 struct 时
   自己会 [FAIL]，本规则不重复。
 - **`features_generated` / `param_semantics_generated` 两条 render 管线**：输入是 JSON 不是
-  schema+slang，没有第三方可对账（配对清单只取 `rgl_reflect_slang`，见 `_pipelines`）。
+  schema+slang，没有第三方可对账（配对清单只取 `kdx_reflect_slang`，见 `_pipelines`）。
 - **运行期设备能力**：本规则全是源码级文本对账，不碰设备。
 
 ### 失效必须出声（抄 `rules_layers` 的纪律：护栏静默失效比没有更坏）
@@ -114,7 +114,7 @@ from pathlib import Path
 from config import (REFLECTION_CONSTANTS_SHADER_EXEMPT, REFLECTION_PIPELINE_CMAKE,
                     REFLECTION_SCALAR_TYPE_SIZE, REFLECTION_SCHEMA_TO_CPP_TYPE,
                     REFLECTION_SHAPE_TO_SLANG_TYPES, ROOT)
-from fs import read_text, rgl_tree_files
+from fs import read_text, kdx_tree_files
 from models import Warning
 from rules_text import strip_comments
 
@@ -421,7 +421,7 @@ def _parse_generated(rel: str) -> tuple[dict, list[Warning]]:
     """解析生成物 → {structs: {名: GenStruct}, consts: {名: (值, 行)}}。
 
     本函数只解析、不裁决：旧说法「生成物可以合法为空（types_generated.cppm）」随债-26
-    落地已删除——该生成物现在发射 RGL::Vertex。schema 没声明任何发射内容时生成物本来就
+    落地已删除——该生成物现在发射 Knodax::Vertex。schema 没声明任何发射内容时生成物本来就
     没有 struct/constexpr，是否失效由调用方按 `expects_output` 判。
     """
     ws: list[Warning] = []
@@ -686,23 +686,23 @@ def _recompute(fields: list[SlangField], structs: dict[str, list[SlangField]],
     return offs, cursor, ""
 
 
-# ─── 管线配对清单（真相源 = cmake/RglReflection.cmake，不在 config 里抄名单）────
+# ─── 管线配对清单（真相源 = cmake/KdxReflection.cmake，不在 config 里抄名单）────
 
 
 def _pipelines(ws: list[Warning]) -> list[tuple[str, str, str]]:
-    """`rgl_reflect_slang(<slang> <schema> <module>)` → [(slang, schema, generated)]。"""
+    """`kdx_reflect_slang(<slang> <schema> <module>)` → [(slang, schema, generated)]。"""
     rel_cmake = REFLECTION_PIPELINE_CMAKE
     cmake = read_text(Path(ROOT) / rel_cmake)
     if cmake is None:
         ws.append(_fail(rel_cmake, 0, f"读不到 {rel_cmake}，配对清单无从解析"))
         return []
     out: list[tuple[str, str, str]] = []
-    rx = re.compile(r"rgl_reflect_slang\(\s*([\w./-]+)\s+([\w./-]+)\s+(\w+)\s*\)")
+    rx = re.compile(r"kdx_reflect_slang\(\s*([\w./-]+)\s+([\w./-]+)\s+(\w+)\s*\)")
     for slang, schema, module in rx.findall(cmake):
-        out.append((f"rgl/{slang}", f"rgl/{schema}", f"rgl/generated/{module}.cppm"))
+        out.append((f"kdx/{slang}", f"kdx/{schema}", f"kdx/generated/{module}.cppm"))
     if not out:
         ws.append(_fail(rel_cmake, 1,
-            f"{rel_cmake} 里一条 rgl_reflect_slang(...) 都没解析到（改名了？同步改 "
+            f"{rel_cmake} 里一条 kdx_reflect_slang(...) 都没解析到（改名了？同步改 "
             "tools/checks/rules_reflection.py::_pipelines）——本次未做任何对账"))
     return out
 
@@ -779,15 +779,15 @@ def reflection_contract_checks() -> list[Warning]:
 
     # 全仓 .slang 一次解析：面 3 要扫全部着色器，面 4/5/6 按配对文件取用
     slang_all: dict[str, dict] = {}
-    for rel in rgl_tree_files(".slang"):
+    for rel in kdx_tree_files(".slang"):
         doc, w = _parse_slang(rel, watch.get(rel, set()))
         ws.extend(w)
         if doc:
             slang_all[rel] = doc
     if not slang_all:
         SCAN.update({"管线": n_pipe, "shader": 0})  # 读数全 0 = 空跑，与「没跑」区分开
-        ws.append(_fail("rgl/shaders", 0,
-            "rgl/shaders 下一个 .slang 都没解析到（目录改名？后缀变了？）"
+        ws.append(_fail("kdx/shaders", 0,
+            "kdx/shaders 下一个 .slang 都没解析到（目录改名？后缀变了？）"
             "——本次未做任何对账"))
         return ws
 

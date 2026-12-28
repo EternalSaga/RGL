@@ -78,7 +78,7 @@
 #include "temporal_residual.h"  // BistroCam（`rtgiDollyPose` 的入参形态）
 
 namespace fs = std::filesystem;
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 using nlohmann::json;
@@ -525,4 +525,4 @@ int runRegionsMotionCapture(const Args& args, const RegionPose& pose, const std:
     return 0;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

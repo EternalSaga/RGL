@@ -3,7 +3,7 @@ module;
  * test_meshlet_geometry —— [gpu] 簇产物 4 段 GPU 上传的**设备级回读校验**（簇化轴 ★1-a0）
  *
  * ## 测什么
- * `rgl/meshlet_geometry.cppm` 的 `uploadMeshletGeometry`：把一份 `MeshletAsset` 的
+ * `kdx/meshlet_geometry.cppm` 的 `uploadMeshletGeometry`：把一份 `MeshletAsset` 的
  * **顶点池 / 簇描述表 / Tris / Remap** 四段各做成一个 storage buffer，然后**逐段从设备里读回来**
  * 与 CPU 侧逐字节对账。四段全覆盖，一段不落。
  *
@@ -30,7 +30,7 @@ module;
  * ## 能力口径（FAIL 不 SKIP，gpu 套件纪律）
  * 无设备 / 缺 VVL / 缺扩展 = `Fixture` 构造即抛，记失败，不静默跳过（静默跳过 = 假绿）。
  *
- * ## 变异红线声明（**全部实测**于 2026-10-12：改 `meshlet_geometry_impl.cppm` → 建 rgl_tests
+ * ## 变异红线声明（**全部实测**于 2026-10-12：改 `meshlet_geometry_impl.cppm` → 建 kdx_tests
  * 跑 gpu 套件变红 → 不带 -p 的 `cp` 还原 → 还原后基线重跑全绿）
  *  - M1 **两段配错**（Tris ↔ Remap 源互换）      → 两段 `bytes`/`allocBytes` 与逐字节全红，
  *    另两段仍绿 = 可归因到段
@@ -50,24 +50,24 @@ module;
  *      否则症状是堆损坏 abort 而不是干净的失败。
  */
 #include <doctest/doctest.h>
-#include <vulkan/vulkan.h>    // vkCmdCopyBuffer / VkBufferCopy（rlvk 不含宏）
+#include <vulkan/vulkan.h>    // vkCmdCopyBuffer / VkBufferCopy（kdxvk 不含宏）
 #include <vk_mem_alloc.h>     // VmaAllocationCreateInfo / VMA_MEMORY_USAGE_*（VmaRaii 只导出 C++ 包装）
 #include <cstring>
 #include <string>             // 🔴 modules 坑：INFO 里的 std::string / const char* 要有 operator<<
-                              //    （rlstd 只 export `using std::string`，不带流运算符；缺这条 doctest
+                              //    （kdxstd 只 export `using std::string`，不带流运算符；缺这条 doctest
                               //    退回"字节数组/指针"渲染，失败信息变成 {65,77,68,…} 与 0x55…）
 
 export module test_meshlet_geometry;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import vkerror;
 import VmaRaii;
 import meshlet_asset;
 import meshlet_geometry;
 import test_device_primitives;  // Fixture（引擎同款引导链：instance/device/queue/submit）
 
-namespace RGL::testing::meshletgeo {
+namespace Knodax::testing::meshletgeo {
 
 using testing::gpu::Fixture;
 
@@ -234,7 +234,7 @@ Readback makeReadback(const Fixture& fx, vk::DeviceSize bytes) {
  * 🔴 这条**不会造成假红**：实现正确时补齐区恒 0，与是否复用脏块无关；不复用最坏只是
  * 这条断言又退化成"恰好为 0"，不会把正确的实现报成错的。
  */
-void poisonPool(const RGL::VmaAllocatorRAII& allocator) {
+void poisonPool(const Knodax::VmaAllocatorRAII& allocator) {
 	constexpr vk::DeviceSize kPoisonBytes = 1ull << 20;
 	vk::BufferCreateInfo bi{};
 	bi.size = kPoisonBytes;
@@ -312,7 +312,7 @@ struct SectionExpectation {
 
 }  // namespace
 
-}  // namespace RGL::testing::meshletgeo
+}  // namespace Knodax::testing::meshletgeo
 
 // ═══════════════════════════════════════════════════════════════════════════
 // 用例
@@ -320,34 +320,34 @@ struct SectionExpectation {
 
 TEST_SUITE("gpu") {
 
-using RGL::testing::meshletgeo::alignUp;
-using RGL::testing::meshletgeo::BuiltAsset;
-using RGL::testing::meshletgeo::Copy;
-using RGL::testing::meshletgeo::countDiff;
-using RGL::testing::meshletgeo::expectedBytes;
-using RGL::testing::meshletgeo::Fixture;
-using RGL::testing::meshletgeo::makeEmpty;
-using RGL::testing::meshletgeo::makeReadback;
-using RGL::testing::meshletgeo::makeSynthetic;
-using RGL::testing::meshletgeo::parse;
-using RGL::testing::meshletgeo::poisonPool;
-using RGL::testing::meshletgeo::Readback;
-using RGL::testing::meshletgeo::SectionExpectation;
+using Knodax::testing::meshletgeo::alignUp;
+using Knodax::testing::meshletgeo::BuiltAsset;
+using Knodax::testing::meshletgeo::Copy;
+using Knodax::testing::meshletgeo::countDiff;
+using Knodax::testing::meshletgeo::expectedBytes;
+using Knodax::testing::meshletgeo::Fixture;
+using Knodax::testing::meshletgeo::makeEmpty;
+using Knodax::testing::meshletgeo::makeReadback;
+using Knodax::testing::meshletgeo::makeSynthetic;
+using Knodax::testing::meshletgeo::parse;
+using Knodax::testing::meshletgeo::poisonPool;
+using Knodax::testing::meshletgeo::Readback;
+using Knodax::testing::meshletgeo::SectionExpectation;
 
 TEST_CASE("meshlet_geometry_upload_readback（核心）：4 段上传后逐字节回环，段段可归因") {
 	const Fixture fx;  // 无设备 / 缺 VVL / 缺扩展即抛（**不 skip**）
 	// 测试自建 VMA 分配器（四参与引擎 Resources 构造器同源）：被测函数收的是分配器引用，
 	// 不在这里重造 Resources——那要拖进 Swapchain/描述符堆，测的也不是更真的东西。
-	RGL::VmaAllocatorRAII allocator(*fx.instance(), *fx.physical(), *fx.device(), fx.apiVersion());
+	Knodax::VmaAllocatorRAII allocator(*fx.instance(), *fx.physical(), *fx.device(), fx.apiVersion());
 	poisonPool(allocator);  // 让"补齐区清 0"可判据化（理由 → poisonPool 注释）
 
 	const BuiltAsset built = makeSynthetic();
 	// 传**副本**给 parse（parse 接管字节所有权）：built 还要留着当期望值的出处。
-	const RGL::MeshletAsset asset = parse(BuiltAsset(built));
+	const Knodax::MeshletAsset asset = parse(BuiltAsset(built));
 	REQUIRE(asset.header.clusterCount == 2);  // 前提守卫：空集合上的"逐段全对"是假绿
 	REQUIRE(asset.header.vertexCount == 6);
 
-	const auto uploaded = RGL::uploadMeshletGeometry(allocator, fx.device(), asset, "synthetic");
+	const auto uploaded = Knodax::uploadMeshletGeometry(allocator, fx.device(), asset, "synthetic");
 	REQUIRE(uploaded.has_value());
 	INFO("device=" << fx.deviceName());
 
@@ -361,7 +361,7 @@ TEST_CASE("meshlet_geometry_upload_readback（核心）：4 段上传后逐字�
 		{"tris", built.offTris, built.offRemap - built.offTris},
 		{"remap", built.offRemap, built.offGroup - built.offRemap},
 	};
-	const RGL::MeshletGeometrySection* section[4] = {
+	const Knodax::MeshletGeometrySection* section[4] = {
 		&uploaded->vertexPool, &uploaded->clusters, &uploaded->tris, &uploaded->remap};
 
 	vk::DeviceSize total = 0;
@@ -369,7 +369,7 @@ TEST_CASE("meshlet_geometry_upload_readback（核心）：4 段上传后逐字�
 		const SectionExpectation& e = expect[i];
 		INFO("section " << e.name);
 		CHECK(e.dataBytes > 0);  // 前提守卫：0 字节的段会让"逐字节相同"退化成恒真
-		CHECK(RGL::kMeshletBufferAlign == 16);
+		CHECK(Knodax::kMeshletBufferAlign == 16);
 		// 被测模块从视图取到的段大小 == 本文件独立算出的大小（它漂了这条先红）
 		CHECK(section[i]->bytes == e.dataBytes);
 		CHECK(section[i]->allocBytes == alignUp(e.dataBytes));
@@ -423,20 +423,20 @@ TEST_CASE("meshlet_geometry_empty_sections（反向配对）：退化产物的�
 	// 这条是"不该触发"的那一半：没有它，`max(alignUp(...), kAlign)` 那句被删后
 	// 只会在真产物上"一切正常"，而在退化产物上建 0 字节 buffer（VVL 打断 / 分配失败）。
 	const Fixture fx;
-	RGL::VmaAllocatorRAII allocator(*fx.instance(), *fx.physical(), *fx.device(), fx.apiVersion());
+	Knodax::VmaAllocatorRAII allocator(*fx.instance(), *fx.physical(), *fx.device(), fx.apiVersion());
 	poisonPool(allocator);  // 空段的**全部**字节都是补齐区 ⟹ 这条用例是"清 0"契约最强的观测面
 
-	const RGL::MeshletAsset asset = parse(makeEmpty());
+	const Knodax::MeshletAsset asset = parse(makeEmpty());
 	REQUIRE(asset.header.clusterCount == 0);  // 前提守卫：本条测的就是"全空"这个形态
 
-	const auto uploaded = RGL::uploadMeshletGeometry(allocator, fx.device(), asset, "empty");
+	const auto uploaded = Knodax::uploadMeshletGeometry(allocator, fx.device(), asset, "empty");
 	REQUIRE(uploaded.has_value());
-	const RGL::MeshletGeometrySection* section[4] = {
+	const Knodax::MeshletGeometrySection* section[4] = {
 		&uploaded->vertexPool, &uploaded->clusters, &uploaded->tris, &uploaded->remap};
 	vk::DeviceSize total = 0;
-	for (const RGL::MeshletGeometrySection* s : section) {
+	for (const Knodax::MeshletGeometrySection* s : section) {
 		CHECK(s->bytes == 0);
-		CHECK(s->allocBytes == RGL::kMeshletBufferAlign);  // 空段也必须有非零 buffer
+		CHECK(s->allocBytes == Knodax::kMeshletBufferAlign);  // 空段也必须有非零 buffer
 		// 🔴 同上一条用例：段缺失必须先红在这里。空段的 buffer 句柄一旦为 VK_NULL_HANDLE，
 		// 下面那次 copy 只被 VVL 报错不拦，随后 SIGSEGV **打断整个测试二进制**（实测踩过）。
 		REQUIRE(s->deviceAddress != 0);
@@ -445,8 +445,8 @@ TEST_CASE("meshlet_geometry_empty_sections（反向配对）：退化产物的�
 	const Readback dst = makeReadback(fx, total);
 	std::vector<Copy> copies;
 	for (int i = 0; i < 4; ++i)
-		copies.push_back(Copy{*section[i]->buffer, vk::DeviceSize(i) * RGL::kMeshletBufferAlign,
-			RGL::kMeshletBufferAlign});
+		copies.push_back(Copy{*section[i]->buffer, vk::DeviceSize(i) * Knodax::kMeshletBufferAlign,
+			Knodax::kMeshletBufferAlign});
 	copyAll(fx, dst, std::span(copies.data(), copies.size()));
 	// 空段没有数据可比 ⟹ 判据换成"整块都是 0"（补齐区清 0 的契约在无数据段上的可见形态）
 	const auto* back = static_cast<const uint8_t*>(dst.mapped);

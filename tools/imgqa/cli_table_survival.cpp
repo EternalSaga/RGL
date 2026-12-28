@@ -10,7 +10,7 @@
 
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::vector<SubcommandSpec> shadowCasterSurvivalSpecs()
 {
@@ -69,7 +69,7 @@ std::vector<SubcommandSpec> shadowCasterSurvivalSpecs()
                 "决策材料，也是后续 shadow-proxy 与轮廓保护切法两条路的公共尺，可直接贴进 "
                 "`docs/还债实测数据.md`。同二进制连跑两次逐位一致（RPC `/shot` 钉帧 + 无墙钟输入）。",
                 "🔴 必须走**交付配置**（仓库 `configs/`）：① 既有红线「合成 profile 上的绿不算"
-                "绿」；② 只有 bistro 有簇产物（`cmake/RglMeshlets.cmake`），合成靶根本不进簇路径。"
+                "绿」；② 只有 bistro 有簇产物（`cmake/KdxMeshlets.cmake`），合成靶根本不进簇路径。"
                 "配置覆写只吃第 4/5/6 三枚例外门（mode / 一次性截图形态 / shadow_lod），第 7 枚"
                 "（force_cascade）刻意关死。**无 flag 是设计**（同 seam / grain / softness）：机位"
                 "/ 尺寸 / 帧号 / 带子 / 分档边界都是量具的组成部分，能调 = 能调绿。",
@@ -80,4 +80,4 @@ std::vector<SubcommandSpec> shadowCasterSurvivalSpecs()
     };
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

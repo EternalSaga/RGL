@@ -38,7 +38,7 @@
 
 #include "imgqa.h"  // EngineCameraPose（引擎回显的 yaw/pitch/fov）
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 一行的来源腿（语义见文件头）。
 enum class RtgiDollyLeg {
@@ -186,4 +186,4 @@ void printRtgiDollyArm(RtgiDollyReport& r, const char* name, const RtgiDollyArm&
 bool runRtgiDollyGuards(RtgiDollyReport& r, const RtgiDollyArm& a, const RtgiDollyArm& b,
     const RtgiDollyStats& sa, const RtgiDollyStats& sb, const RtgiDollyPlan& plan, bool aaMode);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

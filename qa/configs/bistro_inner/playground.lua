@@ -1,5 +1,5 @@
 -- 独立入口配置：just playground bistro-inner。
--- profile 契约 → rgl/base/playground_config.cppm（交互相机 / 热重载保持开启）。
+-- profile 契约 → kdx/base/playground_config.cppm（交互相机 / 热重载保持开启）。
 return {
     profile = "default",
     profiles = {

@@ -48,7 +48,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 解析构造的 cov 场（自检输入全部闭式，不吃截图）。
@@ -306,4 +306,4 @@ void testShadowCasterSurvivalGuards(Checker& c)
     }
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

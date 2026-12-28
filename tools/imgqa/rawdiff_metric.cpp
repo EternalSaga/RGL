@@ -36,7 +36,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 uint32_t rawdiffScalarBytes(const std::string& tag)
 {
@@ -394,4 +394,4 @@ std::string rawdiffRowText(const std::string& name, const std::string& format,
     return s;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

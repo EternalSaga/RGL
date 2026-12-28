@@ -6,7 +6,7 @@
 // 完全不同的排查路径，且本层被**三个臂共用**（基线 / 敏感性 / 门关）——它一旦漂，三条判据一起
 // 失去意义，所以它必须是一个能单独读完整、单独审的 TU。
 //
-// 汇总行格式的**唯一出处** = rgl/rtgi_bake_dump.cppm::logGridSummary；本文件是它的读侧。
+// 汇总行格式的**唯一出处** = kdx/rtgi_bake_dump.cppm::logGridSummary；本文件是它的读侧。
 // 改那边先看这里（解析失败一律抛并附日志尾部，绝不"读到 0"——一个看起来合法的 0 比抛更糟）。
 
 #include "rtgi_grid.h"
@@ -22,7 +22,7 @@
 #include <fstream>
 #include <sstream>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
@@ -231,7 +231,7 @@ std::string stageGridProfile(const std::string& configDir, bool rtgiReference)
     // 展开口径 = `pathUnderProjectRoot`（唯一实现住 `engine.cpp`，契约 → `imgqa.h`）；这里原先
     // 自己写 `is_absolute()`，与调用方 `main.cpp` 那套（额外认前导 '/'）不是同一条判据。
     const fs::path src(pathUnderProjectRoot(configDir));
-    const fs::path dst = fs::path(buildRglDir()) / "imgqa_rtgi_grid_profile";
+    const fs::path dst = fs::path(buildKdxDir()) / "imgqa_rtgi_grid_profile";
     std::error_code ec;
     fs::remove_all(dst, ec);
     fs::create_directories(dst);
@@ -291,7 +291,7 @@ void deleteGtArtifacts(const std::string& runDir)
 void deleteAllGridArtifacts(const std::string& runDir)
 {
     // 浅臂（刀 5b）的删除面：前缀 glob，理由见 rtgi_grid.h 声明处（起跑前不知道 R）。
-    // 目录不存在/不可达 = 静默返回（runDir = buildRglDir() 的产物，Engine 会建它；本函数
+    // 目录不存在/不可达 = 静默返回（runDir = buildKdxDir() 的产物，Engine 会建它；本函数
     // 的两个调用点一个在起跑前一个在读盘后，都不依赖"这里必须炸"）。
     std::error_code ec;
     for (const auto& e : fs::directory_iterator(runDir, fs::directory_options::skip_permission_denied, ec)) {
@@ -307,9 +307,9 @@ std::string runGridEngine(const std::string& profile, const std::string& runDir)
 {
     // 网格判据读的是落盘五件产物；RTGI 网格盘缓存命中会跳过 dump（只装缓存）⟹ 显式冷跑。
 #ifdef _WIN32
-    _putenv_s("RGL_RTGI_CACHE", "0");
+    _putenv_s("KDX_RTGI_CACHE", "0");
 #else
-    setenv("RGL_RTGI_CACHE", "0", 1);
+    setenv("KDX_RTGI_CACHE", "0", 1);
 #endif
     {
         Engine eng(profile);
@@ -318,4 +318,4 @@ std::string runGridEngine(const std::string& profile, const std::string& runDir)
     return (fs::path(runDir) / "imgqa_run.log").string();
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

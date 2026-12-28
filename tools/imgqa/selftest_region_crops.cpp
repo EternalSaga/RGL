@@ -34,7 +34,7 @@
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>  // applyColorMap（只给色带对拍当参照物，产品路径不调它）
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 void checkCropDrawing(Checker& c)
@@ -307,4 +307,4 @@ void checkRegionCropsAll(Checker& c)
     checkLagDiffOps(c);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

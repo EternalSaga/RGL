@@ -9,11 +9,11 @@
 // ⚠ 本头只准 temporal_motion*.cpp / temporal_feedback*.cpp / temporal_tail*.cpp /
 //   temporal_smear.cpp / temporal_step*.cpp include。格式化助手 `d4`/`d2`/`pct2` 与
 //   `temporal_swim.h`、`temporal_residual_metric.h` 里的同名件**格式不同**（本头是
-//   `%.6f` / `%.3f` / `%.2f%%`），全部住进 `RGL::imgqa::tmotion` 才互不干扰；
-//   **别把它们提回 `RGL::imgqa`**，也别再抄第三份。
+//   `%.6f` / `%.3f` / `%.2f%%`），全部住进 `Knodax::imgqa::tmotion` 才互不干扰；
+//   **别把它们提回 `Knodax::imgqa`**，也别再抄第三份。
 // ⚠ 类型同样住 `tmotion`：`Group` 与 `temporal_flicker_metric.h` 的 `Group`、`kSize` 与
 //   `temporal.cpp` 等的 `kSize` 在同一个二进制里，提到外层就是 ODR 事故。
-// ⚠ 反过来，五个 `cmdTemporal*` 命令入口**必须留在 `RGL::imgqa`**（声明在 imgqa.h，
+// ⚠ 反过来，五个 `cmdTemporal*` 命令入口**必须留在 `Knodax::imgqa`**（声明在 imgqa.h，
 //   路由在 cli_table.cpp），搬进本命名空间就是「链接期找不到」。
 
 #include "imgqa.h"
@@ -32,7 +32,7 @@
 // 引擎真值：Halton 序列与抖动周期（`kJitterPeriod` 必须是它的别名，理由见下面常量处）。
 import taa_jitter;
 
-namespace RGL::imgqa::tmotion {
+namespace Knodax::imgqa::tmotion {
 
 /// 候选/交付分辨率（红线 2）。参考组渲染尺寸 = 2×，降采样后与候选同网格。
 constexpr int kSize[2] = {1280, 720};
@@ -72,7 +72,7 @@ struct Spec {
     // 批 13.11 曾有 `staticBoostFloor`（`static_boost` 地板）；批 13.14b 删 boost 后长窗档
     // 直接写 `feedback`（= 下面的 feedback 字段本身），字段随之删除。
     /// 批 13.11 **历史裁剪消融臂**（`taa.clip_mode` / `taa.clip_soft`）。默认 0 = 不写键 = 交付态。
-    /// 语义 → `rgl/scene_data.cppm` TaaParamsBlock::clipControl。
+    /// 语义 → `kdx/scene_data.cppm` TaaParamsBlock::clipControl。
     double clipMode = 0.0;
     double clipSoft = 1.0;
     // ── Phase 14 批 14.5：升频 / FSR 臂（量「闪烁↔鬼影」跷跷板）；批 14.6 三态化 ──
@@ -88,8 +88,8 @@ struct Spec {
     bool rtgiDenoiseShape = false; ///< true = 覆写交付配置 `rtgi.denoise_shape = true`
 };
 
-/// `taa.feedback` 滑杆的 label（真相源 = `rgl/generated/param_semantics_generated.cppm`
-/// 的 `kTaaFeedback`；imgqa 不链 rgl 库，同值重抄，先例 = 本文件的 `kJitterPeriod`）。
+/// `taa.feedback` 滑杆的 label（真相源 = `kdx/generated/param_semantics_generated.cppm`
+/// 的 `kTaaFeedback`；imgqa 不链 kdx 库，同值重抄，先例 = 本文件的 `kJitterPeriod`）。
 /// 漂移由 `Engine::paramValue` 直接抛抓（label 改名 = 读不到 ⟹ 抛，不会静默读到一个别的值）。
 constexpr const char* kTaaFeedbackLabel = "TAA 记忆 taa.feedback";
 
@@ -722,4 +722,4 @@ int runFsrStepArms(const std::string& dir, const BistroCam& from, const BistroCa
 int runDenoiseStepArms(const std::string& dir, const BistroCam& from, const BistroCam& to, int burst,
     int warm, double tau, int margin);
 
-}  // namespace RGL::imgqa::tmotion
+}  // namespace Knodax::imgqa::tmotion

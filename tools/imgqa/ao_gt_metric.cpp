@@ -25,7 +25,7 @@
 #include <numeric>
 #include <stdexcept>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 namespace {
 
@@ -378,4 +378,4 @@ bool checkAoGtInputs(std::span<const uint8_t> probesBytes, std::span<const uint8
     return true;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

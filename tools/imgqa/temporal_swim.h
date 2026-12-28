@@ -36,7 +36,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 // ─────────────────────── 定点格式化（两台仪器共用，唯一出处）───────────────────────
 
@@ -177,4 +177,4 @@ AbsMeasure absMeasure(const cv::Mat& ref, const std::vector<cv::Mat>& frames, do
 std::array<double, 2> lagTable(const char* name, const std::vector<cv::Mat>& frames,
     double jitterScale, uint32_t phase);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

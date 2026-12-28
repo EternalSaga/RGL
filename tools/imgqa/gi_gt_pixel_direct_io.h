@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_GI_GT_PIXEL_DIRECT_IO_H
-#define RGL_IMGQA_GI_GT_PIXEL_DIRECT_IO_H
+#ifndef KDX_IMGQA_GI_GT_PIXEL_DIRECT_IO_H
+#define KDX_IMGQA_GI_GT_PIXEL_DIRECT_IO_H
 // gi_gt_pixel_direct_io.h —— `/gt-direct` 落盘文件的**头解析 + payload 守卫**。
 //
 // ## 为什么单独一层
@@ -7,8 +7,8 @@
 // 「读错文件 / 头漂了 / 截断 / 像素数与尺寸不符」——这些都应该在进入逐像素统计之前大声抛，
 // 而不是让统计拿到一张长度不对、按错步长解释的数组（那种数组算出来的 RMS 看起来仍然合理）。
 //
-// 格式唯一出处 = `rgl/rt_gt_pixel_math.cppm` 的 `GtPixelFileHeader` / `encodeGtPixelFile`：
-//  0  char[8] magic "RGLGTD1\0"
+// 格式唯一出处 = `kdx/rt_gt_pixel_math.cppm` 的 `GtPixelFileHeader` / `encodeGtPixelFile`：
+//  0  char[8] magic "KDXGTD1\0"
 //  8  u32 version (= 1)
 // 12  u32 width
 // 16  u32 height
@@ -23,9 +23,9 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
-inline constexpr std::array<char, 8> kGiGtDirectFileMagic{'R', 'G', 'L', 'G', 'T', 'D', '1',
+inline constexpr std::array<char, 8> kGiGtDirectFileMagic{'K', 'D', 'X', 'G', 'T', 'D', '1',
     '\0'};
 inline constexpr uint32_t kGiGtDirectFileVersion = 1u;
 inline constexpr size_t kGiGtDirectHeaderBytes = 32u;
@@ -47,6 +47,6 @@ struct GiGtDirectFile {
 /// payload 的**数值**守卫（J1 的一部分）：全部有限且非负。失败写 `why`（点名像素/通道）。
 [[nodiscard]] bool giGtDirectPayloadSane(const GiGtDirectFile& file, std::string& why);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 
-#endif  // RGL_IMGQA_GI_GT_PIXEL_DIRECT_IO_H
+#endif  // KDX_IMGQA_GI_GT_PIXEL_DIRECT_IO_H

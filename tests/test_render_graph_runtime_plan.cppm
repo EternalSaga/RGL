@@ -2,7 +2,7 @@ module;
 /**
  * test_render_graph_runtime_plan —— S4.5 运行期资源预规划（纯 CPU，无设备）
  *
- * 被测 = rgl/scene/render_graph_runtime_plan.cppm + :impl：
+ * 被测 = kdx/scene/render_graph_runtime_plan.cppm + :impl：
  *   ① 资源表里的附件/变体名字唯一，owner 在目录里且真的 provides 这个名字；
  *   ② 默认变体键产生现有 state（出厂图逐位不变的前提）；
  *   ③ active 特性选出的色链终点正确；
@@ -13,7 +13,7 @@ module;
 #include <doctest/doctest.h>
 export module test_render_graph_runtime_plan;
 
-import rlstd;
+import kdxstd;
 import render_graph;
 import render_graph_features;
 import render_graph_runtime_plan;
@@ -22,7 +22,7 @@ import render_graph_feature_compiler;  // applyFeaturePlan（reserved 附件幂�
 import render_graph_assembly;  // assembleGraph（常驻快照是装配产物，不是现算的）
 import runtime_config;         // RuntimeConfig / AaMode
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 名字在资源表里唯一（重复 = 两个变体抢同一个 state，图上选谁不确定）。 */
@@ -561,4 +561,4 @@ TEST_CASE("S5b 装配产物：residency 是 assembleGraph 的正式输出，fsrM
 	CHECK_FALSE(r.has(RgResidencyKey::pickingService));
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -168,7 +168,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 // fd 换绑的小包装：POSIX 与 MSVC CRT 名字不同，且不能 #define close（本仓另有
 // 一个同名局部函数，宏会把它的名字改掉）。selftest 的其余部分完全不碰平台差异。
@@ -361,7 +361,7 @@ void checkGiGtBistroRegistration(Checker& c);
 void checkGiGtProbeFile(Checker& c);
 void checkGiGtProbeArmStats(Checker& c);
 // **表面探针臂**（阶段 3：表面位置上的纯 SH9 截断，`gi_gt_probe_direct.cpp` 表面档）：
-// 表面 cells 头（RGLSPC1）/ probes 头（RGLSPV1）读入守卫各配正反用例 / 闭式两方向（1/11 与
+// 表面 cells 头（KDXSPC1）/ probes 头（KDXSPV1）读入守卫各配正反用例 / 闭式两方向（1/11 与
 // 10%）/ **同一把尺子**锚（同数据喂体探针臂与表面臂，total 全部读数逐位相等）/ 三方 count
 // 互推反例 / J2 塌地板反例 / 挂号。名字同样是 `check...`（挂在同一测试体内，不占路由位）。
 void checkGiGtSurfaceProbeFiles(Checker& c);
@@ -559,4 +559,4 @@ void checkRegionCropsAll(Checker& c);
 // 那两个洞（motion 只落交付面 / 外部臂静态采集 404）都住在这里，只能在这里钉住。
 void checkCaptureAttachmentsAll(Checker& c);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

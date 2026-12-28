@@ -30,7 +30,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 constexpr double kDirectTestPi = std::numbers::pi_v<double>;
@@ -452,4 +452,4 @@ void checkGiGtTruncationPosition(Checker& c)
         delta > 1e-3, std::to_string(delta));
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

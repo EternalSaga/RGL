@@ -35,7 +35,7 @@
 
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 相对差的短格式（等价性断言的 extra 读数）。
@@ -405,4 +405,4 @@ void testDiffBlockReportSurface(Checker& c)
     }
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

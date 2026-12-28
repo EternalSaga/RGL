@@ -31,20 +31,20 @@ module;
 
 export module test_point_evssm_math;
 
-import rlstd;
+import kdxstd;
 import vk_resources;      // kEvssmExponent
 import point_evssm_layout; // pointEvssmAtlasLayout（mip 链段数）
 import frame_draw_list;   // pointShadowEvssmDataActive（构造门）
 import shadow_config;     // PointShadowMode
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 constexpr float kC = kEvssmExponent;
 
-/// 读 shader 源（`RGL_SHADER_SRC_DIR` 由 tests/CMakeLists.txt 注入）。
+/// 读 shader 源（`KDX_SHADER_SRC_DIR` 由 tests/CMakeLists.txt 注入）。
 std::string readShader(const char* file) {
-	std::ifstream in(std::string(RGL_SHADER_SRC_DIR) + "/" + file);
+	std::ifstream in(std::string(KDX_SHADER_SRC_DIR) + "/" + file);
 	if (!in.is_open())
 		return {};
 	std::ostringstream ss;
@@ -78,8 +78,8 @@ glm::vec4 encodeMoments(float t, float c) {
 
 TEST_CASE("点光矩 shader 源树契约：透视逆变换 / push 指数 / far 矩 / 无 5.5 字面量") {
 	const std::string src = readShader("point_evssm_moments.comp.slang");
-	INFO("路径 = RGL_SHADER_SRC_DIR/point_evssm_moments.comp.slang");
-	REQUIRE_MESSAGE(!src.empty(), "读不到 point_evssm_moments.comp.slang（RGL_SHADER_SRC_DIR 漂了？）");
+	INFO("路径 = KDX_SHADER_SRC_DIR/point_evssm_moments.comp.slang");
+	REQUIRE_MESSAGE(!src.empty(), "读不到 point_evssm_moments.comp.slang（KDX_SHADER_SRC_DIR 漂了？）");
 	// ① 透视逆变换（RH-ZO）：写成子串而不是"含 n 与 f"——后者对线性深度也成立。
 	CHECK(contains(src, "n * f / (f - d * (f - n))"));
 	// ② 指数重映射且 c 来自 push（不是常量）。
@@ -161,4 +161,4 @@ TEST_CASE("mip 链段数与构造门：downsample 级数 = mipLevels−1，每�
 	CHECK(pointShadowEvssmDataActive(PointShadowMode::hybrid));
 }
 
-}  // namespace RGL
+}  // namespace Knodax

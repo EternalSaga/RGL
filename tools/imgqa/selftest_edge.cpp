@@ -65,7 +65,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 自检测试相机：pos (0,1,10) → target (0,1,0)（水平朝 −z），画幅 200×100，fov 40。
@@ -458,4 +458,4 @@ void testShadowEdgeRulerGuards(Checker& c)
     }
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

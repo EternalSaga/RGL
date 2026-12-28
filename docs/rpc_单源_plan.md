@@ -13,11 +13,11 @@
 
 | 事实 | 副本 | 现有对账 |
 |---|---|---|
-| 路由 + 方法 | ① 注册：`plugins/rpc/plugin/rpc_plugin.cppm` 的 `registerRoutes`（遍历生成表；已由插件承载 HTTP）；② 分发：`rpcDispatch` / `rpcDispatchPost` 的路径比较（`rgl/frame/debug_rpc_exec_impl.cppm`）；③ 路由回包：`rpcRoutesJson` 里的字面量数组（同文件）；④ 接口注释里的端点列表（`rgl/frame/debug_rpc_exec.cppm` 顶部）；⑤ 文档表：`docs/调试通道.md` §RPC 调试通道；⑥ 客户端常量：`tools/imgqa/engine.cpp`、`tools/cpu_baseline.py`、`tools/regress.py` | 只有 ①↔②（`docs/风格检查规则.md` §10，债-125）。③④⑤⑥ 没有任何东西守着；在 ③ 里加/删一条，今天的构建与全部检查都不会红（§10 的两条正则的判据形态扫不到它） |
+| 路由 + 方法 | ① 注册：`plugins/rpc/plugin/rpc_plugin.cppm` 的 `registerRoutes`（遍历生成表；已由插件承载 HTTP）；② 分发：`rpcDispatch` / `rpcDispatchPost` 的路径比较（`kdx/frame/debug_rpc_exec_impl.cppm`）；③ 路由回包：`rpcRoutesJson` 里的字面量数组（同文件）；④ 接口注释里的端点列表（`kdx/frame/debug_rpc_exec.cppm` 顶部）；⑤ 文档表：`docs/调试通道.md` §RPC 调试通道；⑥ 客户端常量：`tools/imgqa/engine.cpp`、`tools/cpu_baseline.py`、`tools/regress.py` | 只有 ①↔②（`docs/风格检查规则.md` §10，债-125）。③④⑤⑥ 没有任何东西守着；在 ③ 里加/删一条，今天的构建与全部检查都不会红（§10 的两条正则的判据形态扫不到它） |
 | 每端点超时 | ① 按路径挑拣的三档常量（`kTimeoutShot` / `kTimeoutBurst` / 默认，住在 `plugins/rpc/host/rpc_host_impl.cppm` 的等待函数里）；② `docs/技术概念.md` 同段的"超时表"；③ 客户端各自抄（设计工具时原打算再抄一份客户端超时） | 无 |
-| 请求/响应字段 | ① 各处理函数手写解析（`rpcHandleCamera` / `rpcHandleParam` / `parseBurstRequest` 等）；② `docs/技术概念.md` 表的请求/响应列；③ 客户端解析与构造；④ 内存中的形状守卫只有一条"应答必须是对象"（`rgl/base/debug_rpc_payload.cppm` 的 `rpcOk`） | 无。"引擎到底收哪些字段"只有读代码才知道——正是"用啥先查找啥"的来源 |
+| 请求/响应字段 | ① 各处理函数手写解析（`rpcHandleCamera` / `rpcHandleParam` / `parseBurstRequest` 等）；② `docs/技术概念.md` 表的请求/响应列；③ 客户端解析与构造；④ 内存中的形状守卫只有一条"应答必须是对象"（`kdx/base/debug_rpc_payload.cppm` 的 `rpcOk`） | 无。"引擎到底收哪些字段"只有读代码才知道——正是"用啥先查找啥"的来源 |
 | 错误码与文案 | 处理函数里的字面量 | 局部有：仅 `/shotburst` 形状被 `tests/test_burst_protocol.cppm` 逐条钉住 |
-| `/param` 的 label 词表 | **已是单源**：`rgl/param_semantics.json` → 生成 `rgl/generated/param_semantics_generated.cppm` | 生成管线（项目已有的先例，本计划就是照它放大） |
+| `/param` 的 label 词表 | **已是单源**：`kdx/param_semantics.json` → 生成 `kdx/generated/param_semantics_generated.cppm` | 生成管线（项目已有的先例，本计划就是照它放大） |
 
 `git:docs/archive/phase10b_plan.md` 里的同款表格是历史记录，不回改、不参与维护。
 §10 规则自己写明的三处看不到的地方（原文）：方法不判、只认两种字面量写法、扫描面只有那两个文件。
@@ -26,11 +26,11 @@
 
 - §10 的办法是"两份名单对账"，它解决的恰好是当时撞见的形态（B2-5 的 `/pass` 404）。但事实的副本不是两份而是六处；再写一条"③↔① 对账"就是第三个补丁，副本数一个不减，每加一处都要重写正则、重写"看不到什么"的自述。
 - 项目哲学第 1 条原话："单一来源不承重，**访问路径必须消费那个来源**才承重。" 对账规则让副本继续存在；生成物让副本不存在。
-- 现成机制正好干这事：着色器反射管线（`cmake/RglReflection.cmake`）已经在用"JSON/Lua 源 → 模板 → 生成物提交进版本库 → 构建开头比对输入哈希（`cmake/ReflectionManifest.cmake`）"，忘了重生成直接拦住构建。同一形态的第二个先例 = `rgl/features_config.json` 与 `rgl/param_semantics.json` 这两条 JSON→模板渲染管线。本计划**复用它们，不新造工具、不新造守卫**。
+- 现成机制正好干这事：着色器反射管线（`cmake/KdxReflection.cmake`）已经在用"JSON/Lua 源 → 模板 → 生成物提交进版本库 → 构建开头比对输入哈希（`cmake/ReflectionManifest.cmake`）"，忘了重生成直接拦住构建。同一形态的第二个先例 = `kdx/features_config.json` 与 `kdx/param_semantics.json` 这两条 JSON→模板渲染管线。本计划**复用它们，不新造工具、不新造守卫**。
 
 ## 3. 目标形态
 
-### 3.1 单一来源 = rgl/rpc_schema.lua（拟建，手写，一行一处事实）
+### 3.1 单一来源 = kdx/rpc_schema.lua（拟建，手写，一行一处事实）
 
 **格式 = Lua**（用户拍板：「就是为了全局风格统一」——项目里 `*_schema.lua` / `configs/*.lua`
 全是 Lua，这份不该是唯一的例外）。每个端点一条记录：身份（id / method / path）、超时、
@@ -38,7 +38,7 @@
 （**只是形态示意；端点的唯一名单以该文件本体为准**）：
 
 ```lua
--- rgl/rpc_schema.lua —— 引擎外部调试接口的能力清单（唯一真相源）
+-- kdx/rpc_schema.lua —— 引擎外部调试接口的能力清单（唯一真相源）
 -- 消费方与生成物见 docs/rpc_单源_plan.md §3.2/§3.3；改本文件后必须 `just reflect`。
 return {
     module_name = "rpc_schema_generated",
@@ -59,7 +59,7 @@ return {
 }
 ```
 
-两点边界：① 不重复登记 `rgl/param_semantics.json` 已管的 label 词表；② `/state` 的
+两点边界：① 不重复登记 `kdx/param_semantics.json` 已管的 label 词表；② `/state` 的
 `pages` 只登记到粗粒度结构（name/entries），细目归参数页那条生成管线。
 
 ### 3.2 生成管线 = 既有反射管线加一条（Lua 带来的两处扩展，必须先做）
@@ -74,7 +74,7 @@ return {
   （`Lib::None` 不装任何标准库），那条不是防攻击，是让"schema 文件里写函数/读环境"这种形态
   **当场报错而不是静默生效**），
   `render` 再吃它。先例 = 图形侧 6 份 `*_schema.lua` 走的同一条 lua_cpp 读取路径。
-- 🔴 **扩展 2｜额外产一份 JSON 生成物给客户端**：`rgl/generated/rpc_schema.json`（**已提交产物**，
+- 🔴 **扩展 2｜额外产一份 JSON 生成物给客户端**：`kdx/generated/rpc_schema.json`（**已提交产物**，
   与 `.cppm` 同一次 `just reflect` 生成）。理由 = 批 4 的客户端是 Python，而 Python 没有
   标准库 Lua 解析器；让客户端去 shell 调 `lua` 解释器 = 给工具加一个运行期外部依赖。
   ⚠ **它不是第二份真相源**，是生成物——与 `.cppm` 同源同批，`rules_rpc` 面 1 逐条对账
@@ -82,10 +82,10 @@ return {
 - 生成器 = `tools/reflection_tool.cpp` 的 render 子命令（`--lua` 源 + `--template` + `--output`）；
 - 模板 = tools/templates/rpc_schema_cppm.inja（拟建；表头沿用 "Auto-generated …… DO NOT EDIT"，
   模块名从 schema 的 module_name 字段来）；
-- 产物 = rgl/generated/rpc_schema_generated.cppm + rgl/generated/rpc_schema.json（拟建；
-  已提交产物，随改动一起提交），`.cppm` 加进 `rgl/CMakeLists.txt` 的 base 模块清单
+- 产物 = kdx/generated/rpc_schema_generated.cppm + kdx/generated/rpc_schema.json（拟建；
+  已提交产物，随改动一起提交），`.cppm` 加进 `kdx/CMakeLists.txt` 的 base 模块清单
   （纯查表、零设备，与 debug_rpc 几个模块同表）；
-- 守卫 = `cmake/RglReflection.cmake` 里登记 REFLECTION_PAIRS ⟹ 构建开头的 reflection_check
+- 守卫 = `cmake/KdxReflection.cmake` 里登记 REFLECTION_PAIRS ⟹ 构建开头的 reflection_check
   比对输入哈希；改了 schema 忘跑 `just reflect` = 构建直接拦住并指路（与着色器契约同一条守卫，
   零新增机制）。⚠ 该守卫**只哈希输入**，产物被手改它看不见 ⟹ 产物侧由 `rules_rpc` 面 1 兜
   （同 `rules_reflection.py` 补的那块盲区，一条道理）。
@@ -99,7 +99,7 @@ return {
 | 执行层分发 | `rpcDispatch` / `rpcDispatchPost` 一串路径比较 | 按路径查生成表 → **穷尽 switch（不写 default）**；新增路由忘写分支 = 编译不过（项目已开 `-Werror`；枚举 switch 缺 case 会被拦下，写 default 也会被现有开关拦下） |
 | 路由回包 | `rpcRoutesJson` 手写字面量 | 从生成表拼装（同一次生成的两份产物互相对账，见 §5 单测） |
 | 客户端（批 4 工具） | 原设计里手抄路径/超时 | 直接读同一份 schema：子命令、帮助、客户端超时全来自它 |
-| 文档（批 3） | `docs/技术概念.md` 表格手写 | 生成一份人工可读的协议参考（生成物，拟放 rgl/generated/ 下）作字段级参考；技术概念只留语义说明 + 指针 |
+| 文档（批 3） | `docs/技术概念.md` 表格手写 | 生成一份人工可读的协议参考（生成物，拟放 kdx/generated/ 下）作字段级参考；技术概念只留语义说明 + 指针 |
 | 检查规则 | §10 只对账注册↔分发 | 新规则 tools/checks/rules_rpc.py（拟建），见 §5 |
 
 ### 3.4 生成物形态（批 1 示意）
@@ -129,15 +129,15 @@ export inline constexpr std::array<RpcRouteDef, N> kRpcRoutes{ /* … */ };
 
 ### 批 1 —— 路由与超时单源（机制落地）
 
-拟新增：`rgl/rpc_schema.lua`（**Lua**，拍板 1）、`tools/templates/rpc_schema_cppm.inja`、
-`rgl/generated/rpc_schema_generated.cppm` + `rgl/generated/rpc_schema.json`（同一次生成的两份产物）、
+拟新增：`kdx/rpc_schema.lua`（**Lua**，拍板 1）、`tools/templates/rpc_schema_cppm.inja`、
+`kdx/generated/rpc_schema_generated.cppm` + `kdx/generated/rpc_schema.json`（同一次生成的两份产物）、
 `tools/checks/rules_rpc.py`、`tests/test_rpc_contract.cppm`。
 机制扩展（选 Lua 的代价，§3.2 两处）：`tools/schema_loader.cppm` 加 `loadLuaToJson`（与
 `loadSchema` 同一套沙箱纪律）、`tools/reflection_tool.cpp` 的 `render` 加 `--lua` 与 `--output-json`。
 
-改动：`cmake/RglReflection.cmake`（一条 render + 登记守卫）；`rgl/CMakeLists.txt`（base 清单）；
-`plugins/rpc/plugin/rpc_plugin.cppm`（注册循环）+ `plugins/rpc/host/rpc_host_impl.cppm`（超时查表）；`rgl/frame/debug_rpc_exec_impl.cppm`（分发 switch +
-回包拼装）；`rgl/frame/debug_rpc_exec.cppm`（接口注释里的端点列表删掉、指 schema）；
+改动：`cmake/KdxReflection.cmake`（一条 render + 登记守卫）；`kdx/CMakeLists.txt`（base 清单）；
+`plugins/rpc/plugin/rpc_plugin.cppm`（注册循环）+ `plugins/rpc/host/rpc_host_impl.cppm`（超时查表）；`kdx/frame/debug_rpc_exec_impl.cppm`（分发 switch +
+回包拼装）；`kdx/frame/debug_rpc_exec.cppm`（接口注释里的端点列表删掉、指 schema）；
 `tools/checks/rules_text.py`、`tools/checks/config.py`、`tools/checks/main.py`（§10 三处删、换新读数）；
 `docs/风格检查规则.md` §10 改写为"已由单源取代 + 指针"；`docs/还债总账.md` 债-125 行更新指针；
 `docs/技术概念.md` §RPC 顶部指针与"超时表"段。
@@ -171,7 +171,7 @@ export inline constexpr std::array<RpcRouteDef, N> kRpcRoutes{ /* … */ };
   示意里带着 summary。裁决 = 留，消费点 = `.json` 那份产物（批 4 客户端读它）+ `rules_rpc` 要求
   非空（空 = 这条事实只是占位）。单测同步钉 `!summary.empty()`。
 - **路由回包搬到 `debug_rpc_payload`**：`rpcRoutesJson` 原本住在 app 层大文件的匿名 namespace 里，
-  单测拿不到 ⟹ §5 要的"回包 ↔ 生成表自洽"写不出来。搬进 rlbase 的 `debug_rpc_payload`（它本来就是
+  单测拿不到 ⟹ §5 要的"回包 ↔ 生成表自洽"写不出来。搬进 kdxbase 的 `debug_rpc_payload`（它本来就是
   "应答形状"模块）后测试能直接调，宿主文件还短了一截。
 - **两条自己踩到并修掉的判据缺陷**（都补了注入实验，读数在 §10.8）：① 消费点的 import 判据原本
   认"文件里出现过这串字"，把 import 注释掉仍然满足 ⟹ 改成认行首 `import` 语句；② `reflection_tool`
@@ -250,7 +250,7 @@ schema 扩展：请求/响应字段（名称、类型、必填、范围、互斥
 
 | 路径 | 切前 | 切后 |
 |---|---|---|
-| 五个 POST 端点收到未声明的键 | 200（静默忽略）/ 404（`/param` 报的是 label 找不到） | **400** `unknown field '<键>' for <path>（字段清单 = rgl/rpc_schema.lua）` ← 拍板 5 |
+| 五个 POST 端点收到未声明的键 | 200（静默忽略）/ 404（`/param` 报的是 label 找不到） | **400** `unknown field '<键>' for <path>（字段清单 = kdx/rpc_schema.lua）` ← 拍板 5 |
 | `POST /param` 缺 `label` / 缺 `value` | 400 `[json.exception.out_of_range.403] key 'label' not found` | 400 `'label' must be a string` / `'value' is required` |
 | `POST /resize` 缺 `height` | 400 `[json.exception.out_of_range.403] key 'height' not found` | 400 `resize: width/height must be > 0`（该端点两个字段本来就共用这一条） |
 | `POST /quit` 带任何键 / body 不是对象 | 200（body 整个被忽略） | 400 |
@@ -271,14 +271,14 @@ S5-收口 已退役）、`/param` 的 404 两条、所有**正常**请求的应�
 `/param` label·value·page，`/shot` file·attachment·gbuf，`/shotburst` n·dir·prefix·attachment·
 start_frame，`/quit` 空对象，`GET /`、`GET /state`）、`tools/regress.py`（`/shotburst` n·dir·
 prefix，`/quit` 空对象，`GET /state`）、`tools/cpu_baseline.py`（`GET /`、`GET /state`、
-`POST /quit` 无 body）。`tools/smoke.py` 与 `tests/` 不打 RPC；`rgl/` 内部只有 bind 前探端口的
+`POST /quit` 无 body）。`tools/smoke.py` 与 `tests/` 不打 RPC；`kdx/` 内部只有 bind 前探端口的
 `probe.Get("/")`（无 body）。切后以上每一处都重跑过：`just regress burst` 绿、
 `just tools-check` 绿、探针里 imgqa 用到的每个端点的正常路径逐字节不变。
 
 ### 批 3 —— 其余端点字段 + 文档生成
 
 补全剩余端点字段与语义说明（含"哪些字段是条件性的、哪些是运行时快照"这类注释）；新增
-tools/templates/rpc_schema_md.inja → 生成人工可读的协议参考（生成物，拟放 rgl/generated/ 下）；
+tools/templates/rpc_schema_md.inja → 生成人工可读的协议参考（生成物，拟放 kdx/generated/ 下）；
 `docs/技术概念.md` §RPC 表格瘦身为语义 + 指针（删掉与 schema 重复的字段枚举）。
 
 验收：生成参考与 schema 一致（规则扩面）；技术概念删改后文档指针检查全绿；参考文档样例先给
@@ -292,7 +292,7 @@ tools/templates/rpc_schema_md.inja → 生成人工可读的协议参考（生�
 这条不是形式主义：`graph.presentPasses`/`dynamicPasses` 的类型（`string[]`，不是数字）只有读
 `GraphStatus` 本体才拿得到，旧表那里本来就只写了 `{…}` 占位，凭记忆或凭表写都会写错）；
 新增 `tools/templates/rpc_schema_md.inja` → 同一条管线多渲染
-`rgl/generated/rpc_schema.md`（已提交产物）；`docs/技术概念.md` 端点表整删只留语义 + 指针；
+`kdx/generated/rpc_schema.md`（已提交产物）；`docs/技术概念.md` 端点表整删只留语义 + 指针；
 `rules_rpc` 从四个面扩到六个面（面 5 = response 段自洽，面 6 = md ↔ schema；判据与盲区 →
 `docs/风格检查规则.md` §10.9/§10.10）。逐条注入实验十四条的实测读数写在 §10.8（批 3 那张表），
 本处只记**计划没写到而当场必须决策的七处**、一个待拍板分叉、与验收读数。
@@ -345,12 +345,12 @@ error文案} }` 段。B 的代价：`when` 是运行期状态（409 抢槽、锚
 **主 agent 亲验**（不采信 worker 自报读数，且**变异形态与 worker 所验不同**）：
 
 - `just gates` 四步全绿；两条截图锚我重跑 = `9dcc8099` / `0957692f`（与登记值逐位相同）。
-- **产物缺失不静默**：`mv rgl/generated/rpc_schema.md` → `checks --strict` rc=1，文案点名
+- **产物缺失不静默**：`mv kdx/generated/rpc_schema.md` → `checks --strict` rc=1，文案点名
   "磁盘上不存在"；还原 → rc=0。
 - **护栏覆盖的真实语义要问准**：手改 md 不跑 reflect ⟹ `just build` **rc=0**。这不是批 3 的洞——
   对照实验：手改一份既有反射产物（当时是内建 cube 的顶点契约生成物）同样 rc=0 ⟹ `REFLECTION_PAIRS` 的 SHA1 护栏守的是
   **输入漂移**（改了 schema/模板没重跑），从不哈希产物。该性质对 md 实测成立：改
-  `rgl/rpc_schema.lua` 不跑 reflect → `just build` **rc=1**（`reflection_check` FATAL）。
+  `kdx/rpc_schema.lua` 不跑 reflect → `just build` **rc=1**（`reflection_check` FATAL）。
 - **worker 没验的方向（更要紧的那一侧）**：schema **少声明**一个引擎真会回的字段。我注入删掉
   `/resize` 的 `frame` 声明并 `just reflect`（让 md 与 schema 一起变"自洽"）⟹ `checks --strict`
   **全绿**（面 6 结构上看不见），`tools/rpc_endpoints_live.py` **rc=1** 且点名
@@ -367,7 +367,7 @@ error文案} }` 段。B 的代价：`when` 是运行期状态（409 抢槽、锚
 **验收读数**（本机，2026-10-19）：`just gates` 四步全绿（build → test → tools-check →
 checks --strict，逐条取退出码）；两个截图锚**逐位不变**且等于登记值（`just shot --name w1`
 → `9dcc8099…`；`--name w2 --set meshlet.assets=false --set meshlet.shadow_lod=-1` →
-`0957692f…`；跑前 `pgrep -cx rgl` = 0）；`GET /` 的 routes 数组与 schema 记录顺序**逐条含序**
+`0957692f…`；跑前 `pgrep -cx kdx` = 0）；`GET /` 的 routes 数组与 schema 记录顺序**逐条含序**
 一致（批 1 既有行为不变）；`just doc-check` 0 警告；实机回包对拍（`tools/rpc_endpoints_live.py`，
 本批新落）九端点 + `/pass` 两分支全绿（`/pass` 两分支已于 S5-收口 退役，现改为 404 反向检查）——
 顶层键集合、`/state` 三个嵌套子结构与 pages[0]、
@@ -400,7 +400,7 @@ tools/rpc/ 新建（拟建；Python，HTTP 用系统 requests——仓库"Python
   请求字段表），防"生成物被手改 / 只重生成一份"——`cmake/ReflectionManifest.cmake` 只哈希输入，
   产物被编辑它看不见（同 `tools/checks/rules_reflection.py` 的取向）。批 2 起 schema 是嵌套的，
   本模块的 Lua 读取因此换成递归下降表解析器（读不懂就抛，不静默少读一块）；
-- rules_rpc 面 2：扫 rgl/ 全部 .cppm（排除 generated/）出现的注册/分发字面量即报错，批 2 起
+- rules_rpc 面 2：扫 kdx/ 全部 .cppm（排除 generated/）出现的注册/分发字面量即报错，批 2 起
   含"请求字段名写回字面量"（`body.at("…")` 那类）；同时要求消费文件确实 import 生成模块
   （找不到 = 这条面可能已经瞎了，出声）；
 - rules_rpc 面 3（批 2）：schema 里声明的每个字段都必须有 `rpc_field::<端点>::<字段>` 引用点。
@@ -439,7 +439,7 @@ tools/rpc/ 新建（拟建；Python，HTTP 用系统 requests——仓库"Python
 </details>
 | # | 事项 | 推荐 | 备选 |
 |---|---|---|---|
-| 1 | schema 格式 | JSON（render 子命令直接吃、客户端用标准库 json 可读；先例 = `rgl/features_config.json` / `rgl/param_semantics.json`） | Lua（与着色器 schema 同形态，但要扩工具与客户端） |
+| 1 | schema 格式 | JSON（render 子命令直接吃、客户端用标准库 json 可读；先例 = `kdx/features_config.json` / `kdx/param_semantics.json`） | Lua（与着色器 schema 同形态，但要扩工具与客户端） |
 | 2 | 生成器 | 复用 reflection_tool render | 新子命令/新工具（不建议：多一份要守的东西） |
 | 3 | 字段校验迁移范围 | 批 2 只试刀 `/shotburst`，干净才推广 | 一次性全迁 / 完全不迁（只剩字段名常量的消费，残余面如批 2 所述） |
 | 4 | 文档 | 批 3 生成参考 + 技术概念瘦身 | 保留手写表 + 加一条"表↔schema"对账规则 |
@@ -462,12 +462,12 @@ tools/rpc/ 新建（拟建；Python，HTTP 用系统 requests——仓库"Python
 ## 8. 调研记录（本计划依据的实测，便于复核）
 
 - 副本清点与 §10 看不到的地方：`plugins/rpc/plugin/rpc_plugin.cppm`（路由注册）、`plugins/rpc/host/rpc_host_impl.cppm`（`RpcHost::start`、等待函数）、
-  `rgl/frame/debug_rpc_exec_impl.cppm`（`rpcRoutesJson`、`rpcDispatch`、`rpcDispatchPost`）、
-  `rgl/frame/debug_rpc_exec.cppm`（接口注释）、`docs/调试通道.md` §RPC 调试通道、
+  `kdx/frame/debug_rpc_exec_impl.cppm`（`rpcRoutesJson`、`rpcDispatch`、`rpcDispatchPost`）、
+  `kdx/frame/debug_rpc_exec.cppm`（接口注释）、`docs/调试通道.md` §RPC 调试通道、
   `docs/风格检查规则.md` §10、`tools/imgqa/engine.cpp`、`tools/cpu_baseline.py`、`tools/regress.py`。
-- 管线可行性：`cmake/RglReflection.cmake` 里 features / param_semantics 两条 render 管线；
+- 管线可行性：`cmake/KdxReflection.cmake` 里 features / param_semantics 两条 render 管线；
   `cmake/ReflectionManifest.cmake` 的输入哈希守卫；`tools/reflection_tool.cpp` 的 render 子命令；
-  `tools/generator.cppm` 的 `renderTemplate`；生成物表头形态（`rgl/generated/param_semantics_generated.cppm`）。
+  `tools/generator.cppm` 的 `renderTemplate`；生成物表头形态（`kdx/generated/param_semantics_generated.cppm`）。
 - 行为锚：`tests/test_burst_protocol.cppm` 的六条错误文案与锚点裁决用例。
 - 编译器兜底：根 CMakeLists 第一方 `-Werror` + `-Wcovered-switch-default`（缺 case 与多余 default 都会被拦下）。
 - 债-125 现状（计划撰写时）：`docs/还债总账.md` §1 该行；当时的规则本体 = `tools/checks/rules_text.py`
@@ -523,7 +523,7 @@ tools/rpc/ 新建（拟建；Python，HTTP 用系统 requests——仓库"Python
 
 - `TEST: tests/test_frame_capture_miss.cppm`（5 例 623 断言，纯函数半边）。五条变异**全部亲验变红**：
   永久分支失效（68 红）/ `>=`→`>`（16）/ 去 `+1u`（16）/ 三元对调=一律判死（318）/ 默认预算 `+3`（2）。
-  ⚠ 首轮变异脚本自己犯了 skill `rgl-test-discipline` 的两条：**`| tail` 吞退出码**（构建失败被读成
+  ⚠ 首轮变异脚本自己犯了 skill `kdx-test-discipline` 的两条：**`| tail` 吞退出码**（构建失败被读成
   "编译通过 + 测试全绿"）+ **`if (!inGraph)` 改成 `if (false)` 触发 `-Wunused-parameter`**（拿到的是
   编译红不是判据红）。两条都在 skill 里写着，是**读了没照做**，不是不知道。
 - `GUARD:` 无新增机器护栏——`record()` 超 120 行的上限由 source_checks 点名（本批已压回，靠 `failWith`
@@ -535,7 +535,7 @@ tools/rpc/ 新建（拟建；Python，HTTP 用系统 requests——仓库"Python
 
 ### 未收的尾巴（登记，别当已验）
 
-- **一条没复现的 segfault**：`dmesg` 有 `rgl[...]: segfault at 2 ... error 4 in rgl[...]`（用户态读
+- **一条没复现的 segfault**：`dmesg` 有 `kdx[...]: segfault at 2 ... error 4 in kdx[...]`（用户态读
   地址 0x2）。我在同构建上按同激励跑两次**均未复现**（进程存活、只出 504），而首次实验里"进程消失"
   是我自己 `pkill -f rpcfg` 杀的，不算证据。`collect()` 的拷贝循环有 `if (captureMapped)` 守卫，
   嫌疑未成立。**日志洪水修掉后再出现** ⟹ 拿这条指纹对拍，别再从头猜。

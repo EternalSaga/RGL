@@ -94,7 +94,7 @@ module;
 
 export module test_rebase_consumers;
 
-import rlstd;
+import kdxstd;
 import test_support;      // testing::Lcg / expectNear
 import scene_context;     // frustumBoundingSphere / buildShadowVolume / extractFrustum / sphereInFrustum / Light / ViewProjection / Transform / CullSphere / AbsoluteSphere / absoluteCullSphereOf / worldScaleOf
 import scene_data;        // kActiveShadowCascades
@@ -105,7 +105,7 @@ import coordinate_rebase; // rebaseSnapGranularity / toRelativeModel
 import meshlet_cull;      // cullClustersLinear（★0.5-a CPU 参考簇剔除器）
 import meshlet_asset;     // MeshletAsset / MeshletDiskCluster
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 using testing::Lcg;
@@ -306,7 +306,7 @@ namespace {
  * 对称透视视锥的**独立第二实现**（期望值出处 = 「什么叫在视锥内」的几何定义）。
  *
  * 🔴 刻意**不抄** `extractFrustum` 的 Gribb-Harman 行组合式子：两边同抄一个实现，符号约定
- * 写反也照样"对得上"（skill rgl-test-discipline「断言独立于实现」）。这里从相机基向量直接
+ * 写反也照样"对得上"（skill kdx-test-discipline「断言独立于实现」）。这里从相机基向量直接
  * 写六个面的内法线：左右面过眼点、与视轴夹 halfAngle，近远面垂直视轴。
  * 归一化后 `dot(n, p−eye) + offset` 就是**世界单位带符号距离**，与 `extractFrustum`
  * 归一化后的 `plane·(x,1)` 同口径（两边都是真距离，才能直接对账判据）。
@@ -685,7 +685,7 @@ TEST_CASE("🔴 meshlet 簇剔除可见集逐元素平移不变：场景+相机+
 
 TEST_CASE("判据 3 的错位锚点：CPU 参考实现喂**绝对**矩阵 + 相对视锥 ⟹ 可见簇集合必须分家") {
 	// 这条是判据 3 的反向半边，也是「两侧不同空间 = 静默错位」这个失效形态的**唯一**机器判据
-	// （先例 → skill rgl-test-discipline「对账伙伴模块」：两边都错但互相印证是最贵的一种）。
+	// （先例 → skill kdx-test-discipline「对账伙伴模块」：两边都错但互相印证是最贵的一种）。
 	// 门关态原点恒 0 时绝对 == 相对，本条**不红**；它守的是门开那天。
 	const glm::dvec3 eye{2.0, 6.0, 14.0};
 	const glm::dvec3 target{0.0, 0.0, -2.0};
@@ -1114,4 +1114,4 @@ TEST_CASE("🔴 债-219 刀D：unionBoundsSphere 在 1e6 / 1 AU 保持 double �
 		!= 2.0);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

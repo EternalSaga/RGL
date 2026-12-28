@@ -42,7 +42,7 @@ renderListSystem 每帧拷 `sceneData.irradianceSH` 那一句，射程只含漫�
 闭式 `|g−1|·ρ` 只在 selftest 里当**对账伙伴**用——两者不符就说明"余弦卷积逐带对角"这条
 合法性前提被破坏了。SH 机制复用 `tools/rtgi_sky_ref.py` 里已验证的 `sh9` / `decode_rgbe`；
 余弦卷积因子 A 与 10 个法向（6 轴 + 4 四面体斜向）同该文件 ①i 段，而 A 的三个字面量与
-`rgl/shaders/scene.slang::irradianceSH` 函数体做**源树对账**（改了 shader 没回来改本工具
+`kdx/shaders/scene.slang::irradianceSH` 函数体做**源树对账**（改了 shader 没回来改本工具
 ⟹ selftest 红，不是静默错）。
 
 ## 退出码只钉结构性事实（**不钉可见性**）
@@ -68,7 +68,7 @@ renderListSystem 每帧拷 `sceneData.irradianceSH` 那一句，射程只含漫�
 
 ## 怎么跑（**单进程**：一次启动 + 改配置热重载 + RPC /shot）
 
-启动一次引擎（staging 配置目录；`RGL_CONFIG_DIR` 同时就是热重载的监视目录），逐档改写
+启动一次引擎（staging 配置目录；`KDX_CONFIG_DIR` 同时就是热重载的监视目录），逐档改写
 staging 里的 `scene.lua` → 等热重载回显 → `POST /shot`。本机实测：启动 12.1s、热重载 0.05s、
 每拍 0.29s ⟹ 全表 38 档 ≈ **35 秒**。
 
@@ -83,7 +83,7 @@ staging 里的 `scene.lua` → 等热重载回显 → `POST /shot`。本机实�
     python3 tools/rtgi_band_threshold.py --selftest               # 量具自检（无引擎、无设备）
     python3 tools/rtgi_band_threshold.py --json f.json            # 换读数落盘位置
 
-前置：`just build` 已跑过（要 `build/rgl/rgl` 与 SPV）；env 的 .hdr 素材在场（缺了本工具
+前置：`just build` 已跑过（要 `build/kdx/kdx` 与 SPV）；env 的 .hdr 素材在场（缺了本工具
 **拒跑**并说明为什么，不报一个尺度不对的 k）。配置只写 staging（**不碰受版本控制的 configs/**、
 **不开可见窗**、单实例串行、跑完不需要"复原副本"这一步）。
 
@@ -108,10 +108,10 @@ import regress  # 采集层 / PNG 解码 / 逐像素差 / Rec.709 系数 / 钳�
 import rtgi_sky_ref as sky  # SH 机制（已验证的那一份）：sh9 / decode_rgbe
 
 ROOT = regress.ROOT
-BUILD_RGL = regress.BUILD_RGL
-OUT = BUILD_RGL / ".band_threshold"
+BUILD_KDX = regress.BUILD_KDX
+OUT = BUILD_KDX / ".band_threshold"
 SCENE_LUA = ROOT / "configs" / "scene.lua"
-SCENE_SLANG = ROOT / "rgl" / "shaders" / "scene.slang"
+SCENE_SLANG = ROOT / "kdx" / "shaders" / "scene.slang"
 
 BANDS = ("l0", "l1", "l2")
 BAND_RANGE = {"l0": (0, 0), "l1": (1, 3), "l2": (4, 8)}
@@ -218,7 +218,7 @@ def env_source() -> tuple[Path, str]:
     if not m:
         raise ToolError(f"{SCENE_LUA} 里没找到 environment.hdr —— 量具的 k 依赖这张图")
     rel = m.group(1)
-    p = BUILD_RGL / rel
+    p = BUILD_KDX / rel
     if not p.is_file():
         raise ToolError(
             f"环境图 {p} 不在（本地素材，gitignore）。引擎会回落 faces PNG 路径，而 faces 的"
@@ -255,7 +255,7 @@ def box_downsample(px, W: int, H: int, f: int):
 def project_radiance_sh9(px, W: int, H: int):
     """等距柱状 radiance → radiance SH9（**独立第二实现**，double）。
 
-    口径与 `rgl/env_sh.cppm::projectRadianceSH9` 同：dΩ = (2π/W)(π/H)、权重 = cos(lat)·dΩ、
+    口径与 `kdx/env_sh.cppm::projectRadianceSH9` 同：dΩ = (2π/W)(π/H)、权重 = cos(lat)·dΩ、
     dir = (cl·sin(lon), dy, −cl·cos(lon))、经度 = atan2(x, −z)。
     🔴 double 且**不钳上界**：引擎那个 60000 钳在 packHalf2x16 之前，是镜面立方图的存储格式
     约束，不在 SH 这条路上（见 env_sh.cppm 的分节红线）。
@@ -399,7 +399,7 @@ def monotonic_violations(vals: list) -> list:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 5. 量具自检（判据工具自己要有自检 —— skill rgl-test-discipline 同一条纪律）
+# 5. 量具自检（判据工具自己要有自检 —— skill kdx-test-discipline 同一条纪律）
 # ─────────────────────────────────────────────────────────────────────────────
 
 def selftest(quiet: bool = False) -> None:
@@ -518,7 +518,7 @@ def selftest(quiet: bool = False) -> None:
     # ⑦ 🔴 日志契约对账：本工具靠**两行日志**做分档归因（warn = 接上了；info 回显 = 接的是
     #    我要的那一档）。文案一改，判据 4/5 会一起变成"永远等不到"，而失效形态是 30s 超时后
     #    报"旋钮没接进热重载白名单"——一句**假**归因。所以在离线自检里先核对源码里还有这两行。
-    wiring = (ROOT / "rgl" / "main_wiring.cppm").read_text(encoding="utf-8")
+    wiring = (ROOT / "kdx" / "main_wiring.cppm").read_text(encoding="utf-8")
     if WIRE_TOKEN not in wiring:
         raise ToolError(f"selftest: main_wiring.cppm 里没有了「{WIRE_TOKEN}」——注入档的出声"
                         "文案改了，本工具的判据 4 会全部读成「没接上」（假归因），先同步再跑")

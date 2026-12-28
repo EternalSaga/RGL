@@ -5,8 +5,8 @@
 §10 的办法是拿注册侧与分发侧两份手写名单互相对账。它解决的是当年撞见的那一种形态（B2-5 的
 `/pass` 404），但"引擎能做什么"这件事的副本不止两份（注册、分发、路由回包、接口注释、文档表、
 客户端常量），每加一处就要再写一条正则、再自述一次"看不到什么"。批 1 把事实收进
-`rgl/rpc_schema.lua` 并用既有反射管线生成 `rgl/generated/rpc_schema_generated.cppm` 与
-`rgl/generated/rpc_schema.json`，服务端注册 / 分发 / 超时 / 路由回包 / 请求形状校验全部吃生成物
+`kdx/rpc_schema.lua` 并用既有反射管线生成 `kdx/generated/rpc_schema_generated.cppm` 与
+`kdx/generated/rpc_schema.json`，服务端注册 / 分发 / 超时 / 路由回包 / 请求形状校验全部吃生成物
 ⟹ 副本不存在了，本规则也从"名单对账"换成下面四个面。
 
 ## 面 1｜schema ↔ 两份生成物 **三方逐条对账**（防"产物被手改 / 只重生成了一份"）
@@ -24,7 +24,7 @@ Python 客户端），"只重生成其中一份"是真实失效形态：两份�
 
 ## 面 2｜代码里出现路由/字段名字面量 = ERROR（并确认消费文件真的 import 了生成模块）
 
-单源之后，`rgl/` 里再出现 `server.Post("/x", …)`、`request.path == "/x"`、或
+单源之后，`kdx/` 里再出现 `server.Post("/x", …)`、`request.path == "/x"`、或
 `body.at("label")` 这类字面量，就意味着有人绕过 schema 加了一条事实——它今天能对上，
 明天改 schema 时不会有人回来改它。逐文件点名行号。
 同时要求 `RPC_SCHEMA_CONSUMER_FILES` 里每个文件确实 `import rpc_schema_generated`：找不到
@@ -53,7 +53,7 @@ response.fields；kind 在词表内（`config.RPC_RESPONSE_KINDS`）；object / 
 
 ## 面 6｜生成的 md 参考 ↔ schema 一致（批 3）
 
-`rgl/generated/rpc_schema.md` 是字段级文档唯一的那份文件（`docs/技术概念.md` 的表已删，指向它），
+`kdx/generated/rpc_schema.md` 是字段级文档唯一的那份文件（`docs/技术概念.md` 的表已删，指向它），
 "文档与 schema 漂了"这件事从"人记得住"变成机器判据：端点**条数与顺序**一致、每端点的响应
 **字段名集合与顺序**一致、共享结构的**名集合与字段名集合**一致。md 是正则解析的生成物文本
 （同 `.cppm` 侧的口径）：模板改形态 → 解析式认不出 → 报"本次未做任何对账"，失效方向是误报
@@ -174,7 +174,7 @@ def rpc_schema_readout() -> str:
 # 表"等于每加一层就重写一次解析式，而写错的方向是**静默少解析一块**（= 假绿）。递归下降一次
 # 把整份表读成 Python 对象，读不出来就抛 ⟹ 失效方向只有"报错出声"，没有"少读一块还全绿"。
 #
-# 认的形态 = rgl/rpc_schema.lua 实际用到的那个 Lua 数据子集：
+# 认的形态 = kdx/rpc_schema.lua 实际用到的那个 Lua 数据子集：
 #   return { k = v, { … }, "字符串", 3, -1, 3.5, true, false, { 嵌套 = { 表 } } }
 # 分隔符 `,` `;` 与换行都可有可无（Lua 允许）。函数 / 变量引用 / 长字符串 `[[…]]` 一律
 # **抛错**——它们要么在沙箱里读不出值（`loadLuaToJson` 那边是抛，两侧必须同口径），要么是
@@ -705,7 +705,7 @@ def _compare(label_a: str, rows_a: list[dict], label_b: str, rows_b: list[dict],
         for diff in _diff_paths(a, b, f"{label_a} 侧的 {aid}", ignore):
             warnings.append(Warning(RPC_SCHEMA_FILE, 0,
                 f"RPC 单源对账：{diff} —— {label_b} 是被手改了，或只重生成了一份产物"
-                "（改了 schema 就 just reflect，并把 rgl/generated/ 两份产物一起提交）", "error"))
+                "（改了 schema 就 just reflect，并把 kdx/generated/ 两份产物一起提交）", "error"))
     return warnings
 
 
@@ -730,7 +730,7 @@ def _scan_files() -> tuple[list[str], str | None]:
     for d in RPC_SCHEMA_SCAN_DIRS:
         base = Path(ROOT) / d
         if not base.is_dir():
-            return [], (f"扫描面目录 {d} 不存在（rgl/ 改名或搬走了？同步改 "
+            return [], (f"扫描面目录 {d} 不存在（kdx/ 改名或搬走了？同步改 "
                         "tools/checks/config.py 的 RPC_SCHEMA_SCAN_DIRS）")
         for suffix in RPC_SCHEMA_SCAN_SUFFIXES:
             for p in base.rglob("*" + suffix):
@@ -939,7 +939,7 @@ def rpc_schema_checks() -> list[Warning]:
             ref = f"rpc_field::{e.get('id')}::{name}"
             if ref not in consumers:
                 warnings.append(Warning(RPC_SCHEMA_FILE, 0,
-                    f"RPC 单源：字段 {ref} 在 rgl/ 里**没有任何引用点** —— 生成物里的常量没人读"
+                    f"RPC 单源：字段 {ref} 在 kdx/ 里**没有任何引用点** —— 生成物里的常量没人读"
                     f"= 这条字段声明在装饰（处理函数改回吃字面量了？还是它已没人用？"
                     f"要么去用常量，要么把 {name} 从 {RPC_SCHEMA_FILE} 删掉）", "error"))
 

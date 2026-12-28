@@ -41,7 +41,7 @@
 
 import raw_image;  // kRawReadbackAttachments（附件顺序契约；与 readback 同一份）
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace fs = std::filesystem;
 
 namespace {
@@ -99,9 +99,9 @@ GiGtRun measureGiGt(const RtgiSceneFacts& facts, const ProbeGrid& grid, uint32_t
     for (size_t i = 0; i < run.bundle.files.size(); ++i)
         run.layers.push_back(parseReadbackLayer(
             readBinaryFile(run.bundle.files[i], "gi-gt: 读不到文件 "),
-            std::string(RGL::kRawReadbackAttachments[i])));
+            std::string(Knodax::kRawReadbackAttachments[i])));
 
-    const fs::path root = fs::path(buildRglDir());
+    const fs::path root = fs::path(buildKdxDir());
     const std::vector<uint8_t> probes =
         readGiGtBin(root / kGiGtProbesName, "网格探针没落盘");
     const std::vector<uint8_t> bakeTotal = readGiGtBin(root / gridCellsName(raysHigh),
@@ -323,4 +323,4 @@ int cmdGiGt()
     return ok ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

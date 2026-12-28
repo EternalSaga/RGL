@@ -26,21 +26,21 @@ module;
 #include <vector>  // std::erase_if(vector)（GMF 例外：模块环境下不靠传递 include）
 export module test_bloom_params;
 
-import rlstd;
+import kdxstd;
 import runtime_config;
 import render_graph;
 import render_graph_features;
 import render_graph_feature_compiler;
 import pass_vocabulary;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 临时 lua 配置（构造写盘、析构删除）。tag 全局唯一 = 文件名互不踩踏。 */
 class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
-	: path_(std::filesystem::temp_directory_path() / ("rgl_bloom_" + std::string(tag) + ".lua")) {
+	: path_(std::filesystem::temp_directory_path() / ("kdx_bloom_" + std::string(tag) + ".lua")) {
 		std::ofstream out(path_);
 		out << body;
 	}
@@ -381,4 +381,4 @@ TEST_CASE("bloom：默认关时图里没有 bloom pass/附件（结构性旁路�
 	CHECK(findPass(base, "tonemap") != nullptr);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

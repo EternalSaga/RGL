@@ -6,7 +6,7 @@ module;
 #include <cmath>
 
 /**
- * test_physics —— 刚体物理世界（`rgl/base/physics.cppm` + `physics_types.cppm`）的
+ * test_physics —— 刚体物理世界（`kdx/base/physics.cppm` + `physics_types.cppm`）的
  * **无设备**判据（`just test` 毫秒级；需要 Jolt，但不需要 Vulkan/窗口）。
  *
  * ## 判据的期望值出处（独立于实现，不抄被测码）
@@ -43,11 +43,11 @@ module;
  */
 export module test_physics;
 
-import rlstd;
+import kdxstd;
 import test_support;
 import physics;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 using testing::expectNear;
@@ -294,4 +294,4 @@ TEST_CASE("physics：固定步真的被消费（stepFixed(1)：1/60 落点比 1/
 	CHECK(y60 < y120 - 1e-4);  // 两种步长落点差可测 = 传入值真被消费
 }
 
-} // namespace RGL
+} // namespace Knodax

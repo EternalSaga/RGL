@@ -2,7 +2,7 @@ module;
 /**
  * test_render_graph_feature_rtgi_plan —— RTGI plan/ops 的判据（T2 起只有 plan，桥已删）
  *
- * 被测 = rgl/scene/render_graph_feature_compiler_plans_rtgi.cppm（编排）+ 三个形状分区：
+ * 被测 = kdx/scene/render_graph_feature_compiler_plans_rtgi.cppm（编排）+ 三个形状分区：
  *   ① `planRtgiTrace`（显式 ops，T1 起）的 plan-only 形状 golden：op 计数 / 附件份数 /
  *      PASS 顺序 / 关键边 / commit 表 / 消费者边，覆盖 spatial × denoiseShape × denoiseSplitTail
  *      代表组合 + 重放；
@@ -18,7 +18,7 @@ module;
 #include <doctest/doctest.h>
 export module test_render_graph_feature_rtgi_plan;
 
-import rlstd;
+import kdxstd;
 import render_graph;
 import render_graph_features;
 import render_graph_feature_compiler;
@@ -26,7 +26,7 @@ import pass_vocabulary;
 import runtime_config;
 import shadow_config;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 与 main:graph 同形的 base（deferred + 无条件 shadow）。 */
@@ -1003,4 +1003,4 @@ TEST_CASE("S3c compileFeatures：baked GI + DI（di_point 形态）只落 DI（�
 	checkDiGraphFacts(compiled.desc, /*previousTlas=*/false);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

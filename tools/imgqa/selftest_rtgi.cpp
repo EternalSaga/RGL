@@ -26,7 +26,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
@@ -382,4 +382,4 @@ void testRtgiInject(Checker& c)
         w3.badSentinel == 1 && w3.badRange == 1 && w3.outOfRange == 1 && w3.badKind == 1);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

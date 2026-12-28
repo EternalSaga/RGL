@@ -33,10 +33,10 @@
 //
 //   ## ③ 「本步长有没有把历史切掉」为什么只能**当场量**
 //
-//   引擎的跳切判据 `cameraJumps`（`rgl/taa_jitter.cppm`）：单帧位移 > 0.25·sceneRadius
+//   引擎的跳切判据 `cameraJumps`（`kdx/taa_jitter.cppm`）：单帧位移 > 0.25·sceneRadius
 //   ⟹ `historyValid = 0`。本仓两处消费它：TAA 历史，以及**去噪尾**的 `denoiseHistoryValid`
-//   （`rgl/ecs_impl.cppm` 把同一个纯函数以 `enabled=true` 再调一次，注释写明「去噪尾在 aa=off
-//   下也跑」）。而阈值里的 `sceneRadius` 是 CPU 侧 `SceneBounds.radius`，**imgqa 不链 rgl、
+//   （`kdx/ecs_impl.cppm` 把同一个纯函数以 `enabled=true` 再调一次，注释写明「去噪尾在 aa=off
+//   下也跑」）。而阈值里的 `sceneRadius` 是 CPU 侧 `SceneBounds.radius`，**imgqa 不链 kdx、
 //   拿不到**（`temporal_step.cpp` 记过同一课）。所以本量具不猜阈值，改成**同一次运行内的两点标定**：
 //
 //     · `spN_static` = 静态参考（长累积）的水平/垂直相邻差 → 「历史活着、已收敛」那一端
@@ -68,7 +68,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 struct BistroCam;  ///< 机位表本体在 `temporal_residual.h`（仓库资产 kBistroCams）
 
@@ -95,7 +95,7 @@ struct RtgiDollyPose {
 [[nodiscard]] std::optional<RtgiDollyPose> rtgiDollyPoseFromSpec(std::string_view spec);
 
 /**
- * 世界 up（与 `rgl/base/camera.cppm::CameraState::up` 的初值同一枚约定 = +Y）。
+ * 世界 up（与 `kdx/base/camera.cppm::CameraState::up` 的初值同一枚约定 = +Y）。
  * 🔴 它是**引擎的**约定，不是本工具可选的旋钮：右向量算错一根轴 ⟹ 「左右横移」量成"上下飘"，
  *   而表上三列照样出数（`lag` / DCR / 火点都不认识相机往哪儿动）。闭式锚 =
  *   `selftest_rtgi_dolly.cpp` 里那组「right ⟂ forward ⟂ up、且朝向逐位不变」。
@@ -240,4 +240,4 @@ inline constexpr double kRtgiHistoryMinHeadFactor = 2.0;
 /// 探针动态范围下限（绝对值，LSB；`spNStatic` 恰 0 时用这条兜住）。
 inline constexpr double kRtgiHistoryMinHeadAbs = 1.0;
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

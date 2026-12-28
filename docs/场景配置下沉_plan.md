@@ -22,7 +22,7 @@
 它只意味着"同时只能有一个来源生效"，而这正是 §2 的优先级规则能机器保证的事。
 放宽的边界与理由已就地改写进那份文档（不留"旧结论 + 更正"双层）。
 
-### 归 sidecar（`assets/<model>.rgl.lua` 的 `scene` 段，批 1）
+### 归 sidecar（`assets/<model>.kdx.lua` 的 `scene` 段，批 1）
 
 | 键 | 现值（bistro） | 说明 |
 |---|---|---|
@@ -70,11 +70,11 @@ environment.sh_band_gain                    ⟹ 永远取全局，sidecar 没有
 
 - **"写没写"由解析器记**：`SceneConfig` 上的 `environmentOverridden`（来源）/
   `environmentIntensityOverridden` / `lightOverridden` / `lightsOverridden` /
-  `exposureOverridden` / `aoStrengthOverridden`（`rgl/base/scene_config.cppm`），置位点在
-  `rgl/base/scene_config_impl.cppm` 的对应段里，判据 = **实际出现了该单元的字段**。
+  `exposureOverridden` / `aoStrengthOverridden`（`kdx/base/scene_config.cppm`），置位点在
+  `kdx/base/scene_config_impl.cppm` 的对应段里，判据 = **实际出现了该单元的字段**。
 - 🔴 **为什么不比对值**：出厂 exposure 两边都是 `1.0`，比一下默认值就会得出"没写"的结论——
   于是同一条规则有两个判据（一个看文件、一个看值），而值那个必然在某个键上给出错答案。
-  合并函数（`rgl/base/scene_sidecar_defaults.cppm`）**只读标志**，不碰文件也不碰默认值。
+  合并函数（`kdx/base/scene_sidecar_defaults.cppm`）**只读标志**，不碰文件也不碰默认值。
 - 🔴 **为什么"表在场"不够**：`light = {}` 这种空块、以及出厂那枚只有 `sh_band_gain` 的
   environment 块，都会把另一来源的整块压掉。B4 就是这条规则的落地。
 - 🔴 **为什么第四格不给"全局来源 + sidecar 强度"**：那等于把两张图拼成第三种天空，而这一格
@@ -89,7 +89,7 @@ environment.sh_band_gain                    ⟹ 永远取全局，sidecar 没有
 loadSceneConfig(configs/scene.lua)          ← 六枚显式标志在这里置位
   → wireSceneEnvContexts(...)               ← SceneEnv ctx 的 exposure / aoStrength 此刻是"裸"值
   → uploadModelAssets(...)                  ← sidecar 在这里被装载（profile 挂在 UploadedModel 上）
-  → applySceneDefaultsFromSidecars(...)     ← ★ 合并点（main:assets 里的接线，规则本体在 rlbase）
+  → applySceneDefaultsFromSidecars(...)     ← ★ 合并点（main:assets 里的接线，规则本体在 kdxbase）
         · 改写 configs.scene（environment / light / lights[0] / exposure / aoStrength）
         · SceneSidecarDefaults ctx emplace（热重载要重放的那份输入）
         · 补写 SceneEnv.exposure / .aoStrength
@@ -131,8 +131,8 @@ loadSceneConfig(configs/scene.lua)          ← 六枚显式标志在这里置�
    不是用户写的键，喊它会让用户一装载就吃一串假未知键）。
 4. **`hdr_size` 与相对路径**：`hdr_size` 必须是 2 的幂（与全局解析同一条校验，两处各验各的，
    因为两条路径都可能单独出现）；`hdr` / `dir` / `faces` 是 **CWD 相对路径**（引擎 CWD =
-   `build/rgl/`），与全局 scene.lua 里的写法完全同一套解析——sidecar 不另开第二条加载路径，
-   素材仍然由 `cmake/RglRuntimeAssets.cmake` 拷进 `build/rgl/{models,env,skybox}/`。
+   `build/kdx/`），与全局 scene.lua 里的写法完全同一套解析——sidecar 不另开第二条加载路径，
+   素材仍然由 `cmake/KdxRuntimeAssets.cmake` 拷进 `build/kdx/{models,env,skybox}/`。
    ⚠ 校验口径有一处 sidecar **比全局严**（刻意的）：`faces` 在场必须恰好 6 个非空串，
    而全局是"逐位覆盖、缺的留默认"。理由 = sidecar 是显式登记，登记错格式要炸在登记处；
    全局那一半是合并语义下的宽容。别把它读成两边规矩不一致。
@@ -162,7 +162,7 @@ loadSceneConfig(configs/scene.lua)          ← 六枚显式标志在这里置�
 
 ## 5. per-asset 不是 per-instance（B1 的代价，写明白而不是等人撞）
 
-`scene` 段跟着**模型文件**走（`models/<name>.rgl.lua` 与 glb 一对一，A6 裁决）。
+`scene` 段跟着**模型文件**走（`models/<name>.kdx.lua` 与 glb 一对一，A6 裁决）。
 所以：**同一个 bistro 摆进两张场景，两张场景拿到的是同一份天空与太阳。**
 今天没有"每场景各一套"的需求（场景 = 单模型的现状正是本批能动手的前提）；真需要时，
 正确形态是另开一层按场景命名的档（`configs/scenes/<name>.lua`，在 `loadSceneConfig` 之后
@@ -193,15 +193,15 @@ loadSceneConfig(configs/scene.lua)          ← 六枚显式标志在这里置�
 
 | 判据 | 命令 | 读数 |
 |---|---|---|
-| 出厂截图锚逐位不变 | `python3 tools/smoke.py shot --name scene_defaults_anchor --start-frame 64` | `sha256 = 649ede97e5f6d2f7…40881d` = 文档记录的当代出厂锚；与**改动前**同命令拍的 PNG `cmp` **逐字节相同**（落盘：`build/rgl/screenshots/scene_defaults_anchor.png`） |
-| 合并真的发生了（不是"两边都没值"） | 同上的 `build/rgl/smoke_run.log` | `scene defaults: ← models/bistro_exterior.rgl.lua 已合并（全局显式标志 envSrc=false envInt=false light=false lights=false exposure=false ao=false）→ env.enabled=true env.hdr='env/san_giuseppe_bridge_4k.hdr' env.dir='skybox/rainbow' intensity=1 sun_intensity=12 exposure=1 ao.strength=0.5`（日志同时打**六枚标志**与**最终来源**，"sidecar 有值但被全局压掉"一眼可辨）。锚能对上本身就是"合并生效"的证据：出厂 `ao.strength` 的引擎默认是 **0**，漏合并的形态是 AO 关掉 = 图变 |
+| 出厂截图锚逐位不变 | `python3 tools/smoke.py shot --name scene_defaults_anchor --start-frame 64` | `sha256 = 649ede97e5f6d2f7…40881d` = 文档记录的当代出厂锚；与**改动前**同命令拍的 PNG `cmp` **逐字节相同**（落盘：`build/kdx/screenshots/scene_defaults_anchor.png`） |
+| 合并真的发生了（不是"两边都没值"） | 同上的 `build/kdx/smoke_run.log` | `scene defaults: ← models/bistro_exterior.kdx.lua 已合并（全局显式标志 envSrc=false envInt=false light=false lights=false exposure=false ao=false）→ env.enabled=true env.hdr='env/san_giuseppe_bridge_4k.hdr' env.dir='skybox/rainbow' intensity=1 sun_intensity=12 exposure=1 ao.strength=0.5`（日志同时打**六枚标志**与**最终来源**，"sidecar 有值但被全局压掉"一眼可辨）。锚能对上本身就是"合并生效"的证据：出厂 `ao.strength` 的引擎默认是 **0**，漏合并的形态是 AO 关掉 = 图变 |
 | QA 显式配置仍压过 sidecar | `python3 tools/smoke.py shot --name scene_defaults_di --start-frame 64 --config-base qa/configs/di_point` | PASS（errors=0，warnings=2 是该档自带的）；日志：`envSrc=true envInt=true light=true lights=true exposure=true ao=true`（六枚全 true）、→ `env.hdr='env/night_sky_2k.hdr'` + `env hdr: env/night_sky_2k.hdr (2048)`、`scene: lights 段生效（2 灯）`、画面 纯黑 28.847% / p50=4.5 ⟹ 用的是 DI 自己的夜景与点光，sidecar 一格都没进 |
 | 同上（夜景档，**直接跑那份 QA 配置**） | `python3 tools/smoke.py shot --name scene_defaults_night --start-frame 64 --config-base qa/configs/rtgi_night` | PASS（errors=0，warnings=0）；日志：`envSrc=true envInt=true light=true lights=false exposure=true ao=true` → `env.enabled=true env.hdr='env/night_sky_2k.hdr'`（**不是** san_giuseppe）+ `env hdr: env/night_sky_2k.hdr (2048)`；画面 纯黑 9.616% / p50=2.9 / p95=11.0（夜景，非全黑）。该配置在 HEAD 上起不来（缺两枚键），补齐后才跑通 → §7 第 7 条 |
 | **B 的关键格端到端**：全局只插 `environment.intensity = 0` ⟹ 来源仍来自 sidecar | `cp -a configs /tmp/opencode/qa_envoff_probe` 后在 `environment = {` 之后插一行 `intensity = 0.0,`（探针配置只有 `sh_band_gain` + `intensity` 两枚键，`hdr = nil`），再 `python3 tools/smoke.py shot --name envoff_probe --start-frame 64 --config-base /tmp/opencode/qa_envoff_probe` | PASS（errors=0）；日志 `envSrc=false envInt=true` → `env.enabled=true env.hdr='env/san_giuseppe_bridge_4k.hdr' … intensity=0` + `env hdr: … (4096) → 重投影+上传`⟹ **天空照旧加载、强度归零**。B 之前同形态 = 退出 255（`skyHdrPath 为空`）→ §4 第 6 条 
 | **量具本身恢复**：`imgqa temporal-homography --env 0` | `build/tools/imgqa/imgqa temporal-homography --target doorframe --env 0 --frames 16`（最终二进制重跑一遍 = `/tmp/opencode/homo_envoff_v3.log`，rc 与两臂采集同前两轮） | rc=**0**，两臂（`homo_off` / `homo_on`）都采到并出表（该命令打的 `⚠ **A/B 口径**（不是交付配置）：env.intensity = 0` = 覆写门真的开了）；落盘的臂配置 `build/imgqa_homo_homo_off/scene.lua` 第 143 行 = 插进 `environment` 表体的 `intensity = 0`（键原先不在出厂文件里 = 走 `forceValueInTable`）；把那份臂配置再喂给 smoke 复跑 = PASS（errors=0）+ `envSrc=false envInt=true` + `env hdr: san_giuseppe…`。⚠ 同一条命令换成默认 `--target edge`（合成 profile）仍 255，那是 §7 第 8 条的既有窟窿，不是这条臂|
 | 只有 `sh_band_gain` 不算覆盖 + 量具链仍活 | `python3 tools/smoke.py shot --name scene_defaults_band --start-frame 64 --set 'scene:environment.sh_band_gain={ 1.0, 2.0, 1.0 }'` | PASS（errors=0）；`patch_lua` 命中唯一（≠1 会 FAIL）；日志 `全局显式标志 envSrc=false envInt=false` 且 `env.hdr='env/san_giuseppe_bridge_4k.hdr' intensity=1` ⟹ **sidecar 的天空没被那枚旋钮压掉**（两个单元都没被压）；下一行 `env SH 带增益已注入 l0=1 l1=2 l2=1` ⟹ 旋钮确实生效（受控偏差档，不作基线） |
 | 单测 | `just test` | **1334 例 / 523499 断言全绿**（`tests/test_scene_sidecar_defaults.cppm` 从 13 条到 **14 条**：原「全局显式 environment 整块不用」那条拆成格② + 格④ 两条）；`just gates` 五道逐条退出码 → §6.5 |
-| 附带：`env/*.hdr` 供给对账的扫描面补 `assets` | 计数：`find configs qa/configs assets -name '*.lua' -exec grep -H 'hdr = "env/' {} +`；用例：`build/tests/rgl_tests -tc="环境贴图供给对账*"` | 引用分布 = `configs` **0** 处（值已搬走）/ `qa/configs` 15 处 / `assets` 1 处。用例绿（断言 22；把 `assets` 从扫描面拿掉是 21，**两者都绿**）⟹ 这格扫描面本批**没有**独立会红的判据：出厂那张 `san_giuseppe_bridge_4k.hdr` 同时被 15 处 QA 引用兜着。它挡的是未来的形态——只有 sidecar 引用的图。口径与该判断写进 `tests/test_env_asset_contract.cppm` 的 `collectEnvRefs` 注释 |
+| 附带：`env/*.hdr` 供给对账的扫描面补 `assets` | 计数：`find configs qa/configs assets -name '*.lua' -exec grep -H 'hdr = "env/' {} +`；用例：`build/tests/kdx_tests -tc="环境贴图供给对账*"` | 引用分布 = `configs` **0** 处（值已搬走）/ `qa/configs` 15 处 / `assets` 1 处。用例绿（断言 22；把 `assets` 从扫描面拿掉是 21，**两者都绿**）⟹ 这格扫描面本批**没有**独立会红的判据：出厂那张 `san_giuseppe_bridge_4k.hdr` 同时被 15 处 QA 引用兜着。它挡的是未来的形态——只有 sidecar 引用的图。口径与该判断写进 `tests/test_env_asset_contract.cppm` 的 `collectEnvRefs` 注释 |
 
 ### 6.2 搬移无损证明（四枚块的值**逐条**比对，不是"看起来一样"）
 
@@ -217,26 +217,26 @@ HEAD 全局的 `environment/light/exposure/ao` 与 sidecar 的 `scene` 段各自
 
 ### 6.3 指针清扫（出厂文件的键搬走后，还指着老地方的注释与报错文本）
 
-`just reflect` 后 `rgl/generated/reflection_manifest.txt` 的差异 = 21 对行，**非纯哈希行数 = 0**
+`just reflect` 后 `kdx/generated/reflection_manifest.txt` 的差异 = 21 对行，**非纯哈希行数 = 0**
 （`git diff -U0 … | grep -vE "^[+-][0-9a-f]{40,64} "` 计数 0）⟹ 四份 shader 只改了注释、
 布局生成物一字未动；锚 `649ede97…` 在清扫后复测仍逐位相同。被改的指针：
 
 | 位置 | 原指向 | 现指向 |
 |---|---|---|
-| `rgl/app/main_assets.cppm` 的**运行时报错文本**（BLEND 图元无 env 时抛） | 「给 scene.lua 配 environment 段」 | sidecar 的 `scene.environment` 段 或 全局块，并写明「全局写了来源才整块压制；只写 intensity 不压来源」 |
-| `rgl/shaders/{scene,ao.frag,rtao.frag,tonemap.frag}.slang` 共 5 行 | `configs/scene.lua ao.strength / exposure` | 键名本身 + 出厂值来自 sidecar；`rtao`/`ao` 顺带把「缺省即关」写准（引擎默认 0 = 关，出厂 0.5 = 开） |
-| `rgl/base/scene_config.cppm` / `_impl.cppm` 的 environment 段头注释 | "可选缺段 = 不启用" | 来源两个（全局块 / sidecar 块，覆盖单元级二选一）+ `enabled` = 非空 hdr/dir/任一 faces 派生 |
-| `rgl/frame/shader_registry_fullscreen.cppm` | `configs/scene.lua exposure` | `exposure` 键（出厂值在 sidecar） |
-| `tools/qa_scenes.py` 17 处 `configs/scene.lua` 提及 | 同 | 其中 **15 处**改指 `assets/bistro_exterior.rgl.lua` 的 `scene.light` 段，2 处保留（一处是"不读 scene.lua"的否定句、一处与四枚键无关） |
+| `kdx/app/main_assets.cppm` 的**运行时报错文本**（BLEND 图元无 env 时抛） | 「给 scene.lua 配 environment 段」 | sidecar 的 `scene.environment` 段 或 全局块，并写明「全局写了来源才整块压制；只写 intensity 不压来源」 |
+| `kdx/shaders/{scene,ao.frag,rtao.frag,tonemap.frag}.slang` 共 5 行 | `configs/scene.lua ao.strength / exposure` | 键名本身 + 出厂值来自 sidecar；`rtao`/`ao` 顺带把「缺省即关」写准（引擎默认 0 = 关，出厂 0.5 = 开） |
+| `kdx/base/scene_config.cppm` / `_impl.cppm` 的 environment 段头注释 | "可选缺段 = 不启用" | 来源两个（全局块 / sidecar 块，覆盖单元级二选一）+ `enabled` = 非空 hdr/dir/任一 faces 派生 |
+| `kdx/frame/shader_registry_fullscreen.cppm` | `configs/scene.lua exposure` | `exposure` 键（出厂值在 sidecar） |
+| `tools/qa_scenes.py` 17 处 `configs/scene.lua` 提及 | 同 | 其中 **15 处**改指 `assets/bistro_exterior.kdx.lua` 的 `scene.light` 段，2 处保留（一处是"不读 scene.lua"的否定句、一处与四枚键无关） |
 | `tools/imgqa/{shadow_edge_ruler,cli_table_edge}.cpp`、`tests/test_{render_origin,shadow_caster_aabb,shadow_texel_absolute,shadow_texel_grid}.cppm` 共 7 处 | `configs/scene.lua` 的 `light.direction` | sidecar 的 `scene.light.direction`（数值不变 ⟹ 这些闭式/影子判据的前提不破） |
 | `tests/test_env_asset_contract.cppm` 扫描面 | `configs` + `qa/configs` | 加 `assets`（见上一行） |
-| B 方案落地时同步的文案（第二轮，2026-11-21）：`configs/scene.lua` 与 sidecar 的优先级注释、`rgl/base/scene_config.cppm` 标志注释、`rgl/base/scene_sidecar_defaults.cppm` 文件头与 `mergeEnvironment`、`rgl/app/main_assets.cppm` 报错文案、`tools/imgqa/engine_lua_edit.cpp` / `tools/imgqa/engine_lua_edit.h` / `tools/imgqa/engine_profile.cpp` | 「块级覆盖 / 整块压过 sidecar」 | 「覆盖单元级：来源为主单元，只写 `intensity` 不压来源」 |
+| B 方案落地时同步的文案（第二轮，2026-11-21）：`configs/scene.lua` 与 sidecar 的优先级注释、`kdx/base/scene_config.cppm` 标志注释、`kdx/base/scene_sidecar_defaults.cppm` 文件头与 `mergeEnvironment`、`kdx/app/main_assets.cppm` 报错文案、`tools/imgqa/engine_lua_edit.cpp` / `tools/imgqa/engine_lua_edit.h` / `tools/imgqa/engine_profile.cpp` | 「块级覆盖 / 整块压过 sidecar」 | 「覆盖单元级：来源为主单元，只写 `intensity` 不压来源」 |
 
 历史文档已删除；旧指向按 `git:docs/archive/…` 读，不追改。
 
 ### 6.4 变异验证（判据有没有牙）
 
-工装 = 备份 `cp`（不带 `-p`，不保留 mtime）→ 改坏 → 显式建 `rgl_tests` 目标并核退出码 →
+工装 = 备份 `cp`（不带 `-p`，不保留 mtime）→ 改坏 → 显式建 `kdx_tests` 目标并核退出码 →
 `-tc` 跑指定用例并核**命中数 > 0**（命中 0 = 过滤串没打到，那条变异不作数）→ 还原 → 复跑该用例
 → `cmp` 与备份逐字节一致。两轮都在本机 2026-11-21 跑（第一轮 = 块级语义，第二轮 = 拆成两个
 覆盖单元之后重跑，落盘 `mut_readings.txt` / `mut_readings2.txt` / `mut_readings_b.txt`）。
@@ -252,7 +252,7 @@ HEAD 全局的 `environment/light/exposure/ao` 与 sidecar 的 `scene` 段各自
 第二轮还原后的整轮基线 = **1334 例 / 523499 断言**全绿（与变异前逐字相同，
 `/tmp/opencode/mut_baseline_b.log`）；本轮改到的两份文件（`scene_sidecar_defaults.cppm` 两处、`scene_config_impl.cppm` 一处）`cmp` 与各自备份一致，`grep -rn MUTANT` 无残留。
 其余判据（faces 恰 6 / `hdr_size` 2 的幂 / 类型错点名键 / 冲突点名两个 sidecar）的变异由主 agent
-按 `rgl-test-discipline` 用不同形态复核。
+按 `kdx-test-discipline` 用不同形态复核。
 
 ### 6.5 门禁与工具侧读数（最终二进制，2026-11-21 11:13 这一轮）
 
@@ -260,7 +260,7 @@ HEAD 全局的 `environment/light/exposure/ao` 与 sidecar 的 `scene` 段各自
 |---|---|---|---|
 | 五道门禁 | `just gates` | `ok build` / `ok test` / `ok tools-check` / `ok checks --strict` / `ok rtgi-gate-on` → `[gates] 全绿`（本轮中途 checks --strict 曾红一次：新文档写了 2 处隐喻用词被黑话棘轮点名，改写成白话后复绿） | `/tmp/opencode/gates_b_last.log`（最终一轮 11:13，下面所有出图与量具读数都用它的二进制）、`gates_b_final2.log`、`gates_b_final.log`、`gates_b.log`（11:0x 的三轮；中间有一轮 `checks --strict` 红过一次：新文档写了 2 处隐喻用词被黑话棘轮点名，改写成白话后复绿） |
 | 严格检查各项 | `just checks --strict` | `.cppm` 0 警告 / 294；反引号指针对账 命中 66 = **基线 66**；对话黑话棘轮 基线存量 **733**（未涨）；工具侧 0 警告 / 256 TU；doc-check 0 警告；imgqa selftest 对账 断言 **1698**（grep / 剥注释 / 注释三路口径一致） | 同上（该轮 stdout 记在对话与 gates 日志） |
-| 出厂锚 | `python3 tools/smoke.py shot --name scene_defaults_anchor --start-frame 64` | `649ede97e5f6d2f731214ac678658658871d3e2f150fecd83e9d7a9a2440881d`，与改动前基线 PNG `cmp` 逐字节相同 | `build/rgl/screenshots/scene_defaults_anchor.png`、`/tmp/opencode/anchor_before_scene_sink.png` |
+| 出厂锚 | `python3 tools/smoke.py shot --name scene_defaults_anchor --start-frame 64` | `649ede97e5f6d2f731214ac678658658871d3e2f150fecd83e9d7a9a2440881d`，与改动前基线 PNG `cmp` 逐字节相同 | `build/kdx/screenshots/scene_defaults_anchor.png`、`/tmp/opencode/anchor_before_scene_sink.png` |
 
 ## 7. 第二批（已移交，本节不再维护执行状态）
 
@@ -300,9 +300,9 @@ HEAD 全局的 `environment/light/exposure/ao` 与 sidecar 的 `scene` 段各自
 
 ## 8. 指针
 
-- 规则本体 `rgl/base/scene_sidecar_defaults.cppm` · 类型与解析 `rgl/base/asset_profile_scene.cppm`
-  · 装载器 `rgl/base/asset_profile.cppm` · 标志置位 `rgl/base/scene_config_impl.cppm`
-  · 接线与时序 `rgl/app/main_assets.cppm::applySceneDefaultsFromSidecars`
-  · 热重载重放 `rgl/app/main_wiring.cppm`（scene.lua 回调）
-- 出厂值 `assets/bistro_exterior.rgl.lua`（`scene` 段）· 全局剩键 `configs/scene.lua`
+- 规则本体 `kdx/base/scene_sidecar_defaults.cppm` · 类型与解析 `kdx/base/asset_profile_scene.cppm`
+  · 装载器 `kdx/base/asset_profile.cppm` · 标志置位 `kdx/base/scene_config_impl.cppm`
+  · 接线与时序 `kdx/app/main_assets.cppm::applySceneDefaultsFromSidecars`
+  · 热重载重放 `kdx/app/main_wiring.cppm`（scene.lua 回调）
+- 出厂值 `assets/bistro_exterior.kdx.lua`（`scene` 段）· 全局剩键 `configs/scene.lua`
 - 上游裁决（原边界，本批放宽的那份）`docs/资产元数据_plan.md` §2 与 A1/A6

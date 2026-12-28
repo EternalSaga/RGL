@@ -25,7 +25,7 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 using namespace tmotion;  // 本族跨 TU 的类型 / 常量 / 算子（唯一出处 = 本文件的第一条 include）
 
 namespace tmotion {
@@ -177,6 +177,6 @@ void printFeedbackCrossCheck(const std::vector<FeedbackStillRow>& srows,
                 "**反号**（静止变差 / 运动变好或反之）⟹ 否证，窗棂残余与运动失效是两件事\n");
 }
 
-}  // namespace RGL::imgqa::tmotion
+}  // namespace Knodax::imgqa::tmotion
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

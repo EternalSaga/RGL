@@ -9,7 +9,7 @@ module;
 /**
  * test_audio_host —— 音频宿主（audio_host，不属于引擎七层）与假插件的纯逻辑判据。
  *
- * 用真 `AudioHost` + 真 `dlopen` 加载测试假插件（rgl_audio_fake_plugin，不碰声卡），
+ * 用真 `AudioHost` + 真 `dlopen` 加载测试假插件（kdx_audio_fake_plugin，不碰声卡），
  * 断言宿主把配置与中性事件翻成正确的插件调用：clip 编号/流式标志、事件→clip 映射、
  * 坐标/音量/空间化/循环、监听者姿态（相机）、master volume，以及失败回滚/销毁顺序。
  *
@@ -25,14 +25,14 @@ module;
  */
 export module test_audio_host;
 
-import rlstd;
+import kdxstd;
 import audio_host;
 import audio_api;
 import audio_config;
 import game_events;
 import camera;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 std::string tempPath(const char* name) {
@@ -90,15 +90,15 @@ AudioConfig makeConfig() {
 }
 
 struct LogEnv {
-	std::string path = tempPath("rgl_audio_fake_host.log");
+	std::string path = tempPath("kdx_audio_fake_host.log");
 	LogEnv() {
 		std::filesystem::remove(path);
-		setEnv("RGL_AUDIO_FAKE_LOG", path.c_str());
-		setEnv("RGL_AUDIO_FAKE_MODE", "");
+		setEnv("KDX_AUDIO_FAKE_LOG", path.c_str());
+		setEnv("KDX_AUDIO_FAKE_MODE", "");
 	}
 	~LogEnv() {
-		setEnv("RGL_AUDIO_FAKE_LOG", nullptr);
-		setEnv("RGL_AUDIO_FAKE_MODE", nullptr);
+		setEnv("KDX_AUDIO_FAKE_LOG", nullptr);
+		setEnv("KDX_AUDIO_FAKE_MODE", nullptr);
 		std::filesystem::remove(path);
 	}
 };
@@ -136,7 +136,7 @@ TEST_CASE("audio_host：mount 按序加载 clips、背景音乐流式、音效�
 	AudioHost host;
 	CHECK_FALSE(host.mounted());
 	std::string error;
-	REQUIRE(host.mount(makeConfig(), RGL_FAKE_AUDIO_PLUGIN_PATH, true, error));
+	REQUIRE(host.mount(makeConfig(), KDX_FAKE_AUDIO_PLUGIN_PATH, true, error));
 	CHECK(host.mounted());
 	CHECK(error.empty());
 
@@ -166,7 +166,7 @@ TEST_CASE("audio_host：startMusic 提交循环 2D 请求；update 映射事件�
 	LogEnv env;
 	AudioHost host;
 	std::string error;
-	REQUIRE(host.mount(makeConfig(), RGL_FAKE_AUDIO_PLUGIN_PATH, true, error));
+	REQUIRE(host.mount(makeConfig(), KDX_FAKE_AUDIO_PLUGIN_PATH, true, error));
 	REQUIRE(host.startMusic(error));
 
 	Camera camera;
@@ -217,7 +217,7 @@ TEST_CASE("audio_host：缺少音乐配置时 startMusic 是成功 no-op") {
 	config.events.clear();
 	AudioHost host;
 	std::string error;
-	REQUIRE(host.mount(config, RGL_FAKE_AUDIO_PLUGIN_PATH, true, error));
+	REQUIRE(host.mount(config, KDX_FAKE_AUDIO_PLUGIN_PATH, true, error));
 	REQUIRE(host.startMusic(error));
 	CHECK(readLog(env.path).find("play clip=") == std::string::npos);
 }
@@ -232,30 +232,30 @@ TEST_CASE("audio_host：缺失插件 / 入口缺失 / ABI 版本 / 大小 / 空�
 		CHECK(error.find("/no/such/audio_plugin.so") != std::string::npos);
 	}
 	{
-		setEnv("RGL_AUDIO_FAKE_MODE", "entry_null");
+		setEnv("KDX_AUDIO_FAKE_MODE", "entry_null");
 		AudioHost host;
-		CHECK_FALSE(host.mount(makeConfig(), RGL_FAKE_AUDIO_PLUGIN_PATH, true, error));
+		CHECK_FALSE(host.mount(makeConfig(), KDX_FAKE_AUDIO_PLUGIN_PATH, true, error));
 		CHECK_FALSE(host.mounted());
 		CHECK(error.find("rejected ABI version") != std::string::npos);
 	}
 	{
-		setEnv("RGL_AUDIO_FAKE_MODE", "reject_version");
+		setEnv("KDX_AUDIO_FAKE_MODE", "reject_version");
 		AudioHost host;
-		CHECK_FALSE(host.mount(makeConfig(), RGL_FAKE_AUDIO_PLUGIN_PATH, true, error));
+		CHECK_FALSE(host.mount(makeConfig(), KDX_FAKE_AUDIO_PLUGIN_PATH, true, error));
 		CHECK_FALSE(host.mounted());
 		CHECK(error.find("ABI version 999") != std::string::npos);
 	}
 	{
-		setEnv("RGL_AUDIO_FAKE_MODE", "bad_size");
+		setEnv("KDX_AUDIO_FAKE_MODE", "bad_size");
 		AudioHost host;
-		CHECK_FALSE(host.mount(makeConfig(), RGL_FAKE_AUDIO_PLUGIN_PATH, true, error));
+		CHECK_FALSE(host.mount(makeConfig(), KDX_FAKE_AUDIO_PLUGIN_PATH, true, error));
 		CHECK_FALSE(host.mounted());
 		CHECK(error.find("backend table size") != std::string::npos);
 	}
 	{
-		setEnv("RGL_AUDIO_FAKE_MODE", "null_fn");
+		setEnv("KDX_AUDIO_FAKE_MODE", "null_fn");
 		AudioHost host;
-		CHECK_FALSE(host.mount(makeConfig(), RGL_FAKE_AUDIO_PLUGIN_PATH, true, error));
+		CHECK_FALSE(host.mount(makeConfig(), KDX_FAKE_AUDIO_PLUGIN_PATH, true, error));
 		CHECK_FALSE(host.mounted());
 		CHECK(error.find("null function pointers") != std::string::npos);
 	}
@@ -265,17 +265,17 @@ TEST_CASE("audio_host：create 失败 / loadClip 失败回滚（已建后端 des
 	LogEnv env;
 	std::string error;
 	{
-		setEnv("RGL_AUDIO_FAKE_MODE", "create_fail");
+		setEnv("KDX_AUDIO_FAKE_MODE", "create_fail");
 		AudioHost host;
-		CHECK_FALSE(host.mount(makeConfig(), RGL_FAKE_AUDIO_PLUGIN_PATH, true, error));
+		CHECK_FALSE(host.mount(makeConfig(), KDX_FAKE_AUDIO_PLUGIN_PATH, true, error));
 		CHECK_FALSE(host.mounted());
 		CHECK(error.find("fake device failed") != std::string::npos);
 	}
 	{
 		std::filesystem::remove(env.path);
-		setEnv("RGL_AUDIO_FAKE_MODE", "load_fail");
+		setEnv("KDX_AUDIO_FAKE_MODE", "load_fail");
 		AudioHost host;
-		CHECK_FALSE(host.mount(makeConfig(), RGL_FAKE_AUDIO_PLUGIN_PATH, true, error));
+		CHECK_FALSE(host.mount(makeConfig(), KDX_FAKE_AUDIO_PLUGIN_PATH, true, error));
 		CHECK_FALSE(host.mounted());
 		CHECK(error.find("clip 'bgm'") != std::string::npos);
 		CHECK(error.find("audio/voyage.mp3") != std::string::npos);
@@ -288,10 +288,10 @@ TEST_CASE("audio_host：create 失败 / loadClip 失败回滚（已建后端 des
 
 TEST_CASE("audio_host：play 失败返回错误但队列已清空（不重复消费）") {
 	LogEnv env;
-	setEnv("RGL_AUDIO_FAKE_MODE", "play_fail");
+	setEnv("KDX_AUDIO_FAKE_MODE", "play_fail");
 	AudioHost host;
 	std::string error;
-	REQUIRE(host.mount(makeConfig(), RGL_FAKE_AUDIO_PLUGIN_PATH, true, error));
+	REQUIRE(host.mount(makeConfig(), KDX_FAKE_AUDIO_PLUGIN_PATH, true, error));
 	GameEventQueue queue;
 	queue.pushAt("play.footstep", 1.0, 2.0, 3.0);
 	AudioListener listener;
@@ -302,8 +302,8 @@ TEST_CASE("audio_host：play 失败返回错误但队列已清空（不重复消
 }
 
 TEST_CASE("audio_host：真 miniaudio 插件（Null 后端）加载 WAV+MP3 并播放事件") {
-	setEnv("RGL_AUDIO_FAKE_MODE", nullptr);
-	const std::string dir{RGL_AUDIO_ASSET_DIR};
+	setEnv("KDX_AUDIO_FAKE_MODE", nullptr);
+	const std::string dir{KDX_AUDIO_ASSET_DIR};
 	AudioConfig config;
 	config.enabled = true;
 	config.masterVolume = 0.8;
@@ -319,7 +319,7 @@ TEST_CASE("audio_host：真 miniaudio 插件（Null 后端）加载 WAV+MP3 并�
 
 	AudioHost host;
 	std::string error;
-	REQUIRE_MESSAGE(host.mount(config, RGL_REAL_AUDIO_PLUGIN_PATH, true, error), error);
+	REQUIRE_MESSAGE(host.mount(config, KDX_REAL_AUDIO_PLUGIN_PATH, true, error), error);
 	CHECK(host.mounted());
 	REQUIRE_MESSAGE(host.startMusic(error), error);
 
@@ -337,17 +337,17 @@ TEST_CASE("audio_host：真 miniaudio 插件（Null 后端）加载 WAV+MP3 并�
 }
 
 TEST_CASE("audio_host：真插件遇到不存在的音频文件在 mount 期明确失败并回滚") {
-	setEnv("RGL_AUDIO_FAKE_MODE", nullptr);
+	setEnv("KDX_AUDIO_FAKE_MODE", nullptr);
 	AudioConfig config;
 	config.enabled = true;
-	config.clips.emplace("missing", AudioClipConfig{.file = RGL_AUDIO_ASSET_DIR "/no_such.wav",
+	config.clips.emplace("missing", AudioClipConfig{.file = KDX_AUDIO_ASSET_DIR "/no_such.wav",
 		.spatial = false, .volume = 1.0});
 	AudioHost host;
 	std::string error;
-	CHECK_FALSE(host.mount(config, RGL_REAL_AUDIO_PLUGIN_PATH, true, error));
+	CHECK_FALSE(host.mount(config, KDX_REAL_AUDIO_PLUGIN_PATH, true, error));
 	CHECK_FALSE(host.mounted());
 	CHECK(error.find("clip 'missing'") != std::string::npos);
 	CHECK(error.find("no_such.wav") != std::string::npos);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

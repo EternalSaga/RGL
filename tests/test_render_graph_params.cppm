@@ -9,7 +9,7 @@ module;
 #include <doctest/doctest.h>
 export module test_render_graph_params;
 
-import rlstd;
+import kdxstd;
 import render_graph;
 import render_graph_features;
 import render_graph_assembly;
@@ -19,7 +19,7 @@ import shadow_config;
 import scene_context;       // SceneEnv（镜像夹具）
 import scene_param_mirror;  // applyHotParam（把 assignment 真正落到镜像字段）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 RgCapability allCapabilities() {
@@ -415,4 +415,4 @@ TEST_CASE("S5 参数面 10：节点新激活但 state 无显式 hot 参数 → �
 	CHECK(mirror.env.aoStrength == doctest::Approx(0.5f));
 }
 
-}  // namespace RGL
+}  // namespace Knodax

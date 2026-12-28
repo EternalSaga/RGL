@@ -12,7 +12,7 @@
 //     在同一位置存两份不同下标的顶点，按下标跑并查集会**把一块实心平板切成几百个假分量**
 //     （实测 shadow_edge_rig 的 36×12 网格平板：焊接后 1 个分量，不焊接 664 个）。
 //     🔴 **不加容差旋钮**：de-index 是复制，坐标逐位相同 ⟹ 精确匹配就够；而一旦引入"格距"
-//     这个参数，判据就变成可以被调到绿的旋钮（同 skill rgl-test-discipline 那条"能调=能调绿"）。
+//     这个参数，判据就变成可以被调到绿的旋钮（同 skill kdx-test-discipline 那条"能调=能调绿"）。
 //     🔴 并查集**只在单个 primitive 内跑**：阴影合并发生在 clodBuild 逐 prim 建的 DAG 里，
 //     跨 prim 的两个部件本就在不同 DAG、从不互相合并 ⟹ 跨 prim 算会造出一批不存在的分量边界。
 //
@@ -52,7 +52,7 @@
 
 #include "format.h"
 
-namespace RGL::meshpack {
+namespace Knodax::meshpack {
 
 struct PackedAsset;
 
@@ -90,4 +90,4 @@ MustL0Result analyzeMustL0(const PackedAsset& asset, double thresholdSourceUnits
 /// `groupsBeforeReorder` / `clustersBeforeReorder`（packAsset 无条件快照，门关态也留对照）。
 void reorderL0Groups(PackedAsset& asset, const MustL0Result& result);
 
-}  // namespace RGL::meshpack
+}  // namespace Knodax::meshpack

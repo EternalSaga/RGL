@@ -75,7 +75,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 由 G-buffer 导出的材质格（行）。顺序即打印顺序；`Count` 仅作数组长度。
 enum class FireflyMaterialClass : int {
@@ -164,4 +164,4 @@ struct FireflyReport {
 [[nodiscard]] FireflyReport computeFirefly(const FireflyViews& views,
     const FireflyParams& params = {});
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

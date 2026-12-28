@@ -3,7 +3,7 @@ module;
 export module test_editor_ui_link;
 
 /**
- * 编辑器**引擎内部**状态面（被测 = rgl/game/editor/editor_ui_link.cppm，纯 CPU）。
+ * 编辑器**引擎内部**状态面（被测 = kdx/game/editor/editor_ui_link.cppm，纯 CPU）。
  *
  * wx 控制面（意图/命令/观测/资产表）已迁到 editor_protocol，判据在
  * tests/test_editor_protocol.cppm；本文件只钉剩下的内部状态：
@@ -16,10 +16,10 @@ export module test_editor_ui_link;
  *  M4  tool 改成普通枚举（非原子）            → 并发写后读到的值不在枚举集内（UB，概率性）
  */
 
-import rlstd;
+import kdxstd;
 import editor_ui_link;
 
-namespace RGL {
+namespace Knodax {
 
 TEST_CASE("editor_ui_link：工具镜像 last-write-wins，状态行覆盖不拼接") {
 	EditorUiLink link;
@@ -77,4 +77,4 @@ TEST_CASE("editor_ui_link：拖动辅助线整块覆盖，读出来的是副本"
 	CHECK(guide.lines.size() == 2u);  // 副本：内部清空不影响已取出的视图
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -111,7 +111,7 @@
   那个消费者。所以 D4 那条判定**在 RTGI 立项的前提下需要重读一遍**，别当默认成立。
 - **要拍板**：GI 走**同帧**（简单、直接吃帧时间）还是**错帧 + 低分辨率**（省，但要历史重投影、
   遮挡空洞处理，且必须与 TAA / FSR 的抖动口径对齐——注意 `aa=taa` / `--aa fsr --fsr-temporal`
-  两档**不逐位确定**，不能立位比闸门，见 skill `rgl-verify`）。
+  两档**不逐位确定**，不能立位比闸门，见 skill `kdx-verify`）。
 
 ### 3.4 驱动风险（不是账，是税）
 
@@ -124,7 +124,7 @@
 
 ### 4.1 SSR：先答"GI 的增量是什么"
 
-SSR 已落地（Phase 15，`rgl/shaders/ssr_trace.frag.slang` + `ssr_apply.frag.slang`，合成场景
+SSR 已落地（Phase 15，`kdx/shaders/ssr_trace.frag.slang` + `ssr_apply.frag.slang`，合成场景
 覆盖率实测 97.2%）。**SSR 已经给了"屏幕内几何的间接光"**，所以 GI 必须回答：多出来的钱买了什么？
 
 | 候选增量 | SSR 能不能给 | 撑不撑得起这条线 |
@@ -320,7 +320,7 @@ ao_有效强度 = strength × (1 − confidence × keep)
 
 1. **遮挡开关对拍（因果泄漏恒等式）**——最便宜，**先做这条**。把某个遮挡体从 BLAS 里拿掉，
    在"附件说这里没影响"的像素上，两张交付图必须**逐位相同**。它不需要任何闭式、不需要基线图像，
-   且顺带证明"该附件是交付差的唯一来源"（skill `rgl-verify` §时域/噪声类判据的设计前置）。
+   且顺带证明"该附件是交付差的唯一来源"（skill `kdx-verify` §时域/噪声类判据的设计前置）。
    阳性锚点 = 故意让 GI 读一张别的历史面，本条必须红。
 2. **能量守恒闭式**——合成场景（纯平地板 + 已知 albedo + 无自发光 + 静态 + 无阴影），单弹射下
    某点该收到多少间接光是可解析的（面对面 = 已知立体角积分）。这是 `just analytic` 那条"独立第二
@@ -491,7 +491,7 @@ BLAS-TLAS 生命周期 / 命中着色 / 缓存契约四层全活）。路径追�
   与 coordinate_rebase 批 1 同节奏。
 
 > **形式 3 暂缓（2026-11-06 用户拍板）**：触发条件**不是“有夜景资产”**，而是**动态脚本**。
-> 工程里有一套**用户自备**的夜景天空盒（`build/rgl/skybox/nightSky/`，不是 Bistro 包内资产；
+> 工程里有一套**用户自备**的夜景天空盒（`build/kdx/skybox/nightSky/`，不是 Bistro 包内资产；
 > BistroExterior 的官方夜景配方是关掉方向光与环境贴图、只靠自发光），但引擎目前**没有**天空盒
 > 渐变功能，也**没有**脚本层；20 秒天空过渡本来应由脚本驱动——在引擎里硬编码一个 20s 定时器
 > = 把产品节奏写进引擎，不优雅。所以形式 3 的开工条件 = **脚本插拔模块能驱动环境/光照变化**
@@ -722,7 +722,7 @@ L0 用**每簇 8bit 局部索引 + 一张 remap 表**——这正是簇化省显
 
 🟢 **根因与「该改哪里」（2026-10-27 调研，下面三个代码位置主 agent 逐个 grep 核实过）**：根因在 **glTF 资产本身**
 （不是打包器也不是引擎的 bug）⟹ **"打包期把镜像修正"是错的**（那等于改外观，会动光栅交付图）。
-该改的地方 = RT 命中处调用**同一个** `rgl/shaders/normalmap.slang:54` 的 `applyNormalMapTBN`，
+该改的地方 = RT 命中处调用**同一个** `kdx/shaders/normalmap.slang:54` 的 `applyNormalMapTBN`，
 手性直接从顶点 `tangent.w` 读（`normalmap.slang:37`：w 由 loader 逐三角形按 UV Jacobian 推）。
 ⚠ 这件事改的是**共享 .slang**，不在打包器——去索引路（路 A）根本不经过 packer。
 另订正一处口径漂移：**82% 是逐三角形口径**，旧注里的 92% 是**逐 primitive** 口径（loader 注释已写清），
@@ -749,7 +749,7 @@ xyz = 烘焙切线、w = 手性；`format.h` 还专门记过一条"packer 曾把
 - **SSR 不可复用**：它靠深度天然穿过镂空处，而 RT 命中要的是"这枚三角形到底算不算挡住"，两回事。
 - **阴影侧帮不上**：阴影 frag 是空壳、**没有 alpha-test**，MASK 材质在阴影里本来就没被排除
   （既有事实，非本批引入）⟹ 没有现成的"命中即丢弃并让 query 继续走"可搬。
-- **唯一可复用的**是 `rgl/shaders/scene.slang:166` 的 `ObjectDraw::alphaDiscard` 这一行判据
+- **唯一可复用的**是 `kdx/shaders/scene.slang:166` 的 `ObjectDraw::alphaDiscard` 这一行判据
   与材质数据本身（用法见 `deferred_geometry.frag.slang:116`）。
   ⟹ ray query 里的镂空要在**命中处自己写"取 alpha → 不够则 `ignoreHit` 继续走"**，这是一件新工作，
   批 2 排期时别当成"接现成的"。

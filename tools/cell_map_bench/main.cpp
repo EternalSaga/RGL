@@ -1,6 +1,6 @@
 // cell_map_bench —— CellMap doc 序列化/解析/校验/apply 的离线测量工具（P3 读数用）。
 //
-// 每个真实资产目录 = 一个 data 目录（cell_map.lua；旧式 doc 还会带 terrain.rgl.lua），
+// 每个真实资产目录 = 一个 data 目录（cell_map.lua；旧式 doc 还会带 terrain.kdx.lua），
 // 另外固定跑两张 1500×1500 合成图：9 带平滑图与逐格交替的最坏交替图。输出 payload
 // 字节数与四步耗时（毫秒）：toLuaSource / parseCellMap / validateCellMap / applyCellMap，
 // 另附源码→CellMap 的完整入口 parseCellMapLua（Lua VM + 解析），方便估算真实装载成本。
@@ -30,7 +30,7 @@
 #include <string_view>
 #include <vector>
 
-import rlstd;
+import kdxstd;
 import vkerror;
 import lua_config;
 import mesh_cell_map;
@@ -97,8 +97,8 @@ size_t countRuns(const std::vector<uint8_t>& column) {
 
 struct Scenario {
 	std::string label;
-	RGL::CellMap map;
-	RGL::CellMapParseLimits limits = RGL::CellMapParseLimits{};
+	Knodax::CellMap map;
+	Knodax::CellMapParseLimits limits = Knodax::CellMapParseLimits{};
 	size_t diskDocBytes = 0;
 	size_t diskSidecarBytes = 0;
 	bool haveDiskBytes = false;
@@ -114,7 +114,7 @@ std::optional<Scenario> loadAssetScenario(std::string_view label,
 		std::printf("[跳过] 读不到 %s\n", docPath.string().c_str());
 		return std::nullopt;
 	}
-	auto root = RGL::parseLuaConfig(*docSource, docPath.string());
+	auto root = Knodax::parseLuaConfig(*docSource, docPath.string());
 	if (!root) {
 		std::printf("[失败] %s 不是合法 Lua: %s\n", docPath.string().c_str(),
 			root.error().c_str());
@@ -124,7 +124,7 @@ std::optional<Scenario> loadAssetScenario(std::string_view label,
 	sc.label = std::string{label};
 	sc.diskDocBytes = docSource->size();
 	sc.haveDiskBytes = true;
-	const auto terrainSource = RGL::readTerrainSource(*root);
+	const auto terrainSource = Knodax::readTerrainSource(*root);
 	if (!terrainSource) {
 		std::printf("[失败] %s terrain_source 读取失败: %s\n", docPath.string().c_str(),
 			terrainSource.error().message.c_str());
@@ -139,19 +139,19 @@ std::optional<Scenario> loadAssetScenario(std::string_view label,
 			return std::nullopt;
 		}
 		sc.diskSidecarBytes = sidecarSource->size();
-		auto sidecarRoot = RGL::parseLuaConfig(*sidecarSource, sidecarPath.string());
+		auto sidecarRoot = Knodax::parseLuaConfig(*sidecarSource, sidecarPath.string());
 		if (!sidecarRoot) {
 			std::printf("[失败] %s 不是合法 Lua: %s\n", sidecarPath.string().c_str(),
 				sidecarRoot.error().c_str());
 			return std::nullopt;
 		}
-		auto sidecar = RGL::parseTerrainSidecar(*sidecarRoot);
+		auto sidecar = Knodax::parseTerrainSidecar(*sidecarRoot);
 		if (!sidecar) {
 			std::printf("[失败] %s 不是合法 sidecar: %s\n", sidecarPath.string().c_str(),
 				sidecar.error().message.c_str());
 			return std::nullopt;
 		}
-		auto merged = RGL::mergeTerrainDoc(*root, *sidecar);
+		auto merged = Knodax::mergeTerrainDoc(*root, *sidecar);
 		if (!merged) {
 			std::printf("[失败] %s 与 sidecar 合并失败: %s\n", docPath.string().c_str(),
 				merged.error().message.c_str());
@@ -159,7 +159,7 @@ std::optional<Scenario> loadAssetScenario(std::string_view label,
 		}
 		sc.map = std::move(*merged);
 	} else {
-		auto parsed = RGL::parseCellMap(*root);
+		auto parsed = Knodax::parseCellMap(*root);
 		if (!parsed) {
 			std::printf("[失败] %s 解析失败: %s\n", docPath.string().c_str(),
 				parsed.error().message.c_str());
@@ -170,56 +170,56 @@ std::optional<Scenario> loadAssetScenario(std::string_view label,
 	return sc;
 }
 
-RGL::CellMap syntheticSmooth1500() {
-	RGL::CellMap map = RGL::makeCellMap(1500, 1500);
+Knodax::CellMap syntheticSmooth1500() {
+	Knodax::CellMap map = Knodax::makeCellMap(1500, 1500);
 	for (uint32_t z = 0; z < 1500; ++z) {
 		const uint8_t band = static_cast<uint8_t>(z * 9 / 1500);
 		for (uint32_t x = 0; x < 1500; ++x)
 			map.level[map.index(x, z)] = band;
 	}
-	map.flags.assign(map.cellCount(), RGL::cell_flags::Walkable);
+	map.flags.assign(map.cellCount(), Knodax::cell_flags::Walkable);
 	map.terrain.assign(map.cellCount(), 3);
-	RGL::Placement p;
+	Knodax::Placement p;
 	p.id = 1;
 	p.cellX = 0;
 	p.cellZ = 0;
 	p.width = 2;
 	p.depth = 2;
 	map.placements.push_back(p);
-	RGL::CellLink link;
+	Knodax::CellLink link;
 	link.fromCell = 0;
 	link.toCell = 1;
-	link.kind = RGL::LinkKind::Ramp;
+	link.kind = Knodax::LinkKind::Ramp;
 	map.links.push_back(link);
-	(void)RGL::rebuildPlacementColumn(map);
+	(void)Knodax::rebuildPlacementColumn(map);
 	return map;
 }
 
-RGL::CellMap syntheticWorstAlternating1500() {
-	RGL::CellMap map = RGL::makeCellMap(1500, 1500);
+Knodax::CellMap syntheticWorstAlternating1500() {
+	Knodax::CellMap map = Knodax::makeCellMap(1500, 1500);
 	for (uint32_t z = 0; z < 1500; ++z)
 		for (uint32_t x = 0; x < 1500; ++x)
 			map.level[map.index(x, z)] = static_cast<uint8_t>((x + z) & 1u);
-	map.flags.assign(map.cellCount(), RGL::cell_flags::Walkable);
+	map.flags.assign(map.cellCount(), Knodax::cell_flags::Walkable);
 	map.terrain.assign(map.cellCount(), 0);
 	return map;
 }
 
 void runScenario(Scenario&& sc) {
-	auto canonical = RGL::toLuaSource(sc.map);
+	auto canonical = Knodax::toLuaSource(sc.map);
 	if (!canonical) {
 		std::printf("[失败] %s 序列化失败: %s\n", sc.label.c_str(),
 			canonical.error().message.c_str());
 		std::exit(1);
 	}
 	const std::string& text = *canonical;
-	auto root = RGL::parseCellMapLuaRoot(text, sc.label, sc.limits);
+	auto root = Knodax::parseCellMapLuaRoot(text, sc.label, sc.limits);
 	if (!root) {
 		std::printf("[失败] %s 规范化文本解析根表失败: %s\n", sc.label.c_str(),
 			root.error().message.c_str());
 		std::exit(1);
 	}
-	auto check = RGL::parseCellMapWithLimits(*root, sc.limits);
+	auto check = Knodax::parseCellMapWithLimits(*root, sc.limits);
 	if (!check) {
 		std::printf("[失败] %s 规范化文本解析失败: %s\n", sc.label.c_str(),
 			check.error().message.c_str());
@@ -236,20 +236,20 @@ void runScenario(Scenario&& sc) {
 	for (const auto& p : sc.map.placements)
 		++required[p.asset];
 	entt::registry rg;
-	std::vector<RGL::PlacementAssetInfo> infos;
+	std::vector<Knodax::PlacementAssetInfo> infos;
 	for (const auto& [asset, count] : required) {
-		RGL::PlacementAssetInfo info;
+		Knodax::PlacementAssetInfo info;
 		info.asset = asset;
 		infos.push_back(info);
 		for (uint32_t slot = 0; slot < count; ++slot) {
 			const entt::entity e = rg.create();
-			rg.emplace<RGL::MeshRef>(e, RGL::MeshRef{.asset = asset, .objectSlot = slot});
-			auto& tf = rg.emplace<RGL::Transform>(e);
+			rg.emplace<Knodax::MeshRef>(e, Knodax::MeshRef{.asset = asset, .objectSlot = slot});
+			auto& tf = rg.emplace<Knodax::Transform>(e);
 			tf.absolute = glm::dmat4{1.0};
 			tf.local = glm::mat4{1.0f};
 		}
 	}
-	auto runtime = RGL::buildCellMapRuntime(rg, sc.map, infos);
+	auto runtime = Knodax::buildCellMapRuntime(rg, sc.map, infos);
 	if (!runtime) {
 		std::printf("[失败] %s apply 夹具建池失败: %s\n", sc.label.c_str(),
 			runtime.error().c_str());
@@ -257,24 +257,24 @@ void runScenario(Scenario&& sc) {
 	}
 
 	const Timing toLua = measure("toLuaSource", [&] {
-		auto result = RGL::toLuaSource(sc.map);
+		auto result = Knodax::toLuaSource(sc.map);
 		return result.has_value();
 	});
 	const Timing parseRoot = measure("parseCellMap", [&] {
-		auto result = RGL::parseCellMapWithLimits(*root, sc.limits);
+		auto result = Knodax::parseCellMapWithLimits(*root, sc.limits);
 		return result.has_value();
 	});
 	const Timing parseLua = measure("parseCellMapLua", [&] {
-		auto result = RGL::parseCellMapLua(text, sc.label, sc.limits);
+		auto result = Knodax::parseCellMapLua(text, sc.label, sc.limits);
 		return result.has_value();
 	});
 	const Timing validate = measure("validateCellMap", [&] {
-		auto result = RGL::validateCellMap(sc.map);
+		auto result = Knodax::validateCellMap(sc.map);
 		return result.has_value();
 	});
 	const Timing apply = measure("applyCellMap", [&] {
-		std::vector<RGL::PlacementBinding> bindings;
-		auto result = RGL::applyCellMap(rg, sc.map, *runtime, infos, &bindings);
+		std::vector<Knodax::PlacementBinding> bindings;
+		auto result = Knodax::applyCellMap(rg, sc.map, *runtime, infos, &bindings);
 		return result.ok;
 	});
 
@@ -343,10 +343,10 @@ int main(int argc, char** argv) {
 	worst.limits.maxInstructions = 1'000'000'000;
 	worst.limits.maxMemoryBytes = 4u * 1024u * 1024u * 1024u;
 	{
-		auto canonical = RGL::toLuaSource(worst.map);
+		auto canonical = Knodax::toLuaSource(worst.map);
 		if (canonical) {
 			// 额外报告默认上限会先在哪一步拒绝这份最坏图（保护行为本身也是读数）。
-			auto rejected = RGL::parseCellMapLua(*canonical, "worst-default");
+			auto rejected = Knodax::parseCellMapLua(*canonical, "worst-default");
 			std::printf("\n[最坏交替图] 默认上限解析%s%s\n",
 				rejected ? "意外通过" : "拒绝: ",
 				rejected ? "" : rejected.error().message.c_str());

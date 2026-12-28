@@ -14,7 +14,7 @@
 #include <cstring>  // memcpy（UV 记录逐字段解码）
 #include <numbers>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 逐格**统计界**的系数（主 agent 裁决：聚合 RMS 会把单格灾难稀释掉，必须再有一张逐格网）。
@@ -466,4 +466,4 @@ std::vector<Verdict> runInjections(const GridCtx& c)
     }
     return out;
 }
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

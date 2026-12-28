@@ -8,7 +8,7 @@ module;
 /**
  * test_animation_eval —— 骨骼动画 B 批前置：动画求值纯函数的机器判据。
  *
- * 被测 = rgl/base/animation.cppm（restPose / wrapTime / applyClip / composeJointPalette）。
+ * 被测 = kdx/base/animation.cppm（restPose / wrapTime / applyClip / composeJointPalette）。
  * 全部输入 = 合成骨架 + 合成 clip（不依赖 Fox / GLB / tinygltf）；期望值来自**闭式解**
  * （手写的 rotZ / translate 矩阵与四元数三角值），不抄被测实现。
  *
@@ -28,15 +28,15 @@ module;
  *     mat4_cast 放成"列长≠1"的缩放矩阵（列长偏 0.216、m00=0.75）。用例钉有限性、
  *     旋转块单位正交与 45° 闭式，两种失效形态都抓得住。
  *
- * 变异必须显式建 rgl_tests 目标（tests/ 是 EXCLUDE_FROM_ALL），取构建 RC 后再读输出。
+ * 变异必须显式建 kdx_tests 目标（tests/ 是 EXCLUDE_FROM_ALL），取构建 RC 后再读输出。
  */
 export module test_animation_eval;
 
-import rlstd;
+import kdxstd;
 import test_support;
 import animation;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 constexpr float kEps = 1e-6f;
@@ -521,4 +521,4 @@ TEST_CASE("C1 skinPositions: 非蒙皮空输入 / 平行数组长度不符 = 空
 }
 
 }  // TEST_SUITE("animation_eval")
-}  // namespace RGL
+}  // namespace Knodax

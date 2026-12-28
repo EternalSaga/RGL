@@ -6,7 +6,7 @@
 #include <filesystem>
 #include <stdexcept>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
@@ -66,4 +66,4 @@ void copyDeliveryConfig(const std::string& outDir, const ProfileOpts& o)
         throw std::runtime_error("交付配置目录里没有 .lua/.json: " + o.deliveryConfigDir);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

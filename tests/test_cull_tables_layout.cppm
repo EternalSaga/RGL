@@ -12,7 +12,7 @@ module;
  *
  * ## 被测对象与它买的东西
  *
- * 被测 = `rgl/generated/cull_tables_types_generated.cppm`（`cull_tables.slang` 经反射管线的产物）。
+ * 被测 = `kdx/generated/cull_tables_types_generated.cppm`（`cull_tables.slang` 经反射管线的产物）。
  * 迁移前这份布局有三份拼写：C++ 侧 `gpu_cull.cppm::CullEntry` + `kCullSequenceStride` +
  * `kCullSeq*` 四常量，`cull.comp.slang` 的 `kEntryStride = 60u` / `+108u` 字面量，
  * `stream_fanout.comp.slang` 的 `kSequenceStride = 120u` / `8u..120u` 拷贝段。三条
@@ -43,24 +43,24 @@ module;
  *      `offsetof(meshCmdX) == 108` 与「meshCmd 恰好收尾于 stride 末端」两条同时红。
  *   ④ **把某枚类型从 schema 提取清单里删掉** → 生成物少一个 struct ⟹ 「总数锚」红（3 → 2）。
  *   ⑤ **把 `drawArgs` 改成嵌套 `DrawArgs`**（给同一布局造第二个真相源）→ 「反向用例」红，
- *      且实测更早就编不过（两个模块导出同名 `RGL::DrawArgs`，先例 = test_compute_push_layout ③）。
+ *      且实测更早就编不过（两个模块导出同名 `Knodax::DrawArgs`，先例 = test_compute_push_layout ③）。
  *   ⑥ **中心从三个 float 退回 `float3`** → 本文件**不红**（scalar layout 下同宽），这是**故意**的：
  *      三个 float 买的是"掉 flag 时 schema 交叉校验会红"，不是"布局不同"。别把它当本文件的判据。
  */
 export module test_cull_tables_layout;
 
-import rlstd;
+import kdxstd;
 import cull_tables_types_generated;
 import material_types_generated;  // DrawArgs（序列 @8 槽区的真身，4B = 仅 objectIndex）
 
-namespace RGL {
+namespace Knodax {
 
 namespace {
 
 /// 读生成物文本。失败返回空串——调用方**必须**先 REQUIRE 它非空再判内容：把"读不到"与
 /// "内容里没有"混成同一个结果，反向用例就恒真（假绿）。
 std::string readProduct() {
-	std::ifstream in(RGL_CULL_TABLES_CPPM);
+	std::ifstream in(KDX_CULL_TABLES_CPPM);
 	if (!in.is_open())
 		return {};
 	std::ostringstream ss;
@@ -157,7 +157,7 @@ TEST_CASE("CullCount：8B，@4 = DGC sequenceCountAddress 与 countTotalAddress(
 TEST_CASE("数量锚点：生成物里恰好 3 个 struct（提取清单少一枚都红）") {
 	// 🔴 先钉"读到了真文件"，再钉总数——空文本上的 count==3 是假绿。
 	const std::string text = readProduct();
-	INFO("path = " << RGL_CULL_TABLES_CPPM);
+	INFO("path = " << KDX_CULL_TABLES_CPPM);
 	REQUIRE(!text.empty());
 	// 3 = cull_tables_schema.lua 的 vertexLayouts 条目数。变异红线 ④：少一枚 → 2 → 红。
 	CHECK(countOccurrences(text, "export struct ") == 3);
@@ -167,10 +167,10 @@ TEST_CASE("数量锚点：生成物里恰好 3 个 struct（提取清单少一�
 }
 
 TEST_CASE("反向用例：生成物里没有第二个 DrawArgs（序列 @8 的退化是定案，不是省事）") {
-	// 序列 @8 的真身是 material_types_generated 的 `RGL::DrawArgs`。把它当**嵌套契约**列进
+	// 序列 @8 的真身是 material_types_generated 的 `Knodax::DrawArgs`。把它当**嵌套契约**列进
 	// cull_tables_schema.lua 的 vertexLayouts ⟹ 本生成物再导出一份同名 struct（schema 的嵌套
 	// 合法判据就是"出现在本表 vertexLayouts 名单里"，见 schema_loader.cppm::vertexAttrCppType）。
-	// 两个模块导出同名 RGL::DrawArgs = 同一布局两个真相源，先例判罚见文件头变异红线 ⑤。
+	// 两个模块导出同名 Knodax::DrawArgs = 同一布局两个真相源，先例判罚见文件头变异红线 ⑤。
 	const std::string text = readProduct();
 	REQUIRE(!text.empty());
 	// 反向用例的输入形态必须**能**违反这条契约：先证明这份文本确实是那份生成物（里面有别的
@@ -180,4 +180,4 @@ TEST_CASE("反向用例：生成物里没有第二个 DrawArgs（序列 @8 的�
 	CHECK(text.find("DrawArgs") == std::string::npos);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -65,22 +65,22 @@ module;
  */
 export module test_rtgi_sky_nee_estimator;
 
-import rlstd;
+import kdxstd;
 import rtgi_bake;  // 被测：skyCellCentroid（其余判据打的是估计量本身）
 import test_support;  // Lcg（固定种子采样器，本文件的确定性来源）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 constexpr double kPiD = 3.14159265358979323846;
 
 using Tri = std::array<glm::vec3, 3>;
 
-using testing::Lcg;  // test_support 的固定种子采样器住在 RGL::testing
+using testing::Lcg;  // test_support 的固定种子采样器住在 Knodax::testing
 
 /**
  * 由三顶点造一格契约 struct：`p_k = v_k × v_{k+1}`。
- * 🔴 规格的唯一出处 = `rgl/shaders/rtgi_probe_grid.slang` 的建表侧。`test_rtgi_sky_nee.cppm`
+ * 🔴 规格的唯一出处 = `kdx/shaders/rtgi_probe_grid.slang` 的建表侧。`test_rtgi_sky_nee.cppm`
  * 里有一个同形 helper，那是**各自对着这份规格**写的第二实现（分界见文件头），不是从这里抄的。
  */
 RtgiSkyCell cellFromVertices(const glm::vec3& v0, const glm::vec3& v1, const glm::vec3& v2,
@@ -347,4 +347,4 @@ TEST_CASE("π 契约：漏掉 toRadiance 会让均值多出闭式的 L_A·(π−
 
 }
 
-}  // namespace RGL
+}  // namespace Knodax

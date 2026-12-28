@@ -10,7 +10,7 @@
 #include <stdexcept>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 第一遍：**差分集合**（|Δ| > minDelta）与三个计数。集合的构造口径（严格 >、方向按符号）
@@ -144,4 +144,4 @@ DiffStructStat diffStructStat(const cv::Mat& lumaA, const cv::Mat& lumaB,
     return st;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

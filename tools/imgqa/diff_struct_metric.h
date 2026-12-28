@@ -30,7 +30,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// A−B 的结构差分统计。luma 均为**线性域** Rec.709（`prepareLinear` 的 luma；比较域单点，
 /// 文件头硬约束第 2 条）。分位数只在差分集合（|Δ| > minDelta）上算。
@@ -72,4 +72,4 @@ struct DiffStructStat {
 /// p90/p10，p10 = 0 → +inf（不崩、不把「无定义」写成 0）。见文件头防御分支说明。
 [[nodiscard]] double diffStructRatio(double p90, double p10);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

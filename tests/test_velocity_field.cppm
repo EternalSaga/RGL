@@ -6,7 +6,7 @@ module;
 #include <numbers>
 
 /**
- * test_velocity_field —— 批 14.4 逐像素速度场的纯函数层（rgl/velocity_field.cppm，rlbase）
+ * test_velocity_field —— 批 14.4 逐像素速度场的纯函数层（kdx/velocity_field.cppm，kdxbase）
  *
  * 被测 = `pixelVelocity`（uv + depth + 两帧矩阵 → 像素位移）与它的两个构件
  * `worldFromUvDepth` / `uvFromWorld`。
@@ -61,13 +61,13 @@ module;
  */
 export module test_velocity_field;
 
-import rlstd;
+import kdxstd;
 import velocity_field;
 import taa_jitter;  // applyProjectionJitter（jitter 配对用例造"抖动后矩阵"）
 import coordinate_rebase;  // 批 4 第一刀：motionWithOriginShift（生产侧 sceneMotion 的算式）
 import test_support;       // 批 4 第一刀：expectNear（绝对+相对双容差，浮点地板与信号分档）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 constexpr float kFovY = 0.9f;      // rad（任意非特殊值，避免 45° 让 f 变成 √2 之类的巧合）
@@ -502,7 +502,7 @@ TEST_CASE("🔴 批 4 镜像同步：静止相机 + 静止场景 + **移动原�
 	// 生产同形：taaSystem 喂给 scene data 的就是 motionWithOriginShift 的产物
 	fr.sceneMotion = motionWithOriginShift(glm::mat4{1.0f}, originPrev, originCur);  // = T(ΔO)
 	fr.extent = kExtent;
-	// 前提守卫（阳性锚点，rgl-test-discipline §锚点回读）：两帧的 view 矩阵**确实不同台**
+	// 前提守卫（阳性锚点，kdx-test-discipline §锚点回读）：两帧的 view 矩阵**确实不同台**
 	// ——它们差 −ΔO。若两帧 view 相同，「速度恒 0」就是空判据（什么都没测到）。
 	CHECK(glm::length(glm::vec3(cur.view()[3]) - glm::vec3(prev.view()[3])) > 0.5f);
 
@@ -536,7 +536,7 @@ TEST_CASE("🔴 批 4 镜像同步：静止相机 + 静止场景 + **移动原�
 	}
 	CHECK(checked == 80);   // 空转守卫
 	CHECK(naiveBad == 80);  // 每一个采样点都被错法判成「在动」（没有一个漏网）
-	// 三条互相成就的断言（rgl-test-discipline：容差必须远小于信号，且信号本身要可观测）：
+	// 三条互相成就的断言（kdx-test-discipline：容差必须远小于信号，且信号本身要可观测）：
 	//  ① 正解残差落在亚像素内 —— 否则「静止」在屏幕上其实还在动；
 	//  ② 错法是几十像素级的假运动 —— 否则「正解很小」可能只是整条链路恒 0；
 	//  ③ 两者差出 ≥ 3 个数量级 —— 判据取**比值**，不手调一个会被谈崩的噪声常数。
@@ -622,7 +622,7 @@ TEST_CASE("批 4 镜像同步：移动原点 + 在自旋的场景 ⟹ 速度对�
 
 // ── D 批（债-35 ②）逐物体运动矢量：闭式 oracle `objectPointVelocityPx` ──
 //
-// 变异红线（本文件写完当场验红，参考 rgl-test-discipline）：
+// 变异红线（本文件写完当场验红，参考 kdx-test-discipline）：
 //   · prevModel 漏快照（改成用 curModel）           → 「物体移动」用例红
 //   · prevModel 再乘一次 sceneMotion（ΔO 算两遍）   → 「移动原点 + 静止物体」用例红
 //   · 输出改为 cur − prev（符号反）                  → 「物体移动」用例红
@@ -742,4 +742,4 @@ TEST_CASE("🔴 D 闭式 oracle：移动原点 + 静止物体 ⟹ 速度恒 0（
 	CHECK(glm::length(*w1) / glm::length(*w2) == doctest::Approx(1.0).epsilon(0.3));
 }
 
-}  // namespace RGL
+}  // namespace Knodax

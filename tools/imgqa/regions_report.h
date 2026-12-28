@@ -21,7 +21,7 @@
 #include "material_attribution.h"  // GlbPrim（审计要逐条材质名）
 #include "region_labels.h"         // Labeling / RegionLegend / RegionRule
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 区域清单表（**按像素降序**打；JSON 图例按 id 升序，两者不冲突）：
 /// 区域 | 像素 | 占屏比 | bbox | 材质数，尾部固定补「other 的 top 材质」「无规则材质条数」
@@ -33,4 +33,4 @@ void printRegionTable(const Labeling& lab, const std::string& tag, const std::st
 void auditRulesAgainstGlb(const std::vector<RegionRule>& rules, const std::vector<GlbPrim>& prims,
     const std::string& rulesPath);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

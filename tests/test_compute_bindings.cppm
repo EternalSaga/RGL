@@ -8,7 +8,7 @@ module;
 #include <string_view>
 #include <vector>
 
-// compute binding 接口表（rgl/generated/compute_bindings_generated.cppm）与它的查表/解析
+// compute binding 接口表（kdx/generated/compute_bindings_generated.cppm）与它的查表/解析
 // 机制（shader.cppm 的 resolveComputeBinding / computeShaderKey / resolveComputeBindings）
 // 的回归。产物只读，本文件只在测试侧建立断言。
 //
@@ -22,7 +22,7 @@ module;
 //
 // 现在调用点写名字，号查构建期接口表。本文件钉的是这张表的**内容**与解析的**判据**：
 // 表只说"shader 里是这样"，不说"shader 里**该**是那样"——期望值出处 = 下面逐条注明的
-// shader 源码行（逐条打开 `rgl/shaders/*.comp.slang` 读 `[[vk::binding(N)]]` 实参），
+// shader 源码行（逐条打开 `kdx/shaders/*.comp.slang` 读 `[[vk::binding(N)]]` 实参），
 // **不抄生成物、不抄记忆**。若反射管线本身坏了（判别子捞进 push constant、漏一枚 shader、
 // 排序漂了），生成物会忠实地跟着坏，而本文件红。
 //
@@ -35,8 +35,8 @@ module;
 //   ② **改 shader 的 binding 号并重新 reflect**：同上改 3→7 → 接口表跟着变 → 本文件
 //      「八个调用点」用例**必须红**（`primed` 期望 3 实得 7）。同一条覆盖"改名"：改名后
 //      表里查不到那个名字，`REQUIRE(got.has_value())` 红。
-//   ③ **把某枚 shader 从管线名单里摘掉**（cmake/RglReflection.cmake 的
-//      rgl_reflect_compute_access 参数表少一行）→ 「覆盖锚点」用例**必须红**（29 → 28）。
+//   ③ **把某枚 shader 从管线名单里摘掉**（cmake/KdxReflection.cmake 的
+//      kdx_reflect_compute_access 参数表少一行）→ 「覆盖锚点」用例**必须红**（29 → 28）。
 //      产品侧同时红：构造那枚 shader object 时抛"shader 不在接口表里"（表是承重的，不是装饰）。
 //   ④ **把判别子写错**（比如不再按 descriptor-table-slot 过滤，push 也收进来）→
 //      「覆盖锚点」里的**逐枚条数**断言红（每枚都多一条 push）。同一条也覆盖"过滤过宽把
@@ -56,11 +56,11 @@ module;
 
 export module test_compute_bindings;
 
-import rlstd;
+import kdxstd;
 import compute_bindings_generated;
 import shader;  // resolveComputeBinding / computeShaderKey / resolveComputeBindings（纯函数）
 
-namespace RGL {
+namespace Knodax {
 
 namespace {
 
@@ -84,7 +84,7 @@ std::string throwMessage(
 }  // namespace
 
 TEST_CASE("阳性锚点：izb_create 的 head/nodes/depthTex（期望值 = shader 源码逐行）") {
-	// 出处 = rgl/shaders/izb_create.comp.slang:30-32：
+	// 出处 = kdx/shaders/izb_create.comp.slang:30-32：
 	//   [[vk::binding(0)]] RWByteAddressBuffer head;
 	//   [[vk::binding(1)]] RWByteAddressBuffer nodes;
 	//   [[vk::binding(2)]] Texture2D<float>   depthTex;
@@ -505,7 +505,7 @@ TEST_CASE("rtgi_denoise_pack / rtgi_denoise_temporal 的绑定面：23 键 / 15 
 }
 
 TEST_CASE("A3d-1 material_debug 的绑定面：6 条实资源（号/方向）+ scene 声明面可查") {
-	// 期望值出处 = rgl/shaders/material_debug.comp.slang：
+	// 期望值出处 = kdx/shaders/material_debug.comp.slang：
 	//   g_albedo(0)/g_metalrough(1)/g_position(2)/g_depth(3) 只读，g_materialDebug(4) RW，
 	//   material_surface 的 g_materialSurfaceExtTable(54) 只读。
 	const auto b = computeBindings("material_debug.comp.slang");
@@ -538,8 +538,8 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 35 枚 shader，逐枚�
 	const auto shaders = computeShaderNames();
 	// 🔴 先断非空再遍历：空集合上的 for 断言恒真（假绿）。这条同时是"管线整条没跑"的探针。
 	REQUIRE_FALSE(shaders.empty());
-	// 覆盖锚点：35 = 当前 compute-access 管线名单长度（cmake/RglReflection.cmake 的
-	// rgl_reflect_compute_access 参数；**名单本身是真相源**，这里的数只是它的读数：
+	// 覆盖锚点：35 = 当前 compute-access 管线名单长度（cmake/KdxReflection.cmake 的
+	// kdx_reflect_compute_access 参数；**名单本身是真相源**，这里的数只是它的读数：
 	// 2026-12-08 legacy RTGI 生产段退役后从 29 减少 4 枚（rtgi_trace / rtgi_temporal /
 	// rtgi_skynee / rtgi_history_fix），G1 加 bloom 三枚（bloom_prefilter / bloom_blur /
 	// bloom_apply），之后又陆续加入 rtgi_emissive_probe / rtgi_upsample / rtgi_surface_probe /
@@ -712,7 +712,7 @@ TEST_CASE("restir_resolve 的绑定面：22 条真资源 + scene 声明的 Const
 
 TEST_CASE("restir_init 的绑定面：体场 rtgiGrid0..8 (36..44) 只读 + rtgiGridSampler(45) 进表") {
 	// W-C3b：restir_init import rtgi_volume_field，命中面环境改读烘焙体场 F_k。
-	// 期望值出处 = rgl/shaders/rtgi_volume_field.slang 的 `[[vk::binding(36..45)]]` 声明
+	// 期望值出处 = kdx/shaders/rtgi_volume_field.slang 的 `[[vk::binding(36..45)]]` 声明
 	// （逐条打开 shader 读实参，不抄生成物）。9 枚 Texture3D 是只读；sampler 是 none（两个方向 false）。
 	// 表里另有 64..72（同模块声明的自发光场）：本 pass 不调用 → SPIR-V DCE → 产品映射不烘，
 	// 但反射表是**声明面**（同 `import scene` 的 28..32 先例），所以总数 = 旧 28 + 19。
@@ -740,7 +740,7 @@ TEST_CASE("restir_init 的绑定面：体场 rtgiGrid0..8 (36..44) 只读 + rtgi
 
 TEST_CASE("rtgi_probe_grid 的湿面参数 binding：g_wet 在 17、只读 StructuredBuffer") {
 	// A3c 收尾：烘焙命中面湿面调制参数快照（`RtgiProbeGridWet`，schema 生成物 48B）。
-	// 期望值出处 = rgl/shaders/rtgi_hit_path.slang 的 `[[vk::binding(17)]]` 声明（C2c-1 随
+	// 期望值出处 = kdx/shaders/rtgi_hit_path.slang 的 `[[vk::binding(17)]]` 声明（C2c-1 随
 	// 共享命中路径搬出；`rtgi_probe_grid.comp.slang` import 它带入同一张绑定表）。
 	// 为什么不进 push：`RtgiProbeGridPush` 现 124B（Vulkan 最小上限 128B，test_compute_push_layout 钉）。
 	CHECK(resolveComputeBinding("rtgi_probe_grid.comp.slang", "g_wet") == 17u);
@@ -795,7 +795,7 @@ TEST_CASE("compute sampler 槽解析：water 的 envSamplerL → binding 5，错
 TEST_CASE("computeShaderKey：spvPath → 接口表键（basename + .spv 换 .slang）") {
 	CHECK(computeShaderKey("generated_shaders/izb_create.comp.spv") == "izb_create.comp.slang");
 	CHECK(computeShaderKey("izb_prime.comp.spv") == "izb_prime.comp.slang");
-	CHECK(computeShaderKey("build/rgl/generated_shaders/cull.comp.spv") == "cull.comp.slang");
+	CHECK(computeShaderKey("build/kdx/generated_shaders/cull.comp.spv") == "cull.comp.slang");
 	// 不以 .spv 结尾时**不猜**：照拼，键查不到 → 调用方抛"不在表里"并原样点名（可归因）
 	CHECK(computeShaderKey("weird.spv.txt") == "weird.spv.txt.slang");
 }
@@ -854,10 +854,10 @@ TEST_CASE("三类报错各自可归因（resolveComputeBindings 无设备可测�
 //
 // ## 背景（一句话）
 // `rtgi_atrous` / `rtgi_upsample` 各有**两枚 SPV**（同一份 `.slang`，2026-11-22 起由
-// `rgl_shader_specialize` 的 `-specialize <策略类型>` 出，产物名沿用旧宏名后缀 =
-// `_RGL_NORMAL_ROUGH_OFF` 的那枚 = 门关 / legacy 两枚逐位截图锚吃的产物）。节点体按
+// `kdx_shader_specialize` 的 `-specialize <策略类型>` 出，产物名沿用旧宏名后缀 =
+// `_KDX_NORMAL_ROUGH_OFF` 的那枚 = 门关 / legacy 两枚逐位截图锚吃的产物）。节点体按
 // `splitTail` 选一枚。为什么不能用运行时门（第一版的形态，实测漏出 38 / 43 个 1-LSB 像素）→
-// `rgl/shaders/rtgi_atrous_kernel.slang` 文件头「为什么必须按臂出两份编译产物」。
+// `kdx/shaders/rtgi_atrous_kernel.slang` 文件头「为什么必须按臂出两份编译产物」。
 //
 // ## 本文件测哪三面（都不碰设备 ⟹ `just test` 里跑）
 //  ① **键**：变体名必须落回主源的表项（否则启动即抛"shader 不在接口表里"）。
@@ -868,7 +868,7 @@ TEST_CASE("三类报错各自可归因（resolveComputeBindings 无设备可测�
 //     VVL 在启动时炸，比表侧断言更近）。
 //  ③ **产物面**：两枚产物的**声明集**（必须相同 = 接口不随臂变，泛型的前提）与**除法数**
 //     关系（OFF 少一枚 = σ 仍是编译期常量）。这一组读的是 `just build` 的产物
-//     （`RGL_ENGINE_SHADER_DIR`），所以缺文件 = **FAIL 不 SKIP**（跳过会被读成"产物对过账"）。
+//     （`KDX_ENGINE_SHADER_DIR`），所以缺文件 = **FAIL 不 SKIP**（跳过会被读成"产物对过账"）。
 //
 // ## 🔴 变异红线声明（哪个变异让我红）
 //   · 节点体选路写死交付枚 → ③ 的存在性 REQUIRE 不红，红的是截图锚 + `test_restir_gi`
@@ -877,7 +877,7 @@ TEST_CASE("三类报错各自可归因（resolveComputeBindings 无设备可测�
 //     （OFF 的 OpFDiv 从 3 变 4，与交付枚相等）。这是本组用例的主要靶。
 //   · 交付臂的 `g_metalrough` 声明改名/挪号 → ①②与上面「rtgi_atrous 的 binding 名→号」一起红。
 //   · 两臂声明面重新分叉（把 OFF 臂的 `g_metalrough` 又拿掉）→ **③ 的"声明集相同"当场红**。
-//   · 拿掉 `rgl_shader_specialize` 那两行（不再产 OFF 枚）→ ③ 的存在性 REQUIRE 红（文件没了）。
+//   · 拿掉 `kdx_shader_specialize` 那两行（不再产 OFF 枚）→ ③ 的存在性 REQUIRE 红（文件没了）。
 //   · 变体后缀规则坏掉（`_<后缀>` 不再被切）→ ① 红 + 门关/legacy 两档启动即抛。
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -885,7 +885,7 @@ namespace {
 
 /**
  * 读一枚 SPV 产物（整读成 word 流）。**不**复用 `loadShaderSpv`：那条走的是**运行期相对 CWD**
- * 的路径口径（引擎在 build/rgl 下跑），本用例要的是"构建目录里那枚文件"，用测试侧的绝对路径
+ * 的路径口径（引擎在 build/kdx 下跑），本用例要的是"构建目录里那枚文件"，用测试侧的绝对路径
  * 宏拼出来最直白；复用会把"读哪份产物"这件事藏进被测机制里。
  */
 std::vector<uint32_t> readSpvWords(const std::string& path) {
@@ -940,7 +940,7 @@ uint64_t fnv1a64Bytes(const std::vector<uint32_t>& words) {
 /// OpFDiv 的 opcode = **136**。数一条指令流里的**真除法**。
 /// 🔴 号不是抄注释抄来的：2026-11-20 实测这一版判据**原本是坏的** —— 它写的是 42，而 42 =
 ///   `OpConstantFalse`（本仓产物里 0 条），于是 `countSpvFDiv` 恒 0、下面的
-///   `REQUIRE(onDiv > 0)` 直接红（跑法：`./build/tests/rgl_tests -tc="B′ 产物面*"`）。
+///   `REQUIRE(onDiv > 0)` 直接红（跑法：`./build/tests/kdx_tests -tc="B′ 产物面*"`）。
 ///   136 这个数取自 `<spirv/unified1/spirv.hpp>`（本机 /usr/include），并且**用 `spirv-dis`
 ///   对同一枚产物反查过指令名与条数**（atrous OFF 3 条 / ON 4 条、upsample OFF 5 条 / ON 6 条）。
 ///   ⚠ 判据工具自己不核数，就会把"读不出来"当成"没有"——本仓「判据工具自检」那条纪律的又一例。
@@ -956,11 +956,11 @@ int countSpvFDiv(const std::vector<uint32_t>& spv) {
 
 }  // namespace
 
-TEST_CASE("computeShaderKey 认得 rgl_shader_defined 的变体后缀（B′ 两臂共用同一份源文件表项）") {
+TEST_CASE("computeShaderKey 认得 kdx_shader_defined 的变体后缀（B′ 两臂共用同一份源文件表项）") {
 	// 正向：B′ 的两枚 OFF 产物名 → 主源键（表只按源文件建，反射那趟不带任何 -D）。
-	CHECK(computeShaderKey("generated_shaders/rtgi_atrous.comp_RGL_NORMAL_ROUGH_OFF.spv")
+	CHECK(computeShaderKey("generated_shaders/rtgi_atrous.comp_KDX_NORMAL_ROUGH_OFF.spv")
 		== "rtgi_atrous.comp.slang");
-	CHECK(computeShaderKey("build/rgl/generated_shaders/rtgi_upsample.comp_RGL_NORMAL_ROUGH_OFF.spv")
+	CHECK(computeShaderKey("build/kdx/generated_shaders/rtgi_upsample.comp_KDX_NORMAL_ROUGH_OFF.spv")
 		== "rtgi_upsample.comp.slang");
 	// 别的既有变体命名同源（light.frag 的 IZB / meshlet 的 DEBUG_OFFSET）：图形管线侧不查这张表，
 	// 但**命名约定是同一套**，规则必须一起吃下它们（否则将来谁给 compute 出变体就踩坑）。
@@ -997,7 +997,7 @@ TEST_CASE("少映射不咬：只烘本枚 SPV 声明的一个子集必须正常�
 		{"g_len", HeapSlot{7}}};
 	// 键 = OFF 变体名（走的是上一条那条规则）
 	const auto resolved = resolveComputeBindings(
-		"generated_shaders/rtgi_atrous.comp_RGL_NORMAL_ROUGH_OFF.spv", offArmAtrous);
+		"generated_shaders/rtgi_atrous.comp_KDX_NORMAL_ROUGH_OFF.spv", offArmAtrous);
 	REQUIRE(resolved.size() == 7);
 	CHECK(resolved[6].first == 6);  // g_len → 号 6（查的是表，不是手抄）
 	// 交付臂多烘一条也必须解析得到 7（同一张表、同一个名字）
@@ -1009,13 +1009,13 @@ TEST_CASE("少映射不咬：只烘本枚 SPV 声明的一个子集必须正常�
 	// 对照：烘一个表里没有的名字仍然抛（"少烘安全 / 多烘可归因"这条纪律没被放宽）
 	const std::vector<std::pair<std::string_view, HeapSlot>> bogus{
 		{"g_metalrough2", HeapSlot{9}}};
-	CHECK_FALSE(throwMessage("generated_shaders/rtgi_atrous.comp_RGL_NORMAL_ROUGH_OFF.spv", bogus)
+	CHECK_FALSE(throwMessage("generated_shaders/rtgi_atrous.comp_KDX_NORMAL_ROUGH_OFF.spv", bogus)
 		.empty());
 }
 
 TEST_CASE("B′ 产物面：两枚 SPV 的声明集与除法数关系（读 just build 的产物，无设备）") {
 	// 🔴 缺产物 = FAIL，不 SKIP（本文件其余用例不需要产物，所以这里必须自己说清楚前置）。
-	const std::string dir = RGL_ENGINE_SHADER_DIR;
+	const std::string dir = KDX_ENGINE_SHADER_DIR;
 	// 第三列 = 门关臂产物的字节指纹（Linux：slangc 2026.16 实测；Windows：Vulkan SDK
 	// 1.4.357.0 自带 slangc 2026.13.1 实测）。**字节指纹绑编译器版本**、跨版本不可比，
 	// 所以两平台各钉一份；重录口径见 `fnv1a64Bytes` 的注释。**换值的前提**：先证明新产物
@@ -1039,7 +1039,7 @@ TEST_CASE("B′ 产物面：两枚 SPV 的声明集与除法数关系（读 just
 	for (const auto& [stem, extraBinding, extraFDiv, offBytesFnv] : passes) {
 		const std::string delivery = dir + "/" + std::string{stem} + ".comp.spv";
 		const std::string offArm = dir + "/" + std::string{stem}
-			+ ".comp_RGL_NORMAL_ROUGH_OFF.spv";
+			+ ".comp_KDX_NORMAL_ROUGH_OFF.spv";
 		const auto onSpv = readSpvWords(delivery);
 		const auto offSpv = readSpvWords(offArm);
 		REQUIRE_MESSAGE(!onSpv.empty(), "读不到交付态产物 " << delivery << "（先 just build）");
@@ -1123,4 +1123,4 @@ TEST_CASE("C2c 镜面探针 shader 绑定面：共享命中模式 + raw/box/pref
 	CHECK(resolveComputeBinding("rtgi_specular_prefilter.comp.slang", "g_prefilterSampler") == 2u);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

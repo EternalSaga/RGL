@@ -7,9 +7,9 @@
 
 #include "packer.h"
 
-namespace RGL::meshpack {
+namespace Knodax::meshpack {
 
 // 跑全部自检并逐项打印 PASS/FAIL；全绿返回 true。只读 asset/prims，不改任何状态。
 bool verifyAsset(const PackedAsset& asset, const std::vector<SourcePrim>& prims, std::FILE* out);
 
-}  // namespace RGL::meshpack
+}  // namespace Knodax::meshpack

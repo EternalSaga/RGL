@@ -50,7 +50,7 @@ module;
 
 export module test_view_light_rebase;
 
-import rlstd;
+import kdxstd;
 import test_support;             // testing::Lcg / expectNear
 import camera;                   // Camera / CameraMode / cameraView / cameraForward / cameraUp
 import ecs;                      // projectionSystem（接线）/ RenderExtent
@@ -59,7 +59,7 @@ import render_list;              // fillLightData（12.3d 接缝）
 import frame_draw_list;          // FrameDrawList
 import lights_types_generated;   // GpuLight
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 using testing::Lcg;
@@ -376,4 +376,4 @@ TEST_CASE("🔴 projectionSystem 接线：view 吃**本帧刚生产的** RenderO
 	CHECK(isBitwiseZero(origin.position.value));
 }
 
-}  // namespace RGL
+}  // namespace Knodax

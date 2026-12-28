@@ -1,7 +1,7 @@
 // transparent-gi —— 透明（BLEND）段**必须消费 RTGI 探针网格**（债-181）。
 //
 // ── 这台仪器防的是哪一个真实缺陷 ────────────────────────────────────────────────
-// commit 5ce2281 让透明段与不透明段共用 `rgl/shaders/rtgi.slang` 的 `rtgiGridReady` /
+// commit 5ce2281 让透明段与不透明段共用 `kdx/shaders/rtgi.slang` 的 `rtgiGridReady` /
 // `rtgiDiffuse`（口径 = GI 可消费时**整项移除 IBL 漫反射**再加 GI），但交付场景 bistro 的
 // 132 个材质里 `BLEND = 0` ⟹ 这条行为在出厂图上**结构性不可见**。今天的唯一证据是一次性
 // A/B（把透明段临时改回旧形态，`qa/configs/blend_lit` 上门开差 20.02% 像素）——改坏了
@@ -55,7 +55,7 @@
 // 仓库里的冻结目录一个键不碰。
 //
 // ── 变异红线（哪个变异让我红）──────────────────────────────────────────────────
-//   把 `rgl/shaders/transparent.frag.slang` 临时改回旧形态（`diffuseWeight` 恒 1.0、
+//   把 `kdx/shaders/transparent.frag.slang` 临时改回旧形态（`diffuseWeight` 恒 1.0、
 //   去掉 `color += rtgiDiffuse(...)`）→ J1 红（0.4215）、J2/J3 绿（OPAQUE 对照走
 //   light.frag，不受透明段改动影响）。
 #include "imgqa.h"
@@ -76,13 +76,13 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
 
 constexpr const char* kConfigDir = "qa/configs/transparent_gi";
-constexpr const char* kProfileDir = "build/rgl/imgqa_transparent_gi_profile";
+constexpr const char* kProfileDir = "build/kdx/imgqa_transparent_gi_profile";
 constexpr const char* kShotFile = "screenshots/imgqa_transparent_gi.png";
 
 /// 冻结 runtime.lua 的采集形态必须被钉死（帧号/尺寸/RTGI 门是量具的组成部分，
@@ -117,11 +117,11 @@ void requireRuntimePinned()
         throw std::runtime_error("冻结 scene.lua 的 environment.hdr 不是 "
             "env/transparent_gi_dim.hdr——本靶依赖暗中性程序化 HDR 把 GI 天空项压小："
             + sceneLua.string());
-    const fs::path envHdr = fs::path(buildRglDir()) / "env/transparent_gi_dim.hdr";
+    const fs::path envHdr = fs::path(buildKdxDir()) / "env/transparent_gi_dim.hdr";
     if (!fs::exists(envHdr))
         throw std::runtime_error("环境 HDR 不存在: " + envHdr.string()
-            + "\n  生成：python3 tools/qa_scenes.py --out build/rgl/models --only transparent_gi"
-              "（该场景同时写 build/rgl/env/transparent_gi_dim.hdr）");
+            + "\n  生成：python3 tools/qa_scenes.py --out build/kdx/models --only transparent_gi"
+              "（该场景同时写 build/kdx/env/transparent_gi_dim.hdr）");
 }
 
 /// camera.lua ↔ manifest 的机位对账（同 blend_lit / shadow_cutout 的先例）：采样区是按
@@ -140,7 +140,7 @@ void requireCameraAgreement(const TransparentGiTarget& t)
     requireTransparentGiCameraAgreement(t.camera, actual);
 }
 
-/// 把冻结目录整份复制到 build/rgl 下（**不碰仓库里的冻结目录**）。复制的唯一理由：
+/// 把冻结目录整份复制到 build/kdx 下（**不碰仓库里的冻结目录**）。复制的唯一理由：
 /// `runEngineOnce` 要在副本上打开 RPC 采集门。出图名与帧号是 `POST /shot` 的请求字段。
 std::string stageProfile()
 {
@@ -162,7 +162,7 @@ std::string stageProfile()
 /// 出来，读图也照样成功——判据会拿上一轮的图给这一轮发绿。
 cv::Mat captureImage(const std::string& profile)
 {
-    const std::string png = buildRglDir() + "/" + kShotFile;
+    const std::string png = buildKdxDir() + "/" + kShotFile;
     std::error_code ec;
     fs::remove(png, ec);
     runEngineOnce(profile,
@@ -276,4 +276,4 @@ int cmdTransparentGi()
     return ok ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

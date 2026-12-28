@@ -4,8 +4,8 @@
 > IZB（create compute + mask graphics）、点光 EVSSM（face graphics + moments compute）已全部
 > 收进渲染图（新增 `RgAttachmentKind::externalImage` 与 `RgPassKind::graphics`/`GraphicsRegistry`），
 > 图外 compute 只剩 FSR vendor 黑盒（`aa.fsr`，设计边界）与 TLAS 逐帧 refit/copy（AS build/copy，
-> 走 `RgOffGraphWorkDecl` 图外写申报 + 图产 barrier）。现行清单读 `rgl/scene/render_graph_features_catalog.cppm`
-> 与 `rgl/scene/render_graph_feature_compiler_plans*.cppm`，别把下文旧表当现状。
+> 走 `RgOffGraphWorkDecl` 图外写申报 + 图产 barrier）。现行清单读 `kdx/scene/render_graph_features_catalog.cppm`
+> 与 `kdx/scene/render_graph_feature_compiler_plans*.cppm`，别把下文旧表当现状。
 
 > 本篇 = 图外 compute 的事实基线 + 扩渲染图形态的定案载体。**读之前先读 §7.22**（现行切刀表与
 > 「还剩什么」）；形态定案 = §2.1 / §6（扩资源词表 + plan-only），§5.2 那条历史否决仍然有效。
@@ -19,11 +19,11 @@
 
 | 清单 | 真相源 / 复算命令 | 快照值 |
 |---|---|---|
-| 引擎 compute 全集 | `ls rgl/shaders/*.comp.slang` | 9 枚 |
-| 提交落点全集 | `grep -rn vkQueueSubmit rgl/*.cppm` | 14 处，**全部** `getGraphicsQueue()` |
-| 图能表达什么 | `RgAttachmentKind` / `RgUsage` / `RgPassKind` 三个枚举本体（`rgl/scene/render_graph.cppm`） | 见 §2 |
+| 引擎 compute 全集 | `ls kdx/shaders/*.comp.slang` | 9 枚 |
+| 提交落点全集 | `grep -rn vkQueueSubmit kdx/*.cppm` | 14 处，**全部** `getGraphicsQueue()` |
+| 图能表达什么 | `RgAttachmentKind` / `RgUsage` / `RgPassKind` 三个枚举本体（`kdx/scene/render_graph.cppm`） | 见 §2 |
 | 队列族现场 | `vulkaninfo \| grep -E "queueFlags\|queueCount"` | 见 §3 |
-| 图外同步的对账管辖面 | `rgl/gfx/offgraph_sync_impl.cppm` 的 `kComputeHazardEdges` + `kAttachmentSyncEdges` 两张表本体（**别信任何"已对账/零对账"的摘要**） | 快照 2026-10-15：compute↔compute 5 条 + 图附件 1 条已进机器管辖，其余归人工（管辖面与四类残留 = 债-119 行；原债-75 已结案） |
+| 图外同步的对账管辖面 | `kdx/gfx/offgraph_sync_impl.cppm` 的 `kComputeHazardEdges` + `kAttachmentSyncEdges` 两张表本体（**别信任何"已对账/零对账"的摘要**） | 快照 2026-10-15：compute↔compute 5 条 + 图附件 1 条已进机器管辖，其余归人工（管辖面与四类残留 = 债-119 行；原债-75 已结案） |
 | 图属 transient 资源的生命周期机器在哪 | `RenderTargetCache` 本体（`ensure` 幂等 / `generation` 漂移 / `heapSlot` 跨 resize 复用三条语义看它，别信摘要）+ `pending_evictions`（延迟逐出台账） | 已建好，**RT 缓存只管 image**（§2.1）；buffer 附件的资源归模块、图侧只有按名注册的字节数（§7.17） |
 
 ---
@@ -203,7 +203,7 @@ data staging 塞进来**——这条拒绝要落进**附件级校验的失败分
 Compute 与 Transfer 走到 `else` 分支 `{familyIdx, maxAvailable - 1}` = **{0, 0}**。
 
 ⟹ **三个角色是同一条物理队列。** `DeviceContext` 的 `computeQueue` / `transferQueue` 两个成员
-注释写「保留给未来使用，当前未用」，且**连 getter 都没有**（`grep getComputeQueue rgl/` 为空）
+注释写「保留给未来使用，当前未用」，且**连 getter 都没有**（`grep getComputeQueue kdx/` 为空）
 ——不是"闲置"，是**从没被读过的死状态**。
 
 **根因是选族规则，不是"没需求"**：`Compute = 首个带 eCompute 的 family`，而**任何有图形队列的
@@ -451,7 +451,7 @@ B 档否决理由③：**barrier 改由图发 ⟹ 模块无从返回真实布局
 1. **门关逐位不变**——`just regress selftest` 三锚逐字复现（出厂 `95edc8ccd7a4…`；
    meshlet 门关 `54e406655f16…`。**引用锚必须写明哪一态**）。
 2. **位置契约断言必须能红**——把 `recordMeshletCullDispatch` 的调用点挪到 pass 循环**之后**，
-   断言必须炸（变异红线，→ skill `rgl-test-discipline`）。
+   断言必须炸（变异红线，→ skill `kdx-test-discipline`）。
 3. **buffer 对账必须能红**——故意抽掉一条 barrier，对账必须点名。
 4. `just gates` 全绿 + syncval 0 条。
 5. **尺寸对账必须能红**（B2）——把某个按名注册的附件字节数改到小于 dispatch 实际写的上界，
@@ -470,7 +470,7 @@ B 档否决理由③：**barrier 改由图发 ⟹ 模块无从返回真实布局
 
 ### 7.1 B1 第一刀已落地（2026-10-14）：挂点从注释变成断言
 
-**做了什么**（新模块 `rgl/scene/offgraph_contract.cppm` + `_impl.cppm`，住 rlscene，判据在
+**做了什么**（新模块 `kdx/scene/offgraph_contract.cppm` + `_impl.cppm`，住 kdxscene，判据在
 `tests/test_offgraph_contract.cppm`；接线在 `vk_renderer:offgraph` 与 `drawFrame`）：
 
 - **申报表** = `Renderer::offGraphWorkDecls()`（唯一真相源，四项：`meshlet_cull` / `izb_mask` /
@@ -534,7 +534,7 @@ B1b 是把它们合起来推广到 buffer/global 侧：
 
 **形态**：
 
-1. **usage 词表**（rlgfx 新模块 `offgraph_sync`）：原子 usage → `{stage, access}`，
+1. **usage 词表**（kdxgfx 新模块 `offgraph_sync`）：原子 usage → `{stage, access}`，
    边 = `(生产者 usage, 消费者 usage, 资源引用)`。barrier 的 masks 由边**物化**，
    模块侧一行都不写 mask。
 2. **发射即申报**：模块调 `emitSync(cmd, edgeId)`，同一次调用 ① 发命令 ② 记"本帧这条边被覆盖了"。
@@ -595,8 +595,8 @@ stage/access，只能拿 `AllCommands/MemoryWrite` 兜底（IZB 4 条）；EVSSM
 | **L2 访问对推导** | 着色器**实际读写方向** + 命令序：writer 与 reader 之间无覆盖 barrier ⟹ 报 | 根本没写这条边 | 跨帧/跨 CB 的序（要另建账） | **B2 第一件事** |
 | L3 外部工具拦截 | — | — | — | **不做** |
 
-**L2 的数据源现在不存在**（三处实测，别再找第二遍）：`rgl/generated/*_types_generated.cppm`
-只有**类型布局**；`PipelineBindings`（`rgl/gfx/shader.cppm`）的 binding→槽是 C++ **手拼**、无方向字段；
+**L2 的数据源现在不存在**（三处实测，别再找第二遍）：`kdx/generated/*_types_generated.cppm`
+只有**类型布局**；`PipelineBindings`（`kdx/gfx/shader.cppm`）的 binding→槽是 C++ **手拼**、无方向字段；
 `spvDeclaredBindings`（同文件）只采"带 Binding 装饰的 OpVariable 的号"。
 可行路径 = 扩既有 SPV 骨架（`spvSplit` + decoration 采集）去采 storage class 与
 `NonWritable`/`Coherent`，或扫该变量上的 `OpStore`/`OpAtomicStore`。**读写方向从码流里读出来
@@ -635,7 +635,7 @@ error 分档"方案，也偏离用户"可开可关"的字面要求；推翻理�
 
 ### 7.4 B1b 第一刀已落地（2026-10-14）：EVSSM 的 9 条 barrier 换成 3 个边名
 
-**做了什么**（新模块 `rgl/gfx/offgraph_sync.cppm` + `_impl.cppm`，住 **rlgfx**——判据核零设备，
+**做了什么**（新模块 `kdx/gfx/offgraph_sync.cppm` + `_impl.cppm`，住 **kdxgfx**——判据核零设备，
 但 `emit` 要 `CommandBuffer`，按"需不需要 VkDevice"的分流它属设备层；接线在 `EvssmShadow`
 与 `vkrenderer_*`）：
 
@@ -799,7 +799,7 @@ cull CB 与主 CB 都提交到 `getGraphicsQueue()`，且 cull CB 先提交 ⟹ 
 
 **`size` 等价性**（接口决策的现场核对）：scene data 那两条原本写 `size = kSceneDataBytes`
 而非 `VK_WHOLE_SIZE`，而 `emit` 的 buffer 重载刻意不留 size 参数。等价性出处 =
-`rgl/scene/scene_data.cppm` 里 buffer 创建处 `info.size = kSceneDataBytes`（buffer 恰好等于该长度
+`kdx/scene/scene_data.cppm` 里 buffer 创建处 `info.size = kSceneDataBytes`（buffer 恰好等于该长度
 ⟹ 两者逐字节等价）。**若哪天 buffer 变大，`VK_WHOLE_SIZE` 只会更宽 = 过度同步，不是漏同步**
 ——错的方向是安全的，这一点写进了发射点注释。
 
@@ -871,7 +871,7 @@ JSON 侧八种形态一次跑齐（本机 slangc 2026.16）：
 build/_deps/slang-prebuilt-src/bin/slangc <shader>.slang -target spirv \
   -capability spvDescriptorHeapEXT -profile sm_6_6+spirv_1_6 -fvk-use-scalar-layout \
   -entry main -stage compute -reflection-json out.json -o out.spv
-# 然后读 out.json 的 parameters[].type.access（本项目 flags 唯一声明点 = cmake/RglSlang.cmake）
+# 然后读 out.json 的 parameters[].type.access（本项目 flags 唯一声明点 = cmake/KdxSlang.cmake）
 ```
 
 **三条口径限制**（不写清就会被读宽）：
@@ -883,7 +883,7 @@ build/_deps/slang-prebuilt-src/bin/slangc <shader>.slang -target spirv \
 2. `writable ConstantBuffer` **不是 Slang 语法**（实测 `E20001 unexpected token`）⟹ 「CB 被
    shader 写」这条路在本项目的语言里不存在，判据不必为它设计。
 3. 🔴 **主要工作量不在判据，在前置**：这些 compute shader **根本没进反射管线**
-   （`rgl/shaders/cull.comp.slang` 头注释自述"首版不接反射管线"）。L2 动手 = 先把 compute
+   （`kdx/shaders/cull.comp.slang` 头注释自述"首版不接反射管线"）。L2 动手 = 先把 compute
    纳入反射（或单开一条只出 binding 方向的轻量 pass），再谈与边表对账。
 
 **结论**：L2 从「高不确定（可能拿不到信息）」降成「**判据已定、工作量在接反射管线**」。
@@ -968,13 +968,13 @@ meshlet_cull 能定）。D2 ② 说的「buffer 档首发」就是这个意思�
 > 复算：spike 是一次性程序（API 路径照 `SlangContext` 抄），**不入库**；B2-1 落地后同一份事实
 > 由 `just reflect` 的生成物给出，届时以生成物为准。JSON 侧的复算命令在 §7.9。
 
-**B2-1 落地读数**（2026-10-14，`3eae652`）：产物 = `rgl/generated/compute_access.json`（第 9 条
+**B2-1 落地读数**（2026-10-14，`3eae652`）：产物 = `kdx/generated/compute_access.json`（第 9 条
 反射管线，56 个 global 参数全解析、12 条可写、连跑两次字节相同）。**顺手补了反射护栏一个机制性洞**：
 `REFLECTION_PAIRS` 只列直接输入、**不含 import 闭包**，而方向信息恰恰从 import 来（`objectMatrixTable`
 来自 `import scene_tables`）⟹ `ReflectionManifest.cmake` 加 `glob:` 输入展开，write / check **共用
 同一个展开函数**（两处逻辑分叉 = 一致性 bug 温床），glob 命中 0 个文件 = FATAL。实测改
 `scene_tables.slang`（被 import、不是任何管线的直接输入）能触发守卫。**现有 6 条管线的同型洞未修**，
-已在 `RglReflection.cmake` 挂号——那是另一刀的账。
+已在 `KdxReflection.cmake` 挂号——那是另一刀的账。
 
 ### 7.12 B2-1 的规则半边已撤回（2026-10-14，用户质疑后复核）
 
@@ -1047,7 +1047,7 @@ B2-2 落"资源身份 + 读者"时，**同一刀**把护栏建回来（§7.10 �
 
 | 实测 | 读数 | 推论 |
 |---|---|---|
-| `rgl_reflect_slang` 的编译路径能不能吃 `.comp.slang` | 能，**不需要** `-entry`/`-stage`：`[PASS] pushConst 'push' -> struct 'EvssmMomentsPush' matches API (size=12)` | 机器现成 |
+| `kdx_reflect_slang` 的编译路径能不能吃 `.comp.slang` | 能，**不需要** `-entry`/`-stage`：`[PASS] pushConst 'push' -> struct 'EvssmMomentsPush' matches API (size=12)` | 机器现成 |
 | 八枚 `.comp.slang` 塞进**同一次**编译请求 | `conflicting declaration` / `function 'main' already has a body` / `ambiguous reference to 'push'` | 必须每枚一个 `SlangContext`（第 10 条管线就这么写） |
 | shader 改名 `mapSize`、schema 仍声明旧名 | `[FAIL] pushConst 'push': schema field 'mapSize' not in API struct` → 拒生成 rc=1 | **目标 ① 达成** |
 | shader 里两个 uint **换序** | schema 对账 **PASS**（只比 size + 字段存在性，不比顺序） | 顺序 hazard 不靠"检出"，靠**生成物跟着反射走**消掉；真正消不掉的是**语义**换序，那个任何机制都看不见 |
@@ -1079,7 +1079,7 @@ shader 里没有）——按 §7.12 判据那才是真第二来源。
 
 #### B2-1′ 落地读数（2026-10-14）
 
-第 10 条反射管线 `compute-push` → `rgl/generated/compute_push_types_generated.cppm`（8 个 struct，
+第 10 条反射管线 `compute-push` → `kdx/generated/compute_push_types_generated.cppm`（8 个 struct，
 **零 schema**；`meshlet_cull` 刻意排除——它的 `MeshletCullPush` 已由 schema 生成，别造第二个）。
 换掉 evssm + izb 四个手写镜像 struct，删掉 **20 条同义反复 `static_assert`**（4 个 struct 各
 4/4/7/5 条；主 agent 亲数——**子 agent 报的 16 是错的**，今天它第二次数错数）。那些 assert 量的是
@@ -1088,7 +1088,7 @@ shader 里没有）——按 §7.12 判据那才是真第二来源。
 - **三锚主 agent 自己重跑全命中**（逐位不变）：出厂 `95edc8ccd7a4`、EVSSM 开档 `865fd1aa5a82`、
   IZB 开档 `2316b566b113`。
 - **变异**：换序 → `just reflect` → 测试红（**正是旧 assert 抓不到的那种**，且生成物自带 assert 全过）；
-  改字段名 → **产品代码编译失败**（`no member named 'pixelW' in 'RGL::IzbCreatePush'`）= 布局第一次有出处。
+  改字段名 → **产品代码编译失败**（`no member named 'pixelW' in 'Knodax::IzbCreatePush'`）= 布局第一次有出处。
 - **两处被我的产物撞出来的口径洞**（都是真回归，不是"顺手改"）：
   ① `check_spirv_stride.py` 的探针机制对**入口单元**结构性无效（`import cull.comp` 被 slang 当
   路径 `cull/comp.slang`）⟹ 改走 NOTE + 汇总读数（`入口单元不可探针 8`），依据是一条推论：导不进去
@@ -1099,11 +1099,11 @@ shader 里没有）——按 §7.12 判据那才是真第二来源。
 
 #### B2-1″ 定案形态（用户拍板：**暂时不值得为 shader 做全面运行时反射**）
 
-`rgl/gfx/shader.cppm` 的 `makeMappedCompute` **已经是那个容器**（9 个调用点覆盖 7/9 枚），错的只是
+`kdx/gfx/shader.cppm` 的 `makeMappedCompute` **已经是那个容器**（9 个调用点覆盖 7/9 枚），错的只是
 键的类型：
 
 ```cpp
-std::vector<std::pair<uint32_t, RGL::HeapSlot>>{ {0, HeapSlot{headSlot}}, {3, HeapSlot{primedSlot}} }
+std::vector<std::pair<uint32_t, Knodax::HeapSlot>>{ {0, HeapSlot{headSlot}}, {3, HeapSlot{primedSlot}} }
 //                     ^^^^^^^^ 索引字面量 ⟹ shader 改号，C++ 静默绑错：无编译错、无运行期错
 ```
 
@@ -1438,9 +1438,9 @@ extentScale、history 的「不是 offscreen 就拒」）——第五档落进�
 - `carryOverPerSlot`：逐 slot 跨帧表（布局追踪等）**按名字结转**。「结转 ≠ 重置」是判据级的：布局表被
   重置成 `eUndefined` 后下帧首条 barrier 的 src 就错了，且错法延迟、归因成本极高 ⟹ 变异「结转改重置」
   必须红（`tests/test_dynamic_render_graph.cppm`）。
-- `pending_evictions`（rlbase 叶子）：frames-in-flight 逐出台账——登记帧 D 的 due = D + framesInFlight，
+- `pending_evictions`（kdxbase 叶子）：frames-in-flight 逐出台账——登记帧 D 的 due = D + framesInFlight，
   到期帧安全点（围栏后）才销毁；**同名未到期再次 schedule = Error**（「有 in-flight 用户逐出必须炸」）。
-  纯算术就该住 rlbase 被单测锁死，而不是散在 Renderer 里。
+  纯算术就该住 kdxbase 被单测锁死，而不是散在 Renderer 里。
 
 **安全点** = beginFrame 围栏后、录制前（`vkrenderer_passrec` 调 `recompileGraphIfNeeded`，void 返回 +
 失败内部出声 = drawFrame 零分支）。IZB 迁入：`izb_head` / `izb_nodes` 注册为 buffer 附件，两侧来源
@@ -1480,7 +1480,7 @@ throw 点名两侧 / A 档 sandwich 不还布局在**含重编译的 IZB 开档*
   两侧声明都必须存在（半申报 = 两个来源各说各话）；附件不在图里 = 休眠（门关档形态）。
   运行点三处：构造（抛 = 启动期）/ 消费者声明（Error 在调用现场）/ `recompile()`（安全点兜底，
   失败脏位保留）。**生产者声明不跑对账**——producer-only 是合法中间形态（IZB 就住在这里）。
-- 表行名字写**字面量**（本模块在 rlgfx，逆向 import 不了 rlscene 的模块常量），两侧一致性由单测
+- 表行名字写**字面量**（本模块在 kdxgfx，逆向 import 不了 kdxscene 的模块常量），两侧一致性由单测
   钉死（`tests/test_attachment_sync.cppm` 断言表行 == `kMeshletVisibleFlagsAttachment` =
   两侧唯一相遇点）。**已知限制（同 hazard 表口径）**：对账只查「有没有边」，不查 mask 方向；
   「方向谎报」的红由编译 fail-fast 各自负责——消费排在生产之前 = 读前置拒、同 pass 读写 =
@@ -1531,7 +1531,7 @@ EVSSM `865fd1aa`、IZB `2316b566`，全部 A×B 逐位相同）；重编译读�
 | 条件 | highlight 的满足方式 | 违反它的候选 |
 |---|---|---|
 | 不新增附件 | 只写 `scene_hdr` / `depth`（都是启动期附件） | 任何带新 RT 的 pass ⟹ 撞「中段插入附件」的 slot 稳定红线 |
-| 无时域历史 | 纯空间叠加 | TAA / velocity ⟹ 逐位判据当场不成立（§skill rgl-verify 划界） |
+| 无时域历史 | 纯空间叠加 | TAA / velocity ⟹ 逐位判据当场不成立（§skill kdx-verify 划界） |
 | 门关档像素中性 | 无选中时 `executePassDraws` 直接跳过重放 | 常驻绘制的 pass ⟹ 出厂锚必须重立 |
 | **插在图中间** | 插到「首个颜色消费者」之前 = `light` 之前 | 插到图尾 ⟹ 下标不变 ⟹ 相位表重推这条**根本没被激励** |
 | 带跨 pass 补丁 | 把前写者的 depth `storeOp` 从 `dontCare` 改成 `store` | 无补丁的 pass ⟹ 「插回去」不等于「插回同一张图」这条测不到 |
@@ -1633,7 +1633,7 @@ error 点名到具体相位」的活判据——而且它红的方式是**归因
 - **RPC 路由 ↔ dispatch 一致性护栏已建**（本批真撞：`/pass` 的 dispatch 分支写了、路由没注册，
   真程序首调 404，而单元层全绿）。沉淀 = `GUARD: 已建`（2026-10-15，债-125：当时是
   `rpc_route_checks` 拿两侧 path 字面量做**双向集合相等**；2026-10-19 批 1 换血成能力单源
-  ——事实收进 `rgl/rpc_schema.lua`，注册 / 分发 / 超时 / 路由回包全部吃生成物，护栏随之换成
+  ——事实收进 `kdx/rpc_schema.lua`，注册 / 分发 / 超时 / 路由回包全部吃生成物，护栏随之换成
   `rules_rpc.py` 的「schema ↔ 两份生成物三方逐条 + 代码里出现路由字面量即红」。
   判据、盲区与注入读数 → `docs/风格检查规则.md` §10；过程与拍板 → `docs/rpc_单源_plan.md`）。
 
@@ -1736,7 +1736,7 @@ compile 拒）。本段作为**当时的做法**保留。
 - **出厂档日志 0 条「不可调度」**（`just smoke` PASS errors=0 warnings=0 + grep 计数 0 = deferred
   图四条锚点全命中，打点只在真缺席时出现）。
 - `just gates` 全绿；`just test` **539 用例**（本批 +4 条，变异红线声明在测试文件头部 14-19）。
-- **变异三条实跑全红、还原逐条回基线**（备份 = 不带 `-p` 的 cp，构建显式 `--target rgl_tests`）：
+- **变异三条实跑全红、还原逐条回基线**（备份 = 不带 `-p` 的 cp，构建显式 `--target kdx_tests`）：
   M-a 全局容忍（`mayBeAbsent || true`）→ 3 条红（新用例 ④ 段 + 既有「建表反向②」+「兜底 fail-fast」
   ——后两条红说明全局容忍连 B2-5 的兜底护栏一起吃掉，正是它被否决的原因）；
   M-b 对账跳过不可调度项 → 「三向判据」红；M-c `enter` 静默记账 → 「三向判据」红
@@ -1763,7 +1763,7 @@ compile 拒）。本段作为**当时的做法**保留。
   构造期与安全点重编译期。代价 = **每次重编译**缺席就各打一条（forward + picking 反复插拔会
   重复出现）；判据口径按「每次 build 一条」读，不当一次性打点。单元层不测这条日志本身
   （测试进程无 logger 实例，`getInstance()` 恒空），它的判据 = 真程序日志 grep（上面那条 0 计数）。
-- **warn 档不是随手选的**：console sink = warn（`rllogger.cppm`），info 到不了 smoke 抓的 stdout
+- **warn 档不是随手选的**：console sink = warn（`kdxlogger.cppm`），info 到不了 smoke 抓的 stdout
   ⟹「不静默」若写成 info，判据（日志 grep）会恒 0 命中而全绿。
 - `isSchedulable` 是查询不是事务（名字不在表也返回 false，与 `OffGraphWorkTable::isActive` 同形态）；
   哨兵相位 `kUnschedulablePhase` 公开是为了让 `resolveAnchor`（impl 自由函数）能返回它，
@@ -1863,9 +1863,9 @@ L3 外部工具拦截（§7.3）、给 L1 检查加严重度档（§7.3）、跨
 ## 10. 相关指针（别处已承载，本篇不重述）
 
 - **债-75**（buffer 侧同步零对账）与两条否决原文 → `docs/还债总账.md` §2 / §3
-- **A 档 vs B 档完整判据** → `docs/phase14_plan.md` §1.21 六；IZB A 档护栏原型 → `rgl/gfx/izb_shadow_impl.cppm`
+- **A 档 vs B 档完整判据** → `docs/phase14_plan.md` §1.21 六；IZB A 档护栏原型 → `kdx/gfx/izb_shadow_impl.cppm`
 - **图外编舞分区**（`recordMeshletCullDispatch` / `izbLightPassPre` / `evssmLightPassPre` /
-  `fsrTonemapPassPre` / `transitionAndTrack` / `layoutDrift` 调用点）→ `rgl/frame/vkrenderer_offgraph.cppm`
-- **pass 循环（图内盲消费）** → `rgl/frame/vkrenderer_passrec.cppm` 的 `Renderer::drawFrame`
+  `fsrTonemapPassPre` / `transitionAndTrack` / `layoutDrift` 调用点）→ `kdx/frame/vkrenderer_offgraph.cppm`
+- **pass 循环（图内盲消费）** → `kdx/frame/vkrenderer_passrec.cppm` 的 `Renderer::drawFrame`
 - **图编译判据形态（新 kind 的用例落点）** → `tests/test_render_graph.cppm`
-- **验证流程与并行红线** → skill `rgl-verify`；**写测试硬纪律** → skill `rgl-test-discipline`
+- **验证流程与并行红线** → skill `kdx-verify`；**写测试硬纪律** → skill `kdx-test-discipline`

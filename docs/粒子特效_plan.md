@@ -14,7 +14,7 @@
 |---|---|
 | 玩法形态 | 传统回合制 / ATB；法术演出按 CPU 逻辑时间轴推进，可暂停/倍速/跳过/取消 |
 | 美术路线 | 3D 程序化为主：billboard 用程序化 shader（SDF/噪声/色带），配合程序化网格粒子与后续 ribbon；**零贴图依赖** |
-| 作者管线 | 作者在 Blender 做**时间轴**（时长、发射器轨迹、阶段 marker）；`.rgl.lua` 配置粒子/材质参数与事件语义；导出脚本把两者合并成运行时 Lua 数据 |
+| 作者管线 | 作者在 Blender 做**时间轴**（时长、发射器轨迹、阶段 marker）；`.kdx.lua` 配置粒子/材质参数与事件语义；导出脚本把两者合并成运行时 Lua 数据 |
 | 运行时切分 | **CPU 时间轴 + GPU 粒子**：CPU 只做时间轴求值/事件/生成指令；GPU 负责粒子模拟与绘制；**零逐帧回读** |
 | 渲染集成 | 渲染图 catalog 特性 `vfx`（plan/ops 挂 compute 模拟 + 粒子绘制节点，写 `scene_hdr`）；不塞内建固定图 |
 | 与编辑器/玩法 | 玩法 `play_script` 发播放意图；格子编辑器经协议发预览命令；渲染层不反向依赖游戏层 |
@@ -41,15 +41,15 @@
 
 | 层 | 职责 |
 |---|---|
-| `rlbase` | VFX 描述类型、Lua 解析/校验、曲线求值、时间轴采样后的纯数学、生成指令枚举；零设备可单测 |
-| `rlscene` | 效果实例表、锚点换算（caster/target/between）、生命周期/时间缩放/marker 事件、渲染图特性 catalog + plan/ops |
-| `rlgfx` | 持久粒子存储缓冲池、资源/管线持有 |
-| `rlframe` | compute 模拟与粒子绘制的录制、与图执行/ShaderRegistry/StateKit 接线 |
-| `rlgame` | `play_script` 侧的 VFX 播放/查询绑定（经通用 FFI 宿主与外接上下文，不 import 渲染器） |
-| `rleditor` / `app` | 编辑器协议里的预览命令；`app` 组合根接线配置装载、玩法触发、场景锚点、渲染器 |
-| Blender 侧（NAS `goldensun_assets/vfx/`） | `.blend` 时间轴、作者 `.rgl.lua`、`export_vfx.py` 合并导出、`validate_vfx.py` 结构校验 |
+| `kdxbase` | VFX 描述类型、Lua 解析/校验、曲线求值、时间轴采样后的纯数学、生成指令枚举；零设备可单测 |
+| `kdxscene` | 效果实例表、锚点换算（caster/target/between）、生命周期/时间缩放/marker 事件、渲染图特性 catalog + plan/ops |
+| `kdxgfx` | 持久粒子存储缓冲池、资源/管线持有 |
+| `kdxframe` | compute 模拟与粒子绘制的录制、与图执行/ShaderRegistry/StateKit 接线 |
+| `kdxgame` | `play_script` 侧的 VFX 播放/查询绑定（经通用 FFI 宿主与外接上下文，不 import 渲染器） |
+| `kdxeditor` / `app` | 编辑器协议里的预览命令；`app` 组合根接线配置装载、玩法触发、场景锚点、渲染器 |
+| Blender 侧（NAS `goldensun_assets/vfx/`） | `.blend` 时间轴、作者 `.kdx.lua`、`export_vfx.py` 合并导出、`validate_vfx.py` 结构校验 |
 
-命名占位（落地时按行数/职责再拆，不以此为准）：`rgl/base/vfx_descriptor.cppm`、`rgl/base/vfx_runtime*.cppm`、`rgl/frame/vfx_particles*.cppm`、`rgl/gfx/vkresources_vfx.cppm`、`rgl/shaders/vfx_*.slang`、`tests/test_vfx_descriptor.cppm`。
+命名占位（落地时按行数/职责再拆，不以此为准）：`kdx/base/vfx_descriptor.cppm`、`kdx/base/vfx_runtime*.cppm`、`kdx/frame/vfx_particles*.cppm`、`kdx/gfx/vkresources_vfx.cppm`、`kdx/shaders/vfx_*.slang`、`tests/test_vfx_descriptor.cppm`。
 
 ## 3. 数据契约
 
@@ -58,17 +58,17 @@
 ```text
 goldensun_assets/vfx/
   fireball.blend           # Blender 时间轴源工程（30 fps，0..36 帧）
-  fireball.rgl.lua         # 作者配置：粒子/事件参数（不含 track）
+  fireball.kdx.lua         # 作者配置：粒子/事件参数（不含 track）
   ice_spike.blend          # 30 fps，0..30 帧
-  ice_spike.rgl.lua
-  export_vfx.py            # Blender 内运行：读 .blend + .rgl.lua → 合并写 export/
+  ice_spike.kdx.lua
+  export_vfx.py            # Blender 内运行：读 .blend + .kdx.lua → 合并写 export/
   validate_vfx.py          # stdlib 校验导出的 sidecar（结构/时间/预算/未知键）
   export/
-    fireball.rgl.lua       # 运行时产物（含 baked track），勿手改
-    ice_spike.rgl.lua
+    fireball.kdx.lua       # 运行时产物（含 baked track），勿手改
+    ice_spike.kdx.lua
 ```
 
-引擎侧从配置目录加载：`data/vfx/<id>.rgl.lua`（如 `qa/configs/<name>/data/vfx/fireball.rgl.lua`，来自 `vfx/export/` 安装）。玩法脚本/场景配置以 id 引用效果。
+引擎侧从配置目录加载：`data/vfx/<id>.kdx.lua`（如 `qa/configs/<name>/data/vfx/fireball.kdx.lua`，来自 `vfx/export/` 安装）。玩法脚本/场景配置以 id 引用效果。
 
 ### 3.2 Blender 工程约定（作者按此做）
 
@@ -90,11 +90,11 @@ goldensun_assets/vfx/
     导出器按误差阈值自适应加密关键帧（快轨迹可 >30fps key），旋转导出单位四元数走最短弧 slerp，
     不允许把 Euler 角直接线性插值；只支持 location/rotation/scale/自定义空对象，
     不支持约束、驱动器、几何节点、形态键、粒子系统烘焙（遇到就报错）。
-  - 发射器自身不建模、不挂材质；形状/程序化材质由 `.rgl.lua` 决定。
+  - 发射器自身不建模、不挂材质；形状/程序化材质由 `.kdx.lua` 决定。
 - **时间轴 marker**（`scene.timeline_markers`，名字精确）：
   - `release`（必填）：出手/释放点；
   - `hit`（必填）：命中结算点（伤害/效果生效逻辑读取此时刻）；
-  - 其他 marker 名 = 事件名，其语义与参数在 `.rgl.lua` 的 `events` 同名键声明（例如 `hit` 同名挂 `light_flash` 也可以）；
+  - 其他 marker 名 = 事件名，其语义与参数在 `.kdx.lua` 的 `events` 同名键声明（例如 `hit` 同名挂 `light_flash` 也可以）；
   - `end` 可省略（导出自动补 `duration`）；未知 marker 名且无 `events` 同名项 = 导出报错。
 - **运行时锚点**（首版）：`caster`/`target` 锚点原点 = 实体摆放原点（脚底/地表基准），朝向 = 实体 yaw；
   高度偏移写在发射器轨迹里（如胸口 +1.2 m）。`between` 用 caster 位置指向 target 位置的实际距离映射 `u`。
@@ -102,7 +102,7 @@ goldensun_assets/vfx/
 
 ### 3.3 侧枝（sidecar）schema
 
-作者配置（`vfx/<id>.rgl.lua`）的顶层：
+作者配置（`vfx/<id>.kdx.lua`）的顶层：
 
 | 键 | 类型 | 说明 |
 |---|---|---|
@@ -145,7 +145,7 @@ hit = { kind = "light_flash", space = "target",   -- caster | target | between�
         color = { 1.0, 0.55, 0.25 }, intensity = 8.0, range = 6.0, duration = 0.18 }
 ```
 
-导出产物（`vfx/export/<id>.rgl.lua`，由 `export_vfx.py` 生成）另含：
+导出产物（`vfx/export/<id>.kdx.lua`，由 `export_vfx.py` 生成）另含：
 
 - `duration`：秒（来自 Blender 帧范围）；
 - `markers`：`{ release = <秒>, hit = <秒>, end = <秒>, ...每个 Blender marker }`；
@@ -174,7 +174,7 @@ marker 越界或非单调；曲线时间不升序或越界；`budget.maxParticle
 | 命中 | 0.60 s | `hit` @ f18 (0.60) | `E_impact_burst`（target）：全向爆发火星；`E_impact_core`（target）：瞬时火核闪光；`hit` 事件挂 `light_flash` |
 | 余韵 | 0.60–1.20 s | — | `E_impact_smoke`（target）：余烬/烟缓慢消散至 1.20 结束 |
 
-Emitter 建议参数（写进 `fireball.rgl.lua`，数值允许调，形状/材质按表）：
+Emitter 建议参数（写进 `fireball.kdx.lua`，数值允许调，形状/材质按表）：
 - `cast_spark`：`shape="billboard"`, `material="spark"`, `space="caster"`, `rate` 0→~180 到 0.2 后归零，`bursts` `{ at="release", count=30 }`，`lifetime=0.22`, `speed=1.4`, `spread={angle=40,radius=0.05}`, `gravity={0,-0.5,0}`, `drag=0.5`, `overLife.size` 0.08→0.01、`color` 橙黄→红透明。
 - `projectile`：`space="between"`, `shape="billboard"`, `material="fire_core"`, `rate` 只在 0.20–0.60 为 ~160（两端归零），`lifetime=0.25`, `speed=0.4`, `spread={angle=12,radius=0.06}`, `drag=1.5`, `overLife.size` 0.25→0.05、颜色亮橙→暗红；`track` 在 f6→f18 从 u=0 到 u=1（LINEAR）。
 - `impact_burst`：`space="target"`, `material="ember"`, `bursts={{at="hit",count=140}}`, `lifetime=0.45`, `speed=3.5`, `spread={angle=180,radius=0.06}`, `gravity={0,-2.0,0}`, `drag=1.0`，尺寸 0.12→0.01。
@@ -205,8 +205,8 @@ Emitter 建议参数：
 
 作者交付：
 1. `goldensun_assets/vfx/<id>.blend`（按 §3.2 约定；至少先交 `fireball`、`ice_spike`）；
-2. `goldensun_assets/vfx/<id>.rgl.lua`（按 §3.3 作者配置，emitter id/material/参数/事件；不含 `track`）；
-3. 运行 `export_vfx.py` 与 `validate_vfx.py`，产物落 `vfx/export/<id>.rgl.lua`（如工具尚未就绪，先交前两项，由引擎侧补跑）。
+2. `goldensun_assets/vfx/<id>.kdx.lua`（按 §3.3 作者配置，emitter id/material/参数/事件；不含 `track`）；
+3. 运行 `export_vfx.py` 与 `validate_vfx.py`，产物落 `vfx/export/<id>.kdx.lua`（如工具尚未就绪，先交前两项，由引擎侧补跑）。
 
 引擎侧检查（接入时）：
 - `validate_vfx.py` 结构校验 + 引擎 `vfx_descriptor` 装载单测同口径；
@@ -221,7 +221,7 @@ Emitter 建议参数：
 Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要对齐，需要的是在连续秒上求值**。
 跑之前先定死三层，避免「插值」变成一个含糊口号：
 
-1. **关键帧/曲线重建（值层，`rlbase`）**：统一 sampler 接口——标量/向量分段线性（可选 cubic/Hermite）、
+1. **关键帧/曲线重建（值层，`kdxbase`）**：统一 sampler 接口——标量/向量分段线性（可选 cubic/Hermite）、
    旋转**最短弧四元数 slerp**、时间 clamp/loop；与骨骼动画 `animation.cppm` 现有 sampler 同口径
    （Step/Linear + rotation slerp；CUBICSPLINE 现仍拒绝，后续若统一扩展则两边共享）。
    **不在 VFX 里再造第二套旋转插值**；CPU 曲线求值与 GPU LUT 烘焙用同一份规则与单测向量。
@@ -239,7 +239,7 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
 运动模糊/时序抗锯齿不属于插值；跨厂商 GPU 模拟不保证逐位一致。
 
 > 引擎层面「固定步 → 渲染帧 alpha 插值」目前只在 `docs/确定性_讨论稿.md` 有方向、尚未落地
-> （`rgl/base/physics.cppm` 头注释明确暂不做位姿插值，高刷屏 1 帧级台阶）。它属于通用时间层，
+> （`kdx/base/physics.cppm` 头注释明确暂不做位姿插值，高刷屏 1 帧级台阶）。它属于通用时间层，
 > 不夹带进 VFX；VFX 首版只落 §4.1 第 1–3 条，全局 alpha 落地时展示时间直接接同源 alpha，不另造时钟。
 
 ### 4.2b GPU 优先原则（2026-12-23 拍板）
@@ -296,7 +296,7 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
 
 ## 5. 渲染图与 TAA 集成
 
-- 按 `rgl-render-feature` 裁决：登记 catalog 特性 `vfx`，由 plan/ops 往图里挂：
+- 按 `kdx-render-feature` 裁决：登记 catalog 特性 `vfx`，由 plan/ops 往图里挂：
   - `vfx_sim`（compute，state=`vfx_sim`）：写粒子 buffer，读生成指令/曲线 LUT；
   - `vfx_copy`（blit）：把消费者当前色输入整幅拷到 `vfx_out`（rgba16_sfloat offscreen）——
     与 `water` 的链尾接法同形，避免直接改 TAA 输出污染 `taa_hist` 历史；无活动实例时
@@ -319,8 +319,8 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
 > C++ plan（一个特性一个 plan owner）：
 > - catalog 登记特性 `vfx`（`providesPasses = {"vfx_sim", "vfx_copy", "vfx_draw"}`、
 >   `providesAttachments` 含 `vfx_out` 与四张 buffer 附件），图内 pass 名/state 名/附件名进
->   `rgl/scene/render_graph_contracts.cppm`（单一来源），再 `just lua-graph-api` 生成 `rg.*` 常量；
-> - 生产 plan = `rgl/data/plans/vfx_plan.lua`（对象 builder，模板 `water_plan.lua`；只发 `RgEditOp`，
+>   `kdx/scene/render_graph_contracts.cppm`（单一来源），再 `just lua-graph-api` 生成 `rg.*` 常量；
+> - 生产 plan = `kdx/data/plans/vfx_plan.lua`（对象 builder，模板 `water_plan.lua`；只发 `RgEditOp`，
 >   不碰 Vulkan/shader/资源生命周期），`LuaPlanProvider` 在 `main_graph` 按 `vfx` 门装载并挂
 >   `RgGraphAssemblyContext::planProvider`；门开而脚本装载失败 = 拒启动，不回落 C++；
 > - 不登记同一个 `vfx` 的 C++ 生产 plan；需要 oracle 时只进 tests；
@@ -377,10 +377,10 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
 
 ## 9. P0 实施口径（2026-12-23 开工）
 
-- **运行时描述 = 导出产物**：引擎 `vfx_descriptor` 只吃 `export/<id>.rgl.lua`（必须含 `duration`、
-  `markers`、每个 emitter 的 `track`）；作者那份不含 `track` 的 `<id>.rgl.lua` 只交给
+- **运行时描述 = 导出产物**：引擎 `vfx_descriptor` 只吃 `export/<id>.kdx.lua`（必须含 `duration`、
+  `markers`、每个 emitter 的 `track`）；作者那份不含 `track` 的 `<id>.kdx.lua` 只交给
   `export_vfx.py` / `validate_vfx.py`，不进运行时装载器。
-- **材质预设缺省**（`blend` / `soft` 省略时按此表，`.rgl.lua` 显式值可覆盖）：
+- **材质预设缺省**（`blend` / `soft` 省略时按此表，`.kdx.lua` 显式值可覆盖）：
 
   | material | blend | soft |
   |---|---|---|
@@ -390,8 +390,8 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
 
 - **首版曲线插值只有线性**（`overLife` 归一化 `t∈[0,1]`；效果时间曲线 `t∈[0,duration]`）；
   旋转用四元数最短弧 slerp（`yaw_deg` 走最短路径增量）；一次性效果时间夹取、`loop` 回卷。
-- **夹具**：作者交付物在 NAS `goldensun_assets/vfx/`；导出产物落 NAS `vfx/export/<id>.rgl.lua`，
-  并在 Knodax 仓内留一份副本 `tests/fixtures/vfx/<id>.rgl.lua` 供 `tests/test_vfx_descriptor.cppm`
+- **夹具**：作者交付物在 NAS `goldensun_assets/vfx/`；导出产物落 NAS `vfx/export/<id>.kdx.lua`，
+  并在 Knodax 仓内留一份副本 `tests/fixtures/vfx/<id>.kdx.lua` 供 `tests/test_vfx_descriptor.cppm`
   按源树路径加载（真产物，不另手写"长得一样"的假夹具）。
 - **参考实现登记（只读事实/算法/默认值，不抄表达）**：Effekseer，
   `/home/robin/mounts/gm7000/program/Effekseer`，commit `b570008`（2026-10-30），根 `LICENSE` = MIT
@@ -406,32 +406,32 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
 
 ### 已完成（P0–P2；全部真机读数来自 B50 / gentoo-9950x）
 
-- **P0 数据层 + 工具**：引擎 `rgl/base/vfx_descriptor*.cppm`（六个分区：values/curves/emitters/document/sample + 接口）
-  严格解析 `export/<id>.rgl.lua`（含 duration/markers/track），曲线/轨迹采样与 `animation.cppm` 同口径；
+- **P0 数据层 + 工具**：引擎 `kdx/base/vfx_descriptor*.cppm`（六个分区：values/curves/emitters/document/sample + 接口）
+  严格解析 `export/<id>.kdx.lua`（含 duration/markers/track），曲线/轨迹采样与 `animation.cppm` 同口径；
   NAS `vfx/export_vfx.py`、`vfx/validate_vfx.py`（`--selftest` 56/56）已真跑导出两样板，产物落
   `vfx/export/` 与仓内真夹具 `tests/fixtures/vfx/`。单测 `tests/test_vfx_descriptor.cppm`：16 cases / 718 assertions
   （含真夹具装载）；7 条 harness 变异 + 主 agent 独立变异均验红。`loadVfxDescriptorFile` 做 id 与文件名基名对账。
 - **P1 GPU 后端**：
-  - 契约 `rgl/shaders/vfx_particles.slang` + `vfx_particles_schema.lua` → 生成
-    `rgl/generated/vfx_particles_types_generated.cppm`（`VfxParticle` 64B / `VfxSpawnCommand` 80B /
+  - 契约 `kdx/shaders/vfx_particles.slang` + `vfx_particles_schema.lua` → 生成
+    `kdx/generated/vfx_particles_types_generated.cppm`（`VfxParticle` 64B / `VfxSpawnCommand` 80B /
     `VfxEmitterGpu` 96B / `VfxLutKey` 20B / `VfxDrawPush` 120B；state 位域 generation/material/shape/alive，
     `flags` bit0=soft、bit1=alphaBlend）；五个入口 shader `vfx_spawn.comp` / `vfx_simulate.comp` /
     `vfx_draw.task` / `vfx_draw.mesh` / `vfx_draw.frag`（全程序化材质、纯 GPU 生成初态/模拟/剔除/发射几何）。
-  - CPU 侧 `rgl/base/vfx_runtime.cppm`（+ `:timeline` / `:impl` / `:events`）：rate 闭式积分 + 小数余数、burst 用 `ceil` 差分跨点、
+  - CPU 侧 `kdx/base/vfx_runtime.cppm`（+ `:timeline` / `:impl` / `:events`）：rate 闭式积分 + 小数余数、burst 用 `ceil` 差分跨点、
     oneshot 回收/loop 回卷、实例固定槽区间 + 环形游标、emitter 持久槽 + generation 递增、between/caster/target
     锚点合成（减渲染原点）、overLife 3×16 LUT 烘焙；`tests/test_vfx_runtime.cppm` 13 cases / 1895 assertions，
     8 条变异验红。
-  - GPU 侧 `rgl/gfx/vfx_particle_pool.cppm` + `vkresources_vfx.cppm`（4 张持久 VMA buffer：粒子 2,097,152B /
-    spawn 20,480B / emitter 24,576B / LUT 245,760B；staging 环 + pre barrier + copy）；`rgl/frame/vfx_sim_body.cppm`
-    （bodyOwned：上传 → spawn → barrier → simulate → barrier）与 `rgl/frame/vfx_draw_body.cppm`
+  - GPU 侧 `kdx/gfx/vfx_particle_pool.cppm` + `vkresources_vfx.cppm`（4 张持久 VMA buffer：粒子 2,097,152B /
+    spawn 20,480B / emitter 24,576B / LUT 245,760B；staging 环 + pre barrier + copy）；`kdx/frame/vfx_sim_body.cppm`
+    （bodyOwned：上传 → spawn → barrier → simulate → barrier）与 `kdx/frame/vfx_draw_body.cppm`
     （task+mesh+frag `RenderPipeline`，`GraphicsPassTargets` 的 `vfx_out` colorWrite，16 粒子/task 组，
     `drawMeshTasksEXT` 直派、4096 组上限拆分；预乘 `ONE/ONE_MINUS_SRC_ALPHA` + frag 对 add 输出 alpha=0）。
-  - 装配 `rgl/app/main_vfx.cppm`：以图事实（有 `vfx_sim` pass）门控；门关零分配/零槽/零条目/零帧槽（附件数 61 基线：
+  - 装配 `kdx/app/main_vfx.cppm`：以图事实（有 `vfx_sim` pass）门控；门关零分配/零槽/零条目/零帧槽（附件数 61 基线：
     出厂 smoke 门关与不设门逐位一致）。`postRenderList` 帧槽推进时间轴；OffGraphSync 新门 `vfx` + 4 条边
     （`vfx_upload_to_sim` / `vfx_particles_prior_to_sim` / `vfx_spawn_to_simulate` / `vfx_particles_to_draw`），
-    hazard/附件账本与测试同步。QA 触发（P1 临时探针）`RGL_VFX_PROBE=<id>`（门关不读 env；未知 id 响亮报错）。
+    hazard/附件账本与测试同步。QA 触发（P1 临时探针）`KDX_VFX_PROBE=<id>`（门关不读 env；未知 id 响亮报错）。
   - QA 配置 `qa/configs/vfx_demo/`（`vfx.enabled=true`、deterministic 60Hz、固定机位、暗背景、真产物
-    `data/vfx/{fireball,ice_spike}.rgl.lua`、README 记帧表/锚点/跑法）。B50 截图读数（vs 空场景差分）：
+    `data/vfx/{fireball,ice_spike}.kdx.lua`、README 记帧表/锚点/跑法）。B50 截图读数（vs 空场景差分）：
     fireball f12=1394px / f27=9615px / **f36(命中)=11479px=1.246%**（bbox (616,300)-(1009,396)）；
     ice f21(喷发)=15105px=1.639% / f30(碎裂)=7036px / f36=22510px；图像已人工看图确认无黑/爆亮/穿帮。
     `--sync` hazard 0；VVL errors=0。GpuProfiler（ice f30 32 帧）：`vfx_sim` GPU mean 0.029ms、
@@ -439,10 +439,10 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
 - **P2 渲染图 + TAA**：
   - 前置：`LuaPlanProvider` 多 feature；graphics pass `colorWrite` 图属目标 + `GraphicsPassTargets` /
     `buildGraphicsPassTargets`；`StateKit` 加 `vfx_draw`（depthTest 开/depthWrite 关/colorBlend 开/cull none）。
-  - `rgl/data/plans/vfx_plan.lua`（唯一 plan owner）：`vfx_copy`(blit) → `vfx_sim`(compute bodyOwned) →
+  - `kdx/data/plans/vfx_plan.lua`（唯一 plan owner）：`vfx_copy`(blit) → `vfx_sim`(compute bodyOwned) →
     `vfx_draw`(graphics) 全锚在 `swapchain_color_consumer()` 前并 redirect 其色输入；catalog `vfx`
     after `{aa.taa, aa.fsr, ssr, ao_apply, water}` / before `{bloom}`；`runtime.vfx.enabled` 门（默认 false，严格解析）；
-    `rgl/scene/vfx_graph_contracts.cppm` + `rgl/base/vfx_pool_contract.cppm`（容量/字节单一来源）；
+    `kdx/scene/vfx_graph_contracts.cppm` + `kdx/base/vfx_pool_contract.cppm`（容量/字节单一来源）；
     `tests/test_vfx_plan.cppm` 7 cases（内建图/自定义 Lua 图/拒绝面/次序/门映射/buffer 契约/water+vfx 多 provider）。
   - 真机验证（B50）：TAA 下执行序 `taa → vfx_copy → vfx_sim → vfx_draw → tonemap → taa_commit`、描述符条目
     `tonemap_vfx`、TAA 无滞后混合（粒子能量比 0.999–1.001、无残影）；bloom 组合见粒子辉光（+16% 亮度）、
@@ -460,7 +460,7 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
 
 - `VfxEvent.at` 由 `parseEvents` 按同名 marker 填秒（`vfx_descriptor_document.cppm`；`test_vfx_descriptor`
   加 `flash.at`/`hit.at` 断言）。
-- `VfxRuntime`（P3-b 起随 rlbase 依赖移入 `rgl/base/vfx_runtime.cppm` + `:timeline` / `:impl` / `:events`）：
+- `VfxRuntime`（P3-b 起随 kdxbase 依赖移入 `kdx/base/vfx_runtime.cppm` + `:timeline` / `:impl` / `:events`）：
   `setPaused` / `setTimeScale`（runtime 级；有效展示 dt = `paused ? 0 : dt × scale`，非法倍速拒绝不夹取）、
   `skip`（oneshot 补发未跨越 marker/light 事件后立即回收；loop = stop 不发事件）、`drainEvents`
   （marker 跨越 + `light_flash`，取走即清空；marker 位置 release=caster / hit/end=target；闪光位置 = 锚点 +
@@ -501,7 +501,7 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
 - `editor_protocol.cppm` 新增命令 `PreviewVfx` / `StopVfxPreview` + 载荷
   （`vfxEffectId` + `vfxCasterCell`/`vfxTargetCell`）+ `submitPreviewVfx` / `submitStopVfxPreview`
   （空 effectId 当场拒；队列满当场拒）。
-- `vfx_preview.cppm`（rlgame 纯值控制器）：两格 → 格心 x/z + 该层表面 y 锚点（caster yaw 指向 target）；
+- `vfx_preview.cppm`（kdxgame 纯值控制器）：两格 → 格心 x/z + 该层表面 y 锚点（caster yaw 指向 target）；
   `VfxPreviewSession` 持独立预览句柄（停旧起新、stop 清空、null runtime 安全、错误原样点名）。
 - app 驱动接线：`CellMapUiDriver` 命令体 preview/stop（ctx 无 runtime = 拒绝点名；失败回执带 effect 名与
   错误串）；试玩/退场/析构自动清预览；不写 doc/不进撤销栈/不存档。
@@ -511,14 +511,14 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
 **P3 待收尾（真机/跨机，不进无设备 `just test`）**
 
 - 真机 `vfx_demo`：hit 帧点光对目标附近可见性对照（P3-c 验收）；编辑器真机演示选格触发 fireball 1.2 s /
-  ice_spike 1.0 s + 暂停/×2/跳过/取消/`hit` 同步结算；`RGL_VFX_PROBE` 暂留作 QA 内部口与 `regress-vfx` 锚。
+  ice_spike 1.0 s + 暂停/×2/跳过/取消/`hit` 同步结算；`KDX_VFX_PROBE` 暂留作 QA 内部口与 `regress-vfx` 锚。
 - 8060S（RDNA3.5 共享内存）复测与 `GpuProfiler` 读数落盘；TAA+bloom 观感锚复核；透明排序/半分辨率
   按实测决定（P4）。收尾跑 `just gates` 六步取退出码。
 
 ## 11. 指针
 
-- 架构与分层：`docs/架构.md`；渲染图特性：skill `rgl-render-feature`；Lua 数据/宿主：skill `rgl-lua-pilot`；
-  测试纪律：skill `rgl-test-discipline`；DCC 导出先例：NAS `goldensun_assets/.opencode/skills/dcc-asset-export/SKILL.md`、
+- 架构与分层：`docs/架构.md`；渲染图特性：skill `kdx-render-feature`；Lua 数据/宿主：skill `kdx-lua-pilot`；
+  测试纪律：skill `kdx-test-discipline`；DCC 导出先例：NAS `goldensun_assets/.opencode/skills/dcc-asset-export/SKILL.md`、
   `docs/资产元数据_plan.md`。
 - 机器档案：`docs/机器档案/gentoo-9950x.md`（B50）、`docs/机器档案/strixhalo-gentoo.md`（8060S）。
 - 作者资产目录：`/home/robin/mounts/robin-nas/raid5/goldensun_assets/vfx/`（本计划定义其约定，工具与样板资产由双方落地）。

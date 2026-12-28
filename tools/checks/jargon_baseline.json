@@ -1,9 +1,9 @@
 {
-  "_comment": "对话黑话棘轮基线（§16：对照表里处置为「换掉」的词在 AGENTS / docs / skills 的出现次数，按 文件×词 记）。这些是**存量**，只准降不准升：新增一条 = 有人用隐喻省掉了一句白话，而这句话的成本改由下一个读它的人付。处置是改写，不是来这里登记额度；确实清掉一批后用 `python3 tools/checks/main.py --update-jargon-baseline` 收账。白话写法 → skill rgl-glossary。",
+  "_comment": "对话黑话棘轮基线（§16：对照表里处置为「换掉」的词在 AGENTS / docs / skills 的出现次数，按 文件×词 记）。这些是**存量**，只准降不准升：新增一条 = 有人用隐喻省掉了一句白话，而这句话的成本改由下一个读它的人付。处置是改写，不是来这里登记额度；确实清掉一批后用 `python3 tools/checks/main.py --update-jargon-baseline` 收账。白话写法 → skill kdx-glossary。",
   "total": 369,
   "files": {
-    ".opencode/skills/rgl-doc-placement/SKILL.md::归宿": 3,
-    ".opencode/skills/rgl-test-discipline/SKILL.md::落点": 1,
+    ".opencode/skills/kdx-doc-placement/SKILL.md::归宿": 3,
+    ".opencode/skills/kdx-test-discipline/SKILL.md::落点": 1,
     "docs/DESCRIPTOR_HEAP_SPEC.md::落点": 1,
     "docs/DESCRIPTOR_HEAP_SPEC.md::载体": 1,
     "docs/FSR输入契约.md::申报": 11,

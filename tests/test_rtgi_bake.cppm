@@ -14,7 +14,7 @@ module;
  * 判据（零设备、零窗口，`just test` 就跑）。
  *
  * ## 被测对象
- * `rgl/rtgi_bake.cppm` 的纯函数组：`gridProbeCount` / `gridProbeIndex` / `gridProbePosition` /
+ * `kdx/rtgi_bake.cppm` 的纯函数组：`gridProbeCount` / `gridProbeIndex` / `gridProbePosition` /
  * `gridProbePositions` / `gridGoldenRay` / `gridGenerateRays` / `gridScanIssues` + 两侧共同
  * 契约常数 `kGridRayMultiplier` / `kGridCellFloats`。**不是** `TEST_SUITE("gpu")`：这几段一个
  * VkDevice 都不碰（分流判据 = 「这段逻辑需不需要一个 VkDevice 才能跑」）。
@@ -43,18 +43,18 @@ module;
  */
 export module test_rtgi_bake;
 
-import rlstd;
+import kdxstd;
 import asset_table;    // alphaHistBelowFraction（M1b 对拍的纯算术内核）
 import rtgi_bake;      // 被测：格点阵 / golden 射线 / 坏形态扫描 / MASK alpha 自检 / 共同契约常数 / 修正轮累加
 import runtime_config;  // W-C2b：`rtgi.grid.iterations` 的解析与键轨迹（loadRuntimeConfig）
 
-using namespace RGL;
+using namespace Knodax;
 namespace fs = std::filesystem;
 
 namespace {
 
 /** 读源树里的着色器/模块原文（剥掉行注释与块注释——注释里提几次字面量都不算"代码里的副本"）。
- *  读不到源 = 对账空转，故调用侧一律先 REQUIRE 非空（skill rgl-test-discipline「对空集合的
+ *  读不到源 = 对账空转，故调用侧一律先 REQUIRE 非空（skill kdx-test-discipline「对空集合的
  *  断言要加前提守卫」）。 */
 std::string readStripped(const fs::path& path) {
 	std::ifstream in(path, std::ios::binary | std::ios::ate);
@@ -112,13 +112,13 @@ std::set<std::string> floatLiterals(const std::string& text) {
 	return out;
 }
 
-const char* const kShadersDir = RGL_SHADER_SRC_DIR;
+const char* const kShadersDir = KDX_SHADER_SRC_DIR;
 
 /** 临时 lua 配置（构造写盘、析构删除）。tag 全局唯一 = 文件名互不踩踏（同 test_bloom_params）。 */
 class TempRtgiLua {
   public:
 	TempRtgiLua(std::string_view tag, std::string_view body)
-		: path_(fs::temp_directory_path() / ("rgl_rtgi_bake_" + std::string(tag) + ".lua")) {
+		: path_(fs::temp_directory_path() / ("kdx_rtgi_bake_" + std::string(tag) + ".lua")) {
 		std::ofstream out(path_);
 		out << body;
 	}
@@ -294,7 +294,7 @@ TEST_CASE("rtgi bake：SH 约定源树对账（三份副本必须逐字同；改
 	const std::string envSh = readStripped(
 		fs::path(kShadersDir).parent_path() / "base/env_sh.cppm");
 	// 读不到源 = 对账空转（假绿），先钉住它。测试进程的 CWD 不固定，故从
-	// RGL_SHADER_SRC_DIR 的父目录（= rgl/）拼绝对路径；env_sh.cppm 现住 rgl/base/
+	// KDX_SHADER_SRC_DIR 的父目录（= kdx/）拼绝对路径；env_sh.cppm 现住 kdx/base/
 	// （2026-11-12 分层目录搬迁，目录 = 库），搬走它的人会被本条 REQUIRE 顶红。
 	REQUIRE_FALSE(sh9.empty());
 	REQUIRE_FALSE(scene.empty());
@@ -898,26 +898,26 @@ TEST_CASE("rtgi bake：直接光遮挡接口消费 + 全量 dispatch 分块 + pr
 }
 
 TEST_CASE("天空表环境强度单一消费点：scaleSkyTableRadiance cells+unocc 一起缩放，几何/立体角/1.0 不动") {
-	RGL::SkyTableData table;
-	RGL::RtgiSkyCell c0{};
+	Knodax::SkyTableData table;
+	Knodax::RtgiSkyCell c0{};
 	c0.p0x = 0.25f; c0.meanR = 1.25f; c0.meanG = 2.5f; c0.meanB = 5.0f;
-	RGL::RtgiSkyCell c1{};
+	Knodax::RtgiSkyCell c1{};
 	c1.meanR = 0.5f; c1.meanG = 1.0f; c1.meanB = 1.5f;
 	table.cells = {c0, c1};
-	RGL::RtgiProbeGridPlaneTexel u{};
+	Knodax::RtgiProbeGridPlaneTexel u{};
 	u.r = 3.0f; u.g = 4.0f; u.b = 5.0f; u.a = 7.0f;
 	table.unocc = {u};
-	RGL::RtgiSkyBaseFace base{};
+	Knodax::RtgiSkyBaseFace base{};
 	base.p0x = 0.75f;
 	table.base = {base};
 	table.cellSolid = {0.5f, 1.5f};
 	// 1.0 逐位恒等（外景环境档不因收敛改动漂移）。
-	RGL::scaleSkyTableRadiance(table, 1.0f);
+	Knodax::scaleSkyTableRadiance(table, 1.0f);
 	CHECK(table.cells[0].meanR == 1.25f);
 	CHECK(table.cells[1].meanB == 1.5f);
 	CHECK(table.unocc[0].r == 3.0f);
 	// ×2：cells 与 unocc SH 同步翻倍；几何（base）/立体角（cellSolid）不动。
-	RGL::scaleSkyTableRadiance(table, 2.0f);
+	Knodax::scaleSkyTableRadiance(table, 2.0f);
 	CHECK(table.cells[0].meanR == 2.5f);
 	CHECK(table.cells[0].meanG == 5.0f);
 	CHECK(table.cells[0].meanB == 10.0f);
@@ -931,7 +931,7 @@ TEST_CASE("天空表环境强度单一消费点：scaleSkyTableRadiance cells+un
 	CHECK(table.cellSolid[0] == 0.5f);
 	CHECK(table.cellSolid[1] == 1.5f);
 	// 0 = 关闭环境：辐亮度归零但几何/立体角仍在（不产生空表/退化选择）。
-	RGL::scaleSkyTableRadiance(table, 0.0f);
+	Knodax::scaleSkyTableRadiance(table, 0.0f);
 	CHECK(table.cells[0].meanR == 0.0f);
 	CHECK(table.cells[1].meanB == 0.0f);
 	CHECK(table.unocc[0].r == 0.0f);

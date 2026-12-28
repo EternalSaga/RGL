@@ -7,7 +7,7 @@
 --   ② 除暗斑附近之外逐位不变（挪一个物体不该改别处）
 --   ③ 球移出场景 ⟹ 暗斑消失且回到无球态（没有残留、没有双计）
 -- 三条都要求「三枚球 = 一份几何 + 三个实例」，而引擎侧的去重键是 `builtin:proc_sphere`
--- （模块常量，见 rgl/procedural_presets.cppm）——下面三条 `proc_sphere` 写的是**同一个 type、
+-- （模块常量，见 kdx/procedural_presets.cppm）——下面三条 `proc_sphere` 写的是**同一个 type、
 -- 同一个 scale**，只有 position 不同，去重因此发生在上传之前而不是靠人记得复用。
 --
 -- ## 第二批：为什么加墙、并把四枚预设的颜色分开（**这一条决定这张图能不能用**）
@@ -53,7 +53,7 @@
 -- "N 枚球只上传一份几何"是**跑出来的**，不是推出来的。反过来，哪天这行变成
 -- `9 unique models / 9 primitive instances`，就是去重键分叉了（差分判据 ② 立刻失去意义），
 -- 而画面**照样是满的**——所以这条读数比截图可信。跑法：`just run-procedural` 后看
--- build/rgl/logs/gllog.txt，或 `just shot --config-base qa/configs/proc_scene` 后看同一份日志。
+-- build/kdx/logs/gllog.txt，或 `just shot --config-base qa/configs/proc_scene` 后看同一份日志。
 --
 -- ## 🔴 读图红线：凹角处那块**近黑**的楔形是**影子**，不是"墙没挡住背景露出的天穹"
 --

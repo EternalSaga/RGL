@@ -11,7 +11,7 @@
   于是"差异"带**归因**而不只是带颜色。
 - **债-46（已否决）**：时域滤波曾被记有三个位级出口（lag-N 同相位逐位相同 / 恒等式门 / 预热无关性）。
   `burst` 把「lag-N 逐位相同」做成了一条读数，且**周期是
-  量出来的不是写死的**——TAA 的 Halton 周期 16（`rgl/taa_jitter.cppm`），而 FSR 的位数
+  量出来的不是写死的**——TAA 的 Halton 周期 16（`kdx/taa_jitter.cppm`），而 FSR 的位数
   随上屏/渲染比变化（0.75 档实测 14，见 `configs/runtime.lua` fsr 块）。写死一个数就是
   给下一次换档埋雷。
   ⚠ **本工具第一次跑就把出口 ① 判红**：`aa=taa` 交付档同相位仍差 1-2 像素 / 恰 1 LSB
@@ -47,7 +47,7 @@
    （env faces SH 漏归一 ×6.5e4），`smoke` / `test` / `regress` 全绿了 8 天，比的正是
    白屏帧上的 sha1。ab/floor/burst 每条都在 **sha 比对之前**跑 `clamp_gate`，钳位 ⟹
    退出码 FAIL，**即使两侧逐位相同**。⚠ 比对算子本身一个字没改（逐位红线不动，
-   → skill `rgl-verify`）：加的是「被比的图够不够格被比」这一层。
+   → skill `kdx-verify`）：加的是「被比的图够不够格被比」这一层。
    本工具的三条子命令**两侧都判**（它没有靶配置入口，`--set` 只开门不改构图）；
    smoke 侧黑/白的不对称射程（合成靶与 gbuf 直读图的大片纯黑是设计态）见 `clamp_state`。
 
@@ -130,8 +130,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import smoke  # 采集层复用（见模块 docstring 末段）
 
 ROOT = smoke.ROOT
-BUILD_RGL = smoke.BUILD_RGL
-OUT = BUILD_RGL / ".regress"  # 本工具的产物目录（build/ 已 gitignore）
+BUILD_KDX = smoke.BUILD_KDX
+OUT = BUILD_KDX / ".regress"  # 本工具的产物目录（build/ 已 gitignore）
 RAW_OUT = OUT / "raw"  # `regress raw` 的四份采集：raw/<arm>/r<n>/（每跑起跑前清空）
 
 # 判定用的比对算子（2026-11-17 起 = SSIM，见模块 docstring 判据 1）。**Python 侧不重写第二份
@@ -240,7 +240,7 @@ def png_decode_bytes(data: bytes) -> Png:
     w, h, depth, ctype, _comp, filt, interlace = struct.unpack(">IIBBBBB", ihdr[:13])
     if depth != 8:
         raise PngError(f"位深 {depth} 不支持（引擎经 libpng 简单 API 强制 8bit RGBA，"
-                       f"见 rgl/image_codec_impl.cppm）")
+                       f"见 kdx/image_codec_impl.cppm）")
     if interlace:
         raise PngError("隔行（Adam7）不支持")
     if filt != 0:
@@ -610,7 +610,7 @@ def luma_percentiles(png: Png, ps: tuple[float, ...] = (0.50, 0.95)) -> tuple[fl
     口径与 2026-10-27 立曝光带时用的探针逐字同式（最近秩法，索引 = round(p·(n−1))，
     见 selftest 的 ramp 用例）——换分位定义 = 换数 = 带失效，所以定义写在这里而不是
     散在调用方。字节域而不是线性域是有意的：这条判据守的是「交付图是不是过曝」，而
-    钳位与人眼都发生在字节域（线性域求统计 → skill `rgl-verify` §imgqa 的第 ② 条约束
+    钳位与人眼都发生在字节域（线性域求统计 → skill `kdx-verify` §imgqa 的第 ② 条约束
     管的是**闭式解对拍**，与这里的「亮成一片了吗」不是一回事）。
     """
     nch = png.channels
@@ -644,7 +644,7 @@ def clamp_gate(shots: list[Shot], bad: list[str]) -> None:
             except PngError as exc:
                 # 读不到像素 = 这张图连"能不能被比"都问不了。走 RegressError 的干净 FAIL
                 # （裸 traceback 会把"哪一张、为什么"淹在栈里，而 capture 已经把它复制进
-                # build/rgl/.regress/ 了，日志与 PNG 都在原地可查）。
+                # build/kdx/.regress/ 了，日志与 PNG 都在原地可查）。
                 raise RegressError(f"[{s.tag}#{s.index}] 钳位自检读不到像素：{exc}"
                                    "——截图坏掉时位比同样不许跑（文件在 "
                                    f"{rel(s.path)}）") from None
@@ -666,7 +666,7 @@ def clamp_finish(bad: list[str], rc: int) -> int:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 3. 量具自检（判据工具自己要有自检 —— skill rgl-test-discipline 同一条纪律）
+# 3. 量具自检（判据工具自己要有自检 —— skill kdx-test-discipline 同一条纪律）
 # ─────────────────────────────────────────────────────────────────────────────
 
 
@@ -726,8 +726,8 @@ def selftest(quiet: bool = False) -> None:
         else:
             raise RegressError(f"自检失败：{name}的 PNG 竟然解出来了")
     # ⑤ 真实截图（有就跑）：非平凡 filter 分支必须在真实输入上被覆盖过
-    real = sorted((BUILD_RGL / "screenshots").glob("*.png"), key=lambda p: p.stat().st_mtime,
-                  reverse=True) if (BUILD_RGL / "screenshots").is_dir() else []
+    real = sorted((BUILD_KDX / "screenshots").glob("*.png"), key=lambda p: p.stat().st_mtime,
+                  reverse=True) if (BUILD_KDX / "screenshots").is_dir() else []
     if real:
         img = png_decode_file(real[0])
         kinds = {f for f, _ in img.filter_hist}
@@ -1043,7 +1043,7 @@ def capture(tag: str, cfg: Cfg, runs: int, quiet: bool = False) -> list[Shot]:
         (OUT / f"{tag}_{i}.log").write_text(log, encoding="utf-8")
         err_lines, warn_lines = smoke.count_severities(log)
         errors, warnings = len(err_lines), len(warn_lines)
-        src = BUILD_RGL / shot_file
+        src = BUILD_KDX / shot_file
         if code != 0 or not src.is_file():
             raise RegressError(f"[{tag}] 第 {i} 次没出图（退出码 {code}, errors={errors}）"
                                f"\n日志尾部：\n{smoke.tail(log)}")
@@ -1480,8 +1480,8 @@ def capture_raw_arm(arm: str, cfg: Cfg, runs: int, start_frame: int,
         body = {"dir": str(run_dir), "attachments": attachments,
                 "start_frame": start_frame}
         with log_path.open("wb") as logf:
-            proc = subprocess.Popen([f"./{smoke.EXE_NAME}"], cwd=BUILD_RGL,
-                                    env=dict(os.environ, RGL_CONFIG_DIR=str(smoke.STAGING)),
+            proc = subprocess.Popen([f"./{smoke.EXE_NAME}"], cwd=BUILD_KDX,
+                                    env=dict(os.environ, KDX_CONFIG_DIR=str(smoke.STAGING)),
                                     stdout=logf, stderr=subprocess.STDOUT)
             reply: dict = {}
             quit_err: str | None = None
@@ -1585,8 +1585,8 @@ def cmd_burst(args: argparse.Namespace) -> int:
 
     log_path = OUT / "burst.log"
     with open(log_path, "wb") as logf:
-        proc = subprocess.Popen([f"./{smoke.EXE_NAME}"], cwd=BUILD_RGL,
-                                env=dict(os.environ, RGL_CONFIG_DIR=str(smoke.STAGING)),
+        proc = subprocess.Popen([f"./{smoke.EXE_NAME}"], cwd=BUILD_KDX,
+                                env=dict(os.environ, KDX_CONFIG_DIR=str(smoke.STAGING)),
                                 stdout=logf, stderr=subprocess.STDOUT)
         try:
             _wait_rpc(port, proc, args.timeout)
@@ -1605,9 +1605,9 @@ def cmd_burst(args: argparse.Namespace) -> int:
             except subprocess.TimeoutExpired:
                 proc.kill()
                 raise RegressError("POST /quit 后引擎没退出——日志 "
-                                   f"{rel(log_path)}（并行红线：先 pgrep -x rgl 清残留）")
+                                   f"{rel(log_path)}（并行红线：先 pgrep -x kdx 清残留）")
 
-    shots = [Shot("burst", i, BUILD_RGL / f, file_sha256(BUILD_RGL / f), 0, 0, 0.0)
+    shots = [Shot("burst", i, BUILD_KDX / f, file_sha256(BUILD_KDX / f), 0, 0, 0.0)
              for i, f in enumerate(files)]
     errs, _ = smoke.count_severities(log_path.read_text(encoding="utf-8", errors="replace"))
     groups: dict[str, int] = {}

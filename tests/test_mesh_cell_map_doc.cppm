@@ -5,7 +5,7 @@ module;
 #include <initializer_list>
 #include <limits>                // NaN 测试向量
 /**
- * test_mesh_cell_map_doc —— doc 磁盘出口与内容摘要的判据（rlgame，纯 CPU）。
+ * test_mesh_cell_map_doc —— doc 磁盘出口与内容摘要的判据（kdxgame，纯 CPU）。
  *
  * ## 失效形态（全都不崩，只是悄悄存错/写坏/假干净）
  * - 直接截断重写：中途失败留半份 doc，下次读成另一张图；或非法地图先把好文件写坏。
@@ -26,13 +26,13 @@ module;
  */
 export module test_mesh_cell_map_doc;
 
-import rlstd;
+import kdxstd;
 import lua_config;
 import mesh_cell_map;
 import mesh_cell_map_io;
 import mesh_cell_map_doc;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 constexpr const char* kSha1Abc = "a9993e364706816aba3e25717850c26c9cd0d89d";
@@ -41,7 +41,7 @@ constexpr const char* kSha1Abc = "a9993e364706816aba3e25717850c26c9cd0d89d";
 class TempDir {
   public:
 	explicit TempDir(std::string_view tag)
-	: path_(std::filesystem::temp_directory_path() / ("rgl_doc_" + std::string(tag))) {
+	: path_(std::filesystem::temp_directory_path() / ("kdx_doc_" + std::string(tag))) {
 		std::error_code ec;
 		std::filesystem::remove_all(path_, ec);
 		std::filesystem::create_directories(path_, ec);
@@ -184,4 +184,4 @@ TEST_CASE("writeCellMapFile：失败可读、不破坏已有文件、不留 tmp"
 	CHECK_FALSE(std::filesystem::exists(std::string(asDir.string()) + ".tmp"));
 }
 
-}  // namespace RGL
+}  // namespace Knodax

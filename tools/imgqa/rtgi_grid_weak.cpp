@@ -21,7 +21,7 @@
 #include <cmath>
 #include <cstdint>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 // ── 浅臂四条判据（刀 5b，§1.12.2）──────────────────────────────────────────────
 //
 // 🔴 四条全部**与 AABB 无关**（§1.12.1 推论 1：出厂默认盒只占 bistro 包围球 0.35%，命中率
@@ -218,4 +218,4 @@ Verdict judgeWeakDirection(const Baseline& b)
     return verdictFor("rtgi-grid-weak-direction", ok, std::move(obs));
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

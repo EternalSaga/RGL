@@ -19,14 +19,14 @@
 
 #include <nlohmann/json.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 using nlohmann::json;
 
 /**
  * 债-101①：调用台账 schema 的**端到端**锚点（写盘的那一行真有 secs，不是只测构造器）。
  *
- * 机位 = judge.cpp 的 selftest 专用路径覆写（取代原先的 `RGL_IMGQA_CALLLOG` 环境变量，
+ * 机位 = judge.cpp 的 selftest 专用路径覆写（取代原先的 `KDX_IMGQA_CALLLOG` 环境变量，
  * POSIX/Windows 不再各写一套 env API）→ 临时探针文件，**不碰真台账**。
  * 哪个改动会让它红：judge.cpp 里 logCall/logCallEnvelope 任一条 `rec["secs"]`（或 rc/error/
  * argv）被删改名、守卫失效（富记录之后信封又写第二行）、写出非法 JSON、secs 计算成负数或
@@ -103,4 +103,4 @@ void testCallLedger(Checker& c)
     c.chk("台账: 信封判据对坏行不出声（返回 false，不是抛）", !isEnvelopeRecord("{ 坏 JSON"));
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -62,7 +62,7 @@
 
 #include "region_bands.h"  // Band（图名与窗口都按「材质类 × 距离带」那一行走，与表同一套 id）
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 裁剪图放大倍数（**静态腿与动态腿共用这一枚**，理由见文件头第 3 条）。
 inline constexpr int kCropScale = 2;
@@ -200,4 +200,4 @@ struct MotionCropFile {
  */
 [[nodiscard]] std::vector<int> parseCropSlots(const std::string& text, std::string& why);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

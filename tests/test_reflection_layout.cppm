@@ -4,7 +4,7 @@ module;
 #include <cstddef>  // offsetof（宏不经 BMI 传递）
 
 // 反射生成物字节布局契约（批 12.1 · B1）——被测对象 = gbuffer_contract + 4 个
-// rgl/generated/*_types_generated（rlcore 成员）。generated 文件是反射产物**只读**，
+// kdx/generated/*_types_generated（kdxcore 成员）。generated 文件是反射产物**只读**，
 // 本文件只在测试侧建立断言。
 //
 // ## 三源对账的分工（为什么本文件只做这一层）
@@ -22,12 +22,12 @@ module;
 //     比 doctest 合适（要解析 lua/shader 源码），留给后续批次（qa/ 或 tools/），
 //     本文件不臆造对账通道。
 //
-// scene_data.cppm（矩阵表容量 4096 / 头 144B 的定义处）**不在 rlcore**，所以
+// scene_data.cppm（矩阵表容量 4096 / 头 144B 的定义处）**不在 kdxcore**，所以
 // SceneHeaderBlock / GpuLight / PointShadowWord 的重推导用 scene.slang 与 scene_data.cppm
 // 的公式字面量——任何一处漂移，本文件的独立重算都会红（这正是重推导的意义）。
 export module test_reflection_layout;
 
-import rlstd;
+import kdxstd;
 import test_support;
 import gltf_skin;  // B1a：SkinVertex 独立蒙皮流步长（与 ObjectSkin 同测）
 import gbuffer_contract;
@@ -36,7 +36,7 @@ import material_types_generated;
 import model_types_generated;
 import scene_forward_types_generated;
 
-namespace RGL {
+namespace Knodax {
 
 // ═══════════════════════════════════════════════════════════════════════════
 // 组 1：GpuLight 与灯数组地址契约（lights_types_generated）
@@ -81,7 +81,7 @@ TEST_CASE("PointShadowWord / SceneHeaderBlock 尾追元数据：P2I-I1 契约布
 // ═══════════════════════════════════════════════════════════════════════════
 
 TEST_CASE("DrawArgs：恰好 4B（共享 push 块，加一个字段 = 1591 条管线全重建的红线）") {
-	// rgl/CMakeLists.txt:44-45 明确"共享的 4B DrawArgs 契约不能为阴影多加一个字段"。
+	// kdx/CMakeLists.txt:44-45 明确"共享的 4B DrawArgs 契约不能为阴影多加一个字段"。
 	// sizeof==4 由 generated static_assert 兜底；这里补两条 push 语义：
 	//   ① 4 的整数倍（push constant 步长契约，单独看不是冗余：4B 结构体允许
 	//      alignof<4 的字段组成而 sizeof 仍 4，但那不是合法 push 步长）；
@@ -97,7 +97,7 @@ TEST_CASE("DrawArgs：恰好 4B（共享 push 块，加一个字段 = 1591 条�
 // ═══════════════════════════════════════════════════════════════════════════
 
 TEST_CASE("SceneLight：48B = 4×vec3 紧排（scalar layout 指纹：std140 会变成 64B）") {
-	// 本项目 slangc 用 scalar block layout（AGENTS.md/skill rgl-shader-contract），
+	// 本项目 slangc 用 scalar block layout（AGENTS.md/skill kdx-shader-contract），
 	// vec3 步长 12B。若哪天 flag 被摘掉退回 std140/std430，sizeof 会变 64、offsetof
 	// 变成 0/16/32/48——generated 的 static_assert 会炸编译，而本组让**语义**（尺寸
 	// 和 == sizeof、步进 12）也留在可执行规格里，双保险。
@@ -201,4 +201,4 @@ TEST_CASE("kGBufferAttachments：5 通道、name/format 双唯一、全 gbuffer_
 	CHECK(kGBufferAttachments[kGBufferChannelCount - 1].name == "gbuffer_emissive");
 }
 
-}  // namespace RGL
+}  // namespace Knodax

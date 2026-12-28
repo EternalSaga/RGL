@@ -16,7 +16,7 @@
 
 #include "imgqa.h"  // percentile100（全仓唯一的 0–100 分位刻度；不在这里手写第二份下标式）
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 抛错前缀（与 readback 那批算子同一条纪律：消息点名是谁在拒、拒的是什么）。
@@ -250,4 +250,4 @@ int64_t rawViewCountNonFinite(const cv::Mat& luma)
     return bad;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

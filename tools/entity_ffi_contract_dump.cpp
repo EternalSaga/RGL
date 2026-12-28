@@ -13,12 +13,12 @@
 // 用法（`just lua-stub` 封装了这些步骤）：
 //   ./build/tools/entity_ffi_contract_dump --dump-contract > /tmp/entity_contract.json
 import entity_script;
-import rlstd;
+import kdxstd;
 
 #include <cstdio>
 
 int main() {
-	const std::string contract = RGL::EntityScriptHost::ffiContractJson();
+	const std::string contract = Knodax::EntityScriptHost::ffiContractJson();
 	if (contract.empty())
 		return 1;
 	std::fwrite(contract.data(), 1, contract.size(), stdout);

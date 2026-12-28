@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_GI_AB_MATH_H
-#define RGL_IMGQA_GI_AB_MATH_H
+#ifndef KDX_IMGQA_GI_AB_MATH_H
+#define KDX_IMGQA_GI_AB_MATH_H
 // gi_ab_math.h —— 2AFC 盲选仪的**纯算子层**（不碰引擎、不读盘、不碰 OpenCV ⟹ selftest 直接打）。
 //
 // ## 这条缝为什么存在
@@ -36,7 +36,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 左右随机化用的**写死**种子（红线一）。改它 = 换一次随机化 = 重出整套配对图。
 inline constexpr uint64_t kGiAbSeed = 0x5EED2A6CULL;
@@ -113,6 +113,6 @@ private:
  */
 [[nodiscard]] std::string giAbPadCells(const std::string& text, int cells);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 
-#endif  // RGL_IMGQA_GI_AB_MATH_H
+#endif  // KDX_IMGQA_GI_AB_MATH_H

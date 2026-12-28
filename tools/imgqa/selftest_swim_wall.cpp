@@ -43,7 +43,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 constexpr int kWW = 64;
@@ -354,4 +354,4 @@ void testWallRegistration(Checker& c)
         c.chk("挂号：shadow-swim-wall 六条判决线在注册表里", wallJudgmentRegistered(name), name);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

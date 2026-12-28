@@ -34,7 +34,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 覆盖度二值化阈值（**严格 >**，恰 0.5 不计影——与 kernelscale 的 kUmbraFactor 同口径）。
 inline constexpr double kGrainBin = 0.5;
@@ -85,4 +85,4 @@ inline constexpr double kGrainEps = 1e-4;
 [[nodiscard]] double grainBandSurvival(const cv::Mat& cov, const cv::Range& cols,
     const cv::Rect& win);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

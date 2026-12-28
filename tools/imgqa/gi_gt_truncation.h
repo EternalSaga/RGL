@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_GI_GT_TRUNCATION_H
-#define RGL_IMGQA_GI_GT_TRUNCATION_H
+#ifndef KDX_IMGQA_GI_GT_TRUNCATION_H
+#define KDX_IMGQA_GI_GT_TRUNCATION_H
 // gi_gt_truncation.h —— `gi-gt` 的**同位置探针 SH9 截断臂**（上一刀三路之后的第四路读数，
 // report-only；不是新仪器）。
 //
@@ -44,7 +44,7 @@
 #include <span>
 #include <string>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 一个（探针位置, 法向）的截断对拍结果（纯函数；`imgqa selftest` 直接打）。
 struct GiGtTruncPoint {
@@ -85,6 +85,6 @@ struct GiGtTruncationArm {
 /// 打印第四路（跳过原因 / 缝占比 / 探针数 / 法向数 / 耗时 + 分布行）。
 void giGtPrintTruncation(const GiGtTruncationArm& arm);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 
-#endif  // RGL_IMGQA_GI_GT_TRUNCATION_H
+#endif  // KDX_IMGQA_GI_GT_TRUNCATION_H

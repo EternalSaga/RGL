@@ -1,6 +1,6 @@
 // material_lobes.comp.slang -- [测试专用] 真 `material_lobes.slang` 的设备端逐位探针
 //
-// import 的是**引擎源模块本身**（`rgl/shaders/material_lobes.slang`，经
+// import 的是**引擎源模块本身**（`kdx/shaders/material_lobes.slang`，经
 // `compile_slang_imports` 的 `-I` 找到），不是测试侧副本：副本与真文件的漂移会让本用例在
 // 真模块改坏时保持全绿。
 //

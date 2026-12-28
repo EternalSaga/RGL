@@ -11,7 +11,7 @@
 //   尺子的阈值常量（`kBandMidByte` / `kBandGradPct` / `kMovingTauFloorPct` / 守卫那几条线）唯一
 //   出处 = `temporal_residual.h`，本文件只引用，**不重拍**。
 //   ⚠ 读数格式化 `d4` / `d2` 是本 TU 自己的一份（与主 TU 各一份）：`temporal_swim.h` 已在
-//   `RGL::imgqa` 作用域占了 `inline d2`（`"%.2f"`，与本命令的 `"%.2f%%"` 同签名不同体），
+//   `Knodax::imgqa` 作用域占了 `inline d2`（`"%.2f"`，与本命令的 `"%.2f%%"` 同签名不同体），
 //   提到共享头 = 跨 TU ODR 冲突。既有惯例就是每 TU 一份，别"顺手"合并。
 //
 #include "temporal_homography_metric.h"
@@ -25,7 +25,7 @@
 
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 std::string d4(double v)
@@ -499,4 +499,4 @@ std::string reportMovingBandsFromHomography(const MovingBandReport& rep)
     return movingBandBranchName(v.branch);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

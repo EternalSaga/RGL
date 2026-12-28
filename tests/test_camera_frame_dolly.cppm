@@ -48,7 +48,7 @@ module;
  *     是死字段，沿它推 = 激励方向与画面无关）；退化守卫 `> 1e-9` 改成 `>= 0.0`（恒不触发）
  *     → 组 6-B 红（target 与 position 重合时猜出一个方向硬推）。
  *
- * ## 变异实跑记录（2026-11-13；工装 = 改坏 → 显式 `cmake --build --target rgl_tests` 并核对 RC
+ * ## 变异实跑记录（2026-11-13；工装 = 改坏 → 显式 `cmake --build --target kdx_tests` 并核对 RC
  * → 跑本文件 → **不带 -p 的 cp** 还原 → 重跑基线必须全绿）
  *  实跑红过：M1（`*`→`+`）、M2（丢记账，等价写法 `delta = frameDolly`）、M3、M4、M5、M6、M7
  *  （默认值翻 0.001）、M8、M9。**实跑出来的等价变异**：把 `applyFrameDrivenDolly` 的门关早退
@@ -56,11 +56,11 @@ module;
  */
 export module test_camera_frame_dolly;
 
-import rlstd;
+import kdxstd;
 import camera;
 import test_support;  // testing::expectNear
 
-namespace RGL {
+namespace Knodax {
 
 namespace {
 
@@ -351,4 +351,4 @@ TEST_CASE("camera_frame_dolly：往返推拉门（正弦闭式、零点/周期�
 	CHECK(off.camera.yawFrameIndex == 0u);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

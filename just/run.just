@@ -13,7 +13,7 @@ alias run := playground
 run-procedural:
     @python "{{ WORKSPACE }}/tools/run_engine.py" --config-dir qa/configs/proc_scene
 
-# wx 编辑器 / 项目大厅：无参数 = 项目大厅（不设 RGL_CONFIG_DIR）；可传项目目录直接打开，例如
+# wx 编辑器 / 项目大厅：无参数 = 项目大厅（不设 KDX_CONFIG_DIR）；可传项目目录直接打开，例如
 #   just wx-editor qa/configs/village_exterior
 wx-editor config="":
     @python "{{ WORKSPACE }}/tools/run_engine.py" {{ if config != "" { "--config-dir " + config } else { "" } }} --wx
@@ -21,15 +21,15 @@ wx-editor config="":
 # wx 编辑器 UI 自动截图（无头 KWin virtual 合成器，不碰真实桌面）：
 #   just wx-ui-shot                          # 项目大厅
 #   just wx-ui-shot qa/configs/mesh_cell      # 直接打开项目
-# 产物 = build/rgl/screenshots/wx_ui/*.png + ui_frame.json（视口矩形/scale，供合成引擎 /shot）
+# 产物 = build/kdx/screenshots/wx_ui/*.png + ui_frame.json（视口矩形/scale，供合成引擎 /shot）
 wx-ui-shot config="":
     @python "{{ WORKSPACE }}/tools/wx_ui_shot.py" {{ if config != "" { config } else { "" } }}
 
-# 物理演示窗口（qa/configs/proc_physics）；改 rgl/data/scripts/physics_demo.lua 下一帧生效
+# 物理演示窗口（qa/configs/proc_physics）；改 kdx/data/scripts/physics_demo.lua 下一帧生效
 run-physics:
     @python "{{ WORKSPACE }}/tools/run_engine.py" --config-dir qa/configs/proc_physics
 
-# 换机参数与 ICD 组合 → docs/机器档案/README.md；provider 编号用 RGL_DGPU_PROVIDER 覆盖
+# 换机参数与 ICD 组合 → docs/机器档案/README.md；provider 编号用 KDX_DGPU_PROVIDER 覆盖
 # Linux 核显运行（只暴露 radeon ICD；评分器默认会挑分高的 dGPU）
 run-igpu:
     @python "{{ WORKSPACE }}/tools/run_engine.py" --driver radeon

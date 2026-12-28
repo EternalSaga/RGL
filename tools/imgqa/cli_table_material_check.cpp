@@ -3,7 +3,7 @@
 
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::vector<SubcommandSpec> materialCheckSpecs()
 {
@@ -20,7 +20,7 @@ std::vector<SubcommandSpec> materialCheckSpecs()
                     FlagKind::String},
                 {"--scene", "", "多 glb 场景的 scene.lua（按 entities 声明序展开全局 objectSlot；"
                     "与 --glb 二选一）", FlagKind::String},
-                {"--models-dir", "", "多 glb 场景的 glb 目录（空 = build/rgl/models）",
+                {"--models-dir", "", "多 glb 场景的 glb 目录（空 = build/kdx/models）",
                     FlagKind::String},
                 {"--objectid", "", "目标臂的 object_id PNG（`/shot {\"attachment\":\"object_id\"}`）",
                     FlagKind::String},
@@ -55,4 +55,4 @@ std::vector<SubcommandSpec> materialCheckSpecs()
     };
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

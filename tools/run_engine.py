@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""启动 RGL 引擎（stdlib-only）：统一 CWD、配置目录注入、Linux 驱动隔离与退出码透传。
+"""启动 Knodax 引擎（stdlib-only）：统一 CWD、配置目录注入、Linux 驱动隔离与退出码透传。
 
 从 Justfile 的 `run*` / `check-run-ready` / `run-{igpu,dgpu,intel}` 搬出来
 （2026-12-07 Justfile 治理）。命名参数走 argv，不再在 Justfile 里复制四份 `python -c`。
 
-引擎契约（不要改）：CWD 必须是 `build/rgl/`，程序按相对路径读 `configs/*.lua` 与
+引擎契约（不要改）：CWD 必须是 `build/kdx/`，程序按相对路径读 `configs/*.lua` 与
 `generated_shaders/*.spv`。可执行文件用**绝对路径**交给 CreateProcess（Windows 不认
 `./` 前缀）；子进程退出码必须原样透传，否则引擎崩了 `just run` 还报 0。
 
@@ -31,8 +31,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BUILD_RGL = ROOT / "build" / "rgl"
-EXE = BUILD_RGL / ("rgl.exe" if os.name == "nt" else "rgl")
+BUILD_KDX = ROOT / "build" / "kdx"
+EXE = BUILD_KDX / ("kdx.exe" if os.name == "nt" else "kdx")
 
 # 预设子入口名 → 仓库相对配置目录（独立 Lua 配置目录，不依赖 shader_playground profile）。
 ENTRY_CONFIG_DIRS = {
@@ -54,8 +54,8 @@ def check_ready() -> bool:
     if not EXE.is_file():
         print("Error: %s not found. Run just build first." % EXE.name)
         return False
-    if not (BUILD_RGL / "configs" / "log_level.json").is_file() or \
-            not (BUILD_RGL / "generated_shaders").is_dir():
+    if not (BUILD_KDX / "configs" / "log_level.json").is_file() or \
+            not (BUILD_KDX / "generated_shaders").is_dir():
         print("Error: Runtime resources missing. Run just build first.")
         return False
     return True
@@ -84,7 +84,7 @@ def driver_env(driver: str) -> dict[str, str] | None:
         # prime offload 环境变量对 Vulkan 设备枚举无过滤作用，必须同时只暴露 NV ICD。
         env.update({
             "__NV_PRIME_RENDER_OFFLOAD": "1",
-            "__NV_PRIME_RENDER_OFFLOAD_PROVIDER": os.environ.get("RGL_DGPU_PROVIDER", "3"),
+            "__NV_PRIME_RENDER_OFFLOAD_PROVIDER": os.environ.get("KDX_DGPU_PROVIDER", "3"),
             "__GLX_VENDOR_LIBRARY_NAME": "zink",
             "__VK_LAYER_NV_optimus": "NVIDIA_only",
         })
@@ -97,10 +97,10 @@ def main(argv: list[str]) -> int:
                         help="预设子入口配置目录：%s" % " / ".join(ENTRY_CONFIG_DIRS))
     parser.add_argument("--check", action="store_true", help="只检查二进制/配置/SPV，不启动引擎")
     parser.add_argument("--config-dir", metavar="DIR",
-                        help="覆盖 RGL_CONFIG_DIR（相对仓库根或绝对路径）")
+                        help="覆盖 KDX_CONFIG_DIR（相对仓库根或绝对路径）")
     parser.add_argument("--wx", action="store_true", help="启动 wx CellMap 编辑器")
     parser.add_argument("--driver", choices=("radeon", "nvidia", "intel"),
-                        help="只暴露一块 Linux ICD（换机用 RGL_DGPU_PROVIDER 覆盖 provider 编号）")
+                        help="只暴露一块 Linux ICD（换机用 KDX_DGPU_PROVIDER 覆盖 provider 编号）")
     args = parser.parse_args(argv)
     if args.entry and args.config_dir:
         parser.error("预设子入口与 --config-dir 只能二选一")
@@ -120,7 +120,7 @@ def main(argv: list[str]) -> int:
         if not config_dir.is_dir():
             print(f"Error: config dir not found: {config_dir}")
             return 1
-        env["RGL_CONFIG_DIR"] = str(config_dir)
+        env["KDX_CONFIG_DIR"] = str(config_dir)
 
     if args.driver:
         extra = driver_env(args.driver)
@@ -132,7 +132,7 @@ def main(argv: list[str]) -> int:
         return 0
 
     engine_args = ["--wx"] if args.wx else []
-    return subprocess.call([str(EXE), *engine_args], cwd=str(BUILD_RGL), env=env)
+    return subprocess.call([str(EXE), *engine_args], cwd=str(BUILD_KDX), env=env)
 
 
 if __name__ == "__main__":

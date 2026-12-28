@@ -10,7 +10,7 @@
 //   ## 比较域 = **8-bit PNG 字节域**（口径写死，改域 = 改判据）
 //
 //   luma = Rec.709 权重直接吃字节（0.2126/0.7152/0.0722，**不做 sRGB 解码**），与
-//   `build/rgl/rtgi_tools/rtgi_denoise_arm.py` 的 luma_bytes 同口径（那边是实时 RTGI 去噪
+//   `build/kdx/rtgi_tools/rtgi_denoise_arm.py` 的 luma_bytes 同口径（那边是实时 RTGI 去噪
 //   第一刀的一次性量具，机器本地产物不在仓库里，本头注是口径的现行出处；本命令是它的常驻化）。
 //   luma 算子复用 `byteLuma`（`imgqa.h`，shadow-softness 立的同一口径），**不抄第二份**。
 //   ⚠ 为什么不是线性域（`Frame::luma`）：本量具的读数量纲是 **LSB**（`d > 1 LSB`、p99 LSB），
@@ -45,7 +45,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 「无定义」的读数一律这个值（打印层出「—」）。为什么不用 0：0 会被读成「没有噪声 / 相机没动」，
 /// 而那两种解释都是**结论**——本层的原则是「没样本」与「样本统计量是 0」两件事（见文件头）。
@@ -84,7 +84,7 @@ struct RtgiMotionFrameStat {
 
 /// 空间噪声 = 水平 + 垂直相邻像素 |Δluma| 的**合并均值**（mask 非空 = 只数**两端都在带内**
 /// 的相邻对；带碎到没有相邻对时返回 NaN + pairs=0，调用侧出声）。口径与去噪第一刀工装的
-/// spatial_noise 同式（那边无 mask 分支；工装 = 机器本地 `build/rgl/rtgi_tools/`，非仓库资产）。
+/// spatial_noise 同式（那边无 mask 分支；工装 = 机器本地 `build/kdx/rtgi_tools/`，非仓库资产）。
 [[nodiscard]] double rtgiSpatialNoise(const cv::Mat& luma, const cv::Mat& mask = {},
     int64_t* pairs = nullptr);
 
@@ -153,7 +153,7 @@ struct RtgiLumaDistribution {
  *
  * 为什么不能用均值做三臂对照（本轮实测逼出来的口径，写死在这里免得下一轮又去比均值）：
  * 时域残差的均值会被「大部分帧都平静」摊平，而肉眼看到的闪烁是**少数几帧的边缘尖峰**。
- * 均值方向与肉眼相反的那次读数 → `build/rgl/rtgi_motion_ab_pull/result.txt`。
+ * 均值方向与肉眼相反的那次读数 → `build/kdx/rtgi_motion_ab_pull/result.txt`。
  * 于是判据换成两条同源的数：
  *   · `prominence = peak / baseline`（baseline = 中位数 = 「本底」，peak = 最尖那一帧）
  *   · `spikes` = `x ≥ factor × baseline` 的帧数（factor 默认 1.8）
@@ -182,7 +182,7 @@ struct RtgiSpikeProminence {
  * `target − position` 当视线参考方向、以及 `GET /` 的帧数差。为什么视线方向从 target−position
  * 拿、而不由回显的 yaw/pitch 反算：后者等于在工具里再抄一遍引擎的 `cameraForward` 三角式
  * （「复制引擎公式会漂」= `Engine::cameraPoseDegrees` 注释里为反解 pitch 记过的同一课）；
- * 而引擎自己保证 fps 下 target 与 yaw/pitch 一致（`rgl/base/camera_rpc.cppm::rpcCameraPoseJson` 头注：
+ * 而引擎自己保证 fps 下 target 与 yaw/pitch 一致（`kdx/base/camera_rpc.cppm::rpcCameraPoseJson` 头注：
  * 写入即经 `cameraAimAt` 换算），推拉门又**同步**平移 position/target（`applyFrameDrivenDolly`）
  * ⟹ 这对点的差正是那条视线，且整段连拍内**逐位不变**。
  * 为什么沿视线分量与侧向残差要**分开**报：只看 |Δposition|/帧数 无法区分「沿视线推拉」与「相机
@@ -220,4 +220,4 @@ struct RtgiWholeTurnHint {
 };
 [[nodiscard]] RtgiWholeTurnHint rtgiWholeTurnFrame(double yawDegPerFrame, long targetFrame);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

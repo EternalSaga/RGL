@@ -44,7 +44,7 @@
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>  // applyColorMap（只给色带对拍当参照物，产品路径不调）
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 const int kSide = 32;  ///< fixture 边长（16×32 的区域 = 恰一半 ⟹ share 可闭式预期）
@@ -524,4 +524,4 @@ void checkRegionMotionAll(Checker& c)
     checkRoundTripPair(c);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

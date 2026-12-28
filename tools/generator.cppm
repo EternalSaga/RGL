@@ -6,19 +6,19 @@ module;
 
 export module generator;
 
-import rlstd;
-import rllogger;
+import kdxstd;
+import kdxlogger;
 import schema_loader;
-#ifdef RGL_TOOLS_WITH_SLANG
+#ifdef KDX_TOOLS_WITH_SLANG
 import slang_reflect;  // 债-25：Slang C API 面——库缺失时本模块不登记（tools/CMakeLists.txt）
 #endif
 
-namespace RGL {
+namespace Knodax {
 
 // Scalar block layout 的 size/alignment 查询表（C/C++ 自然布局规则）：
 // 用于给生成的 C++ 结构体计算字段偏移并校验总尺寸。
 // 本项目所有 shader 经 -fvk-use-scalar-layout 编译（CMake 统一策略，见
-// rgl/CMakeLists.txt 头注释），push constant 用 scalar 布局——
+// kdx/CMakeLists.txt 头注释），push constant 用 scalar 布局——
 // 与 C 自然布局一致（所有类型对齐 4），故生成的 C++ struct（glm 自然对齐 4）
 // 与 shader 逐字段偏移天然吻合，无需 padding 字段（DrawArgs = 96B，无 _padN）。
 // standardLayoutInfo 的对齐恒为 4（scalar 对齐）；offset 计算/尾 padding 逻辑保留
@@ -101,7 +101,7 @@ export std::optional<std::string> generateCppm(const nlohmann::json& reflection,
 	const Schema& schema,
 	const std::string& templatePath,
 	const std::string& moduleName) {
-	auto* logger = RLLogger::getInstance();
+	auto* logger = KDXLogger::getInstance();
 	logger->debug("Generating .cppm module '{}' from template '{}'", moduleName, templatePath);
 
 	nlohmann::json data;
@@ -288,7 +288,7 @@ export std::optional<std::string> generateCppm(const nlohmann::json& reflection,
  * `cpp_escape` 模板回调：把一份**原始**文本转成可放进 C++ 双引号字面量的内容。
  *
  * 为什么要有它：模板此前只会把 schema 里的字符串**原样**写进 `"…"`，于是清单文件必须自带
- * 一条「不许含 `"` 与 `\`」的口径（`rgl/rpc_schema.lua` 头部就写着）——写进去生成物编不过
+ * 一条「不许含 `"` 与 `\`」的口径（`kdx/rpc_schema.lua` 头部就写着）——写进去生成物编不过
  * （构建期红，不是静默错，这条没错），但它把「文案里能不能有引号」变成了**人记得住的规矩**。
  * RPC 的错误文案是行为契约的一部分（`tests/test_burst_protocol.cppm` 逐条钉），而现成的文案里
  * 就有 `mode must be "trackball" or "fps"` 这种带引号的串 ⟹ 与其给契约文案开一条"必须改写"的
@@ -324,7 +324,7 @@ inline std::string cppEscape(std::string_view raw) {
  */
 export std::string renderTemplate(const nlohmann::json& data,
 	const std::string& templatePath) {
-	auto* logger = RLLogger::getInstance();
+	auto* logger = KDXLogger::getInstance();
 	logger->debug("Rendering template '{}'", templatePath);
 	inja::Environment env;
 	// 🔴 关掉 inja 的**行语句**（默认 `##` 开头 = 模板指令）。本仓模板里唯一会撞上它的是
@@ -340,9 +340,9 @@ export std::string renderTemplate(const nlohmann::json& data,
 
 // ─── Slang C API 反射生成（替代 JSON 中间层，见 git:docs/archive/slang_api_reflection_research.md）───
 // 交叉校验：API 实查布局（编译器真值）vs schema 声明（期望值）。不等 = 漂移，致命。
-// 债-25：整段住 RGL_TOOLS_WITH_SLANG 条件编译面（Slang C API 库缺失时 slang_reflect
+// 债-25：整段住 KDX_TOOLS_WITH_SLANG 条件编译面（Slang C API 库缺失时 slang_reflect
 // 不登记，本段随之退出——validate/generate/render 三个 JSON 子命令不受影响）。
-#ifdef RGL_TOOLS_WITH_SLANG
+#ifdef KDX_TOOLS_WITH_SLANG
 
 // vertexLayout 交叉校验：size==stride + 逐属性 name/offset/cppType 一致。
 // contractStructs = 本次 schema 的 vertexLayouts 名单（嵌套契约 struct 名的合法判据，
@@ -351,7 +351,7 @@ export std::string renderTemplate(const nlohmann::json& data,
 export bool validateSlangVertexLayout(const SlangStruct& api, const SchemaVertexLayout& vl,
 	const std::set<std::string>& contractStructs = {},
 	const std::set<std::string>& enumNames = {}) {
-	auto* logger = RLLogger::getInstance();
+	auto* logger = KDXLogger::getInstance();
 	if (api.name != vl.name) {
 		logger->error("[FAIL] vertexLayout '{}': API struct name '{}'", vl.name, api.name);
 		return false;
@@ -387,7 +387,7 @@ export bool validateSlangVertexLayout(const SlangStruct& api, const SchemaVertex
 
 // push constant 交叉校验：字段名集合一致（偏移/尺寸取 API 真值，不校验 schema 侧偏移）
 export bool validateSlangPushConst(const SlangStruct& api, const SchemaPushConst& pc) {
-	auto* logger = RLLogger::getInstance();
+	auto* logger = KDXLogger::getInstance();
 	if (api.fields.size() != pc.fields.size()) {
 		logger->error("[FAIL] pushConst '{}': API field count {} != schema field count {}",
 			pc.name, api.fields.size(), pc.fields.size());
@@ -434,7 +434,7 @@ export std::optional<std::string> generateCppmFromSlang(const std::vector<SlangS
 	const Schema& schema,
 	const std::string& templatePath,
 	const std::string& moduleName) {
-	auto* logger = RLLogger::getInstance();
+	auto* logger = KDXLogger::getInstance();
 	logger->debug("Generating .cppm '{}' from {} API-queried structs", moduleName, structs.size());
 
 	// 🔴 批 R（§9.4 推论）：**被依赖的契约 struct 必须先发射**——生成物是单文件、字段按
@@ -516,6 +516,6 @@ export std::optional<std::string> generateCppmFromSlang(const std::vector<SlangS
 	logger->debug("inja rendered (slang API path), {} bytes", result.size());
 	return result;
 }
-#endif  // RGL_TOOLS_WITH_SLANG
+#endif  // KDX_TOOLS_WITH_SLANG
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -43,7 +43,7 @@
 
 #include "material_attribution.h"
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 选择掩膜的条件：material 精确匹配 + hideGroup 精确匹配（空串 = 不限）。
 /// 两者都空 = 全部有 objectID 的像素（不合法，由调用方拒绝）。
@@ -105,4 +105,4 @@ struct PairedDiff {
 /// 多个掩膜按位或（都 8UC1 同尺寸；空列表 = 空 Mat）。
 [[nodiscard]] cv::Mat unionMask(const std::vector<cv::Mat>& masks);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

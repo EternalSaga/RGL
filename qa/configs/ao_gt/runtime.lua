@@ -2,7 +2,7 @@
 -- 头注）。本文件在 readback 副本上只改一处：`rtgi.reference = true`（RT 恒前置）。
 --
 -- 本目录是 `ao-gt` 的载体：GI 网格烘焙与 GT 天空项都会跑，但仪器**只消费 GT 的
--- `rt_gt_sky_cells*`**（SSAO AO 对 GT 天空可见度）。两类产物在同一个 CWD（build/rgl）
+-- `rt_gt_sky_cells*`**（SSAO AO 对 GT 天空可见度）。两类产物在同一个 CWD（build/kdx）
 -- 落盘，这是引擎既有布局；仪器起跑前会删掉 GT 三件，跑完再从磁盘读——删除是"这次真跑了"
 -- 的唯一可靠证据。
 --

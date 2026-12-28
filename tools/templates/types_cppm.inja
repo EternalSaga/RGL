@@ -4,9 +4,9 @@ module;
 #include <cstddef>
 export module {{ module_name }};
 
-import rlstd;
+import kdxstd;
 
-namespace RGL {
+namespace Knodax {
 
 {% for e in enums %}    // 契约 enum（schema 单一真相源；shader 侧 static const uint 锚点经反射面 3 对账）
     export enum class {{ e.name }} : uint32_t {
@@ -25,4 +25,4 @@ namespace RGL {
 {% for c in constants %}    // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）
     export inline constexpr uint32_t {{ c.cpp_name }} = {{ c.value }};
 {% endfor %}
-}  // namespace RGL
+}  // namespace Knodax

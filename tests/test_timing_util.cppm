@@ -4,7 +4,7 @@ module;
 #include <vector>
 
 /**
- * test_timing_util —— 时间戳与时间统计叶子（rgl/timing_util.cppm，rlbase）
+ * test_timing_util —— 时间戳与时间统计叶子（kdx/timing_util.cppm，kdxbase）
  *
  * 被测三函数是从 `profiler_impl` / `present_timing_impl` / `gpu_profiler_impl` 里
  * **逐字节相同**的副本收敛来的单点。收敛本身不改行为，改的是"以后只有一份可改"，
@@ -27,10 +27,10 @@ module;
  */
 export module test_timing_util;
 
-import rlstd;
+import kdxstd;
 import timing_util;
 
-namespace RGL {
+namespace Knodax {
 
 TEST_CASE("toMs 单位换算") {
 	CHECK(toMs(0) == 0.0);
@@ -111,4 +111,4 @@ TEST_CASE("steadyNowNs 单调且真的在走") {
 	CHECK(std::ranges::is_sorted(seen));  // 逐次记录本身就是序列，直接验不减
 }
 
-}  // namespace RGL
+}  // namespace Knodax

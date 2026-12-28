@@ -46,7 +46,7 @@
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 // ── shadow-kernel-scale 的度量层（shadow_kernel_scale.cpp）────────────────────────
@@ -279,4 +279,4 @@ void testShadowKernelScaleSampling(Checker& c)
     c.chk("kernelscale 取样：投出屏 → valid=false（不夹到边缘像素）", !off.valid);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

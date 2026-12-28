@@ -87,7 +87,7 @@
 
 namespace fs = std::filesystem;
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 // ───────────────────────────── 采集 ─────────────────────────────
@@ -118,10 +118,10 @@ AoCapture captureAoSet(Engine& eng, const Engine::Camera* cam, const std::string
         if (withId)
             c.frame.ids = decodeObjectId(readPngBgr(eng.shot(tag + "_objectid", "object_id")));
     }
-    keep(projectRoot() + "/build/rgl/screenshots/imgqa_" + tag + "_color.png", outDir,
+    keep(projectRoot() + "/build/kdx/screenshots/imgqa_" + tag + "_color.png", outDir,
         prefix + "_color.png");
     if (withId) {
-        keep(projectRoot() + "/build/rgl/screenshots/imgqa_" + tag + "_objectid.png", outDir,
+        keep(projectRoot() + "/build/kdx/screenshots/imgqa_" + tag + "_objectid.png", outDir,
             prefix + "_objectid.png");
     }
 
@@ -169,14 +169,14 @@ AbPair captureAb(Engine& eng, const Engine::Camera* cam, double strength,
     const cv::Mat aoOffBgr = readPngBgr(aoOffPath);
     cv::extractChannel(aoOffBgr, ab.aoOff, 2);
     ab.colorOff = readPngBgr(eng.shot(prefix + "_coloroff"));
-    keep(projectRoot() + "/build/rgl/screenshots/imgqa_" + prefix + "_coloroff.png", outDir,
+    keep(projectRoot() + "/build/kdx/screenshots/imgqa_" + prefix + "_coloroff.png", outDir,
         prefix + "_color_off.png");
 
     // 确定性锚 ②：切回原强度，终帧必须与第一次**逐位**相同。这一条同时排除
     // 「/param 没生效」与「强度切换有残留状态」两种失效方式。
     eng.setParam(kAoPage, kAoLabel, strength);
     ab.reversible = samePng(eng.shot(prefix + "_onagain"),
-        projectRoot() + "/build/rgl/screenshots/imgqa_" + prefix + "_on_color.png");
+        projectRoot() + "/build/kdx/screenshots/imgqa_" + prefix + "_on_color.png");
     return ab;
 }
 
@@ -649,4 +649,4 @@ int cmdAoNoise(const std::string& glb, const std::string& camera,
     return printVerdict(ctx, col, res);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

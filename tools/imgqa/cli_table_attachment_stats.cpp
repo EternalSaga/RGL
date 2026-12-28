@@ -4,7 +4,7 @@
 
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::vector<SubcommandSpec> attachmentStatsSpecs()
 {
@@ -32,7 +32,7 @@ std::vector<SubcommandSpec> attachmentStatsSpecs()
                 "id==N 的像素；不给（=-1）则退化为灰度阈值掩膜（手涂掩膜用）。🔴 速度附件的 .w "
                 "恒 0，生产附件不塞诊断标记，故不能拿 .w 当掩膜来源。",
                 "阳性锚：蒙皮对象掩膜内 vel 的中位数 = 根节点上一帧→本帧屏幕位移的闭式解"
-                "（rgl/base/velocity_field.cppm::objectPointVelocityPx），容差按 fp16 + float32 "
+                "（kdx/base/velocity_field.cppm::objectPointVelocityPx），容差按 fp16 + float32 "
                 "往返 + 像素中心量化推，见 docs/在飞帧_plan.md §4.1；骨内形变像素另报 |v| 分布。",
             },
             false,
@@ -41,4 +41,4 @@ std::vector<SubcommandSpec> attachmentStatsSpecs()
     };
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

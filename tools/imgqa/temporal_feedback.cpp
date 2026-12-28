@@ -25,7 +25,7 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 using namespace tmotion;  // 本族跨 TU 的类型 / 常量 / 算子（唯一出处 = 本文件的第一条 include）
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -83,7 +83,7 @@ using namespace tmotion;  // 本族跨 TU 的类型 / 常量 / 算子（唯一�
 //  3. 统计在 sRGB 解码后的**线性域**（复用 `prepareLinear`，本文件不另写解码）。
 //  4. 交付配置（`deliveryConfigDir` = 仓库 configs/，env/IBL/AO/shadow 全开）；
 //     配置走 `makeProfile` 生成的独立目录，**不碰 build 端 configs 副本**。
-//  5. 单实例：`Engine` 构造内 `pgrep -x rgl` 有残留直接拒跑。
+//  5. 单实例：`Engine` 构造内 `pgrep -x kdx` 有残留直接拒跑。
 //  6. **参数生效自证**：每组回显**引擎自己报的** feedback（`GET /state` 读回，不是写进 lua
 //     的值），并在其中一组做**同进程 `/param` A/B**（两张图之间只隔一个 float）证明这个
 //     滑杆真的改画面。「写进 lua 没生效」是参数扫描最容易犯的错，而它的症状（曲线是平的）
@@ -522,6 +522,6 @@ void guardFeedbackTieback(std::vector<Verdict>& vs, const std::vector<FeedbackRo
     }
 }
 
-}  // namespace RGL::imgqa::tmotion
+}  // namespace Knodax::imgqa::tmotion
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

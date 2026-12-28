@@ -25,7 +25,7 @@
 //   定义 + N 个 TU 各 include 一次 = 每个不消费它的 TU 一条 `-Wunused-const-variable`
 //   （先例 = `aa_coverage.h`）。
 //
-//   ⚠ **本头只准 `temporal_residual*.cpp` include**：`d6` / `d2` 在本头是 `RGL::imgqa` 作用域的 `inline`
+//   ⚠ **本头只准 `temporal_residual*.cpp` include**：`d6` / `d2` 在本头是 `Knodax::imgqa` 作用域的 `inline`
 //   函数，而 `temporal_swim.h` 在同作用域有**同名同签名的另一份**（体也逐字相同）。同一个 TU 同时
 //   include 两者 = 编译期重定义报错（响的，不是静默换口径）。`selftest.h` 会传递包含
 //   `temporal_swim.h`，故 `selftest_*.cpp` 也别接本头。格式化件同样**不进公共头** `temporal_residual.h`：
@@ -45,7 +45,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 采集分辨率（720p）。⚠ 残差口径按它钉死（守卫在 `runBistroGroup` 里点名），换分辨率 = 换口径。
 inline constexpr int kSize[2] = {1280, 720};
@@ -374,4 +374,4 @@ int validateResidualArgs(int periods, bool bistro, bool windowAbl, bool reject, 
 int runTargetResidual(int periods, double warmMult,
     double slowFeedback, bool skipSlow, bool baseSpace);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

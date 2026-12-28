@@ -16,7 +16,7 @@
 // 与纹理空间同向；只有 UV 退化（无信息）时才回落 Frisvad。
 //
 // 手性口径：本工具顶点池的 tangent.w 恒写规范值 +1（format.h 坐标系一节），因为
-// meshlet.mesh.slang 在发射时按**本三角形**的 UV Jacobian 重算 w（rgl/shaders/
+// meshlet.mesh.slang 在发射时按**本三角形**的 UV Jacobian 重算 w（kdx/shaders/
 // meshlet.mesh.slang 的 uvTriangleHandedness + vertexTangent 调用）。生成切线只负责 xyz。
 //
 #include <cstddef>
@@ -25,7 +25,7 @@
 
 #include "glb_source.h"  // SourcePrim / TangentSource
 
-namespace RGL::meshpack {
+namespace Knodax::meshpack {
 
 /// 材质侧的合法性信息（glb_source 组装；本 TU 不依赖 tinygltf）。
 struct MaterialLegality {
@@ -48,4 +48,4 @@ TangentSource resolveMissingTangents(SourcePrim& prim, const std::string& assetN
 /// @return 回落 Frisvad 的顶点数（0 = 全部由 UV 生成）
 uint32_t generateUvTangents(SourcePrim& prim);
 
-}  // namespace RGL::meshpack
+}  // namespace Knodax::meshpack

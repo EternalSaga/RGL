@@ -23,10 +23,10 @@
 依据：
 - 5b 的几何来源 = 去索引池：`buildSceneBlas` 逐资产取 `mesh.vertexBuffer + vertexOffset`、
   `vertexCount = triangleCount*3`、`vertexStride = 48`，模型路 `indexBuffer = nullopt` ⟹
-  `BlasInput.indexAddress = 0`（去索引）→ `rgl/app/main_impl.cppm:171-195`、`rgl/gfx/rt_assembly.cppm:68-88`
+  `BlasInput.indexAddress = 0`（去索引）→ `kdx/app/main_impl.cppm:171-195`、`kdx/gfx/rt_assembly.cppm:68-88`
   （`indexAddress: 0 = 去索引展开`）。
-- 去索引池来自 glTF 加载期去索引：`rgl/base/gltf_loader.cppm:18-23`（`GltfPrimitive::vertices`，
-  `triangleCount = vertices.size()/3`）、`rgl/gfx/asset_table.cppm:195-214`（`addMesh`，
+- 去索引池来自 glTF 加载期去索引：`kdx/base/gltf_loader.cppm:18-23`（`GltfPrimitive::vertices`，
+  `triangleCount = vertices.size()/3`）、`kdx/gfx/asset_table.cppm:195-214`（`addMesh`，
   `vertexCount = triangleCount * 3`、`indexBuffer = nullopt`）。
 - 簇产物的 8bit 局部索引 + remap 才是 §9.1 说的「对 BLAS 不可用」的形态，它服务于**阴影/簇路径**，
   5b 根本不读它 → `tools/meshlet_pack/packer.cpp:154-176`（`clodLocalIndices` 产出 8bit `localTris`
@@ -38,17 +38,17 @@
 
 ### 来源 A：去索引顶点池（模型路）
 - **来源**：`loadGltfModel` 解析 glb 后**逐 primitive 去索引展开**成 `ModelVertex`（48B 交错：
-  position@0 / normal@12 / uv@24 / tangent@32）→ `rgl/base/gltf_loader.cppm:18-23`、
-  `rgl/generated/model_types_generated.cppm`（`static_assert(sizeof(ModelVertex)==48)`，
+  position@0 / normal@12 / uv@24 / tangent@32）→ `kdx/base/gltf_loader.cppm:18-23`、
+  `kdx/generated/model_types_generated.cppm`（`static_assert(sizeof(ModelVertex)==48)`，
   `git:docs/rtgi批1_加速结构装配.md:49-52`）。
 - **doubleSided 背面副本**：加载期对 doubleSided primitive 追加绕序翻转 + 法线取反的拷贝，
-  **顶点数与三角形数同时翻倍** → `rgl/base/gltf_loader_impl.cppm:459-482`（`duplicateForDoubleSided`）、
+  **顶点数与三角形数同时翻倍** → `kdx/base/gltf_loader_impl.cppm:459-482`（`duplicateForDoubleSided`）、
   `:623-624`（调用点）。
 - **内容（bistro，本轮 python 实测）**：raw 2,832,120 三角 / 2,883,709 顶点；
   doubleSided = **6 材质 / 279,210 三角**；引擎去索引池 = **3,111,330 三角 / 448.0 MB**。
   命令：`python3 /tmp/opencode/analyze_bistro_glb.py`（输出见 §2 表）。
 - **生命周期 / 上传**：`uploadModelMeshes` 拼成 16MB 块 → `MeshAsset.vertexBuffer`
-  （shared_ptr）→ `rgl/scene/model_importer_impl.cppm:224-259`、`rgl/gfx/asset_table.cppm:50-53`。
+  （shared_ptr）→ `kdx/scene/model_importer_impl.cppm:224-259`、`kdx/gfx/asset_table.cppm:50-53`。
 - **消费者**：① 主 opaque 光栅（`meshlet.mode="off"` 出厂默认走旧 mesh 路径）；② **5b 的 BLAS**。
 
 ### 来源 B：簇产物（meshlet 路）
@@ -59,7 +59,7 @@
 - **内容**：每簇 8bit 局部索引 + 32bit remap 表 + 全局顶点池（= 原始 glb 的 2,883,709 顶点，
   48B/顶点）+ 12 级 LOD 链。L0 = 2,832,120 三角（= 输入，`--verify` ① 守的不变量）。
 - **生命周期**：`meshlet.assets=true`（出厂默认）时上传 4 段簇 buffer，常驻 →
-  `configs/runtime.lua:127-146`（`assets=true`）、`rgl/gfx/asset_table.cppm:91-113`
+  `configs/runtime.lua:127-146`（`assets=true`）、`kdx/gfx/asset_table.cppm:91-113`
   （`meshletPipelineIndex` / `shadowMeshletPipelineIndex` / `shadowMeshletMdiPipelineIndex`）。
 - **消费者**：① **阴影远级联 c1..c3**（`shadow_lod=7`）；② 主 opaque（仅 `mode="switch"/"overlay"`，
   **出厂 "off"**）。**5b 的 BLAS 不读它。**
@@ -86,7 +86,7 @@
 | RT 新索引 buffer | **无**（去索引，`pIndexData=nullptr`） | **34 MB**（uint32 全局索引，2,832,120×3×4B） | A 实测(代码)；B 推算 |
 | scratch（复用） | ~10 MiB | ~10 MiB | 实测(旧) |
 | **RT 净增量** | **≈481 MiB**（471 AS + 10 scratch） | **≈472 MiB**（428 AS + 34 idx + 10 scratch） | A 实测(旧)；B 推算 |
-| doubleSided 正确性 | ✅ 背面副本在池里（RT 双面正确） | ❌ 簇产物**无**背面副本 → 需排除 DS 材质 + 回落去索引池 = 混合 | 代码 `rgl/scene/render_list_impl.cppm:271-274` |
+| doubleSided 正确性 | ✅ 背面副本在池里（RT 双面正确） | ❌ 簇产物**无**背面副本 → 需排除 DS 材质 + 回落去索引池 = 混合 | 代码 `kdx/scene/render_list_impl.cppm:271-274` |
 | MASK | 三角形在（命中处需手动 alpha-test） | 同 | 见 §4 |
 | UV 手性 | tangent.w 已烘（loader 推） | 同（池里 48B 含 tangent） | 见 §4 |
 
@@ -123,11 +123,11 @@ RT 多花的 = 471 MiB AS + ~10 MiB scratch。
 **先纠正提问里的前提**：「远处物体：光栅画简化网格、光追打全细节」**在出厂主画面不成立**。
 
 - 主 opaque 画面**恒为全细节（L0）**，与 `meshlet.mode`（off/overlay/switch）无关——
-  簇主路用的是「恒 L0 档」：`rgl/shaders/scene.slang:188`（`l0Count` =「恒 L0 档用 l0Count，
+  簇主路用的是「恒 L0 档」：`kdx/shaders/scene.slang:188`（`l0Count` =「恒 L0 档用 l0Count，
   count 留给 ★1-a2 全级档」，即全级选档尚未启用）。
 - **唯一的 LOD 在阴影图**：`shadow_lod=7`（`runtime.lua:219`）作用于**远级联 c1..c3**，
   本轮 `--stats` 实测 level 7 = **13,935 三角**（= L0 2,832,120 的 **0.49%**）；c0 走旧路径全细节。
-  （DS 材质不进簇阴影路，`rgl/scene/render_list_impl.cppm:280` `!mat.doubleSided`，故远级联实际 =
+  （DS 材质不进簇阴影路，`kdx/scene/render_list_impl.cppm:280` `!mat.doubleSided`，故远级联实际 =
   13,935 + 279,210(DS 全细节) ≈ 293K 三角，仍 ≪ 3.11M。）
 
 ⟹ **出厂态：GI（全细节 BLAS）与主可见画面（全细节）一致，不存在「GI 打全细节、光栅画简化」的不一致。**
@@ -142,9 +142,9 @@ GI 与阴影远级联（LOD 7）确实不同细节，但那是**两个不同光�
   但会破「GI 与可见几何一致」这条不变量，且**难归因**（长得像 GI 噪声/远处能量错）。
 - 要量它需要的实验（现在做不了，因为主路没有 LOD 档 + 还没有 GI pass）：
   ① 先有一个主路 LOD 选档（非出厂配置）；② 同一远处物体分别以 L0 与 LOD N 渲染 GI，
-  ③ 用 `imgqa` 区域归因 + 加法闪色（改 emissive 隔离 GI 项，skill `rgl-verify`）比对该屏区
+  ③ 用 `imgqa` 区域归因 + 加法闪色（改 emissive 隔离 GI 项，skill `kdx-verify`）比对该屏区
   GI 贡献差。三条都缺，故**现在只能定性，不能定量**——不编数。
-- ⚠ 批 1 只建了 BLAS、**没有任何 GI 着色 pass**（`rgl/gfx/rt_assembly.cppm:23-27`「目前没有任何
+- ⚠ 批 1 只建了 BLAS、**没有任何 GI 着色 pass**（`kdx/gfx/rt_assembly.cppm:23-27`「目前没有任何
   shader 消费这些 BLAS」）⟹ 「GI 里的后果」在批 2 落地前**全是假设**，本节全部是前瞻定性。
 
 ---
@@ -157,14 +157,14 @@ GI 与阴影远级联（LOD 7）确实不同细节，但那是**两个不同光�
   引擎**正确地**用手性补偿它，不是 bug。
 - **引擎怎么兜的（单一真相源 = 一个 TBN 函数 + 一份手性数据）**：
   - 手性 `tangent.w` = 逐三角 UV Jacobian det 符号（`det<0→-1 否则+1`），**同一公式两处**：
-    CPU loader `rgl/base/gltf_loader_impl.cppm:372-378`（模型路，烘进 `tangent.w`，`:410-423`）与
-    GPU 簇 shader `rgl/shaders/meshlet.mesh.slang:106-111`（簇路逐三角重算，`:220-222`，
+    CPU loader `kdx/base/gltf_loader_impl.cppm:372-378`（模型路，烘进 `tangent.w`，`:410-423`）与
+    GPU 簇 shader `kdx/shaders/meshlet.mesh.slang:106-111`（簇路逐三角重算，`:220-222`，
     注释 `:103` 明写「loader … 同式」）。
-  - TBN 构造 = **单一函数** `rgl/shaders/normalmap.slang:54-63` `applyNormalMapTBN`，
+  - TBN 构造 = **单一函数** `kdx/shaders/normalmap.slang:54-63` `applyNormalMapTBN`，
     副切线 `B = cross(N,T)·w`（`:61`）。所有光栅消费者（model/簇/阴影）都走它。
 - **「92%」vs「82%」不是错，是口径不同**（别当成文档漂）：82% = **逐三角**口径（RT 命中着色
   要的就是这个）；93.5%(1487/1591)/旧注「92%」=「prim 内多数三角为负」的**逐 prim**口径
-  → `rgl/base/gltf_loader_impl.cppm:363-366`（就地写清了口径，防后人误判）。
+  → `kdx/base/gltf_loader_impl.cppm:363-366`（就地写清了口径，防后人误判）。
 - **能不能打包期一次修掉？——不能「修掉镜像」，但能「不再复制约定」：**
   - 镜像是资产 UV 的固有属性，**翻 UV = 改变外观**、破逐位锚，不能动。
   - 真正的重复风险是「手性/TBN 约定被抄多份」。现状已收敛到**一份 TBN 函数**
@@ -178,8 +178,8 @@ GI 与阴影远级联（LOD 7）确实不同细节，但那是**两个不同光�
 ### §9.4：10 个 MASK 镂空材质
 - **根因在引擎的渲染方式（光栅 = 逐 fragment discard），不在打包器、不在 glTF 约定。**
   glTF MASK 是标准 alphaMode；引擎在**片元**里 discard 来处理它：
-  `rgl/shaders/deferred_geometry.frag.slang:115-117`（`od.alphaDiscard(baseColor.a*texel.a)`
-  → `discard`），判据 `rgl/shaders/scene.slang:166-169`（`emissive.w>0 && alpha<emissive.w`，
+  `kdx/shaders/deferred_geometry.frag.slang:115-117`（`od.alphaDiscard(baseColor.a*texel.a)`
+  → `discard`），判据 `kdx/shaders/scene.slang:166-169`（`emissive.w>0 && alpha<emissive.w`，
   cutoff 住 `ObjectDraw.emissive.w`）。RT 打中**三角形**不是 fragment，discard 机制搬不过去。
 - **本轮 python 复测**：bistro **10 个 MASK 材质 / 165 个 prim / 286,972 三角**（≈ 全部 doubleSided
   植被卡片，与 §9.4「全是植物/树篱卡片」一致）。
@@ -190,7 +190,7 @@ GI 与阴影远级联（LOD 7）确实不同细节，但那是**两个不同光�
   - **SSR**：屏幕空间 march 读**深度图**；被 discard 的 MASK fragment 不写深度 ⟹ 镂空处深度 =
     背景 ⟹ SSR 射线**天然穿过去**。这是「对的行为」但**不是**可复用的「三角形命中 alpha-test」
     （它靠深度，不靠命中采样）。
-  - **阴影**：~~`rgl/shaders/shadow.frag.slang:13-17` 是**空壳 depth-only**，**不做 alpha-test**~~
+  - **阴影**：~~`kdx/shaders/shadow.frag.slang:13-17` 是**空壳 depth-only**，**不做 alpha-test**~~
     —— **2026-11-01 已补**（`shadow.frag_SHADOW_ALPHA_TEST` 变体：采 baseColor 的 alpha 后
     discard；MASK 图元因此被挡在阴影段的簇路径外）。补之前它确实有和 RT 一样的限制
     （树篱投实心影），**现已量化**：bistro 树影落区的有影像素 23.21% → 11.10%（同一机位同帧，
@@ -212,7 +212,7 @@ GI 与阴影远级联（LOD 7）确实不同细节，但那是**两个不同光�
 ## 5. 调研中发现的、上面没问到的问题
 
 1. **doubleSided 是路 B 的硬伤，而引擎在光栅侧已经为它专门绕过了簇路。**
-   `rgl/scene/render_list_impl.cppm:271-274`：簇产物**没有** loader 追加的 DS 背面副本
+   `kdx/scene/render_list_impl.cppm:271-274`：簇产物**没有** loader 追加的 DS 背面副本
    （实测 bistro **6 材质 / 279,210 三角**），所以簇主路/簇阴影路都有 `!mat.doubleSided`
    正确性闸门，DS 材质回落去索引池。**路 B（BLAS 吃簇 L0）会撞同一堵墙**：DS 材质背面消失。
    要么给 RT 也搞「DS 走去索引、其余走簇 L0」的混合装配（更复杂），要么接受 DS 材质在 RT 里

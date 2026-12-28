@@ -1,6 +1,6 @@
 module;
 #include <doctest/doctest.h>
-#include <vulkan/vulkan.h>  // VkDrawMeshTasksIndirectCommandEXT（C 名；rlvk 只导出 vk:: 系，先例 test_mdi_drawindex:73）
+#include <vulkan/vulkan.h>  // VkDrawMeshTasksIndirectCommandEXT（C 名；kdxvk 只导出 vk:: 系，先例 test_mdi_drawindex:73）
 #include <cstring>          // std::memcpy（行首 12B → Vk 结构）
 #include <initializer_list>  // modules 坑：range-for 的花括号列表要真 STL 头（只 include doctest 不够）
 #include <filesystem>        // 临时 lua 落盘（GMF 例外清单成员）
@@ -10,7 +10,7 @@ module;
  * test_mdi_rows —— ★M-0 + ★M-1a（docs/mdi_plan.md §19.3 / §19.5）：真 MDI 阴影段的行表构建器
  * 与它的尺寸/偏移算术（纯 CPU 套件）。
  *
- * 被测对象 = `rgl/mdi_rows.cppm` + `rgl/mdi_rows_impl.cppm`（rlbase）。**不是** `TEST_SUITE("gpu")`：
+ * 被测对象 = `kdx/mdi_rows.cppm` + `kdx/mdi_rows_impl.cppm`（kdxbase）。**不是** `TEST_SUITE("gpu")`：
  * 构建器只读一段候选 span，一个设备都不碰（判据 = 「需不需要一个 VkDevice 才能跑」）。
  *
  * ## 为什么值得测（截图看不出来的那类）
@@ -51,7 +51,7 @@ module;
  * 旧「十三条」数字全部作废——判据面随语义改判据重写过，旧读数对新判据面没有意义。
  * 🔴 **2026-10-14 追加 ㉔-㉗ 四条并重测 ⑥**（§19.6 挂号收账，见下方「2026-10-14 追加」小节））
  * 方法学四条防线：备份/还原用 `shutil.copyfile`（**不带 mtime**，抬 mtime 到未来时刻会让 clang
- * 跳过重编、读到半写 BMI 崩出假构建红）+ 显式 `cmake --build build --target rgl_tests`（tests/ 是
+ * 跳过重编、读到半写 BMI 崩出假构建红）+ 显式 `cmake --build build --target kdx_tests`（tests/ 是
  * EXCLUDE_FROM_ALL，`just build` 不编它）并核对**构建自身**的返回码（构建红 ≠ 判据红，那种读数
  * 作废）、每条还原后重跑全量基线断言全绿。🔴 **禁 `git checkout`/`git stash`**：工作树里有主
  * agent 未提交的改动，任何 git 还原命令都会把它卷走。
@@ -170,12 +170,12 @@ module;
  */
 export module test_mdi_rows;
 
-import rlstd;
+import kdxstd;
 import mdi_rows;         // MdiShadowRow / MdiShadowCandidate / MdiShadowRowTable / build / validate
 import runtime_config;   // 配置键 meshlet.mdi_shadow 的解析契约
 import test_support;     // Lcg（写死种子，禁真随机）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /**
@@ -256,7 +256,7 @@ std::vector<MdiShadowCandidate> permuted(const std::vector<size_t>& order) {
 class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
-	: path_(std::filesystem::temp_directory_path() / ("rgl_cfg_" + std::string(tag) + ".lua")) {
+	: path_(std::filesystem::temp_directory_path() / ("kdx_cfg_" + std::string(tag) + ".lua")) {
 		std::ofstream out(path_);
 		out << body;
 	}
@@ -322,7 +322,7 @@ std::optional<std::string> badRowCompacted() {
  *      下 M06 只红 1 条且点名的是错的不变量。⟹ 必须删**最后一行**，剩下的行才与候选 0..3 对齐。
  * 于是本用例：删最后一行（前提 `anchor()[4].visible`，钉成 REQUIRE）+ 四个锚按剩下的行**重算**
  * + 补进来的候选可见（`emptyRows == 不可见候选数` 仍成立）⟹ 判据面只剩「行数 == 候选数」一条，
- * 弱化即**静默**（skill `rgl-test-discipline`：「变异要测弱化，不只测删除」）。
+ * 弱化即**静默**（skill `kdx-test-discipline`：「变异要测弱化，不只测删除」）。
  * 形态也真实：将来真做压紧的人一定连锚一起重算，不会留着一个谎报的 rowCount。
  * 🔴 ★M-3T-c 起「诚实重算」多了一枚 `sumMeshGroupCount`（漏了它 ⟹ 出声的是不变量 3 的 mesh 锚
  * 分支而非行数判据，本用例就白隔离了）。
@@ -599,9 +599,9 @@ TEST_CASE("不可见行：gcX = 0 而 objectIndex / clusterStart / meshGroupCoun
 	CHECK(built->rows[4].meshGroupCount == 11u);  // mesh 组数住在 word[5]，不在 gcX
 }
 
-TEST_CASE("🔴 前 12B 逐字段对账 VkDrawMeshTasksIndirectCommandEXT（rlbase 不能 import rlvk 的第二钉）") {
-	// 双钉的另一半（static_assert 那半在 rgl/mdi_rows.cppm）：本文件链全部四层库，可以拿真
-	// Vulkan 结构体来对。rlbase 里**不许**出现这个名字（分层护栏 rules_layers 扫 import 边）。
+TEST_CASE("🔴 前 12B 逐字段对账 VkDrawMeshTasksIndirectCommandEXT（kdxbase 不能 import kdxvk 的第二钉）") {
+	// 双钉的另一半（static_assert 那半在 kdx/mdi_rows.cppm）：本文件链全部四层库，可以拿真
+	// Vulkan 结构体来对。kdxbase 里**不许**出现这个名字（分层护栏 rules_layers 扫 import 边）。
 	static_assert(sizeof(VkDrawMeshTasksIndirectCommandEXT) == 12,
 		"VkDrawMeshTasksIndirectCommandEXT is no longer 12B — §19.2 D1's row layout premise changed");
 	static_assert(offsetof(VkDrawMeshTasksIndirectCommandEXT, groupCountX) == 0,
@@ -1046,7 +1046,7 @@ TEST_CASE("Lcg 属性组（种子 20261013）：随机候选序列的闭式契�
 
 TEST_CASE("Lcg 属性组二（种子 20261013，★M-1a 尺寸算术）：pair 恒等 × 容量全扫 × 少 1 字节必红") {
 	// 期望值全部由本文件的**独立算式**给出（`wantRow` / `wantTail` 手写），不取被测函数读数
-	// ——skill `rgl-test-discipline`「断言独立于实现」。三个数互不相等由 rng 保证（下界见 uniformInt）。
+	// ——skill `kdx-test-discipline`「断言独立于实现」。三个数互不相等由 rng 保证（下界见 uniformInt）。
 	testing::Lcg rng(20261013);
 	int cases = 0;
 	for (int iter = 0; iter < 40; ++iter) {
@@ -1088,4 +1088,4 @@ TEST_CASE("Lcg 属性组二（种子 20261013，★M-1a 尺寸算术）：pair �
 	CHECK(cases == 40);  // 前提守卫
 }
 
-}  // namespace RGL
+}  // namespace Knodax

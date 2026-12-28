@@ -7,7 +7,7 @@
 #include <bit>
 #include <cstdint>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 float halfBitsToFloat(uint16_t bits)
 {
@@ -35,4 +35,4 @@ float halfBitsToFloat(uint16_t bits)
     return std::bit_cast<float>(out);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

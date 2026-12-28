@@ -6,13 +6,13 @@ module;
 /**
  * 场景档（configs/scenes/<name>.lua）的解析 / 合并 / 机位等价判据（docs/场景档_plan.md §3.7）。
  *
- * 被测 = rgl/base/scene_config_profile.cppm（+ camera_config 的 applyCameraPose / applyCameraAim）。
- * 临时目录里建 scene.lua + scenes/<name>.lua，不依赖仓库 CWD（tests 不继承 build/rgl/ 约束），
+ * 被测 = kdx/base/scene_config_profile.cppm（+ camera_config 的 applyCameraPose / applyCameraAim）。
+ * 临时目录里建 scene.lua + scenes/<name>.lua，不依赖仓库 CWD（tests 不继承 build/kdx/ 约束），
  * 每个用例用唯一 tag 防互相踩踏。先写阳性能过的用例，再逐条反向断言消息里的关键键名/路径。
  */
 export module test_scene_profile;
 
-import rlstd;
+import kdxstd;
 import scene_config;
 import scene_config_profile;
 import scene_context;   // Light（手工构造 SceneProfile 用）
@@ -20,7 +20,7 @@ import camera_config;   // applyCameraPose / loadCameraConfig
 import camera;          // Camera（逐位比较）
 import vkerror;         // ErrorCode
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 一份临时配置目录：scene.lua 在根，场景档在 scenes/ 子目录（与引擎路径解析同形）。 */
@@ -28,7 +28,7 @@ class TempProfileRoot {
   public:
 	explicit TempProfileRoot(std::string_view tag)
 	: root_(std::filesystem::temp_directory_path() /
-		("rgl_profile_" + std::string(tag))) {
+		("kdx_profile_" + std::string(tag))) {
 		std::error_code ec;
 		std::filesystem::remove_all(root_, ec);
 		std::filesystem::create_directories(root_ / "scenes", ec);
@@ -747,4 +747,4 @@ return { entities = { { type = "proc_sphere" }, { type = "proc_box" } } }
 	CHECK(noKey->entities.size() == 2);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

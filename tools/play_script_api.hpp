@@ -2,7 +2,7 @@
 //
 // 用途与对账口径与 `tools/physics_script_api.hpp` 逐字同构，只换了一份 API：
 // 语义来源（脚本名 / arity / 返回值 / 可失败 / 所有权 / has_context）一律取运行时契约清单
-// （`PlayScript::ffiContractJson()`，注册表 = rgl/game/mesh_editor/play_script_impl.cppm
+// （`PlayScript::ffiContractJson()`，注册表 = kdx/game/mesh_editor/play_script_impl.cppm
 // 的 `registerFfi`，是唯一真相源）；C++ 函数指针类型里没有参数名，所以**参数名只能从本文件
 // 的 AST 来**（`third_party/lua_cpp/tools/ffi/sig_dump` + `apigen.py`）。
 //
@@ -21,7 +21,7 @@
 #include <cstdint>
 #include <string_view>
 
-namespace RGL::play_script_api {
+namespace Knodax::play_script_api {
 
 /// 宿主上下文（真实类型 `PlayScriptContext`，只活在宿主侧；脚本签名里看不到它）。
 struct PlayScriptContext;
@@ -138,7 +138,7 @@ void emit_event_at(PlayScriptContext& ctx, std::string_view name, double x, doub
 // ─── VFX 粒子特效（经 registry ctx 的 VfxRuntime；vfx 门关 = vfxUnavailable）──────────
 
 /// 播放一个特效实例；锚点坐标为绝对层世界米，yaw 为绕 +Y 度（与 VfxAnchor 同约定）。
-/// @ffi string:external-id data/vfx/<id>.rgl.lua 效果描述符
+/// @ffi string:external-id data/vfx/<id>.kdx.lua 效果描述符
 /// @return number | nil, Err
 void play_vfx(PlayScriptContext& ctx, std::string_view id, double caster_x, double caster_y,
 	double caster_z, double caster_yaw, double target_x, double target_y, double target_z,
@@ -174,4 +174,4 @@ void vfx_set_time_scale(PlayScriptContext& ctx, double scale);
 /// @return 无
 void log(std::string_view msg);
 
-}  // namespace RGL::play_script_api
+}  // namespace Knodax::play_script_api

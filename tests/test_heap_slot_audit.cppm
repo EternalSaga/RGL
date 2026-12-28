@@ -4,7 +4,7 @@ module;
 /**
  * test_heap_slot_audit —— 描述符堆**槽内容**对账（债-140 第三击 ①）的纯函数面。
  *
- * 被测对象 = `rgl/meshlet_shadow_args_impl.cppm` 里不碰 VkDevice 的那两个函数
+ * 被测对象 = `kdx/meshlet_shadow_args_impl.cppm` 里不碰 VkDevice 的那两个函数
  * （`auditHeapSlot` / `describeHeapSlotAudit`）。真实槽内容要一个 VkDevice + 描述符堆才拿得到
  * （那是 `tests/test_meshlet_shadow_args.cppm` 的设备套件在干的事），本文件用**合成堆内存**
  * 把三种现场各造一遍——这三种现场对归因的含义完全不同，所以必须**两两可分**：
@@ -46,12 +46,12 @@ module;
  */
 export module test_heap_slot_audit;
 
-import rlstd;
+import kdxstd;
 import meshlet_shadow_args;
 import shader;  // BakedBindingMapping（Ⓐ 的输入类型）
 import mdi_rows;  // kMdiShadowRowBinding（对账查的号 = 烘进去的号）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 constexpr std::byte b(unsigned v) { return static_cast<std::byte>(v); }
@@ -352,4 +352,4 @@ TEST_CASE("describeBakedRowMappingAudit：六种现场措辞两两不同（同�
 	}
 }
 
-}  // namespace RGL
+}  // namespace Knodax

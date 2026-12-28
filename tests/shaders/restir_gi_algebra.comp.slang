@@ -4,11 +4,11 @@
 // ## 为什么需要它
 //
 // `tests/test_restir_gi.cppm` 测的是 **CPU 侧抄写的同一套代数**（Make/Combine/Finalize/Shade
-// 四条公式），它**不会**因为 `rgl/shaders/restir_gi.slang` 改错而变红——那正是「测试在教引擎
+// 四条公式），它**不会**因为 `kdx/shaders/restir_gi.slang` 改错而变红——那正是「测试在教引擎
 // 怎么写」的反面。本文件把**引擎真模块** import 进来，在设备上跑一遍闭式输入，让 shader 侧
 // 的四则运算（含 0 分母、pdf<=0、随机选中判据）也有机器判据。
 //
-// 🔴 这里 import 的是**源模块本身**（`rgl/shaders/restir_gi.slang`，经
+// 🔴 这里 import 的是**源模块本身**（`kdx/shaders/restir_gi.slang`，经
 // `compile_slang_imports` 的 `-I` 找到），不是测试侧副本。别把它改成镜像：镜像与真文件的
 // 漂移会让本用例在真模块改坏时保持全绿（先例 → `test_izb_engine_contract.cppm` 文件头）。
 //
@@ -1194,7 +1194,7 @@ void main(uint3 tid : SV_DispatchThreadID)
 
     case kOpDenoiseChanStats:  // 22：邻域 μ±γσ 裁剪（**真模块** = `rtgi_denoise_shape.slang` 的 denoiseChanStats* + YCoCg）
         {
-            // 🔴 本 op 打的三个函数与产品那条 3×3 循环**同一份**（`rgl/shaders/rtgi_denoise_shape.slang`）。
+            // 🔴 本 op 打的三个函数与产品那条 3×3 循环**同一份**（`kdx/shaders/rtgi_denoise_shape.slang`）。
             // 探针只负责"算出来的数对不对"；"界只来自快历史 / 钳在 lerp 之前"那类接线次序判据
             // 在 `tests/test_restir_gi.cppm` 的源树锚点——缺一个就有洞（A/A′ 两刀的实测教训）。
             const uint sub = uint(round(inAt(caseIdx, kStatsSubmode)));

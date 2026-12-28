@@ -11,10 +11,10 @@
  * ── RPC 时序（口径，不是实现细节）────────────────────────────────
  * 🔴 全程只有一种采集路径：`/shotburst start_frame=<绝对帧锚> count=1 attachment=<面>`。
  * 绝对帧锚是 `rtgi_trace` 样本序号（= `frameIndex * kRaysPerPixel + slot`，
- * `rgl/shaders/restir_init.comp.slang`）的**唯一自变量**，所以「同帧号 ⟺ 同采样序列」；一旦允许
+ * `kdx/shaders/restir_init.comp.slang`）的**唯一自变量**，所以「同帧号 ⟺ 同采样序列」；一旦允许
  * 某行退化成相对锚或「睡一会儿再拍」，两臂的样本序列就错开，表里的 Δ 列不再是时域残差
  * （`Engine::shotBurstAt` 对此判死并抛，先例见其注释）。
- * 每行的落帧 = 我们**请求**的那个绝对帧号，由引擎闸门保证：`rgl/debug_rpc_exec_impl.cppm` 在
+ * 每行的落帧 = 我们**请求**的那个绝对帧号，由引擎闸门保证：`kdx/debug_rpc_exec_impl.cppm` 在
  * `start_frame` 已被越过时直接 400/409（实测踩通过一次：409 抛「run loop ended after 0 frames」），
  * 所以「采集成功」这件事本身就是锚点被兑现的证据，不需要另外回显。**不做**的事：先 `advanceToFrame`
  * 到锚点附近再发请求——`advanceToFrame` 以 20ms 粒度采样帧计数，过冲 1–2 帧，会把锚点余量吃掉
@@ -50,7 +50,7 @@
 
 namespace fs = std::filesystem;
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 // 引擎日志里的链在场指纹（真值 = 引擎侧装配日志；同一条线两种形态都数，见 scanEngineLog）。
@@ -79,14 +79,14 @@ double camDepth(const BistroCam& c)
     return std::sqrt(acc);
 }
 
-/// 扫**最后一次**引擎运行的日志（`build/rgl/imgqa_run.log` 每次启动覆盖 ⟹ 必须在两臂之间读）。
+/// 扫**最后一次**引擎运行的日志（`build/kdx/imgqa_run.log` 每次启动覆盖 ⟹ 必须在两臂之间读）。
 /// 读不到 = 抛：守卫的「0 行」不能建立在没测上（先例 = `rtgi_motion.cpp::scanEngineLog`）。
 RtgiDollyLogScan scanEngineLog()
 {
-    std::ifstream in(fs::path(buildRglDir()) / "imgqa_run.log", std::ios::binary);
+    std::ifstream in(fs::path(buildKdxDir()) / "imgqa_run.log", std::ios::binary);
     if (!in)
         throw std::runtime_error(
-            "rtgi-dolly：读不到 build/rgl/imgqa_run.log——VVL/error 与「链在场」守卫不能建立在没测上");
+            "rtgi-dolly：读不到 build/kdx/imgqa_run.log——VVL/error 与「链在场」守卫不能建立在没测上");
     const std::string body{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
     RtgiDollyLogScan s;
     std::istringstream lines(body);
@@ -94,7 +94,7 @@ RtgiDollyLogScan scanEngineLog()
     while (std::getline(lines, line)) {
         if (line.find("[error]") != std::string::npos)
             ++s.errorLines;
-        // VVL 的两种形态都数（标记来源 = `rgl/utils.cppm` vulkanDebugCallback 把日志源文件名写成
+        // VVL 的两种形态都数（标记来源 = `kdx/utils.cppm` vulkanDebugCallback 把日志源文件名写成
         // `Vulkan-Validation`；同一条线两种都命中只记一次）。口径逐字同 rtgi-motion。
         if (line.find("Vulkan-Validation") != std::string::npos
             || line.find("VALIDATION") != std::string::npos)
@@ -264,7 +264,7 @@ RtgiDollyArm collectArm(const RtgiDollyPlan& plan, const BistroCam& base,
         // 与 `captureStepRun` 同一条做法：makeProfile 写 camera.lua + 起跑后立刻 setCamera。
         (void)eng.setCameraEcho(Engine::Camera{ base.position, base.target, base.fov });
         // 热身 = 在**起始机位**上跑到动态腿第一行的锚点之前（GI 时域链要长够历史，否则第 0 档
-        // 参考本身还在瞬态里）。按帧数等，不按墙钟 → skill rgl-verify 的测量纪律。
+        // 参考本身还在瞬态里）。按帧数等，不按墙钟 → skill kdx-verify 的测量纪律。
         // 目标留 `dwell + 8` 帧在锚点之前：`POST /camera` 本身（发请求 → 引擎 drain → 写入
         // 落帧 → 读回帧计数）实测吃掉 2–3 帧，而 `advanceToFrame` 的 20ms 轮询还会过冲 1–2 帧。
         // 只留 `dwell + 1` 时实测第一行锚点被抬 +3 帧（G3 红）；留足这一枚余量后锚点才落在
@@ -418,7 +418,7 @@ int cmdRtgiDolly(const std::string& configDir, const std::string& configBDir,
 
     fs::path out(outDir);
     if (out.is_relative())
-        out = fs::absolute(fs::path(buildRglDir()) / outDir);
+        out = fs::absolute(fs::path(buildKdxDir()) / outDir);
     std::error_code ec;
     fs::create_directories(out, ec);
 
@@ -447,7 +447,7 @@ int cmdRtgiDolly(const std::string& configDir, const std::string& configBDir,
     r.print("  每行的 frame 列 = **请求的绝对帧号**，由引擎闸门自证（做不到就 400/409 抛，见文件头）；"
             "dwell / gap 两列由实况帧计数算出，G3 校验它们与计划一致。\n");
 
-    const std::string baseDir = buildRglDir();
+    const std::string baseDir = buildKdxDir();
     // 两臂跑**同一份计划**（plan 只有一份）是跨臂对比的前提；A/A = 同一份交付配置的第二次进程。
     const bool aaMode = configBDir.empty() || configBDir == configDir;
     const std::string cfgB = aaMode ? configDir : configBDir;
@@ -483,4 +483,4 @@ int cmdRtgiDolly(const std::string& configDir, const std::string& configBDir,
     return ok ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -18,7 +18,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 using Vec3d = std::array<double, 3>;
@@ -147,7 +147,7 @@ std::vector<const BlendPiece*> drawOrder(const std::vector<BlendPiece>& pieces,
 }
 
 /// 一层 over 到已有颜色上。`Premultiplied` 把 src 直接加（不乘 α）而 dst 仍乘 (1−α)
-/// ——**只用来算判别力**，引擎不是这个方程（`rgl/shader.cppm` 的 colorBlend = 非预乘）。
+/// ——**只用来算判别力**，引擎不是这个方程（`kdx/shader.cppm` 的 colorBlend = 非预乘）。
 void overLayer(Vec3d& dst, const BlendPiece& layer, BlendModel model)
 {
     const double oneMinus = 1.0 - layer.alpha;
@@ -263,4 +263,4 @@ int blendMaxModelDiff(const std::vector<BlendPiece>& pieces, const BlendCamera& 
     return best;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

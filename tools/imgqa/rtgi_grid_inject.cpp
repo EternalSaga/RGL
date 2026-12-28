@@ -22,7 +22,7 @@
 #include <cstring>
 #include <stdexcept>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 从字节流读一个 float32（小端；x86-64/ARM 均 LE，同 rtgi_hits.h 的读盘口径）。
@@ -157,4 +157,4 @@ bool rtgiGridInjectionChanged(const RtgiGridInjection& inj,
     return inj.bytes != originalBytes;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

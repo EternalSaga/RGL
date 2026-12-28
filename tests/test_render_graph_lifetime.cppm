@@ -8,13 +8,13 @@ module;
  * 因此表里的名字 / 格式 / 缩放 / 首末 pass 与 `just smoke` 跑的是同一张图。
  *
  * ## 为什么是测试而不是 tools/ 下的独立工具
- * 分析只吃图声明（纯 CPU），而 `rgl_tests` 已经链接四层库、带 `RGL_TEST_CONFIG_DIR` 与
+ * 分析只吃图声明（纯 CPU），而 `kdx_tests` 已经链接四层库、带 `KDX_TEST_CONFIG_DIR` 与
  * 全部模块搜索路径。独立 C++ 工具要重建同一套链接面却没有多出任何判据（项目工具政策：
  * 先查现有构建方式，不为一次性读数长第二套）。默认 `just test` 下本用例只跑轻量不变量
  * 断言、不打印大表；完整表只在给出落盘路径时写文件：
  *
- *     RGL_RG_LIFETIME_OUT=qa/log/rgl_rg_refactor_2026-12-08/p4a/graph_lifetime.txt \
- *       build/tests/rgl_tests --test-case="P4a*"
+ *     KDX_RG_LIFETIME_OUT=qa/log/kdx_rg_refactor_2026-12-08/p4a/graph_lifetime.txt \
+ *       build/tests/kdx_tests --test-case="P4a*"
  *
  * ## 本文件不读设备，也不读启动日志
  * 字节估算需要 extent 与格式：extent = `just smoke` 的 headless 口径 1280×720（render_scale
@@ -37,8 +37,8 @@ module;
 
 export module test_render_graph_lifetime;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import render_graph;
 import render_graph_features;
 import render_graph_assembly;
@@ -47,7 +47,7 @@ import runtime_config;
 import shadow_config;
 import pass_vocabulary;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 // 测量口径 = `just smoke` 的 headless 默认（runtime.lua headless_size = 1280×720、
@@ -63,10 +63,10 @@ RgCapability allCapabilities() {
 	return capability;
 }
 
-/** 仓库配置的路径（`RGL_TEST_CONFIG_DIR` = 源仓 configs/，由 tests/CMakeLists.txt 注入）。 */
+/** 仓库配置的路径（`KDX_TEST_CONFIG_DIR` = 源仓 configs/，由 tests/CMakeLists.txt 注入）。 */
 std::string configPath(std::string_view file) {
-#ifdef RGL_TEST_CONFIG_DIR
-	return fmt::format("{}/{}", RGL_TEST_CONFIG_DIR, file);
+#ifdef KDX_TEST_CONFIG_DIR
+	return fmt::format("{}/{}", KDX_TEST_CONFIG_DIR, file);
 #else
 	return fmt::format("configs/{}", file);
 #endif
@@ -533,11 +533,11 @@ TEST_CASE("P4a：Bistro 室内生产图的附件生命周期、可别名候选�
 	checkGroups(conservative);
 	checkGroups(upper);
 
-	if (const char* out = std::getenv("RGL_RG_LIFETIME_OUT")) {
+	if (const char* out = std::getenv("KDX_RG_LIFETIME_OUT")) {
 		std::ofstream file(out, std::ios::trunc);
 		REQUIRE(file.good());
 		file << renderReport(assembled, traces, conservative, upper);
 	}
 }
 
-}  // namespace RGL
+}  // namespace Knodax

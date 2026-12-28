@@ -20,7 +20,7 @@ module;
  * ## 被测对象
  * 键序列化/分组哈希（`rtgiGridCacheKey`）、payload 头/校验和/原子落盘（`rtgiGridCacheStore` /
  * `Load`）、旁路决策（`rtgiGridCachePlan`）、以及缓存命中路径的源树契约（命中仍 prepare/create
- * images/upload/copy 并跳过 bakeOnce/修正轮/诊断 dump；gate 强制 `RGL_RTGI_CACHE=0`）。
+ * images/upload/copy 并跳过 bakeOnce/修正轮/诊断 dump；gate 强制 `KDX_RTGI_CACHE=0`）。
  *
  * ## 期望值出处（独立于被测实现）
  *  - FNV-1a 64 公开向量：`"abc"` = `0xe71fa2190541574b`（FNV 规范 / 标准向量），空串 = 偏移基准；
@@ -39,27 +39,27 @@ module;
  *  - 拒绝分支不删坏文件 → 每条坏文件用例「必须消失」断言红；
  *  - 写盘不走 tmp+rename / 不覆盖旧条目 → 往返/覆盖/无 tmp 残留断言红；
  *  - 命中分支仍跑 bakeOnce 或省掉 upload/copy/probeLinearFilter/initialized → 源树契约红；
- *  - gate 不设 RGL_RTGI_CACHE=0 或判据认缓存命中行 → gate 源树契约红。
+ *  - gate 不设 KDX_RTGI_CACHE=0 或判据认缓存命中行 → gate 源树契约红。
  */
 export module test_rtgi_cache;
 
-import rlstd;
+import kdxstd;
 import rtgi_bake;
 import lights_types_generated;  // GpuLight（baseInput 的静态灯数组）
 
-using namespace RGL;
+using namespace Knodax;
 namespace fs = std::filesystem;
 
 namespace {
 
-const char* const kShadersDir = RGL_SHADER_SRC_DIR;
+const char* const kShadersDir = KDX_SHADER_SRC_DIR;
 
 struct TempDir {
 	fs::path path;
 	TempDir() {
 		static int seq = 0;
 		path = fs::temp_directory_path()
-			/ ("rgl_rtgi_cache_test_" + std::to_string(++seq) + "_"
+			/ ("kdx_rtgi_cache_test_" + std::to_string(++seq) + "_"
 				+ std::to_string(reinterpret_cast<std::uintptr_t>(this)));
 		std::error_code ec;
 		fs::remove_all(path, ec);
@@ -269,61 +269,61 @@ size_t countIn(const std::string& text, std::string_view needle) {
 }  // namespace
 
 TEST_CASE("rtgi grid cache：FNV 字折叠公开向量 + 分块链式等于整段") {
-	CHECK(RGL::kRtgiHashOffsetBasis == 0xcbf29ce484222325ull);
-	CHECK(RGL::kRtgiHashPrime == 0x100000001b3ull);
+	CHECK(Knodax::kRtgiHashOffsetBasis == 0xcbf29ce484222325ull);
+	CHECK(Knodax::kRtgiHashPrime == 0x100000001b3ull);
 	const uint8_t abc[] = {'a', 'b', 'c'};
 	// 标准 FNV-1a 64 公开向量（<8 字节走逐字节尾路径，与标准一致）。
-	CHECK(RGL::rtgiHashWords(abc, 3, RGL::kRtgiHashOffsetBasis) == 0xe71fa2190541574bull);
-	CHECK(RGL::rtgiHashWords(nullptr, 0, RGL::kRtgiHashOffsetBasis)
-		== RGL::kRtgiHashOffsetBasis);
+	CHECK(Knodax::rtgiHashWords(abc, 3, Knodax::kRtgiHashOffsetBasis) == 0xe71fa2190541574bull);
+	CHECK(Knodax::rtgiHashWords(nullptr, 0, Knodax::kRtgiHashOffsetBasis)
+		== Knodax::kRtgiHashOffsetBasis);
 	uint8_t seq[16];
 	for (int i = 0; i < 16; ++i)
 		seq[i] = static_cast<uint8_t>(i);
 	// 期望值由独立 Python FNV 字折叠参考脚本算出（整段 0..15 + 8+8 链式同值）。
-	const uint64_t whole = RGL::rtgiHashWords(seq, 16, RGL::kRtgiHashOffsetBasis);
+	const uint64_t whole = Knodax::rtgiHashWords(seq, 16, Knodax::kRtgiHashOffsetBasis);
 	CHECK(whole == 0x715a70c0a4c78455ull);
-	CHECK(RGL::rtgiHashWords(seq + 8, 8, RGL::rtgiHashWords(seq, 8,
-		RGL::kRtgiHashOffsetBasis)) == whole);
+	CHECK(Knodax::rtgiHashWords(seq + 8, 8, Knodax::rtgiHashWords(seq, 8,
+		Knodax::kRtgiHashOffsetBasis)) == whole);
 }
 
 TEST_CASE("rtgi grid cache：键 golden 已知答案（15 组哈希 + 总键，独立参考值）") {
 	const RtgiBakeInput in = baseInput();
 	const auto meta = baseMeta();
-	const RtgiGridCacheKey key = RGL::rtgiGridCacheKey(in, meta);
+	const RtgiGridCacheKey key = Knodax::rtgiGridCacheKey(in, meta);
 	// 契约常量：15 组（Emissive=14）、头 200B（72 + 15×8 + 8）、格式 v5 / 烘焙口径 v6。
-	CHECK(RGL::kRtgiGridCacheGroupCount == 15u);
+	CHECK(Knodax::kRtgiGridCacheGroupCount == 15u);
 	CHECK(static_cast<uint32_t>(RtgiGridCacheGroup::Emissive) == 14u);
-	CHECK(RGL::kRtgiGridCacheHeaderBytes == 200u);
-	CHECK(RGL::kRtgiGridCacheFormatVersion == 5u);
-	CHECK(RGL::kRtgiGridCacheBakerVersion == 6u);
-	const std::array<uint64_t, RGL::kRtgiGridCacheGroupCount> expected = {
-		0x109a47df96d0ebc2ull, 0x8fa1b107acba600aull, 0x80d4f9142820037dull,
+	CHECK(Knodax::kRtgiGridCacheHeaderBytes == 200u);
+	CHECK(Knodax::kRtgiGridCacheFormatVersion == 5u);
+	CHECK(Knodax::kRtgiGridCacheBakerVersion == 6u);
+	const std::array<uint64_t, Knodax::kRtgiGridCacheGroupCount> expected = {
+		0x4363ff36d5778497ull, 0x8fa1b107acba600aull, 0x80d4f9142820037dull,
 		0x2a572307b4e88e77ull, 0x62644277a605f8a0ull, 0xd6a3e19e68a96bf0ull,
 		0xd2aa996d6718bf8cull, 0x0fac5e8e95dd640eull, 0x4a279c42e33533acull,
 		0x0ed16860c49f03aaull, 0x675ab06eeec3d79bull, 0xa7403efdc37402a9ull,
 		0x65a883287d780b26ull, 0x20c43eae76ae085bull, 0x3d100fe9f1926d64ull,
 	};
-	for (uint32_t g = 0; g < RGL::kRtgiGridCacheGroupCount; ++g)
+	for (uint32_t g = 0; g < Knodax::kRtgiGridCacheGroupCount; ++g)
 		CHECK(key.groups[g] == expected[g]);
-	CHECK(key.hash == 0xb37541903cc90ef6ull);
+	CHECK(key.hash == 0xed020eee94c8764cull);
 	// 稳定性：同输入两次逐位同（无 padding/未初始化字节漂移）。
-	const RtgiGridCacheKey again = RGL::rtgiGridCacheKey(in, meta);
+	const RtgiGridCacheKey again = Knodax::rtgiGridCacheKey(in, meta);
 	CHECK(again.hash == key.hash);
 	CHECK(again.groups == key.groups);
 	// 组名表稳定（miss 日志/测试按名对账）。
 	const char* names[] = {"format", "shader", "grid", "bake", "instances",
 		"geometry", "masks", "alphaMaps", "lights", "lighting", "sky", "transforms",
 		"wet", "specular", "emissive"};
-	for (uint32_t g = 0; g < RGL::kRtgiGridCacheGroupCount; ++g)
-		CHECK(RGL::rtgiGridCacheGroupName(g) == names[g]);
-	CHECK(RGL::rtgiGridCacheGroupName(999u) == "unknown");
+	for (uint32_t g = 0; g < Knodax::kRtgiGridCacheGroupCount; ++g)
+		CHECK(Knodax::rtgiGridCacheGroupName(g) == names[g]);
+	CHECK(Knodax::rtgiGridCacheGroupName(999u) == "unknown");
 }
 
 TEST_CASE("rtgi grid cache：wet 记录映射（48B 标量表）+ strength=0 消融档不共享条目 + double 域锚差") {
 	// 阳性锚点：测试侧独立写一遍「WetTuning 六枚 + ssrGate 两枚 + sceneRadius + rtToWetAnchor」
 	// 到 RtgiProbeGridWet 的映射，期望值 = baseInput 里手写的字面量（不抄实现）。
 	const RtgiBakeInput in = baseInput();
-	const RtgiProbeGridWet rec = RGL::rtgiProbeGridWetRecord(in.wetBake, in.rtOrigin);
+	const RtgiProbeGridWet rec = Knodax::rtgiProbeGridWetRecord(in.wetBake, in.rtOrigin);
 	CHECK(rec.strength == 0.75f);
 	CHECK(rec.dark == 0.55f);
 	CHECK(rec.roughLo == 0.08f);
@@ -341,26 +341,26 @@ TEST_CASE("rtgi grid cache：wet 记录映射（48B 标量表）+ strength=0 消
 
 	// strength=0 是合法消融档，但仍是键的一个值：与出厂档不共享缓存条目（反向：不吃旧烘焙）。
 	const auto meta = baseMeta();
-	const RtgiGridCacheKey on = RGL::rtgiGridCacheKey(in, meta);
+	const RtgiGridCacheKey on = Knodax::rtgiGridCacheKey(in, meta);
 	RtgiBakeInput off = in;
 	off.wetBake.tuning.strength = 0.0f;
-	const RtgiGridCacheKey keyOff = RGL::rtgiGridCacheKey(off, meta);
+	const RtgiGridCacheKey keyOff = Knodax::rtgiGridCacheKey(off, meta);
 	CHECK(keyOff.hash != on.hash);
-	CHECK(RGL::rtgiGridCacheChangedGroups(on, keyOff) == std::vector<std::string>{"wet"});
+	CHECK(Knodax::rtgiGridCacheChangedGroups(on, keyOff) == std::vector<std::string>{"wet"});
 	// 自洽：strength=0 下改其余 WetTuning 参数键**仍变**（键不是「门关就塌成常量」的假条目，
 	// 否则 strength=0 的两次不同配置会误命中）。
 	RtgiBakeInput off2 = off;
 	off2.wetBake.tuning.dark = 0.4f;
-	const RtgiGridCacheKey keyOff2 = RGL::rtgiGridCacheKey(off2, meta);
+	const RtgiGridCacheKey keyOff2 = Knodax::rtgiGridCacheKey(off2, meta);
 	CHECK(keyOff2.hash != keyOff.hash);
-	CHECK(RGL::rtgiGridCacheChangedGroups(keyOff, keyOff2) == std::vector<std::string>{"wet"});
+	CHECK(Knodax::rtgiGridCacheChangedGroups(keyOff, keyOff2) == std::vector<std::string>{"wet"});
 
 	// double 域做差：1e6 工作点上「先收窄再减」会丢掉 0.5/0.75（ULP(1e6)≈0.0625）；
 	// 正确路径先 double 做差再收窄 ⟹ 偏移恰 0.5 / 0.75。
 	RtgiWetBakeParams far;
 	far.wetSceneAnchor = glm::dvec3{1000000.0, 0.0, 2000000.0};
 	const RtgiProbeGridWet recFar
-		= RGL::rtgiProbeGridWetRecord(far, glm::dvec3{1000000.5, 0.0, 2000000.75});
+		= Knodax::rtgiProbeGridWetRecord(far, glm::dvec3{1000000.5, 0.0, 2000000.75});
 	CHECK(recFar.rtToWetAnchorX == 0.5f);
 	CHECK(recFar.rtToWetAnchorZ == 0.75f);
 }
@@ -368,11 +368,11 @@ TEST_CASE("rtgi grid cache：wet 记录映射（48B 标量表）+ strength=0 消
 TEST_CASE("rtgi grid cache：每个输入组变化换键（逐组点名，不串组）") {
 	const RtgiBakeInput base = baseInput();
 	const auto meta = baseMeta();
-	const RtgiGridCacheKey baseKey = RGL::rtgiGridCacheKey(base, meta);
+	const RtgiGridCacheKey baseKey = Knodax::rtgiGridCacheKey(base, meta);
 	const auto expect = [&](const char* what, std::string_view group, const RtgiBakeInput& in) {
-		const RtgiGridCacheKey k = RGL::rtgiGridCacheKey(in, meta);
+		const RtgiGridCacheKey k = Knodax::rtgiGridCacheKey(in, meta);
 		CHECK_MESSAGE(k.hash != baseKey.hash, std::string(what));
-		const auto changed = RGL::rtgiGridCacheChangedGroups(baseKey, k);
+		const auto changed = Knodax::rtgiGridCacheChangedGroups(baseKey, k);
 		CHECK_MESSAGE(changed.size() == 1u, std::string(what));
 		if (changed.size() == 1u)
 			CHECK_MESSAGE(changed[0] == group, std::string(what));
@@ -385,9 +385,9 @@ TEST_CASE("rtgi grid cache：每个输入组变化换键（逐组点名，不串
 	const auto metaMut = [&](const char* what, std::string_view group, auto&& mutate) {
 		RtgiGridCacheKeyMeta m = meta;
 		mutate(m);
-		const RtgiGridCacheKey k = RGL::rtgiGridCacheKey(base, m);
+		const RtgiGridCacheKey k = Knodax::rtgiGridCacheKey(base, m);
 		CHECK_MESSAGE(k.hash != baseKey.hash, std::string(what));
-		const auto changed = RGL::rtgiGridCacheChangedGroups(baseKey, k);
+		const auto changed = Knodax::rtgiGridCacheChangedGroups(baseKey, k);
 		CHECK_MESSAGE(changed.size() == 1u, std::string(what));
 		if (changed.size() == 1u)
 			CHECK_MESSAGE(changed[0] == group, std::string(what));
@@ -395,13 +395,13 @@ TEST_CASE("rtgi grid cache：每个输入组变化换键（逐组点名，不串
 
 	// format：格式版本与烘焙版本各自入 format 组。
 	{
-		const auto k1 = RGL::rtgiGridCacheKeyWithVersions(base, meta,
-			RGL::kRtgiGridCacheFormatVersion + 1u, RGL::kRtgiGridCacheBakerVersion);
-		const auto k2 = RGL::rtgiGridCacheKeyWithVersions(base, meta,
-			RGL::kRtgiGridCacheFormatVersion, RGL::kRtgiGridCacheBakerVersion + 1u);
+		const auto k1 = Knodax::rtgiGridCacheKeyWithVersions(base, meta,
+			Knodax::kRtgiGridCacheFormatVersion + 1u, Knodax::kRtgiGridCacheBakerVersion);
+		const auto k2 = Knodax::rtgiGridCacheKeyWithVersions(base, meta,
+			Knodax::kRtgiGridCacheFormatVersion, Knodax::kRtgiGridCacheBakerVersion + 1u);
 		for (const auto& k : {k1, k2}) {
 			CHECK(k.hash != baseKey.hash);
-			CHECK(RGL::rtgiGridCacheChangedGroups(baseKey, k)
+			CHECK(Knodax::rtgiGridCacheChangedGroups(baseKey, k)
 				== std::vector<std::string>{"format"});
 		}
 	}
@@ -520,9 +520,9 @@ TEST_CASE("rtgi grid cache：每个输入组变化换键（逐组点名，不串
 TEST_CASE("rtgi grid cache：设备地址/路径/rtOrigin/旁路位不改键（反向半边）") {
 	const RtgiBakeInput base = baseInput();
 	const auto meta = baseMeta();
-	const RtgiGridCacheKey baseKey = RGL::rtgiGridCacheKey(base, meta);
+	const RtgiGridCacheKey baseKey = Knodax::rtgiGridCacheKey(base, meta);
 	const auto unchanged = [&](const char* what, const RtgiBakeInput& in) {
-		const RtgiGridCacheKey k = RGL::rtgiGridCacheKey(in, meta);
+		const RtgiGridCacheKey k = Knodax::rtgiGridCacheKey(in, meta);
 		CHECK_MESSAGE(k.hash == baseKey.hash, std::string(what));
 		CHECK_MESSAGE(k.groups == baseKey.groups, std::string(what));
 	};
@@ -548,11 +548,11 @@ TEST_CASE("rtgi grid cache：设备地址/路径/rtOrigin/旁路位不改键（�
 	two.instanceColors = {RtgiProbeGridColor{.r = 1.0f, .pad = 0.0f}, RtgiProbeGridColor{.g = 1.0f, .pad = 0.0f}};
 	two.instanceGeometries.push_back(two.instanceGeometries[0]);
 	two.instanceMasks.push_back(two.instanceMasks[0]);
-	const auto kOrderA = RGL::rtgiGridCacheKey(two, meta);
+	const auto kOrderA = Knodax::rtgiGridCacheKey(two, meta);
 	std::swap(two.instanceColors[0], two.instanceColors[1]);
-	const auto kOrderB = RGL::rtgiGridCacheKey(two, meta);
+	const auto kOrderB = Knodax::rtgiGridCacheKey(two, meta);
 	CHECK(kOrderA.hash != kOrderB.hash);
-	CHECK(RGL::rtgiGridCacheChangedGroups(kOrderA, kOrderB)
+	CHECK(Knodax::rtgiGridCacheChangedGroups(kOrderA, kOrderB)
 		== std::vector<std::string>{"instances"});
 }
 
@@ -560,7 +560,7 @@ TEST_CASE("rtgi grid cache：写读往返逐位一致 + 覆盖写 + 原子 tmp �
 	TempDir dir;
 	const RtgiBakeInput in = baseInput();
 	const auto meta = baseMeta();
-	const RtgiGridCacheKey key = RGL::rtgiGridCacheKey(in, meta);
+	const RtgiGridCacheKey key = Knodax::rtgiGridCacheKey(in, meta);
 	const uint32_t probeCount = gridProbeCount(in.params);
 	REQUIRE(probeCount == 8u);
 	const size_t expectedBytes = static_cast<size_t>(kGridPlaneCount) * probeCount * 4u
@@ -576,24 +576,24 @@ TEST_CASE("rtgi grid cache：写读往返逐位一致 + 覆盖写 + 原子 tmp �
 			bits = 0x00000001u;  // 次正规
 		planes[i] = std::bit_cast<float>(bits);
 	}
-	RGL::rtgiGridCacheCounters() = {};
-	CHECK(RGL::rtgiGridCacheStore(key, in, planes, std::nullopt, dir.path.string()));
-	const std::string pathStr = RGL::rtgiGridCachePath(key, probeCount, dir.path.string());
+	Knodax::rtgiGridCacheCounters() = {};
+	CHECK(Knodax::rtgiGridCacheStore(key, in, planes, std::nullopt, dir.path.string()));
+	const std::string pathStr = Knodax::rtgiGridCachePath(key, probeCount, dir.path.string());
 	REQUIRE(fs::exists(pathStr));
 	const auto fileBytes = readBytes(pathStr);
 	const size_t expectedPayload = expectedBytes + 64u;  // diffuse + specular 段头(present=0)
-	REQUIRE(fileBytes.size() == RGL::kRtgiGridCacheHeaderBytes + expectedPayload);
+	REQUIRE(fileBytes.size() == Knodax::kRtgiGridCacheHeaderBytes + expectedPayload);
 	// 磁盘契约头部逐字段（独立偏移，不抄实现）。
-	CHECK(std::string_view(reinterpret_cast<const char*>(fileBytes.data()), 8) == "RLRTGI01");
-	CHECK(fileBytes[8] == RGL::kRtgiGridCacheFormatVersion);
+	CHECK(std::string_view(reinterpret_cast<const char*>(fileBytes.data()), 8) == "KDXRTGI1");
+	CHECK(fileBytes[8] == Knodax::kRtgiGridCacheFormatVersion);
 	size_t tmpCount = 0;
 	for (const auto& e : fs::directory_iterator(dir.path))
 		if (e.path().filename().string().ends_with(".tmp"))
 			++tmpCount;
 	CHECK(tmpCount == 0u);
 
-	const auto loaded = RGL::rtgiGridCacheLoad(key, in, dir.path.string());
-	REQUIRE(loaded.status == RGL::RtgiGridCacheReadStatus::Hit);
+	const auto loaded = Knodax::rtgiGridCacheLoad(key, in, dir.path.string());
+	REQUIRE(loaded.status == Knodax::RtgiGridCacheReadStatus::Hit);
 	CHECK(loaded.path == pathStr);
 	CHECK(loaded.payloadBytes == expectedPayload);
 	CHECK_FALSE(loaded.specular.has_value());
@@ -601,15 +601,15 @@ TEST_CASE("rtgi grid cache：写读往返逐位一致 + 覆盖写 + 原子 tmp �
 	for (size_t i = 0; i < planes.size(); ++i)
 		CHECK(std::bit_cast<uint32_t>(loaded.planes[i])
 			== std::bit_cast<uint32_t>(planes[i]));
-	CHECK(RGL::rtgiGridCacheCounters().hits == 1u);
-	CHECK(RGL::rtgiGridCacheCounters().writes == 1u);
+	CHECK(Knodax::rtgiGridCacheCounters().hits == 1u);
+	CHECK(Knodax::rtgiGridCacheCounters().writes == 1u);
 
 	// 覆盖写（同键新内容）：原子 rename 替换旧文件；不留 tmp；读回新值。
 	std::vector<float> planes2 = planes;
 	planes2[0] = std::bit_cast<float>(0x40490fdbu);
-	CHECK(RGL::rtgiGridCacheStore(key, in, planes2, std::nullopt, dir.path.string()));
-	const auto loaded2 = RGL::rtgiGridCacheLoad(key, in, dir.path.string());
-	REQUIRE(loaded2.status == RGL::RtgiGridCacheReadStatus::Hit);
+	CHECK(Knodax::rtgiGridCacheStore(key, in, planes2, std::nullopt, dir.path.string()));
+	const auto loaded2 = Knodax::rtgiGridCacheLoad(key, in, dir.path.string());
+	REQUIRE(loaded2.status == Knodax::RtgiGridCacheReadStatus::Hit);
 	REQUIRE(loaded2.planes.size() == planes2.size());
 	CHECK(std::bit_cast<uint32_t>(loaded2.planes[0]) == 0x40490fdbu);
 	for (const auto& e : fs::directory_iterator(dir.path))
@@ -617,41 +617,41 @@ TEST_CASE("rtgi grid cache：写读往返逐位一致 + 覆盖写 + 原子 tmp �
 
 	// 形状非法拒写（不创建文件/不改既有文件）。
 	const std::vector<float> bad(planes.size() - 1u, 1.0f);
-	CHECK_FALSE(RGL::rtgiGridCacheStore(key, in, bad, std::nullopt, dir.path.string()));
-	CHECK(RGL::rtgiGridCacheLoad(key, in, dir.path.string())
-		.status == RGL::RtgiGridCacheReadStatus::Hit);
+	CHECK_FALSE(Knodax::rtgiGridCacheStore(key, in, bad, std::nullopt, dir.path.string()));
+	CHECK(Knodax::rtgiGridCacheLoad(key, in, dir.path.string())
+		.status == Knodax::RtgiGridCacheReadStatus::Hit);
 }
 
 TEST_CASE("rtgi grid cache：未命中含变化组归因 + 目录写失败不致命") {
 	TempDir dir;
 	const RtgiBakeInput in = baseInput();
 	const auto meta = baseMeta();
-	const RtgiGridCacheKey keyA = RGL::rtgiGridCacheKey(in, meta);
+	const RtgiGridCacheKey keyA = Knodax::rtgiGridCacheKey(in, meta);
 	const uint32_t probeCount = gridProbeCount(in.params);
 	const std::vector<float> planes(static_cast<size_t>(kGridPlaneCount) * probeCount * 4u,
 		1.25f);
-	RGL::rtgiGridCacheCounters() = {};
-	REQUIRE(RGL::rtgiGridCacheStore(keyA, in, planes, std::nullopt, dir.path.string()));
+	Knodax::rtgiGridCacheCounters() = {};
+	REQUIRE(Knodax::rtgiGridCacheStore(keyA, in, planes, std::nullopt, dir.path.string()));
 
 	// 改 lighting 得 keyB；未写盘 ⟹ MissMissing + 相对最近条目点名 lighting。
 	RtgiBakeInput changed = in;
 	changed.envIntensity = 2.5f;
-	const RtgiGridCacheKey keyB = RGL::rtgiGridCacheKey(changed, meta);
-	const std::string pathB = RGL::rtgiGridCachePath(keyB, probeCount, dir.path.string());
+	const RtgiGridCacheKey keyB = Knodax::rtgiGridCacheKey(changed, meta);
+	const std::string pathB = Knodax::rtgiGridCachePath(keyB, probeCount, dir.path.string());
 	CHECK_FALSE(fs::exists(pathB));
-	const auto miss = RGL::rtgiGridCacheLoad(keyB, changed, dir.path.string());
-	CHECK(miss.status == RGL::RtgiGridCacheReadStatus::MissMissing);
+	const auto miss = Knodax::rtgiGridCacheLoad(keyB, changed, dir.path.string());
+	CHECK(miss.status == Knodax::RtgiGridCacheReadStatus::MissMissing);
 	CHECK(miss.planes.empty());
 	CHECK(miss.reason.find("无此键条目") != std::string::npos);
 	CHECK(miss.reason.find("lighting") != std::string::npos);
-	CHECK(RGL::rtgiGridCacheCounters().misses == 1u);
-	CHECK(RGL::rtgiGridCacheCounters().corrupt == 0u);
+	CHECK(Knodax::rtgiGridCacheCounters().misses == 1u);
+	CHECK(Knodax::rtgiGridCacheCounters().corrupt == 0u);
 	CHECK_FALSE(fs::exists(pathB));
 
 	// 空目录缺失：不建目录、不出 corrupt、不建文件（反向半边）。
 	TempDir empty;
-	const auto emptyMiss = RGL::rtgiGridCacheLoad(keyA, in, (empty.path / "nested").string());
-	CHECK(emptyMiss.status == RGL::RtgiGridCacheReadStatus::MissMissing);
+	const auto emptyMiss = Knodax::rtgiGridCacheLoad(keyA, in, (empty.path / "nested").string());
+	CHECK(emptyMiss.status == Knodax::RtgiGridCacheReadStatus::MissMissing);
 	CHECK(emptyMiss.reason.find("无缓存条目") != std::string::npos);
 	CHECK_FALSE(fs::exists(empty.path / "nested"));
 
@@ -659,7 +659,7 @@ TEST_CASE("rtgi grid cache：未命中含变化组归因 + 目录写失败不致
 	TempDir blocked;
 	const fs::path blocker = blocked.path / "blocker";
 	writeBytes(blocker, {1, 2, 3});
-	CHECK_FALSE(RGL::rtgiGridCacheStore(keyA, in, planes, std::nullopt, blocker.string()));
+	CHECK_FALSE(Knodax::rtgiGridCacheStore(keyA, in, planes, std::nullopt, blocker.string()));
 	CHECK(fs::is_regular_file(blocker));
 	CHECK(readBytes(blocker) == std::vector<uint8_t>{1, 2, 3});
 }
@@ -668,33 +668,33 @@ TEST_CASE("rtgi grid cache：坏文件全形态被拒并删除（magic/版本/�
 	TempDir dir;
 	const RtgiBakeInput in = baseInput();
 	const auto meta = baseMeta();
-	const RtgiGridCacheKey key = RGL::rtgiGridCacheKey(in, meta);
+	const RtgiGridCacheKey key = Knodax::rtgiGridCacheKey(in, meta);
 	const uint32_t probeCount = gridProbeCount(in.params);
 	const std::vector<float> planes(static_cast<size_t>(kGridPlaneCount) * probeCount * 4u,
 		0.75f);
-	const std::string pathStr = RGL::rtgiGridCachePath(key, probeCount, dir.path.string());
+	const std::string pathStr = Knodax::rtgiGridCachePath(key, probeCount, dir.path.string());
 
 	const auto mutateReject = [&](const char* what, const char* reasonPart, auto&& mutate) {
-		REQUIRE(RGL::rtgiGridCacheStore(key, in, planes, std::nullopt, dir.path.string()));
+		REQUIRE(Knodax::rtgiGridCacheStore(key, in, planes, std::nullopt, dir.path.string()));
 		const fs::path p(pathStr);
 		auto bytes = readBytes(p);
-		REQUIRE(bytes.size() > RGL::kRtgiGridCacheHeaderBytes);
+		REQUIRE(bytes.size() > Knodax::kRtgiGridCacheHeaderBytes);
 		mutate(bytes);
 		writeBytes(p, bytes);
-		RGL::rtgiGridCacheCounters() = {};
-		const auto res = RGL::rtgiGridCacheLoad(key, in, dir.path.string());
-		CHECK_MESSAGE(res.status == RGL::RtgiGridCacheReadStatus::Rejected, std::string(what));
+		Knodax::rtgiGridCacheCounters() = {};
+		const auto res = Knodax::rtgiGridCacheLoad(key, in, dir.path.string());
+		CHECK_MESSAGE(res.status == Knodax::RtgiGridCacheReadStatus::Rejected, std::string(what));
 		CHECK_MESSAGE(res.planes.empty(), std::string(what));
 		CHECK_MESSAGE(res.reason.find(reasonPart) != std::string::npos, std::string(what));
-		CHECK_MESSAGE(RGL::rtgiGridCacheCounters().corrupt == 1u, std::string(what));
-		CHECK_MESSAGE(RGL::rtgiGridCacheCounters().misses == 1u, std::string(what));
+		CHECK_MESSAGE(Knodax::rtgiGridCacheCounters().corrupt == 1u, std::string(what));
+		CHECK_MESSAGE(Knodax::rtgiGridCacheCounters().misses == 1u, std::string(what));
 		std::error_code ec;
 		CHECK_MESSAGE(!fs::exists(p, ec), std::string(what));  // 坏文件必须消失（删除重建）
 	};
 	// 阳性锚点先自证：原样文件能命中。
-	REQUIRE(RGL::rtgiGridCacheStore(key, in, planes, std::nullopt, dir.path.string()));
-	CHECK(RGL::rtgiGridCacheLoad(key, in, dir.path.string())
-		.status == RGL::RtgiGridCacheReadStatus::Hit);
+	REQUIRE(Knodax::rtgiGridCacheStore(key, in, planes, std::nullopt, dir.path.string()));
+	CHECK(Knodax::rtgiGridCacheLoad(key, in, dir.path.string())
+		.status == Knodax::RtgiGridCacheReadStatus::Hit);
 
 	mutateReject("magic", "magic", [](std::vector<uint8_t>& b) { b[0] ^= 0xffu; });
 	mutateReject("version", "版本", [](std::vector<uint8_t>& b) { pokeU32(b, 8, 1u); });
@@ -703,26 +703,26 @@ TEST_CASE("rtgi grid cache：坏文件全形态被拒并删除（magic/版本/�
 	mutateReject("groupHash", "组哈希", [](std::vector<uint8_t>& b) { b[72] ^= 0x01u; });
 	mutateReject("shape", "形状/轮数", [](std::vector<uint8_t>& b) { pokeU32(b, 44, 3u); });
 	mutateReject("payloadBytes", "payload 字节数", [](std::vector<uint8_t>& b) {
-		pokeU64(b, 24, RGL::kRtgiGridCacheHeaderBytes);
+		pokeU64(b, 24, Knodax::kRtgiGridCacheHeaderBytes);
 	});
 	mutateReject("truncated", "文件长度", [](std::vector<uint8_t>& b) { b.pop_back(); });
 	mutateReject("extraTail", "文件长度", [](std::vector<uint8_t>& b) { b.push_back(0u); });
 	mutateReject("payloadFlip", "校验和", [](std::vector<uint8_t>& b) {
-		b[RGL::kRtgiGridCacheHeaderBytes + 5] ^= 0x5au;
+		b[Knodax::kRtgiGridCacheHeaderBytes + 5] ^= 0x5au;
 	});
 	mutateReject("shortHeader", "文件过短", [](std::vector<uint8_t>& b) { b.resize(10u); });
 
 	// 文件改错名/拷错键：把 keyA 的文件拷到 keyB 的路径，按 keyB 读必须拒并删除。
 	RtgiBakeInput other = in;
 	other.lights[0].color.x = 0.9f;
-	const RtgiGridCacheKey keyB = RGL::rtgiGridCacheKey(other, meta);
-	const std::string pathB = RGL::rtgiGridCachePath(keyB, probeCount, dir.path.string());
-	REQUIRE(RGL::rtgiGridCacheStore(key, in, planes, std::nullopt, dir.path.string()));
+	const RtgiGridCacheKey keyB = Knodax::rtgiGridCacheKey(other, meta);
+	const std::string pathB = Knodax::rtgiGridCachePath(keyB, probeCount, dir.path.string());
+	REQUIRE(Knodax::rtgiGridCacheStore(key, in, planes, std::nullopt, dir.path.string()));
 	std::error_code ec;
 	fs::copy_file(pathStr, pathB, fs::copy_options::overwrite_existing, ec);
 	REQUIRE_FALSE(ec);
-	const auto wrong = RGL::rtgiGridCacheLoad(keyB, other, dir.path.string());
-	CHECK(wrong.status == RGL::RtgiGridCacheReadStatus::Rejected);
+	const auto wrong = Knodax::rtgiGridCacheLoad(keyB, other, dir.path.string());
+	CHECK(wrong.status == Knodax::RtgiGridCacheReadStatus::Rejected);
 	CHECK(wrong.reason.find("键哈希") != std::string::npos);
 	CHECK_FALSE(fs::exists(pathB));
 	CHECK(fs::exists(pathStr));  // 别误删别的键的合法条目
@@ -781,8 +781,8 @@ TEST_CASE("rtgi grid cache：specular 段往返（header + probe 表 + 双 atlas
 	REQUIRE(sec.probes.size() == probeCount);
 	const size_t expAtlas0 = independentAtlasBytes(5u, 4u, 3u);
 	const size_t expAtlas1 = independentAtlasBytes(3u, 4u, 3u);
-	REQUIRE(expAtlas0 == RGL::rtgiSpecularAtlasBytes(5u, 4u, 3u));
-	REQUIRE(expAtlas1 == RGL::rtgiSpecularAtlasBytes(3u, 4u, 3u));
+	REQUIRE(expAtlas0 == Knodax::rtgiSpecularAtlasBytes(5u, 4u, 3u));
+	REQUIRE(expAtlas1 == Knodax::rtgiSpecularAtlasBytes(3u, 4u, 3u));
 	sec.atlas0.resize(expAtlas0);
 	sec.atlas1.resize(expAtlas1);
 	for (size_t i = 0; i < sec.atlas0.size(); ++i)
@@ -791,7 +791,7 @@ TEST_CASE("rtgi grid cache：specular 段往返（header + probe 表 + 双 atlas
 		sec.atlas1[i] = static_cast<uint8_t>((i * 17u + 3u) & 0xffu);
 
 	const auto meta = baseMeta();
-	const RtgiGridCacheKey key = RGL::rtgiGridCacheKey(in, meta);
+	const RtgiGridCacheKey key = Knodax::rtgiGridCacheKey(in, meta);
 	const size_t diffuseBytes = static_cast<size_t>(kGridPlaneCount) * probeCount * 4u
 		* sizeof(float);
 	std::vector<float> planes(diffuseBytes / sizeof(float));
@@ -799,16 +799,16 @@ TEST_CASE("rtgi grid cache：specular 段往返（header + probe 表 + 双 atlas
 		planes[i] = static_cast<float>(i) * 0.25f - 3.0f;
 	const size_t expectPayload = diffuseBytes + 64u + 64u
 		+ static_cast<size_t>(probeCount) * 32u + expAtlas0 + expAtlas1;
-	RGL::rtgiGridCacheCounters() = {};
-	REQUIRE(RGL::rtgiGridCacheStore(key, in, planes, sec, dir.path.string()));
-	const std::string pathStr = RGL::rtgiGridCachePath(key, probeCount, dir.path.string());
+	Knodax::rtgiGridCacheCounters() = {};
+	REQUIRE(Knodax::rtgiGridCacheStore(key, in, planes, sec, dir.path.string()));
+	const std::string pathStr = Knodax::rtgiGridCachePath(key, probeCount, dir.path.string());
 	const auto fileBytes = readBytes(pathStr);
-	REQUIRE(fileBytes.size() == RGL::kRtgiGridCacheHeaderBytes + expectPayload);
+	REQUIRE(fileBytes.size() == Knodax::kRtgiGridCacheHeaderBytes + expectPayload);
 	// 头部 15 组哈希占 72..192，192..200 保留零（v5 头部布局契约）。
 	for (size_t i = 192u; i < 200u; ++i)
 		CHECK(fileBytes[i] == 0u);
-	const auto loaded = RGL::rtgiGridCacheLoad(key, in, dir.path.string());
-	REQUIRE(loaded.status == RGL::RtgiGridCacheReadStatus::Hit);
+	const auto loaded = Knodax::rtgiGridCacheLoad(key, in, dir.path.string());
+	REQUIRE(loaded.status == Knodax::RtgiGridCacheReadStatus::Hit);
 	CHECK(loaded.payloadBytes == expectPayload);
 	REQUIRE(loaded.specular.has_value());
 	const auto& got = *loaded.specular;
@@ -843,28 +843,28 @@ TEST_CASE("rtgi grid cache：specular 段往返（header + probe 表 + 双 atlas
 	{
 		RtgiSpecularCacheSection badSec = sec;
 		badSec.faceSize = 8u;  // 与输入 face_size=4 不符
-		CHECK_FALSE(RGL::rtgiGridCacheStore(key, in, planes, badSec,
+		CHECK_FALSE(Knodax::rtgiGridCacheStore(key, in, planes, badSec,
 			(dir.path / "bad").string()));
 		CHECK_FALSE(fs::exists(dir.path / "bad"));
 		RtgiSpecularCacheSection badBytes = sec;
 		badBytes.atlas1.pop_back();
-		CHECK_FALSE(RGL::rtgiGridCacheStore(key, in, planes, badBytes,
+		CHECK_FALSE(Knodax::rtgiGridCacheStore(key, in, planes, badBytes,
 			(dir.path / "bad2").string()));
 		CHECK_FALSE(fs::exists(dir.path / "bad2"));
 	}
 	// 损坏拒绝：段 magic / 段头形状 / 内嵌 header 版本 / 内嵌 header envIntensity / 尾部多字节。
-	const size_t specOff = RGL::kRtgiGridCacheHeaderBytes + diffuseBytes;
+	const size_t specOff = Knodax::kRtgiGridCacheHeaderBytes + diffuseBytes;
 	const auto refreshPayloadHash = [](std::vector<uint8_t>& b) {
 		uint64_t payloadBytes = 0;
 		for (uint32_t i = 0; i < 8u; ++i)
 			payloadBytes |= static_cast<uint64_t>(b[24u + i]) << (8u * i);
-		const uint64_t h = RGL::rtgiHashWords(b.data() + RGL::kRtgiGridCacheHeaderBytes,
+		const uint64_t h = Knodax::rtgiHashWords(b.data() + Knodax::kRtgiGridCacheHeaderBytes,
 			static_cast<size_t>(payloadBytes), 0x9ddfea08eb382d69ull);
 		pokeU64(b, 32u, h);
 	};
 	const auto rejectMutation = [&](const char* what, const char* reasonPart, auto&& mutate,
 		bool fixHash = true) {
-		REQUIRE(RGL::rtgiGridCacheStore(key, in, planes, sec, dir.path.string()));
+		REQUIRE(Knodax::rtgiGridCacheStore(key, in, planes, sec, dir.path.string()));
 		const fs::path fp(pathStr);
 		auto bytes = readBytes(fp);
 		REQUIRE(bytes.size() > specOff + 64u);
@@ -872,13 +872,13 @@ TEST_CASE("rtgi grid cache：specular 段往返（header + probe 表 + 双 atlas
 		if (fixHash)
 			refreshPayloadHash(bytes);
 		writeBytes(fp, bytes);
-		RGL::rtgiGridCacheCounters() = {};
-		const auto res = RGL::rtgiGridCacheLoad(key, in, dir.path.string());
-		CHECK_MESSAGE(res.status == RGL::RtgiGridCacheReadStatus::Rejected, std::string(what));
+		Knodax::rtgiGridCacheCounters() = {};
+		const auto res = Knodax::rtgiGridCacheLoad(key, in, dir.path.string());
+		CHECK_MESSAGE(res.status == Knodax::RtgiGridCacheReadStatus::Rejected, std::string(what));
 		CHECK_MESSAGE(!res.specular.has_value(), std::string(what));
 		CHECK_MESSAGE(res.reason.find(reasonPart) != std::string::npos,
 			(std::string(what) + " 实际: " + res.reason));
-		CHECK_MESSAGE(RGL::rtgiGridCacheCounters().corrupt == 1u, std::string(what));
+		CHECK_MESSAGE(Knodax::rtgiGridCacheCounters().corrupt == 1u, std::string(what));
 		std::error_code ec;
 		CHECK_MESSAGE(!fs::exists(fp, ec), std::string(what));
 	};
@@ -902,43 +902,43 @@ TEST_CASE("rtgi grid cache：specular 段往返（header + probe 表 + 双 atlas
 
 TEST_CASE("rtgi grid cache：旁路决策（动态几何 / 显式冷跑 / env）+ 环境目录覆盖") {
 	RtgiBakeInput in = baseInput();
-	RGL::rtgiGridCacheCounters() = {};
+	Knodax::rtgiGridCacheCounters() = {};
 	in.dynamicBlasCount = 2u;
-	auto plan = RGL::rtgiGridCachePlan(in);
+	auto plan = Knodax::rtgiGridCachePlan(in);
 	CHECK_FALSE(plan.enabled);
 	CHECK(plan.key.hash == 0u);
-	CHECK(RGL::rtgiGridCacheCounters().bypasses == 1u);
+	CHECK(Knodax::rtgiGridCacheCounters().bypasses == 1u);
 
 	in = baseInput();
-	RGL::rtgiGridCacheCounters() = {};
+	Knodax::rtgiGridCacheCounters() = {};
 	in.cacheBypass = true;
-	plan = RGL::rtgiGridCachePlan(in);
+	plan = Knodax::rtgiGridCachePlan(in);
 	CHECK_FALSE(plan.enabled);
-	CHECK(RGL::rtgiGridCacheCounters().bypasses == 1u);
+	CHECK(Knodax::rtgiGridCacheCounters().bypasses == 1u);
 
-	EnvGuard cacheEnv("RGL_RTGI_CACHE");
-	EnvGuard dirEnv("RGL_RTGI_CACHE_DIR");
+	EnvGuard cacheEnv("KDX_RTGI_CACHE");
+	EnvGuard dirEnv("KDX_RTGI_CACHE_DIR");
 	dirEnv.unset();
-	CHECK(RGL::rtgiGridCacheDir() == std::string(RGL::kRtgiGridCacheDefaultDir));
-	dirEnv.set("/tmp/rgl_rtgi_cache_override");
-	CHECK(RGL::rtgiGridCacheDir() == "/tmp/rgl_rtgi_cache_override");
+	CHECK(Knodax::rtgiGridCacheDir() == std::string(Knodax::kRtgiGridCacheDefaultDir));
+	dirEnv.set("/tmp/kdx_rtgi_cache_override");
+	CHECK(Knodax::rtgiGridCacheDir() == "/tmp/kdx_rtgi_cache_override");
 	dirEnv.unset();
 	cacheEnv.unset();
-	CHECK_FALSE(RGL::rtgiGridCacheDisabledByEnv());
+	CHECK_FALSE(Knodax::rtgiGridCacheDisabledByEnv());
 	cacheEnv.set("1");
-	CHECK_FALSE(RGL::rtgiGridCacheDisabledByEnv());
+	CHECK_FALSE(Knodax::rtgiGridCacheDisabledByEnv());
 	cacheEnv.set("0");
-	CHECK(RGL::rtgiGridCacheDisabledByEnv());
+	CHECK(Knodax::rtgiGridCacheDisabledByEnv());
 	cacheEnv.set("OFF");
-	CHECK(RGL::rtgiGridCacheDisabledByEnv());
+	CHECK(Knodax::rtgiGridCacheDisabledByEnv());
 	cacheEnv.set("false");
-	CHECK(RGL::rtgiGridCacheDisabledByEnv());
+	CHECK(Knodax::rtgiGridCacheDisabledByEnv());
 	cacheEnv.set("0");
 	in = baseInput();
-	RGL::rtgiGridCacheCounters() = {};
-	plan = RGL::rtgiGridCachePlan(in);
+	Knodax::rtgiGridCacheCounters() = {};
+	plan = Knodax::rtgiGridCachePlan(in);
 	CHECK_FALSE(plan.enabled);
-	CHECK(RGL::rtgiGridCacheCounters().bypasses == 1u);
+	CHECK(Knodax::rtgiGridCacheCounters().bypasses == 1u);
 }
 
 TEST_CASE("rtgi grid cache：命中路径源树契约（仍装配/跳过 ray query/dump）+ gate 冷跑接线") {
@@ -1036,7 +1036,7 @@ TEST_CASE("rtgi grid cache：命中路径源树契约（仍装配/跳过 ray que
 		!= std::string::npos);
 
 	// ⑥ gate 强制冷跑：环境变量注入 + 只认冷跑汇总行 + 旁路行判据。
-	CHECK(gate.find("os.environ[\"RGL_RTGI_CACHE\"] = \"0\"") != std::string::npos);
+	CHECK(gate.find("os.environ[\"KDX_RTGI_CACHE\"] = \"0\"") != std::string::npos);
 	CHECK(gate.find("GRID_BAKE_COLD_PATTERN") != std::string::npos);
 	CHECK(gate.find("rtgi: grid bake cache bypass") != std::string::npos);
 }

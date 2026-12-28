@@ -10,7 +10,7 @@
 #include <utility>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 namespace {
 
@@ -50,7 +50,7 @@ std::vector<FlagSpec> regionFlagsFraming()
                 FlagKind::String },
             FlagSpec{ "--glb", "bistro_exterior.glb",
                 "材质名的唯一真相源（objectID → primitive → materials[].name），按"
-                " build/rgl/models/ 解析；图例 JSON 里带它的路径、字节数与 sha256",
+                " build/kdx/models/ 解析；图例 JSON 里带它的路径、字节数与 sha256",
                 FlagKind::String },
             FlagSpec{ "--rules", "tools/imgqa/data/regions.lua",
                 "区域规则表（条目只有 name + match 两个键，未知键直接点名）",
@@ -324,4 +324,4 @@ std::vector<SubcommandSpec> regionSpecs()
     };
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

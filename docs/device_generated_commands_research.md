@@ -170,7 +170,7 @@ layout 规则：offset 单调不减、4 字节对齐、action token 必须最后
 
 ```
 [0]  EXECUTION_SET   (shader object 模式, stages = MESH|FRAGMENT)  → 数据: u32[] 每 stage-bit 一个索引（LSB→MSB：@0=frag slot, @4=mesh slot，共 8B）
-[8]  PUSH_DATA       (offset 对齐 4)                              → 数据: RGL::DrawArgs（**现 4B = 仅 objectIndex**；2026-09-10 bindless 化前是 100B 超集、逐序列带 MVP/材质参数——非 64B，超集含 baseColor/rm/objectIndex。@8..108 槽区 100B 宽度不变，余 96B 空置）
+[8]  PUSH_DATA       (offset 对齐 4)                              → 数据: Knodax::DrawArgs（**现 4B = 仅 objectIndex**；2026-09-10 bindless 化前是 100B 超集、逐序列带 MVP/材质参数——非 64B，超集含 baseColor/rm/objectIndex。@8..108 槽区 100B 宽度不变，余 96B 空置）
 [108] DRAW_MESH_TASKS (action token, 必须最后)                    → 数据: VkDrawMeshTasksIndirectCommandEXT
 indirectStride = 120B（≥ 各 token 数据总长；NVIDIA 无上限；RADV 上限 2048B）
 ```
@@ -259,7 +259,7 @@ DGC 路与重放路消费同一序列。详见 `git:phase7_devlog.md` 2026-09-09
 |---|---|---|
 | 1. 重新启用扩展 + feature chain | `features.cppm` 两处列表加回 `VK_EXT_DEVICE_GENERATED_COMMANDS_EXTENSION_NAME`（2026-08-22 已移除，见 4.1）；`features_config.json` 加 `vk::PhysicalDeviceDeviceGeneratedCommandsFeaturesEXT` 到 `chain_types` + `deviceGeneratedCommands: true`（不启用 `dynamicGeneratedPipelineLayout`）→ `just build` 经 `reflection_tool render` 重新生成 `features_generated.cppm` | 双 GPU 启动通过，`validateFeatures` 不报错 |
 | 2. 属性查询 + 能力位 | 按 `vkresources.cppm:123` 的 `getProperties2<..., vk::PhysicalDeviceDeviceGeneratedCommandsPropertiesEXT>()` 模式在 `DeviceContext` 查询并缓存；派生 `supportsGraphicsIndirectCommands` / `supportsComputeIndirectCommands` | 启动日志输出两 GPU 的能力位（RADV: compute only / NVIDIA: full） |
-| 3. `vk_indirect_commands.cppm` 模块 | layout + shader object execution set + preprocess buffer（VMA）RAII 封装；录制 helper（preprocess/execute + sync2 barrier）；C++20 module，`import rlstd/rllogger/vkerror` | 单元测试性场景：固定 4 序列执行 4 个 draw，VVL 零错误 |
+| 3. `vk_indirect_commands.cppm` 模块 | layout + shader object execution set + preprocess buffer（VMA）RAII 封装；录制 helper（preprocess/execute + sync2 barrier）；C++20 module，`import kdxstd/kdxlogger/vkerror` | 单元测试性场景：固定 4 序列执行 4 个 draw，VVL 零错误 |
 | 4. culling compute（Slang） | 视锥 + AABB culling，输出 per-sequence 数据 + count（ByteAddressBuffer 输入输出，遵守 `docs/vulkan概念.md` 缓冲访问规则） | 静态场景 culling 结果正确（CPU 对照） |
 | 5. 接入渲染循环 + 回退 | 能力位选路：NVIDIA 走 preprocess/execute；RADV 走 `vkCmdDrawMeshTasksIndirectCountEXT`；同一 culling 输出 | 双 GPU 多 mesh 场景渲染正确，FPS 对比记录 |
 | 6. 文档 | 更新 AGENTS.md（隐式依赖条目 + 新模块表）；culling 排坑记入 `git:调试历史`（如有） | — |

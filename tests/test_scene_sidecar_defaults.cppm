@@ -4,11 +4,11 @@ module;
 #include <algorithm>     // std::ranges::*
 #include <filesystem>  // 临时 lua 落盘（AGENTS.md GMF 例外清单成员）
 #include <fstream>
-#include <initializer_list>  // 花括号列表（modules 下不从 import 带进来——rgl-test-discipline §环境坑）
+#include <initializer_list>  // 花括号列表（modules 下不从 import 带进来——kdx-test-discipline §环境坑）
 #include <string>
 
 // 场景配置下沉批 1：sidecar `scene` 段的**合并优先级**判据（被测对象 =
-// rgl/base/scene_sidecar_defaults.cppm，rlbase 纯函数；类型侧判据在
+// kdx/base/scene_sidecar_defaults.cppm，kdxbase 纯函数；类型侧判据在
 // test_asset_profile.cppm，标志位判据在 test_scene_config.cppm）。
 //
 // 规则只有一句：**全局写了谁赢，全局没写才用 sidecar**，而"写没写"由 SceneConfig 上那
@@ -17,7 +17,7 @@ module;
 // environment 是**两个覆盖单元**（来源 / intensity，来源为主单元）⟹ 它的四格各钉一条，
 // 见下面「优先级 = 覆盖单元级」那一节（B 方案，裁决 → docs/场景配置下沉_plan.md §2）。
 //
-// ## 变异红线（每条变异 → 哪条用例红；rgl-test-discipline）
+// ## 变异红线（每条变异 → 哪条用例红；kdx-test-discipline）
 // 1. `sources.empty()` 的早退删掉 → 「门关 = 一条都不改」红（空 sources 时若继续跑，
 //    sources[0] 是 UB；这条同时防"恒拒"冒充：非空侧有正向用例）。
 // 2. 冲突判据 `size() > 1` 改成 `> 2`（静默取前两个之一）→ 「两个 scene 块 = 启动错误」红；
@@ -50,13 +50,13 @@ module;
 
 export module test_scene_sidecar_defaults;
 
-import rlstd;
+import kdxstd;
 import scene_sidecar_defaults;
 import scene_config;
 import scene_context;  // Light（lights[0] 的字段名）
 import vkerror;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** Error 的 message 是否含子串（可归因断言）。 */
@@ -88,7 +88,7 @@ SceneDefaults fullBlock() {
 }
 
 /** 一份 sidecar 来源（file 默认给一个可归因的名字，冲突用例换掉）。 */
-SceneDefaultsSource sourceOf(SceneDefaults s, std::string_view file = "models/a.rgl.lua") {
+SceneDefaultsSource sourceOf(SceneDefaults s, std::string_view file = "models/a.kdx.lua") {
 	return SceneDefaultsSource{.file = std::string(file), .scene = std::move(s)};
 }
 
@@ -123,21 +123,21 @@ TEST_CASE("空 sources = 门关：SceneConfig 逐字段不动（无 sidecar / �
 TEST_CASE("两个 sidecar 都带 scene 段 = 启动错误且点名**两个**文件；一个 = 正常（反向半边）") {
 	// 变异红线 2/3。
 	const std::vector<SceneDefaultsSource> two{
-		sourceOf(fullBlock(), "models/a.rgl.lua"),
-		sourceOf(fullBlock(), "models/b.rgl.lua"),
+		sourceOf(fullBlock(), "models/a.kdx.lua"),
+		sourceOf(fullBlock(), "models/b.kdx.lua"),
 	};
 	SceneConfig cfg;
 	const auto r = applySceneDefaults(cfg, two);
 	REQUIRE_FALSE(r.has_value());
 	CHECK(r.error().code == ErrorCode::ConfigLoadFailed);
 	INFO("msg=" << r.error().message);
-	CHECK(msgHas(r.error(), "models/a.rgl.lua"));  // 点名第一个
-	CHECK(msgHas(r.error(), "models/b.rgl.lua"));  // 点名第二个（丢掉任一个 = 这里红）
+	CHECK(msgHas(r.error(), "models/a.kdx.lua"));  // 点名第一个
+	CHECK(msgHas(r.error(), "models/b.kdx.lua"));  // 点名第二个（丢掉任一个 = 这里红）
 	// 反向半边：单份不报错（恒拒 = 被静音的判据）
 	CHECK(applySceneDefaults(cfg, {sourceOf(fullBlock())}).has_value());
 	// 三份同样报错（判据不是"恰好两个"）
 	std::vector<SceneDefaultsSource> three = two;
-	three.push_back(sourceOf(fullBlock(), "models/c.rgl.lua"));
+	three.push_back(sourceOf(fullBlock(), "models/c.kdx.lua"));
 	CHECK_FALSE(applySceneDefaults(cfg, three).has_value());
 }
 
@@ -416,4 +416,4 @@ TEST_CASE("全局写了 lights（含多灯）⟹ lights 一格都不许被 sidec
 	CHECK(cfg.exposure == doctest::Approx(3.25f));
 }
 
-}  // namespace RGL
+}  // namespace Knodax

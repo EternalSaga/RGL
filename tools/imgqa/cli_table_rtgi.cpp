@@ -7,7 +7,7 @@
 
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::vector<SubcommandSpec> rtgiHitsSpecs()
 {
@@ -24,7 +24,7 @@ std::vector<SubcommandSpec> rtgiHitsSpecs()
             },
             {
                 "判什么：引擎起跑（RT 恒前置） → 读探针落盘的 rtgi_probe_rays.bin + "
-                "rtgi_probe_hits.bin → 闭式侧（场景事实只来自 rgl/data/presets/procedural_presets.lua "
+                "rtgi_probe_hits.bin → 闭式侧（场景事实只来自 kdx/data/presets/procedural_presets.lua "
                 "+ <config>/scene.lua，一个数值不手抄）算出每条射线该打中什么 → 逐像素比 "
                 "(hitKind, instanceIndex, distanceT)。决定 A：射线吃引擎 dump 的，闭式侧不算"
                 "相机；决定 B：primitiveIndex 只作合法区间信息位；决定 C：球的容差由网格参数"
@@ -101,7 +101,7 @@ std::vector<FlagSpec> rtgiMotionFlags()
                     "——回答「两臂的差异从**哪一级**开始出现」。与 `--attachment` 互斥（两个采集口径）；"
                     "某一面在某臂的图里不存在时那一行按「**缺**」出并保留引擎原文，其余面照跑",
                     FlagKind::String},
-                FlagSpec{"--out", "build/rgl/rtgi_motion",
+                FlagSpec{"--out", "build/kdx/rtgi_motion",
                     "输出目录：result.txt（逐帧表 + 汇总 + 守卫结论）+ arm_a/ arm_b/ 两个 PNG burst"
                     "（逐级模式改成每面一个子目录 `1_<面名>/`、`2_<面名>/`…）",
                     FlagKind::String},
@@ -136,10 +136,10 @@ std::vector<const char*> rtgiMotionHelp()
                 " `rtgi_diffuse_full` 的 pass **同一个**（`rtgi_upsample`），但喂进去的量不同域 —— "
                 "对照臂的 `rtgi_fixed` 由 `rtgi_history_fix` 写（**入射辐亮度 L**），ReSTIR 臂的 "
                 "`rtgi_fixed` 由 `restir_resolve` 写（**出射 radiance**，已乘 BRDF·visibility；见 "
-                "`rgl/shaders/restir_resolve.comp.slang` 文件头）。消费者靠 scene data 一个位选路："
-                "`rgl/shaders/scene.slang` 的 `RtgiParamsBlock::finalParams.x`（CPU 真值 = "
-                "`rgl/app/main_impl.cppm` 的 `tuning.restirFinalBrdf = rtgiTraceDecorated && "
-                "rtgi.restir`），读取面 = `rgl/shaders/rtgi.slang`：对照臂 `rtgiIrradiance` 返回 "
+                "`kdx/shaders/restir_resolve.comp.slang` 文件头）。消费者靠 scene data 一个位选路："
+                "`kdx/shaders/scene.slang` 的 `RtgiParamsBlock::finalParams.x`（CPU 真值 = "
+                "`kdx/app/main_impl.cppm` 的 `tuning.restirFinalBrdf = rtgiTraceDecorated && "
+                "rtgi.restir`），读取面 = `kdx/shaders/rtgi.slang`：对照臂 `rtgiIrradiance` 返回 "
                 "`π·L` 再由 `rtgiDiffuse` 除 π 乘 albedo/π，ReSTIR 臂 `rtgiRealtimeRadiance` **原样"
                 "加**。⟹ 链上任何一级的亮度比值天然差 ≈ albedo 倍（净效果 = 少乘 π、多乘 albedo），"
                 "**不是**「谁丢了能量」。可比的两格 = **交付面**（`--attachment delivery`，两条臂在那"
@@ -201,7 +201,7 @@ std::vector<const char*> rtgiMotionHelp()
                 "**逐级 + 三臂的一条命令**（本轮定位「两臂亮度差从哪一级开始出现」用的就是它）："
                 "`just imgqa rtgi-motion --dolly 0.001 --burst 16 --warm 0 --config-b <restir 配置> "
                 "--ladder rtgi_fixed,rtgi_atrous_a,rtgi_atrous_b,rtgi_diffuse_full,delivery "
-                "--out build/rgl/rtgi_motion_ladder`。`rtgi_accum` **不进**这份清单：它是对照臂独有"
+                "--out build/kdx/rtgi_motion_ladder`。`rtgi_accum` **不进**这份清单：它是对照臂独有"
                 "的五张附件之一（`render_graph_feature_compiler_plans_rtgi_passes.cppm` 只在 `!restir` 时申报），ReSTIR 臂"
                 "采它会拿到引擎的 `not in the compiled render graph`——那一格要用单面跑补"
                 "（`--attachment rtgi_accum --config configs`）。第三臂 = `--denoise`（自研去噪尾档；"
@@ -310,7 +310,7 @@ std::vector<FlagSpec> rtgiDollyFlags()
                 "只跑进场腿（省一半动态行采集），代价 = 口径 (b) 的往返差没数。**默认跑往返**"
                 "——同档位两腿位姿逐位相同，那是本命令唯一不含几何成分的时域读数",
                 FlagKind::Bool},
-            FlagSpec{"--out", "build/rgl/rtgi_dolly",
+            FlagSpec{"--out", "build/kdx/rtgi_dolly",
                 "输出目录：result.txt（逐行表 + summary + 守卫结论）+ arm_a/ arm_b/ 两套 PNG",
                 FlagKind::String},
     };
@@ -337,11 +337,11 @@ std::vector<const char*> rtgiDollyHelp()
                 "同构 ⟹ 差只剩时域账，但它只是相对量，系统性偏亮/偏暗看不见）。两者各自漏掉的失效"
                 "不重叠，所以默认都跑。滞后比 lag/signal = Δ(a) 的归一化版：分母是一档的静态台阶，"
                 "于是它读「这一行离它的收敛态有几档远」，跨 --step 可比。",
-                "**cameraJumps 坑**：引擎的跳切判据（`rgl/taa_jitter.cppm`）在单帧位移 >"
+                "**cameraJumps 坑**：引擎的跳切判据（`kdx/taa_jitter.cppm`）在单帧位移 >"
                 " 0.25·sceneRadius 时把历史作废；两处消费它——TAA 历史，以及**去噪尾**的"
-                " denoiseHistoryValid（`rgl/ecs_impl.cppm` 用同一个纯函数以 enabled=true 再调一次，"
+                " denoiseHistoryValid（`kdx/ecs_impl.cppm` 用同一个纯函数以 enabled=true 再调一次，"
                 "注释写明「去噪尾在 aa=off 下也跑」）。阈值里的 sceneRadius 是 CPU 侧 SceneBounds"
-                ".radius，imgqa 不链 rgl **拿不到**（temporal_step 记过同一课），所以 G6 原设计"
+                ".radius，imgqa 不链 kdx **拿不到**（temporal_step 记过同一课），所以 G6 原设计"
                 "是同一次运行内两点标定：静态参考的 spN（历史活着且已收敛）↔ --probe 大跳后首帧的"
                 " spN（历史死了）。🔴 **实测（2026-11-11，doorframe）这个标定不成立**：`--probe -1`"
                 " 与 `-40` 都判不了——大跳首帧的 spN 与同位姿沉降只差 <0.07，spN 被「探针换了"
@@ -386,4 +386,4 @@ std::vector<SubcommandSpec> rtgiDollySpecs()
     };
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

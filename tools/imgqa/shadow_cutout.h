@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_SHADOW_CUTOUT_H
-#define RGL_IMGQA_SHADOW_CUTOUT_H
+#ifndef KDX_IMGQA_SHADOW_CUTOUT_H
+#define KDX_IMGQA_SHADOW_CUTOUT_H
 // shadow-cutout 仪器内部头 —— 跨 TU 面（类型 + 声明 + 量具常数）的唯一出处；
 // 缺陷论证与三条判决线为什么这样分在 `shadow_cutout.cpp` 头注释，本文件不重述。
 //
@@ -21,7 +21,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 // ── 量具常数（改动 = 改判据；阈值理由 = shadow_cutout.cpp 头注 + tools/imgqa/data/judgments.lua）────
 /// 主判据容差：f 的 20%（见头注「三条判决线」的推导：PCF 边缘带 + 两臂纹素对齐差）。
@@ -106,5 +106,5 @@ void pushCutoutCleanVerdict(std::vector<Verdict>& vs, const CutoutOutsideStat& o
 [[nodiscard]] std::string cutoutFixed4(double v);
 [[nodiscard]] std::string cutoutFixed3(double v);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 #endif

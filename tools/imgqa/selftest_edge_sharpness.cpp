@@ -47,7 +47,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 constexpr double kNan = kRtgiMotionNaN;
@@ -360,4 +360,4 @@ void checkEdgeSharpnessAll(Checker& c)
     checkSharpSurface(c);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

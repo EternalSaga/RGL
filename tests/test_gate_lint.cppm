@@ -2,7 +2,7 @@ module;
 /**
  * test_gate_lint —— 门组合自检（gate_lint 立项批，git:docs/archive/gate_lint_plan.md）
  *
- * 被测 = rgl/gate_lint.cppm（rlscene 成员）：申报式规则表（三方来源 = diagnostics 回显表 +
+ * 被测 = kdx/gate_lint.cppm（kdxscene 成员）：申报式规则表（三方来源 = diagnostics 回显表 +
  * shadow 回显表 + runtime.lua **meshlet 块**，债-106 整块接管；债-129 S2 把 debug+tint 两枚
  * 布尔门合并成 instrument 一枚、overlay+switch 两枚布尔门合并成 mode 一枚）。
  * 🔴 门数 / 行数不在本注释抄写——真相源 = 本文件「覆盖率护栏」用例里的钉数 CHECK。
@@ -31,14 +31,14 @@ module;
 
 export module test_gate_lint;
 
-import rlstd;
+import kdxstd;
 import gate_lint;
 import diagnostics;
 import shadow_config;
 import runtime_config;  // 债-106：meshlet 块八枚键的申报 + runtimeConfigKnownKeys() 覆盖率输入
 import render_graph;
 
-namespace RGL {
+namespace Knodax {
 
 namespace {
 
@@ -961,8 +961,8 @@ TEST_CASE("gate_lint meshlet.mdi_shadow：宿主 = assets + shadow_lod ≥ 0（�
 // 内容不许变；级别枚举值 = GateSeverity 的 0/1/2 = inertNote/warn/error）。
 //
 // 怎么跑（🔴 **默认（无 env）= 校验模式**：现算一份与 committed 的比对，不一致即 FAIL 并点名
-// 漂的文件与行号；`RGL_GATE_LINT_GOLDEN=<dir>` = 重生成模式，写盘后自己 `git diff` 看）：
-//   RGL_GATE_LINT_GOLDEN=$PWD/tests/golden just test && git diff --exit-code tests/golden/
+// 漂的文件与行号；`KDX_GATE_LINT_GOLDEN=<dir>` = 重生成模式，写盘后自己 `git diff` 看）：
+//   KDX_GATE_LINT_GOLDEN=$PWD/tests/golden just test && git diff --exit-code tests/golden/
 // 极性为什么反过来（2026-10-17 实测咬人，不是假想）：旧形态「env 未设 = no-op」+ `tools/checks/`
 // 里没有任何东西比对 committed golden ⟹ 那份「已提交的基线」其实**没人验**；d5cb02b 把门名
 // `izb` 改成 `izb.on` 没重生成，committed golden 就这么静默陈旧了一整刀。判据同「设备级用例
@@ -1256,7 +1256,7 @@ std::string diffGoldenFile(const std::string& file, const std::string& current) 
 	bool ok = false;
 	const std::vector<std::string> golden = readGoldenLines(file, ok);
 	if (!ok)
-		return file + " 打不开（golden 缺失 / RGL_GATE_LINT_GOLDEN_DIR 指向不存在的目录）\n";
+		return file + " 打不开（golden 缺失 / KDX_GATE_LINT_GOLDEN_DIR 指向不存在的目录）\n";
 	++goldenVerifiedFiles;  // 走到这里 = 这份真的比过了
 	const std::vector<std::string> now = splitLines(current);
 	const std::size_t shared = std::min(golden.size(), now.size());
@@ -1281,11 +1281,11 @@ std::string diffGoldenFile(const std::string& file, const std::string& current) 
 
 }  // namespace
 
-TEST_CASE("gate_lint 金标准 harness：91 档全组合扫描（默认 = 校验 committed golden；RGL_GATE_LINT_GOLDEN=<dir> = 重生成）") {
+TEST_CASE("gate_lint 金标准 harness：91 档全组合扫描（默认 = 校验 committed golden；KDX_GATE_LINT_GOLDEN=<dir> = 重生成）") {
 	CHECK(goldenCases().size() == 91u);  // 扫描面哨兵：删档 = 回归网静默缩小（变异红线 ②）；加档 = 同步重生成两份基线
 	std::string keep, msg;
 	buildGoldenBlobs(keep, msg);
-	const char* const outDir = std::getenv("RGL_GATE_LINT_GOLDEN");
+	const char* const outDir = std::getenv("KDX_GATE_LINT_GOLDEN");
 	if (outDir != nullptr && *outDir != '\0') {  // 重生成模式（唯一会写文件的一条路）
 		const std::string dir{outDir};
 		std::ofstream keepFile{dir + "/gate_lint_findings.txt"};
@@ -1297,14 +1297,14 @@ TEST_CASE("gate_lint 金标准 harness：91 档全组合扫描（默认 = 校验
 		return;
 	}
 	// 🔴 默认路 = **校验模式，不需要任何 env**（无 env 就 return = 假绿，变异红线 ⑤）。
-#ifndef RGL_GATE_LINT_GOLDEN_DIR
-	FAIL("RGL_GATE_LINT_GOLDEN_DIR 编译期宏没传（应由 tests/CMakeLists.txt 指向源树 tests/golden/）"
+#ifndef KDX_GATE_LINT_GOLDEN_DIR
+	FAIL("KDX_GATE_LINT_GOLDEN_DIR 编译期宏没传（应由 tests/CMakeLists.txt 指向源树 tests/golden/）"
 		 "—— 定位不到基线目录必须红，不许静默跳过（先例：d5cb02b 改门名没重生成，committed golden 陈旧一整刀）");
 #else
-	std::string report = diffGoldenFile(RGL_GATE_LINT_GOLDEN_DIR "/gate_lint_findings.txt", keep)
-		+ diffGoldenFile(RGL_GATE_LINT_GOLDEN_DIR "/gate_lint_findings_msg.txt", msg);
+	std::string report = diffGoldenFile(KDX_GATE_LINT_GOLDEN_DIR "/gate_lint_findings.txt", keep)
+		+ diffGoldenFile(KDX_GATE_LINT_GOLDEN_DIR "/gate_lint_findings_msg.txt", msg);
 	if (!report.empty()) {
-		report += "重生成基线：RGL_GATE_LINT_GOLDEN=" RGL_GATE_LINT_GOLDEN_DIR " just test && git diff --exit-code tests/golden/\n";
+		report += "重生成基线：KDX_GATE_LINT_GOLDEN=" KDX_GATE_LINT_GOLDEN_DIR " just test && git diff --exit-code tests/golden/\n";
 		FAIL(report);  // 红 = committed golden 与代码不一致，且消息里点名到文件:行号
 	}
 	// 阳性锚点：这条断言**只在默认路（无 env）执行** ⟹ 用例输出里 assertions ≥ 1 = 校验真跑了；
@@ -1362,4 +1362,4 @@ TEST_CASE("gate_lint warn 组：gpuav_compat × dgc_static（诊断开关去破�
 	}
 }
 
-}  // namespace RGL
+}  // namespace Knodax

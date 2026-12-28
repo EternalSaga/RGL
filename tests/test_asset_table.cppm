@@ -2,13 +2,13 @@ module;
 #include <doctest/doctest.h>
 
 // AssetTable::expectedGeometrySlot 槽号算术契约（批 12.3d · B5）——被测 =
-// rgl/asset_table.cppm:189-191（rlgfx 成员）：
+// kdx/asset_table.cppm:189-191（kdxgfx 成员）：
 //   return reservedSlots + HeapSlotGeometryBase + geometrySlotCount;
 //
 // ## 无设备构造的核实（任务红线：需设备就停）
 // AssetTable 默认构造只创建 meshes/textures/materials 三个空容器——TextureAsset
 // （含 VmaImage / vk::raii::ImageView，真设备对象）只在 emplaceTexture 被调用时才
-// 实例化，本测试不调它。import 面（rlvk/VmaRaii）是**编译期**依赖 ≠ 运行期设备依赖
+// 实例化，本测试不调它。import 面（kdxvk/VmaRaii）是**编译期**依赖 ≠ 运行期设备依赖
 // （同 test_render_graph 头注释的批 12.2d 结论）。⇒ 可无设备测，未改生产代码形态。
 //
 // ## 契约来源（断言照源码注释写，不照实现回显）
@@ -28,11 +28,11 @@ module;
 //   · HeapSlotGeometryBase 生成值漂移 → ①' 红（逼 vk_resources 段布局同步）
 export module test_asset_table;
 
-import rlstd;
+import kdxstd;
 import asset_table;
 import model_types_generated;  // HeapSlotGeometryBase（asset_table 签名用它但不 re-export）
 
-namespace RGL {
+namespace Knodax {
 
 TEST_CASE("AssetTable::expectedGeometrySlot：期望槽号 = reserved + 几何段基址 + 已占数（纯算术）") {
 	AssetTable table;
@@ -102,4 +102,4 @@ TEST_CASE("AssetTable::addMaterial：renderMode / wetFilm 参与值去重（相�
 	CHECK(table.materialSize() == 5u);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

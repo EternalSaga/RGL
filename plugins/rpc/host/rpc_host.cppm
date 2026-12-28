@@ -1,17 +1,17 @@
 module;
 /**
- * rpc_host —— RPC 调试/自动化子系统的**宿主支持库**（独立于引擎七层，不被 rlbase/rlgfx/
- * rlscene/rlframe/rlgame 的任何模块 import）。
+ * rpc_host —— RPC 调试/自动化子系统的**宿主支持库**（独立于引擎七层，不被 kdxbase/kdxgfx/
+ * kdxscene/kdxframe/kdxgame 的任何模块 import）。
  *
- * ## 为什么住这里而不是 rlbase 或 main
+ * ## 为什么住这里而不是 kdxbase 或 main
  *
  * 它要做 dlopen/dlsym、持有插件函数表与句柄、跑请求队列与 promise 超时/停机结算；
- * rlbase 不能被动态库生命周期污染，而 app 分区是入口模块、测试链不到。本模块只被组合根
+ * kdxbase 不能被动态库生命周期污染，而 app 分区是入口模块、测试链不到。本模块只被组合根
  * （main 的 RPC 生命周期点）与测试链接，渲染内核 / 游戏层不 import 它。
  *
- * ## 与插件的分工（契约 = rlbase 的 `rpc_api`）
+ * ## 与插件的分工（契约 = kdxbase 的 `rpc_api`）
  *
- * - 插件（`plugins/rpc/plugin`，动态库 `rglrpc`）= HTTP 服务器 + 路由注册 + HTTP 线程；
+ * - 插件（`plugins/rpc/plugin`，动态库 `kdxrpc`）= HTTP 服务器 + 路由注册 + HTTP 线程；
  *   它把 (method, path, body, routeId) 交给宿主，不持有 registry/renderer。
  * - 宿主（本模块）= 请求队列、每端点超时、帧边界 `poll()`、applier 调用、停机结算。
  *
@@ -24,10 +24,10 @@ module;
  */
 export module rpc_host;
 
-import rlstd;
+import kdxstd;
 import debug_rpc;
 
-namespace RGL {
+namespace Knodax {
 
 /**
  * 场景作用域 provider 的单槽登记处（app 持久的 RPC 宿主与场景世界之间的桥）。
@@ -142,7 +142,7 @@ export class RpcHost {
 	 * 加载插件、握手并起监听（bind 同步做，故返回值可信）。
 	 * @param bindHost 绑定地址（configs diagnostics.lua rpc_host；默认 loopback）
 	 * @param port 端口（configs diagnostics.lua rpc_port）
-	 * @param pluginPath 插件动态库路径（RGL_RPC_PLUGIN_PATH 可覆盖默认）
+	 * @param pluginPath 插件动态库路径（KDX_RPC_PLUGIN_PATH 可覆盖默认）
 	 * @param error 失败原因（点名阶段：打开/入口/握手/起服务）
 	 * @return false = 插件缺失 / ABI 不符 / bind 失败 → 调用方日志降级关，不崩
 	 */
@@ -173,4 +173,4 @@ export class RpcHost {
 	std::unique_ptr<Impl> impl;
 };
 
-}  // namespace RGL
+}  // namespace Knodax

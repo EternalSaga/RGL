@@ -6,9 +6,9 @@
 
 #include "packer.h"
 
-namespace RGL::meshpack {
+namespace Knodax::meshpack {
 
 // 写文件；失败抛 std::runtime_error。
 void writeAsset(const std::string& path, const PackedAsset& asset);
 
-}  // namespace RGL::meshpack
+}  // namespace Knodax::meshpack

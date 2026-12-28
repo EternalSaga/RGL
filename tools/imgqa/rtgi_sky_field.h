@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_RTGI_SKY_FIELD_H
-#define RGL_IMGQA_RTGI_SKY_FIELD_H
+#ifndef KDX_IMGQA_RTGI_SKY_FIELD_H
+#define KDX_IMGQA_RTGI_SKY_FIELD_H
 // rtgi_sky_field.h —— 债-172 的**闭式侧天空**：把 env HDR 解成一张可按方向取值的辐亮度场。
 //
 // ## 为什么它必须是工具自己的实现（不是"复用引擎的"）
@@ -24,7 +24,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 等距柱状天空辐亮度场（工具侧第二实现；只被 `rtgi-grid` 的天空判据消费）。
 struct RtgiSkyField {
@@ -44,6 +44,6 @@ struct RtgiSkyField {
     std::array<std::array<double, 3>, 9> projectSH9() const;
 };
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 
-#endif  // RGL_IMGQA_RTGI_SKY_FIELD_H
+#endif  // KDX_IMGQA_RTGI_SKY_FIELD_H

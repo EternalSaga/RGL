@@ -16,7 +16,7 @@
 //
 // ## objectID 的语义（为什么能一路映射回材质名）
 //
-// object_id = `MeshRef.objectSlot` = **全局 primitive 序**，由 `rgl/model_importer_impl.cppm:359`
+// object_id = `MeshRef.objectSlot` = **全局 primitive 序**，由 `kdx/model_importer_impl.cppm:359`
 // 在遍历 `model.primitives` 时按序分配；而 glTF 加载器把 `meshes[]` 按文档序摊平成
 // `primitives[]`（mesh 为主序、primitive 为次序）。所以
 //
@@ -42,7 +42,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// glb 里一个 primitive 的身份（objectID 的语义出处）。
 struct GlbPrim {
@@ -79,7 +79,7 @@ struct GlbPrim {
 /**
  * 解析 glb 的 JSON chunk，按 **mesh-major / primitive-minor** 摊平成全局 primitive 序。
  *
- * 读的是 `build/rgl/models/<stem>.glb`（引擎加载的同一个文件）。解析不了 = 抛（调用方
+ * 读的是 `build/kdx/models/<stem>.glb`（引擎加载的同一个文件）。解析不了 = 抛（调用方
  * 必须显式处理"归因不可用"，不许静默给一张空表让人以为"没有材质在闪"）。
  */
 [[nodiscard]] std::vector<GlbPrim> parseGlbPrimitives(const std::string& glbPath);
@@ -120,4 +120,4 @@ struct MaterialRow {
  */
 void printMaterialTable(const std::string& title, const std::vector<MaterialRow>& rows,
     size_t topN, double tau, double floorMean, const std::string& residualName);
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

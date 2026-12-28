@@ -2,7 +2,7 @@ module;
 #include <doctest/doctest.h>
 #include <initializer_list>  // modules 环境坑：initializer_list 不从 import 带进来（⑥ 的 vector 列表初始化要）
 
-// SlotLedger（sampler heap 申报制领槽）契约测试 —— 被测 = rgl/slot_ledger.cppm（rlbase，
+// SlotLedger（sampler heap 申报制领槽）契约测试 —— 被测 = kdx/slot_ledger.cppm（kdxbase，
 // 纯逻辑无设备依赖，`just test` 毫秒级）。
 //
 // ## 为什么值得一条单测（2026-10-04 env sampler 槽相撞事故）
@@ -35,11 +35,11 @@ module;
 //   · capacity=0 时仍发号                             → ⑦ 红
 export module test_slot_ledger;
 
-import rlstd;
+import kdxstd;
 import slot_ledger;
 import vkerror;
 
-namespace RGL {
+namespace Knodax {
 
 TEST_CASE("SlotLedger ①：同一 owner 重复领恒返回同一槽（幂等，不消耗新槽）") {
 	SlotLedger ledger(0u, 8u);
@@ -197,4 +197,4 @@ TEST_CASE("SlotLedger ⑦：capacity = 0 边界（一次都领不到，且不发
 	CHECK(ledger.entries().empty());
 }
 
-}  // namespace RGL
+}  // namespace Knodax

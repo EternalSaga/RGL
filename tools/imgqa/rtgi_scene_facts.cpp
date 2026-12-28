@@ -1,6 +1,6 @@
 // rtgi_scene_facts.cpp —— `rtgi-hits` 的**数据消费层**（缝 = 输入形态与失效形态）。
 //
-// 输入 = 磁盘上的 lua 文本（rgl/data/presets/procedural_presets.lua + <config>/scene.lua +
+// 输入 = 磁盘上的 lua 文本（kdx/data/presets/procedural_presets.lua + <config>/scene.lua +
 // <config>/camera.lua）；失效形态 = 「该炸的时候没炸」（解析器把坏数据读成好数据）。
 // 本层不认识射线、不认识 hits.bin、不做任何几何算术（那是 rtgi_closed_form.cpp）。
 //
@@ -39,9 +39,9 @@
 import scene_config;
 import runtime_config;  // RuntimeConfig 默认网格盒（与引擎同一真相源；tool 不抄默认数）
 import rtgi_grid_bounds;  // 网格 AABB 自动推导（与引擎共用同一份 resolve/transform）
-import asset_profile;  // sidecar `asset.aabb` 装载（build/rgl/models 副本与引擎同源）
+import asset_profile;  // sidecar `asset.aabb` 装载（build/kdx/models 副本与引擎同源）
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
@@ -445,7 +445,7 @@ void loadGridShape(const LuaValue& grid, RtgiGridParams& g, const char* file)
     g.raysPerProbe = static_cast<uint32_t>(rays);
 }
 
-/// 读取场景模型实体的 sidecar `asset.aabb`（build/rgl/models 与引擎实际装载副本同源）。
+/// 读取场景模型实体的 sidecar `asset.aabb`（build/kdx/models 与引擎实际装载副本同源）。
 std::vector<RtgiGridAssetBounds> loadGridAssetBounds(
     const std::vector<SceneEntityDesc>& entities)
 {
@@ -455,7 +455,7 @@ std::vector<RtgiGridAssetBounds> loadGridAssetBounds(
         if (e.type != "model" || !seen.insert(e.file).second)
             continue;
         const fs::path modelPath = fs::path(e.file).is_absolute()
-            ? fs::path(e.file) : fs::path(buildRglDir()) / e.file;
+            ? fs::path(e.file) : fs::path(buildKdxDir()) / e.file;
         const fs::path sidecar = sidecarPathFor(modelPath.string());
         std::error_code ec;
         if (!fs::exists(sidecar, ec) || ec)
@@ -557,7 +557,7 @@ RtgiSceneFacts loadRtgiSceneFacts(const std::string& configDir,
 {
     RtgiSceneFacts facts;
     const std::string presetPath = presetPathOverride.empty()
-        ? projectRoot() + "/rgl/data/presets/procedural_presets.lua"
+        ? projectRoot() + "/kdx/data/presets/procedural_presets.lua"
         : presetPathOverride;
     const std::vector<LoadedPreset> presets = loadPresets(presetPath);
     const LuaValue sceneRoot = parseLuaFile(configDir + "/scene.lua");
@@ -586,4 +586,4 @@ RtgiSceneFacts loadRtgiSceneFacts(const std::string& configDir,
     return facts;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

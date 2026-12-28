@@ -25,7 +25,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 一组连拍的采集产物（`temporal-flicker` 与 `temporal-homography` **共用同一个采集口**——
 /// 两条判据看的是同一种激励，写两份采集代码迟早漂）。
@@ -170,4 +170,4 @@ struct FlickerAnchor {
 int cmdTemporalFlicker(const std::string& target, double sweepPxPerFrame, int frames,
     double halfWidth, double rowFrac, bool verbose, double kernel = 0.0, bool fsr = false);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

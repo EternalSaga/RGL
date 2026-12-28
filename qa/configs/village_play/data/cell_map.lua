@@ -4,7 +4,7 @@
 -- asset id = scene.lua 首次出现序：… 9=lamp 10=hero 11=chest。
 return {
     cell_map_version = 2,
-    terrain_source = "terrain.rgl.lua",
+    terrain_source = "terrain.kdx.lua",
     unit_meters = 0.5,
     level_height = 0.5,
     origin_x = -8.0, origin_z = -8.0, base_y = 0.0,

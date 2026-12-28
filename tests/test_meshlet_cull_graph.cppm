@@ -14,8 +14,8 @@ module;
 #include <doctest/doctest.h>
 export module test_meshlet_cull_graph;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import render_graph;
 import render_graph_features;
 import render_graph_feature_compiler;
@@ -26,7 +26,7 @@ import runtime_config;
 import shadow_config;
 import meshlet_cull_service;  // 两张 buffer 附件名（从 pass_vocabulary 原位再导出）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 注册两张 buffer 的字节数（注册表同名替换是尺寸漂移的正常路径，测试里反复注册无妨）。 */
@@ -186,4 +186,4 @@ TEST_CASE("S4b-3b：meshlet_cull 是正交图内特性（无图外申报），�
 	}));
 }
 
-}  // namespace RGL
+}  // namespace Knodax

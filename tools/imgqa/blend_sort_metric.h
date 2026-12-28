@@ -28,7 +28,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 判据阈值（LSB，四条同值）。本机四区实测**零误差**，但项目三台机器轮换，不把 0 写死；
 /// 判别力最小 42 LSB（见 `blendMaxModelDiff`），1 与 42 之间没有争辩空间。
@@ -45,11 +45,11 @@ inline constexpr double kBlendExposure = 1.0;
 /// 「应当精确相等」的容差（机位朝向、manifest 自洽性、G-buffer 不动点）。
 inline constexpr double kBlendEps = 1e-12;
 
-/// 合成次序。引擎契约 = `BackToFront`（`rgl/render_list_impl.cppm` 的
+/// 合成次序。引擎契约 = `BackToFront`（`kdx/render_list_impl.cppm` 的
 /// `stable_sort(a.distanceSq > b.distanceSq)` = 远的先画）；`FrontToBack` 只用来算判别力。
 enum class BlendOrder { BackToFront, FrontToBack };
 
-/// 混合方程。引擎契约 = `NonPremultiplied`（`rgl/shader.cppm` 的 colorBlend 分支：
+/// 混合方程。引擎契约 = `NonPremultiplied`（`kdx/shader.cppm` 的 colorBlend 分支：
 /// SRC_ALPHA / ONE_MINUS_SRC_ALPHA）；`Premultiplied` 只用来算判别力。
 enum class BlendModel { NonPremultiplied, Premultiplied };
 
@@ -111,4 +111,4 @@ void requireSortableKeys(const std::vector<BlendPiece>& pieces, const BlendCamer
 [[nodiscard]] int blendMaxModelDiff(const std::vector<BlendPiece>& pieces, const BlendCamera& cam,
     int width, int height, BlendOrder order, BlendModel model);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

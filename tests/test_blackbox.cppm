@@ -1,9 +1,9 @@
 module;
 #include <doctest/doctest.h>
 /**
- * test_blackbox —— 债-140 **A1 黑匣子**与 **A2 自证谓词**的纯函数面（rlbase，零设备依赖）。
+ * test_blackbox —— 债-140 **A1 黑匣子**与 **A2 自证谓词**的纯函数面（kdxbase，零设备依赖）。
  *
- * 被测对象 = `rgl/blackbox.cppm` + `blackbox_impl.cppm` 里的纯函数：
+ * 被测对象 = `kdx/blackbox.cppm` + `blackbox_impl.cppm` 里的纯函数：
  *   `blackboxDigest` / `blackboxRowWord` / `blackboxDigestSegment` /
  *   `encodeBlackboxFrameNdjson` / `encodeSelfCheckPush` + `decodeSelfCheckPush` /
  *   `shadowRowViolations` / `describeShadowRowViolations`
@@ -33,8 +33,8 @@ module;
  * `ab/debt143/mutate_results_merged.txt`，harness = `ab/debt143/mutate_debt143.py`。
  * 本文件共 **13** 条 TEST_CASE（编号 ①–⑫，含 ④b）。
  *
- * 方法学六条防线（skill `rgl-test-discipline`）全部落在 harness 里：`shutil.copyfile`
- * （**不带 mtime**）+ 还原后 `touch`；显式 `cmake --build build --target rgl_tests`
+ * 方法学六条防线（skill `kdx-test-discipline`）全部落在 harness 里：`shutil.copyfile`
+ * （**不带 mtime**）+ 还原后 `touch`；显式 `cmake --build build --target kdx_tests`
  * （tests/ 是 EXCLUDE_FROM_ALL，`just build` 不编它）并核对**构建自身**返回码
  * （构建红 ≠ 判据红，单列 BUILD-FAIL 计数并立刻停）；**每条还原后重跑基线断言全绿**
  * （两批合计 21 次还原全部 ✅ 全绿）；禁 `git checkout`（工作树有本批未提交的实现体）；
@@ -91,10 +91,10 @@ module;
 #include <initializer_list>  // modules 坑：range-for 的花括号列表要真 STL 头（只 include doctest 不够）
 export module test_blackbox;
 
-import rlstd;
+import kdxstd;
 import blackbox;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 一行 24B 行表的六个 word（`kMdiShadowRowStride` 的口径，测试侧独立拼字节）。 */
@@ -574,7 +574,7 @@ TEST_CASE("⑨ describeMeshChainViolations 八条各有名字且可归因") {
 
 /** 读源文件并剥掉行注释与块注释后返回。护栏数的是**代码里的**读，注释里提几次都不算。 */
 std::string readSlangStripped(const char* file) {
-	const std::string path = std::string(RGL_SHADER_SRC_DIR) + "/" + file;
+	const std::string path = std::string(KDX_SHADER_SRC_DIR) + "/" + file;
 	std::ifstream in(path, std::ios::binary | std::ios::ate);
 	if (!in.good())
 		return {};  // 读不到源 = 护栏空转，下面的 REQUIRE_FALSE(mesh.empty()) 会当场红
@@ -778,4 +778,4 @@ TEST_CASE("⑫ describeShadowRowRangeViolations 两条各有名字且与 GPU P2 
 	    == describeMeshChainViolations(kMeshViolClusterPastRange));
 }
 
-}  // namespace RGL
+}  // namespace Knodax

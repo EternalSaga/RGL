@@ -46,17 +46,17 @@
 # 由 `CMAKE_CXX_COMPILER_LAUNCHER`（Ninja 的 `RULE_LAUNCH_COMPILE`）调用：
 #     clang_crash_retry.sh <compiler> <args…>
 # 即"用本脚本包一层再跑真正的编译器"。作用域由设置该变量的 CMake 目录决定，
-# 本仓只在 `tests/CMakeLists.txt` 里设 ⟹ 引擎四个库与 rgl 可执行**不经过**本脚本。
+# 本仓只在 `tests/CMakeLists.txt` 里设 ⟹ 引擎四个库与 kdx 可执行**不经过**本脚本。
 #
 # ## 代价（明确记录）
 # - 每次编译多一次 subshell + 一个临时文件；编译器的诊断由"直写终端"变成"先落文件再吐"
 #   ⟹ 颜色丢失（clang 检测不到 tty 就不上色），文本内容不变。
-# - 一个真会崩的 TU 最多串跑 RGL_CLANG_RETRY_MAX 次（实测单次约 11s），所以最坏情况下
+# - 一个真会崩的 TU 最多串跑 KDX_CLANG_RETRY_MAX 次（实测单次约 11s），所以最坏情况下
 #   `just test` 的构建会慢几十秒；换来的是"绿不绿不再看运气"。
 
-RETRIES="${RGL_CLANG_RETRY_MAX:-5}"          # 首跑之外再试几次：崩溃率 p 时单文件失败率 p^(RETRIES+1)
+RETRIES="${KDX_CLANG_RETRY_MAX:-5}"          # 首跑之外再试几次：崩溃率 p 时单文件失败率 p^(RETRIES+1)
 for _a in "$@"; do last="$_a"; done           # 只用于报错时点名源文件（不用 ${*##* }，POSIX sh 没有）
-TMP="$(mktemp "${TMPDIR:-/tmp}/rgl_crash_retry.XXXXXX")" || exit 1
+TMP="$(mktemp "${TMPDIR:-/tmp}/kdx_crash_retry.XXXXXX")" || exit 1
 trap 'rm -f "$TMP"' EXIT INT TERM
 
 attempt=0

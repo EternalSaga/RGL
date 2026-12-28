@@ -86,7 +86,7 @@ return {
         -- 但 runtime.lua **没有热重载**（RuntimeConfig 只在启动期 load() 一次，热重载只套
         -- scene.lua / camera.lua / log_level.json）⟹ 改这六项同样要重启进程才读得到，
         -- 只是"生效"这一步不需要重建任何东西。
-        -- 默认值唯一真相源 = C++ 的 SsrTuning 成员初始化器（rgl/runtime_config.cppm）；本文件
+        -- 默认值唯一真相源 = C++ 的 SsrTuning 成员初始化器（kdx/runtime_config.cppm）；本文件
         -- 不写 fallback 常量，缺块/缺键 = 直接用那份默认值（两处定义迟早漂移）。
         --
         -- 下面前五项 = 批 15.1 那五枚 shader 常量的原值（行尾常量名 = 它当初住在哪）。口径与
@@ -122,7 +122,7 @@ return {
     -- 消融/扫描注入 = `just shot --set strength=0`（tools/smoke.py，不碰配置副本）。
     -- 湿面**身份**（哪些面湿）不占本块键 = 1 − smoothstep(ssr.rough_full, ssr.rough_cutoff,
     -- roughness)，与 SSR 粗糙度门控同区间同源（资产已标定 → docs/phase15_plan.md §2.4 修正块）。
-    -- 默认值唯一真相源 = C++ 的 WetTuning 成员初始化器（rgl/runtime_config.cppm）；本文件
+    -- 默认值唯一真相源 = C++ 的 WetTuning 成员初始化器（kdx/runtime_config.cppm）；本文件
     -- 不写 fallback 常量，缺块/缺键 = 直接用那份默认值（两处定义迟早漂移）。
     wet = {
         strength = 1.0,            -- 总开关兼强度：0 = 关（消融档写得出来是判据前提）；**默认开**（用户拍板）
@@ -139,7 +139,7 @@ return {
     -- 🔴 **资源门 ≠ 块内各键的总门**（拍板 A(a) 的语义本体）：本键决定簇条目烘不烘、4 段簇 buffer
     --    与描述符槽在不在；生效前置**不含**它的只有 `mode = "overlay"` 档一枚（它的宿主是叠加段自己，
     --    只经「条目烘不烘」间接受本键影响），其余各键与 mode 的 `"switch"` 档各自还带额外宿主条件
-    --    （逐键 → rgl/gate_lint_impl.cppm 的 kMeshletKeys）；
+    --    （逐键 → kdx/gate_lint_impl.cppm 的 kMeshletKeys）；
     --    路径选择的语义归 `meshlet.mode`（债-129 S2 已把两布尔合并成它），不归本键。
     -- 🔴 门关 = 逐位不变**仍是硬护栏**（docs/mdi_plan.md P5），但**出厂不再是门关态**（2026-10-12
     -- 拍板默认开，当时 D=5；N10 起 D=7 + shadow_proxy = true，2026-10-20 拍板）⟹ 要门关必须
@@ -166,7 +166,7 @@ return {
         --   "overlay" = ★1-a1ii-α α 影子叠加段采 draw。🔴 生效条件**不含** `assets`（它的宿主是
         --               叠加段自己，同 `mdi_shadow` 定性），但 `overlay` + `assets = false`
         --               = 没有条目可采 ⟹ 装配层按事实出声，不静默空开关（该组合**合法**，
-        --               gate_lint 不判它死值——按档分立 → rgl/gate_lint_impl.cppm kMeshletKeys）
+        --               gate_lint 不判它死值——按档分立 → kdx/gate_lint_impl.cppm kMeshletKeys）
         --   "switch"  = ★1-a1ii-β-1 原位取代档：门开资产在主 opaque 段里由簇路径 draw **1:1 原位**
         --               顶掉旧 mesh draw（同 objectIndex / 同 pushData / 同段内位置，只换管线
         --               条目与 task 数 = 2×L0 簇数），而不是 α 那种「旧路径照画 + 共面影子叠加」。
@@ -251,7 +251,7 @@ return {
         -- 故未知值 = 启动 fail-fast（coplanar/aa/present_mode 纪律：静默回落 = 成本判据整批读错臂）。
         shadow_lod_fallback = "deepest",
         -- ★M-0（docs/mdi_plan.md §19.2 D2）阴影段**真 MDI** 档：= true 时 c1..c3 的簇路径 draw 由
-        -- 「逐候选一条 draw」换成「每级联一次 drawMeshTasksIndirectEXT」（行表 = rgl/mdi_rows.cppm
+        -- 「逐候选一条 draw」换成「每级联一次 drawMeshTasksIndirectEXT」（行表 = kdx/mdi_rows.cppm
         -- 的 24B 行数组，不可见候选写 gcX=0 而不是删行 ⟹ 行序 = 候选序，逐位不变的前提）。
         -- 🔴 **★M-0 本批零消费者**：行表构建器已落地但没人调用它，本键被读到也不改变任何一帧的
         -- 行为（出厂默认态截图锚 95edc8cc… 必须逐位不变 = 本批判据之一）。消费者 = ★M-1
@@ -272,7 +272,7 @@ return {
         -- 三态键同族纪律）。
         mdi_shadow_direct = "auto",
         -- N10 P3 阴影代理**钉段表**档：= true 时启动期把簇产物 v2 的 MustL0 段读成
-        -- per-objectSlot 的 ShadowProxyTable（rgl/shadow_proxy_types.cppm）+ 打 INFO 读数，
+        -- per-objectSlot 的 ShadowProxyTable（kdx/shadow_proxy_types.cppm）+ 打 INFO 读数，
         -- 且**画面会变**：c1..c3 对过 texel 门的候选多发一条选级恒 0 的 draw，保住"只有级 0
         -- 还留着"的细附属结构（花箱/牛腿/窗棂类）的投影——没有它，本键默认配不上 D=7。
         -- 默认 true = 2026-10-20 用户拍板（依据 → 上面 shadow_lod 那条 + 数 8；bistro 上画质
@@ -287,7 +287,7 @@ return {
 
     -- ── 相对坐标原点 rebase（docs/相对坐标地基_plan.md 批 3 / 批 5；债-85 已拍板要做）──
     -- 渲染管线把「绝对 → 相对」的减法收敛在唯一入口 toRelative，原点作为它的显式参数
-    --（每个坐标消费者各自携带一份原点，不是全局单例 → rgl/scene_context.cppm 的 RenderOrigin）。
+    --（每个坐标消费者各自携带一份原点，不是全局单例 → kdx/scene_context.cppm 的 RenderOrigin）。
     --   rebase = true（**默认，门开**）= 每帧把相机位置 snap 到「本帧级联纹素粒度」
     --     （rebaseOriginGranularity；债-85 ②：粒度取最粗消费者纹素尺度而不是相机精度）。
     --     粒度算不出来（NaN）时 projectionSystem 抛错点名本键、进程退出——刻意不做
@@ -318,14 +318,14 @@ return {
     --   VK_KHR_deferred_host_operations，第三条是前两条的 depends 前置，必须一起启用）与
     --   两个特性结构（accelerationStructure / rayQuery）。
     --   🔴 **整组**启用：三项能力缺一即整体不启用（部分启用 = 启了扩展永不使用），回落到与
-    --   门关完全相同的形态，不坏启动。判定条件唯一住在 rgl/features.cppm 的 rtgiSupported，
+    --   门关完全相同的形态，不坏启动。判定条件唯一住在 kdx/features.cppm 的 rtgiSupported，
     --   本文件不重述它，只看配置这一枚布尔。
     --   生效现场看启动日志 `Device rtgi gate: wanted=… -> enabled=…` 那一行，三种形态一眼可分：
     --   wanted=false（门没要）/ wanted=true enabled=false（门要了但这台设备能力不齐）/
     --   enabled=true（三条扩展已出现在上面的扩展清单里）。
     -- 本键**只到设备形态**：渲染图里还没有任何 RT pass，开了它画面逐位不变（RTGI 批 2 起
     -- 才建加速结构）。改它要走重启（创建期量，RuntimeConfig 只在启动期读一次）。
-    -- 默认值唯一真相源 = RuntimeConfig::rtgiEnabled 成员初始化（rgl/runtime_config.cppm）；
+    -- 默认值唯一真相源 = RuntimeConfig::rtgiEnabled 成员初始化（kdx/runtime_config.cppm）；
     -- 本文件不写 fallback 常量，缺块/缺键 = 直接用那份默认值（两处定义迟早漂移）。
     rtgi = {
         -- ⚠ **2026-11-19 交付默认（用户拍板）**：`denoise_shape` / `denoise_split_tail`
@@ -427,7 +427,7 @@ return {
         -- 🔴 **为什么它不跟着生产段一起开**（本键存在的全部理由）：用户实测开生产段
         --   看到满屏**黄色大斑块**，而斑块是这一刀的不是 temporal 的 —— 门的粒度必须与"能被
         --   单独否证的那一刀"对齐。第 3 段的读数已把它否证（交付面 p99 47.3 LSB vs 不加 spatial
-        --   的 6.39，推拉瞬态 13.5 vs 2.95）→ `build/rgl/restir_gi/stage3/stage3.md`。
+        --   的 6.39，推拉瞬态 13.5 vs 2.95）→ `build/kdx/restir_gi/stage3/stage3.md`。
         -- 🔴 蕴含 `rtgi.realtime`（本门只合并 temporal 的输出，realtime 关时它没有输入也没有读者），
         --   判点在图侧 `decorateRtgiTraceOrThrow`，不满足 = 启动期硬失败并点名。
         -- 全文 → runtime_config.cppm `rtgiRestirSpatial` 声明处。
@@ -529,13 +529,13 @@ return {
             -- `radiance.w`（自研尾）与 `restir_resolve` 写进 `rtgi_fixed2.a` 的那一份（外部厂商
             -- 臂）。算式：`f = (3·s + 0.1·|viewZ|) · lerp(20, 1, specMagic(rough))`、
             -- `h = saturate(hitDist / f)`（`s` 只乘 A=3，因为只有它带长度量纲；B=0.1 无量纲、
-            -- C=20 在 lerp 里 —— 推导全文在 `rgl/shaders/rtgi_denoise_shape.slang::denoiseNormHitDist`）。
+            -- C=20 在 lerp 里 —— 推导全文在 `kdx/shaders/rtgi_denoise_shape.slang::denoiseNormHitDist`）。
             -- 🔴 **为什么是 1.0**：世界归一到米之后 1 引擎单位 = 1 真实米 ⟹「引擎单位 / 真实米」
             --    的字面值就是 1，本键退化成**恒等**，标准档 `(3 + 0.1·|viewZ|)·lerp(20,1,smc)`
             --    逐字回来（IEEE 下 `3.0 * 1.0` 精确 = 3.0 ⟹ 与"没有这枚参数"的构建逐位同）。
             -- 🔴 **这条义务已履行**（三处都写着它）：`unitScale 0.01 → 1.0` 与**本键 0.01 → 1.0**
             --    必须同批落地，否则同一件事抵消两次 ⟹ 分母反而小 100 倍、`h` 大面积顶到 1。
-            --    出处 = `rgl/shaders/rtgi_denoise_shape.slang` / `rgl/base/runtime_config.cppm` /
+            --    出处 = `kdx/shaders/rtgi_denoise_shape.slang` / `kdx/base/runtime_config.cppm` /
             --    本文件三处注释 + `docs/denoiser_completion_plan.md` §14.7 + `docs/world_units_plan.md`。
             -- 历史（**已作废的旧标定**，留着是为了别再走一遍）：世界还是 1:100 微缩时
             --    （`unitScale = 0.01`，1 单位 ≈ 100 m），s=1 的后果实测为 `h` 的 p50 = 1.6e-4 ~
@@ -583,7 +583,7 @@ return {
         -- **false**）。门关 = 不分配 buffer / 不领槽 / 不写 descriptor（构造性保证）。
         -- 🔴 四条 pass（initial / temporal / spatial / final）**已接图**（门开 = 全链跑并写
         --   `rtgi_di_out`）；**没有消费者的是输出 `rtgi_di_out`**：它不写 `rtgi_fixed`、不进 GI
-        --   的任何附件，也不参与成片链（见 rgl/frame/rtgi_di.cppm 文件头）。它不蕴含 rtgi.realtime / denoise。
+        --   的任何附件，也不参与成片链（见 kdx/frame/rtgi_di.cppm 文件头）。它不蕴含 rtgi.realtime / denoise。
         -- 前向 kMaxLights = 8 与 scene data 布局一个字节都不改。全文 → docs/restir_di_plan.md。
         di = true,  -- ReSTIR DI 测试门
         -- C2b：ray-traced bias correction 档（默认 false = Basic）。测试时显式列出，便于 --set 注入。
@@ -604,7 +604,7 @@ return {
         dynamic_tlas = false,
         -- SH9 探针网格烘焙参数（RTGI 批 2 刀 5，决定 F）：**没有自己的门**——烘焙与探针同档
         -- （RT 恒前置），本块只给参数。默认值唯一真相源 = RuntimeConfig::rtgiGrid* 成员
-        -- 初始化（rgl/runtime_config.cppm），本文件不写 fallback；缺子表 = 全用那份默认。
+        -- 初始化（kdx/runtime_config.cppm），本文件不写 fallback；缺子表 = 全用那份默认。
         -- 🔴 网格 AABB 属**场景配置**（哪个场景烘哪块空间），要显式写在场景那份 runtime.lua 里
         -- ——闭式侧（imgqa rtgi-grid）解析同一份，任何一侧"自动算包围盒"都是第二个来源。
         -- 键形如：grid = { aabb_min = {-3.5,3.5,-4.5}, aabb_max = {2.5,5.5,1.5},
@@ -613,7 +613,7 @@ return {
         -- **尺度事实**（2026-11-17 世界单位归一到米之后重写；旧世界那一份「世界半径 = 116.26 ×
         -- unitScale 0.01 = 1.1626」已随 `docs/world_units_plan.md` 那一批作废，不在这里留双层）：
         --   · 世界半径 = 116.26 × unitScale **1.0** = **116.26 m**。sidecar
-        --     `assets/bistro_exterior.rgl.lua` 的 `bounds.radius = 116.26` 明写「不含 entity
+        --     `assets/bistro_exterior.kdx.lua` 的 `bounds.radius = 116.26` 明写「不含 entity
         --     scale」⟹ 归一后它**就是**世界半径（旧微缩世界里直接拿它会大 100 倍）。
         --   · `rebase = true` ⟹ 几何被平移到**以原点为中心**（日志
         --     「TLAS/光栅首帧对账 … 渲染原点=(…)」= 交付机位本身）。
@@ -634,7 +634,7 @@ return {
         -- 🔴 **尺度事实**（世界单位归一到米之后，2026-11-17；`docs/world_units_plan.md`）：
         --   · 世界半径 = 116.26 × unitScale **1.0** = **116.26 m**（旧微缩世界：116.26 × 0.01
         --     = 1.1626 个单位，而 1 单位 ≈ 100 m，同一个物理尺寸换了一把尺子）。
-        --     sidecar `assets/bistro_exterior.rgl.lua` 的 `bounds.radius = 116.26` 明写「不含
+        --     sidecar `assets/bistro_exterior.kdx.lua` 的 `bounds.radius = 116.26` 明写「不含
         --     entity scale」⟹ 直接拿它当世界尺寸在**旧世界**里会大 100 倍；归一后两者相等。
         --   · `rebase = true` ⟹ 几何被平移到**以原点为中心**（日志
         --     「TLAS/光栅首帧对账 … 渲染原点=(…)」= 交付机位本身）。
@@ -671,7 +671,7 @@ return {
     ui_font_size = 18.0,   -- 字号 px（imgui 内建 13 太挤；Light 字重发虚就调大或改用 MiSans-Regular）
 
     -- 截图不在本文件：出图走 RPC `POST /shot`（门 diagnostics.rpc），一次性冒烟/截图用
-    -- `just smoke` / `just shot`（tools/smoke.py 用 RGL_CONFIG_DIR 铺一次性配置，
+    -- `just smoke` / `just shot`（tools/smoke.py 用 KDX_CONFIG_DIR 铺一次性配置，
     -- 不碰本文件也不碰 build 副本，因此没有需要复原的状态）。
     -- 相机位置不在本文件——编辑 camera.lua 顶层 position/target/fovDegrees。
 }

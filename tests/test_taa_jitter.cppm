@@ -9,7 +9,7 @@ module;
 #include <set>
 
 /**
- * test_taa_jitter —— 批 12.6 TAA 的纯函数层（rgl/taa_jitter.cppm，rlbase）
+ * test_taa_jitter —— 批 12.6 TAA 的纯函数层（kdx/taa_jitter.cppm，kdxbase）
  *
  * 被测 = Halton 抖动序列、jitter→投影矩阵注入、相机跳切判据、历史可用性判据、
  *        批 13.5 基空间累积的坐标口径不变量（`contentShiftPx` + 历史重投影闭环）。
@@ -30,11 +30,11 @@ module;
  */
 export module test_taa_jitter;
 
-import rlstd;
+import kdxstd;
 import taa_jitter;
 import test_support;  // testing::expectNear（项目浮点判据：把误差摆在明面上）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** view 空间点 → framebuffer 像素坐标（viewport 变换的标准式，独立于被测）。 */
@@ -438,4 +438,4 @@ TEST_CASE("批 13.5 静止机位不变量：历史采样落回本像素；三条
     }
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -6,7 +6,7 @@ module;
  * 故「接口声明 + 分区实现」是本项目既定形状（同 ecs/ecs_impl）。接口 TU 另含 TEST_CASE
  * 注册（这里不 define DOCTEST_CONFIG_IMPLEMENT）。
  */
-#include <vulkan/vulkan.h>  // VK_* 宏（rlvk 只导出 C++ 名，不导出宏，见 rlvk 头注释）
+#include <vulkan/vulkan.h>  // VK_* 宏（kdxvk 只导出 C++ 名，不导出宏，见 kdxvk 头注释）
 #include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import 带进来，
                              // 少了它 `extent = {w, h, 1}` 会报「ambiguous with void」
                              // （花括号推不出类型 → 退化成 void），症状离真因很远
@@ -16,12 +16,12 @@ module;
 module test_device_primitives:impl;
 
 import test_device_primitives;  // clang 不给 partition impl unit 隐式 import 主接口
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import vk_instance;
 import vk_device;
 
-namespace RGL::testing::gpu {
+namespace Knodax::testing::gpu {
 
 namespace {
 
@@ -302,4 +302,4 @@ Image2D cleared(const Fixture& fx, vk::Format fmt, uint32_t w, uint32_t h,
     return img;
 }
 
-}  // namespace RGL::testing::gpu
+}  // namespace Knodax::testing::gpu

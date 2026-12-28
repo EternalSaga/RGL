@@ -273,7 +273,7 @@ def main() -> int:
         for h in hits:
             print(f"  ERROR {h}")
         print(f"[cleanroom] 🔴 {len(hits)} 处命中。这些词是外部派生实现的痕迹，"
-              f"规格与判据在 docs/restir_spec.md；改写口径见 docs/restir_cleanroom_plan.md")
+              f"规格与判据在 docs/restir_spec.md；改写口径见 git:docs/restir_cleanroom_plan.md")
         return 1
     return 0
 

@@ -42,7 +42,7 @@
 #include "regions_instrument.h"
 #include "selftest.h"
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 [[noreturn]] void fail(const std::string& what)
@@ -270,4 +270,4 @@ void checkCaptureAttachmentsAll(Checker& c)
     checkMotionVocabulary(c);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

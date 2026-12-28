@@ -1,13 +1,13 @@
-# ASan/UBSan 诊断构建：开关本体 = 根 CMakeLists 的 RGL_ASAN；运行期 env 与取证批 → docs/债140_跨驱动与上游取证.md
+# ASan/UBSan 诊断构建：开关本体 = 根 CMakeLists 的 KDX_ASAN；运行期 env 与取证批 → docs/债140_跨驱动与上游取证.md
 # 打开 ASan/UBSan 诊断构建
 asan-on:
-    @cmake -B {{ BUILD }} -DRGL_ASAN=ON
+    @cmake -B {{ BUILD }} -DKDX_ASAN=ON
 
 # 关闭 ASan/UBSan 诊断构建
 asan-off:
-    @cmake -B {{ BUILD }} -DRGL_ASAN=OFF
+    @cmake -B {{ BUILD }} -DKDX_ASAN=OFF
 
-# 条数与构成不在这里抄：唯一真相源 = cmake/RglReflection.cmake 的 rgl_reflect_* 调用；rgl/generated/ 随改动提交
+# 条数与构成不在这里抄：唯一真相源 = cmake/KdxReflection.cmake 的 kdx_reflect_* 调用；kdx/generated/ 随改动提交
 # 重跑反射管线（改 shaders/*.slang / *_schema.lua / tools/templates 后必跑）
 reflect:
     @cmake --build {{ BUILD }} --target reflect

@@ -30,7 +30,7 @@
 
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 namespace {
 /// 五位小数定点格式化（attribution 表的线性亮度列）。
@@ -275,4 +275,4 @@ int cmdSwitch(const std::string& glb, const std::string& camera,
     return (v0.ok && v1.ok && v2.ok) ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

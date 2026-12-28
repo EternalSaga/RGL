@@ -82,7 +82,7 @@ module;
  * 不是哈希锚）。
  */
 #include <doctest/doctest.h>
-#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import rlstd 带进来
+#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import kdxstd 带进来
 #include <fstream>
 #include <filesystem>
 #include <string>
@@ -90,8 +90,8 @@ module;
 
 export module test_compute_pass;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import render_graph;
 import render_graph_config;  // loadRenderGraphConfig（Lua 词表那组的入口）
 import pass_vocabulary;      // kComputePassStates 与 StateKit 词表的**分表**判据
@@ -99,14 +99,14 @@ import compute_registry;     // ComputeRegistry（fake body 的 add/find/重名�
 import frame_draw_list;      // S4b-3a：fake body 验证 setFrameContext 收到本帧 FrameDrawList
 import vkerror;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 临时 lua 配置（构造写盘、析构删除）。形态照 tests/test_attachment_buffer.cppm。 */
 class TempLua {
 public:
 	TempLua(std::string_view tag, std::string_view body)
-	: path_(std::filesystem::temp_directory_path() / ("rgl_compcfg_" + std::string(tag) + ".lua")) {
+	: path_(std::filesystem::temp_directory_path() / ("kdx_compcfg_" + std::string(tag) + ".lua")) {
 		std::ofstream out(path_);
 		out << body;
 	}
@@ -952,4 +952,4 @@ TEST_CASE("Lua：kind=compute + workgroup/size_from + storageImage 两档解析�
 	CHECK(ru.error().message.find("storageImageRead") != std::string::npos);  // 清单指路
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -11,8 +11,8 @@
 // ## 双臂 = 同一份场景生成两次，只差 alphaMode（整台仪器的立命处）
 //
 // 判据要证「透明段画进了交付图」，唯一诚实的形态是**改一个变量看结果变不变**：
-//   BLEND 臂  `build/rgl/models/blend_lit.glb`        三支 pane alphaMode=BLEND
-//   OPAQUE 臂 `build/rgl/models/blend_lit_opaque.glb` 同三支 pane alphaMode 缺省(OPAQUE)
+//   BLEND 臂  `build/kdx/models/blend_lit.glb`        三支 pane alphaMode=BLEND
+//   OPAQUE 臂 `build/kdx/models/blend_lit_opaque.glb` 同三支 pane alphaMode 缺省(OPAQUE)
 // 两臂由 `tools/qa_scenes.py` 的**同一个函数** `scene_blend_lit(blend=)` 生成，只差 α；
 // 本命令跑之前先做**同源对账**（两臂 manifest 的相机/落位/尺寸/颜色逐字段全等），对不上
 // 就拒跑——否则「双臂不同」可以来自任何一处别的差异，判据当场变成噪声计。
@@ -87,7 +87,7 @@
 #include <utility>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
@@ -95,7 +95,7 @@ using nlohmann::json;
 using namespace std::chrono_literals;
 
 constexpr const char* kConfigDir = "qa/configs/blend_lit";
-constexpr const char* kProfileDir = "build/rgl/imgqa_blend_lit_profile";
+constexpr const char* kProfileDir = "build/kdx/imgqa_blend_lit_profile";
 /// 冻结目录里 rpc=true 用的端口（diagnostics.lua 的 rpc_port；缺省也是这个值，
 /// 写出来是为了「读出口在哪个端口」是冻结的事实而不是回落的默认）。
 constexpr int kRpcPort = kImgqaRpcPort;
@@ -111,11 +111,11 @@ constexpr uint32_t kBlendLitShotFrame = 2000;
 /// 「条数不是事实而是采样」，不是靠墙钟采样密度撑着的）。
 constexpr int kStateReads = 16;
 
-/// `/shot` 的相对出图名 → 绝对路径。基准 = **build/rgl**（引擎子进程 chdir 到那里，见 engine.cpp 的
+/// `/shot` 的相对出图名 → 绝对路径。基准 = **build/kdx**（引擎子进程 chdir 到那里，见 engine.cpp 的
 /// execEngineChild），不是 profile 目录——拼错就"引擎出了图而工具说没出图"。
 std::string pngAbsPath(const std::string& shotFile)
 {
-    return buildRglDir() + "/" + shotFile;
+    return buildKdxDir() + "/" + shotFile;
 }
 
 // ── 测试输入：两臂 manifest 的 blendLit 块是测量接口的唯一真相源 ──────────────────
@@ -123,7 +123,7 @@ std::string pngAbsPath(const std::string& shotFile)
 struct BlendLitArm {
     std::string stem;      ///< "blend_lit" / "blend_lit_opaque"
     std::string modelFile; ///< scene.lua 里要写成的 entities[].file
-    std::string shotFile;  ///< `POST /shot` 的 file 字段（相对引擎 CWD build/rgl）
+    std::string shotFile;  ///< `POST /shot` 的 file 字段（相对引擎 CWD build/kdx）
     BlendLitGeometry geom;
     int expectDraws = 0;   ///< manifest 声明的透明段条数（BLEND 臂 3 / OPAQUE 臂 0）
     std::string armTag;    ///< manifest 的 blendLit.arm（"blend" / "opaque"）
@@ -157,10 +157,10 @@ std::array<double, N> asArray(const json& v, const std::string& what)
 /// 「缺输入」与「输入坏了」在现场是两件事，前者给命令就够了。
 BlendLitArm loadArm(const std::string& stem, const std::string& modelFile)
 {
-    const fs::path dir = fs::path(projectRoot()) / "build/rgl/models";
+    const fs::path dir = fs::path(projectRoot()) / "build/kdx/models";
     const fs::path glb = dir / (stem + ".glb");
     const fs::path manifestPath = dir / (stem + ".manifest.json");
-    const std::string gen = "python3 tools/qa_scenes.py --out build/rgl/models --only " + stem;
+    const std::string gen = "python3 tools/qa_scenes.py --out build/kdx/models --only " + stem;
     if (!fs::exists(glb))
         throw std::runtime_error("测试输入不存在: " + glb.string() + "\n  生成：" + gen
             + "（缺输入必须 FAIL，不许 SKIP——跳过等于判据在「什么都没测」的状态下报绿）");
@@ -276,7 +276,7 @@ void requireCameraAgreement(const BlendLitGeometry& g)
 
 // ── 采集形态：整目录复制 + 改写 entities[].file（出图名走 `/shot` 请求字段）────────
 
-/// 把冻结目录整份复制到 build/rgl 下，只改副本的两枚键（**不碰仓库里的冻结目录**）。
+/// 把冻结目录整份复制到 build/kdx 下，只改副本的两枚键（**不碰仓库里的冻结目录**）。
 /// 改不到键**必须抛**：没改到也照跑 = 两臂跑的是同一份场景，然后对着两张一样的图报
 /// 「透明段没有贡献」，白跑两次引擎才出声。
 std::string stageProfile(const BlendLitArm& arm)
@@ -335,7 +335,7 @@ struct ArmRun {
 };
 
 /// 引擎日志里的 `[error]` 行数。口径与 `tools/smoke.py` 的 count_severities 逐字相同
-/// （子串匹配 `"[error]"`；severity 映射见 `rgl/utils.cppm` vulkanDebugCallback——
+/// （子串匹配 `"[error]"`；severity 映射见 `kdx/utils.cppm` vulkanDebugCallback——
 /// 引擎自身 error 与 VVL 的 VUID 都落这一级）。两处各写一遍迟早漂，但跨语言（Python/C++）
 /// 没有共享实现可放，故这里在注释里点名对方，改动时两边一起改。
 int countErrorLines(const fs::path& logPath)
@@ -425,7 +425,7 @@ ArmRun runArm(const std::string& profile, const std::string& pngPath,
             + "（`POST /shot` 的 file 字段是 " + shotFile
               + "；本命令跑之前已把该文件删掉，所以这里不可能是上一轮的残留）");
     run.bgr = readPngBgr(pngPath);
-    run.errorLines = countErrorLines(fs::path(buildRglDir()) / "imgqa_run.log");
+    run.errorLines = countErrorLines(fs::path(buildKdxDir()) / "imgqa_run.log");
     return run;
 }
 
@@ -461,7 +461,7 @@ void pushPixelVerdicts(std::vector<Verdict>& vs, const BlendLitArmDiff& d)
             + " LSB（要求 >0 且 ≥ " + std::to_string(kBlendLitPowerFloorLsb) + "）";
         if (!ok)
             obs += "\n  归因：透明段有 draw 却没往像素上写 ⟹ 先查 transparent pass 的 blend 状态"
-                   "（rgl/shader.cppm 的 colorBlend 分支）与 pipeline 是否真被录进那一段";
+                   "（kdx/shader.cppm 的 colorBlend 分支）与 pipeline 是否真被录进那一段";
         vs.push_back(verdictFor("blend-lit-contributes", ok, std::move(obs)));
     }
     {
@@ -525,7 +525,7 @@ void pushCleanVerdict(std::vector<Verdict>& vs, const ArmRun& rb, const ArmRun& 
     std::string obs = "两次启动的 [error] 行数 = " + std::to_string(rb.errorLines) + " + "
         + std::to_string(ro.errorLines) + "（口径同 tools/smoke.py 的 count_severities）";
     if (n != 0)
-        obs += "\n  取证：build/rgl/imgqa_run.log（最后一次启动的日志，前一次的已被覆盖）";
+        obs += "\n  取证：build/kdx/imgqa_run.log（最后一次启动的日志，前一次的已被覆盖）";
     vs.push_back(verdictFor("blend-lit-clean", n == 0, std::move(obs)));
 }
 
@@ -553,8 +553,8 @@ int cmdBlendLit()
     std::printf("  四条拒跑自检通过（两臂同源 / 相机对账 / 背景板铺满 / footprint 互不重叠）\n");
 
     // ② 两臂各跑一次（同一次进程里既出图又出条数；副本目录，不动仓库里的冻结配置）。
-    //     PNG 的落点 = **CWD（build/rgl）相对 `/shot` 的 file 字段**，不是 profile 目录相对——引擎
-    //     子进程的 chdir 目标是 build/rgl（见 engine.cpp 的 execEngineChild），拼错就找不到图。
+    //     PNG 的落点 = **CWD（build/kdx）相对 `/shot` 的 file 字段**，不是 profile 目录相对——引擎
+    //     子进程的 chdir 目标是 build/kdx（见 engine.cpp 的 execEngineChild），拼错就找不到图。
     const std::string profBlend = stageProfile(blend);
     std::printf("\n  跑 BLEND 臂（%s）\n", blend.modelFile.c_str());
     const ArmRun rb = runArm(profBlend, pngAbsPath(blend.shotFile), blend.shotFile);
@@ -601,4 +601,4 @@ int cmdBlendLit()
     return ok ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

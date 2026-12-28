@@ -22,7 +22,7 @@
 #include "regions_instrument.h"  // motionMeasureFail（动态出表侧失败前缀的唯一出处）
 
 namespace fs = std::filesystem;
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 using nlohmann::json;
@@ -177,4 +177,4 @@ MotionFloorTable loadMotionFloorTable(const fs::path& path, const MotionCaliber&
     return out;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

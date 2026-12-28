@@ -7,7 +7,7 @@
 
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::vector<SubcommandSpec> rtgiGridSpecs()
 {
@@ -19,7 +19,7 @@ std::vector<SubcommandSpec> rtgiGridSpecs()
             {
                 FlagSpec{"--config", "qa/configs/proc_scene",
                     "冻结配置目录（显式网格 AABB/分辨率/射线数从 runtime.lua `rtgi.grid` 读；"
-                    "缺显式 AABB 时与引擎共用 rlbase 推导规则：场景实体 × sidecar asset.aabb，"
+                    "缺显式 AABB 时与引擎共用 kdxbase 推导规则：场景实体 × sidecar asset.aabb，"
                     "有效 res 同样按 1m 目标格距自动放大、16K 探针封顶，并以配置 res 为地板）。"
                     "工具复制副本只改 rpc/rpc_port/rtgi 三枚键，渲染门一个不碰",
                     FlagKind::String},
@@ -58,4 +58,4 @@ std::vector<SubcommandSpec> rtgiGridSpecs()
     };
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

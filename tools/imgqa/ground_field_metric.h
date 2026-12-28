@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_GROUND_FIELD_METRIC_H
-#define RGL_IMGQA_GROUND_FIELD_METRIC_H
+#ifndef KDX_IMGQA_GROUND_FIELD_METRIC_H
+#define KDX_IMGQA_GROUND_FIELD_METRIC_H
 // ground_field_metric —— **世界 y=0 平面上的场**与它的对拍口径（重投影 / 平移搜索）。
 //
 // 🔴 债-154 之后本层有**两种**场（二值 `GroundField` / 连续 `GroundRealField`），但只有
@@ -37,7 +37,7 @@
 
 #include <glm/glm.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 世界 y=0 平面上的格坐标 = floor(世界米 / 格边长)。
 using GroundCell = std::pair<int, int>;
@@ -126,5 +126,5 @@ struct ShiftSearch {
 [[nodiscard]] ShiftSearch searchShift(const GroundField& a, const GroundField& b, int common0,
     size_t initialMismatch, int radius);
 
-}  // namespace RGL::imgqa
-#endif  // RGL_IMGQA_GROUND_FIELD_METRIC_H
+}  // namespace Knodax::imgqa
+#endif  // KDX_IMGQA_GROUND_FIELD_METRIC_H

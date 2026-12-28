@@ -22,7 +22,7 @@
 #include <opencv2/imgproc.hpp>
 #include <sstream>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 namespace {
 /// 一臂的打印名（进判决表与台账；`mode` 0 = 基准臂）。
@@ -340,7 +340,7 @@ int runBistroSweep(int periods, double warmMult, const std::string& camera, doub
                 "  区域 = **全帧**（交付 picking=false 无 objectID，打开 = 改图形态；与 aa_target 的"
                 "数不可直接比，算子/域/τ 定义相同）\n",
         kSize[0], kSize[1], kResidualPeriod, periods, d4(longFeedback).c_str());
-    const std::string shotDir = projectRoot() + "/build/rgl/screenshots";
+    const std::string shotDir = projectRoot() + "/build/kdx/screenshots";
     int rc = 0;
     for (const auto& cam : kBistroCams) {
         if (camera != "all" && camera != cam.name)
@@ -357,4 +357,4 @@ int runBistroSweep(int periods, double warmMult, const std::string& camera, doub
     return rc;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

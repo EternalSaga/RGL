@@ -18,7 +18,7 @@ module;
  * 覆盖面读数当场打，低于下限直接红。2026-11-21 起扫描面含 `assets/`（出厂那枚
  * `environment.hdr` 随场景默认下沉进 sidecar 的 `scene` 段）。2026-11-12 之前，
  * 那枚 23 MB 的 `san_giuseppe_bridge_4k.hdr` **只存在于 gitignore 的 `Bistro_v5_2/`**
- * （`cmake/RglRuntimeAssets.cmake` 的注释还写着"缺失时告警回落 faces PNG，干净 checkout
+ * （`cmake/KdxRuntimeAssets.cmake` 的注释还写着"缺失时告警回落 faces PNG，干净 checkout
  * 仍可运行"）。实测该句对 rtgi 这条路径不成立：素材缺失 → 天空表烘焙 `TextureDecodeFailed`
  * → 引擎退出 255 → `just gates` 第五道（rtgi 门开冒烟）红。
  * 也就是说，**一个素材文件名的漂移要跑到 GPU 冒烟才暴露**，反馈弧隔了整整一次构建 + 一次
@@ -26,10 +26,10 @@ module;
  *
  * ## 判据（独立第二实现，刻意不去读 build/）
  * 「构建会提供」只有两条合法通道，两条都复核：
- *   ① `cmake/RglRuntimeAssets.cmake` 的 `ENV_HDR_FILES` 认了它，**且** 源树里
+ *   ① `cmake/KdxRuntimeAssets.cmake` 的 `ENV_HDR_FILES` 认了它，**且** 源树里
  *      `assets/env/<名>` 存在、且不是没拉下来的 LFS 指针文本；
  *   ② `tools/qa_scenes.py` 会现场生成它（按文件名在该脚本里查字面量）。
- * 🔴 刻意**不**用「`build/rgl/env/` 里有没有这个文件」当判据：build 是产物，随机器与构建
+ * 🔴 刻意**不**用「`build/kdx/env/` 里有没有这个文件」当判据：build 是产物，随机器与构建
  * 状态漂，拿它判存在性 = 造一条"换台机器就红"的假判据（同 `rules_text` 排除 `build/…` 的口径）。
  *
  * 三张图正好三种来路，所以两条通道各被真实数据覆盖一次（不是测试自己造的）：
@@ -49,15 +49,15 @@ module;
  */
 export module test_env_asset_contract;
 
-import rlstd;
+import kdxstd;
 
 namespace {
 
 namespace fs = std::filesystem;
 
-/** 仓库根：`RGL_MODULE_SRC_DIR` = <root>/rgl，其父目录即根（先例 = tests/test_restir_gi.cppm）。 */
+/** 仓库根：`KDX_MODULE_SRC_DIR` = <root>/kdx，其父目录即根（先例 = tests/test_restir_gi.cppm）。 */
 const fs::path &repoRoot() {
-	static const fs::path root = std::string(RGL_MODULE_SRC_DIR) + "/..";
+	static const fs::path root = std::string(KDX_MODULE_SRC_DIR) + "/..";
 	return root;
 }
 
@@ -103,7 +103,7 @@ struct EnvRef {
 
 /// 扫 `configs`、`qa/configs` 与 **`assets`**（sidecar）下全部 .lua，收集 `hdr = "env/<名>"` 引用。
 /// `assets` 这一格是 2026-11-21 场景默认下沉批补的：出厂那枚 `environment.hdr` 从
-/// `configs/scene.lua` 搬进 `models/名字.rgl.lua` 的 `scene` 段，扫描面不加 `assets` 就会**看不见**
+/// `configs/scene.lua` 搬进 `models/名字.kdx.lua` 的 `scene` 段，扫描面不加 `assets` 就会**看不见**
 /// 它。⚠ 读数（2026-11-21 本机变异）：`configs` 现在 0 处、`qa/configs` 15 处、`assets` 1 处；
 /// 用例在本函数扫描面**含不含 `assets`** 两种情况下**都绿**（断言数 22 vs 21）——出厂这张
 /// `san_giuseppe_bridge_4k.hdr` 同时被 15 处 QA 引用兜着，所以本批**没有**新增一条会红的判据。
@@ -140,14 +140,14 @@ std::vector<EnvRef> collectEnvRefs() {
  */
 bool providedByCmake(const std::string &name, std::string &why) {
 	static const std::regex rxSet(R"(set\(\s*ENV_HDR_FILES\b([^)]*)\))", std::regex::multiline);
-	const std::string cmake = readRepo("cmake/RglRuntimeAssets.cmake");
+	const std::string cmake = readRepo("cmake/KdxRuntimeAssets.cmake");
 	if (cmake.empty()) {
-		why = "读不到 cmake/RglRuntimeAssets.cmake（判据本身失效，不是「没引用素材」）";
+		why = "读不到 cmake/KdxRuntimeAssets.cmake（判据本身失效，不是「没引用素材」）";
 		return false;
 	}
 	std::smatch m;
 	if (!std::regex_search(cmake, m, rxSet)) {
-		why = "cmake/RglRuntimeAssets.cmake 里没有 ENV_HDR_FILES 这张表了";
+		why = "cmake/KdxRuntimeAssets.cmake 里没有 ENV_HDR_FILES 这张表了";
 		return false;
 	}
 	if (m[1].str().find(name) == std::string::npos)

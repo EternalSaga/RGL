@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_GI_GT_DIRECT_H
-#define RGL_IMGQA_GI_GT_DIRECT_H
+#ifndef KDX_IMGQA_GI_GT_DIRECT_H
+#define KDX_IMGQA_GI_GT_DIRECT_H
 // gi_gt_direct.h —— `gi-gt` 的**直接辐照度 GT 臂**（债-175 第 ① 步 L1 的 NEW 半边）。
 //
 // ## 它算的东西（照债-175 原文，不改模型）
@@ -44,7 +44,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 直接积分的输入（纯数据；生命周期由调用方保证）。
 struct GiGtDirectInput {
@@ -153,6 +153,6 @@ struct GiGtDirectArm {
 /// 打印直接臂（跳过原因 / 缝隙带 / 耗时）或三路分解（estimator 读数由调用方传入）。
 void giGtPrintTriple(const GiGtStats& estimator, const GiGtDirectArm& arm);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 
-#endif  // RGL_IMGQA_GI_GT_DIRECT_H
+#endif  // KDX_IMGQA_GI_GT_DIRECT_H

@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_CLI_H
-#define RGL_IMGQA_CLI_H
+#ifndef KDX_IMGQA_CLI_H
+#define KDX_IMGQA_CLI_H
 // imgqa CLI 注册表 —— 子命令 / flag / 默认值 / 帮助文本的**单一真相源**（批次 B）。
 // 为什么必须有这张表、以及它堵掉的是哪次事故 → cli.cpp 头注释。
 #include <map>
@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 参数取值形态。Bool = 原来的 `P.has("--x")` 形态（存在即真，没有"默认值字符串"）。
 enum class FlagKind { String, Number, Bool };
@@ -228,6 +228,6 @@ void printUsage();
 /// `--burst` 而报未知参数。
 int cmdArgs(const std::vector<std::string>& argv);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 
 #endif

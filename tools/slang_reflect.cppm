@@ -9,15 +9,15 @@ module;
 
 export module slang_reflect;
 
-import rlstd;
-import rllogger;
+import kdxstd;
+import kdxlogger;
 
-namespace RGL {
+namespace Knodax {
 
 // Slang C API 反射封装（替代 slangc CLI → JSON 中间层）。
 // 调研结论见 git:docs/archive/slang_api_reflection_research.md。核心能力：查非资源 struct 的
 // 编译器**实际**布局（size/align/字段偏移/字段类型，含跨模块）+ push constant 元素
-// struct + 全局资源 binding。flags 与 rgl/CMakeLists.txt SLANG_FLAGS 逐字一致
+// struct + 全局资源 binding。flags 与 kdx/CMakeLists.txt SLANG_FLAGS 逐字一致
 //（-fvk-use-scalar-layout 是布局关键，经 processCommandLineArguments 原样传入）。
 
 // 单字段：name + C++ 类型 + 编译器实际偏移/尺寸
@@ -98,7 +98,7 @@ static std::string accessToString(SlangResourceAccess a)
 		bool compile(const std::vector<std::string>& files, const std::vector<std::string>& flags,
 			std::string& diag)
 		{
-			auto* logger = RLLogger::getInstance();
+			auto* logger = KDXLogger::getInstance();
 			if (request) {
 				logger->error("SlangContext::compile called twice");
 				return false;
@@ -332,4 +332,4 @@ private:
 		mutable std::vector<const char*> cliArgs; // 须活过 processCommandLineArguments 调用
 };
 
-} // namespace RGL
+} // namespace Knodax

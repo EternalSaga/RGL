@@ -21,7 +21,7 @@
 
 import raw_image;  // kRawReadbackAttachments（附件顺序契约）
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace fs = std::filesystem;
 
 namespace {
@@ -57,14 +57,14 @@ bool directCompleteness(double directMean, double bakeMean, double gtMean, std::
         + giGtFixed4(vsBake) + "，direct/GT=" + giGtFixed4(vsGt) + "；允许 ["
         + giGtFixed4(kGiGtDirectMeanRatioLo) + ", " + giGtFixed4(kGiGtDirectMeanRatioHi)
         + "]）——典型的 dispatch 未完成/坏文件。先查引擎日志 `rtgt pixel ... 亮度` 行与 dmesg "
-          "的 `gfx_0.0.0 ring timeout` / `Process rgl` reset";
+          "的 `gfx_0.0.0 ring timeout` / `Process kdx` reset";
     return false;
 }
 
 /// 把引擎日志里最后一条 `rtgt pixel ... 亮度 min/mean/max` 行原样打出来（诊断面）。
 void printEngineDirectSummary()
 {
-    std::ifstream in(fs::path(buildRglDir()) / "imgqa_run.log", std::ios::binary);
+    std::ifstream in(fs::path(buildKdxDir()) / "imgqa_run.log", std::ios::binary);
     if (!in)
         return;
     std::string line;
@@ -208,7 +208,7 @@ GiGtBistroRun measureGiGtBistro(const ProbeGrid& grid, uint32_t raysHigh)
     GiGtBistroRun run;
     run.grid = grid;
     run.raysHigh = raysHigh;
-    const fs::path root = fs::path(buildRglDir());
+    const fs::path root = fs::path(buildKdxDir());
     std::error_code ec;
     clearGiGtStaleArtifacts(raysHigh, kGiGtBistroOutRoot);
     fs::remove(root / kGiGtBistroDirectRel, ec);
@@ -246,7 +246,7 @@ GiGtBistroRun measureGiGtBistro(const ProbeGrid& grid, uint32_t raysHigh)
     for (size_t i = 0; i < run.bundle.files.size(); ++i)
         run.layers.push_back(parseReadbackLayer(
             readBinaryFile(run.bundle.files[i], "gi-gt: 读不到文件 "),
-            std::string(RGL::kRawReadbackAttachments[i])));
+            std::string(Knodax::kRawReadbackAttachments[i])));
 
     const std::vector<uint8_t> directBytes =
         readBinaryFile(directPath, "gi-gt: 读不到文件 ");
@@ -256,7 +256,7 @@ GiGtBistroRun measureGiGtBistro(const ProbeGrid& grid, uint32_t raysHigh)
     run.directHeight = direct.height;
     run.directPixels = direct.pixelCount;
     run.directPayloadBytes = direct.payloadBytes;
-    std::printf("  直接 GT 文件：%zu B（头 32 B + payload %llu B；magic=RGLGTD1 / version=1 / "
+    std::printf("  直接 GT 文件：%zu B（头 32 B + payload %llu B；magic=KDXGTD1 / version=1 / "
                 "%ux%u / pixelCount=%u）\n",
         directBytes.size(), static_cast<unsigned long long>(direct.payloadBytes), direct.width,
         direct.height, direct.pixelCount);
@@ -380,4 +380,4 @@ std::vector<Verdict> judgeGiGtBistro(const GiGtBistroRun& run)
     return vs;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

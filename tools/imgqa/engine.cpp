@@ -1,4 +1,4 @@
-// 引擎会话层：rgl 子进程生命周期 + httplib RPC 客户端。
+// 引擎会话层：kdx 子进程生命周期 + httplib RPC 客户端。
 //
 // 分层缝（B5 拆文件 + 后续按职责/寿命继续切）：本文件 = **会话**（profile 目录之外的
 // 一切）；`engine_profile.cpp` = **配置语义**（把 ProfileOpts 翻译成 lua）；
@@ -35,23 +35,23 @@ import raw_image;  // kRawReadbackAttachments（回读条数下界的唯一来�
 namespace fs = std::filesystem;
 using nlohmann::json;
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 const std::string& projectRoot()
 {
     static const std::string root = [] {
-        if (const char* env = std::getenv("RGL_ROOT"); env && *env)
+        if (const char* env = std::getenv("KDX_ROOT"); env && *env)
             return std::string(env);
-        return std::string(RGL_SOURCE_DIR);
+        return std::string(KDX_SOURCE_DIR);
     }();
     return root;
 }
 
 /// 引擎运行目录（声明在 `imgqa.h`，`blend_lit.cpp` 也吃它）。原先住本文件的匿名 namespace，
 /// 提出来的理由不是"要给外面用"这一句空话，而是：`blend_lit.cpp` 要按**同一条基准**把
-/// `/shot` 出的相对路径拼成绝对路径去读图，自己再拼一遍 `projectRoot() + "/build/rgl"` 就是
-/// 第二份真相，而运行期可搬运（RGL_ROOT 覆盖 projectRoot）那条性质会跟着丢。
-std::string buildRglDir() { return projectRoot() + "/build/rgl"; }
+/// `/shot` 出的相对路径拼成绝对路径去读图，自己再拼一遍 `projectRoot() + "/build/kdx"` 就是
+/// 第二份真相，而运行期可搬运（KDX_ROOT 覆盖 projectRoot）那条性质会跟着丢。
+std::string buildKdxDir() { return projectRoot() + "/build/kdx"; }
 
 /// 相对路径按工程根展开（契约四条见 `imgqa.h` 声明处）。四台仪器原先各写一套绝对性判据
 /// （`is_absolute()` / `starts_with('/')` / 两者都判），Windows 上三种行为不同——收成一处的
@@ -92,12 +92,12 @@ Engine::Engine(std::string profileDir, int port) : impl_(new Impl{.profileDir = 
     checkShadersFresh();
     // 单实例纪律：pgrep 用 returncode 判存在。**不要**拿 `pgrep -c` 的 stdout 判真假
     // ——没找到时它打印 "0"，非空 → 误判成"有残留"而永远拒跑（本轮真实踩过）。
-    if (std::system("pgrep -x rgl >/dev/null 2>&1") == 0)
+    if (std::system("pgrep -x kdx >/dev/null 2>&1") == 0)
         throw std::runtime_error(
-            "已有 rgl 进程在跑。imgqa 要求单实例——并行实例会互相遮挡合成，同时扭曲画面与帧率");
+            "已有 kdx 进程在跑。imgqa 要求单实例——并行实例会互相遮挡合成，同时扭曲画面与帧率");
 
     const std::string bin = engineBinaryPath();
-    impl_->logPath = buildRglDir() + "/imgqa_run.log";
+    impl_->logPath = buildKdxDir() + "/imgqa_run.log";
     std::fflush(stdout);  // fork/CreateProcess 前 flush，理由见 runEngineOnce 同处注释
     std::fflush(stderr);
     const ProcId pid = spawnEngine(bin, impl_->logPath, impl_->profileDir);
@@ -259,7 +259,7 @@ ReadbackBundle Engine::readback(const std::string& dir, const std::string& prefi
         body["prefix"] = prefix;
     // 只在点名了 debug 附件时才写 `attachments` 字段：不发 = 引擎按默认三项（+ 条件追加）走,
     // 既有仪器（readback / ao-gt / gi-gt）的请求体与回包**逐字不变**。
-    // 字段名与引擎侧 `rpc_field::readback::attachments`（`rgl/rpc_schema.lua`）同一条；本文件
+    // 字段名与引擎侧 `rpc_field::readback::attachments`（`kdx/rpc_schema.lua`）同一条；本文件
     // 按既有做法写字面量（`start_frame` / `attachment` 同理）——imgqa 只 import `raw_image`
     // 这一枚契约模块（`readback.cpp` 头注写明为什么不 import `capture_sink`），不该为了一个
     // 键名把引擎侧的 schema 生成物拖进 HTTP 会话层。
@@ -283,7 +283,7 @@ ReadbackBundle Engine::readback(const std::string& dir, const std::string& prefi
     // 绝不拿缺附件的结果去出判据。点名 debug 附件时追加项在末尾，所以下界 = 3 + 点名数
     // （为什么不是恰好相等 → `imgqa.h` 的 ⚠：点名的 debug 枚数由请求决定）。
     // 名字与顺序由调用侧按 manifest 对账（`readback.cpp` 的 J1 是既有那一条）。
-    const size_t floorCount = RGL::kRawReadbackAttachments.size() + attachments.size();
+    const size_t floorCount = Knodax::kRawReadbackAttachments.size() + attachments.size();
     if (b.files.size() < floorCount || b.pngs.size() < floorCount)
         throw std::runtime_error("/readback 回包 files/pngs 条数 "
             + std::to_string(b.files.size()) + "/" + std::to_string(b.pngs.size())
@@ -595,4 +595,4 @@ void runEngineOnce(const std::string& configDir, const ShotOnce& shot, int timeo
     static_cast<void>(eng.shotTo(shot.file, nullptr, shot.gbuf));
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -8,7 +8,7 @@
 #include <cstddef>
 #include <string>
 
-namespace RGL::meshpack {
+namespace Knodax::meshpack {
 
 // 流式接口：481MB 文件分块喂，不要求调用方常驻整份数据。
 struct Sha1 {
@@ -28,4 +28,4 @@ void sha1Buffer(const void* data, size_t len, uint8_t out[20]);
 // 小写十六进制（40 字符），打印用。
 std::string sha1ToHex(const uint8_t digest[20]);
 
-}  // namespace RGL::meshpack
+}  // namespace Knodax::meshpack

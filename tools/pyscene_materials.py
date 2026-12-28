@@ -32,11 +32,11 @@ SUPPORTED_ATTRS = frozenset({
 # 向量构造器名 → 分量个数（Falcor 脚本里的 float3/half3 写法）。只用于求值形态，不含任何数值。
 _VEC_CTORS = {"float2": 2, "float3": 3, "float4": 4, "half2": 2, "half3": 3, "half4": 4}
 
-# glTF 侧扩展名。KHR_materials_nested_priority 不存在于 glTF 标准，故用供应商前缀（RGL_）。
+# glTF 侧扩展名。KHR_materials_nested_priority 不存在于 glTF 标准，故用供应商前缀（KDX_）。
 EXT_IOR = "KHR_materials_ior"
 EXT_TRANSMISSION = "KHR_materials_transmission"
 EXT_VOLUME = "KHR_materials_volume"
-EXT_NESTED = "RGL_materials_nested_priority"
+EXT_NESTED = "KDX_materials_nested_priority"
 EXT_EMISSIVE = "KHR_materials_emissive_strength"
 
 # 体积吸收换算里固定取的 attenuationDistance（米）。为什么是 0.01 见 volume_extension()。

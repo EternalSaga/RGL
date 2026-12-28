@@ -8,7 +8,7 @@
 
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::vector<SubcommandSpec> swimFlatSpecs()
 {
@@ -91,4 +91,4 @@ std::vector<SubcommandSpec> swimFlatSpecs()
     };
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

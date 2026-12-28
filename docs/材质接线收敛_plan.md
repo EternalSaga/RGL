@@ -15,7 +15,7 @@
 | 产物 | 文件 |
 |---|---|
 | 唯一数据档 | `configs/material_wiring.lua`（fallback / specs / routes；现按数值 RenderMode 的 canonical 显示名写 `mode`，装载边界转枚举；`patterns` 段已删除） |
-| rlbase 装载器 | `rgl/base/material_wiring.cppm` 与 `rgl/base/material_wiring_impl.cppm` — schema 强校验 + `resolveSpecName` + `syntheticStyleLua` + `dumpWiring` |
+| kdxbase 装载器 | `kdx/base/material_wiring.cppm` 与 `kdx/base/material_wiring_impl.cppm` — schema 强校验 + `resolveSpecName` + `syntheticStyleLua` + `dumpWiring` |
 | dump 面 | `imgqa wiring`（`tools/imgqa/wiring.cpp`）——逐字节、起引擎无关、SPV 存在性检查 |
 | 单测 | `tests/test_material_wiring.cppm`（11 种坏形态各拒 + 合成段同源 + dump 确定性） |
 | imgqa 去硬编码 | `engine_profile.cpp` 合成 profile 的 styles 段改从数据档派生（原表已退役） |
@@ -84,7 +84,7 @@ vertexAttrCppType` + `checks/config.py` 的 `REFLECTION_SCHEMA_TO_CPP_TYPE` 认�
 `tools/templates/types_cppm.inja` + generator 从 schema 的 enum 声明生成 `enum class`。
 
 分刀，每刀独立验收（出厂锚 `649ede97…` pinned start_frame=64 逐位不变）。**A / A′ / B 已落地并逐刀提交**（A=287e1d31 / A′=0ebd03ea / B=本刀；commit 号以实际为准）：C / D 待做。Status 表：
-  - **A（类型+容量，零行为变化）**：新建 `rgl/shaders/material_class.slang`（enum MaterialClass +
+  - **A（类型+容量，零行为变化）**：新建 `kdx/shaders/material_class.slang`（enum MaterialClass +
     具名谓词 extension + `static const uint kMaterialClass*` case 锚点）；`ObjectDraw` 尾追加
     `MaterialClass materialClass`（·slang 字段 + schema 的 enum 声明，反射工具四处加 enum 分支 →
     `just reflect` 生成 C++ `enum class`）；scene_data 偏移字面量 + CPU 写端（`MaterialAsset.
@@ -100,14 +100,14 @@ vertexAttrCppType` + `checks/config.py` 的 `REFLECTION_SCHEMA_TO_CPP_TYPE` 认�
     验收：出厂锚 `649ede97…` 逐位不变，且 sidecar 22 条 light/vegetation 登记在默认机位可见 ⟹
     class≠Pbr 的像素同图逐位一致证明运行时 class 路由正确；`just test` 1352 全绿。
   - **C（透明 4→2，保守，✅ 已落地）**：`transparent.frag` 的 veg/lamp 改运行时 `od.materialClass`；
-    unlit **留单独 SPV**（`RGL_TRANSPARENT_UNLIT` 编译期 `#if` 折叠早退，把后面的 orm/normal Sample
+    unlit **留单独 SPV**（`KDX_TRANSPARENT_UNLIT` 编译期 `#if` 折叠早退，把后面的 orm/normal Sample
     + normalFiltering 的 ddx/ddy + emissive Sample 变成死码——否则跨 draw 的 quad 有"部分 lane
     return + 其余求偏导"的未定义行为，同 light.frag 天空/几何混 quad 的既有事故）。删
     transparent_{vegetation,light} wrapper + CMake；data 档透明 specs 4→2（3 specs）、routes 3→1；
     defaultSceneConfig 6→4、透明风格表 3→1。验收：出厂锚 `649ede97…` 逐位不变（出厂 0 BLEND，
     unlit SPV 1.9KB vs base 53KB 证明确实无光照代码）；`just test` 1352 全绿。
     ⚠ 出厂图 0 BLEND ⟹ 透明段改动无像素覆盖；透明 A/B 真判据需带 BLEND 资产的测试场景（债-134 弱判据边界）。
-  - **D（路由收尾，2026-12-24 渲染模式匹配收敛已完成）**：新增唯一数值通道 `RenderMode`（`rgl/base/render_mode.cppm`）；
+  - **D（路由收尾，2026-12-24 渲染模式匹配收敛已完成）**：新增唯一数值通道 `RenderMode`（`kdx/base/render_mode.cppm`）；
     `classFromStyle`、`material_styles` pattern 兜底、`surface_model` 字符串已删除；`resolvePipelineSpecName` 与
     `material_wiring` 路由只按数值枚举查表（数据档可读 mode 名在装载边界一次转枚举）；`style` 仅显示标签。
     B/C 时代的历史记录：routes 已简化到只剩 `UnlitEmissive` 一格、checkPaired 作废、defaultSceneConfig

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """把 GT 的天空/IBL 读数画成探针网格 PNG（诊断图，只报不判）。
 
-产物（默认写 build/rgl/screenshots/）：
+产物（默认写 build/kdx/screenshots/）：
   · gt_ibl_ao.png        逐探针 AO = E_sky_occluded / E_sky_global（辐照度域，10 法向最小二乘）
   · gt_ibl_raw.png       全局天空 SH 相对 GT 含遮挡天空的相对误差（逐探针）
   · gt_ibl_residual.png  套上最优全局三带增益后的残差（空间残差）
@@ -160,8 +160,8 @@ def safe_div(a, b):
 def main():
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--bin-dir", default=os.path.join(here, "build", "rgl"))
-    ap.add_argument("--out-dir", default=os.path.join(here, "build", "rgl", "screenshots"))
+    ap.add_argument("--bin-dir", default=os.path.join(here, "build", "kdx"))
+    ap.add_argument("--out-dir", default=os.path.join(here, "build", "kdx", "screenshots"))
     args = ap.parse_args()
     need = ["rt_gt_sky_cells.bin", "rt_gt_sky_cells_unocc.bin", "rt_gt_sky_analytic.bin",
             "rt_gt_cells.bin", "rt_gt_bounce_cells.bin"]

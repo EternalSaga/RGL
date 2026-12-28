@@ -9,7 +9,7 @@
 
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::vector<SubcommandSpec> giGtSpecs()
 {
@@ -55,7 +55,7 @@ std::vector<SubcommandSpec> giGtSpecs()
                 "`rt_gt_probe_direct.bin`（同位置、同采样表、同 TLAS），出 `per-probe-total` / "
                 "`per-probe-sky` 两路——与逐像素 representation 的差即垂直放置份额。",
                 "运行形态：RPC 驱动（`diagnostics.rpc = true` + `rtgi.reference = true`），"
-                "输出固定 `build/rgl/gi_gt/readback`，**每次起跑前删除**四份 cells（高档 total / "
+                "输出固定 `build/kdx/gi_gt/readback`，**每次起跑前删除**四份 cells（高档 total / "
                 "高档 surface / GT total / GT bounce）、GT 天空两件、探针与 golden 方向表、GT 天空"
                 "采样表/探针坐标、输出根（陈旧文件能长得和新鲜产物一模一样）。proc 冻结配置 = "
                 "`qa/configs/gi_gt/`（ao-gt 副本，差异 = `ao.strength = 0.0`）；bistro 冻结配置 = "
@@ -72,4 +72,4 @@ std::vector<SubcommandSpec> giGtSpecs()
     };
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

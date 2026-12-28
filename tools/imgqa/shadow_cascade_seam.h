@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_SHADOW_CASCADE_SEAM_H
-#define RGL_IMGQA_SHADOW_CASCADE_SEAM_H
+#ifndef KDX_IMGQA_SHADOW_CASCADE_SEAM_H
+#define KDX_IMGQA_SHADOW_CASCADE_SEAM_H
 // shadow-cascade-seam 仪器内部头 —— 跨 TU 面（量具常数 + 读数类型 + 判决线声明）的唯一出处；
 // 全部论证（缺陷类 / 为什么必须差分 / 为什么走交付配置 / 簇路径闸门为什么比 J1 更重要）
 // 住 `shadow_cascade_seam.cpp` 头注释，本文件不重述。
@@ -19,7 +19,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 // ── 量具常数（改动 = 改判据；每条阈值的出处 = tools/imgqa/data/judgments.lua 的容差理由）────────
 /// 采集尺寸（必须 == 主 agent 定口径时的取景尺寸；换尺寸 = 换一台仪器，读数不可比）。
@@ -29,7 +29,7 @@ inline constexpr int kSeamDelayFrames = 8; ///< 截图帧号（RPC `/shot` 钉�
 
 /// 判据机位 = 债-139 的「第三机位」（用户报障时"正好是变化的瞬间"那一枚）。坐标原文抄自
 /// `docs/还债总账.md` 债-139 行；机位朝向由 camera.lua 的 position→target 反推
-/// （`rgl/camera_config_impl.cppm` 的「初始位置/朝向段读取」，fps 模式同样消费 target）。
+/// （`kdx/camera_config_impl.cppm` 的「初始位置/朝向段读取」，fps 模式同样消费 target）。
 inline constexpr double kSeamCamPosition[3] = { 0.546840, 0.235768, 0.368027 };
 inline constexpr double kSeamCamTarget[3] = { 0.314997, -0.172310, 0.085601 };
 inline constexpr double kSeamCamFov = 45.0;
@@ -70,7 +70,7 @@ inline constexpr int kSeamSweepD[] = { 0, 3, 7, 11 };
 
 /// 强制选级诊断键的两档 = 级对 c0↔c1。**为什么只取这一对**：主 agent 实测 LOD 的损害精确
 /// 落在 c0↔c1（1.290%，是 c1↔c2 / c2↔c3 的 5 倍），机制预测也是它——
-/// `rgl/render_list_mdi.cppm:284` 的 `if (c >= 1u && …)` ⟹ **只有级 0 画全量几何**。
+/// `kdx/render_list_mdi.cppm:284` 的 `if (c >= 1u && …)` ⟹ **只有级 0 画全量几何**。
 inline constexpr int kSeamForceLow = 0;
 inline constexpr int kSeamForceHigh = 1;
 
@@ -104,5 +104,5 @@ void pushSweepVerdict(std::vector<Verdict>& vs, const SeamReadout& r);
 [[nodiscard]] std::string seamFixed4(double v);
 [[nodiscard]] std::string seamPct3(double v);
 
-}  // namespace RGL::imgqa
-#endif  // RGL_IMGQA_SHADOW_CASCADE_SEAM_H
+}  // namespace Knodax::imgqa
+#endif  // KDX_IMGQA_SHADOW_CASCADE_SEAM_H

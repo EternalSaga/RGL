@@ -4,18 +4,18 @@
 三份真相来源，职责不重叠：
 
   * **API 面**：`tools/lua_graph_plan_api.hpp`（类/方法/参数名/字符串分类）。
-  * **图词表**：`rgl/scene/render_graph_contracts.cppm` 的 `k*Name` 常量、
-    `rgl/base/gbuffer_contract.cppm` 的 G-buffer 通道名、
-    `rgl/base/pass_vocabulary.cppm` 的 `kAllPassStates` / `kComputePassStates`、
-    `rgl/scene/render_graph_formats.cppm` 的格式表。
+  * **图词表**：`kdx/scene/render_graph_contracts.cppm` 的 `k*Name` 常量、
+    `kdx/base/gbuffer_contract.cppm` 的 G-buffer 通道名、
+    `kdx/base/pass_vocabulary.cppm` 的 `kAllPassStates` / `kComputePassStates`、
+    `kdx/scene/render_graph_formats.cppm` 的格式表。
   * **绑定语义**：lua_cpp 的 `apigen.py`（所有权注解、字符串政策、逐字节生成）。
 
 生成物（全部进仓库；`--check` 重新生成并逐字节比对）：
 
-  * `rgl/scene/lua_graph_vocabulary.gen.cppm`：`rg.name` 的 C++ 常量来源
+  * `kdx/scene/lua_graph_vocabulary.gen.cppm`：`rg.name` 的 C++ 常量来源
     （只列常量名，键 = 值本身，不抄第二份字面量；格式表没有具名常量 ⟹ 字面量是
     派生的，由逐字节 check 守住）。
-  * `rgl/scene/lua_graph_plan_bindings.gen.cppm`：Borrowable/Method 注册（apigen）。
+  * `kdx/scene/lua_graph_plan_bindings.gen.cppm`：Borrowable/Method 注册（apigen）。
   * `tools/lua/lua_graph_plan_api.lua`：`---@meta` stub（apigen）。
   * `tools/lua/lua_graph_plan_api.meta.json`：数据档 lint 的机器元数据（apigen）。
 
@@ -23,7 +23,7 @@
 
   * **标识符注解必须指到真东西**：API 头里每个 `@ffi string:identifier X`
     要么是 `rg.name/state/format` 表，要么是 C++ 里真实存在的 `k*` 常量。
-  * **数据档不许手打裸字面量**：`rgl/data/*.lua` 里 builder 调用的字符串实参
+  * **数据档不许手打裸字面量**：`kdx/data/*.lua` 里 builder 调用的字符串实参
     必须命中生成常量表；给枚举参数传字符串 = error。
 
 用法：
@@ -45,17 +45,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build"
 
-CONTRACTS = "rgl/scene/render_graph_contracts.cppm"
-GBUFFER = "rgl/base/gbuffer_contract.cppm"
-STATES = "rgl/base/pass_vocabulary.cppm"
-FORMATS = "rgl/scene/render_graph_formats.cppm"
+CONTRACTS = "kdx/scene/render_graph_contracts.cppm"
+GBUFFER = "kdx/base/gbuffer_contract.cppm"
+STATES = "kdx/base/pass_vocabulary.cppm"
+FORMATS = "kdx/scene/render_graph_formats.cppm"
 API_HEADER = "tools/lua_graph_plan_api.hpp"
 APIGEN = "third_party/lua_cpp/tools/ffi/apigen.py"
-GEN_VOCAB = "rgl/scene/lua_graph_vocabulary.gen.cppm"
-GEN_BINDINGS = "rgl/scene/lua_graph_plan_bindings.gen.cppm"
+GEN_VOCAB = "kdx/scene/lua_graph_vocabulary.gen.cppm"
+GEN_BINDINGS = "kdx/scene/lua_graph_plan_bindings.gen.cppm"
 GEN_STUB = "tools/lua/lua_graph_plan_api.lua"
 GEN_META = "tools/lua/lua_graph_plan_api.meta.json"
-DATA_DIR = "rgl/data"
+DATA_DIR = "kdx/data"
 
 VOCAB_MODULE = "lua_graph_vocabulary"
 BINDINGS_MODULE = "lua_graph_plan_bindings"
@@ -77,7 +77,7 @@ _IMPL_ID_RE = re.compile(r'RgImplementationDesc\{\.id = "([^"]+)"')
 _DRAW_BLOCK_RE = re.compile(r"kAllDrawSources\{\{(.*?)\}\};", re.S)
 _DRAW_ENTRY_RE = re.compile(r'\{\s*"([^"]+)",\s*RgDrawSourceMatch::')
 _QUOTED_RE = re.compile(r'"([^"]+)"')
-CATALOG = "rgl/scene/render_graph_features_catalog.cppm"
+CATALOG = "kdx/scene/render_graph_features_catalog.cppm"
 
 
 def _read(rel):
@@ -175,10 +175,10 @@ def gen_vocabulary(vocab):
         "// 由 `just lua-graph-api-check` 逐字节守住。",
         f"export module {VOCAB_MODULE};",
         "",
-        "import rlstd;",
+        "import kdxstd;",
         "import render_graph;",
         "",
-        "namespace RGL {",
+        "namespace Knodax {",
         "",
         "/** 图里的附件名（`k*Name` 常量；pass 名与 state 同源，prelude 再并进 state）。 */",
         "export inline constexpr std::string_view kRgNameVocabulary[] = {",
@@ -209,7 +209,7 @@ def gen_vocabulary(vocab):
     ]
     for value in vocab["draw_values"]:
         lines.append(f'\t"{value}",')
-    lines += ["};", "", "}  // namespace RGL", ""]
+    lines += ["};", "", "}  // namespace Knodax", ""]
     return "\n".join(lines)
 
 
@@ -559,7 +559,7 @@ def check():
     tmp.mkdir(parents=True, exist_ok=True)
     run_apigen("bind", [
         "--module", BINDINGS_MODULE, "--function", BINDINGS_FUNCTION,
-        "--imports", BINDINGS_IMPORT, "--namespace", "RGL",
+        "--imports", BINDINGS_IMPORT, "--namespace", "Knodax",
         "--cpp-out", str(tmp / "bindings.gen.cppm"),
         "--stub-out", str(tmp / "api.lua"),
         "--meta-out", str(tmp / "api.meta.json"),
@@ -690,7 +690,7 @@ def main(argv):
         print(f"lua-graph-api: 写入 {GEN_VOCAB}")
         run_apigen("bind", [
             "--module", BINDINGS_MODULE, "--function", BINDINGS_FUNCTION,
-            "--imports", BINDINGS_IMPORT, "--namespace", "RGL",
+            "--imports", BINDINGS_IMPORT, "--namespace", "Knodax",
             "--cpp-out", str(ROOT / GEN_BINDINGS),
             "--stub-out", str(ROOT / GEN_STUB),
             "--meta-out", str(ROOT / GEN_META),

@@ -1,7 +1,7 @@
 // shadow-kernel-scale —— CSM PCF 核宽的**单位**护栏（靶 = 程序化 penumbra_ladder）。
 //
 // ── 这台仪器防的是哪一个真实缺陷 ───────────────────────────────────────────────
-// `rgl/shaders/shadow.slang` 的 CSM 分支（4 抽头 PCF）曾把**世界米/纹素**的 `texel`
+// `kdx/shaders/shadow.slang` 的 CSM 分支（4 抽头 PCF）曾把**世界米/纹素**的 `texel`
 // （`fillShadowData` 里 = 2·r/块边长）直接当**归一化图集 uv** 的偏移用：
 //     const float2 o = float2(texel * 0.5, texel * 0.5);   // ← 单位错
 // 正确值 = 半个图集纹素 = `0.5 / atlas.x`。误差倍数闭式 = **4r**（r = 该级联光空间半径，
@@ -20,7 +20,7 @@
 // 大 h ⟹ 级联半径大 ⟹ texel 大 ⟹ 单位错的偏移被放大到「抽头出图」= 缺陷当场现形。
 //
 // ── 几何常量一律读 manifest，不在 C++ 里重抄 ──────────────────────────────────
-// `build/rgl/models/penumbra_ladder.manifest.json` 的 `measure` 块是场景生成器留给测量方
+// `build/kdx/models/penumbra_ladder.manifest.json` 的 `measure` 块是场景生成器留给测量方
 // 的接口（u 方向、shadowOffsetPerMeter、边长、扫描窗、步长、逐板 shadowCenter），机位在
 // `cameras.ladder`。C++ 里再抄一份数字 = 造第二真相：生成器改了而 C++ 没改时，判据会在
 // **错误的线**上求值并且照样绿。缺 .glb / .manifest.json = **抛**（静默跳过 = 假绿，
@@ -85,7 +85,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
@@ -193,13 +193,13 @@ std::array<double, N> asArray(const json& v, const std::string& what)
  */
 LadderTarget loadLadderTarget()
 {
-    const fs::path dir = fs::path(projectRoot()) / "build/rgl/models";
+    const fs::path dir = fs::path(projectRoot()) / "build/kdx/models";
     const fs::path glb = dir / (std::string(kGlbStem) + ".glb");
     const fs::path manifestPath = dir / (std::string(kGlbStem) + ".manifest.json");
     if (!fs::exists(glb))
         throw std::runtime_error("靶不存在: " + glb.string()
             + "\n  生成：python3 tools/qa_scenes.py --only penumbra_ladder --out "
-              "build/rgl/models（缺靶必须 FAIL，不许 SKIP）");
+              "build/kdx/models（缺靶必须 FAIL，不许 SKIP）");
     if (!fs::exists(manifestPath))
         throw std::runtime_error("靶的 manifest 不存在: " + manifestPath.string()
             + "\n  只有 .glb 没有 manifest ⟹ 测量接口（measure 块）没有来源，拒绝猜几何");
@@ -265,14 +265,14 @@ namespace {
 // ── 采集 ─────────────────────────────────────────────────────────────────────
 
 /**
- * 引擎启动日志里的阴影门回显（`rgl/shadow_config_impl.cppm` logShadowGateEcho）：
+ * 引擎启动日志里的阴影门回显（`kdx/shadow_config_impl.cppm` logShadowGateEcho）：
  * `shadow: mode=pcss pcss.sun_degrees=5`。整份覆写 shadow.lua 之后，这是**唯一**能证明
  * 「引擎真按这一档跑了」的外部证据——mode 打偏或调参键拼错在 lua 侧都是**静默**的
  * （未知键只 warn，值错没人管），届时读数会被当成 pcss5 读。宁可抛。
  */
 void requireShadowEcho(const Arm& a)
 {
-    const fs::path log = fs::path(projectRoot()) / "build/rgl/imgqa_run.log";
+    const fs::path log = fs::path(projectRoot()) / "build/kdx/imgqa_run.log";
     std::ifstream in(log, std::ios::binary);
     if (!in)
         throw std::runtime_error("读不到引擎日志: " + log.string());
@@ -311,7 +311,7 @@ cv::Mat captureArm(const Arm& a, const LadderTarget& t, const std::string& profi
     makeProfile(profileDir, o);
     runEngineOnce(profileDir, ShotOnce{.file = o.shotFile, .frame = o.shotFrame});
     requireShadowEcho(a);
-    const std::string png = projectRoot() + "/build/rgl/" + o.shotFile;
+    const std::string png = projectRoot() + "/build/kdx/" + o.shotFile;
     if (!fs::exists(png))
         throw std::runtime_error("臂 " + std::string(a.name) + " 没出图: " + png);
     return readPngBgr(png);
@@ -484,7 +484,7 @@ void pushResolveVerdict(std::vector<Verdict>& vs, double ratio)
 
 int cmdShadowKernelScale()
 {
-    const std::string profile = projectRoot() + "/build/rgl/imgqa_shadow_kernel_scale_profile";
+    const std::string profile = projectRoot() + "/build/kdx/imgqa_shadow_kernel_scale_profile";
     std::printf("shadow-kernel-scale —— CSM PCF 核宽**单位**护栏（靶 = penumbra_ladder）\n");
     std::printf("  缺陷本体 = shadow.slang ⑥ 把世界米/纹素的 texel 当图集 uv 偏移用，误差 = 4r\n");
     std::printf("  帧号 = 第 %d 帧（写死，走 RPC `/shot` 采集）；采集 %dx%d\n", kDelayFrames,
@@ -533,4 +533,4 @@ int cmdShadowKernelScale()
     return ok ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

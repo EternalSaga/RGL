@@ -21,7 +21,7 @@
 // 级联索引读出的算子在 `shadow_wall_metric.*`（selftest 直测的那一层）。
 //
 // ── 核心方法：把四张钉级图当**四把尺**，不是当差分对象 ──────────────────────────────
-// `csm.force_cascade = k` 只覆写写进 scene data 的 splits（rgl/render_list_impl.cppm 红字：
+// `csm.force_cascade = k` 只覆写写进 scene data 的 splits（kdx/render_list_impl.cppm 红字：
 // 级联球/切片/阴影图内容一个字都不动）⟹ 钉级 k 图与自然臂在「本来就取第 k 级」的片元上
 // **逐位相同**。于是
 //
@@ -67,7 +67,7 @@
 #include <filesystem>
 #include <stdexcept>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
@@ -117,7 +117,7 @@ void requireWallEcho(const std::string& title, const std::string& logText, bool 
     if (logText.find(want) == std::string::npos)
         throw std::runtime_error(title + " 的引擎回显里没有 `" + want
             + "` ⟹ shadow.lua 覆写没生效（静默换臂），cov 场的分母不是同机位同帧的 none 臂");
-    // 回显 = `shadow: <key>=<值>` 的**差集**（rgl/shadow_config_impl.cppm describeShadowGates：
+    // 回显 = `shadow: <key>=<值>` 的**差集**（kdx/shadow_config_impl.cppm describeShadowGates：
     // 只列与出厂不同的键）。所以钉级臂必须**出现** `csm.force_cascade=k`，而自然臂（−1 =
     // 出厂值）必须**不出现**这个键——两个方向都判，才排掉「覆写没落盘」「落盘了引擎没吃」
     // 「钉级臂其实是自然臂」三种失效，第三种会让级联索引读出整块作废。
@@ -184,7 +184,7 @@ void captureWallArm(WallCamera& c, bool noneArm, int forceCascade, bool rebase,
     runEngineOnce(profileDir, ShotOnce{.file = o.shotFile, .frame = o.shotFrame});
     const std::string logText = readEngineLog();
     requireWallEcho(c.name + "/" + what, logText, noneArm, forceCascade, rebase);
-    const std::string png = projectRoot() + "/build/rgl/" + o.shotFile;
+    const std::string png = projectRoot() + "/build/kdx/" + o.shotFile;
     if (!fs::exists(png))
         throw std::runtime_error(c.name + " 臂 " + what + " 没出图: " + png);
     cv::Mat img = readPngBgr(png);
@@ -381,7 +381,7 @@ void printWallVerdicts(const std::vector<Verdict>& vs)
 
 int cmdShadowSwimWall()
 {
-    const std::string profile = projectRoot() + "/build/rgl/imgqa_shadow_swim_wall_profile";
+    const std::string profile = projectRoot() + "/build/kdx/imgqa_shadow_swim_wall_profile";
     std::printf("shadow-swim-wall —— 垂直接收面：级联索引逐位读出 + 影场世界不变性四格\n");
     const WallTarget t = loadWallTarget();
     const std::array<double, 3> nrm = planeNormal(t.plane);
@@ -475,4 +475,4 @@ int cmdShadowSwimWall()
     return 0;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_H
-#define RGL_IMGQA_H
+#ifndef KDX_IMGQA_H
+#define KDX_IMGQA_H
 // imgqa —— 区域归因的图像判据工具箱（Phase 12 批 12.3，C++ 版）
 //
 // ## 为什么是 C++（而不是先写的 Python 版，那版已删）
@@ -55,21 +55,21 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 定义在 `cli.h`（绑定 SubcommandSpec 的解析结果，默认值的唯一真相源）。这里只需要**引用**，
 /// 所以只前向声明，不把 CLI 注册表拉进每个 include `imgqa.h` 的 TU。
 class Args;
 
-/// 工程根目录（编译期注入 RGL_SOURCE_DIR；= 找 build/rgl、configs、rgl 源码的位置）。
+/// 工程根目录（编译期注入 KDX_SOURCE_DIR；= 找 build/kdx、configs、kdx 源码的位置）。
 const std::string& projectRoot();
 
-/// 引擎的运行目录 = `build/rgl`（rgl 二进制、generated_shaders/、screenshots/、imgqa_run.log
+/// 引擎的运行目录 = `build/kdx`（kdx 二进制、generated_shaders/、screenshots/、imgqa_run.log
 /// 都以它为基准；引擎子进程 chdir 到这里，见 engine.cpp 的 execEngineChild）。
 /// 实现一直在 `engine.cpp`，声明补在这里是因为 `blend_lit.cpp` 要按同一条基准拼**出图路径**的
-/// 绝对路径——自己再拼一遍 `projectRoot() + "/build/rgl"` 就是第二份真相，
-/// 而运行期可搬运（RGL_ROOT 覆盖）那条性质会跟着丢。
-std::string buildRglDir();
+/// 绝对路径——自己再拼一遍 `projectRoot() + "/build/kdx"` 就是第二份真相，
+/// 而运行期可搬运（KDX_ROOT 覆盖）那条性质会跟着丢。
+std::string buildKdxDir();
 
 /// **相对路径按工程根展开**的唯一实现（`--config` / `--out` / `--labels` / `--arm` 共用；
 /// 原先 `main.cpp::configDirOrRoot` / `regions_instrument.cpp::regionPathUnderRoot` /
@@ -79,7 +79,7 @@ std::string buildRglDir();
 ///    （`//srv/…`），而本工具的 CLI 契约**额外**认前导 `/`（Linux 侧实测口径；Windows 上
 ///    `fs::path("/abs").is_absolute()` 为 false，不额外认就会把 `/abs` 错拼到工程根下）；
 /// ③ 其余 = 相对路径 → `projectRoot() + "/" + path`。
-/// 定义在 `engine.cpp`（紧挨 `projectRoot()`——它唯一的依赖就是那枚可被 `RGL_ROOT` 覆盖的基准）。
+/// 定义在 `engine.cpp`（紧挨 `projectRoot()`——它唯一的依赖就是那枚可被 `KDX_ROOT` 覆盖的基准）。
 [[nodiscard]] std::string pathUnderProjectRoot(const std::string& path);
 
 // ═══════════════════════════════════════════ 闭式解（analytic_ref.py 的 C++ 转录）
@@ -152,8 +152,8 @@ struct FacePrediction {
 ///   ① lua 布尔必须小写——`{}` 直接格式化 C++ bool 若配错成 True 就是 nil 回落默认；
 ///   ② 键名对着**引擎解析器源码**校验（`shadowPass` 是 C++ 字段名，shadow.lua 的键是
 ///      `mode`——拼错键 = 静默用默认值 = 在默认值上下判据，拒绝）。
-/// 抗锯齿三态（引擎 `runtime.lua` 的 `aa` 键，批 14.6）。imgqa 不链 rgl 库，同值重抄
-/// （先例 = kTaaFeedbackLabel）；语义与"为什么是三态不是两个布尔" → `rgl/runtime_config.cppm`
+/// 抗锯齿三态（引擎 `runtime.lua` 的 `aa` 键，批 14.6）。imgqa 不链 kdx 库，同值重抄
+/// （先例 = kTaaFeedbackLabel）；语义与"为什么是三态不是两个布尔" → `kdx/runtime_config.cppm`
 /// 的 `AaMode`。三态**结构上排除了**「TAA 与 FSR 时域同开」——旧 `checkFsrOpts` 那条
 /// 运行期守卫随之删除（写不出非法组合比拒绝非法组合更强）。
 enum class Aa : std::uint8_t { Off = 0, Fsr, Taa };
@@ -215,7 +215,7 @@ struct ProfileOpts {
     /// ⚠ 哪天某台仪器的靶变成动态的，单张 `/shot` 就钉不死帧号——那时走 `shotBurstAt`
     /// （绝对帧锚，债-89），**不要**把本门改回配置驱动。
     bool overrideShot = false;
-    std::string shotFile;   ///< 出图名（相对引擎 CWD build/rgl；门开时必填，交给 `ShotOnce` 用）
+    std::string shotFile;   ///< 出图名（相对引擎 CWD build/kdx；门开时必填，交给 `ShotOnce` 用）
     int shotFrame = 8;      ///< 采集帧号（消费方写死，别用默认值——帧号是量具的一部分，理由见上）
     std::string deliveryConfigDir;
     /// 帧驱动**往返**推拉激励（`--motion-noise`）：非零 = 注入 camera.lua 的
@@ -234,7 +234,7 @@ struct ProfileOpts {
     /// 不覆写它就做不出实验；这与 env/AO/软影档三枚例外同性质。反例是「把 meshlet.assets
     /// 也抄一份进 ProfileOpts」——那枚不是任何判据的自变量，抄进来只会与 configs 漂。
     /// 语义（`-1` = 关 / `0` = 阳性对照 L0 臂 / `N≥1` = 选级 D=N）以 `configs/runtime.lua`
-    /// 与 `rgl/runtime_config.cppm` 为唯一真相源，本字段不重述取值含义。
+    /// 与 `kdx/runtime_config.cppm` 为唯一真相源，本字段不重述取值含义。
     /// 🔴 只在交付配置路径有实现（合成 profile 的 runtime.lua 里根本没有 meshlet 块，
     /// 写了 = 静默不生效），门开而无 `deliveryConfigDir` 一律抛。覆写失败（键不存在）抛。
     bool overrideShadowLod = false;
@@ -263,7 +263,7 @@ struct ProfileOpts {
     /// （`tools/qa_scenes.py` 产出的 `models/shadow_edge_rig.glb` + 同目录簇产物），「装进场景的是
     /// 哪个实体」就是实验的靶几何本身——交付场景 bistro 不是被测物；这与「把 meshlet.assets 抄进
     /// ProfileOpts」性质不同（那枚不是任何判据的自变量）。簇路径生效要求靶带 `.meshlets.bin`
-    /// 产物（`rgl/main_scene.cppm` 的逐资产门），而级联/LOD 两枚自变量键只存在于交付配置
+    /// 产物（`kdx/main_scene.cppm` 的逐资产门），而级联/LOD 两枚自变量键只存在于交付配置
     /// ⟹ 必须走交付路径 + 换 entities。🔴 只在交付配置路径有实现，门开而无 `deliveryConfigDir`
     /// 一律抛；覆写失败（entities 键不在 / 不唯一 / 形状不认识）抛，写后读回自检不同也抛。
     bool overrideDeliveryEntities = false;
@@ -274,7 +274,7 @@ struct ProfileOpts {
     /// 为什么这**不算**「工具再抄一份真相」（同第 6/7/8 枚的判据 = 覆写的是不是 A/B 实验本身）：
     /// 本仪器的四格对拍**自变量就是这一枚键**（门关 vs 门开），不覆写它四格只剩两格。
     /// 语义（false = 原点恒零、true = 每帧把相机位 snap 到级联纹素粒度）以
-    /// `configs/runtime.lua` 与 `rgl/runtime_config.cppm` 为唯一真相源，本字段不重述。
+    /// `configs/runtime.lua` 与 `kdx/runtime_config.cppm` 为唯一真相源，本字段不重述。
     /// 🔴 只在交付配置路径有实现（同第 6/7/8 枚）；门开而键不在/不唯一 = 抛。
     /// ⚠ 门开态**必须**能在引擎回显里查到证据（`coordinate.rebase = true` 的 INFO 行），
     ///   否则「覆写落盘了但引擎没读到」与「引擎读到了但原点恒零」两种失效都长得像绿。
@@ -377,7 +377,7 @@ struct ProfileOpts {
     /// 消费方 = `temporal-flicker` / `aa-coverage` / `temporal-feedback` 的 `--kernel`。
     double taaInputKernel = 0.0;
     /// 批 13.11 **历史裁剪消融门**（scene.lua `taa.clip_mode` / `taa.clip_soft`）。
-    /// 0 = 现行 = **不写键**（门关态与交付配置逐字相同）。档位语义 → `rgl/scene_data.cppm`
+    /// 0 = 现行 = **不写键**（门关态与交付配置逐字相同）。档位语义 → `kdx/scene_data.cppm`
     /// TaaParamsBlock::clipControl。消费方 = `imgqa temporal-residual --clip-abl`。
     double taaClipMode = 0.0;
     double taaClipSoft = 1.0;
@@ -447,7 +447,7 @@ struct EngineCameraPose {
  * 供「朝向是帧号纯函数」那一族量具（frame_yaw）用；本枚是**平移**快照，供 dolly 那一族用。
  * 一台仪器只该读自己那族字段——合并成一枚六字段的结构，「dolly 有没有真的推动相机」就会
  * 被写成「yaw 变了没有」，而 dolly **恰好**要求 yaw/pitch 逐位不变（`rtgi-dolly` 的 G1）。
- * 字段名 = `rgl/base/camera_rpc.cppm::rpcCameraPoseJson` 的 `camera.position` / `camera.target`。
+ * 字段名 = `kdx/base/camera_rpc.cppm::rpcCameraPoseJson` 的 `camera.position` / `camera.target`。
  */
 struct EngineCamPos {
     std::array<double, 3> position{};
@@ -519,7 +519,7 @@ struct GtDirectBundle {
 /**
  * 本工具驱动引擎用的 RPC 端口（唯一出处）。
  *
- * 为什么是固定口而不是每次挑空闲口：imgqa 有**单实例纪律**（`Engine` 构造先 `pgrep -x rgl`
+ * 为什么是固定口而不是每次挑空闲口：imgqa 有**单实例纪律**（`Engine` 构造先 `pgrep -x kdx`
  * 拒跑残留），固定口的失效方向是响——撞口时引擎只 warn 着降级关 RPC，客户端当场报
  * 「RPC 端口 8788 未就绪」并附日志尾部，而不是静默换个口继续跑。
  * （`tools/smoke.py` 相反，它每次挑临时空闲口：它没有单实例纪律，且要能与常驻实例并存。）
@@ -616,7 +616,7 @@ public:
      * 多出来的那部分根本不是 AO。同进程内用 `/param` 翻强度，两张图之间**只隔一个 float**，
      * 差值才是被测项。
      * @param page 页名（如「渲染」；空 = 全页搜索）
-     * @param label 滑杆 label（真相源 = `rgl/generated/param_semantics_generated.cppm`）
+     * @param label 滑杆 label（真相源 = `kdx/generated/param_semantics_generated.cppm`）
      * @param value 新值
      */
     void setParam(const std::string& page, const std::string& label, double value);
@@ -630,7 +630,7 @@ public:
      * 平曲线恰好会被读成「该参数无效」这个结论）。故扫描的每一组必须回显**引擎自己报出来**的
      * 生效值，而不是回显写进 lua 的值。
      * @param page 页名（如「渲染」；空 = 全页搜索）
-     * @param label 滑杆 label（真相源 = `rgl/generated/param_semantics_generated.cppm`）
+     * @param label 滑杆 label（真相源 = `kdx/generated/param_semantics_generated.cppm`）
      */
     [[nodiscard]] double paramValue(const std::string& page, const std::string& label);
 
@@ -646,7 +646,7 @@ public:
      */
     [[nodiscard]] std::string stateRaw();
 
-    /// 拍一张到**指定路径**（`POST /shot {"file": …}`）。`file` 相对引擎 CWD = `build/rgl`
+    /// 拍一张到**指定路径**（`POST /shot {"file": …}`）。`file` 相对引擎 CWD = `build/kdx`
     /// （子进程 chdir 到那里，见 engine.cpp 的 execEngineChild）——传绝对路径引擎也吃，但调用侧
     /// 一律传相对，出图名才与 `screenshots/` 的既有口径同一条基准。
     /// attachment=nullptr = 后缓冲；否则具名附件（"object_id"）。返回 PNG 绝对路径。
@@ -668,7 +668,7 @@ public:
      * 要的是「三份文件来自同一帧、PNG 只是原字节的投影」，所以 PNG 与 .bin 必须由引擎
      * 在同一次结算里一起写——调用侧拿回包的三组绝对路径，不要自己拼文件名。
      *
-     * @param dir 输出目录（**相对引擎 CWD = build/rgl**；引擎侧 create_directories）
+     * @param dir 输出目录（**相对引擎 CWD = build/kdx**；引擎侧 create_directories）
      * @param prefix 文件名前缀（默认 "raw_"；manifest.json 不带前缀）
      * @param attachments 点名的 **debug 附件**（白名单 = `raw_image::kRawReadbackOptionalAttachments`：
      *   `rtgi_fixed` / `rtgi_fixed2` / `rtgi_denoise_radiance` / `rtgi_denoise_accum` / `rtgi_diffuse` /
@@ -746,7 +746,7 @@ public:
      * 钩子里自己登记（该钩子先于 drawFrame）⇒ 采集落在连续的第 N..N+n-1 帧上。
      * ⚠ 连续性 ≠ 可复现：本重载的 N（起始帧）仍由 HTTP 时序决定 = 相对锚。判据采集走
      * `shotBurstAt`（绝对锚，债-89）；本重载只留给「起点无所谓」的旧调用点与热身连拍。
-     * @param dir 引擎 CWD（build/rgl）下的输出目录
+     * @param dir 引擎 CWD（build/kdx）下的输出目录
      * @param n 张数（≥1）
      * @param prefix 文件名前缀（引擎写 `<prefix>%03d.png`）
      * @param attachment 非空 = 连拍**具名附件**（如 `taa_out`：temporal-motion 取历史
@@ -813,7 +813,7 @@ void prepareLinear(Frame& f);
  * 「配置里写了、没人读」的空开关。
  */
 struct ShotOnce {
-    std::string file;    ///< 出图路径，**相对引擎 CWD = build/rgl**（与既有工具的口径一致）
+    std::string file;    ///< 出图路径，**相对引擎 CWD = build/kdx**（与既有工具的口径一致）
     int32_t frame = 8;   ///< 采集帧号：先推进到第 ≥N 帧再出图（口径见 `ProfileOpts::shotFrame`）
     int gbuf = -1;       ///< ≥ 0 = 直读 G-buffer 契约通道（`/shot {"gbuf"}`），此时 file 由引擎定
 };
@@ -844,7 +844,7 @@ struct Manifest {
     std::vector<ManifestPiece> pieces;
     std::map<std::string, Engine::Camera> cameras;
 };
-/// 读 build/rgl/models/<stem>.manifest.json（objectIds **刻意 ABSENT**——id 是运行期
+/// 读 build/kdx/models/<stem>.manifest.json（objectIds **刻意 ABSENT**——id 是运行期
 /// objectSlot 计数，写进 manifest 就是第二份真相；harness 用颜色共现反解）。
 [[nodiscard]] Manifest loadManifest(const std::string& glbStem);
 
@@ -1186,7 +1186,7 @@ int cmdProbe(const std::string& configDir, int x, int y, Vec3 albedo, double rou
     double metallic, Vec3 l, double intensity, int tol, bool lightOverride = false);
 
 /// 逐像素闭式对拍（RTGI 批 2 刀 4b-1，`rtgi-hits`）：引擎起跑（RT 恒前置） → 读探针
-/// dump 的 rays/hits bin → 独立第二实现（场景事实只来自 rgl/data/presets/procedural_presets.lua +
+/// dump 的 rays/hits bin → 独立第二实现（场景事实只来自 kdx/data/presets/procedural_presets.lua +
 /// <config>/scene.lua，闭式侧**不 import 引擎**）逐像素对拍 (hitKind, instanceIndex,
 /// distanceT)。判据成对：正半 = 真实射线全过；反半 = hits 字节注入必须恰红在注入格。
 /// entities 全 proc 预设 → 全量 + 反半；含 glb（cube 已删除）→ 弱判据（格式 + 非平凡性，🔴 不判
@@ -1210,7 +1210,7 @@ int cmdRtgiGrid(const std::string& configDir, bool weak);
  * **运动态 RTGI 量具**（`rtgi-motion`，只出数 + 仪器守卫，🔴 无画质阈值、无 GT）：
  * 相机做**帧号纯函数**的运动（默认 `camera.lua frame_yaw` 匀速偏航，`--dolly` 档换成匀速
  * 推拉），两臂各在**同一绝对帧号锚点**上 `shotBurstAt` 连拍 burst 帧，在 **8-bit PNG 字节域**
- * （Rec.709 权重直接吃字节，与 `build/rgl/rtgi_tools/rtgi_denoise_arm.py` 同口径，不做 sRGB
+ * （Rec.709 权重直接吃字节，与 `build/kdx/rtgi_tools/rtgi_denoise_arm.py` 同口径，不做 sRGB
  * 解码）逐帧报 meanLuma / spatialNoise（水平+垂直相邻像素 |Δluma|）/ temporalResidual
  * （相邻帧 |Δluma|），整帧与**边缘带**（当前帧梯度幅值 ≥ `--edge-pct` 分位）各一份；A/B 对同
  * 一帧号报 d = |A−B| 的均值 / p99 / `d>1 LSB` 占比，并在 changed 像素上比两臂的噪声与稳定性。
@@ -1570,7 +1570,7 @@ int cmdShadowSoftness();
 
 // ═══════════════════════════════════════════ CSM PCF 核宽**单位**护栏（shadow-kernel-scale）
 //
-// 缺陷本体 = `rgl/shaders/shadow.slang` ⑥ 把世界米/纹素的 `texel` 当归一化图集 uv 偏移用
+// 缺陷本体 = `kdx/shaders/shadow.slang` ⑥ 把世界米/纹素的 `texel` 当归一化图集 uv 偏移用
 // （误差 = 4r，随级联半径线性放大 ⟹ 大场景下阴影整体消失）。判据本体与全部口径理由
 // = `tools/imgqa/shadow_kernel_scale.cpp` 头注释；此处只放**度量层**声明。
 
@@ -1633,7 +1633,7 @@ int cmdShadowGrain();
 //
 // 缺陷类 = **阴影 depth pass 没对 MASK 材质做 alpha-test**：镂空遮挡体（叶片/栅栏/贴图）
 // 投出实心影子。commit 62bb181 补了门控 SPV 变体 `shadow.mesh/frag_SHADOW_ALPHA_TEST`
-// （管线条目 spec 名 = `shadow_mask`，装配点 = `rgl/main_assets.cppm` 的
+// （管线条目 spec 名 = `shadow_mask`，装配点 = `kdx/main_assets.cppm` 的
 // `if (prim.alphaModeMask)`），但之后只有单测与三枚截图锚在管。本命令的主判据 = 两张
 // **共贴图、只差 alphaMode** 的卡片在地面落区上的覆盖度之比 ≈ alphaCoverage。判据本体与
 // 全部口径理由 = `tools/imgqa/shadow_cutout.cpp` 头注释；多边形/alpha 覆盖率算子住
@@ -1648,7 +1648,7 @@ int cmdShadowCutout();
 // ═══════════════════════════════════════ 相邻级联阴影分歧（shadow-cascade-seam，债-110）
 //
 // 缺陷类 = **相邻级联对「这块表面有没有影子」给出不同答案**。已定死的实例 = 债-104 的远级簇
-// LOD（`rgl/render_list_mdi.cppm:284` 的 `if (c >= 1u && …)` ⟹ 级 0 画全量几何、级 1..3 画粗簇
+// LOD（`kdx/render_list_mdi.cppm:284` 的 `if (c >= 1u && …)` ⟹ 级 0 画全量几何、级 1..3 画粗簇
 // LOD），用户报障 = 债-139 那块随相机突然出现/消失阴影的地面。判据本体与全部口径理由 =
 // `tools/imgqa/shadow_cascade_seam.cpp` 头注释；cov / 翻转率 / 最硬横向台阶三条算子住
 // `shadow_seam_metric.{h,cpp}`，被 `just imgqa selftest` 用闭式输入直接测（判据 4，不启引擎）。
@@ -1739,7 +1739,7 @@ int cmdShadowEdgeRebase();
 // ═══════════════════════════════════════════ 透明合成次序（blend-sort，债-132 结案）
 //
 // 缺陷本体不是某一处写错的代码，而是**透明没有深度排序**这件事本身：正确性全靠
-// `rgl/render_list_impl.cppm` 的 `stable_sort(a.distanceSq > b.distanceSq)`（远先画），
+// `kdx/render_list_impl.cppm` 的 `stable_sort(a.distanceSq > b.distanceSq)`（远先画），
 // 而排序代理是 entity 世界矩阵的平移列（旧 float 派生字段 `world` 的 [3] 已随债-219 删除），
 // 不是几何中心。判据本体与全部口径
 // 理由 = `tools/imgqa/blend_sort.cpp` 头注释；闭式算子（投影 / 合成 / 判别力）住在
@@ -1747,7 +1747,7 @@ int cmdShadowEdgeRebase();
 
 /**
  * 透明合成次序的四区闭式对拍（输入 = 冻结配置 `qa/configs/blend_sort` +
- * `build/rgl/models/blend_sort.glb`）。**无 flag**：判据区、阈值、帧号都是量具的组成部分，
+ * `build/kdx/models/blend_sort.glb`）。**无 flag**：判据区、阈值、帧号都是量具的组成部分，
  * 可调 = 能调绿。
  *
  * 四条判决线（阈值同为 1 LSB，逐条容差理由 → `imgqa check`）：
@@ -1846,7 +1846,7 @@ int cmdGiGt();
 int cmdGiAb();
 
 /**
- * **2AFC 盲选仪 · 算分端**（`gi-ab-score`）：读人写的 `build/rgl/gi_ab/answers.txt` 与出题端
+ * **2AFC 盲选仪 · 算分端**（`gi-ab-score`）：读人写的 `build/kdx/gi_ab/answers.txt` 与出题端
  * 写的 `key.json`，出逐对命中 + 命中率 + **Wilson 95% CI** + 精确单侧二项 p 值（H0: p=0.5）。
  * 🔴 **不给通过/不通过阈值**（n=12 只能给区间；参照线由同一函数现算后打印）。不起引擎。
  * 作答缺对/重复/非法字母 = rc=3 并点名；工具**永不写** answers.txt（写了就是自己造答案）。
@@ -1968,7 +1968,7 @@ int cmdAttachmentStats(const std::string& velPath, const std::string& maskPath,
  * @param imageArg / baselineImageArg 可选交付 PNG（没有 scene_hdr 时作线性 luma 回落）
  * @param jsonArg 可选 JSON 落盘路径
  * @param sceneArg 可选 scene.lua（多 glb 场景清单；与 glbArg 二选一）
- * @param modelsDirArg 多 glb 场景的模型目录（空 = build/rgl/models）
+ * @param modelsDirArg 多 glb 场景的模型目录（空 = build/kdx/models）
  * @param transparentObjectIdArg 可选透明段 identity PNG（与 opaque object_id 合并：opaque=0 处取它）
  */
 int cmdMaterialCheck(const std::string& armArg, const std::string& glbArg,
@@ -2000,6 +2000,6 @@ int cmdSsim(const std::string& aPath, const std::string& bPath, double minSsim,
 // `Args` 自己抛。
 int cmdRegions(const Args& P);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 
 #endif

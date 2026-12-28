@@ -1,6 +1,6 @@
 module;
 #include <doctest/doctest.h>
-#include <vulkan/vulkan.h>  // VK_QUEUE_FAMILY_IGNORED（rlvk 不含宏）
+#include <vulkan/vulkan.h>  // VK_QUEUE_FAMILY_IGNORED（kdxvk 不含宏）
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -21,7 +21,7 @@ module;
  *
  * ## 三层判据，缺一都有洞
  *
- *  ① **源树契约**（无设备）：`rgl/shaders/scene_radiance_field.slang` 零 binding / 零 import /
+ *  ① **源树契约**（无设备）：`kdx/shaders/scene_radiance_field.slang` 零 binding / 零 import /
  *     不重定义既有场类型（RtgiProbeGridCell / RtgiSkyCell / RtgiSkyBaseFace / ray 类型）/
  *     头部 16 个标量字段与探针 8 个标量字段逐名在场且无多余字段 / 常量锚点逐值。
  *     uvw 与 `rtgi_volume_field.slang` 的坐标式文本逐字相同（那条是有 binding 的既有链，
@@ -53,15 +53,15 @@ module;
 
 export module test_scene_radiance_field;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import test_support;
 import test_device_primitives;
 import scene_radiance_field_types_generated;
 
-using namespace RGL;
+using namespace Knodax;
 
-namespace RGL::testing::scene_radiance_field {
+namespace Knodax::testing::scene_radiance_field {
 
 using testing::gpu::Fixture;
 using testing::gpu::makeImage;
@@ -71,7 +71,7 @@ using testing::gpu::writeImage;
 // ── 源树读取（同 test_material_lobes：路径拼空时 ifstream 静默给空串）────────────────
 std::string readShader(const std::string& file)
 {
-    std::ifstream in(std::string(RGL_SHADER_SRC_DIR) + "/" + file);
+    std::ifstream in(std::string(KDX_SHADER_SRC_DIR) + "/" + file);
     std::stringstream ss;
     ss << in.rdbuf();
     return ss.str();
@@ -646,7 +646,7 @@ std::vector<float> runCases(const std::vector<FieldCase>& cases)
     plci.pSetLayouts = &*dsLayout;
     const vk::raii::PipelineLayout pipeLayout(fx.device(), plci);
 
-    std::ifstream f(RGL_TEST_SHADER_DIR "/scene_radiance_field.comp.spv",
+    std::ifstream f(KDX_TEST_SHADER_DIR "/scene_radiance_field.comp.spv",
         std::ios::binary | std::ios::ate);
     REQUIRE_MESSAGE(f.is_open(),
         "打不开 scene_radiance_field.comp.spv（测试 SPV 缺失 = 失败，不 skip）");
@@ -1017,7 +1017,7 @@ std::vector<float> runMathCases(const std::vector<MathCase>& cases)
     plci.pSetLayouts = &*dsLayout;
     const vk::raii::PipelineLayout pipeLayout(fx.device(), plci);
 
-    std::ifstream f(RGL_TEST_SHADER_DIR "/scene_radiance_field_math.comp.spv",
+    std::ifstream f(KDX_TEST_SHADER_DIR "/scene_radiance_field_math.comp.spv",
         std::ios::binary | std::ios::ate);
     REQUIRE_MESSAGE(f.is_open(),
         "打不开 scene_radiance_field_math.comp.spv（测试 SPV 缺失 = 失败，不 skip）");
@@ -1122,4 +1122,4 @@ TEST_CASE("SceneRadianceField 镜面纯函数设备端：覆盖/lod/面方向/�
 }
 }  // TEST_SUITE("gpu")
 
-}  // namespace RGL::testing::scene_radiance_field
+}  // namespace Knodax::testing::scene_radiance_field

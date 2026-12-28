@@ -3,7 +3,7 @@ module;
 export module test_mode_stack;
 
 /**
- * 模式栈与外壳逃生命令契约（被测 = rgl/base/mode_stack.cppm + control_dispatch 的
+ * 模式栈与外壳逃生命令契约（被测 = kdx/base/mode_stack.cppm + control_dispatch 的
  * Shell/ModeLifecycle 扩展，纯 CPU 零设备）。
  *
  * 设计稿 = docs/控制入口与编辑器协议_设计.md §3.3 / §1.1。
@@ -26,11 +26,11 @@ export module test_mode_stack;
  *  S-M14 playControllerActive 在 Editor 返回 true               → 模式谓词用例红
  */
 
-import rlstd;
+import kdxstd;
 import control_dispatch;
 import mode_stack;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 断言原因非空且点名每一个期望 token。 */
@@ -281,4 +281,4 @@ TEST_CASE("mode_stack：模式谓词（编辑器交互只在 Editor，play 控�
 	CHECK_FALSE(playControllerActive(ControlMode::Editor));
 }
 
-}  // namespace RGL
+}  // namespace Knodax

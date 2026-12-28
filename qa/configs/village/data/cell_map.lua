@@ -1,11 +1,11 @@
 -- 村庄 CellMap 首版 doc。地形四列 + links 不在这里：terrain_source 指向
--- 同目录 terrain.rgl.lua（导入期解析 + mesh_hash 对账；表头两文件必须一致）。
+-- 同目录 terrain.kdx.lua（导入期解析 + mesh_hash 对账；表头两文件必须一致）。
 -- 摆放表是玩法真相：footprint 作者声明，scale 只改视觉。
 -- asset id = scene.lua 首次出现序：1=house_small 2=inn 3=windmill 4=well
 -- 5=tree 6=crate 7=barrel 8=fence 9=lamp（启动日志分布核对，不靠猜）。
 return {
     cell_map_version = 2,
-    terrain_source = "terrain.rgl.lua",
+    terrain_source = "terrain.kdx.lua",
     unit_meters = 0.5,
     level_height = 0.5,
     origin_x = -8.0, origin_z = -8.0, base_y = 0.0,

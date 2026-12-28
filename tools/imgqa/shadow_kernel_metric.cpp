@@ -27,7 +27,7 @@
 #include <stdexcept>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 double dot3(const std::array<double, 3>& a, const std::array<double, 3>& b)
@@ -178,4 +178,4 @@ double shadowUmbraFraction(const cv::Mat& refLuma, const cv::Mat& armLuma)
     return total > 0.0 ? static_cast<double>(hit) / total : 0.0;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

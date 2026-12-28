@@ -47,7 +47,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 距离带的两个切点（米）。默认 NaN = 「没算出来」，与「切点恰为 0」长得不一样。
 struct BandCuts {
@@ -99,4 +99,4 @@ enum class Band { Near, Mid, Far };
  */
 [[nodiscard]] std::optional<BandCuts> parseBandThresholds(const std::string& text, std::string& why);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

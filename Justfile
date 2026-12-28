@@ -1,8 +1,8 @@
 #!/usr/bin/env just
 
-# RGL Project — cross-platform build recipes
+# Knodax Project — cross-platform build recipes
 #
-# 命令全表 = `just --list`；操作细节 → skill `rgl-build`；构建前置 → `docs/构建.md`；
+# 命令全表 = `just --list`；操作细节 → skill `kdx-build`；构建前置 → `docs/构建.md`；
 # 机器相关路径 / 环境变量 → `docs/机器档案/README.md`。
 # 本文件只放：shell 设置、共享变量、默认配方、门禁；其余配方按域 import。
 
@@ -11,14 +11,14 @@
 set windows-shell := ['C:/Program Files/Git/usr/bin/sh.exe', '-cu']
 set shell := ['sh', '-cu']
 
-# 机器相关参数走环境变量（债-29，三机轮换）：VCPKG_ROOT / LLVM_DIR / RGL_DGPU_PROVIDER
+# 机器相关参数走环境变量（债-29，三机轮换）：VCPKG_ROOT / LLVM_DIR / KDX_DGPU_PROVIDER
 # 的默认值与验收 → docs/机器档案/README.md「跑 just 前可设的环境变量」。
 WORKSPACE := replace(justfile_directory(), "\\", '/')
 BUILD := WORKSPACE / "build"
 NPROC := num_cpus()
 WSI_LAYER_SRC := WORKSPACE / "third_party" / "vulkan-wsi-layer"
 WSI_LAYER_BUILD := BUILD / "wsi-layer"
-TESTS_BIN := BUILD / "tests" / "rgl_tests"
+TESTS_BIN := BUILD / "tests" / "kdx_tests"
 IMGQA_BIN := BUILD / "tools" / "imgqa" / "imgqa"
 CHECKS_MAIN := WORKSPACE / "tools" / "checks" / "main.py"
 
@@ -42,7 +42,7 @@ config COMPILER="default" BUILD_TYPE="Release":
 gates:
     @echo "[gates] build → test → tools-check → checks --strict → rtgi-gate-on → velocity-check（逐条取退出码，任一红则本条红）"
     @rc=0; for r in build test tools-check "checks --strict" rtgi-gate-on velocity-check; do \
-      if just $r >/tmp/rgl_gate.log 2>&1; then echo "  ok   just $r"; \
-      else echo "  FAIL just $r —— 日志 /tmp/rgl_gate.log 末 25 行："; tail -25 /tmp/rgl_gate.log; rc=1; fi; \
+      if just $r >/tmp/kdx_gate.log 2>&1; then echo "  ok   just $r"; \
+      else echo "  FAIL just $r —— 日志 /tmp/kdx_gate.log 末 25 行："; tail -25 /tmp/kdx_gate.log; rc=1; fi; \
     done; \
     if [ $rc -eq 0 ]; then echo "[gates] 全绿"; else echo "[gates] 🔴 有门禁红，别 commit"; fi; exit $rc

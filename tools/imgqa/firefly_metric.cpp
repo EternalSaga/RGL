@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
@@ -411,4 +411,4 @@ FireflyReport computeFirefly(const FireflyViews& views, const FireflyParams& par
     return report;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

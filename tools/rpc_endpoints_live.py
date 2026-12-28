@@ -2,9 +2,9 @@
 """RPC 端点实机回包对拍（docs/rpc_单源_plan.md 批 3；判据文档 → docs/风格检查规则.md §10.9）。
 
 干什么：起引擎（headless + `diagnostics.rpc`，配置经临时目录注入，**不碰仓库 configs
-与 build 副本**，同 tools/smoke.py 的 RGL_CONFIG_DIR 口径），把端点逐个真实请求，对账四件事：
+与 build 副本**，同 tools/smoke.py 的 KDX_CONFIG_DIR 口径），把端点逐个真实请求，对账四件事：
 
-1. `GET /` 的 routes 数组**逐条含序** == `rgl/rpc_schema.lua` 的记录顺序（批 1 的既有行为）；
+1. `GET /` 的 routes 数组**逐条含序** == `kdx/rpc_schema.lua` 的记录顺序（批 1 的既有行为）；
 2. 每端点成功回包的**顶层键集合** == schema `response.fields`（无条件字段必须都在；出现
    声明外的键 = FAIL；条件性字段缺席合法）；
 3. `/state` 的 camera/render/graph/pages[0]/capabilities/fsr 与 `/camera` 的 camera **嵌套键
@@ -76,7 +76,7 @@ sys.path.insert(0, str(ROOT / "tools" / "checks"))
 from rules_rpc import parse_lua_table  # 同一份 Lua 表解析器，不另造第二套读法
 
 PORT = 8788
-BUILD_RGL = ROOT / "build" / "rgl"
+BUILD_KDX = ROOT / "build" / "kdx"
 
 # 启动日志逐 RT 行的抽取（render_graph_rtslot.cppm 的 logger->info 文案）。
 # 「WxH slot」形态一族：scene_hdr / ao / velocity / ao_applied / ssr / ssr_trace；
@@ -156,10 +156,10 @@ def patch_lua(path: Path, key: str):
 
 
 def launch_engine(cfg: Path, log_path: Path):
-    """按给定配置目录起引擎（CWD = build/rgl，同 just run 的口径）。两个实例共用一把尺。"""
-    env = dict(os.environ, RGL_CONFIG_DIR=str(cfg))
+    """按给定配置目录起引擎（CWD = build/kdx，同 just run 的口径）。两个实例共用一把尺。"""
+    env = dict(os.environ, KDX_CONFIG_DIR=str(cfg))
     log_file = log_path.open("w", encoding="utf-8")
-    proc = subprocess.Popen(["./rgl"], cwd=BUILD_RGL, env=env,
+    proc = subprocess.Popen(["./kdx"], cwd=BUILD_KDX, env=env,
                             stdout=log_file, stderr=subprocess.STDOUT)
     return proc, log_file
 
@@ -226,7 +226,7 @@ def make_rpc(failures: list):
 
 
 def main() -> int:
-    root = parse_lua_table((ROOT / "rgl" / "rpc_schema.lua").read_text(encoding="utf-8"))
+    root = parse_lua_table((ROOT / "kdx" / "rpc_schema.lua").read_text(encoding="utf-8"))
     endpoints = root["endpoints"]
     shapes = {s["name"]: {f["name"] for f in s["fields"]} for s in root["shapes"]}
     # 条件性字段单独摘出（rtBuilt 的「该有必有、不该有必无」判据吃这两个集合）。
@@ -253,8 +253,8 @@ def main() -> int:
         return {f["name"] for f in e["response"]["fields"]
                 if not (only_required and f.get("optional"))}
 
-    if not (BUILD_RGL / "rgl").exists():
-        print("FAIL: build/rgl/rgl 不存在（先 just build）")
+    if not (BUILD_KDX / "kdx").exists():
+        print("FAIL: build/kdx/kdx 不存在（先 just build）")
         return 2
 
     failures: list[str] = []
@@ -272,15 +272,15 @@ def main() -> int:
         else:
             print(f"  OK   {label}: {sorted(got)}（条件性字段缺席合法）")
 
-    with tempfile.TemporaryDirectory(prefix="rgl_rpc_live_") as tmp:
+    with tempfile.TemporaryDirectory(prefix="kdx_rpc_live_") as tmp:
         cfg = Path(tmp)
         shutil.copytree(ROOT / "configs", cfg, dirs_exist_ok=True)
         patch_lua(cfg / "diagnostics.lua", "rpc")
         patch_lua(cfg / "runtime.lua", "headless")
         log_path = Path(tmp) / "engine.log"
         proc, log_file = launch_engine(cfg, log_path)
-        shots = [BUILD_RGL / "screenshots" / "rpcverify_shot.png",
-                 BUILD_RGL / "screenshots" / "rpcverify"]
+        shots = [BUILD_KDX / "screenshots" / "rpcverify_shot.png",
+                 BUILD_KDX / "screenshots" / "rpcverify"]
         try:
             if not wait_port(proc):
                 print(f"FAIL: 8788 没起来（引擎提前退出 rc={proc.returncode}？设备缺失 / VVL 报错）")
@@ -413,18 +413,18 @@ def main() -> int:
             check("裸文件名（无目录段）能写 —— 回归锚",
                   rpc_status("POST", "/shot", {"file": "rpcverify_bare.png"}), 200)
             check("写不进的路径 → 500（诚实失败码，不假装成功）",
-                  rpc_status("POST", "/shot", {"file": "/etc/rgl_rpcverify_nope/x.png"}), 500)
+                  rpc_status("POST", "/shot", {"file": "/etc/kdx_rpcverify_nope/x.png"}), 500)
             check("500 之后 /shot 仍可用（端点没被打死）",
                   rpc_status("POST", "/shot", {"file": "rpcverify_bare2.png"}), 200)
             for junk in ("rpcverify_bare.png", "rpcverify_bare2.png"):
-                (BUILD_RGL / junk).unlink(missing_ok=True)
+                (BUILD_KDX / junk).unlink(missing_ok=True)
 
             print("== 5b. POST /shot 逐附件回读（能力段名单 × RT 缓存交叉对账）==")
             # /shot 的 attachment 解析吃的是 frame_capture 持有的**编译图** + RT 缓存 find()
             # ⟹ 200 = 「图里有这个名字」且「缓存里真建了这张」，与能力段的 rtBuilt=true 是
             # 两条独立代码路径读同一份事实。反向：图里没有的名字必须被拒 ⟹ **404**（批 3：点名的东西
             # 不存在 = 引用解析失败，与未知路由同族；以前是 400，把能力事实混进了请求错误）。
-            (BUILD_RGL / "screenshots" / "rpcverify").mkdir(parents=True, exist_ok=True)
+            (BUILD_KDX / "screenshots" / "rpcverify").mkdir(parents=True, exist_ok=True)
             for a in atts:
                 if a["kind"] != "offscreen":
                     continue  # swapchain/depth/buffer 不占 RT 缓存；depthOffscreen 深度面回读不在本条判据覆盖范围
@@ -446,7 +446,7 @@ def main() -> int:
             # 输出目录在 `screenshots/rpcverify` 下：脚本末尾会整棵删掉，18MB 的 raw 产物
             # **不留在仓库里**。三组路径都要求真实存在——「200 但没写盘」是端点最坏的
             # 静默失败形态（回包说成功，文件没有）。
-            (BUILD_RGL / "screenshots" / "rpcverify" / "readback").mkdir(
+            (BUILD_KDX / "screenshots" / "rpcverify" / "readback").mkdir(
                 parents=True, exist_ok=True)
             rb = rpc("POST", "/readback", {"dir": "screenshots/rpcverify/readback"})
             check_keys("/readback 顶层键", rb, "readback")
@@ -540,7 +540,7 @@ def main() -> int:
                              {"dir": "screenshots/rpcverify/readback"}), 200)
 
             print("== 6. POST /shotburst ==")
-            (BUILD_RGL / "screenshots" / "rpcverify").mkdir(parents=True, exist_ok=True)
+            (BUILD_KDX / "screenshots" / "rpcverify").mkdir(parents=True, exist_ok=True)
             bu = rpc("POST", "/shotburst", {"n": 3, "dir": "screenshots/rpcverify"})
             check_keys("/shotburst 顶层键", bu, "shotburst")
             # 批 3 删掉了 /shotburst 的静态白名单 oneOf = {swapchain, taa_out}（能力伪装成协议）。
@@ -628,7 +628,7 @@ def main() -> int:
     vocab = {x.strip() for x in vm.group(1).split("|")} if vm else set()
     # 只钉「解析非空」（词表内容 ↔ C++ 常量的三方对账 = rules_rpc 面 7，本脚本不抄第二份名单）
     check("schema note 的 refusedAt 词表解析非空（空 = 本段对拍失明）", len(vocab) > 0, True)
-    with tempfile.TemporaryDirectory(prefix="rgl_rpc_live_decorate_") as tmp2:
+    with tempfile.TemporaryDirectory(prefix="kdx_rpc_live_decorate_") as tmp2:
         cfg2 = Path(tmp2)
         shutil.copytree(ROOT / "configs", cfg2, dirs_exist_ok=True)
         patch_lua(cfg2 / "diagnostics.lua", "rpc")
@@ -709,7 +709,7 @@ def main() -> int:
     # REST 写请求是跨帧结算（收单 tick → 图 drain → 下个 tick settle），rpc() 的 130s
     # 超时足够；不要在这里另加短超时，那会把「结算延迟」误报成超时。
     print("== 11. /graph/* 只读面 + REST 写路由（S5b-4 出厂档）==")
-    with tempfile.TemporaryDirectory(prefix="rgl_rpc_live_graph_") as tmp3:
+    with tempfile.TemporaryDirectory(prefix="kdx_rpc_live_graph_") as tmp3:
         cfg3 = Path(tmp3)
         shutil.copytree(ROOT / "configs", cfg3, dirs_exist_ok=True)
         patch_lua(cfg3 / "diagnostics.lua", "rpc")

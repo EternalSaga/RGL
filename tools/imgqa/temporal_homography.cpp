@@ -38,7 +38,7 @@
 
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 constexpr int kSize[2] = { 1280, 720 };
@@ -88,7 +88,7 @@ std::string deliveryGlb(const std::string& configDir)
             continue;
         std::smatch m;
         if (std::regex_search(line, m, profile.empty() ? modelRx : entityRx))
-            return projectRoot() + "/build/rgl/" + m[1].str();
+            return projectRoot() + "/build/kdx/" + m[1].str();
     }
     throw std::runtime_error("交付场景配置 " + path + " 里没有未注释的模型文件名（model/file 键），"
         "材质归因无法建立映射");
@@ -491,4 +491,4 @@ int cmdTemporalHomography(const std::string& target, double sweepPxPerFrame, int
     return 0;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

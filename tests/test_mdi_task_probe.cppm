@@ -50,7 +50,7 @@ module;
  *   `drawMdi` 的 drawCount/stride 互换 → control（1≠16）立刻撞 VUID-07088/07089
  */
 #include <doctest/doctest.h>
-#include <vulkan/vulkan.h>  // VK_QUEUE_FAMILY_IGNORED 等宏（rlvk 不含宏）
+#include <vulkan/vulkan.h>  // VK_QUEUE_FAMILY_IGNORED 等宏（kdxvk 不含宏）
 #include <cstring>
 #include <fstream>
 #include <format>
@@ -59,11 +59,11 @@ module;
 
 export module test_mdi_task_probe;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import test_device_primitives;  // Fixture / Image2D / makeImage / readImage（引擎同款引导链）
 
-namespace RGL::testing::mditask {
+namespace Knodax::testing::mditask {
 
 using testing::gpu::Fixture;
 using testing::gpu::Image2D;
@@ -299,7 +299,7 @@ vk::raii::Pipeline makeProbePipeline(const Fixture& fx, const vk::raii::Pipeline
 	return vk::raii::Pipeline(fx.device(), nullptr, pci);
 }
 
-/** task+mesh+frag 三槽（裸句柄入参——vk::ShaderModule 包装类不在 rlvk 导出面）。 */
+/** task+mesh+frag 三槽（裸句柄入参——vk::ShaderModule 包装类不在 kdxvk 导出面）。 */
 std::array<vk::PipelineShaderStageCreateInfo, 3> makeTaskStages(VkShaderModule task,
 	VkShaderModule mesh, VkShaderModule frag) {
 	return {{
@@ -356,9 +356,9 @@ struct TaskRig {
 		: rows(defaultRows()),
 		  args(makeArgs(fx, rows)),
 		  lp(makeLayout(fx, args, rows.size() * sizeof(ArgsRow))),
-		  taskMod(makeModule(fx, RGL_TEST_SHADER_DIR "/mdi_task_probe.task.spv")),
-		  meshMod(makeModule(fx, RGL_TEST_SHADER_DIR "/mdi_task_probe.mesh.spv")),
-		  fragMod(makeModule(fx, RGL_TEST_SHADER_DIR "/mdi_spike.frag.spv")),
+		  taskMod(makeModule(fx, KDX_TEST_SHADER_DIR "/mdi_task_probe.task.spv")),
+		  meshMod(makeModule(fx, KDX_TEST_SHADER_DIR "/mdi_task_probe.mesh.spv")),
+		  fragMod(makeModule(fx, KDX_TEST_SHADER_DIR "/mdi_spike.frag.spv")),
 		  pipe(makeProbePipeline(fx, lp.pipeLayout,
 			  std::span<const vk::PipelineShaderStageCreateInfo>(makeTaskStages(
 				  *taskMod, *meshMod, *fragMod)))),
@@ -376,7 +376,7 @@ struct TaskRig {
 
 }  // namespace
 
-}  // namespace RGL::testing::mditask
+}  // namespace Knodax::testing::mditask
 
 // ═══════════════════════════════════════════════════════════════════════════
 // 用例
@@ -384,28 +384,28 @@ struct TaskRig {
 
 TEST_SUITE("gpu") {
 
-using RGL::testing::mditask::ArgsRow;
-using RGL::testing::mditask::colValue;
-using RGL::testing::mditask::dumpCols;
-using RGL::testing::mditask::drawMdi;
-using RGL::testing::mditask::kClearSentinel;
-using RGL::testing::mditask::kCols;
-using RGL::testing::mditask::kColsPerRow;
-using RGL::testing::mditask::kMaxDraws;
-using RGL::testing::mditask::kGuardCol;
-using RGL::testing::mditask::kGuardValue;
-using RGL::testing::mditask::kTagBase;
-using RGL::testing::mditask::kTagStep;
-using RGL::testing::mditask::makeArgs;
-using RGL::testing::mditask::makeLayout;
-using RGL::testing::mditask::makeGuardStages;
-using RGL::testing::mditask::makeModule;
-using RGL::testing::mditask::makeProbePipeline;
-using RGL::testing::mditask::makeTarget;
-using RGL::testing::mditask::makeTaskStages;
-using RGL::testing::mditask::renderAndRead;
-using RGL::testing::mditask::TaskRig;
-using RGL::testing::gpu::Fixture;
+using Knodax::testing::mditask::ArgsRow;
+using Knodax::testing::mditask::colValue;
+using Knodax::testing::mditask::dumpCols;
+using Knodax::testing::mditask::drawMdi;
+using Knodax::testing::mditask::kClearSentinel;
+using Knodax::testing::mditask::kCols;
+using Knodax::testing::mditask::kColsPerRow;
+using Knodax::testing::mditask::kMaxDraws;
+using Knodax::testing::mditask::kGuardCol;
+using Knodax::testing::mditask::kGuardValue;
+using Knodax::testing::mditask::kTagBase;
+using Knodax::testing::mditask::kTagStep;
+using Knodax::testing::mditask::makeArgs;
+using Knodax::testing::mditask::makeLayout;
+using Knodax::testing::mditask::makeGuardStages;
+using Knodax::testing::mditask::makeModule;
+using Knodax::testing::mditask::makeProbePipeline;
+using Knodax::testing::mditask::makeTarget;
+using Knodax::testing::mditask::makeTaskStages;
+using Knodax::testing::mditask::renderAndRead;
+using Knodax::testing::mditask::TaskRig;
+using Knodax::testing::gpu::Fixture;
 
 TEST_CASE("task_probe_control（harness 阳性锚点）：drawCount=1 × x=3，payload 通路把 tag 送进像素") {
 	const Fixture fx;
@@ -458,9 +458,9 @@ TEST_CASE("task_probe_zero_taskcount_noop：task 侧 x=0 行空转且不跳号�
 	const auto args = makeArgs(fx, rows);
 	const auto lp = makeLayout(fx, args, rows.size() * sizeof(ArgsRow));
 	const auto t = makeTarget(fx);
-	const auto taskMod = makeModule(fx, RGL_TEST_SHADER_DIR "/mdi_task_probe.task.spv");
-	const auto meshMod = makeModule(fx, RGL_TEST_SHADER_DIR "/mdi_task_probe.mesh.spv");
-	const auto fragMod = makeModule(fx, RGL_TEST_SHADER_DIR "/mdi_spike.frag.spv");
+	const auto taskMod = makeModule(fx, KDX_TEST_SHADER_DIR "/mdi_task_probe.task.spv");
+	const auto meshMod = makeModule(fx, KDX_TEST_SHADER_DIR "/mdi_task_probe.mesh.spv");
+	const auto fragMod = makeModule(fx, KDX_TEST_SHADER_DIR "/mdi_spike.frag.spv");
 	const auto stages = makeTaskStages(*taskMod, *meshMod, *fragMod);
 	const auto pipe = makeProbePipeline(fx, lp.pipeLayout, std::span<const vk::PipelineShaderStageCreateInfo>(stages));
 	const uint32_t rowBase = 0u;
@@ -489,8 +489,8 @@ TEST_CASE("task_probe_poison_guard：task-MDI 之后的直接 mesh draw **必须
 	//   · 数据列错 → 先修用例（control 同红可归因），毒化判据不成立
 	// 🔴 带去 STRIX 机重跑的就是这条（连同它的 control）。
 	const TaskRig rig(fx);
-	const auto guardMesh = makeModule(fx, RGL_TEST_SHADER_DIR "/mdi_task_probe_guard.mesh.spv");
-	// 守卫管线：mesh+frag、无 task 入口、无 DrawIndex 声明（rgl/shader.cppm 的 NO_TASK 教训
+	const auto guardMesh = makeModule(fx, KDX_TEST_SHADER_DIR "/mdi_task_probe_guard.mesh.spv");
+	// 守卫管线：mesh+frag、无 task 入口、无 DrawIndex 声明（kdx/shader.cppm 的 NO_TASK 教训
 	// 只关 shader object 路，经典管线无 task stage 本就合法，izb 探针同型在先）。
 	const auto guardStages = makeGuardStages(*guardMesh, *rig.fragMod);
 	const auto guardPipe = makeProbePipeline(fx, rig.lp.pipeLayout,

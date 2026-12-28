@@ -4,7 +4,7 @@ module;
 #include <initializer_list>      // modules 环境坑：initializer_list 不随 import 带进来
 #include <limits>                // numeric_limits（极值/NaN 测试向量）
 /**
- * test_mesh_cell_map_io —— CellMap Lua wire format 的判据（rlgame，纯 CPU）。
+ * test_mesh_cell_map_io —— CellMap Lua wire format 的判据（kdxgame，纯 CPU）。
  *
  * ## 失效形态
  * 序列化/解析不对称的错全都不崩：未知键被静默忽略（作者以为存了断言其实没存）、
@@ -40,13 +40,13 @@ module;
  */
 export module test_mesh_cell_map_io;
 
-import rlstd;
+import kdxstd;
 import lua_config;
 import vkerror;  // Error / ErrorCode（模块 import 不传递传递依赖的名字）
 import mesh_cell_map;
 import mesh_cell_map_io;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 装载 Lua 源码（语法错直接 FAIL，保证后续错误来自 CellMap 解析而非 Lua VM）。 */
@@ -778,4 +778,4 @@ TEST_CASE("mesh_cell_map_io：v3 canonical 往返（portals + placement.script +
 	CHECK(luaSourceOrFail(parsed) == text);  // 两次序列化逐字节相同
 }
 
-}  // namespace RGL
+}  // namespace Knodax

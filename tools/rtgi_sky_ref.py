@@ -6,13 +6,13 @@
 （→ `docs/还债总账.md` 债-172、`docs/rtgi_gt_参考路径追踪.md` §5b）。本工具是**第一条**把
 那个被约定成 0 的量**独立算出来**的东西：吃引擎烘焙时落的 `.bin`，不碰引擎、不改判据、只报数。
 
-**输入**（引擎起跑时由 `rgl/rtgi_bake_dump.cppm` 落盘于 `build/rgl/`）：
+**输入**（引擎起跑时由 `kdx/rtgi_bake_dump.cppm` 落盘于 `build/kdx/`）：
   rtgi_grid_probes.bin / rtgi_grid_rays.bin(24B: origin+dir f32×3) /
   rtgi_grid_hits.bin(u32 instPlusOne, 0=miss) / rtgi_grid_cells_r1024.bin(27×f32 = 9 系数×RGB)
 
 **三条口径必须与引擎一致，否则比的是两套实现不是两套求积**：
-  · SH 基 = `rgl/shaders/sh9.slang::sh9Basis` 逐字（l1 是 y,z,x 序）；
-  · 等距柱状映射 = `rgl/texture_pool.cppm::sampleEquirect`（lon=atan2(x,−z)、u wrap / v clamp、
+  · SH 基 = `kdx/shaders/sh9.slang::sh9Basis` 逐字（l1 是 y,z,x 序）；
+  · 等距柱状映射 = `kdx/texture_pool.cppm::sampleEquirect`（lon=atan2(x,−z)、u wrap / v clamp、
     双线性；**上界不钳**，理由见下面第 ③ 条）；
   · 归一化 = 烘焙同款 `(4π/R)·Σ`。
 
@@ -22,7 +22,7 @@
   ② **MC 容差不许拿 1/√N 推**：同一张图 6 万点均匀球 MC 的变异系数实测 **49.7%**（8 个种子极差
      3.18×）。σ̂ 必须实测——正确口径的现成先例 = `tools/imgqa/rtgi_grid_replay.cpp` 第 ② 层。
   ③ 🔴 **上界不钳 60000**（第一版钳了，且注释**错指 `sampleEquirect`**）。实测依据：
-     `rgl/texture_pool.cppm` 里那个 `glm::clamp(..., 0, 60000)` 位于 **`loadEnvCubeMapHdr`
+     `kdx/texture_pool.cppm` 里那个 `glm::clamp(..., 0, 60000)` 位于 **`loadEnvCubeMapHdr`
      的 `packHalf2x16` 之前**，注释自述理由是「超亮 texel packHalf2x16 溢出成 inf」
      —— half 上限 65504，**是存储格式约束，不是辐射度量约定**。而 `sampleEquirect` 本体
      **没有任何上界钳制**（只有 asin 的 `clamp(dir.y,−1,1)` 与 v 索引钳），
@@ -46,14 +46,14 @@ import struct
 import sys
 from pathlib import Path
 
-BUILD = Path("/home/robin/program/RGL/build/rgl")
+BUILD = Path("/home/robin/program/RGL/build/kdx")
 RAYS = BUILD / "rtgi_grid_rays.bin"
 HITS = BUILD / "rtgi_grid_hits.bin"
 CELLS = BUILD / "rtgi_grid_cells_r1024.bin"
 HDR = BUILD / "env/san_giuseppe_bridge_4k.hdr"
 INTENSITY = 0.15          # qa/configs/proc_scene/scene.lua 的 environment.intensity
 
-# ── SH 基：逐字对齐 rgl/shaders/sh9.slang::sh9Basis（l1 = y,z,x 序）─────────────
+# ── SH 基：逐字对齐 kdx/shaders/sh9.slang::sh9Basis（l1 = y,z,x 序）─────────────
 def sh9(l: int, x: float, y: float, z: float) -> float:
     if l == 0:
         return 0.282095
@@ -212,7 +212,7 @@ def main() -> int:
         lum = 0.0
         wgt = 2.0 * PI * PI / (n * m)
         # 列向预计算：经度只与 bx 有关、极角只与 by 有关。
-        # 🔴 SH 基**必须调 sh9()**（它与 rgl/shaders/sh9.slang 逐字对账）——内联一份 = 造出
+        # 🔴 SH 基**必须调 sh9()**（它与 kdx/shaders/sh9.slang 逐字对账）——内联一份 = 造出
         #    第三个会漂移的真相源，正是本项目反复登记的反模式（第一版内联就把 l=2..8 乘错了 st）。
         colsin = [math.sin(2.0 * PI * (bx + 0.5) / n - PI) for bx in range(n)]
         colcos = [math.cos(2.0 * PI * (bx + 0.5) / n - PI) for bx in range(n)]
@@ -680,7 +680,7 @@ def main() -> int:
         print(f"  l={l:<3} {ana[l][0]:>11.5f} {fsh1[l][0]:>11.5f} {fpc1[l][0]:>12.5f} "
               f"{dA:>8.2f}% {dB:>8.2f}%")
     # 🔴 天空项用 **①g 现场选出的表示**（`lrep_best`），不再手抄级别——见 ①g 末尾的理由。
-    #    接线时这一行的选择要落进引擎：`rgl/env_sh.cppm::skyCoarseGrid` 是经纬形态的实现，
+    #    接线时这一行的选择要落进引擎：`kdx/env_sh.cppm::skyCoarseGrid` 是经纬形态的实现，
     #    若本工具选中的是二十面体，则引擎侧需要另一份形态（**尚未实现**，见债-173）。
     # ── ①f 🔴 有真值的对比：解析遮挡函数下的掩模积分 ──────────────────────────
     # 前面所有对比都缺同一件东西：**逐探针没有真值**，于是"C 与表差 29%"只说明

@@ -9,7 +9,7 @@ module;
 /**
  * test_rt_gt_pixel —— GT 逐像素 direct 的**纯 CPU** 那一层（零设备、`just test` 就跑）。
  *
- * 被测 = `rgl/rt_gt_pixel_math.cppm`：
+ * 被测 = `kdx/rt_gt_pixel_math.cppm`：
  *  · `decodeGtOctNormal`：G-buffer 法线的 oct 解码必须与 `scene.slang::octDecode` 同式自反；
  *  · `decodeGtPixelInput`：readback payload → RT 原点空间像素输入（double 域减法 + 收窄）；
  *  · `analyzeGtPixelDirect`：非有限/负值计数与亮度区间；
@@ -26,11 +26,11 @@ module;
  */
 export module test_rt_gt_pixel;
 
-import rlstd;
+import kdxstd;
 import rt_gt_pixel_math;
 import rt_gt_sky_types_generated;
 
-using namespace RGL;
+using namespace Knodax;
 
 namespace {
 
@@ -67,7 +67,7 @@ TEST_CASE("布局：RtGtPixelDirect 是 3×float / 12B；RtGtPixelDirectRgba 是
 	// GPU out（RGBA32F 块布局，16B）与落盘 payload（12B）**两份布局都是契约**：前者错了
 	// vkCmdCopyBufferToImage 拷不进 direct-GT 纹理（rtgi.direct_gt 门），后者错了工具读到
 	// 错位 payload。两条 static_assert 的期望值出处 = 闭式算术（全标量、4B 对齐、零 padding），
-	// 不抄 schema 也不抄生成物（rgl-test-discipline「断言独立于实现」）。
+	// 不抄 schema 也不抄生成物（kdx-test-discipline「断言独立于实现」）。
 	static_assert(sizeof(RtGtPixelDirectRgba) == 16);
 	static_assert(offsetof(RtGtPixelDirectRgba, r) == 0);
 	static_assert(offsetof(RtGtPixelDirectRgba, g) == 4);
@@ -208,7 +208,7 @@ TEST_CASE("encodeGtPixelFile：32B 头 + 3×float payload（工具侧按字段�
 	REQUIRE(bytes.size() == 32 + 2 * sizeof(RtGtPixelDirect));
 	GtPixelFileHeader header{};
 	std::memcpy(&header, bytes.data(), sizeof(header));
-	CHECK(std::string_view(header.magic, 7) == "RGLGTD1");
+	CHECK(std::string_view(header.magic, 7) == "KDXGTD1");
 	CHECK(header.version == kGtPixelFileVersion);
 	CHECK(header.width == 2);
 	CHECK(header.height == 1);

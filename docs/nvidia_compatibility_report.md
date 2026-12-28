@@ -124,7 +124,7 @@ NVRM: Xid 13, Graphics Exception: ESR 0x405848=0x80000000
 **最终修复**（2026-08-17）：
 
 ```cpp
-// rgl/shader.cppm:67（2026-08-17 时点；文件后更名重构，现为 rgl/shader.cppm:237）和 min_mesh_crash/main.cpp:252
+// kdx/shader.cppm:67（2026-08-17 时点；文件后更名重构，现为 kdx/shader.cppm:237）和 min_mesh_crash/main.cpp:252
 meshCreateInfoRaw.flags |= VK_SHADER_CREATE_NO_TASK_SHADER_BIT_EXT;
 ```
 
@@ -186,7 +186,7 @@ Device: enabling 12 extensions (含 3 个 Aftermath 扩展)
 Aftermath diagnostics: checkpoints=true, fault=true, diagnosticsConfig=true, flags=15 (全开)
 Aftermath: GPU crash dump received (60132 bytes)
 Aftermath: crash dump processing finished
-Aftermath: app=rgl, date=Wed Aug 12 23:06:39 2026, pid=427661, api=7 (Vulkan)
+Aftermath: app=kdx, date=Wed Aug 12 23:06:39 2026, pid=427661, api=7 (Vulkan)
 Aftermath: device status=Reset, adapterReset=false, engineReset=true
 Aftermath: pageFault VA=0x0 type=0 access=0 engine=0 client=0
 Aftermath: active shader count=0
@@ -215,8 +215,8 @@ Aftermath 的自动 checkpoint 在每个 Vulkan 命令后插入 CPU 调用栈。
 
 | 运行时地址 | 二进制偏移 | 符号 |
 |---|---|---|
-| 0x55837cd8cf0c | 0xa4007 | `RGL::renderSystem` (+1607) |
-| 0x55837cd86a1b | 0x9db16 | `RGL::Renderer::drawFrame` 附近 |
+| 0x55837cd8cf0c | 0xa4007 | `Knodax::renderSystem` (+1607) |
+| 0x55837cd86a1b | 0x9db16 | `Knodax::Renderer::drawFrame` 附近 |
 | 0x55837cd219c3 | 0x38abe | `main` 内部 |
 | 0x55837cd216c5 | 0x387c0 | `main` |
 

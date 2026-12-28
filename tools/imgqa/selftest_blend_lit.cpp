@@ -29,12 +29,12 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 namespace {
 
 /// 与 `qa_scenes.py` 的 scene_blend_lit 同参数的合成几何（**不读 manifest**：本层要能在没有
-/// build/rgl/models/ 的机器上跑，而读来的数只能证明"与生成器一样"，证不了算子自己对）。
+/// build/kdx/models/ 的机器上跑，而读来的数只能证明"与生成器一样"，证不了算子自己对）。
 BlendLitGeometry target()
 {
     BlendLitGeometry g;
@@ -250,4 +250,4 @@ void testBlendLitBuckets(Checker& c)
 
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

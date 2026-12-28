@@ -1,6 +1,6 @@
 module;
 /**
- * test_debug_rpc_decorate —— `/decorate` 动态能力探针的纯逻辑（rgl/debug_rpc_decorate.cppm，
+ * test_debug_rpc_decorate —— `/decorate` 动态能力探针的纯逻辑（kdx/debug_rpc_decorate.cppm，
  * `git:docs/archive/能力观测_plan.md` 批 4）
  *
  * ## 被测契约（三句话）
@@ -41,7 +41,7 @@ module;
  *    实机判据在 tools/rpc_endpoints_live.py（第二实例）与 tools/decorate_matrix.py（量具自检）。
  */
 #include <doctest/doctest.h>
-#include <initializer_list>  // 🔴 modules 坑：initializer_list 不从 import rlstd 带进来
+#include <initializer_list>  // 🔴 modules 坑：initializer_list 不从 import kdxstd 带进来
 #include <nlohmann/json.hpp>
 #include <set>
 #include <string>
@@ -49,13 +49,13 @@ module;
 
 export module test_debug_rpc_decorate;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import render_graph;
 import debug_rpc_decorate;
 import rpc_schema_generated;  // rpc_value::decorate::*（特征表名单的单源）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 造一个只关心名单的编译图投影（附件/pass 各按给定名字）。 */
@@ -282,4 +282,4 @@ TEST_CASE("decorate 特征表：七个 feature 逐条吃生成常量且可查回
 	CHECK(findDecorateFeature(rpc_value::decorate::feature::shadow)->passes.size() == 4);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

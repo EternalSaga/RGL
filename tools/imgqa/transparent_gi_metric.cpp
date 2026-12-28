@@ -8,7 +8,7 @@
 #include <cmath>
 #include <stdexcept>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 constexpr double kRednessEps = 1e-6;  // 全黑像素的分母地板；0/0 = NaN 会污染区域均值
 }
@@ -41,4 +41,4 @@ double transparentGiRegionMean(const cv::Mat& field, const std::vector<cv::Point
     return cutoutRegionMean(field, poly);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

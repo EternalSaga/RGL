@@ -13,7 +13,7 @@ lost、VVL 不报**，只把画面画错（git:调试历史「灰屏」(2026-06-
 
 R3 原来一刀切禁 StructuredBuffer，理由是"stride ≥16B 对齐与 C++ sizeof 静默偏离"。
 2026-10-12 实测推翻的正是这条理由的**普适性**：项目全量带 `-fvk-use-scalar-layout`
-（`cmake/RglSlang.cmake` 的 SLANG_FLAGS 唯一声明点），scalar layout 下含 `float3` 的
+（`cmake/KdxSlang.cmake` 的 SLANG_FLAGS 唯一声明点），scalar layout 下含 `float3` 的
 struct 其 ArrayStride 就是 C++ `sizeof`，**不补到 16**。完整实测与结论 →
 `git:docs/archive/constantbuffer_迁移计划.md` §8（**本文件不抄那张表 = 不做第三副本**）。
 
@@ -22,15 +22,15 @@ struct 其 ArrayStride 就是 C++ `sizeof`，**不补到 16**。完整实测与�
 
 ## 机制（三张脸对账，缺一面就抓不到）
 
-    C++ 侧真相      rgl/generated/*_types_generated.cppm 的 static_assert(sizeof(T) == N)
-    编译口径真相    cmake/RglSlang.cmake 的 SLANG_FLAGS（**现场解析，不内联重复 flag**）
-    shader 侧声明   rgl/shaders/*.slang 里 `struct T` 的定义所在模块
+    C++ 侧真相      kdx/generated/*_types_generated.cppm 的 static_assert(sizeof(T) == N)
+    编译口径真相    cmake/KdxSlang.cmake 的 SLANG_FLAGS（**现场解析，不内联重复 flag**）
+    shader 侧声明   kdx/shaders/*.slang 里 `struct T` 的定义所在模块
 
 对每个契约类型 T：按定义模块合成一个探针 .slang（`import <模块>;` + 每个 T 一个
 `StructuredBuffer<T>`），用**构建期同一套 SLANG_FLAGS** 现场编成 SPV，解析二进制取该
 binding 的 `ArrayStride`，与 `sizeof(T)` 对账。
 
-为什么是**探针**而不是读已构建的 SPV：今天 `rgl/shaders/` 里零处 `StructuredBuffer<T>`
+为什么是**探针**而不是读已构建的 SPV：今天 `kdx/shaders/` 里零处 `StructuredBuffer<T>`
 （★1-a2 已回退成 `ByteAddressBuffer`），"只查实际用到的类型"= 零覆盖 = 护栏恒绿但恒不
 咬人。探针把覆盖面从"已用的类型"扩到"**R3 放行后任何可能被用的类型**"（= 全部契约类型），
 顺带把本护栏变成对 SLANG_FLAGS 掉 flag 的常驻检测（掉 flag → 含 float3 的类型立刻红）。
@@ -70,9 +70,9 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-GENERATED_DIR = ROOT / "rgl" / "generated"
-SHADERS_DIR = ROOT / "rgl" / "shaders"
-SLANG_CMAKE = ROOT / "cmake" / "RglSlang.cmake"
+GENERATED_DIR = ROOT / "kdx" / "generated"
+SHADERS_DIR = ROOT / "kdx" / "shaders"
+SLANG_CMAKE = ROOT / "cmake" / "KdxSlang.cmake"
 
 # 反射生成物里 sizeof 的机械来源（**别手抄类型名单**——抄名单反模式，副本必然漂）。
 # 只扫 *_types_generated.cppm：features_/param_semantics_ 两份生成物里没有 struct。
@@ -152,7 +152,7 @@ def structured_buffer_uses(shaders_dir: Path) -> list[tuple[Path, int, str]]:
 
 
 def slang_flags_from_cmake(cmake_file: Path) -> tuple[list[str], str]:
-    """解析 cmake/RglSlang.cmake 的 SLANG_FLAGS（**唯一声明点**，不内联重复）。
+    """解析 cmake/KdxSlang.cmake 的 SLANG_FLAGS（**唯一声明点**，不内联重复）。
 
     护栏必须用构建期同一套 flag 编探针：探针自带一份 flag 副本 = 构建掉 `-fvk-use-scalar-layout`
     而护栏仍然绿（护栏反过来给真正的错配背书，比没有护栏更糟）。
@@ -182,27 +182,27 @@ def make_probe(module: str, types: list[str]) -> str:
     ]
     for i, t in enumerate(types):
         lines.append(f"[[vk::binding({PROBE_BINDING_BASE + i}, 0)]] StructuredBuffer<{t}> "
-                     f"rgl_stride_probe_{i};")
+                     f"kdx_stride_probe_{i};")
     lines.append(f"[[vk::binding({PROBE_BINDING_BASE + len(types)}, 0)]] "
-                 f"RWByteAddressBuffer rgl_stride_probe_sink;")
+                 f"RWByteAddressBuffer kdx_stride_probe_sink;")
     lines += ["[shader(\"compute\")]", "[numthreads(1, 1, 1)]", "void main() {",
               "    uint s = 0u, n = 0u, t = 0u;"]
     for i in range(len(types)):
-        lines.append(f"    rgl_stride_probe_{i}.GetDimensions(s, n); t += s + n;")
-    lines += ["    rgl_stride_probe_sink.Store(0, t);", "}", ""]
+        lines.append(f"    kdx_stride_probe_{i}.GetDimensions(s, n); t += s + n;")
+    lines += ["    kdx_stride_probe_sink.Store(0, t);", "}", ""]
     return "\n".join(lines)
 
 
 def find_slangc(explicit: str, build_dir: Path) -> tuple[str, str]:
-    """slangc 定位：--slangc（CMake 传 SLANGC_EXECUTABLE）→ RGL_SLANGC_PATH → 构建目录里找。"""
+    """slangc 定位：--slangc（CMake 传 SLANGC_EXECUTABLE）→ KDX_SLANGC_PATH → 构建目录里找。"""
     if explicit:
         return (explicit, "") if Path(explicit).exists() else ("", f"--slangc 指定的路径不存在: {explicit}")
-    env = os.environ.get("RGL_SLANGC_PATH", "")
+    env = os.environ.get("KDX_SLANGC_PATH", "")
     if env:
-        return (env, "") if Path(env).exists() else ("", f"RGL_SLANGC_PATH 指向的文件不存在: {env}")
+        return (env, "") if Path(env).exists() else ("", f"KDX_SLANGC_PATH 指向的文件不存在: {env}")
     for cand in sorted(build_dir.glob("_deps/slang-prebuilt*/bin/slangc")) if build_dir else []:
         return str(cand), ""
-    return "", (f"找不到 slangc（--slangc / RGL_SLANGC_PATH / {build_dir}"
+    return "", (f"找不到 slangc（--slangc / KDX_SLANGC_PATH / {build_dir}"
                 f"/_deps/slang-prebuilt*/bin/slangc 全空）")
 
 
@@ -352,7 +352,7 @@ def run(args) -> tuple[list[str], dict[str, str], list[str]]:
     checked: dict[str, int] = {}
     # 探针不可达的契约类型（定义在入口单元，见循环内注释）——读数 + 说明行，不是 ERROR。
     unreachable: list[str] = []
-    tmp = tempfile.TemporaryDirectory(prefix="rgl-stride-probe-")
+    tmp = tempfile.TemporaryDirectory(prefix="kdx-stride-probe-")
     tmpdir = Path(args.probe_dir) if args.probe_dir else Path(tmp.name)
     tmpdir.mkdir(parents=True, exist_ok=True)
 
@@ -436,7 +436,7 @@ def main() -> int:
     ap.add_argument("--build-dir", default="", metavar="DIR",
                     help="构建目录（用于自动定位 slangc；CMake 传 ${CMAKE_BINARY_DIR}）")
     ap.add_argument("--slangc", default="", metavar="PATH",
-                    help="slangc 路径（CMake 传 ${SLANGC_EXECUTABLE}；缺省读 RGL_SLANGC_PATH 再自动找）")
+                    help="slangc 路径（CMake 传 ${SLANGC_EXECUTABLE}；缺省读 KDX_SLANGC_PATH 再自动找）")
     ap.add_argument("--probe-dir", default="", metavar="DIR",
                     help="探针 .slang/.spv 落盘目录（缺省用临时目录；排查时指到构建目录看产物）")
     args = ap.parse_args()

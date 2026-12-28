@@ -2,7 +2,7 @@ module;
 /**
  * test_render_graph_diff —— S5b 第一刀：图 diff 的三段变化 + 两枚摘要（纯 CPU，无设备）
  *
- * 被测 = rgl/scene/render_graph_editor_service.cppm 的 RgGraphDiff / RgGraphSnapshot 值类型
+ * 被测 = kdx/scene/render_graph_editor_service.cppm 的 RgGraphDiff / RgGraphSnapshot 值类型
  *   与 :impl 的 rgActiveGraphHash / rgAttachmentTableHash / rgDiffGraphs，以及服务 trial /
  *   snapshot / cancelPending 对这两枚摘要的填充。
  *
@@ -25,7 +25,7 @@ module;
 #include <doctest/doctest.h>
 export module test_render_graph_diff;
 
-import rlstd;
+import kdxstd;
 import render_graph;
 import render_graph_features;
 import render_graph_feature_compiler;  // planRtgiDi / applyFeaturePlan（D1b：DI 走显式 plan）
@@ -34,7 +34,7 @@ import render_graph_editor_service;
 import runtime_config;
 import shadow_config;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 RgCapability allCapabilities() {
@@ -403,4 +403,4 @@ TEST_CASE("图哈希字节锚：字段清单少一格 / 换顺序 / 改拼写都
 	}
 }
 
-}  // namespace RGL
+}  // namespace Knodax

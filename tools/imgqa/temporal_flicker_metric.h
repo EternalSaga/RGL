@@ -31,7 +31,7 @@
 
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 圆周率（单精度）。闭式谱与焦距换算（口径层）、偏航角换算（仪器层）共用，唯一出处。
 inline constexpr float kPi = 3.14159265358979323846f;
@@ -78,4 +78,4 @@ cv::Rect strongestRoi(const std::vector<cv::Mat>& luma, double fullWidth, cv::Po
 /// ROI 内的两端观测电平（p0.5 / p99.5）+ 时间序列 + 半谱
 void measureGroup(Group& g);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -4,20 +4,20 @@ find_package(glm CONFIG REQUIRED)
 find_package(inja CONFIG REQUIRED)
 
 # Slang C API（slang 子命令）：链接预构建包 libslang.so + include/slang.h。
-# SLANG_PREBUILT_DIR 由根 CMake 的 rgl_fetch_slang() 设置（Linux FetchContent 解压根，
+# SLANG_PREBUILT_DIR 由根 CMake 的 kdx_fetch_slang() 设置（Linux FetchContent 解压根，
 # 恒含 include/slang.h + lib/libslang.so = Linux 主路径）。Windows（Vulkan SDK slangc）
 # 与 SLANGC_DIR 覆盖两条路径把该值置空；Windows 官方预构建包的库文件形态**未在 Windows
 # 机器核实**（债-25），此处不猜 lib 命名/路径。
 # 债-25（2026-10-14）：此前找不到库直接 configure FATAL——与同段注释"子命令不可用、
 # 主路径不受影响"互相打脸。现改为：找到库 → 照旧链接（Linux 行为不变）；找不到 →
 # WARNING（可归因）+ 把 slang 子命令从编译面剔除（slang_reflect.cppm 不登记，
-# RGL_TOOLS_WITH_SLANG 未定义时 reflection_tool.cpp 对该子命令报可归因错误）。
+# KDX_TOOLS_WITH_SLANG 未定义时 reflection_tool.cpp 对该子命令报可归因错误）。
 if(SLANG_PREBUILT_DIR AND EXISTS "${SLANG_PREBUILT_DIR}/include/slang.h"
         AND EXISTS "${SLANG_PREBUILT_DIR}/lib/libslang.so")
-    set(RGL_TOOLS_SLANG_DIR "${SLANG_PREBUILT_DIR}")
+    set(KDX_TOOLS_SLANG_DIR "${SLANG_PREBUILT_DIR}")
     message(STATUS "reflection_tool: Slang C API 链接 ${SLANG_PREBUILT_DIR}")
 else()
-    set(RGL_TOOLS_SLANG_DIR "")
+    set(KDX_TOOLS_SLANG_DIR "")
     message(WARNING "Slang C API 库缺失（SLANG_PREBUILT_DIR='${SLANG_PREBUILT_DIR}'，需 "
         "include/slang.h + lib/libslang.so）：reflection_tool 的 'slang' 子命令与反射管线"
         "（just reflect）在此配置下不可用。Linux 先 just config 触发 FetchContent 填充该"
@@ -27,16 +27,16 @@ endif()
 add_executable(reflection_tool reflection_tool.cpp)
 
 # slang_reflect.cppm 需 slang.h——仅在找到库时登记（generator.cppm / reflection_tool.cpp
-# 的 import 与 slang 子命令同在 RGL_TOOLS_WITH_SLANG 条件编译面内）
-set(RGL_TOOLS_MODULE_FILES schema_loader.cppm validator.cppm generator.cppm)
-if(RGL_TOOLS_SLANG_DIR)
-    list(APPEND RGL_TOOLS_MODULE_FILES slang_reflect.cppm)
+# 的 import 与 slang 子命令同在 KDX_TOOLS_WITH_SLANG 条件编译面内）
+set(KDX_TOOLS_MODULE_FILES schema_loader.cppm validator.cppm generator.cppm)
+if(KDX_TOOLS_SLANG_DIR)
+    list(APPEND KDX_TOOLS_MODULE_FILES slang_reflect.cppm)
 endif()
 
 target_sources(reflection_tool PRIVATE
     FILE_SET CXX_MODULES
     FILES
-        ${RGL_TOOLS_MODULE_FILES}
+        ${KDX_TOOLS_MODULE_FILES}
 )
 
 target_compile_features(reflection_tool PRIVATE cxx_std_23)
@@ -48,17 +48,17 @@ target_link_libraries(reflection_tool
         glm::glm
         lua_core
         pantor::inja
-        rllogger
-        rlstd
+        kdxlogger
+        kdxstd
 )
 
 # Slang C API：include + 链接 + 运行期 rpath（预构建包 lib/ 含 libslang-llvm.so 等依赖）
 # + 条件编译宏（slang 子命令的编译面开关，见文件头债-25 注释）
-if(RGL_TOOLS_SLANG_DIR)
-    target_include_directories(reflection_tool PRIVATE "${RGL_TOOLS_SLANG_DIR}/include")
-    target_link_libraries(reflection_tool PRIVATE "${RGL_TOOLS_SLANG_DIR}/lib/libslang.so")
-    set_target_properties(reflection_tool PROPERTIES BUILD_RPATH "${RGL_TOOLS_SLANG_DIR}/lib")
-    target_compile_definitions(reflection_tool PRIVATE RGL_TOOLS_WITH_SLANG=1)
+if(KDX_TOOLS_SLANG_DIR)
+    target_include_directories(reflection_tool PRIVATE "${KDX_TOOLS_SLANG_DIR}/include")
+    target_link_libraries(reflection_tool PRIVATE "${KDX_TOOLS_SLANG_DIR}/lib/libslang.so")
+    set_target_properties(reflection_tool PROPERTIES BUILD_RPATH "${KDX_TOOLS_SLANG_DIR}/lib")
+    target_compile_definitions(reflection_tool PRIVATE KDX_TOOLS_WITH_SLANG=1)
 endif()
 
 target_compile_definitions(reflection_tool PRIVATE
@@ -74,39 +74,39 @@ add_custom_command(
 )
 
 # ffi_contract_dump：脚本 FFI 契约清单导出器（lua_cpp apigen 的 producer）。
-# 只被 `just lua-stub` 调用（EXCLUDE_FROM_ALL 继承本目录）；需要 rlscene 的
-# `physics_script` 模块。顺序说明：本目录在 rgl/ 之前 add_subdirectory，CMake 在
-# generate 期解析普通名字的目标引用，所以这里写 `rlscene` 能连上后定义的目标。
+# 只被 `just lua-stub` 调用（EXCLUDE_FROM_ALL 继承本目录）；需要 kdxscene 的
+# `physics_script` 模块。顺序说明：本目录在 kdx/ 之前 add_subdirectory，CMake 在
+# generate 期解析普通名字的目标引用，所以这里写 `kdxscene` 能连上后定义的目标。
 add_executable(ffi_contract_dump ffi_contract_dump.cpp)
-target_link_libraries(ffi_contract_dump PRIVATE rlscene rlstd)
+target_link_libraries(ffi_contract_dump PRIVATE kdxscene kdxstd)
 
 # play_ffi_contract_dump：P3-play 试玩控制器的 FFI 契约清单导出器（第二个 producer）。
-# 只被 `just lua-stub` / `just lua-stub-check` 调用；需要 rlgame 的 `play_script` 模块。
+# 只被 `just lua-stub` / `just lua-stub-check` 调用；需要 kdxgame 的 `play_script` 模块。
 # 为什么不复用上面那个 target（加个 --play 旗标就行）：apigen 调 producer 的命令行写死成
 # `<producer> --dump-contract`，不给额外参数留位置，而两份契约要分别生成两份 stub —— 要单
 # 二进制就得改 third_party/lua_cpp 的工具，那不该为本地门禁动。
 add_executable(play_ffi_contract_dump play_ffi_contract_dump.cpp)
-target_link_libraries(play_ffi_contract_dump PRIVATE rlgame rlstd)
+target_link_libraries(play_ffi_contract_dump PRIVATE kdxgame kdxstd)
 
 # entity_ffi_contract_dump：P3 每实体脚本宿主的 FFI 契约清单导出器（第三个 producer）。
-# 只被 `just lua-stub` / `just lua-stub-check` 调用；需要 rlgame 的 `entity_script` 模块。
+# 只被 `just lua-stub` / `just lua-stub-check` 调用；需要 kdxgame 的 `entity_script` 模块。
 # 为什么又一个 target：同上的 apigen 命令行约束，三份契约要三份 stub。
 add_executable(entity_ffi_contract_dump entity_ffi_contract_dump.cpp)
-target_link_libraries(entity_ffi_contract_dump PRIVATE rlgame rlstd)
+target_link_libraries(entity_ffi_contract_dump PRIVATE kdxgame kdxstd)
 
 # cell_map_bench：CellMap doc 序列化/解析/校验/apply 的离线读数工具（P3 测量）。
 # EXCLUDE_FROM_ALL 继承本目录（不进 just build/gates）；`just cell-map-bench` 显式构建。
-# 链路 = rlgame（doc 模型/io/terrain/apply）+ rlstd；不碰编辑器层与设备。
+# 链路 = kdxgame（doc 模型/io/terrain/apply）+ kdxstd；不碰编辑器层与设备。
 add_executable(cell_map_bench cell_map_bench/main.cpp)
 target_compile_features(cell_map_bench PRIVATE cxx_std_23)
-target_link_libraries(cell_map_bench PRIVATE rlgame rlstd)
+target_link_libraries(cell_map_bench PRIVATE kdxgame kdxstd)
 
 # imgqa：区域归因图像判据工具箱（EXCLUDE_FROM_ALL 继承本目录；just imgqa 显式构建）
 add_subdirectory(imgqa)
 # meshlet_pack：离线簇化打包器（簇化轴 ★0-a；EXCLUDE_FROM_ALL 继承本目录，
 # just build-tools 显式构建；依赖红线 = 不链引擎，见其 CMakeLists 头注释）
 add_subdirectory(meshlet_pack)
-# mutation：Boost.DLL 变异工装（host 探针 + 只链 rlbase 的单 TU 插件；EXCLUDE_FROM_ALL 继承
+# mutation：Boost.DLL 变异工装（host 探针 + 只链 kdxbase 的单 TU 插件；EXCLUDE_FROM_ALL 继承
 # 本目录，`just mutation` 显式构建）。独立子目录的判据 = 依赖方向：它不吃 slang/inja/lua_core，
-# 插件也不许链 rgl_tests（链了就等于把"快"的来源删掉）——见其 CMakeLists.txt 头注释与 README。
+# 插件也不许链 kdx_tests（链了就等于把"快"的来源删掉）——见其 CMakeLists.txt 头注释与 README。
 add_subdirectory(mutation)

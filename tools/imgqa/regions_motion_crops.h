@@ -48,7 +48,7 @@
 #include "region_crops.h"
 #include "region_motion.h"
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 一次出图的全部输入（值语义：本函数不起引擎、不改任何东西，可反复调）。
 struct MotionCropSpec {
@@ -84,4 +84,4 @@ struct MotionCropSpec {
 /// 非法输入（表是空的 / slot 不在账本里 / 行目录里没有那张 PNG / 尺寸对不上）= 抛并点名。
 [[nodiscard]] std::vector<MotionCropFile> writeMotionCrops(const MotionCropSpec& spec);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

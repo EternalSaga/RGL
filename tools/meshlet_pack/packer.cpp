@@ -17,7 +17,7 @@
 #define CLUSTERLOD_IMPLEMENTATION
 #include "clusterlod.h"
 
-namespace RGL::meshpack {
+namespace Knodax::meshpack {
 
 namespace {
 
@@ -250,4 +250,4 @@ PackedAsset packAsset(const std::vector<SourcePrim>& prims, const uint8_t source
     return out;
 }
 
-}  // namespace RGL::meshpack
+}  // namespace Knodax::meshpack

@@ -48,15 +48,15 @@ return {
 
 | 批 | 内容 | 验收判据 |
 |---|---|---|
-| **N6a** | `shadow_config` 新模块（rlbase，无设备依赖）+ `configs/shadow.lua` 落地 + 旧键 fail-fast + 启动回显。**新门与旧门并存，消费点仍读旧门** ⟹ 本批天然不改画面 | `just build` 0 警告 · `just test` 全绿 · 红线 A 逐位 · 新单测：四值解析 / 未知值抛 / 旧键抛 / 缺文件回落 |
+| **N6a** | `shadow_config` 新模块（kdxbase，无设备依赖）+ `configs/shadow.lua` 落地 + 旧键 fail-fast + 启动回显。**新门与旧门并存，消费点仍读旧门** ⟹ 本批天然不改画面 | `just build` 0 警告 · `just test` 全绿 · 红线 A 逐位 · 新单测：四值解析 / 未知值抛 / 旧键抛 / 缺文件回落 |
 | **N6b** | 6 处消费点切到新门 + `gate_lint` 阴影规则重写成「枚举 + izb」+ 删旧键与旧字段 | 红线 A 逐位 · **四臂 sha 对账**（下表）· `just smoke --sync` hazard 0 · `just test` 全绿 |
 | **N6c** | IZB 默认值三处对齐 + 「出厂 configs 值 == 代码默认」对账测试 + 本文件收账 | 对账测试变异验红 · 红线 A 逐位 |
 | **N6d** | EVSSM 修复批（**判据先行**，见 §5） | 修复批自己定 |
 
 ### 3.1 N6a 落地实况（2026-10-09，只记与 §2 定案的差异 + 符号名）
 
-**符号面**（`rgl/base/shadow_config.cppm` 接口 + `rgl/base/shadow_config_impl.cppm` 实现，均登记
-`RGL_BASE_MODULE_SOURCES`）：`ShadowMode` / `shadowModeName` / `parseShadowMode`（未知值
+**符号面**（`kdx/base/shadow_config.cppm` 接口 + `kdx/base/shadow_config_impl.cppm` 实现，均登记
+`KDX_BASE_MODULE_SOURCES`）：`ShadowMode` / `shadowModeName` / `parseShadowMode`（未知值
 error 并列出四合法值，`cullReplayName` 同口径）/ `ShadowTuning` / `ShadowConfig` /
 `ShadowKeyTrace` / `shadowConfigEchoKeys`（回显表 `kShadowEcho` = 键名单一真相源，
 `kGateEcho` 同构）/ `describeShadowGates` / `describeAllShadowGates` / `loadShadowConfig`。
@@ -103,7 +103,7 @@ N6b 改完必须逐臂复现，这是「重构没动语义」的硬锚点，比�
 
 **五臂复现（2026-10-09 N6b 改完实测，同机 8060S）**：`fdece9d0` / `121e7502` / `52231a84` /
 `da06ca00` / `1a6757f3` —— **逐臂逐位相同**。量法 = 备份 `configs/shadow.lua` → 逐臂改写 →
-`just shot --name <臂>` → `sha256sum build/rgl/screenshots/<臂>.png` → trap 还原。
+`just shot --name <臂>` → `sha256sum build/kdx/screenshots/<臂>.png` → trap 还原。
 
 **N6d 改完复现（2026-10-09 通宵，同机同帧）**：`fdece9d0` / `121e7502` / `52231a84` / `da06ca00`
 **逐位不变** + EVSSM 臂 **`1a6757f3` → `4d19d128`（故意变）** —— 变的只有 EVSSM：STEP 5 逐抽头
@@ -372,12 +372,12 @@ EVSSM 的 0.14% 就是缺陷而不是测量失败。
    会让 5 个抽点全部返回全亮，核再宽也加不回影（实测 foot 扫到 8 只从 0.598 涨到 0.620）。
    集合对拍实测：CSM 影域里 **37.9%** 的像素正是"中心锚点判在前、CSM 判影"。
 2. **核宽是「覆盖 ↔ 不透明度」的单调权衡**，不是越宽越好。权衡表（交付配置 / 第 12 帧 / 比 CSM
-   同臂）在 `rgl/shaders/shadow.slang` STEP 2.5 注释，四列 = 覆盖率比 / 黑度比 / 带核比 /
+   同臂）在 `kdx/shaders/shadow.slang` STEP 2.5 注释，四列 = 覆盖率比 / 黑度比 / 带核比 /
    每影像素深度。**foot=16 曾是"唯一同时贴上 CSM 形态的点"——该结论随 ⑥ 单位错作废**，
    按新分母带核比 ≈1 的点在 foot≈2.4；出厂仍留 16，理由改成"演示 EVSSM 自己的卖点"。
 
 2. **核宽是「覆盖 ↔ 不透明度」的单调权衡**，不是越宽越好。权衡表（交付配置 / 第 12 帧 / 比 CSM
-   同臂）在 `rgl/shaders/shadow.slang` STEP 2.5 注释，四列 = 覆盖率比 / 黑度比 / 带核比 /
+   同臂）在 `kdx/shaders/shadow.slang` STEP 2.5 注释，四列 = 覆盖率比 / 黑度比 / 带核比 /
    每影像素深度。**按新分母重测后：带核比 ≈ 1 的点在 foot ≈ 2.4**（0.725@0 ↔ 1.309@4），
    foot=16 是比 CSM 软 3.48 倍。出厂仍留 16，但理由换成"让 `mode="evssm"` 演示自己的卖点"，
    不再是"贴上 CSM"。
@@ -420,7 +420,7 @@ EVSSM 的 0.14% 就是缺陷而不是测量失败。
 对齐 + 本文件与总账勾账）。commit：`d31fd91` / `218f35c`。
 
 **量法（本轮所有像素读数的复现路径）**：五臂 sha = `just shot --name <臂>` + `sha256sum`，
-配置走 `RGL_CONFIG_DIR`（`tools/smoke.py` 的 staging，不碰配置副本）。**但 §4 的参数扫描
+配置走 `KDX_CONFIG_DIR`（`tools/smoke.py` 的 staging，不碰配置副本）。**但 §4 的参数扫描
 （太阳角 0°/0.53°/5°、搜索/半影上限 16/32→64/64、覆盖率与带核比）用的是一次性脚本，未入库**
 ——这正是 CPU 线踩过的坑（量债-02 的脚本没进仓库 ⟹ 重测基线的成本 = 重写采集层）。
 **所以 N6d 的第一步必须是把这条判据落成 imgqa 子命令**（§5 的"判据先行"不是流程洁癖：
@@ -465,7 +465,7 @@ split0 范围 = 近场 IZB，HFTS 分区留阶段 2」⟹ IZB 只管 **cascade-0
 
 **复现配方（三色哨兵，一步定死，比读代码快）**：临时把 `izbShadowFactor` 改成「盒内
 `return 0.0` / 盒外 `return 1.0`」再截图——黑白边界与 izbdiff 的蓝色裂缝**完全重合**（默认机位
-下是 x≈920 贯穿全高的竖线带顶折角）。这条配方是 skill `rgl-verify` 阴影验收第 3 条
+下是 x≈920 贯穿全高的竖线带顶折角）。这条配方是 skill `kdx-verify` 阴影验收第 3 条
 （三色哨兵 > 数值日志 > 推导）的又一次兑现。
 
 **缺陷② 管辖范围内系统性欠遮挡**。`just imgqa izb` 自己打印的「变亮（CSM 遮而 IZB 放）」=
@@ -481,8 +481,8 @@ split0 范围 = 近场 IZB，HFTS 分区留阶段 2」⟹ IZB 只管 **cascade-0
 
 **护栏**：`gate_lint` 对 `izb = true` 出 **warn**，消息里带上面两个读数 + 本节指针（实测启动
 日志会打出来）。IZB 代码路径**一律保留**（`mode` 与 `izb` 正交，开回来仍可用），warn 的作用是
-让"顺手打开"的人先看见数。落点：`rgl/base/shadow_config.cppm`（默认值 + 整段理由注释）、
-`configs/shadow.lua`、`rgl/scene/gate_lint_impl.cppm`。
+让"顺手打开"的人先看见数。落点：`kdx/base/shadow_config.cppm`（默认值 + 整段理由注释）、
+`configs/shadow.lua`、`kdx/scene/gate_lint_impl.cppm`。
 
 **顺带结案一条旧悬案**：`imgqa faces --shadow` 长期 FAIL（观测簇 0.1273/0.1936 vs 预测
 0.2376/0.2885）**与 IZB 无关**——faces 走合成 profile，`ProfileOpts::izbShadow` 恒 false。

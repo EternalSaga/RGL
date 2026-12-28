@@ -28,7 +28,7 @@
 #include <numbers>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 自检用的 π（双精度；被测侧的浮点容差都按它算，别混用 float 版）。
 inline constexpr double kGridTestPi = std::numbers::pi_v<double>;
@@ -84,4 +84,4 @@ inline std::vector<RtgiInstanceGeom> gridTestGeoms(const std::vector<RtgiInstanc
     return g;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

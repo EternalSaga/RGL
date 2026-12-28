@@ -32,7 +32,7 @@
 
 #include "packer.h"
 
-namespace RGL::meshpack {
+namespace Knodax::meshpack {
 namespace {
 
 /// 🔴 "从未死亡"的哨兵。真实级号上界 = levelCount（bistro 实测 12），取 INT32_MAX 落在真实
@@ -478,4 +478,4 @@ void reorderL0Groups(PackedAsset& asset, const MustL0Result& result)
     }
 }
 
-}  // namespace RGL::meshpack
+}  // namespace Knodax::meshpack

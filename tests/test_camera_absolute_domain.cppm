@@ -34,7 +34,7 @@ module;
 //   fl(p + 1e6) 的表示误差（≤ 5.8e-11）会原样进差向量，那是"输入的误差"，double 域也消不掉。
 //   那种机位的判据一律走闭式对账（组 1-C、组 4-B），别对十进制机位写逐位断言。
 //
-// ## 阳性锚点（rgl-test-discipline：先问"代码从未生效时这条会绿吗"）
+// ## 阳性锚点（kdx-test-discipline：先问"代码从未生效时这条会绿吗"）
 //
 // 每条逐位不变断言都配一条**独立算的**锚点：「先收窄再相减」这个被禁止的形态在本组输入上
 // 平移前后**必须改变差向量**（逐分量 memcmp）。锚点不成立 = 输入对该缺陷不敏感 = 断言是摆设，
@@ -70,7 +70,7 @@ module;
 //  ⚠ 答不出红哪条的断言不配进门；本文件每条断言都在上面列出的变异名下有归属。
 export module test_camera_absolute_domain;
 
-import rlstd;
+import kdxstd;
 import test_support;
 import camera;         // Camera / cameraAimAt / cameraSystem / cameraUp
 import input_types;    // InputActions / ActionValue（相机只吃动作，不再塞 SDL 事件）
@@ -79,12 +79,12 @@ import scene_context;  // SceneBounds / ViewProjection / RenderOrigin
 import ecs;            // projectionSystem（near/far 的生产者）/ RenderExtent
 import vkerror;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 using testing::Lcg;
 
-/** 本文件唯一写死种子（rgl-test-discipline §确定性）。 */
+/** 本文件唯一写死种子（kdx-test-discipline §确定性）。 */
 constexpr uint32_t kSeed = 20261026u;
 
 /**
@@ -132,7 +132,7 @@ int narrowThenSubtractSensitivity(const glm::dvec3& eye, const glm::dvec3& targe
 class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
-	: path_(std::filesystem::temp_directory_path() / ("rgl_cfg_" + std::string(tag) + ".lua")) {
+	: path_(std::filesystem::temp_directory_path() / ("kdx_cfg_" + std::string(tag) + ".lua")) {
 		std::ofstream out(path_);
 		out << body;
 	}
@@ -354,7 +354,7 @@ TEST_CASE("组 1-C 现实十进制机位：视向与 long double 闭式解之差
 }
 
 TEST_CASE("组 1-D 退化守卫反向半边：target≈position 时朝向逐位不动（M7）") {
-	// 守卫分支两侧都要有用例，否则区分不了"没触发"和"坏掉了"（rgl-test-discipline）。
+	// 守卫分支两侧都要有用例，否则区分不了"没触发"和"坏掉了"（kdx-test-discipline）。
 	Camera cam;
 	cam.mode = CameraMode::Fps;
 	cam.position = kDelta + glm::dvec3{1.0, 2.0, 3.0};
@@ -373,7 +373,7 @@ TEST_CASE("组 1-D 退化守卫反向半边：target≈position 时朝向逐位�
 }
 
 TEST_CASE("组 1-E 随机 dyadic 机位：平移不变逐位成立 + 敏感度计数（M1）") {
-	// 随机性 = Lcg + 写死种子（rgl-test-discipline §确定性）。机位取 2^-20 整数倍的理由见文件头。
+	// 随机性 = Lcg + 写死种子（kdx-test-discipline §确定性）。机位取 2^-20 整数倍的理由见文件头。
 	Lcg rng{kSeed};
 	int tested = 0, sensitive = 0;
 	auto snap = [](double v) { return std::round(v / kTick) * kTick; };
@@ -643,4 +643,4 @@ TEST_CASE("组 4-C 反向半边：radius = 0 时 near/far 用配置值（自适�
 	CHECK(rig.viewProj.farPlane == 10.0f);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -9,7 +9,7 @@ module;
 #include <string_view>
 
 // glTF 节点 extras 可见性元数据回归（P1，docs/编辑器通用设计.md §6）：
-// 被测对象 = rgl/base/gltf_material_parse.cppm 的 parseNodeVisibility + loader 的
+// 被测对象 = kdx/base/gltf_material_parse.cppm 的 parseNodeVisibility + loader 的
 // mesh→node 归属。元数据是资产事实（中性），坏类型只回落 + warn，绝不整体失败。
 //
 // ## 变异红线声明（改哪个 → 哪条红）
@@ -23,10 +23,10 @@ module;
 
 export module test_gltf_visibility;
 
-import rlstd;
+import kdxstd;
 import gltf_loader;  // loadGltfModel / GltfPrimitive::visibility
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 void appendU32(std::string& out, uint32_t v) {
@@ -86,7 +86,7 @@ class TempGlb {
   public:
 	explicit TempGlb(std::string_view bytes)
 	: path_(std::filesystem::temp_directory_path()
-			/ ("rgl_test_gltf_vis_"
+			/ ("kdx_test_gltf_vis_"
 				+ std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())
 				+ ".glb")) {
 		FILE* f = std::fopen(path_.string().c_str(), "wb");
@@ -157,4 +157,4 @@ TEST_CASE("同 mesh 多 node 实例化：只取首个引用 node 的 extras（�
 
 }  // TEST_SUITE("gltf_visibility")
 
-}  // namespace RGL
+}  // namespace Knodax

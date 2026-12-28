@@ -8,7 +8,7 @@
 -- 99%、弹高留 98%；30 s ≈ 19 次弹跳后仍有 ~68% 的高度，不会停。
 -- 摩擦 0 ⟹ 不把平动转成滚动（竖直弹跳保持纯上下，画面里只有一维位移，便于目检拖影）。
 --
--- Fox 那枚 model 只为带 assets/Fox.rgl.lua 的 scene 段（天空 HDR + 主光/曝光）——
+-- Fox 那枚 model 只为带 assets/Fox.kdx.lua 的 scene 段（天空 HDR + 主光/曝光）——
 -- 纯 proc_* 场景没有 sidecar，RTGI 烘焙会因 skyHdrPath 为空拒启动（light_swing 同款做法）。
 return {
     entities = {

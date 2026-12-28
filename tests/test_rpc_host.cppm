@@ -6,9 +6,9 @@ module;
 #include <sstream>
 #include <string>
 /**
- * test_rpc_host —— RPC 宿主支持库（rlrpc_host，不属于引擎七层）与假插件的纯逻辑判据。
+ * test_rpc_host —— RPC 宿主支持库（kdxrpc_host，不属于引擎七层）与假插件的纯逻辑判据。
  *
- * 用真 `RpcHost` + 真 `dlopen` 加载测试假插件（rgl_rpc_fake_plugin，不开端口），断言：
+ * 用真 `RpcHost` + 真 `dlopen` 加载测试假插件（kdx_rpc_fake_plugin，不开端口），断言：
  * 插件缺失/ABI 握手的每种失败都降级不崩、请求队列由 poll 兑现、超时 504、停机 503 结算，
  * 以及 `RpcRouter` 的 /quit 分流与「provider 注销后场景路由 503」。
  *
@@ -23,11 +23,11 @@ module;
  */
 export module test_rpc_host;
 
-import rlstd;
+import kdxstd;
 import rpc_host;
 import debug_rpc;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 std::string tempPath(const char* name) {
@@ -69,15 +69,15 @@ std::string waitLog(const std::string& path, std::string_view needle, int maxMs)
 
 /** 假插件日志/模式环境（构造清文件，析构清变量）。 */
 struct LogEnv {
-	std::string path = tempPath("rgl_rpc_fake_host.log");
+	std::string path = tempPath("kdx_rpc_fake_host.log");
 	explicit LogEnv(const char* mode = "") {
 		std::filesystem::remove(path);
-		setEnv("RGL_RPC_FAKE_LOG", path.c_str());
-		setEnv("RGL_RPC_FAKE_MODE", mode);
+		setEnv("KDX_RPC_FAKE_LOG", path.c_str());
+		setEnv("KDX_RPC_FAKE_MODE", mode);
 	}
 	~LogEnv() {
-		setEnv("RGL_RPC_FAKE_LOG", nullptr);
-		setEnv("RGL_RPC_FAKE_MODE", nullptr);
+		setEnv("KDX_RPC_FAKE_LOG", nullptr);
+		setEnv("KDX_RPC_FAKE_MODE", nullptr);
 		std::filesystem::remove(path);
 	}
 };
@@ -87,7 +87,7 @@ struct LogEnv {
 TEST_CASE("rpc_host：插件缺失 = start 失败、不崩、running 恒 false") {
 	RpcHost host;
 	std::string error;
-	CHECK_FALSE(host.start("127.0.0.1", 65000, "/nonexistent/librglrpc.so", error));
+	CHECK_FALSE(host.start("127.0.0.1", 65000, "/nonexistent/libkdxrpc.so", error));
 	CHECK_FALSE(host.running());
 	CHECK(error.find("cannot open RPC plugin") != std::string::npos);
 	host.stop();  // 未启动 = 幂等早退
@@ -110,7 +110,7 @@ TEST_CASE("rpc_host：ABI 握手每种失败都拒绝加载") {
 		RpcHost host;
 		std::string error;
 		CAPTURE(c.mode);
-		CHECK_FALSE(host.start("127.0.0.1", 65000, RGL_FAKE_RPC_PLUGIN_PATH, error));
+		CHECK_FALSE(host.start("127.0.0.1", 65000, KDX_FAKE_RPC_PLUGIN_PATH, error));
 		CHECK_FALSE(host.running());
 		CHECK(error.find(c.needle) != std::string::npos);
 		if (std::string_view{c.mode} == "create_fail")
@@ -129,7 +129,7 @@ TEST_CASE("rpc_host：请求入队、poll 在帧边界兑现") {
 		responder.resolve(200, R"({"ok":true})");
 	});
 	std::string error;
-	REQUIRE(host.start("127.0.0.1", 65000, RGL_FAKE_RPC_PLUGIN_PATH, error));
+	REQUIRE(host.start("127.0.0.1", 65000, KDX_FAKE_RPC_PLUGIN_PATH, error));
 	CHECK(host.running());
 	// 假插件线程入队后等 poll：反复 poll 直到应答落日志。
 	std::string finalLog;
@@ -155,7 +155,7 @@ TEST_CASE("rpc_host：停机把在途请求结算成 503（不等超时）") {
 		// 故意不兑现：模拟跨帧端点还握着句柄时场景卸载。
 	});
 	std::string error;
-	REQUIRE(host.start("127.0.0.1", 65000, RGL_FAKE_RPC_PLUGIN_PATH, error));
+	REQUIRE(host.start("127.0.0.1", 65000, KDX_FAKE_RPC_PLUGIN_PATH, error));
 	std::this_thread::sleep_for(std::chrono::milliseconds(100));  // 让假插件线程入队
 	host.stop();
 	const std::string log = readLog(env.path);
@@ -171,7 +171,7 @@ TEST_CASE("rpc_host：帧边界不跑 = 该端点超时 504") {
 		// 不 poll，也不兑现：等 wait_for 超时。
 	});
 	std::string error;
-	REQUIRE(host.start("127.0.0.1", 65000, RGL_FAKE_RPC_PLUGIN_PATH, error));
+	REQUIRE(host.start("127.0.0.1", 65000, KDX_FAKE_RPC_PLUGIN_PATH, error));
 	const std::string log = waitLog(env.path, "reply", 5000);
 	INFO(log);
 	CHECK(log.find("reply ok=1 status=504") != std::string::npos);
@@ -233,4 +233,4 @@ TEST_CASE("rpc_provider_lease：析构顺序 = shutdown 在途结算 → 注销"
 	CHECK(log == "set;shutdown;clear;");
 }
 
-}  // namespace RGL
+}  // namespace Knodax

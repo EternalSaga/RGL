@@ -5,18 +5,18 @@ module;
 #include <cstring>
 #include <new>
 /**
- * rgl_audio_plugin —— 按需挂载的音频后端插件（C++20 module，独立动态库）。
+ * kdx_audio_plugin —— 按需挂载的音频后端插件（C++20 module，独立动态库）。
  *
- * 接口对外只导出宿主按 dlsym 查找的 `extern "C"` 入口 `rgl_audio_plugin_v1`；
+ * 接口对外只导出宿主按 dlsym 查找的 `extern "C"` 入口 `kdx_audio_plugin_v1`；
  * miniaudio 仅在本模块的编译单元与 miniaudio_impl.cpp 里出现，不进入宿主或引擎库 BMI。
  * 所有跨边界入口 noexcept；后端对象不抛异常、不把 std 容器/字符串交给宿主。
  */
-export module rgl_audio_plugin;
+export module kdx_audio_plugin;
 
-import rlstd;
+import kdxstd;
 import audio_api;
 
-using namespace RGL;
+using namespace Knodax;
 
 namespace {
 
@@ -352,7 +352,7 @@ const AudioBackendApi* pluginTable() noexcept {
 }  // namespace
 
 extern "C" {
-export const AudioBackendApi* rgl_audio_plugin_v1(uint32_t hostAbiVersion) noexcept {
+export const AudioBackendApi* kdx_audio_plugin_v1(uint32_t hostAbiVersion) noexcept {
 	if (hostAbiVersion != kAudioApiVersion)
 		return nullptr;
 	return pluginTable();

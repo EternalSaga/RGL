@@ -17,13 +17,13 @@
 #include <stdexcept>
 #include <string>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 namespace fs = std::filesystem;
 
 std::string readEngineLog()
 {
-    const fs::path log = fs::path(projectRoot()) / "build/rgl/imgqa_run.log";
+    const fs::path log = fs::path(projectRoot()) / "build/kdx/imgqa_run.log";
     std::ifstream in(log, std::ios::binary);
     if (!in)
         throw std::runtime_error("读不到引擎日志: " + log.string());
@@ -54,12 +54,12 @@ void requireClusterPathLive(const std::string& instrument, const std::string& ar
         + (hit.empty() ? "日志里没有 `已加载: prims=` 的正向证据" : "日志命中回落证据 " + hit)
         + "）。\n"
           "  这台仪器的全部读数都建立在「c1..c3 真的在画簇 LOD」上；产物缺席时引擎只打一条\n"
-          "  INFO 就静默走旧路径（rgl/main_scene.cppm:85），LOD 不生效 ⟹ 各臂塌成同图 ⟹ 判据\n"
+          "  INFO 就静默走旧路径（kdx/main_scene.cppm:85），LOD 不生效 ⟹ 各臂塌成同图 ⟹ 判据\n"
           "  会**恒绿**（对存活率仪器 = 全臂逐位相同 ⟹ 四项读数全 1.000 = 满分绿）——恒绿比红\n"
           "  危险得多，所以这里抛而不是出几条绿。\n"
-          "  生成产物：`meshlet_pack <glb> --out <bin>`（清单 = cmake/RglMeshlets.cmake 的\n"
-          "  RGL_MESHLET_MODELS，产物落在 build/rgl/models/<模型名>.glb.meshlets.bin）。\n"
-          "  日志：" + (fs::path(projectRoot()) / "build/rgl/imgqa_run.log").string());
+          "  生成产物：`meshlet_pack <glb> --out <bin>`（清单 = cmake/KdxMeshlets.cmake 的\n"
+          "  KDX_MESHLET_MODELS，产物落在 build/kdx/models/<模型名>.glb.meshlets.bin）。\n"
+          "  日志：" + (fs::path(projectRoot()) / "build/kdx/imgqa_run.log").string());
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

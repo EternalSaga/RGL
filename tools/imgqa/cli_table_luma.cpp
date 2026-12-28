@@ -8,7 +8,7 @@
 
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::vector<SubcommandSpec> lumaStatsSpecs()
 {
@@ -41,4 +41,4 @@ std::vector<SubcommandSpec> lumaStatsSpecs()
     };
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

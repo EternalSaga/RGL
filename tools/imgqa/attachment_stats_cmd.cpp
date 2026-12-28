@@ -29,21 +29,21 @@
 
 import raw_image;  // parseRawImageHeader / kRawImageHeaderBytes
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /** 速度 raw 容器 → CV_32FC4（rgba16_sfloat；每通道独立 half 解码）。 */
 cv::Mat loadVelocity(const std::string& path)
 {
     const auto bytes = readBinaryFile(path, "attachment-stats: 打不开 ");
-    const auto header = RGL::parseRawImageHeader(bytes);
+    const auto header = Knodax::parseRawImageHeader(bytes);
     if (!header)
         throw std::runtime_error("attachment-stats: raw 容器头解析失败：" + path);
     if (header->formatTag != "rgba16_sfloat")
         throw std::runtime_error("attachment-stats: 只收 rgba16_sfloat 速度附件，实际 "
             + header->formatTag);
     cv::Mat vel(static_cast<int>(header->height), static_cast<int>(header->width), CV_32FC4);
-    const uint8_t* payload = bytes.data() + RGL::kRawImageHeaderBytes;
+    const uint8_t* payload = bytes.data() + Knodax::kRawImageHeaderBytes;
     for (int r = 0; r < vel.rows; ++r) {
         auto* row = vel.ptr<float>(r);
         for (int c = 0; c < vel.cols; ++c) {
@@ -120,4 +120,4 @@ int cmdAttachmentStats(const std::string& velPath, const std::string& maskPath,
     return 0;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

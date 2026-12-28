@@ -22,7 +22,7 @@
 
 #include "raw_view.h"
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 using nlohmann::json;
@@ -507,4 +507,4 @@ void printRegionMetricTable(const std::vector<RegionRow>& rows,
                 "口径 / below_floor 行）全在 JSON。\n");
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

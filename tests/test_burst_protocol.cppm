@@ -3,7 +3,7 @@ module;
 #include <nlohmann/json.hpp>  // 被测函数的入参类型（第三方头，走 GMF include）
 
 /**
- * test_burst_protocol —— `/shotburst` 协议判据（rgl/debug_rpc_burst.cppm，rlbase 零设备）
+ * test_burst_protocol —— `/shotburst` 协议判据（kdx/debug_rpc_burst.cppm，kdxbase 零设备）
  *
  * 被测 = 「请求体形状」与「绝对帧号锚点裁决」两段纯逻辑（债-89：连拍锚从帧数增量换成
  * 绝对帧号）。它们决定时域判据能不能跨进程逐帧复现，而**失效形态恰好是静默的**：锚点
@@ -30,10 +30,10 @@ module;
  */
 export module test_burst_protocol;
 
-import rlstd;
+import kdxstd;
 import debug_rpc_burst;
 
-namespace RGL {
+namespace Knodax {
 
 namespace {
 /// 最小合法请求体（其余用例在此基础上改字段 = 每次只注入一个失效）。
@@ -164,4 +164,4 @@ TEST_CASE("帧锚判据共享：中性文案不含端点名 + burst 外壳文案
 	CHECK(armed == 0xA5A5u);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

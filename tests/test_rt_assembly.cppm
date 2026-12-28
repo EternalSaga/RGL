@@ -26,8 +26,8 @@ module;
  * 硬性要求「门关态不启用 RT 扩展」，引擎侧**也不该**无条件开。于是本测试从夹具的 physical device
  * 上**另建一个逻辑 device**：夹具只贡献"选哪张卡"。
  *
- * 🔴 但这个 device **不是**随便一个裸 device：扩展清单吃 `RGL::getDeviceExtensions()`、required
- * 特性链吃 `RGL::buildRequestedFeatures()`，本文件只在链尾追加 RT 的两条特性与三个扩展（与
+ * 🔴 但这个 device **不是**随便一个裸 device：扩展清单吃 `Knodax::getDeviceExtensions()`、required
+ * 特性链吃 `Knodax::buildRequestedFeatures()`，本文件只在链尾追加 RT 的两条特性与三个扩展（与
  * `vkdevice.cppm` 的 optional 条件链接同一手法）。⟹ "引擎那堆扩展 + descriptor heap + shader
  * object 与 RT 共存"这件事**就是被测对象**（实测 12 项扩展；刀 4 出厂态 7 用例 1355 断言、
  * VVL 零 error）。
@@ -185,7 +185,7 @@ module;
  * `VUID-vkBindBufferMemory-shaderDeviceAddress-03323`，**刀 1 的日志里就有 28 条**，而 doctest
  * 全绿 ⟹ 我跑完只看退出码，整整一刀没发现。RADV 照样给了能用的地址，所以这是"能跑但错"的形态：
  * 换驱动或换分配器就是空地址。⟹ **gpu 套件的"绿"= doctest 退出码 0 且日志 `[error]` 行数为 0**，
- * 两个都要看。查法：`./build/tests/rgl_tests --test-suite=gpu … | grep -c '\[error\]'`。
+ * 两个都要看。查法：`./build/tests/kdx_tests --test-suite=gpu … | grep -c '\[error\]'`。
  *
  * 🔴 **两条环境事实，价值高于上面所有读数**：
  *
@@ -248,16 +248,16 @@ module;
 
 export module test_rt_assembly;
 
-import rlstd;
-import rlvk;
-import model_types_generated;   // RGL::ModelVertex = 48B 交错布局的单一真相源（自带 static_assert）
+import kdxstd;
+import kdxvk;
+import model_types_generated;   // Knodax::ModelVertex = 48B 交错布局的单一真相源（自带 static_assert）
 import test_device_primitives;  // gpu::Fixture（只借它选卡、拿 physical device）
 import features;                // getDeviceExtensions（引擎必需扩展清单的唯一声明点）
 import features_generated;      // buildRequestedFeatures / FeatureChain / FeatureChainTail
 import VmaRaii;                 // VmaAllocatorRAII / VmaDescriptorHeap（引擎 heap 封装）
 import shader;                  // makeMappedComputeByBinding（引擎 binding→heap 映射烘焙）
 
-namespace RGL::testing::rtasm {
+namespace Knodax::testing::rtasm {
 
 namespace {
 
@@ -453,8 +453,8 @@ struct GpuRay {
 };
 static_assert(sizeof(GpuRay) == kRayStride, "RayIn 布局漂了（shader 头注释是唯一声明点）");
 
-// ── C API 小工具（AS 相关类型不在 rlvk 导出字典里；引擎先例 = ::vkCmdBlitImage）──
-#define RGL_RT_CHECK(expr)                                                                          \
+// ── C API 小工具（AS 相关类型不在 kdxvk 导出字典里；引擎先例 = ::vkCmdBlitImage）──
+#define KDX_RT_CHECK(expr)                                                                          \
     do {                                                                                             \
         const VkResult _r = static_cast<VkResult>(expr);                                             \
         REQUIRE_MESSAGE(_r == VK_SUCCESS, #expr " → VkResult=" << static_cast<int>(_r));            \
@@ -538,8 +538,8 @@ struct RtDevice {
     std::unique_ptr<vk::raii::Device> raii;
     std::unique_ptr<vk::raii::CommandPool> raiiPool;
     std::unique_ptr<vk::raii::CommandBuffer> raiiCmd;  // 刀 2 用它调 bindResourceHeap/bindShaders
-    std::unique_ptr<RGL::VmaAllocatorRAII> alloc;
-    RGL::VmaDescriptorHeap heap;
+    std::unique_ptr<Knodax::VmaAllocatorRAII> alloc;
+    Knodax::VmaDescriptorHeap heap;
     /// `vkGetPhysicalDeviceDescriptorSizeEXT(AS)` 的实测读数（0 = 入口取不到）。
     /// 🔴 heap 的属性结构里**没有** AS 描述符宽度字段（那是 descriptor **buffer** 的
     /// `accelerationStructureDescriptorSize`），per-type 查询才是权威来源。
@@ -585,7 +585,7 @@ RawBuf RtDevice::makeBuffer(VkDeviceSize bytes, VkBufferUsageFlags usage, bool h
     bi.size = bytes;
     bi.usage = usage;
     bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    RGL_RT_CHECK(::vkCreateBuffer(dev, &bi, nullptr, &b.buf));
+    KDX_RT_CHECK(::vkCreateBuffer(dev, &bi, nullptr, &b.buf));
     VkMemoryRequirements req{};
     ::vkGetBufferMemoryRequirements(dev, b.buf, &req);
     // 🔴 带 eShaderDeviceAddress 用途的 buffer，其**内存分配**必须显式声明要设备地址。
@@ -605,10 +605,10 @@ RawBuf RtDevice::makeBuffer(VkDeviceSize bytes, VkBufferUsageFlags usage, bool h
             ? static_cast<VkMemoryPropertyFlags>(VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
                 | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)
             : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    RGL_RT_CHECK(::vkAllocateMemory(dev, &ai, nullptr, &b.mem));
-    RGL_RT_CHECK(::vkBindBufferMemory(dev, b.buf, b.mem, 0));
+    KDX_RT_CHECK(::vkAllocateMemory(dev, &ai, nullptr, &b.mem));
+    KDX_RT_CHECK(::vkBindBufferMemory(dev, b.buf, b.mem, 0));
     if (hostVisible)
-        RGL_RT_CHECK(::vkMapMemory(dev, b.mem, 0, bytes, 0, &b.mapped));
+        KDX_RT_CHECK(::vkMapMemory(dev, b.mem, 0, bytes, 0, &b.mapped));
     VkBufferDeviceAddressInfo dai{};
     dai.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
     dai.buffer = b.buf;
@@ -622,8 +622,8 @@ void RtDevice::submit(VkCommandBuffer cb) {
     si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     si.commandBufferCount = 1;
     si.pCommandBuffers = &cb;
-    RGL_RT_CHECK(::vkQueueSubmit(queue, 1, &si, nullptr));
-    RGL_RT_CHECK(::vkQueueWaitIdle(queue));
+    KDX_RT_CHECK(::vkQueueSubmit(queue, 1, &si, nullptr));
+    KDX_RT_CHECK(::vkQueueWaitIdle(queue));
 }
 
 /// 缺能力 = **FAIL 不 SKIP**（gpu 套件纪律：静默跳过 = 假绿）
@@ -678,12 +678,12 @@ void initRtDevice(RtDevice& d, const Fixture& fx) {
     //    synchronization2 —— 本文件的 BDA 与 vkCmdPipelineBarrier2 就靠它们）。
     //    本文件只追加 RT 的增量。这样"引擎那堆扩展 + shader object 与 RT 共存"这件事
     //    **就是被测对象本身**（刀 1 文件头曾把它列为不覆盖，现在收回来）。
-    std::vector<const char*> exts = RGL::getDeviceExtensions();
+    std::vector<const char*> exts = Knodax::getDeviceExtensions();
     exts.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
     exts.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
     exts.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
 
-    auto chain = RGL::buildRequestedFeatures();
+    auto chain = Knodax::buildRequestedFeatures();
     VkPhysicalDeviceAccelerationStructureFeaturesKHR asf{};
     asf.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
     asf.accelerationStructure = VK_TRUE;
@@ -692,7 +692,7 @@ void initRtDevice(RtDevice& d, const Fixture& fx) {
     rqf.rayQuery = VK_TRUE;
     asf.pNext = &rqf;
     // 挂在 required 链尾（与 vkdevice 的 optional 条件链接同一手法）
-    chain.get<RGL::FeatureChainTail>().pNext = &asf;
+    chain.get<Knodax::FeatureChainTail>().pNext = &asf;
 
     const float prio = 1.0f;
     const std::array<vk::DeviceQueueCreateInfo, 1> qcis{
@@ -710,13 +710,13 @@ void initRtDevice(RtDevice& d, const Fixture& fx) {
     cpi.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     cpi.queueFamilyIndex = d.family;
     cpi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-    RGL_RT_CHECK(::vkCreateCommandPool(d.dev, &cpi, nullptr, &d.pool));
+    KDX_RT_CHECK(::vkCreateCommandPool(d.dev, &cpi, nullptr, &d.pool));
     VkCommandBufferAllocateInfo cai{};
     cai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
     cai.commandPool = d.pool;
     cai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     cai.commandBufferCount = 1;
-    RGL_RT_CHECK(::vkAllocateCommandBuffers(d.dev, &cai, &d.cmd));
+    KDX_RT_CHECK(::vkAllocateCommandBuffers(d.dev, &cai, &d.cmd));
     ::vkGetDeviceQueue(d.dev, d.family, 0, &d.queue);
     d.rt.load(d.dev);
 
@@ -741,7 +741,7 @@ void initRtDevice(RtDevice& d, const Fixture& fx) {
         d.asDescriptorSize = static_cast<uint64_t>(
             getSize(d.phys, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR));
 
-    d.alloc = std::make_unique<RGL::VmaAllocatorRAII>(
+    d.alloc = std::make_unique<Knodax::VmaAllocatorRAII>(
         *fx.instance(), d.phys, d.dev, fx.apiVersion());
     // heap 参数**照引擎 Resources::createDescriptorHeap 的公式**（本刀要验的正是"引擎那条
     // 公式 + 引擎那个封装"装不装得下 AS 描述符，所以这里刻意不改公式）。
@@ -833,7 +833,7 @@ VkAccelerationStructureKHR createAs(RtDevice& d, VkDeviceSize size,
     ci.size = size;
     ci.type = type;
     VkAccelerationStructureKHR as = VK_NULL_HANDLE;
-    RGL_RT_CHECK(d.rt.createAs(d.dev, &ci, nullptr, &as));
+    KDX_RT_CHECK(d.rt.createAs(d.dev, &ci, nullptr, &as));
     d.createdAs.push_back(as);
     d.asSizes.emplace_back(as, size);
     return as;
@@ -921,10 +921,10 @@ VkAccelerationStructureKHR buildBlas(RtDevice& d, VkDeviceAddress vertexAddr, ui
 
         const VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
         nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
-    RGL_RT_CHECK(::vkBeginCommandBuffer(d.cmd, &beginInfo));
+    KDX_RT_CHECK(::vkBeginCommandBuffer(d.cmd, &beginInfo));
     d.rt.cmdBuild(d.cmd, 1, &bg, &ranges);
     emitBuildBarrier(d.cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
-    RGL_RT_CHECK(::vkEndCommandBuffer(d.cmd));
+    KDX_RT_CHECK(::vkEndCommandBuffer(d.cmd));
     d.submit(d.cmd);
     return as;
 }
@@ -1001,10 +1001,10 @@ VkAccelerationStructureKHR buildTlas(RtDevice& d, VkAccelerationStructureKHR bla
 
         const VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
         nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
-    RGL_RT_CHECK(::vkBeginCommandBuffer(d.cmd, &beginInfo));
+    KDX_RT_CHECK(::vkBeginCommandBuffer(d.cmd, &beginInfo));
     d.rt.cmdBuild(d.cmd, 1, &bg, &ranges);
     emitBuildBarrier(d.cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
-    RGL_RT_CHECK(::vkEndCommandBuffer(d.cmd));
+    KDX_RT_CHECK(::vkEndCommandBuffer(d.cmd));
     d.submit(d.cmd);
     return as;
 }
@@ -1023,7 +1023,7 @@ VkShaderModule makeModule(const RtDevice& d, const std::string& path) {
     mi.codeSize = code.size() * sizeof(uint32_t);
     mi.pCode = code.data();
     VkShaderModule m = VK_NULL_HANDLE;
-    RGL_RT_CHECK(::vkCreateShaderModule(d.dev, &mi, nullptr, &m));
+    KDX_RT_CHECK(::vkCreateShaderModule(d.dev, &mi, nullptr, &m));
     return m;
 }
 
@@ -1082,14 +1082,14 @@ std::vector<GpuHit> runTraceViaHeap(RtDevice& d, VkAccelerationStructureKHR tlas
     writeHeapDesc(d, slotHits, vk::DescriptorType::eStorageBuffer, hitBuf.addr, hitBytes);
 
     // 引擎的映射烘焙：binding → **槽号**（×descriptorSize 的换算在 makeMappedCompute 内）
-    const std::array<std::pair<uint32_t, RGL::HeapSlot>, 3> bindingToSlot{{
-        {0, RGL::HeapSlot{slotTlas}},
-        {1, RGL::HeapSlot{slotRays}},
-        {2, RGL::HeapSlot{slotHits}},
+    const std::array<std::pair<uint32_t, Knodax::HeapSlot>, 3> bindingToSlot{{
+        {0, Knodax::HeapSlot{slotTlas}},
+        {1, Knodax::HeapSlot{slotRays}},
+        {2, Knodax::HeapSlot{slotHits}},
     }};
-    auto shaderObj = RGL::makeMappedComputeByBinding(*d.raii,
-        RGL_TEST_SHADER_DIR "/rt_hit.comp.spv",
-        std::span<const std::pair<uint32_t, RGL::HeapSlot>>(bindingToSlot),
+    auto shaderObj = Knodax::makeMappedComputeByBinding(*d.raii,
+        KDX_TEST_SHADER_DIR "/rt_hit.comp.spv",
+        std::span<const std::pair<uint32_t, Knodax::HeapSlot>>(bindingToSlot),
         d.heap.getDescriptorSize());
 
     const uint32_t rayCount = static_cast<uint32_t>(inRays.size());
@@ -1167,7 +1167,7 @@ std::vector<GpuHit> runTrace(RtDevice& d, VkAccelerationStructureKHR tlas,
     dli.bindingCount = static_cast<uint32_t>(bindings.size());
     dli.pBindings = bindings.data();
     VkDescriptorSetLayout dsLayout = VK_NULL_HANDLE;
-    RGL_RT_CHECK(::vkCreateDescriptorSetLayout(d.dev, &dli, nullptr, &dsLayout));
+    KDX_RT_CHECK(::vkCreateDescriptorSetLayout(d.dev, &dli, nullptr, &dsLayout));
 
     const std::array<VkDescriptorPoolSize, 2> poolSizes{{
         {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1},
@@ -1180,7 +1180,7 @@ std::vector<GpuHit> runTrace(RtDevice& d, VkAccelerationStructureKHR tlas,
     dpi.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
     dpi.pPoolSizes = poolSizes.data();
     VkDescriptorPool pool = VK_NULL_HANDLE;
-    RGL_RT_CHECK(::vkCreateDescriptorPool(d.dev, &dpi, nullptr, &pool));
+    KDX_RT_CHECK(::vkCreateDescriptorPool(d.dev, &dpi, nullptr, &pool));
 
     VkDescriptorSetAllocateInfo dsai{};
 
@@ -1189,7 +1189,7 @@ std::vector<GpuHit> runTrace(RtDevice& d, VkAccelerationStructureKHR tlas,
     dsai.descriptorSetCount = 1;
     dsai.pSetLayouts = &dsLayout;
     VkDescriptorSet set = VK_NULL_HANDLE;
-    RGL_RT_CHECK(::vkAllocateDescriptorSets(d.dev, &dsai, &set));
+    KDX_RT_CHECK(::vkAllocateDescriptorSets(d.dev, &dsai, &set));
 
     const VkDescriptorBufferInfo rayInfo{rayBuf.buf, 0, rayBytes};
     const VkDescriptorBufferInfo hitInfo{hitBuf.buf, 0, hitBytes};
@@ -1223,9 +1223,9 @@ std::vector<GpuHit> runTrace(RtDevice& d, VkAccelerationStructureKHR tlas,
     pli.pushConstantRangeCount = 1;
     pli.pPushConstantRanges = &pcr;
     VkPipelineLayout pipeLayout = VK_NULL_HANDLE;
-    RGL_RT_CHECK(::vkCreatePipelineLayout(d.dev, &pli, nullptr, &pipeLayout));
+    KDX_RT_CHECK(::vkCreatePipelineLayout(d.dev, &pli, nullptr, &pipeLayout));
 
-    VkShaderModule mod = makeModule(d, RGL_TEST_SHADER_DIR "/rt_hit.comp.spv");
+    VkShaderModule mod = makeModule(d, KDX_TEST_SHADER_DIR "/rt_hit.comp.spv");
     VkPipelineShaderStageCreateInfo ssi{};
     ssi.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     ssi.stage = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -1236,12 +1236,12 @@ std::vector<GpuHit> runTrace(RtDevice& d, VkAccelerationStructureKHR tlas,
     cpi.stage = ssi;
     cpi.layout = pipeLayout;
     VkPipeline pipe = VK_NULL_HANDLE;
-    RGL_RT_CHECK(::vkCreateComputePipelines(d.dev, VK_NULL_HANDLE, 1, &cpi, nullptr, &pipe));
+    KDX_RT_CHECK(::vkCreateComputePipelines(d.dev, VK_NULL_HANDLE, 1, &cpi, nullptr, &pipe));
 
     const uint32_t rayCount = static_cast<uint32_t>(inRays.size());
         const VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
         nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
-    RGL_RT_CHECK(::vkBeginCommandBuffer(d.cmd, &beginInfo));
+    KDX_RT_CHECK(::vkBeginCommandBuffer(d.cmd, &beginInfo));
     ::vkCmdBindPipeline(d.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
     ::vkCmdBindDescriptorSets(
         d.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeLayout, 0, 1, &set, 0, nullptr);
@@ -1260,7 +1260,7 @@ std::vector<GpuHit> runTrace(RtDevice& d, VkAccelerationStructureKHR tlas,
     dep.memoryBarrierCount = 1;
     dep.pMemoryBarriers = &toHost;
     ::vkCmdPipelineBarrier2(d.cmd, &dep);
-    RGL_RT_CHECK(::vkEndCommandBuffer(d.cmd));
+    KDX_RT_CHECK(::vkEndCommandBuffer(d.cmd));
     d.submit(d.cmd);
 
     std::vector<GpuHit> out(rayCount);
@@ -1880,4 +1880,4 @@ TEST_CASE("rt_asm TC8：退化三角形（Q7）——零面积输入会不会被
 
 }  // TEST_SUITE("gpu")
 
-}  // namespace RGL::testing::rtasm
+}  // namespace Knodax::testing::rtasm

@@ -35,7 +35,7 @@
 #include "readback.h"      // ReadbackLayer（附件的唯一解析口 = `parseReadbackLayer`）
 #include "regions_pose.h"  // RegionPose
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 相对路径按工程根展开（`--out` / `--labels` / `--arm` 的口径；绝对路径原样用）。
 /// 口径的**唯一实现** = `engine.cpp::pathUnderProjectRoot`（与 `main.cpp::configDirOrRoot` 同一份，
@@ -210,4 +210,4 @@ struct AttachmentPlan {
 [[nodiscard]] AttachmentPlan planCaptureAttachments(const std::vector<std::string>& tierNames,
     const std::vector<std::string>& extras, const std::vector<GraphAttachmentInfo>& graph);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -29,7 +29,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 // ───────────────────────────── 格式化 ─────────────────────────────
 
@@ -309,4 +309,4 @@ void printAoScanline(const cv::Mat& ao)
         bestRow, lo, loX, prof.c_str());
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

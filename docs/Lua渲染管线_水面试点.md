@@ -288,7 +288,7 @@ v0 先做**全屏/屏幕空间风格水**，不依赖新的场景几何；目标
 ## 3. 参数块（反射驱动）
 
 v0 把 `WaterParamsBlock` 作为 **scene data 尾区的子区**（binding 53，接在关节调色板区之后，既有区偏移不动），
-由 `scene.slang` 声明、water compute 着色器 import 后读取；CPU 侧 `WaterTuning` 住 `rlbase`，
+由 `scene.slang` 声明、water compute 着色器 import 后读取；CPU 侧 `WaterTuning` 住 `kdxbase`，
 `renderListSystem` 每帧一次写入 `FrameDrawList.sceneData`，复用现有 staging 上传通道。
 独立 UBO 是后续可选；v0 不新增 buffer/槽/上传点。
 
@@ -323,21 +323,21 @@ v0 把 `WaterParamsBlock` 作为 **scene data 尾区的子区**（binding 53，�
 - pass：**compute**（`RgPassKind::compute`），state = `"water"`，`compute.workgroup = {8,8,1}`，
   `compute.sizeFrom = "water_out"`，输出 `water_out` 的 `storageImageWrite`，输入
   **tonemap 当前色输入**（链头产物；P1-E1 起不再固定 `scene_hdr`）+ `depth` 的 `sampleRead`。
-  节点体 = `ComputePassBody`（rlframe），按 `ComputeRegistry` 注册；图只发 barrier/布局，不代发 dispatch。
+  节点体 = `ComputePassBody`（kdxframe），按 `ComputeRegistry` 注册；图只发 barrier/布局，不代发 dispatch。
 - 如果 water 需要多 pass（法线/反射/合成），再拆 plan 里的 op，不要一开始造第二套图。
 
 ## 5. 编辑器（W3 写侧，2026-12-14 完成）
 
-- ImGui `RGL Debug` 窗口新增「水面」页：10 个标量滑杆 + 4 个颜色 + 运行期 pass 开关；
-  代码在 `rgl/frame/param_pages_impl.cppm` 的 `buildWaterPage`，控件元数据住
-  `rgl/param_semantics.json`（`just reflect` 生成）。
+- ImGui `Knodax Debug` 窗口新增「水面」页：10 个标量滑杆 + 4 个颜色 + 运行期 pass 开关；
+  代码在 `kdx/frame/param_pages_impl.cppm` 的 `buildWaterPage`，控件元数据住
+  `kdx/param_semantics.json`（`just reflect` 生成）。
 - 标量走 `applyHotParam`（与水图状态同一张映射表），颜色直接写 `WaterTuning`；
   开关走 `RgGraphEditorService::submitState` 整份状态提交（帧边界生效），提交前把面板
   当前标量同步回 state，避免一次开关把刚调的参数打回启动值。
 - `WaterTuning::enabled` 仍是创建期门：门关时页面只调参数、不给开关；要彻底移除
   water_out / 节点体 / tonemap 变体得改 `runtime.lua` 后重启。
 - v0 波纹时间恒 0，`waveSpeed` 滑杆要等 W4 接确定性帧号才有可见效果（面板已就地提示）。
-- 不新增 wx/app 侧面板，不改 `rgl/app`；债-226 的编辑器重构仍未启动。
+- 不新增 wx/app 侧面板，不改 `kdx/app`；债-226 的编辑器重构仍未启动。
 - 验证：`just wx-editor <config-dir>` 打开新村庄
   `/home/robin/program/goldensun_assets/village_fantasy/preview_config`，Tab 栏可见
   「水面」；`just shot --config-base ...` 水档 errors=0。
@@ -369,8 +369,8 @@ v0 把 `WaterParamsBlock` 作为 **scene data 尾区的子区**（binding 53，�
 2. 水位 v0 = `RuntimeConfig.water.level` 常量；编辑器「水面」页可直接改它，场景拾取仍未接。
 3. 色彩空间 = tonemap 前的线性 HDR；`water_out` 与 `scene_hdr`/`taa_out` 同域。
 4. 参数块 = scene data 尾区子区（binding 53），不新增 push 大块、不新增独立 UBO。
-5. 节点体住 `rlframe`（`ComputePassBody`）；plan 住 `rlscene`；参数/`WaterTuning` 住 `rlbase`；
-   生成物住 `rgl/generated`。
+5. 节点体住 `kdxframe`（`ComputePassBody`）；plan 住 `kdxscene`；参数/`WaterTuning` 住 `kdxbase`；
+   生成物住 `kdx/generated`。
 6. v0 默认关，只有水档显式开；出厂图与现有截图锚逐位不变。
 
 仍开放（实现中量）：
@@ -389,14 +389,14 @@ v0 把 `WaterParamsBlock` 作为 **scene data 尾区的子区**（binding 53，�
 ## 9. 实现状态（2026-12-09）
 
 - **W0 完成（C++/配置侧）**：`WaterParamsBlock`（scene data 尾区 binding 53）+ `WaterTuning`
-  （rlbase）+ `fillWaterParams` + `readWaterBlock`；配置档 `water` 块已接。**Lua `---@meta`
+  （kdxbase）+ `fillWaterParams` + `readWaterBlock`；配置档 `water` 块已接。**Lua `---@meta`
   stub / typed setter 未做**——编辑器面板走 C++ ImGui（直写 `WaterTuning`），不需要 Lua 侧
   消费者；按「不造装饰性产物」继续搁置。
 - **W1 完成**：`water.comp.slang` + `water_params.slang` + `WaterPass`（ComputePassBody）+
   `water` state / `ComputeRegistry` 注册 + `ensureWaterOutSlot`；门关 = 不注册 body、不领 RT。
 - **W2 完成（Lua plan，W2b）**：`planWater` + catalog `water` 实现 + `water_out` /
   `tonemap_water` 变体 + 程序化场景 `qa/configs/water_proc`；生产 plan =
-  `rgl/data/plans/water_plan.lua`（`LuaPlanProvider`），C++ `planWater` 只保留为测试 oracle。
+  `kdx/data/plans/water_plan.lua`（`LuaPlanProvider`），C++ `planWater` 只保留为测试 oracle。
   Lua 版与 C++ 版落图摘要逐位相同，水档截图 PNG 哈希也相同（`fb144db9…`）。
 - **S1 完成**：Lua 显式 typed builder（`lua_graph_plan`）+ `plan_active_feature` /
   `plan_patch_depth_store` 两个生产所需查询/op；`RgFeaturePlanFn` 改为 `std::function`，
@@ -412,7 +412,7 @@ v0 把 `WaterParamsBlock` 作为 **scene data 尾区的子区**（binding 53，�
   与 `builtinIntent` 的种值共用 `kWaterParamFields` 一张表；Lua `GraphPlan` 新增
   `param_number/bool/text` 读 `RgPlanInput::params`，水面 plan 用它们拒绝
   `foamStrength > 0 而 foamDepth <= 0` / `absorptionDistance <= 0` 这类 shader 会静默
-  吞掉的配置。**写侧完成（2026-12-14）**：`RGL Debug` 的「水面」页（10 标量 + 4 颜色 +
+  吞掉的配置。**写侧完成（2026-12-14）**：`Knodax Debug` 的「水面」页（10 标量 + 4 颜色 +
   pass 开关）；标量经 `applyHotParam` 下一帧生效，开关走 `submitState` 整份状态提交、
   帧边界生效；不新增 wx/app 面板。
 - **村庄接入（2026-12-14）**：`goldensun_assets/village_fantasy` 的地形 glb 删掉占位水面
@@ -422,7 +422,7 @@ v0 把 `WaterParamsBlock` 作为 **scene data 尾区的子区**（binding 53，�
   验证：水档 `just shot` errors=0，河床/桥/岸边泡沫都由 pass 出；编辑器「水面」页可见。
 - **读数（2026-12-10，W2b-2 收尾）**：`just gates` 六步全绿；`just test` 1854 例 /
   0 失败（断言数随可选资产档浮动，别把某一轮的数当常量）；`just checks --strict`
-  0 警告；水档截图 `build/rgl/screenshots/water_lua_obj3.png`，PNG 哈希 `fb144db9…`
+  0 警告；水档截图 `build/kdx/screenshots/water_lua_obj3.png`，PNG 哈希 `fb144db9…`
   与锚逐字节相同（PASS errors=0）；默认档 `just shot` PASS（水默认关，图里没有 water pass）。
 - **读数（2026-12-14，W3 写侧 + 村庄接入）**：`just gates` 六步全绿；`just test` 1884 例 /
   367756 断言 / 0 失败；新村庄 preview_config 水档 `just shot` PASS errors=0，
@@ -443,7 +443,7 @@ v0 把 `WaterParamsBlock` 作为 **scene data 尾区的子区**（binding 53，�
   - **相机水下**：正式定义——低于水位且在掩码内 = 全屏水下过滤（逐像素路径长度
     `|P−eye|` 的吸收 + 深水色内散射，不再拿吸收距离当常数距离）；低于水位但在掩码外 =
     **恒等透传**（实测与 `water.enabled=false` 逐位相同）。从水下看水面的表面不做。
-  - 读数（`build/rgl/screenshots/p1e2/final/`，AMD 8060S / RADV）：掩码开/关同配置差分
+  - 读数（`build/kdx/screenshots/p1e2/final/`，AMD 8060S / RADV）：掩码开/关同配置差分
     **11877 px = 1.29%**（11120 变亮 = 岛缘亮蓝圈被去掉，18 个连通域全部贴岛缘）；水面
     开/关差分 overview **21524 px = 2.34%**（主体在溪流/池塘区域）· bridge_river
     **70915 px = 7.70%**；折射 0 vs 默认 **40776 px = 4.42%**（max |Δ| 0.448）；水下过滤

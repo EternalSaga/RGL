@@ -2,7 +2,7 @@
 //
 // 用途与对账口径与 `tools/play_script_api.hpp` 逐字同构，只换了一份 API：
 // 语义来源（脚本名 / arity / 返回值 / 可失败 / 所有权 / has_context）一律取运行时契约清单
-// （`EntityScriptHost::ffiContractJson()`，注册表 = rgl/game/mesh_editor/entity_script_impl.cppm
+// （`EntityScriptHost::ffiContractJson()`，注册表 = kdx/game/mesh_editor/entity_script_impl.cppm
 // 的 `registerFfi`，是唯一真相源）；C++ 函数指针类型里没有参数名，所以**参数名只能从本文件
 // 的 AST 来**（`third_party/lua_cpp/tools/ffi/sig_dump` + `apigen.py`）。
 //
@@ -21,7 +21,7 @@
 #include <cstdint>
 #include <string_view>
 
-namespace RGL::entity_script_api {
+namespace Knodax::entity_script_api {
 
 /// 宿主上下文（真实类型 `EntityScriptContext`，只活在宿主侧；脚本签名里看不到它）。
 struct EntityScriptContext;
@@ -117,4 +117,4 @@ void request_portal(EntityScriptContext& ctx, std::int64_t portal_id);
 /// @return 无
 void log(std::string_view msg);
 
-}  // namespace RGL::entity_script_api
+}  // namespace Knodax::entity_script_api

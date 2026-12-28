@@ -10,7 +10,7 @@
 #include <stdexcept>
 #include <vector>
 
-namespace RGL::meshpack {
+namespace Knodax::meshpack {
 
 namespace {
 
@@ -106,4 +106,4 @@ void writeAsset(const std::string& path, const PackedAsset& a)
     if (written != buf.size() || err != 0) throw std::runtime_error("写输出失败: " + path);
 }
 
-}  // namespace RGL::meshpack
+}  // namespace Knodax::meshpack

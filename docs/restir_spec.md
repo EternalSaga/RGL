@@ -361,6 +361,13 @@ roughness 相对差 ≤ 0.5                                // 相对差的定义
 
 *"射线打不到 = 可见"* 这一条只对**阴影/可见性**射线成立，对初始候选射线不成立。
 
+本仓 DI 可见性射线的实现口径（2026-12-27，`rtgi_di_initial` 与 `rtgi_di_final` 共用
+`rtgi_di_visibility.slang`）：灯具实例（`Light::ownerSlot` 命中的槽）在 TLAS 里标
+`instanceMask = 0x02`（bit1），普通实例默认 `0xFD`；射线需要跳过自身灯具时用 mask `0xFD`
+（硬件遍历层直接跳过灯具实例），不跳过时用 `0xFF`（全部实例）。射线 flags =
+`RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH`，单步 `Proceed()` 首个命中
+即终止。
+
 ---
 
 ## 3. GI 算法规格
@@ -1051,11 +1058,14 @@ O = max( BRDF·cos · sample.value · visibility.x · weightSum , 0 )
 写直出 = (O, 1)；写回 = reservoir 原样（下一帧历史）
 ```
 
-> 本仓扩展（2026-12-20）：`final` 在写直出前做**同表面重投影 EMA**（历史 `rtgi_di_out_hist`，
-> α=0.05；表面匹配 = 世界法向点积下限 0.9 + 视深相对差常量 0.01，即
-> `|Δ| ≤ 0.01·(prev+cur)`；不匹配/出画/首帧回退当前帧；天空仍写 (0,0)）⟹ `rtgi_di_out`
-> 是累积后的出射 radiance，不再是单帧 `O`。直出 EMA 是渲染工程项，不改变 reservoir 的
-> 论文口径。见 `docs/restir_di_plan.md` Stage 5b。
+> 本仓扩展（2026-12-20 落地，2026-12-27 改为真均值爬坡）：`final` 在写直出前做**同表面重投影
+> 真均值累积**（历史 `rtgi_di_out_hist`，`.a` 存已累积历史长度；每帧
+> `newLen = min(hw·hist.a + 1, 256.0)`、`alpha = 1/newLen`，上限 256 帧；旧的固定 `α=0.05`
+> 已删除——首帧噪声衰减慢且稳态残留方差，见 `docs/restir_di_plan.md` Stage 5b）。表面匹配 =
+> 世界法向点积下限 0.9 + 视深相对差常量 0.01，即 `|Δ| ≤ 0.01·(prev+cur)`；不匹配/出画/首帧/
+> 灯身份 hash 变回退当前帧；天空 `.a = 0`；历史 4 点双线性同时加权 rgb 与 `.a`；`historyWeight`
+> 缩放上一帧长度 `effPrevLen = hist.a·hw`。⟹ `rtgi_di_out` 是累积后的出射 radiance，不再是
+> 单帧 `O`。直出累积是渲染工程项，不改变 reservoir 的论文口径。
 
 - `O` 里 `weightSum` 已经是 finalized 逆密度，**不再除** `targetPdf·M`（那一刀在 initial）。
 - 只取 `visibility.x`：delta 灯的三个通道恒等（本仓）；面光/带 shaped 的灯要按三通道分别乘。
@@ -1160,11 +1170,11 @@ spatial 的 `neighborCount` / `neighborRadius` / 两枚阈值 / `biasCorrectionM
 **Jacobian 两条失配轴的四个上界**（本仓自定的处置参数，几何含义逐条见 §3.2；§9 第 33 行记着
 它替换掉了什么）。
 
-- **数值从哪来**：除 `rtgi.restir_candidates`（K，扫过，见 `docs/restir_cleanroom_plan.md` §11.4）
+- **数值从哪来**：除 `rtgi.restir_candidates`（K，扫过，见 `git:docs/restir_cleanroom_plan.md` §11.4）
   外，本组数值**沿用参考默认档，未经本仓独立测量**；改它们要先有一轮本仓自己的判据
-  （`docs/restir_cleanroom_plan.md` §10.5）。
+  （`git:docs/restir_cleanroom_plan.md` §10.5）。
 - **参数名**：§5 两张表里的名字是**规格名**，代码侧的具名常量与 push 字段名以生成物为准
-  （`rgl/generated/compute_push_types_generated.cppm`）——两套名字**允许不同**（例：规格写
+  （`kdx/generated/compute_push_types_generated.cppm`）——两套名字**允许不同**（例：规格写
   `maxHistoryLength`，GI 的 push 字段叫 `historyWindow`），对账按**值**不按名
   （`tools/checks/restir_spec_checks.py` 判据 3 就是这个口径）。本轮改名的只有 spatial 的两枚
   （2026-11-14：`numSamples` → `neighborCount`、`samplingRadius` → `neighborRadius`，两条链的
@@ -1331,12 +1341,12 @@ spatial 的 `neighborCount` / `neighborRadius` / 两枚阈值 / `biasCorrectionM
 | 25 | DI `rtgi_di_out` 的消费者 | 直接参与最终着色（与 GI 的初始样本合一） | **已接一半（2026-11-21）**：deferred `light` pass 的 binding 57 直接加它（点光源出射 radiance；方向光仍走 `shadeLights`，点光由 `fillLightData(pointLightsViaDi=true)` 从前向数组移进 DI 数组）。与 GI 初始样本的合一仍**未接** | **部分接回** —— 剩余半边仍是 scope cut，何时接回：§9 第 1 行（DI 次级面 → GI 初始样本） | `render_graph_feature_compiler_plans_rtgi.cppm`（`planRtgiDi`）、`light.frag.slang`、`render_list_impl.cppm` |
 | 26 | DI disocclusion boost + `discountNaiveSamples` | 规格不写（公开论文没有）；参考实现在画质问题之后补的两条启发式（`M < targetHistoryLength` 时提高邻居数；`M ≤ 2` 的邻居跳过） | **已删除（2026-11-13）**：邻居只按表面/材质/有效性筛选，邻居数恒 = `numSamples`；三枚 push 字段与 `NAIVE_SAMPLING_M_THRESHOLD` 一并移除 | **多余机制（已删）** —— 论文口径。要接回必须先有本仓自己证明"它治的是真问题"的画质读数 + 一条能红的判据 | `rtgi_di_spatial.comp.slang` |
 | 27 | GI 深度判据的"期望上一帧视深" | `currentLinearDepth + motion.z` | 当前世界点经上一帧矩阵投出的 `.w`（同测度） | 等价（本仓没有 motion 向量） | `restir_temporal.comp.slang::reprojectToHalf` |
-| 28 | GI 时域候选图案与扫描结构 | 8 项 3×3 环表 + 起点环形轮转 + 固定 6 次扫描（`i == 5` 切 fallback 语义），半径 1 | **已换成自研构造（2026-11-13）**：低差异圆盘（面积分层半径 + 黄金角推进）5 条候选、半径 2、**由近及远**、首条命中即停；图案住在 shader 里的小函数，无 buffer、无新绑定、push 结构不变 | **本仓自定**（图案与扫描次序都是工程选择，不是事实；§3.2.1 / §3.2.2 给了选型读数）。何时再动：扫参轮（`docs/restir_cleanroom_plan.md` §10.5） | `restir_temporal.comp.slang::temporalDiscOffset`、`gatherHistory`；反向锚点 = `tests/test_restir_gi.cppm`（旧图案与旧扫描形状回来了就红） |
+| 28 | GI 时域候选图案与扫描结构 | 8 项 3×3 环表 + 起点环形轮转 + 固定 6 次扫描（`i == 5` 切 fallback 语义），半径 1 | **已换成自研构造（2026-11-13）**：低差异圆盘（面积分层半径 + 黄金角推进）5 条候选、半径 2、**由近及远**、首条命中即停；图案住在 shader 里的小函数，无 buffer、无新绑定、push 结构不变 | **本仓自定**（图案与扫描次序都是工程选择，不是事实；§3.2.1 / §3.2.2 给了选型读数）。何时再动：扫参轮（`git:docs/restir_cleanroom_plan.md` §10.5） | `restir_temporal.comp.slang::temporalDiscOffset`、`gatherHistory`；反向锚点 = `tests/test_restir_gi.cppm`（旧图案与旧扫描形状回来了就红） |
 | 29 | DI 时域候选搜索 | **论文口径 = 单像素重投影**（§4.2）；参考实现另有工程增强：9 邻域抖动搜索（首条匹配就停）+ `i==0` 的 permutation sampling（`JenkinsHash(frameIndex)` 作种子） | 单像素重投影：`prevPos` 是唯一候选，表面匹配不过就原样写 `cur`；不做邻域搜索、不做置换采样（`jenkinsHash` 与 `diApplyPermutationSampling` 均已删除；push 里 `enablePermutationSampling` 字段也曾为布局稳定留着，2026-11-14 一并删除 ⟹ `RtgiDiTemporalPush` 24B → 20B） | **scope cut** —— 参考特有的增强，论文没有。何时接回：需要更强的解遮挡处理时（邻域搜索提高历史命中率，代价是跨面样本带来的额外偏差） | `rtgi_di_temporal.comp.slang`、`rtgi_di_reservoir.slang`、`rtgi_hemi.slang` |
 | 30 | 沸腾过滤（boiling filter） | 规格不写（**公开论文没有这条机制**）；参考实现在画质问题之后补的 firefly 抑制：temporal 合并之后按"组内非零权重平均 × `10/clamp(strength,1e-6,1)−9`"（默认 `strength = 0.2` ⟹ 41 倍）清空高权重 reservoir，GI 权重 = `lum(radiance)·weightSum`、DI 权重 = `weightSum` | **已删除（2026-11-13）**：两个 temporal pass 的 `groupshared` 归约、两条 barrier、清空处置、push 两格与配置两键（`rtgi.boiling_filter` / `rtgi.boiling_filter_strength`）全部移除；判据函数（`restirGiShouldBoil` / `restirGiBoilingWeight` / `diReservoirShouldBoil` / `diReservoirBoilingWeight`）一并删除。push 尺寸：`RestirTemporalPush` 40B → 32B、`RtgiDiTemporalPush` 32B → 24B | **scope cut**（多余机制，已删）—— 论文口径。何时接回：**出现 firefly 且自研方案有读数时**（先有本仓自己的画质结论 + 一条能红的判据，不要按参考实现的阈值形状抄回来） | `restir_gi.slang`、`rtgi_di_reservoir.slang`、`restir_temporal.comp.slang`、`rtgi_di_temporal.comp.slang`；反向锚点 = `tests/test_restir_gi.cppm` |
-| 31 | DI 可见性复用 + `age` 的可见性年龄语义 | **论文口径：reservoir 只有 `(灯, uv, 权重, M)`；final 每帧对选中样本追一根可见性射线，没有任何复用窗口。** 参考实现另存可见性三通道（6/8 位量化）+ 屏幕距离 + "可见性几帧前生成"的年龄，final 先按 `age ∈ (0,4] && \|spatialDistance\| < 16` 复用、命中不追 | **已删除（2026-11-13）**：reservoir 字段回到 `lightIndex / sampleUV / weightSum / M / targetPdf / age`（`res1 = (M, age, 0, 0)`）；`diReservoirStoreVisibility` / `diReservoirReuseVisibility`、可见性量化常量、spatial 的 `spatialDistance +=`、final 的复用分支与 `enableVisibilityShortcut`（含配置键 `rtgi.di_visibility_shortcut`）全部移除；`age` 改为**样本年龄**（initial 0、temporal +1），并新增本仓自定的 `kMaxSampleAge = 32` 上限。 遮挡的处置**不**补回任何可见性字段：initial 选中灯被遮挡时只"保 `M`、清样本"（§4.1），reservoir 里仍然没有"这条样本看不看得见"这一格，final 照旧每帧一根 | **scope cut**（多余机制，已删）—— 论文口径。何时接回：**可见性复用重新实现且自带偏置说明时**（先有一次能红的画质读数；只加参数/阈值不算接回） | `rtgi_di_reservoir.slang`、`rtgi_di_initial.comp.slang`、`rtgi_di_temporal.comp.slang`、`rtgi_di_spatial.comp.slang`、`rtgi_di_final.comp.slang`、`rgl/frame/rtgi_di*.cppm`、`rgl/base/runtime_config*.cppm`；反向锚点 = `tests/test_restir_gi.cppm` / `tests/test_restir_gi_algebra.cppm` |
-| 32 | GI spatial 的邻居选取 | 从预生成的低差异圆盘表里**连续取 N 项**，表项的二维值直接当偏移（起点每帧每像素随机；一批之内的方向差**没有任何保证**——实测连续 8 项的一批内最小方向差中位只有 7.7°） | **已换成本仓设计（2026-11-13）**：半径侧照旧吃同一张表（`r_i = \|table[(startIdx+i)&8191]\|`，每个邻居的边际分布逐位不变），方向侧换成**扇区分层**——整圈按 `numSamples` 等分、第 i 个邻居只在第 i 个扇区的**中间一半**里抖、整张扇形再被每帧每像素的相位旋转 ⟹ 方向差的硬下界 = 180°/`numSamples`。另加一条判点：**截断后落回本像素的邻居不算邻居**（表里 13/8192 项如此，否则同一条 reservoir 被 `Combine` 两次、`M` 双计）。不做提前停、不按由近及远排（理由 → §3.3） | **本仓自定**（选取规则是工程选择而不是事实；§2.7 / §3.3 已同步成本仓口径） | `restir_spatial.comp.slang::makeSpatialBatch` / `neighborPixel`；判据 = `tests/test_restir_gi.cppm` 的「spatial 邻居选取」用例 + 「restir gi 源树契约」②a′ 那组；读数 → `docs/restir_cleanroom_plan.md` §10.11 |
-| 33 | Jacobian 的丢弃 / 钳制策略 | 只对**合成值**判一次界：`J > 10` 或 `J < 1/10` ⟹ 丢弃，否则把 `J` 钳到 `[1/3, 3]`。一个数同时代表"样本离两个接收面远近差多少"与"两个接收面看它的角度差多少" | **已换成本仓设计（2026-11-13）**：先拆成两条失配轴——**距离轴** `F_d = d²_old/d²_new`、**朝向轴** `F_c = cos_new/cos_old`——**各自** `[1/9, 9]` 丢弃、**各自** `[1/3, 3]` 钳制，再把钳过的两轴相乘（合成使用范围 `J ∈ [1/9, 9]`）。退化答案改成**两侧各自 `cos > 0`** 的显式朝向判点：⚠ 这**不改判决**（旧写法 `saturate` 把背对压成 0 ⟹ 分母 ≤ 0 命中同一条退化分支，也是丢），改的是**理由的形态**——"两侧都看得见样本"本来就是复用的前提，藏在一次 clamp 里就看不出它是判点，而一旦有人把它"简化"成只判一个符号，两个负号相消就会让背面两侧给出一个落在带内的正数比值；退化仍给 0，而 0 落在两条带之外 ⟹ 必然被丢。带口判式写成"两个方向都成立"，NaN 结构上进不去（旧写法要靠上游 `isfinite` 兜） | **本仓自定**（乘积把两种性质不同的失配读成同一个数：距离差 3 倍 = 大概率不是同一块表面 ⟹ 该丢；朝向差 3 倍 = 掠射，常常完全合法 ⟹ 该留、至多钳。分开定界才各自有数、各自能归因。四条界各自的几何 → §3.2 那张表 + §5.2 四行。代价说清：合成值的使用范围由 `[1/3, 3]` 放宽到 `[1/9, 9]`） | `restir_gi.slang::restirGiJacobian` / `restirGiKeepJacobian` / `restirGiWithinFactorBand` 与四枚 `kJacobian*` 常量；判据 = `tests/test_restir_gi_algebra.cppm` op13（10 档真模块对拍，含三档"与乘积口径判决/数值不同"、一档"两轴都带内 ⟹ 不钳"、与"两侧都在背面"档）+ `tests/test_restir_gi.cppm` 的同名 CPU 镜像与源树锚点；读数 → `docs/restir_cleanroom_plan.md` §10.12 |
+| 31 | DI 可见性复用 + `age` 的可见性年龄语义 | **论文口径：reservoir 只有 `(灯, uv, 权重, M)`；final 每帧对选中样本追一根可见性射线，没有任何复用窗口。** 参考实现另存可见性三通道（6/8 位量化）+ 屏幕距离 + "可见性几帧前生成"的年龄，final 先按 `age ∈ (0,4] && \|spatialDistance\| < 16` 复用、命中不追 | **已删除（2026-11-13）**：reservoir 字段回到 `lightIndex / sampleUV / weightSum / M / targetPdf / age`（`res1 = (M, age, 0, 0)`）；`diReservoirStoreVisibility` / `diReservoirReuseVisibility`、可见性量化常量、spatial 的 `spatialDistance +=`、final 的复用分支与 `enableVisibilityShortcut`（含配置键 `rtgi.di_visibility_shortcut`）全部移除；`age` 改为**样本年龄**（initial 0、temporal +1），并新增本仓自定的 `kMaxSampleAge = 32` 上限。 遮挡的处置**不**补回任何可见性字段：initial 选中灯被遮挡时只"保 `M`、清样本"（§4.1），reservoir 里仍然没有"这条样本看不看得见"这一格，final 照旧每帧一根 | **scope cut**（多余机制，已删）—— 论文口径。何时接回：**可见性复用重新实现且自带偏置说明时**（先有一次能红的画质读数；只加参数/阈值不算接回） | `rtgi_di_reservoir.slang`、`rtgi_di_initial.comp.slang`、`rtgi_di_temporal.comp.slang`、`rtgi_di_spatial.comp.slang`、`rtgi_di_final.comp.slang`、`kdx/frame/rtgi_di*.cppm`、`kdx/base/runtime_config*.cppm`；反向锚点 = `tests/test_restir_gi.cppm` / `tests/test_restir_gi_algebra.cppm` |
+| 32 | GI spatial 的邻居选取 | 从预生成的低差异圆盘表里**连续取 N 项**，表项的二维值直接当偏移（起点每帧每像素随机；一批之内的方向差**没有任何保证**——实测连续 8 项的一批内最小方向差中位只有 7.7°） | **已换成本仓设计（2026-11-13）**：半径侧照旧吃同一张表（`r_i = \|table[(startIdx+i)&8191]\|`，每个邻居的边际分布逐位不变），方向侧换成**扇区分层**——整圈按 `numSamples` 等分、第 i 个邻居只在第 i 个扇区的**中间一半**里抖、整张扇形再被每帧每像素的相位旋转 ⟹ 方向差的硬下界 = 180°/`numSamples`。另加一条判点：**截断后落回本像素的邻居不算邻居**（表里 13/8192 项如此，否则同一条 reservoir 被 `Combine` 两次、`M` 双计）。不做提前停、不按由近及远排（理由 → §3.3） | **本仓自定**（选取规则是工程选择而不是事实；§2.7 / §3.3 已同步成本仓口径） | `restir_spatial.comp.slang::makeSpatialBatch` / `neighborPixel`；判据 = `tests/test_restir_gi.cppm` 的「spatial 邻居选取」用例 + 「restir gi 源树契约」②a′ 那组；读数 → `git:docs/restir_cleanroom_plan.md` §10.11 |
+| 33 | Jacobian 的丢弃 / 钳制策略 | 只对**合成值**判一次界：`J > 10` 或 `J < 1/10` ⟹ 丢弃，否则把 `J` 钳到 `[1/3, 3]`。一个数同时代表"样本离两个接收面远近差多少"与"两个接收面看它的角度差多少" | **已换成本仓设计（2026-11-13）**：先拆成两条失配轴——**距离轴** `F_d = d²_old/d²_new`、**朝向轴** `F_c = cos_new/cos_old`——**各自** `[1/9, 9]` 丢弃、**各自** `[1/3, 3]` 钳制，再把钳过的两轴相乘（合成使用范围 `J ∈ [1/9, 9]`）。退化答案改成**两侧各自 `cos > 0`** 的显式朝向判点：⚠ 这**不改判决**（旧写法 `saturate` 把背对压成 0 ⟹ 分母 ≤ 0 命中同一条退化分支，也是丢），改的是**理由的形态**——"两侧都看得见样本"本来就是复用的前提，藏在一次 clamp 里就看不出它是判点，而一旦有人把它"简化"成只判一个符号，两个负号相消就会让背面两侧给出一个落在带内的正数比值；退化仍给 0，而 0 落在两条带之外 ⟹ 必然被丢。带口判式写成"两个方向都成立"，NaN 结构上进不去（旧写法要靠上游 `isfinite` 兜） | **本仓自定**（乘积把两种性质不同的失配读成同一个数：距离差 3 倍 = 大概率不是同一块表面 ⟹ 该丢；朝向差 3 倍 = 掠射，常常完全合法 ⟹ 该留、至多钳。分开定界才各自有数、各自能归因。四条界各自的几何 → §3.2 那张表 + §5.2 四行。代价说清：合成值的使用范围由 `[1/3, 3]` 放宽到 `[1/9, 9]`） | `restir_gi.slang::restirGiJacobian` / `restirGiKeepJacobian` / `restirGiWithinFactorBand` 与四枚 `kJacobian*` 常量；判据 = `tests/test_restir_gi_algebra.cppm` op13（10 档真模块对拍，含三档"与乘积口径判决/数值不同"、一档"两轴都带内 ⟹ 不钳"、与"两侧都在背面"档）+ `tests/test_restir_gi.cppm` 的同名 CPU 镜像与源树锚点；读数 → `git:docs/restir_cleanroom_plan.md` §10.12 |
 | 34 | delta 灯 target 的 `/ solidAnglePdf` 分母 | 规格 §1.1 把 DI 的 target 写成 `luminance(BRDF·cos·sample) / solidAnglePdf`（§4.1 的 `MISBlend` 收尾同样除 `lightSolidAnglePdf`）；而 §2.6 已把 delta 灯（点光 / 方向光）的 `solidAnglePdf` 钉成 **1** | 本仓只送 delta 灯：三条构造路径（`diSamplePointLight` / `diSampleDirectionalLight` / initial 里的 `selectedSample`）都把 `solidAnglePdf` 写成 `1.0`，`diLightTargetPdf` 因此**不除**这个分母——该字段在算术里一次都不读（`x / 1.0` 与 `x` 逐位等价） | **等价**（分母按 §2.6 恒为 1，所以"不写那次除法"不是偏离）。⚠ 接**面光**（`solidAnglePdf` 由灯面立体角给）时必须恢复 `/ max(solidAnglePdf, 1e-8)`；恢复点写在 `diLightTargetPdf` 的头注释里，字段本身就是那条锚 | `rtgi_di_light.slang::diLightTargetPdf`、`rtgi_di_initial.comp.slang` |
 | 35 | 两条链的选中判据（比较符） | 规格 §1.2：`u · (W + w_i) < w_i` 用**严格小于**，两条链同一条规定 ⟹ 边界相等**不换**样本（零权重候选既不进累加器、也不把已选中的样本换掉；唯一可达的并列点是 `w_i = 0 ∧ u = 0`） | GI 的 `RestirGiStream::Push` / `PushNormalized` 与 DI 的 `DiReservoirStream::Absorb` 是同一条式子（乘完再比：`random · W < w_i`），边界相等都不换样本。GI 侧 2026-11-14 之前写的是 `≤`，本轮统一到 `<`，§1.2 随之只留一条规定 | **一致**（登记这一行是为了留住"为什么必须是严格小于"的理由与判据，不是登记偏离） | `restir_gi.slang::RestirGiStream`、`rtgi_di_reservoir.slang::DiReservoirStream::Absorb`；判据 = `tests/test_restir_gi_algebra.cppm` 的「Combine 边界并列」+ Make `pdf=0` / `pdf<0` 三条用例（改回 `<=` 实测红 27 条断言） |
 

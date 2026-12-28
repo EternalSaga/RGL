@@ -17,7 +17,7 @@
 
 import lua_config;
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 嵌套深度帽：数据档是手写配置，正常深度 < 10；这里挡的是畸形/恶意输入把宿主栈打穿。
@@ -28,9 +28,9 @@ constexpr int kMaxDepth = 64;
     throw std::runtime_error(file + ": 数据档不允许 " + msg);
 }
 
-LuaValue convertValue(const RGL::LuaValue& v, const std::string& file, int depth);
+LuaValue convertValue(const Knodax::LuaValue& v, const std::string& file, int depth);
 
-LuaValue convertTable(const RGL::LuaTable& table, const std::string& file, int depth)
+LuaValue convertTable(const Knodax::LuaTable& table, const std::string& file, int depth)
 {
     if (depth > kMaxDepth)
         badData(file, "超过 " + std::to_string(kMaxDepth) + " 层嵌套");
@@ -40,7 +40,7 @@ LuaValue convertTable(const RGL::LuaTable& table, const std::string& file, int d
     // 位置项：`#t` 的 0-based 面；顺序承重（entities 声明序 = objectSlot 序）。
     out.items.reserve(table.size());
     for (std::size_t i = 0; i < table.size(); ++i) {
-        const RGL::LuaValue item = table[static_cast<int>(i)];
+        const Knodax::LuaValue item = table[static_cast<int>(i)];
         out.items.push_back(convertValue(item, file, depth + 1));
     }
     // 命名字段：`entries()` 会同时带出整数键；整数键已由上面的 array 面覆盖，重复即跳。
@@ -59,29 +59,29 @@ LuaValue convertTable(const RGL::LuaTable& table, const std::string& file, int d
     return out;
 }
 
-LuaValue convertValue(const RGL::LuaValue& v, const std::string& file, int depth)
+LuaValue convertValue(const Knodax::LuaValue& v, const std::string& file, int depth)
 {
     if (depth > kMaxDepth)
         badData(file, "超过 " + std::to_string(kMaxDepth) + " 层嵌套");
 
     LuaValue out;
     switch (v.get_type()) {
-    case RGL::LuaType::Nil:
+    case Knodax::LuaType::Nil:
         badData(file, "nil（数据档只允许数字 / 字符串 / 布尔 / 表）");
-    case RGL::LuaType::Boolean:
+    case Knodax::LuaType::Boolean:
         out.kind = LuaValue::Kind::Bool;
         out.boolean = v.asBool().value_or(false);
         return out;
-    case RGL::LuaType::Number:
+    case Knodax::LuaType::Number:
         out.kind = LuaValue::Kind::Number;
         out.number = v.asDouble().value_or(0.0);
         return out;
-    case RGL::LuaType::String:
+    case Knodax::LuaType::String:
         out.kind = LuaValue::Kind::String;
         out.str = v.asString().value_or(std::string{});
         return out;
-    case RGL::LuaType::Table:
-        return convertTable(RGL::asTable(v), file, depth);
+    case Knodax::LuaType::Table:
+        return convertTable(Knodax::asTable(v), file, depth);
     }
     badData(file, "未知值类型");
 }
@@ -105,4 +105,4 @@ LuaValue parseLuaFile(const std::string& path)
     return convertTable(*root, path, 0);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

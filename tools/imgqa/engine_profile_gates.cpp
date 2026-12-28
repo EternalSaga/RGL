@@ -18,7 +18,7 @@
 
 namespace fs = std::filesystem;
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /**
@@ -155,7 +155,7 @@ void applyShotGate(const std::string& dir, const ProfileOpts& o)
  * 第 6 个例外门（`shadow-cascade-seam`，债-110）：覆写交付配置 `runtime.lua` 的
  * `meshlet.shadow_lod`（★18 远级簇 LOD 的 uniform 选级 D）。门闭 = 第一行返回 = 一个键都不
  * 多写 = 现有判据逐位不变。取值语义（-1 = 关 / 0 = 阳性对照 L0 臂 / N≥1 = 选级 D=N）的唯一
- * 真相源 = `configs/runtime.lua` 与 `rgl/runtime_config.cppm`，本函数只搬运不解释。
+ * 真相源 = `configs/runtime.lua` 与 `kdx/runtime_config.cppm`，本函数只搬运不解释。
  * @throws 块/键不存在（`overrideValueInTable` 抛）/ 写后读回不是给定值
  */
 void applyShadowLodGate(const std::string& dir, const ProfileOpts& o)
@@ -249,7 +249,7 @@ void applyDeliveryEntitiesGate(const std::string& dir, const ProfileOpts& o)
  * `coordinate.rebase`（渲染原点 rebase 总闸）。四格对拍的自变量**就是这一枚键**，
  * 与第 6/7 枚同族同判据；门闭 = 第一行返回 = 逐位不变。
  * ⚠ 本门只保证「写进去的是要的值」；引擎是否真按它跑由消费方查回显行
- * `coordinate.rebase = true`（写这行的理由与位置 → `rgl/main_impl.cppm` 的 wireTuningContexts）。
+ * `coordinate.rebase = true`（写这行的理由与位置 → `kdx/main_impl.cppm` 的 wireTuningContexts）。
  */
 void applyCoordinateRebaseGate(const std::string& dir, const ProfileOpts& o)
 {
@@ -327,4 +327,4 @@ void applyWetContrastGate(const std::string& dir, const ProfileOpts& o)
     writeTextFile(dir + "/runtime.lua", rt);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -36,7 +36,7 @@
 #include <fstream>
 #include <sstream>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
@@ -368,4 +368,4 @@ Verdict runGridSensitivityArm(const GridSensitivityInput& in)
 }
 
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

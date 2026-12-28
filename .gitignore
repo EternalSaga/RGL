@@ -369,15 +369,15 @@ FodyWeavers.xsd
 *.7z
 
 /microsoft/STL
-/rgl_main.tlog
+/kdx_main.tlog
 /vsbuild
-/rgl_main_MD.tlog
+/kdx_main_MD.tlog
 /.d.json
 /main.cpp.ifc.dt.d.json
 /main.cpp.ifc.dt.module.json
 /main.cpp.ifc.dt.module.json.command
 /main.cpp.module.json
-/rgl_main.exe.recipe
+/kdx_main.exe.recipe
 *.advixeproj
 *.advixeexp
 /package
@@ -391,7 +391,7 @@ FodyWeavers.xsd
 .vscode/
 
 /.continue/
-# rgl/generated/*.cppm 纳入版本控制（2026-09-02 编译提速）：反射产物作为已提交代码，全新构建不再
+# kdx/generated/*.cppm 纳入版本控制（2026-09-02 编译提速）：反射产物作为已提交代码，全新构建不再
 # 串行等待 reflection_tool 工具链（省 ~15s 前缀）；slang/schema/模板变更时才触发重生成
 
 # local build dirs
@@ -428,7 +428,7 @@ build-fsr*/
 
 # P3-village 村庄资产 = 本地创作产物（用户拍板不入 LFS）：源工程在仓库外的
 # goldensun_assets 工作区（village.blend + export_assets.py + make_docs.py 可再生成）。
-# cmake/RglRuntimeAssets.cmake 的 rgl_keep_existing_village 对缺失发 WARNING + 跳过拷贝，
+# cmake/KdxRuntimeAssets.cmake 的 kdx_keep_existing_village 对缺失发 WARNING + 跳过拷贝，
 # 干净 checkout 构建保持绿；跑 qa/configs/village 需先再生成这 20 个文件。
 /assets/village_*.glb
-/assets/village_*.rgl.lua
+/assets/village_*.kdx.lua

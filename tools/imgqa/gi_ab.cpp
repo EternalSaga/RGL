@@ -57,7 +57,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace fs = std::filesystem;
 
 namespace {
@@ -338,14 +338,14 @@ void loadArmImages(const GiAbArmShots& shots, std::vector<cv::Mat>& out)
         out.push_back(readPngBgr(p));
 }
 
-/// 四趟会话跑完之后必须没有残留的 rgl 进程（`/quit` 没走干净 = 下一次起跑被单实例守卫拒，
+/// 四趟会话跑完之后必须没有残留的 kdx 进程（`/quit` 没走干净 = 下一次起跑被单实例守卫拒，
 /// 而那条报错会指向「有残留」而不是「上一台没退干净」，指错人）。
 void requireNoEngineLeft()
 {
-    if (std::system("pgrep -x rgl >/dev/null 2>&1") != 0)
+    if (std::system("pgrep -x kdx >/dev/null 2>&1") != 0)
         return;
-    throw std::runtime_error("gi-ab: 采集跑完了但还有 rgl 进程活着——Engine 的 /quit 没走干净，"
-        "先 pgrep -x rgl 看是谁（残留会让下一次起跑被单实例守卫拒跑）");
+    throw std::runtime_error("gi-ab: 采集跑完了但还有 kdx 进程活着——Engine 的 /quit 没走干净，"
+        "先 pgrep -x kdx 看是谁（残留会让下一次起跑被单实例守卫拒跑）");
 }
 
 }  // namespace
@@ -399,4 +399,4 @@ int cmdGiAb()
     return ok ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

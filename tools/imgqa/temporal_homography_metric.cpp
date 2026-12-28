@@ -26,7 +26,7 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 constexpr int kHistBins = 1 << 16;  ///< [0,1] 线性域直方图：bin 宽 1.5e-5 ≪ 1 显示 LSB
@@ -338,4 +338,4 @@ cv::Matx33d yawHomography(double yawRadPerFrame, double focalPx, double cxPx, do
         -t, 0.0, f + t * cx);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

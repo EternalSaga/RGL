@@ -15,14 +15,14 @@ L0 判据 = `cluster.refined == -1`（引擎 `meshlet_ranges_impl.cppm::isL0Clus
   C. float32 忠实性：|det| 退化三角中两种精度手性相反的条数 **必须为 0**，
      否则本工具的 float64 结论对 shader（float32）不成立，读数作废
 
-用法：tools/meshlet_w_mixed.py [产物路径]   （默认 build/rgl/models/bistro_exterior.glb.meshlets.bin）
+用法：tools/meshlet_w_mixed.py [产物路径]   （默认 build/kdx/models/bistro_exterior.glb.meshlets.bin）
 """
 import mmap
 import struct
 import sys
 from collections import Counter
 
-DEFAULT = "build/rgl/models/bistro_exterior.glb.meshlets.bin"
+DEFAULT = "build/kdx/models/bistro_exterior.glb.meshlets.bin"
 NEAR = 1e-9
 # 锚点 B（真产物 bistro，packer 在源 glb 上独立量过同一比例）
 ANCHOR_NEG = (2322319, 2832120)
@@ -57,8 +57,8 @@ def main() -> int:
     with open(path, "rb") as fh:
         mm = mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ)
         magic = mm[0:8]
-        if magic != b"RGLCLOD\x00":
-            print(f"🔴 magic 不是 RGLCLOD：{magic!r}（不是本工具认的产物）")
+        if magic != b"KDXCLOD\x00":
+            print(f"🔴 magic 不是 KDXCLOD：{magic!r}（不是本工具认的产物）")
             return 2
         primC, vertC, clustC, groupC = struct.unpack_from("<4I", mm, OFF_PRIMC)
         l0TrisHdr = struct.unpack_from("<Q", mm, OFF_L0TRIS)[0]

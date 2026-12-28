@@ -9,7 +9,7 @@
 #include <cmath>
 #include <stdexcept>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 bool cutoutPointInPolygon(const std::vector<cv::Point2d>& poly, double x, double y)
 {
@@ -133,4 +133,4 @@ double cutoutAlphaCoverage(const cv::Mat& rgba, double cutoff)
     return static_cast<double>(opaque) / static_cast<double>(rgba.rows * rgba.cols);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

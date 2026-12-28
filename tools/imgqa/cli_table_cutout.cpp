@@ -9,7 +9,7 @@
 
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::vector<SubcommandSpec> shadowCutoutSpecs()
 {
@@ -24,7 +24,7 @@ std::vector<SubcommandSpec> shadowCutoutSpecs()
             {
                 "补的是判据网的结构性洞：commit 62bb181 给阴影 depth pass 补了 alpha-test"
                 "（门控 SPV 变体 `shadow.mesh/frag_SHADOW_ALPHA_TEST`，管线条目 spec 名 = "
-                "`shadow_mask`，装配点 = `rgl/main_assets.cppm` 的 `if (prim.alphaModeMask)`），"
+                "`shadow_mask`，装配点 = `kdx/main_assets.cppm` 的 `if (prim.alphaModeMask)`），"
                 "但之后只有单测与三枚截图锚在管——shader 里那行 `discard` 写坏/删掉，没有任何"
                 "像素级判据会喊。本命令把「MASK 影子是镂空的」变成一条可重放的检查。",
                 "靶 = 程序化 `models/shadow_cutout.glb`（`tools/qa_scenes.py` 场景 11）："
@@ -61,4 +61,4 @@ std::vector<SubcommandSpec> shadowCutoutSpecs()
     };
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

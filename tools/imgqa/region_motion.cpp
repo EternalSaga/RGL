@@ -27,7 +27,7 @@
 
 #include "rtgi_motion_metric.h"  // rtgiTemporalResidual（滞后比的分子分母都是它）
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 const double kNaN = std::numeric_limits<double>::quiet_NaN();
@@ -495,4 +495,4 @@ std::vector<size_t> selectMotionCropRows(
     return picked;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

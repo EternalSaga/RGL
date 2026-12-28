@@ -3,7 +3,7 @@
 // 用 Boost.DLL 加载插件（rtld_now | rtld_local，与 script_spike 的 Boost.DLL 版同一条
 // 配方），取 `MutDescV1` 描述符，把同一批断言分别跑在 direct / mirror 两份实现上。
 //
-// 断言的期望值出处（独立于被测实现，skill rgl-test-discipline「断言独立于实现」）：
+// 断言的期望值出处（独立于被测实现，skill kdx-test-discipline「断言独立于实现」）：
 //  · A1 base=3 的 float **位型** = 主链 `tests/test_taa_jitter.cppm` ④ 那张表，
 //    那边写明出处是「numpy float32 独立复算」；这里当外部锚点用，不是抄实现。
 //  · A2 逐项 = Halton 定义式「base 进制位反写」手算值。

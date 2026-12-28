@@ -4,7 +4,7 @@ module;
 #include <glm/gtc/constants.hpp>  // glm::pi
 
 /**
- * test_camera_frame_yaw —— 相机帧驱动 yaw 的纯函数层（rgl/camera.cppm::frameDrivenCameraYaw，rlbase）
+ * test_camera_frame_yaw —— 相机帧驱动 yaw 的纯函数层（kdx/camera.cppm::frameDrivenCameraYaw，kdxbase）
  *
  * 被测 = 「yaw = yawBase + yawPerFrame·frameIndex」这一条闭式。它是门 `frame_yaw`
  * （相机运动诊断激励，默认关）的判据本体：imgqa temporal-motion 的**跨进程 A/B 对齐**
@@ -33,11 +33,11 @@ module;
  */
 export module test_camera_frame_yaw;
 
-import rlstd;
+import kdxstd;
 import camera;
 import test_support;  // testing::expectNear
 
-namespace RGL {
+namespace Knodax {
 
 TEST_CASE("camera_frame_yaw：yaw = 基准 + 每帧角 × 帧号（闭式手算；恰等断言靠 2 的幂）") {
 	constexpr float a = 0.00349066f;  // 0.2°/帧（imgqa temporal-motion 默认激励步长）
@@ -124,4 +124,4 @@ TEST_CASE("camera_frame_yaw：yaw_at_frame 锚点 = 第 N 帧渲染值恰等于�
 	CHECK(gateOff.yaw == pin);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

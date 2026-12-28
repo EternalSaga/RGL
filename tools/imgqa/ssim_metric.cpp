@@ -15,7 +15,7 @@
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 无效格（两图任一侧非有限 / 掩膜 0 / 窗太薄）的逐格 SSIM 填这个数，后面按掩膜剔除。
@@ -305,4 +305,4 @@ SsimStat ssimStat(const cv::Mat& a, const cv::Mat& b, const cv::Mat& valid, doub
     return st;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

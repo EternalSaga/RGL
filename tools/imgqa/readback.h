@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_READBACK_H
-#define RGL_IMGQA_READBACK_H
+#ifndef KDX_IMGQA_READBACK_H
+#define KDX_IMGQA_READBACK_H
 // readback 仪器内部头 —— 跨 TU 面（类型 + 声明 + 量具常数）的唯一出处。
 //
 // ## 这台仪器防的是哪一个真实缺陷
@@ -49,12 +49,12 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 // ── 量具常数（改动 = 改判据；阈值理由 = tools/imgqa/data/judgments.lua）──────────────
 /// 冻结配置目录（qa/configs/proc_scene 的副本，三处差异写在目录内各文件头注）。
 inline constexpr const char* kReadbackConfigDir = "qa/configs/readback";
-/// 仪器输出根（相对引擎 CWD = build/rgl）。每次起跑前整棵删除，防止陈旧文件冒充新鲜产物。
+/// 仪器输出根（相对引擎 CWD = build/kdx）。每次起跑前整棵删除，防止陈旧文件冒充新鲜产物。
 inline constexpr const char* kReadbackOutRoot = "readback_qa";
 /// 两次请求的输出子目录（顺序 = J4 的两个臂；都在 kReadbackOutRoot 下）。
 inline constexpr const char* kReadbackRun1Dir = "readback_qa/r1";
@@ -168,6 +168,6 @@ struct ReadbackBundle {
 [[nodiscard]] bool readbackBinsIdentical(std::span<const uint8_t> a,
     std::span<const uint8_t> b);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 
-#endif  // RGL_IMGQA_READBACK_H
+#endif  // KDX_IMGQA_READBACK_H

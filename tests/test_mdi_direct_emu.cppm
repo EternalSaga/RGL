@@ -9,8 +9,8 @@ module;
  * test_mdi_direct_emu —— 债-140 §27 **直派模拟**（gfx1151 workaround，上游 Mesa#16670）的
  * 纯逻辑层：三态键裁决 + 行表→网格算式 + 组号→行号映射 + 空组早退判据。
  *
- * 被测对象 = `rgl/runtime_config.cppm`（resolveMdiShadowDirectEmu + 键解析）+
- * `rgl/mdi_rows.cppm`（mdiDirectEmu* 四枚）。**不是** `TEST_SUITE("gpu")`：一个设备都不碰
+ * 被测对象 = `kdx/runtime_config.cppm`（resolveMdiShadowDirectEmu + 键解析）+
+ * `kdx/mdi_rows.cppm`（mdiDirectEmu* 四枚）。**不是** `TEST_SUITE("gpu")`：一个设备都不碰
  * （判据 = 「需不需要一个 VkDevice 才能跑」）。
  *
  * ## 为什么值得测（截图与 gates 都看不出来的那类）
@@ -49,19 +49,19 @@ module;
 
 export module test_mdi_direct_emu;
 
-import rlstd;
+import kdxstd;
 import mdi_rows;         // mdiDirectEmuGridX / GridFits / Row / SkipRow
 import runtime_config;   // MdiShadowDirectEmu / resolveMdiShadowDirectEmu / loadRuntimeConfig
 import test_support;     // Lcg（写死种子，禁真随机）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 临时 lua 配置（先例 test_mdi_rows::TempLua，同路径同纪律）。 */
 class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
-	: path_(std::filesystem::temp_directory_path() / ("rgl_cfg_" + std::string(tag) + ".lua")) {
+	: path_(std::filesystem::temp_directory_path() / ("kdx_cfg_" + std::string(tag) + ".lua")) {
 		std::ofstream out(path_);
 		out << body;
 	}
@@ -84,16 +84,16 @@ using E = MdiShadowDirectEmu;
 TEST_CASE("🔴 三态裁决全表：auto×设备两脚 3×2 逐格闭式（出厂行为 = Auto×非受影响 = 关）") {
 	// 期望值出处 = 键语义本身（configs/runtime.lua 注释 + 字段注释），不抄被测码。
 	SUBCASE("auto：受影响设备开、非受影响关（workaround 只咬 gfx1151）") {
-		CHECK(RGL::resolveMdiShadowDirectEmu(E::Auto, true) == true);
-		CHECK(RGL::resolveMdiShadowDirectEmu(E::Auto, false) == false);  // M1 红点
+		CHECK(Knodax::resolveMdiShadowDirectEmu(E::Auto, true) == true);
+		CHECK(Knodax::resolveMdiShadowDirectEmu(E::Auto, false) == false);  // M1 红点
 	}
 	SUBCASE("true：无视设备强制开（排查/对照脚）") {
-		CHECK(RGL::resolveMdiShadowDirectEmu(E::On, true) == true);
-		CHECK(RGL::resolveMdiShadowDirectEmu(E::On, false) == true);  // M2 红点
+		CHECK(Knodax::resolveMdiShadowDirectEmu(E::On, true) == true);
+		CHECK(Knodax::resolveMdiShadowDirectEmu(E::On, false) == true);  // M2 红点
 	}
 	SUBCASE("false：无视设备强制关（含受影响设备 = 回到今天的 MDI 形态）") {
-		CHECK(RGL::resolveMdiShadowDirectEmu(E::Off, true) == false);
-		CHECK(RGL::resolveMdiShadowDirectEmu(E::Off, false) == false);
+		CHECK(Knodax::resolveMdiShadowDirectEmu(E::Off, true) == false);
+		CHECK(Knodax::resolveMdiShadowDirectEmu(E::Off, false) == false);
 	}
 	// 出厂默认 = Auto（成员初始化路径，不看 lua 文件）
 	CHECK(RuntimeConfig {}.meshletMdiShadowDirect == E::Auto);
@@ -101,52 +101,52 @@ TEST_CASE("🔴 三态裁决全表：auto×设备两脚 3×2 逐格闭式（出�
 
 TEST_CASE("行表→保守上界网格：gridX = 段行数（含孔洞行），多值探针钉死非常量") {
 	// 探针值两两不同且 ≠ 常见常量（M：`return 常数` 的变异在这里红）。
-	CHECK(RGL::mdiDirectEmuGridX(1u) == 1u);
-	CHECK(RGL::mdiDirectEmuGridX(5u) == 5u);
-	CHECK(RGL::mdiDirectEmuGridX(1591u) == 1591u);  // 真产物量级（sliceRows 上界口径）
-	CHECK(RGL::mdiDirectEmuGridX(0u) == 0u);        // 空段算术自洽（调用方守不空，见 emit 判据）
+	CHECK(Knodax::mdiDirectEmuGridX(1u) == 1u);
+	CHECK(Knodax::mdiDirectEmuGridX(5u) == 5u);
+	CHECK(Knodax::mdiDirectEmuGridX(1591u) == 1591u);  // 真产物量级（sliceRows 上界口径）
+	CHECK(Knodax::mdiDirectEmuGridX(0u) == 0u);        // 空段算术自洽（调用方守不空，见 emit 判据）
 	// Lcg 定种子随机多值：gridX 恒等（闭式期望 = 输入本身）
-	RGL::testing::Lcg lcg(0xD14262u);
+	Knodax::testing::Lcg lcg(0xD14262u);
 	for (int i = 0; i < 64; ++i) {
 		const uint32_t v = static_cast<uint32_t>(lcg.uniformInt(0, 1048575));
-		CHECK(RGL::mdiDirectEmuGridX(v) == v);
+		CHECK(Knodax::mdiDirectEmuGridX(v) == v);
 	}
 }
 
 TEST_CASE("容量边界（VUID-TaskEXT-07322）：相等过、+1 不过、0 恒过（上界/下界各半边）") {
-	CHECK(RGL::mdiDirectEmuGridFits(65535u, 65535u) == true);  // 相等边界（M3 红点）
-	CHECK(RGL::mdiDirectEmuGridFits(65536u, 65535u) == false);  // 越界一格
-	CHECK(RGL::mdiDirectEmuGridFits(0u, 0u) == true);           // 下界半边
-	CHECK(RGL::mdiDirectEmuGridFits(1u, 0u) == false);
-	CHECK(RGL::mdiDirectEmuGridFits(1591u, 65535u) == true);  // 真产物恒过（回落分支是防御）
+	CHECK(Knodax::mdiDirectEmuGridFits(65535u, 65535u) == true);  // 相等边界（M3 红点）
+	CHECK(Knodax::mdiDirectEmuGridFits(65536u, 65535u) == false);  // 越界一格
+	CHECK(Knodax::mdiDirectEmuGridFits(0u, 0u) == true);           // 下界半边
+	CHECK(Knodax::mdiDirectEmuGridFits(1u, 0u) == false);
+	CHECK(Knodax::mdiDirectEmuGridFits(1591u, 65535u) == true);  // 真产物恒过（回落分支是防御）
 }
 
 TEST_CASE("组号→行号：闭式值 + 逐组连续 + 与 mdiShadowRowLocation 同源（错位画邻居在此红）") {
 	// 闭式期望（独立第二实现：行号 = 帧槽×sliceRows + 段起点 + 组号，§19.5 口径手算）
-	CHECK(RGL::mdiDirectEmuRow(0u, 0u) == 0u);
-	CHECK(RGL::mdiDirectEmuRow(100u, 5u) == 105u);
-	CHECK(RGL::mdiDirectEmuRow(1591u * 3u, 1590u) == 1591u * 3u + 1590u);
+	CHECK(Knodax::mdiDirectEmuRow(0u, 0u) == 0u);
+	CHECK(Knodax::mdiDirectEmuRow(100u, 5u) == 105u);
+	CHECK(Knodax::mdiDirectEmuRow(1591u * 3u, 1590u) == 1591u * 3u + 1590u);
 	// 单调连续：相邻组号 → 相邻行号（M5 的 `>>1` 变异在此红——两组合并成一行）
 	for (uint32_t g = 0; g + 1u < 40u; ++g)
-		CHECK(RGL::mdiDirectEmuRow(7u, g + 1u) == RGL::mdiDirectEmuRow(7u, g) + 1u);
+		CHECK(Knodax::mdiDirectEmuRow(7u, g + 1u) == Knodax::mdiDirectEmuRow(7u, g) + 1u);
 	// 🔴 同源对账：rowBase 取 `mdiShadowRowLocation` 的输出（MDI 与直派共用同一个数，
 	// 分家 = task 读的行与 GPU 发的命令不是同一行）。期望值 = 闭式 (slot×slice + first) + g。
 	const uint32_t sliceRows = 1591u, frameSlot = 1u, firstRow = 1591u;
-	const auto loc = RGL::mdiShadowRowLocation(sliceRows, frameSlot, firstRow);
+	const auto loc = Knodax::mdiShadowRowLocation(sliceRows, frameSlot, firstRow);
 	for (uint32_t g = 0; g < 8u; ++g)
-		CHECK(RGL::mdiDirectEmuRow(loc.rowBase, g) == sliceRows * frameSlot + firstRow + g);
+		CHECK(Knodax::mdiDirectEmuRow(loc.rowBase, g) == sliceRows * frameSlot + firstRow + g);
 	// argsOffset 与 rowBase 的同源（同一 pair 的另一半，行字节 = 行号 × stride）
-	CHECK(loc.argsOffset == static_cast<uint64_t>(loc.rowBase) * RGL::kMdiShadowRowStride);
+	CHECK(loc.argsOffset == static_cast<uint64_t>(loc.rowBase) * Knodax::kMdiShadowRowStride);
 }
 
 TEST_CASE("空组早退判据：只认 gcX==0（gcX=1/2/UINT32_MAX 都不许吞——可见行是命根子）") {
-	CHECK(RGL::mdiDirectEmuSkipRow(0u) == true);   // 阳性锚点：MDI 下这行本就不启动 task
-	CHECK(RGL::mdiDirectEmuSkipRow(1u) == false);  // M4 红点（`<=1` 吞掉全部可见行）
-	CHECK(RGL::mdiDirectEmuSkipRow(2u) == false);
-	CHECK(RGL::mdiDirectEmuSkipRow(UINT32_MAX) == false);
+	CHECK(Knodax::mdiDirectEmuSkipRow(0u) == true);   // 阳性锚点：MDI 下这行本就不启动 task
+	CHECK(Knodax::mdiDirectEmuSkipRow(1u) == false);  // M4 红点（`<=1` 吞掉全部可见行）
+	CHECK(Knodax::mdiDirectEmuSkipRow(2u) == false);
+	CHECK(Knodax::mdiDirectEmuSkipRow(UINT32_MAX) == false);
 	// 与行表构建器的口径对账：构建器写的 gcX 恒 ∈ {0,1}（不变量 3b），早退判据必须
 	// 「1 全放行、0 全吞」——用 Lcg 造混合可见性序列数吞放数（闭式：吞 = Σ[gcX==0]）。
-	RGL::testing::Lcg lcg(0x5EED27u);
+	Knodax::testing::Lcg lcg(0x5EED27u);
 	uint32_t rows[64], zero = 0;
 	for (auto& r : rows) {
 		r = static_cast<uint32_t>(lcg.uniformInt(0, 1));
@@ -154,7 +154,7 @@ TEST_CASE("空组早退判据：只认 gcX==0（gcX=1/2/UINT32_MAX 都不许吞�
 	}
 	uint32_t skipped = 0;
 	for (auto r : rows)
-		skipped += RGL::mdiDirectEmuSkipRow(r) ? 1u : 0u;
+		skipped += Knodax::mdiDirectEmuSkipRow(r) ? 1u : 0u;
 	CHECK(skipped == zero);
 	CHECK(zero > 0u);        // 前提守卫：全零/全一的激励让「吞放数」断言失去判别力
 	CHECK(zero < 64u);
@@ -200,4 +200,4 @@ TEST_CASE("runtime_config：mdi_shadow_direct 默认 auto、三值命中、未�
 	}
 }
 
-}  // namespace RGL
+}  // namespace Knodax

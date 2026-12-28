@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_SHADOW_SWIM_FLAT_H
-#define RGL_IMGQA_SHADOW_SWIM_FLAT_H
+#ifndef KDX_IMGQA_SHADOW_SWIM_FLAT_H
+#define KDX_IMGQA_SHADOW_SWIM_FLAT_H
 // shadow-swim-flat 仪器内部头 —— 量具常数 + 四格读数类型 + 闸门/判决线声明的**唯一出处**。
 //
 // 全部论证（为什么是像素域搬运而不是 5 cm 世界格 / 为什么必须 double / 侵蚀带为什么就是
@@ -25,7 +25,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 // ── 量具常数（改动 = 改判据；每条阈值的出处 = tools/imgqa/data/judgments.lua 的容差理由）──
 /// 远工作点靶（与 shadow-edge-rebase **同一枚**靶，manifest 自带自证 assert ⑪ + ⑫）。
@@ -185,5 +185,5 @@ void requireRebaseMovedImage(const std::vector<FlatCell>& cells);
 /// J-F5 `shadow-swim-flat-offset-sensitivity`：注入 d 必须报出 +d（区分力守卫）。
 [[nodiscard]] Verdict judgeFlatOffsetSensitivity(const FlatControl& ctl);
 
-}  // namespace RGL::imgqa
-#endif  // RGL_IMGQA_SHADOW_SWIM_FLAT_H
+}  // namespace Knodax::imgqa
+#endif  // KDX_IMGQA_SHADOW_SWIM_FLAT_H

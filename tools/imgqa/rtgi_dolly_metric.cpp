@@ -14,7 +14,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
@@ -325,4 +325,4 @@ RtgiHistoryState rtgiHistoryState(double spNStatic, double spNDolly, double spNC
     return RtgiHistoryState::Indeterminate;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

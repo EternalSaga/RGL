@@ -8,7 +8,7 @@ module;
  * test_rt_gt_sky —— GT 刀 6-B「探针天空项」里**纯 CPU** 那一层的判据（零设备、`just test` 就跑）。
  *
  * ## 被测对象
- * `rgl/rt_gt_sky_math.cppm`：打包（`SkySample`→GPU 记录）、探针坐标收窄、cell 字段映射、
+ * `kdx/rt_gt_sky_math.cppm`：打包（`SkySample`→GPU 记录）、探针坐标收窄、cell 字段映射、
  * 自洽统计（GPU 自证臂 vs CPU 同表 / 遮挡比值 / 坏形态计数）、求积误差读数。
  * **不是** `TEST_SUITE("gpu")`：这几段一个 VkDevice 都不碰。
  *
@@ -33,13 +33,13 @@ module;
  */
 export module test_rt_gt_sky;
 
-import rlstd;
+import kdxstd;
 import rt_gt_sky_math;                    // 被测
 import rt_gt_sky_types_generated;         // RtGtSkySample / RtGtSkyProbe（布局期望值的对照对象）
 import rtgi_probe_grid_types_generated;   // RtgiProbeGridCell
 import env_sh;                            // SkySample
 
-using namespace RGL;
+using namespace Knodax;
 
 namespace {
 

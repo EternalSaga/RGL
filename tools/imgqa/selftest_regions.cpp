@@ -39,7 +39,7 @@
 //   · 空掩膜给 0 而不是 NaN → **3 条红**（④ 的 `bothNan`、`rms != 0.0`、`measurable()`）；
 //   · `darkFloor` 从「相对 meanDC」写成绝对值 → **第一版判据全绿**（同一个变异，自检 0 条失败）。
 //     病因不在变异太弱，在**判据的输入形态违反了它要验的前提**：亮图上永远 `|hi| > δ`，地板
-//     根本不参与分母（skill `rgl-test-discipline` 点名的第二种空转形态）。处置 = 把合成图直流
+//     根本不参与分母（skill `kdx-test-discipline` 点名的第二种空转形态）。处置 = 把合成图直流
 //     压到 ~4.2e-3（`convertTo(..., 0.01)`）再钉 ×4/×16 的逐字节不变，**不是**放宽断言；
 //     改完重跑同一个变异 = **2 条红**（`0.016305` vs `×4 0.06522`、`×16 0.088073`）；
 //   · 块 std 的 50% 覆盖门改成「块内任一像素在掩膜内」（实跑用 `need * 0`，保留 `need` 被引用，
@@ -88,7 +88,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 确定性噪声源（写死种子）。**不用 `rand()` / `random_device`**：真随机的失败无法重跑，
@@ -646,4 +646,4 @@ void checkRegionsAll(Checker& c)
     checkRegionsFieldHoist(c);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

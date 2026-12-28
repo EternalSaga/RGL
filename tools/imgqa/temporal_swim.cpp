@@ -80,7 +80,7 @@
 // 窗口对齐 / lag 表 / 游动闭式期望都要引擎抖动周期（与口径层同源 = `import taa_jitter`）。
 import taa_jitter;
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /**
@@ -660,4 +660,4 @@ int cmdTaaSwim(int pairs, int warm)
     return ok ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

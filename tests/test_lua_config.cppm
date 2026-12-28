@@ -1,7 +1,7 @@
 module;
 /**
  * test_lua_config —— 配置层值句柄 `LuaValue` 的 **nil / false / 类型不符** 三态边界
- * （被测模块 = `rgl/lua_config.cppm`，rlbase，零设备）。
+ * （被测模块 = `kdx/lua_config.cppm`，kdxbase，零设备）。
  *
  * ## 为什么只有这一条缝值得单测
  * 全项目每一枚可选配置键的「缺省回落默认」都落在同一个判据上：`asXxx()` 什么时候给值。
@@ -18,7 +18,7 @@ module;
  *
  * 沙箱面（`Lib::None` ⟹ `dofile`/`loadfile`/`require`/`package` 不可用）**不在本文件重复**：
  * 判据已存在 = `tests/test_asset_profile.cppm` 的两条「沙箱」用例，且它走的就是本模块的
- * `loadLuaConfigFile`（`rgl/asset_profile.cppm` 只 import 本模块，没有第二台 VM）。
+ * `loadLuaConfigFile`（`kdx/asset_profile.cppm` 只 import 本模块，没有第二台 VM）。
  *
  * ## 期望值出处（独立于被测实现）
  * Lua 参考语义两条：① `false` 与 `nil` 是两个不同的值，只有后者表示「没有」；
@@ -52,10 +52,10 @@ module;
 
 export module test_lua_config;
 
-import rlstd;
+import kdxstd;
 import lua_config;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 解析一段配置源码取根表。失败时把源码与错误消息一起 REQUIRE 出来（用例不跟错误消息纠缠）。 */
@@ -312,4 +312,4 @@ TEST_CASE("parseLuaConfigWithLimits：源码字节 / 指令预算 / 内存上限
 	CHECK(memory.error().find("内存上限") != std::string::npos);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

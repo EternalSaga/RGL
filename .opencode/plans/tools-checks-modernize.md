@@ -20,7 +20,7 @@
 
 验收命令：
 ```bash
-python3 tools/checks/main.py --only style | grep '^\[style-check\] rgl/' | sort
+python3 tools/checks/main.py --only style | grep '^\[style-check\] kdx/' | sort
 python3 tools/checks/main.py --only doc   | grep '^\[doc-check\]' | sort
 # 与 baseline 逐行 diff 必须为空（消息文案允许因 Warning 字段化有重排，但 rel:line + 规则语义不变——若文案完全不变更佳）
 ```
@@ -34,11 +34,11 @@ tools/checks/
   main.py           # CLI + 编排 + 报告（从 121 行压到 ~90；version guard）
   config.py         # 名单/阈值（保持；仅文档指针更新）
   types.py          # NEW：Warning / FileMetrics / FunctionMetrics / DeclEntry
-  fs.py             # NEW：read_text、rgl_cppm_files、iter_docs_markdown、rel_path(pathlib)
+  fs.py             # NEW：read_text、kdx_cppm_files、iter_docs_markdown、rel_path(pathlib)
   rules_metrics.py  # 从 rules.py 抽：rule_file_lines…rule_expected_throw + evaluate_metrics
   rules_text.py     # 从 rules.py 抽：parse_module_file、strip_comments、text_checks、
                     #   _module_structure_checks、modern_cpp_checks、docs_status_checks、
-                    #   forbidden_vulkan_checks、is_internal_header、rgl 相关发现
+                    #   forbidden_vulkan_checks、is_internal_header、kdx 相关发现
   rules_doxygen.py  # 从 rules.py 抽：has_doxygen_above、rule_doxygen、interface_declared_names、
                     #   _unstar/_block_has_content/_is_fwd_line
   metrics.py        # 卫生修 + 注解 + TypedDict 字面量
@@ -102,7 +102,7 @@ tools/checks/
 ### Phase 2 — `fs.py` 抽路径/遍历 + pathlib
 
 - `read_text(path)`（迁自 rules，语义不变：OSError→None、errors=replace）
-- `rgl_cppm_files() -> list[str]`（POSIX 相对路径；内部 `Path.rglob("*.cppm")` + 跳 `generated`）
+- `kdx_cppm_files() -> list[str]`（POSIX 相对路径；内部 `Path.rglob("*.cppm")` + 跳 `generated`）
 - `iter_files(suffix, under: Path)` 供 docs_status / 扩展名扫描复用
 - `is_internal_header` 留 `rules_text`（依赖 ROOT 语义），用 `Path.resolve()` + `is_relative_to`（3.9+）
 - `text_checks` 里两遍扫 `gmf_incs` 合并为一趟
@@ -141,7 +141,7 @@ tools/checks/
    - `docs/检查机制.md §构建检查工具机制`：补三文件名 + `types.py` + Python 3.14
    - `docs/风格检查规则.md` 头部「判定 = rules.py」→ 三文件
    - `AGENTS.md` 构建节一句提及「工具要求 Python ≥3.14」
-   - skill `rgl-new-module` 红线里若写 `tools/checks/rules.py` 则改指向
+   - skill `kdx-new-module` 红线里若写 `tools/checks/rules.py` 则改指向
 
 ---
 
@@ -164,7 +164,7 @@ tools/checks/
 | pathlib 与 str 路径混用 | `config.ROOT` 保持 `str`；仅 `fs` 内部临时 Path；ctx pickle 不变 |
 | Windows `python` 非 3.14 | 入口 fail-fast 清晰报错（用户已确认可升） |
 | 拆分误删私有辅助 | 拆前 `python -c "import rules"` 符号清单；拆后 grep 旧名无悬空 import |
-| 既有 12+1 警告基线被顺手“修掉” | 本次 **不修** rgl/ 既有警告；只动工具自身 |
+| 既有 12+1 警告基线被顺手“修掉” | 本次 **不修** kdx/ 既有警告；只动工具自身 |
 
 ---
 

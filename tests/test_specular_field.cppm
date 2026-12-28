@@ -27,11 +27,11 @@ module;
  */
 export module test_specular_field;
 
-import rlstd;
+import kdxstd;
 
-namespace RGL::testing::specular_field {
+namespace Knodax::testing::specular_field {
 
-const char* const kShadersDir = RGL_SHADER_SRC_DIR;
+const char* const kShadersDir = KDX_SHADER_SRC_DIR;
 
 std::string readFile(const std::string& path) {
 	std::ifstream f(path, std::ios::binary | std::ios::ate);
@@ -97,10 +97,10 @@ std::string shader(const std::string& name) {
 	return stripComments(raw);
 }
 
-}  // namespace RGL::testing::specular_field
+}  // namespace Knodax::testing::specular_field
 
 TEST_SUITE("specular_field") {
-using namespace RGL::testing::specular_field;
+using namespace Knodax::testing::specular_field;
 
 TEST_CASE("specular_field 契约：绑定 75..80 + 纯函数复用 + 唯一查询入口与三枚回退计数") {
 	const std::string code = shader("specular_field.slang");

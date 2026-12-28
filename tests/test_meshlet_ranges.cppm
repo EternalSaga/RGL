@@ -6,8 +6,8 @@ module;
  * test_meshlet_ranges —— 簇化轴 ★1-a1i：逐 prim 簇区间扫描（四条产物不变量）+ scene data
  * 尾区写入（纯 CPU、无设备）。
  *
- * 被测对象 = `rgl/meshlet_ranges.cppm` + `rgl/meshlet_ranges_impl.cppm`（rlbase）与
- * `rgl/scene_data.cppm` 的 `writeClusterRangeRegion`（可测接缝）。
+ * 被测对象 = `kdx/meshlet_ranges.cppm` + `kdx/meshlet_ranges_impl.cppm`（kdxbase）与
+ * `kdx/scene_data.cppm` 的 `writeClusterRangeRegion`（可测接缝）。
  *
  * ## 输入 = 合成产物字节流经 `parseMeshletAsset` 进扫描器（不手搭 span）
  * 与 `test_meshlet_asset` 同法：合成缓冲按 format.h 段序铺字节，走**真实读取路径**。
@@ -65,7 +65,7 @@ module;
  */
 export module test_meshlet_ranges;
 
-import rlstd;
+import kdxstd;
 import meshlet_asset;    // MeshletAsset / parseMeshletAsset / 段规格常量
 import meshlet_ranges;   // scanClusterRanges / MeshletPrimRange
 import scene_data;       // kSceneDataClusterRange* / kSceneDataBytes
@@ -73,7 +73,7 @@ import scene_data_writes;  // writeClusterRangeRegion（P2a 自 scene_data 拆�
 import scene_forward_types_generated;  // ObjectClusterRange（表条目，反射生成）
 import meshlet_cull_types_generated;   // MeshletCullItem（剔除项条目，反射生成；★1-a2-i）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 // ─── 合成产物（规格常量按 format.h 头注释手抄 = 期望值的独立出处，不取被测模块常量）─────
@@ -652,4 +652,4 @@ TEST_CASE("剔除项表合计锚：items.size() == Σ l0Count（不是 Σ count�
 	CHECK(sumL0 < sumAll);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

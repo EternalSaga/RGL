@@ -8,7 +8,7 @@
 //   [PrimTable]      primCount × DiskPrim      16B/条
 //   [VertexPool]     vertexCount × 48B         ModelVertex 契约布局（pos f32×3 @0 /
 //                                              normal f32×3 @12 / uv f32×2 @24 /
-//                                              tangent f32×4 @32，rgl/shaders/model_schema.lua
+//                                              tangent f32×4 @32，kdx/shaders/model_schema.lua
 //                                              vertexLayouts 单一真相源，48B/顶点不变）
 //   [Clusters]       clusterCount × DiskCluster 44B/条
 //   [Tris]           扁平 u8 流                 逐簇 triCount×3 个 8bit 局部索引
@@ -56,7 +56,7 @@
 //   `groups[c.group].depth==0` 给出**同一个簇集合** = 27,487 簇 / 2,832,120 三角 = header
 //   .l0TriangleCount）。本文件旧版与 `docs/mdi_plan.md` §12.3/§18.2 曾写「depth==0 只有
 //   2,518 簇」——**那个读数错了**（口径方向没错，数字是脚本量错），已按实测改写。两条口径
-//   从此不再是散文断言：一致性由 `rgl/meshlet_lod.cppm` 的 **invariant 3** 机器钉住
+//   从此不再是散文断言：一致性由 `kdx/meshlet_lod.cppm` 的 **invariant 3** 机器钉住
 //   （分家即报错并点名 prim）。引擎口径 = `meshlet_ranges_impl.cppm::isL0Cluster`，照它。
 //
 //   **v2 的 L0 段内序**（shadow proxy N10 P1）：每个 prim 的 depth==0 段内部按"是否 must_L0"
@@ -91,9 +91,9 @@
 #include <cstddef>  // offsetof（ModelVertexLayout 的字段偏移由它算）
 #include <cstdint>
 
-namespace RGL::meshpack {
+namespace Knodax::meshpack {
 
-inline constexpr char kMagic[8] = {'R', 'G', 'L', 'C', 'L', 'O', 'D', 0};
+inline constexpr char kMagic[8] = {'K', 'D', 'X', 'C', 'L', 'O', 'D', 0};
 inline constexpr uint32_t kFormatVersion = 2;  ///< 产物布局版本（本文件描述的布局；版本史见头注）
 /// 打包器版本（**LOD 算法口径**改动时抬）。缺 TANGENT 输入的切线修复不抬：它不改簇化/
 /// 选级的任何输入输出（有 TANGENT 的资产产物逐位不变，bistro 重打 sha256 实测相同），
@@ -210,4 +210,4 @@ struct DiskMustL0 {
 };
 static_assert(sizeof(DiskMustL0) == 12);
 
-}  // namespace RGL::meshpack
+}  // namespace Knodax::meshpack

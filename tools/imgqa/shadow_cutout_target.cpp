@@ -25,7 +25,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
@@ -90,17 +90,17 @@ const CutoutQuad* findByRole(const std::vector<CutoutQuad>& v, const std::string
 
 CutoutTarget loadCutoutTarget()
 {
-    const fs::path dir = fs::path(projectRoot()) / "build/rgl/models";
+    const fs::path dir = fs::path(projectRoot()) / "build/kdx/models";
     const fs::path glb = dir / (std::string(kCutoutGlbStem) + ".glb");
     const fs::path manifestPath = dir / (std::string(kCutoutGlbStem) + ".manifest.json");
     if (!fs::exists(glb))
         throw std::runtime_error("靶不存在: " + glb.string()
-            + "\n  生成：python3 tools/qa_scenes.py --out build/rgl/models --only shadow_cutout"
+            + "\n  生成：python3 tools/qa_scenes.py --out build/kdx/models --only shadow_cutout"
               "（缺靶必须 FAIL，不许 SKIP）");
     if (!fs::exists(manifestPath))
         throw std::runtime_error("靶的 manifest 不存在: " + manifestPath.string()
             + "\n  只有 .glb 没有 manifest ⟹ 测量接口（measure 块）没有来源，拒绝猜几何\n"
-              "  生成：python3 tools/qa_scenes.py --out build/rgl/models --only shadow_cutout");
+              "  生成：python3 tools/qa_scenes.py --out build/kdx/models --only shadow_cutout");
     const json m = json::parse(readTextFile(manifestPath));
     if (!m.contains("measure") || !m.at("measure").is_object())
         throw std::runtime_error("manifest 里没有 measure 块——它是场景生成器留给本命令的"
@@ -207,4 +207,4 @@ const CutoutQuad& cutoutCard(const CutoutTarget& t, const std::string& role)
     throw std::runtime_error("manifest 的 cards 里没有角色 " + role);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

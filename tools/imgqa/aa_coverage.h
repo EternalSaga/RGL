@@ -20,18 +20,18 @@
 //
 // ## 几何常量是**第二份声明**（⚠ 有绊线）
 //
-// imgqa 不链 rgl 库、不能 `import aa_target`，而杆的**位置**必须与实际靶一致（只有覆盖度
+// imgqa 不链 kdx 库、不能 `import aa_target`，而杆的**位置**必须与实际靶一致（只有覆盖度
 // 可以独立闭式推），故这里重抄一份。绊线 = `tests/test_aa_target.cppm` 里那条同名常量
-// 断言：改 `rgl/aa_target.cppm` 不改这里 → 单测红并点名本文件。
+// 断言：改 `kdx/aa_target.cppm` 不改这里 → 单测红并点名本文件。
 
 #include <array>
 #include <vector>
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
-/// 靶几何（与 `rgl/aa_target.cppm` namespace aaTarget 逐字同值；绊线见文件头 ⚠）。
+/// 靶几何（与 `kdx/aa_target.cppm` namespace aaTarget 逐字同值；绊线见文件头 ⚠）。
 inline constexpr unsigned kLadderRods = 12;
 inline constexpr double kLadderX0 = -0.95;       ///< 首杆中心 x
 inline constexpr double kLadderDx = 0.05;        ///< 杆间距
@@ -84,4 +84,4 @@ struct CoverageReport {
 /// 逐杆测量。luma 为 CV_64FC1（`Frame::luma`）。
 [[nodiscard]] CoverageReport measureCoverage(const cv::Mat& luma);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

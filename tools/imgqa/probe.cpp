@@ -40,11 +40,11 @@
 #include <stdexcept>
 #include <string>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 namespace {
 
-/// 把探针配置整目录复制到 build/rgl/imgqa_probe_profile 并铺成 RPC 形态
+/// 把探针配置整目录复制到 build/kdx/imgqa_probe_profile 并铺成 RPC 形态
 /// （`ensureRpcProfileForm`：rpc=true + rpc_port）；lightOverride 时**只改副本**的
 /// light 块（direction = −L、intensity = 给定值；不接这根线时 --light 改预测不改渲染，
 /// 等于自欺判据——2026-10-01 黑面调查同日修复）。渲染六门逐项不碰。
@@ -53,7 +53,7 @@ std::string stageProbeProfile(const std::string& configDir, bool lightOverride, 
     double intensity)
 {
     namespace fs = std::filesystem;
-    const fs::path dst = fs::path(projectRoot()) / "build/rgl/imgqa_probe_profile";
+    const fs::path dst = fs::path(projectRoot()) / "build/kdx/imgqa_probe_profile";
     std::error_code ec;
     fs::remove_all(dst, ec);
     fs::create_directories(dst);
@@ -188,7 +188,7 @@ int cmdProbe(const std::string& configDir, int x, int y, Vec3 albedo, double rou
 
     if (!vAlbedo.ok || !vMetalRough.ok || !vPixel.ok) {
         std::printf("  归因顺序（先分段，再前提，最后才怀疑引擎）：\n"
-                    "    ① 锚①/② 红 = G-buffer 编码契约变了（rgl/gbuffer_contract.cppm 格式表 /\n"
+                    "    ① 锚①/② 红 = G-buffer 编码契约变了（kdx/gbuffer_contract.cppm 格式表 /\n"
                     "       deferred_geometry.frag.slang 写侧 / gbuf 直读的回读转换）——与光照无关\n"
                     "    ② 锚①② 绿而锚③ 红 = light pass 或 tonemap 尾段（两路共用的 tonemapPass\n"
                     "       与逐字同源的 shadeLight 式；先对 light.frag 与本闭式）\n"
@@ -204,4 +204,4 @@ int cmdProbe(const std::string& configDir, int x, int y, Vec3 albedo, double rou
     return vAlbedo.ok && vMetalRough.ok && vPixel.ok ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

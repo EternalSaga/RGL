@@ -6,7 +6,7 @@
 --
 -- ## 本靶存在的理由（一条构造性事实，不是"想多测一个场景"）
 --
--- rgl/shaders/deferred_geometry.frag.slang（原 forward 的 model_pbr_ibl.frag 已随刀②.2
+-- kdx/shaders/deferred_geometry.frag.slang（原 forward 的 model_pbr_ibl.frag 已随刀②.2
 -- 删除）：无 normal map 时
 --   geoN = worldNormal(M, normalize(input.normal));  N = geoN
 -- ⟹ **shading 法线与 specular AA 的输入是同一个量**。而 specular AA（normalmap.slang 的
@@ -39,13 +39,13 @@
 -- ## env 的几何（改任何一个数都要同步重生成窄带 .hdr；生成脚本已归档，见文件头）
 --
 -- 带子仰角 25.0° **必须等于相机俯角 25.0°**（camera.lua），否则镜像线跑出主点行。
--- 布局 = 等距柱状（W=2H，行 0 = 天顶），出处 rgl/texture_pool.cppm::loadEnvCubeMapHdr。
+-- 布局 = 等距柱状（W=2H，行 0 = 天顶），出处 kdx/texture_pool.cppm::loadEnvCubeMapHdr。
 -- hdr_size = 重投影立方图**面边长**（不是源图边长；scene_config.cppm:44 + texture_pool
 -- 形参 faceSize）。取 1024 ⟹ mip 级数 11、mipRange = 10 ⟹ roughness 0.12 落在 lod 1.2。
 --
 -- ⚠ **源图必须是 1024×512**（生成参数 `--width 1024 --height 512`，即 0.3516°/行）。
 -- 生成命令（脚本已随刀②.2 归档，git history 可查）：
---   python3 tools/env_band_hdr.py --out build/rgl/env/band_e25_w0.6_i4000.hdr \
+--   python3 tools/env_band_hdr.py --out build/kdx/env/band_e25_w0.6_i4000.hdr \
 --       --elev 25 --band 0.6 --intensity 4000
 -- 源图若是 64×32（5.625°/行），"0.6° 窄带"实际是 **11.25° 宽带**：画面亮区宽到 10° 且
 -- 不随 roughness 变、交付域背景亮到"4 邻域 ≤60"永不成立 ⟹ phase-lock 恒 0，整轮结论

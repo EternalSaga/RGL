@@ -27,7 +27,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 namespace {
 
@@ -36,7 +36,7 @@ constexpr int kH = 720;
 constexpr int kCy = kH / 2;
 
 /// 一份与 `qa_scenes.py` 的 scene_blend_sort 同参数的合成输入（**不读 manifest**：
-/// 本层要能在没有 build/rgl/models/ 的机器上跑，而读来的数只能证明"与生成器一样"）。
+/// 本层要能在没有 build/kdx/models/ 的机器上跑，而读来的数只能证明"与生成器一样"）。
 BlendPiece mkPiece(const std::string& name, std::array<double, 3> color, double alpha, bool blend,
     std::array<double, 3> translation, double half)
 {
@@ -315,4 +315,4 @@ void testBlendSort(Checker& c)
     checkBlendVerdictsRegistered(c);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

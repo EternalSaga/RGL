@@ -25,7 +25,7 @@
 //
 //     期望值 = kWordBase + (e * sizeof(T) + b) / 4
 //
-// C++ 侧的期望表由 `sizeof(RGL::MeshletClusterHeader)` / `sizeof(RGL::MeshletCullItem)`
+// C++ 侧的期望表由 `sizeof(Knodax::MeshletClusterHeader)` / `sizeof(Knodax::MeshletCullItem)`
 // （反射生成物）**算**出来，不是抄来的常数 ⟹ 本文件与测试里的期望值是两条独立路径，
 // 只在"stride 相同"这一点上相交。stride 若从 44 漂到 48/64，下面每一个槽位同时打红。
 //
@@ -45,7 +45,7 @@
 //
 // ⚠️ 本文件**只新增、不改任何现有 .slang**；产物落 build/tests/generated_shaders/，
 //    不进引擎 SPV 面（tests/CMakeLists.txt 的 compile_slang 独立管线）。
-// ⚠️ 下面两个 struct 是 rgl/shaders/meshlet_cull.slang 里**同名契约 struct 的镜像**
+// ⚠️ 下面两个 struct 是 kdx/shaders/meshlet_cull.slang 里**同名契约 struct 的镜像**
 //    （tests/shaders 的 compile_slang 只 -I 自己目录，import 不到引擎契约文件）。镜像与
 //    C++ 生成物之间的漂移正是本用例要抓的东西之一，刻意不收敛成一份。
 

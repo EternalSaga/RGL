@@ -21,7 +21,7 @@
 #include <opencv2/core.hpp>  // cv::dft（半谱的变换本体）
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 列平均亮度剖面（线性域，跨 ROI 行求均值）
@@ -237,4 +237,4 @@ float verticalFocalPx(int heightPx, float fovDeg)
     return static_cast<float>(static_cast<double>(heightPx) * 0.5 / std::tan(0.5 * static_cast<double>(fovDeg) * kPi / 180.0));
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

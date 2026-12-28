@@ -58,18 +58,18 @@ module;
  * "这条 guard 坏了"，两者都表现为绿。
  */
 #include <doctest/doctest.h>
-#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import rlstd 带进来
+#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import kdxstd 带进来
 #include <string>
 #include <string_view>
 
 export module test_attachment_kind;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import render_graph;
 import vkerror;  // Error（compileRenderGraph 的 expected 失败侧）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /**
@@ -464,4 +464,4 @@ TEST_CASE("isDepthKind 反向：非深度档被 depthWrite 时拒绝消息逐字
 	CHECK(covered == 4);  // swapchain + offscreen + buffer + AS 四档都覆盖到了
 }
 
-}  // namespace RGL
+}  // namespace Knodax

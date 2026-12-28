@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_SHADOW_CASTER_SURVIVAL_H
-#define RGL_IMGQA_SHADOW_CASTER_SURVIVAL_H
+#ifndef KDX_IMGQA_SHADOW_CASTER_SURVIVAL_H
+#define KDX_IMGQA_SHADOW_CASTER_SURVIVAL_H
 // shadow-caster-survival 仪器内部头 —— 量具常数 + 读数类型 + 判决线声明的唯一出处；
 // 全部论证（缺陷类 / 为什么必须是绝对量 / 为什么 shadow-grain 在这里也是瞎的）
 // 住 `shadow_caster_survival.cpp` 头注释，本文件不重述。
@@ -18,7 +18,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 // ── 量具常数（改动 = 改判据；每条阈值的出处 = tools/imgqa/data/judgments.lua 的容差理由）────
 /// 采集尺寸（与 shadow-cascade-seam 同 = 主 agent 定口径时的取景尺寸；换尺寸 = 换一台仪器）。
@@ -95,5 +95,5 @@ void pushMonotoneVerdict(std::vector<Verdict>& vs, const std::vector<SurvCameraR
 [[nodiscard]] std::string survBucketCell(double survival, std::int64_t alive,
     std::int64_t total);                          ///< 档格："0.875 (21/24)"；空档 → "— (0/0)"
 
-}  // namespace RGL::imgqa
-#endif  // RGL_IMGQA_SHADOW_CASTER_SURVIVAL_H
+}  // namespace Knodax::imgqa
+#endif  // KDX_IMGQA_SHADOW_CASTER_SURVIVAL_H

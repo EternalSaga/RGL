@@ -1,7 +1,7 @@
 // imgqa luma-stats —— 单图亮度分布读数（P1-F1 色调映射标定；report-only）。
 //
 // 为什么需要它：交付面亮度此前只有 smoke 的 p50/p95（两个分位）与资产侧 Cycles 的
-// stats.json（另一把尺子、且没有 RGL 侧对应物）。比较 ACES vs 新曲线、扫曝光档时，要看的
+// stats.json（另一把尺子、且没有 Knodax 侧对应物）。比较 ACES vs 新曲线、扫曝光档时，要看的
 // 恰是**暗部 p05 与高光尾部 p99/饱和比例**——少了它们，「整体提亮」与「抬暗部、压高光」
 // 两种变化分不开。口径层（与 regress.py 逐式相同）→ luma_stats_metric.h。
 //
@@ -21,7 +21,7 @@
 #include <nlohmann/json.hpp>
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// BGR 8UC3（readPngBgr 的强制形态）→ 交错 RGB 字节（口径层约定 R 在前）。
@@ -88,4 +88,4 @@ int cmdLumaStats(const std::string& imagePath, const std::string& jsonPath)
     return 0;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

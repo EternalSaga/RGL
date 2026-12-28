@@ -31,19 +31,19 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
-/// 实时链全分辨率上采样那一刀的装配日志（引擎出处 = `rgl/frame/rtgi_realtime_denoise.cppm`
+/// 实时链全分辨率上采样那一刀的装配日志（引擎出处 = `kdx/frame/rtgi_realtime_denoise.cppm`
 /// 的 `RtgiUpsample` 构造段）。**只有 `rtgi.realtime` 开时才有**——门关走 fallback 分支。
 constexpr const char* kRtgiLogUpsample = "rtgi: realtime upsample";
 /// 去噪尾（三轮 à-trous）的装配日志（`rtgi_realtime_denoise.cppm` 的 `RtgiAtrous` 构造段，
 /// 三轮各一行 `rtgi: realtime atrous0/1/2`）。
 constexpr const char* kRtgiLogAtrousTail = "rtgi: realtime atrous";
-/// ReSTIR 生产段的装配日志（`rgl/frame/rtgi_restir_impl.cppm` 各 pass 构造段；也是失败文案前缀）。
+/// ReSTIR 生产段的装配日志（`kdx/frame/rtgi_restir_impl.cppm` 各 pass 构造段；也是失败文案前缀）。
 /// 报告侧用它标「这一臂跑的是 A（ReSTIR）还是 B（对照）」。
 constexpr const char* kRtgiLogRestir = "rtgi restir:";
-/// 默认采集面 = GI 链尾（引擎侧唯一出处 = `rgl/scene/render_graph_contracts.cppm` 的
-/// `kRtgiDiffuseFullName`；imgqa 不链 rgl，同值重抄，先例 = `kTaaFeedbackLabel`）。
+/// 默认采集面 = GI 链尾（引擎侧唯一出处 = `kdx/scene/render_graph_contracts.cppm` 的
+/// `kRtgiDiffuseFullName`；imgqa 不链 kdx，同值重抄，先例 = `kTaaFeedbackLabel`）。
 constexpr const char* kRtgiAttachment = "rtgi_diffuse_full";
 
 /// 交付面在 CLI 上的两个名字（`delivery` = 本仓库的说法；`swapchain` = `rtgi-dolly` 的先例名）。
@@ -77,4 +77,4 @@ struct RtgiLogNeedle {
 [[nodiscard]] std::vector<RtgiLogNeedle> rtgiRequiredLogNeedles(
     const std::string& cliAttachment);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

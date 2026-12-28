@@ -7,7 +7,7 @@ ProcessPoolExecutor 一进程一文件，默认 min(cpu, 4) 个 worker，每进�
 缓存 key = sha256(CACHE_VERSION + sha256(源字节) + command)：增量只重解析改动
 文件；CACHE_VERSION 递增自动失效旧缓存（指标结构变化时）。
 
-产物竞态兜底（坑 4c，主防线 = CMake add_dependencies(source_checks rgl)）：
+产物竞态兜底（坑 4c，主防线 = CMake add_dependencies(source_checks kdx)）：
 libclang 解析前 bmi_stable 双采样 + 失败退避重试（1/2/4s）；全部尝试耗尽按
 "检查失败（跳过）"上报，不阻断构建。CXIndex 每 worker 建一次复用，**永不
 disposeIndex**（modules + Indexer 场景 dispose 必段错误，坑 7 附赠）。

@@ -12,7 +12,7 @@
 #include <stdexcept>
 #include <utility>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 机位朝向必须是**精确**的 (0,0,−1)（允许 position 非零，但 target 必须正对 −Z）。
@@ -182,4 +182,4 @@ BlendLitArmDiff blendLitCompareArms(
     return d;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_SELFTEST_GI_GT_PROBE_FIXTURE_H
-#define RGL_IMGQA_SELFTEST_GI_GT_PROBE_FIXTURE_H
+#ifndef KDX_IMGQA_SELFTEST_GI_GT_PROBE_FIXTURE_H
+#define KDX_IMGQA_SELFTEST_GI_GT_PROBE_FIXTURE_H
 // selftest_gi_gt_probe_fixture.h —— **同探针两档**（体探针臂 / 表面探针臂）selftest 共用的
 // 合成夹具（header-only inline；`selftest_gi_gt_probe.cpp` 与 `selftest_gi_gt_surface.cpp` 同吃
 // 这一份）。
@@ -11,13 +11,13 @@
 // 这一份，两个 TU include 它。
 //
 // ## 里面每件的出处
-//  · `makeProbeFile`：同探针 direct 落盘格式（`RGLGTP1`）的合成写侧——期望值出处是
-//    `rgl/rt_gt_probe_math.cppm` 的头布局声明，不是被测读侧；
+//  · `makeProbeFile`：同探针 direct 落盘格式（`KDXGTP1`）的合成写侧——期望值出处是
+//    `kdx/rt_gt_probe_math.cppm` 的头布局声明，不是被测读侧；
 //  · `constantSkyCell`：只 l0 非零的 cell（c0 = 2L√π ⟹ `rtgiIrradianceAt` 给 πL，闭式）；
 //  · `StepSkyRuler` + `stepSkyCell` / `stepSkyIrradiance`：半球阶跃天空的 SH9 投影与真余弦
 //    积分，两侧共用**同一张经纬求积格** ⟹ 差 = 纯 SH9 截断（格误差相消），阳性锚的数值出处；
-//  · `makeSurfaceCellsFile` / `makeSurfaceProbesFile`：表面两文件（`RGLSPC1` / `RGLSPV1`）的
-//    合成写侧，头布局出处 = `rgl/rtgi_surface_bake.cppm` / `rgl/rtgi_surface_probe.cppm`。
+//  · `makeSurfaceCellsFile` / `makeSurfaceProbesFile`：表面两文件（`KDXSPC1` / `KDXSPV1`）的
+//    合成写侧，头布局出处 = `kdx/rtgi_surface_bake.cppm` / `kdx/rtgi_surface_probe.cppm`。
 #include "gi_gt.h"               // kGiGtCellFloats / kGiGtCellBytes / ProbeGrid
 #include "gi_gt_probe_direct.h"  // 两档 direct 与表面两件的头常数
 #include "rtgi_grid.h"           // rtgiSh9Basis / rtgiIrradianceAt / rtgiL1Normals
@@ -27,7 +27,7 @@
 #include <numbers>
 #include <vector>
 
-namespace RGL::imgqa::probe_fixture {
+namespace Knodax::imgqa::probe_fixture {
 
 inline constexpr double kProbeTestPi = std::numbers::pi_v<double>;
 
@@ -233,7 +233,7 @@ inline std::vector<uint8_t> toBytes(const std::vector<float>& cells)
     return bytes;
 }
 
-/// 合成一份表面 cells 文件（`RGLSPC1` 头 + count×27 float；变异参数 0 = 用合法值）。
+/// 合成一份表面 cells 文件（`KDXSPC1` 头 + count×27 float；变异参数 0 = 用合法值）。
 inline std::vector<uint8_t> makeSurfaceCellsFile(uint32_t count, const std::vector<float>& cells,
     uint32_t magicOverride = 0, uint32_t versionOverride = 0, uint32_t cellFloatsOverride = 0,
     uint32_t reservedOverride = 0)
@@ -256,7 +256,7 @@ inline std::vector<uint8_t> makeSurfaceCellsFile(uint32_t count, const std::vect
     return out;
 }
 
-/// 合成一份表面 probes 文件（`RGLSPV1` 头 + count×32B 记录；本层只读 count）。
+/// 合成一份表面 probes 文件（`KDXSPV1` 头 + count×32B 记录；本层只读 count）。
 inline std::vector<uint8_t> makeSurfaceProbesFile(uint32_t count, uint32_t magicOverride = 0,
     uint32_t versionOverride = 0, uint32_t recordBytesOverride = 0)
 {
@@ -276,6 +276,6 @@ inline std::vector<uint8_t> makeSurfaceProbesFile(uint32_t count, uint32_t magic
     return out;
 }
 
-}  // namespace RGL::imgqa::probe_fixture
+}  // namespace Knodax::imgqa::probe_fixture
 
-#endif  // RGL_IMGQA_SELFTEST_GI_GT_PROBE_FIXTURE_H
+#endif  // KDX_IMGQA_SELFTEST_GI_GT_PROBE_FIXTURE_H

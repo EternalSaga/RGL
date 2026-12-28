@@ -6,7 +6,7 @@
 --   10=hero 11=chest
 -- 池容量 = 最多同时摆放数 + 余量；摆放数超容量 = apply 整次拒绝（不截断）。
 -- 初始 position 全部停在地形板下方 (0,-3,0)：地形顶面 y=0 遮住 ⟹ 首版 doc 发布前画面干净。
--- 摆放的位置/朝向/缩放唯一来源 = data/cell_map_village.lua（terrain_source → terrain.rgl.lua）。
+-- 摆放的位置/朝向/缩放唯一来源 = data/cell_map_village.lua（terrain_source → terrain.kdx.lua）。
 return {
     entities = {
         { type = "model", file = "models/village_terrain.glb", position = { 0.0, 0.0, 0.0 }, scale = 1.0 },
@@ -78,7 +78,7 @@ return {
     spin = false,
     camera = { mode = "trackball", position = { 2.0, 5.2, 9.5 }, target = { 0.25, 0.5, 2.5 } },
 
-    -- 相对本配置目录：data/cell_map_village.lua（配 data/terrain.rgl.lua）。
+    -- 相对本配置目录：data/cell_map_village.lua（配 data/terrain.kdx.lua）。
     play = { script = "data/scripts/play_village_exterior.lua", hero_asset = 10, chest_asset = 11 },
     cell_map = "data/cell_map_village.lua",
 }

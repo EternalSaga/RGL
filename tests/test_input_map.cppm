@@ -5,7 +5,7 @@ module;
 export module test_input_map;
 
 /**
- * 动作映射契约（被测 = rgl/base/input_types.cppm + input_map.cppm，纯 CPU 零设备）。
+ * 动作映射契约（被测 = kdx/base/input_types.cppm + input_map.cppm，纯 CPU 零设备）。
  *
  * 变异红线（改哪一行会红，逐条自证）：
  *  M1  parseBinding 删掉前缀校验（任意前缀都放行）                 → 未知前缀用例红
@@ -25,13 +25,13 @@ export module test_input_map;
  *  M15 parseBinding 不再 lower                                      → 大小写不敏感用例红
  */
 
-import rlstd;
+import kdxstd;
 import test_support;
 import input_types;
 import input_map;
 import vkerror;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 constexpr const char* kValid = R"lua(
@@ -219,7 +219,7 @@ TEST_CASE("手柄轴 ± 符号与径向死区：纯函数闭式 + 快照合成�
 
 TEST_CASE("默认表：缺文件时回退，W/A/S/D + 左键 + 滚轮逐项生效") {
 	// 不存在的路径（qa 配置目录常见形态）：只 warn 一次，返回内置默认表。
-	const auto map = loadInputMap("/tmp/rgl_no_such_input_config_2026.lua");
+	const auto map = loadInputMap("/tmp/kdx_no_such_input_config_2026.lua");
 	REQUIRE(map.has_value());
 	CHECK(map->deadzone == doctest::Approx(0.15f));
 	CHECK(map->bindings.at("camera_forward")[0] == "key:w");
@@ -366,4 +366,4 @@ TEST_CASE("mergeTrigger：边沿与计数差值同帧只算一次，计数记住
 	CHECK(last == 0);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -54,7 +54,7 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 int cmdTemporalResidual(int periods, double warmMult,
     double slowFeedback, bool skipSlow, bool baseSpace, bool windowAbl, bool bistro,
@@ -81,4 +81,4 @@ int cmdTemporalResidual(int periods, double warmMult,
     return runTargetResidual(periods, warmMult, slowFeedback, skipSlow, baseSpace);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

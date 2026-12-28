@@ -10,7 +10,7 @@
 #include <cmath>
 #include <stdexcept>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 double dot3(const std::array<double, 3>& a, const std::array<double, 3>& b)
@@ -150,4 +150,4 @@ std::array<double, 3> planeSampleWorld(const PlaneSamples& s, size_t k, double d
     return planePoint(s.plane, s.u[k] + du, s.v[k] + dv);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

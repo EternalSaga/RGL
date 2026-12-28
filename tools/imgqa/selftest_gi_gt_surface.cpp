@@ -4,9 +4,9 @@
 // 就是两条臂吃同一份夹具）。
 //
 // ## 每条钉的是「表面臂读的是我说的那个量」
-//  ① 表面 cells 头（`RGLSPC1`）：正确 32 B 头解析回 count/raysPerProbe/values；坏 magic /
+//  ① 表面 cells 头（`KDXSPC1`）：正确 32 B 头解析回 count/raysPerProbe/values；坏 magic /
 //     version ≠ 1 / cellFloats ≠ 27 / count = 0 / reserved ≠ 0 / 截断 / 不足 32 B → 抛。
-//  ② 表面 probes 头（`RGLSPV1`）：正确头读回 count；坏 magic / recordBytes ≠ 32 /
+//  ② 表面 probes 头（`KDXSPV1`）：正确头读回 count；坏 magic / recordBytes ≠ 32 /
 //     payload 与 count×32 不符 → 抛。
 //  ③ 闭式两方向（与体探针臂同一个 `GiGtPair*`，分母 = direct）：direct = 1.1×SH9 ⟹ 恰 1/11；
 //     SH9 = 1.1×direct ⟹ 恰 10%；direct = SH9 ⟹ ≈ 0。
@@ -32,7 +32,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 using namespace probe_fixture;
 
 void checkGiGtSurfaceProbeFiles(Checker& c)
@@ -187,4 +187,4 @@ void checkGiGtSurfaceProbeArm(Checker& c)
     }
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

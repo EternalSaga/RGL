@@ -31,7 +31,7 @@ import raw_image;  // parseRawImageHeader / kRawImageHeaderBytes（容器解析�
 
 #include <nlohmann/json.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace fs = std::filesystem;
 using nlohmann::json;
 
@@ -135,7 +135,7 @@ RawDiffLayer loadLayer(const std::string& dir, const RawDiffAttachmentMeta& meta
 {
     const fs::path path = fs::path(dir) / meta.file;
     const auto bytes = readBinaryFile(path);
-    const auto header = RGL::parseRawImageHeader(bytes);
+    const auto header = Knodax::parseRawImageHeader(bytes);
     if (!header)
         throw std::runtime_error("raw 容器解析失败: " + path.string()
             + "（magic / 头布局 / payloadBytes / 文件长度任一不符；只走 raw_image 的解析器）");
@@ -152,7 +152,7 @@ RawDiffLayer loadLayer(const std::string& dir, const RawDiffAttachmentMeta& meta
     layer.height = header->height;
     layer.bytesPerPixel = header->bytesPerPixel;
     layer.formatTag = header->formatTag;
-    layer.payload.assign(bytes.begin() + RGL::kRawImageHeaderBytes, bytes.end());
+    layer.payload.assign(bytes.begin() + Knodax::kRawImageHeaderBytes, bytes.end());
     return layer;
 }
 
@@ -278,4 +278,4 @@ int cmdRawdiff(const std::string& a1, const std::string& a2, const std::string& 
     return allPass ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

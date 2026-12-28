@@ -12,7 +12,7 @@
 #include "firefly_metric.h"
 #include "regions_instrument.h"  // FrameManifest（调用侧已读出）
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 交付 PNG（sRGB，BGR 读入）→ 线性域 Rec.709 luma（CV_32FC1）。
 [[nodiscard]] cv::Mat pngLinearLuma(const std::string& path);
@@ -25,4 +25,4 @@ namespace RGL::imgqa {
 [[nodiscard]] FireflyViews buildFireflyViews(const std::string& dir, const FrameManifest& man,
     const std::string& imagePath);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

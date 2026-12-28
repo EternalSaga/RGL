@@ -51,7 +51,7 @@ module;
 
 export module test_render_list_shadow;
 
-import rlstd;
+import kdxstd;
 import test_support;
 import render_list;    // fillShadowData（12.3d 接缝）/ shadowDepthBiasNdc（债-150 换算接缝）
 import frame_draw_list;  // FrameDrawList / SceneFrameData
@@ -60,7 +60,7 @@ import scene_data;     // kActiveShadowCascades / kSceneShadowCascadeCount / kSh
 import render_graph;   // kShadowMapSize / shadowAtlasColumns / shadowTileSize
 import shadow_config;  // ShadowConfig / setShadowConfig（按档分立用例，N6b）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 using testing::expectNear;
@@ -369,7 +369,7 @@ TEST_CASE("shadow.slang：EVSSM / PCSS / PCF 三个分支都按 cascade 取本�
 	// GPU 侧代码在 `just test`（零设备）跑不到 ⟹ 这里钉**源树文本契约**（与
 	// test_scene_visibility 的 shader 源树判据同款）。它证明的是接线，不是画面：
 	// 画面侧的判据 = just shot / regress，读数进交付报告。
-	std::ifstream in(std::string{RGL_SHADER_SRC_DIR} + "/shadow.slang");
+	std::ifstream in(std::string{KDX_SHADER_SRC_DIR} + "/shadow.slang");
 	REQUIRE(in.is_open());
 	const std::string src{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 	// 本级偏置只经这一个访问器取，下标 = 选级结果 cascade（不是常量、不是级 0）。
@@ -389,4 +389,4 @@ TEST_CASE("shadow.slang：EVSSM / PCSS / PCF 三个分支都按 cascade 取本�
 	CHECK(src.find("const float shadowFar = params.z;") != std::string::npos);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

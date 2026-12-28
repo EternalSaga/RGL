@@ -6,7 +6,7 @@ module;
 #include <span>
 #include <vector>
 /**
- * test_highlight_filter —— 高亮选择的两条纯判据（rlscene）：
+ * test_highlight_filter —— 高亮选择的两条纯判据（kdxscene）：
  * ① `highlightMatches`（哪个 draw 亮）② `collectHighlightSlots`（哪些槽属于选中实体）。
  *
  * ## 为什么这两条要单独测
@@ -30,12 +30,12 @@ module;
  */
 export module test_highlight_filter;
 
-import rlstd;
+import kdxstd;
 import frame_draw_list;  // highlightMatches（唯一实现）
 import render_list;      // collectHighlightSlots（选中实体 → 槽集合）
 import scene_context;    // MeshRef / Relationship
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 TEST_CASE("highlightMatches：空集合 = 无选中 = 一个都不亮（阳性锚点）") {
@@ -128,4 +128,4 @@ TEST_CASE("collectHighlightSlots：选中摆放根时，同场景根下的地形
 
 }  // namespace
 
-}  // namespace RGL
+}  // namespace Knodax

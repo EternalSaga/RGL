@@ -18,7 +18,7 @@
 
 import raw_image;  // kRawReadbackAttachments（附件顺序契约）
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace fs = std::filesystem;
 using nlohmann::json;
 
@@ -89,7 +89,7 @@ std::array<double, 3> parseGiGtManifestOrigin(const std::string& body,
 
 void requireGiGtBundleFiles(const ReadbackBundle& bundle)
 {
-    const size_t n = RGL::kRawReadbackAttachments.size();
+    const size_t n = Knodax::kRawReadbackAttachments.size();
     if (bundle.files.size() != n || bundle.pngs.size() != n || bundle.manifest.empty())
         throw std::runtime_error("gi-gt: /readback 回包条数不对（files/pngs/manifest）");
     for (const auto& f : bundle.files)
@@ -109,7 +109,7 @@ std::vector<uint8_t> readGiGtBin(const fs::path& path, const char* what)
 
 void clearGiGtStaleArtifacts(uint32_t raysHigh, const char* outRoot)
 {
-    const fs::path root = fs::path(buildRglDir());
+    const fs::path root = fs::path(buildKdxDir());
     std::error_code ec;
     const std::string names[] = {gridCellsName(raysHigh), gridSurfaceCellsName(raysHigh),
         kGiGtGtTotalName, kGiGtGtBounceName, kGiGtGtSkyName, kGiGtGtUnoccName,
@@ -143,4 +143,4 @@ std::string giGtPct(double v)
     return buf;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

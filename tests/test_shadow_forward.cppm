@@ -7,7 +7,7 @@ module;
 #include <cmath>                         // std::sqrt（自由函数不经 BMI 保证传递，GMF 自带）
 
 // shadow.slang 级联选级 forward 提取式的数学回归（批 12.3d-C，5a-8c 回归）——
-// 被测公式 = rgl/shaders/shadow.slang（迁移批 S-5 起类型化）：
+// 被测公式 = kdx/shaders/shadow.slang（迁移批 S-5 起类型化）：
 //   invVP      = readSkyInvViewProj();          // 头区 SceneHeaderBlock::skyInvVP
 //   camRight   = invVP.c0.xyz;                  // invVP 第 0 列前三分量
 //   camUp      = invVP.c1.xyz;                  // invVP 第 1 列前三分量
@@ -29,8 +29,8 @@ module;
 //   · CPU 写入侧：render_list_impl.cppm `skyInvViewProj = glm::inverse(viewProj.proj
 //     * viewProj.view)`；view = cameraView(camera)（camera.cppm，fps 分支 = lookAt(pos,
 //     pos+cameraForward, cameraUp)）、proj = glm::perspective(fov, aspect, near, far)
-//     （ecs_impl.cppm projectionSystem；rlbase PUBLIC 定义 GLM_FORCE_DEPTH_ZERO_TO_ONE，
-//     测试链 rlbase 同宏生效）——本测试逐环节走同一构造函数，不另起炉灶。
+//     （ecs_impl.cppm projectionSystem；kdxbase PUBLIC 定义 GLM_FORCE_DEPTH_ZERO_TO_ONE，
+//     测试链 kdxbase 同宏生效）——本测试逐环节走同一构造函数，不另起炉灶。
 //   · 字节布局：vkrenderer_impl.cppm writeSceneStaging 把 `skyInvViewProj` 的四列摊进
 //     `SceneHeaderBlock::skyInvVP` 后整块 memcpy 到 @kSceneDataSkyOffset（批 S-5 起）；
 //     glm mat4 列主序 → Load4(64+16c) = 第 c 列（5a-8c 教训 #2："内存第 c 个 vec4 =
@@ -54,12 +54,12 @@ module;
 
 export module test_shadow_forward;
 
-import rlstd;
+import kdxstd;
 import test_support;
-import camera;      // Camera / cameraForward / cameraRight / cameraUp / cameraView（rlbase，生产同源）
-import scene_data;  // kSceneDataSkyOffset / kSceneDataHeaderBytes（字节偏移真相源，rlscene）
+import camera;      // Camera / cameraForward / cameraRight / cameraUp / cameraView（kdxbase，生产同源）
+import scene_data;  // kSceneDataSkyOffset / kSceneDataHeaderBytes（字节偏移真相源，kdxscene）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 using testing::expectNear;
@@ -180,4 +180,4 @@ TEST_CASE("随机 500 机位（Lcg 写死种子）：normalize(cross(col@80, col
 
 }  // TEST_SUITE("shadow_forward")
 
-}  // namespace RGL
+}  // namespace Knodax

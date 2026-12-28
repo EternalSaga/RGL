@@ -28,15 +28,15 @@ module;
  */
 export module test_rtgi_specular_prefilter;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import vkerror;
 import VmaRaii;
 import test_device_primitives;
 
-using namespace RGL;
+using namespace Knodax;
 
-namespace RGL::testing::specular_prefilter {
+namespace Knodax::testing::specular_prefilter {
 
 using testing::gpu::Fixture;
 
@@ -123,15 +123,15 @@ struct PfPush {
 static_assert(sizeof(PfPush) == 24);
 
 }  // namespace
-}  // namespace RGL::testing::specular_prefilter
+}  // namespace Knodax::testing::specular_prefilter
 
 TEST_SUITE("gpu") {
 
-using namespace RGL::testing::specular_prefilter;
+using namespace Knodax::testing::specular_prefilter;
 
 TEST_CASE("C2c-3 镜面 atlas：盒式 mip 链 + GGX 预滤波源视图隔离/层号（引擎真 SPV 回读）") {
 	const Fixture fx;
-	RGL::VmaAllocatorRAII alloc(*fx.instance(), *fx.physical(), *fx.device(), fx.apiVersion());
+	Knodax::VmaAllocatorRAII alloc(*fx.instance(), *fx.physical(), *fx.device(), fx.apiVersion());
 	const auto& dev = fx.device();
 	const auto format = vk::Format::eR16G16B16A16Sfloat;
 	const auto fmtFeats = fx.physical().getFormatProperties(format).optimalTilingFeatures;
@@ -156,7 +156,7 @@ TEST_CASE("C2c-3 镜面 atlas：盒式 mip 链 + GGX 预滤波源视图隔离/�
 	gpuAlloc.usage = VMA_MEMORY_USAGE_GPU_ONLY;
 	auto imgRes = alloc.createImage(ii, gpuAlloc, nullptr, "test/specular_atlas");
 	REQUIRE_MESSAGE(imgRes.has_value(), "atlas 图创建失败: " << imgRes.error().describe());
-	RGL::VmaImage image = std::move(*imgRes);
+	Knodax::VmaImage image = std::move(*imgRes);
 
 	vk::SamplerCreateInfo si{};
 	si.magFilter = vk::Filter::eLinear;
@@ -253,9 +253,9 @@ TEST_CASE("C2c-3 镜面 atlas：盒式 mip 链 + GGX 预滤波源视图隔离/�
 	const vk::raii::Sampler sampler(dev, si);
 
 	// 管线：fill(测试 SPV 20B push) / box(引擎 12B) / prefilter(引擎 24B)。
-	const auto fillMod = makeModule(fx, RGL_TEST_SHADER_DIR "/specular_atlas_fill.comp.spv");
-	const auto boxMod = makeModule(fx, RGL_ENGINE_SHADER_DIR "/rtgi_specular_box.comp.spv");
-	const auto pfMod = makeModule(fx, RGL_ENGINE_SHADER_DIR "/rtgi_specular_prefilter.comp.spv");
+	const auto fillMod = makeModule(fx, KDX_TEST_SHADER_DIR "/specular_atlas_fill.comp.spv");
+	const auto boxMod = makeModule(fx, KDX_ENGINE_SHADER_DIR "/rtgi_specular_box.comp.spv");
+	const auto pfMod = makeModule(fx, KDX_ENGINE_SHADER_DIR "/rtgi_specular_prefilter.comp.spv");
 	const auto makeLayout = [&](const vk::raii::DescriptorSetLayout& dsl, uint32_t pushBytes) {
 		vk::PushConstantRange pcr{vk::ShaderStageFlagBits::eCompute, 0, pushBytes};
 		vk::PipelineLayoutCreateInfo plci{};
@@ -282,7 +282,7 @@ TEST_CASE("C2c-3 镜面 atlas：盒式 mip 链 + GGX 预滤波源视图隔离/�
 	VmaAllocationInfo rbAllocInfo{};
 	auto rbRes = alloc.createBuffer(rbi, rba, &rbAllocInfo, "test/specular_readback");
 	REQUIRE_MESSAGE(rbRes.has_value(), "回读 buffer 创建失败");
-	RGL::VmaBuffer readback = std::move(*rbRes);
+	Knodax::VmaBuffer readback = std::move(*rbRes);
 	REQUIRE_MESSAGE(rbAllocInfo.pMappedData != nullptr, "回读 buffer 映射指针为空");
 	const auto* rb16 = static_cast<const uint16_t*>(rbAllocInfo.pMappedData);
 

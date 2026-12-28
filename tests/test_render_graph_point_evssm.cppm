@@ -37,7 +37,7 @@ module;
 #include <doctest/doctest.h>
 #include <cstring>  // 假 view 句柄按位造值
 #include <fstream>
-#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import rlstd 带进来
+#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import kdxstd 带进来
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -45,8 +45,8 @@ module;
 
 export module test_render_graph_point_evssm;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import vkerror;
 import render_graph;
 import render_graph_features;
@@ -60,7 +60,7 @@ import frame_draw_list;  // FrameDrawList（门位测试的输入事实）
 import point_evssm_shadow;  // pointEvssmSyncActive / pointShadowHasSelectedLights
 import graphics_registry;  // buildGraphicsPassTargets（face depth 目标解析）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 RgCapability allCapabilities() {
@@ -71,8 +71,8 @@ RgCapability allCapabilities() {
 }
 
 std::string configPath(std::string_view file) {
-#ifdef RGL_TEST_CONFIG_DIR
-	return std::string{RGL_TEST_CONFIG_DIR} + "/" + std::string{file};
+#ifdef KDX_TEST_CONFIG_DIR
+	return std::string{KDX_TEST_CONFIG_DIR} + "/" + std::string{file};
 #else
 	return "configs/" + std::string{file};
 #endif
@@ -461,7 +461,7 @@ TEST_CASE("pointEvssm 门位：矩链 pass 在终图 ∧ 本帧有灯入选，�
 
 TEST_CASE("D2a 源树契约：PointEvssmShadow 无本地规格/一次性布局转移/depthLayout/模块全局 barrier") {
 	const auto read = [](std::string_view rel) {
-		std::ifstream in(std::string{RGL_MODULE_SRC_DIR} + "/" + std::string{rel});
+		std::ifstream in(std::string{KDX_MODULE_SRC_DIR} + "/" + std::string{rel});
 		REQUIRE_MESSAGE(in.is_open(), "读不到 " << rel);
 		std::ostringstream ss;
 		ss << in.rdbuf();
@@ -482,4 +482,4 @@ TEST_CASE("D2a 源树契约：PointEvssmShadow 无本地规格/一次性布局�
 	CHECK(bodySrc.find("recordFaceDepth") == std::string::npos);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

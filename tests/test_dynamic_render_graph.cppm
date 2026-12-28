@@ -58,20 +58,20 @@ module;
  *      「逐帧 = 测试模态而非 SLA」那条裁决**能被读出来**的唯一前提：读数恒 0 的曲线是编造的。
  */
 #include <doctest/doctest.h>
-#include <initializer_list>  // 🔴 modules 坑：initializer_list 不从 import rlstd 带进来
+#include <initializer_list>  // 🔴 modules 坑：initializer_list 不从 import kdxstd 带进来
 #include <string>
 #include <vector>
 
 export module test_dynamic_render_graph;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import vkerror;
 import render_graph;
 import dynamic_render_graph;
 import pending_evictions;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 注册一张 buffer 并返回名字（注册表进程级单例 ⟹ 名字逐用例唯一，先例同 test_attachment_buffer）。 */
@@ -564,4 +564,4 @@ TEST_CASE("recompile 耗时读数：成功重编译后 lastRecompileNs 必须非
 	CHECK(graph.lastRecompileNs() > 0u);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

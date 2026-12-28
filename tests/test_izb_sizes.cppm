@@ -26,13 +26,13 @@ module;
 
 export module test_izb_sizes;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import vkerror;
 import render_graph;
 import izb_shadow;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 std::string errOfBound(const std::expected<void, Error>& r) {
@@ -94,4 +94,4 @@ TEST_CASE("附件名常量逐字节钉死：图侧声明 / 注册键 / 日志共
 	CHECK(kIzbNodesAttachment == "izb_nodes");
 }
 
-}  // namespace RGL
+}  // namespace Knodax

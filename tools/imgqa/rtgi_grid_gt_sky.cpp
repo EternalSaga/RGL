@@ -23,7 +23,7 @@
 #include <cmath>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 一条样本的解析可见性分类（盒/球候选 → 三态）。
@@ -97,4 +97,4 @@ RtgiGtSkyRef rtgiGridGtSkyReference(const double probePos[3],
     return out;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -83,7 +83,7 @@
 #include <opencv2/imgcodecs.hpp>
 
 namespace fs = std::filesystem;
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 绝对锚 = 连拍锚基座 + 固定热身（`imgqa.h` 债-89 那一段：基座必须远高于「RPC 就绪落在第几帧」
@@ -91,11 +91,11 @@ namespace {
 constexpr uint32_t kRegionsWarmFrames = 64;
 
 /// `--glb` 的解析口径 = **引擎加载的那一份资产**（工具侧既有形：`blend_lit.cpp` /
-/// `shadow_edge_target.cpp` / `transparent_gi_target.cpp` 都按 `projectRoot()/build/rgl/models`
-/// 拼 glb）。三种形态分开是因为：把默认值直接写成 `build/rgl/models/...` 会让"换一份资产试试"
+/// `shadow_edge_target.cpp` / `transparent_gi_target.cpp` 都按 `projectRoot()/build/kdx/models`
+/// 拼 glb）。三种形态分开是因为：把默认值直接写成 `build/kdx/models/...` 会让"换一份资产试试"
 /// 的人以为那个前缀是命令的硬编码，而它只是资产的摆放位置。
 /// · 绝对路径 = 原样；· 带目录的相对路径 = 按工程根展开；
-/// · **只给文件名**（默认值走这条）= 落到 `build/rgl/models/<文件名>`。
+/// · **只给文件名**（默认值走这条）= 落到 `build/kdx/models/<文件名>`。
 std::string resolveGlb(const std::string& arg)
 {
     const fs::path p(arg);
@@ -103,7 +103,7 @@ std::string resolveGlb(const std::string& arg)
         return arg;
     if (p.has_parent_path())
         return projectRoot() + "/" + arg;
-    return (fs::path(projectRoot()) / "build/rgl/models" / arg).string();
+    return (fs::path(projectRoot()) / "build/kdx/models" / arg).string();
 }
 
 /// 两个文件逐字节相同（标签 `.bin` 的对账口径 = **字节**，不是"解出来一样"：字节级才是
@@ -461,4 +461,4 @@ int cmdRegions(const Args& P)
     return runRegionsEngineAction(P, wantsCapture);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

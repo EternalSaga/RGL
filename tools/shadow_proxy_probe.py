@@ -2,7 +2,7 @@
 """shadow_proxy_probe.py —— 从簇产物本体量 shadow proxy 的四个决策数（批次 N10 的 P0）。
 
 计划 → `docs/shadow_proxy_plan.md` §7。**零引擎、零 GPU、零产物改动**：只读
-`build/rgl/models/<name>.glb.meshlets.bin`，布局唯一真相源 = `tools/meshlet_pack/format.h`。
+`build/kdx/models/<name>.glb.meshlets.bin`，布局唯一真相源 = `tools/meshlet_pack/format.h`。
 
 ## 它回答的四个问题（答案决定 P2 的形态，不是走流程）
 
@@ -52,7 +52,7 @@
 
 ## 用法
 
-    python3 tools/shadow_proxy_probe.py build/rgl/models/bistro_exterior.glb.meshlets.bin
+    python3 tools/shadow_proxy_probe.py build/kdx/models/bistro_exterior.glb.meshlets.bin
     python3 tools/shadow_proxy_probe.py <产物> --json /tmp/opencode/probe.json
     python3 tools/shadow_proxy_probe.py <产物> --expect prims=1591,l0-clusters=27487,clusters=61518
     python3 tools/shadow_proxy_probe.py <产物> --max-prim 8      # 调试：只算前 8 个 prim
@@ -60,14 +60,14 @@
 **判据有效性的两条对账（改完判据必须都重跑）**：
 
     # ① 阴性对照：每块板是单一封闭壳体 ⟹ 必须 == 1 个分量（未焊接时读 664，红）
-    python3 tools/shadow_proxy_probe.py build/rgl/models/shadow_edge_rig.glb.meshlets.bin \
+    python3 tools/shadow_proxy_probe.py build/kdx/models/shadow_edge_rig.glb.meshlets.bin \
         --expect max-comps-per-prim=1
     # ② 阳性锚点：故意把判据改成"按下标不焊接"，上面那条必须转红（见 --no-weld）
-    python3 tools/shadow_proxy_probe.py build/rgl/models/shadow_edge_rig.glb.meshlets.bin \
+    python3 tools/shadow_proxy_probe.py build/kdx/models/shadow_edge_rig.glb.meshlets.bin \
         --expect max-comps-per-prim=1 --no-weld
 
 `--expect` 是给"解析器自己也要有阳性锚点"用的：格式读错时 counts 立刻对不上，而不是安静地算出
-一张错表（先例教训 → skill `rgl-test-discipline`：判据工具最坏的病不是崩，是静默给错数）。
+一张错表（先例教训 → skill `kdx-test-discipline`：判据工具最坏的病不是崩，是静默给错数）。
 """
 
 from __future__ import annotations
@@ -82,7 +82,7 @@ from array import array
 from collections import Counter, defaultdict
 from mmap import ACCESS_READ, mmap
 
-MAGIC = b"RGLCLOD\x00"
+MAGIC = b"KDXCLOD\x00"
 PRIM_SIZE = 16          # DiskPrim
 CLUSTER_SIZE = 44       # DiskCluster
 GROUP_SIZE = 36         # DiskGroup
@@ -286,7 +286,7 @@ def weld(prod: Product, p: int, on: bool = True) -> tuple[array, int]:
     2,656 顶点 → 666 唯一位置（共享度 3.99×），未焊接时被判成 664 个分量、每分量 2 三角。
 
     为什么用**精确位模式**而不是量化容差：de-index 是从同一份数据复制的，坐标逐位相同 ⟹ 精确匹配
-    就够；而一旦引入"格距"这个旋钮，它就变成可以被调到绿的参数（同 skill `rgl-test-discipline`
+    就够；而一旦引入"格距"这个旋钮，它就变成可以被调到绿的参数（同 skill `kdx-test-discipline`
     那条"能调 = 能调绿"）。若将来出现"精确焊不上"的资产（顶点经过变换），**该报错出声**，
     而不是悄悄加容差——那由 `--expect max-comps-per-prim` 这条锚点抓。
     """

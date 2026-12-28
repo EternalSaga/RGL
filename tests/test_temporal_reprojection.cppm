@@ -1,6 +1,6 @@
 module;
 #include <doctest/doctest.h>
-#include <vulkan/vulkan.h>  // VK_QUEUE_FAMILY_IGNORED（rlvk 不含宏）
+#include <vulkan/vulkan.h>  // VK_QUEUE_FAMILY_IGNORED（kdxvk 不含宏）
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -51,12 +51,12 @@ module;
 
 export module test_temporal_reprojection;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import test_support;
 import test_device_primitives;
 
-namespace RGL::testing::temporal_reprojection {
+namespace Knodax::testing::temporal_reprojection {
 
 using testing::gpu::Fixture;
 using testing::gpu::makeImage;
@@ -66,7 +66,7 @@ using testing::gpu::writeImage;
 // ── 源树读取（与 test_restir_gi 同款：路径拼空时 ifstream 静默给空串）────────────────────────
 std::string readShader(const std::string& file)
 {
-    std::ifstream in(std::string(RGL_SHADER_SRC_DIR) + "/" + file);
+    std::ifstream in(std::string(KDX_SHADER_SRC_DIR) + "/" + file);
     std::stringstream ss;
     ss << in.rdbuf();
     return ss.str();
@@ -542,7 +542,7 @@ std::vector<float> runCases(const std::vector<ReproCase>& cases)
     plci.pSetLayouts = &*dsLayout;
     const vk::raii::PipelineLayout pipeLayout(fx.device(), plci);
 
-    std::ifstream f(RGL_TEST_SHADER_DIR "/temporal_reprojection.comp.spv",
+    std::ifstream f(KDX_TEST_SHADER_DIR "/temporal_reprojection.comp.spv",
         std::ios::binary | std::ios::ate);
     REQUIRE_MESSAGE(f.is_open(), "打不开 temporal_reprojection.comp.spv（测试 SPV 缺失 = 失败，不 skip）");
     std::vector<char> spvBytes(static_cast<size_t>(f.tellg()));
@@ -641,4 +641,4 @@ TEST_CASE("TemporalReprojection 设备端逐位：共享事实与独立 C++ 契�
 }
 }  // TEST_SUITE("gpu")
 
-}  // namespace RGL::testing::temporal_reprojection
+}  // namespace Knodax::testing::temporal_reprojection

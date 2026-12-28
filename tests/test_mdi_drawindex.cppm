@@ -70,7 +70,7 @@ module;
  * 都可检测。凑回 16 等于把这颗雷重新埋回去。
  */
 #include <doctest/doctest.h>
-#include <vulkan/vulkan.h>  // VK_QUEUE_FAMILY_IGNORED 等宏（rlvk 不含宏）
+#include <vulkan/vulkan.h>  // VK_QUEUE_FAMILY_IGNORED 等宏（kdxvk 不含宏）
 #include <cstring>
 #include <fstream>
 #include <format>
@@ -79,13 +79,13 @@ module;
 
 export module test_mdi_drawindex;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import test_device_primitives;  // Fixture / Image2D / makeImage / readImage（引擎同款引导链）
 import shader;                  // RenderState / applyDynamicState（引擎实际动态状态配方）
 import features;                // queryOptionalFeatures / depthClipDynamicSupported（能力门复用）
 
-namespace RGL::testing::mdi {
+namespace Knodax::testing::mdi {
 
 using testing::gpu::Fixture;
 using testing::gpu::Image2D;
@@ -397,8 +397,8 @@ struct Rig {
 		  }()),
 		  args(makeArgsBuffer(fx, rows)),
 		  lp(makeLayout(fx, args, rows.size() * sizeof(ArgsRow))),
-		  mesh(makeModule(fx, RGL_TEST_SHADER_DIR "/mdi_spike.mesh.spv")),
-		  frag(makeModule(fx, RGL_TEST_SHADER_DIR "/mdi_spike.frag.spv")),
+		  mesh(makeModule(fx, KDX_TEST_SHADER_DIR "/mdi_spike.mesh.spv")),
+		  frag(makeModule(fx, KDX_TEST_SHADER_DIR "/mdi_spike.frag.spv")),
 		  pipe(makePipeline(fx, lp.pipeLayout, mesh, frag)),
 		  target(makeTarget(fx)) {}
 
@@ -413,7 +413,7 @@ struct Rig {
 
 }  // namespace
 
-}  // namespace RGL::testing::mdi
+}  // namespace Knodax::testing::mdi
 
 // ═══════════════════════════════════════════════════════════════════════════
 // 用例
@@ -421,26 +421,26 @@ struct Rig {
 
 TEST_SUITE("gpu") {
 
-using RGL::testing::mdi::ArgsRow;
-using RGL::testing::mdi::beginRender;
-using RGL::testing::mdi::colValue;
-using RGL::testing::mdi::endRender;
-using RGL::testing::mdi::drawMdi;
-using RGL::testing::mdi::dumpCols;
-using RGL::testing::mdi::kClearSentinel;
-using RGL::testing::mdi::kCols;
-using RGL::testing::mdi::kMaxDraws;
-using RGL::testing::mdi::kRowBytes;
-using RGL::testing::mdi::kTagBase;
-using RGL::testing::mdi::makeArgsBuffer;
-using RGL::testing::mdi::makeLayout;
-using RGL::testing::mdi::makeModule;
-using RGL::testing::mdi::makePipeline;
-using RGL::testing::mdi::makeTarget;
-using RGL::testing::mdi::readSpirv;
-using RGL::testing::mdi::renderAndRead;
-using RGL::testing::mdi::Rig;
-using RGL::testing::gpu::Fixture;
+using Knodax::testing::mdi::ArgsRow;
+using Knodax::testing::mdi::beginRender;
+using Knodax::testing::mdi::colValue;
+using Knodax::testing::mdi::endRender;
+using Knodax::testing::mdi::drawMdi;
+using Knodax::testing::mdi::dumpCols;
+using Knodax::testing::mdi::kClearSentinel;
+using Knodax::testing::mdi::kCols;
+using Knodax::testing::mdi::kMaxDraws;
+using Knodax::testing::mdi::kRowBytes;
+using Knodax::testing::mdi::kTagBase;
+using Knodax::testing::mdi::makeArgsBuffer;
+using Knodax::testing::mdi::makeLayout;
+using Knodax::testing::mdi::makeModule;
+using Knodax::testing::mdi::makePipeline;
+using Knodax::testing::mdi::makeTarget;
+using Knodax::testing::mdi::readSpirv;
+using Knodax::testing::mdi::renderAndRead;
+using Knodax::testing::mdi::Rig;
+using Knodax::testing::gpu::Fixture;
 
 TEST_CASE("mdi_capability：multiDrawIndirect 真进了 required 链（缺则 drawCount>1 违反 VUID-02718）") {
 	const Fixture fx;
@@ -500,8 +500,8 @@ TEST_CASE("mdi_base_plus_drawindex：均匀 push rowBase=6 + DrawIndex = 列 6..
 		rows[i] = ArgsRow{1u, 1u, 1u, kTagBase + i};
 	const auto args = makeArgsBuffer(fx, rows);
 	const auto lp = makeLayout(fx, args, rows.size() * sizeof(ArgsRow));
-	const auto mesh = makeModule(fx, RGL_TEST_SHADER_DIR "/mdi_spike.mesh.spv");
-	const auto frag = makeModule(fx, RGL_TEST_SHADER_DIR "/mdi_spike.frag.spv");
+	const auto mesh = makeModule(fx, KDX_TEST_SHADER_DIR "/mdi_spike.mesh.spv");
+	const auto frag = makeModule(fx, KDX_TEST_SHADER_DIR "/mdi_spike.frag.spv");
 	const auto pipe = makePipeline(fx, lp.pipeLayout, mesh, frag);
 	const auto t = makeTarget(fx);
 	const uint32_t rowBase = 6u;
@@ -530,8 +530,8 @@ TEST_CASE("mdi_zero_groupcount_noop：x=0 = 空转，且后续 DrawIndex **照�
 	rows[5] = ArgsRow{0u, 0u, 0u, kTagBase + 5};  // 孔洞
 	const auto args = makeArgsBuffer(fx, rows);
 	const auto lp = makeLayout(fx, args, rows.size() * sizeof(ArgsRow));
-	const auto mesh = makeModule(fx, RGL_TEST_SHADER_DIR "/mdi_spike.mesh.spv");
-	const auto frag = makeModule(fx, RGL_TEST_SHADER_DIR "/mdi_spike.frag.spv");
+	const auto mesh = makeModule(fx, KDX_TEST_SHADER_DIR "/mdi_spike.mesh.spv");
+	const auto frag = makeModule(fx, KDX_TEST_SHADER_DIR "/mdi_spike.frag.spv");
 	const auto pipe = makePipeline(fx, lp.pipeLayout, mesh, frag);
 	const auto t = makeTarget(fx);
 	const uint32_t rowBase = 0u;
@@ -568,8 +568,8 @@ TEST_CASE("mdi_per_draw_groupcount：每 draw 读到自己那行的 groupCountX�
 
 	const auto args = makeArgsBuffer(fx, rows);
 	const auto lp = makeLayout(fx, args, rows.size() * sizeof(ArgsRow));
-	const auto mesh = makeModule(fx, RGL_TEST_SHADER_DIR "/mdi_groups.mesh.spv");
-	const auto frag = makeModule(fx, RGL_TEST_SHADER_DIR "/mdi_spike.frag.spv");
+	const auto mesh = makeModule(fx, KDX_TEST_SHADER_DIR "/mdi_groups.mesh.spv");
+	const auto frag = makeModule(fx, KDX_TEST_SHADER_DIR "/mdi_spike.frag.spv");
 	const auto pipe = makePipeline(fx, lp.pipeLayout, mesh, frag);
 	const auto t = makeTarget(fx);
 	const uint32_t rowBase = 0u;
@@ -598,13 +598,13 @@ TEST_CASE("mdi_shader_object_variant：引擎的绑定形态（shader object + �
 	//（tests/CMakeLists.txt 里 izb_engine_contract 就是为同一件事补的），故补一条。
 	// ⚠ 本条补的是"shader object 绑定"这一半，**不含** descriptor heap（见文件头划界）。
 	const Rig rig(fx);
-	const auto meshCode = readSpirv(RGL_TEST_SHADER_DIR "/mdi_spike.mesh.spv");
-	const auto fragCode = readSpirv(RGL_TEST_SHADER_DIR "/mdi_spike.frag.spv");
+	const auto meshCode = readSpirv(KDX_TEST_SHADER_DIR "/mdi_spike.mesh.spv");
+	const auto fragCode = readSpirv(KDX_TEST_SHADER_DIR "/mdi_spike.frag.spv");
 
-	// mesh 带 NO_TASK_SHADER（引擎同款，rgl/shader.cppm:502）⟹ VUID-None-08695 要求 task stage
+	// mesh 带 NO_TASK_SHADER（引擎同款，kdx/shader.cppm:502）⟹ VUID-None-08695 要求 task stage
 	// 不绑实句柄（下面的七槽里 task 正是 null）。漏这个 flag 的历史代价 = NVIDIA Xid 13，
 	// 见 docs/nvidia_compatibility_report.md §十。
-	// ⚠ 走**裸 C 结构 + 包一层**（rgl/shader.cppm:497-520 同款，项目里已验证的写法）：
+	// ⚠ 走**裸 C 结构 + 包一层**（kdx/shader.cppm:497-520 同款，项目里已验证的写法）：
 	//   vk::ShaderCreateInfoEXT 包装类没有 codeType/layout 这些 setter（枚举名也不同），
 	//   首版按裸 C 字段名直接写在 hpp 对象上 → 9 处编译错。C 侧字段是权威面。
 	const VkDescriptorSetLayout dsl = *rig.lp.dsLayout;  // raii → 裸句柄（取地址前先落本地变量）
@@ -642,7 +642,7 @@ TEST_CASE("mdi_shader_object_variant：引擎的绑定形态（shader object + �
 
 	const uint32_t rowBase = 0u;
 	const auto px = renderAndRead(fx, rig.target, [&](vk::raii::CommandBuffer& cmd) {
-		// 引擎配方：七个 stage 全绑、未用的传 null（rgl/shader.cppm RenderPipeline::bindShaders）
+		// 引擎配方：七个 stage 全绑、未用的传 null（kdx/shader.cppm RenderPipeline::bindShaders）
 		const std::array<vk::ShaderStageFlagBits, 7> stages = {
 			vk::ShaderStageFlagBits::eVertex, vk::ShaderStageFlagBits::eTessellationControl,
 			vk::ShaderStageFlagBits::eTessellationEvaluation, vk::ShaderStageFlagBits::eGeometry,
@@ -660,12 +660,12 @@ TEST_CASE("mdi_shader_object_variant：引擎的绑定形态（shader object + �
 		//   （shader object 下 depthClipEnable 动态态必须被 set）。能力判定**复用引擎的
 		//   双条件门** features.cppm::depthClipDynamicSupported，不在这里重推一遍
 		//   （重推 = 第二个真相源，正是 AGENTS 反复点名的漂移形态）。
-		const auto opt = RGL::queryOptionalFeatures(fx.physical());
-		RGL::RenderState state{};
+		const auto opt = Knodax::queryOptionalFeatures(fx.physical());
+		Knodax::RenderState state{};
 		state.depthTest = false;  // 探针无深度附件
 		state.depthWrite = false;
-		RGL::applyDynamicState(cmd, vk::Rect2D{vk::Offset2D{0, 0}, {kCols, 8u}}, state,
-			RGL::depthClipDynamicSupported(opt), 1);
+		Knodax::applyDynamicState(cmd, vk::Rect2D{vk::Offset2D{0, 0}, {kCols, 8u}}, state,
+			Knodax::depthClipDynamicSupported(opt), 1);
 		drawMdi(cmd, rig.args.buffer, kCols);
 	});
 	INFO(dumpCols(px));
@@ -742,7 +742,7 @@ TEST_CASE("mdi_poison_control_two_pass（阳性对照·跨 pass）：跨 render 
 		endRender(cmd, t2);
 	});
 	auto read = [&](const auto& t) {
-		const auto bytes = RGL::testing::gpu::readImage(fx, t.img);
+		const auto bytes = Knodax::testing::gpu::readImage(fx, t.img);
 		std::vector<uint32_t> px(bytes.size() / 4u);
 		std::memcpy(px.data(), bytes.data(), bytes.size());
 		return px;

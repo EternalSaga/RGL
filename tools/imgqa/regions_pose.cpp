@@ -17,7 +17,7 @@
 #include "temporal_residual.h"  // kBistroCams / bistroCamNames（机位预设的唯一来源）
 
 namespace fs = std::filesystem;
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 using nlohmann::json;
@@ -146,4 +146,4 @@ void requireEchoedPose(const EngineCamPos& echo, const RegionPose& pose, const c
             + "）：机位没落上去，产物与 manifest 的取景不是同一幅");
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -13,7 +13,7 @@
 #include <fstream>
 #include <stdexcept>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace fs = std::filesystem;
 using nlohmann::json;
 
@@ -33,7 +33,7 @@ void requireSameShape(const cv::Mat& a, const cv::Mat& b, const char* what)
 
 std::string underOutRoot(const char* rel)
 {
-    return (fs::path(buildRglDir()) / kGiAbOutRoot / rel).string();
+    return (fs::path(buildKdxDir()) / kGiAbOutRoot / rel).string();
 }
 
 /// `pairs` 数组的一条 → 条目（字段缺/型错 = 抛，指到具体第几条）。
@@ -111,7 +111,7 @@ std::string giAbKeyJson(const GiAbKeyFile& key)
     root["sideWidth"] = key.sideWidth;
     root["sideHeight"] = key.sideHeight;
     root["seamPx"] = key.seamPx;
-    root["answersFile"] = "build/rgl/" + std::string(kGiAbOutRoot) + "/answers.txt";
+    root["answersFile"] = "build/kdx/" + std::string(kGiAbOutRoot) + "/answers.txt";
     root["judgment"] = "2AFC 盲选：判据由人答，本文件只是答案键；工具不算画质分、不设阈值";
     for (const auto& e : key.pairs) {
         json item;
@@ -193,7 +193,7 @@ std::string giAbReadmeText()
 只答 左(L) 或 右(R)。看不出差别就随便选一个，别猜左右规律——GT 在左恰好 6 张、在右恰好 6 张，
 是随机安排的，「一直答左」的期望命中率就是 50%。
 
-作答：把 12 行写进 build/rgl/gi_ab/answers.txt，一行一对，格式「<序号> <L|R>」，例如：
+作答：把 12 行写进 build/kdx/gi_ab/answers.txt，一行一对，格式「<序号> <L|R>」，例如：
     1 L
     2 R
 写完后跑：just imgqa gi-ab-score
@@ -220,4 +220,4 @@ std::string giAbAnswersPath()
     return underOutRoot("answers.txt");
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -10,7 +10,7 @@ module;
  * （零设备、零窗口，`just test` 就跑）。
  *
  * ## 被测对象
- * `rgl/rtgi_probe.cppm` 的纯函数组：`probeRayBasis` / `probeRayAt` / `probePlaneDistance` /
+ * `kdx/rtgi_probe.cppm` 的纯函数组：`probeRayBasis` / `probeRayAt` / `probePlaneDistance` /
  * `analyzeProbeHits` / `probeInstanceColor` / `probeDistanceGray` + 探针网格常数。
  * **不是** `TEST_SUITE("gpu")`：这几段一个 VkDevice 都不碰（分流判据 = 「这段逻辑需不需要一个
  * VkDevice 才能跑」）。设备侧那半（真追 TLAS）的判据 = 门开态引擎冒烟（`just smoke --config-base
@@ -30,8 +30,8 @@ module;
  * ⟹ 这些只能在这里钉（期望值全部闭式手算，出处见各用例注释；不抄被测码、不抄 schema、不抄生成物）。
  *
  * ## 🔴 变异红线声明（本文件的存在理由；每条 = 一个改坏形态 → 哪几条用例红）
- * 方法学照 skill `rgl-test-discipline`：备份/还原用不带 mtime 的 copy、显式
- * `cmake --build build --target rgl_tests`（tests/ 是 EXCLUDE_FROM_ALL，`just build` 不编它）、
+ * 方法学照 skill `kdx-test-discipline`：备份/还原用不带 mtime 的 copy、显式
+ * `cmake --build build --target kdx_tests`（tests/ 是 EXCLUDE_FROM_ALL，`just build` 不编它）、
  * 核对**构建自身**的返回码（clang 前端崩则重试，RC≠0 一律不读测试输出）、每条还原后重跑全量基线
  * 断言全绿、变异保留变量使用。
  *
@@ -42,7 +42,7 @@ module;
  *  ⚠ 表里的 `:NNN` 是**那次实测**的行号（本文件自身也算进去了），本文件任何增删都会让它们漂移
  *  ⟹ 复现某条变异时**认断言文本，不认行号**。）
  *
- * | # | 变异（改坏 `rgl/rtgi_probe.cppm`）| 红 | 红在哪（本文件行号 + 断言）|
+ * | # | 变异（改坏 `kdx/rtgi_probe.cppm`）| 红 | 红在哪（本文件行号 + 断言）|
  * |---|---|---|---|
  * | M1 | ndcY 去翻转（`ndcY = (y+0.5)/h*2−1`）| 5 | :157 四角 dir.y（4 条）+ :172 非 1 宽高比那条 |
  * | M2 | ndcX 取反 | 6 | :156 四角 dir.x（4 条）+ :171 非 1 宽高比 + :179 中心列符号 |
@@ -71,7 +71,7 @@ module;
  */
 export module test_rtgi_probe;
 
-import rlstd;
+import kdxstd;
 import rtgi_probe;  // 被测：probeRayBasis / probeRayAt / probePlaneDistance / analyzeProbeHits / 编码对
 
 /** 容差比较。本构建的 doctest::Approx **没有** `margin` 成员（只有 epsilon），
@@ -84,8 +84,8 @@ bool near(double actual, double expected, double tol) {
 namespace {
 
 /** 手工搭一份射线基（跳过 probeRayBasis 直接喂 probeRayAt，让"像素→方向"单独可判）。 */
-RGL::ProbeRayBasis identityBasis(float tanHalfX, float tanHalfY) {
-	RGL::ProbeRayBasis b{};
+Knodax::ProbeRayBasis identityBasis(float tanHalfX, float tanHalfY) {
+	Knodax::ProbeRayBasis b{};
 	b.forward = glm::vec3(0.0f, 0.0f, -1.0f);
 	b.right = glm::vec3(1.0f, 0.0f, 0.0f);
 	b.up = glm::vec3(0.0f, 1.0f, 0.0f);
@@ -106,7 +106,7 @@ constexpr float kProcCenterPlaneT = 6.5121660f;
 }  // namespace
 
 TEST_CASE("rtgi probe：probeRayBasis 两个闭式姿态 + 退化早退") {
-	using RGL::probeRayBasis;
+	using Knodax::probeRayBasis;
 	// ① identity：eye (0,0,3) → target (0,0,0)，fov 90°，aspect 1
 	//    forward=(0,0,-1)、right=cross(f,(0,1,0))=(1,0,0)、up=(0,1,0)、tanHalf 都 = tan45° = 1。
 	const auto b1 = probeRayBasis(glm::dvec3(0.0, 0.0, 3.0), glm::dvec3(0.0, 0.0, 0.0),
@@ -152,7 +152,7 @@ TEST_CASE("rtgi probe：probeRayAt 四角射线逐分量闭式（y 翻转口径 
 	//   = normalize(±0.5, ±0.5, −1)，|·| = √1.5。闭式分量：±0.40824829 / ±0.40824829 / −0.81649658。
 	const auto basis = identityBasis(1.0f, 1.0f);
 	const glm::dvec3 eye(0.0, 0.0, 3.0);
-	const auto checkDir = [](const RGL::RtgiProbeRay& r, float wx, float wy) {
+	const auto checkDir = [](const Knodax::RtgiProbeRay& r, float wx, float wy) {
 		CHECK(near(r.originX, 0.0f, 1e-5f));
 		CHECK(near(r.originY, 0.0f, 1e-5f));
 		CHECK(near(r.originZ, 3.0f, 1e-5f));
@@ -162,87 +162,87 @@ TEST_CASE("rtgi probe：probeRayAt 四角射线逐分量闭式（y 翻转口径 
 	};
 	// framebuffer 行 0 = 顶 = ndc.y +1（引擎负 viewport 口径）：(0,0) 的 ndcY=+0.5。
 	// M1（去 y 翻转）⟹ (0,0) 的 dir.y 变 −0.408 红；M2（ndcX 取反）⟹ dir.x 变 +0.408 红。
-	checkDir(RGL::probeRayAt(basis, eye, 0, 0, 2, 2), -1.0f, +1.0f);
-	checkDir(RGL::probeRayAt(basis, eye, 1, 0, 2, 2), +1.0f, +1.0f);
-	checkDir(RGL::probeRayAt(basis, eye, 0, 1, 2, 2), -1.0f, -1.0f);
-	checkDir(RGL::probeRayAt(basis, eye, 1, 1, 2, 2), +1.0f, -1.0f);
+	checkDir(Knodax::probeRayAt(basis, eye, 0, 0, 2, 2), -1.0f, +1.0f);
+	checkDir(Knodax::probeRayAt(basis, eye, 1, 0, 2, 2), +1.0f, +1.0f);
+	checkDir(Knodax::probeRayAt(basis, eye, 0, 1, 2, 2), -1.0f, -1.0f);
+	checkDir(Knodax::probeRayAt(basis, eye, 1, 1, 2, 2), +1.0f, -1.0f);
 	// 非 1 宽高比单独钉（M3 = tanHalfX 忘乘 aspect 只在这条红，aspect=1 的上面全盲）：
 	// tanHalfX=2、tanHalfY=1，pixel(1,0)：ndc=(0.5,0.5) → dir = normalize(0+2·0.5, 0+1·0.5, −1)
 	//   = normalize(1, 0.5, −1)，|·| = 1.5（√2.25 精确）⟹ (2/3, 1/3, −2/3)。
 	const auto basis2 = identityBasis(2.0f, 1.0f);
-	const auto r = RGL::probeRayAt(basis2, eye, 1, 0, 2, 2);
+	const auto r = Knodax::probeRayAt(basis2, eye, 1, 0, 2, 2);
 	CHECK(near(r.dirX, 2.0f / 3.0f, 1e-5f));
 	CHECK(near(r.dirY, 1.0f / 3.0f, 1e-5f));
 	CHECK(near(r.dirZ, -2.0f / 3.0f, 1e-5f));
 	// 中心行钉带：奇数高 225 的中心行 y=112 的 ndcY **恰为 0**（(112.5/225)·2 = 1）——闭式判据
 	// 的"中心像素 dir ≈ forward"前提依赖这一格。identity 基下 forward.y=0、up 项系数=0 ⟹ dir.y 恰 0。
-	const auto rc = RGL::probeRayAt(identityBasis(0.7f, 0.4f), eye,
-		RGL::kProbeCenterX, RGL::kProbeCenterY, RGL::kProbeWidth, RGL::kProbeHeight);
+	const auto rc = Knodax::probeRayAt(identityBasis(0.7f, 0.4f), eye,
+		Knodax::kProbeCenterX, Knodax::kProbeCenterY, Knodax::kProbeWidth, Knodax::kProbeHeight);
 	CHECK(near(rc.dirY, 0.0f, 1e-6f));  // 中心行 ndcY 恰 0（改网格常数这条先红）
 	CHECK(rc.dirX > 0.0f);  // 中心列 ndcX = 1/width > 0（略偏右），符号钉住口径
 }
 
 TEST_CASE("rtgi probe：probePlaneDistance 闭式距离（一正一反成对）") {
 	// 正向半：eye y=3、dirY=-0.5 → t = 3/0.5 = 6（勾股闭式）。
-	REQUIRE(RGL::probePlaneDistance(3.0, -0.5f).has_value());
-	CHECK(near(static_cast<double>(*RGL::probePlaneDistance(3.0, -0.5f)), 6.0, 1e-5));
+	REQUIRE(Knodax::probePlaneDistance(3.0, -0.5f).has_value());
+	CHECK(near(static_cast<double>(*Knodax::probePlaneDistance(3.0, -0.5f)), 6.0, 1e-5));
 	// 中心像素整链闭式：proc_scene 相机（camera.lua 的两个绝对点）→ basis → 中心射线 → 平面距离
 	// = 6.5121660…（手算，出处 = camera.lua，不是引擎输出）。
-	const auto b = RGL::probeRayBasis(glm::dvec3(2.6, 3.0, 3.4), glm::dvec3(0.0, 0.9, 0.3),
+	const auto b = Knodax::probeRayBasis(glm::dvec3(2.6, 3.0, 3.4), glm::dvec3(0.0, 0.9, 0.3),
 		0.7853981633974483f /* 45° 竖向 fov（camera.lua fovDegrees）*/,
-		static_cast<float>(RGL::kProbeWidth) / RGL::kProbeHeight);
-	const auto center = RGL::probeRayAt(b, glm::dvec3(2.6, 3.0, 3.4),
-		RGL::kProbeCenterX, RGL::kProbeCenterY, RGL::kProbeWidth, RGL::kProbeHeight);
-	REQUIRE(RGL::probePlaneDistance(3.0, center.dirY).has_value());
-	CHECK(near(static_cast<double>(*RGL::probePlaneDistance(3.0, center.dirY)),
+		static_cast<float>(Knodax::kProbeWidth) / Knodax::kProbeHeight);
+	const auto center = Knodax::probeRayAt(b, glm::dvec3(2.6, 3.0, 3.4),
+		Knodax::kProbeCenterX, Knodax::kProbeCenterY, Knodax::kProbeWidth, Knodax::kProbeHeight);
+	REQUIRE(Knodax::probePlaneDistance(3.0, center.dirY).has_value());
+	CHECK(near(static_cast<double>(*Knodax::probePlaneDistance(3.0, center.dirY)),
 		static_cast<double>(kProcCenterPlaneT), 1e-3));
 	// 反向半（M4/M5 的成对判据）：朝上 / 水平 / 地下 三种都不该出正距离。
-	CHECK_FALSE(RGL::probePlaneDistance(3.0, 0.5f).has_value());   // 朝上 = 永远碰不到 y=0
-	CHECK_FALSE(RGL::probePlaneDistance(3.0, 0.0f).has_value());   // 水平 = 平行平面
-	CHECK_FALSE(RGL::probePlaneDistance(-1.0, -0.5f).has_value()); // 地下朝下 = 平面在反方向
-	CHECK_FALSE(RGL::probePlaneDistance(3.0, 1e-9f).has_value());  // 近平行守卫
+	CHECK_FALSE(Knodax::probePlaneDistance(3.0, 0.5f).has_value());   // 朝上 = 永远碰不到 y=0
+	CHECK_FALSE(Knodax::probePlaneDistance(3.0, 0.0f).has_value());   // 水平 = 平行平面
+	CHECK_FALSE(Knodax::probePlaneDistance(-1.0, -0.5f).has_value()); // 地下朝下 = 平面在反方向
+	CHECK_FALSE(Knodax::probePlaneDistance(3.0, 1e-9f).has_value());  // 近平行守卫
 	// 🔴 近平行守卫**单独钉**（变异实测逼出来的缺口，2026-10-28 M5 首跑）：`dirY` 是极小
 	// **负**数时，后面那条 `t <= 0` 反向半**抓不住**它——t = −3/−1e-9 = 3e9 是个合法正数，于是
 	// "朝地面但几乎平行"的射线会给出**公里级**的假闭式距离，而中心像素判据读的就是它。
 	// 上一版只测了 `+1e-9`（被 t≤0 顺带拦住），所以"删掉方向守卫"这个变异整条套件全绿。
-	CHECK_FALSE(RGL::probePlaneDistance(3.0, -1e-9f).has_value());  // 朝下但近平行 → 拒
-	CHECK(RGL::probePlaneDistance(3.0, -1e-3f).has_value());        // 稍陡就该出数（守卫不是一刀切）
+	CHECK_FALSE(Knodax::probePlaneDistance(3.0, -1e-9f).has_value());  // 朝下但近平行 → 拒
+	CHECK(Knodax::probePlaneDistance(3.0, -1e-3f).has_value());        // 稍陡就该出数（守卫不是一刀切）
 }
 
 TEST_CASE("rtgi probe：instanceIndex 调色板前 9 色两两互异（免费强判据的载体），miss=黑，取模回绕") {
 	// proc_scene 恰好 9 个 objectSlot ⟹ 前 9 色互异才能一眼数出"打了几个不同实例"。
 	std::vector<std::array<uint8_t, 3>> seen;
 	for (uint32_t i = 0; i < 9u; ++i) {
-		const auto c = RGL::probeInstanceColor(i, true);
+		const auto c = Knodax::probeInstanceColor(i, true);
 		for (const auto& s : seen)
 			CHECK(s != c);  // M7：调色板撞色 ⟹ 本循环红
 		seen.push_back(c);
 	}
 	// miss = 纯黑，且黑不在调色板里（"没打中"与"打中黑实例"不可混）。
-	const auto miss = RGL::probeInstanceColor(0u, false);
+	const auto miss = Knodax::probeInstanceColor(0u, false);
 	CHECK(miss == std::array<uint8_t, 3>{0, 0, 0});
 	for (uint32_t i = 0; i < 12u; ++i) {
-		const auto c = RGL::probeInstanceColor(i, true);
+		const auto c = Knodax::probeInstanceColor(i, true);
 		CHECK(c != std::array<uint8_t, 3>{0, 0, 0});
 	}
 	// 取模回绕确定性（bistro 1591 枚实例时颜色复用，但复用必须是确定的）：i 与 i+12 同色。
 	for (uint32_t i = 0; i < 12u; ++i)
-		CHECK(RGL::probeInstanceColor(i, true) == RGL::probeInstanceColor(i + 12u, true));
+		CHECK(Knodax::probeInstanceColor(i, true) == Knodax::probeInstanceColor(i + 12u, true));
 }
 
 TEST_CASE("rtgi probe：距离灰度单调（近黑远白）+ miss 白 + 窗口饱和") {
-	CHECK(RGL::probeDistanceGray(0.0f, true) == 0);
-	CHECK(RGL::probeDistanceGray(12.0f, true) == 255);
-	CHECK(RGL::probeDistanceGray(100.0f, true) == 255);  // 窗口外饱和
-	CHECK(RGL::probeDistanceGray(0.0f, false) == 255);   // miss 白
+	CHECK(Knodax::probeDistanceGray(0.0f, true) == 0);
+	CHECK(Knodax::probeDistanceGray(12.0f, true) == 255);
+	CHECK(Knodax::probeDistanceGray(100.0f, true) == 255);  // 窗口外饱和
+	CHECK(Knodax::probeDistanceGray(0.0f, false) == 255);   // miss 白
 	uint8_t prev = 0;
 	for (float t = 0.0f; t <= 12.0f; t += 0.25f) {
-		const uint8_t g = RGL::probeDistanceGray(t, true);
+		const uint8_t g = Knodax::probeDistanceGray(t, true);
 		CHECK(g >= prev);  // 单调不减（M8：反向映射 ⟹ 本行红）
 		prev = g;
 	}
 	// 中心像素量级的读数落点（目检可读性锚：6.5m 应在中灰附近，不该贴边）
-	const uint8_t mid = RGL::probeDistanceGray(6.5f, true);
+	const uint8_t mid = Knodax::probeDistanceGray(6.5f, true);
 	CHECK(mid > 100u);
 	CHECK(mid < 180u);
 }
@@ -254,15 +254,15 @@ TEST_CASE("rtgi probe：analyzeProbeHits 合成场景（直方图/dominant/越�
 	//  p2 miss（dirY 朝上，平面不适用）
 	//  p3 命中 idx0 t=6.02（|Δ|=0.02 ≤ 0.05 → planeMatch）
 	//  p4 命中 idx1 t=6.10（|Δ|=0.10 > 0.05 → **不**符；M11 容差放大 ⟹ 这条被误计、planeMatches 红）
-	std::vector<RGL::RtgiProbeRay> rays = {
+	std::vector<Knodax::RtgiProbeRay> rays = {
 		{0, 3, 0, 0, -0.5f, -0.5f}, {0, 3, 0, 0, -0.5f, -0.5f}, {0, 3, 0, 0, 0.5f, -0.5f},
 		{0, 3, 0, 0, -0.5f, -0.5f}, {0, 3, 0, 0, -0.5f, -0.5f},
 	};
-	std::vector<RGL::RtgiProbeHit> hits = {
+	std::vector<Knodax::RtgiProbeHit> hits = {
 		{6.00f, 1u, 0u, 11u}, {2.00f, 1u, 1u, 22u}, {-1.0f, 0u, 0xFFFFFFFFu, 0xFFFFFFFFu},
 		{6.02f, 1u, 0u, 33u}, {6.10f, 1u, 1u, 44u},
 	};
-	const auto s = RGL::analyzeProbeHits(hits, rays, /*centerIdx=*/0, 3.0, /*instanceCount=*/2);
+	const auto s = Knodax::analyzeProbeHits(hits, rays, /*centerIdx=*/0, 3.0, /*instanceCount=*/2);
 	CHECK(s.total == 5u);
 	CHECK(s.hits == 4u);  // p0/p1/p3/p4 命中，只有 p2 是 miss
 	CHECK(s.misses == 1u);
@@ -281,26 +281,26 @@ TEST_CASE("rtgi probe：analyzeProbeHits 合成场景（直方图/dominant/越�
 	CHECK(s.centerNearPlane);  // 命中点 y = 3 + 6·(-0.5) = 0
 
 	// 越界判据（M10：`>=` 弱化到 `>` ⟹ idx==instanceCount 的越界漏计红）：
-	const auto s2 = RGL::analyzeProbeHits(hits, rays, 0, 3.0, /*instanceCount=*/1);
+	const auto s2 = Knodax::analyzeProbeHits(hits, rays, 0, 3.0, /*instanceCount=*/1);
 	CHECK(s2.outOfRange == 2u);  // p1/p4 的 idx1 ≥ 1
 	// dominant 同计数取**最小**下标（M9：`>` 改 `>=` ⟹ 同计数时后见的 idx1 顶掉 idx0 红）：
-	std::vector<RGL::RtgiProbeHit> tie = {
+	std::vector<Knodax::RtgiProbeHit> tie = {
 		{1.0f, 1u, 1u, 0u}, {1.0f, 1u, 0u, 0u},
 	};
-	std::vector<RGL::RtgiProbeRay> tieRays(2, rays[0]);
-	const auto s3 = RGL::analyzeProbeHits(tie, tieRays, 0, 3.0, 2);
+	std::vector<Knodax::RtgiProbeRay> tieRays(2, rays[0]);
+	const auto s3 = Knodax::analyzeProbeHits(tie, tieRays, 0, 3.0, 2);
 	CHECK(s3.topIndex == 0u);
 	CHECK(s3.topCount == 1u);
 	// 全 miss：hits=0、直方图空、topIndex 哨兵（WARN 的"全空"判据读的就是 hits==0）。
-	std::vector<RGL::RtgiProbeHit> allMiss(3, hits[2]);
-	std::vector<RGL::RtgiProbeRay> up(3, rays[2]);
-	const auto s4 = RGL::analyzeProbeHits(allMiss, up, 0, 3.0, 2);
+	std::vector<Knodax::RtgiProbeHit> allMiss(3, hits[2]);
+	std::vector<Knodax::RtgiProbeRay> up(3, rays[2]);
+	const auto s4 = Knodax::analyzeProbeHits(allMiss, up, 0, 3.0, 2);
 	CHECK(s4.hits == 0u);
 	CHECK(s4.histogram.empty());
 	CHECK(s4.topIndex == 0xFFFFFFFFu);
 	CHECK_FALSE(s4.centerExpectedValid);  // 朝上射线：闭式不适用
 	// 中心越界防御：centerIdx ≥ total 时不读不崩（中心字段保持哨兵）。
-	const auto s5 = RGL::analyzeProbeHits(hits, rays, 99u, 3.0, 2);
+	const auto s5 = Knodax::analyzeProbeHits(hits, rays, 99u, 3.0, 2);
 	CHECK(s5.centerInstance == 0xFFFFFFFFu);
 	CHECK(s5.hits == 4u);  // 其余统计不受影响
 }
@@ -313,7 +313,7 @@ TEST_CASE("rtgi probe：writeIfChanged 内容变了才换文件（一正一反�
 	std::error_code ec;
 	std::random_device rd;
 	const auto dir = fs::temp_directory_path(ec)
-		/ ("rgl_wic_" + std::to_string(rd()) + "_" + std::to_string(rd()));
+		/ ("kdx_wic_" + std::to_string(rd()) + "_" + std::to_string(rd()));
 	REQUIRE(fs::create_directories(dir, ec));
 	INFO(dir.string().c_str());
 
@@ -324,7 +324,7 @@ TEST_CASE("rtgi probe：writeIfChanged 内容变了才换文件（一正一反�
 		return out;
 	};
 	const auto readBack = [&](const fs::path& f) {
-		return RGL::readFileBytes(f.string().c_str());
+		return Knodax::readFileBytes(f.string().c_str());
 	};
 	const auto mtimeOf = [&] { return fs::last_write_time(dir / "blob.bin", ec); };
 	bool changed = false;
@@ -334,7 +334,7 @@ TEST_CASE("rtgi probe：writeIfChanged 内容变了才换文件（一正一反�
 	//    而判据读图 / 对拍会没东西可读。
 	const auto blob = dir / "blob.bin";
 	CHECK_FALSE(readBack(blob).has_value());  // 不存在 = nullopt（区别于下面的"存在但为空"）
-	REQUIRE(RGL::writeIfChanged(blob.string().c_str(), first, changed));
+	REQUIRE(Knodax::writeIfChanged(blob.string().c_str(), first, changed));
 	CHECK(changed);
 	REQUIRE(readBack(blob).has_value());
 	CHECK(readBack(blob)->size() == 3u);
@@ -342,12 +342,12 @@ TEST_CASE("rtgi probe：writeIfChanged 内容变了才换文件（一正一反�
 
 	// ② 反半之一：**同内容再写 → 不重写、mtime 逐位不动**。这是本轮唯一能机器验证
 	//    "确实没碰磁盘"的读数——光比内容比不出来，内容本来就相同。
-	REQUIRE(RGL::writeIfChanged(blob.string().c_str(), bytesOf({ 1, 2, 3 }), changed));
+	REQUIRE(Knodax::writeIfChanged(blob.string().c_str(), bytesOf({ 1, 2, 3 }), changed));
 	CHECK_FALSE(changed);
 	CHECK(mtimeOf() == t1);
 
 	// ③ 反半之二：**内容变了必须重刷**（"永远跳过"的假实现在 ② 上全绿，只有这条拦得住）。
-	REQUIRE(RGL::writeIfChanged(blob.string().c_str(), bytesOf({ 9, 9 }), changed));
+	REQUIRE(Knodax::writeIfChanged(blob.string().c_str(), bytesOf({ 9, 9 }), changed));
 	CHECK(changed);
 	// 用**内容**证"确实重刷了"（比 mtime 不等可靠：后者依赖时钟粒度）。
 	REQUIRE(readBack(blob).has_value());
@@ -355,7 +355,7 @@ TEST_CASE("rtgi probe：writeIfChanged 内容变了才换文件（一正一反�
 
 	// ④ 长度相同、内容不同 → 也必须重刷。只比长度会静默漏掉"同尺寸改内容"，
 	//    而**换机位时 rays/hits 的字节数不变、内容全变**，正好落在这一档。
-	REQUIRE(RGL::writeIfChanged(blob.string().c_str(), bytesOf({ 1, 1 }), changed));
+	REQUIRE(Knodax::writeIfChanged(blob.string().c_str(), bytesOf({ 1, 1 }), changed));
 	CHECK(changed);
 	REQUIRE(readBack(blob).has_value());
 	CHECK((*readBack(blob))[0] == std::byte{ 1 });
@@ -370,16 +370,16 @@ TEST_CASE("rtgi probe：writeIfChanged 内容变了才换文件（一正一反�
 	}
 	REQUIRE(readBack(empty).has_value());      // 存在
 	CHECK(readBack(empty)->empty());           // 但为空（与 ① 的 nullopt 区分开）
-	REQUIRE(RGL::writeIfChanged(empty.string().c_str(), first, changed));
+	REQUIRE(Knodax::writeIfChanged(empty.string().c_str(), first, changed));
 	CHECK(changed);
 	CHECK(readBack(empty)->size() == 3u);
 
 	// ⑥ 写空内容：首次要产出空文件，第二次判"相同"跳过（别让空数组走出一条特殊路径）。
 	const auto zero = dir / "zero.bin";
-	REQUIRE(RGL::writeIfChanged(zero.string().c_str(), {}, changed));
+	REQUIRE(Knodax::writeIfChanged(zero.string().c_str(), {}, changed));
 	CHECK(changed);
 	REQUIRE(readBack(zero).has_value());
-	REQUIRE(RGL::writeIfChanged(zero.string().c_str(), {}, changed));
+	REQUIRE(Knodax::writeIfChanged(zero.string().c_str(), {}, changed));
 	CHECK_FALSE(changed);
 
 	// ⑦ 🔴 不留垃圾：任何一次调用之后都不能有 `.tmp` 残留。半写文件被下次读到 = 静默错，

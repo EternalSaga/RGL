@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_SHADOW_SEAM_METRIC_H
-#define RGL_IMGQA_SHADOW_SEAM_METRIC_H
+#ifndef KDX_IMGQA_SHADOW_SEAM_METRIC_H
+#define KDX_IMGQA_SHADOW_SEAM_METRIC_H
 //
 // shadow_seam_metric.h — `shadow-cascade-seam`（相邻级联阴影分歧）的**度量口径层**
 //
@@ -11,7 +11,7 @@
 //
 //   ## 口径为什么长这样（缺陷本体与「为什么必须用差分」的论证全文在仪器层头注释）
 //   缺陷类 = **相邻级联对「这块表面有没有影子」给出不同答案**。已定死的实例 = 债-104 的
-//   远级簇 LOD（`rgl/render_list_mdi.cppm:284` 的 `if (c >= 1u && …)` ⟹ 级 0 画全量几何、
+//   远级簇 LOD（`kdx/render_list_mdi.cppm:284` 的 `if (c >= 1u && …)` ⟹ 级 0 画全量几何、
 //   级 1..3 画粗簇 LOD）。量它的唯一无偏仪器 = 诊断键 `csm.force_cascade` 把全场景钉到
 //   某一级采样（纯覆写 scene data 的 `splits`，**不改级联几何**），force=c 与 force=c+1
 //   两臂**唯一差别 = 采哪张阴影图** ⟹ 本层算的全部分歧都可归因到「两级各自怎么说」。
@@ -66,7 +66,7 @@
 #include <utility>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 参照下限 eps：off（mode=none 臂）为黑的像素上 (off−on)/(off+eps) 不爆（0/0 → 0）。
 /// 与 `kGrainEps` 同值同理由（黑参照上没有「影」可谈），但**各留一份**：两条判据的口径
@@ -212,5 +212,5 @@ void requireDenominatorAlive(const std::vector<std::pair<std::string, std::int64
 void requireCoveragePresent(const std::vector<std::pair<std::string, double>>& fractionByArm,
     double floor, const char* rationale = nullptr);
 
-}  // namespace RGL::imgqa
-#endif  // RGL_IMGQA_SHADOW_SEAM_METRIC_H
+}  // namespace Knodax::imgqa
+#endif  // KDX_IMGQA_SHADOW_SEAM_METRIC_H

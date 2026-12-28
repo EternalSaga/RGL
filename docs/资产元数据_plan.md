@@ -8,7 +8,7 @@
 | # | 拍板 | 内容 |
 |---|---|---|
 | **A1** | **参数分家，不是搬家** | 参数分三层：**资产固有**（换场景也不变）→ 跟模型走；**look 预设**（曝光/天光/太阳/AO 强度）→ 住场景，但**允许住在"该资产在场时"的场景默认里**（2026-11-21 边界更新，见下）；**引擎全局**（TAA 档、阴影形态）→ 已在 runtime/shadow.lua，位置对。**2026-10-27 原裁决**是"只有第一类进本计划"，理由 = 怕把 scene.lua 的混乱换个家；该顾虑由 `docs/场景配置下沉_plan.md` §2 的显式覆盖规则（全局写了整块压过 sidecar）机器化堵掉后才放宽的，不是改口说 look 属资产事实。 |
-| **A2** | **承载 = 每模型一个 Lua sidecar**（`models/<name>.rgl.lua`），装载期合并进资产层 | 选 Lua 的三条理由全是现成的：项目配置层本来就是 Lua（`lua_read` 沙箱 + 键轨迹 + 未知键 lint 全复用）；易读且**能写注释**（现在包围球/单位修正挤在 scene.lua 注释里，正是因为没有带注释的键值表可用）；零新依赖（工具语言纪律：Python 侧只准 stdlib，这里根本不涉及）。 |
+| **A2** | **承载 = 每模型一个 Lua sidecar**（`models/<name>.kdx.lua`），装载期合并进资产层 | 选 Lua 的三条理由全是现成的：项目配置层本来就是 Lua（`lua_read` 沙箱 + 键轨迹 + 未知键 lint 全复用）；易读且**能写注释**（现在包围球/单位修正挤在 scene.lua 注释里，正是因为没有带注释的键值表可用）；零新依赖（工具语言纪律：Python 侧只准 stdlib，这里根本不涉及）。 |
 | **A3** | **不改 glb 本体，不自建全量序列化格式** | 481MB 第三方资产写进去 = 每次重导出，且参数迭代被资产迭代绑架；"自有格式"该做的只是**把打包产物当引擎热路径**（已有先例），不是造 glb 的替代品——glb 的价值恰在 DCC 互换。 |
 | **A4** | **中期收编进 meshlet_pack 产物** | 产物已有全套版本纪律（magic / formatVersion / toolVersion / 段表自洽 / sourceSha1 / configFingerprint），"打包口径参与缓存键"已是现实。sidecar 的 `pack` 段进产物 = 同一台车的第二节车厢，**布局改动抬 formatVersion**（现值口径以 `tools/meshlet_pack/format.h` 版本史为准，本文不抄）。 |
 | **A5** | **glb 扩展（`extras` / `extensionsUsed`）只在触发条件到来时做** | 触发条件 = 资产编辑器/RPC 编辑线需要"人在 DCC 里改参数再导出"。届时它是唯一能活着走过导出的存放处，而 loader 的泛型扩展读取路径（`KHR_materials_emissive_strength` 同机制）已经在了，切换成本小。 |
@@ -18,19 +18,19 @@
 
 1. **通用配置里住资产固有值**（`configs/scene.lua`）：
    - `material_styles` 材质名 pattern → 风格路由（`Emissive`/`Foliage`）——bistro 的命名习惯，
-     消费点 = `resolvePipelineSpecName`（`rgl/base/scene_config.cppm`）。注释自认是 `light.frag`
+     消费点 = `resolvePipelineSpecName`（`kdx/base/scene_config.cppm`）。注释自认是 `light.frag`
      光源分支的唯一入口。"靠全局字符串猜测给某个资产分类" = 第二真相源形态（项目哲学 1）。
      **（已删除：2026-12-24 收敛后渲染模式只走数值 `RenderMode`，名称 pattern 兜底整路移除。）**
    - `entities` 里 `scale = 0.01` —— bistro 厘米单位的**单位修正**，被写成实例变换。
    - 注释里抄各模型包围球/primitive 数/纹理数 —— 纯资产元数据没地方放。
-2. **shader 常量里住某资产的补偿值**：`isLamp ? 0.25`（`rgl/shaders/light.frag.slang` 与
-   `rgl/shaders/transparent.frag.slang` 两处）= 当年对齐 bistro 灯具自发光电平的补偿。
+2. **shader 常量里住某资产的补偿值**：`isLamp ? 0.25`（`kdx/shaders/light.frag.slang` 与
+   `kdx/shaders/transparent.frag.slang` 两处）= 当年对齐 bistro 灯具自发光电平的补偿。
    ⚠ **取值问题已被债-131 裁决关闭（保持净 0.125），本文不得重开**；本文只接它的
    **路由半边**——入口现已吃数值 `RenderMode`（`Light` / `Vegetation`），不再按名字 pattern 猜。
 3. **工具链口径隐式绑模型**：`tools/bistro_pack.py` 为 bistro 烘 Lengyel 平滑切线；
    `tools/meshlet_pack` 的 `--must-l0-diag` 等门槛是对着这份资产调的，住命令行。
 
-顺带解掉的既有痛点：引擎直读 glb **不支持多 buffer / 外部贴图**（`rgl/scene/texture_pool.cppm`
+顺带解掉的既有痛点：引擎直读 glb **不支持多 buffer / 外部贴图**（`kdx/scene/texture_pool.cppm`
 warn + 回落白纹理）。产物路线走通后该限制随"运行时不再直读 glb"消失——这是 A4 的搭车收益，不是前置。
 
 ## 2. 分家判据（一句话测试）
@@ -52,7 +52,7 @@ sidecar，怕的就是"把 scene.lua 的混乱换个家"——现在两边同时
 ## 3. sidecar 设计草案
 
 ```lua
--- models/bistro_exterior.rgl.lua —— 资产固有参数（键 = 装载器校验项，缺省 = 现状行为）
+-- models/bistro_exterior.kdx.lua —— 资产固有参数（键 = 装载器校验项，缺省 = 现状行为）
 return {
     asset = {
         -- sourceSha1 = "<hex>",  -- 仅日志身份，运行期**不重算**（裁决同 meshlet_asset 裁决 1：
@@ -98,7 +98,7 @@ return {
     `nodeWorld`、不含 entity 变换；旧 `asset.bounds` 文档球已删除）。`GltfModel::aabb` 由
     loader 逐世界顶点实算，`reconcileAssetAabb` 按 `kAssetAabbReconcileToleranceMeters = 1e-3 m`
     在装载期对账（失配 = 启动错误点名登记/实得）。
-  - `rtgi_grid_bounds`（rlbase）把场景 model 实体按 `rootTransformOf`（含 `unitScale`）变换
+  - `rtgi_grid_bounds`（kdxbase）把场景 model 实体按 `rootTransformOf`（含 `unitScale`）变换
     AABB 求并集并加 `kRtgiGridBoundsPaddingMeters = 1.0 m` padding；优先级 = 显式
     `rtgi.grid.aabb_min/aabb_max`（必须成对）> 资产推导 > `RuntimeConfig` 默认盒。
   - 推导 AABB 的网格分辨率按目标格距 `kRtgiGridTargetSpacingMeters = 1.0 m` 自动放大，
@@ -109,15 +109,15 @@ return {
     1.8 m，整层探针落进吧台/柜体高度，家具与地毯被黑探针插值成死黑——目标格距收到 1 m 后
     室内纯黑 14.97%→0.012%、p50 14.7→24.3，吧台左侧均值 4.7→26.3、地毯 7.8→18.8。
   - `configs/runtime.lua` 与 bistro QA 三档已删显式 AABB；合成/闭式配置保留显式值。引擎与
-    `imgqa rtgi-grid` 共用同一推导函数，工具侧从 `build/rgl/models` sidecar 读取同一份 AABB。
+    `imgqa rtgi-grid` 共用同一推导函数，工具侧从 `build/kdx/models` sidecar 读取同一份 AABB。
 - **验收判据（Phase 1 的硬门）**：把 bistro 全部在册参数迁进 sidecar 后，出厂态与门关态
-  **截图逐位不变**（`just regress` 现行三锚，配方 → skill `rgl-verify`，锚值不在本文抄）。
+  **截图逐位不变**（`just regress` 现行三锚，配方 → skill `kdx-verify`，锚值不在本文抄）。
 
 ## 4. 阶段
 
 | 阶段 | 内容 | 机器判据 | 触发/前置 |
 |---|---|---|---|
-| **1 sidecar**（✅ 已落地 2026-10-27，批 A `983b390` + 批 B；逐位与 e2e 读数 → 债-161 行） | Lua profile：`asset` + `materials` 两段生效；scene.lua 删 `material_styles`、entities.scale 语义归位（**追加**：C++ 默认 pattern 集一并清空，否则"回落面为空"不成立）。**2026-12-24 收敛**：`materials[].surface_model` 字符串被数值 `render_mode` 取代；`style` 仅显示标签；`material_styles` 名称 pattern 兜底整路删除 | 新纯函数单测进 rlbase（profile 解析 + 合并 + 对账键失配必红，含反向用例）；逐位迁移验收；未知键 lint 复用现成键轨迹；防复发见 `tests/test_render_mode.cppm` | 用户放行（动装配路径） |
+| **1 sidecar**（✅ 已落地 2026-10-27，批 A `983b390` + 批 B；逐位与 e2e 读数 → 债-161 行） | Lua profile：`asset` + `materials` 两段生效；scene.lua 删 `material_styles`、entities.scale 语义归位（**追加**：C++ 默认 pattern 集一并清空，否则"回落面为空"不成立）。**2026-12-24 收敛**：`materials[].surface_model` 字符串被数值 `render_mode` 取代；`style` 仅显示标签；`material_styles` 名称 pattern 兜底整路删除 | 新纯函数单测进 kdxbase（profile 解析 + 合并 + 对账键失配必红，含反向用例）；逐位迁移验收；未知键 lint 复用现成键轨迹；防复发见 `tests/test_render_mode.cppm` | 用户放行（动装配路径） |
 | **2 收编产物** | `pack` 段进 meshlet_pack 产物尾部新段（抬 formatVersion）；CLI 门槛从命令行退场、进 configFingerprint | 既有段表自洽校验 + 工具版本拒读纪律自动覆盖；打包器单测同侧 | Phase 1 结案 |
 | **3 切换触发** | ① DCC 往返需求出现 → profile 挪 `extras`/自定义 extension（loader 泛型扩展读取现成）② 运行时 meshlet-first → 纹理改走产物，多 buffer 限制消失 | —— | **条件路由**：没有触发就永久停在 Phase 2 |
 
@@ -150,13 +150,13 @@ return {
   （未被引用的材质不进资产表，两口径在 bistro 上恰好重合）；`Emissive` 含串的材质实测 **12** 条
   （scene.lua 原注释写 10，已按实测登记并改注释）；本文草案的包围球 `center=(-3.4,0.6,17.7)
   r=59.7` 是 **castle_of_loarre 的**（抄串），bistro 实测 = `(14.37,8.56,2.98) r=116.26`；
-  纹理实测 405 张（注释写 395）。真相源 = `models/bistro_exterior.rgl.lua` + loader 日志行。
+  纹理实测 405 张（注释写 395）。真相源 = `models/bistro_exterior.kdx.lua` + loader 日志行。
 
 ## 7. 指针
 
-- 消费点：`rgl/base/render_mode.cppm`（唯一数值渲染模式通道）· `rgl/base/scene_config.cppm`
-  （`resolvePipelineSpecName`）· `rgl/app/main_assets.cppm`（`bakePipelineEntries`）· `rgl/gfx/asset_table.cppm`
-  （`MaterialAsset`）· `rgl/base/gltf_loader.cppm`
+- 消费点：`kdx/base/render_mode.cppm`（唯一数值渲染模式通道）· `kdx/base/scene_config.cppm`
+  （`resolvePipelineSpecName`）· `kdx/app/main_assets.cppm`（`bakePipelineEntries`）· `kdx/gfx/asset_table.cppm`
+  （`MaterialAsset`）· `kdx/base/gltf_loader.cppm`
 - 工具侧：`tools/meshlet_pack/format.h`（版本纪律真相源）· `tools/bistro_pack.py`
 - 关联账：债-161（本计划挂号）· 债-131（取值已裁，勿重开）
-- 先例形态：`rgl/base/meshlet_asset.cppm`（自有格式的读取侧校验样板）· `docs/mdi_plan.md`（可行性定案文档的写法样板）
+- 先例形态：`kdx/base/meshlet_asset.cppm`（自有格式的读取侧校验样板）· `docs/mdi_plan.md`（可行性定案文档的写法样板）

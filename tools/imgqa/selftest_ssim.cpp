@@ -32,7 +32,7 @@
 
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 确定性合成亮度图（**不用** `std::rand`：selftest 每次跑必须给同一个数，否则「今天绿」
@@ -323,4 +323,4 @@ void testSsimAlignSurface(Checker& c)
         throwsStd([&] { (void)ssimAlignNearest(a, cv::Size(0, 32)); }));
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

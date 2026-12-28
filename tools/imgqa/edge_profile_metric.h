@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_EDGE_PROFILE_METRIC_H
-#define RGL_IMGQA_EDGE_PROFILE_METRIC_H
+#ifndef KDX_IMGQA_EDGE_PROFILE_METRIC_H
+#define KDX_IMGQA_EDGE_PROFILE_METRIC_H
 //
 // edge_profile_metric.h —— 「一条剖面上的上升沿」的**共用数值层**（无图、无引擎、无 IO）。
 //
@@ -72,7 +72,7 @@
 #include <utility>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 一条剖面样本：first = 沿扫描方向的坐标（本层不认识单位：米、像素都行；**必须严格升序**），
 /// second = 电平（同样是调用方的单位；端点守卫按 `EdgeRiseWidthSpec` 里那两枚阈值判它）。
@@ -163,5 +163,5 @@ struct EdgeRiseWidth {
  */
 [[nodiscard]] EdgeRiseWidth edgeRiseWidth(const EdgeProfile& prof, const EdgeRiseWidthSpec& spec = {});
 
-}  // namespace RGL::imgqa
-#endif  // RGL_IMGQA_EDGE_PROFILE_METRIC_H
+}  // namespace Knodax::imgqa
+#endif  // KDX_IMGQA_EDGE_PROFILE_METRIC_H

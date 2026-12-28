@@ -9,7 +9,7 @@
 //
 // ## 为什么输出目录每次起跑前删除
 // 陈旧文件能长得和新鲜产物一模一样（同 `rtgi_hits.cpp` 的纪律）：删除是唯一可靠的「这次真
-// 跑了」证据。目录固定 `build/rgl/readback_qa/{r1,r2}`，不做 flag（能调 = 能调绿）。
+// 跑了」证据。目录固定 `build/kdx/readback_qa/{r1,r2}`，不做 flag（能调 = 能调绿）。
 //
 // ## 变异红线（实测）
 // 把 `capture_sink_impl.cppm` 里写 PNG 的捕获换成另一件（`cap` → `captures->front()`）→ J2 红
@@ -32,7 +32,7 @@ import raw_image;  // kRawReadbackAttachments / kRawImageHeaderBytes（仪器层
 
 #include <nlohmann/json.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace fs = std::filesystem;
 using nlohmann::json;
 
@@ -63,7 +63,7 @@ void requireConfigPinned()
 void clearOutputRoot()
 {
     std::error_code ec;
-    fs::remove_all(fs::path(buildRglDir()) / kReadbackOutRoot, ec);
+    fs::remove_all(fs::path(buildKdxDir()) / kReadbackOutRoot, ec);
 }
 
 ReadbackPng readReadbackPng(const fs::path& p)
@@ -91,7 +91,7 @@ ReadbackPng readReadbackPng(const fs::path& p)
 /// 回包三组路径都必须存在且条数 == 附件数；缺一个 = 抛（不静默少判一个附件）。
 void requireBundleFiles(const ReadbackBundle& bundle, const char* which)
 {
-    const size_t n = RGL::kRawReadbackAttachments.size();
+    const size_t n = Knodax::kRawReadbackAttachments.size();
     if (bundle.files.size() != n || bundle.pngs.size() != n || bundle.manifest.empty())
         throw std::runtime_error(std::string("/readback（") + which + "）回包条数不对: files="
             + std::to_string(bundle.files.size()) + " pngs="
@@ -124,9 +124,9 @@ void requireManifestDocument(const json& m, const fs::path& path)
         throw std::runtime_error("manifest.camera 缺 position/target/fovDegrees: "
             + path.string());
     const auto& atts = m["attachments"];
-    if (!atts.is_array() || atts.size() != RGL::kRawReadbackAttachments.size())
+    if (!atts.is_array() || atts.size() != Knodax::kRawReadbackAttachments.size())
         throw std::runtime_error("manifest.attachments 不是 "
-            + std::to_string(RGL::kRawReadbackAttachments.size()) + " 条: " + path.string());
+            + std::to_string(Knodax::kRawReadbackAttachments.size()) + " 条: " + path.string());
 }
 
 /// 单条 attachments 的形状（字段齐 + 类型对）。
@@ -168,7 +168,7 @@ std::vector<ReadbackManifestEntry> loadManifestEntries(const fs::path& path)
 void requireAttachmentOrder(const std::vector<ReadbackManifestEntry>& entries)
 {
     for (size_t i = 0; i < entries.size(); ++i) {
-        const std::string expected = std::string(RGL::kRawReadbackAttachments[i]);
+        const std::string expected = std::string(Knodax::kRawReadbackAttachments[i]);
         if (entries[i].name != expected)
             throw std::runtime_error("manifest attachments[" + std::to_string(i) + "].name `"
                 + entries[i].name + "` ≠ `" + expected + "`——顺序契约 = kRawReadbackAttachments");
@@ -199,7 +199,7 @@ void requireReadbackSizes(const std::vector<ReadbackLayer>& layers,
     for (size_t i = 0; i < layers.size(); ++i) {
         const auto& l = layers[i];
         const auto& e = entries[i];
-        const std::string name = std::string(RGL::kRawReadbackAttachments[i]);
+        const std::string name = std::string(Knodax::kRawReadbackAttachments[i]);
         if (l.width != e.width || l.height != e.height)
             throw std::runtime_error(name + " 容器尺寸 " + std::to_string(l.width) + "x"
                 + std::to_string(l.height) + " ≠ manifest " + std::to_string(e.width) + "x"
@@ -213,7 +213,7 @@ void requireReadbackSizes(const std::vector<ReadbackLayer>& layers,
         const uint64_t expected = static_cast<uint64_t>(l.width) * l.height * l.bytesPerPixel;
         if (l.payloadBytes != expected || l.payload.size() != expected)
             throw std::runtime_error(name + " payload 长度与 width*height*bpp 不一致");
-        if (l.fileBytes != RGL::kRawImageHeaderBytes + expected)
+        if (l.fileBytes != Knodax::kRawImageHeaderBytes + expected)
             throw std::runtime_error(name + " 文件长度与 64 + payloadBytes 不一致");
     }
 }
@@ -222,7 +222,7 @@ void requireReadbackSizes(const std::vector<ReadbackLayer>& layers,
 /// 日志不可读时**不跳过判据**（返回）；「若可读」只免掉取证，不免掉结论。
 void requireEngineLogEvidence()
 {
-    const fs::path log = fs::path(buildRglDir()) / "imgqa_run.log";
+    const fs::path log = fs::path(buildKdxDir()) / "imgqa_run.log";
     std::error_code ec;
     if (!fs::exists(log, ec))
         return;
@@ -286,7 +286,7 @@ ReadbackRun measureReadback()
     requireAttachmentOrder(run.entries);
     for (size_t i = 0; i < run.r1.files.size(); ++i)
         run.layers.push_back(parseReadbackLayer(readBinaryFile(run.r1.files[i]),
-            std::string(RGL::kRawReadbackAttachments[i])));
+            std::string(Knodax::kRawReadbackAttachments[i])));
     requireReadbackSizes(run.layers, run.entries, run.render);
     for (size_t i = 0; i < run.layers.size(); ++i)
         run.projections.push_back(
@@ -375,4 +375,4 @@ int cmdReadback()
     return ok ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

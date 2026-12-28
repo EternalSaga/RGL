@@ -29,7 +29,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// footprint 向外扩张的像素数。pane 边界有几何抗锯齿覆盖（实测覆盖带恰好 1 px 宽），
 /// 不扩的话边界像素会落进"应当逐位相同"那一侧，把一条真判据判成红。
@@ -46,7 +46,7 @@ inline constexpr int kBlendLitTolDraws = 0;
 
 /// 读数要求的**最小帧号**。RPC 请求只在帧边界被 drain，而 poll 挂在 system 链**之前**
 /// ⟹ 第 1 次 drain（frame==1）读到的是装配期 emplace 的默认空表，恒 0，
-/// **不是**「场景没有透明图元」。口径出处 = `rgl/debug_rpc_exec_impl.cppm` 的 transparentSpan 注。
+/// **不是**「场景没有透明图元」。口径出处 = `kdx/debug_rpc_exec_impl.cppm` 的 transparentSpan 注。
 inline constexpr uint32_t kBlendLitMinFrame = 2;
 
 /// 场景几何事实（全部来自 manifest 的 `blendLit` 块，**不在 C++ 里重抄** = 第二真相）。
@@ -123,4 +123,4 @@ struct BlendLitArmDiff {
 [[nodiscard]] int blendLitColorDelta(
     const std::array<int, 3>& a, const std::array<int, 3>& b);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
@@ -224,4 +224,4 @@ MotionNoiseReport computeMotionNoise(const std::vector<MotionNoisePhase>& phases
     return r;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

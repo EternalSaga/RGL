@@ -8,7 +8,7 @@
 
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::vector<SubcommandSpec> fireflySpecs()
 {
@@ -43,4 +43,4 @@ std::vector<SubcommandSpec> fireflySpecs()
     };
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

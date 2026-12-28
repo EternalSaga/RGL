@@ -4,9 +4,9 @@ module;
 #include <cmath>
 #include <glm/glm.hpp>
 /**
- * test_vfx_preview —— 格子编辑器 VFX 预览纯值控制器（vfx_preview，rlgame，零设备）。
+ * test_vfx_preview —— 格子编辑器 VFX 预览纯值控制器（vfx_preview，kdxgame，零设备）。
  *
- * 被测 = rgl/game/mesh_editor/vfx_preview.cppm：
+ * 被测 = kdx/game/mesh_editor/vfx_preview.cppm：
  *  - 两格 → 锚点换算（格心 x/z + 该层表面 y；caster yaw 指向 target）；
  *  - 越界格 / 空 effect id / 坏 effect id 错误串点名（不静默）；
  *  - VfxPreviewSession 独立预览句柄：play 停旧起新、stop 清空、坏 id 后槽为空；
@@ -20,12 +20,12 @@ module;
  */
 export module test_vfx_preview;
 
-import rlstd;
+import kdxstd;
 import mesh_cell_map;
 import vfx_preview;
 import vfx_runtime;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 constexpr double kUnit = 0.5;
@@ -87,7 +87,7 @@ TEST_CASE("vfx_preview：越界格与空 effect id 错误点名（含图尺寸/�
 	CHECK(badTarget.error().find("target") != std::string::npos);
 	CHECK(badTarget.error().find("5,8") != std::string::npos);
 
-	VfxRuntime runtime{std::string{RGL_VFX_FIXTURE_DIR}};
+	VfxRuntime runtime{std::string{KDX_VFX_FIXTURE_DIR}};
 	VfxPreviewSession session;
 	auto emptyId = session.play(runtime, map, "", 1, 2, 5, 2);
 	REQUIRE_FALSE(emptyId.has_value());
@@ -101,14 +101,14 @@ TEST_CASE("vfx_preview：越界格与空 effect id 错误点名（含图尺寸/�
 	auto badId = session.play(runtime, map, "no_such_effect", 1, 2, 5, 2);
 	REQUIRE_FALSE(badId.has_value());
 	CHECK(badId.error().find("no_such_effect") != std::string::npos);
-	CHECK(badId.error().find("no_such_effect.rgl.lua") != std::string::npos);
+	CHECK(badId.error().find("no_such_effect.kdx.lua") != std::string::npos);
 	CHECK_FALSE(session.active());
 	CHECK(runtime.activeInstanceCount() == 0u);
 }
 
 TEST_CASE("vfx_preview：独立预览实例 起/替换/停 与事件世界位置闭式对账") {
 	const CellMap map = previewWorld();
-	VfxRuntime runtime{std::string{RGL_VFX_FIXTURE_DIR}};
+	VfxRuntime runtime{std::string{KDX_VFX_FIXTURE_DIR}};
 	VfxPreviewSession session;
 	REQUIRE(session.play(runtime, map, "fireball", 1, 2, 5, 2).has_value());
 	CHECK(session.active());
@@ -161,4 +161,4 @@ TEST_CASE("vfx_preview：独立预览实例 起/替换/停 与事件世界位置
 	session.stop(&runtime);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

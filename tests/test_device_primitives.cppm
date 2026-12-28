@@ -44,14 +44,14 @@ module;
 
 export module test_device_primitives;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import vk_instance;  // AppContext（headless 引导）
 import vk_device;    // DeviceContext（物理设备选择 + 图形队列 + 命令池）
 import queue_family_manager;  // QueueFamilyManager（D3 定案护栏用例直接构造它）
 import vulkan_window;  // SDLWindow 前置类型（AppContext 形参；本层传 nullptr）
 
-namespace RGL::testing::gpu {
+namespace Knodax::testing::gpu {
 
 /**
  * 设备夹具：引擎的 instance + device + 图形队列（headless，不建窗口、不碰 surface）。
@@ -154,7 +154,7 @@ export void writeImage(const Fixture& fx, const Image2D& img, const std::vector<
 export Image2D cleared(const Fixture& fx, vk::Format fmt, uint32_t w, uint32_t h,
     const vk::ClearColorValue& cc);
 
-}  // namespace RGL::testing::gpu
+}  // namespace Knodax::testing::gpu
 
 // ═══════════════════════════════════════════════════════════════════════════
 // 用例
@@ -165,11 +165,11 @@ export Image2D cleared(const Fixture& fx, vk::Format fmt, uint32_t w, uint32_t h
 // （-ts / -tse），入口见 `just/tests.just` 的 just test / just test-all。
 TEST_SUITE("gpu") {
 
-using RGL::testing::gpu::cleared;
-using RGL::testing::gpu::Fixture;
-using RGL::testing::gpu::makeImage;
-using RGL::testing::gpu::readImage;
-using RGL::testing::gpu::writeImage;
+using Knodax::testing::gpu::cleared;
+using Knodax::testing::gpu::Fixture;
+using Knodax::testing::gpu::makeImage;
+using Knodax::testing::gpu::readImage;
+using Knodax::testing::gpu::writeImage;
 
 TEST_CASE("clear 红 → 逐像素精确 R=255 G=0 B=0 A=255") {
     const Fixture fx;  // 无设备 / 缺 VVL / 缺扩展即抛（**不 skip**，见文件头）
@@ -289,14 +289,14 @@ TEST_CASE("队列管理器只申请一条队列（D3 定案护栏：不得再长
     // 变异红线：把 queueCreateInfos 的 queueCount 改成 2、或重新加回一个角色（多一条 create
     // info / 多一个 family），下面两条 REQUIRE 必须红。
     const Fixture fx;
-    const RGL::QueueFamilyManager mgr{fx.physical()};
+    const Knodax::QueueFamilyManager mgr{fx.physical()};
     const auto& infos = mgr.getQueueCreateInfos();
     REQUIRE(infos.size() == 1);
     CHECK(infos[0].queueCount == 1);
 
     // family = 首个带 eGraphics 的族。**独立重算**当第二实现——复用被测的选择逻辑会恒真。
     const auto props = fx.physical().getQueueFamilyProperties();
-    uint32_t want = RGL::QueueFamilyManager::kNoFamily;
+    uint32_t want = Knodax::QueueFamilyManager::kNoFamily;
     for (uint32_t i = 0; i < props.size(); ++i) {
         if (static_cast<bool>(props[i].queueFlags & vk::QueueFlagBits::eGraphics)) {
             want = i;
@@ -304,7 +304,7 @@ TEST_CASE("队列管理器只申请一条队列（D3 定案护栏：不得再长
         }
     }
     INFO("families on " << fx.deviceName());
-    REQUIRE(want != RGL::QueueFamilyManager::kNoFamily);  // 引擎能起 ⟹ 必有图形族；没有就是失败不 skip
+    REQUIRE(want != Knodax::QueueFamilyManager::kNoFamily);  // 引擎能起 ⟹ 必有图形族；没有就是失败不 skip
     CHECK(mgr.getFamilyIndex() == want);
     // 选中的族必须真带 graphics：若它只带 compute，说明"独立 compute 队列"又被建模成常驻角色
     //（D3 已裁：那条形态必须是**能力查询 + 出声回落**，不许是常驻成员）。

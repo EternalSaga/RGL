@@ -3,7 +3,7 @@ module;
  * test_sky_table —— 均匀多面体天空表（债-172 修法；选型依据 → docs/还债总账.md 债-173）
  * 的纯几何/分箱判据（纯 CPU、无设备）。
  *
- * ## 被测面（`rgl/env_sh.cppm` 的「均匀多面体天空表」分节）
+ * ## 被测面（`kdx/env_sh.cppm` 的「均匀多面体天空表」分节）
  *
  *  `kSkyTable*` 常数 / `buildIcoSkyTable` / `icoSkyCellOf` / `icoSkyTableFilled` /
  *  `skyTriSolidAngle`。
@@ -42,15 +42,15 @@ module;
 
 export module test_sky_table;
 
-import rlstd;
+import kdxstd;
 import env_sh;     // 被测面（buildIcoSkyTable / icoSkyCellOf / 立体角）
 import rtgi_bake;  // gridGoldenRay（(g) 用烘焙自己的方向集）
 import image_codec;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
-/** 确定性 LCG（写死种子；skill rgl-test-discipline 的确定性硬纪律）。 */
+/** 确定性 LCG（写死种子；skill kdx-test-discipline 的确定性硬纪律）。 */
 struct Lcg {
 	uint64_t state = 0x9e3779b97f4a7c15ull;
 	float next() {
@@ -281,4 +281,4 @@ TEST_CASE("天空表 + 烘焙方向集：辐照度域 vs projectRadianceSH9（�
 	}
 }
 
-}  // namespace RGL
+}  // namespace Knodax

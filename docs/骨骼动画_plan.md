@@ -24,7 +24,7 @@
   （45 通道，全是 `Lantern_Wind_*` / `StringLight_Wind_*` 的摆动），但加载器**完全丢弃动画**，
   节点矩阵在装载期烘死进 `GltfPrimitive::nodeWorld`。
 - **顶点布局**：`ModelVertex` 48B（position@0 / normal@12 / uv@24 / tangent@32），
-  schema 单一真相源 = `rgl/shaders/model_schema.lua::vertexLayouts`，CPU 类型由反射生成。
+  schema 单一真相源 = `kdx/shaders/model_schema.lua::vertexLayouts`，CPU 类型由反射生成。
   模型路**去索引展开**（`triangleCount = vertices.size()/3`），按 16 MB 分块上传。
 - **读这份布局的 mesh shader 有五条**：`model.mesh`、`shadow.mesh`、`izb_mask.mesh`、
   `meshlet.mesh`、`shadow_meshlet.mesh`（后两条走簇 remap，Fox 没有簇产物 ⟹ 不进）。
@@ -76,7 +76,7 @@ glTF(skins + animations + JOINTS_0/WEIGHTS_0)
   仍由 `objectMatrixTable` 乘，两者不合并（蒙皮不吃世界坐标）。
 - 沿用 scene data 现有的 staging → `vkCmdCopyBuffer` 通路，不新开第二套上传。
 
-### 2.3 动画求值（rlbase，可在 `just test` 里测）
+### 2.3 动画求值（kdxbase，可在 `just test` 里测）
 
 新模块（动画求值，纯值 + 纯函数，不碰设备；文件名落盘时再定）：
 
@@ -125,7 +125,7 @@ glTF(skins + animations + JOINTS_0/WEIGHTS_0)
   B 批新增独立蒙皮顶点流与 `ObjectSkin` 表，**主顶点布局与五条 mesh shader 的步长不动**。
 - Fox 的 NORMAL 缺失（该资产确实没有 NORMAL）→ loader 补面积加权顶点法线，**只在该属性
   缺失时**触发，并在日志点名；既有「缺 NORMAL = 整体失败」改成「POSITION 必需，其余按档补」。
-- `Fox.glb` 入 LFS + `cmake/RglRuntimeAssets.cmake` + 来源/许可文件（照
+- `Fox.glb` 入 LFS + `cmake/KdxRuntimeAssets.cmake` + 来源/许可文件（照
   `assets/bag/source_attribution.txt` 先例）。
 - 验收：`just build` / `just test`（loader 解析 + 法线补全 + 动画求值用例）；
   `just smoke` 与出厂锚逐位不变（A 批没有消费者）。
@@ -242,8 +242,8 @@ scene data 与 mesh shader 顶点流。
 
 - **资产**：`assets/Fox.glb`（162852 B，sha256 `d97044e7…771f7`，LFS 指针入库）+ 
   `assets/Fox.attribution.txt`（模型 CC0 / 骨骼动画与转换 CC-BY 4.0，三类作者点名）；
-  `cmake/RglRuntimeAssets.cmake` 已接，`build/rgl/models/Fox.glb` 与源同 sha。
-- **loader 读数**（`build/tests/rgl_tests --test-suite=animation_asset -s`）：
+  `cmake/KdxRuntimeAssets.cmake` 已接，`build/kdx/models/Fox.glb` 与源同 sha。
+- **loader 读数**（`build/tests/kdx_tests --test-suite=animation_asset -s`）：
   26 节点 / 1 骨架 / 24 关节（skeletonRootNode=2）/ 3 clips（Survey 3.4167s、
   Walk 1.1583s、Run 0.7083s，各 21 通道）；1 primitive = 1728 顶点 / 576 三角形，
   平行 joints/weights 各 1728 项，**权重和 ≠ 65535 的顶点数 = 0**，最大 jointIndex = 23，
@@ -260,7 +260,7 @@ scene data 与 mesh shader 顶点流。
 
 ### B 批前置：动画求值模块（2026-11-22 落地）
 
-- 新模块 `animation`（rlbase，纯值 + 纯函数）：`restPose` / `wrapTime` / `applyClip` /
+- 新模块 `animation`（kdxbase，纯值 + 纯函数）：`restPose` / `wrapTime` / `applyClip` /
   `composeJointPalette`；输入 `GltfNodeGraph` + `AnimationClip` + `AnimPose`，输出
   `mat4[]`（资产局部空间 `jointWorld · inverseBind`）。零 tinygltf 零设备。
 - 闭式读数：绑定姿态 `max|P − I| = 0`（严格单位阵）；单关节 90° 与手写 `rotZ(90°)`
@@ -305,7 +305,7 @@ scene data 与 mesh shader 顶点流。
   `renderListSystem` 把 `paletteOffset` 落进 `ObjectSkin`。启动期预检
   `实例数 × 关节数 ≤ 2048`，超了启动抛并点名；运行期溢出按不蒙皮处理 + `logger->error`。
 - `animation.enabled`（`configs/runtime.lua`，默认 false）+ `configs/scenes/anim_fox.lua`
-  （Fox scale 0.01 / 机位）+ `assets/Fox.rgl.lua`（天光与主光，RTGI bake 需要天空回落）。
+  （Fox scale 0.01 / 机位）+ `assets/Fox.kdx.lua`（天光与主光，RTGI bake 需要天空回落）。
 - **实测**（`--start-frame` 钉帧）：门开 vs 门关 f64 `SSIM 0.9999997992`、**59 px 差 1 LSB**
   （全在 Fox 区域）；f128 `SSIM 0.9999999312`、32 px 差 1 LSB。同构建门关两跑 SSIM = 1.0
   （不是采集噪声）。残差归因 = 资产的 `inverseBind` 与 float TRS 合成的 `restWorld` 不精确

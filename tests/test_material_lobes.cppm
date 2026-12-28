@@ -1,7 +1,7 @@
 module;
 #include <doctest/doctest.h>
-#include <vulkan/vulkan.h>  // VK_QUEUE_FAMILY_IGNORED（rlvk 不含宏）
-#include <glm/glm.hpp>  // 测试 TU 与引擎同形：rlstd 不导出 glm，GMF 直接进
+#include <vulkan/vulkan.h>  // VK_QUEUE_FAMILY_IGNORED（kdxvk 不含宏）
+#include <glm/glm.hpp>  // 测试 TU 与引擎同形：kdxstd 不导出 glm，GMF 直接进
 #include <array>
 #include <bit>
 #include <cmath>
@@ -20,13 +20,13 @@ module;
  *
  * ## 两层判据，缺一都有洞
  *
- *  ① **CPU 镜像 + 源树契约**（无设备）：C++ 镜像（`rgl/base/material_lobes.cppm`）的闭式用例
+ *  ① **CPU 镜像 + 源树契约**（无设备）：C++ 镜像（`kdx/base/material_lobes.cppm`）的闭式用例
  *     （金属/电介质/玻璃/植被/unlit/水）、边界 clamp、水膜 amount=0 零位恒等；
  *     以及 `.slang` 真相源的契约：零 binding / 不 import scene / 只有一个派生点 /
  *     transmissionF0 单一来源 / 消费者阈值没有搬进来 / 枚举逐值对齐。
  *     只有它 = shader 里的公式写错没人知道（镜像自己也可能同错）。
  *  ② **设备端探针**（`TEST_SUITE("gpu")`）：`tests/shaders/material_lobes.comp.slang`
- *     import **真模块** `rgl/shaders/material_lobes.slang`，对每组合成输入算出全部分账字段，
+ *     import **真模块** `kdx/shaders/material_lobes.slang`，对每组合成输入算出全部分账字段，
  *     与测试里**独立重写的契约参考实现**逐位对拍。只有它 = 产品 shader 改坏、镜像碰巧没改
  *     照样绿（镜像与 shader 是两份代码）。
  *
@@ -61,8 +61,8 @@ module;
 
 export module test_material_lobes;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import test_support;
 import test_device_primitives;
 import material_lobes;
@@ -71,9 +71,9 @@ import asset_table;
 import rtgi_probe_grid_types_generated;
 import scene_forward_types_generated;  // MaterialClass 枚举本体（material_class 不导出它）
 
-using namespace RGL;
+using namespace Knodax;
 
-namespace RGL::testing::material_lobes {
+namespace Knodax::testing::material_lobes {
 
 using testing::gpu::Fixture;
 using testing::gpu::makeImage;
@@ -83,7 +83,7 @@ using testing::gpu::writeImage;
 // ── 源树读取（与 test_temporal_reprojection 同款：路径拼空时 ifstream 静默给空串）────
 std::string readShader(const std::string& file)
 {
-    std::ifstream in(std::string(RGL_SHADER_SRC_DIR) + "/" + file);
+    std::ifstream in(std::string(KDX_SHADER_SRC_DIR) + "/" + file);
     std::stringstream ss;
     ss << in.rdbuf();
     return ss.str();
@@ -1333,7 +1333,7 @@ std::vector<float> runCases(const std::vector<LobeCase>& cases)
     plci.pSetLayouts = &*dsLayout;
     const vk::raii::PipelineLayout pipeLayout(fx.device(), plci);
 
-    std::ifstream f(RGL_TEST_SHADER_DIR "/material_lobes.comp.spv",
+    std::ifstream f(KDX_TEST_SHADER_DIR "/material_lobes.comp.spv",
         std::ios::binary | std::ios::ate);
     REQUIRE_MESSAGE(f.is_open(),
         "打不开 material_lobes.comp.spv（测试 SPV 缺失 = 失败，不 skip）");
@@ -1433,4 +1433,4 @@ TEST_CASE("MaterialLobes 设备端逐位：真 shader 模块与独立 C++ 契约
 }
 }  // TEST_SUITE("gpu")
 
-}  // namespace RGL::testing::material_lobes
+}  // namespace Knodax::testing::material_lobes

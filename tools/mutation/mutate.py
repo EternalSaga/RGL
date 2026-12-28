@@ -7,7 +7,7 @@
     python3 tools/mutation/mutate.py --build-dir build
 
 设计成"读数只能是跑出来的"，每轮都做四件事：
-  ① 用文件拷贝备份、拷贝还原（**不保留 mtime**，还完再 touch）——skill rgl-test-discipline
+  ① 用文件拷贝备份、拷贝还原（**不保留 mtime**，还完再 touch）——skill kdx-test-discipline
      「陈旧二进制」①；**禁用 git checkout**（会把同批未提交实现一起冲掉）。
   ② 构建返回码单独取（subprocess.returncode，不经管道）——同纪律 ③。
   ③ 跑宿主时传**当场重算**的构建签名：源码改过而 .so 没重编 → 宿主退出码 200。
@@ -35,12 +35,12 @@ import mut_sig  # noqa: E402
 
 PLUGIN_SRC = os.path.join(HERE, "plugin_taa_jitter.cpp")
 IFACE = os.path.join(HERE, "mut_iface.hpp")
-MODULE_SRC = os.path.join(REPO, "rgl", "base", "taa_jitter.cppm")
+MODULE_SRC = os.path.join(REPO, "kdx", "base", "taa_jitter.cppm")
 # 🔴 顺序必须与 tools/mutation/CMakeLists.txt 里 --sources 的顺序**完全一致**，
 # 否则两边算出的签名不同、宿主每轮都报 200（这条是设计上的硬约束，不是风格）。
 SIG_PATHS = [PLUGIN_SRC, IFACE, MODULE_SRC]
 
-PLUGIN_TARGET = "rgl_mutation_taa"
+PLUGIN_TARGET = "kdx_mutation_taa"
 IS_WIN = os.name == "nt"
 
 HALTON_F_LOOP = "result += factor * static_cast<float>(i % base);"
@@ -133,9 +133,9 @@ class Rig:
         self.build = os.path.abspath(build_dir)
         self.jobs = jobs
         bindir = os.path.join(self.build, "tools", "mutation")
-        self.host = os.path.join(bindir, "rgl_mutation" + (".exe" if IS_WIN else ""))
+        self.host = os.path.join(bindir, "kdx_mutation" + (".exe" if IS_WIN else ""))
         self.plugin = os.path.join(bindir,
-            "rgl_mutation_taa.dll" if IS_WIN else "librgl_mutation_taa.so")
+            "kdx_mutation_taa.dll" if IS_WIN else "libkdx_mutation_taa.so")
         if not os.path.isdir(self.build):
             sys.exit(f"构建目录不存在：{self.build}（先 just config）")
 
@@ -168,7 +168,7 @@ class Rig:
         missing = [p for p in (self.host, self.plugin) if not os.path.exists(p)]
         if missing:
             sys.exit("缺产物：\n    " + "\n    ".join(missing)
-                     + "\n先跑一次：cmake --build %s --target rgl_mutation %s"
+                     + "\n先跑一次：cmake --build %s --target kdx_mutation %s"
                        % (self.build, PLUGIN_TARGET))
 
 
@@ -253,8 +253,8 @@ def check_no_stale_backup():
 
 
 def main():
-    ap = argparse.ArgumentParser(description="RGL 变异工装（Boost.DLL 插件路径）")
-    ap.add_argument("--build-dir", default=os.environ.get("RGL_BUILD_DIR")
+    ap = argparse.ArgumentParser(description="Knodax 变异工装（Boost.DLL 插件路径）")
+    ap.add_argument("--build-dir", default=os.environ.get("KDX_BUILD_DIR")
                     or os.path.join(REPO, "build"), help="CMake 构建目录（默认 <repo>/build）")
     ap.add_argument("--only", default=None, help="只跑 id 含此子串的变异")
     ap.add_argument("--repeat", type=int, default=1, help="每条重复几轮（取多把读数用）")

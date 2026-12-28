@@ -6,7 +6,7 @@ module;
 #include <initializer_list>  // 花括号列表（modules 下不从 import 带进来）
 #include <cmath>             // std::isfinite（自由函数不经 BMI 保证传递，GMF 自带）
 
-// glTF TEXCOORD_0 步长回归（批 12.3d-C）——被测对象 = rgl/gltf_loader_impl.cppm
+// glTF TEXCOORD_0 步长回归（批 12.3d-C）——被测对象 = kdx/gltf_loader_impl.cppm
 // expandPrimitive 的去索引展开读取（pos/nrm/uv 三个 accessor 流 + 去索引映射）。
 //
 // ## 钉住的历史 bug（git:docs/archive/issue_history.md 2026-08-30）
@@ -38,11 +38,11 @@ module;
 
 export module test_gltf_texcoord;
 
-import rlstd;
+import kdxstd;
 import test_support;
-import gltf_loader;  // loadGltfModel / GltfModel / GltfPrimitive（rlbase）
+import gltf_loader;  // loadGltfModel / GltfModel / GltfPrimitive（kdxbase）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /* ────────────────────────── 夹具数据 ────────────────────────── */
@@ -102,7 +102,7 @@ std::string buildGlb() {
 	for (uint32_t i : kIndices) appendU32(bin, i);
 
 	std::string json;
-	json += "{\"asset\":{\"version\":\"2.0\",\"generator\":\"rgl_tests_gltf_texcoord\"},\"scene\":0,";
+	json += "{\"asset\":{\"version\":\"2.0\",\"generator\":\"kdx_tests_gltf_texcoord\"},\"scene\":0,";
 	json += "\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0}],";
 	json += "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,"
 	        "\"TEXCOORD_0\":2},\"indices\":3}]}],";
@@ -146,7 +146,7 @@ class TempGlb {
   public:
 	explicit TempGlb(std::string_view bytes)
 	: path_(std::filesystem::temp_directory_path() /
-			("rgl_test_gltf_" +
+			("kdx_test_gltf_" +
 				std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
 				".glb")) {
 		FILE* f = std::fopen(path_.string().c_str(), "wb");  // 二进制写，Windows 不做换行翻译
@@ -272,4 +272,4 @@ TEST_CASE("position/normal 展开 = src[indices[i]] 逐位相等（accessor 读�
 
 }  // TEST_SUITE("gltf_texcoord")
 
-}  // namespace RGL
+}  // namespace Knodax

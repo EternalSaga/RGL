@@ -4,8 +4,8 @@
 #
 # 依赖红线（§7.8 拍板 3）：只链 meshoptimizer（vcpkg overlay port 钉 1.3，
 # third_party/vcpkg-ports/）+ tinygltf（vcpkg，header-only 无导出 target ⟹ find_path，
-# rgl/CMakeLists.txt 同款）；**不链任何 rgl 引擎库**——引擎只读产物、不链
-# meshoptimizer（判据：nm -C build/rgl/rgl | grep -c meshopt == 0）。
+# kdx/CMakeLists.txt 同款）；**不链任何 kdx 引擎库**——引擎只读产物、不链
+# meshoptimizer（判据：nm -C build/kdx/kdx | grep -c meshopt == 0）。
 # clusterlod.h = third_party/meshoptimizer/ vendored（v1.3 逐字节未改，PATCHES.md）。
 find_package(meshoptimizer CONFIG REQUIRED)
 find_path(TINYGLTF_INCLUDE_DIRS tiny_gltf.h REQUIRED)
@@ -15,7 +15,7 @@ add_executable(meshlet_pack
     main.cpp
     glb_source.cpp
     tangents.cpp           # 缺 TANGENT 的三档判据 + UV 累加切线生成（glb_source 的输入修复层）
-    tinygltf_impl.cpp      # tinygltf 实现 TU（port 只装头文件，rgl/tinygltf_impl.cpp 同法）
+    tinygltf_impl.cpp      # tinygltf 实现 TU（port 只装头文件，kdx/tinygltf_impl.cpp 同法）
     packer.cpp             # 唯一的 CLUSTERLOD_IMPLEMENTATION 单元
     components.cpp         # must_L0 判据（焊接/并查集/逐级覆盖）+ L0 段 group 重排
     verify.cpp

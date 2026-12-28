@@ -2,7 +2,7 @@
 
 #include <string>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /**
  * 从 `scene.lua` 文本抽顶层 `scene_profile = "<name>"` 的档名（未注释行；返回空串 = 没有）。
@@ -49,4 +49,4 @@ std::string deliveryEffectiveSceneProfileName(const std::string& configDir);
 void writeCameraIntoSceneProfile(const std::string& outDir, const std::string& pos,
     const std::string& target);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

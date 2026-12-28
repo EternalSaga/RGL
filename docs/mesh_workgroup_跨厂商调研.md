@@ -97,7 +97,7 @@ props->maxMeshWorkGroupSize[0] = max_workgroup_size;
 | NVIDIA | **32** | 现读值；恰好一个 warp。**"硬件只有 32 线程"是错的**（见 §7 勘误）——能证的只有"单 warp 是甜点" |
 | AMD RDNA | **128** | RADV 显式给 128；NGG 硬件上限 256，preferred 取一半 |
 
-本仓现状对照（`rgl/shaders/meshlet.mesh.slang`、`shadow_meshlet.mesh.slang`）：
+本仓现状对照（`kdx/shaders/meshlet.mesh.slang`、`shadow_meshlet.mesh.slang`）：
 `[numthreads(128,1,1)]`，两条 strided 循环步长同为 128。
 
 | 机器 | 我们的 128 相对 preferred |
@@ -150,9 +150,9 @@ props->maxMeshWorkGroupSize[0] = max_workgroup_size;
 
 | 位置 | 现文案 | 问题 |
 |---|---|---|
-| `rgl/shaders/meshlet_cull_schema.lua:57-63` | "128 = NVIDIA 的硬上限 … RADV 的 preferred 同为 128 ⟹ 这一档不亏" | 只覆盖两台机器；Intel（1024/16）出现后，"preferred 同为 128"不再成立 |
-| `rgl/shaders/meshlet.mesh.slang:118-124` | 同上，注明"三机口径 2026-10-13" | 当时三机 = 8060S + 两 AMD，不含 Intel |
-| `rgl/shaders/shadow_meshlet.mesh.slang:152-156` | 同上一份拷贝 | 两处会各自漂 |
+| `kdx/shaders/meshlet_cull_schema.lua:57-63` | "128 = NVIDIA 的硬上限 … RADV 的 preferred 同为 128 ⟹ 这一档不亏" | 只覆盖两台机器；Intel（1024/16）出现后，"preferred 同为 128"不再成立 |
+| `kdx/shaders/meshlet.mesh.slang:118-124` | 同上，注明"三机口径 2026-10-13" | 当时三机 = 8060S + 两 AMD，不含 Intel |
+| `kdx/shaders/shadow_meshlet.mesh.slang:152-156` | 同上一份拷贝 | 两处会各自漂 |
 | `tools/checks/rules_text.py:1323` | 报错文案"三机最小值 = NVIDIA 的 maxMeshWorkGroupInvocations" | 结论仍对（128 仍是最小），但缺 Intel 这一档，读者会以为 128 是性能档 |
 
 **这三份注释迟早会让人把 128 当"最优"去守**，而它其实只是"下限"。这是本次调研要留下的主要东西。
@@ -246,8 +246,8 @@ props->maxMeshWorkGroupSize[0] = max_workgroup_size;
 - spec：`Vulkan-Docs/chapters/limits.adoc`（`maxPreferred*` 定义、EXT 最小值 128、NV 最小值 32）。
 - 驱动源码：Mesa `anv_physical_device.c`（mesh 段 2252–2340 附近）、`radv_physical_device.c`
   （`VK_EXT_mesh_shader` 块 2250–2285 附近）。
-- 仓内现状：`rgl/shaders/meshlet_cull_schema.lua:41-87`、`rgl/shaders/meshlet.mesh.slang:114-128`、
-  `rgl/shaders/shadow_meshlet.mesh.slang:152-156`、
-  `rgl/app/main_meshlet_tables.cppm:219-278`、`tools/checks/rules_text.py:1300-1330`、
-  `rgl/gfx/utils.cppm:237-290`。
+- 仓内现状：`kdx/shaders/meshlet_cull_schema.lua:41-87`、`kdx/shaders/meshlet.mesh.slang:114-128`、
+  `kdx/shaders/shadow_meshlet.mesh.slang:152-156`、
+  `kdx/app/main_meshlet_tables.cppm:219-278`、`tools/checks/rules_text.py:1300-1330`、
+  `kdx/gfx/utils.cppm:237-290`。
 - 历史读数：`docs/mdi_plan.md §19.11 / §19.12 / §19.16`、`docs/机器档案/strixhalo-gentoo.md`。

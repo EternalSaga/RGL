@@ -14,7 +14,7 @@
 #include <cstdio>
 #include <string>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::string fx2(double v)
 {
@@ -58,4 +58,4 @@ std::string fixedN(double v, int precision)
     return buf;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

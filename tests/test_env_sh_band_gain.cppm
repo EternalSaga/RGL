@@ -14,7 +14,7 @@ module;
  * test_env_sh_band_gain —— 债-175 验收线量具的**引擎侧旋钮**判据（零设备、零窗口，`just test` 跑）。
  *
  * ## 被测对象
- * `rgl/env_sh.cppm` 的三带增益纯函数组：`ShBandGain` / `bandGainOf` / `applyShBandGain`，
+ * `kdx/env_sh.cppm` 的三带增益纯函数组：`ShBandGain` / `bandGainOf` / `applyShBandGain`，
  * 外加「接线只在一处」这条**射程**判据（源树对账）。
  *
  * ## 为什么这几条值得单独钉
@@ -40,7 +40,7 @@ module;
  *    （applied 翻成 true；**注意**：光看 9 个系数看不出这条变异——乘 1.0f 逐位不变，
  *    所以 applied 这半条判据不是装饰，它是该分支唯一的可观测面）
  *  · `ShBandGain` 的某枚默认值 1.0f 改成 1.02f → 「恒等档」红 + 三枚出厂截图锚红
- *  · 增益漏到镜面路（在 `rgl/texture_pool.cppm` 的重投影里也乘一次）→ 「接线唯一」源树对账红
+ *  · 增益漏到镜面路（在 `kdx/texture_pool.cppm` 的重投影里也乘一次）→ 「接线唯一」源树对账红
  *  · 增益写进 shader（改 `scene.slang::irradianceSH` 求值端）→ 「不碰 shader」那条对账红
  *  · 增益退回**装载期**（把 `applyShBandGain` 从 render_list_impl 的每帧拷贝处挪回
  *    `Environment::setIrradianceSH`）→ 「接线唯一」红（唯一调用点变成 environment.cppm）。
@@ -58,17 +58,17 @@ module;
  */
 export module test_env_sh_band_gain;
 
-import rlstd;
+import kdxstd;
 import env_sh;
 
-using RGL::applyShBandGain;
-using RGL::bandGainOf;
-using RGL::ShBandGain;
+using Knodax::applyShBandGain;
+using Knodax::bandGainOf;
+using Knodax::ShBandGain;
 
 namespace {
 
 /** 哨兵：被测动作**绝不可能**产出它（源表里没有这个值，且增益只有 1/2/4/8 四档）。
- *  它存在的唯一理由 = 给「先铺垃圾再断言不是垃圾」那类锚点当垃圾，见 skill rgl-test-discipline。 */
+ *  它存在的唯一理由 = 给「先铺垃圾再断言不是垃圾」那类锚点当垃圾，见 skill kdx-test-discipline。 */
 constexpr float kSentinel = 12345.678f;
 
 /** 九个互不相同、含正负与不同量级的系数（.w 恒 0 = 引擎侧的真实形态：projectRadianceSH9 只填 xyz）。 */
@@ -281,7 +281,7 @@ TEST_CASE("接线唯一（源树对账）：增益只作用在漫反射 SH 那�
 	// 🔴 这条是"射程"判据：旋钮若漏到镜面立方图 / 天空盒那一路，图像变化就归因不到漫反射，
 	// 量出来的线整个作废。那两条路是**设备路径**（packHalf2x16 上传），`just test` 里跑不到
 	// ⟹ 只能钉源码结构（先例 = tests/test_rtgi_bake.cppm 的 SH 约定源树对账）。
-	const fs::path dir = RGL_MODULE_SRC_DIR;
+	const fs::path dir = KDX_MODULE_SRC_DIR;
 	// 先自证读得到、且剥注释真的在剥（否则"零命中"会因为"根本没读到文件"而假绿）
 	const std::string envSh = readStripped(dir / "base/env_sh.cppm");
 	REQUIRE(envSh.size() > 4000u);
@@ -290,8 +290,8 @@ TEST_CASE("接线唯一（源树对账）：增益只作用在漫反射 SH 那�
 
 	// 逐文件数**调用点**：定义在 env_sh.cppm，唯一调用点在 render_list_impl.cppm 的每帧拷贝处，
 	// 其余 .cppm 必须 0 次（含 texture_pool.cppm —— 镜面立方图重投影就住在那个文件里）。
-	// 🔴 **必须递归**：2026-11-12 引擎四库把模块按层搬进 rgl/{base,gfx,scene,frame,app}/，
-	// 只扫 rgl/ 根目录会静默少扫大半棵树，而本判据要的正是"其余文件 0 次"——少扫 = 恒真。
+	// 🔴 **必须递归**：2026-11-12 引擎四库把模块按层搬进 kdx/{base,gfx,scene,frame,app}/，
+	// 只扫 kdx/ 根目录会静默少扫大半棵树，而本判据要的正是"其余文件 0 次"——少扫 = 恒真。
 	std::vector<std::string> callers;
 	size_t defs = 0;
 	for (const auto& e : fs::recursive_directory_iterator(dir)) {
@@ -342,7 +342,7 @@ TEST_CASE("接线唯一（源树对账）：增益只作用在漫反射 SH 那�
 	}
 	// 🔴 不碰 shader：求值端 scene.slang::irradianceSH 是**共用**的，动它 = 动交付图其他消费者
 	std::vector<std::string> shaderHits;
-	for (const auto& e : fs::directory_iterator(RGL_SHADER_SRC_DIR)) {
+	for (const auto& e : fs::directory_iterator(KDX_SHADER_SRC_DIR)) {
 		if (!e.is_regular_file() || e.path().extension() != ".slang")
 			continue;
 		if (countOf(readStripped(e.path()), "bandGain") > 0)

@@ -16,7 +16,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 契约值：AO 附件 = r8_unorm **可见度**，开阔处契约 1.000 ⟹ 字节 255。
 constexpr double kAoContract = 255.0;
@@ -81,7 +81,7 @@ LinStat statLinearDiff(const cv::Mat& d64f, const cv::Mat& mask);
 
 /**
  * **字节域**的 A/B 幅度（回答「AO 把交付像素挪动了几个 LSB」——线性亮度域的数字回答不了
- * 「看不看得见」，人眼与 8bit 帧缓冲都在字节域；skill rgl-verify 的「比较域 = 观测域」）。
+ * 「看不看得见」，人眼与 8bit 帧缓冲都在字节域；skill kdx-verify 的「比较域 = 观测域」）。
  *
  * 逐像素取三通道 |Δ| 的**最大值**（不是均值）：AO 是乘数、三通道同向缩放，取最大通道就是
  * 「这个像素最坏挪动了多少」，不会被暗通道稀释成 0。
@@ -109,4 +109,4 @@ double jaccard(const cv::Mat& a, const cv::Mat& b, const cv::Mat& mask);
 /// 整数平移（正 x = 向右），边界补 0。用于「图案是否随几何一起移动」的对齐检验。
 cv::Mat shiftX(const cv::Mat& src, int dx);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

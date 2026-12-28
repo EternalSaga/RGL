@@ -17,7 +17,7 @@
 
 #include <glm/glm.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 GroundCamera makeGroundCamera(const std::array<double, 3>& position,
     const std::array<double, 3>& target, double fovDegrees, int width, int height)
@@ -140,4 +140,4 @@ ShiftSearch searchShift(const GroundField& a, const GroundField& b, int common0,
     return best;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

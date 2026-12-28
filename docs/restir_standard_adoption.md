@@ -38,7 +38,7 @@
 - ✅ clang 编译崩溃（llvm/llvm-project#170099）已修：2026-11-12 安装 binhost 的
   `clang-22.1.8` **build 3**（`BUILD_ID=3`，user patch）后，旧 20/20 必崩的最小复现变为
   **20/20 通过**；全量测试 TU 强制重编两轮均 **0 重试 / 0 崩溃**（其中一轮
-  `RGL_CLANG_RETRY_MAX=0`，重试关闭）；`test_taa_cross_frame` / `test_render_list_light`
+  `KDX_CLANG_RETRY_MAX=0`，重试关闭）；`test_taa_cross_frame` / `test_render_list_light`
   各直编 12 次 **0 崩**；`just test` 1225/1225、`just test-gpu` 72/72。
   `tools/clang_crash_retry.sh` **保留给未打补丁的机器**，本机 build 3 上已空转；
   **不要再用 `-j1` 或降优化去绕**。逐项读数 → `docs/还债实测数据.md` §6；
@@ -152,7 +152,7 @@
     **首跑读数（2026-11-11，doorframe，A/A 两臂守卫全绿，取臂 A）**：
     - 自研尾：全屏相邻 `|Δluma|` mean **19.35** / p99 **20.99** LSB；Δ(a) absMean **0.7347**；
       lag/signal p50 **0.0811**；Δ(b) absMean **0.3387** / max **0.8602**。
-    - `--nrd` 尾（`RGL_NRD=ON`）：mean **14.12** / p99 **15.57**；Δ(a) absMean **0.5685**；
+    - `--nrd` 尾（`KDX_NRD=ON`）：mean **14.12** / p99 **15.57**；Δ(a) absMean **0.5685**；
       lag/signal p50 **0.0645**；Δ(b) absMean **0.4952** / max **0.8975**。
     🔴 这些是**量具读数**，不是画质结论：dolly 本身让透视亮度真实变化，Δ(a)/Δ(b) 只拆其中
     一部分。G6（历史在场性）在 doorframe 上实测**判不了**（`--probe -1` 与 `-40` 的大跳首帧
@@ -459,7 +459,7 @@
   `spatial=false` 是 2.107 / 0.726 ⟹ B′ 去掉了 `qNew/qOld` 这个无界因子，但 spatial 的
   合并/归一化还有另一个错，下一刀单独对账；在它修好前不把 `restir_spatial` 打开当标准件。
 - **shader 正确性 GPU 单测（2026-11-10）**：`tests/shaders/restir_gi_algebra.comp.slang`
-  用 `import restir_gi;` 编**引擎真模块**（`compile_slang_imports` 新增 `-I rgl/shaders`），
+  用 `import restir_gi;` 编**引擎真模块**（`compile_slang_imports` 新增 `-I kdx/shaders`），
   `tests/test_restir_gi_algebra.cppm` 用共享 `Fixture` + R32_SFLOAT storage image 跑逐 case
   线程的 dispatch，覆盖 Make 三态 / Combine 选中与不选中 / Finalize basic+bias+零分母 /
   Shade+Empty / Pack 与 Unpack 两个方向。**GPU 套件 5/5 绿（1198 断言）**；变异实测
@@ -485,7 +485,7 @@
 
   🔴 **读数：spatial 没修好**（用户机位 64 帧、绝对帧锚 128、1566×1080、history 8、
   `sky_nee=true`、`nrd_shape=false`；落盘 `/tmp/opencode/restir_spike/readings/pi_*.json`，
-  原始帧 `build/rgl/doorway_metric/user_wall/pi_{nospatial,spatial}/`）：
+  原始帧 `build/kdx/doorway_metric/user_wall/pi_{nospatial,spatial}/`）：
 
   | 臂 | 全图逐像素 std p99 | 32×32 块 std max | 全帧均值 | 改前 |
   |---|---:|---:|---:|---:|
@@ -516,7 +516,7 @@
   形状相同，但 `pi` 的取值条件（`selected == i`）与 `selfM` 那一项是否配平，值得逐行重算。
   **不要再动半径/样本数/阈值。**
 
-- **NRD 形状契约（2026-11-10）**：先落形状、不链库。`rgl/shaders/rtgi_denoise_shape.slang`
+- **NRD 形状契约（2026-11-10）**：先落形状、不链库。`kdx/shaders/rtgi_denoise_shape.slang`
   落 NRD 语义的纯函数单一来源（normal+roughness / radiance+hitDist / motion / confidence /
   demodulation），`tests/shaders/restir_gi_algebra.comp.slang` 的 op 8..12 做设备端往返，
   `tests/test_restir_gi_algebra.cppm` 新增「NRD 形状契约」用例：**7 case / 456 断言全绿**；
@@ -686,5 +686,5 @@ nospatial 臂从 2.1145 涨到 12.0895（5.7×）。隔离刀都跑过（每刀 
 下一刀不是 final MIS，而是**让去噪尾吃出射 radiance**（重定权重/σ_l）或接 NRD；
 final MIS 仍要接，但不能用它盖住这个 5.7×。
 
-（原始 64 帧在 `build/rgl/doorway_metric/user_wall/`；旧尝试 patch 在
-`build/rgl/doorway_metric/std_spatial_attempt.patch`。）
+（原始 64 帧在 `build/kdx/doorway_metric/user_wall/`；旧尝试 patch 在
+`build/kdx/doorway_metric/std_spatial_attempt.patch`。）

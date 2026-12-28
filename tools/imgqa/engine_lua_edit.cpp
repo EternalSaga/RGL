@@ -9,7 +9,7 @@
 #include <sstream>
 #include <stdexcept>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 namespace {
 
@@ -501,4 +501,4 @@ std::array<double, 3> parseLuaVec3(const std::string& text, const std::string& w
     return out;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

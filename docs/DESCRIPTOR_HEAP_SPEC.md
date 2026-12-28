@@ -224,7 +224,7 @@ C++ `sizeof` = 24；完整表 → `git:docs/archive/constantbuffer_迁移计划.
 **现行形态**：
 
 - **坑 10**：stride 静默错位的**发生条件是布局口径**，不是载体本身。项目全量带
-  `-fvk-use-scalar-layout`（`cmake/RglSlang.cmake` 的 `SLANG_FLAGS` 唯一声明点）⟹
+  `-fvk-use-scalar-layout`（`cmake/KdxSlang.cmake` 的 `SLANG_FLAGS` 唯一声明点）⟹
   `ArrayStride` 就是 `sizeof`。**真正的红线**是：`StructuredBuffer<T>` 的 `T` 必须是反射
   契约类型（`R3`），且 `ArrayStride == sizeof` 由 `R4`（`tools/check_spirv_stride.py`，
   每次 `just build`）+ 设备端往返（`just test-gpu -tc="*stride*"`，stride 8 / 44）对账。

@@ -3,9 +3,9 @@ module;
 #include <cmath>
 
 /**
- * test_rtgi_l1_normals —— RTGI L1 的 10 个固定法向（rlbase 共享模块 `rtgi_l1_normals`）。
+ * test_rtgi_l1_normals —— RTGI L1 的 10 个固定法向（kdxbase 共享模块 `rtgi_l1_normals`）。
  *
- * 被测 = `rgl/rtgi_l1_normals.cppm`（数值唯一出处：引擎 `rt_gt:probe` 填 g_normals、工具
+ * 被测 = `kdx/rtgi_l1_normals.cppm`（数值唯一出处：引擎 `rt_gt:probe` 填 g_normals、工具
  * `rtgiL1Normals()` 薄包装、同探针 payload 的行序契约三处消费同一份）。
  *
  * ## 变异红线声明（每条 = 一个改坏形态 → 哪条用例红）
@@ -18,10 +18,10 @@ module;
  */
 export module test_rtgi_l1_normals;
 
-import rlstd;
+import kdxstd;
 import rtgi_l1_normals;
 
-using namespace RGL;
+using namespace Knodax;
 
 TEST_SUITE("rtgi_l1_normals") {
 

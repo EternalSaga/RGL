@@ -4,7 +4,7 @@ module;
 #include <cmath>  // std::isfinite（宏/自由函数不经 BMI 保证传递，GMF 自带）
 #include <initializer_list>  // 范围 for 的花括号列表（modules 下不从 import 带进来）
 
-// 切线兜底契约回归（批 12.3b）——被测对象 = rgl/gltf_loader.cppm 的
+// 切线兜底契约回归（批 12.3b）——被测对象 = kdx/gltf_loader.cppm 的
 // export inline frisvadTangent（UV 退化时的解析基兜底，bistro_pack.py 同式）+
 // export resolveVertexTangents（缺 TANGENT 时 UV 累加生成；烘焙路径逐位原样）。
 //
@@ -25,14 +25,14 @@ module;
 
 export module test_frisvad_tangent;
 
-import rlstd;
+import kdxstd;
 import test_support;
 import gltf_loader;
 
-using RGL::frisvadTangent;
-using RGL::resolveVertexTangents;
-using RGL::testing::expectNear;
-using RGL::testing::Lcg;
+using Knodax::frisvadTangent;
+using Knodax::resolveVertexTangents;
+using Knodax::testing::expectNear;
+using Knodax::testing::Lcg;
 
 namespace {
 

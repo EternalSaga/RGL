@@ -51,7 +51,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 常数 luma 图。
@@ -456,4 +456,4 @@ void checkRtgiDollyAll(Checker& c)
     checkDollyConfigGateAndRegistration(c);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

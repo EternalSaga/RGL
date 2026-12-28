@@ -9,7 +9,7 @@
 
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::vector<SubcommandSpec> readbackSpecs()
 {
@@ -34,7 +34,7 @@ std::vector<SubcommandSpec> readbackSpecs()
                 "锚点**：distinct ≥ 16、min ≤ 64、max ≥ 192；J1/J2 在全 255 的 AO 上也会全绿，"
                 "这条钉「仪器真的量到了遮蔽量」）· J4 `readback-repeatable`（同进程第二次请求的"
                 "三份 .bin 与第一次逐字节相同）。",
-                "运行形态：RPC 驱动（`diagnostics.rpc = true`），输出目录固定 `build/rgl/readback_qa/"
+                "运行形态：RPC 驱动（`diagnostics.rpc = true`），输出目录固定 `build/kdx/readback_qa/"
                 "r1` 与 `.../r2`，**每次起跑前整棵删除**（陈旧文件能长得和新鲜产物一模一样，删除是"
                 "唯一可靠的「这次真跑了」证据）。冻结配置 = `qa/configs/readback/`（proc_scene 的"
                 "副本，三处差异：rpc=true / ao.strength=0.5 / headless=true；TAA/FSR/RTGI 全关是"
@@ -52,4 +52,4 @@ std::vector<SubcommandSpec> readbackSpecs()
     };
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

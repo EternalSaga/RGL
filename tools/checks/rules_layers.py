@@ -1,26 +1,26 @@
-"""库分层闭合规则（批 12.2d）—— 把「rlbase 整层无设备依赖」从注释变成机器可验的断言。
+"""库分层闭合规则（批 12.2d）—— 把「kdxbase 整层无设备依赖」从注释变成机器可验的断言。
 
 ## 问法（这一版的关键）
 
 旧问法是「这个模块 import 了 Vulkan 吗」。这个问法**错**在两处：
 
-- `import rlvk` 是**编译期类型依赖**（要 `vk::Format` 这类枚举），
+- `import kdxvk` 是**编译期类型依赖**（要 `vk::Format` 这类枚举），
   `需要一个 VkDevice 才能跑` 才是**运行期依赖**。两者不等价。
-  `render_graph` / `state_kit` 都 import rlvk，却一个设备都不碰，
+  `render_graph` / `state_kit` 都 import kdxvk，却一个设备都不碰，
   它们的纯逻辑在 `just test` 里就能测。
-- 它只盯 Vulkan 一个名字，抓不到「rlbase import 了一个同样不碰 Vulkan 但归属
-  rlgfx 的模块」这种**层级越界**——而那才是真正会让库划分散架的病。
+- 它只盯 Vulkan 一个名字，抓不到「kdxbase import 了一个同样不碰 Vulkan 但归属
+  kdxgfx 的模块」这种**层级越界**——而那才是真正会让库划分散架的病。
 
 新问法只有一条，且完全静态可判：
 
     **一条 import 边，只能从高层指向同层或更低层。**
 
-层级序（与 rgl/CMakeLists.txt 的七份清单同源，见 config.LIB_LAYER_ORDER）：
+层级序（与 kdx/CMakeLists.txt 的七份清单同源，见 config.LIB_LAYER_ORDER）：
 
-    rlbase(0) ← rlgfx(1) ← rlscene(2) ← rlframe(3) ← rlgame(4) ← rleditor(5) ← rgl(6)
+    kdxbase(0) ← kdxgfx(1) ← kdxscene(2) ← kdxframe(3) ← kdxgame(4) ← kdxeditor(5) ← kdx(6)
 
-`libcore_closure` 是这条规则在「rlbase 不得 import rlgfx 的任何成员」上的特例，
-而 rlgfx 恰好拥有 rlvk / VmaRaii / vulkan_utils，所以**无需再单独点名 Vulkan**：
+`libcore_closure` 是这条规则在「kdxbase 不得 import kdxgfx 的任何成员」上的特例，
+而 kdxgfx 恰好拥有 kdxvk / VmaRaii / vulkan_utils，所以**无需再单独点名 Vulkan**：
 设备依赖是被「它住在哪一层」间接封住的。
 
 ## 为什么值得单独一条规则
@@ -34,7 +34,7 @@
 
 ## 同一文件的第二条规则：渲染闭包（`render_closure_checks`）
 
-`docs/物理模块化_plan.md` §3 第一行：`rlgfx` / `rlframe` 的**传递** import 闭包里不许出现
+`docs/物理模块化_plan.md` §3 第一行：`kdxgfx` / `kdxframe` 的**传递** import 闭包里不许出现
 `physics*` 模块。它住这里而不是新开一个文件，理由与上面那条同源——**归属解析只有这一套**
 （`parse_layer_of_file` + 七份清单 + `parse_module_file`）；另起一套「哪些模块算渲染侧」
 就是开第二个真相源，而第二个真相源一定漂。两条规则的问法不同：那条看「一条边的方向跨没跨层」，
@@ -44,7 +44,7 @@
 （`module ecs:impl;` 里的 `import physics_scene;` 就是 `ecs` 的依赖）。阶段 1 的第一版手工
 核对脚本只从主模块名出发，于是把当时唯一那条承重边读成"渲染侧 0 处物理依赖"——**假绿**，
 且是"看起来已完工"那一类。本规则的两条阳性锚点（写进 §8）就是为了让这个洞不能再自己长回来：
-一条给 rlgfx 主模块加物理 import，一条给 **rlframe 的分区实现单元**加。
+一条给 kdxgfx 主模块加物理 import，一条给 **kdxframe 的分区实现单元**加。
 
 🔴 已知盲区（本刀不修，已交付报告点名）：上面那条 `lib_layering_checks` 吃的是
 `parse_module_file().imps`，而它不认 `export import`（全仓 28 处，含 `physics.cppm:31`
@@ -56,7 +56,7 @@ import re
 from collections import deque
 
 from config import LIB_LAYER_LIST_VARS, LIB_LAYER_ORDER, ROOT
-from fs import rgl_cppm_files, read_text
+from fs import kdx_cppm_files, read_text
 from models import Warning
 from rules_text import parse_module_file
 
@@ -67,15 +67,15 @@ _MODULE_DECL = re.compile(r"^\s*(?:export\s+)?module\s+([\w]+)\s*(?::[\w]+)?\s*;
 
 
 def parse_layer_of_file() -> dict[str, int]:
-    """从 rgl/CMakeLists.txt 抽「源文件 → 层序号」（**归属唯一真相源**，coverage_layers 共用）。
+    """从 kdx/CMakeLists.txt 抽「源文件 → 层序号」（**归属唯一真相源**，coverage_layers 共用）。
 
     清单是**唯一真相源**（configure 期另有一道「每个 .cppm 恰好登记一次」的闸门）。
     这里刻意不反向用「GLOB 全部 cppm 减掉已登记」——那会让漏登记的文件静默落进
     最上层，正好掩盖它想守的性质。
 
-    @return 仓库相对路径（rgl/xxx.cppm）→ 层序号（越小越底层）
+    @return 仓库相对路径（kdx/xxx.cppm）→ 层序号（越小越底层）
     """
-    cmake = read_text(f"{ROOT}/rgl/CMakeLists.txt")
+    cmake = read_text(f"{ROOT}/kdx/CMakeLists.txt")
     if cmake is None:
         return {}
     layer_of_file: dict[str, int] = {}
@@ -87,7 +87,7 @@ def parse_layer_of_file() -> dict[str, int]:
         for line in m.group(1).splitlines():
             entry = _CMAKE_LIST_ENTRY.match(line)
             if entry:
-                layer_of_file[f"rgl/{entry.group(1)}"] = layer
+                layer_of_file[f"kdx/{entry.group(1)}"] = layer
     return layer_of_file
 
 
@@ -114,20 +114,20 @@ def module_names(layer_of_file: dict[str, int]) -> dict[str, tuple[int, str]]:
 
 
 def lib_layering_checks() -> list[Warning]:
-    """扫全部 rgl/*.cppm 的 import 边，报**逆向依赖**（低层 import 高层）。
+    """扫全部 kdx/*.cppm 的 import 边，报**逆向依赖**（低层 import 高层）。
 
     @return 每条逆向边一个 error 级 Warning（行号 = import 那一行）
     """
     layer_of_file = parse_layer_of_file()
     if not layer_of_file:
         # 清单读不到 = 规则失效。失效必须出声，否则「零警告」会被读成「分层干净」。
-        return [Warning("rgl/CMakeLists.txt", 0,
+        return [Warning("kdx/CMakeLists.txt", 0,
             "libcore_closure: 读不到库分层清单（LIB_LAYER_LIST_VARS 与 "
             "CMakeLists 的 set() 名不匹配？），本规则未执行", "error")]
 
     module_layer = module_names(layer_of_file)
     warnings: list[Warning] = []
-    for rel in rgl_cppm_files():
+    for rel in kdx_cppm_files():
         src = read_text(f"{ROOT}/{rel}")
         if src is None:
             continue
@@ -139,7 +139,7 @@ def lib_layering_checks() -> list[Warning]:
             base = imp.split(":")[0]
             target = module_layer.get(base)
             if target is None:
-                continue  # 外部模块（rlstd / rllogger / doctest / 第三方）不参与分层
+                continue  # 外部模块（kdxstd / kdxlogger / doctest / 第三方）不参与分层
             tlayer, tfile = target
             if tlayer > here:
                 warnings.append(Warning(rel, line,
@@ -151,10 +151,10 @@ def lib_layering_checks() -> list[Warning]:
 
 
 # ─── 渲染闭包（docs/物理模块化_plan.md §3 第一行 → §4 第 4 段）─────────────────────
-# 「`rlgfx` / `rlframe` 的**传递** import 闭包里不许出现 `physics*` 模块」= 物理模块化三条
+# 「`kdxgfx` / `kdxframe` 的**传递** import 闭包里不许出现 `physics*` 模块」= 物理模块化三条
 # 不变量里唯一静态可判的那条（另两条要真设备/真链接，属 `just gates` 与第 3 段）。
 
-# LIB_LAYER_ORDER 的下标：rlgfx(1) 与 rlframe(3)。写死下标而不是名字，是因为本文件的
+# LIB_LAYER_ORDER 的下标：kdxgfx(1) 与 kdxframe(3)。写死下标而不是名字，是因为本文件的
 # 层序号唯一真相源就是 config.LIB_LAYER_LIST_VARS 的**清单顺序**（与 module_names 同源）。
 RENDER_CLOSURE_LAYERS = (1, 3)
 # 物理模块按**前缀**认。阶段 1 特意把 `procedural_presets_physics` 改名成 `physics_presets`
@@ -163,7 +163,7 @@ PHYSICS_MODULE_PREFIX = "physics"
 
 # `export import X;` 也是一条真 import 边，而 parse_module_file 的 IMPORT_RE 只认行首
 # `import`、**不收 export 前缀**。实测全仓 28 处 `export import`，其中就有
-# `rgl/base/physics.cppm:31` 的 `export import physics_types;` ⟹ 本规则若只吃 scan.imps，
+# `kdx/base/physics.cppm:31` 的 `export import physics_types;` ⟹ 本规则若只吃 scan.imps，
 # 「某渲染模块 export import 了一个物理模块」这种越界会**结构性看不见** = 假绿。
 # （上面那条分层规则今天也有同一个盲区；那是另一笔账，本刀不动它，见交付报告。）
 _EXPORT_IMPORT_RE = re.compile(r"^\s*export\s+import\s+([\w:]+)\s*;")
@@ -224,7 +224,7 @@ def build_module_graph(layer_of_file: dict[str, int]) -> tuple[
 
 
 def render_closure_checks() -> list[Warning]:
-    """从 `rlgfx` / `rlframe` 的全部模块出发做传递闭包，命中 `physics*` 即 error。
+    """从 `kdxgfx` / `kdxframe` 的全部模块出发做传递闭包，命中 `physics*` 即 error。
 
     去重口径 = **每条坏边报一条**（源模块 → 物理模块），不是每个渲染起点报一条：阶段 1 实测
     基线有 25 个渲染模块经同一条 `ecs:impl → physics_scene` 吃到物理，按起点报就是 25 条同文
@@ -240,7 +240,7 @@ def render_closure_checks() -> list[Warning]:
     SCAN_RENDER_CLOSURE.clear()
     layer_of_file = parse_layer_of_file()
     if not layer_of_file:
-        warnings.append(Warning("rgl/CMakeLists.txt", 0,
+        warnings.append(Warning("kdx/CMakeLists.txt", 0,
             "render_closure: 读不到库分层清单（LIB_LAYER_LIST_VARS 与 CMakeLists 的 set() "
             "名不匹配？），渲染闭包规则本次**未执行**——这条 error 的含义是护栏没跑，"
             "不是闭包干净", "error"))
@@ -248,11 +248,11 @@ def render_closure_checks() -> list[Warning]:
 
     adj, where, broken = build_module_graph(layer_of_file)
     if broken:
-        warnings.append(Warning("rgl/CMakeLists.txt", 0,
+        warnings.append(Warning("kdx/CMakeLists.txt", 0,
             f"render_closure: {len(broken)} 个已登记模块解析失败 ⟹ 闭包**不完整**"
             f"（前 3 条：{'；'.join(broken[:3])}）", "error"))
     if not where:
-        warnings.append(Warning("rgl/CMakeLists.txt", 0,
+        warnings.append(Warning("kdx/CMakeLists.txt", 0,
             "render_closure: 七份清单里一个模块名都没解析出来（模块声明形态改了？），"
             "渲染闭包规则本次未执行", "error"))
         SCAN_RENDER_CLOSURE.clear()
@@ -261,8 +261,8 @@ def render_closure_checks() -> list[Warning]:
     roots = sorted(base for base, (layer, _f) in where.items()
                    if layer in RENDER_CLOSURE_LAYERS)
     if not roots:
-        warnings.append(Warning("rgl/CMakeLists.txt", 0,
-            f"render_closure: 找不到任何渲染层模块（rlgfx / rlframe 的清单为空或层序号对不上 "
+        warnings.append(Warning("kdx/CMakeLists.txt", 0,
+            f"render_closure: 找不到任何渲染层模块（kdxgfx / kdxframe 的清单为空或层序号对不上 "
             f"LIB_LAYER_ORDER={LIB_LAYER_ORDER}），规则未执行", "error"))
         SCAN_RENDER_CLOSURE.clear()
         return warnings
@@ -271,7 +271,7 @@ def render_closure_checks() -> list[Warning]:
     missing_layers = [LIB_LAYER_ORDER[layer] for layer in RENDER_CLOSURE_LAYERS
                       if not any(l == layer for _b, (l, _f) in where.items())]
     if missing_layers:
-        warnings.append(Warning("rgl/CMakeLists.txt", 0,
+        warnings.append(Warning("kdx/CMakeLists.txt", 0,
             f"render_closure: 渲染层 {'、'.join(missing_layers)} 在本仓一个模块都没找到"
             "（清单变量或层序号与 CMakeLists 脱钩？），那一层的闭包本次**没查**", "error"))
 
@@ -342,24 +342,24 @@ def render_closure_readout() -> str:
         return ""
     return (f"模块 {SCAN_RENDER_CLOSURE['模块']} 个基名 / import 边 "
             f"{SCAN_RENDER_CLOSURE['边']} 条（含分区与 export import）/ 渲染起点 "
-            f"{SCAN_RENDER_CLOSURE['渲染起点']} 个（rlgfx+rlframe，分区并入主模块）/ "
+            f"{SCAN_RENDER_CLOSURE['渲染起点']} 个（kdxgfx+kdxframe，分区并入主模块）/ "
             f"闭包内物理模块 {SCAN_RENDER_CLOSURE['闭包内物理模块']} 个 / 越界边 "
             f"{SCAN_RENDER_CLOSURE['越界边']} 条")
 
 
 # ─── 音频闭包（docs/音频系统_plan.md §2 不变量 1）─────────────────────────────
-# 「rlgfx / rlframe / rlgame 的传递 import 闭包里不许出现 audio* 模块」。渲染/游戏层不认识
-# 音频实现；游戏逻辑只经中性的 game_events 发事件，音频挂载点住 rgl/app + plugins/audio。
-AUDIO_CLOSURE_LAYERS = (1, 3, 4)  # rlgfx / rlframe / rlgame（层序 = LIB_LAYER_ORDER）
+# 「kdxgfx / kdxframe / kdxgame 的传递 import 闭包里不许出现 audio* 模块」。渲染/游戏层不认识
+# 音频实现；游戏逻辑只经中性的 game_events 发事件，音频挂载点住 kdx/app + plugins/audio。
+AUDIO_CLOSURE_LAYERS = (1, 3, 4)  # kdxgfx / kdxframe / kdxgame（层序 = LIB_LAYER_ORDER）
 AUDIO_MODULE_PREFIX = "audio"
 SCAN_AUDIO_CLOSURE: dict[str, str] = {}
 
 
 def audio_closure_checks() -> list[Warning]:
-    """从 `rlgfx` / `rlframe` / `rlgame` 的全部模块出发做传递闭包，命中 `audio*` 即 error。
+    """从 `kdxgfx` / `kdxframe` / `kdxgame` 的全部模块出发做传递闭包，命中 `audio*` 即 error。
 
     口径与 `render_closure_checks` 相同（归属解析唯一、分区并入主模块、export import 算边、
-    失效必须出声）；起点多收 rlgame —— 游戏逻辑必须只发中性事件，不许 import 音频契约/配置。
+    失效必须出声）；起点多收 kdxgame —— 游戏逻辑必须只发中性事件，不许 import 音频契约/配置。
     每条坏边报一条（不是每个起点报一条），给最短链与直接边 `文件:行号`。
 
     @return 每条越界边一个 error 级 Warning；失效形态报 error，绝不静默返回 0 条。
@@ -368,7 +368,7 @@ def audio_closure_checks() -> list[Warning]:
     SCAN_AUDIO_CLOSURE.clear()
     layer_of_file = parse_layer_of_file()
     if not layer_of_file:
-        warnings.append(Warning("rgl/CMakeLists.txt", 0,
+        warnings.append(Warning("kdx/CMakeLists.txt", 0,
             "audio_closure: 读不到库分层清单（LIB_LAYER_LIST_VARS 与 CMakeLists 的 set() "
             "名不匹配？），音频闭包规则本次**未执行**——这条 error 的含义是护栏没跑，"
             "不是闭包干净", "error"))
@@ -376,11 +376,11 @@ def audio_closure_checks() -> list[Warning]:
 
     adj, where, broken = build_module_graph(layer_of_file)
     if broken:
-        warnings.append(Warning("rgl/CMakeLists.txt", 0,
+        warnings.append(Warning("kdx/CMakeLists.txt", 0,
             f"audio_closure: {len(broken)} 个已登记模块解析失败 ⟹ 闭包**不完整**"
             f"（前 3 条：{'；'.join(broken[:3])}）", "error"))
     if not where:
-        warnings.append(Warning("rgl/CMakeLists.txt", 0,
+        warnings.append(Warning("kdx/CMakeLists.txt", 0,
             "audio_closure: 七份清单里一个模块名都没解析出来（模块声明形态改了？），"
             "音频闭包规则本次未执行", "error"))
         return warnings
@@ -388,14 +388,14 @@ def audio_closure_checks() -> list[Warning]:
     roots = sorted(base for base, (layer, _f) in where.items()
                    if layer in AUDIO_CLOSURE_LAYERS)
     if not roots:
-        warnings.append(Warning("rgl/CMakeLists.txt", 0,
-            f"audio_closure: 找不到任何渲染/游戏层模块（rlgfx / rlframe / rlgame 清单为空或"
+        warnings.append(Warning("kdx/CMakeLists.txt", 0,
+            f"audio_closure: 找不到任何渲染/游戏层模块（kdxgfx / kdxframe / kdxgame 清单为空或"
             f"层序号对不上 LIB_LAYER_ORDER={LIB_LAYER_ORDER}），规则未执行", "error"))
         return warnings
     missing_layers = [LIB_LAYER_ORDER[layer] for layer in AUDIO_CLOSURE_LAYERS
                       if not any(l == layer for _b, (l, _f) in where.items())]
     if missing_layers:
-        warnings.append(Warning("rgl/CMakeLists.txt", 0,
+        warnings.append(Warning("kdx/CMakeLists.txt", 0,
             f"audio_closure: 渲染/游戏层 {'、'.join(missing_layers)} 在本仓一个模块都没找到"
             "（清单变量或层序号与 CMakeLists 脱钩？），那一层的闭包本次**没查**", "error"))
 
@@ -404,7 +404,7 @@ def audio_closure_checks() -> list[Warning]:
             warnings.append(Warning(where[base][1], 0,
                 f"audio_closure: 渲染/游戏层 {LIB_LAYER_ORDER[where[base][0]]} 里登记着音频模块 "
                 f"'{base}'——起点集合本身含音频，闭包判据失去意义（音频模块应只住 base 契约层"
-                f"或 rgl/app，不登记进 rlgfx/rlframe/rlgame）", "error"))
+                f"或 kdx/app，不登记进 kdxgfx/kdxframe/kdxgame）", "error"))
 
     parent: dict[str, str | None] = {base: None for base in roots}
     queue = deque(roots)
@@ -438,7 +438,7 @@ def audio_closure_checks() -> list[Warning]:
             f"{'（' + where[dst][1] + '）' if dst in where else ''}。"
             f"直接边 = {' → '.join(chain)} → {dst}，语句在 {rel}:{line}。"
             f"渲染内核与游戏层不许认识音频（docs/音频系统_plan.md §2）：游戏逻辑只发中性事件 "
-            f"`game_events`，音频契约/配置/插件只在 rlbase 契约与 rgl/app + plugins/audio",
+            f"`game_events`，音频契约/配置/插件只在 kdxbase 契约与 kdx/app + plugins/audio",
             "error"))
 
     SCAN_AUDIO_CLOSURE.clear()
@@ -458,16 +458,16 @@ def audio_closure_readout() -> str:
         return ""
     return (f"模块 {SCAN_AUDIO_CLOSURE['模块']} 个基名 / import 边 "
             f"{SCAN_AUDIO_CLOSURE['边']} 条（含分区与 export import）/ 起点 "
-            f"{SCAN_AUDIO_CLOSURE['起点']} 个（rlgfx+rlframe+rlgame，分区并入主模块）/ "
+            f"{SCAN_AUDIO_CLOSURE['起点']} 个（kdxgfx+kdxframe+kdxgame，分区并入主模块）/ "
             f"闭包内音频模块 {SCAN_AUDIO_CLOSURE['闭包内音频模块']} 个 / 越界边 "
             f"{SCAN_AUDIO_CLOSURE['越界边']} 条")
 
 
 # ─── 音频链接面（docs/音频系统_plan.md §2 不变量 2）────────────────────────────
-# 主程序不链接音频后端：rgl 可执行目标不许直接链 rgliaudio / 假插件 / miniaudio；
-# 后端必须是独立 SHARED 动态库（rgliaudio），由 main:audio 在运行时按需 dlopen。
-AUDIO_PLUGIN_TARGET = "rgliaudio"
-AUDIO_LINK_FORBIDDEN_IN_RGL = ("rgliaudio", "rgl_audio_fake_plugin", "miniaudio")
+# 主程序不链接音频后端：kdx 可执行目标不许直接链 kdxaudio / 假插件 / miniaudio；
+# 后端必须是独立 SHARED 动态库（kdxaudio），由 main:audio 在运行时按需 dlopen。
+AUDIO_PLUGIN_TARGET = "kdxaudio"
+AUDIO_LINK_FORBIDDEN_IN_KDX = ("kdxaudio", "kdx_audio_fake_plugin", "miniaudio")
 
 
 def _strip_cmake_comments(text: str) -> str:
@@ -486,46 +486,46 @@ def audio_link_surface_checks() -> list[Warning]:
     @return 越界或 CMake 文件读不到时的 error Warning；通过 = 空表。
     """
     warnings: list[Warning] = []
-    rgl_cmake = read_text(f"{ROOT}/rgl/CMakeLists.txt")
+    kdx_cmake = read_text(f"{ROOT}/kdx/CMakeLists.txt")
     plugin_cmake = read_text(f"{ROOT}/plugins/audio/CMakeLists.txt")
-    if rgl_cmake is None or plugin_cmake is None:
+    if kdx_cmake is None or plugin_cmake is None:
         return [Warning("plugins/audio/CMakeLists.txt", 0,
-            "audio_link_surface: 读不到 rgl/CMakeLists.txt 或 plugins/audio/CMakeLists.txt，"
+            "audio_link_surface: 读不到 kdx/CMakeLists.txt 或 plugins/audio/CMakeLists.txt，"
             "链接面规则本次**未执行**——这条 error 不是链接面通过", "error")]
-    rgl_clean = _strip_cmake_comments(rgl_cmake)
+    kdx_clean = _strip_cmake_comments(kdx_cmake)
     plugin_clean = _strip_cmake_comments(plugin_cmake)
-    rgl_blocks = _cmake_call_blocks(
-        rgl_clean, r"target_link_libraries\s*\(\s*rgl\b(.*?)\)")
-    if not rgl_blocks:
-        warnings.append(Warning("rgl/CMakeLists.txt", 0,
-            "audio_link_surface: 找不到 target_link_libraries(rgl ...) 调用，链接面规则未执行",
+    kdx_blocks = _cmake_call_blocks(
+        kdx_clean, r"target_link_libraries\s*\(\s*kdx\b(.*?)\)")
+    if not kdx_blocks:
+        warnings.append(Warning("kdx/CMakeLists.txt", 0,
+            "audio_link_surface: 找不到 target_link_libraries(kdx ...) 调用，链接面规则未执行",
             "error"))
-    rgl_line = 1
-    for idx, line in enumerate(rgl_cmake.splitlines(), 1):
-        if "target_link_libraries(rgl" in line:
-            rgl_line = idx
+    kdx_line = 1
+    for idx, line in enumerate(kdx_cmake.splitlines(), 1):
+        if "target_link_libraries(kdx" in line:
+            kdx_line = idx
             break
-    for block in rgl_blocks:
-        for token in AUDIO_LINK_FORBIDDEN_IN_RGL:
+    for block in kdx_blocks:
+        for token in AUDIO_LINK_FORBIDDEN_IN_KDX:
             if re.search(rf"(?<![\w-]){re.escape(token)}(?![\w-])", block):
-                warnings.append(Warning("rgl/CMakeLists.txt", rgl_line,
-                    f"音频链接面越界：rgl 可执行目标链接了 '{token}'。主程序只允许链接 "
-                    f"rlaudio_host（宿主支持库，不含 miniaudio）；音频后端必须留在独立 "
-                    f"SHARED 插件 rgliaudio 中，由 main:audio 运行时按需 dlopen", "error"))
-    if not re.search(r"add_library\s*\(\s*rgliaudio\s+SHARED\b", plugin_clean):
+                warnings.append(Warning("kdx/CMakeLists.txt", kdx_line,
+                    f"音频链接面越界：kdx 可执行目标链接了 '{token}'。主程序只允许链接 "
+                    f"kdxaudio_host（宿主支持库，不含 miniaudio）；音频后端必须留在独立 "
+                    f"SHARED 插件 kdxaudio 中，由 main:audio 运行时按需 dlopen", "error"))
+    if not re.search(r"add_library\s*\(\s*kdxaudio\s+SHARED\b", plugin_clean):
         warnings.append(Warning("plugins/audio/CMakeLists.txt", 0,
-            "音频链接面：rgliaudio 必须是独立 SHARED 动态库目标（add_library(rgliaudio SHARED)）",
+            "音频链接面：kdxaudio 必须是独立 SHARED 动态库目标（add_library(kdxaudio SHARED)）",
             "error"))
     plugin_blocks = _cmake_call_blocks(
-        plugin_clean, r"target_link_libraries\s*\(\s*rgliaudio\b(.*?)\)")
+        plugin_clean, r"target_link_libraries\s*\(\s*kdxaudio\b(.*?)\)")
     for block in plugin_blocks:
-        if re.search(r"(?<![\w-])rgl(?![\w-])", block):
+        if re.search(r"(?<![\w-])kdx(?![\w-])", block):
             warnings.append(Warning("plugins/audio/CMakeLists.txt", 0,
-                "音频链接面越界：rgliaudio 链接了 rgl 可执行目标（后端插件必须独立构建，"
+                "音频链接面越界：kdxaudio 链接了 kdx 可执行目标（后端插件必须独立构建，"
                 "不得依赖宿主可执行）", "error"))
-        if re.search(r"(?<![\w-])rlaudio_host(?![\w-])", block):
+        if re.search(r"(?<![\w-])kdxaudio_host(?![\w-])", block):
             warnings.append(Warning("plugins/audio/CMakeLists.txt", 0,
-                "音频链接面越界：rgliaudio 链接了 rlaudio_host（宿主与插件只能共享纯值 "
+                "音频链接面越界：kdxaudio 链接了 kdxaudio_host（宿主与插件只能共享纯值 "
                 "audio_api 契约，不能共享宿主生命周期实现）", "error"))
     return warnings
 
@@ -535,12 +535,12 @@ def audio_link_surface_checks() -> list[Warning]:
 # 是否加载完全由 subsystems.lua 声明决定，实际分发集中在 main:subsystems。本规则用轻量
 # 文本扫描守住这条机械边界；它不替代编译期模块边界（导入实现模块即会在这 6 个文件报红）。
 SUBSYSTEM_MAIN_PATH_FILES = (
-    "rgl/app/main_scene_world.cppm",
-    "rgl/app/main_wiring.cppm",
-    "rgl/app/main_scene_host.cppm",
-    "rgl/app/main_impl.cppm",
-    "rgl/app/main_assets.cppm",
-    "rgl/app/main_rtgi_boot.cppm",
+    "kdx/app/main_scene_world.cppm",
+    "kdx/app/main_wiring.cppm",
+    "kdx/app/main_scene_host.cppm",
+    "kdx/app/main_impl.cppm",
+    "kdx/app/main_assets.cppm",
+    "kdx/app/main_rtgi_boot.cppm",
 )
 _SUBSYSTEM_FORBIDDEN_PATTERNS = (
     (re.compile(r"import\s+:cell_"), "子系统实现分区 import"),
@@ -569,7 +569,7 @@ def subsystem_boundary_checks() -> list[Warning]:
     warnings: list[Warning] = []
     SCAN_SUBSYSTEM_BOUNDARY.clear()
     if not SUBSYSTEM_MAIN_PATH_FILES:
-        return [Warning("rgl/app", 0,
+        return [Warning("kdx/app", 0,
             "subsystem_boundary: 主路径文件清单为空，规则本次未执行——这条 error 不是边界通过",
             "error")]
     scanned_files = scanned_lines = hits = 0
@@ -592,7 +592,7 @@ def subsystem_boundary_checks() -> list[Warning]:
                         f"（{label}）；主路径只许经 main:subsystems 的通用挂点/子系统清单分发，"
                         f"禁止直接 import 或固定调用子系统实现", "error"))
     if scanned_files == 0 or scanned_lines == 0:
-        warnings.append(Warning("rgl/app", 0,
+        warnings.append(Warning("kdx/app", 0,
             "subsystem_boundary: 扫描面为空（0 文件 / 0 行），规则本次未执行——这条 error 不是边界通过",
             "error"))
     SCAN_SUBSYSTEM_BOUNDARY.update({

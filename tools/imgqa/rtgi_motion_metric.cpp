@@ -20,7 +20,7 @@
 
 #include <opencv2/imgproc.hpp>  // cv::threshold / cv::absdiff（changed 掩码从字节 luma 派生）
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 // `kNaN` = 头里那枚常量的别名（口径只在 `rtgi_motion_metric.h` 定义一次；本文件历史上有
@@ -370,4 +370,4 @@ RtgiWholeTurnHint rtgiWholeTurnFrame(double yawDegPerFrame, long targetFrame)
     return {frame, residual};
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -29,7 +29,7 @@
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 namespace {
 
@@ -600,4 +600,4 @@ void testDiffStructDomainGuard(Checker& c)
         }));
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

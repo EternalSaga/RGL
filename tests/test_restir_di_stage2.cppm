@@ -28,19 +28,19 @@ module;
  */
 export module test_restir_di_stage2;
 
-import rlstd;
+import kdxstd;
 import runtime_config;       // RuntimeConfig / loadRuntimeConfig
 import lights_types_generated;  // kGpuLightStride / GpuLight
 import vk_resources;         // diLightIdentityHash / diLightBufferBytesFor（纯函数）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 临时 lua 配置（先例 test_gi_source::TempLua，同路径同纪律）。 */
 class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
-	: path_(std::filesystem::temp_directory_path() / ("rgl_cfg_" + std::string(tag) + ".lua")) {
+	: path_(std::filesystem::temp_directory_path() / ("kdx_cfg_" + std::string(tag) + ".lua")) {
 		std::ofstream out(path_);
 		out << body;
 	}
@@ -56,9 +56,9 @@ class TempLua {
 	std::filesystem::path path_;
 };
 
-/// 仓库根 = `RGL_SHADER_SRC_DIR`（<root>/rgl/shaders）的上两级（与 test_restir_gi 同一个宏来源）。
+/// 仓库根 = `KDX_SHADER_SRC_DIR`（<root>/kdx/shaders）的上两级（与 test_restir_gi 同一个宏来源）。
 std::filesystem::path repoRoot() {
-	return std::filesystem::path(RGL_SHADER_SRC_DIR).parent_path().parent_path();
+	return std::filesystem::path(KDX_SHADER_SRC_DIR).parent_path().parent_path();
 }
 
 /// 读仓库内文本文件（读不到 = 空串；调用点用空串兜底断言点名）。
@@ -248,9 +248,9 @@ TEST_CASE("rtgi.di 的非默认档：di_pairwise 默认 false、不蕴含 rtgi.d
 		CHECK(r->rtgiDiPairwise == false);
 	}
 	// ── 反向锚点：已删除的键/成员不许回来（名字在源码里 `== npos`）──
-	const std::string keys = stripComments(readRepoText("rgl/base/runtime_config_keys.cppm"));
-	const std::string impl = stripComments(readRepoText("rgl/base/runtime_config_impl.cppm"));
-	const std::string cfg = stripComments(readRepoText("rgl/base/runtime_config.cppm"));
+	const std::string keys = stripComments(readRepoText("kdx/base/runtime_config_keys.cppm"));
+	const std::string impl = stripComments(readRepoText("kdx/base/runtime_config_impl.cppm"));
+	const std::string cfg = stripComments(readRepoText("kdx/base/runtime_config.cppm"));
 	CHECK_MESSAGE(!keys.empty(), "读不到 runtime_config_keys.cppm");
 	CHECK_MESSAGE(!impl.empty(), "读不到 runtime_config_impl.cppm");
 	CHECK_MESSAGE(!cfg.empty(), "读不到 runtime_config.cppm");
@@ -282,9 +282,9 @@ TEST_CASE("rtgi.di_raytraced 默认 false、只选 mode 不蕴含 rtgi.di；与 
 		CHECK(r->rtgiDiRaytraced == false);
 	}
 	// 键表/trace.read/成员三处都在（缺一处 = 配置静默不生效）。
-	const std::string keys = stripComments(readRepoText("rgl/base/runtime_config_keys.cppm"));
-	const std::string impl = stripComments(readRepoText("rgl/base/runtime_config_impl.cppm"));
-	const std::string cfg = stripComments(readRepoText("rgl/base/runtime_config.cppm"));
+	const std::string keys = stripComments(readRepoText("kdx/base/runtime_config_keys.cppm"));
+	const std::string impl = stripComments(readRepoText("kdx/base/runtime_config_impl.cppm"));
+	const std::string cfg = stripComments(readRepoText("kdx/base/runtime_config.cppm"));
 	CHECK(keys.find("rtgi.di_raytraced\"") != std::string::npos);
 	CHECK(impl.find("di_raytraced") != std::string::npos);
 	CHECK(cfg.find("rtgiDiRaytraced") != std::string::npos);
@@ -297,4 +297,4 @@ TEST_CASE("DI 灯 buffer 元素契约：GpuLight 64B（容量由场景灯数运�
 	CHECK(diLightBufferBytesFor(33u) == sizeof(GpuLight) * 33u);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

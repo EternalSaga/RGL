@@ -1,6 +1,6 @@
 -- 场景配置（启动时加载，字段均可选，缺省回落默认值）
 -- model 是旧兼容字段：entities 缺段时合成 [model]；地面/盒子请用场景档里的 proc_* 预设
--- pipelines 每条: name（管线表条目名）+ mesh/frag 的 SPV 相对路径（相对 build/rgl/）
+-- pipelines 每条: name（管线表条目名）+ mesh/frag 的 SPV 相对路径（相对 build/kdx/）
 return {
     -- 场景档选择（真键，docs/场景档_plan.md §3.1）：非空时引擎据此读同目录
     -- scenes/<name>.lua，那档才拥有 entities / 附加点光 / spin / 机位（天空/太阳/曝光/AO
@@ -15,7 +15,7 @@ return {
     -- model 同理留空占位：出厂默认模型已归 playground profile 指向的场景档。
     -- 旧兼容字段的备忘：entities 缺段且 model 非空时合成 [model]；它的资产固有事实
     -- （primitive/材质计数、包围球、单位修正、材质风格登记）住同名 sidecar
-    -- models/<name>.rgl.lua，本文件不抄（抄一份 = 第二个会漂的副本，债-161）。
+    -- models/<name>.kdx.lua，本文件不抄（抄一份 = 第二个会漂的副本，债-161）。
     model = "",
 
     -- 🔴 entities / spin / 附加点光 / 机位已下沉到 configs/scenes/<name>.lua（由 scene_profile 选择）；
@@ -79,7 +79,7 @@ return {
     -- 材质风格第一来源 = 资产 sidecar 精确名登记（债-161 批 B，bistro 22 条），pattern 兜底出厂为空。
 
     -- ── 场景默认（环境 / 主光 / 曝光 / AO 强度）已下沉到资产 sidecar ──────────────────
-    -- 现值与逐条 look-dev 注释在 `assets/bistro_exterior.rgl.lua` 的 `scene` 段（装载期解析、
+    -- 现值与逐条 look-dev 注释在 `assets/bistro_exterior.kdx.lua` 的 `scene` 段（装载期解析、
     -- 装配期合并），规则与判据 → `docs/场景配置下沉_plan.md`。本文件不再抄那些值
     -- （抄一份 = 第二个会漂的副本，同上面 model / 材质登记的处置）。
     -- 优先级 = **本文件写了就用本文件**，sidecar 只是默认值。粒度 = **覆盖单元级**（不是"整块"）：
@@ -118,7 +118,7 @@ return {
     -- 原来住在这里的 environment 素材（hdr / hdr_size / dir / faces / intensity）、light 段
     -- （direction / color / intensity / ambient）、顶层 exposure、ao.strength 的**现行值与
     -- 标定理由**（2026-09-29 重标定、sun 15→12、env 0.2→1.0、ao 0.5、饱和 0.26% …）全部搬进
-    -- `assets/bistro_exterior.rgl.lua` 的 `scene` 段并在那里逐条保留注释——它们本来就是
+    -- `assets/bistro_exterior.kdx.lua` 的 `scene` 段并在那里逐条保留注释——它们本来就是
     -- "这张图为什么是这个亮度"的账，跟着图走。
     -- 🔴 点光数组 `lights`（多灯是场景构成，不是资产默认）、`spin`、`entities`、机位已归位到
     --   场景档 `configs/scenes/<name>.lua`（2026-11-21，docs/场景档_plan.md）；本文件再写会与档
@@ -211,7 +211,7 @@ return {
         -- feedback = 0.01,        -- 本帧权重（taa.frag: lerp(clipped, cur, x) ⟹ **调小 =
         --                             -- 更信历史**；0.01 ⇒ 等效累积窗 ≈100 帧）。原 static
         --                             -- boost 的静止地板现在是**唯一档位**（boost 机制已删）。
-        --                             -- 扫档依据 → rgl/scene_config.cppm `taaFeedback` 注释。
+        --                             -- 扫档依据 → kdx/scene_config.cppm `taaFeedback` 注释。
         -- jitter_scale = 1.0,     -- 抖动幅度倍率，1 = ±0.5px
         -- motion_compensation = true,  -- prevSpin 刚体重投影（关 = 纯相机重投影）
         -- reprojection = true,      -- 重投影消融门（诊断，默认开 = 逐位今天）：关 = 历史按

@@ -41,7 +41,7 @@
 #include "rtgi_dolly_metric.h"  // rtgiSummarize（清单里的 mean/p50/p99/max 用它，不另写描述统计）
 
 namespace fs = std::filesystem;
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 using nlohmann::json;
@@ -452,4 +452,4 @@ std::vector<MotionCropFile> writeMotionCrops(const MotionCropSpec& spec)
     return files;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -16,7 +16,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// `other` 的 top 材质打印条数（问的是"规则漏了什么"，10 条够看清缺口在哪；
@@ -82,7 +82,7 @@ void printCoverageLine(const Labeling& lab)
 
 /// 各区域的**头号材质**（以及"这个区域里还有几个材质"）。
 /// 区域表只出区域级数字，而「这块区域里到底是谁在占面积」必须有落盘的载体——否则下一批又会
-/// 回到 /tmp 里现写一份解码 object_id 的脚本（skill `rgl-diag` 点名的病）。全量逐材质账在
+/// 回到 /tmp 里现写一份解码 object_id 的脚本（skill `kdx-diag` 点名的病）。全量逐材质账在
 /// JSON 的 `materialPx` 里，这里只打每区一条。
 void printRegionHeadlines(const Labeling& lab)
 {
@@ -164,4 +164,4 @@ void auditRulesAgainstGlb(const std::vector<RegionRule>& rules, const std::vecto
         unmatched);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

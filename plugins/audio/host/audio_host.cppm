@@ -3,10 +3,10 @@ module;
 /**
  * audio_host —— 音频插件的宿主侧生命周期与帧更新引擎（独立支持库，不属于引擎七层）。
  *
- * ## 为什么住这里而不是 rlbase 或 main:audio
+ * ## 为什么住这里而不是 kdxbase 或 main:audio
  *
  * 它要做 dlopen/dlsym、持有插件函数表与后端句柄、把 GameEventQueue 映射成播放请求；
- * rlbase 不能被动态库生命周期污染，而 `main:audio` 是入口模块分区、测试链不到。
+ * kdxbase 不能被动态库生命周期污染，而 `main:audio` 是入口模块分区、测试链不到。
  * 本模块只被组合根（`main:audio`）与测试链接，渲染内核 / 游戏层不 import 它。
  *
  * ## 生命周期
@@ -18,13 +18,13 @@ module;
  */
 export module audio_host;
 
-import rlstd;
+import kdxstd;
 import audio_api;
 import audio_config;
 import game_events;
 import camera;
 
-namespace RGL {
+namespace Knodax {
 
 /** 相机姿态 → 音频契约监听者（绝对层 double 位置 + 收窄后的朝向/上方向）。 */
 export AudioListener audioListenerFromCamera(const Camera& camera);
@@ -85,4 +85,4 @@ export class AudioHost {
 	std::unique_ptr<Impl> impl;
 };
 
-}  // namespace RGL
+}  // namespace Knodax

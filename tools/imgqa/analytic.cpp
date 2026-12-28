@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 Vec3 operator+(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 Vec3 operator-(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
@@ -116,7 +116,7 @@ std::array<int, 3> toBytes(Vec3 linear, double exposure)
     return {f(mapped.x), f(mapped.y), f(mapped.z)};
 }
 
-// ── G-buffer 8bit 量化往返（deferred 探针；契约格式见 rgl/gbuffer_contract.cppm）──
+// ── G-buffer 8bit 量化往返（deferred 探针；契约格式见 kdx/gbuffer_contract.cppm）──
 
 int encode8Srgb(double linear)
 {
@@ -174,4 +174,4 @@ std::vector<FacePrediction> predictFaces(std::array<double, 3> lightDir,
     return out;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

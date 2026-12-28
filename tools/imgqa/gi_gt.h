@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_GI_GT_H
-#define RGL_IMGQA_GI_GT_H
+#ifndef KDX_IMGQA_GI_GT_H
+#define KDX_IMGQA_GI_GT_H
 // gi_gt.h —— `imgqa gi-gt`（**逐像素辐照度域 L1**：渲染器消费的 GI 网格 vs GT 总传输）的跨 TU 面。
 //
 // ## 这台仪器判什么（债-175 的 L1 常驻化，report-only）
@@ -82,12 +82,12 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 // ── 量具常数（改动 = 改判据；阈值理由 = tools/imgqa/data/judgments.lua）────────────────
 /// 冻结配置目录（`qa/configs/ao_gt` 的副本；差异 = `scene.lua` 的 `ao.strength = 0.0`）。
 inline constexpr const char* kGiGtConfigDir = "qa/configs/gi_gt";
-/// 仪器输出根（相对引擎 CWD = build/rgl）。每次起跑前整棵删除。
+/// 仪器输出根（相对引擎 CWD = build/kdx）。每次起跑前整棵删除。
 inline constexpr const char* kGiGtOutRoot = "gi_gt";
 /// `/readback` 的输出子目录（在 kGiGtOutRoot 下）。
 inline constexpr const char* kGiGtReadbackDir = "gi_gt/readback";
@@ -95,10 +95,10 @@ inline constexpr const char* kGiGtReadbackDir = "gi_gt/readback";
 /// 探针坐标产物（格点对账的输入；烘焙与 GT 的天空项同布局，用烘焙那份）。
 inline constexpr const char* kGiGtProbesName = "rtgi_grid_probes.bin";
 /// 直接 GT 臂的输入（起跑前一并删除）：GT 天空采样表 / GT 探针坐标。
-/// 文件名唯一出处 = rgl/rt_gt_dump.cppm::dumpGtSkyOutputs。
+/// 文件名唯一出处 = kdx/rt_gt_dump.cppm::dumpGtSkyOutputs。
 inline constexpr const char* kGiGtGtSkySamplesName = "rt_gt_sky_samples.bin";
 inline constexpr const char* kGiGtGtSkyProbesName = "rt_gt_sky_probes.bin";
-/// GT 总传输 / GT 命中面（文件名唯一出处 = rgl/rt_gt_dump.cppm::dumpGtBounceOutputs）。
+/// GT 总传输 / GT 命中面（文件名唯一出处 = kdx/rt_gt_dump.cppm::dumpGtBounceOutputs）。
 inline constexpr const char* kGiGtGtTotalName = "rt_gt_cells.bin";
 inline constexpr const char* kGiGtGtBounceName = "rt_gt_bounce_cells.bin";
 /// GT 天空两臂（起跑前一并删除；本仪器的读数不直接消费它们，但同一次 run 会落盘）。
@@ -234,6 +234,6 @@ struct GiGtStats {
 [[nodiscard]] bool giGtCheckLattice(std::span<const uint8_t> probesBytes, const ProbeGrid& grid,
     std::string& why);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 
-#endif  // RGL_IMGQA_GI_GT_H
+#endif  // KDX_IMGQA_GI_GT_H

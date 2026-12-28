@@ -19,7 +19,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::string cutoutFixed4(double v)
 {
@@ -48,7 +48,7 @@ void pushCutoutRatioVerdict(std::vector<Verdict>& vs, double covMask, double cov
         obs += "\n  归因：比值 ≈ 1 ⟹ MASK 卡片的影子是**实心**的（阴影 depth pass 没采 "
                "baseColor 的 A 并 discard，或管线条目没走 shadow_mask 变体）；比值 ≈ 0 ⟹ "
                "MASK 影子整个没了（discard 写反/过严）。两条都先查 "
-               "`rgl/main_assets.cppm` 的 `if (prim.alphaModeMask)` 与 shadow_mask 管线条目。";
+               "`kdx/main_assets.cppm` 的 `if (prim.alphaModeMask)` 与 shadow_mask 管线条目。";
     vs.push_back(verdictFor("shadow-cutout-mask-ratio", ok, std::move(obs)));
 }
 
@@ -82,4 +82,4 @@ void pushCutoutCleanVerdict(std::vector<Verdict>& vs, const CutoutOutsideStat& o
     vs.push_back(verdictFor("shadow-cutout-clean", ok, std::move(obs)));
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

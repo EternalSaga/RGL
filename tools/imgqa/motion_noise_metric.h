@@ -21,7 +21,7 @@
 
 #include "firefly_metric.h"
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 一个世界空间矩形盒（G-buffer worldPos 含 renderOrigin；`mn`/`mx` 世界坐标）。
 struct MotionNoiseFocusBox {
@@ -62,4 +62,4 @@ struct MotionNoiseReport {
 [[nodiscard]] MotionNoiseReport computeMotionNoise(const std::vector<MotionNoisePhase>& phases,
     const MotionNoiseFocusBox& focus = {}, const FireflyParams& params = {});
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

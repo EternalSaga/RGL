@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_GI_GT_CAPTURE_H
-#define RGL_IMGQA_GI_GT_CAPTURE_H
+#ifndef KDX_IMGQA_GI_GT_CAPTURE_H
+#define KDX_IMGQA_GI_GT_CAPTURE_H
 // gi_gt_capture.h —— `gi-gt` 两段（proc / bistro）**共用的采集生命周期件**。
 //
 // ## 为什么抽出来
@@ -19,7 +19,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// `GET /state` → 渲染尺寸（readback 容器三方对账的分母）。
 [[nodiscard]] ReadbackFrameSize parseGiGtStateSize(const std::string& body);
@@ -44,6 +44,6 @@ void clearGiGtStaleArtifacts(uint32_t raysHigh, const char* outRoot);
 [[nodiscard]] std::string giGtFixed4(double v);
 [[nodiscard]] std::string giGtPct(double v);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 
-#endif  // RGL_IMGQA_GI_GT_CAPTURE_H
+#endif  // KDX_IMGQA_GI_GT_CAPTURE_H

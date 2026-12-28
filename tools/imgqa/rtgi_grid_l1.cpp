@@ -29,9 +29,9 @@
 #include <numbers>
 #include <numeric>
 
-import rtgi_l1_normals;  // rlbase：10 条固定法向的**数值唯一出处**（引擎 rt_gt:probe 吃同一份）
+import rtgi_l1_normals;  // kdxbase：10 条固定法向的**数值唯一出处**（引擎 rt_gt:probe 吃同一份）
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 10 个固定法向的类型（唯一取值出处 = 共享模块 `kRtgiL1Normals`，本头函数是它的薄包装）。
 using Normals10 = std::array<std::array<double, 3>, 10>;
@@ -175,13 +175,13 @@ void reportIbl(const Baseline& b, const Normals10& normals, uint32_t probeCount)
 
 std::array<std::array<double, 3>, 10> rtgiL1Normals()
 {
-    // 🔴 薄包装，不含任何数值：10 条法向的**唯一出处** = rlbase 的 `rtgi_l1_normals.cppm`。
+    // 🔴 薄包装，不含任何数值：10 条法向的**唯一出处** = kdxbase 的 `rtgi_l1_normals.cppm`。
     // 引擎 `rt_gt:probe` 用同一份填 `g_normals`，同探针 direct 落盘 payload 的行序契约
     // （第 j 行配第 j 条法向）两侧都吃这一份——这里若留第二份数值，两台仪器会在无人
     // 察觉时漂开（AGENTS 哲学第 1 条）。判据 = selftest 的 `checkRtgiL1Normals`（形状/单位
     // 长度/±轴/四面体逐位）+ `tests/test_rtgi_l1_normals.cppm`（引擎侧同判据 + 与运行时
     // `1.0/std::sqrt(3.0)` 的逐位对账）。
-    return RGL::kRtgiL1Normals;
+    return Knodax::kRtgiL1Normals;
 }
 
 void rtgiIrradianceBands(const float cell[27], const double n[3], double band[3][3])
@@ -291,4 +291,4 @@ void reportGtL1(const GridCtx& c)
     std::fflush(stdout);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

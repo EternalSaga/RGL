@@ -32,7 +32,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 一份算分输入（答案键 + 人的作答）。
@@ -167,4 +167,4 @@ int cmdGiAbScore()
     return 0;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

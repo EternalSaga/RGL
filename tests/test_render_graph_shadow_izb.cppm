@@ -29,15 +29,15 @@ module;
  *  6. catalog 给关档也挂计划（或 plan 不看生效档）→ 组 2 红。
  */
 #include <doctest/doctest.h>
-#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import rlstd 带进来
+#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import kdxstd 带进来
 #include <string>
 #include <string_view>
 #include <vector>
 
 export module test_render_graph_shadow_izb;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import vkerror;
 import render_graph;
 import render_graph_features;
@@ -50,7 +50,7 @@ import pass_vocabulary;  // kIzbCreateState / kIzbMaskState / kIzb*Attachment / 
 import izb_service;      // registerIzbGraphAttachments（与生产同一登记口径）
 import izb_shadow;       // kIzb*Attachment 再导出
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 RgCapability allCapabilities() {
@@ -61,8 +61,8 @@ RgCapability allCapabilities() {
 }
 
 std::string configPath(std::string_view file) {
-#ifdef RGL_TEST_CONFIG_DIR
-	return std::string{RGL_TEST_CONFIG_DIR} + "/" + std::string{file};
+#ifdef KDX_TEST_CONFIG_DIR
+	return std::string{KDX_TEST_CONFIG_DIR} + "/" + std::string{file};
 #else
 	return "configs/" + std::string{file};
 #endif
@@ -278,4 +278,4 @@ TEST_CASE("planShadowIzb 拒绝面：无 light = missingAnchor；无 depth = mis
 	CHECK(noDepthPlan.refusal.anchor == kDepthName);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

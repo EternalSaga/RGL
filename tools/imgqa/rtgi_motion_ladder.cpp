@@ -28,7 +28,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::vector<std::string> rtgiMotionSplitFaces(const std::string& spec)
 {
@@ -134,4 +134,4 @@ void printRtgiMotionLadderTable(
     }
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

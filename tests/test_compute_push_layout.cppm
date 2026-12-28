@@ -6,8 +6,8 @@ module;
 #include <sstream>
 #include <string>
 
-// compute push 契约的字节布局回归——被测对象 = rgl/generated/compute_push_types_generated.cppm
-// （compute-push 反射管线的产物，rlbase 成员）。生成物只读，本文件只在测试侧建立断言。
+// compute push 契约的字节布局回归——被测对象 = kdx/generated/compute_push_types_generated.cppm
+// （compute-push 反射管线的产物，kdxbase 成员）。生成物只读，本文件只在测试侧建立断言。
 //
 // ## 为什么值得钉（这一刀买的东西）
 //
@@ -31,42 +31,42 @@ module;
 //      mapSize 期望 @0 实得 @4）。这正是旧的同义反复 assert 抓不到的那种变异——它当时全绿。
 //      （同时产品代码也会红：`{mapSize, cols, exponent}` 按位置发字段，值会串位但编得过，
 //      所以**只有本文件**能把它拦在测试里。）
-//   ② **把某枚 shader 从管线名单里删掉**（cmake/RglReflection.cmake 的
-//      rgl_reflect_compute_push 参数表少一行）→ 「总数锚」用例**必须红**（少一枚 = 计数少一）。
+//   ② **把某枚 shader 从管线名单里删掉**（cmake/KdxReflection.cmake 的
+//      kdx_reflect_compute_push 参数表少一行）→ 「总数锚」用例**必须红**（少一枚 = 计数少一）。
 //      （计数值本身随管线加 shader 而涨，改管线名单时**同步改那条期望值**，别拿旧数当判据。）
 //      同一条也覆盖"某枚 shader 哪天把 push constant 删了"：工具端的 selectivity 自检会先
 //      让 just reflect 直接失败，而名单层面的漏登记只有这条锚看得见。
 //   ③ **把 meshlet_cull.comp.slang 加进那条名单**（造第二个 MeshletCullPush 真相源）→
 //      「反向用例」与「总数锚」**双双红**（实测：`export struct` 数 8→9 与 `static_assert(sizeof(`
 //      数 9→10 各红一条，`MeshletCullPush` 那条红一条）。⚠ 实测还有一层更早的表现：两个模块
-//      导出同名 `RGL::MeshletCullPush` 会让 clang 22 在部分 TU 上直接编译失败（实录 =
+//      导出同名 `Knodax::MeshletCullPush` 会让 clang 22 在部分 TU 上直接编译失败（实录 =
 //      test_render_list_light.cppm 优化器段错误 exit 135）⟹ 这条变异的真话是「先编不过，
 //      编得过也测不过」，两种都拦得住，但别把它读成"只有断言在拦"。
 //   ④ **改 shader 字段名**（izb_create 的 `pixelW` 改名）→ 本文件不红，**产品代码编译失败**
 //      ——那是这一刀真正的产品（布局第一次有出处），写在这里是为了别让后来人误以为 ④ 归本文件管。
-//      实测：`rgl/izb_shadow_impl.cppm:295: error: no member named 'pixelW' in 'RGL::IzbCreatePush'`。
+//      实测：`kdx/izb_shadow_impl.cppm:295: error: no member named 'pixelW' in 'Knodax::IzbCreatePush'`。
 //
 // ## 为什么"总数"与"反向"两条要读产物文本而不是写 C++ 断言
 //
-// C++ 里探测"某个名字存不存在"是**硬错误**而不是 SFINAE（`requires { typename RGL::X; }` 里 X
+// C++ 里探测"某个名字存不存在"是**硬错误**而不是 SFINAE（`requires { typename Knodax::X; }` 里 X
 // 不依赖模板参数 ⟹ 名字查找失败发生在概念定义点，直接编译失败，实测 clang 22 报 "no type named
 // 'Absent' in namespace"）。所以"生成物里恰好 9 个 struct""生成物里没有 MeshletCullPush"这两条
 // 在类型层面写不出来，只能数产物文本里的 `export struct`。路径经 tests/CMakeLists.txt 的
-// RGL_COMPUTE_PUSH_CPPM 传入（生成物是**已提交文件**，源树路径稳定）。
+// KDX_COMPUTE_PUSH_CPPM 传入（生成物是**已提交文件**，源树路径稳定）。
 
 export module test_compute_push_layout;
 
-import rlstd;
+import kdxstd;
 import compute_push_types_generated;
 
-namespace RGL {
+namespace Knodax {
 
 namespace {
 
 // 读生成物文本。失败返回空串——调用方**必须**先 REQUIRE 它非空再判内容：把"读不到"与"内容里没有"
 // 混成同一个结果，反向用例就恒真（假绿）。
 std::string readProduct() {
-	std::ifstream in(RGL_COMPUTE_PUSH_CPPM);
+	std::ifstream in(KDX_COMPUTE_PUSH_CPPM);
 	if (!in.is_open())
 		return {};
 	std::ostringstream ss;
@@ -268,7 +268,7 @@ TEST_CASE("compute push struct 名单：sizeof 与逐字段 offsetof（期望值
 }
 
 TEST_CASE("MaterialDebugPush 布局：16B 四格零 padding（width/height/view/pad）") {
-	// 期望值出处 = rgl/shaders/material_debug.comp.slang：
+	// 期望值出处 = kdx/shaders/material_debug.comp.slang：
 	//   struct MaterialDebugPush { uint width; uint height; uint view; uint pad; };
 	// scalar layout = 四格 4B 紧排 0/4/8/12，总 16（无 padding）。
 	CHECK(sizeof(MaterialDebugPush) == 16);
@@ -282,10 +282,10 @@ TEST_CASE("数量锚点：生成物里恰好 42 个 struct（漏登记一枚 sha
 	// 🔴 先钉"读到了真文件"，再钉总数——空文本上的 count==8 是假绿，而"文件读不到"恰恰是
 	// 路径写错、生成物被删这类真事故的样子。
 	const std::string text = readProduct();
-	INFO("path = " << RGL_COMPUTE_PUSH_CPPM);
+	INFO("path = " << KDX_COMPUTE_PUSH_CPPM);
 	REQUIRE(!text.empty());
-	// 38 = rgl/generated/compute_push_types_generated.cppm 里的 struct 数（名单真相源 =
-	// cmake/RglReflection.cmake 的 rgl_reflect_compute_push 参数表）。下面只列到能说明"哪些族
+	// 38 = kdx/generated/compute_push_types_generated.cppm 里的 struct 数（名单真相源 =
+	// cmake/KdxReflection.cmake 的 kdx_reflect_compute_push 参数表）。下面只列到能说明"哪些族
 	// 的 push 在这里对账"的程度，枚数本身由下面的 CHECK 钉住：
 	//  · 管线族：Cull / EnvPrefilter / EvssmDown / EvssmMoments / Fanout / IzbCreate /
 	//    IzbPrime / MipGen；
@@ -384,7 +384,7 @@ TEST_CASE("RtgiAtrousPush 布局：末格之后零 padding，step 在第 5 格�
 	// ⚠ 2026-11-19 噪点批曾在**末槽**追加过第 10 格 `normalRoughAware`（法向门吃不吃粗糙度），
 	//   2026-11-20 B′ **已撤**：那枚位门不住浮点重排（σ 一旦成运行时值，`/(2σ²)` 折不成倒数，
 	//   门关 / legacy 两枚逐位截图锚各漂 38 / 43 个 1-LSB 像素），粗糙度感知改成**按臂出编译期
-	//   变体**（`rgl_shader_defined` + 节点体 `atrousSpvPath`）。所以"末格 = `sigmaLumaK`、36B"
+	//   变体**（`kdx_shader_defined` + 节点体 `atrousSpvPath`）。所以"末格 = `sigmaLumaK`、36B"
 	//   是 B′ 的现场，不是忘了改：想在这里加门位 = 把 B′ 退回第一版，先读
 	//   `rtgi_realtime_denoise.cppm::atrousNormalRoughAware` 那条。
 	// 🔴 与其余 rtgi push **不同尺寸**（本枚多出的这一格是 float，而那几枚到 32B 为止）：
@@ -677,7 +677,7 @@ TEST_CASE("反向用例：生成物里没有 MeshletCullPush（同一个 push �
 
 
 TEST_CASE("C2c 镜面探针三枚 push 布局：124B / 12B / 24B，关键字段位置与 push 上限") {
-	// 期望值出处 = rgl/shaders/rtgi_specular_probe.comp.slang / _box.comp.slang /
+	// 期望值出处 = kdx/shaders/rtgi_specular_probe.comp.slang / _box.comp.slang /
 	// _prefilter.comp.slang 的 struct 声明序（标量 4B 紧排，零 padding）。
 	// envIntensity 已从 push 移除（天空表建表时乘一次）；probeBase @120 用于分批 dispatch。
 	CHECK(sizeof(RtgiSpecularProbePush) == 124);
@@ -714,4 +714,4 @@ TEST_CASE("C2c 镜面探针三枚 push 布局：124B / 12B / 24B，关键字段�
 	CHECK(offsetof(RtgiSpecularPrefilterPush, sampleCount) == 20);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

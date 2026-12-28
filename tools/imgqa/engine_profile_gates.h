@@ -14,7 +14,7 @@
 
 #include <string>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 第 4 枚门：覆写 `shadow.lua` 软影滤波轴（mode/izb/太阳角）。实现与逐条理由 = `engine_profile_gates.cpp`。
 void applyShadowRouteGate(const std::string& dir, const ProfileOpts& o);
@@ -49,4 +49,4 @@ void applyCoordinateRebaseGate(const std::string& dir, const ProfileOpts& o);
 /// 「新旧判据都看得见」，本批「旧绿新红」的核心验收当场失效。
 void applyWetContrastGate(const std::string& dir, const ProfileOpts& o);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

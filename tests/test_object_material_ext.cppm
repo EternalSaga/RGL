@@ -39,7 +39,7 @@ module;
 
 export module test_object_material_ext;
 
-import rlstd;
+import kdxstd;
 import render_list;  // fillObjectMaterialExt（P2a 可测接缝）
 import scene_forward_types_generated;  // ObjectMaterialExt / MaterialClass
 import asset_table;   // MaterialAsset
@@ -47,7 +47,7 @@ import gltf_material; // GltfMaterialExtensions / normalYSignOf
 import material_lobes;  // SurfaceModel / WetFilmParams（W-A3a 数据面）
 import render_mode;     // RenderMode / surfaceModelOf
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /// 带全部扩展探针值的材质（每字段一个互不相同的值，串位必改变可观察字节）。
@@ -259,4 +259,4 @@ TEST_CASE("fillObjectMaterialExt：wet_film 在场五字段直传 / 缺席全零
 	CHECK(ext.wetRoughness == 0.0f);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

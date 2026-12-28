@@ -7,10 +7,10 @@ module;
  *
  * `tests/test_restir_gi.cppm` 是**纯 CPU** 的估计量判据：它在 C++ 里把同一套公式再写一遍，
  * 用固定种子跑 4000 组随机输入验 `(★)`。那条线守的是“这套数学本身对不对”，但它**不会**
- * 因为 `rgl/shaders/restir_gi.slang` 改错而变红 —— C++ 副本与 shader 是两份实现。
+ * 因为 `kdx/shaders/restir_gi.slang` 改错而变红 —— C++ 副本与 shader 是两份实现。
  *
  * 本文件补的就是这一格：把**引擎真模块** import 进一个测试 compute shader（经
- * `compile_slang_imports` 的 `-I rgl/shaders`），在设备上跑闭式输入，逐槽位对拍。它守的是
+ * `compile_slang_imports` 的 `-I kdx/shaders`），在设备上跑闭式输入，逐槽位对拍。它守的是
  * “shader 里那四则运算与分支有没有被写歪”，例如：
  *   · `pdf > 0 ? 1/pdf : 0` 的负半支被删（pdf=0 时出 inf/NaN）；
  *   · Combine 的 `risWeight` 少乘 `incoming.M`；
@@ -60,7 +60,7 @@ module;
  *      “选中/不选中”两条必有一条红。
  *   M5b **改回 `<=`（= 2026-11-14 之前的口径）** → 专抓"边界相等不换样本"这一条规定，实测
  *      三条用例 27 条断言红（Combine 边界并列 11 条 + Make pdf=0 8 条 + Make pdf<0 8 条；
- *      读数 2026-11-14，AMD Radeon 8060S / RADV STRIX_HALO，`rgl_tests --test-suite=gpu
+ *      读数 2026-11-14，AMD Radeon 8060S / RADV STRIX_HALO，`kdx_tests --test-suite=gpu
  *      -tc="restir gi shader 代数*"` = 14 例 / 6609 断言 / **27 failed**，还原后 14/14 全绿）。
  *      后两条是顺带发现的既有锚点：零权重候选**不该**进累加器（`pdf<=0` 的候选权重记 0 =
  *      不参与选择），`<=` 配 `random = 0` 会让它把身份栏写进去。
@@ -138,7 +138,7 @@ module;
  *   M21 倍数档改错（2026-11-16 起这里**不再是**变异：`rtgi_signal_grid.slang` 的 D 从 2 换成 1
  *       = 满分辨率实验档，是合法档位）。原来那条红点拆成两条：
  *       · 换算**算式**在别的档上写错 → ⑥ 组按档红（D=1 的两条、D=4 的那条各自红，不牵连 D=2）；
- *       · 产品**取错档**（shader 的 D ≠ CPU 的 `RGL::kRtgiSignalDownscale`，或某个 pass 自己写死数字）
+ *       · 产品**取错档**（shader 的 D ≠ CPU 的 `Knodax::kRtgiSignalDownscale`，或某个 pass 自己写死数字）
  *         → op23 全不红（它按显式入参跑），红的是 `tests/test_restir_gi.cppm` 的源树锚。
  *   M22 `denoiseHalfTexelAt` 的 `floor` 改成 `round` → ② 的 pB/pC/pE 红 + ③ 的两条红（.5 那两格）。
  *   M23 `floor` 改成裸 `int2(...)` 截断（本地看着"正数一样"）→ ② 的 pG 与 ③ 的 t2 红：画外那格
@@ -167,14 +167,14 @@ module;
 
 export module test_restir_gi_algebra;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import test_device_primitives;  // Fixture / Image2D / makeImage / writeImage / readImage
 import test_support;            // expectNear（实际值/期望值/容差全打出来）
-import render_graph;            // RGL::kRtgiSignalDownscale（⑦ 组的期望值从 **CPU 侧**档位派生）
+import render_graph;            // Knodax::kRtgiSignalDownscale（⑦ 组的期望值从 **CPU 侧**档位派生）
 import runtime_config;          // RtgiDenoiseTuning（op22 ⑤ 的 CPU 侧对账：探针档 == 出厂配置档）
 
-namespace RGL::testing::restir_gi_algebra {
+namespace Knodax::testing::restir_gi_algebra {
 
 namespace {
 
@@ -275,7 +275,7 @@ constexpr uint32_t kReprSubTiered = 3;      ///< 显式倍数 D（[10]；2026-11
 constexpr uint32_t kReprSubWrapper = 4;     ///< 产品**无参**包装（档位不变式；2026-11-16 的 ⑦ 组）
 constexpr uint32_t kReprSubUnknown = 9;     ///< 未知子模式：恒 0（协议哨兵）
 /// 探针用的信号网格尺寸：两枚都是 2 的幂 ⟹ `(px + 0.5/D)/half` 与 `uv*half` 每一步在 fp32 里精确。
-/// 全网格 = D·half（`rtgi_signal_grid.slang::RGL::kRtgiSignalDownscale` 的前提），把 uv 换回渲染纹素
+/// 全网格 = D·half（`rtgi_signal_grid.slang::Knodax::kRtgiSignalDownscale` 的前提），把 uv 换回渲染纹素
 /// 坐标时用它。
 constexpr float kReprHalfX = 512.0f, kReprHalfY = 256.0f;
 constexpr float kReprFullX = 1024.0f, kReprFullY = 512.0f;
@@ -1216,7 +1216,7 @@ std::vector<float> runCases(const std::vector<Case>& cases) {
     const vk::raii::PipelineLayout pipeLayout(fx.device(), plci);
 
     // 测试侧产物目录（tests/CMakeLists.txt 的 compile_slang_imports；缺失 = 响亮失败）
-    std::ifstream f(RGL_TEST_SHADER_DIR "/restir_gi_algebra.comp.spv", std::ios::binary | std::ios::ate);
+    std::ifstream f(KDX_TEST_SHADER_DIR "/restir_gi_algebra.comp.spv", std::ios::binary | std::ios::ate);
     REQUIRE_MESSAGE(f.is_open(), "打不开 restir_gi_algebra.comp.spv（测试 SPV 缺失 = 失败，不 skip）");
     std::vector<char> spvBytes(static_cast<size_t>(f.tellg()));
     f.seekg(0);
@@ -1321,11 +1321,11 @@ constexpr std::array<float, 3> kRadB{1.0f, 0.5f, 0.25f};
 
 }  // namespace
 
-}  // namespace RGL::testing::restir_gi_algebra
+}  // namespace Knodax::testing::restir_gi_algebra
 
 TEST_SUITE("gpu") {
 
-using namespace RGL::testing::restir_gi_algebra;
+using namespace Knodax::testing::restir_gi_algebra;
 
 TEST_CASE("restir gi shader 代数：Make 的 pdf 正/零/负三态") {
     std::vector<Case> cases;
@@ -3057,7 +3057,7 @@ TEST_CASE("去噪邻域 μ±γσ：三条边各自钳住 / γ=0 塌到 μ / 帧�
     //    反向半边：有人把配置的 clip_gamma 默认改成 3 ⟹ 本条红；只改探针那枚 ⟹ 上面两条红。
     // ⚠ 先落 bool 再交给 CHECK：doctest 的表达式分解不吃带 `{}` 的聚合量（"Expression Too
     //   Complex"，本文件上面几处同款注意事项）。
-    const float shippedClipGamma = RGL::RuntimeConfig{}.rtgiDenoise.clipGamma;
+    const float shippedClipGamma = Knodax::RuntimeConfig{}.rtgiDenoise.clipGamma;
     CHECK(kTestFastClipGammaDefault == shippedClipGamma);
     REQUIRE(cases[4].expected[0] == 1.75f);
     REQUIRE(cases[4].expected[1] == 0.0f);
@@ -3364,13 +3364,13 @@ TEST_CASE("去噪半分辨率重投影对齐：样本点 = 块左上全纹素中
 
     // ── ⑦ 产品**无参**包装 + 档位不变式（2026-11-16）：产品实际在哪一档，就按哪一档判 ──
     // 与 ①② 的分工：那两组按 D=2 手推字面量、显式喂倍数（钉"算术写对没有"）；本组喂不进倍数
-    // （产品自己取模块常量），期望值改由 **CPU 侧的** `RGL::kRtgiSignalDownscale` 派生。
+    // （产品自己取模块常量），期望值改由 **CPU 侧的** `Knodax::kRtgiSignalDownscale` 派生。
     // ⟹ 两侧各算各的再逐位比：shader 常量与 CPU 常量不一致时本组当场红（跨侧对账的数值形态，
     //   比只比字面量的源树锚多一层——它连"式子怎么吃这个数"一起比）。
     // 🔴 为什么这里**不**要求"与块中心写法不同"：D=1 档下两种写法逐位同（`0.5/1 = 0.5`），
     //   那条对比判据在满分辨率档结构性失明 —— 这是档位的性质，不是覆盖漏洞。
     //   能要求的是**档位不变式**：样本点换回渲染纹素坐标后必须恰为 `D·px`（对所有 D 成立）。
-    const float cpuTier = static_cast<float>(RGL::kRtgiSignalDownscale);
+    const float cpuTier = static_cast<float>(Knodax::kRtgiSignalDownscale);
     const auto addWrapper = [&](const char* name, float px, float py) {
         Case c;
         c.name = name;
@@ -3393,9 +3393,9 @@ TEST_CASE("去噪半分辨率重投影对齐：样本点 = 块左上全纹素中
     const size_t wAB = addWrapper("⑦产品包装 px=(100,50)", 100.0f, 50.0f);
     const size_t w75 = addWrapper("⑦产品包装 px=(7,5)", 7.0f, 5.0f);
     // 阳性锚点：倍数 ≥2 时 ⑦ 的样本点 UV 必须与"块中心"不同（与 ① 同一把尺子，但按当前档派生）
-    if (RGL::kRtgiSignalDownscale >= 2u) {
+    if (Knodax::kRtgiSignalDownscale >= 2u) {
         const bool differs = (100.0f + 0.5f) / kReprHalfX != cases[wAB].expected[2];
-        REQUIRE_MESSAGE(differs, "⑦ 在 D=" << RGL::kRtgiSignalDownscale << " 档下与块中心写法同值 ⟹ 失明");
+        REQUIRE_MESSAGE(differs, "⑦ 在 D=" << Knodax::kRtgiSignalDownscale << " 档下与块中心写法同值 ⟹ 失明");
     }
 
     const auto got = runCases(cases);
@@ -3857,10 +3857,10 @@ TEST_CASE("去噪交付臂 2×2 双线性取格与支撑折减：样本点对齐
         3.125f, 7.625f, 4.0f, 3.0f, 7.0f, 0.5f, 0.0f, 0.5f, 0.0f);
 
     // ⑦ 产品**无参**包装：倍数由 `rtgi_signal_grid.slang` 的常量给，测试喂不进去 ⟹ 期望值
-    //    改由 **CPU 侧的** `RGL::kRtgiSignalDownscale` 派生（两侧各派一份再比 = 跨侧对账）。
+    //    改由 **CPU 侧的** `Knodax::kRtgiSignalDownscale` 派生（两侧各派一份再比 = 跨侧对账）。
     //    s 取"样本点那一格"（`i + 0.5/D_cpu`）⟹ 无论产品在哪一档，落点都该是 `i`、权恰 1。
     {
-        const float tier = static_cast<float>(RGL::kRtgiSignalDownscale);
+        const float tier = static_cast<float>(Knodax::kRtgiSignalDownscale);
         Case c;
         c.name = "⑦无参包装：s = i + 0.5/D(cpu) ⟹ 落回 i（档位不变式）";
         c.op = kOpDenoiseBilinearFold;

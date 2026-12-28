@@ -6,7 +6,7 @@
 //   `temporal-motion` 的对超采样参考偏差差）喂进来的只是**被分带的图**不同，
 //   分档、四数、判决线逐字相同 ⟹ 两张表能并读。
 //
-//   这六个函数在 `RGL::imgqa` 作用域（不是匿名空间）且已在 `temporal_residual.h` 声明——
+//   这六个函数在 `Knodax::imgqa` 作用域（不是匿名空间）且已在 `temporal_residual.h` 声明——
 //   它们被那两个命令的 TU 调用。
 
 #include "temporal_residual_metric.h"
@@ -23,7 +23,7 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 // ═══════════════════════════════════════════════════════════════════════════════════
 // 批 13.9：**移动机位**的亮度 × 梯度分带 —— 四数出表 + 三分支判决（两把尺子共用）
@@ -180,4 +180,4 @@ void printMovingBandTable(const std::string& title, const BandTable& t,
                 "只有它看得出来））\n");
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

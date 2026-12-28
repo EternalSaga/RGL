@@ -8,8 +8,8 @@ module;
  * （零设备、零窗口，`just test` 就跑）。
  *
  * ## 被测对象
- * `rgl/rt_assembly.cppm` 的三个纯函数/常量组（`instanceTransformRowMajor` / `placeTlasInstances` /
- * 四枚实例常量）+ `rgl/scene_context.cppm` 的 `reconcileTlasTransforms`（决定 B 的对账读数）。
+ * `kdx/rt_assembly.cppm` 的三个纯函数/常量组（`instanceTransformRowMajor` / `placeTlasInstances` /
+ * 四枚实例常量）+ `kdx/scene_context.cppm` 的 `reconcileTlasTransforms`（决定 B 的对账读数）。
  * **不是** `TEST_SUITE("gpu")`：这几段一个 VkDevice 都不碰（分流判据 = 「这段逻辑需不需要一个
  * VkDevice 才能跑」）。设备侧那半（真建 TLAS）的判据 = 门开态引擎冒烟（`just smoke --set
  * RTGI 恒开后的 TLAS 汇总行 + VVL errors=0），不在这里做。
@@ -25,13 +25,13 @@ module;
  * ⟹ 这三条只能在这里钉。
  *
  * ## 🔴 变异红线声明（本文件的存在理由；每条 = 一个改坏形态 → 哪几条用例红）
- * 方法学照 skill `rgl-test-discipline`：备份/还原用不带 mtime 的 copy（`shutil.copyfile`）、
- * 显式 `cmake --build build --target rgl_tests`（tests/ 是 EXCLUDE_FROM_ALL，`just build` 不编它）、
+ * 方法学照 skill `kdx-test-discipline`：备份/还原用不带 mtime 的 copy（`shutil.copyfile`）、
+ * 显式 `cmake --build build --target kdx_tests`（tests/ 是 EXCLUDE_FROM_ALL，`just build` 不编它）、
  * 核对**构建自身**的返回码、每条还原后重跑全量基线断言全绿、变异保留变量使用。
  *
  * ### 🔴 变异实测记录（2026-10-28 实跑；harness = `/tmp/opencode/mutate_rtgi_tlas.py`，
  * 日志 = `/tmp/opencode/mutate.log`）。四条防线齐：`shutil.copyfile` 备份/还原（**不带 mtime**）+
- * 显式 `cmake --build build --target rgl_tests` + 核对**构建自身**返回码（clang 前端崩则重试，
+ * 显式 `cmake --build build --target kdx_tests` + 核对**构建自身**返回码（clang 前端崩则重试，
  * RC≠0 一律不读测试输出）+ 每条还原后重跑全量基线。进场基线 **913 passed / 0 failed**；
  * 下表十条的"还原后基线"**全部 GREEN**。
  * 「红 N」= 本文件五条 TEST_CASE 里失败的条数。
@@ -78,7 +78,7 @@ module;
  *
  * ### 🔴 第三轮变异实测（2026-11-02，债-164 空间统一之后；harness = `/tmp/opencode/mutate_b164b.py`，
  * 日志 = `/tmp/opencode/b164_mutate2.log`）。每条都**构建成功**（rc=0）后跑
- * `rgl_tests --test-case="rtgi TLAS*"`（10 例），还原后同过滤集 GREEN（rc=0）。
+ * `kdx_tests --test-case="rtgi TLAS*"`（10 例），还原后同过滤集 GREEN（rc=0）。
  * 上面两表的行号/断言是**旧版测试文件**的，认本文；本轮按现行用例记。
  *
  * | # | 变异 | 红（/10 例）| 红在哪条断言 |
@@ -93,23 +93,23 @@ module;
  *
  * ## 已知覆盖缺口（写出来，别让「全绿」被读成「全验过」）
  *   · **位域"哪个值进哪个字段"没钉**：那五行具名赋值住在 `rt_assembly:impl`（实现分区，测试 import
- *     不到），而接口 unit 刻意不 import `rlvk`（那条"接口里没有 Vulkan 类型"的缝）。本文件能钉到的是
+ *     不到），而接口 unit 刻意不 import `kdxvk`（那条"接口里没有 Vulkan 类型"的缝）。本文件能钉到的是
  *     **取值**（常量）与**位域宽度**（把同样的赋值在测试里做一遍再读回）；把 `out.mask = mask` 写成
  *     `out.instanceCustomIndex = mask` 这类**串位**只有刀 4 的命中判据抓得到。这条缺口是结构性的
- *     （要堵它，就得让接口 unit 出现 Vulkan 类型，或者把实例打包再拆出一个 rlbase 模块 + 镜像类型
+ *     （要堵它，就得让接口 unit 出现 Vulkan 类型，或者把实例打包再拆出一个 kdxbase 模块 + 镜像类型
  *     —— 后者正是本项目反感的"第二个布局真相源"）。
  *   · `buildTlas` 的六步（尺寸查询 / buffer 分配 / 提交 / barrier）要设备，判据 = 门开态冒烟。
  */
 export module test_rtgi_tlas;
 
-import rlstd;
-import rlvk;            // vk::AccelerationStructureInstanceKHR（位域读回对账那一段）
+import kdxstd;
+import kdxvk;            // vk::AccelerationStructureInstanceKHR（位域读回对账那一段）
 import vkerror;         // Error / ErrorCode（错误出口的可归因判据）
 import rt_assembly;     // 被测：instanceTransformRowMajor / placeTlasInstances / 四枚常量
 import coordinate_rebase;  // 被测：reconcileTlasTransforms / kTlasReconcileWarn（对账算式必须用全仓唯一那条减法，所以住这儿）
 import coordinate_space;   // 债-219 刀B：Origin<Tag> / Space*（typed 对账重载的入参身份）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 只带平移的**绝对层**矩阵（`Transform::absolute` 的最小可分辨形态：平移列各不相同）。 */
@@ -355,7 +355,7 @@ TEST_CASE("rtgi TLAS：四枚实例常量钉值 + 与 vk 位域读回对账（ma
 	CHECK(kTlasInstanceFlags == 0u);
 
 	// 与 vk 结构体的**位域宽度**对账：接口 unit 里只有 static_assert 的"取值不越界"那一半，
-	// 这一半（赋进去再读回来还是它）要 `import rlvk` 才做得到——截断/串位在这一格里出声。
+	// 这一半（赋进去再读回来还是它）要 `import kdxvk` 才做得到——截断/串位在这一格里出声。
 	vk::AccelerationStructureInstanceKHR inst{};
 	inst.instanceCustomIndex = kTlasInstanceCustomIndex;
 	inst.mask = kTlasInstanceMask;
@@ -632,4 +632,4 @@ TEST_CASE("rtgi TLAS refit：kTlasFrameSlots 是帧槽分块的判据本体（�
 	CHECK(std::vector<std::optional<int>>(kTlasFrameSlots).size() == 2u);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -18,7 +18,7 @@
 #include <stdexcept>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 近似相等（读数全是浮点）。
@@ -75,4 +75,4 @@ void testLumaStats(Checker& c)
     c.chk("luma.stats.emptyThrows", throwsStd([] { computeLumaStats(nullptr, 0); }));
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

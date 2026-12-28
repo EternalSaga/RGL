@@ -22,7 +22,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
@@ -112,13 +112,13 @@ std::size_t GrainTarget::bandCount() const
  */
 GrainTarget loadGrainTarget()
 {
-    const fs::path dir = fs::path(projectRoot()) / "build/rgl/models";
+    const fs::path dir = fs::path(projectRoot()) / "build/kdx/models";
     const fs::path glb = dir / (std::string(kGlbStem) + ".glb");
     const fs::path manifestPath = dir / (std::string(kGlbStem) + ".manifest.json");
     if (!fs::exists(glb))
         throw std::runtime_error("靶不存在: " + glb.string()
             + "\n  生成：python3 tools/qa_scenes.py --only shadow_grain --out "
-              "build/rgl/models（缺靶必须 FAIL，不许 SKIP）");
+              "build/kdx/models（缺靶必须 FAIL，不许 SKIP）");
     if (!fs::exists(manifestPath))
         throw std::runtime_error("靶的 manifest 不存在: " + manifestPath.string()
             + "\n  只有 .glb 没有 manifest ⟹ 测量接口（measure 块）没有来源，拒绝猜几何");
@@ -248,4 +248,4 @@ double probeMean(const cv::Mat& cov, const Projector& proj, const std::array<dou
     return sum / static_cast<double>((2 * kProbeHalf + 1) * (2 * kProbeHalf + 1));
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

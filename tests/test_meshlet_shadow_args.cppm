@@ -4,7 +4,7 @@ module;
  * **设备侧往返**（`TEST_SUITE("gpu")`——本构建的 `TEST_CASE` 宏只接受一个参数，设备级靠套件分流）
  *
  * ## 测什么，以及为什么截图测不到它
- * `rgl/meshlet_shadow_args.cppm` 的环层（`createMeshletShadowArgsRing` / `location` / `argsBytes`
+ * `kdx/meshlet_shadow_args.cppm` 的环层（`createMeshletShadowArgsRing` / `location` / `argsBytes`
  * / `upload`）。★M-1a 是**零消费者**批 ⟹ 出厂截图逐位不变（判据 B2），于是「行落在哪一格」这件事
  * 没有任何像素判据：它红了也不会有人看见。只能在这里钉。
  *
@@ -44,7 +44,7 @@ module;
  * 专属信号（tag 公式 obj×16+start×4+groups 的三个乘数互错开 = 三字段读歪各有专属 tag）。
  *
  * ## 变异红线声明（2026-10-13 全部实测；harness = `/tmp/opencode/m1a/mutate.py`，
- * 注入点 `rgl/meshlet_shadow_args_impl.cppm`；「红 N 条」= 失败的 TEST_CASE 数，本文件共 5 条。
+ * 注入点 `kdx/meshlet_shadow_args_impl.cppm`；「红 N 条」= 失败的 TEST_CASE 数，本文件共 5 条。
  * 每条还原后按**进场快照**逐字节复核 + 重跑基线断言全绿；全批终态 `snapshot identical: True`）
  *  - **N5** memcpy 目的偏移少乘 stride（`mapped + loc.rowBase`）→ 红 **4** 条（主判据 + guards +
  *    自证回路 + 阳性对照；行落在别的字节上，映射侧与设备侧同时错）
@@ -88,7 +88,7 @@ module;
  *  ⑤ N11 的 32 位行号闸门同④（要触发得分配 100GB buffer，造不出激励）。
  */
 #include <doctest/doctest.h>
-#include <vulkan/vulkan.h>    // VK_* 宏 / vkCmdCopyBuffer（rlvk 不含宏）
+#include <vulkan/vulkan.h>    // VK_* 宏 / vkCmdCopyBuffer（kdxvk 不含宏）
 #include <vk_mem_alloc.h>     // VmaAllocationCreateInfo / VMA_MEMORY_USAGE_*（VmaRaii 只导出 C++ 包装）
 #include <cstring>
 #include <initializer_list>   // 🔴 modules 坑：range-for 的花括号列表要真 STL 头（只 include doctest 不够）
@@ -97,15 +97,15 @@ module;
 
 export module test_meshlet_shadow_args;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import vkerror;
 import VmaRaii;
 import meshlet_shadow_args;  // createMeshletShadowArgsRing / MeshletShadowArgsRing
 import mdi_rows;             // MdiShadowRow / kMdiShadowRowStride / 尺寸算术（同源 pair 的产地）
 import test_device_primitives;  // Fixture / Image2D / makeImage / readImage（引擎同款引导链）
 
-namespace RGL::testing::shadowargs {
+namespace Knodax::testing::shadowargs {
 
 using testing::gpu::Fixture;
 using testing::gpu::Image2D;
@@ -135,12 +135,12 @@ constexpr uint32_t kCaseGroupsB = 9u;     ///< 行 11 的 meshGroupCount
 constexpr uint32_t kClearSentinel = 0u;   ///< 附件 clear 值：未画到的列必须保持它（空白对照）
 constexpr vk::Format kFmt = vk::Format::eR32Uint;  // 整数附件：tag 是判据本体，不走颜色链路
 
-static_assert(RGL::kMdiShadowRowStride == 24u, "本文件的期望值全部按 24B 行手算（§19.2 D1）");
-static_assert(offsetof(RGL::MdiShadowRow, objectIndex) == 12u,
+static_assert(Knodax::kMdiShadowRowStride == 24u, "本文件的期望值全部按 24B 行手算（§19.2 D1）");
+static_assert(offsetof(Knodax::MdiShadowRow, objectIndex) == 12u,
 	"SPV 侧 kObjBytes = 12（word[3]）；偏移漂了列值就对不上");
-static_assert(offsetof(RGL::MdiShadowRow, clusterStart) == 16u,
+static_assert(offsetof(Knodax::MdiShadowRow, clusterStart) == 16u,
 	"SPV 侧 kStartBytes = 16（word[4]）");
-static_assert(offsetof(RGL::MdiShadowRow, meshGroupCount) == 20u,
+static_assert(offsetof(Knodax::MdiShadowRow, meshGroupCount) == 20u,
 	"SPV 侧 kMeshGroupsBytes = 20（word[5]，★M-3T-c 起 task 拿去当 DispatchMesh 的 X）");
 
 /** 本用例写进 (frameSlot=1, firstRow=3) 的两行（行序 = 候选序；孔洞由用例 5 现造）。 */
@@ -229,7 +229,7 @@ vk::raii::ShaderModule makeModule(const Fixture& fx, const std::string& path) {
  * 「未写入区恒 0」在驱动恰好给 0 时不可判据化（★1-a0 的 M4 实测存活过）⟹ 先脏池，让 VMA
  * 大概率把脏块复用给被测 buffer。🔴 不会造成假红：实现正确时该区恒 0，与是否复用脏块无关。
  */
-void poisonPool(const RGL::VmaAllocatorRAII& allocator) {
+void poisonPool(const Knodax::VmaAllocatorRAII& allocator) {
 	constexpr vk::DeviceSize kPoisonBytes = 1ull << 20;
 	vk::BufferCreateInfo bi {};
 	bi.size = kPoisonBytes;
@@ -494,7 +494,7 @@ vk::raii::Pipeline makePipeline(const Fixture& fx, const vk::raii::PipelineLayou
  */
 void drawMdiShadowRows(vk::raii::CommandBuffer& cmd, VkBuffer args, uint64_t argsOffset,
 	uint32_t drawCount) {
-	cmd.drawMeshTasksIndirectEXT(args, argsOffset, drawCount, RGL::kMdiShadowRowStride);
+	cmd.drawMeshTasksIndirectEXT(args, argsOffset, drawCount, Knodax::kMdiShadowRowStride);
 }
 
 /** 一次渲染 + 整幅回读（逐 uint32，行主序；列号 = 下标 % kCaseTotalRows）。 */
@@ -540,54 +540,54 @@ std::string dumpCols(const std::vector<uint32_t>& px) {
 
 }  // namespace
 
-}  // namespace RGL::testing::shadowargs
+}  // namespace Knodax::testing::shadowargs
 
 // ═══════════════════════════════════════════════════════════════════════════
 TEST_SUITE("gpu") {
 
-using RGL::MdiShadowRow;
-using RGL::testing::shadowargs::barrier;
-using RGL::testing::shadowargs::caseRows;
-using RGL::testing::shadowargs::colAllRows;
-using RGL::testing::shadowargs::copyWholeRing;
-using RGL::testing::shadowargs::countDiff;
-using RGL::testing::shadowargs::drawMdiShadowRows;
-using RGL::testing::shadowargs::dumpCols;
-using RGL::testing::shadowargs::firstRowDiffers;
-using RGL::testing::shadowargs::Fixture;
-using RGL::testing::shadowargs::HostBuf;
-using RGL::testing::shadowargs::kCaseDrawCount;
-using RGL::testing::shadowargs::kCaseFirstRow;
-using RGL::testing::shadowargs::kCaseFrameSlot;
-using RGL::testing::shadowargs::kCaseGroupsA;
-using RGL::testing::shadowargs::kCaseGroupsB;
-using RGL::testing::shadowargs::kCaseObjectA;
-using RGL::testing::shadowargs::kCaseObjectB;
-using RGL::testing::shadowargs::kCaseRtRows;
-using RGL::testing::shadowargs::kCaseSliceRows;
-using RGL::testing::shadowargs::kCaseSlices;
-using RGL::testing::shadowargs::kCaseStartA;
-using RGL::testing::shadowargs::kCaseStartB;
-using RGL::testing::shadowargs::kClearSentinel;
-using RGL::testing::shadowargs::kCaseTotalRows;
-using RGL::testing::shadowargs::LayoutParts;
-using RGL::testing::shadowargs::makeHostBuf;
-using RGL::testing::shadowargs::makeLayout;
-using RGL::testing::shadowargs::makeModule;
-using RGL::testing::shadowargs::makePipeline;
-using RGL::testing::shadowargs::makeTarget;
-using RGL::testing::shadowargs::poisonPool;
-using RGL::testing::shadowargs::renderAndReadCols;
-using RGL::testing::shadowargs::rowBytes;
-using RGL::testing::shadowargs::rowText;
-using RGL::testing::shadowargs::Target;
-using RGL::testing::shadowargs::wantTag;
+using Knodax::MdiShadowRow;
+using Knodax::testing::shadowargs::barrier;
+using Knodax::testing::shadowargs::caseRows;
+using Knodax::testing::shadowargs::colAllRows;
+using Knodax::testing::shadowargs::copyWholeRing;
+using Knodax::testing::shadowargs::countDiff;
+using Knodax::testing::shadowargs::drawMdiShadowRows;
+using Knodax::testing::shadowargs::dumpCols;
+using Knodax::testing::shadowargs::firstRowDiffers;
+using Knodax::testing::shadowargs::Fixture;
+using Knodax::testing::shadowargs::HostBuf;
+using Knodax::testing::shadowargs::kCaseDrawCount;
+using Knodax::testing::shadowargs::kCaseFirstRow;
+using Knodax::testing::shadowargs::kCaseFrameSlot;
+using Knodax::testing::shadowargs::kCaseGroupsA;
+using Knodax::testing::shadowargs::kCaseGroupsB;
+using Knodax::testing::shadowargs::kCaseObjectA;
+using Knodax::testing::shadowargs::kCaseObjectB;
+using Knodax::testing::shadowargs::kCaseRtRows;
+using Knodax::testing::shadowargs::kCaseSliceRows;
+using Knodax::testing::shadowargs::kCaseSlices;
+using Knodax::testing::shadowargs::kCaseStartA;
+using Knodax::testing::shadowargs::kCaseStartB;
+using Knodax::testing::shadowargs::kClearSentinel;
+using Knodax::testing::shadowargs::kCaseTotalRows;
+using Knodax::testing::shadowargs::LayoutParts;
+using Knodax::testing::shadowargs::makeHostBuf;
+using Knodax::testing::shadowargs::makeLayout;
+using Knodax::testing::shadowargs::makeModule;
+using Knodax::testing::shadowargs::makePipeline;
+using Knodax::testing::shadowargs::makeTarget;
+using Knodax::testing::shadowargs::poisonPool;
+using Knodax::testing::shadowargs::renderAndReadCols;
+using Knodax::testing::shadowargs::rowBytes;
+using Knodax::testing::shadowargs::rowText;
+using Knodax::testing::shadowargs::Target;
+using Knodax::testing::shadowargs::wantTag;
 
 TEST_CASE("shadow_args_carrier（载体账）：容量/pair/跨度 = 本文件独立手算的三个数") {
 	const Fixture fx;  // 无设备 / 缺 VVL / 缺扩展即抛（**不 skip**）
-	RGL::VmaAllocatorRAII allocator(*fx.instance(), *fx.physical(), *fx.device(), fx.apiVersion());
+	Knodax::VmaAllocatorRAII allocator(*fx.instance(), *fx.physical(), *fx.device(), fx.apiVersion());
 	poisonPool(allocator);
-	const auto ring = RGL::createMeshletShadowArgsRing(allocator, fx.device(), kCaseSliceRows,
+	const auto ring = Knodax::createMeshletShadowArgsRing(allocator, fx.device(), kCaseSliceRows,
 		kCaseSlices);
 	INFO("device=" << fx.deviceName());
 	REQUIRE(ring.has_value());
@@ -601,46 +601,46 @@ TEST_CASE("shadow_args_carrier（载体账）：容量/pair/跨度 = 本文件�
 
 	// 容量账（期望值 = 24B/行 × 7 行 × 2 帧槽 = 336，出处 §19.5 的公式而不是被测码）
 	CHECK(ring->capacityBytes == 336u);
-	CHECK(RGL::mdiShadowArgsCapacityBytes(kCaseSliceRows, kCaseSlices) == 336u);
+	CHECK(Knodax::mdiShadowArgsCapacityBytes(kCaseSliceRows, kCaseSlices) == 336u);
 	// 变异 S7（漏乘 slices）的专属信号
-	CHECK(ring->capacityBytes != static_cast<uint64_t>(kCaseSliceRows) * RGL::kMdiShadowRowStride);
+	CHECK(ring->capacityBytes != static_cast<uint64_t>(kCaseSliceRows) * Knodax::kMdiShadowRowStride);
 
 	// 🔴 同源 pair（手算：rowBase = 1×7+3 = 10，argsOffset = 10×24 = 240）
 	const auto loc = ring->location(kCaseFrameSlot, kCaseFirstRow);
 	CHECK(loc.rowBase == 10u);
 	CHECK(loc.argsOffset == 240u);
-	CHECK(loc.argsOffset == static_cast<uint64_t>(loc.rowBase) * RGL::kMdiShadowRowStride);
+	CHECK(loc.argsOffset == static_cast<uint64_t>(loc.rowBase) * Knodax::kMdiShadowRowStride);
 	CHECK(loc.argsOffset != loc.rowBase);  // 两数相等时「互换」测不出东西（M4 纪律）
 	CHECK(loc.argsOffset % 4u == 0u);      // VUID-…-offset-02710
 	// 轮转落在**偏移**上而不是句柄上：frameSlot 0 与 1 差恰一个 slice（168B），同一张 buffer
 	const auto loc0 = ring->location(0u, kCaseFirstRow);
 	CHECK(loc0.rowBase == 3u);
 	CHECK(loc0.argsOffset == 72u);
-	CHECK(loc.argsOffset - loc0.argsOffset == RGL::mdiShadowSliceBytes(kCaseSliceRows));
+	CHECK(loc.argsOffset - loc0.argsOffset == Knodax::mdiShadowSliceBytes(kCaseSliceRows));
 
 	// 跨度（变异 S6 的信号）：2 行 = 24×(2−1)+12 = 36，🔴 **不是** 48 = 2×24
 	CHECK(ring->argsBytes(kCaseFrameSlot, kCaseFirstRow, kCaseDrawCount) == 36u);
 	CHECK(ring->argsBytes(kCaseFrameSlot, kCaseFirstRow, 1u) == 12u);  // 07089 的 drawCount==1
 	CHECK(ring->argsBytes(kCaseFrameSlot, kCaseFirstRow, 0u) == 0u);   // 零 draw 不回绕
 	// 末行 offset+12 落在容量内（07089/07090 合一），而容量少 1 字节必须报（反向半边）
-	CHECK(RGL::mdiShadowTailBytes(loc.argsOffset, kCaseDrawCount) == 276u);
-	CHECK(RGL::mdiShadowRangeFits(ring->capacityBytes, loc.argsOffset, kCaseDrawCount));
+	CHECK(Knodax::mdiShadowTailBytes(loc.argsOffset, kCaseDrawCount) == 276u);
+	CHECK(Knodax::mdiShadowRangeFits(ring->capacityBytes, loc.argsOffset, kCaseDrawCount));
 	const uint64_t worstOffset = ring->location(kCaseSlices - 1u, 0u).argsOffset;
 	// 最小够用容量 = **末行尾**（324），不是整张容量（336）：每行只读 12B 而容量按 stride 算
 	// ⟹ 恒留 `stride − 12` 的余量。判据两半各钉一条（拿「容量 − 1」测必红是首版的错，见
 	// tests/test_mdi_rows 的同名坑注释）。
-	const uint64_t worstTail = RGL::mdiShadowTailBytes(worstOffset, kCaseSliceRows);
+	const uint64_t worstTail = Knodax::mdiShadowTailBytes(worstOffset, kCaseSliceRows);
 	CHECK(worstTail == 324u);
 	CHECK(ring->capacityBytes == 336u);
-	CHECK(RGL::mdiShadowRangeFits(worstTail, worstOffset, kCaseSliceRows));       // 等号放行
-	CHECK_FALSE(RGL::mdiShadowRangeFits(worstTail - 1u, worstOffset, kCaseSliceRows));  // 少 1 必报
+	CHECK(Knodax::mdiShadowRangeFits(worstTail, worstOffset, kCaseSliceRows));       // 等号放行
+	CHECK_FALSE(Knodax::mdiShadowRangeFits(worstTail - 1u, worstOffset, kCaseSliceRows));  // 少 1 必报
 }
 
 TEST_CASE("shadow_args_device_roundtrip（主判据）：设备按 argsOffset 取到的字节 == 我写进去的字节") {
 	const Fixture fx;
-	RGL::VmaAllocatorRAII allocator(*fx.instance(), *fx.physical(), *fx.device(), fx.apiVersion());
+	Knodax::VmaAllocatorRAII allocator(*fx.instance(), *fx.physical(), *fx.device(), fx.apiVersion());
 	poisonPool(allocator);
-	const auto ring = RGL::createMeshletShadowArgsRing(allocator, fx.device(), kCaseSliceRows,
+	const auto ring = Knodax::createMeshletShadowArgsRing(allocator, fx.device(), kCaseSliceRows,
 		kCaseSlices);
 	REQUIRE(ring.has_value());
 	REQUIRE(ring->deviceAddress != 0);
@@ -655,9 +655,9 @@ TEST_CASE("shadow_args_device_roundtrip（主判据）：设备按 argsOffset �
 	HostBuf dst = makeHostBuf(fx, ring->capacityBytes, vk::BufferUsageFlagBits::eTransferDst);
 	copyWholeRing(fx, ring->buffer.buffer, ring->capacityBytes, dst);
 	for (uint32_t row = 0; row < kCaseTotalRows; ++row) {
-		INFO("设备回读 行 " << row << "（argsOffset " << static_cast<uint64_t>(row) * RGL::kMdiShadowRowStride << "）");
+		INFO("设备回读 行 " << row << "（argsOffset " << static_cast<uint64_t>(row) * Knodax::kMdiShadowRowStride << "）");
 		const std::span<const std::byte> got(dst.mapped
-			+ static_cast<uint64_t>(row) * RGL::kMdiShadowRowStride, sizeof(MdiShadowRow));
+			+ static_cast<uint64_t>(row) * Knodax::kMdiShadowRowStride, sizeof(MdiShadowRow));
 		size_t first = 0;
 		if (row >= loc.rowBase && row < loc.rowBase + kCaseDrawCount) {
 			const MdiShadowRow& want = rows [row - loc.rowBase];
@@ -685,9 +685,9 @@ TEST_CASE("shadow_args_device_roundtrip（主判据）：设备按 argsOffset �
 
 TEST_CASE("shadow_args_upload_guards（反向）：两道可达闸门各自报错且被拒的写不动一个字节") {
 	const Fixture fx;
-	RGL::VmaAllocatorRAII allocator(*fx.instance(), *fx.physical(), *fx.device(), fx.apiVersion());
+	Knodax::VmaAllocatorRAII allocator(*fx.instance(), *fx.physical(), *fx.device(), fx.apiVersion());
 	poisonPool(allocator);
-	const auto ring = RGL::createMeshletShadowArgsRing(allocator, fx.device(), kCaseSliceRows,
+	const auto ring = Knodax::createMeshletShadowArgsRing(allocator, fx.device(), kCaseSliceRows,
 		kCaseSlices);
 	REQUIRE(ring.has_value());
 	REQUIRE(ring->deviceAddress != 0);
@@ -753,8 +753,8 @@ TEST_CASE("shadow_args_mdi_expansion（🔴 自证回路）：一次真 MDI 展�
 	REQUIRE(feats.features.multiDrawIndirect != 0);
 	REQUIRE(fx.physical().getProperties().limits.maxDrawIndirectCount >= kCaseDrawCount);
 
-	RGL::VmaAllocatorRAII allocator(*fx.instance(), *fx.physical(), *fx.device(), fx.apiVersion());
-	const auto ring = RGL::createMeshletShadowArgsRing(allocator, fx.device(), kCaseSliceRows,
+	Knodax::VmaAllocatorRAII allocator(*fx.instance(), *fx.physical(), *fx.device(), fx.apiVersion());
+	const auto ring = Knodax::createMeshletShadowArgsRing(allocator, fx.device(), kCaseSliceRows,
 		kCaseSlices);
 	REQUIRE(ring.has_value());
 	REQUIRE(ring->deviceAddress != 0);
@@ -764,8 +764,8 @@ TEST_CASE("shadow_args_mdi_expansion（🔴 自证回路）：一次真 MDI 展�
 
 	// 同一张 ring 两个读者：vkCmd 收 (句柄, argsOffset)，shader 收 (描述符, rowBase)
 	const auto lp = makeLayout(fx, ring->buffer.buffer, ring->capacityBytes);
-	const auto mesh = makeModule(fx, RGL_TEST_SHADER_DIR "/mdi_shadow_rows.mesh.spv");
-	const auto frag = makeModule(fx, RGL_TEST_SHADER_DIR "/mdi_spike.frag.spv");
+	const auto mesh = makeModule(fx, KDX_TEST_SHADER_DIR "/mdi_shadow_rows.mesh.spv");
+	const auto frag = makeModule(fx, KDX_TEST_SHADER_DIR "/mdi_spike.frag.spv");
 	const auto pipe = makePipeline(fx, lp.pipeLayout, mesh, frag);
 	const auto t = makeTarget(fx);
 	const uint32_t rowBase = loc.rowBase;
@@ -804,8 +804,8 @@ TEST_CASE("shadow_args_groupcount（阳性对照）：行 10 的 groupCountX 改
 	const Fixture fx;
 	const auto feats = fx.physical().getFeatures2();
 	REQUIRE(feats.features.multiDrawIndirect != 0);
-	RGL::VmaAllocatorRAII allocator(*fx.instance(), *fx.physical(), *fx.device(), fx.apiVersion());
-	const auto ring = RGL::createMeshletShadowArgsRing(allocator, fx.device(), kCaseSliceRows,
+	Knodax::VmaAllocatorRAII allocator(*fx.instance(), *fx.physical(), *fx.device(), fx.apiVersion());
+	const auto ring = Knodax::createMeshletShadowArgsRing(allocator, fx.device(), kCaseSliceRows,
 		kCaseSlices);
 	REQUIRE(ring.has_value());
 	REQUIRE(ring->deviceAddress != 0);
@@ -819,8 +819,8 @@ TEST_CASE("shadow_args_groupcount（阳性对照）：行 10 的 groupCountX 改
 	const auto loc = ring->location(kCaseFrameSlot, kCaseFirstRow);
 
 	const auto lp = makeLayout(fx, ring->buffer.buffer, ring->capacityBytes);
-	const auto mesh = makeModule(fx, RGL_TEST_SHADER_DIR "/mdi_shadow_rows.mesh.spv");
-	const auto frag = makeModule(fx, RGL_TEST_SHADER_DIR "/mdi_spike.frag.spv");
+	const auto mesh = makeModule(fx, KDX_TEST_SHADER_DIR "/mdi_shadow_rows.mesh.spv");
+	const auto frag = makeModule(fx, KDX_TEST_SHADER_DIR "/mdi_spike.frag.spv");
 	const auto pipe = makePipeline(fx, lp.pipeLayout, mesh, frag);
 	const auto t = makeTarget(fx);
 	const uint32_t rowBase = loc.rowBase;

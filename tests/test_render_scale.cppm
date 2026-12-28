@@ -5,10 +5,10 @@ module;
 
 /**
  * test_render_scale —— 批 14.3 内部渲染分辨率倍率的纯算术层
- * （rgl/runtime_config.cppm，rlbase）
+ * （kdx/runtime_config.cppm，kdxbase）
  *
  * 被测 = `computeRenderSize`（渲染网格派生）+ `clampRenderScale`（合法区间钳制）。
- * 两者都不需要 VkDevice（AGENTS 分层判据：不需要 VkDevice 就能跑的逻辑属 rlbase，
+ * 两者都不需要 VkDevice（AGENTS 分层判据：不需要 VkDevice 就能跑的逻辑属 kdxbase，
  * 就该能在 `just test` 里测），却直接决定两件事：
  *
  *   1. **红线**：`renderScale = 1.0` 时渲染网格必须与窗口**逐像素**相等。这条一旦破，
@@ -36,10 +36,10 @@ module;
  */
 export module test_render_scale;
 
-import rlstd;
+import kdxstd;
 import runtime_config;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 真实出现过的分辨率集合（含奇数与非常规值，覆盖取整的两种分支）。 */
@@ -131,4 +131,4 @@ TEST_CASE("区间常量自洽：min ≤ 1.0 ≤ max（写反了上面全绿也�
 	CHECK(kRenderScaleMin > 0.0f);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

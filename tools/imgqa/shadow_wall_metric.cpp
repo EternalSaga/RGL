@@ -10,7 +10,7 @@
 #include <limits>
 #include <stdexcept>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 尺寸/类型守卫：错了**抛**而不是返回空读数（空读数 = 「没有接缝」= 假绿）。
@@ -243,4 +243,4 @@ cv::Mat composeByDepth(const cv::Mat& idxLower, const cv::Mat& idxUpper, const c
     return out;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

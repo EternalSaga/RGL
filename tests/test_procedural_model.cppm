@@ -1,6 +1,6 @@
 module;
 /**
- * test_procedural_model —— `rgl/procedural_model.cppm` 的闭式判据（**纯 CPU，零设备**，`just test` 就跑）
+ * test_procedural_model —— `kdx/procedural_model.cppm` 的闭式判据（**纯 CPU，零设备**，`just test` 就跑）
  *
  * ## 本文件的存在理由
  *
@@ -26,7 +26,7 @@ module;
  *   - UV 手性 = 有向面积 `e1x·e2y − e1y·e2x` 全网格同号（同上，判据 ③ 的式子）。
  *   - 包围球 = 盒的闭式球是**解析**的：`makeBox(hx,hy,hz)` 的顶点集张成 `[-hx,hx]×[-hy,hy]×[-hz,hz]`
  *     ⟹ 球心 (0,0,0)、半径 `sqrt(hx²+hy²+hz²)`。两条半边各一条断言（装得下 / 不许比闭式大）——
- *     只钉"装得下"的话，把半径改成 1e9 也全绿（skill rgl-test-discipline「对称判据的每一半边」）。
+ *     只钉"装得下"的话，把半径改成 1e9 也全绿（skill kdx-test-discipline「对称判据的每一半边」）。
  *   - 手性 ±1 = 手写的 UV 三角形，det 逐分量手算（正手 det=+1、反手 det=−1，全是二进制精确值）。
  *   - 接线对拍 = 与 `uv_handedness` 的**单一实现**逐条比（债-163：公式判据只留
  *     `tests/test_uv_handedness.cppm` 一份；本文件只证「转换器把这组 UV 送进了那个来源」）。
@@ -61,7 +61,7 @@ module;
  *   没自检，它的假红/假绿与代码的真红真绿长得一模一样。
  *
  * ⚠ 另外三条本仓反复踩的坑（变异保留变量使用 / 进场与还原后都必须先重建 / 红了要读是哪一行红）
- *   → skill rgl-test-discipline。M1 的第一版还把 src 换成裸输出下标（36 槽 vs 盒的 24 顶点）
+ *   → skill kdx-test-discipline。M1 的第一版还把 src 换成裸输出下标（36 槽 vs 盒的 24 顶点）
  *   ⟹ 拿到的是越界读而不是判据红，**变异不许引入越界读**，改成"排序后展开"才是想打的那个性。
  */
 #include <doctest/doctest.h>
@@ -75,7 +75,7 @@ module;
 
 export module test_procedural_model;
 
-import rlstd;
+import kdxstd;
 import test_support;          // Lcg（确定性采样器，种子写死）
 import procedural_geometry;   // 被测的输入形态 + 闭式拓扑的出处
 import procedural_model;      // 被测
@@ -83,7 +83,7 @@ import uv_handedness;         // 手性公式的单一来源（⑧ 只对拍接�
 import gltf_loader;           // GltfModel / GltfPrimitive / BoundingSphere
 import model_types_generated; // ModelVertex
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 // ── 读产物的小助手（**只读**，不参与任何期望值的计算）────────────────────────
@@ -372,7 +372,7 @@ TEST_CASE("pm ⑧：随机 UV 三元组上 tangent.w 与 uv_handedness 单一来
 	// 债-163 收口后本判据**不再独立写公式**（公式判据只在 tests/test_uv_handedness.cppm 一份）：
 	// 这里对拍的是「转换器按索引取出的三顶点 UV → 同一个 uv_handedness → tangent.w」这条接线。
 	// 转换器若把 UV 顺序接错、读错顶点、或自己另算一份，这条红；公式本身写错不归它管。
-	testing::Lcg rng(20261027u);  // = RGL::testing::Lcg（本文件整体在 namespace RGL 内）
+	testing::Lcg rng(20261027u);  // = Knodax::testing::Lcg（本文件整体在 namespace Knodax 内）
 	const auto grid = [&rng]() {
 		return static_cast<float>(rng.uniformInt(-48, 48)) * 0.25f;
 	};
@@ -486,4 +486,4 @@ TEST_CASE("pm ⑪：畸形输入返回空模型（不越界读、不抛），合
 
 TEST_SUITE_END();
 
-}  // namespace RGL
+}  // namespace Knodax

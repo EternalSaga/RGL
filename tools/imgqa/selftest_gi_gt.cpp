@@ -23,7 +23,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 void set3(double out[3], double x, double y, double z)
@@ -227,4 +227,4 @@ void testGiGtMutationAndRegistration(Checker& c)
         spec != nullptr && spec->flags.empty());
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

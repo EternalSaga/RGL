@@ -12,7 +12,7 @@
 --      悄悄丢掉——`imgqa regions` 每次都会把 `other` 里像素最多的材质名打出来，那就是本表的
 --      缺口清单。
 --
--- 材质名来源 = `build/rgl/models/bistro_exterior.glb` 的 `materials[].name`（132 条，objectID
+-- 材质名来源 = `build/kdx/models/bistro_exterior.glb` 的 `materials[].name`（132 条，objectID
 -- 经 `parseGlbPrimitives` 映射到这里）。**本轮只按材质分**：`depthBand` 这类几何带不在表里，
 -- 写了也没有消费者（宁可不写，也不留"配置里写了、没人读"的空键）。
 return {

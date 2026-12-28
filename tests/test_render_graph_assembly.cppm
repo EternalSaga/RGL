@@ -2,7 +2,7 @@ module;
 /**
  * test_render_graph_assembly —— S5a 第一刀：启动期图组装搬家（纯 CPU，无设备）
  *
- * 被测 = rgl/scene/render_graph_assembly.cppm + :impl 的 `assembleGraph`。
+ * 被测 = kdx/scene/render_graph_assembly.cppm + :impl 的 `assembleGraph`。
  * 判据（全部不碰 registry / 设备 / 窗口）：
  *   ① 默认配置：reserved 附件在、light/tonemap/shadow pass 在、provenance 无 unknown、
  *      deferredMode=true、applied 含预期实现；
@@ -13,8 +13,8 @@ module;
 #include <doctest/doctest.h>
 export module test_render_graph_assembly;
 
-import rlstd;
-import rlvk;  // vk::DeviceSize（灯 buffer 字节数注册）
+import kdxstd;
+import kdxvk;  // vk::DeviceSize（灯 buffer 字节数注册）
 import render_graph;
 import render_graph_features;
 import render_graph_assembly;
@@ -25,7 +25,7 @@ import offgraph_contract;     // kWorkTlasRefit / kSceneTlasResourceName
 import offgraph_sync;         // syncUsageMasks：图屏障掩码与模块词表同源的独立见证
 import pass_vocabulary;       // 两张 buffer 附件的契约名（注册表入口由 render_graph 导出）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 所有能力都可用（测试不读设备）。 */
@@ -896,4 +896,4 @@ TEST_CASE("P3a2c2 ledger：图外写申报缺账本行 → 拒；有行则计数
 	CHECK(accepted->summary.offGraphWriteCovered == 1);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

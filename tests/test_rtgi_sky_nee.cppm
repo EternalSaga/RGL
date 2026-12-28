@@ -56,10 +56,10 @@ module;
  */
 export module test_rtgi_sky_nee;
 
-import rlstd;
+import kdxstd;
 import rtgi_bake;  // 被测：selectDominantSkyCell / makeSkyCellsNoSun / buildSkyNeePartition
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 constexpr double kPiD = 3.14159265358979323846;
@@ -68,7 +68,7 @@ using Tri = std::array<glm::vec3, 3>;
 
 /**
  * 由三顶点造一格契约 struct：`p_k = v_k × v_{k+1}`。
- * 🔴 规格的唯一出处 = `rgl/shaders/rtgi_probe_grid.slang` 的建表侧（不是本文件，也不是
+ * 🔴 规格的唯一出处 = `kdx/shaders/rtgi_probe_grid.slang` 的建表侧（不是本文件，也不是
  * `rtgi_bake_sky.cppm`）。estimator 那份文件里有一个同形的 helper，那是**各自对着这份规格**
  * 写的第二实现（分界见文件头），不是从这里抄的。
  */
@@ -493,4 +493,4 @@ TEST_CASE("skyNeeSunPayload：字段原样带出、不预乘 Ω、enabled 取判
 	CHECK(flatSun.dirZ == flat.selection.cell.direction.z);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

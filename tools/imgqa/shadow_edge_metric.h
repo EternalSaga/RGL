@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_SHADOW_EDGE_METRIC_H
-#define RGL_IMGQA_SHADOW_EDGE_METRIC_H
+#ifndef KDX_IMGQA_SHADOW_EDGE_METRIC_H
+#define KDX_IMGQA_SHADOW_EDGE_METRIC_H
 //
 // shadow_edge_metric.h — `shadow-edge-ruler`（影边世界位置绝对尺）的**度量口径层**
 //
@@ -47,7 +47,7 @@
 //   · 有效样本 < kEdgeMinSamples ⟹ 抛（分母塌了读数就没有意义，返回 0/NaN 都会被读成数）。
 //
 //   ## 级联模型的闭式（texel 尺寸的出处 = 公式，不是实测）
-//   `edgeCascadeModel` 是引擎公式链的**独立第二实现**（逐式对应 rgl/scene_context.cppm 的
+//   `edgeCascadeModel` 是引擎公式链的**独立第二实现**（逐式对应 kdx/scene_context.cppm 的
 //   quantizeShadowDistance / cascadeSplitDistance / frustumBoundingSphere 与
 //   render_list_impl.cppm 的 texelSizes = 2r/块边长）；与生成器（qa_scenes.py edge_frame）
 //   各自实现、互不抄数，由仪器的对账闸门比**同一组 manifest 输入**下的预测——漂了即抛。
@@ -85,7 +85,7 @@
 #include <utility>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 过渡高下界（相对阈值口径的「不是量化噪声」判据；🔴 低于它**抛**，不许返回一个
 /// 噪声定位的「边」）。推导（截图 = 8bit sRGB，cov 在**线性域**）：
@@ -204,5 +204,5 @@ void requireEveryPlateMeasured(
 void requireReferenceEdgeAtTruth(
     const std::vector<std::tuple<std::string, double, double>>& entries);
 
-}  // namespace RGL::imgqa
-#endif  // RGL_IMGQA_SHADOW_EDGE_METRIC_H
+}  // namespace Knodax::imgqa
+#endif  // KDX_IMGQA_SHADOW_EDGE_METRIC_H

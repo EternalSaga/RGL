@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_GI_GT_CONFIG_H
-#define RGL_IMGQA_GI_GT_CONFIG_H
+#ifndef KDX_IMGQA_GI_GT_CONFIG_H
+#define KDX_IMGQA_GI_GT_CONFIG_H
 // gi_gt_config.h —— `imgqa gi-gt` 的**冻结配置语义自检**（proc / bistro 两段共用）。
 //
 // ## 为什么不是按字符格式钉 lua 文本
@@ -18,7 +18,7 @@
 #include <cstdint>
 #include <string>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 一次冻结配置的期望（网格 + 门位）。`label` 只用于报错文案。
 struct GiGtConfigExpect {
@@ -61,6 +61,6 @@ inline constexpr GiGtConfigExpect kGiGtBistroConfigExpect{.label = "qa/configs/g
 /// 失败即抛（仪器入口用；消息带「改它必须重推判据」）。
 void requireGiGtConfigSemantics(const RtgiSceneFacts& facts, const GiGtConfigExpect& want);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 
-#endif  // RGL_IMGQA_GI_GT_CONFIG_H
+#endif  // KDX_IMGQA_GI_GT_CONFIG_H

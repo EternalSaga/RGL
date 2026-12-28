@@ -21,7 +21,7 @@
 
 #include <cstdint>
 
-namespace RGL::script_api {
+namespace Knodax::script_api {
 
 /// 宿主上下文（真实类型 `ScriptContext`，只活在宿主侧；脚本签名里看不到它）。
 struct ScriptContext;
@@ -103,4 +103,4 @@ void log(const char* msg);
 /// @return Err
 void err_at(std::int64_t code);
 
-} // namespace RGL::script_api
+} // namespace Knodax::script_api

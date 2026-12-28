@@ -76,7 +76,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
@@ -140,7 +140,7 @@ void requireFlatEcho(const FlatCell& c, bool noneArm, const std::string& logText
     if (logText.find(want) == std::string::npos)
         throw std::runtime_error(c.title + " 的引擎回显里没有 `" + want
             + "` ⟹ shadow.lua 覆写没生效（静默换臂），cov 场的分母不是同机位同帧的 none 臂"
-              "，全部读数作废，见 build/rgl/imgqa_run.log");
+              "，全部读数作废，见 build/kdx/imgqa_run.log");
     if (!noneArm
         && logText.find("min(D=" + std::to_string(kEdgeFactoryD) + ",") == std::string::npos)
         throw std::runtime_error(c.title + " 的引擎回显里没有 `min(D="
@@ -190,7 +190,7 @@ cv::Mat captureOne(FlatCell& c, double camShift, double entityShift, bool noneAr
     const std::string logText = readEngineLog();
     requireClusterPathLive("shadow-swim-flat", c.stem + "/" + what, logText);  // G2 前半
     requireFlatEcho(c, noneArm, logText);                                      // G6
-    const std::string png = projectRoot() + "/build/rgl/" + o.shotFile;
+    const std::string png = projectRoot() + "/build/kdx/" + o.shotFile;
     if (!fs::exists(png))
         throw std::runtime_error(c.title + " 臂 " + what + " 没出图: " + png);
     return readPngBgr(png);
@@ -360,7 +360,7 @@ void fillFlatControls(FlatCell& base, FlatControl& ctl, const std::string& profi
 /// shadow-swim-flat 入口（注册见 cli_table_swim_flat.cpp 与 main.cpp 的 kMeta）。
 int cmdShadowSwimFlat()
 {
-    const std::string profile = projectRoot() + "/build/rgl/imgqa_shadow_swim_flat_profile";
+    const std::string profile = projectRoot() + "/build/kdx/imgqa_shadow_swim_flat_profile";
     std::printf("shadow-swim-flat —— **零起伏平地**上影场的世界不变性（债-139 结案批：无地板残差"
                 " + 四格时间稳定性 + 与 swim 的口径对照）\n");
     std::printf("  靶 = models/%s.glb 与 models/%s.glb（接收面 y=0 零起伏，8 块竖直板投影）；"
@@ -446,4 +446,4 @@ int cmdShadowSwimFlat()
     return 0;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -7,11 +7,11 @@ module;
 #include <sstream>                // 读整份夹具文本
 
 /**
- * test_vfx_runtime —— VFX 时间轴运行时（vfx_runtime，rlscene，零设备）的判据。
+ * test_vfx_runtime —— VFX 时间轴运行时（vfx_runtime，kdxscene，零设备）的判据。
  *
  * ## 被测
  *
- * `rgl/base/vfx_runtime.cppm`（接口）+ 两个分区：`:timeline`（区间积分 / burst 跨越 /
+ * `kdx/base/vfx_runtime.cppm`（接口）+ 两个分区：`:timeline`（区间积分 / burst 跨越 /
  * 仿射合成 / LUT 烘焙 / 枚举映射 / 种子）与 `:impl`（实例 / 槽位 / 表 / 每帧推进）。
  *
  * ## 期望值出处（独立于被测实现）
@@ -52,13 +52,13 @@ module;
 
 export module test_vfx_runtime;
 
-import rlstd;
+import kdxstd;
 import vfx_runtime;
 import vfx_descriptor;
 import vfx_particles_types_generated;
 import vfx_pool_contract;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 锚点：caster 原点 + yaw、target 缺省在 (+3,0,+4)。 */
@@ -128,7 +128,7 @@ double expectedPerCycle(const VfxDescriptor& descriptor) {
 }
 
 /** 夹具目录。 */
-std::filesystem::path fixtureDir() { return std::filesystem::path{RGL_VFX_FIXTURE_DIR}; }
+std::filesystem::path fixtureDir() { return std::filesystem::path{KDX_VFX_FIXTURE_DIR}; }
 
 /** 统计某 marker 事件条数。 */
 size_t countMarker(const VfxEvents& events, std::string_view name) {
@@ -150,9 +150,9 @@ const VfxLightFlashEvent* findFlash(const VfxEvents& events, std::string_view ma
 /** 临时 flash 探针夹具：三枚 light_flash（caster/target/between）各一枚事件。 */
 std::filesystem::path makeFlashProbeFixtureDir() {
 	const std::filesystem::path dir = std::filesystem::temp_directory_path()
-		/ "rgl_test_vfx_runtime_flash_probe";
+		/ "kdx_test_vfx_runtime_flash_probe";
 	std::filesystem::create_directories(dir);
-	std::ofstream out{dir / "flash_probe.rgl.lua"};
+	std::ofstream out{dir / "flash_probe.kdx.lua"};
 	REQUIRE(out.good());
 	out << R"(return {
     format = 1,
@@ -199,7 +199,7 @@ std::filesystem::path makeFlashProbeFixtureDir() {
 
 /** 把夹具文本里的 oneshot 换成 loop 的临时副本目录（真 loader 路径，只改一个值）。 */
 std::filesystem::path makeLoopFixtureDir() {
-	std::ifstream in{fixtureDir() / "fireball.rgl.lua"};
+	std::ifstream in{fixtureDir() / "fireball.kdx.lua"};
 	REQUIRE(in.good());
 	std::ostringstream text;
 	text << in.rdbuf();
@@ -209,9 +209,9 @@ std::filesystem::path makeLoopFixtureDir() {
 	REQUIRE(at != std::string::npos);
 	source.replace(at, needle.size(), "mode = \"loop\"");
 	const std::filesystem::path dir = std::filesystem::temp_directory_path()
-		/ "rgl_test_vfx_runtime_loop";
+		/ "kdx_test_vfx_runtime_loop";
 	std::filesystem::create_directories(dir);
-	std::ofstream out{dir / "fireball.rgl.lua"};
+	std::ofstream out{dir / "fireball.kdx.lua"};
 	REQUIRE(out.good());
 	out << source;
 	return dir;
@@ -501,7 +501,7 @@ TEST_CASE("vfx_runtime：未知 id 显式报错（点名 id 与路径），不�
 	const auto bad = runtime.play("no_such_effect", makeAnchors());
 	REQUIRE_FALSE(bad.has_value());
 	CHECK(bad.error().find("no_such_effect") != std::string::npos);
-	CHECK(bad.error().find("no_such_effect.rgl.lua") != std::string::npos);
+	CHECK(bad.error().find("no_such_effect.kdx.lua") != std::string::npos);
 	CHECK(runtime.activeInstanceCount() == 0);
 	CHECK(runtime.findDescriptor("no_such_effect") == nullptr);
 }
@@ -789,4 +789,4 @@ TEST_CASE("vfx_runtime：粒子池耗尽显式拒绝（不越界、不静默；�
 		CHECK(batches[i - 1].taskBase + batches[i - 1].particleCount <= batches[i].taskBase);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

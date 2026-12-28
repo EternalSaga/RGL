@@ -2,11 +2,11 @@ module;
 #include <doctest/doctest.h>
 export module test_control_dispatch;
 
-import rlstd;
+import kdxstd;
 import control_dispatch;
 
 /**
- * 控制裁决内核契约（被测 = rgl/base/control_dispatch.cppm + _impl.cppm，纯 CPU 零设备）。
+ * 控制裁决内核契约（被测 = kdx/base/control_dispatch.cppm + _impl.cppm，纯 CPU 零设备）。
  *
  * 设计稿 = docs/控制入口与编辑器协议_设计.md §1.1 的三层裁决与 §4.2 的命令/处置语义：
  * 同域高优先级遮挡低优先级连续量时后者 Drop 且原因可读；命令/边沿永远不会被 Drop
@@ -33,7 +33,7 @@ import control_dispatch;
  *      （尤其是 modeLifecycle 也不能绕过那条）
  */
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 constexpr ControlOwner kEditorTool{ControlMode::Editor, "editor.tool"};
@@ -583,4 +583,4 @@ TEST_CASE("control_dispatch：统计四种处置各记一次，正反读数都�
 	CHECK(playtest.stats().dropped == 0);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

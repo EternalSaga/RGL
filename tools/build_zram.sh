@@ -20,11 +20,11 @@
 #   tools/build_zram.sh status    # just build-mem-status
 #
 # ## 可调环境变量
-#   RGL_BUILD_ZRAM_SIZE            逻辑大小，默认 32G
-#   RGL_BUILD_ZRAM_MIN_AVAIL_GIB    挂载前可用内存门槛，默认 16（低于则拒绝）
-#   RGL_BUILD_ZRAM_FORCE=1         跳过内存门槛 / 构建进行中的检查
-#   RGL_BUILD_ZRAM_NO_SYNC=1       umount 时不回写（丢弃当天构建产物）
-#   RGL_BUILD_ZRAM_DRY_RUN=1       只打印特权命令，不执行
+#   KDX_BUILD_ZRAM_SIZE            逻辑大小，默认 32G
+#   KDX_BUILD_ZRAM_MIN_AVAIL_GIB    挂载前可用内存门槛，默认 16（低于则拒绝）
+#   KDX_BUILD_ZRAM_FORCE=1         跳过内存门槛 / 构建进行中的检查
+#   KDX_BUILD_ZRAM_NO_SYNC=1       umount 时不回写（丢弃当天构建产物）
+#   KDX_BUILD_ZRAM_DRY_RUN=1       只打印特权命令，不执行
 #
 # ## 安全约束（脚本自己拒绝的情况）
 # - build/ 非空且未挂载：拒绝挂载（挂载会把它盖住，先自己挪走）；
@@ -37,11 +37,11 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 BUILD="$ROOT/build"
 COLD="$ROOT/build.disk"
-SIZE=${RGL_BUILD_ZRAM_SIZE:-32G}
-MIN_AVAIL_GIB=${RGL_BUILD_ZRAM_MIN_AVAIL_GIB:-16}
-DRY=${RGL_BUILD_ZRAM_DRY_RUN:-0}
-FORCE=${RGL_BUILD_ZRAM_FORCE:-0}
-NO_SYNC=${RGL_BUILD_ZRAM_NO_SYNC:-0}
+SIZE=${KDX_BUILD_ZRAM_SIZE:-32G}
+MIN_AVAIL_GIB=${KDX_BUILD_ZRAM_MIN_AVAIL_GIB:-16}
+DRY=${KDX_BUILD_ZRAM_DRY_RUN:-0}
+FORCE=${KDX_BUILD_ZRAM_FORCE:-0}
+NO_SYNC=${KDX_BUILD_ZRAM_NO_SYNC:-0}
 MARKER=.zram-seeded
 
 log() { printf '%s\n' "$*"; }
@@ -145,7 +145,7 @@ cmd_mount() {
 	avail_kib=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
 	need_kib=$((MIN_AVAIL_GIB * 1024 * 1024))
 	if [ "$FORCE" != 1 ] && [ "$avail_kib" -lt "$need_kib" ]; then
-		die "可用内存 ${avail_kib} KiB < 门槛 ${need_kib} KiB（GPU/编译器峰值共享同一块 RAM）；确认后设 RGL_BUILD_ZRAM_FORCE=1。"
+		die "可用内存 ${avail_kib} KiB < 门槛 ${need_kib} KiB（GPU/编译器峰值共享同一块 RAM）；确认后设 KDX_BUILD_ZRAM_FORCE=1。"
 	fi
 
 	mkdir -p "$BUILD"
@@ -198,7 +198,7 @@ cmd_sync() {
 		die "build.disk/ 本身是挂载点；拒绝回写。"
 	fi
 	if pid=$(build_running) && [ "$FORCE" != 1 ]; then
-		die "ninja 还在跑（pid $pid）；等构建结束再回写（或 RGL_BUILD_ZRAM_FORCE=1）。"
+		die "ninja 还在跑（pid $pid）；等构建结束再回写（或 KDX_BUILD_ZRAM_FORCE=1）。"
 	fi
 
 	mkdir -p "$COLD"
@@ -214,7 +214,7 @@ cmd_umount() {
 	if [ "$NO_SYNC" != 1 ]; then
 		cmd_sync
 	else
-		log "RGL_BUILD_ZRAM_NO_SYNC=1：跳过回写（当天的构建产物会丢）。"
+		log "KDX_BUILD_ZRAM_NO_SYNC=1：跳过回写（当天的构建产物会丢）。"
 	fi
 	dev=$(mounted_dev)
 	as_root umount "$BUILD"

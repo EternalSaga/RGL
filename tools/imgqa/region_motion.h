@@ -77,7 +77,7 @@
 #include "region_table.h"  // kRegionMinShare（同一条可读性地板，两张表必须同一个值）
 #include "rtgi_dolly_metric.h"  // RtgiLagStat / RtgiSummary（🔴 公式与描述统计只在那边有）
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 「这一格量不了 / 没有数」的唯一表示。**不许**用 0 代替：0 在滞后比里读成「地板完美」，
 /// 于是分母门全开；NaN 在表与 JSON 里显形成 `null`，读者看得见「这里没数」。
@@ -275,4 +275,4 @@ struct MotionProvenance {
 void printMotionRegionTable(const std::vector<MotionRegionRow>& rows,
     const std::vector<MotionRow>& ledger, const MotionProvenance& prov);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

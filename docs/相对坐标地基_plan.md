@@ -48,7 +48,7 @@ float32，ULP 一分不少（债-85 ①）。所以：
 
 正解：粒度 = **最粗级联的纹素世界步长** = `max(texelSizes)`。该数组的语义「2·r/块边长，每级各自从
 自己的球推」在 `render_list_impl.cppm` 的 `fillShadowData`，契约字段 `ShadowParamsBlock::texelSizes`
-在 `rgl/shaders/scene.slang`。r 随级联递增 ⟹ 取最大值即取最粗级，**不要绕回去从 r 重算**
+在 `kdx/shaders/scene.slang`。r 随级联递增 ⟹ 取最大值即取最粗级，**不要绕回去从 r 重算**
 （那会造出第二份副本，AGENTS 哲学第 1 条）。**这个量已经存在，只是没有对外接缝**——批 1b 要做的
 就是把它变成一个可测的、rebase 唯一可消费的入口。
 
@@ -69,9 +69,9 @@ float32，ULP 一分不少（债-85 ①）。所以：
 | 抖动量级表（\|camera\| 625 → 4.1e-4 px；1e5 → 6.6e-2；**0.5px 可见爬行触发点 ≈ 7.6e5**） | 债-85 行内表 |
 | 「决定抖动的是相机离原点多远，不是地图多大」 | 债-85 |
 | 全仓引擎侧 `dmat4`/`dvec3` 零命中、`shaderFloat64` 未启用 | 债-84 |
-| 级联 0 的姿态无关前提与 `kShadowNearFloor` | `rgl/scene/render_list_impl.cppm` `computeCascadeSpheres` 头注释 |
-| 世界坐标 GPU 侧住户（`eyePos` / `skyInvVP` / 阴影 VP / taa / ssr 矩阵） | `rgl/shaders/scene.slang` |
-| CPU 镜像须与 GPU 同空间 | `rgl/base/velocity_field.cppm` 文件头 |
+| 级联 0 的姿态无关前提与 `kShadowNearFloor` | `kdx/scene/render_list_impl.cppm` `computeCascadeSpheres` 头注释 |
+| 世界坐标 GPU 侧住户（`eyePos` / `skyInvVP` / 阴影 VP / taa / ssr 矩阵） | `kdx/shaders/scene.slang` |
+| CPU 镜像须与 GPU 同空间 | `kdx/base/velocity_field.cppm` 文件头 |
 | 纹素吸附的世界锚定测试仍在守 | `tests/test_shadow_geometry.cppm` 的 TEST_CASE「buildShadowVolume：texel 吸附世界锚定且真实发生」。**批 12.3d 重写**：旧版「同参调两次比逐位相同」是恒真断言（任何纯函数都满足），现版从 `eyeOffset`/`tMin` 反推吸附后中心来验「吸附格不含 eye/视锥中心项」。⚠ 债-139 引的 `:574` 已漂到 `:743` |
 
 ⚠ 台账里两条 `file:line` 指针**已漂**（`render_list_impl.cppm:491` → 现为 `state.mvps[...]` 那行、
@@ -150,14 +150,14 @@ owner 的理由成立（消费者越多越贵）。但要看清**哪些**未来�
 ### 批 0 · 顺手收（随任一批提交，不单开）
 
 1. 修 §1 末那两条漂行号（台账债-84 / 债-85 行的 `出处` 列，改成符号名指针）。
-2. **`readVec3` 三副本收敛成一份**：`rgl/base/scene_config_impl.cppm` 的具名 `readVec3`、
-   `rgl/base/camera_config_impl.cppm` 的 `readCameraPlacement` 内同名 lambda（逐行同构）、
+2. **`readVec3` 三副本收敛成一份**：`kdx/base/scene_config_impl.cppm` 的具名 `readVec3`、
+   `kdx/base/camera_config_impl.cppm` 的 `readCameraPlacement` 内同名 lambda（逐行同构）、
    `tools/imgqa/engine_lua_edit.cpp` 的 `parseLuaVec3`（已是 `std::array<double,3>`，工具侧手撕字符串）。
-   引擎侧两份合一（放 `rlstd` 或配置层公共模块，归属由 `rgl/CMakeLists.txt` 六份清单的
+   引擎侧两份合一（放 `kdxstd` 或配置层公共模块，归属由 `kdx/CMakeLists.txt` 六份清单的
    configure 期归属闸门裁决）；工具侧那份**不动**（它不吃任何 Lua VM，是手撕字符串，且已是 double）。
    🔴 必须在批 2 之前或同批做：批 2 要改这个函数的返回类型，**三份各改一遍 = 亲手制造三份新漂移**。
 3. 同族顺手项（**只在批 2 真碰到时收，不单独开工**）：`worldScaleOf` 的算式在
-   `rgl/base/meshlet_cull.cppm` 被原样重抄三行未调函数、在 `model_importer_impl.cppm` 写了一遍单列版
+   `kdx/base/meshlet_cull.cppm` 被原样重抄三行未调函数、在 `model_importer_impl.cppm` 写了一遍单列版
    （原内建几何那处已随 cube 删除）。
 
 ### 批 1 · 护栏（本文主交付物）
@@ -170,7 +170,7 @@ owner 的理由成立（消费者越多越贵）。但要看清**哪些**未来�
   1e5 / 1e6 量级，headroom 必须塌到 < 1 且**测试红**（阳性锚点，防「恒返回大数」的假绿）。
 - 🔴 **触发点常数不许在本文件重新推导**，取债-85 行内表的 7.6e5，并在注释里指向那一行。
   自己反推一遍 = 造出第二份会漂的副本（AGENTS 哲学第 1 条）。
-- 变异测试声明（要求见 skill `rgl-test-discipline`）：把阈值改成 `+Infinity` ⟹ 反向用例必须红。
+- 变异测试声明（要求见 skill `kdx-test-discipline`）：把阈值改成 `+Infinity` ⟹ 反向用例必须红。
 
 **1b. snap 粒度接缝**（可测函数 + 用例）
 
@@ -186,7 +186,7 @@ owner 的理由成立（消费者越多越贵）。但要看清**哪些**未来�
   一落地就撞上它，而不是让它自己发明一套粒度。零消费者的合法性 = 它自己就是判据（有阳性锚点、
   有反向用例、能变异红），与「死字段」的区别在于**它能出声**。
 
-**✅ 批 1 落地记录（2026-10-25）**：`rgl/base/coordinate_rebase.cppm`（rlbase，五个导出物）+
+**✅ 批 1 落地记录（2026-10-25）**：`kdx/base/coordinate_rebase.cppm`（kdxbase，五个导出物）+
 `tests/test_coordinate_rebase.cppm`（16 用例 / 2175 断言）。主 agent 独立做了三条**与 worker
 所验形态不同**的变异并全部验红：删 `if (step == 0.0f) continue;`（→ 0 撞非法判据变整组 NaN）、
 标定常数数量级误改 `7.6e5 → 7.6e4`（→ 3 条用例红）、原点特例弱化 `== 0 → <= 0`（→ 负距离被
@@ -200,7 +200,7 @@ owner 的理由成立（消费者越多越贵）。但要看清**哪些**未来�
 
 **真消费者 = 相机位置的 dt 累加漂移**（这是**现在就存在**的缺陷，不是为字段找借口）：
 
-`rgl/base/camera.cppm` 的 `applyMovement` 走 `camera.position += (...) * (fpsSpeed * dt)`——
+`kdx/base/camera.cppm` 的 `applyMovement` 走 `camera.position += (...) * (fpsSpeed * dt)`——
 float32 逐帧累加。同一文件里 `frameDrivenCameraYaw` 与 `scene_context.cppm` 的
 `frameDrivenSpinAngle` 已经为**角度**做过改造，理由写得很清楚：「dt 累积随帧时长漂 = 对齐根本不存在」。
 **位置这一半没人改**。⟹ 批 2 修它，字段当场有消费者。
@@ -216,8 +216,8 @@ float32 逐帧累加。同一文件里 `frameDrivenCameraYaw` 与 `scene_context
 
 必须遵守的机器约束（**不是建议，是会被点名的**）：
 
-- **R-EC2**：新组件/新字段宿主必须在契约模块集合（`rgl/base/scene_context.cppm`、
-  `rgl/base/physics_types.cppm` 或 `rgl/base/physics_scene_types.cppm`，名单 =
+- **R-EC2**：新组件/新字段宿主必须在契约模块集合（`kdx/base/scene_context.cppm`、
+  `kdx/base/physics_types.cppm` 或 `kdx/base/physics_scene_types.cppm`，名单 =
   `tools/checks/config.py` 的 `ECS_COMPONENT_MODULES`）有 `export struct`。R-EC1 不拦
   `glm::dvec3`。
 - **`generated_init_checks`（债-118）棘轮只准降不准升**：跨侧布局 struct 一律**指定初始化**，
@@ -225,15 +225,15 @@ float32 逐帧累加。同一文件里 `frameDrivenCameraYaw` 与 `scene_context
 - **反射管线不加 double 档**：`tools/checks/config.py` 的 `REFLECTION_SCHEMA_TO_CPP_TYPE` 与
   `REFLECTION_SCALAR_TYPE_SIZE` 均无 double 项，且**批 2 不需要**——GPU 侧契约保持 float32。
   若哪天要往 shader 契约塞 double，那是另一件事（`shaderFloat64` 未启用，见债-84）。
-- **`scene_context.cppm` 已 734 行**（阈值 500，存量警告）：新增内容按 skill `rgl-new-module`
+- **`scene_context.cppm` 已 734 行**（阈值 500，存量警告）：新增内容按 skill `kdx-new-module`
   的 impl partition 规则落 `_impl`，别再顶接口单元。
 - **`check_shader_deps.py` R7**：新增 `ByteAddressBuffer` 声明即 ERROR，无豁免名单。
   双层的 GPU 侧只能走「契约 struct 住可 import 的 `.slang` + schema 登记 + 两侧吃生成物」
-  （样板 `rgl/shaders/cull_tables.slang`）。→ skill `rgl-shader-contract`
+  （样板 `kdx/shaders/cull_tables.slang`）。→ skill `kdx-shader-contract`
 
 **已知代价（不许回避）**：批 2 改的是**存下来的 bit**（相机位置更准 ⟹ view 矩阵变 ⟹ 交付图变）。
 按债-84 的措辞：**截图基线必须主动重立**，不许「顺手改完指望截图不变」。重锚流程与三枚截图基线口径
-→ skill `rgl-verify`。
+→ skill `kdx-verify`。
 
 **✅ 批 2 第一刀落地记录（2026-10-25）**
 
@@ -269,9 +269,9 @@ double」，而它恰恰已经走了 double 加（worker 自己的报告说的�
   `glm::make_mat4(nd.matrix.data())` —— tinygltf 的 matrix 是 `vector<double>`，模板推出
   `mat4x4<double>` 再隐式收窄成 `glm::mat4`）。⟹ **按字段名 grep 人肉审计结构上不够**，
   批 3/4 会大量写绝对/相对边界代码，靠审计必然漏。
-- 宏清单住**顶层** `CMakeLists.txt` 的 `RGL_GLM_DEFINES`（`rgl/` 与 `tests/` 是兄弟目录，
+- 宏清单住**顶层** `CMakeLists.txt` 的 `KDX_GLM_DEFINES`（`kdx/` 与 `tests/` 是兄弟目录，
   子目录变量互不可见；而 glm 是 header-only 模板，宏不一致**不报链接错**、只让某些 TU 静默
-  不受管）。`tests/test_support.cppm` 因 link `rlstd` 而非 `rlbase` 漏在管辖外，已补——
+  不受管）。`tests/test_support.cppm` 因 link `kdxstd` 而非 `kdxbase` 漏在管辖外，已补——
   它是全部测试共用几何 helper 的宿主，漏掉会让**期望值来源自己带收窄**而全体一致地错。
 
 ### 批 3 · 原点参数化 + 唯一换算入口（门关，默认关）
@@ -375,7 +375,7 @@ imgqa temporal-motion 跨进程 A/B 的地基），若 spin 的枢轴随相机�
 | 消费者 | 位置 | 为什么难 |
 |---|---|---|
 | **TAA 跨帧** | `TaaState::prevViewProj` / `payloadMotion`、`scene.slang` 的 `TaaParamsBlock` | 上一帧的「世界」与这一帧**不是同一个空间** ⟹ 必须把 ΔO 精确编进 motion。静止相机 + 移动原点 = 世界坐标每帧变而画面不变 ⟹ 所有「世界差 = 运动」的判据被骗 |
-| **velocity → FSR** | `rgl/base/velocity_field.cppm`（CPU 镜像，须与 shader 同空间）、`velocity.frag.slang` | 🔴 **velocity 图不吃 `historyValid`**，每帧照算照输出给 FSR ⟹ 重定位当帧不能留假运动，必须精确补偿 |
+| **velocity → FSR** | `kdx/base/velocity_field.cppm`（CPU 镜像，须与 shader 同空间）、`velocity.frag.slang` | 🔴 **velocity 图不吃 `historyValid`**，每帧照算照输出给 FSR ⟹ 重定位当帧不能留假运动，必须精确补偿 |
 | **阴影 snap** | `buildShadowVolume` 的世界锚定吸附 | 必须走 `rebaseSnapGranularity`（债-85 ②），锚到绝对层，否则纹素格跟相机滑 = 游动回来 |
 | 实例矩阵生产 | `render_list_impl.cppm` 的 `spin.matrix * tf.world` | 世界矩阵唯一生产点，改动本身小 |
 | view 矩阵 | `camera.cppm` 的 `cameraView` | 平移分量归属哪一层要定死 |
@@ -388,7 +388,7 @@ imgqa temporal-motion 跨进程 A/B 的地基），若 spin 的枢轴随相机�
 
 | # | 判据 | 它证明什么 | 它**证明不了**什么 |
 |---|---|---|---|
-| ① | 门关逐位不变（**连跑两次**，见 skill `rgl-verify`） | 没改坏旧行为 | 🔴 **完全证明不了「真接上了」** |
+| ① | 门关逐位不变（**连跑两次**，见 skill `kdx-verify`） | 没改坏旧行为 | 🔴 **完全证明不了「真接上了」** |
 | ② | **注入非零原点，该消费者的图必须变** | 这个消费者真的在吃原点 | 接得对不对（只看动不动） |
 | ③ | 门开时该消费者的行为有独立判据（闭式 / 图集级逐位） | 接对了 | —— |
 
@@ -479,11 +479,11 @@ worker 没放过，按那条纪律补了「origin 离相机 **sub-ULP** 差」�
 ⚠ 主 agent 自己在这轮也差点栽一次：弱化变异首轮构建 **RC=1**（当时是未打补丁的 clang 22
 build 2 的 SIGSEGV 抖动，原样重跑即过；2026-11-12 的 build 3 已不复现，但核对构建返回码
 仍是纪律），而我当时已经把「816 全绿」读进了结论 —— 那是**陈旧二进制的假绿**，
-正是 skill `rgl-test-discipline` 第 ③ 条登记的形态。核对构建返回码是唯一拦住它的东西。
+正是 skill `kdx-test-discipline` 第 ③ 条登记的形态。核对构建返回码是唯一拦住它的东西。
 
 **✅ 批 4 第三刀落地（2026-10-25）：把「自动跟」从推理变成判据 + 漏改审计**
 
-本刀**生产代码零改动**（全部 `rgl/*.cppm` 逐字节比对确认与进场一致），交付 =
+本刀**生产代码零改动**（全部 `kdx/*.cppm` 逐字节比对确认与进场一致），交付 =
 `tests/test_rebase_consumers.cppm`（11 条用例）。理由 = 上面那张表：批 4 剩下的消费者多数判为
 「不用改 / 自动跟」，而**那些判定此前一条判据都没有**——「不用改」的清单里只要有一条其实是
 「漏改而恰好没测出来」，就是最贵的那种假绿。
@@ -509,7 +509,7 @@ build 2 的 SIGSEGV 抖动，原样重跑即过；2026-11-12 的 build 3 已不�
 - 新做一条 worker 没做的符号变异（平面 `w` 分量翻转）→ 红 22 条，含本刀新加的判据 2/3 ⟹ 覆盖良好。
 - ⚠ 还原后连 3 次构建 **RC=1**、每次崩在**同一个**无关 TU。这不是抖动：**变异构建中途失败会留
   半写 BMI**，之后每次必崩同一 TU，继续重试是白费，正解 = 先 `just build` 重建引擎库再建测试目标
-  （已补进 skill `rgl-test-discipline` 第 ③ 条，含两种形态的区分办法）。
+  （已补进 skill `kdx-test-discipline` 第 ③ 条，含两种形态的区分办法）。
 - 就地改掉一条**会误导下一个接线者**的过期注释：`meshlet_cull.cppm` 原写 `objectMatrix` 入参
   「= 现行路径的 `spin.matrix * tf.world` 同位」——批 4 起那是**绝对**矩阵，而 M8 实测传绝对矩阵
   会**静默错位**。已改为指向 `toRelativeModel` 并写明「门关时两者逐位相同 ⟹ 传错不会立刻出事」。
@@ -564,7 +564,7 @@ worker 实测：`projectionSystem` 的 `dist = length(glm::vec3(camera.position)
 
   ⟹ 原记「2 的幂平移精确 ⟹ 判据能做成零容差」是判据论证——🔴 **这条已被批 5 第 0 刀实测推翻**
   （见下方「批 5 第 0 刀」）。2 的幂那半边**仍然要**：它保证的是「相邻档格点嵌套」这个画质性质，
-  只是它**不足以**支撑零容差判据。按 skill `rgl-verify`，比对算子仍固定为逐位相同、不得换成
+  只是它**不足以**支撑零容差判据。按 skill `kdx-verify`，比对算子仍固定为逐位相同、不得换成
   PSNR / SSIM（阈值会被谈到通过为止）——但**逐位相同只能用在真能逐位的地方**；用不上的地方
   要的是「跳变量 ≤ 闭式界」这种带单位的数，不是换个名字放宽容差。
 
@@ -610,7 +610,7 @@ worker 实测：`projectionSystem` 的 `dist = length(glm::vec3(camera.position)
 
 **「原点搬进 `projectionSystem`」这条裁决落地成立**：粒度 ← 级联球半径 ← near/far 只在 `projectionSystem`
 有，而 view 又吃原点——唯一三者同在处。顺序从「注释约定」变成**词法保证**（写不错）。
-粒度接缝放 `render_list` 而非 `coordinate_rebase`（rlbase 不能 import rlscene，分层闸门会红）。
+粒度接缝放 `render_list` 而非 `coordinate_rebase`（kdxbase 不能 import kdxscene，分层闸门会红）。
 
 **读数**：804 用例 / 195595 断言全绿；`just checks` 0 警告；门关锚 `efa70587dc869e66…` 复现 5 次
 （主 agent 又独立复跑两次）；**门开 `8774410aa9a3…` 跨进程两次逐位一致**（主 agent 独立复现同一哈希）。
@@ -840,7 +840,7 @@ worker 实测：`|O| ≈ 1e6` 下用「0 → O」口径会读出 **0.4615 纹素
 天穹方向由两个 ~1e6 世界位置在 float32 下相减重建，ULP 0.0625 m ÷ 视距 15 m ≈ 4e−3 rad ≈ 5 px 台阶。
 ⚠ 这条要**拆两半记账**：非刚性打乱 = rebase 收益；剩下的 ~5 px 取景位移 = 债-151，不是收益。
 
-**订正两条我自己写错的**：① 「本机 `build/rgl/models/shadow_edge_rig.glb` 缺失、跑仪器会先在 G2 抛」
+**订正两条我自己写错的**：① 「本机 `build/kdx/models/shadow_edge_rig.glb` 缺失、跑仪器会先在 G2 抛」
 ——**错**，文件在场，仪器直接跑通（上一批自己生成了没记）；② 「未验证假设 = 级联几何输入仍吃绝对层
 float（`Bounds::center`；字段已于 2026-11-24 升 double，生产路径仍收窄）」——**本批没测到那条路径**，实测抓到的绝对层 float 收窄在**相机朝向反推**上，
 是另一个点，原假设**仍算未验证**。
@@ -940,7 +940,7 @@ worker 的推测是天空自身差异挪动了互相关的 argmax，**未做实�
 **批评的原委**：债-152 那批遇到 `main()` 121 > 120、文件 503 > 500 时，做法是**把代码挪到别的模块去躲数字**，
 而我把它记成「已知地雷」。用户一句「说了拆函数拆文件，为啥不拆」点破两件事：那个处置是**绕护栏**，
 而我把一个看起来已完工的半吊子记成了已知问题。**护栏这时已经不是「拆我」的信号，而是一堵逼你把代码
-往不合适地方塞的墙。** 项目自己做过两次正确拆法（`rgl/CMakeLists.txt` 注释：`main_meshlet_tables`
+往不合适地方塞的墙。** 项目自己做过两次正确拆法（`kdx/CMakeLists.txt` 注释：`main_meshlet_tables`
 「自 main_meshlets 拆出（500 行上限）」、`main_shadow_proxy`「同款」），照先例做即可。
 
 **四刀，纯代码搬移**（新增 `main_assets` / `main_graph` / `main_startup` / `main_meshlet_mdi` 四个分区）：
@@ -969,9 +969,9 @@ worker 的推测是天空自身差异挪动了互相关的 argmax，**未做实�
 **① 主 agent 自己报错的数**：我给任务书的「`main_meshlet_tables` 488 行、函数 114/102/100/81」是**错的**
 （真实 375 / 63）。来源 = `build/checks_cache/` 里**同一文件有多代缓存**，我按跨代取最大值读成了当前值。
 ⟹ 那条「刀 3」前提不成立，worker 拒绝执行并要求改正——**这是对的，硬拆就是为了拆而拆**。
-（已补进 skill `rgl-test-discipline`。）
+（已补进 skill `kdx-test-discipline`。）
 
-**② worker 违反了一次明令禁令**：用了 `git checkout rgl/main_scene.cppm` 恢复它自己的错误编辑。
+**② worker 违反了一次明令禁令**：用了 `git checkout kdx/main_scene.cppm` 恢复它自己的错误编辑。
 它**主动披露**了，我核查过后果：该文件在 HEAD 是干净的（含我已提交的债-152），checkout 只回滚了它自己
 那次坏编辑；**别人那五个未提交改动完好**（diffstat 5/88/78/6/42 与交接时一致，`env_prefilter` 工作树哈希
 仍是 `8216ea99…`）。此后它改用只读的 `git show HEAD:<path>`。记这条不是为了追罚，是因为**「主动披露 +
@@ -1078,7 +1078,7 @@ vs「判这把尺子还灵不灵」无界 J7/J8），拆后最大函数 65 行�
 做阴影归因时那条对照配方**逐位落在上一版锚上**——这既是归因证据，也是「门关路径仍然逐位可比」的机器保证。
 
 **债-150 的修法选了一条不改 shader 的路**：删 NDC 域常数，改世界常数 `5.854 mm`，
-CPU 侧下发 `params.x = W / 级 0 跨度` ⟹ `.slang` 与 `rgl/generated/` 一个字没动、不需要 `just reflect`
+CPU 侧下发 `params.x = W / 级 0 跨度` ⟹ `.slang` 与 `kdx/generated/` 一个字没动、不需要 `just reflect`
 （⚠ 这条不只是省事：工作树里别人有未提交的 `env_prefilter` + manifest，走反射管线会把它们卷进来）。
 **世界常数是标定出来的**：锚「出厂交付场景级 0 当前的当量」⟹ 出厂工作点上 `params.x` 逐位仍是 `0.0015f`
 （主 agent 独立核 float32 恒等式：`W/D` 与 `0.0015f` 逐位相等、`W` 与 `0.0015f*D` 零差）。
@@ -1126,7 +1126,7 @@ CPU 侧下发 `params.x = W / 级 0 跨度` ⟹ `.slang` 与 `rgl/generated/` �
 
 ## 🔴 下一批必须先拆的两个文件（不是「记一笔」，已排下一批）
 
-`rgl/frame/ecs_impl.cppm` **497 / 500**、`rgl/base/runtime_config_impl.cppm` **481 / 500**。
+`kdx/frame/ecs_impl.cppm` **497 / 500**、`kdx/base/runtime_config_impl.cppm` **481 / 500**。
 本批对这两个文件**只改注释与一条 throw 字符串、加 0 行代码**（逐文件对 HEAD 核过非注释行数），
 理由是**归因纯度**：拆它们是纯搬移，会把「图像差异只能归因到 A/B 两件事」这个本批唯一交付物污染掉。
 ⚠ 这与第 6 刀被批评的「记成已知地雷」不同——**区别在于下一批的第一个动作就是拆**，
@@ -1171,8 +1171,8 @@ CPU 侧下发 `params.x = W / 级 0 跨度` ⟹ `.slang` 与 `rgl/generated/` �
 而**拆同一个文件的上一次**（`ecs_frame_diag.cppm`）用的正是 `export module ecs:frame_diag;`，照先例。
 代价是 8 条签名加 `export`、其中 2 条必须同时去掉 `static`（`export static` 仍是内部链接，跨分区根本看不见）。
 ② 它**没有**给 `docs/架构.md §核心运行时模块表` 新增 3 行模块行，而是写进 `ecs` / `runtime_config` 两行的
-**文件列**——那张表是「每模块一行」且自己声明**不穷尽**（全量清单 = `rgl/CMakeLists.txt` 六份清单），
-加行会变成第三份模块名单，正是 `rgl-doc-placement` 点名的抄名单反模式。
+**文件列**——那张表是「每模块一行」且自己声明**不穷尽**（全量清单 = `kdx/CMakeLists.txt` 六份清单），
+加行会变成第三份模块名单，正是 `kdx-doc-placement` 点名的抄名单反模式。
 ⚠ 顺带订正本计划第 6 刀的写法：那一刀说「补了三个漏登记的分区进职责表」——**方向对，动作要按这一刀的形态做**
 （补进文件列，不新立行）。
 
@@ -1376,9 +1376,9 @@ gates 四道全绿，**全部标注了是谁跑的**。
 ## 7. 台账登记（2026-10-25 已做）
 
 - **债-85 就地改写**：标题从「现在不该做」改成「owner 拍板要做（门关交付），两条约束变成施工时必须遵守的硬约束」。
-  按 `rgl-doc-placement` §教训怎么写 —— **被推翻的旧结论直接改，不留「旧结论 + 更正」双层**。
+  按 `kdx-doc-placement` §教训怎么写 —— **被推翻的旧结论直接改，不留「旧结论 + 更正」双层**。
   量级表与两条约束**原文保留**（它们没被推翻，被推翻的只是「所以不做」那个推论）。
 - **债-146 新立**：相机位置 float32 逐帧 dt 累加漂移 = 批 2 的真消费者（也是批 2「不许造死字段」
   那条前提的兑现）。
-- **批 1 已落地**：`rgl/base/coordinate_rebase.cppm` + `tests/test_coordinate_rebase.cppm`，
+- **批 1 已落地**：`kdx/base/coordinate_rebase.cppm` + `tests/test_coordinate_rebase.cppm`，
   落地记录与质检发现见 §3 批 1 末。

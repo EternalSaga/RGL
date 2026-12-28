@@ -16,7 +16,7 @@
 #include <cstdio>
 #include <stdexcept>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 namespace {
 
@@ -126,4 +126,4 @@ void giGtPrintTruncation(const GiGtTruncationArm& arm)
                 "`rtgi-grid-gt-sky-visibility` 0/6912 兜底。\n");
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

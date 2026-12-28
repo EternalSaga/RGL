@@ -5,12 +5,12 @@
 #include <nlohmann/json.hpp>
 #include <string_view>
 
-import rlstd;
-import rllogger;
+import kdxstd;
+import kdxlogger;
 import schema_loader;
 import validator;
 import generator;
-#ifdef RGL_TOOLS_WITH_SLANG
+#ifdef KDX_TOOLS_WITH_SLANG
 import slang_reflect;  // 债-25：Slang C API 面——库缺失时不登记（tools/CMakeLists.txt）
 #endif
 
@@ -18,8 +18,8 @@ namespace po = boost::program_options;
 namespace fs = std::filesystem;
 using json = nlohmann::json;
 
-#ifdef RGL_TOOLS_WITH_SLANG
-// SLANG_FLAGS 缺省值：与 rgl/CMakeLists.txt 逐字一致（CMake 恒显式传 --flags 覆盖，
+#ifdef KDX_TOOLS_WITH_SLANG
+// SLANG_FLAGS 缺省值：与 kdx/CMakeLists.txt 逐字一致（CMake 恒显式传 --flags 覆盖，
 // 此处缺省仅供 CLI 手跑；-fvk-use-scalar-layout 是布局关键，不可省）。
 static const std::vector<std::string> kDefaultSlangFlags = {
 	"-target", "spirv",
@@ -62,7 +62,7 @@ struct ComputeBindingEntry {
 
 // SlangResourceAccess 的字符串（accessToString 的产物）→ (writable, readable)。
 //
-// 🔴 为什么方向要**进 .cppm 产物**而不是让 C++ 侧再去读 JSON：hazard 判据（rlbase 的
+// 🔴 为什么方向要**进 .cppm 产物**而不是让 C++ 侧再去读 JSON：hazard 判据（kdxbase 的
 // compute_access_log）与调用点的堆槽在同一个构造期求值，它要的是「这一枚 binding 会不会写」；
 // 若那份信息只活在 JSON 里，C++ 侧就得开一份 JSON 或手抄一份方向表——后者正是本刀要杀的
 // 「人工申报者与被判者是同一个人」。方向与名字**同源同次生成**才互斥不了。
@@ -115,7 +115,7 @@ static std::string bindingIdentifier(std::string_view shaderFile)
 //
 // 同一份模板服务两族，只有 C++ 名字与散文不同：
 //   Compute  = 历史形态（rt_gt 那条 STAGE=raygeneration 的产物也沿用它：散文里仍写
-//              compute，stage 的权威出处是 cmake/RglReflection.cmake 的 `STAGE=` 行）。
+//              compute，stage 的权威出处是 cmake/KdxReflection.cmake 的 `STAGE=` 行）。
 //   Fragment = 债-185 新增（fragment 入口的 binding 名 → 号）。
 //
 // 🔴 fragment 为什么必须换一族名字，而不像 rt_gt 那样「同一套名字、另一个模块」：
@@ -140,17 +140,17 @@ static std::string bindingsCppmHeader(const BindingsFamily& family)
 	if (!family.fragment) {
 		t += "// compute shader 的 **binding 变量名 → binding 号** 接口表。真相源 = 各 .comp.slang 里的\n"
 			"// `[[vk::binding(N)]]` 声明（构建期 Slang 反射）；与同一次遍历产出的 compute_access.json 同源\n"
-			"// ⟹ 两份产物不可能互不一致。新鲜度 = rgl/generated/reflection_manifest.txt 的 SHA1 守卫。\n"
+			"// ⟹ 两份产物不可能互不一致。新鲜度 = kdx/generated/reflection_manifest.txt 的 SHA1 守卫。\n"
 			"//\n"
-			"// 消费者 = rgl/shader.cppm 的 makeMappedCompute：调用点按**名字**声明「哪个堆槽喂给哪个\n"
+			"// 消费者 = kdx/shader.cppm 的 makeMappedCompute：调用点按**名字**声明「哪个堆槽喂给哪个\n"
 			"// binding」，号在此查表。存在的理由 = 杀掉「手抄 binding 号」这条静默错——shader 改号而 C++\n"
 			"// 不动时没有任何东西会响（无编译错、无反射校验、无 VVL 报错），只是往错的堆槽读数据。\n";
 	} else {
 		t += "// fragment shader 的 **binding 变量名 → binding 号** 接口表。真相源 = 各 .frag.slang 里的\n"
 			"// `[[vk::binding(N)]]` 声明（构建期 Slang 反射）；与同一次遍历产出的 fragment_access.json 同源\n"
-			"// ⟹ 两份产物不可能互不一致。新鲜度 = rgl/generated/reflection_manifest.txt 的 SHA1 守卫。\n"
+			"// ⟹ 两份产物不可能互不一致。新鲜度 = kdx/generated/reflection_manifest.txt 的 SHA1 守卫。\n"
 			"//\n"
-			"// 消费者 = rgl/shader.cppm 的 resolveFragmentBinding（调用点 = shader_registry_fullscreen.cppm\n"
+			"// 消费者 = kdx/shader.cppm 的 resolveFragmentBinding（调用点 = shader_registry_fullscreen.cppm\n"
 			"// 的 addRtaoEntry）：条目按**名字**声明「哪个堆槽喂给哪个 binding」，号在此查表。存在的理由 =\n"
 			"// 杀掉「手抄 binding 号」这条错（债-185：RTAO 的 6/7 曾是手抄号，shader 改号而 C++ 不动时\n"
 			"// 无编译错、无反射校验，只是启动期 VUID-11292 才炸）。\n";
@@ -168,7 +168,7 @@ static std::string bindingsCppmHeader(const BindingsFamily& family)
 		"//             构造期一条可归因的抛，两种代价不对称 ⟹ 判据往吵的方向偏）\n"
 		"//   unknown → 两个都 false   与 slang_reflect::accessToString 同一个「承认不知道」方向\n";
 	if (!family.fragment) {
-		t += "// 消费者 = rgl/compute_access_log.cppm 的 hazard 判据（同槽 + 至少一方写 = 需要 barrier）\n"
+		t += "// 消费者 = kdx/compute_access_log.cppm 的 hazard 判据（同槽 + 至少一方写 = 需要 barrier）\n"
 			"// 与 tests/test_compute_hazard.cppm 的双源对账（人工申报的 hazard 表拿它互锁）。\n";
 	} else {
 		t += "// fragment 侧暂无方向列的消费者（没有 compute 那样的图外 hazard 对账）；方向与 JSON 同源\n"
@@ -262,15 +262,15 @@ static std::string generateBindingsCppm(const BindingsFamily& family, const std:
 {
 	return bindingsCppmHeader(family) + "export module " + moduleName + ";\n"
 		"\n"
-		"import rlstd;\n"
+		"import kdxstd;\n"
 		"\n"
-		"namespace RGL {\n" + bindingsTableBody(family, byShader) + "\n}  // namespace RGL\n";
+		"namespace Knodax {\n" + bindingsTableBody(family, byShader) + "\n}  // namespace Knodax\n";
 }
 
 #endif
 
 static void printUsage() {
-	auto* logger = RGL::RLLogger::getInstance();
+	auto* logger = Knodax::KDXLogger::getInstance();
 	logger->info("Usage:");
 	logger->info("  reflection_tool validate  --json <path> --schema <path>");
 	logger->info("  reflection_tool generate  --json <path> --schema <path> --output <path> --module-name <name> --template <path>");
@@ -281,8 +281,8 @@ static void printUsage() {
 }
 
 int main(int argc, char* argv[]) {
-	RGL::RLLogger::initialize(LOG_CONFIG_PATH);
-	auto* logger = RGL::RLLogger::getInstance();
+	Knodax::KDXLogger::initialize(LOG_CONFIG_PATH);
+	auto* logger = Knodax::KDXLogger::getInstance();
 	logger->debug("reflection_tool started");
 
 	try {
@@ -334,7 +334,7 @@ int main(int argc, char* argv[]) {
 
 		// slang 子命令不消费 JSON（直接链接 libslang.so 查 API）
 		if (command == "slang") {
-#ifdef RGL_TOOLS_WITH_SLANG
+#ifdef KDX_TOOLS_WITH_SLANG
 			if (shaderPaths.empty()) {
 				logger->error("--shader is required for 'slang'");
 				return 1;
@@ -361,8 +361,8 @@ int main(int argc, char* argv[]) {
 				flags.push_back("-I");
 				flags.push_back(inc);
 			}
-			RGL::Schema schema = RGL::loadSchema(schemaPath);
-			RGL::SlangContext ctx;
+			Knodax::Schema schema = Knodax::loadSchema(schemaPath);
+			Knodax::SlangContext ctx;
 			std::string diag;
 			if (!ctx.compile(shaderPaths, flags, diag)) {
 				logger->error("[FAIL] slang compile: {}", diag);
@@ -370,7 +370,7 @@ int main(int argc, char* argv[]) {
 			}
 			logger->info("[OK] slang compile succeeded, querying API");
 			// 按 schema 顺序查询 + 交叉校验（vertexLayouts 先，pushConstants 后）
-			std::vector<RGL::SlangStruct> structs;
+			std::vector<Knodax::SlangStruct> structs;
 			bool ok = true;
 			// 批 R：嵌套契约 struct 名的合法判据 = 本 schema 的 vertexLayouts 名单
 			// （vertexAttrCppType / validateSlangVertexLayout 与 generateCppmFromSlang 同源）
@@ -391,7 +391,7 @@ int main(int argc, char* argv[]) {
 					ok = false;
 					continue;
 				}
-				if (!RGL::validateSlangVertexLayout(*api, vl, contractStructs, contractEnums)) ok = false;
+				if (!Knodax::validateSlangVertexLayout(*api, vl, contractStructs, contractEnums)) ok = false;
 				else {
 					logger->info("[PASS] vertexLayout '{}' matches API (size={} fields={})",
 						vl.name, api->size, api->fields.size());
@@ -406,7 +406,7 @@ int main(int argc, char* argv[]) {
 					ok = false;
 					continue;
 				}
-				if (!RGL::validateSlangPushConst(*api, pc)) ok = false;
+				if (!Knodax::validateSlangPushConst(*api, pc)) ok = false;
 				else {
 					logger->info("[PASS] pushConst '{}' -> struct '{}' matches API (size={})",
 						pc.name, api->name, api->size);
@@ -417,7 +417,7 @@ int main(int argc, char* argv[]) {
 				logger->error("[FAIL] slang cross-validation failed");
 				return 1;
 			}
-			std::optional<std::string> cppm = RGL::generateCppmFromSlang(structs, schema, templatePath, moduleName);
+			std::optional<std::string> cppm = Knodax::generateCppmFromSlang(structs, schema, templatePath, moduleName);
 			if (!cppm) {
 				logger->error("[FAIL] Generation aborted");
 				return 1;
@@ -439,10 +439,10 @@ int main(int argc, char* argv[]) {
 		}
 
 		// compute-access 子命令：compute entry 的 binding 表，**一次编译遍历出两份产物**。
-		//   ① --output       = 已提交 JSON（rgl/generated/compute_access.json）：binding + 参数名 +
+		//   ① --output       = 已提交 JSON（kdx/generated/compute_access.json）：binding + 参数名 +
 		//                       读写方向，消费者 = B2-2 的图外依赖图（方向表）。
-		//   ② --output-cppm  = 已提交 .cppm（rgl/generated/compute_bindings_generated.cppm）：
-		//                       binding **变量名 → 号** 的接口表，消费者 = rgl/shader.cppm 的
+		//   ② --output-cppm  = 已提交 .cppm（kdx/generated/compute_bindings_generated.cppm）：
+		//                       binding **变量名 → 号** 的接口表，消费者 = kdx/shader.cppm 的
 		//                       makeMappedCompute（调用点从此不再手抄 binding 号）。
 		// 🔴 两份产物**同源同次生成**是这条子命令的形状决定的，不要拆成两条管线：拆了就是给
 		// 将来留一对可能互不一致的口径（同一张 binding 表查两次，各自可能漏一枚 shader）。
@@ -452,7 +452,7 @@ int main(int argc, char* argv[]) {
 		// 立论 → docs/compute_调研.md §7.10/§7.11：图外 compute 的同步对账要回答「这个 dispatch
 		// 会写哪些资源」，而人工申报的申报者与被判者是同一个人 ⟹ 需要一条独立机器来源。
 		if (command == "compute-access") {
-#ifdef RGL_TOOLS_WITH_SLANG
+#ifdef KDX_TOOLS_WITH_SLANG
 			if (shaderPaths.empty()) {
 				logger->error("--shader is required for 'compute-access'");
 				return 1;
@@ -507,7 +507,7 @@ int main(int argc, char* argv[]) {
 			// 的一半在这里免费拿到，另一半是 params 显式 sort）。
 			std::map<std::string, std::vector<ParamRow>> byShader;
 			for (const auto& shader : shaderPaths) {
-				RGL::SlangContext ctx;
+				Knodax::SlangContext ctx;
 				std::string diag;
 				// 🔴 错误必须归因到具体文件：多 shader 一次调用只转述 diag 的话，人会去改
 				// 最后动过的那一枚——诊断指错文件 = 让人靠猜决定改哪个 shader。
@@ -630,7 +630,7 @@ int main(int argc, char* argv[]) {
 		// uint 换序而 C++ 没动时三条 assert 全过（关于 C++ 侧的同义反复）。本产物让布局第一次
 		// 有出处：字段名/偏移/尺寸 = 编译器实查真值，改 shader 字段名 = 产品代码编译失败。
 		if (command == "compute-push") {
-#ifdef RGL_TOOLS_WITH_SLANG
+#ifdef KDX_TOOLS_WITH_SLANG
 			if (shaderPaths.empty()) {
 				logger->error("--shader is required for 'compute-push'");
 				return 1;
@@ -664,9 +664,9 @@ int main(int argc, char* argv[]) {
 			// std::map 的键序 = 类型名字典序 ⟹ 确定性排序的一半免费拿到（另一半是字段按 offset
 			// 显式 sort）。产物是**已提交文件**且进 SHA1 护栏，不排序 = 每次 just reflect 都可能
 			// 产生与语义无关的假 diff。
-			std::map<std::string, RGL::SlangStruct> byType;
+			std::map<std::string, Knodax::SlangStruct> byType;
 			for (const auto& shader : shaderPaths) {
-				RGL::SlangContext ctx;
+				Knodax::SlangContext ctx;
 				std::string diag;
 				// 🔴 错误必须归因到具体文件（compute-access 同款）：多 shader 一次调用只转述
 				// diag 的话，人会去改最后动过的那一枚。
@@ -703,7 +703,7 @@ int main(int argc, char* argv[]) {
 				}
 				// 字段按 offset 升序：反射的字段序本就等于声明序，显式排一次是为了让"产物按
 				// offset 单调可读"成为不依赖 slang 版本迭代序的性质。
-				std::ranges::sort(api->fields, [](const RGL::SlangField& a, const RGL::SlangField& b) {
+				std::ranges::sort(api->fields, [](const Knodax::SlangField& a, const Knodax::SlangField& b) {
 					return a.offset < b.offset;
 				});
 				logger->info("[OK] compute-push {}: push '{}' -> struct '{}' (size={} {} 字段)",
@@ -719,12 +719,12 @@ int main(int argc, char* argv[]) {
 			// 全部 shader 成功才落笔：半途失败留下半份产物 = 下一轮拿它当真相。
 			// 生成走**现成模板 + 现成 generator 路径**（types_cppm.inja + generateCppmFromSlang），
 			// 空 Schema = 无 slots/constants：本产物只有 struct，没有堆槽与契约常量。
-			std::vector<RGL::SlangStruct> structs;
+			std::vector<Knodax::SlangStruct> structs;
 			structs.reserve(byType.size());
 			for (auto& [name, s] : byType)
 				structs.push_back(std::move(s));
 			std::optional<std::string> cppm =
-				RGL::generateCppmFromSlang(structs, RGL::Schema{}, templatePath, moduleName);
+				Knodax::generateCppmFromSlang(structs, Knodax::Schema{}, templatePath, moduleName);
 			if (!cppm) {
 				logger->error("[FAIL] compute-push 生成中止（见 [FAIL] 条目）");
 				return 1;
@@ -768,7 +768,7 @@ int main(int argc, char* argv[]) {
 				logger->error("Lua source not found: {}", luaPath);
 				return 1;
 			}
-			reflection = RGL::loadLuaToJson(luaPath);
+			reflection = Knodax::loadLuaToJson(luaPath);
 			logger->debug("Loaded Lua source: {}", luaPath);
 		} else {
 			if (jsonPath.empty() || !fs::exists(jsonPath)) {
@@ -788,8 +788,8 @@ int main(int argc, char* argv[]) {
 				logger->error("--schema is required for 'validate'");
 				return 1;
 			}
-			auto schema = RGL::loadSchema(schemaPath);
-			bool ok = RGL::validateSchema(reflection, schema);
+			auto schema = Knodax::loadSchema(schemaPath);
+			bool ok = Knodax::validateSchema(reflection, schema);
 			if (ok) {
 				logger->info("[PASS] Schema validation passed");
 				return 0;
@@ -818,14 +818,14 @@ int main(int argc, char* argv[]) {
 				logger->error("--schema is required for 'generate' (skips validation otherwise)");
 				return 1;
 			}
-			RGL::Schema schema = RGL::loadSchema(schemaPath);
-			if (!RGL::validateSchema(reflection, schema)) {
+			Knodax::Schema schema = Knodax::loadSchema(schemaPath);
+			if (!Knodax::validateSchema(reflection, schema)) {
 				logger->error("[FAIL] Schema validation failed before generation");
 				return 1;
 			}
 			logger->info("[PASS] Schema validation passed, generating .cppm");
 
-			std::optional<std::string> cppm = RGL::generateCppm(reflection, schema, templatePath, moduleName);
+			std::optional<std::string> cppm = Knodax::generateCppm(reflection, schema, templatePath, moduleName);
 			if (!cppm) {
 				logger->error("[FAIL] Generation aborted by layout validation — see [FAIL] entries");
 				return 1;
@@ -849,7 +849,7 @@ int main(int argc, char* argv[]) {
 				return 1;
 			}
 
-			std::string cppm = RGL::renderTemplate(reflection, templatePath);
+			std::string cppm = Knodax::renderTemplate(reflection, templatePath);
 			std::ofstream out(outputPath);
 			if (!out.is_open()) {
 				logger->error("Cannot open output file: {}", outputPath);

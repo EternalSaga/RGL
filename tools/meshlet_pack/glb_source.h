@@ -19,7 +19,7 @@
 
 #include "format.h"
 
-namespace RGL::meshpack {
+namespace Knodax::meshpack {
 
 /// 切线来源（--stats 汇总口径；记在 SourcePrim 上，不落盘）：
 ///   Baked        glb 自带 TANGENT，原样进池（字节不变）
@@ -45,4 +45,4 @@ struct SourcePrim {
 // 内存爆 + 变慢），只取几何。
 std::vector<SourcePrim> loadGlbSource(const std::string& path);
 
-}  // namespace RGL::meshpack
+}  // namespace Knodax::meshpack

@@ -4,7 +4,7 @@ module;
 /**
  * test_device_fault —— GPU fault 诊断通路的**纯函数面**（无设备、无 GPU、无窗口）。
  *
- * 被测对象 = `rgl/device_fault_impl.cppm` 里不碰 VkDevice 的那半：后端优先级、枚举翻译表、
+ * 被测对象 = `kdx/device_fault_impl.cppm` 里不碰 VkDevice 的那半：后端优先级、枚举翻译表、
  * 地址区间闭式、报告拼装、空批次读数、EXT 两段式的容量决策。
  *
  * ## 为什么这半边值得单独钉
@@ -31,7 +31,7 @@ module;
  * 9/9 有红——⑦ 因文案改口径拆成 a/b 两条，其余与上一批同）
  * 执行方式 = `/tmp/opencode/n10p4/mutate_df.py`（⚠ 该路径随重启即失，**留的是配方**：
  * `shutil.copyfile` 备份/还原不带 mtime 坑、禁 git checkout、每条显式
- * `cmake --build build --target rgl_tests` 并核对**构建自身**返回码、全部还原后重跑全量
+ * `cmake --build build --target kdx_tests` 并核对**构建自身**返回码、全部还原后重跑全量
  * 断言全绿）。逐条写法 = 变异**改在源码上的那一行**，照抄即可重放；括号里是实测红在哪条。
  *   ① `chooseDeviceFaultBackend` 两个 if 顺序调换（先看 ext）→ 红「四格真值表」
  *   ② `classifyFaultAddressType` 的 `default: break` 改成 `return none` → 红「表外值落
@@ -52,13 +52,13 @@ module;
  */
 export module test_device_fault;
 
-import rlstd;
+import kdxstd;
 import device_fault;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
-/** 用底层枚举值当输入（🔴 不取被测的 classify 函数当期望值出处，也不引 rlvk 只为拿个常量）。 */
+/** 用底层枚举值当输入（🔴 不取被测的 classify 函数当期望值出处，也不引 kdxvk 只为拿个常量）。 */
 constexpr uint32_t kAddrNone = 0;
 constexpr uint32_t kAddrRead = 1;
 constexpr uint32_t kAddrWrite = 2;
@@ -321,12 +321,12 @@ TEST_CASE("classifyVendorBinary：三种负读数各指一个责任方，互不�
 }
 
 TEST_CASE("vendorBinaryFileName：空 tag 不许退化成固定名（第二次崩溃会覆盖第一次的现场）") {
-	CHECK(vendorBinaryFileName("frame185") == "rgl-fault-frame185.bin");
+	CHECK(vendorBinaryFileName("frame185") == "kdx-fault-frame185.bin");
 	CHECK(vendorBinaryFileName("frame32") != vendorBinaryFileName("frame33"));
 	// 空 tag 的退化名必须是**显式可辨**的 noframe，而不是悄悄复用某个真实帧的名字
-	CHECK(vendorBinaryFileName("") == "rgl-fault-noframe.bin");
+	CHECK(vendorBinaryFileName("") == "kdx-fault-noframe.bin");
 	CHECK(vendorBinaryFileName("").find("noframe") != std::string::npos);
 	CHECK_FALSE(vendorBinaryDumpDir().empty());
 }
 
-}  // namespace RGL
+}  // namespace Knodax

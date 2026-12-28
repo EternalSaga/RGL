@@ -8,13 +8,13 @@ module;
 #include <initializer_list>
 #include <nlohmann/json.hpp>            // FFI 契约清单对账（照 test_physics_script 同一条）
 /**
- * test_play_script —— 村庄试玩**控制器宿主**的机器判据（rlgame，零设备、毫秒级）。
+ * test_play_script —— 村庄试玩**控制器宿主**的机器判据（kdxgame，零设备、毫秒级）。
  *
  * ## 这条判据在测什么（三样都是真的）
  *  1. **真宿主**：`PlayScript`（不是替身），FFI 注册、State 生命周期、每帧 `call` 全走生产路径；
- *  2. **真脚本**：`rgl/data/scripts/play_demo.lua`（宏 `RGL_PLAY_DEMO_SCRIPT` 指源树那份）。
+ *  2. **真脚本**：`kdx/data/scripts/play_demo.lua`（宏 `KDX_PLAY_DEMO_SCRIPT` 指源树那份）。
  *     夹具里绝不另写一份"长得一样的"Lua —— 那等于没测（脚本改了测试不红 = 假绿）；
- *  3. **真地图**：`qa/configs/village_play/data/{cell_map,terrain.rgl}.lua` 经引擎自己的
+ *  3. **真地图**：`qa/configs/village_play/data/{cell_map,terrain.kdx}.lua` 经引擎自己的
  *     `parseTerrainSidecar` + `mergeTerrainDoc` 解析出来的那张 32×32（含 id=31 的宝箱摆放）。
  *     手铺一份同样的图 = 第二份真相：doc 里挪了宝箱而夹具不动，测试会绿而端到端是坏的。
  *
@@ -50,7 +50,7 @@ module;
  */
 export module test_play_script;
 
-import rlstd;
+import kdxstd;
 import play_script;        // 被测宿主（PlayScript / PlayTargets / PlayRequest / PlayProbeInput）
 import runtime_scene;      // SceneActivationMailbox（request_portal 落点）
 import mesh_cell_map;      // CellMap / Placement
@@ -65,7 +65,7 @@ import frame_time;         // FrameTime
 import game_events;        // GameEventQueue（语义事件判据）
 import vfx_runtime;        // VfxRuntime（play_vfx FFI 判据：经 registry ctx 取）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 constexpr uint32_t kHeroAsset = 10u;
@@ -78,7 +78,7 @@ constexpr double kChestHalfHeight = 0.2785;  ///< 宝箱 sidecar size.y 0.557 �
 
 /** 读真 doc（qa/configs/village_play/data）→ 引擎同款两步解析 → 32×32 整图。 */
 CellMap villageMap() {
-	const std::string dir{RGL_VILLAGE_PLAY_DATA};
+	const std::string dir{KDX_VILLAGE_PLAY_DATA};
 	const auto docRoot = loadLuaConfigFile(dir + "/cell_map.lua");
 	REQUIRE(docRoot.has_value());
 	const auto sourceName = readTerrainSource(*docRoot);
@@ -112,7 +112,7 @@ FrameTime frameTimeOf(uint64_t stepIndex) {
  * 否则用户调一次手感（如 2.0 → 0.33）就会红 6 条与速度无关的断言。
  */
 double scriptSpeedMetersPerSecond() {
-	std::ifstream in{RGL_PLAY_DEMO_SCRIPT};
+	std::ifstream in{KDX_PLAY_DEMO_SCRIPT};
 	REQUIRE_MESSAGE(in.is_open(), "cannot open play_demo.lua");
 	const std::string source{std::istreambuf_iterator<char>{in},
 		std::istreambuf_iterator<char>{}};
@@ -169,12 +169,12 @@ class Harness {
 		targets.map = map;
 		targets.hero = hero;
 		targets.chest = chest;
-		targets.heroHeight = 2.04;   // hero sidecar size.y（village_hero.rgl.lua）
+		targets.heroHeight = 2.04;   // hero sidecar size.y（village_hero.kdx.lua）
 		targets.chestId = static_cast<double>(findPlacementByAsset(*map, kChestAsset)->id);
 	}
 
 	/** 装载真脚本；失败抛给调用方判定（不 REQUIRE —— 有专门测失败路径的用例）。 */
-	bool load(std::string& error) { return script.load(RGL_PLAY_DEMO_SCRIPT, rg, targets, error); }
+	bool load(std::string& error) { return script.load(KDX_PLAY_DEMO_SCRIPT, rg, targets, error); }
 
 	/** 装载自定义脚本（VFX FFI 用例；真宿主 + 真地图不变）。 */
 	bool loadScript(std::string_view path, std::string& error) {
@@ -279,7 +279,7 @@ TEST_CASE("play_script：装载真脚本；on_start 把主角放到出生格、c
 	std::string error;
 	REQUIRE(h.load(error));
 	CHECK(h.script.loaded());
-	CHECK(h.script.path() == std::string_view{RGL_PLAY_DEMO_SCRIPT});
+	CHECK(h.script.path() == std::string_view{KDX_PLAY_DEMO_SCRIPT});
 	CHECK(error.empty());
 
 	// 出生格格心 = (-8 + 16.5·0.5, -8 + 24.5·0.5) = (0.25, 4.25)（与端到端日志同一对读数）。
@@ -468,11 +468,11 @@ TEST_CASE("play_script：契约清单是注册表现量（30 条 extern 的名�
 
 TEST_CASE("play_script：VFX FFI（play_vfx 锚点/查询/坏 id 点名/取消/跳过/时钟）") {
 	Harness h;
-	auto runtime = std::make_shared<VfxRuntime>(std::string{RGL_VFX_FIXTURE_DIR});
+	auto runtime = std::make_shared<VfxRuntime>(std::string{KDX_VFX_FIXTURE_DIR});
 	std::shared_ptr<VfxRuntime> runtimeCtx = runtime;
 	h.rg.ctx().insert_or_assign<std::shared_ptr<VfxRuntime>>(std::move(runtimeCtx));
 	const std::string path =
-		(std::filesystem::temp_directory_path() / "rgl_play_vfx_ffi.lua").string();
+		(std::filesystem::temp_directory_path() / "kdx_play_vfx_ffi.lua").string();
 	{
 		std::ofstream out(path);
 		out << R"lua(
@@ -604,7 +604,7 @@ TEST_CASE("play_script：portal_near 按同层射程选最近 portal，request_p
 	h.targets.mailbox = mailbox;
 
 	const std::string path =
-		(std::filesystem::temp_directory_path() / "rgl_play_portal_ffi.lua").string();
+		(std::filesystem::temp_directory_path() / "kdx_play_portal_ffi.lua").string();
 	{
 		std::ofstream out(path);
 		out << R"lua(
@@ -661,7 +661,7 @@ TEST_CASE("play_script：装载失败的四条路径各自点名（不静默降�
 	// ① 缺入口函数。
 	const std::string dir = std::filesystem::temp_directory_path().string();
 	{
-		const std::string path = dir + "/rgl_play_missing_entry.lua";
+		const std::string path = dir + "/kdx_play_missing_entry.lua";
 		std::ofstream out(path);
 		out << "local function on_start() end\nreturn { on_start = on_start }\n";
 		out.close();
@@ -674,7 +674,7 @@ TEST_CASE("play_script：装载失败的四条路径各自点名（不静默降�
 	}
 	// ② 未声明全局 = 严格全局拒绝（与 physics_script 同一档）。
 	{
-		const std::string path = dir + "/rgl_play_global_write.lua";
+		const std::string path = dir + "/kdx_play_global_write.lua";
 		std::ofstream out(path);
 		out << "local function on_start() end\n"
 			<< "local function on_frame(a,b,c,d,e) end\n"
@@ -698,7 +698,7 @@ TEST_CASE("play_script：装载失败的四条路径各自点名（不静默降�
 		Harness h;
 		h.rg.ctx().erase<SceneAnimation>();
 		std::string error;
-		CHECK_FALSE(h.script.load(RGL_PLAY_DEMO_SCRIPT, h.rg, h.targets, error));
+		CHECK_FALSE(h.script.load(KDX_PLAY_DEMO_SCRIPT, h.rg, h.targets, error));
 		CHECK(error.find("SceneAnimation") != std::string::npos);
 		CHECK_FALSE(h.script.loaded());
 	}
@@ -722,7 +722,7 @@ TEST_CASE("play_script：装载前的 frame 是 no-op；重复 load 点名失败
 	REQUIRE(h.load(error));
 	// 重复装载 = 点名"already loaded"（不是静默起第二台 VM）。
 	std::string second;
-	CHECK_FALSE(h.script.load(RGL_PLAY_DEMO_SCRIPT, h.rg, h.targets, second));
+	CHECK_FALSE(h.script.load(KDX_PLAY_DEMO_SCRIPT, h.rg, h.targets, second));
 	CHECK(second.find("already loaded") != std::string::npos);
 	CHECK(h.script.loaded());
 }
@@ -757,7 +757,7 @@ TEST_CASE("play_script：reset 丢弃运行态（位姿/clip 回到 on_start，�
 
 TEST_CASE("play_script：reset 换入新 State 且帧号归零（Lua 局部量与帧号都不续）") {
 	const std::string path = std::filesystem::temp_directory_path().string()
-		+ "/rgl_play_reset_counter.lua";
+		+ "/kdx_play_reset_counter.lua";
 	{
 		std::ofstream out(path);
 		// counter 是 State 私有的局部量：换 State ⟹ 重新从 0 数；不换 ⟹ 接着数。
@@ -788,7 +788,7 @@ TEST_CASE("play_script：reset 换入新 State 且帧号归零（Lua 局部量�
 
 TEST_CASE("play_script：reset 失败保留旧 State（on_start 失败不半装载）") {
 	const std::string path = std::filesystem::temp_directory_path().string()
-		+ "/rgl_play_reset_fail.lua";
+		+ "/kdx_play_reset_fail.lua";
 	{
 		std::ofstream out(path);
 		// on_start 依赖宝箱实体：它不在时索引 nil 会报错。on_frame 只写帧号。
@@ -882,7 +882,7 @@ TEST_CASE("play_script：没有 GameEventQueue 时 emit_event* 是 no-op（不�
 
 TEST_CASE("play_script：emit_event 与 emit_event_at 写入中性队列（无位置/带位置）") {
 	const std::string path = std::filesystem::temp_directory_path().string()
-		+ "/rgl_play_emit_events.lua";
+		+ "/kdx_play_emit_events.lua";
 	{
 		std::ofstream out(path);
 		out << "local function on_start() end\n"
@@ -915,4 +915,4 @@ TEST_CASE("play_script：emit_event 与 emit_event_at 写入中性队列（无�
 	std::filesystem::remove(path);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

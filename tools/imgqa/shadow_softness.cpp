@@ -84,7 +84,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
@@ -100,7 +100,7 @@ constexpr double kJ2FloorPct = 0.02;
 constexpr double kTargetCoverageRatio = 0.9; ///< J3 打印用：**转正门槛**（覆盖率比），实测未达
 /// J3 判据**下界**（覆盖率比）。0.70 = 实测最优工作点 0.736 的 0.95 倍，同时把改造前的
 /// 0.599 判红。为什么不是 0.9（= 上面的转正门槛）：闭式与 8 组实验证明 EVSSM 在「软度/不透明度
-/// 与 CSM 齐平」时覆盖率比的天花板就是 0.74（权衡表 → rgl/shaders/shadow.slang STEP 2.5）。
+/// 与 CSM 齐平」时覆盖率比的天花板就是 0.74（权衡表 → kdx/shaders/shadow.slang STEP 2.5）。
 /// 把判据线钉在够不到的地方 = 永久红灯 = 没有信号的红灯（详见 docs/shadow_routes_plan.md §5）。
 constexpr double kCoverageFloor = 0.70;
 /// J3 判据下界（带核比）。1.0 = 与 CSM 齐平；取 0.9 留量化余量。改造前的 0.209 判红。
@@ -181,7 +181,7 @@ cv::Mat captureArm(const Arm& a, const std::string& tag, const std::string& prof
     o.shotFrame = kDelayFrames;
     makeProfile(profileDir, o);
     runEngineOnce(profileDir, ShotOnce{.file = o.shotFile, .frame = o.shotFrame});
-    const std::string png = projectRoot() + "/build/rgl/" + o.shotFile;
+    const std::string png = projectRoot() + "/build/kdx/" + o.shotFile;
     if (!fs::exists(png))
         throw std::runtime_error("臂 " + std::string(a.name) + " 没出图: " + png);
     return readPngBgr(png);
@@ -393,7 +393,7 @@ double sunSensitivity(const cv::Mat& lumaA, const cv::Mat& lumaB)
 
 int cmdShadowSoftness()
 {
-    const std::string profile = projectRoot() + "/build/rgl/imgqa_shadow_softness_profile";
+    const std::string profile = projectRoot() + "/build/kdx/imgqa_shadow_softness_profile";
     std::printf("shadow-softness —— 软影滤波轴量具（批 N6d 步 0）\n");
     std::printf("  场景 = 交付配置 configs/（只覆写 shadow.lua，izb 强制 false）\n");
     std::printf("  帧号 = 第 %d 帧（写死，走 RPC `/shot` 采集；§4.1 当年量到第 8 帧与第 12 帧影覆盖差 0.12pp）\n",
@@ -453,4 +453,4 @@ int cmdShadowSoftness()
     return ok ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -15,7 +15,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
@@ -88,7 +88,7 @@ StaleScan scanStaleSpvs(const fs::path& spvDir, std::istream& manifest)
 /// 统一护**（Engine 构造 + runEngineOnce 起点都调）——"改了 .slang 没构建就测量"
 /// 与并行实例污染同级（探针在旧着色器上下判据 = 最贵的假线索）。
 ///
-/// 口径：**逐 spv** 只比"它自己的源闭包"（清单 build/rgl/shader_deps.txt，由每次
+/// 口径：**逐 spv** 只比"它自己的源闭包"（清单 build/kdx/shader_deps.txt，由每次
 /// 构建的 shader_dep_check 目标生成，见 tools/check_shader_deps.py）。刻意不是
 /// "最新 .slang vs 最旧 .spv" 的全局比较——增量构建只重编受影响 spv，无关 spv
 /// （如 light.mesh.spv）必然比刚改的 .slang 旧，全局口径会让每次增量构建后恒红。
@@ -96,14 +96,14 @@ StaleScan scanStaleSpvs(const fs::path& spvDir, std::istream& manifest)
 /// 但 spv 在场 = 构建状态与守卫不同步 → **报错不出声**（失效静默会被读成"新鲜度已检查"）。
 void checkShadersFresh()
 {
-    const fs::path spvDir = fs::path(buildRglDir()) / "generated_shaders";
+    const fs::path spvDir = fs::path(buildKdxDir()) / "generated_shaders";
     if (!hasAnySpv(spvDir))
         return;
 
-    const fs::path manifest = fs::path(buildRglDir()) / "shader_deps.txt";
+    const fs::path manifest = fs::path(buildKdxDir()) / "shader_deps.txt";
     if (!fs::exists(manifest))
         throw std::runtime_error(
-            "SPV 新鲜度无法判定：build/rgl/shader_deps.txt 缺失（正常构建随 shader_dep_check "
+            "SPV 新鲜度无法判定：build/kdx/shader_deps.txt 缺失（正常构建随 shader_dep_check "
             "目标生成）。先 just build 重新生成后重跑。");
 
     std::ifstream in(manifest);
@@ -120,4 +120,4 @@ void checkShadersFresh()
     }
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

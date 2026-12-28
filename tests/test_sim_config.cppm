@@ -1,7 +1,7 @@
 module;
 #include <doctest/doctest.h>
 /**
- * test_sim_config —— configs/sim.lua 解析层（`rgl/base/sim_config.cppm`）的**无设备判据**。
+ * test_sim_config —— configs/sim.lua 解析层（`kdx/base/sim_config.cppm`）的**无设备判据**。
  *
  * ## 期望值出处（独立于被测实现）
  *
@@ -22,12 +22,12 @@ module;
  */
 export module test_sim_config;
 
-import rlstd;
+import kdxstd;
 import lua_config;   // parseLuaConfig
 import vkerror;      // ErrorCode::ConfigLoadFailed
 import sim_config;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 执行一段合法 Lua 文本 → 根表 → SimTuning（语法错也统一成 ConfigLoadFailed）。 */
@@ -200,4 +200,4 @@ TEST_CASE("sim_config：非表根 fail-fast（parseSimTuning 直喂空表句柄�
 	CHECK(result.error().message.find("root") != std::string::npos);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -5,7 +5,7 @@ module;
 #include <bit>
 
 /**
- * test_procedural_presets —— `rgl/procedural_presets.cppm` 的闭式判据（**纯 CPU、零设备**，`just test` 就跑）
+ * test_procedural_presets —— `kdx/procedural_presets.cppm` 的闭式判据（**纯 CPU、零设备**，`just test` 就跑）
  *
  * ## 本文件的存在理由
  *
@@ -17,7 +17,7 @@ module;
  *
  * ## 🔴 刀 4b-0 之后：判据的**输入**换成了加载值，判据本身一条没少
  *
- * 参数从 C++ constexpr 搬进 `rgl/data/presets/procedural_presets.lua` 之后，本文件原先读常量的那几条
+ * 参数从 C++ constexpr 搬进 `kdx/data/presets/procedural_presets.lua` 之后，本文件原先读常量的那几条
  * （「四枚颜色两两不同（色度距离）」、「地面明显暗于其余三枚」、「墙是薄板」）**必须改成对实际
  * 加载进来的值跑同一条检查**。这不是收尾工作，是本刀的全部风险：值一旦来自档而判据还读常量，
  * 改档把地面调回纯白 ⟹ 测试照样绿 ⟹ **那等于把判据删了**，比不做更糟。
@@ -103,7 +103,7 @@ module;
  *   这恰好是 brief 命门的**镜像形态**：不是"只有启动响、测试不响"，而是"测试被启动带着响"——
  *   两种都证明不了判据搬到了加载值上。⟹ 判据改吃 `loadProceduralPresetData()`（装载值、**不跑**
  *   可用性判据），两侧各自独立出声；改完 M-A1 才出现上面那 12 行**断言级**的读数。
- *   纪律：**"测试红了"不是终点，要读"红在哪一条断言"**（skill rgl-test-discipline）。
+ *   纪律：**"测试红了"不是终点，要读"红在哪一条断言"**（skill kdx-test-discipline）。
  *
  * 🔴 **M-U1 的正半刻意不红**（内置档过判据那条在"恒放行"下当然通过）——红的是六条反半。
  *   这正是"判据不是空壳"的机器化：把判据删掉 ⟹ 只有反半会红；若正反都不红，那条判据就是摆设。
@@ -115,7 +115,7 @@ module;
  */
 export module test_procedural_presets;
 
-import rlstd;
+import kdxstd;
 import test_support;
 import gltf_loader;             // GltfModel / GltfPrimitive（预设的产物类型）
 import model_types_generated;   // ModelVertex（顶点字段读取）
@@ -126,27 +126,27 @@ import procedural_presets;
 import physics_presets;       // physicsShapeOfPreset（2026-11-20 起住物理侧；与渲染几何同一份加载值）
 import physics_types;           // physicsShapeOfPreset 的产物（PhysicsShape / PhysicsShapeKind）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 using testing::expectNear;
 
 
 /**
- * 内置数据档路径（**测试侧**）：rgl_tests 的 CWD 不是 `build/rgl/`，所以引擎那条
+ * 内置数据档路径（**测试侧**）：kdx_tests 的 CWD 不是 `build/kdx/`，所以引擎那条
  * CWD 相对路径在这里必然打不开 ⟹ 用编译期宏（源树绝对路径，定义在 tests/CMakeLists.txt，
- * 形态照 RGL_GATE_LINT_GOLDEN_DIR）**并在首次装载之前**把它送进装载器。
+ * 形态照 KDX_GATE_LINT_GOLDEN_DIR）**并在首次装载之前**把它送进装载器。
  *
  * 🔴 每个用到内置档的用例**第一行**都要调它（幂等）。忘记调的用例会在第一次装载时报
  * "数据档打不开（data/presets/procedural_presets.lua）"——红得清楚，不会假绿。
  * @return 源树绝对路径；宏没注入 = 直接 FAIL（构建配置漂了，不是"测试环境问题"）
  */
 std::string_view builtinDataPath() {
-#ifndef RGL_PROCEDURAL_PRESET_DATA
-	FAIL("RGL_PROCEDURAL_PRESET_DATA 编译期宏没传（应由 tests/CMakeLists.txt 指向源树 rgl/data/）"
-		"——引擎侧没有这个宏是**有意的**（它按 CWD 相对路径读），别去 rlbase 里加");
+#ifndef KDX_PROCEDURAL_PRESET_DATA
+	FAIL("KDX_PROCEDURAL_PRESET_DATA 编译期宏没传（应由 tests/CMakeLists.txt 指向源树 kdx/data/）"
+		"——引擎侧没有这个宏是**有意的**（它按 CWD 相对路径读），别去 kdxbase 里加");
 #else
-	setProceduralPresetDataPathForTest(RGL_PROCEDURAL_PRESET_DATA);
+	setProceduralPresetDataPathForTest(KDX_PROCEDURAL_PRESET_DATA);
 	return proceduralPresetDataPath();
 #endif
 }
@@ -555,7 +555,7 @@ TEST_CASE("proc_presets：墙是薄板（加载到的三半轴互不相等 + 厚
 	CHECK_FALSE(bitwiseEqual(boxPrim.vertices, wallPrim.vertices));
 	// 🔴 上面那条的**反向对照**（阳性锚点）：地面**故意**与盒同几何（形状靠实体 scale，见
 	// `procGroundModel` 的注释），所以同一条比较对地面必须为**真**。没有这一条，"墙 ≠ 盒"红与
-	// "bitwiseEqual 恒真"长得一模一样，判据就失去了意义（skill rgl-test-discipline：辅助函数
+	// "bitwiseEqual 恒真"长得一模一样，判据就失去了意义（skill kdx-test-discipline：辅助函数
 	// 也要有独立判据）。两条一起把 helper 钉死在"真能分辨同与不同"。
 	const auto& groundPrim = onlyPrim(requireModel("proc_ground"), "proc_ground");
 	CHECK(bitwiseEqual(boxPrim.vertices, groundPrim.vertices));
@@ -609,7 +609,7 @@ TEST_CASE("proc_presets：外观在预设这一层（产物字段 == 加载值�
 
 TEST_CASE("proc_presets：预设颜色两两不同（分的是色度不是明度——「又同色了」的绊线）") {
 	builtinDataPath();  // 内置档 = 源树那份（引擎的 CWD 相对路径在测试里打不开）
-	// 前提守卫：四枚都在（对空集合的两两循环恒真 = 假绿，skill rgl-test-discipline 点名的病）
+	// 前提守卫：四枚都在（对空集合的两两循环恒真 = 假绿，skill kdx-test-discipline 点名的病）
 	const auto colors = allColors();  // 🔴 加载值，不是 C++ 常量
 	REQUIRE(colors.size() == kPresetCount);
 	for (size_t i = 0; i < colors.size(); ++i)
@@ -780,4 +780,4 @@ TEST_CASE("proc_presets：物理形状与渲染几何同源（proc_* → Physics
 	CHECK_FALSE(physicsShapeOfPreset("cube", 1.0f).has_value());
 }
 
-}  // namespace RGL
+}  // namespace Knodax

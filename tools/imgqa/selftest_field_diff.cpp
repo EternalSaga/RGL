@@ -65,7 +65,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 样本集 i/1000（i = 0 .. n-1），升序。
@@ -186,4 +186,4 @@ void testFieldDiffRegistration(Checker& c)
             hasJudgment(name), name);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

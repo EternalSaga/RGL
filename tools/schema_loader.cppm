@@ -8,10 +8,10 @@ module;
 
 export module schema_loader;
 
-import rlstd;
+import kdxstd;
 import lua.embed;
 
-namespace RGL {
+namespace Knodax {
 
 export struct SchemaField {
 	std::string name;
@@ -465,4 +465,4 @@ export Schema loadSchema(const std::filesystem::path& luaPath) {
 	return schema;
 }
 
-}  // namespace RGL
+}  // namespace Knodax

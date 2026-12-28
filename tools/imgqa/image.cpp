@@ -16,7 +16,7 @@
 
 using nlohmann::json;
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 namespace {
 /// 短浮点格式化（conflicts 消息用，别让 0.35000000000000003 糊在警告里）。
@@ -93,7 +93,7 @@ Frame captureFrame(Engine& eng, const Engine::Camera& cam, const std::string& ta
 Manifest loadManifest(const std::string& glbStem)
 {
     const std::string path
-        = projectRoot() + "/build/rgl/models/" + glbStem + ".manifest.json";
+        = projectRoot() + "/build/kdx/models/" + glbStem + ".manifest.json";
     std::ifstream in(path);
     if (!in)
         throw std::runtime_error("manifest 不存在: " + path);
@@ -398,4 +398,4 @@ std::vector<std::pair<double, int64_t>> lumaClusters(cv::InputArray lumaIn, doub
     return out;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

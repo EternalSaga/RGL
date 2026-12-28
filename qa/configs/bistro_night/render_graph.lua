@@ -12,7 +12,7 @@
 --   文件整体缺失 → warn + 内建 deferred（不再静默换渲染路线——旧「缺文件 = forward
 --   而出厂 = deferred」的活雷随刀②拆除）。
 --
--- 自定义图字段速查（权威记录 = rgl/render_graph.cppm 类型契约 +
+-- 自定义图字段速查（权威记录 = kdx/render_graph.cppm 类型契约 +
 -- render_graph_config.cppm 选路与 Lua 格式；加载 = lua_cpp 的 Lib::None 沙箱（一台
 -- 不开任何标准库的 VM：dofile/require/print/io 全是 nil 全局，调用即脚本报错），
 -- 枚举字符串写错 = 启动报错并列出合法值）：
@@ -27,7 +27,7 @@
 --     ComputeEntry 按 state 名录；compute 专属字段 workgroup = {x,y,z}（可选，默认 8,8,1）、
 --     size_from = "附件名"（必填，必须是本 pass 的一个 storageImageWrite 输出，dispatch
 --     组数 = 该附件 extent 逐轴 ceil ÷ workgroup））
---   state = 动态状态名、draws = 绘制段名 —— **全部合法值见 rgl/pass_vocabulary.cppm**
+--   state = 动态状态名、draws = 绘制段名 —— **全部合法值见 kdx/pass_vocabulary.cppm**
 --   （kAllPassStates 按 kind 分两档：draw 认 meshPass 档、drawLight 认 fullscreenPass 档；
 --    compute 认**独立的** kComputePassStates 档（不进 StateKit 绑定，compute 无图形动态
 --    状态）；draws 段名 = kAllDrawSources）。本注释刻意不抄名单，

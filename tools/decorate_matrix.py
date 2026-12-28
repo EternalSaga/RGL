@@ -24,7 +24,7 @@
 2. **可复现**（计划 §6 探针条 ②）：同一构建同一配置跑两遍，逐格读数必须相同（frame 是时刻
    读数，不参与比对）。立不住，「能力边界」这个结论就立不住。
 
-feature 名单**不在这里抄**——真相源 = `rgl/rpc_schema.lua` 的 feature oneOf（本脚本现读）。
+feature 名单**不在这里抄**——真相源 = `kdx/rpc_schema.lua` 的 feature oneOf（本脚本现读）。
 
 ⚠ 不进 `just gates`：它要真设备 + 起引擎，而 gates 的无设备性质是设计的一部分。
    入口 = `just decorate-matrix`。
@@ -49,7 +49,7 @@ sys.path.insert(0, str(ROOT / "tools" / "checks"))
 from rules_rpc import parse_lua_table  # 同一份 Lua 表解析器（feature 名单的单源在 schema）
 
 PORT = 8788
-BUILD_RGL = ROOT / "build" / "rgl"
+BUILD_KDX = ROOT / "build" / "kdx"
 LEDGER = ROOT / "qa" / "log" / "decorate_matrix.jsonl"
 OPS = ("del", "add")  # 每个 feature 先 del 后 add：highlight 的 del→add 就是阳性对照那一对
 
@@ -134,23 +134,23 @@ def git_stamp() -> str:
 
 
 def main() -> int:
-    schema = parse_lua_table((ROOT / "rgl" / "rpc_schema.lua").read_text(encoding="utf-8"))
+    schema = parse_lua_table((ROOT / "kdx" / "rpc_schema.lua").read_text(encoding="utf-8"))
     deco = next(e for e in schema["endpoints"] if e["id"] == "decorate")
     features = next(f["oneOf"] for f in deco["request"]["fields"] if f["name"] == "feature")
-    if not (BUILD_RGL / "rgl").exists():
-        print("FAIL: build/rgl/rgl 不存在（先 just decorate-matrix 会自动编，或手动 just build）")
+    if not (BUILD_KDX / "kdx").exists():
+        print("FAIL: build/kdx/kdx 不存在（先 just decorate-matrix 会自动编，或手动 just build）")
         return 2
 
-    with tempfile.TemporaryDirectory(prefix="rgl_decorate_matrix_") as tmp:
+    with tempfile.TemporaryDirectory(prefix="kdx_decorate_matrix_") as tmp:
         cfg = Path(tmp)
         shutil.copytree(ROOT / "configs", cfg, dirs_exist_ok=True)
         patch_lua(cfg / "diagnostics.lua", "rpc")
         patch_lua(cfg / "diagnostics.lua", "picking")  # 阳性对照的前提：highlight 构造期被 adopt
         patch_lua(cfg / "runtime.lua", "headless")
-        env = dict(os.environ, RGL_CONFIG_DIR=str(cfg))
+        env = dict(os.environ, KDX_CONFIG_DIR=str(cfg))
         log_path = Path(tmp) / "engine.log"
         with log_path.open("w", encoding="utf-8") as log_file:
-            proc = subprocess.Popen(["./rgl"], cwd=BUILD_RGL, env=env,
+            proc = subprocess.Popen(["./kdx"], cwd=BUILD_KDX, env=env,
                                     stdout=log_file, stderr=subprocess.STDOUT)
             rows1 = rows2 = None
             try:

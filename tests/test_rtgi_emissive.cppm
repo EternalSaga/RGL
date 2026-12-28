@@ -16,7 +16,7 @@ export module test_rtgi_emissive;
  * - 盏数 / 均值 flux 统计漏一者（如均值写总成 flux）→ 同用例逐字段断言红；
  * - 空输入不返回空表 → 「空输入」那条红。
  */
-import rlstd;
+import kdxstd;
 import rtgi_emissive_bake;  // buildEmissiveSamples / RtgiEmissiveSample
 import rtgi_fixture_light;  // buildEmissiveFixtureLight / RtgiEmissiveFixtureLight
 import model_types_generated;  // ModelVertex
@@ -25,7 +25,7 @@ import scene_context;
 import scene_config;  // shouldExportEmissiveFixtureLights（纯烘焙模式防双计判据）
 import render_list;  // fillRtgiParams
 
-using namespace RGL;
+using namespace Knodax;
 
 namespace {
 

@@ -2,7 +2,7 @@
 
 **Knodax Engine**（Cnodax，κνώδαξ）——轴销，一个点辐射出来多个子系统。现代 Vulkan 渲染与游戏引擎探索项目。目标是**最小核心运行时 + 插拔子系统**（渲染内核、
 物理插拔、脚本插拔、音频可选插件；专属编辑器经进程内协议驱动无状态内核；RPC 只作 QA/调试面）。
-核心代码在 `rgl/`。`rgl` 是历史曾用名；代码和目录结构暂时保留旧名，后续单独迁移。
+核心代码在 `kdx/`（代码前缀 kdx）。
 
 **愿景（2026-12-18 复原）**：所做的一切，都是为了让在**核心运行时**上，能根据游戏特性，
 方便地产出第一个、第二个、第三个**专属游戏类型编辑器**。核心运行时随游戏交付，掌控控制权、
@@ -28,33 +28,33 @@
 ## 给大模型
 
 - 主 agent 审代码 / 数学推导 / 归因 / 测试边界；子 agent 执行。同机同命令的落盘读数直接采信，
-  不重跑 → `rgl-subagent-review`。只读调研交 `researcher`，实现交 `worker`。
+  不重跑 → `kdx-subagent-review`。只读调研交 `researcher`，实现交 `worker`。
 - **验收门控判据 = 更正确，不是不变**：旧锚只用于防退化；产生更正确画面/结果时单独 A/B 记录并更新锚点，
   不为保旧图拒绝正确性改动（见 `docs/渲染共享底座_plan.md` 顶部验收口径）。
 - **「按下葫芦浮起瓢」是换路径的信号**：同一类症状换位置出现时停手，回标准答案/根因测量，
   别继续扫参数（先把读数落盘，再归因；历史读数 → `docs/还债实测数据.md`）。
-- 命中触发词先读对应 skill；高频入口：设计取舍/拍板前 → `rgl-decide` · 改渲染 → `rgl-verify` · 加渲染特性 → `rgl-render-feature` ·
-  写测试 → `rgl-test-discipline` · 建模块 → `rgl-new-module` · 抄参考实现 → `rgl-copy-homework` ·
-  构建/门禁 → `rgl-build`。
+- 命中触发词先读对应 skill；高频入口：设计取舍/拍板前 → `kdx-decide` · 改渲染 → `kdx-verify` · 加渲染特性 → `kdx-render-feature` ·
+  写测试 → `kdx-test-discipline` · 建模块 → `kdx-new-module` · 抄参考实现 → `kdx-copy-homework` ·
+  构建/门禁 → `kdx-build`。
 
 ## 开工必知
 
 - **开工先看 `docs/架构.md` 的架构图**：先认准任务在核心运行时 / 哪个子系统 / 编辑器 / 数据与打包哪一圈，
-  再进对应目录（目录职责表同文 §2）。模块清单唯一真相源 = `rgl/CMakeLists.txt` 各层清单。
-- **CWD = `build/rgl/`**；从仓库根构建：`just config` → `just build`；交付前 `just gates`
+  再进对应目录（目录职责表同文 §2）。模块清单唯一真相源 = `kdx/CMakeLists.txt` 各层清单。
+- **CWD = `build/kdx/`**；从仓库根构建：`just config` → `just build`；交付前 `just gates`
   （六步逐条取退出码；别用 `| grep` 判绿，管道会把失败吞成 0）。
 - 改 shader 契约 / schema / 模板 → `just reflect` 并提交生成物；改渲染 → `just regress`。
-  命令全表、测试分层、门禁细节 → skill `rgl-build`。
+  命令全表、测试分层、门禁细节 → skill `kdx-build`。
 - 性能数字**绑机器**（三台轮换）：开工先 `hostname`，读 `docs/机器档案/` 对应档案，跨机先复测再比较。
-- RPC 调试门默认关，`rpc_port = 8788`（只绑 127.0.0.1）；起跑前 `pgrep -cx rgl`。
+- RPC 调试门默认关，`rpc_port = 8788`（只绑 127.0.0.1）；起跑前 `pgrep -cx kdx`。
 
 ## 代码约束
 
-- 所有 C++ 符号在 `namespace RGL`；新代码一律 C++20 modules（`.cppm`）；`.cppm` 用
-  `import rlstd;` / `import rlvk;` 取 STL 与 Vulkan，缺名补 `rlstd.cppm` / `rlvk.cppm` 的
+- 所有 C++ 符号在 `namespace Knodax`；新代码一律 C++20 modules（`.cppm`）；`.cppm` 用
+  `import kdxstd;` / `import kdxvk;` 取 STL 与 Vulkan，缺名补 `kdxstd.cppm` / `kdxvk.cppm` 的
   `export using`，**不在文件里加头**。优先 C++23 `std::ranges`。
 - 扩展名 / Doxygen / 函数长度 / 分层方向 → `source_checks` 点名到文件:行号，AGENTS 不抄。
-  可测逻辑必须住进库（`rlbase` 无设备依赖）。ECS 五条 → `docs/架构.md §ECS 五条规范`；
+  可测逻辑必须住进库（`kdxbase` 无设备依赖）。ECS 五条 → `docs/架构.md §ECS 五条规范`；
   `rules_ecs.py` 只判其中可静态化的部分。
 - 工具：要依赖的一律 C++ + vcpkg；留在 Python 的只准 stdlib-only（用户拍板）。**例外 =
   `tools/checks` 用 clang 自带的 libclang（ctypes，不走 vcpkg）**；别再在 Python 里长第二套
@@ -64,7 +64,7 @@
 - **自己写的代码永远一起编译，不设计 C API / ABI**（内部子系统只走 C++ 模块与接口，不加
   `extern "C"` 稳定壳）；唯一要单独过问的是跨 shared library 的多线程、生命周期与内存归属。
   设计稿与来由 → `docs/子系统化_shader_playground_设计.md §0`。
-- 目录职责与架构图 = `docs/架构.md`；模块清单 = `rgl/CMakeLists.txt`；装配/启动顺序 =
+- 目录职责与架构图 = `docs/架构.md`；模块清单 = `kdx/CMakeLists.txt`；装配/启动顺序 =
   同文件 `docs/架构.md §main 启动流`；实现细节以各 `.cppm` 头注释为准。
 
 ## 其他文档
@@ -73,4 +73,4 @@
 - 机制索引：`docs/技术概念.md`（按职责分到 vulkan概念 / 架构 / 检查机制 / 构建 / 调试通道）；
   动 indirect 前读 `docs/mdi_plan.md`；动 compute 或扩渲染图前读 `docs/compute_调研.md`。
 - 本地 `Vulkan-Docs` 克隆：spec 只作语义依据，结构体字段以系统头为准。
-- 新知识写哪 → `rgl-doc-placement`；读到过期内容 → `rgl-doc-stale`（就地改，代码为准）。
+- 新知识写哪 → `kdx-doc-placement`；读到过期内容 → `kdx-doc-stale`（就地改，代码为准）。

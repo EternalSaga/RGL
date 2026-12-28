@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_AO_GT_H
-#define RGL_IMGQA_AO_GT_H
+#ifndef KDX_IMGQA_AO_GT_H
+#define KDX_IMGQA_AO_GT_H
 // ao_gt.h —— `imgqa ao-gt`（逐像素 AO vs GT 天空可见度，report-only）的跨 TU 面。
 //
 // ## 这台仪器判什么
@@ -51,17 +51,17 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 // ── 量具常数（改动 = 改判据；阈值理由 = tools/imgqa/data/judgments.lua）────────────────
 /// 冻结配置目录（qa/configs/readback 的副本；与它的差异 = runtime.lua 的 RTGI 两枚门）。
 inline constexpr const char* kAoGtConfigDir = "qa/configs/ao_gt";
-/// 仪器输出根（相对引擎 CWD = build/rgl）。每次起跑前整棵删除。
+/// 仪器输出根（相对引擎 CWD = build/kdx）。每次起跑前整棵删除。
 inline constexpr const char* kAoGtOutRoot = "ao_gt";
 /// `/readback` 的输出子目录（在 kAoGtOutRoot 下）。
 inline constexpr const char* kAoGtReadbackDir = "ao_gt/readback";
 
-/// GT 三件产物（文件名唯一出处 = rgl/rt_gt_dump.cppm::dumpGtSkyOutputs）。
+/// GT 三件产物（文件名唯一出处 = kdx/rt_gt_dump.cppm::dumpGtSkyOutputs）。
 inline constexpr const char* kAoGtCellsName = "rt_gt_sky_cells.bin";
 inline constexpr const char* kAoGtUnoccName = "rt_gt_sky_cells_unocc.bin";
 inline constexpr const char* kAoGtProbesName = "rt_gt_sky_probes.bin";
@@ -188,6 +188,6 @@ struct AoGtStateView {
     const std::vector<ReadbackManifestEntry>& entries, ReadbackFrameSize render,
     const AoGtManifestView& manifest, const AoGtStateView& state, std::string& why);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 
-#endif  // RGL_IMGQA_AO_GT_H
+#endif  // KDX_IMGQA_AO_GT_H

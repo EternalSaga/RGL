@@ -7,7 +7,7 @@
 
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::vector<SubcommandSpec> rawdiffSpecs()
 {
@@ -63,4 +63,4 @@ std::vector<SubcommandSpec> rawdiffSpecs()
     };
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

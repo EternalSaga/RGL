@@ -22,7 +22,7 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 namespace {
 /// 热图：逐像素 swing → INFERNO 8bit。**scale 必须短窗/长窗共用**——各图各自拉伸 =
@@ -422,4 +422,4 @@ int runBistroCamera(const BistroCam& cam, int periods, double warmMult, double l
     return (rev.ok && floorOk) ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

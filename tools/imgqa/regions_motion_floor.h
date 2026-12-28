@@ -30,7 +30,7 @@
 #include "region_bands.h"   // Band / BandCuts（距离带切点是尺子指纹的一格）
 #include "region_motion.h"  // MotionFloorRow（逐区域 lag 两枚）/ kMotionNaN
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 本臂的「尺子指纹」：地板臂必须每一格都对得上，否则它的 lag 不是同一批像素的同一件事。
 struct MotionCaliber {
@@ -64,4 +64,4 @@ struct MotionFloorTable {
 [[nodiscard]] MotionFloorTable loadMotionFloorTable(
     const std::filesystem::path& path, const MotionCaliber& cal);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

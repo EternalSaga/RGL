@@ -33,7 +33,7 @@ module;
 
 export module test_point_shadow_evssm_data;
 
-import rlstd;
+import kdxstd;
 import point_evssm_layout;  // pointEvssmAtlasLayout / pointEvssmNearPlane / pointEvssmFaceViewProj
 import render_list_point_shadow;  // selectPointEvssmLights / emitPointFaceShadowCalls
 import frame_draw_list;    // FrameDrawList / emptyPointShadowFaceBlock / ShadowDrawArgs
@@ -43,7 +43,7 @@ import scene_context;      // Light
 import render_list;        // ShadowCandidate
 import asset_table;        // kInvalidPipelineIndex
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 Light pointLight(uint32_t index, glm::dvec3 pos, float range, glm::vec3 color = {1.0f, 1.0f, 1.0f},
@@ -313,4 +313,4 @@ TEST_CASE("点光 EVSSM draw 发射：49 边界 / faceSlot 主序 / push 持有 
 	CHECK(list.pointShadowArgs.size() == 24u);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -3,7 +3,7 @@
 
 #include <cmath>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::array<double, 3> giAbOrbit(double azDeg, double radius, double y)
 {
@@ -35,4 +35,4 @@ const std::vector<GiAbPose>& giAbPoses()
     return kTable;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

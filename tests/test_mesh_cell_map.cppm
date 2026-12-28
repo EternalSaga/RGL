@@ -2,7 +2,7 @@ module;
 #include <doctest/doctest.h>
 #include <initializer_list>  // modules 环境坑：initializer_list 不随 import 带进来
 /**
- * test_mesh_cell_map —— CellMap SoA 数据层的判据（rlgame，纯 CPU）。
+ * test_mesh_cell_map —— CellMap SoA 数据层的判据（kdxgame，纯 CPU）。
  *
  * ## 失效形态
  * 这一层的错法全都**不崩**：索引转置（x*height+z）让格子整体错位；1500² 四列少一列
@@ -29,10 +29,10 @@ module;
  */
 export module test_mesh_cell_map;
 
-import rlstd;
+import kdxstd;
 import mesh_cell_map;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 4×4 合法地图：一个 2×2 摆在 (1,1)，派生列由 rebuild 填。 */
@@ -560,4 +560,4 @@ TEST_CASE("mesh_cell_map：style.camera 校验（空段/mode/空 follow/NaN/负�
 	CHECK_FALSE(style == other);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

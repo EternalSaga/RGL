@@ -1,6 +1,6 @@
 -- 场景配置（启动时加载，字段均可选，缺省回落默认值）
 -- model 是旧兼容字段：空字符串 = 不加载模型（场景由 entities 决定）
--- pipelines 每条: name（管线表条目名）+ mesh/frag 的 SPV 相对路径（相对 build/rgl/）
+-- pipelines 每条: name（管线表条目名）+ mesh/frag 的 SPV 相对路径（相对 build/kdx/）
 return {
     scene_profile = "",
     model = "",
@@ -8,14 +8,14 @@ return {
     -- model = "models/castle_of_loarre.glb",  -- Loarre 城堡：11 primitive / 1 纹理，包围球 center=(-3.4,0.6,17.7) r=59.7
     -- model = "models/kyoto_fushimi_inari_taisha_temple.glb",  -- 伏见稻荷大社：18 primitive / 3 纹理，包围球 center≈(0,0,0) r=73.3
                                            -- （primitive/材质计数、包围球、单位修正、材质风格
-                                           -- 登记）全在同名 sidecar models/bistro_exterior.rgl.lua，
+                                           -- 登记）全在同名 sidecar models/bistro_exterior.kdx.lua，
                                            -- 本文件不抄（抄一份 = 第二个会漂的副本，债-161）
 
     -- Phase 6 批次 5：entities 列表（非空 = 权威场景构成，覆盖旧 model 字段；
     -- 缺省 = 由旧字段合成）。type = "model"（file 必填）| "proc_*" | "aa_target"；
     -- position/rotation(欧拉角度 X→Y→Z)/scale(均匀) 全可选，缺省 identity。
     -- scale = **实例缩放**（债-161 批 B 归位）：bistro 的厘米单位修正不是实例属性，
-    -- 住 models/bistro_exterior.rgl.lua 的 asset.unitScale = 0.01，两者经 applyUnitScale 相乘
+    -- 住 models/bistro_exterior.kdx.lua 的 asset.unitScale = 0.01，两者经 applyUnitScale 相乘
     -- （无 sidecar 的资产 = 1.0 ⟹ 逐位不变）。
     -- Bistro 室内夜景（P2-H1）：模型换 Wine 室内，点光 = 吊灯（radius 启软点光阴影）。
     -- 两盏合成吊灯（位置 = 吊灯几何质心，标定同 configs/scenes/bistro_interior.lua；
@@ -218,7 +218,7 @@ return {
         -- feedback = 0.01,        -- 本帧权重（taa.frag: lerp(clipped, cur, x) ⟹ **调小 =
         --                             -- 更信历史**；0.01 ⇒ 等效累积窗 ≈100 帧）。原 static
         --                             -- boost 的静止地板现在是**唯一档位**（boost 机制已删）。
-        --                             -- 扫档依据 → rgl/scene_config.cppm `taaFeedback` 注释。
+        --                             -- 扫档依据 → kdx/scene_config.cppm `taaFeedback` 注释。
         -- jitter_scale = 1.0,     -- 抖动幅度倍率，1 = ±0.5px
         -- motion_compensation = true,  -- prevSpin 刚体重投影（关 = 纯相机重投影）
         -- reprojection = true,      -- 重投影消融门（诊断，默认开 = 逐位今天）：关 = 历史按

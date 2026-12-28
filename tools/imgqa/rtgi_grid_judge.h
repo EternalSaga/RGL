@@ -23,7 +23,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 逐格统计器（正半四条共用：红格计数 + 最大比值 + 前 8 条点名）。
 struct CellRun {
@@ -192,4 +192,4 @@ struct WeakDirection {
 [[nodiscard]] Verdict judgeWeakHits(const Baseline& b, uint32_t probeCount);
 [[nodiscard]] Verdict judgeWeakDirection(const Baseline& b);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

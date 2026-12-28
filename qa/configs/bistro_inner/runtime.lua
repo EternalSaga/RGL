@@ -110,7 +110,7 @@ return {
     -- ── P1-F1：tonemap 曲线档 ──
     --   "aces"   = 出厂默认：Narkowicz ACES 近似（红线锚那份 SPV，逐位不变）
     --   "filmic" = 可选：自有 filmic（AgX-like：pivot 0.18 保持 + 抬趾 + 指数肩；数学与命名
-    --              理由 → rgl/shaders/tonemap.frag.slang「可选曲线档」段）。**不是标准 AgX**。
+    --              理由 → kdx/shaders/tonemap.frag.slang「可选曲线档」段）。**不是标准 AgX**。
     -- 选的是 tonemap pass 的 **SPV 变体**（门 = 选 SPV，不是运行期分支）；未知值 = 启动
     -- fail-fast。曝光仍归 scene.lua 顶层 exposure（每帧经 scene data 上传），两者正交。
     tonemap = {
@@ -142,7 +142,7 @@ return {
         -- 但 runtime.lua **没有热重载**（RuntimeConfig 只在启动期 load() 一次，热重载只套
         -- scene.lua / camera.lua / log_level.json）⟹ 改这六项同样要重启进程才读得到，
         -- 只是"生效"这一步不需要重建任何东西。
-        -- 默认值唯一真相源 = C++ 的 SsrTuning 成员初始化器（rgl/runtime_config.cppm）；本文件
+        -- 默认值唯一真相源 = C++ 的 SsrTuning 成员初始化器（kdx/runtime_config.cppm）；本文件
         -- 不写 fallback 常量，缺块/缺键 = 直接用那份默认值（两处定义迟早漂移）。
         --
         -- 下面前五项 = 批 15.1 那五枚 shader 常量的原值（行尾常量名 = 它当初住在哪）。口径与
@@ -178,7 +178,7 @@ return {
     -- 消融/扫描注入 = `just shot --set strength=0`（tools/smoke.py，不碰配置副本）。
     -- 湿面**身份**（哪些面湿）不占本块键 = 1 − smoothstep(ssr.rough_full, ssr.rough_cutoff,
     -- roughness)，与 SSR 粗糙度门控同区间同源（资产已标定 → docs/phase15_plan.md §2.4 修正块）。
-    -- 默认值唯一真相源 = C++ 的 WetTuning 成员初始化器（rgl/runtime_config.cppm）；本文件
+    -- 默认值唯一真相源 = C++ 的 WetTuning 成员初始化器（kdx/runtime_config.cppm）；本文件
     -- 不写 fallback 常量，缺块/缺键 = 直接用那份默认值（两处定义迟早漂移）。
     wet = {
         strength = 1.0,            -- 总开关兼强度：0 = 关（消融档写得出来是判据前提）；**默认开**（用户拍板）
@@ -195,7 +195,7 @@ return {
     -- 屏幕空间 compute 水：不建水面网格；从 depth 还原世界坐标，视线与水位平面求交，
     -- 只有交点落在相机与场景表面之间时才着色。`enabled` 是**创建期门**（关 = 图里根本
     -- 没有 water pass、不领 water_out RT，结构性逐位不变）；其余是每帧参数。
-    -- 默认值唯一真相源 = C++ 的 WaterTuning 成员初始化器（rgl/runtime_config.cppm）；
+    -- 默认值唯一真相源 = C++ 的 WaterTuning 成员初始化器（kdx/runtime_config.cppm）；
     -- 本文件不写 fallback 常量，缺块/缺键 = 直接用那份默认值。
     -- 消费者 = water.comp.slang（binding 53 的 WaterParamsBlock；scene data 尾区子范围）。
     water = {
@@ -228,7 +228,7 @@ return {
     -- tonemap 的色输入 redirect 到它）。`enabled` 是**创建期门**（关 = 图里根本没有
     -- bloom pass/附件，结构性逐位不变）；其余是每帧参数（机制上由节点体从本配置构造持有；
     -- 今天没有热载回调 ⟹ 改值同样要重启）。
-    -- 默认值唯一真相源 = C++ 的 BloomTuning 成员初始化器（rgl/runtime_config.cppm）；
+    -- 默认值唯一真相源 = C++ 的 BloomTuning 成员初始化器（kdx/runtime_config.cppm）；
     -- 本文件不写 fallback 常量，缺块/缺键 = 直接用那份默认值。
     bloom = {
         enabled = false,           -- 创建期门；夜景档显式开
@@ -240,11 +240,11 @@ return {
     },
 
     -- ── VFX 粒子特效（P2 图形侧；**默认关**）──
-    -- 渲染图 catalog 特性 `vfx`：Lua plan（rgl/data/plans/vfx_plan.lua）沿链尾接三枚 pass
+    -- 渲染图 catalog 特性 `vfx`：Lua plan（kdx/data/plans/vfx_plan.lua）沿链尾接三枚 pass
     -- （blit 拷贝当前色输入 → compute 模拟 → graphics 绘制粒子），并把 swapchain 色消费者
     -- 的色输入 redirect 到 vfx_out。`enabled` 是**创建期门**（关 = 图里根本没有 vfx pass/
     -- 附件、不建节点体条目，结构性逐位不变）。默认值唯一真相源 = C++ 的 VfxTuning 成员
-    -- 初始化器（rgl/runtime_config.cppm）；本文件不写 fallback 常量。
+    -- 初始化器（kdx/runtime_config.cppm）；本文件不写 fallback 常量。
     vfx = {
         enabled = false,           -- 创建期门；VFX 演示档显式开
     },
@@ -253,7 +253,7 @@ return {
     -- 🔴 **资源门 ≠ 块内各键的总门**（拍板 A(a) 的语义本体）：本键决定簇条目烘不烘、4 段簇 buffer
     --    与描述符槽在不在；生效前置**不含**它的只有 `mode = "overlay"` 档一枚（它的宿主是叠加段自己，
     --    只经「条目烘不烘」间接受本键影响），其余各键与 mode 的 `"switch"` 档各自还带额外宿主条件
-    --    （逐键 → rgl/gate_lint_impl.cppm 的 kMeshletKeys）；
+    --    （逐键 → kdx/gate_lint_impl.cppm 的 kMeshletKeys）；
     --    路径选择的语义归 `meshlet.mode`（债-129 S2 已把两布尔合并成它），不归本键。
     -- 🔴 门关 = 逐位不变**仍是硬护栏**（docs/mdi_plan.md P5），但**出厂不再是门关态**（2026-10-12
     -- 拍板默认开，当时 D=5；N10 起 D=7 + shadow_proxy = true，2026-10-20 拍板）⟹ 要门关必须
@@ -280,7 +280,7 @@ return {
         --   "overlay" = ★1-a1ii-α α 影子叠加段采 draw。🔴 生效条件**不含** `assets`（它的宿主是
         --               叠加段自己，同 `mdi_shadow` 定性），但 `overlay` + `assets = false`
         --               = 没有条目可采 ⟹ 装配层按事实出声，不静默空开关（该组合**合法**，
-        --               gate_lint 不判它死值——按档分立 → rgl/gate_lint_impl.cppm kMeshletKeys）
+        --               gate_lint 不判它死值——按档分立 → kdx/gate_lint_impl.cppm kMeshletKeys）
         --   "switch"  = ★1-a1ii-β-1 原位取代档：门开资产在主 opaque 段里由簇路径 draw **1:1 原位**
         --               顶掉旧 mesh draw（同 objectIndex / 同 pushData / 同段内位置，只换管线
         --               条目与 task 数 = 2×L0 簇数），而不是 α 那种「旧路径照画 + 共面影子叠加」。
@@ -365,7 +365,7 @@ return {
         -- 故未知值 = 启动 fail-fast（coplanar/aa/present_mode 纪律：静默回落 = 成本判据整批读错臂）。
         shadow_lod_fallback = "deepest",
         -- ★M-0（docs/mdi_plan.md §19.2 D2）阴影段**真 MDI** 档：= true 时 c1..c3 的簇路径 draw 由
-        -- 「逐候选一条 draw」换成「每级联一次 drawMeshTasksIndirectEXT」（行表 = rgl/mdi_rows.cppm
+        -- 「逐候选一条 draw」换成「每级联一次 drawMeshTasksIndirectEXT」（行表 = kdx/mdi_rows.cppm
         -- 的 24B 行数组，不可见候选写 gcX=0 而不是删行 ⟹ 行序 = 候选序，逐位不变的前提）。
         -- 🔴 **★M-0 本批零消费者**：行表构建器已落地但没人调用它，本键被读到也不改变任何一帧的
         -- 行为（出厂默认态截图锚 95edc8cc… 必须逐位不变 = 本批判据之一）。消费者 = ★M-1
@@ -387,7 +387,7 @@ return {
         -- 三态键同族纪律）。
         mdi_shadow_direct = "auto",
         -- N10 P3 阴影代理**钉段表**档：= true 时启动期把簇产物 v2 的 MustL0 段读成
-        -- per-objectSlot 的 ShadowProxyTable（rgl/shadow_proxy_types.cppm）+ 打 INFO 读数，
+        -- per-objectSlot 的 ShadowProxyTable（kdx/shadow_proxy_types.cppm）+ 打 INFO 读数，
         -- 且**画面会变**：c1..c3 对过 texel 门的候选多发一条选级恒 0 的 draw，保住"只有级 0
         -- 还留着"的细附属结构（花箱/牛腿/窗棂类）的投影——没有它，本键默认配不上 D=7。
         -- 默认 true = 2026-10-20 用户拍板（依据 → 上面 shadow_lod 那条 + 数 8；bistro 上画质
@@ -402,7 +402,7 @@ return {
 
     -- ── 相对坐标原点 rebase（docs/相对坐标地基_plan.md 批 3 / 批 5；债-85 已拍板要做）──
     -- 渲染管线把「绝对 → 相对」的减法收敛在唯一入口 toRelative，原点作为它的显式参数
-    --（每个坐标消费者各自携带一份原点，不是全局单例 → rgl/scene_context.cppm 的 RenderOrigin）。
+    --（每个坐标消费者各自携带一份原点，不是全局单例 → kdx/scene_context.cppm 的 RenderOrigin）。
     --   rebase = true（**默认，门开**）= 每帧把相机位置 snap 到「本帧级联纹素粒度」
     --     （rebaseOriginGranularity；债-85 ②：粒度取最粗消费者纹素尺度而不是相机精度）。
     --     粒度算不出来（NaN）时 projectionSystem 抛错点名本键、进程退出——刻意不做
@@ -425,7 +425,7 @@ return {
     -- 设备创建期请求三条扩展（VK_KHR_acceleration_structure + VK_KHR_ray_query +
     --   VK_KHR_deferred_host_operations，第三条是前两条的 depends 前置，必须一起启用）与
     --   两个特性结构（accelerationStructure / rayQuery）。判定条件唯一住在
-    --   rgl/features.cppm 的 rtgiSupported，本文件不重述它。
+    --   kdx/features.cppm 的 rtgiSupported，本文件不重述它。
     -- 🔴 **无 RT 设备 = 启动失败并点名缺哪条**（2026-11-01 转正裁决：本仓不承诺无 RT 设备，
     --   不设计静默降级——静默回落会让同一份配置在不同机器上出两种画面）。原 `rtgi.enabled`
     --   总门已删，不再有 RT-off 退化档。
@@ -531,7 +531,7 @@ return {
         -- 🔴 **为什么它不跟着生产段一起开**（本键存在的全部理由）：用户实测开生产段
         --   看到满屏**黄色大斑块**，而斑块是这一刀的不是 temporal 的 —— 门的粒度必须与"能被
         --   单独否证的那一刀"对齐。第 3 段的读数已把它否证（交付面 p99 47.3 LSB vs 不加 spatial
-        --   的 6.39，推拉瞬态 13.5 vs 2.95）→ `build/rgl/restir_gi/stage3/stage3.md`。
+        --   的 6.39，推拉瞬态 13.5 vs 2.95）→ `build/kdx/restir_gi/stage3/stage3.md`。
         -- 🔴 蕴含 `rtgi.realtime`（本门只合并 temporal 的输出，realtime 关时它没有输入也没有读者），
         --   判点在特性层 `computeFeatureActivation`，不满足 = 启动期硬失败并点名。
         -- 全文 → runtime_config.cppm `rtgiRestirSpatial` 声明处。
@@ -633,13 +633,13 @@ return {
             -- `radiance.w`（自研尾）与 `restir_resolve` 写进 `rtgi_fixed2.a` 的那一份（外部厂商
             -- 臂）。算式：`f = (3·s + 0.1·|viewZ|) · lerp(20, 1, specMagic(rough))`、
             -- `h = saturate(hitDist / f)`（`s` 只乘 A=3，因为只有它带长度量纲；B=0.1 无量纲、
-            -- C=20 在 lerp 里 —— 推导全文在 `rgl/shaders/rtgi_denoise_shape.slang::denoiseNormHitDist`）。
+            -- C=20 在 lerp 里 —— 推导全文在 `kdx/shaders/rtgi_denoise_shape.slang::denoiseNormHitDist`）。
             -- 🔴 **为什么是 1.0**：世界归一到米之后 1 引擎单位 = 1 真实米 ⟹「引擎单位 / 真实米」
             --    的字面值就是 1，本键退化成**恒等**，标准档 `(3 + 0.1·|viewZ|)·lerp(20,1,smc)`
             --    逐字回来（IEEE 下 `3.0 * 1.0` 精确 = 3.0 ⟹ 与"没有这枚参数"的构建逐位同）。
             -- 🔴 **这条义务已履行**（三处都写着它）：`unitScale 0.01 → 1.0` 与**本键 0.01 → 1.0**
             --    必须同批落地，否则同一件事抵消两次 ⟹ 分母反而小 100 倍、`h` 大面积顶到 1。
-            --    出处 = `rgl/shaders/rtgi_denoise_shape.slang` / `rgl/base/runtime_config.cppm` /
+            --    出处 = `kdx/shaders/rtgi_denoise_shape.slang` / `kdx/base/runtime_config.cppm` /
             --    本文件三处注释 + `docs/denoiser_completion_plan.md` §14.7 + `docs/world_units_plan.md`。
             -- 历史（**已作废的旧标定**，留着是为了别再走一遍）：世界还是 1:100 微缩时
             --    （`unitScale = 0.01`，1 单位 ≈ 100 m），s=1 的后果实测为 `h` 的 p50 = 1.6e-4 ~
@@ -739,7 +739,7 @@ return {
     -- 🔴 **没有 "off" 档**：`ao.strength = 0`（scene.lua / 资产 sidecar）就是唯一关法，而且是
     --   **逐位**的关法（AO shader 早退写 1.0、消费者乘 1）。
     -- 画质判据（零 VVL + 接触区更暗 + 平坦区 ≈ 1 + 成片与退役前 ssao 档不同）→
-    --   rgl/shaders/rtao.frag.slang 头注释。生效现场看启动日志 `pipeline entry: rtao（…）`。
+    --   kdx/shaders/rtao.frag.slang 头注释。生效现场看启动日志 `pipeline entry: rtao（…）`。
 
     -- DIAG：隐藏窗启动、第 N 帧后显示（可见窗 fault 排查；-1 = 立即显示）
     show_after = -1,
@@ -757,7 +757,7 @@ return {
     ui_font_size = 18.0,   -- 字号 px（imgui 内建 13 太挤；Light 字重发虚就调大或改用 MiSans-Regular）
 
     -- 截图不在本文件：出图走 RPC `POST /shot`（门 diagnostics.rpc），一次性冒烟/截图用
-    -- `just smoke` / `just shot`（tools/smoke.py 用 RGL_CONFIG_DIR 铺一次性配置，
+    -- `just smoke` / `just shot`（tools/smoke.py 用 KDX_CONFIG_DIR 铺一次性配置，
     -- 不碰本文件也不碰 build 副本，因此没有需要复原的状态）。
     -- 相机位置不在本文件——编辑 camera.lua 顶层 position/target/fovDegrees。
 }

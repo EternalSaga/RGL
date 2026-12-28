@@ -8,9 +8,9 @@ module;
  * test_meshlet_overlay —— **债-105**：α 影子叠加段自己的档 `meshlet.mode = "overlay"`
  * （出厂 `"off"`；债-129 S2 起该档与取代档同吃一枚三值 `meshlet.mode`）。
  *
- * 被测对象 = `rgl/render_list_impl.cppm` 的 `collectMeshletOverlay` + `meshletTaskCount`
+ * 被测对象 = `kdx/render_list_impl.cppm` 的 `collectMeshletOverlay` + `meshletTaskCount`
  * （债-105 抬为 render_list 导出接缝，`collectShadowCasters` 的 ★18-B2 先例：接口声明 export、
- * impl partition 定义、测试直打）+ `rgl/runtime_config_impl.cppm` 的 `meshlet` 块新键。
+ * impl partition 定义、测试直打）+ `kdx/runtime_config_impl.cppm` 的 `meshlet` 块新键。
  * **不是** `TEST_SUITE("gpu")`：draw 采集是纯 CPU 判据，一个设备都不碰。
  *
  * ## 为什么值得测（这笔债的性质决定的）
@@ -37,7 +37,7 @@ module;
  * clang 并行模块编译崩溃 ⟹ 读数作废重跑）+ `/tmp/opencode/d105_mutate_pass2.py`（第二遍 -j6，
  * 两条都「变异红 → 还原 → 构建 0 → 404 全绿」走完）+ `/tmp/opencode/d105_which_red.py`
  * （把 ⑩ 的 7 条红**逐条点名**，不写过claim）。五条防线全实现：`shutil.copyfile` 备份还原
- * （**不带 mtime**）+ 还原后 `os.utime` 抬高、显式 `cmake --build build --target rgl_tests`
+ * （**不带 mtime**）+ 还原后 `os.utime` 抬高、显式 `cmake --build build --target kdx_tests`
  * （tests/ 是 EXCLUDE_FROM_ALL）、核对**构建自身**返回码（构建红 ≠ 判据红，那种读数作废）、
  * 每条还原后重跑全量基线断言全绿、**还原后逐字节复核 sha256 与进场快照相同**（不符即抛
  * 「现场污染」并作废读数——主 agent 会在我离场后在同一棵树上跑自己的变异，这条是给你的防线）。
@@ -71,7 +71,7 @@ module;
  *     **A4 的 counters**（互换 ⟹ 叠加段不再采 draw ⟹ `mode="overlay"` 臂的 `draw.count` 从 8172
  *     掉回 6601）与 **A6 的变图**（debug/tint 臂根本不会变）。⟹ 交验收时 A4/A6 不能省。
  *   · ~~**装配层那三步进不了单测**~~ 之一已收口（债-129 S2）：`pickMeshletMeshVariant` 原住
- *     `module main:meshlets` 实现分区（rgl_tests 链不到 main = 当时不可达的真根因，与 registry
+ *     `module main:meshlets` 实现分区（kdx_tests 链不到 main = 当时不可达的真根因，与 registry
  *     无关——函数本体是纯的），已下移到 shader_registry，三档选档 + overlay 关强制 base
  *     现由本文件「七」节直打。`wireMeshletOverlayActivation` 的 emplace/出声仍要 registry +
  *     设备级资产表 + 日志单例（防线 = 验收判据 A6b 与 A8，不变）。
@@ -86,7 +86,7 @@ module;
  */
 export module test_meshlet_overlay;
 
-import rlstd;
+import kdxstd;
 import test_support;                     // Lcg（写死种子，禁真随机）
 import render_list;                      // collectMeshletOverlay / meshletTaskCount（债-105 接缝）
 import frame_draw_list;                  // DrawCall
@@ -98,7 +98,7 @@ import meshlet_cull_types_generated;     // kSlotsPerCluster（×2 契约的 CPU
 import runtime_config;                   // 配置键 meshlet.mode 的解析契约
 import shader_registry;                  // pickMeshletMeshVariant / MeshletMeshVariant（债-129 S2 下移到本模块 = 单测可达）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 阳性锚点的叠加管线条目下标（非 0 = 0 是合法条目下标，用它当哨兵会读成"没换条目"）。 */
@@ -151,7 +151,7 @@ size_t collectOne(bool overlayActive, bool meshletInPlace, const ClusterRangeTab
 class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
-	: path_(std::filesystem::temp_directory_path() / ("rgl_cfg_" + std::string(tag) + ".lua")) {
+	: path_(std::filesystem::temp_directory_path() / ("kdx_cfg_" + std::string(tag) + ".lua")) {
 		std::ofstream out(path_);
 		out << body;
 	}
@@ -526,4 +526,4 @@ TEST_CASE("pickMeshletMeshVariant：instrument 三档各返回正确变体；mod
 	}
 }
 
-}  // namespace RGL
+}  // namespace Knodax

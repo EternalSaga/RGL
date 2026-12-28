@@ -19,7 +19,7 @@ return {
     specs = {
         { name = "deferred_geometry", mesh = "generated_shaders/model.mesh.spv",
           frag = "generated_shaders/deferred_geometry.frag.spv" },
-        -- 零贴图程序化材质（rgl/shaders/procedural_geometry.frag.slang）：每个图案一份特化 SPV。
+        -- 零贴图程序化材质（kdx/shaders/procedural_geometry.frag.slang）：每个图案一份特化 SPV。
         -- 资产侧只登记数值 render_mode = 对应枚举（不再用 style 字符串决定管线）；图案参数
         -- （颜色/粗糙度/金属度）仍走 glb 材质因子。
         { name = "proc_brick", mesh = "generated_shaders/model.mesh.spv",

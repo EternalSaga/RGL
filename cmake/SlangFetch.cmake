@@ -3,7 +3,7 @@
 # 见 git:docs/archive/heap_texture_research.md §九.4。此处 pin 版本 + sha256 下载 Slang 官方
 # GitHub release 的 Linux 预构建包（解压到 build/_deps/slang-prebuilt-src/，bin/slangc）。
 #
-# 用法：include(cmake/SlangFetch.cmake) 后调用 rgl_fetch_slang()
+# 用法：include(cmake/SlangFetch.cmake) 后调用 kdx_fetch_slang()
 #   → 设置 SLANGC_EXECUTABLE（编译器路径）与 SLANG_PREBUILT_DIR（解压根目录）
 #
 # 升级：改 SLANG_VERSION 后从 release 页取新资产 sha256sum 回填 SLANG_SHA256。
@@ -11,7 +11,7 @@
 
 include(FetchContent)
 
-function(rgl_fetch_slang)
+function(kdx_fetch_slang)
     # $ENV{SLANGC_DIR} 显式覆盖（试别版本/离线；同 spike CMakeLists 模式，刻意不查系统
     # PATH——vcpkg 旧 shader-slang 2026.7.1 残留会被误拾，破坏 pin 意义）
     if(DEFINED ENV{SLANGC_DIR})

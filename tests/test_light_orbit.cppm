@@ -15,20 +15,20 @@ module;
  */
 export module test_light_orbit;
 
-import rlstd;
+import kdxstd;
 import scene_config;
 import scene_config_profile;
 import scene_context;
 import vkerror;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 与 test_scene_profile 同形的临时配置根：scene.lua 在根，场景档在 scenes/ 下。 */
 class TempOrbitRoot {
   public:
 	explicit TempOrbitRoot(std::string_view tag)
-	: root_(std::filesystem::temp_directory_path() / ("rgl_orbit_" + std::string(tag))) {
+	: root_(std::filesystem::temp_directory_path() / ("kdx_orbit_" + std::string(tag))) {
 		std::error_code ec;
 		std::filesystem::remove_all(root_, ec);
 		std::filesystem::create_directories(root_ / "scenes", ec);
@@ -294,4 +294,4 @@ TEST_CASE("light_orbit：wobble 的合法域 [0,1)") {
 	}
 }
 
-}  // namespace RGL
+}  // namespace Knodax

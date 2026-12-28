@@ -23,7 +23,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 两条 cov 场的公共前提检查（尺寸 / 类型 / band 非空 / band 在图内）。**抛**，理由见文件头。
@@ -269,4 +269,4 @@ void requireLodChangesImage(const std::vector<std::pair<std::string, std::int64_
           "  Gates 注释）；小 D（0/1）实测可与参照逐位相同（合法态），误传进来会把正常构建判死。");
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_SHADOW_GRAIN_H
-#define RGL_IMGQA_SHADOW_GRAIN_H
+#ifndef KDX_IMGQA_SHADOW_GRAIN_H
+#define KDX_IMGQA_SHADOW_GRAIN_H
 // shadow-grain 仪器内部头 —— 跨 TU 面（类型 + 声明 + 量具常数）的唯一出处；
 // 判决方向的论证全文在 `shadow_grain.cpp` 头注释，本文件不重述。
 //
@@ -23,7 +23,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 // ── 量具常数（改动 = 改判据；阈值的出处 = shadow_grain.cpp 头注的 slope 扫描表）──────────
 /// J1 存活率下限：带在场/被抹两个**闭式态**是 1 与 0，判决线取其中点 = 0.5。
@@ -135,5 +135,5 @@ void pushIdentityVerdict(std::vector<Verdict>& vs, std::int64_t defaultDiffPx,
 [[nodiscard]] std::string grainFixed4(double v);
 [[nodiscard]] std::string grainFixed3(double v);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 #endif

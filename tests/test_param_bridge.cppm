@@ -2,7 +2,7 @@ module;
 #include <doctest/doctest.h>
 #include <glm/glm.hpp>
 /**
- * test_param_bridge —— 渲染参数面板的线程安全值通道（rlgame: game/editor，纯 CPU、零设备）。
+ * test_param_bridge —— 渲染参数面板的线程安全值通道（kdxgame: game/editor，纯 CPU、零设备）。
  *
  * 被测 = `param_bridge`：
  * - 六类 ParamPage 条目 → 纯值快照（值来自 get()，快照不携带回调）；
@@ -19,11 +19,11 @@ module;
  */
 export module test_param_bridge;
 
-import rlstd;
+import kdxstd;
 import param_bridge;
 import param_registry;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 测试夹具：控件状态与 ParamPage 同寿命（回调抓 this，不能抓 makePage 的局部变量）。 */
@@ -198,4 +198,4 @@ TEST_CASE("param_bridge：快照发布 revision 单调、双线程读写不撕�
 	CHECK(bridge.snapshot().revision == 302);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

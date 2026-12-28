@@ -19,12 +19,12 @@ rtgi-grid *ARGS="":
 
 # 闭式解探针：预测像素值并与实机渲染逐字节对拍（不需要基线图像）
 analytic:
-    @cmake --build {{ BUILD }} --target imgqa rgl && {{ IMGQA_BIN }} probe
+    @cmake --build {{ BUILD }} --target imgqa kdx && {{ IMGQA_BIN }} probe
 
 # ssr_rig 闭式反射靶：生成场景 + 出图（判据本体 = just ssr-check）
 ssr-target:
-    @python tools/qa_scenes.py --out {{ BUILD }}/rgl/models --only ssr_rig
-    @python tools/qa_scenes.py --out {{ BUILD }}/rgl/models --only ssr_rig_empty
+    @python tools/qa_scenes.py --out {{ BUILD }}/kdx/models --only ssr_rig
+    @python tools/qa_scenes.py --out {{ BUILD }}/kdx/models --only ssr_rig_empty
     @python tools/smoke.py shot --config-base qa/configs/ssr_rig --name ssr_rig
 
 # SSR 闭式靶判据：凸包内必须变亮（阳性锚点），凸包外逐位不变（因果泄漏恒等式）
@@ -33,16 +33,16 @@ ssr-check:
 
 # RPC 回包与 schema 实机对拍（要真设备 + 起引擎，不进 gates；逐端点交互式检查）
 rpc-live:
-    @cmake --build {{ BUILD }} --target rgl
+    @cmake --build {{ BUILD }} --target kdx
     @python tools/rpc_endpoints_live.py
 
 # 动态能力探针矩阵读数（要真设备 + 多轮扫描，不进 gates；读 add 列前先读输出的 caveat）
 decorate-matrix:
-    @cmake --build {{ BUILD }} --target rgl
+    @cmake --build {{ BUILD }} --target kdx
     @python tools/decorate_matrix.py
 
 # 细节（--aa / --from-build / --allow-stale / --sync / --set）→ tools/smoke.py --help 与 docs/检查机制.md
-# agent 冒烟（headless 一帧 + errors 计数；配置铺到 build/rgl/.smoke/，不碰 configs 副本）
+# agent 冒烟（headless 一帧 + errors 计数；配置铺到 build/kdx/.smoke/，不碰 configs 副本）
 smoke *ARGS="":
     @python tools/smoke.py smoke {{ ARGS }}
 
@@ -69,10 +69,10 @@ regress-raw *ARGS="":
 # VFX P2 截图回归锚（docs/粒子特效_plan.md §5）：火球命中 f36 / 冰锥喷发 f21。
 # 判定 = 同构建地板（SSIM ≥ 标定档）+ 钳位自检；不存 golden（工具口径），跨构建对比用
 # `just regress ab --ref <sha> --config-base qa/configs/vfx_demo --start-frame N`。
-# 触发 = RGL_VFX_PROBE 环境变量（P1 QA 探针，rgl/app/main_vfx.cppm；P3 由 play_script 取代）。
+# 触发 = KDX_VFX_PROBE 环境变量（P1 QA 探针，kdx/app/main_vfx.cppm；P3 由 play_script 取代）。
 regress-vfx *ARGS="":
-    @RGL_VFX_PROBE=fireball python tools/regress.py floor --config-base qa/configs/vfx_demo --start-frame 36 --runs 2 {{ ARGS }}
-    @RGL_VFX_PROBE=ice_spike python tools/regress.py floor --config-base qa/configs/vfx_demo --start-frame 21 --runs 2 {{ ARGS }}
+    @KDX_VFX_PROBE=fireball python tools/regress.py floor --config-base qa/configs/vfx_demo --start-frame 36 --runs 2 {{ ARGS }}
+    @KDX_VFX_PROBE=ice_spike python tools/regress.py floor --config-base qa/configs/vfx_demo --start-frame 21 --runs 2 {{ ARGS }}
 
 # 债-175 验收线量具（辐照度域）：三带增益对照表；口径 → tools/rtgi_band_threshold.py
 band-threshold *ARGS="":

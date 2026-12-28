@@ -5,7 +5,7 @@ module;
 /**
  * test_meshlet_lod —— 簇化轴 §18 批 A：逐 prim 选级扫描（远级联 LOD 第一刀的纯函数层）。
  *
- * 被测对象 = `rgl/meshlet_lod.cppm` + `rgl/meshlet_lod_impl.cppm`（rlbase）。
+ * 被测对象 = `kdx/meshlet_lod.cppm` + `kdx/meshlet_lod_impl.cppm`（kdxbase）。
  *
  * ## 输入 = 合成产物字节流经 `parseMeshletAsset` + `scanClusterRanges` 进选级器
  * 与 `test_meshlet_ranges` 同法：合成缓冲按 format.h 段序铺字节，走**真实读取路径**；
@@ -31,7 +31,7 @@ module;
  * 按得住（教训先例 = test_meshlet_ranges 变异⑫「判据短路 ≠ 判据弱化」）。
  *
  * ## 变异红线（哪个变异让我红；**全部实测** 2026-10-12，`cp` 备份还原（不带 mtime）、
- * 禁 git checkout；每条显式 `cmake --build build --target rgl_tests` 并核对构建返回码；
+ * 禁 git checkout；每条显式 `cmake --build build --target kdx_tests` 并核对构建返回码；
  * 每条还原后重跑基线全绿。执行记录 = /tmp/opencode/mutation_lod_results.txt）
  *   ① 不变量 1 clusters 判据短路 → 红 2 条（前置守卫 + 两两不同）
  *   ② 不变量 2 判据短路 → 红 2 条（反向表 inv2 + 两两不同）
@@ -69,13 +69,13 @@ module;
  */
 export module test_meshlet_lod;
 
-import rlstd;
+import kdxstd;
 import meshlet_asset;    // MeshletAsset / parseMeshletAsset / 段规格常量
 import meshlet_ranges;   // scanClusterRanges / MeshletRangeScan
 import meshlet_lod;      // scanMeshletLod / MeshletLodScan
 import test_support;     // Lcg（写死种子，禁真随机）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 // ─── 合成产物（规格常量按 format.h 头注释手抄 = 期望值的独立出处，不取被测模块常量）─────
@@ -853,4 +853,4 @@ TEST_CASE("Lcg 属性组（种子 20261012）：40 张随机产物 × D 0..6 × 
 	CHECK(products == 40);  // 前提守卫：一条都没造出来 = 上面全是空遍历假绿
 }
 
-}  // namespace RGL
+}  // namespace Knodax

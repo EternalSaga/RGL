@@ -29,7 +29,7 @@
 
 import raw_image;  // encodeRawImage / parseRawImageHeader / kRawImageHeaderBytes（合成容器）
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 constexpr uint16_t kHalfHalf = 0x3800;  // 0.5（bit pattern，期望值写死不抄实现）
@@ -47,8 +47,8 @@ RawDiffLayer mkLayer(const std::string& name, uint16_t ch0a, uint16_t ch0b)
     payload[1] = static_cast<uint8_t>(ch0a >> 8);
     payload[8] = static_cast<uint8_t>(ch0b & 0xff);
     payload[9] = static_cast<uint8_t>(ch0b >> 8);
-    const auto bytes = RGL::encodeRawImage(width, height, "rgba16_sfloat", payload);
-    const auto header = RGL::parseRawImageHeader(bytes);
+    const auto bytes = Knodax::encodeRawImage(width, height, "rgba16_sfloat", payload);
+    const auto header = Knodax::parseRawImageHeader(bytes);
     if (!header)
         throw std::runtime_error("selftest rawdiff: 合成容器 parse 失败（合成器与解析器不是同一份契约）");
     RawDiffLayer layer;
@@ -57,7 +57,7 @@ RawDiffLayer mkLayer(const std::string& name, uint16_t ch0a, uint16_t ch0b)
     layer.height = header->height;
     layer.bytesPerPixel = header->bytesPerPixel;
     layer.formatTag = header->formatTag;
-    layer.payload.assign(bytes.begin() + RGL::kRawImageHeaderBytes, bytes.end());
+    layer.payload.assign(bytes.begin() + Knodax::kRawImageHeaderBytes, bytes.end());
     return layer;
 }
 
@@ -321,4 +321,4 @@ void testRawdiffSpecialBuckets(Checker& c)
     }
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

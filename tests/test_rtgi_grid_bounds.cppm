@@ -10,20 +10,20 @@ module;
 
 export module test_rtgi_grid_bounds;
 
-import rlstd;
+import kdxstd;
 import rtgi_grid_bounds;
 import gltf_loader;   // Aabb3
 import scene_config;  // SceneEntityDesc
 import runtime_config;
 import vkerror;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
-	: path_(std::filesystem::temp_directory_path() / ("rgl_gridbounds_" + std::string(tag) + ".lua")) {
+	: path_(std::filesystem::temp_directory_path() / ("kdx_gridbounds_" + std::string(tag) + ".lua")) {
 		std::ofstream out(path_);
 		out << body;
 	}
@@ -240,4 +240,4 @@ TEST_CASE("runtime_config：rtgi.grid.aabb_min/aabb_max 成对存在性标志；
 }
 
 }  // namespace
-}  // namespace RGL
+}  // namespace Knodax

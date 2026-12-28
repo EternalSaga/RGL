@@ -36,7 +36,7 @@ return {
     fovDegrees = 45.0,
     -- near/far 逐个判定（plan §3 要求"不许顺手 ×100"）：判定 = **米，两枚都不动**。
     -- 它们**只在无 SceneBounds 时**被 projectionSystem 当缺省读（有 bounds ⟹ 自适应
-    -- `near = max(0.05, |p−c|−r)` / `far = |p−c|+r`，见 `rgl/frame/ecs_impl.cppm`）
+    -- `near = max(0.05, |p−c|−r)` / `far = |p−c|+r`，见 `kdx/frame/ecs_impl.cppm`）
     -- ⟹ 出厂 bistro 路径两个值都不读，改前改后画面无关。
     -- 归一之后 0.1 m（10 cm）近 / 8000 m（8 km）远才有意义：旧微缩世界里 0.1 个单位 =
     -- **10 m 近平面**，本来就是荒谬值（没人读它所以没暴露）。自适应那枚下限 0.05 同判
@@ -89,7 +89,7 @@ return {
         -- 判定 = **角度量（rad/px），无量纲于世界尺度 ⟹ 不动**
         sensitivity = 0.005,  -- rad/px
         -- 🔴 判定 = **相对比例（无量纲）⟹ 不 ×100**（任务书把 fpsSpeed/zoomSpeed 并列写"×100"，
-        --    这里只有一半成立，逐个判定的结论就是这条）。消费点 `rgl/base/camera.cppm`：
+        --    这里只有一半成立，逐个判定的结论就是这条）。消费点 `kdx/base/camera.cppm`：
         --    `position = target + (position−target) × (1∓wheel·zoomSpeed)` ⟹ 它缩放的是**半径的
         --    百分比**，分子分母同尺度自动抵消。×100 会把每格滚轮从 3% 变成 300% ⟹ 一滚就穿到
         --    相机背后（"顺手全 ×100"正好会踩这个，而且画面照样出、不报错）。

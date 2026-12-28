@@ -10,7 +10,7 @@
 #include <iterator>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 // 表分四段写，不是审美：整张表 370 代码行塞进一个函数直接撞 tools/ 侧「函数 < 120 代码行」
@@ -556,4 +556,4 @@ const std::vector<SubcommandSpec>& subcommands()
     return kTable;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

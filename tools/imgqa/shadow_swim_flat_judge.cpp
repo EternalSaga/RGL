@@ -34,7 +34,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 两个级联闭式模型是否**逐数相同**（同桶判据的本体）。
@@ -234,7 +234,7 @@ Verdict judgeFlatDeterminism(const FlatControl& ctl)
         "比噪声，J-F1/J-F3/J-F4 的数一个都不作数。\n"
         "· 这条同时防工具自己的口径漂移：哪天有人给阴影加了帧号自变量（时域去噪、TAA 消费影），"
         "本条当场红——而那条改动恰恰会让所有单帧对比判据静默失效。",
-        { "skill rgl-verify「单帧截图看不见时域不稳定」+ 同相位免费标定先例（temporal-swim-anchor："
+        { "skill kdx-verify「单帧截图看不见时域不稳定」+ 同相位免费标定先例（temporal-swim-anchor："
           "fb=1 无记忆 ⟹ 同相位差须恰为 0，一个 bit 都不许差）",
           "material-swim-determinism 同形态先例（债-152）：同机位两跑逐位不同像素 = 0",
           "本批探针实测：四格各自的阴性对照全部 0 翻转 + 0 逐位差异" } };
@@ -260,7 +260,7 @@ Verdict judgeFlatNoHarm(const FlatCell& off, const FlatCell& on)
         { "docs/相对坐标地基_plan.md §3 批 5 第 1 刀：门关 = 原点恒零、toRelative 恒等（出厂三枚"
           "截图锚逐位不变就是这条的图像级对应）",
           "shadow-edge-rebase 的 J-R1「不坏」同形态先例",
-          "skill rgl-test-discipline「阳性锚点」：判据必须能在已知好坏的两种输入上分别给出绿与红" } };
+          "skill kdx-test-discipline「阳性锚点」：判据必须能在已知好坏的两种输入上分别给出绿与红" } };
 }
 
 Verdict judgeFlatBenefit(const FlatCell& base, const FlatCell& farOff, const FlatCell& farOn)
@@ -336,7 +336,7 @@ Verdict judgeFlatOffsetSensitivity(const FlatControl& ctl)
         "· 🔴 这条是任务书钦定的变异「把平移搜索钉成恒 0」的判据本体：搜索恒返回 (0,0) 时本条"
         "红，而 J-F1/J-F3/J-F4 全部**照绿**——这正是它必须存在的理由：读到 0 有两种解释（场真的"
         "不变 / 量具看不见场），本条把第二种当场否掉。",
-        { "skill rgl-test-discipline「区分力守卫」+ 本仓库先例 `temporal-swim-discriminative`"
+        { "skill kdx-test-discipline「区分力守卫」+ 本仓库先例 `temporal-swim-discriminative`"
           "（搬对相位与搬错相位必须显著不同，否则算子没力气，读数不作数）",
           "material-swim-offset-sensitivity（债-152）同形态先例：修前**也是红的**（报 0 而非 d），"
           "且这是设计——它证明 J1 修前的红不是量具坏",
@@ -344,4 +344,4 @@ Verdict judgeFlatOffsetSensitivity(const FlatControl& ctl)
           "：本条的闭式版（不启引擎）" } };
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

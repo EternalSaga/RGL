@@ -5,10 +5,10 @@
 
 ## 0. 结论速览
 
-1. **室内场景今天已经能跑**：`build/rgl/models/bistro_interior_wine.glb` 用一份临时配置就能
+1. **室内场景今天已经能跑**：`build/kdx/models/bistro_interior_wine.glb` 用一份临时配置就能
    出图，`errors=0`，2289 个 primitive / 3,967,161 个去索引顶点 / 201 张图，BLAS 2289 条。
    没有 sidecar、没有簇产物（`.meshlets.bin` 不存在）也照常回落，不报错。
-2. **它还不能算「自带默认场景」**：资产不在 `assets/`（只在 `build/rgl/models/`，未入库）、没有
+2. **它还不能算「自带默认场景」**：资产不在 `assets/`（只在 `build/kdx/models/`，未入库）、没有
    sidecar、`configs/scene.lua` 没有选择场景的入口、相机与点光没有归位、没有截图基线。
 3. **`scenes/` 层的最小形态**：`configs/scenes/<name>.lua` + `configs/scene.lua` 的
    `scene_profile` 选择键。场景档拥有 **entities / 附加点光 / 相机机位 / spin / 预览剖视 cutaway**；
@@ -43,12 +43,12 @@
 | loader | 2289 primitives（2061 textured / 2061 normal / 2029 orm），201 images，3,967,161 个去索引顶点；`bounds center=(9.715276, 2.2980115, -3.5334861) radius=17.64` | 引擎日志 `glTF loaded` |
 | 资产表 | 71 个材质资产（66 个带纹理引用），203 个纹理资产（201 图 + 白 + 中性 normal） | 引擎日志 |
 | 簇产物 | `models/bistro_interior_wine.glb.meshlets.bin` 不存在 → 打 INFO 后走现行 mesh 路径 | 引擎日志 |
-| sidecar | `models/bistro_interior_wine.rgl.lua` 不存在 → 打 WARNING，按门关态跑 | 引擎日志 |
+| sidecar | `models/bistro_interior_wine.kdx.lua` 不存在 → 打 WARNING，按门关态跑 | 引擎日志 |
 
 🔴 **`materialCount` 不要抄 71**：sidecar 的对账口径是「primitives 引用的 distinct materialIndex
 个数」= **74**（74 个 JSON 材质全部被引用，没有 -1）。71 是 `AssetTable` 按纹理组合去重后的
 资产数，两个口径在 bistro 外景上恰好相等，在室内不相等。这条口径的权威说明在
-`rgl/base/asset_profile.cppm` 的模块头。
+`kdx/base/asset_profile.cppm` 的模块头。
 
 ### 1.2 一次完整出图
 
@@ -163,7 +163,7 @@ configs/
   于是逐位不变。
 - 路径解析只有一条：`configDir() + "/scenes/" + name + ".lua"`。文件不存在 / 名字拼错 =
   **启动错误并点名完整路径**，不静默回落。
-- 构建期要加一条拷贝规则（`configs/scenes/*` → `build/rgl/configs/scenes/`）；`smoke.py` 的
+- 构建期要加一条拷贝规则（`configs/scenes/*` → `build/kdx/configs/scenes/`）；`smoke.py` 的
   staging 现在只复制基准目录的**顶层文件**，要改成连子目录一起复制，否则工厂档带选择键时
   staging 里没有场景档，冒烟会以「文件不存在」失败（这是正确方向：响亮失败，不是悄悄跑
   默认场景）。
@@ -205,7 +205,7 @@ configs/
   而「取第一个」会把结果绑到文件顺序上。迁移完成后，工厂 `configs/scene.lua` 不再写这几段。
 - `scene_profile` 本身可被 `smoke.py --set scene:scene_profile="bistro_interior"` 注入
   （键必须恰好出现一次）；这是切换场景的正式入口。窗口模式可以直接改文件，或加
-  `RGL_SCENE` 环境变量做一次性覆盖（建议加，并像 `RGL_CONFIG_DIR` 一样在启动日志回显
+  `KDX_SCENE` 环境变量做一次性覆盖（建议加，并像 `KDX_CONFIG_DIR` 一样在启动日志回显
   生效值；不加也能跑，见 §7 待拍板）。
 
 ### 3.5 时序
@@ -269,7 +269,7 @@ wireStartupContexts(...)                      ← 相机 ctx 与 SceneSpin 在�
 | 场景档的 entities 真的进了 registry | 启动日志回显 + 室内截图 | 配置写了、没人读 |
 | 附加点光真的改变了画面 | 同机位 A/B（灯关 / 灯开），按区域比 | 灯数组接上了但没进 shader |
 
-场景档解析器建议放 `rlbase` 的新模块（纯函数，零 VkDevice），与 `scene_config` / `asset_profile`
+场景档解析器建议放 `kdxbase` 的新模块（纯函数，零 VkDevice），与 `scene_config` / `asset_profile`
 同一层；判据在 `tests/` 里直接打，不依赖设备。解析器要自带键轨迹与未知键 lint（沿用现成机制），
 不能是第二套「只认我认识的键、拼错就静默」的解析。
 
@@ -277,16 +277,16 @@ wireStartupContexts(...)                      ← 相机 ctx 与 SceneSpin 在�
 
 ### 4.1 资产入库（2026-11-21 已拍板：进 LFS）
 
-今天 glb 已从 `build/rgl/models/` 拷进 `assets/` 并 `git add` 进 LFS（433 MB；LFS 对象已生成）。
+今天 glb 已从 `build/kdx/models/` 拷进 `assets/` 并 `git add` 进 LFS（433 MB；LFS 对象已生成）。
 「自带默认场景」要求干净 checkout 能跑，所以同批做了：
 
 1. `assets/bistro_interior_wine.glb` 进 LFS（`docs/外部资产实测.md` §8 的「LFS 入库范围待定」
    到此收口；后续大资产仍按这条先问再进）。
-2. `cmake/RglRuntimeAssets.cmake` 的 `MODEL_GLB_SOURCES` 加一行。
-3. `assets/bistro_interior_wine.rgl.lua`（sidecar）加进 `ASSET_RGL_LUA_SOURCES`。
+2. `cmake/KdxRuntimeAssets.cmake` 的 `MODEL_GLB_SOURCES` 加一行。
+3. `assets/bistro_interior_wine.kdx.lua`（sidecar）加进 `ASSET_KDX_LUA_SOURCES`。
 4. 是否需要 `.meshlets.bin`：不打包也能跑（今天已实测回落），代价是室内没有簇 LOD、阴影
    远级联走全细节。室内只有 1.32M 三角形，先不打包；等阴影开销成为问题时再按
-   `cmake/RglMeshlets.cmake` 的形态加一条（注意 `mustL0Diag` 门槛要按室内尺度重新标）。
+   `cmake/KdxMeshlets.cmake` 的形态加一条（注意 `mustL0Diag` 门槛要按室内尺度重新标）。
 
 ### 4.2 sidecar 的值
 
@@ -313,7 +313,7 @@ wireStartupContexts(...)                      ← 相机 ctx 与 SceneSpin 在�
 - 可用起点：`Paris_Ceiling_Light_01` 质心 `(13.18, 1.67, 3.24)`、`_03` 质心
   `(5.84, 1.23, -1.42)`；另外两盏吊灯与六盏壁灯的几何都塌在原点附近（§1.5），不可用。
 - 建议先摆 **2 盏**（两个可信吊灯位置），强度/范围用 A/B 调；不够再按画面手工补 1–2 盏。
-  （历史：2026-12-26 曾标定六盏合成点光；2026-12-27 已**全部移除**——当前 `configs/scenes/bistro_interior.lua` 不声明 `lights` 段，而是写 `emissive_fixture_lights = true` + `rtgi_emissive_scale = 600.0`：启动期把真实 emissive 图元自动导出为 17 盏点光（`rgl/gfx/rtgi_fixture_light.cppm`，灯位/色度/半径/通量来自几何与 emissiveTexture 采样，不手写合成灯位），阴影走 `configs/shadow.lua` 的 `point_shadows = "rt_ssp"` 多 SSP 光追；室内同时保留真实自发光探针场（烘焙）与窗外天空光（sidecar env=2.0）。读数 → `docs/画面基线.md`。）
+  （历史：2026-12-26 曾标定六盏合成点光；2026-12-27 已**全部移除**——当前 `configs/scenes/bistro_interior.lua` 不声明 `lights` 段，而是写 `emissive_fixture_lights = true` + `rtgi_emissive_scale = 600.0`：启动期把真实 emissive 图元自动导出为 17 盏点光（`kdx/gfx/rtgi_fixture_light.cppm`，灯位/色度/半径/通量来自几何与 emissiveTexture 采样，不手写合成灯位），阴影走 `configs/shadow.lua` 的 `point_shadows = "rt_ssp"` 多 SSP 光追；室内同时保留真实自发光探针场（烘焙）与窗外天空光（sidecar env=2.0）。读数 → `docs/画面基线.md`。）
 - 强度/范围没有物理标定值，必须实测定档。探针里的 120 / 18 m 只是让画面亮起来的起点，
   不是交付值。
 - 如果改用 `BistroInterior.fbx`（不是 Wine）当第二场景，才有 4 盏官方灯需要解 binary FBX；
@@ -355,7 +355,7 @@ wireStartupContexts(...)                      ← 相机 ctx 与 SceneSpin 在�
 这三处**不能靠人工同步**，否则仪器会安静地量到另一个场景。两条路：
 
 1. **推荐（已落地 `rtgi_scene_facts`）**：让 `imgqa` 也走引擎的组合结果。它已经链接
-   `rlbase`（`tools/imgqa/CMakeLists.txt`），`import scene_config` 调 `loadSceneConfig`，
+   `kdxbase`（`tools/imgqa/CMakeLists.txt`），`import scene_config` 调 `loadSceneConfig`，
    再映射成 `RtgiSceneFacts`；这样「场景档怎么合并」只有一份实现。2026-11-21 实测
    `just tools-check` 曾红在「出厂 bistro 没有非空 entities 列表」，本修法落地后 selftest
    0 条失败。**保留原来的严格 Lua 解析**给没有 `scene_profile` 的配置（仪器的坏数据用例
@@ -390,7 +390,7 @@ wireStartupContexts(...)                      ← 相机 ctx 与 SceneSpin 在�
 2. **场景档位置**：`configs/scenes/<name>.lua`（跟着配置目录走）。`smoke.py` 的 staging 已改成
    连子目录一起复制。
 3. **场景切换入口**：`configs/scene.lua` 的 `scene_profile` 键（真键，`--set` 可替换）。
-   `RGL_SCENE` 环境变量**本批不加**——等真有一次性的 A/B 需求再加，避免现在多一个选择来源。
+   `KDX_SCENE` 环境变量**本批不加**——等真有一次性的 A/B 需求再加，避免现在多一个选择来源。
 4. **室内验收线**：结构对（模型/材质/实例数对）+ 点光源通（灯开/灯关有可辨差异）+ 透明材质
    没问题（玻璃/酒液真的透出来）。**不要求**接近官方 Wine 版；外景本身也离官方有差距
    （用户 2026-11-21 明确）。
@@ -404,10 +404,10 @@ wireStartupContexts(...)                      ← 相机 ctx 与 SceneSpin 在�
 
 | 项 | 读数 / 代码位置 |
 |---|---|
-| 场景档层 | 新模块 `rgl/base/scene_config_profile.cppm`；`SceneConfig` 增 `sceneProfileName` / `sceneCamera` / `entitiesOverridden` / `spinOverridden`；机位由 `camera_config::applyCameraPose` 复用 `applyCameraAim` 重算 yaw/pitch/up |
+| 场景档层 | 新模块 `kdx/base/scene_config_profile.cppm`；`SceneConfig` 增 `sceneProfileName` / `sceneCamera` / `entitiesOverridden` / `spinOverridden`；机位由 `camera_config::applyCameraPose` 复用 `applyCameraAim` 重算 yaw/pitch/up |
 | 单测 | `tests/test_scene_profile.cppm` 8 个用例 + `tests/test_asset_profile.cppm` 3 个外观覆写用例；`just test` = **1363 例 / 523848 断言全绿** |
 | 门禁 | `just gates` 五道全绿（build / test / tools-check / checks --strict / rtgi-gate-on）。其中 `tools-check` 曾因 `imgqa` 直读 `scene.lua` 的 `entities` 而红，已按 §5.2 改成「有 `scene_profile` 时吃 `loadSceneConfig` 的组合结果」 |
-| 反射产物 | `pbr.slang` / `light.frag.slang` 改了注释与点光阴影分支 ⟹ 已跑 `just reflect`；差异只有 `rgl/generated/reflection_manifest.txt` 的哈希，生成码位级不变 |
+| 反射产物 | `pbr.slang` / `light.frag.slang` 改了注释与点光阴影分支 ⟹ 已跑 `just reflect`；差异只有 `kdx/generated/reflection_manifest.txt` 的哈希，生成码位级不变 |
 | 外景锚 | `649ede97e5f6d2f7…40881d`；点光修复后连拍 3 次，2 次逐位命中，1 次 `8f802842…`（`imgqa diffblock` = **3 px / 1 LSB**，SSIM `0.9999999999`）⟹ 属债-196 已登记的偶发末位漂移，不是点光修复改了太阳路径 |
 | 室内 smoke | `scene_profile_int.png`；PASS errors=0；日志 `scene profile: bistro_interior 生效（entities=1 pointLights=0 spin=false camera=yes）`；sidecar 合并且 `lights=false`（场景档 `lights` 段缺省 = 太阳由 sidecar 写、无合成点光） |
 | 点光 A/B | 修掉「太阳 CSM 乘到点光」前：灯开/灯关只差 **850 px / 0.092%**（点光被建筑阴影整条杀掉）。修复后（`pbr.slang` 只对定向光乘 `shadowFactor`）强度 2.0：**730,288 px / 79.241%** 像素变化，SSIM **0.8136**，p50 78.6→102.5、p95 184.9→200.8。灯开/灯关配置 = `int_light_on3.png` / `int_light_off3.png`。后续又接了**点光自身的 RT 硬影**（`point_shadows = "rt"`）：门开 `point_shadow_int.png` p50 92.3、门关 `5694f56a…`（= 上面的无阴影图）→ 40.383% 像素差异，SSIM 0.9211；设计与读数 → `docs/点光阴影_plan.md` |
@@ -419,13 +419,13 @@ wireStartupContexts(...)                      ← 相机 ctx 与 SceneSpin 在�
 - 上游裁决：`docs/场景配置下沉_plan.md` §5（per-asset 不是 per-instance）/ §7（本批清单的来源）
 - 资产事实：`docs/外部资产实测.md` §2（室内数字）/ §4（灯与能力缺口）/ §5（材质缺口）/ §6（室内亮度）
 - 资产元数据边界：`docs/资产元数据_plan.md` §2 / A6
-- 代码：`rgl/base/scene_config_profile.cppm`（场景档解析/合并）·
-  `rgl/base/scene_config.cppm`（entities/lights/camera 类型 + 覆盖标志）·
-  `rgl/base/scene_config_impl.cppm`（调用链）· `rgl/base/camera_config.cppm`（机位应用）·
-  `rgl/base/scene_sidecar_defaults.cppm`（资产默认合并）· `rgl/app/main_startup.cppm`（配置加载）·
-  `rgl/app/main_wiring.cppm`（热重载）· `rgl/app/main_scene.cppm::registerSceneEntities`（灯实体）
+- 代码：`kdx/base/scene_config_profile.cppm`（场景档解析/合并）·
+  `kdx/base/scene_config.cppm`（entities/lights/camera 类型 + 覆盖标志）·
+  `kdx/base/scene_config_impl.cppm`（调用链）· `kdx/base/camera_config.cppm`（机位应用）·
+  `kdx/base/scene_sidecar_defaults.cppm`（资产默认合并）· `kdx/app/main_startup.cppm`（配置加载）·
+  `kdx/app/main_wiring.cppm`（热重载）· `kdx/app/main_scene.cppm::registerSceneEntities`（灯实体）
 - 配置：`configs/scenes/bistro_exterior.lua` / `bistro_interior.lua`（场景档）·
   `configs/scene.lua`（全局 + 选择键）· `configs/camera.lua`（相机控制）·
   `configs/material_wiring.lua`（透明族 routes）
-- 资产：`assets/bistro_exterior.rgl.lua`（sidecar 样板）· `assets/bistro_interior_wine.rgl.lua`
+- 资产：`assets/bistro_exterior.kdx.lua`（sidecar 样板）· `assets/bistro_interior_wine.kdx.lua`
 - 工具：`tools/smoke.py`（staging / `--set`）· `tools/imgqa/rtgi_scene_facts.cpp`（仪器读场景）

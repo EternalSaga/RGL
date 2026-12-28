@@ -22,7 +22,7 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 namespace {
 // ── 批 13.7c「亮度 × 梯度」二维分带 ────────────────────────────────────────────────
@@ -290,4 +290,4 @@ BandReport reportLumaGradBands(const BistroRun& N1, const BistroRun& N2, double 
     return rep;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

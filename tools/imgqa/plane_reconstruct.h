@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_PLANE_RECONSTRUCT_H
-#define RGL_IMGQA_PLANE_RECONSTRUCT_H
+#ifndef KDX_IMGQA_PLANE_RECONSTRUCT_H
+#define KDX_IMGQA_PLANE_RECONSTRUCT_H
 //
 // plane_reconstruct.h — **「像素 ↔ 一个已知平面上的世界点」重建**的唯一口径层
 //
@@ -41,7 +41,7 @@
 #include <array>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 一个接收平面：一个参考点 + 两根局部轴（张成平面）。法线 = e1 × e2（现算，不存副本）。
 /// 🔴 轴必须是**单位正交**的（`makePlaneFrame` 当场核对，不靠调用侧自觉）：u/v 一旦不是
@@ -94,5 +94,5 @@ void projectPlaneSamples(const Projector& into, const PlaneSamples& s, double du
 [[nodiscard]] std::array<double, 3> planeSampleWorld(const PlaneSamples& s, size_t k,
     double du, double dv);
 
-}  // namespace RGL::imgqa
-#endif  // RGL_IMGQA_PLANE_RECONSTRUCT_H
+}  // namespace Knodax::imgqa
+#endif  // KDX_IMGQA_PLANE_RECONSTRUCT_H

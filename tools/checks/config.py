@@ -14,8 +14,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = str((HERE / ".." / "..").resolve())
 
 # 检查排除项：生成物目录与 Vulkan 包装层不参与样式规则
-EXCLUDE_SUBDIRS = ("/rgl/generated/",)
-EXCLUDE_FILES = ("rgl/gfx/rlvk.cppm",)
+EXCLUDE_SUBDIRS = ("/kdx/generated/",)
+EXCLUDE_FILES = ("kdx/gfx/kdxvk.cppm",)
 
 # 缓存版本：指标结构变化时 +1（自动失效旧缓存）。
 # v2→v3：函数指标 nesting → cognitive（认知复杂度替换嵌套深度）
@@ -47,7 +47,7 @@ DEFAULT_IMPL_THRESHOLD = 100
 TOOL_UNIT_PREFIXES = ("tools/imgqa/", "tools/meshlet_pack/", "tools/mutation/")
 TOOL_UNIT_SUFFIXES = (".cpp", ".h")
 
-# 工具侧阈值：起步与 rgl 现值对齐，但**各写一份**（后续单独收紧工具侧时不牵动 rgl，
+# 工具侧阈值：起步与 kdx 现值对齐，但**各写一份**（后续单独收紧工具侧时不牵动 kdx，
 # 反之亦然）。impl 阈值对工具侧无意义（impl_slim 已关），故不列。
 TOOL_FILE_THRESHOLD = 500
 TOOL_FUNC_THRESHOLD = 120
@@ -100,7 +100,7 @@ LOGICAL_OPERATOR_TOKENS = frozenset({"&&", "||"})
 # 底层渲染层/纯配置零 entt：不得 import ecs，GMF 不得 #include <entt>
 # （entt 经 GMF #include 暴露，import ecs 与 GMF include 都要拦）
 ZERO_ENTT_MODULES = {
-    "rlvk", "vkerror", "vulkan_utils", "features", "queue_family_manager",
+    "kdxvk", "vkerror", "vulkan_utils", "features", "queue_family_manager",
     "VmaRaii", "vk_instance", "vk_device", "vk_swapchain", "vulkan_window",
     "vk_resources", "shader", "shader_registry", "state_kit", "gpu_cull",
     "vk_indirect_commands", "frame_session", "frame_capture", "cull_driver",
@@ -115,29 +115,29 @@ FORBIDDEN_EDGES = {
     "ecs": {"capture_sink"},
 }
 
-# 债-226：编辑器 ImGui 语义只许住 rleditor（game/editor），rgl/app 零 ImGui 依赖（include/类型/宏）。
-APP_IMGUI_SCAN_DIR = "rgl/app"
-APP_IMGUI_MSG = "rgl/app 不许 include/使用 ImGui——编辑器 UI 住 game/editor 的 editor::imgui 包装（rleditor），app 只接线"
+# 债-226：编辑器 ImGui 语义只许住 kdxeditor（game/editor），kdx/app 零 ImGui 依赖（include/类型/宏）。
+APP_IMGUI_SCAN_DIR = "kdx/app"
+APP_IMGUI_MSG = "kdx/app 不许 include/使用 ImGui——编辑器 UI 住 game/editor 的 editor::imgui 包装（kdxeditor），app 只接线"
 
 # ─── 库分层闭合（批 12.2d；规则 = rules_layers.lib_layering_checks）──────────────
-# 与 rgl/CMakeLists.txt 的七份清单**同源**：清单顺序即层级序（0 = 最底层）。
-# 判据只有一条「import 边只能同层或向下」，它把「rlbase 整层无设备依赖」间接包住
-# ——设备依赖（rlvk / VmaRaii / vulkan_utils）都住在 rlgfx，低层 import 不到。
+# 与 kdx/CMakeLists.txt 的七份清单**同源**：清单顺序即层级序（0 = 最底层）。
+# 判据只有一条「import 边只能同层或向下」，它把「kdxbase 整层无设备依赖」间接包住
+# ——设备依赖（kdxvk / VmaRaii / vulkan_utils）都住在 kdxgfx，低层 import 不到。
 # 改名/加库时这里与 CMakeLists 必须同步；不同步的后果是规则**静默失效**，
 # 故 rules_layers 在读不到清单时直接报 error 而不是返回空。
 LIB_LAYER_LIST_VARS = (
-    "RGL_BASE_MODULE_SOURCES",
-    "RGL_GFX_MODULE_SOURCES",
-    "RGL_SCENE_MODULE_SOURCES",
-    "RGL_FRAME_MODULE_SOURCES",
-    "RGL_GAME_MODULE_SOURCES",
-    "RGL_EDITOR_MODULE_SOURCES",
-    "RGL_APP_MODULE_SOURCES",
+    "KDX_BASE_MODULE_SOURCES",
+    "KDX_GFX_MODULE_SOURCES",
+    "KDX_SCENE_MODULE_SOURCES",
+    "KDX_FRAME_MODULE_SOURCES",
+    "KDX_GAME_MODULE_SOURCES",
+    "KDX_EDITOR_MODULE_SOURCES",
+    "KDX_APP_MODULE_SOURCES",
 )
-# rlgame（游戏领域）在 rlframe 之上，rleditor（编辑器生产/UI）在 rlgame 之上，rgl(app) 在最上：
-# game 只许 import 内核层/rlbase；editor 可 import game + 内核；内核与 game 不得反向 import 上层。
-# RENDER_CLOSURE_LAYERS 写死的下标 1(rlgfx)/3(rlframe) 不受影响（新层加在 rlgame 之后）。
-LIB_LAYER_ORDER = ("rlbase", "rlgfx", "rlscene", "rlframe", "rlgame", "rleditor", "rgl")
+# kdxgame（游戏领域）在 kdxframe 之上，kdxeditor（编辑器生产/UI）在 kdxgame 之上，kdx(app) 在最上：
+# game 只许 import 内核层/kdxbase；editor 可 import game + 内核；内核与 game 不得反向 import 上层。
+# RENDER_CLOSURE_LAYERS 写死的下标 1(kdxgfx)/3(kdxframe) 不受影响（新层加在 kdxgame 之后）。
+LIB_LAYER_ORDER = ("kdxbase", "kdxgfx", "kdxscene", "kdxframe", "kdxgame", "kdxeditor", "kdx")
 
 # ─── 分层测试覆盖量具（债-15；工具 = coverage_layers.py）─────────────────────────
 # **只出数不裁决** ⟹ 本工具没有阈值、没有"覆盖率下限"，唯一报 error 的条件是
@@ -147,28 +147,28 @@ LIB_LAYER_ORDER = ("rlbase", "rlgfx", "rlscene", "rlframe", "rlgame", "rleditor"
 COVERAGE_TEST_DIRS = ("tests",)   # 消费者扫描面：递归收 *.cppm 的目录（归属面复用七份清单）
 COVERAGE_GPU_SUITE = "gpu"        # 设备级 doctest 套件名（`just test` 默认 --test-suite-exclude 它）
 
-# ─── 模块优先（rgl/ 下 .h/.hpp/.hh 全禁，.cpp 仅单头库实现单元）─────────────────
+# ─── 模块优先（kdx/ 下 .h/.hpp/.hh 全禁，.cpp 仅单头库实现单元）─────────────────
 # （tinygltf/VMA 是单头 C 库，实现宏只能放普通 .cpp——既有例外，勿删；
 #  入口 = main.cppm 模块实现单元（module main;，main() 合法于实现单元），
 #  2026-09-14 由 .cpp 转 .cppm 起纳入 stylecheck/doccheck 全规则管理）
 ALLOWED_CPP = {"tinygltf_impl.cpp", "vam_impl.cpp", "basisu_bridge.cpp",
                "physics_jolt_bridge.cpp"}
 
-# ─── C ABI 边界头（rgl/ 下唯一的 .h 例外）──────────────────────────────────────
+# ─── C ABI 边界头（kdx/ 下唯一的 .h 例外）──────────────────────────────────────
 # 为什么这是一条例外而不是一条违规：**basisu 是 C++17 库**（README 明说不支持新标准），
 # 而引擎侧全是 C++23 + modules。把它的 include 塞进任何 .cppm 的 GMF，就会把整套 C++17 头
 # 序列化进 BMI 并污染整条 import 链（含全部 tests/）。唯一不污染的做法是**跨标准边界用 C ABI**：
-# 一个 C++17 静态库目标（rgl_basisu_bridge）+ 一份只含 <stdint.h>/<stddef.h> 的 C 头。
+# 一个 C++17 静态库目标（kdx_basisu_bridge）+ 一份只含 <stdint.h>/<stddef.h> 的 C 头。
 # 这与 GFSDK_Aftermath 那两个头是同一族（第三方 SDK 的 C ABI 边界，见 main_impl.cppm 的 include），
 # 区别只是 Aftermath 在仓库外、本头必须在仓库内（它是我们自己写的）。
-# 🔴 逐文件名精确匹配，**不是后缀通配**：往 rgl/ 再丢一个 .h 照样点名。加条目的唯一正当理由是
+# 🔴 逐文件名精确匹配，**不是后缀通配**：往 kdx/ 再丢一个 .h 照样点名。加条目的唯一正当理由是
 # "又出现一个第三方库，它的头或编译选项不能进任何 .cppm 的 GMF"，且必须同时说明为什么不能做成
 # .cppm。现有两例：basisu（C++17 头）、Jolt（target 接口挂 -mavx2/-mfma/-pthread，与模块 PCM
-# 配置冲突且会改整层浮点收缩 → rgl/physics_jolt_bridge.cpp 隔离）。
+# 配置冲突且会改整层浮点收缩 → kdx/physics_jolt_bridge.cpp 隔离）。
 C_ABI_BRIDGE_HEADERS = {"basisu_bridge.h", "physics_jolt_bridge.h"}
 
-# ─── GMF 的 STL 白名单（AGENTS.md"优先使用 rlstd"）─────────────────────────────
-# STL 头只许三个例外，其余一律走 import rlstd（缺名补入 rlstd.cppm）；第三方头不受此限
+# ─── GMF 的 STL 白名单（AGENTS.md"优先使用 kdxstd"）─────────────────────────────
+# STL 头只许三个例外，其余一律走 import kdxstd（缺名补入 kdxstd.cppm）；第三方头不受此限
 STL_HEADERS = {
     "algorithm", "any", "array", "atomic", "bit", "bitset", "charconv",
     "chrono", "compare", "complex", "concepts", "condition_variable",
@@ -239,7 +239,7 @@ FORBIDDEN_VULKAN_MSG = ("旧式 Vulkan API，已被现代替代（descriptor hea
 #  · `vkCmdTraceRaysKHR` 要求一条绑在 `VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR` 上的 `VkPipeline`，
 #    而 `VkRayTracingPipelineCreateInfoKHR::layout` 是**必填**的 `VkPipelineLayout`；
 #  · TLAS 进 RT 管线只有经典 `VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR`（载荷是**句柄数组**）
-#    这一条已验证通路；descriptor heap + RT pipeline 的组合无文档、无先例（→ rgl/rt_gt.cppm
+#    这一条已验证通路；descriptor heap + RT pipeline 的组合无文档、无先例（→ kdx/rt_gt.cppm
 #    头注释"决策 1"记着为什么不押它）。
 # ⟹ 名单照原样生效 = 宣布"本项目不做 RT"。所以这里**收窄名单的射程**，而不是给某个文件开豁免：
 #
@@ -286,7 +286,7 @@ RT_BOUND_TOKENS = frozenset({
 # 拦的是"绕过 RAII 自己管资源"，不是"在别的文件里做 RAII"。最容易被误伤的形态是业务文件
 # 里一个局部 ScopeBuffer（析构里 vkDestroyBuffer）：那恰恰做对了，此时处置是扩名单（并在
 # commit 里说明它管什么资源、为什么不能住进 VmaBuffer.cppm），不是删规则或登记基线额度。
-VAM_WRAPPER_FILES = frozenset({"rgl/gfx/VmaBuffer.cppm", "rgl/vam_impl.cpp"})
+VAM_WRAPPER_FILES = frozenset({"kdx/gfx/VmaBuffer.cppm", "kdx/vam_impl.cpp"})
 
 # 只列**生命周期**函数：拿资源、释放资源、映射/绑定资源。不列 vmaFlushAllocation /
 # vmaCalculateStatistics / vmaBuildStatsString 这类查询与刷新函数——它们命中 40+ 文件，
@@ -310,10 +310,10 @@ RAW_VULKAN_BASELINE_COMMENT = (
     "按文件记）。这些是存量，只准降不准升：新增一条 = 有人绕开 RAII 直接管 VkBuffer/VkDeviceMemory，"
     "代价是生命周期错误编译器一个字都不报。处置是把调用点改成 VmaBuffer / vk::raii::*，"
     f"清完一批后用 `{RAW_VULKAN_UPDATE_CMD}` 收账。"
-    "豁免名单 VAM_WRAPPER_FILES 与判据参数 → tools/checks/config.py；提示 → skill rgl-vulkan。")
+    "豁免名单 VAM_WRAPPER_FILES 与判据参数 → tools/checks/config.py；提示 → skill kdx-vulkan。")
 
-# C++ 头仅 Vulkan 包装层可 include（其余走 import rlvk；vulkan.h/vulkan_core.h 仍允许）
-VULKAN_HPP_INCLUDE_FILES = {"rgl/gfx/rlvk.cppm"}
+# C++ 头仅 Vulkan 包装层可 include（其余走 import kdxvk；vulkan.h/vulkan_core.h 仍允许）
+VULKAN_HPP_INCLUDE_FILES = {"kdx/gfx/kdxvk.cppm"}
 
 # AGENTS.md 文档指针反查（rules_text.agents_doc_index_checks，§1.6）：
 # ⚠ 原 `AGENTS_INDEX_EXEMPT_DIRS`（正查的索引豁免目录）已随正查一起退役（2026-10-15，
@@ -340,7 +340,7 @@ JUDGMENTS_TABLE_GLOBS = ("judgments_table*.cpp", "data/judgments*.lua")
 
 # 文档指针有效性（rules_text.doc_pointer_checks，§1.7）：
 # 扫描面 = 下列目录（按后缀白名单）+ 下列散文件；排除目录 = 生成物 / 依赖 / 日志 / 离线文献。
-DOC_POINTER_DIRS = ("docs", "rgl", "tests", "tools", "cmake", "configs", "qa",
+DOC_POINTER_DIRS = ("docs", "kdx", "tests", "tools", "cmake", "configs", "qa",
                     "third_party", "script_spike", ".opencode", "just")
 DOC_POINTER_FILES = ("AGENTS.md", "Justfile")
 DOC_POINTER_SUFFIXES = frozenset({
@@ -356,13 +356,13 @@ DOC_POINTER_SUFFIXES = frozenset({
 DOC_POINTER_EXCLUDE_DIRS = ("tools/checks/", ".opencode/node_modules/", "qa/log/",
                             "docs/参考资料/", "docs/archive/", "third_party/")
 # 路径形如 `<root>/…` 的引用（rules_text 用它拼正则）——只认仓库根起的项目目录
-DOC_POINTER_REF_ROOTS = ("docs", "tools", "tests", "rgl", "qa", "cmake", "configs",
+DOC_POINTER_REF_ROOTS = ("docs", "tools", "tests", "kdx", "qa", "cmake", "configs",
                          "third_party", "script_spike", ".opencode", "just")
 # ─── 反引号内的项目路径 / 命令名（rules_text.doc_pointer_checks 判定 ③④，债-111）────
 # 判据形态与**排除形态**的理由 → docs/风格检查规则.md §1.7（本文只放参数，不抄判据）。
 # 斜杠路径允许的首段 = 指针可能指向的仓库顶层目录。刻意**不含** build/ 与 vcpkg 安装树：
 # 构建产物随机器与构建状态变化，拿它判存在性 = 造一条"换台机器就红"的假判据。
-DOC_POINTER_PATH_ROOTS = DOC_POINTER_REF_ROOTS + ("rlstd", "logger", "assets")
+DOC_POINTER_PATH_ROOTS = DOC_POINTER_REF_ROOTS + ("kdxstd", "logger", "assets")
 # 斜杠路径的"无扩展名文件指针"补全表：`tests/test_scene_config` 指的就是
 # tests/test_scene_config.cppm，只按字面判存在性会误报。
 DOC_POINTER_PATH_EXTS = (".cppm", ".cpp", ".h", ".hpp", ".md", ".py", ".lua",
@@ -397,7 +397,7 @@ DOC_POINTER_MOVED_KEY = "moved"
 # （devcoredump blob、一次性判据脚本）。存量只准降：新增一条即红。
 # 证据产物的持久盘约定（「给出路」的那一半，规则文案也指向它）：
 #   · 小文本 / 读数表 → **进仓库**（就地写进任务文档或台账）；
-#   · 大产物 / 图片 / 日志 → `~/program/rgl-artifacts/<日期>_<主题>/`，文档里写**相对主题名**
+#   · 大产物 / 图片 / 日志 → `~/program/kdx-artifacts/<日期>_<主题>/`，文档里写**相对主题名**
 #     而不是绝对路径（绝对路径绑的是这台机器）。
 DOC_POINTER_TMP_KEY = "tmp"
 DOC_POINTER_UPDATE_CMD = "python3 tools/checks/main.py --update-doc-pointer-baseline"
@@ -442,7 +442,7 @@ RETIRED_DOC_NAMES = {
 # `docs/phase15_plan.md` 的表格）在全仓零警告下留着。它今天会被 `patch_lua` 的「键命中 0 次」
 # 拦下（响声会响），但抄它的人已经拿到一条错配方。
 RETIRED_CONFIG_KEYS = ("llm_debug", "llm_shot", "dump_gbuf")
-# 判定 ② 的「行首就是命令」前缀（围栏外）。刻意不含 `rgl` / `cat` / `grep` 这类首词——它们
+# 判定 ② 的「行首就是命令」前缀（围栏外）。刻意不含 `kdx` / `cat` / `grep` 这类首词——它们
 # 大量出现在散文与实测记录里（「cat configs/runtime.lua 里还有 llm_shot×3」），加进来就是误报面。
 RETIRED_KEY_CMD_PREFIXES = ("just", "python", "python3", "./", "build/", "cmake")
 # 判定 ③ 的「正在解释这次删除」豁免词：同一行含任一即放过。收账文字**必须能原样写出被删的键**
@@ -475,28 +475,28 @@ MODERN_BANNED = [
     (r"\benum\s+(?!class)\w+", "用 enum class，不用裸 enum"),
     (r"\bmalloc\s*\(", "禁 malloc——走 RAII / VmaBuffer"),
     (r"(?<![\w.>])\bfree\s*\(", "禁 free——走 RAII / VmaBuffer"),
-    (r"\bprintf\s*\(|\bputs\s*\(", "走 rllogger，不用 printf/puts"),
-    (r"\bstd::cout\b", "走 rllogger，不用 std::cout"),
+    (r"\bprintf\s*\(|\bputs\s*\(", "走 kdxlogger，不用 printf/puts"),
+    (r"\bstd::cout\b", "走 kdxlogger，不用 std::cout"),
 ]
 
 # new/delete 表达式豁免（= delete 特殊成员删除不命中；名单 = 分配器/C API 包装）
 # wx 控件/定时器由父控件或 wxApp 接管生命周期（框架所有权语义，不是 RAII 漏网）；
 # 逐个包 unique_ptr 反而会双重释放。同一理由适用于 wxApp::SetInstance。
-NEW_DELETE_EXEMPT = {"rgl/gfx/VmaBuffer.cppm", "rgl/app/main_wx.cppm"}
+NEW_DELETE_EXEMPT = {"kdx/gfx/VmaBuffer.cppm", "kdx/app/main_wx.cppm"}
 
 # using namespace 豁免（仅入口模块合法；见 AGENTS.md 入口约定）
-USING_NAMESPACE_EXEMPT = {"rgl/app/main_impl.cppm"}
+USING_NAMESPACE_EXEMPT = {"kdx/app/main_impl.cppm"}
 
-# export namespace 豁免（rlvk 的 vk re-export 字典；且 rlvk 在 EXCLUDE_FILES）
-EXPORT_NAMESPACE_EXEMPT = {"rgl/gfx/rlvk.cppm"}
+# export namespace 豁免（kdxvk 的 vk re-export 字典；且 kdxvk 在 EXCLUDE_FILES）
+EXPORT_NAMESPACE_EXEMPT = {"kdx/gfx/kdxvk.cppm"}
 
 # ─── 反射三方对账（债-12；规则 = rules_reflection.reflection_contract_checks）────
 # 对账面、与 reflection_check SHA1 护栏的分工、不覆盖面 → **rules_reflection.py 模块
 # docstring**（本文档不抄判据，抄一次漂一次）。本节只放参数。
 
-# 管线配对清单的**唯一真相源**：`rgl_reflect_slang(<slang> <schema> <module>)` 六条。
+# 管线配对清单的**唯一真相源**：`kdx_reflect_slang(<slang> <schema> <module>)` 六条。
 # 刻意不在本文件抄「哪条管线配哪个 schema」——抄名单反模式（AGENTS 明文），改名即静默漏检。
-REFLECTION_PIPELINE_CMAKE = "cmake/RglReflection.cmake"
+REFLECTION_PIPELINE_CMAKE = "cmake/KdxReflection.cmake"
 
 # scalar block layout 的字段字节表（**slang 侧类型名**为键）。口径与
 # tools/schema_loader.cppm::vertexAttrSize 一致：vec3 = 12B、零 padding。
@@ -536,7 +536,7 @@ REFLECTION_SHAPE_TO_SLANG_TYPES = {
 # meshlet_cull_schema.lua 的 constants 已由 rules_text.meshlet_spec_checks 覆盖，且它还多
 # 两条**关系**对账（3×kTaskTris ≤ kMeshletMaxOutputVertices、numthreads ≤ 设备下限）。
 # 同一处漂移报两遍只会训练人忽略警告 ⟹ 本面对它整份让位，不是漏了它。
-REFLECTION_CONSTANTS_SHADER_EXEMPT = ("rgl/shaders/meshlet_cull_schema.lua",)
+REFLECTION_CONSTANTS_SHADER_EXEMPT = ("kdx/shaders/meshlet_cull_schema.lua",)
 
 # ─── ECS 规范护栏（债-14；规则 = rules_ecs.ecs_*_checks，判据全景 → docs/风格检查规则.md §9）──
 # 五条规范里静态可判的片段与**不可判**的裁决全部写在 rules_ecs.py 模块 docstring
@@ -549,8 +549,8 @@ REFLECTION_CONSTANTS_SHADER_EXEMPT = ("rgl/shaders/meshlet_cull_schema.lua",)
 #  · scene_context.cppm = 渲染场景契约（Transform / MeshRef / Bounds / …）
 #  · physics_types.cppm = 刚体组件 RigidBody（2026-11-20 物理模块化第 1 段搬过去；它零 entt
 #    依赖，而 scene_context 不该再 import 物理 —— 不把它加进扫描面，R-EC1 就对 RigidBody 失明）
-ECS_COMPONENT_MODULES = ("rgl/base/scene_context.cppm", "rgl/base/physics_types.cppm",
-                         "rgl/base/physics_scene_types.cppm")
+ECS_COMPONENT_MODULES = ("kdx/base/scene_context.cppm", "kdx/base/physics_types.cppm",
+                         "kdx/base/physics_scene_types.cppm")
 
 # 规范 2 括号里的拍板：显式 system 列表，不用 entt::scheduler（process 调度器执行顺序
 # 无保证，ecs_compliance_review 处置记录 2026-08-24）。名单为空 = 规则被掏空 ⟹ error。
@@ -563,22 +563,22 @@ ECS_GLOBAL_BASELINE_FILE = "tools/checks/ecs_global_baseline.json"
 
 ECS_GLOBAL_UPDATE_CMD = "python3 tools/checks/main.py --update-ecs-global-baseline"
 ECS_GLOBAL_BASELINE_COMMENT = (
-    "ECS 全局可变状态棘轮基线（§9 R-EC4：rgl/*.cppm 列 0 的 namespace 作用域可变变量条数，"
+    "ECS 全局可变状态棘轮基线（§9 R-EC4：kdx/*.cppm 列 0 的 namespace 作用域可变变量条数，"
     "按文件记）。存量 = profiler 帧累加器（非场景状态）。只准降不准升：新增一条 = 有人"
     "在拿全局变量携带状态，处置是搬进 registry context/函数参数/类成员，不是来这里登记额度。"
     f"确实清掉一批后用 `{ECS_GLOBAL_UPDATE_CMD}` 收账。判据与盲区 → docs/风格检查规则.md §9。")
 
 # ─── RPC 能力单源对账（债-125 的账在此收；规则 = rules_rpc.rpc_schema_checks，§10）──
-# 唯一真相源 = rgl/rpc_schema.lua，两份生成物同一次 just reflect 产出（.cppm 给 C++、
+# 唯一真相源 = kdx/rpc_schema.lua，两份生成物同一次 just reflect 产出（.cppm 给 C++、
 # .json 给非 C++ 客户端）。构建期的 SHA1 守卫只哈希**输入**，产物被手改 / 只重生成一份它
 # 看不见 ⟹ 面 1 三方逐条对账；面 2 拦"绕过 schema 在代码里写路由/字段事实"；面 3 拦
 # "生成物里的字段常量没人读"（= schema 静默变装饰）。判据与盲区 → rules_rpc.py 模块
 # docstring 与 docs/风格检查规则.md §10（本文件不抄判据）。
-RPC_SCHEMA_FILE = "rgl/rpc_schema.lua"
-RPC_SCHEMA_CPPM = "rgl/generated/rpc_schema_generated.cppm"
-RPC_SCHEMA_JSON = "rgl/generated/rpc_schema.json"
+RPC_SCHEMA_FILE = "kdx/rpc_schema.lua"
+RPC_SCHEMA_CPPM = "kdx/generated/rpc_schema_generated.cppm"
+RPC_SCHEMA_JSON = "kdx/generated/rpc_schema.json"
 # 批 3：人工可读协议参考（第三条 render、同一份输入；模板 tools/templates/rpc_schema_md.inja）。
-RPC_SCHEMA_MD = "rgl/generated/rpc_schema.md"
+RPC_SCHEMA_MD = "kdx/generated/rpc_schema.md"
 # 响应字段 kind 词表（批 3）。这是**文档口径**的词表，不是运行期校验的档位（请求侧的
 # RpcFieldKind 才是那份）——两边刻意不共用：响应没有运行期判据本体，词表只保证 md 参考
 # 里的类型写法统一。加一档必须同时给 rpc_schema_md.inja 的渲染口径，别只扩这里。
@@ -587,15 +587,15 @@ RPC_RESPONSE_KINDS = ("boolean", "uint32", "number", "string", "vec3",
 # 消费文件必须真的 import 生成模块：找不到这一行 = 分发/注册不再查表 = 这条面已经瞎了，
 # 而"零警告"会被读成"单源还在"（失效必须出声）。改名/搬文件同理。
 # 批 2 起含 debug_rpc_shape（形状校验 = 生成表的新消费点）。
-RPC_SCHEMA_CONSUMER_FILES = ("rgl/frame/debug_rpc_exec_impl.cppm",
-                             "rgl/base/debug_rpc_payload.cppm", "rgl/base/debug_rpc_shape.cppm",
-                             "rgl/base/debug_rpc_burst.cppm")
+RPC_SCHEMA_CONSUMER_FILES = ("kdx/frame/debug_rpc_exec_impl.cppm",
+                             "kdx/base/debug_rpc_payload.cppm", "kdx/base/debug_rpc_shape.cppm",
+                             "kdx/base/debug_rpc_burst.cppm")
 # 判据 = **语句形态**（行首 import），不是"文件里出现过这串字"：实测把 import 注释掉
 # （`// import rpc_schema_generated;`）时子串仍在 ⟹ 规则全绿，而消费点已经没了（注入 5e 抓到）。
 RPC_SCHEMA_IMPORT_MODULE = "rpc_schema_generated"
 # 面 2/3 的扫描面 = 引擎模块树，生成物目录除外（生成物里当然写着路径字面量）。
 # 🔴 复用样式规则的"生成物不参与源码规则"那一条口径，不再抄一份"什么算生成物"。
-RPC_SCHEMA_SCAN_DIRS = ("rgl",)
+RPC_SCHEMA_SCAN_DIRS = ("kdx",)
 RPC_SCHEMA_SCAN_EXCLUDE_DIRS = EXCLUDE_SUBDIRS
 RPC_SCHEMA_SCAN_SUFFIXES = (".cppm",)
 # ── 面 7（能力观测批 4）：`/decorate` 的 refusedAt 词表三方对账 + 特征表吃生成常量 ──
@@ -603,7 +603,7 @@ RPC_SCHEMA_SCAN_SUFFIXES = (".cppm",)
 # refusedAt note 里的「固定词表：a | b | c」一句；kRefusedVocabulary 数组是运行期消费的那份。
 # 三方任一处加档而其余没跟上 = 本面红；「加一档没有生产者」由单测的词表覆盖用例红兜
 # （tests/test_debug_rpc_decorate.cppm），两侧合起来才封死「装饰性枚举值」这个形态。
-RPC_DECORATE_MODULE = "rgl/frame/debug_rpc_decorate.cppm"
+RPC_DECORATE_MODULE = "kdx/frame/debug_rpc_decorate.cppm"
 RPC_DECORATE_ENDPOINT_ID = "decorate"
 RPC_REFUSED_CONST_RX = r'(kRefused[A-Za-z]+)\s*=\s*"([a-z][a-z-]*)"'
 RPC_REFUSED_VOCAB_ARRAY_RX = r"kRefusedVocabulary[^=]*=\s*\{([^}]*)\}"
@@ -645,27 +645,27 @@ RPC_SCHEMA_ROUTE_RE = (
 # 主接口搬进**接口分区** `render_graph:model` ⟹ 本指针跟着搬（不是放宽：判据强度一字未改，
 # 下次再搬走/枚举漂了照红；五枚枚举现在**只**在 :model 里，所以钉一份就够，钉两份反而会让
 # 「同一名抄两处」从红变成对账两次）。
-RG_ENUM_VOCAB_SOURCE_FILE = "rgl/scene/render_graph_model.cppm"
-RG_ENUM_VOCAB_TABLE_FILE = "rgl/scene/render_graph_config_impl.cppm"
+RG_ENUM_VOCAB_SOURCE_FILE = "kdx/scene/render_graph_model.cppm"
+RG_ENUM_VOCAB_TABLE_FILE = "kdx/scene/render_graph_config_impl.cppm"
 RG_ENUM_VOCAB_ENUMS = ("RgAttachmentKind", "RgUsage", "RgLoadOp", "RgStoreOp", "RgPassKind")
 
 # ─── 生成物聚合初始化必须写指定初始化器（债-118；规则 = rules_text.generated_init_checks，§12）──
 # 🔴 **类型名单不在本文件抄**（抄名单反模式，AGENTS 明文；且本条的名单有 34 个、随反射管线长）：
 # 真相源 = `GENERATED_TRUTH_DIR` 下生成物里的 `export struct` 声明本身，规则每次跑现读。
 # 目录常量在此，是为了「目录改名/搬走 ⟹ 规则必须红」而不是静默扫空。
-GENERATED_TRUTH_DIR = "rgl/generated"
+GENERATED_TRUTH_DIR = "kdx/generated"
 # 名单解析式（顺带取到 `{` 的位置——字段声明序要从体里读，打进 ERROR 让人不用翻生成物）。
 GENERATED_STRUCT_RE = r"export struct\s+(\w+)\s*\{"
 # 扫描面：真相源目录**之外**的这两棵树（`tools/` 不在内 = 生成器模板字符串里就写着
 # `export struct RgComputeBinding {`，`strip_comments` 不剥字符串字面量 ⟹ 必然误报）。
-GENERATED_INIT_SCAN_DIRS = ("rgl", "tests")
+GENERATED_INIT_SCAN_DIRS = ("kdx", "tests")
 
 # 存量棘轮基线（机制先例 = §9 R-EC4 / §1.7；只准降不准升）。新增一条位置初始化的处置是
 # 改成 `.字段 =`，**不是**来这里登记额度。
 GENERATED_INIT_BASELINE_FILE = "tools/checks/generated_init_baseline.json"
 GENERATED_INIT_UPDATE_CMD = "python3 tools/checks/main.py --update-generated-init-baseline"
 GENERATED_INIT_BASELINE_COMMENT = (
-    "生成物聚合初始化棘轮基线（§12：扫描面里对 `rgl/generated/` 的 `export struct` 类型"
+    "生成物聚合初始化棘轮基线（§12：扫描面里对 `kdx/generated/` 的 `export struct` 类型"
     "（含其 `using` 别名）做**位置**聚合初始化的条数，按文件记）。存量 = 早期迁移留下的调用点。"
     "只准降不准升：新增一条 = 有人把调用点写回位置初始化，shader 改字段名/同类型换序都不红"
     "（§7.14 实测），处置是改成 `.字段 =`，不是来这里登记额度。"
@@ -705,7 +705,7 @@ IMGQA_SELFTEST_DECL_COUNT_RE = r"(\d+)\s*条[\s\S]{0,24}?(?:testXxx 声明|测�
 # 🔴 名单不在本文件抄（抄名单反模式，AGENTS 明文）：抄一份「哪些是谓词」正是本规则要防的副本。
 # 反面教材 = `OffGraphSchedule::isSchedulable`：接口 + 实现 + 十几条单测都在，生产侧零调用者
 # ⟹「有查询面」被读成「已收口」。裁决句 → git:docs/archive/配置正交性_plan.md §5.2。
-GRAPH_FACT_PREDICATE_SOURCE_FILE = "rgl/scene/render_graph.cppm"
+GRAPH_FACT_PREDICATE_SOURCE_FILE = "kdx/scene/render_graph.cppm"
 # 声明式（跨行）：`export <返回类型> graph<大写>(`。返回类型段不许吃 `;{}` ⟹ 防跨语句过匹配。
 GRAPH_FACT_PREDICATE_RE = r"^export\s+[^;{}]*?\b(graph[A-Z]\w*)\s*\("
 # 提供方自己的文件不算问者（接口声明、impl 分区、:facts 分区的定义都在里面）。
@@ -721,7 +721,7 @@ GRAPH_FACT_PROVIDER_FILES = ("render_graph.cppm", "render_graph_impl.cppm", "ren
 # `applyFeaturePlan` 这条特性图编辑的唯一来路（长程计划 §2 不变量 1）。
 # 🔴 **没有基线文件、没有登记额度**：allowlist 是「在案例外」名单（每条必须写理由），不是额度。
 #   新增未登记的名字 / 登记却不写理由 / 名单里的名字在扫描面里消失却没缩表 —— 三种都是 ERROR。
-PRODUCTION_DECORATOR_SCAN_DIRS = ("rgl",)  # 全部 .cppm（排除 generated/），口径同 fs.rgl_cppm_files
+PRODUCTION_DECORATOR_SCAN_DIRS = ("kdx",)  # 全部 .cppm（排除 generated/），口径同 fs.kdx_cppm_files
 # 函数定义 = 行首「返回类型 decorate<大写>…Pass(」。🔴 字符类里只放**字面空格**不放 `\s`：
 # 放了就能跨过 `;` 后的换行，把「上一语句末尾 + 下一行调用点」粘成假定义。
 # ⚠ 同一个式子也吃得到主接口里的 `export bool decorateXxxPass(…);` **声明**：本规则按**名字**对账
@@ -741,7 +741,7 @@ PRODUCTION_DECORATOR_ALLOWLIST: dict[str, str] = {}
 # ② 表里的词全仓没人用 = 表漂了 → 点名。外加"护栏自己失效必须出声"（表读不到 / 小节改名 /
 # 解析出 0 条 / 处置写错 / 扫描面起不来 / 基线不可用 → error）。对话语域本身写不出断言，
 # 那条住全局 `~/.config/opencode/AGENTS.md`（注释，不是防线，本规则不假装它是）。
-JARGON_GLOSSARY_FILE = ".opencode/skills/rgl-glossary/SKILL.md"
+JARGON_GLOSSARY_FILE = ".opencode/skills/kdx-glossary/SKILL.md"
 # 🔴 术语名单与"哪些词该换掉"**都不在这里抄一份**——抄一份就得再写一条规则去对账两份副本，
 # 而那正是本项目反复红过的「抄名单」形态。唯一真相源 = 对照表的 markdown 表格本身：
 # 第一列 = 术语（` / ` 分隔同义写法），第三列 = 处置（下面三个标记之一）。config 只拿判据参数。
@@ -751,7 +751,7 @@ JARGON_DISPOSITION_KEEP = "保留"      # → 不棘轮，但仍受死词检查�
 JARGON_DISPOSITION_AMBIGUOUS = "两义"  # → 一词指两件事，同 保留；表里必须写清是哪两件
 JARGON_DISPOSITIONS = (JARGON_DISPOSITION_REPLACE, JARGON_DISPOSITION_KEEP,
                        JARGON_DISPOSITION_AMBIGUOUS)
-# 棘轮扫描面 = **驱动对话文体的那一层**（AGENTS + skills + docs），不含 rgl/ 与 tools/ 源码注释：
+# 棘轮扫描面 = **驱动对话文体的那一层**（AGENTS + skills + docs），不含 kdx/ 与 tools/ 源码注释：
 # 那边 判据 1713 / 门 1438 次，一次性清洗是纯 churn，且注释里的用法有局部上下文、读得懂。
 JARGON_SCAN_FILES = ("AGENTS.md",)
 JARGON_SCAN_DIRS = ("docs", ".opencode/skills")
@@ -765,7 +765,7 @@ JARGON_BASELINE_COMMENT = (
     "对话黑话棘轮基线（§16：对照表里处置为「换掉」的词在 AGENTS / docs / skills 的出现次数，"
     "按 文件×词 记）。这些是**存量**，只准降不准升：新增一条 = 有人用隐喻省掉了一句白话，"
     "而这句话的成本改由下一个读它的人付。处置是改写，不是来这里登记额度；确实清掉一批后用 "
-    "`python3 tools/checks/main.py --update-jargon-baseline` 收账。白话写法 → skill rgl-glossary。")
+    "`python3 tools/checks/main.py --update-jargon-baseline` 收账。白话写法 → skill kdx-glossary。")
 
 # ─── 每帧渲染输入的热重载覆盖性（债-175；判定 = rules_text.hot_reload_coverage_checks）─────
 # 真实失效形态：新加一枚影响画面的旋钮，却把它放在**改一次要重开一次进程**的位置上。
@@ -773,18 +773,18 @@ JARGON_BASELINE_COMMENT = (
 # 从 35 秒变成 8.1 分钟（tools/cfgscan.py 的 docstring 记着这次测量）。慢到没人扫 = 旋钮白加。
 # 口径只取**机器可判**的那一半：每帧渲染路径读到的 SceneEnv 字段，必须要么出现在 scene.lua
 # 的热重载回调里，要么在基线里写明"为什么只准装载期生效"。
-HOT_RELOAD_WIRING_FILE = "rgl/app/main_wiring.cppm"     # 白名单本体 = wireHotReload 的 scene.lua 回调
+HOT_RELOAD_WIRING_FILE = "kdx/app/main_wiring.cppm"     # 白名单本体 = wireHotReload 的 scene.lua 回调
 HOT_RELOAD_WATCH_KEY = 'watch(sourceDir / "scene.lua"'  # 回调体的定位锚（截到下一个 watch）
 # 每帧填 scene data 的地方 = 射程来源。**名单而不是单文件**（2026-11-07 拆区）：scene data 尾区
 # 填充七枚从 render_list:impl 搬进兄弟分区 render_list:scene_tail，只数 :impl 会让那七枚读的
 # SceneEnv 字段静默掉出射程（表现 = 基线反过来报「已不在每帧渲染输入里」，诱导人去
 # `--update-hot-reload-baseline` 收账 = 把护栏的覆盖面削掉）。正确反应是把搬去的文件补进这里。
-HOT_RELOAD_FRAME_FILES = ("rgl/scene/render_list_impl.cppm",
-                          "rgl/scene/render_list_scene_tail.cppm")
+HOT_RELOAD_FRAME_FILES = ("kdx/scene/render_list_impl.cppm",
+                          "kdx/scene/render_list_scene_tail.cppm")
 # S5 参数面：scene.lua 回调里 hot 参数经 scene_param_mirror 的唯一映射写入（不是直接
 # `env.x =`）。护栏必须认出这条路径，否则「接了却被报没接」会诱导人去基线登记假理由。
-HOT_RELOAD_PARAM_MIRROR_FILE = "rgl/base/scene_param_mirror.cppm"
-HOT_RELOAD_CTX_FILE = "rgl/base/scene_context.cppm"       # SceneEnv 字段声明 = 抽取结果的自检表
+HOT_RELOAD_PARAM_MIRROR_FILE = "kdx/base/scene_param_mirror.cppm"
+HOT_RELOAD_CTX_FILE = "kdx/base/scene_context.cppm"       # SceneEnv 字段声明 = 抽取结果的自检表
 HOT_RELOAD_CTX_STRUCT = "export struct SceneEnv {"
 HOT_RELOAD_BASELINE_FILE = "tools/checks/hot_reload_baseline.json"
 HOT_RELOAD_UPDATE_CMD = "python3 tools/checks/main.py --update-hot-reload-baseline"
@@ -796,7 +796,7 @@ HOT_RELOAD_BASELINE_COMMENT = (
     f"`{HOT_RELOAD_UPDATE_CMD}`（它会拒绝空理由）。")
 
 # ─── 墙钟读取允许名单（确定性 T0；判定 = rules_text.wallclock_checks）────────────
-# 把「谁在读墙钟」从注释变成机器可枚举的清单：rgl/ 下 .cppm 剥注释后的代码命中
+# 把「谁在读墙钟」从注释变成机器可枚举的清单：kdx/ 下 .cppm 剥注释后的代码命中
 # WALLCLOCK_TOKENS、且文件不在 WALLCLOCK_ALLOWED_FILES 里 = error。
 # 🔴 这是**允许名单，不是基线额度**：名单外新增一处就红；名单内的存量不按条数放行。
 WALLCLOCK_TOKENS = ("SDL_GetTicks", "SDL_GetTicksNS", "steady_clock",
@@ -807,26 +807,26 @@ WALLCLOCK_MSG = (
     "FrameTime，墙钟只在 ecs_impl 单点采样；合法读者（帧统计 / profiler / IO 命名 / "
     "UI 节流 / GPU timestamp 校准等）见 docs/风格检查规则.md §20，登记前先确认它不进模拟状态")
 WALLCLOCK_ALLOWED_FILES = {
-    "rgl/frame/ecs_impl.cppm": "帧循环唯一采样点（循环前基准 + 每帧 advanceFrame 入参）；T0 单一时间入口",
-    "rgl/frame/ecs_frame_diag.cppm": "FrameStatsTracker 帧尾时刻（SDL_GetTicksNS），只进帧时长统计",
-    "rgl/game/editor/editor_imgui_impl.cppm": "ImGui 宿主帧间隔维护（外部 surface 路径），只服务 UI，不进画面/模拟决策",
-    "rgl/frame/capture_sink_impl.cppm": "system_clock 只用于截图落盘文件名去重（IO 命名）",
-    "rgl/frame/shader_hot_reload_impl.cppm": "steady_clock 只做临时目录唯一后缀（文件名防碰撞）",
-    "rgl/base/profiler.cppm": "profile zone 的时间单位是 steady_clock ns（观测通道的类型注释）",
-    "rgl/base/profiler_impl.cppm": "CPU zone 计时 + dump 文件命名（观测/IO，不进模拟）",
-    "rgl/base/blackbox.cppm": "黑匣子事件时间戳的单位/格式契约（观测通道）",
-    "rgl/base/blackbox_impl.cppm": "黑匣子事件时间戳采样（诊断旁路，不进画面）",
-    "rgl/base/timing_util.cppm": "单调时钟 ns 基元（VK_EXT_calibrated_timestamps 的 mono 域换算）",
-    "rgl/gfx/fsr_upscaler_impl.cppm": "FSR vendor 要求的 frameTimeDelta 标量（帧间墙钟，进画面参数；确定性档另案）",
-    "rgl/gfx/gpu_profiler.cppm": "GPU timestamp ↔ steady 域的仿射换算（观测通道）",
-    "rgl/gfx/gpu_profiler_impl.cppm": "双读 steady_clock 夹取 GPU 读回时刻求偏移（观测通道）",
-    "rgl/gfx/shader.cppm": "shader 编译耗时日志（诊断旁路）",
-    "rgl/scene/texture_pool.cppm": "纹理解码耗时日志（诊断旁路）",
-    "rgl/scene/render_graph_editor_service_impl.cppm": "RgEdit trial 的 CPU 耗时统计（trialNs，只进性能读数，不进画面/模拟决策）",
+    "kdx/frame/ecs_impl.cppm": "帧循环唯一采样点（循环前基准 + 每帧 advanceFrame 入参）；T0 单一时间入口",
+    "kdx/frame/ecs_frame_diag.cppm": "FrameStatsTracker 帧尾时刻（SDL_GetTicksNS），只进帧时长统计",
+    "kdx/game/editor/editor_imgui_impl.cppm": "ImGui 宿主帧间隔维护（外部 surface 路径），只服务 UI，不进画面/模拟决策",
+    "kdx/frame/capture_sink_impl.cppm": "system_clock 只用于截图落盘文件名去重（IO 命名）",
+    "kdx/frame/shader_hot_reload_impl.cppm": "steady_clock 只做临时目录唯一后缀（文件名防碰撞）",
+    "kdx/base/profiler.cppm": "profile zone 的时间单位是 steady_clock ns（观测通道的类型注释）",
+    "kdx/base/profiler_impl.cppm": "CPU zone 计时 + dump 文件命名（观测/IO，不进模拟）",
+    "kdx/base/blackbox.cppm": "黑匣子事件时间戳的单位/格式契约（观测通道）",
+    "kdx/base/blackbox_impl.cppm": "黑匣子事件时间戳采样（诊断旁路，不进画面）",
+    "kdx/base/timing_util.cppm": "单调时钟 ns 基元（VK_EXT_calibrated_timestamps 的 mono 域换算）",
+    "kdx/gfx/fsr_upscaler_impl.cppm": "FSR vendor 要求的 frameTimeDelta 标量（帧间墙钟，进画面参数；确定性档另案）",
+    "kdx/gfx/gpu_profiler.cppm": "GPU timestamp ↔ steady 域的仿射换算（观测通道）",
+    "kdx/gfx/gpu_profiler_impl.cppm": "双读 steady_clock 夹取 GPU 读回时刻求偏移（观测通道）",
+    "kdx/gfx/shader.cppm": "shader 编译耗时日志（诊断旁路）",
+    "kdx/scene/texture_pool.cppm": "纹理解码耗时日志（诊断旁路）",
+    "kdx/scene/render_graph_editor_service_impl.cppm": "RgEdit trial 的 CPU 耗时统计（trialNs，只进性能读数，不进画面/模拟决策）",
 }
 
 # ─── 程序化图案：三因子必须透传 + 底色禁绝对颜色常量（规则 = rules_text.procedural_pattern_checks，§21）──
-# 图案本体只有一个文件，两条判据都吃它（skill rgl-procedural-texture §1 的 PBR 通道契约 → 机器判据）：
+# 图案本体只有一个文件，两条判据都吃它（skill kdx-procedural-texture §1 的 PBR 通道契约 → 机器判据）：
 # ① 每个 `struct XxxPattern : IPattern` 的 eval **函数体**必须引用材质给的三个因子。
 #    背景教训：Thatch 曾把粗糙度写死 0.85+0.15×噪声、metallic 写死 0，图案测试全绿，
 #    而图案等于拒绝了材质作者的值——图案只该决定空间结构，不该改写 PBR 因子。
@@ -834,7 +834,7 @@ WALLCLOCK_ALLOWED_FILES = {
 #    设计依据：合法的相对派生乘子至少有一个分量 ≥1（(1.03,1.00,0.95) 暖偏、(1.05,0.60,0.38)
 #    锈红移），纯几何常数 (0,0,1) 分量含 0 被下限排除。写死 (0.16,0.15,0.14) 这类数在红屋顶上
 #    会得到比红漆还亮的绿分量 = 斑点发灰发绿像动物皮斑（skill §1 第四条）。
-PROCEDURAL_PATTERNS_FILE = "rgl/shaders/procedural_patterns.slang"
+PROCEDURAL_PATTERNS_FILE = "kdx/shaders/procedural_patterns.slang"
 # ① eval 必须引用的因子名（逐个按标识符边界对函数体计数，不数形参声明行）。
 PROCEDURAL_PATTERN_FACTORS = ("baseColor", "roughness", "metallic")
 # ① 具名豁免：图案名 → 语义上确实不该用某个因子的理由。
@@ -853,7 +853,7 @@ PROCEDURAL_COLOR_WEIGHT_CALLS = ("dot",)
 # 「绝对 − 原点」的减法只允许发生在唯一换算模块 coordinate_rebase.cppm；其余文件必须经
 # toRelative / toRelativeDouble / originDelta 这些入口，不许自己拆 `Origin<Tag>.value` 再减。
 # 🔴 这是**允许名单，不是基线额度**：名单外新增一处就红；名单只有一格 = 唯一换算模块。
-COORDINATE_SUBTRACTION_ALLOWED_FILES = frozenset({"rgl/base/coordinate_rebase.cppm"})
+COORDINATE_SUBTRACTION_ALLOWED_FILES = frozenset({"kdx/base/coordinate_rebase.cppm"})
 COORDINATE_SUBTRACTION_DOC_ANCHOR = "docs/风格检查规则.md §22"
 COORDINATE_SUBTRACTION_MSG = (
     "原点减法只允许在 coordinate_rebase.cppm 里发生（债-219 刀C）——这里拆了 "

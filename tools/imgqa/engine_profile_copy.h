@@ -4,7 +4,7 @@
 
 #include "imgqa.h"
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /**
  * 交付配置模式的基底：把 `deliveryConfigDir` 里的 .lua/.json **连同子目录**
@@ -22,4 +22,4 @@ namespace RGL::imgqa {
  */
 void copyDeliveryConfig(const std::string& outDir, const ProfileOpts& o);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

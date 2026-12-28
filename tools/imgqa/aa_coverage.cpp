@@ -14,7 +14,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 double pxPerMeter(double d)
 {
@@ -308,4 +308,4 @@ int cmdAaCoverage(int warm, double feedback, bool baseSpace,
     return ok ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

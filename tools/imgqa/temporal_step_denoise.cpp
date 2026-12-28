@@ -18,7 +18,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 using namespace tmotion;  // 本族跨 TU 的类型 / 常量 / 算子（唯一出处 = temporal_motion.h）
 
 namespace tmotion {
@@ -109,4 +109,4 @@ int runDenoiseStepArms(const std::string& dir, const BistroCam& from, const Bist
 
 }  // namespace tmotion
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_FIELD_DIFF_METRIC_H
-#define RGL_IMGQA_FIELD_DIFF_METRIC_H
+#ifndef KDX_IMGQA_FIELD_DIFF_METRIC_H
+#define KDX_IMGQA_FIELD_DIFF_METRIC_H
 //
 // field_diff_metric.h — **两枚标量场配成对之后，「差」的连续量统计口径**（mean + p99）。
 //
@@ -39,7 +39,7 @@
 #include <cstddef>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 一组 |Δ| 样本的均值，**千分点**（‰）口径：`1000 · sumAbs / n`。
 /// `n == 0` → **0.0**（不是 NaN）：本层的契约是「没有样本就没有差」，而「分母是彩票」这件事
@@ -54,5 +54,5 @@ namespace RGL::imgqa {
 /// 材质场那边是「先算完 p99 再打印样本数」，顺序本来就不进判据。
 [[nodiscard]] double p99Abs(std::vector<double>& absDiffs);
 
-}  // namespace RGL::imgqa
-#endif  // RGL_IMGQA_FIELD_DIFF_METRIC_H
+}  // namespace Knodax::imgqa
+#endif  // KDX_IMGQA_FIELD_DIFF_METRIC_H

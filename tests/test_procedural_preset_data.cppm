@@ -7,11 +7,11 @@ module;
 #include <bit>
 
 /**
- * test_procedural_preset_data —— `rgl/procedural_preset_data` 的判据（**纯 CPU、零设备**，`just test` 就跑）
+ * test_procedural_preset_data —— `kdx/procedural_preset_data` 的判据（**纯 CPU、零设备**，`just test` 就跑）
  *
  * ## 本文件的存在理由：本刀的核心风险不是"装不上"，是"该炸的时候不炸"
  *
- * 预设参数从 C++ constexpr 搬进 `rgl/data/presets/procedural_presets.lua` 之后，"单一来源"这句话本身
+ * 预设参数从 C++ constexpr 搬进 `kdx/data/presets/procedural_presets.lua` 之后，"单一来源"这句话本身
  * 什么都不担保（AGENTS 项目哲学第 1 条：单一来源不承重，**访问路径必须消费那个来源**才承重）。
  * 真正承重的是两条**对称**的判据：
  *
@@ -63,11 +63,11 @@ module;
  */
 export module test_procedural_preset_data;
 
-import rlstd;
+import kdxstd;
 import procedural_preset_data;
 import procedural_presets;  // proceduralPresetOf（惰性装载那条判据的被测入口）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 内置档的枚数（数据档登记序；新增预设要同时改这里 = 一条绊线）。 */
@@ -116,20 +116,20 @@ return {
 )lua";
 
 /**
- * 内置数据档路径（**测试侧**）：rgl_tests 的 CWD 不是 `build/rgl/`，所以引擎那条
+ * 内置数据档路径（**测试侧**）：kdx_tests 的 CWD 不是 `build/kdx/`，所以引擎那条
  * CWD 相对路径在这里必然打不开 ⟹ 用编译期宏（源树绝对路径，定义在 tests/CMakeLists.txt，
- * 形态照 RGL_GATE_LINT_GOLDEN_DIR）**并在首次装载之前**把它送进装载器。
+ * 形态照 KDX_GATE_LINT_GOLDEN_DIR）**并在首次装载之前**把它送进装载器。
  *
  * 🔴 每个用到内置档的用例**第一行**都要调它（幂等）。忘记调的用例会在第一次装载时报
  * "数据档打不开（data/presets/procedural_presets.lua）"——红得清楚，不会假绿。
  * @return 源树绝对路径；宏没注入 = 直接 FAIL（构建配置漂了，不是"测试环境问题"）
  */
 std::string_view builtinDataPath() {
-#ifndef RGL_PROCEDURAL_PRESET_DATA
-	FAIL("RGL_PROCEDURAL_PRESET_DATA 编译期宏没传（应由 tests/CMakeLists.txt 指向源树 rgl/data/）"
-		"——引擎侧没有这个宏是**有意的**（它按 CWD 相对路径读），别去 rlbase 里加");
+#ifndef KDX_PROCEDURAL_PRESET_DATA
+	FAIL("KDX_PROCEDURAL_PRESET_DATA 编译期宏没传（应由 tests/CMakeLists.txt 指向源树 kdx/data/）"
+		"——引擎侧没有这个宏是**有意的**（它按 CWD 相对路径读），别去 kdxbase 里加");
 #else
-	setProceduralPresetDataPathForTest(RGL_PROCEDURAL_PRESET_DATA);
+	setProceduralPresetDataPathForTest(KDX_PROCEDURAL_PRESET_DATA);
 	return proceduralPresetDataPath();
 #endif
 }
@@ -141,7 +141,7 @@ std::string_view builtinDataPath() {
 class TempFile {
   public:
 	TempFile(std::string_view tag, std::string_view body)
-	: path_(std::filesystem::temp_directory_path() / ("rgl_preset_" + std::string(tag) + ".lua")) {
+	: path_(std::filesystem::temp_directory_path() / ("kdx_preset_" + std::string(tag) + ".lua")) {
 		std::ofstream out(path_);
 		out << body;
 	}
@@ -242,16 +242,16 @@ ProceduralPreset makeLegalOf(ProcShapeKind shape) {
 
 }  // namespace
 
-TEST_CASE("proc_preset_data：内置档路径在场且可打开（rgl_tests 走源树绝对路径宏）") {
+TEST_CASE("proc_preset_data：内置档路径在场且可打开（kdx_tests 走源树绝对路径宏）") {
 	builtinDataPath();  // 内置档 = 源树那份（引擎的 CWD 相对路径在测试里打不开）
 	const std::string_view path = builtinDataPath();
-	// 🔴 宏没注入 ⟹ builtinDataPath() 直接 FAIL（形态照 RGL_GATE_LINT_GOLDEN_DIR：
-	// **只挂 rgl_tests，引擎侧没有**——引擎按 CWD 相对路径读，见 kProcPresetDataRelativePath）。
+	// 🔴 宏没注入 ⟹ builtinDataPath() 直接 FAIL（形态照 KDX_GATE_LINT_GOLDEN_DIR：
+	// **只挂 kdx_tests，引擎侧没有**——引擎按 CWD 相对路径读，见 kProcPresetDataRelativePath）。
 	CHECK_FALSE(path.empty());
 	std::ifstream probe{std::string(path)};
 	CHECK(probe.is_open());
 	// 宏给的是**源树**那份（工具侧 tools/proc_preset_data.py 读的也是它），不是 build 副本
-	CHECK(path.find("/rgl/data/presets/procedural_presets.lua") != std::string::npos);
+	CHECK(path.find("/kdx/data/presets/procedural_presets.lua") != std::string::npos);
 	// 覆盖已生效：装载器**不传路径**时用的就是它（正半：能装上）
 	CHECK(proceduralPresetDataPath() == path);
 	CHECK(loadProceduralPresetData().has_value());
@@ -262,8 +262,8 @@ TEST_CASE("proc_preset_data：内置档路径在场且可打开（rgl_tests 走�
 TEST_CASE("proc_preset_data：相对路径常量与构建期拷贝同一条路径（CMake DEST_SUB 漂移的绊线）") {
 	builtinDataPath();  // 内置档 = 源树那份（引擎的 CWD 相对路径在测试里打不开）
 	// 🔴 引擎按 **CWD 相对路径**读（本仓运行期资源惯例：configs / models / skybox / env 全走
-	// `rgl_copy_files` + CWD 相对，见 cmake/RglRuntimeAssets.cmake 头部两行）。而 CMake 侧的
-	// DEST_SUB 拼写（`rgl_copy_files(... data ...)`）与 C++ 侧的常量是**同一条路径的两处拼写**
+	// `kdx_copy_files` + CWD 相对，见 cmake/KdxRuntimeAssets.cmake 头部两行）。而 CMake 侧的
+	// DEST_SUB 拼写（`kdx_copy_files(... data ...)`）与 C++ 侧的常量是**同一条路径的两处拼写**
 	// ——CMake import 不了 C++ 常量，于是这条断言就是那两处之间的绊线：
 	// 源树绝对路径（宏）= <某前缀> + "/" + 相对路径常量。漂了 ⟹ 引擎读不到自己该读的那份。
 	const std::string_view macroPath = builtinDataPath();
@@ -308,11 +308,11 @@ TEST_CASE("proc_preset_data：惰性装载两半边（非 proc_ 类型不碰装�
 
 TEST_CASE("proc_preset_data：proc 场景在数据档缺失时必须炸（惰性不是「把校验删了」）") {
 	// 半边 ②的**引擎侧**形态：引擎按 CWD 相对路径 `data/presets/procedural_presets.lua` 读，
-	// 而 rgl_tests 的 CWD 不是 build/rgl/ ⟹ 那份相对路径在这里**必然不存在**
+	// 而 kdx_tests 的 CWD 不是 build/kdx/ ⟹ 那份相对路径在这里**必然不存在**
 	// （这条同时是"相对路径确实被解析、不是被宏短路"的证据）。
 	// ⚠ 用显式传相对路径而不是改 CWD：测试进程改 CWD 会影响同进程其它用例，不可接受。
 	std::ifstream probe{std::string(kProcPresetDataRelativePath)};
-	INFO("若这条红 = rgl_tests 的 CWD 恰好有 data/presets/procedural_presets.lua，判据要换形态");
+	INFO("若这条红 = kdx_tests 的 CWD 恰好有 data/presets/procedural_presets.lua，判据要换形态");
 	CHECK_FALSE(probe.is_open());
 	const auto got = loadProceduralPresetData(kProcPresetDataRelativePath);
 	REQUIRE_FALSE(got.has_value());
@@ -407,13 +407,13 @@ TEST_CASE("proc_preset_data：文件缺失 / 路径错必须炸（**不许静默
 	// 变异 ④ 的常驻判据：把档路径改错 ⟹ 启动该炸。这里用"不存在的绝对路径"复现同一形态
 	// （真去改编译期宏要重配构建，而本条判的是装载器的出口，不是构建系统）。
 	const std::string missing = (std::filesystem::temp_directory_path()
-		/ "rgl_preset_definitely_absent_4b0.lua").string();
+		/ "kdx_preset_definitely_absent_4b0.lua").string();
 	std::error_code ec;
 	std::filesystem::remove(missing, ec);  // 反向的反向：确认它真的不在
 	auto got = loadProceduralPresetData(missing);
 	REQUIRE_FALSE(got.has_value());
 	// 消息必须**点名文件**（只有一句"装载失败"= 归因要人猜）
-	CHECK(got.error().message.find("rgl_preset_definitely_absent_4b0") != std::string::npos);
+	CHECK(got.error().message.find("kdx_preset_definitely_absent_4b0") != std::string::npos);
 	CHECK(got.error().message.find("打不开") != std::string::npos);
 	// 空路径 = 用内置路径（**不是**"路径为空就返回默认表"）
 	CHECK(loadProceduralPresetData("").has_value());
@@ -634,7 +634,7 @@ TEST_CASE("proc_preset_data：色度可辨谓词两半边（内置档放行 + �
 			p.appearance = findByType(sameColor, "proc_box")->appearance;
 	CHECK_FALSE(procColorsAreSeparable(sameColor));
 	// 反半 ②：**同色相只差一档明暗**（逐位不同，但色度距离 = 0）——只钉"逐位不同"会放过它，
-	// 而这正是"画面照样是一坨灰"的那个形态（skill rgl-test-discipline：要测弱化，不只测删除）
+	// 而这正是"画面照样是一坨灰"的那个形态（skill kdx-test-discipline：要测弱化，不只测删除）
 	ProceduralPresetTable dimmed = procPresets();
 	for (auto& p : dimmed.presets)
 		if (p.role == "ground") {
@@ -747,4 +747,4 @@ TEST_CASE("proc_preset_data：shapeNameOf / procShapeKindOf 同一张映射（�
 	CHECK_FALSE(procShapeKindOf("").has_value());
 }
 
-}  // namespace RGL
+}  // namespace Knodax

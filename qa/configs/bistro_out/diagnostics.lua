@@ -31,7 +31,7 @@ return {
     -- 它是阴影门的**唯一**真相源：DiagnosticsConfig 里那九个字段已删除，消费点一律经
     -- shadowConfig() + shadowFormPlan() 读形态。
 
-    -- 债-30：遮挡剔除结果的**驱动方式**（三态互斥，语义 → rgl/diagnostics.cppm `CullReplayMode`；
+    -- 债-30：遮挡剔除结果的**驱动方式**（三态互斥，语义 → kdx/diagnostics.cppm `CullReplayMode`；
     -- 定价与方案推导 → docs/cpu_perf_plan.md §4）。为什么默认不是"最忠实"的 gpu_sync：
     -- 读回重放要在帧首同步等上一帧的 cull 结果，而 cull GPU 本身只 ~14µs —— 等的其实是
     -- "上一帧整帧 GPU 排空"（实测 = gpu.frame 的几乎全部，跨 3.6× GPU 跨度成立）。
@@ -68,11 +68,11 @@ return {
     -- 不同——那是字符串键，这是 bool 族的既有共同行为，本刀不修族）。
     dgc_static = false,
 
-    rpc = false,      -- RPC 调试/自动化通道（true=帧边界命令队列；独立于 imgui 门，headless 可用）。HTTP 服务器在动态插件 rglrpc 里：打包版可不装（CMake RGL_RPC_PLUGIN=OFF / 缺文件 = 一条错误日志后关闭）。路径可被 RGL_RPC_PLUGIN_PATH 覆盖
+    rpc = false,      -- RPC 调试/自动化通道（true=帧边界命令队列；独立于 imgui 门，headless 可用）。HTTP 服务器在动态插件 kdxrpc 里：打包版可不装（CMake KDX_RPC_PLUGIN=OFF / 缺文件 = 一条错误日志后关闭）。路径可被 KDX_RPC_PLUGIN_PATH 覆盖
     rpc_port = 8788,  -- RPC 监听端口（bind 失败只降级关，不崩）
     rpc_host = "127.0.0.1",  -- RPC 绑定地址（IPv4/主机名；默认 loopback）。改成 0.0.0.0 或局域网地址 = 多机调试，但本通道无鉴权，只应在可信网络使用（启动会打 warning）
 
-    -- GPU fault masked 轮询（rgl/device_fault.cppm；查偶发 GPU hang 用，默认关）：
+    -- GPU fault masked 轮询（kdx/device_fault.cppm；查偶发 GPU hang 用，默认关）：
     -- true = 每帧 vkGetDeviceFaultReportsKHR(timeout=0) 轮一次，把驱动**自己内部恢复掉、
     -- 没上报 device lost** 的 masked fault 打成 ERROR。🔴 语义代价：启用该 feature 后驱动
     -- **可以**选择内部恢复而不报 device lost —— 开这道门有可能把"炸给你看"变成"悄悄恢复 +
@@ -81,7 +81,7 @@ return {
     -- 实测两者都有；探测结果看启动日志 "Device device_fault:" 那行）。
     fault_poll = false,
 
-    -- VVL GPU-AV 兼容模式（rgl/shader.cppm 的 shader object 创建标志；默认关）：
+    -- VVL GPU-AV 兼容模式（kdx/shader.cppm 的 shader object 创建标志；默认关）：
     -- true = 创建 shader object 时**不带** VK_SHADER_CREATE_INDIRECT_BINDABLE_BIT_EXT。
     -- 为什么需要这一枚：GPU-AV 装不了带该 bit 的 shader object，会打一条 Internal Error 然后
     -- **自行关闭 GPU-AV**（实测原文："Unable to instrument shader using
@@ -95,7 +95,7 @@ return {
     --   VK_KHRONOS_VALIDATION_GPUAV_ENABLE=1 just smoke --set gpuav_compat=true
     gpuav_compat = false,
 
-    -- 描述符堆**槽内容**对账（rgl/meshlet_shadow_args.cppm 的 auditSlot；默认关，债-140 第三击 ①）：
+    -- 描述符堆**槽内容**对账（kdx/meshlet_shadow_args.cppm 的 auditSlot；默认关，债-140 第三击 ①）：
     -- true = 每帧在 MDI 行表 upload 之前，把行表绑定的那个 heap 槽读回来与构造期快照逐字节对账。
     -- 抓的是"槽里现在是 0 / 是陈旧值"——devcoredump 实测 fault 地址恰 = 0x0 的直接对应形态。
     -- 为什么两网都替代不了：ASan 不插桩描述符堆（mmap 的设备可见内存），GPU-AV 只查描述符

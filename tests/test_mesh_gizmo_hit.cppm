@@ -2,7 +2,7 @@ module;
 #include <doctest/doctest.h>
 #include <limits>  // quiet_NaN（非法步长/投影的边界）
 /**
- * test_mesh_gizmo_hit —— 三向箭头屏幕命中的纯算术判据（rlgame，纯 CPU）。
+ * test_mesh_gizmo_hit —— 三向箭头屏幕命中的纯算术判据（kdxgame，纯 CPU）。
  *
  * 被测 = `mesh_placement_tool` 的 `segmentDistancePx` / `gizmoHitArrow` /
  * `gizmoStepsFromProjection` / `dragGuideWindow`。箭头命中从叠加层搬到驱动侧之后，
@@ -28,11 +28,11 @@ module;
  */
 export module test_mesh_gizmo_hit;
 
-import rlstd;
+import kdxstd;
 import mesh_cell_map;
 import mesh_placement_tool;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 TEST_CASE("mesh_gizmo_hit：点到线段的距离夹在端点内") {
@@ -122,4 +122,4 @@ TEST_CASE("mesh_gizmo_hit：格线窗口小图整图、大图局部且夹到图�
 
 }  // namespace
 
-}  // namespace RGL
+}  // namespace Knodax

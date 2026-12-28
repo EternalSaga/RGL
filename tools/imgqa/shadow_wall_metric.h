@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_SHADOW_WALL_METRIC_H
-#define RGL_IMGQA_SHADOW_WALL_METRIC_H
+#ifndef KDX_IMGQA_SHADOW_WALL_METRIC_H
+#define KDX_IMGQA_SHADOW_WALL_METRIC_H
 //
 // shadow_wall_metric.h — **垂直接收面**上的级联接缝口径层（`shadow-swim-wall` 的算子层）
 //
@@ -12,9 +12,9 @@
 //
 //   ## 本层的核心概念：**级联索引是逐位读出来的，不是算出来的**
 //   `csm.force_cascade = k` 把写进 scene data 的 splits 覆写成 `splits[i] = (i<k) ? 0 : 1e9`
-//   （rgl/scene_context.cppm `forceShadowCascadeSplits`），于是**全场景**片元都被推到第 k 级；
+//   （kdx/scene_context.cppm `forceShadowCascadeSplits`），于是**全场景**片元都被推到第 k 级；
 //   而它**只覆写这一份 splits**，CPU 侧的级联球/切片/阴影图内容一个字都不动
-//   （rgl/render_list_impl.cppm 该处红字注释）。⟹ 拿四张「钉级图」当**四把尺**：
+//   （kdx/render_list_impl.cppm 该处红字注释）。⟹ 拿四张「钉级图」当**四把尺**：
 //
 //       自然臂某个片元与钉级 k 图**逐位相同** ⟺ 该片元在自然臂里就取的第 k 级
 //
@@ -32,7 +32,7 @@
 //   逐位**差分**（自然臂 − 某张钉级图）是两件事，前者给索引、后者只给分歧量。
 //
 //   ## 观测量为什么是视深、以及单调性为什么是判据而不是假设
-//   选级用的是视深 `depth = dot(worldPos − eye, forward)`（rgl/shaders/shadow.slang ①，
+//   选级用的是视深 `depth = dot(worldPos − eye, forward)`（kdx/shaders/shadow.slang ①，
 //   三段无条件比较）。于是「索引对深度单调」是引擎语义的**直接推论**：本层把它做成
 //   `monotone` 读数——若读出不单调（低级的最大视深 > 高级的最小视深），要么选级不是按
 //   视深、要么掩码进来了别的几何，两种都必须让判据红，而不是让接缝位置带着这个洞继续报数。
@@ -60,9 +60,9 @@
 #include <cstddef>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
-/// 级联数（= 引擎 `kActiveShadowCascades`，rgl/scene_data.cppm）。本层拿它当**尺子根数**：
+/// 级联数（= 引擎 `kActiveShadowCascades`，kdx/scene_data.cppm）。本层拿它当**尺子根数**：
 /// 钉级臂必须凑满 4 把，少一把就有一个索引读不出来（`pins.size()` 不符 ⟹ 抛）。
 inline constexpr size_t kWallCascadeCount = 4;
 
@@ -137,5 +137,5 @@ struct CascadeIndexReadout {
 [[nodiscard]] cv::Mat composeByDepth(const cv::Mat& idxLower, const cv::Mat& idxUpper,
     const cv::Mat& depthAt, double split);
 
-}  // namespace RGL::imgqa
-#endif  // RGL_IMGQA_SHADOW_WALL_METRIC_H
+}  // namespace Knodax::imgqa
+#endif  // KDX_IMGQA_SHADOW_WALL_METRIC_H

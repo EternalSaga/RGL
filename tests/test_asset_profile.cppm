@@ -5,18 +5,18 @@ module;
 #include <cmath>       // std::signbit（−0.0f/0.0f 两枚形态的区分算子）
 #include <filesystem>  // 临时 lua 落盘（AGENTS.md GMF 例外清单成员）
 #include <fstream>
-#include <initializer_list>  // 花括号列表（modules 下不从 import 带进来——rgl-test-discipline §环境坑）
+#include <initializer_list>  // 花括号列表（modules 下不从 import 带进来——kdx-test-discipline §环境坑）
 #include <iterator>    // std::istreambuf_iterator（LogTailer 读日志增量；modules 不靠传递 include）
 #include <ranges>      // std::ranges::count（scene 键轨迹那条用例；同上，不靠传递 include）
 #include <string>
 
 // 债-161 批 A：asset_profile（每模型资产 sidecar 装载器 + 判据本体）的单测。
-// 被测对象 = rgl/asset_profile.cppm（rlbase，零 VkDevice）。批 B 起它有生产消费者
+// 被测对象 = kdx/asset_profile.cppm（kdxbase，零 VkDevice）。批 B 起它有生产消费者
 // （main:assets 装载点 + scene_config 的 rootTransformOf），本文件钉的是**判据本体**；
 // 接线本身（装载点调不调、顺序对不对）单测打不到——它的机器出口 = 出厂截图三锚逐位不变
 // + 「primCount 改错 ⟹ 拒启动」的 e2e 读数（→ docs/还债总账.md 债-161 行）。
 //
-// ## 变异红线（每条变异 → 哪条用例红；rgl-test-discipline）
+// ## 变异红线（每条变异 → 哪条用例红；kdx-test-discipline）
 //
 // 1. `applyUnitScale` 恒等早退条件改恒真（恒 `return entityScale`）→ 「正常路径 2.0×0.5」红；
 //    改恒假（恒走乘法）**在有限输入上不可观测**——这正是早退存在的理由（结构保证，不赌
@@ -40,14 +40,14 @@ module;
 // 11. 沙箱四行删任一行 → 「dofile 真文件」用例红（该用例的 includee **真实存在**：无沙箱
 //     时 dofile 成功装载 = has_value，与沙箱态的 unexpected 可分——用不存在的路径测会被
 //     「文件找不到」的错误冒充「沙箱生效」，假阳性锚点）。
-// 12. 出厂草稿文件本体（assets/bistro_exterior.rgl.lua）：改坏其中任一数值/名字 →
+// 12. 出厂草稿文件本体（assets/bistro_exterior.kdx.lua）：改坏其中任一数值/名字 →
 //     「出厂草稿解析」对应断言红；给它加任意未知键 → 零 warn 断言红（草稿必须在 lint 下
 //     干净，批 B 接线前它是唯一入库样本）。
 //
 // 批 B 接线新增（三个吃 loader 产物的纯函数 + 路径约定）：
 //
-// 13. `sidecarPathFor` 的 `replace_extension` 改成 `+=`（不去旧扩展名）→ 「.glb → .rgl.lua」
-//     红（拼出 bistro_exterior.glb.rgl.lua = 永远找不到 sidecar = 静默门关，出厂画面会漂）；
+// 13. `sidecarPathFor` 的 `replace_extension` 改成 `+=`（不去旧扩展名）→ 「.glb → .kdx.lua」
+//     红（拼出 bistro_exterior.glb.kdx.lua = 永远找不到 sidecar = 静默门关，出厂画面会漂）；
 //     改成按整个路径找点（`find('.')` 不区分目录段）→ 「archive.old/a.glb」那条红
 //     （sidecar 落到不存在的目录 ⟹ 同上静默）。
 // 14. `countDistinctMaterialIndices` 的去重删掉（返回 primitives.size()）→ 「1591 图元 /
@@ -151,22 +151,22 @@ module;
 
 export module test_asset_profile;
 
-import rlstd;
+import kdxstd;
 import asset_profile;
 import gltf_loader;  // GltfModel / GltfPrimitive（批 B 合并点与对账实得分的输入形态）
 import material_lobes;  // SurfaceModel / WetFilmParams / surfaceModelName（W-A2 语义字段的判据面）
 import render_mode;     // RenderMode / resolveRenderMode（唯一数值渲染模式通道）
 import vkerror;
-import rllogger;
+import kdxlogger;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 临时 lua 配置（构造写盘、析构删除）。tag 全局唯一 = 文件名互不踩踏。 */
 class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
-	: path_(std::filesystem::temp_directory_path() / ("rgl_aprof_" + std::string(tag) + ".lua")) {
+	: path_(std::filesystem::temp_directory_path() / ("kdx_aprof_" + std::string(tag) + ".lua")) {
 		std::ofstream out(path_);
 		out << body;
 	}
@@ -197,13 +197,13 @@ bool containsKey(const std::vector<std::string>& keys, std::string_view key) {
 
 /**
  * 日志增量锚点（test_scene_config::LogTailer 同构，那份不住 test_support 故自带）：
- * RLLogger 是进程单例，file sink 逐条 flush（flush_on(warn)），路径 = configs/log_level.json
+ * KDXLogger 是进程单例，file sink 逐条 flush（flush_on(warn)），路径 = configs/log_level.json
  * 的 log_file。构造记大小、delta() 取增量；读不到文件 = REQUIRE 响亮失败（锚点自身不许假绿）。
  */
 class LogTailer {
   public:
 	LogTailer() {
-		RLLogger::getInstance();  // 逼出构造（含 truncate），顺序必须早于 file_size
+		KDXLogger::getInstance();  // 逼出构造（含 truncate），顺序必须早于 file_size
 		std::error_code ec;
 		offset_ = std::filesystem::file_size(path(), ec);
 		if (ec)
@@ -288,7 +288,7 @@ TEST_CASE("缺文件 = nullopt（门关态）+ warn 出声；阳性对照 = 存�
 	// 阳性对照防「恒 nullopt」冒充门关态（否则门关/恒空两个形态不可分）。
 	LogTailer log;
 	const std::string missing =
-		(std::filesystem::temp_directory_path() / "rgl_aprof_definitely_absent.lua").string();
+		(std::filesystem::temp_directory_path() / "kdx_aprof_definitely_absent.lua").string();
 	{
 		auto r = loadAssetProfile(missing);
 		REQUIRE(r.has_value());
@@ -297,7 +297,7 @@ TEST_CASE("缺文件 = nullopt（门关态）+ warn 出声；阳性对照 = 存�
 	// 门关态出声（warn 不静默）
 	const std::string delta = log.delta();
 	CHECK(delta.find("Asset profile not found") != std::string::npos);
-	CHECK(delta.find("rgl_aprof_definitely_absent") != std::string::npos);
+	CHECK(delta.find("kdx_aprof_definitely_absent") != std::string::npos);
 	// 阳性对照：同一路径存在 ⟹ 有 profile
 	TempLua f("present", "return { asset = { unitScale = 3.0 } }\n");
 	auto r2 = loadAssetProfile(f.pathStr());
@@ -972,7 +972,7 @@ TEST_CASE("🔴 A6 门：useProfile **不解析**——未知键当场出声（�
 	// 这条钉的是「前向兼容护栏」：一对多的活口只准走资产侧显式引用（plan A6），而**任何**
 	// 未实现的未来键都必须先出声——静默忽略 = 新旧引擎对同一 sidecar 各读各的。
 	LogTailer log;
-	TempLua f("a6", "return { useProfile = \"common.rgl.lua\", asset = { unitScale = 2.0 } }\n");
+	TempLua f("a6", "return { useProfile = \"common.kdx.lua\", asset = { unitScale = 2.0 } }\n");
 	auto r = loadAssetProfile(f.pathStr());
 	REQUIRE(r.has_value());
 	REQUIRE(r->has_value());
@@ -1051,15 +1051,15 @@ TEST_CASE("applyUnitScale 正常路径：2.0×0.5 = 1.0（恒真早退的变异�
 
 TEST_CASE("sidecarPathFor：同名兄弟文件（A6 一对一的键）；目录段带点不许动") {
 	// 变异红线 13。每条都是"拼错 = 找不到文件 = 静默门关"的形态，所以钉**字符串逐字**。
-	CHECK(sidecarPathFor("models/bistro_exterior.glb") == "models/bistro_exterior.rgl.lua");
-	CHECK(sidecarPathFor("models/a.gltf") == "models/a.rgl.lua");  // 换扩展名，不是追加
-	CHECK(sidecarPathFor("models/no_ext") == "models/no_ext.rgl.lua");
+	CHECK(sidecarPathFor("models/bistro_exterior.glb") == "models/bistro_exterior.kdx.lua");
+	CHECK(sidecarPathFor("models/a.gltf") == "models/a.kdx.lua");  // 换扩展名，不是追加
+	CHECK(sidecarPathFor("models/no_ext") == "models/no_ext.kdx.lua");
 	// 目录段带点：只动文件名的扩展名（filesystem::path 的语义，这里钉住它别被"顺手简化"掉）
-	CHECK(sidecarPathFor("models/archive.old/a.glb") == "models/archive.old/a.rgl.lua");
+	CHECK(sidecarPathFor("models/archive.old/a.glb") == "models/archive.old/a.kdx.lua");
 	// 相对/绝对/Windows 分隔符都不改写目录（装载点传的就是 SceneEntityDesc::file 原值）
-	CHECK(sidecarPathFor("/abs/dir/x.glb") == "/abs/dir/x.rgl.lua");
+	CHECK(sidecarPathFor("/abs/dir/x.glb") == "/abs/dir/x.kdx.lua");
 	// 已知边界（如实记，不当判据）：键 = 去扩展名的文件名 ⟹ 同目录 a.glb 与 a.gltf 会指向
-	// 同一份 a.rgl.lua。仓库内无此形态（glb 一对一），出现时由对账键当场炸（一份 profile
+	// 同一份 a.kdx.lua。仓库内无此形态（glb 一对一），出现时由对账键当场炸（一份 profile
 	// 对不上两个资产的计数），不额外加机制。
 	CHECK(sidecarPathFor("a.glb") == sidecarPathFor("a.gltf"));
 }
@@ -1189,7 +1189,7 @@ TEST_CASE("applyProfileStyles：外观覆写进所有同名 primitive；未登�
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// scene 段（场景默认；类型与校验口径 → rgl/base/asset_profile_scene.cppm）
+// scene 段（场景默认；类型与校验口径 → kdx/base/asset_profile_scene.cppm）
 // ═══════════════════════════════════════════════════════════════════════════
 
 TEST_CASE("scene 段正常解析：environment / light / exposure / ao 全字段命中（缺段 = nullopt）") {
@@ -1397,7 +1397,7 @@ TEST_CASE("reconcileAssetAabb：容差内过、缺省过、超差/空模型 = �
 TEST_CASE("asset_profile：asset.size 正解析钉三分量与轴序；键轨迹记一遍、数字键不往里钻") {
 	// 变异红线 25：`out[i] = value.asDouble()` 的轴序/落库丢一半（只写 [0]）→ 本用例后两枚红；
 	// 把三分量当成同一值（`out[0]` 复制三遍）→ 三条各红一枚。
-	// 期望值出处 = 导出侧实测的资产 AABB（`goldensun_assets/export/village_fence.rgl.lua` 的
+	// 期望值出处 = 导出侧实测的资产 AABB（`goldensun_assets/export/village_fence.kdx.lua` 的
 	// size = { 1, 0.8, 0.08 }）——**故意三轴互不相等且顺序承重**，任何一处轴序写错都红。
 	TempLua f("sz_ok", "return { asset = { size = { 1, 0.8, 0.08 } } }\n");
 	auto r = loadAssetProfile(f.pathStr());
@@ -1611,11 +1611,11 @@ TEST_CASE("applyProfileNormalConvention：dx 写全图元；空 materials 也生
 	CHECK_FALSE(model.primitives[1].normalConventionDx);
 }
 
-TEST_CASE("出厂草稿 assets/bistro_exterior.rgl.lua：解析干净 + 实测数值 + 对账过 + 零未知键") {
+TEST_CASE("出厂草稿 assets/bistro_exterior.kdx.lua：解析干净 + 实测数值 + 对账过 + 零未知键") {
 	// 变异红线 12。CWD = 仓库根（`just test`，LogTailer 同款既有事实）；文件缺失 =
 	// REQUIRE 响亮红（入库草稿不在 = 判据不存在，FAIL 不 SKIP）。
 	LogTailer log;
-	auto r = loadAssetProfile("assets/bistro_exterior.rgl.lua");
+	auto r = loadAssetProfile("assets/bistro_exterior.kdx.lua");
 	REQUIRE(r.has_value());  // 草稿本体不许触发启动错误
 	REQUIRE(r->has_value());
 	const AssetProfile& p = **r;
@@ -1696,10 +1696,10 @@ TEST_CASE("出厂草稿 assets/bistro_exterior.rgl.lua：解析干净 + 实测�
 	CHECK(delta.find("asset profile: 未知键") == std::string::npos);
 }
 
-TEST_CASE("出厂草稿 assets/bistro_interior_wine.rgl.lua：语义数值钉死 + 显示标签不参与判定") {
+TEST_CASE("出厂草稿 assets/bistro_interior_wine.kdx.lua：语义数值钉死 + 显示标签不参与判定") {
 	// 与 exterior 同口径：文件缺失 / 解析错 = 响亮红（不 SKIP）。
 	LogTailer log;
-	auto r = loadAssetProfile("assets/bistro_interior_wine.rgl.lua");
+	auto r = loadAssetProfile("assets/bistro_interior_wine.kdx.lua");
 	REQUIRE(r.has_value());
 	REQUIRE(r->has_value());
 	const AssetProfile& p = **r;
@@ -1748,4 +1748,4 @@ TEST_CASE("出厂草稿 assets/bistro_interior_wine.rgl.lua：语义数值钉死
 	CHECK(log.delta().find("asset profile: 未知键") == std::string::npos);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

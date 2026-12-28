@@ -3,7 +3,7 @@ module;
 
 /**
  * test_frame_capture_miss —— 帧捕获「这次未命中该重试、还是该判死」的分类契约
- * （被测 = `rgl/frame_capture.cppm` 的 `classifyCaptureMiss`，纯函数，零设备）
+ * （被测 = `kdx/frame_capture.cppm` 的 `classifyCaptureMiss`，纯函数，零设备）
  *
  * ## 为什么这一层值得单独钉（2026-10-19 修「一次拼错附件名就把 `/shot` 端点打死」）
  * 缺陷本体是把**永久失败当暂时失败**：请求保持 pending 每帧重试 ⟹ ① 每帧一条 warn（实测
@@ -12,7 +12,7 @@ module;
  * 直到进程重启 ③ 客户端只能等到超时（504），拿不到任何原因。
  *
  * 而**修复方向本身同样危险**：一律判死会让「acquire 超时跳帧」「RT 首帧还没建」这类
- * 真该重试的情况静默丢图。两侧各是一条红线 ⟹ 按 skill `rgl-test-discipline`，
+ * 真该重试的情况静默丢图。两侧各是一条红线 ⟹ 按 skill `kdx-test-discipline`，
  * **对称判据的每一半边各配用例**，一条"半边"用例会被后来人读成"整条已验"。
  *
  * ## 期望值出处（独立于被测实现）
@@ -36,10 +36,10 @@ module;
  */
 export module test_frame_capture_miss;
 
-import rlstd;
+import kdxstd;
 import frame_capture;  // 被测：classifyCaptureMiss / kCaptureRtRetryBudget
 
-using namespace RGL;
+using namespace Knodax;
 
 namespace {
 

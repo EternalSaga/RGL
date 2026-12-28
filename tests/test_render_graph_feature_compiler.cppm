@@ -2,7 +2,7 @@ module;
 /**
  * test_render_graph_feature_compiler —— S1 特性契约（plan/ops）的等价性与拒绝面
  *
- * 被测 = rgl/scene/render_graph_feature_compiler.cppm + :impl：
+ * 被测 = kdx/scene/render_graph_feature_compiler.cppm + :impl：
  *   ① 简单特性的 plan/ops **形状 golden**（真 deferred 图 + 无条件 shadow 段上逐字段钉死：
  *      附件规格 / pass 插入位置 / 消费者只被动一条边 / 纯增量 / 可编译）。旧装饰器已全部退场
  *      （最后一枚 `decorateAoApplyPass` = 长程计划 §7 T7b2b2，2026-12-08）⟹ 「与旧函数逐字段
@@ -24,8 +24,8 @@ module;
 #include <doctest/doctest.h>
 export module test_render_graph_feature_compiler;
 
-import rlstd;
-import rlvk;  // vk::ImageLayout（S2c：depth → SRO barrier 断言）
+import kdxstd;
+import kdxvk;  // vk::ImageLayout（S2c：depth → SRO barrier 断言）
 import render_graph;
 import render_graph_features;
 import render_graph_feature_compiler;
@@ -33,7 +33,7 @@ import runtime_config;
 import shadow_config;
 import pass_vocabulary;  // kTransmissionCopyState（P2b 透射副本的 compute state 名）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 与 main:graph 同形的 base（deferred + 无条件 shadow）。 */
@@ -2354,4 +2354,4 @@ TEST_CASE("compileFeatures 派生的 highlight 配方 golden：内建图逐字�
 	}
 }
 
-}  // namespace RGL
+}  // namespace Knodax

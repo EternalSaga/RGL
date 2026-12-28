@@ -32,7 +32,7 @@
 
 #include "region_bands.h"  // bandName（带名三枚字面量的唯一出处）
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 using nlohmann::json;
@@ -248,4 +248,4 @@ void printMotionRegionTable(const std::vector<MotionRegionRow>& rows,
                 "运动中被抹平；`#>N` 高于静态 = 运动反而造出火点。\n");
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

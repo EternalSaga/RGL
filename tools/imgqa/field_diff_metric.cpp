@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 double meanAbsPermille(double sumAbs, std::size_t n)
 {
@@ -30,4 +30,4 @@ double p99Abs(std::vector<double>& absDiffs)
     return absDiffs[idx];
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -27,7 +27,7 @@
 #include <nlohmann/json.hpp>
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 定点短格式（同 `diff_struct.cpp` 的 dsNum：读数进台账与 JSON，格式单点）。
@@ -294,4 +294,4 @@ int cmdDiffBlock(const std::string& aPath, const std::string& bPath, int radius,
     return pass ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

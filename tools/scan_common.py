@@ -23,7 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SMOKE = ROOT / "tools" / "smoke.py"
 IMGQA = ROOT / "build" / "tools" / "imgqa" / "imgqa"
-SHOTS = ROOT / "build" / "rgl" / "screenshots"
+SHOTS = ROOT / "build" / "kdx" / "screenshots"
 SIZE = "1280x720"  # 与红线/子步 C/D1 读数同尺寸，跨批可比
 
 

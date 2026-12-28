@@ -15,7 +15,7 @@ I 批要选一个**能证明正确、成本可量**的形态；推荐先做 **GP
 
 ## 1. 现状（2026-11-23 读码）
 
-帧模型 = `FrameSession`（`rgl/frame/frame_session.cppm`，`kFramesInFlight=2`）：
+帧模型 = `FrameSession`（`kdx/frame/frame_session.cppm`，`kFramesInFlight=2`）：
 
 - `beginFrame()` 只等**当前帧槽**的 inFlight + present fence（= 第 N−2 帧），⟹ 第 N−1 帧可能仍在 GPU 上跑。
 - 每帧命令缓冲、scene staging、TLAS 实例数组/scratch、动态 BLAS 位置 buffer 都按帧槽分块；
@@ -94,7 +94,7 @@ C1/C2a/C2b 已把 previous TLAS 和 ray-traced 模式落地（默认关，读数
 
 计划：
 
-1. **抄作业契约**：按 skill `rgl-copy-homework` 读标准实现的 confidence 文档/源码，写清
+1. **抄作业契约**：按 skill `kdx-copy-homework` 读标准实现的 confidence 文档/源码，写清
    “confidence 是什么、用哪些梯度、在哪些 pass 消费、默认档是什么”；许可证与净室边界先过。
    🔴 **用户 2026-11-23 拍板的边界**：上游实现副本还在本机（`~/program/RTXDI`），
    **只准看接口与规范**（头文件、公开 API、随附文档、论文），**实现由 worker 自行推导**；
@@ -110,7 +110,7 @@ C1/C2a/C2b 已把 previous TLAS 和 ray-traced 模式落地（默认关，读数
 - 参考副本：`~/program/RTXDI` @ `a6efab9`（「3.1 Update」）。
 - 许可证：根 `LICENSE.txt` = **NVIDIA RTX SDKs LICENSE**（专有 / source-available）；示例源码
   文件头 SPDX = `LicenseRef-NvidiaProprietary`（明写 without an express license agreement 禁止
-  use / reproduction / distribution）。**按 skill `rgl-copy-homework` 的「专有」档处理。**
+  use / reproduction / distribution）。**按 skill `kdx-copy-homework` 的「专有」档处理。**
 - **可读**（事实层）：`Doc/Confidence.md`（算法级描述：梯度定义、两相执行、空间/时域滤波的
   目的与形态）、A-SVGF 原论文（公开文献）、公开头文件里的参数**语义**。
 - **不读/不抄**（表达层）：`Samples/.../Shaders/DenoisingPasses/*.hlsl` 的实现体、任何 `.cpp`、
@@ -393,7 +393,7 @@ M 钳制之后、合并之前 `hist.M *= clamp(historyWeight, 0, 1)`；C++ 侧�
 **症状**（用户窗口模式）：相机一移动，地面上浮出一块**大菱形淡影**（盒子的点光阴影整体
 平移了几米），静止不动时看不出来。
 
-**复现**（窗口模式，`RGL_CONFIG_DIR` 指向 `scene_profile="light_swing"` 的副本）：
+**复现**（窗口模式，`KDX_CONFIG_DIR` 指向 `scene_profile="light_swing"` 的副本）：
 启动后用 RPC `POST /camera` 把相机从配置机位逐步移到用户机位；对照 = 同一机位**冷启动**。
 判据 = 第 N 帧（60 的倍数 ⟹ 灯位同相）两张图应当一致。
 
@@ -446,7 +446,7 @@ ReSTIR 的**空间约定**写进 `restir_gi.slang` 文件头并逐站点对账�
 
 修后核心臂的 300 个差分像素就是「会话内移动 + 冷启动」残余的 TAA 历史差，与噪声地板同量级；
 修前的 24.8% 全幅差是 AO 随相机滑走的直接证据。采集脚本 `/tmp/opencode/ps_bistro_headless.py`
-（单进程串行、每臂后 `pkill -x rgl` 并确认 0），原始读数 `/tmp/opencode/pre_readings.txt` /
+（单进程串行、每臂后 `pkill -x kdx` 并确认 0），原始读数 `/tmp/opencode/pre_readings.txt` /
 `post_readings.txt`，启动日志 `/tmp/opencode/ps_bh_{pre,post}_*.log`。
 
 **出厂锚没有换代——上一版文档在这里的猜测被实测推翻**：`--start-frame 64` 的
@@ -481,17 +481,17 @@ B 臂全程静止在 P_MID；两臂钉同一绝对帧、同一机位、同一灯
 **修法（四处，形状逐字对齐先例）**：`mulM(readTaaMotion(), float4(P, 1.0))` 先投到上一帧渲染
 空间，再 `mulM(readTaaPrevViewProj(), …)`；各处原有的天空 / 无效早退与阈值一律保留，不对天空
 乘 motion。
-1. `rgl/shaders/rtgi_denoise_pack.comp.slang:268-274` —— `prevViewZExpected`（可见亮边的直接来源），
+1. `kdx/shaders/rtgi_denoise_pack.comp.slang:268-274` —— `prevViewZExpected`（可见亮边的直接来源），
    `valid ? … : 0.0` 早退保留；顺手改掉错误注释（旧文说"逐字同 velocity.frag 那一族消费点"，
    但 velocity **是乘了 motion 的**，那句话正是漏乘的来源），并同步文件头 P3 段那句同样漏写
    motion 的描述。
-2. `rgl/shaders/restir_temporal.comp.slang:233-236` —— 一阶 / 二阶矩重投影；天空在
+2. `kdx/shaders/restir_temporal.comp.slang:233-236` —— 一阶 / 二阶矩重投影；天空在
    `d >= kFarDepth` 早退里已挡，不再重复判。
-3. `rgl/shaders/rtgi_di_temporal.comp.slang:335-340` —— 单像素重投影 `prevPos`；天空在
+3. `kdx/shaders/rtgi_di_temporal.comp.slang:335-340` —— 单像素重投影 `prevPos`；天空在
    `temporalResample` 入口的 `d >= kFarDepth` 早退已挡。`sceneToRtSpace(prevP)` 那枚 DEBT 注释
    （:218-220）**保留不动**：prevP 是上一帧表面历史点，与本刀修的当前帧重投影输入无关，它的
    小量仍要用上一帧原点才消得掉。
-4. `rgl/shaders/restir_temporal.comp.slang:378-384` —— `reprojectToHalf(cur0.pos)`；cur0.pos 是
+4. `kdx/shaders/restir_temporal.comp.slang:378-384` —— `reprojectToHalf(cur0.pos)`；cur0.pos 是
    **本帧渲染空间**接收面点（:637 / :721 两处注释与调用点确认），不是上一帧空间，故必须补；
    天空 / 无效由调用方 `cur0.valid` 早退挡掉。
 
@@ -511,7 +511,7 @@ B 臂全程静止在 P_MID；两臂钉同一绝对帧、同一机位、同一灯
 修后 p90 落到 denoise_off 地板以下，白亮带在裁图里消失；残余 5.18% 是同帧同机位下的 TAA 历史 /
 灯相位噪声，量级不高于 denoise_off。原始读数与裁图路径：
 `/tmp/opencode/halo_fix_{BEFORE,AFTER}.txt`；
-`build/rgl/screenshots/HALO_{BEFORE,AFTER}_crop_base_{move,still}.png`（全分辨率
+`build/kdx/screenshots/HALO_{BEFORE,AFTER}_crop_base_{move,still}.png`（全分辨率
 `HALO_{BEFORE,AFTER}_full_base_{move,still}.png`）。采集脚本在 /tmp/opencode 目录，文件名是
 halo_pair2.py 与 halo_crop_pair2.py（ports 8822/8823，只按自己 Popen 的 PID 收尸，无 pkill）。
 
@@ -640,13 +640,13 @@ prepass**，用上一帧的调色板/矩阵重算「上一帧这个顶点在哪�
 
 已核实要改的地方：
 
-- 调色板每帧在 `rgl/frame/ecs_impl.cppm::animationSystem` 重填（`state.jointPalettes` +
+- 调色板每帧在 `kdx/frame/ecs_impl.cppm::animationSystem` 重填（`state.jointPalettes` +
   `paletteOffsetBySlot`）⟹ **上一帧快照 = 在清空之前把这两份换到 `prev*`**，不要另建第二套采样。
-- 光栅蒙皮吃 `rgl/shaders/skinning.slang` 的 binding 58/59（`jointPaletteTable` +
+- 光栅蒙皮吃 `kdx/shaders/skinning.slang` 的 binding 58/59（`jointPaletteTable` +
   `ObjectSkin` 表）；prepass 要**再读一份 previous 调色板表**，所以这张表必须有历史。
 - 速度附件与 pass 名 = `kVelocityName` / `kVelocityPassName`（`render_graph_contracts.cppm`），
-  全屏 pass 由 `planVelocity` 落图（`rgl/scene/render_graph_feature_compiler_plans.cppm`，`state="velocity"`），CPU 闭式在
-  `rgl/base/velocity_field.cppm`（10 组变异单测，改口径要同步它）。
+  全屏 pass 由 `planVelocity` 落图（`kdx/scene/render_graph_feature_compiler_plans.cppm`，`state="velocity"`），CPU 闭式在
+  `kdx/base/velocity_field.cppm`（10 组变异单测，改口径要同步它）。
 - 口径（FSR 输入契约）：像素单位、`prev − cur`、y 向下、渲染分辨率网格（renderScale ≠ 1 时
   不是后缓冲网格）；全局 content shift 与 `motion` 矩阵那条只属于相机那部分。
 
@@ -693,7 +693,7 @@ DI 灯同型。常驻显存 = 393344 B（设备 buffer）+ 2 × 393344 B（帧�
 - 门开 = 角色屏幕掩膜内、深度 EQUAL 覆盖区的速度中位数 = 「根节点上一帧→本帧的屏幕位移」
   闭式解（用 `--spin 0` + 帧驱动动画固定帧号，`/shot {"attachment":"velocity"}` 回读）。
   骨内形变像素给分布读数（不改判据口径）。
-- 顺带产出：`imgqa` 若没有「读一张附件 + 掩膜内中位/分位」的子命令，按 skill `rgl-diag`
+- 顺带产出：`imgqa` 若没有「读一张附件 + 掩膜内中位/分位」的子命令，按 skill `kdx-diag`
   先给它加一条，别在临时目录里写一次性 Python。
 
 #### 4.1.2 已落地（2026-11-23，本轮）
@@ -760,12 +760,12 @@ buffer、不建克隆条目、图里没有这条 pass。
 
 | 项 | 读数 | 落盘物 |
 |---|---|---|
-| 门关出厂锚 | `python3 tools/smoke.py shot --name anchor_d3 --start-frame 64` → **649ede97e5f6d2f7** 逐位不变 | `build/rgl/screenshots/anchor_d3.png` |
-| 门开冒烟 | 同配置 errors=0；velocity 1280×720 = 渲染网格 | `build/rgl/d2_rigid_vel_engine.log` |
-| 非动画对象逐字节 | 按 object_id 分区：非 Fox **894874 px** 两臂 sha 同为 `f3fbfabd2dbdf3ae…`（**逐位相同**）；Fox **26726 px** sha `2a869f52…` ≠ `03c467ef…` | `build/rgl/d2_rigid{v,}off/v_velocity.bin` |
-| 回读地板 | 两个独立进程、同帧 64、同配置：velocity `.bin` sha 同为 **0f9701633f3f8c75…**，object_id PNG sha 同为 **69dff0c40b565c6f…**（均逐位相同）⟹ 地板 = 0 | `build/rgl/d2_rigid/` 与 `d2_rigid2/` |
+| 门关出厂锚 | `python3 tools/smoke.py shot --name anchor_d3 --start-frame 64` → **649ede97e5f6d2f7** 逐位不变 | `build/kdx/screenshots/anchor_d3.png` |
+| 门开冒烟 | 同配置 errors=0；velocity 1280×720 = 渲染网格 | `build/kdx/d2_rigid_vel_engine.log` |
+| 非动画对象逐字节 | 按 object_id 分区：非 Fox **894874 px** 两臂 sha 同为 `f3fbfabd2dbdf3ae…`（**逐位相同**）；Fox **26726 px** sha `2a869f52…` ≠ `03c467ef…` | `build/kdx/d2_rigid{v,}off/v_velocity.bin` |
+| 回读地板 | 两个独立进程、同帧 64、同配置：velocity `.bin` sha 同为 **0f9701633f3f8c75…**，object_id PNG sha 同为 **69dff0c40b565c6f…**（均逐位相同）⟹ 地板 = 0 | `build/kdx/d2_rigid/` 与 `d2_rigid2/` |
 | 掩膜内中位数（刚性激励，gate on） | maskPx=26726；vel.x median **−4.199219**、vel.y median **−0.290527**；\|v\| p10 **3.060884** / p50 **4.223531** / p90 **4.803260** px | `imgqa attachment-stats`（`/tmp/opencode/d2_rigid_final.json`） |
-| 闭式 oracle（同帧日志） | 根关节 dUv=(−0.0032587,−0.0017158)、cCur=(0,0.16667)、cPrev=(−0.4375,−0.38889) ⟹ 期望 = dUv×(1280,720)+(cCur−cPrev) = **(−3.7336, −0.6798)** px | `VELOCITY_ORACLE` 第 64 组 in `build/rgl/d2_rigid_vel_engine.log` |
+| 闭式 oracle（同帧日志） | 根关节 dUv=(−0.0032587,−0.0017158)、cCur=(0,0.16667)、cPrev=(−0.4375,−0.38889) ⟹ 期望 = dUv×(1280,720)+(cCur−cPrev) = **(−3.7336, −0.6798)** px | `VELOCITY_ORACLE` 第 64 组 in `build/kdx/d2_rigid_vel_engine.log` |
 
 **容差推导（不是试出来的）**：刚性平移下像素速度 ∝ 1/深度；Fox 资产 bounds radius =
 85.61（资产单位）× scale 0.01 = **0.8561 m**；相机绝对机位 (0.9,1.2,2.2)，对象中心
@@ -845,12 +845,12 @@ ball bbox 之外两臂速度 `.bin` **逐字节相同**（0 差分像素）。
 
 ### 4.2.3 两处根因链（pass + 行 + 错的量）
 
-- **球（代码已修；旧验收读数不可复现，根因补充见 §4.2.10）**：`rgl/frame/vkrenderer_draws.cppm::replayVelocitySkinnedPass` 旧第 189 行
+- **球（代码已修；旧验收读数不可复现，根因补充见 §4.2.10）**：`kdx/frame/vkrenderer_draws.cppm::replayVelocitySkinnedPass` 旧第 189 行
   `if (skins[slot].jointCount == 0u) continue;` —— 错的量是**过滤条件**：把「有没有骨骼」当成
   「有没有物体运动」。非蒙皮刚体（物理球）jointCount=0，被排除在 prepass 之外，
   `velocity_skinned.mesh` 用 prev 对象矩阵算的 prevClip 永远没机会写进速度附件。
   连带 `ecs_impl.cppm:161` 的快照总门多乘了一个 `anim->enabled`，把没有动画的非蒙皮对象整体挡掉。
-- **狐狸（新债，未修）**：`rgl/shaders/rtgi_denoise_temporal.comp.slang` 分通道档（`push.splitTail != 0`）
+- **狐狸（新债，未修）**：`kdx/shaders/rtgi_denoise_temporal.comp.slang` 分通道档（`push.splitTail != 0`）
   的去遮挡判据。`:493` `prevPx = denoiseHalfTexelAt(prevUv, halfSize)` 落在**上一帧**屏幕坐标，
   但 `:517` `nTap = g_guides1.Load(int3(tap,0)).xyz` 读的是**本帧**法向图；`:525`
   `dot(nCur, nTap) >= kDenoiseNormalThreshold(0.9)` 因此比的是「本帧两个不同世界点的法向」，
@@ -864,20 +864,20 @@ ball bbox 之外两臂速度 `.bin` **逐字节相同**（0 差分像素）。
 ### 4.2.4 修法与验收
 
 债-212 落地（4 文件，职责边界：快照在 animation 相位、判 moved 在 CPU 帧局部存储、过滤在绘制执行器）：
-1. `rgl/scene/render_list.cppm`：`RenderListState` 加 `prevAbsoluteMatrices` / `movedSlots`；
+1. `kdx/scene/render_list.cppm`：`RenderListState` 加 `prevAbsoluteMatrices` / `movedSlots`；
    **用 absolute 世界矩阵而不是相对矩阵判 moved**——相机推拉时渲染原点每 6.25 cm 跳一次，
    `toRelativeModel` 减原点 ⟹ 静态对象的相对矩阵也会跳，拿它比会把全场误标成 moved。
-2. `rgl/frame/ecs_impl.cppm:161`：快照总门从 `anim->enabled && velocityObjectMotion` 改成只看
+2. `kdx/frame/ecs_impl.cppm:161`：快照总门从 `anim->enabled && velocityObjectMotion` 改成只看
    `velocityObjectMotion`；在 physics 之后「先比后换」填 movedSlots（顺序反了恒判 false）。
-3. `rgl/scene/render_list_impl.cppm` / `frame_draw_list.cppm`：把 movedSlots 镜成 CPU-only span；
+3. `kdx/scene/render_list_impl.cppm` / `frame_draw_list.cppm`：把 movedSlots 镜成 CPU-only span；
    `velocity_oracle.cppm` 加 `logMovedObjectVelocityOracle` 打非蒙皮槽的 dUv 闭式读数。
-4. `rgl/frame/vkrenderer_draws.cppm:189`：过滤改成 `jointCount > 0 ∥ moved`。非蒙皮槽
+4. `kdx/frame/vkrenderer_draws.cppm:189`：过滤改成 `jointCount > 0 ∥ moved`。非蒙皮槽
    `skinning.slang::skinVertex` 首行早退走恒等，prevClip 用上一帧对象矩阵 ⟹ **同一条管线不用换**。
 
 **读数（2026-11-24 复核：下面这段旧读数不成立，已按实测更正）**：原记的「`on` 球掩膜
 6373 px / 中位 8.39 px ⟹ 已修」在自家落盘产物上**复现不出来**（moving=0，与 `off` 臂同）。
 根因不是渲染代码，是**激励不确定**：物理内部把墙钟 dt 累积成 `kPhysicsFixedStep`（1/60 s）
-的整数倍再交给 Jolt，每帧最多追 4 步且不做位姿插值（当时的 `rgl/base/physics.cppm` /
+的整数倍再交给 Jolt，每帧最多追 4 步且不做位姿插值（当时的 `kdx/base/physics.cppm` /
 `physics_scene.cppm`；T1b-1 起累积器已搬到 `sim_clock`，QA deterministic 档 1 步/帧，
 见 `docs/确定性_讨论稿.md` §2 T1b-1）；本机 ~3.5 ms/帧 ⟹ 累积器约每 4–5 帧才跨过一步，只有跨步帧
 写回 `tf.absolute` ⟹ `snapshotMovedObjects` 在非跨步帧判 `moved=0` ⟹
@@ -889,7 +889,7 @@ ball bbox 之外两臂速度 `.bin` **逐字节相同**（0 差分像素）。
 修正后的验收用**帧号驱动的确定性激励**：新增 `configs/scenes/velocity_rigid_{up,down}.lua`
 （`entities[].motion`，RigidMotion 按帧号重算 absolute，每帧 moved=1，同帧跨进程逐位同），
 frame 64 两相位读数（脚本 `/tmp/opencode/t212_deterministic.py`，专用端口 8971+，
-落盘 `/tmp/opencode/t212det_*.json` + `build/rgl/.t212det_*/v_velocity.bin`）：
+落盘 `/tmp/opencode/t212det_*.json` + `build/kdx/.t212det_*/v_velocity.bin`）：
 - 上行 dy=+0.125 m/帧：球掩膜 **6963 px 全有效**，中位 **(0.4363, +13.6875)** px；
 - 下行 dy=−0.125 m/帧：6963 px，中位 **(0.4363, −12.9766)** px（符号翻号 = 反向用例）；
 - 同帧 `MOVED_ORACLE frame=64 slot=1`：上行 dUv.y=+0.018255085 ⟹ vy +12.8103 px，
@@ -938,7 +938,7 @@ z∈[9.2,10.2] m；`f = 720/(2tan22.5°) = 869.12 px`；每帧 Δ ≈ 0.125 m
 | 平地(噪声对照) | +0.03% | +0.03% | 0.00% | — |
 
 （曾用 0.02 深度档量到狐狸 +21.62% / 静止球 +27.95%，与最终态同量级，读数在
-`HALO2_AFTER2_*`。）裁图落 `build/rgl/screenshots/HALO2_{BEFORE,AFTER,AFTER2}_{fox,sphere,ground}_*.png`，
+`HALO2_AFTER2_*`。）裁图落 `build/kdx/screenshots/HALO2_{BEFORE,AFTER,AFTER2}_{fox,sphere,ground}_*.png`，
 读数落 `/tmp/opencode/halo2_{BEFORE,AFTER,AFTER2}_*.log`；静止噪声/地板读数在同目录日志的
 `## floor` 段（平地信号 +0.03% vs 地板 0.00%，没有把噪声顶上去）。
 出厂锚最终态 `649ede97e5f6d2f7` 逐位不变。
@@ -973,7 +973,7 @@ z∈[9.2,10.2] m；`f = 720/(2tan22.5°) = 869.12 px`；每帧 Δ ≈ 0.125 m
 把机位钉在 P（写 `P − dir·DOLLY`，引擎每帧补一个 dolly 步；0.167 m 抖动远小于跳切阈值
 0.25·radius）；B 臂 = 同机位冷启动。同绝对帧号，专用端口 8881+，只按自己 PID 收尸。
 
-**衰减表**（A vs B，同帧；裁图 `build/rgl/screenshots/HALO3_{A,B}_{600,615,660,840,1200,1800}.png`
+**衰减表**（A vs B，同帧；裁图 `build/kdx/screenshots/HALO3_{A,B}_{600,615,660,840,1200,1800}.png`
 与 `HALO3_{fox,sphere,ground}_{A,B}_*_crop.png`；读数 `/tmp/opencode/halo3_decay.log`）：
 
 | 等待帧 | 狐狸 能量Δ / 亮区Δ | 静止球 能量Δ / 亮区Δ | 平地 能量Δ |
@@ -1023,7 +1023,7 @@ K 上沿 = **1.0 全分辨率像素**（不同接收面的判据），下沿 = 0
 协议：HALO4 复用 HALO3 激励（ball_bounce + 静止球；推拉 10 单位/秒 ×1 s；同绝对帧号），
 粗筛取 f600 峰值 + f660 衰减首点；噪声取远离球/狐狸的平地 `x[200,500) y[800,1000)` 的
 5×5 局部残差 std（脚本 `/tmp/opencode/halo4_screen.py` / `/tmp/opencode/halo4_noise.py`）。
-所有临时 shader 补丁已还原，`git diff -- rgl/` 为空；锚 `649ede97e5f6d2f7` 不变。
+所有临时 shader 补丁已还原，`git diff -- kdx/` 为空；锚 `649ede97e5f6d2f7` 不变。
 
 **Pareto 表**（运动/静止噪声列 = 相对 base 的倍数；收敛 = A/B 都到 f1200 后的裁图差）：
 
@@ -1075,9 +1075,9 @@ E_norm09（法向阈值不降峰值）、sig05（à-trous 边缘停止不降峰�
 最终形态 = **阶跃两档**：静止/慢速保留 8（逐位不变），重投影位移 ≥1 全像素时降到 2。
 
 **单一真相源**（三处各只做一件事，没有第二处算位移）：
-- 帧循环 `rgl/frame/restir_window_tick.cppm::updateRestirWindowLive`（systems 链之后 /
+- 帧循环 `kdx/frame/restir_window_tick.cppm::updateRestirWindowLive`（systems 链之后 /
   drawFrame 之前，唯一能看到本帧与上一帧矩阵时点）算 `reprojectionPx` 并写进那份共享对象；
-- `RestirHistoryLive`（`rgl/base/restir_window.cppm`，装配期 emplace 进 registry ctx 的
+- `RestirHistoryLive`（`kdx/base/restir_window.cppm`，装配期 emplace 进 registry ctx 的
   shared_ptr，与 `RtgiDenoiseLive` 同型）是唯一存放处；静止档 = 配置 `rtgi.restir_history`，
   运动档 = min(静止档, 2)（配置 0/1 不会被抬高）；
 - `RtgiRestirTemporal::record` 只读那份共享对象、调纯函数 `selectRestirHistoryWindow` 填 push。
@@ -1106,7 +1106,7 @@ HALO6 激励实测抵达帧 `reproj=4.5485 px → sel=2`，静止臂全程 `0.00
 （狐狸裁图对不同阈值稳健；球裁图受运动球墙钟物理位置混杂，敏感度只报狐狸。）
 
 **四列读数**（HALO6 复用 HALO3 激励与裁图口径，裁图/全图 PNG 落
-`build/rgl/screenshots/HALO6_*`，原始读数 `/tmp/opencode/halo6_decay_final.log`）：
+`build/kdx/screenshots/HALO6_*`，原始读数 `/tmp/opencode/halo6_decay_final.log`）：
 
 - 峰值（推拉抵达 +0 帧）：**狐狸 +3.54% / 亮区 +0.26%**（目标 ≈+3.5%/+0.3% ✓）；
   静止球 +1.41% / +0.11%。W8 基线同口径 = +21.65% / +9.98%。
@@ -1144,15 +1144,15 @@ HALO6 激励实测抵达帧 `reproj=4.5485 px → sel=2`，静止臂全程 `0.00
 **上一轮装置的洞（先修这个）**：HALO6 把 A 臂机位"冻"在 P 的办法是高频写
 `FREEZE_POS = P − dir·DOLLY`，指望引擎每帧补一个 dolly 步落回 P。实际两件事在不同时点发生，
 HTTP 落帧抖动 ⟹ 机位在 `[P−0.167 m, P]` 之间振荡，`reproj` 恒 4.5485 px 不再归零（§4.2.8
-自己记的最后一条）。**是谁在改**：`rgl/base/camera.cppm::cameraSystem`（:634-651）每帧调
+自己记的最后一条）。**是谁在改**：`kdx/base/camera.cppm::cameraSystem`（:634-651）每帧调
 `applyFrameDrivenMotion` → `applyFrameDrivenDolly`（:586-601），后者按
 `want(frameDolly, yawFrameIndex) − dollyApplied` 往 position/target 上叠步；`/camera` 写进来的
 position 下一帧就会被再推一次。**不是**绕过它（不再写补偿位置），而是给诊断 RPC 加一枚
 `frameDolly` 字段把门真正关掉：
 
-- `rgl/rpc_schema.lua` 的 `/camera` 请求加 `frameDolly`（number）；`just reflect` 带出
+- `kdx/rpc_schema.lua` 的 `/camera` 请求加 `frameDolly`（number）；`just reflect` 带出
   `rpc_schema_generated.cppm` / `.json` / `.md`；
-- `rgl/app/main_playground.cppm::rpcHandleCamera` 按 `rpc_field::camera::frameDolly` 写
+- `kdx/app/main_playground.cppm::rpcHandleCamera` 按 `rpc_field::camera::frameDolly` 写
   `Camera::frameDolly`（绝对 double 层，与 `camera_config_impl` 同类型）。写 0 后
   `applyFrameDrivenDolly` / `applyFrameDrivenMotion` 两处首行早退，机位再不被碰。
 
@@ -1174,7 +1174,7 @@ A 两独立进程（各自真冻结）@600 同为 **`af44db4ccabe1cc4`**。装�
 
 腿框 = 全分辨率 `(988,552)-(996,578)`（狐狸前腿核心，3× 放大见
 `/tmp/opencode/halo7_leg_{A,B}_zoom.png`）；亮度 = 0.2126R+0.7152G+0.0722B（0..255）。
-读数落 `/tmp/opencode/halo7_readings_final.txt`，裁图落 `build/rgl/screenshots/HALO7_*`。
+读数落 `/tmp/opencode/halo7_readings_final.txt`，裁图落 `build/kdx/screenshots/HALO7_*`。
 
 | 档 | 腿 A | 腿 B | Δ | 判定 |
 |---|---|---|---|---|
@@ -1199,7 +1199,7 @@ base A@600 vs B@600 = **+3.54% / 亮区 +0.26%**，与 HALO6 逐位相同（同�
 
 ### 根因链（pass + 行 + 错的量）
 
-附件链（半分辨率 700×525，腿框折算 `(494,276)-(498,289)`，`build/rgl/screenshots/HALO7_att_*`）：
+附件链（半分辨率 700×525，腿框折算 `(494,276)-(498,289)`，`build/kdx/screenshots/HALO7_att_*`）：
 
 | 附件 | A 亮度 | B 亮度 | Δ |
 |---|---|---|---|
@@ -1212,7 +1212,7 @@ base A@600 vs B@600 = **+3.54% / 亮区 +0.26%**，与 HALO6 逐位相同（同�
 必要且充分条件 = ReSTIR temporal 的历史复用（`restir_history=0` 把它压回 +3.81%）；
 FSR / DI / AO / 接触阴影全无关（见上表）。
 
-具体一段 = `rgl/shaders/restir_temporal.comp.slang::temporalHistoryCandidate`（:531-563）
+具体一段 = `kdx/shaders/restir_temporal.comp.slang::temporalHistoryCandidate`（:531-563）
 的 `historySurfaceAt` 几何判据 + `restir_gi.slang::restirGiSameReceiverSurface`（:1052-1058）。
 半分辨率信号格（`kRtgiSignalDownscale=2`）把 2×2 全像素折成一个"上一帧表面"，狐狸前腿只有
 1–2 全像素宽，那一格的代表面常常是**同一只狐狸的亮躯干 / 旁边地面**：法向（阈值 0.6）、
@@ -1224,7 +1224,7 @@ FSR / DI / AO / 接触阴影全无关（见上表）。
 （`push.historyWindow<=2`）的深度阈从 0.1 收到 0.02（`just reflect` + `just build` 全绿），
 腿 Δ **+72.37%——几乎逐位不变**。即被接受的历史并不是"深度差很大的别的面"，而是
 **深度/法向/材质都在容差内的同一只狐狸的亮部位**。补丁已还原，仓库里没有残留
-（`git diff -- rgl/ 只有诊断 RPC 那一处`）。所以"收紧深度阈"不是修法。
+（`git diff -- kdx/ 只有诊断 RPC 那一处`）。所以"收紧深度阈"不是修法。
 
 ### 未修 + 重开判据（按任务书"不许用关掉某条链冒充修复"）
 
@@ -1266,7 +1266,7 @@ FSR / DI / AO / 接触阴影全无关（见上表）。
 拒历史压症状，不取；k=1 是原推导值但实测放行错面。敏感度证明阈值不是兜出来的：三档跨越
 +3.9% → +5.86% → +72.59% 两个数量级的跳变，落在 k∈(0.5,1.0) 的窄带。
 
-**五列读数（全部同机同命令、落盘见 `/tmp/opencode/b1k05_*` / `build/rgl/screenshots/HALO7_b1k05*`）**：
+**五列读数（全部同机同命令、落盘见 `/tmp/opencode/b1k05_*` / `build/kdx/screenshots/HALO7_b1k05*`）**：
 - 腿框 (988,552)-(996,578)：A=121.5 / B=114.8 → **+5.86%**（修前 +72.36%，判据 ≤+6% ✓）。
 - 地面亮环（狐狸框 3× NEAREST → imgqa meandiff，原口径）：全图 **+0.69%**、亮区 **−0.08%**
   （修前 +3.54%/+0.26%，判据 ≤+6% ✓）。
@@ -1300,7 +1300,7 @@ FSR / DI / AO / 接触阴影全无关（见上表）。
 修前 = `kRestirHistorySamePointTexels=1e9`（判据恒不触发的等价代理，腿框 A=197.5 与提交前逐位同），
 修后 = k=0.5。统计 = 一次性脚本 halo7_movcost_analyze.py，口径照 halo5_flicker.py（bytes 域 Rec.709 luma），
 "掩膜内" = object_id 选目标 id（狐狸 id=1 / 动态球 id=2），相邻帧差取相邻两帧掩膜交集、
-p99/块 max 取全序列掩膜交集。落盘 `build/rgl/screenshots/MOVCOST_{pre,post}_*`。
+p99/块 max 取全序列掩膜交集。落盘 `build/kdx/screenshots/MOVCOST_{pre,post}_*`。
 
 | 组（静止机位） | 相邻帧 mean\|Δ\| 修前→修后 | 上升 | p99 修前→修后 | 块 max 修前→修后 |
 |---|---|---|---|---|
@@ -1343,7 +1343,7 @@ velocity binding，需新增附件 + `just reflect`，且该门默认关（开 =
    ObjectDraw 52B、ObjectSkin 16B、ObjectMatrix 64B）；后者多 60/61 与 sceneTaa 30。
    `addVelocitySkinnedEntries` 复制原条目 bindings 后只追加 60/61，未覆盖任何既有 extra 槽
    （最大 extra = 56）。⟹ **判定：不是克隆映射错位**。
-2. **单/双 draw 与 slot 两个变量分离**（C++ 临时诊断门，env `RGL_DIAG212_MODE`，交付前已删）：
+2. **单/双 draw 与 slot 两个变量分离**（C++ 临时诊断门，env `KDX_DIAG212_MODE`，交付前已删）：
    同一真实 frag 下，`single` / `double`（每合格 draw 发两条）/ `slot0`（push objectIndex 改 0）/
    `slot0double` / `none`（零 draw）五臂，球掩膜中位速度全部 0.00005 px、max|v| 0.0002 px，
    逐位同。⟹ **判定：两个变量都不是分野**；上一轮「marker + 两条 draw 才出现」是把
@@ -1356,10 +1356,10 @@ velocity binding，需新增附件 + `just reflect`，且该门默认关（开 =
    `inv=61..63 moved=false`、`inv=64 moved=true` —— **约 1/4 帧发 draw**。
    ⟹ **判定：根因在激励的时基，不在渲染链**。
 5. **根因链（pass + 行 + 错的量）**：pass = `velocity_skinned` prepass；行 =
-   `rgl/frame/ecs_impl.cppm:173` 调 `snapshotMovedObjects`（上游 `physics_scene.cppm:72` 的
+   `kdx/frame/ecs_impl.cppm:173` 调 `snapshotMovedObjects`（上游 `physics_scene.cppm:72` 的
    `dtSeconds` 只是本帧墙钟间隔）；错的量 = **用「本帧物理有没有跨过固定步」决定「本帧物体是否
    动了」**。**机制**：物理内部把墙钟 dt 累积成 `kPhysicsFixedStep`（1/60 s）的整数倍再交给
-   Jolt，每帧最多追 4 步，且**不做位姿插值**（当时的 `rgl/base/physics.cppm` /
+   Jolt，每帧最多追 4 步，且**不做位姿插值**（当时的 `kdx/base/physics.cppm` /
    `physics_scene.cppm`；T1b-1 起调度归 `sim_clock`，QA deterministic 档 1 步/帧）；
    本机帧耗时 ~3.5 ms ⟹ 累积器约每 4–5 帧才跨过一步，
    只有跨步帧写回 `tf.absolute`。**观测**：第 4 条那条逐帧 `VDRAW` 日志里 `moved=true` 呈
@@ -1382,7 +1382,7 @@ velocity binding，需新增附件 + `just reflect`，且该门默认关（开 =
      **速度附件对闭式 oracle** 的读数（那段成立），不是可见性。
 8. **临时诊断的处置**：所有 `DIAG212` 代码、探针 frag、env 门在交付前全部删除/`just reflect`
    还原；仓库只留三份确定性场景档与本文档更正。诊断证据落 `/tmp/opencode/t212_*.log/json`
-   与 `build/rgl/.t212*/`。
+   与 `build/kdx/.t212*/`。
 
 ### 4.2.11 三卡 NVIDIA 复测：wallhalo 机位推拉时墙面散落光晕（2026-11-24，只测量未改渲染）
 
@@ -1484,7 +1484,7 @@ halo2 的全局 `restir_history=1` 只作**诊断下界**：1.24 / 2,118 / p99 6
 
 ### 4.3.1 ① 门默认语义：未显式配置 = 由 aa 蕴含
 
-- 写入位置：`rgl/base/runtime_config_impl.cppm` 的 `readVelocityBlock` 只用
+- 写入位置：`kdx/base/runtime_config_impl.cppm` 的 `readVelocityBlock` 只用
   `LuaValue::get_type() == LuaType::Boolean` 认「显式配置」，缺块 / 缺键 / 类型不匹配一律记作
   未配置；`deriveVelocityObjectMotion` 是唯一派生点（先例 = `deriveVelocityField` 的 aa 蕴含），
   未配置时 `velocityObjectMotion = aaWantsFsr()`。显式 true/false 仍然赢，A/B 臂能在 fsr 下关。
@@ -1498,7 +1498,7 @@ halo2 的全局 `restir_history=1` 只作**诊断下界**：1.24 / 2,118 / p99 6
 
 | 臂 | 生效值 / 来源 | 现场 |
 |---|---|---|
-| 出厂 aa=off | false / aa 蕴含 | `--start-frame 64` 锚 `649ede97e5f6d2f7` 逐位不变（`build/rgl/screenshots/anchor_d3_final.png`）；smoke errors=0 |
+| 出厂 aa=off | false / aa 蕴含 | `--start-frame 64` 锚 `649ede97e5f6d2f7` 逐位不变（`build/kdx/screenshots/anchor_d3_final.png`）；smoke errors=0 |
 | aa=fsr（不写键） | true / aa 蕴含 | `velocity: 上一帧历史 buffer 393344B`（palette 131136 + matrix 262208）+ `clone[velocity_skinned]: 312 条管线克隆`；smoke errors=0 |
 | aa=fsr + 显式 false | false / 配置 | 历史 buffer 日志消失；撞既有 债-213 深度布局漂移（22 条 error，已知，与本条无关） |
 
@@ -1512,7 +1512,7 @@ halo2 的全局 `restir_history=1` 只作**诊断下界**：1.24 / 2,118 / p99 6
 （两臂新增在 `tools/cpu_baseline.py`，anim_fox + `animation.enabled/frame_driven=true` +
 aa=fsr + 1400×1050 + no_vvl，只差一枚显式 `velocity.object_motion`）。
 设备 = AMD Radeon 8060S / RADV STRIX_HALO；窗口 120 帧 / 热身 40 帧；读数落
-`/tmp/opencode/d_velocity_cost.json` 与 `.log`，原始 stats 落 `build/rgl/profiles/stats_*.json`。
+`/tmp/opencode/d_velocity_cost.json` 与 `.log`，原始 stats 落 `build/kdx/profiles/stats_*.json`。
 
 | 指标（3 次 repeat 的中位） | 门开 | 门关 | Δ（开−关） | 噪声带（开 / 关，spread） |
 |---|---|---|---|---|
@@ -1578,18 +1578,18 @@ aa=fsr + 1400×1050 + no_vvl，只差一枚显式 `velocity.object_motion`）。
 
 ## 6. 实现位置（下一批开工时直接按这里找）
 
-- 帧时序 / fence / submit：`rgl/frame/frame_session.cppm` / `rgl/frame/frame_session_impl.cppm` /
-  `rgl/frame/vkrenderer_passrec.cppm`。
-- 单份资源：`rgl/scene/scene_data.cppm`（scene data buffer）、`rgl/gfx/rt_assembly*.cppm`
-  （主 TLAS / previous ring / 动态 BLAS）、`rgl/gfx/vkresources_di_lights.cppm`（DI 灯）、
-  `rgl/frame/vkrenderer_scene_staging.cppm`（每帧 staging 写）。
-- 同步账：`rgl/gfx/offgraph_sync*.cppm`（新边/门必须进 `expectedPerFrame`）。
-- 194：`rgl/frame/rtgi_di*` + `rgl/shaders/rtgi_di_*` + `docs/restir_di_plan.md`。
-- D：`rgl/base/velocity_field.cppm`（CPU 闭式，无设备可单测）/ `rgl/shaders/velocity.frag.slang` /
-  `rgl/frame/ecs_impl.cppm`（animationSystem 每帧重填 palette）/ `rgl/scene/render_list_impl.cppm` /
-  `rgl/scene/frame_draw_list.cppm` / `rgl/shaders/skinning.slang`（binding 58/59 调色板表）。
-  速度 pass 的图侧声明由 `planVelocity` 落图（`rgl/scene/render_graph_feature_compiler_plans.cppm`，
-  state="velocity" 全屏），名字契约在 `rgl/scene/render_graph_contracts.cppm` 的
+- 帧时序 / fence / submit：`kdx/frame/frame_session.cppm` / `kdx/frame/frame_session_impl.cppm` /
+  `kdx/frame/vkrenderer_passrec.cppm`。
+- 单份资源：`kdx/scene/scene_data.cppm`（scene data buffer）、`kdx/gfx/rt_assembly*.cppm`
+  （主 TLAS / previous ring / 动态 BLAS）、`kdx/gfx/vkresources_di_lights.cppm`（DI 灯）、
+  `kdx/frame/vkrenderer_scene_staging.cppm`（每帧 staging 写）。
+- 同步账：`kdx/gfx/offgraph_sync*.cppm`（新边/门必须进 `expectedPerFrame`）。
+- 194：`kdx/frame/rtgi_di*` + `kdx/shaders/rtgi_di_*` + `docs/restir_di_plan.md`。
+- D：`kdx/base/velocity_field.cppm`（CPU 闭式，无设备可单测）/ `kdx/shaders/velocity.frag.slang` /
+  `kdx/frame/ecs_impl.cppm`（animationSystem 每帧重填 palette）/ `kdx/scene/render_list_impl.cppm` /
+  `kdx/scene/frame_draw_list.cppm` / `kdx/shaders/skinning.slang`（binding 58/59 调色板表）。
+  速度 pass 的图侧声明由 `planVelocity` 落图（`kdx/scene/render_graph_feature_compiler_plans.cppm`，
+  state="velocity" 全屏），名字契约在 `kdx/scene/render_graph_contracts.cppm` 的
   `kVelocityName`/`kVelocityPassName`。
 - 实测入口：`just cpu`（CPU 分布）、`just smoke` / `just shot --start-frame`（帧锚）、
   `imgqa diffstruct` / `just imgqa ssim`（图像）、`/readback`（raw 附件）。

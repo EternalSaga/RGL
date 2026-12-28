@@ -11,7 +11,7 @@
 
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::vector<SubcommandSpec> shadowCascadeSeamSpecs()
 {
@@ -68,7 +68,7 @@ std::vector<SubcommandSpec> shadowCascadeSeamSpecs()
                 "放行）⟹ **B 是探测器、A 是归因器**（无阈值、判图不判公式），A 先跑是为了拿到具体归因。",
                 "🔴 必须走**交付配置**（仓库 `configs/`）而不是合成 profile，两条理由：① 既有"
                 "红线「判据跑在合成 profile 上得出的绿不算绿」；② 簇产物清单只有 "
-                "`assets/bistro_exterior.glb`（`cmake/RglMeshlets.cmake`），合成靶旁没有 "
+                "`assets/bistro_exterior.glb`（`cmake/KdxMeshlets.cmake`），合成靶旁没有 "
                 "`.meshlets.bin` ⟹ 引擎只打一条 INFO 就静默回落旧路径（`main_scene.cppm:85`）"
                 "⟹ LOD 根本不生效 ⟹ 两臂逐位相同 ⟹ 本判据恒绿 = 一台永远绿的仪器。因此每臂"
                 "跑完先过**簇路径生效闸门**（正向证据 `已加载: prims=` + 负向证据「无簇产物（」/"
@@ -102,4 +102,4 @@ std::vector<SubcommandSpec> shadowCascadeSeamSpecs()
     };
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

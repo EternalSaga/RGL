@@ -2,7 +2,7 @@
 //
 // ## 缺陷本体（钉到行；**已修**，下面是修前的形态）
 //
-// 修前 `rgl/shaders/deferred_geometry.frag.slang` 的 `float2 q = P.xz * freq;`（现 :166，
+// 修前 `kdx/shaders/deferred_geometry.frag.slang` 的 `float2 q = P.xz * freq;`（现 :166，
 // 改成 `q = (P.xz + ws.zw) * freq`）——水洼掩码 = 低频值噪声（世界 xz），而 `P` 在 rebase
 // 之后是**相对渲染原点**的坐标，原点每帧 snap 到级联纹素粒度并跟着相机走 ⟹ **噪声场整片随
 // 相机平移**。同一个 `q` 还喂水膜法线波纹（一处病灶两个症状）。
@@ -216,7 +216,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 // ── 量具常数（改动 = 改判据）──────────────────────────────────────────────────────────
@@ -668,7 +668,7 @@ void pushVerdicts(std::vector<Verdict>& vs, const PairReadout& det, const PairRe
 /// material-swim 入口（注册见 cli_table_material.cpp 与 main.cpp 的 kMeta）。
 int cmdMaterialSwim()
 {
-    const std::string profile = projectRoot() + "/build/rgl/imgqa_material_swim_profile";
+    const std::string profile = projectRoot() + "/build/kdx/imgqa_material_swim_profile";
     std::printf("material-swim —— 材质场（G-buffer metalrough 的 roughness 通道）的世界不变性"
                 "：机位沿世界 +X 平移 %.2f m，同一个世界点的粗糙度必须相同\n",
         kStimulusM);
@@ -775,4 +775,4 @@ int cmdMaterialSwim()
     return ok ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

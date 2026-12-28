@@ -40,7 +40,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 const double kNaN = kRegionTestNaN;
@@ -403,4 +403,4 @@ void checkRegionGeomAll(Checker& c)
     checkMaskDownsample(c);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

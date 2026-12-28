@@ -25,7 +25,7 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 using namespace tmotion;  // 本族跨 TU 的类型 / 常量 / 算子（唯一出处 = 本文件的第一条 include）
 
 namespace tmotion {
@@ -181,7 +181,7 @@ SmearRow measureSmearAt(const std::string& tag, double clip, const Group& ref, c
  * 候选相对参考的**配对偏移**（= 候选要错开几帧才与参考同一视点）。
  *
  * 🔴 **为什么不能用 `framePre` 之差**（首轮实测它在各臂间是 −12…−1，而绝对偏移宽扫的
- * argmin 落在 0 附近）。根因写在引擎自己的注释里（`rgl/camera.cppm`
+ * argmin 落在 0 附近）。根因写在引擎自己的注释里（`kdx/camera.cppm`
  * `applyFrameDrivenYaw` 头注释，逐字）：
  *   「任何外部写入（RPC `POST /camera`…）都会在下一次 cameraSystem 被识别并以外部值重定基
  *    ……重定基后跨进程仍只差一个**常数帧偏移**（RPC 落在第几帧由启动时序决定）」
@@ -399,7 +399,7 @@ SmearAngle collectSmearAngle(const std::string& base, const BistroCam& cam, int 
 }
 
 /// 臂 11 记忆门在给定**每帧**位移处的取值——逐字照抄
-/// `rgl/shaders/taa.frag.slang` 的 `saturate(2.0 − length((prevUvBase − baseUv)/texel))`，
+/// `kdx/shaders/taa.frag.slang` 的 `saturate(2.0 − length((prevUvBase − baseUv)/texel))`，
 /// 取中心处代表值（全图最大值在画面边缘，被透视收缩放大，拿它对断点会低估所处一侧）。
 double gateAt(double motionPx)
 {
@@ -533,7 +533,7 @@ void printSmearDiagnostics(const std::vector<SmearArm>& arms, const SmearAngle& 
  * 升格的理由：本文件第一轮就是靠它抓到 `yawRemapHomography` 的 yaw 反号（argmin = −1），
  * 而**单测全绿**——自搭金标准与实现共享同一个朝后的相机基，对拍到 2.3e-13px 也测不出
  * 「模型 ≠ 引擎」。⟹ 这一半只有实机数据能守，而文档只记录不阻止（skill
- * `rgl-test-discipline`：防线是测试和护栏）。
+ * `kdx-test-discipline`：防线是测试和护栏）。
  */
 double printSmearPhiCalibration(const SmearAngle& a, double mapAngleRad)
 {
@@ -574,4 +574,4 @@ double printSmearPhiCalibration(const SmearAngle& a, double mapAngleRad)
 
 }  // namespace tmotion
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_GI_AB_CAPTURE_H
-#define RGL_IMGQA_GI_AB_CAPTURE_H
+#ifndef KDX_IMGQA_GI_AB_CAPTURE_H
+#define KDX_IMGQA_GI_AB_CAPTURE_H
 // gi_ab_capture.h —— 2AFC 出题端的**采集层**：配置副本 staging + 一臂一遍的引擎会话。
 //
 // ## 这条缝（采集 vs 判据）为什么切在这里
@@ -27,12 +27,12 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
-/// 产物根（相对引擎 CWD = `build/rgl`）：配置副本、readback 目录、截图、配对图都在它下面。
+/// 产物根（相对引擎 CWD = `build/kdx`）：配置副本、readback 目录、截图、配对图都在它下面。
 inline constexpr const char* kGiAbOutRoot = "gi_ab";
 
-/// 两臂的配置副本目录名（都在 `build/rgl/gi_ab/` 下）。
+/// 两臂的配置副本目录名（都在 `build/kdx/gi_ab/` 下）。
 inline constexpr const char* kGiAbCfgOffDir = "cfg_off";
 inline constexpr const char* kGiAbCfgOnDir = "cfg_on";
 
@@ -67,6 +67,6 @@ using GiAbShots = std::vector<std::string>;
 /// 判据会拿上一轮的图给这一轮发绿。
 void clearGiAbStaleArtifacts();
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 
-#endif  // RGL_IMGQA_GI_AB_CAPTURE_H
+#endif  // KDX_IMGQA_GI_AB_CAPTURE_H

@@ -3,7 +3,7 @@ module;
  * test_shadow_caster_aabb —— 债-149 的守卫：**投影体 AABB 不许把「本帧坐标系的零点」算进去**
  *
  * ## 被测对象，以及为什么必须有这条文件
- * `rgl/render_list_impl.cppm::buildShadowVolumes` 把投影体 AABB 的累加初值写成 `{0.0f}` 时，
+ * `kdx/render_list_impl.cppm::buildShadowVolumes` 把投影体 AABB 的累加初值写成 `{0.0f}` 时，
  * 本帧坐标系的零点恒被算进包围盒 ⟹ 场景整个偏到零点一侧时 AABB 多出一条从 0 拉到场景的长
  * 尾巴 ⟹ 尾巴按 `|d·轴|` 折进光空间正交盒的深度跨度 `tMax − tMin` ⟹ 采样端那个 **NDC 域**
  * 常数深度偏置的世界当量 = `bias × 跨度` 随之线性膨胀 ⟹ 超过场景能给出的最大遮挡深度差
@@ -37,7 +37,7 @@ module;
  *    → 「守卫的自证」那条红（`L_old − L` 掉到 0），而其余用例**全绿**
  *      ⟹ 证明 M1 的红来自判据本身，不是「输入恰好让旧代码也对」。
  *
- * ## 变异实跑记录（**2026-10-26 债-150 换形后全部重跑**；harness = 显式建 `rgl_tests` 目标 +
+ * ## 变异实跑记录（**2026-10-26 债-150 换形后全部重跑**；harness = 显式建 `kdx_tests` 目标 +
  * 构建与测试各取自身退出码（不经管道）+ `shutil.copyfile` 还原不带 mtime +
  * 每条还原后重跑全量确认基线全绿；六条变异的「还原后 build/test RC」全 0）
  *  - **M1 → 红 6 条用例 / 194 断言**：①-A(32)、①-B(12)、①-C(12)、①-D(128)、②-B(9)、②-C(1)。
@@ -120,7 +120,7 @@ module;
 
 export module test_shadow_caster_aabb;
 
-import rlstd;
+import kdxstd;
 import test_support;        // testing::Lcg / expectNear（写死种子，禁真随机）
 import scene_context;       // Bounds / Light / ShadowVolume / ViewProjection / quantizeShadowDistance
 import scene_data;          // kActiveShadowCascades / kShadowDepthBiasWorld / kShadowDepthBiasRefSpan
@@ -129,7 +129,7 @@ import render_list;         // 🔴 buildShadowVolumes（本批抬出的接缝�
 import frame_draw_list;     // DrawCall / ShadowDrawArgs / ShadowMeshletDrawArgs / FrameDrawList
 import coordinate_rebase;   // toRelative（全仓唯一「绝对 → 相对」换算入口）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 using testing::Lcg;
@@ -147,7 +147,7 @@ constexpr float kAspect = 16.0f / 9.0f;
 /** 级联深度界的出厂读数（出处 = `docs/还债总账.md` 债-139 行的实机记录）。 */
 constexpr float kNearRaw = 0.05f;
 constexpr float kFarRaw = 1.713496f;
-/** 出厂主光方向 = `assets/bistro_exterior.rgl.lua` 的 scene.light.direction（消费时归一化）。 */
+/** 出厂主光方向 = `assets/bistro_exterior.kdx.lua` 的 scene.light.direction（消费时归一化）。 */
 const glm::vec3 kSunDir{0.5f, -0.75f, -0.45f};
 
 /** 出厂主光（只 direction 参与光空间基）。 */
@@ -1025,4 +1025,4 @@ TEST_CASE("②-C shadowFar 换档不改任何一级的偏置当量（债-157 起
 	MESSAGE("【读数 ②-C】结论：所有级的当量都与世界光深常数钉死、不再跟 shadowFar 走（债-157）");
 }
 
-}  // namespace RGL
+}  // namespace Knodax

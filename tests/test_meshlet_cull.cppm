@@ -5,7 +5,7 @@ module;
 
 /**
  * test_meshlet_cull —— CPU 参考簇剔除器的契约（簇化轴 ★0.5-a）
- * 被测对象 = `rgl/meshlet_cull.cppm`（rlbase，纯 CPU 无设备）。
+ * 被测对象 = `kdx/meshlet_cull.cppm`（kdxbase，纯 CPU 无设备）。
  *
  * ## 这批为什么值得单独一层测试（而不是等 ★1-a 一起验）
  * GPU 版簇剔除「剔多了」在图像上 = 屏幕少一块，与「材质本来就黑」「几何本来就看不见」**不可区分**。
@@ -37,7 +37,7 @@ module;
  * 形态编号 = harness（`/tmp/opencode/mutation2.py`，临时件）里的编号，主 agent 复跑用同一套。
  * 每条都跑满「注入 → 重建（查返回码）→ 跑测试 → 还原 → 重建 → **确认回到 323 全绿**」，
  * 最后那步是闸门：还原没生效就跑下一条 = 拿上一条变异的二进制读数（本批实测踩过 `shutil.copy2`
- * 保留旧 mtime ⟹ ninja 判定无需重编，M8 的 `<=` 留在 librlscene 里污染了后面一整轮）。
+ * 保留旧 mtime ⟹ ninja 判定无需重编，M8 的 `<=` 留在 libkdxscene 里污染了后面一整轮）。
  *
  *  | 变异形态 | 红 | 红的是哪些（实测名单） |
  *  |---|---|---|
@@ -77,12 +77,12 @@ module;
  */
 export module test_meshlet_cull;
 
-import rlstd;
+import kdxstd;
 import meshlet_asset;
 import meshlet_cull;
 import scene_context;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 单位阵对象矩阵（源单位 == 世界单位；缩放类用例才换掉它）。 */
@@ -478,4 +478,4 @@ TEST_CASE("视锥约定：盒视锥的 near/far 朝内方向与 extractFrustum �
 	CHECK(cullOne(beyondFar, kIdentity, box).visibleClusterCount == 0);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

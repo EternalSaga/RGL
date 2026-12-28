@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_RTGI_GRID_H
-#define RGL_IMGQA_RTGI_GRID_H
+#ifndef KDX_IMGQA_RTGI_GRID_H
+#define KDX_IMGQA_RTGI_GRID_H
 // rtgi_grid.h —— `imgqa rtgi-grid`（RTGI 批 2 刀 5：世界空间 SH9 探针网格的闭式对拍）的跨 TU 面。
 //
 // ## 这台仪器判什么（brief = git:docs/rtgi批2_场景TLAS.md §1.11）
@@ -91,7 +91,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// float32 的单位舍入 u = 2⁻²⁴（每次舍入的相对误差上界；GPU 侧串行累加的误差模型用它）。
 constexpr double kGridU32 = 5.9604644775390625e-8;
@@ -276,7 +276,7 @@ void rtgiIrradianceAt(const float cell[27], const double n[3], double out[3]);
 
 /// `rtgi-grid` 的 L1 读数与 `gi-gt` 的同位置探针截断臂**共用**的 10 个固定法向：
 /// 前 6 条 = ±x/±y/±z（逐位轴单位向量），后 4 条 = 四面体斜向 (1,±1,±1)/√3。
-/// 🔴 本函数是**薄包装**：数值与顺序的唯一出处 = rlbase 的 `rtgi_l1_normals.cppm`
+/// 🔴 本函数是**薄包装**：数值与顺序的唯一出处 = kdxbase 的 `rtgi_l1_normals.cppm`
 /// （引擎 `rt_gt:probe` 填 `g_normals` 吃同一份——同探针 payload 的行序契约两侧都消费它）。
 /// 顺序即两条仪器的"同一法向集"契约——各抄一份 = 两台仪器在无人察觉时漂开。
 [[nodiscard]] std::array<std::array<double, 3>, 10> rtgiL1Normals();
@@ -312,7 +312,7 @@ constexpr uint32_t kGridCellBytes = kGridCellFloats * 4u;
 constexpr uint32_t kGridProbeBytes = 3u * 4u;
 constexpr uint32_t kGridRayBytes = 24u;
 constexpr uint32_t kGridCoefCount = 9u;
-/// 引擎侧 kGridRayMultiplier 的镜像（rgl/rtgi_bake.cppm 是声明处；漂了的第一现场 =
+/// 引擎侧 kGridRayMultiplier 的镜像（kdx/rtgi_bake.cppm 是声明处；漂了的第一现场 =
 /// 本工具按 4R 推文件名/射线数而**读不到/互推失败**，大声抛不是静默）。
 constexpr uint32_t kGridRayMultiplier = 4u;
 
@@ -351,7 +351,7 @@ RtgiGridInjection rtgiGridInject(RtgiGridInjectKind kind, const std::vector<uint
 // 后者红了查"引擎会话与差分"；而基线判据一行都不依赖额外臂（额外臂抛了，正半读数已经打在
 // stdout 上，债-166 同族教训）。下面这组声明就是它们之间唯一需要互相知道的东西。
 
-/// 产物文件名（唯一出处；引擎侧 = rgl/rtgi_bake_dump.cppm::dumpGridOutputs）。
+/// 产物文件名（唯一出处；引擎侧 = kdx/rtgi_bake_dump.cppm::dumpGridOutputs）。
 inline constexpr const char* kGridProbesName = "rtgi_grid_probes.bin";
 inline constexpr const char* kGridRaysName = "rtgi_grid_rays.bin";
 inline constexpr const char* kGridHitsName = "rtgi_grid_hits.bin";
@@ -417,8 +417,8 @@ void deleteGtArtifacts(const std::string& runDir);
 /// `grid = {}` = 引擎默认，闭式侧不许抄），按名删不掉旧档的 R 档；前缀 glob 顺带把**历史 R**
 /// 留下的 cells 旧档也清掉（它们混在 = "写一半"的同一家族形态）。决定 I：浅臂**跑完也走这条**
 /// 删——产物不落盘、不进 regress 对拍。同目录的探针仪器产物前缀是 `rtgi_probe_`（实测
-/// build/rgl/ 现场 + rgl/rtgi_probe_impl.cppm 的落盘名），不会被本前缀误删（五件文件名唯一
-/// 出处 = rgl/rtgi_bake_dump.cppm::dumpGridOutputs）。
+/// build/kdx/ 现场 + kdx/rtgi_probe_impl.cppm 的落盘名），不会被本前缀误删（五件文件名唯一
+/// 出处 = kdx/rtgi_bake_dump.cppm::dumpGridOutputs）。
 void deleteAllGridArtifacts(const std::string& runDir);
 
 /// 跑一次引擎（profile 已按臂改好）并返回日志路径。烘焙在启动期已完成并落盘。
@@ -452,6 +452,6 @@ struct GridSensitivityInput {
 
 // 子命令本体 cmdRtgiGrid 的声明住 imgqa.h（声明集中惯例，同 rtgi_hits.h）。
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 
-#endif  // RGL_IMGQA_RTGI_GRID_H
+#endif  // KDX_IMGQA_RTGI_GRID_H

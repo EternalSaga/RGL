@@ -124,7 +124,7 @@
 - **是什么**：统一设备故障上报（取代 `VK_EXT_device_fault`）。`vkGetDeviceFaultReportsKHR`（**可任意时刻调用**、**支持 timeout 阻塞**、**可报未致 device-lost 的 masked fault**（`deviceFaultReportMasked` feature））。提供 fault 地址（GPU VA）解读 + vendor binary dump 分离。
 - **解决什么**：现有 `VK_EXT_device_fault` 要求 device 已 lost 才能查；**可恢复（masked）故障**（驱动隐藏、未上报 device-lost）无法诊断——这正是本项目 GPUVM fault 调试的盲区（fault 未 sticky 时应用无感）。
 - **与本项目关联**：本项目故障诊断史厚重（Aftermath 集成见 nvidia_compatibility_report.md；GPUVM TCP fault 排查见 archive/heap_texture_research.md §11）。本扩展把"masked fault"纳入可观测范围，对**三驱动（尤其 RADV 核显 + NVIDIA offload）的偶发故障**提供统一、可阻塞、带 GPU VA 的诊断通道，是 `capture_sink`（RPC 截图落盘）/调试基建的自然延伸。
-- **集成点定位**：新 `device_fault.cppm`（探测 + 轮询/阻塞 + ring 缓存 + rllogger 周期上报）；`vkdevice.cppm` feature 链尾追加（**类成员**，pNext 不悬空）；可选挂到 RPC 调试通道或独立诊断开关。
+- **集成点定位**：新 `device_fault.cppm`（探测 + 轮询/阻塞 + ring 缓存 + kdxlogger 周期上报）；`vkdevice.cppm` feature 链尾追加（**类成员**，pNext 不悬空）；可选挂到 RPC 调试通道或独立诊断开关。
 - **工作量/风险**：中（新模块 + 探测链 + 阻塞线程或轮询点）。风险低——纯诊断旁路，不进渲染关键路径；不支持 = no-op。
 - **驱动支持**：ratified（2026-03 新，较年轻）；三家驱动实际 masked-fault 上报能力需实测，VVL 覆盖可能薄。
 - **建议**：**近期评估**（诊断基建）。与 present_timing 同为"测量/诊断"类，可合并为一个"可观测性"批次推进。
@@ -144,7 +144,7 @@
 - **是什么/解决什么**：详见 `git:docs/archive/present_timing_research.md`（已 ratified，spec v3；1.4.348 有一致性修复（MR 8052）；1.4.355 澄清 `vkSetSwapchainPresentTimingQueueSizeEXT` 未调用时 present 也返回 `VK_ERROR_PRESENT_TIMING_QUEUE_FULL_EXT`）。提供 present 分阶段时间戳 + 按目标时间调度（仅 FIFO 系）。
 - **2025+ 变化**：扩展正式 ratified（生态稳定）；spec 文本一致性修复；**但 spec v 仍为 3（2024-10），无新 API**。
 - **与本项目关联（重评）**：原决策"暂不引入"的两个理由——① eImmediate 冲突（调度仅 FIFO 有效）；② 收益以测量为主。**§八（2026-09-01）已确认 eImmediate 无 pacing 导致 Intel A310 GPU 100% 占用**，且文档自陈"若未来做动画质量/延迟优化，本节即触发条件"。Phase 6/7 增加 pass（延迟渲染、compute）后**延迟敏感性上升**，测量价值（端到端延迟、judder、offload 两路对比）更突出。
-- **集成点定位**：完全沿用 `git:docs/archive/present_timing_research.md` §3.4 清单（新 `present_timing.cppm` + swapchain flag/队列容量 + drawFrame pNext 链 + 每帧 collect + rllogger 汇总；feature 链尾追加做类成员）。
+- **集成点定位**：完全沿用 `git:docs/archive/present_timing_research.md` §3.4 清单（新 `present_timing.cppm` + swapchain flag/队列容量 + drawFrame pNext 链 + 每帧 collect + kdxlogger 汇总；feature 链尾追加做类成员）。
 - **工作量/风险**：中。风险同原文档（反馈延迟数帧 + 仅轮询 + queue-full 回退 + eImmediate 功能减半 + 窗口/合成器下部分 stage 拿不到）。
 - **建议**：**近期评估（测量先行）**。按原文档"步骤 1 仅测量"落地（IPD 均值/p95、各 stage 延迟、丢帧计数、刷新属性变化），先量化 eImmediate 链路延迟 + offload 两路对比；帧 pacing（步骤 2）待 present mode 可配置化后做。
 
@@ -367,8 +367,8 @@
 | A | 可选 feature codegen：`features_config.json` `optional_features` 段 → `features_cppm.inja` 生成 `OptionalFeatureSupport`（`queryOptionalFeatures` 探测：扩展可用 **且** feature 字段置位）+ required-only `FeatureChain` | `features_config.json` / `tools/templates/features_cppm.inja` / `generated/features_generated.cppm` |
 | B | device 接线：optional feature 结构**不进** required `StructureChain`（FALSE 结构挂未启用扩展 = UB），改由 `createDevice` 按支持位**条件链接**到 `FeatureChainTail`（required 链尾） | `vkdevice.cppm` |
 | C | ~~zero_init~~（**已回退 2026-09-02**）：原实现 = VMA `vmaCreateDedicatedBuffer` 的 `pMemoryAllocateNext` 链 `VkMemoryAllocateFlagsInfo{ZERO_INITIALIZE_BIT}`，仅对 descriptor heap 启用。深挖发现 VMA 3.4 对 BDA 必撞（内部已加 `DEVICE_ADDRESS` flagsInfo）→ spec 违例 UB + VVL 噪声，且本 app 无收益 → **回退**（见 §12.3） | ~~`VmaBuffer.cppm` / `vkresources.cppm`~~ |
-| D | edS3：`extendedDynamicState3DepthClipEnable` 粒度 flag → `RenderState.depthClipEnable` + `applyDynamicState` 内 `setDepthClipEnableEXT`（能力门 `depthClipDynamic`） | `shader.cppm` / `vkrenderer.cppm`（同门的离屏重渲器路径随 2026-09-08 退役删除；今天的截图落盘出口 = `rgl/frame/capture_sink.cppm`） |
-| E | headless：`configs/runtime.lua` `headless=true` 触发（2026-09-08 原 `RGL_HEADLESS`/`RGL_HEADLESS_SIZE` env 转配置），`headless_size={W,H}`（默认 1280×720）；instance 扩展用 `VK_KHR_surface`+`VK_EXT_headless_surface` 替代 SDL surface 扩展；`vkCreateHeadlessSurfaceEXT` 建虚拟 surface；脱离 SDL/compositor | `vkinstance.cppm` / `vkswapchain.cppm` / `main.cpp` |
+| D | edS3：`extendedDynamicState3DepthClipEnable` 粒度 flag → `RenderState.depthClipEnable` + `applyDynamicState` 内 `setDepthClipEnableEXT`（能力门 `depthClipDynamic`） | `shader.cppm` / `vkrenderer.cppm`（同门的离屏重渲器路径随 2026-09-08 退役删除；今天的截图落盘出口 = `kdx/frame/capture_sink.cppm`） |
+| E | headless：`configs/runtime.lua` `headless=true` 触发（2026-09-08 原 `KDX_HEADLESS`/`KDX_HEADLESS_SIZE` env 转配置），`headless_size={W,H}`（默认 1280×720）；instance 扩展用 `VK_KHR_surface`+`VK_EXT_headless_surface` 替代 SDL surface 扩展；`vkCreateHeadlessSurfaceEXT` 建虚拟 surface；脱离 SDL/compositor | `vkinstance.cppm` / `vkswapchain.cppm` / `main.cpp` |
 
 跨驱动降级：`queryOptionalFeatures` 探测（扩展可用 **且** feature 置位，缺一即 false）→ 不支持时整体 no-op，启动不破。headless 是独立启用路径（`runtime.lua` `headless` 配置），非降级。
 
@@ -392,7 +392,7 @@
 
 - **zero_init：**~~VMA 内部 `VkMemoryAllocateFlagsInfo` 撞车（spec 违例，UB）~~ → **已回退（2026-09-02 定案）**。原问题：VMA 3.4 对 BDA buffer 自动 `VmaPnextChainPushFront` 一个 `VkMemoryAllocateFlagsInfo`（`DEVICE_ADDRESS_BIT`，子分配块 `:12150` / dedicated `:14054`），用户经 `pMemoryAllocateNext` 传的（`ZERO_INITIALIZE_BIT`）形成 `vkAllocateMemory.pNext` 链里**两个同类结构** → VVL 报 `duplicate structure types`；VMA 无内置零初始化 flag，BDA buffer 在 VMA 3.4 下**无法干净做 zero_init**。**深挖三结论**：① **本 app 无收益**——对照实验（强制 `zeroInit=false`）显示 RADV **新分配内存本身全零**（mapped[0..4096] 两路均 `nonzero=0/4096`），描述符堆只分配一次不重分配，"读未初始化"场景不出现；② duplicate = spec 违例（UB），RADV 容忍但**不保证**应用 `ZERO_INITIALIZE`；③ **"等 VMA 上游"不成立**——v3.4.0 是最新版（2025-06，距今 ~15 月无新版），无任何版本有 zero-init flag，v3.4.0 changelog 完全未提 zero-init。**处置 = 回退 feature**：移除 `features_config.json` zero_init 条目 + codegen 重生成 + `vkdevice` ziFeature/链接 + `VmaBuffer` zeroInit 路径 + `features.cppm` 扩展 + `vkresources` allocator 实参。回退后 9 扩展（原 10）、duplicate 报错消失、无回归。将来若出现真实 zero-init 需求（频繁分配/释放场景），走原生 `vkAllocateMemory`（单 `VkMemoryAllocateFlagsInfo{DEVICE_ADDRESS|ZERO_INITIALIZE}`）绕过 VMA。**2026-09-04 复核确认结论正确，仅一处精细化见 §13.1。**
 
-  > **【勘误 2026-09-02 深夜，本节结论已推翻——VVL 正确，app 真违规，已修复】** **本项曾被判为「VVL 误报」并定案保留现状；当日深夜推翻——VVL 正确，app 真违规。** 当时那三条证据链本身没错（edS3 struct 确在链中、flag=TRUE），错在查错了结构体：VUID-07451 检查的是 **另一个 feature**——旧扩展 `VK_EXT_depth_clip_enable` 的 `VkPhysicalDeviceDepthClipEnableFeaturesEXT::depthClipEnable`，而非 edS3 的 `extendedDynamicState3DepthClipEnable`。两者共享 "depthClipEnable" 子串 = 误诊根源。三源交叉证实 spec 要求成立：① 本地 Vulkan-Docs v1.4.360 `vertexpostproc.adoc:1060`（07451 锚点 `features-depthClipEnable` 定义于 `VkPhysicalDeviceDepthClipEnableFeaturesEXT` 节下）；② VVL v1.4.357 源码 `cc_cmd_buffer_dynamic.cpp:2361` 无条件查 `enabled_features.depthClipEnable`（09423 才查 eds3/shaderObject——两条 VUID 各查各的），`device_features.cpp` 把两个 sType 分别解析进两个字段；③ 最新 v1.4.359/main 均未豁免。**修复**（同日）：`features_config.json` optional 加 `depthClipBase`（探测 `VK_EXT_depth_clip_enable`）+ `vkdevice` 条件链接其 struct + `features.cppm` 同启扩展 + rlvk 补名。注意：`depthClipDynamic` 门现行实现只查 edS3 探测位（`vkrenderer_impl.cppm:103`，无 `&& base` 合取）——开发机两 feature 同支持，`setDepthClipEnableEXT` 不违 VUID-07451；若遇"支持 edS3 但不支持旧扩展"的驱动，命令仍会实调，存在 07451 复发风险（如需严格门控可补 `&& depthClipBase`）。验证：冒烟 `was not enabled` 归零、命令仍实调。**教训：VVL feature 报错先精确定位 VUID 引用的 sType/字段（查 spec 锚点或 VVL 源码 enabled_features.X 的 X），"某含该子串的 struct 在链里=TRUE" ≠ "被检查的 feature 已启用"。**
+  > **【勘误 2026-09-02 深夜，本节结论已推翻——VVL 正确，app 真违规，已修复】** **本项曾被判为「VVL 误报」并定案保留现状；当日深夜推翻——VVL 正确，app 真违规。** 当时那三条证据链本身没错（edS3 struct 确在链中、flag=TRUE），错在查错了结构体：VUID-07451 检查的是 **另一个 feature**——旧扩展 `VK_EXT_depth_clip_enable` 的 `VkPhysicalDeviceDepthClipEnableFeaturesEXT::depthClipEnable`，而非 edS3 的 `extendedDynamicState3DepthClipEnable`。两者共享 "depthClipEnable" 子串 = 误诊根源。三源交叉证实 spec 要求成立：① 本地 Vulkan-Docs v1.4.360 `vertexpostproc.adoc:1060`（07451 锚点 `features-depthClipEnable` 定义于 `VkPhysicalDeviceDepthClipEnableFeaturesEXT` 节下）；② VVL v1.4.357 源码 `cc_cmd_buffer_dynamic.cpp:2361` 无条件查 `enabled_features.depthClipEnable`（09423 才查 eds3/shaderObject——两条 VUID 各查各的），`device_features.cpp` 把两个 sType 分别解析进两个字段；③ 最新 v1.4.359/main 均未豁免。**修复**（同日）：`features_config.json` optional 加 `depthClipBase`（探测 `VK_EXT_depth_clip_enable`）+ `vkdevice` 条件链接其 struct + `features.cppm` 同启扩展 + kdxvk 补名。注意：`depthClipDynamic` 门现行实现只查 edS3 探测位（`vkrenderer_impl.cppm:103`，无 `&& base` 合取）——开发机两 feature 同支持，`setDepthClipEnableEXT` 不违 VUID-07451；若遇"支持 edS3 但不支持旧扩展"的驱动，命令仍会实调，存在 07451 复发风险（如需严格门控可补 `&& depthClipBase`）。验证：冒烟 `was not enabled` 归零、命令仍实调。**教训：VVL feature 报错先精确定位 VUID 引用的 sType/字段（查 spec 锚点或 VVL 源码 enabled_features.X 的 X），"某含该子串的 struct 在链里=TRUE" ≠ "被检查的 feature 已启用"。**
 
 ### 12.4 headless 关键坑
 
@@ -433,7 +433,7 @@
 ### 13.3 robustness2 引入落地（optional_features 机制首个"纯卫生"用户）
 
 - 配置：`features_config.json` `optional_features` 两条（`VkPhysicalDeviceRobustness2FeaturesKHR` 的 `robustBufferAccess2` + `nullDescriptor`，同一 struct 两个探测位；**不进 chain_types**——optional 不进 required 链）。
-- 接线（§12.1 Phase B 既有模式）：`vkdevice.cppm` `initOptionalRobustness2Feature` + 任一位可用即条件链接进 `FeatureChainTail`；`features.cppm` `getDeviceExtensions(opt)` 同源追加 `VK_KHR_ROBUSTNESS_2_EXTENSION_NAME`；`rlvk.cppm` 补 `PhysicalDeviceRobustness2FeaturesKHR` 导出。
+- 接线（§12.1 Phase B 既有模式）：`vkdevice.cppm` `initOptionalRobustness2Feature` + 任一位可用即条件链接进 `FeatureChainTail`；`features.cppm` `getDeviceExtensions(opt)` 同源追加 `VK_KHR_ROBUSTNESS_2_EXTENSION_NAME`；`kdxvk.cppm` 补 `PhysicalDeviceRobustness2FeaturesKHR` 导出。
 - 设计立场：`nullDescriptor` 与 bindless 契合（未写槽采样返回零而非 UB）；不影响 gpu_canary（canary 防坏 VA 解引用，与 null 描述符正交）；`noRobustAccess` 不开（无从要求非鲁棒访问）。
 - 跨驱动：optional 化后 NV/anv 不支持 = 自动 no-op，不破坏启动。
 - 验证：`just reflect` + `just build` 干净；headless 冒烟 0 `[error]`、日志 `VK_KHR_robustness2` 进扩展表、`robustBufferAccess2=true nullDescriptor=true`。
@@ -483,14 +483,14 @@ no-op"（§九 总原则），不能把收益只记在 5090 上还指望跨卡�
 > 扩展：9950x 三卡 + `strixhalo-gentoo` + `robin-nas` 的 5060 Ti 共五台设备 feature 全 `TRUE`
 > （`rayTracingPositionFetch`），项目未启用。
 
-**要解决什么**：`rgl/shaders/rtgi_hit.slang` 从实例表的顶点 BDA 手动解 `primitiveIndex·3·stride`
+**要解决什么**：`kdx/shaders/rtgi_hit.slang` 从实例表的顶点 BDA 手动解 `primitiveIndex·3·stride`
 读三顶点算几何法向。这是**第二份真相源**——实例表的 `vertexAddress/vertexStride` 必须与 BLAS
 几何保持一致，错了不报错（GI 是低频项，画面"看着还行"）。position fetch 的
 `OpRayQueryGetIntersectionTriangleVertexPositionsKHR` 由加速结构直接给 object-space 三顶点，
 这条不变量随之消失。
 
 **硬前置**：BLAS 必须带 `VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_DATA_ACCESS_BIT_KHR`
-（`VUID-RuntimeSpirv-flags-08761`），现役只给 `ePreferFastTrace`（`rgl/gfx/rt_assembly_impl.cppm:79`）。
+（`VUID-RuntimeSpirv-flags-08761`），现役只给 `ePreferFastTrace`（`kdx/gfx/rt_assembly_impl.cppm:79`）。
 
 **批次切法（顺序不能换）**：
 

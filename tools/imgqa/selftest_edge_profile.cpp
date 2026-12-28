@@ -41,7 +41,7 @@
 #include <utility>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 constexpr double kNan = kRtgiMotionNaN;
@@ -322,4 +322,4 @@ void checkEdgeProfileAll(Checker& c)
     checkRiseWidthFailures(c);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

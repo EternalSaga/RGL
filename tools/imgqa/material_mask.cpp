@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 [[noreturn]] void shapeFail(const char* what)
@@ -264,4 +264,4 @@ cv::Mat unionMask(const std::vector<cv::Mat>& masks)
     return out;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

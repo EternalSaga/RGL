@@ -1,7 +1,7 @@
 module;
 /**
  * test_render_origin —— 相对坐标批 3 立、**批 5 第 1 刀改写**：`RenderOrigin` context
- * （rgl/scene_context.cppm）+ 它的生产者 `projectionSystem`（rgl/ecs.cppm 声明、ecs:impl 定义）
+ * （kdx/scene_context.cppm）+ 它的生产者 `projectionSystem`（kdx/ecs.cppm 声明、ecs:impl 定义）
  *
  * ## 本文件为什么跟着「删掉 originSystem」一起重写
  * 原本 4 条用例里有 3 条测的是 `originSystem`（门关钉 0 / 门开必须抛 / 幂等）。批 5 第 1 刀把
@@ -65,7 +65,7 @@ module;
  *    dvec3{1,0,0} → 单测全绿而截图 efa70587… 变 e7f3d387…）。
  */
 #include <doctest/doctest.h>
-#include <entt/entt.hpp>  // entt 非模块化（main 同款 GMF include；include 面随 rlbase PUBLIC 传递）
+#include <entt/entt.hpp>  // entt 非模块化（main 同款 GMF include；include 面随 kdxbase PUBLIC 传递）
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>  // glm::lookAt（② 的改动前原式 = 独立期望值）
 #include <cmath>       // std::isfinite / std::nextafter / std::logb / std::ldexp
@@ -75,7 +75,7 @@ module;
 
 export module test_render_origin;
 
-import rlstd;
+import kdxstd;
 import test_support;    // testing::Lcg
 import scene_context;   // RenderOrigin / SceneBounds / ViewProjection / Light / quantizeShadowDistance
 import scene_data;      // kActiveShadowCascades
@@ -86,7 +86,7 @@ import coordinate_rebase;  // rebaseSnapGranularity / snapOriginToGranularity / 
 import camera;          // Camera / CameraMode / cameraForward / cameraUp
 import ecs;             // projectionSystem（原点生产者）/ RenderExtent
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 using testing::Lcg;
@@ -102,7 +102,7 @@ bool isBitwiseZero(const glm::dvec3& v) {
 	return true;
 }
 
-/** Lcg 固定种子铺一个三分量非零的 dvec3（回读自证在调用方，rgl-test-discipline）。 */
+/** Lcg 固定种子铺一个三分量非零的 dvec3（回读自证在调用方，kdx-test-discipline）。 */
 glm::dvec3 garbagePosition(Lcg& rng) {
 	glm::dvec3 g{0.0};
 	do {
@@ -161,7 +161,7 @@ double granularityViaSceneData(const Rig& rig, const glm::dvec3& origin) {
 	const float shadowFar = quantizeShadowDistance(rig.viewProj.farPlane);
 	const auto spheres = computeCascadeSpheres(rig.viewProj, shadowNear, shadowFar);
 	const uint32_t snapGrid = shadowTileSize(shadowAtlasColumns(kActiveShadowCascades));
-	// 主光 = assets/bistro_exterior.rgl.lua 的 scene.light.direction（消费时归一化）；只 direction 参与光基
+	// 主光 = assets/bistro_exterior.kdx.lua 的 scene.light.direction（消费时归一化）；只 direction 参与光基
 	const Light sun{.index = 0u, .direction = glm::vec3{0.5f, -0.75f, -0.45f}};
 	std::array<ShadowVolume, kActiveShadowCascades> volumes{};
 	const glm::vec3 casterMin{-1.5f, -0.5f, -1.5f};
@@ -200,7 +200,7 @@ TEST_CASE("RenderOrigin 默认构造 = 门关画像：position 逐位 (0,0,0) �
 
 TEST_CASE("🔴 门关 projectionSystem 反向用例：铺非零垃圾 → 跑完 position 恰为 (0,0,0) 且 view 逐位不变") {
 	// 阳性锚点：先铺一个**被测动作绝不可能保留**的值并回读自证——若 system 什么都没写，
-	// 垃圾值原样留场，本条红（rgl-test-discipline §锚点回读）。
+	// 垃圾值原样留场，本条红（kdx-test-discipline §锚点回读）。
 	Rig rig;
 	Lcg rng(20261025u);  // 写死种子（可重放）
 	setFactoryPose(rig);
@@ -391,4 +391,4 @@ TEST_CASE("幂等：同一输入连跑两次，门关与门开的 position / vie
 	}
 }
 
-}  // namespace RGL
+}  // namespace Knodax

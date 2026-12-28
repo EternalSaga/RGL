@@ -35,7 +35,7 @@
 #include <numbers>
 #include <stdexcept>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 struct V3 {
@@ -599,4 +599,4 @@ double rtgiGridProbeClearance(const double probePos[3], const RtgiInstance& inst
     return norm(boxClosestWorld(inst, p) - p);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

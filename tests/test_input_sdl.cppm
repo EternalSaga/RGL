@@ -5,7 +5,7 @@ module;
 export module test_input_sdl;
 
 /**
- * SDL 设备层回归（被测 = rgl/frame/input_sdl.cppm + input_types 的帧边界）。
+ * SDL 设备层回归（被测 = kdx/frame/input_sdl.cppm + input_types 的帧边界）。
  *
  * 变异红线：
  *  P0-M1  把 beginInputFrame 改成整包赋值（eventSystem 的唯一清零入口）→ 跨帧持有例红；
@@ -19,12 +19,12 @@ export module test_input_sdl;
  *  P1-M2  扳机套径向死区                                              → 扳机原值例红
  */
 
-import rlstd;
+import kdxstd;
 import test_support;
 import input_types;
 import input_sdl;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 SDL_Event keyEvent(uint32_t code, bool down, SDL_Keymod mod = SDL_KMOD_NONE) {
@@ -153,4 +153,4 @@ TEST_CASE("P1 径向死区：斜推 (0.7,0.7) 与闭式一致；扳机走 clamp 
 	CHECK(out[lt] == 0.0f);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -1,7 +1,7 @@
 # Lua 描述渲染图：最终形态与剩余开放项
 
 > 状态：**已落地**（2026-12-10）。Lua 是渲染图的类型化前端，生产消费者 = 水面 plan。
-> 操作层面「怎么加一个特性」→ skill `rgl-render-feature` §1.6；本文记录设计边界、已定决策与剩余开放项。
+> 操作层面「怎么加一个特性」→ skill `kdx-render-feature` §1.6；本文记录设计边界、已定决策与剩余开放项。
 
 ## 0. 一句话结论
 
@@ -14,10 +14,10 @@ C++ 负责 `applyFeaturePlan`、编译和执行。**没有采用**数据表式�
 
 | 层 | 现状 | 与渲染图的关系 |
 |---|---|---|
-| `lua_config`（`rgl/base/lua_config.cppm`） | LuaTable 数据档解析 | `configs/render_graph.lua` 的 attachments/passes 走这里；空表 = 内建图 |
+| `lua_config`（`kdx/base/lua_config.cppm`） | LuaTable 数据档解析 | `configs/render_graph.lua` 的 attachments/passes 走这里；空表 = 内建图 |
 | typed FFI（`physics_script` / `play_script`） | `Extern` 函数、聚合实参、`LuaFunction`、`Result`、严格全局 | 证明 Lua 可以每帧做少量类型化跨界调用，不靠字符串协议 |
 | `apigen.py`（`third_party/lua_cpp/tools/ffi`） | libclang 从 C++ AST 取字段名/顺序/参数名；运行时注册表提供语义；生成类型表 + Lua stub；`check` 逐字节对账 | 自动绑定的地基 |
-| graph plan 对象模型 | `graph_new()` + `GraphPlan` / `PassBuilder` / `AttachmentBuilder`；绑定胶水全部由 `apigen` 生成 | 图 plan 的最终作者化形态；生产实例 = `rgl/data/plans/water_plan.lua` |
+| graph plan 对象模型 | `graph_new()` + `GraphPlan` / `PassBuilder` / `AttachmentBuilder`；绑定胶水全部由 `apigen` 生成 | 图 plan 的最终作者化形态；生产实例 = `kdx/data/plans/water_plan.lua` |
 
 所以“Lua 只能读表”是误读：**配置层用 LuaTable，脚本层用 typed FFI + 对象模型**，两条都成立。
 
@@ -49,7 +49,7 @@ C++ applyFeaturePlan → compileRenderGraph → CompiledRenderGraph
 
 ### 3.2 特性 plan：对象 builder（最终形态）
 
-摘自 `rgl/data/plans/water_plan.lua`（生产 plan）：
+摘自 `kdx/data/plans/water_plan.lua`（生产 plan）：
 
 ```lua
 local g = graph_new()
@@ -99,7 +99,7 @@ g:redirect_input(rg.name.tonemap, old, rg.name.water_out, rg.usage.sampleRead)
 
 ### 4.3 图 ABI（已落地：`tools/lua_graph_plan_api.hpp`）
 
-窄头文件住在 `tools/`（不是 `rgl/`：风格闸禁 `rgl/` 下的 `.hpp`；同类先例 =
+窄头文件住在 `tools/`（不是 `kdx/`：风格闸禁 `kdx/` 下的 `.hpp`；同类先例 =
 `physics_script_api.hpp` / `play_script_api.hpp`）。**只给生成器读，不被引擎 include**。
 
 - 枚举：`RgAttachmentKind`、`RgUsage`、`RgPassKind`、`RgLoadOp`、`RgStoreOp`、
@@ -116,7 +116,7 @@ g:redirect_input(rg.name.tonemap, old, rg.name.water_out, rg.usage.sampleRead)
 - 句柄生命周期 = **一次 plan 调用**：借用句柄由 lua_cpp 的 epoch 管；plan 结束即失效，
   不支持跨调用保存。这样不需要进程内 id 表，也不会把 C++ 指针交给 Lua。
 - 绑定胶水全部生成：`apigen` 从窄头生成
-  `rgl/scene/lua_graph_plan_bindings.gen.cppm`（`Borrowable` + `Method`，手写
+  `kdx/scene/lua_graph_plan_bindings.gen.cppm`（`Borrowable` + `Method`，手写
   `state.Method<&...>` 行 = 0）、`tools/lua/lua_graph_plan_api.lua`（`---@meta`）与
   `tools/lua/lua_graph_plan_api.meta.json`（数据档 lint 元数据）；`just lua-graph-api-check`
   逐字节对账。
@@ -134,7 +134,7 @@ g:redirect_input(rg.name.tonemap, old, rg.name.water_out, rg.usage.sampleRead)
 已知的 pass/附件/state/format/feature/draw 名不许手打：prelude 从 C++ 单一来源
 （`k*Name` 常量、`kAllPassStates`/`kComputePassStates`、格式表、特性目录 `.id`、
 `kAllDrawSources`）生成 `rg.name.*` / `rg.state.*` / `rg.format.*` / `rg.feature.*` /
-`rg.draw.*`；`rgl/data/*.lua` 的 builder 调用里字符串字面量必须命中这些表
+`rg.draw.*`；`kdx/data/*.lua` 的 builder 调用里字符串字面量必须命中这些表
 （`just lua-graph-api-check` 的 lint 判据）。
 
 ### 4.4 自动绑定的判据（已落地）
@@ -262,13 +262,13 @@ S3 的额外产出（2026-12-12）：
 - `third_party/lua_cpp/tools/ffi/apigen.py`：类型表/stub/bind 生成与 `check`。
 - `third_party/lua_cpp/tools/ffi/sig_dump.cpp`：libclang AST 参数名 + class/method。
 - `tools/lua_stub.py`：Knodax 侧契约三件套（header/producer/stub）与 `lua-stub-check`。
-- `rgl/scene/lua_graph_plan.cppm` / `lua_graph_plan_builder.cppm` / `lua_graph_plan_impl.cppm`：
+- `kdx/scene/lua_graph_plan.cppm` / `lua_graph_plan_builder.cppm` / `lua_graph_plan_impl.cppm`：
   Lua 宿主与对象 builder 方法体。
-- `rgl/scene/lua_plan_provider.cppm`：`RgPlanProvider` 适配（不 import Lua 的抽象在编译器侧）。
-- `rgl/scene/render_graph_model.cppm`：`RgGraphDesc` / `RgEditOp` 的现行类型。
-- `rgl/scene/render_graph_config.cppm`：LuaTable 基础图解析。
-- `rgl/scene/render_graph_feature_compiler.cppm`：plan/ops/refusal 的 C++ 契约。
-- `rgl/data/plans/water_plan.lua`：生产 Lua plan 模板。
+- `kdx/scene/lua_plan_provider.cppm`：`RgPlanProvider` 适配（不 import Lua 的抽象在编译器侧）。
+- `kdx/scene/render_graph_model.cppm`：`RgGraphDesc` / `RgEditOp` 的现行类型。
+- `kdx/scene/render_graph_config.cppm`：LuaTable 基础图解析。
+- `kdx/scene/render_graph_feature_compiler.cppm`：plan/ops/refusal 的 C++ 契约。
+- `kdx/data/plans/water_plan.lua`：生产 Lua plan 模板。
 - `just lua-graph-api` / `just lua-graph-api-check` / `just lua-stub` / `just lua-stub-check`。
 
 ## 11. 下一步
@@ -287,7 +287,7 @@ W3 写侧（编辑器面板 + trial/commit）、W4（水面接后处理链头部
   setter——字段名、类型、offset、数组 stride、枚举/位域。Lua 写 CPU 侧 shadow 或 mapped
   staging，C++ 每帧批量上传。布局仍只有反射一份，Lua 不手抄 offset。
 - **不许生成**：shader 文本、entry point、binding 布局、pipeline permutation。它们必须来自
-  已入库的 `shaders/*.slang` + `*_schema.lua` + `RglReflection.cmake`。
+  已入库的 `shaders/*.slang` + `*_schema.lua` + `KdxReflection.cmake`。
 - **材质编辑器的合法形态**：选已注册的 shader entry / pipeline spec、调反射参数、指定贴图/
   材质实例、选注册表里的 render state；不把节点图变成 shader 代码生成器。
 - **判据**：改 shader 契约必须走 `just reflect` + 提交生成物；Lua stub 走
@@ -319,7 +319,7 @@ SPV = barrier 推导、描述符布局、entry point、DEP 闭包全部没有出
 
 水面是“游戏风格”特性的样板：可选、可开关、需要图接线和参数，但不改内核。
 
-- 生产 plan = `rgl/data/plans/water_plan.lua`（W2b）；C++ `planWater` 只留测试 oracle，
+- 生产 plan = `kdx/data/plans/water_plan.lua`（W2b）；C++ `planWater` 只留测试 oracle，
   生产静态表里没有它。节点体与 water 着色器仍是模块/注册项。
 - v0 形状：只读 `scene_hdr` + depth，插在 tonemap 前，并 redirect tonemap 的色输入；
   与 TAA/FSR/SSR/ao_apply 互斥（水面尚未接后处理链），违反 = 结构化 invalidEdit、启动期拒图。

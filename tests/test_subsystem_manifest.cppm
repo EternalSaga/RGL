@@ -4,7 +4,7 @@ module;
 #include <string>
 #include <string_view>
 /**
- * test_subsystem_manifest —— `subsystems.lua` 子集校验与受支持子系统清单的判据（rlbase，纯 CPU）。
+ * test_subsystem_manifest —— `subsystems.lua` 子集校验与受支持子系统清单的判据（kdxbase，纯 CPU）。
  *
  * ## 期望值出处（独立于被测实现）
  *
@@ -35,12 +35,12 @@ module;
  */
 export module test_subsystem_manifest;
 
-import rlstd;
+import kdxstd;
 import subsystem_manifest;
 import lua_config;
 import vkerror;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 测试自造 catalog：a 必带 config；b 无配置要求；c 依赖 b。 */
@@ -354,4 +354,4 @@ TEST_CASE("subsystem_manifest：受支持子系统清单不重不漏（阳性锚
 	}
 }
 
-}  // namespace RGL
+}  // namespace Knodax

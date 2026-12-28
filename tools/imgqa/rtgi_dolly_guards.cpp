@@ -24,7 +24,7 @@
 //      历史」。三态里只有 **Cut** 红；**Indeterminate 不红，但明确写着「本批读数不能声称历史
 //      在场」**——把「判不了」伪装成「通过」才是本命令最该防的形态。
 //      为什么不直接读 `0.25·sceneRadius` 那个阈值：它是 CPU 侧 `SceneBounds.radius`，imgqa 不链
-//      rgl、拿不到（`temporal_step.cpp` 记过同一课）；而现场标定连「遮挡判据把历史拒了」这条
+//      kdx、拿不到（`temporal_step.cpp` 记过同一课）；而现场标定连「遮挡判据把历史拒了」这条
 //      **非** cameraJumps 路径也一起量到，判的是现象不是名字。
 //   G7 两臂同源：同档位**静态参考**的跨进程 mean|Δluma| ≤ 「本批动态腿相邻帧差中位数 × 2」
 //      （尺子取自本批数据自己的同族量，不借外部画质线；绝对地板只兜「中位数恰为 0 ⟹ 判据恒真」
@@ -49,7 +49,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 守卫结论的唯一措辞出口（红必须带 `**`，与 rtgi-motion 的表同形，让 result.txt 扫一眼就能
@@ -334,4 +334,4 @@ bool runRtgiDollyGuards(RtgiDollyReport& r, const RtgiDollyArm& a, const RtgiDol
     return ok;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

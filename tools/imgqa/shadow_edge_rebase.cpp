@@ -86,7 +86,7 @@
 #include <utility>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
@@ -130,7 +130,7 @@ void requireRebaseEcho(const Cell& c, const RebaseArm& a, const std::string& log
     const std::string want = "shadow: mode=" + std::string(a.none ? "none" : "csm");
     if (logText.find(want) == std::string::npos)
         throw std::runtime_error(c.title + " 臂 " + a.name + " 的引擎回显里没有 `" + want
-            + "` ⟹ shadow.lua 覆写没生效（静默换臂），全部读数作废，见 build/rgl/imgqa_run.log");
+            + "` ⟹ shadow.lua 覆写没生效（静默换臂），全部读数作废，见 build/kdx/imgqa_run.log");
     const std::string forceNeedle = "csm.force_cascade=";
     if (a.force < 0) {
         if (logText.find(forceNeedle) != std::string::npos)
@@ -146,7 +146,7 @@ void requireRebaseEcho(const Cell& c, const RebaseArm& a, const std::string& log
             == std::string::npos)
         throw std::runtime_error(c.title + " 臂 " + a.name + " 的引擎回显里没有 `min(D="
             + std::to_string(kEdgeFactoryD) + ",` ⟹ meshlet.shadow_lod 没生效（拼错键 /"
-              " 簇路径没生效任一），见 build/rgl/imgqa_run.log");
+              " 簇路径没生效任一），见 build/kdx/imgqa_run.log");
     const std::string rebaseNeedle = "coordinate.rebase = true";
     if (c.rebase && logText.find(rebaseNeedle) == std::string::npos)
         throw std::runtime_error(c.title + " 的引擎回显里没有 `" + rebaseNeedle
@@ -205,7 +205,7 @@ cv::Mat captureRebaseArm(const Cell& c, const RebaseArm& a, const std::string& p
     const std::string logText = readEngineLog();
     requireClusterPathLive("shadow-edge-rebase", c.stem + "/" + a.name, logText);  // G2
     requireRebaseEcho(c, a, logText);  // G3
-    const std::string png = projectRoot() + "/build/rgl/" + o.shotFile;
+    const std::string png = projectRoot() + "/build/kdx/" + o.shotFile;
     if (!fs::exists(png))
         throw std::runtime_error(c.title + " 臂 " + a.name + " 没出图: " + png);
     return readPngBgr(png);
@@ -374,7 +374,7 @@ void requireRebaseReproducible(std::vector<Cell>& cells, const std::string& prof
 /// shadow-edge-rebase 入口（注册见 cli_table_edge.cpp 与 main.cpp 的 kMeta）。
 int cmdShadowEdgeRebase()
 {
-    const std::string profile = projectRoot() + "/build/rgl/imgqa_shadow_edge_rebase_profile";
+    const std::string profile = projectRoot() + "/build/kdx/imgqa_shadow_edge_rebase_profile";
     std::printf("shadow-edge-rebase —— 相对坐标原点 rebase 的**四格对拍**：2 工作点"
                 "（出厂 / 沿 +X 大坐标·**float32 网格外**）× 2 开关态（coordinate.rebase 关 / 开）\n");
     std::printf("  真值 = 闭式算术（同 shadow-edge-ruler，E1 相对阈值口径）；靶 = models/%s.glb"
@@ -459,4 +459,4 @@ int cmdShadowEdgeRebase()
     return 0;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

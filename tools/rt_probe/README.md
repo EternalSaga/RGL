@@ -7,7 +7,7 @@
 
 ```bash
 SLANGC=$(ls -d build/_deps/slang-prebuilt-src/bin/slangc)
-# SLANG_FLAGS 的四个值必须与 cmake/RglSlang.cmake 逐字相同（那是唯一声明点，抄它的理由见该文件头）
+# SLANG_FLAGS 的四个值必须与 cmake/KdxSlang.cmake 逐字相同（那是唯一声明点，抄它的理由见该文件头）
 $SLANGC tools/rt_probe/probe.slang -target spirv -capability spvDescriptorHeapEXT \
     -profile sm_6_6+spirv_1_6 -fvk-use-scalar-layout -o /tmp/opencode/rt_probe/probe.spv
 spirv-dis /tmp/opencode/rt_probe/probe.spv | grep -E "RayQuery|AccelerationStructure"

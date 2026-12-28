@@ -41,7 +41,7 @@
 #include <cmath>
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 一行像素的 CV_64FC1 图（字节域 luma 就是 double 装的整数值 ⟹ 断言全落恰值）。
@@ -157,4 +157,4 @@ void checkRtgiMotionLevelsAll(Checker& c)
     checkLevelsSpikeProminence(c);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

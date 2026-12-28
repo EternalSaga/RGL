@@ -4,23 +4,23 @@ module;
 #include <cstdlib>
 #include <cstring>
 /**
- * rgl_audio_fake_plugin —— 测试用的假音频插件（只被 rgl_tests / rlaudiohost 测试加载）。
+ * kdx_audio_fake_plugin —— 测试用的假音频插件（只被 kdx_tests / kdxaudiohost 测试加载）。
  *
- * 它实现与真插件相同的 audio_api 契约，但不碰声卡：每个调用往 `RGL_AUDIO_FAKE_LOG`
- * 指向的文件追加一行文本，`RGL_AUDIO_FAKE_MODE` 控制失败形态（见 modeIs 分支）。
+ * 它实现与真插件相同的 audio_api 契约，但不碰声卡：每个调用往 `KDX_AUDIO_FAKE_LOG`
+ * 指向的文件追加一行文本，`KDX_AUDIO_FAKE_MODE` 控制失败形态（见 modeIs 分支）。
  * 这样宿主测试能断言「clip 编号 / 事件到 clip 的映射 / 坐标 / 音量 / 监听者 / 清理顺序」。
  */
-export module rgl_audio_fake_plugin;
+export module kdx_audio_fake_plugin;
 
-import rlstd;
+import kdxstd;
 import audio_api;
 
-using namespace RGL;
+using namespace Knodax;
 
 namespace {
 
 const char* fakeMode() {
-	const char* mode = std::getenv("RGL_AUDIO_FAKE_MODE");
+	const char* mode = std::getenv("KDX_AUDIO_FAKE_MODE");
 	return mode != nullptr ? mode : "";
 }
 
@@ -29,7 +29,7 @@ bool modeIs(const char* wanted) {
 }
 
 void logLine(const char* text) {
-	const char* path = std::getenv("RGL_AUDIO_FAKE_LOG");
+	const char* path = std::getenv("KDX_AUDIO_FAKE_LOG");
 	if (path == nullptr || path[0] == '\0')
 		return;
 	std::FILE* file = std::fopen(path, "a");
@@ -138,7 +138,7 @@ const AudioBackendApi* fakeTableForMode() {
 }  // namespace
 
 extern "C" {
-export const AudioBackendApi* rgl_audio_plugin_v1(uint32_t hostAbiVersion) noexcept {
+export const AudioBackendApi* kdx_audio_plugin_v1(uint32_t hostAbiVersion) noexcept {
 	if (modeIs("entry_null"))
 		return nullptr;
 	if (hostAbiVersion != kAudioApiVersion)

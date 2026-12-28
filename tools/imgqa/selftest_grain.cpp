@@ -34,7 +34,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// 按闭式公式铺 cov 场：cov(y,x) = f(x,y)（自检输入全部是解析构造，不吃截图）。
@@ -211,4 +211,4 @@ void testShadowGrain(Checker& c)
     }
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

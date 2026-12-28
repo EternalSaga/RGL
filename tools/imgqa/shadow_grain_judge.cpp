@@ -20,7 +20,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 std::string pct(double survival)
@@ -91,7 +91,7 @@ void pushWiringVerdict(std::vector<Verdict>& vs, double density0, double density
                     : "\n  这条红 = 旋钮到画面的通路断了/两档塌成同值，不是「痤疮修好了」："
                       "bias↑ ⟹ 槽带被抹除是闭式结论（前墙存储深度被推远 m·dZ/dpixel）。"
                       "先查两臂回显差集行（csm.slope_bias=0 / =32）、再查 vkCmdSetDepthBias"
-                      " 形参顺序（rgl/shader.cppm applyDynamicState 注释：slope 送进过 "
+                      " 形参顺序（kdx/shader.cppm applyDynamicState 注释：slope 送进过 "
                       "clamp 位 = 本判据要抓的接线形态实录）")));
 }
 
@@ -106,10 +106,10 @@ void pushIdentityVerdict(std::vector<Verdict>& vs, std::int64_t defaultDiff,
             + "（两条都必须 = 0）"
             + (ok ? ""
                   : "\n  这条红 = 出厂档漂了，J1 的读数失去解释（它读的是「不写键」臂，"
-                    "对账不过 = 那一臂不再是出厂态）：dflt≠csm0 → rgl/shadow_config.cppm 的"
+                    "对账不过 = 那一臂不再是出厂态）：dflt≠csm0 → kdx/shadow_config.cppm 的"
                     "代码默认已不是 0；deliv≠csm0 → configs/shadow.lua 的出厂值已不是 0 "
                     "（或与代码默认分叉）。两种情况都必须回到本仪器重新对账：改 csm0 臂的"
                     "显式值 + 更新定档表，**不许**删对账让它闭嘴")));
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

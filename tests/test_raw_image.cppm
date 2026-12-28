@@ -6,7 +6,7 @@ module;
 #include <stdexcept>
 
 /**
- * test_raw_image —— 原始回读容器（rgl/raw_image.cppm，rlbase）的字节契约
+ * test_raw_image —— 原始回读容器（kdx/raw_image.cppm，kdxbase）的字节契约
  *
  * 被测 = encodeRawImage / parseRawImageHeader / rawSliceOffsets + 唯一附件名单。
  * 这条通路的产出是**判据本体**（AO 离散台阶、G-buffer 几何的原始字节），所以两件事
@@ -31,7 +31,7 @@ module;
  */
 export module test_raw_image;
 
-import rlstd;
+import kdxstd;
 import raw_image;
 import frame_capture;  // rawSliceOffsets（staging 偏移排布纯函数）
 import gbuffer_contract;
@@ -69,10 +69,10 @@ TEST_CASE("raw_image: 三种 bpp 的容器 round-trip（头逐字段 + payload �
 	for (const auto& c : cases) {
 		CAPTURE(c.tag);
 		const auto payload = makePayload(static_cast<size_t>(c.w) * c.h * c.bpp, 3);
-		const auto encoded = RGL::encodeRawImage(c.w, c.h, c.tag, payload);
-		CHECK(encoded.size() == RGL::kRawImageHeaderBytes + payload.size());
+		const auto encoded = Knodax::encodeRawImage(c.w, c.h, c.tag, payload);
+		CHECK(encoded.size() == Knodax::kRawImageHeaderBytes + payload.size());
 
-		const auto header = RGL::parseRawImageHeader(encoded);
+		const auto header = Knodax::parseRawImageHeader(encoded);
 		REQUIRE(header.has_value());
 		CHECK(header->width == c.w);
 		CHECK(header->height == c.h);
@@ -80,70 +80,70 @@ TEST_CASE("raw_image: 三种 bpp 的容器 round-trip（头逐字段 + payload �
 		CHECK(header->formatTag == c.tag);
 		CHECK(header->payloadBytes == payload.size());
 		// payload 从第 64 字节起逐字节相同（行紧凑、无行距）
-		CHECK(std::memcmp(encoded.data() + RGL::kRawImageHeaderBytes, payload.data(),
+		CHECK(std::memcmp(encoded.data() + Knodax::kRawImageHeaderBytes, payload.data(),
 			payload.size()) == 0);
 	}
 }
 
 TEST_CASE("raw_image: 坏 magic / 截断头 一律 nullopt") {
 	const auto payload = makePayload(4, 1);
-	auto encoded = RGL::encodeRawImage(2, 2, "r8_unorm", payload);
+	auto encoded = Knodax::encodeRawImage(2, 2, "r8_unorm", payload);
 
 	auto badMagic = encoded;
 	badMagic[0] = 'X';
-	CHECK_FALSE(RGL::parseRawImageHeader(badMagic).has_value());
+	CHECK_FALSE(Knodax::parseRawImageHeader(badMagic).has_value());
 
-	const std::span<const uint8_t> truncated(encoded.data(), RGL::kRawImageHeaderBytes - 1);
-	CHECK_FALSE(RGL::parseRawImageHeader(truncated).has_value());
+	const std::span<const uint8_t> truncated(encoded.data(), Knodax::kRawImageHeaderBytes - 1);
+	CHECK_FALSE(Knodax::parseRawImageHeader(truncated).has_value());
 }
 
 TEST_CASE("raw_image: payloadBytes 与 w*h*bpp 不符 → nullopt（不信任磁盘头）") {
-	auto encoded = RGL::encodeRawImage(2, 2, "r8_unorm", makePayload(4, 1));
+	auto encoded = Knodax::encodeRawImage(2, 2, "r8_unorm", makePayload(4, 1));
 	// 把 payloadBytes 改成少 1（仍在 64 位算术范围内），长度检查会先失败；先验证字段级
 	putU64(encoded, 48, 3);
-	CHECK_FALSE(RGL::parseRawImageHeader(encoded).has_value());
+	CHECK_FALSE(Knodax::parseRawImageHeader(encoded).has_value());
 }
 
 TEST_CASE("raw_image: bytes.size() 多一字节 / 少一字节 → nullopt") {
-	auto encoded = RGL::encodeRawImage(2, 2, "r8_unorm", makePayload(4, 1));
+	auto encoded = Knodax::encodeRawImage(2, 2, "r8_unorm", makePayload(4, 1));
 	auto plusOne = encoded;
 	plusOne.push_back(0);
-	CHECK_FALSE(RGL::parseRawImageHeader(plusOne).has_value());
+	CHECK_FALSE(Knodax::parseRawImageHeader(plusOne).has_value());
 	auto minusOne = encoded;
 	minusOne.pop_back();
-	CHECK_FALSE(RGL::parseRawImageHeader(minusOne).has_value());
+	CHECK_FALSE(Knodax::parseRawImageHeader(minusOne).has_value());
 }
 
 TEST_CASE("raw_image: formatTag 不以 NUL 结尾 → nullopt") {
-	auto encoded = RGL::encodeRawImage(2, 2, "r8_unorm", makePayload(4, 1));
+	auto encoded = Knodax::encodeRawImage(2, 2, "r8_unorm", makePayload(4, 1));
 	// tagLen = 8（"r8_unorm"），把第 8 个字符（原 NUL）改成非零
 	encoded[24 + 8] = 'X';
-	CHECK_FALSE(RGL::parseRawImageHeader(encoded).has_value());
+	CHECK_FALSE(Knodax::parseRawImageHeader(encoded).has_value());
 }
 
 TEST_CASE("raw_image: 未知格式 tag 编码抛 std::invalid_argument（不猜 bpp）") {
 	const auto payload = makePayload(4, 1);
-	CHECK_THROWS_AS(RGL::encodeRawImage(2, 2, "rgba16_float_guess", payload),
+	CHECK_THROWS_AS(Knodax::encodeRawImage(2, 2, "rgba16_float_guess", payload),
 		std::invalid_argument);
 	// tag 过长（>= 24）同样抛——不是截断后继续写
 	const std::string longTag(24, 'a');
-	CHECK_THROWS_AS(RGL::encodeRawImage(2, 2, longTag, payload), std::invalid_argument);
+	CHECK_THROWS_AS(Knodax::encodeRawImage(2, 2, longTag, payload), std::invalid_argument);
 }
 
 TEST_CASE("raw_image: encode 的 payload 长度不符抛 std::invalid_argument") {
 	// r8_unorm 2×2 需要 4 字节；给 3 字节必须抛，而不是写出长度撒谎的头
-	CHECK_THROWS_AS(RGL::encodeRawImage(2, 2, "r8_unorm", makePayload(3, 1)),
+	CHECK_THROWS_AS(Knodax::encodeRawImage(2, 2, "r8_unorm", makePayload(3, 1)),
 		std::invalid_argument);
 }
 
 TEST_CASE("rawSliceOffsets: 空输入 → 空") {
 	const std::vector<uint64_t> sizes;
-	CHECK(RGL::rawSliceOffsets(sizes).empty());
+	CHECK(Knodax::rawSliceOffsets(sizes).empty());
 }
 
 TEST_CASE("rawSliceOffsets: 单件从 0 起") {
 	const std::vector<uint64_t> sizes{100};
-	const auto offsets = RGL::rawSliceOffsets(sizes);
+	const auto offsets = Knodax::rawSliceOffsets(sizes);
 	REQUIRE(offsets.size() == 1);
 	CHECK(offsets[0] == 0);
 }
@@ -151,7 +151,7 @@ TEST_CASE("rawSliceOffsets: 单件从 0 起") {
 TEST_CASE("rawSliceOffsets: 三件按 256 对齐且互不重叠") {
 	// 每件 100 字节：0 / 256 / 512（第二件末尾 356 → 对齐到 512）
 	const std::vector<uint64_t> sizes{100, 100, 100};
-	const auto offsets = RGL::rawSliceOffsets(sizes);
+	const auto offsets = Knodax::rawSliceOffsets(sizes);
 	REQUIRE(offsets.size() == 3);
 	CHECK(offsets[0] == 0);
 	CHECK(offsets[1] == 256);
@@ -167,7 +167,7 @@ TEST_CASE("rawSliceOffsets: 三件按 256 对齐且互不重叠") {
 
 TEST_CASE("rawSliceOffsets: 恰好落在对齐边界时不再多空一格") {
 	const std::vector<uint64_t> sizes{256, 16, 240};
-	const auto offsets = RGL::rawSliceOffsets(sizes);
+	const auto offsets = Knodax::rawSliceOffsets(sizes);
 	REQUIRE(offsets.size() == 3);
 	CHECK(offsets[0] == 0);
 	CHECK(offsets[1] == 256);  // 第一件恰好 256 → 不跳到 512
@@ -175,25 +175,25 @@ TEST_CASE("rawSliceOffsets: 恰好落在对齐边界时不再多空一格") {
 }
 
 TEST_CASE("raw_image 名单与引擎常量绑定（改名 = 这里红）") {
-	CHECK(RGL::kRawReadbackAttachments.size() == 3);
-	CHECK(RGL::kRawReadbackAttachments[0] == RGL::kAoName);
-	CHECK(RGL::kRawReadbackAttachments[1] == "gbuffer_position");
-	CHECK(RGL::kRawReadbackAttachments[2] == "gbuffer_normal");
+	CHECK(Knodax::kRawReadbackAttachments.size() == 3);
+	CHECK(Knodax::kRawReadbackAttachments[0] == Knodax::kAoName);
+	CHECK(Knodax::kRawReadbackAttachments[1] == "gbuffer_position");
+	CHECK(Knodax::kRawReadbackAttachments[2] == "gbuffer_normal");
 	// 后两者确实在 G-buffer 契约表里（格式串也对上；表改名/换格式 = 红）
 	auto findAttachment = [](std::string_view name) {
-		for (const auto& gb : RGL::kGBufferAttachments)
+		for (const auto& gb : Knodax::kGBufferAttachments)
 			if (gb.name == name)
 				return gb.format;
 		return std::string_view{};
 	};
-	CHECK(findAttachment(RGL::kRawReadbackAttachments[1]) == "rgba32_sfloat");
-	CHECK(findAttachment(RGL::kRawReadbackAttachments[2]) == "rg16_snorm");
+	CHECK(findAttachment(Knodax::kRawReadbackAttachments[1]) == "rgba32_sfloat");
+	CHECK(findAttachment(Knodax::kRawReadbackAttachments[2]) == "rg16_snorm");
 }
 
 // ═════════════════════════════════════════ `/readback` 的 debug 附件名单（P0 读回通路）
 //
 // 被测 = `kRawReadbackOptionalAttachments` + `isRawReadbackOptionalAttachment` +
-// `mergeRawReadbackCandidates`（rgl/base/raw_image.cppm）。为什么这几条必须住在**无设备**子集：
+// `mergeRawReadbackCandidates`（kdx/base/raw_image.cppm）。为什么这几条必须住在**无设备**子集：
 // 它们决定的是「一份产物里第 i 个 `.bin` 是哪个附件」与「白名单外的名字收不收」，全是纯算术
 // 与纯字符串——而起引擎去点一次 `/readback` 才知道的判据，永远不会成为常驻判据。
 //
@@ -218,72 +218,72 @@ TEST_CASE("raw_image 名单与引擎常量绑定（改名 = 这里红）") {
 //  - 把候选四项的拼法换成"就地重抄字面量" → 本文件上面那条既有常量绑定用例先红。
 TEST_CASE("raw_image: debug 白名单十七枚与图侧附件名常量/契约表绑定（改名 = 这里红）") {
 	// 前提守卫：对空集合断言 = 假绿。⚠ 枚数只在这里钉一份（数组本身是真相源，这条钉"别偷偷少一项"）。
-	REQUIRE(RGL::kRawReadbackOptionalAttachments.size() == 17);
-	const std::array<std::string_view, 17> graphNames{RGL::kRtgiFixedName,
-		RGL::kRtgiFixed2Name, RGL::kRtgiDenoiseRadianceName, RGL::kRtgiDenoiseAccumName,
-		RGL::kRtgiDiffuseName, RGL::kRtgiDiffuseFullName, RGL::kRtgiHitDistName,
+	REQUIRE(Knodax::kRawReadbackOptionalAttachments.size() == 17);
+	const std::array<std::string_view, 17> graphNames{Knodax::kRtgiFixedName,
+		Knodax::kRtgiFixed2Name, Knodax::kRtgiDenoiseRadianceName, Knodax::kRtgiDenoiseAccumName,
+		Knodax::kRtgiDiffuseName, Knodax::kRtgiDiffuseFullName, Knodax::kRtgiHitDistName,
 		// ── P4 驱动量预飞行（第九~十四枚）──
-		// G-buffer 两枚走 rlbase 的独立名字常量（图侧装饰器申报附件时吃的就是它们），
+		// G-buffer 两枚走 kdxbase 的独立名字常量（图侧装饰器申报附件时吃的就是它们），
 		// 四枚半分辨率面走 `kRtgi*Name`。**不按下标取 `kGBufferAttachments`**（表序一改就指到
 		// 别的通道，而名字比对照样绿——两边都跟着漂）。
-		RGL::kGBufferMetalRoughName, RGL::kGBufferAlbedoName,
-		RGL::kRtgiDenoiseGuides0Name, RGL::kRtgiDenoiseLenName,
+		Knodax::kGBufferMetalRoughName, Knodax::kGBufferAlbedoName,
+		Knodax::kRtgiDenoiseGuides0Name, Knodax::kRtgiDenoiseLenName,
 		// ── 矩对失配批（第十五~十六枚）：`var = max(0, m2 − m1²)` 的 m2 侧与注入项侧 ──
-		RGL::kRtgiDenoiseAccum2Name, RGL::kRtgiFixedVarianceName,
-		RGL::kVelocityName,  // D 批：速度场附件（.bin = 精确 FP16 速度读数）
+		Knodax::kRtgiDenoiseAccum2Name, Knodax::kRtgiFixedVarianceName,
+		Knodax::kVelocityName,  // D 批：速度场附件（.bin = 精确 FP16 速度读数）
 		// ── 室内场景验收批（第十六~十七枚）：G-buffer emissive + 线性 scene_hdr ──
-		RGL::kGBufferEmissiveName, RGL::kSceneHdrName,
-		RGL::kRtgiDiOutName};
+		Knodax::kGBufferEmissiveName, Knodax::kSceneHdrName,
+		Knodax::kRtgiDiOutName};
 	for (std::size_t i = 0; i < graphNames.size(); ++i)
-		CHECK(RGL::kRawReadbackOptionalAttachments[i] == graphNames[i]);
+		CHECK(Knodax::kRawReadbackOptionalAttachments[i] == graphNames[i]);
 	// 🔴 上面两枚 G-buffer 名字常量只保证"名字同源"，**通道语义靠格式**：
 	//   `metalrough` 必须是 `rgba8_unorm`（`.r/.g` 除以 255 = 线性 metallic/roughness）、
 	//   `albedo` 必须是 `rgba8_srgb`（显示编码，解成线性要 sRGB 解码）。格式只存在于
 	//   `kGBufferAttachments` 那张表里，所以按名取行来钉（与 `frame_capture_impl.cppm`
 	//   里 `gbufferFormatOf()` 那条编译期判据同一件事的运行期版本）。
-	for (const auto& gb : RGL::kGBufferAttachments) {
-		if (gb.name == RGL::kGBufferMetalRoughName)
+	for (const auto& gb : Knodax::kGBufferAttachments) {
+		if (gb.name == Knodax::kGBufferMetalRoughName)
 			CHECK_MESSAGE(gb.format == "rgba8_unorm", "metalrough 换了格式，脚本那边的 /255 口径失效");
-		if (gb.name == RGL::kGBufferAlbedoName)
+		if (gb.name == Knodax::kGBufferAlbedoName)
 			CHECK_MESSAGE(gb.format == "rgba8_srgb", "albedo 换成非 sRGB 后脚本会系统性偏暗");
 	}
-	CHECK(RGL::kRawReadbackOptionalAttachments[7] == "gbuffer_metalrough");
-	CHECK(RGL::kRawReadbackOptionalAttachments[8] == "gbuffer_albedo");
+	CHECK(Knodax::kRawReadbackOptionalAttachments[7] == "gbuffer_metalrough");
+	CHECK(Knodax::kRawReadbackOptionalAttachments[8] == "gbuffer_albedo");
 	// 六枚新名字逐枚按名点名（同 `rtgi_hitdist` 那条的理由：size 不变而名字拼错，只有点名红）
 	for (std::string_view name : {"gbuffer_metalrough", "gbuffer_albedo",
 		 "rtgi_denoise_guides0", "rtgi_denoise_len"})
-		CHECK_MESSAGE(RGL::isRawReadbackOptionalAttachment(name), "白名单里没有它：" << name);
+		CHECK_MESSAGE(Knodax::isRawReadbackOptionalAttachment(name), "白名单里没有它：" << name);
 	// 逐项非空 + 互不相同（重名 = 名单里有两项其实是一枚附件，逐条查白名单时后一条永不可达）
-	for (const auto name : RGL::kRawReadbackOptionalAttachments) {
+	for (const auto name : Knodax::kRawReadbackOptionalAttachments) {
 		CHECK_FALSE(name.empty());
-		CHECK(RGL::isRawReadbackOptionalAttachment(name));
+		CHECK(Knodax::isRawReadbackOptionalAttachment(name));
 	}
 	// 🔴 第八枚（读回通路批）单独钉一次**在名单内**：上面那个循环吃的是数组自身，删掉一项它
 	//    只会因 size 那条红；而"名字拼错一个字母（rtgi_hit_distance）"的形态是 size 不变、
 	//    而这条附件永远读不到 —— 只有按名字点名才红。
-	CHECK(RGL::isRawReadbackOptionalAttachment("rtgi_hitdist"));
-	CHECK(RGL::kRawReadbackOptionalAttachments[6] == "rtgi_hitdist");
+	CHECK(Knodax::isRawReadbackOptionalAttachment("rtgi_hitdist"));
+	CHECK(Knodax::kRawReadbackOptionalAttachments[6] == "rtgi_hitdist");
 	// 🔴 第十五~十六枚（矩对失配批）逐枚点名，并各钉一次**格式档**：这两枚是
 	//   `var = max(0, m2 − m1²)` 的两条输入边，读错字节数（把 16 B/px 的 rgba32f 按 8 B/px 的
 	//   rgba16f 解）不会崩、只会得到"仍然像个方差"的有偏矩 —— 而主读数就是它。编译期那半条对账
 	//   在 `frame_capture_impl.cppm::debugWhitelistFormatsBound()`，这里钉运行期读得到的那份名字。
 	for (std::string_view name : {"rtgi_denoise_accum2", "rtgi_fixed_variance"})
-		CHECK_MESSAGE(RGL::isRawReadbackOptionalAttachment(name), "白名单里没有它：" << name);
-	CHECK(RGL::kRawReadbackOptionalAttachments[11] == "rtgi_denoise_accum2");
-	CHECK(RGL::kRawReadbackOptionalAttachments[12] == "rtgi_fixed_variance");
+		CHECK_MESSAGE(Knodax::isRawReadbackOptionalAttachment(name), "白名单里没有它：" << name);
+	CHECK(Knodax::kRawReadbackOptionalAttachments[11] == "rtgi_denoise_accum2");
+	CHECK(Knodax::kRawReadbackOptionalAttachments[12] == "rtgi_fixed_variance");
 	// 室内场景验收批两枚按名点名（size 不变而拼错名字的形态只有点名抓得住）。
-	CHECK(RGL::isRawReadbackOptionalAttachment("gbuffer_emissive"));
-	CHECK(RGL::isRawReadbackOptionalAttachment("scene_hdr"));
-	CHECK(RGL::kRawReadbackOptionalAttachments[14] == "gbuffer_emissive");
-	CHECK(RGL::kRawReadbackOptionalAttachments[15] == "scene_hdr");
-	CHECK(RGL::isRawReadbackOptionalAttachment("rtgi_di_out"));
-	CHECK(RGL::kRawReadbackOptionalAttachments[16] == "rtgi_di_out");
-	CHECK_MESSAGE(RGL::kRtgiMomentFormat == "rgba32_sfloat",
+	CHECK(Knodax::isRawReadbackOptionalAttachment("gbuffer_emissive"));
+	CHECK(Knodax::isRawReadbackOptionalAttachment("scene_hdr"));
+	CHECK(Knodax::kRawReadbackOptionalAttachments[14] == "gbuffer_emissive");
+	CHECK(Knodax::kRawReadbackOptionalAttachments[15] == "scene_hdr");
+	CHECK(Knodax::isRawReadbackOptionalAttachment("rtgi_di_out"));
+	CHECK(Knodax::kRawReadbackOptionalAttachments[16] == "rtgi_di_out");
+	CHECK_MESSAGE(Knodax::kRtgiMomentFormat == "rgba32_sfloat",
 		"矩档不再是 rgba32_sfloat（accum2 / fixed_variance 的申报格式变了，解析侧按 16B/px 解会错位）");
-	CHECK_MESSAGE(RGL::rawImageFormatBytes(RGL::kRtgiMomentFormat) == 16u,
+	CHECK_MESSAGE(Knodax::rawImageFormatBytes(Knodax::kRtgiMomentFormat) == 16u,
 		"容器不认矩档或字节数变了：读回侧按错的 bpp 解 = 有偏的矩");
-	CHECK_MESSAGE(RGL::rawImageFormatBytes(RGL::kRtgiSignalFormat)
-			!= RGL::rawImageFormatBytes(RGL::kRtgiMomentFormat),
+	CHECK_MESSAGE(Knodax::rawImageFormatBytes(Knodax::kRtgiSignalFormat)
+			!= Knodax::rawImageFormatBytes(Knodax::kRtgiMomentFormat),
 		"signal 档与矩档字节数撞上了：按名取档的离线解析会整片错位");
 
 	// 反向：白名单外必须认不出来（含固定三项与"图里真有但落盘侧不认识"的名字）
@@ -292,31 +292,31 @@ TEST_CASE("raw_image: debug 白名单十七枚与图侧附件名常量/契约表
 		 std::string_view{"probe_irradiance"}, std::string_view{"swapchain"},
 		 std::string_view{"probe_irradiance_2"}, std::string_view{"rtgi_fixed_full"},
 		 std::string_view{"RTGI_FIXED"}, std::string_view{}}) {
-		CHECK_FALSE(RGL::isRawReadbackOptionalAttachment(name));
+		CHECK_FALSE(Knodax::isRawReadbackOptionalAttachment(name));
 	}
 	// 白名单 ∩ 固定/条件名单 = ∅（相交就会有两份产物抢同一个文件名）
-	for (const auto fixed : RGL::kRawReadbackCandidates)
-		CHECK_FALSE(RGL::isRawReadbackOptionalAttachment(fixed));
+	for (const auto fixed : Knodax::kRawReadbackCandidates)
+		CHECK_FALSE(Knodax::isRawReadbackOptionalAttachment(fixed));
 }
 
 TEST_CASE("raw_image: rawImageFormatBytes 认容器认识的全部格式，未知给 0（imgqa 的采集预算吃它）") {
 	// 为什么钉在**无设备**子集：这张表的第二个消费方是工具侧（`/state` 的 format → 每像素字节数
 	// ⟹ 采前的磁盘量估算）。它抄一份不会算错数，只会把预算算少 —— 那种错只在跑一半时炸。
-	CHECK(RGL::rawImageFormatBytes("r8_unorm") == 1u);
-	CHECK(RGL::rawImageFormatBytes("rg16_snorm") == 4u);
-	CHECK(RGL::rawImageFormatBytes("rg16_sfloat") == 4u);   // 与上一行一字之差、同字节数（不是笔误）
-	CHECK(RGL::rawImageFormatBytes("rgba16_sfloat") == 8u);
-	CHECK(RGL::rawImageFormatBytes("rgba32_sfloat") == 16u);
+	CHECK(Knodax::rawImageFormatBytes("r8_unorm") == 1u);
+	CHECK(Knodax::rawImageFormatBytes("rg16_snorm") == 4u);
+	CHECK(Knodax::rawImageFormatBytes("rg16_sfloat") == 4u);   // 与上一行一字之差、同字节数（不是笔误）
+	CHECK(Knodax::rawImageFormatBytes("rgba16_sfloat") == 8u);
+	CHECK(Knodax::rawImageFormatBytes("rgba32_sfloat") == 16u);
 	// 🔴 P4 加的两枚 G-buffer 材质通道：字节数相同、**语义不同**（一条 sRGB 颜色、一条线性数据），
 	//   所以各自点名；容器只回答"几字节"，语义由 `rawReadbackPngMapping` 与 manifest 的标注回答。
-	CHECK(RGL::rawImageFormatBytes("rgba8_srgb") == 4u);
-	CHECK(RGL::rawImageFormatBytes("rgba8_unorm") == 4u);
+	CHECK(Knodax::rawImageFormatBytes("rgba8_srgb") == 4u);
+	CHECK(Knodax::rawImageFormatBytes("rgba8_unorm") == 4u);
 	// 反向：未知格式 = 0（不是"猜一个"），调用侧据此拒；空串同样给 0。
 	// ⚠ `rgb8_srgb`（无 alpha）与 `rgba8`（少后缀）都**不**在表里：它们与上面那条
 	//   `rgba8_srgb` 只差一两个字符，正是"看着认识其实是猜"的形态，留在这里当哨兵。
-	CHECK(RGL::rawImageFormatBytes("rgb8_srgb") == 0u);
-	CHECK(RGL::rawImageFormatBytes("rgba8") == 0u);
-	CHECK(RGL::rawImageFormatBytes({}) == 0u);
+	CHECK(Knodax::rawImageFormatBytes("rgb8_srgb") == 0u);
+	CHECK(Knodax::rawImageFormatBytes("rgba8") == 0u);
+	CHECK(Knodax::rawImageFormatBytes({}) == 0u);
 }
 
 // ── debug 附件的 PNG 映射档（P4 这一刀新立的判据）────────────────────────────────────────────
@@ -339,10 +339,10 @@ TEST_CASE("raw_image: rawImageFormatBytes 认容器认识的全部格式，未�
 //   · 把 `ao` 这类白名单外的名字归进任何一档 debug 映射 → 「固定三项 + 条件追加项走交付外观档」红；
 //   · 把 `rtgi_hitdist`（米制、跨数量级）误归成字节档 → 它那条点名红。
 TEST_CASE("raw_image: debug 附件的 PNG 映射档逐枚点名（含白名单外那一档）") {
-	using RGL::RawPngMapping;
+	using Knodax::RawPngMapping;
 	// 只有 G-buffer 那两枚是 8-bit 量化通道。
-	CHECK(RGL::rawReadbackPngMapping("gbuffer_metalrough") == RawPngMapping::kChannelBytes);
-	CHECK(RGL::rawReadbackPngMapping("gbuffer_albedo") == RawPngMapping::kChannelBytes);
+	CHECK(Knodax::rawReadbackPngMapping("gbuffer_metalrough") == RawPngMapping::kChannelBytes);
+	CHECK(Knodax::rawReadbackPngMapping("gbuffer_albedo") == RawPngMapping::kChannelBytes);
 	// 浮点族逐枚点名（含米制的 hitdist、P4 新加的四枚半分辨率面、矩对失配批的两张矩/方差）：
 	// 它们才吃 log 拉伸。
 	for (std::string_view name : {"rtgi_fixed", "rtgi_fixed2", "rtgi_denoise_radiance",
@@ -350,59 +350,59 @@ TEST_CASE("raw_image: debug 附件的 PNG 映射档逐枚点名（含白名单�
 		 "rtgi_denoise_guides0", "rtgi_denoise_len",
 		 "rtgi_denoise_accum2", "rtgi_fixed_variance", "velocity",
 		 "gbuffer_emissive", "scene_hdr"})
-		CHECK_MESSAGE(RGL::rawReadbackPngMapping(name) == RawPngMapping::kFloatRadianceLog,
+		CHECK_MESSAGE(Knodax::rawReadbackPngMapping(name) == RawPngMapping::kFloatRadianceLog,
 			"这枚是浮点面，不该走字节直存档：" << name);
 	// 🔴 白名单**外**也是答案的一种：固定三项必须走那条从没变过的交付外观档。
 	//   （`ao` = `r8_unorm`、`gbuffer_position`/`gbuffer_normal` 是 G-buffer 几何两枚：
 	//    它们的 PNG 是 `imgqa readback` J2 的对拍对象，落进任何一档 debug 映射都是拆判据。）
-	for (const auto name : RGL::kRawReadbackAttachments)
-		CHECK_MESSAGE(RGL::rawReadbackPngMapping(name) == RawPngMapping::kDeliveryAppearance,
+	for (const auto name : Knodax::kRawReadbackAttachments)
+		CHECK_MESSAGE(Knodax::rawReadbackPngMapping(name) == RawPngMapping::kDeliveryAppearance,
 			"固定三项被送进 debug 映射档了（这就是实机 500 的那条路）：" << name);
 	// 🔴 覆盖性（不写死枚数比对，写"名单里每一枚都出现在上面两组的并集里"）：
 	//   加了成员忘了归档 = 它会落到函数末尾的默认档，而默认档也在这两组里 ⟹ 这条要吃的
 	//   是"点名清单与名单**条数相等**"，否则默认值把漏档藏起来。
 	std::size_t accounted = 0;
-	for (const auto name : RGL::kRawReadbackOptionalAttachments)
+	for (const auto name : Knodax::kRawReadbackOptionalAttachments)
 		accounted += (name == "gbuffer_metalrough" || name == "gbuffer_albedo"
 			|| name == "gbuffer_emissive" || name == "scene_hdr"
 			|| name == "velocity" || std::string_view{name}.starts_with("rtgi_")) ? 1u : 0u;
-	CHECK_MESSAGE(accounted == RGL::kRawReadbackOptionalAttachments.size(),
+	CHECK_MESSAGE(accounted == Knodax::kRawReadbackOptionalAttachments.size(),
 		"白名单里有附件没被显式归过 PNG 档（accounted " << accounted << " / 名单 "
-			<< RGL::kRawReadbackOptionalAttachments.size() << "）");
+			<< Knodax::kRawReadbackOptionalAttachments.size() << "）");
 	// 反向：名单外的东西不该享受任何一档 debug 映射（白名单是语义闸，档位不能反过来当名单用）。
 	for (std::string_view name : {"gbuffer_position", "gbuffer_normal",
 		 "swapchain", "object_id"})
-		CHECK_MESSAGE(RGL::rawReadbackPngMapping(name) == RawPngMapping::kDeliveryAppearance,
+		CHECK_MESSAGE(Knodax::rawReadbackPngMapping(name) == RawPngMapping::kDeliveryAppearance,
 			"白名单外的名字落进了 debug 档：" << name);
 }
 
 TEST_CASE("raw_image: 不点名 = 候选四项逐字不变（imgqa readback 的顺序契约没被本刀动过）") {
-	const auto merged = RGL::mergeRawReadbackCandidates({});
+	const auto merged = Knodax::mergeRawReadbackCandidates({});
 	REQUIRE(merged.has_value());
-	REQUIRE(merged->size() == RGL::kRawReadbackCandidates.size());
+	REQUIRE(merged->size() == Knodax::kRawReadbackCandidates.size());
 	for (std::size_t i = 0; i < merged->size(); ++i)
-		CHECK((*merged)[i] == RGL::kRawReadbackCandidates[i]);
+		CHECK((*merged)[i] == Knodax::kRawReadbackCandidates[i]);
 	// 空数组与不传该字段同解（"给了 [] 但结果变了"是没人会去查的那类漂）
 	const std::vector<std::string_view> none;
-	const auto again = RGL::mergeRawReadbackCandidates(none);
+	const auto again = Knodax::mergeRawReadbackCandidates(none);
 	REQUIRE(again.has_value());
 	CHECK(*again == *merged);
 }
 
 TEST_CASE("raw_image: 点名的 debug 附件只追加在末尾（前三项下标与请求内容无关）") {
 	const std::array<std::string_view, 2> requested{"rtgi_diffuse_full", "rtgi_fixed"};
-	const auto merged = RGL::mergeRawReadbackCandidates(requested);
+	const auto merged = Knodax::mergeRawReadbackCandidates(requested);
 	REQUIRE(merged.has_value());
-	REQUIRE(merged->size() == RGL::kRawReadbackCandidates.size() + 2);
+	REQUIRE(merged->size() == Knodax::kRawReadbackCandidates.size() + 2);
 	// 固定三项逐字在前，顺序 = 候选名单
-	for (std::size_t i = 0; i < RGL::kRawReadbackCandidates.size(); ++i)
-		CHECK((*merged)[i] == RGL::kRawReadbackCandidates[i]);
+	for (std::size_t i = 0; i < Knodax::kRawReadbackCandidates.size(); ++i)
+		CHECK((*merged)[i] == Knodax::kRawReadbackCandidates[i]);
 	// 追加段 = 点名顺序（不是字典序、不是图里顺序：客户端按自己点的顺序读回包）
 	CHECK((*merged)[3] == "rtgi_diffuse_full");
 	CHECK((*merged)[4] == "rtgi_fixed");
 	// 反向半边：把同一个名字点两次必须拒，而不是产出两份同名 .bin（后者覆盖前者）
 	const std::array<std::string_view, 2> dup{"rtgi_fixed", "rtgi_fixed"};
-	const auto bad = RGL::mergeRawReadbackCandidates(dup);
+	const auto bad = Knodax::mergeRawReadbackCandidates(dup);
 	REQUIRE_FALSE(bad.has_value());
 	CHECK(bad.error().find("rtgi_fixed") != std::string::npos);
 	CHECK(bad.error().find("twice") != std::string::npos);
@@ -413,17 +413,17 @@ TEST_CASE("raw_image: 白名单外的名字一律拒，且文案点名那一项�
 		 std::string_view{"swapchain"}, std::string_view{"gbuffer_normal"},
 		 std::string_view{"zzz_not_in_graph"}}) {
 		const std::array<std::string_view, 1> requested{name};
-		const auto merged = RGL::mergeRawReadbackCandidates(requested);
+		const auto merged = Knodax::mergeRawReadbackCandidates(requested);
 		REQUIRE_FALSE(merged.has_value());
 		CHECK(merged.error().find(std::string(name)) != std::string::npos);  // 点名被拒的那一项
 		CHECK(merged.error().find("rtgi_denoise_accum") != std::string::npos);   // 顺带给出收哪些
 	}
 	// 正向锚（只钉反向 = "什么都拒"的实现也能让上面四条绿）：白名单**每一枚**逐项都能通过
-	for (const auto name : RGL::kRawReadbackOptionalAttachments) {
+	for (const auto name : Knodax::kRawReadbackOptionalAttachments) {
 		const std::array<std::string_view, 1> requested{name};
-		const auto merged = RGL::mergeRawReadbackCandidates(requested);
+		const auto merged = Knodax::mergeRawReadbackCandidates(requested);
 		REQUIRE(merged.has_value());
-		CHECK(merged->size() == RGL::kRawReadbackCandidates.size() + 1);
+		CHECK(merged->size() == Knodax::kRawReadbackCandidates.size() + 1);
 		CHECK(merged->back() == name);
 	}
 }

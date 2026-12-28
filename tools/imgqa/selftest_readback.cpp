@@ -34,7 +34,7 @@
 // 合成容器用引擎的**同一个编码器**（磁盘格式契约）；不手抄头偏移。
 import raw_image;
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 ReadbackLayer makeLayer(const std::string& name, const std::string& tag, uint32_t width,
@@ -48,7 +48,7 @@ ReadbackLayer makeLayer(const std::string& name, const std::string& tag, uint32_
     l.bytesPerPixel = readbackFormatBpp(tag);
     l.payload = payload;
     l.payloadBytes = payload.size();
-    l.fileBytes = RGL::kRawImageHeaderBytes + payload.size();
+    l.fileBytes = Knodax::kRawImageHeaderBytes + payload.size();
     return l;
 }
 
@@ -186,7 +186,7 @@ void testReadbackContainer(Checker& c)
     // ── ③b 真容器字节：width+1 必须被 raw_image 解析器拒（或由契约拒）────────────
     {
         const std::vector<uint8_t> payload{0, 64, 192, 255};
-        std::vector<uint8_t> bytes = RGL::encodeRawImage(2, 2, "r8_unorm", payload);
+        std::vector<uint8_t> bytes = Knodax::encodeRawImage(2, 2, "r8_unorm", payload);
         c.chk("readback J1：encodeRawImage 产物可被 parseReadbackLayer 解析",
             [&] {
                 try {
@@ -263,4 +263,4 @@ void testReadbackAoAndRegistration(Checker& c)
         spec != nullptr && spec->flags.empty());
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

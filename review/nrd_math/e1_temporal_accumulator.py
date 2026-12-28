@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """E1/E3: 时域累积器的闭式性质与数值验证。
 
-审查对象: rgl/shaders/rtgi_nrd_temporal.comp.slang
+审查对象: kdx/shaders/rtgi_nrd_temporal.comp.slang
   A_t = min(A_{t-1}+1, N);  alpha = 1/A_t;  C_t = alpha*c_t + (1-alpha)*C_{t-1}
 代码注释声称: "历史里那 A 格每格权重 1/A, 与'等权平均 A 帧'逐位等价(不是 EMA 那种指数遗忘)"。
 本脚本验证该声称在帽子饱和后是否成立, 并给出正确的稳态量:

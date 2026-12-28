@@ -10,7 +10,7 @@
 | 1 | `smoke.py` 加 RPC 一次性运行器（与配置路并存），`regress floor/ab` 切过去 | ✅ 进程模型 = `Popen → 等端口 → 轮 /state 到 frame ≥ N → POST /shot（或 /shotburst）→ GET /state 能力快照 → POST /quit → wait`；能力判据同时改吃 `/state` 回包，不再从启动日志正则捞 |
 | 2 | imgqa 三台配置形态仪器 + `just analytic` 改 RPC | ✅ 实际面比计划大（偏差 1），且**多一台 `blend_lit`** 要迁（偏差 2） |
 | 3 | 删配置面 5 枚键 + `LlmCaptureFlow` + `llmActive` 全链 + lint 那条 error + 互斥管理 | ✅ 全链删除；`/shot`、`/shotburst`、`/readback` 的 409 互斥**只剩**「三者抢同一个回读槽」一条，"另一条路在抢槽"这个状态从协议里消失 |
-| 4 | 模块改名、文档 / skill `rgl-verify` 口径同步 | ✅ 改名 = **`capture_sink`**（偏差 3）；`AGENTS.md` / `docs/技术概念.md` / skill / `Justfile` 同步，`--set diagnostics:dump_gbuf=N` 那枚工具兼容别名一并删成具名旗标 `--gbuf N` |
+| 4 | 模块改名、文档 / skill `kdx-verify` 口径同步 | ✅ 改名 = **`capture_sink`**（偏差 3）；`AGENTS.md` / `docs/技术概念.md` / skill / `Justfile` 同步，`--set diagnostics:dump_gbuf=N` 那枚工具兼容别名一并删成具名旗标 `--gbuf N` |
 
 **🔴 逐位对拍证据（刀 0 的产出，双轨一删就永远做不出这个实验）**：同一份出厂配置，
 ① 配置驱动路（`delay_frames = 8`）与 ② RPC `/shot`（轮 `/state` 到 frame ≥ 8 后收单）
@@ -29,7 +29,7 @@ RPC 产物顶得住逐位判据。⚠ 这条结论**只覆盖静态档**：带�
 2. **`blend_lit` 也要迁**，§3 的三台仪器名单漏了它（改动 88 行 = `git diff --stat -- tools/imgqa/blend_lit.cpp`）。
 3. **模块最终是改名 `capture_sink`，不是"删掉配置语义后保留原名"**：用户 2026-11-06 拍板
    「这个名字不必保留——RPC 通道是更平凡、能干更多事的名字」。§3 那句「建议改名为 capture-sink
-   一类」因此落地为 `rgl/frame/capture_sink.cppm` + `rgl/frame/capture_sink_impl.cppm`（日志前缀同步），
+   一类」因此落地为 `kdx/frame/capture_sink.cppm` + `kdx/frame/capture_sink_impl.cppm`（日志前缀同步），
    而 `LlmDebugConfig` 这个"只装 file 的参数袋"随模式一起删除。
 
 ## 0. 一句话
@@ -131,7 +131,7 @@ RPC 产物顶得住逐位判据。⚠ 这条结论**只覆盖静态档**：带�
 | 1 | `smoke.py` 加 RPC 一次性运行器（**与 llm 并存**），`regress floor/ab` 切过去 | 刀 0 的对拍结论 |
 | 2 | imgqa 三台 llm 形态仪器 + `just analytic` 改 RPC | 刀 1 |
 | 3 | 删配置面 5 枚键 + `LlmCaptureFlow` + `llmActive` 全链 + lint 那条 error + 互斥管理 | 刀 1、2 全绿 |
-| 4 | llm_debug.cppm 改名、文档/skill `rgl-verify` 口径同步、`phase14_plan.md` §六 收账 | 刀 3 |
+| 4 | llm_debug.cppm 改名、文档/skill `kdx-verify` 口径同步、`phase14_plan.md` §六 收账 | 刀 3 |
 
 与债-129 的关系：**不冲突且互相成全**——本删除让配置面少 5 枚键、少一条 lint error、
 出厂空开关 31→26，全是债-129 要的。但刀 2 与"闭式解探针重立"撞同一处代码（`runEngineOnce`），

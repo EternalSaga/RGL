@@ -1,7 +1,7 @@
 -- shader_playground 子系统的运行 profile 数据（出厂交互默认 profile + 两个锚点 profile）。
 -- 默认场景/机位选择归本文件（shader_playground 声明在 configs/subsystems.lua）；
 -- 核心启动流不再指向任何观察场景（configs/scene.lua 的 scene_profile/model 只是空占位真键）。
--- 字段契约见 rgl/base/playground_config.cppm：
+-- 字段契约见 kdx/base/playground_config.cppm：
 --   顶层 profile = 本次启动选中的 profile；
 --   profiles.<name>.scene_profile = 要加载的场景档名（scenes/<name>.lua，必填非空）；
 --   profiles.<name>.anchor = 锚点 profile 标记（可选 bool，缺省 false；结构性关闭交互相机

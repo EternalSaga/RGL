@@ -33,7 +33,7 @@
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 using nlohmann::json;
 
@@ -675,4 +675,4 @@ int cmdSelftest()
     return finishSelftest(c);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

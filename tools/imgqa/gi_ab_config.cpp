@@ -7,7 +7,7 @@
 #include <cmath>
 #include <stdexcept>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 /// fov 对账的容差：只吸收「十进制字面量 → 二进制」的表示差（camera.lua 写 45.0），
@@ -101,4 +101,4 @@ std::string giAbFrozenConfigDir()
     return projectRoot() + "/qa/configs/gi_ab";
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

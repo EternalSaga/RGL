@@ -17,7 +17,7 @@
 |---|---|---|
 | `VCPKG_ROOT` | vcpkg 根目录（toolchain / overlay / 自带 ninja） | Windows `E:/program/vcpkg`；Linux PATH 上的 vcpkg |
 | `LLVM_DIR` | Windows clang / llvm-rc 根目录 | Windows `C:/Program Files/LLVM`；Linux 空（用 PATH） |
-| `RGL_DGPU_PROVIDER` | NVIDIA prime offload 的 provider 编号 | `3`（本机 dGPU） |
+| `KDX_DGPU_PROVIDER` | NVIDIA prime offload 的 provider 编号 | `3`（本机 dGPU） |
 
 改默认值不属于调参：验收 = `just --evaluate` 的输出与旧值逐字节对拍（同债-29 当时的做法）。
 
@@ -46,8 +46,8 @@ echo "WAYLAND_DISPLAY=$WAYLAND_DISPLAY DISPLAY=$DISPLAY XDG_SESSION_TYPE=$XDG_SE
 kwin_wayland --version 2>/dev/null | head -1
 kscreen-doctor -o | grep -E "Output:|Geometry:|Scale:|HDR|SDR brightness|Peak brightness"
 
-# ⑤ 引擎实际选中的设备 + mesh 能力（需本机无残留 rgl）
-(cd build/rgl && ./rgl 2>&1 | grep -E "Selected rendering GPU|Mesh/task device caps")
+# ⑤ 引擎实际选中的设备 + mesh 能力（需本机无残留 kdx）
+(cd build/kdx && ./kdx 2>&1 | grep -E "Selected rendering GPU|Mesh/task device caps")
 ```
 
 建档时至少要写：**设备→DRI/驱动的对应关系、谁带显示器、默认打分选中谁（及领先多少）、

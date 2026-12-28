@@ -6,7 +6,7 @@
 //
 // 本批验收（标准 glTF 材质扩展 / 透射 / 剖视）的核心问题都是「**这一块像素的材质是什么、
 // 在 G-buffer 里还在不在、前后两臂这块变了多少、掩膜外有没有泄漏**」。此前每次都在 /tmp 里
-// 重写一份 objectID 解码 + glb primitive 解析 + raw 容器解码（skill `rgl-diag` 点名的病），
+// 重写一份 objectID 解码 + glb primitive 解析 + raw 容器解码（skill `kdx-diag` 点名的病），
 // 且每份都没有自检。本命令把这套读数收成仓库内常驻量具：
 //   · 身份 → 掩膜：复用 `material_attribution.cpp::parseGlbPrimitives`（objectID → primitive →
 //     材质名 / hide_group）与 `material_mask.cpp::selectorMask`（唯一一份 −1 口径）；
@@ -50,12 +50,12 @@
 #include <opencv2/core.hpp>
 #include <opencv2/imgcodecs.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 using nlohmann::json;
 
-/// `--glb` 解析口径（同 `regions.cpp::resolveGlb`）：只给文件名 → build/rgl/models/<name>；
+/// `--glb` 解析口径（同 `regions.cpp::resolveGlb`）：只给文件名 → build/kdx/models/<name>；
 /// 带目录的相对路径 → 工程根下；绝对路径 → 原样。
 std::string resolveGlbArg(const std::string& arg)
 {
@@ -64,7 +64,7 @@ std::string resolveGlbArg(const std::string& arg)
         return arg;
     if (p.has_parent_path())
         return projectRoot() + "/" + arg;
-    return (std::filesystem::path(projectRoot()) / "build/rgl/models" / arg).string();
+    return (std::filesystem::path(projectRoot()) / "build/kdx/models" / arg).string();
 }
 
 /// 8-bit RGBA raw 层 → CV_8UC4（payload 内存序 = R,G,B,A；调用方按通道语义读，不交给
@@ -476,4 +476,4 @@ int cmdMaterialCheck(const std::string& armArg, const std::string& glbArg,
     return 0;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

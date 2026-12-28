@@ -3,7 +3,7 @@
 // ── 这台仪器防的是哪一个真实缺陷 ────────────────────────────────────────────────
 // commit 62bb181 给阴影 depth pass 补了 alpha-test（门控 SPV 变体
 // `shadow.mesh/frag_SHADOW_ALPHA_TEST`，管线条目 spec 名 = `shadow_mask`，装配点 =
-// `rgl/main_assets.cppm` 的 `if (prim.alphaModeMask)`）。它修的是「树荫/栅栏的镂空遮挡体
+// `kdx/main_assets.cppm` 的 `if (prim.alphaModeMask)`）。它修的是「树荫/栅栏的镂空遮挡体
 // 投出一整块实心影子」。补完之后**只有单测与三枚截图锚在管**：shader 里那行 `discard`
 // 被删/写反/阈值挪走，没有任何像素级判据会喊——这正是本项目反复踩的「看起来已完工」。
 //
@@ -46,7 +46,7 @@
 // 工具只改**副本**（本臂 shadow.lua + RPC 采集门），仓库里的冻结目录一个键不碰。
 //
 // ── 变异红线（哪个变异让我红；实跑读数见交付说明）──────────────────────────────
-//   · 灵魂变异：把 `rgl/main_assets.cppm` 的 `if (prim.alphaModeMask)` 短路成
+//   · 灵魂变异：把 `kdx/main_assets.cppm` 的 `if (prim.alphaModeMask)` 短路成
 //     `if (false && prim.alphaModeMask)`（模拟「阴影不做 alpha-test」）→ MASK 卡片投出
 //     实心影 → ratio → 1 ⟹ **主判据红**，J2/J3 仍绿（它们不测 alpha-test）。
 //   · 把贴图的 A 全改成 255 → 贴图覆盖率 1.0 ≠ manifest 0.5 → 前置自检抛（rc=3）。
@@ -69,13 +69,13 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
 
 constexpr const char* kConfigDir = "qa/configs/shadow_cutout";
-constexpr const char* kProfileDir = "build/rgl/imgqa_shadow_cutout_profile";
+constexpr const char* kProfileDir = "build/kdx/imgqa_shadow_cutout_profile";
 
 /// 两臂 = shadow.lua 的整份内容。只差 mode，其余键两臂逐字相同（单变量对照）。
 const std::vector<CutoutArm>& cutoutArms()
@@ -131,7 +131,7 @@ void requireCameraAgreement(const CutoutTarget& t)
             "camera.lua 与 tools/qa_scenes.py 的 CUTOUT_CAM");
 }
 
-/// 把冻结目录整份复制到 build/rgl 下，只改副本的一处（**不碰仓库里的冻结目录**）：
+/// 把冻结目录整份复制到 build/kdx 下，只改副本的一处（**不碰仓库里的冻结目录**）：
 /// 本臂的 shadow.lua 全文。出图名不再进配置——它是 `POST /shot` 的请求字段（见 captureArm）。
 /// RPC 采集门由 `runEngineOnce` 铺在这份副本上。
 std::string stageProfile(const CutoutArm& arm)
@@ -155,7 +155,7 @@ std::string stageProfile(const CutoutArm& arm)
 /// 读数作废）。两臂都必须留下这一行；拼错键/写法不生效时它会缺席。
 void requireShadowEcho(const CutoutArm& a)
 {
-    const fs::path log = fs::path(projectRoot()) / "build/rgl/imgqa_run.log";
+    const fs::path log = fs::path(projectRoot()) / "build/kdx/imgqa_run.log";
     const std::string txt = readTextFile(log);
     const std::string want = "shadow: mode=" + a.wantMode;
     if (txt.find(want) == std::string::npos)
@@ -168,7 +168,7 @@ cv::Mat captureArm(const CutoutArm& a)
 {
     const std::string profile = stageProfile(a);
     const std::string shot = "screenshots/imgqa_shadow_cutout_" + a.name + ".png";
-    const std::string png = buildRglDir() + "/" + shot;
+    const std::string png = buildKdxDir() + "/" + shot;
     std::error_code ec;
     fs::remove(png, ec);  // 旧图留在原地 = 本臂没出图也照样「读图成功」= 假绿
     runEngineOnce(profile, ShotOnce{.file = shot, .frame = kCutoutDelayFrames});
@@ -288,4 +288,4 @@ int cmdShadowCutout()
     return ok ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

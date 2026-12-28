@@ -5,23 +5,23 @@ stdlib-only（AGENTS.md 工具语言纪律：留在 Python 的工具只准 stdli
 
 ## 为什么存在（GUARD 债，护栏原则：能机制化的教训不进文档）
 
-`rgl_shader()` 的 DEP 清单是**手工登记**的；漏登一个 import 的共享模块，ninja 就
+`kdx_shader()` 的 DEP 清单是**手工登记**的；漏登一个 import 的共享模块，ninja 就
 判 SPV「未过期」——改 .slang 后构建"成功"而跑的是旧着色器（stale SPV 静默残留，
 git:调试历史 2026-08-27 model.slang / 2026-09-28 批 10.4 / 2026-10-01 条目）。
 
 ## 规则
 
-R1  每个 `rgl_shader` / `rgl_shader_specialize` target：主源的 `import x;` /
+R1  每个 `kdx_shader` / `kdx_shader_specialize` target：主源的 `import x;` /
     `import "x.slang";` / `#include "x"` 的**传递闭包** ⊆（主源 + 已登记 DEP）。漏登 = ERROR，
     点名 target、漏登文件与引入链（`a.slang:3 import scene`，传递引入带全链）。
     解析不到的 import（文件不存在）同样 ERROR。
-    🔴 2026-11-22 补：本规则此前只认 `rgl_shader(`，于是 `rgl_shader_defined` / `_defined2`
+    🔴 2026-11-22 补：本规则此前只认 `kdx_shader(`，于是 `kdx_shader_defined` / `_defined2`
     那 13 个 `-D` 变体**从来没被对账过**——泛型特化加进来时实测到两个 meshlet 变体漏登
     `material_class`（改了它不重编那两枚 SPV），汇总行当时照样 0 问题。现在三种调用一起扫，
     `--emit-manifest` 的产物名也按 specialize 的第 4 参取（imgqa 的新鲜度守卫因此覆盖它们）。
 R3  红线（2026-10-01 立"全禁"；2026-10-12 按 §8.4 第 1 条**窄化**）：任何 .slang 里
     `StructuredBuffer<T>`（含 RW/Append/Consume 变体）的元素类型 T **不在反射生成契约类型
-    集合内** = ERROR。契约集合机械取自 `rgl/generated/*_types_generated.cppm`（**别手抄
+    集合内** = ERROR。契约集合机械取自 `kdx/generated/*_types_generated.cppm`（**别手抄
     名单**——抄名单反模式，副本必然漂）。禁的是**无契约的裸 struct**：git:调试历史
     「灰屏」(2026-06-24)
     的成因是元素 stride 与 C++ sizeof 静默偏离，而契约类型的 sizeof 由反射生成物
@@ -39,7 +39,7 @@ R3  红线（2026-10-01 立"全禁"；2026-10-12 按 §8.4 第 1 条**窄化**�
     ⟹ **两条判据对同一个误用一起变哑**。集合构成每次打在汇总行：
     `放行面 N = 生成物 M − 入口单元不可导入 K`。
 R4  StructuredBuffer 元素 stride 对账（**R3 能窄化的前提**，同一次构建里由
-    `tools/check_spirv_stride.py` 跑，见 cmake/RglChecks.cmake）：对每个契约类型断言
+    `tools/check_spirv_stride.py` 跑，见 cmake/KdxChecks.cmake）：对每个契约类型断言
     SPIR-V `ArrayStride` == 反射生成物 `sizeof`。R3 管"只准用有契约的类型"，
     R4 管"有契约的类型 stride 真的对"——两条合起来才闭合。
  R5  **裸字节偏移棘轮**（批 G，2026-10-12；判据 = git:docs/archive/constantbuffer_迁移计划.md §5.2）：
@@ -66,7 +66,7 @@ R4  StructuredBuffer 元素 stride 对账（**R3 能窄化的前提**，同一�
     本规则看不见——棘轮数的是"调用点内联字面量"，不是"字节偏移总量"。
  R6  **scene data 全区字节读永久退役**（批 N+1，2026-10-13；判据 =
     git:docs/archive/constantbuffer_迁移计划.md §2 的成功判据「偏移写不出来了」的机器形态）：
-    任何 `rgl/shaders/**.slang`（剥注释后）出现 `ByteAddressBuffer sceneData` 声明或
+    任何 `kdx/shaders/**.slang`（剥注释后）出现 `ByteAddressBuffer sceneData` 声明或
     `sceneData.Load*/Store*` 读写 = **ERROR**（不是警告——这条没有"存量"要棘轮，命中即回归）。
     与 R5 的分工要说清，否则后来人会以为 R5 已经够了：R5 是**棘轮**（别的 ByteAddressBuffer
     允许有裸偏移，只准减），R6 是**绝对禁令**（只认 `sceneData` 这一个名字，没有基线、
@@ -88,9 +88,9 @@ R4  StructuredBuffer 元素 stride 对账（**R3 能窄化的前提**，同一�
     文件之一），看不见 ⟹ ERROR「零命中是扫错目录的产物」。
     正确出路（报错消息里也这么指）= 契约 struct 住**可 import** 的 .slang（入口单元里的类型
     `check_spirv_stride.py` 的 R4 探针结构性不可达）+ schema 登记 + 两侧吃生成物；
-    完整样板 = `rgl/shaders/cull_tables.slang` → `cull_tables_types_generated.cppm`。
+    完整样板 = `kdx/shaders/cull_tables.slang` → `cull_tables_types_generated.cppm`。
  R8  **`.slang` 预处理段棘轮**（2026-11-22 立；立项 → `docs/shader_style_check_plan.md`）。
-    shader 变体的正确形态 = 编译期泛型特化（`rgl_shader_specialize` / slangc
+    shader 变体的正确形态 = 编译期泛型特化（`kdx_shader_specialize` / slangc
     `-specialize <类型>`）：差异住进各变体的**实现体**，交付态特化后指令流与原版相同
     （2026-11-22 实测，见 plan §1）。`#if` 只在**接口本身**随门变化时才成立——binding
     声明 / varying 集合 / 入口签名 / push 块大小，这四类都是 Slang 的全局声明，定不到
@@ -102,11 +102,11 @@ R4  StructuredBuffer 元素 stride 对账（**R3 能窄化的前提**，同一�
     剥注释后计数（本仓注释里到处是「`#ifdef X` 那一档」这种散文）。
     漂移自检：扫描面里 `#` 行非零而条件指令解析为零 ⟹ ERROR「本次未做任何对账」。
  R9  **`-D` 变体产物豁免表**（2026-11-22 立，与 R8 配对）。R8 数源码里的 `#if`，但一条
-    `#if` 靠**新增一个 `rgl_shader_defined` 目标**就能变两个产物：只拦源码层，"宏换成
+    `#if` 靠**新增一个 `kdx_shader_defined` 目标**就能变两个产物：只拦源码层，"宏换成
     泛型"的成果会被"再开一个 -D 变体"慢慢吃回去。故 R9 直接数**产物**：键 =
     `<主源>::<宏1[+宏2]>`（= SPV 基名的抽象），新增键即 ERROR（请走
-    `rgl_shader_specialize`），键消失也 ERROR。豁免的唯一理由 = 接口随门变化（同 R8 那四类），
-    逐项接口差 → `docs/shader_style_check_plan.md` §3。`rgl_shader_specialize` 不计数——
+    `kdx_shader_specialize`），键消失也 ERROR。豁免的唯一理由 = 接口随门变化（同 R8 那四类），
+    逐项接口差 → `docs/shader_style_check_plan.md` §3。`kdx_shader_specialize` 不计数——
     那是目标形态，不设上限。
 
 ## 输出形态与退出码（先例 = tools/checks/main.py）
@@ -134,23 +134,23 @@ from collections import deque
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CMAKE_FILE = ROOT / "rgl" / "CMakeLists.txt"
-SHADERS_DIR = ROOT / "rgl" / "shaders"
+CMAKE_FILE = ROOT / "kdx" / "CMakeLists.txt"
+SHADERS_DIR = ROOT / "kdx" / "shaders"
 
 # slang 内建模块（编进 slangc，非 shaders/ 下文件）：glsl = GLSL 兼容层（本构建取
 # gl_FragCoord 只能 import glsl，11.5/11.6 实测），不得算「未解析边」= 误报白名单。
 SLANG_BUILTIN_MODULES = {"glsl"}
 
-# rgl_shader / rgl_shader_specialize 调用（先剥 # 注释——CMakeLists L14 的用法示例行本身
-# 就是个"调用"形态）。实参形态（见 cmake/RglSlang.cmake）：
-#   rgl_shader(<src 短名> <OUT_VAR> [<DEP 短名>...])
-#   rgl_shader_specialize(<src> <OUT_VAR> <SPECIALIZE_TYPE> <OUT_STEM> [<DEP>...])
+# kdx_shader / kdx_shader_specialize 调用（先剥 # 注释——CMakeLists L14 的用法示例行本身
+# 就是个"调用"形态）。实参形态（见 cmake/KdxSlang.cmake）：
+#   kdx_shader(<src 短名> <OUT_VAR> [<DEP 短名>...])
+#   kdx_shader_specialize(<src> <OUT_VAR> <SPECIALIZE_TYPE> <OUT_STEM> [<DEP>...])
 # 短名相对 shaders/、不带 .slang 扩展（可含 .frag/.mesh/.comp 等点段）。
 # 🔴 两种调用**都必须扫**：泛型特化的 target 也是 target（漏扫 = 它的 DEP 闭包没人对账，
 #    且 `--emit-manifest` 少了这几枚产物 ⟹ imgqa 的 checkShadersFresh 看不见它们，
-#    "改了 .slang 没构建就测量"在这几枚上无声恢复）。2026-11-22 实测：只认 `rgl_shader(`
+#    "改了 .slang 没构建就测量"在这几枚上无声恢复）。2026-11-22 实测：只认 `kdx_shader(`
 #    时 target 数从 67 掉到 64 而汇总行照样报 0 问题。
-RE_RGL_SHADER = re.compile(r"\brgl_shader(_specialize)?\s*\(([^)]*)\)")
+RE_KDX_SHADER = re.compile(r"\bkdx_shader(_specialize)?\s*\(([^)]*)\)")
 
 # 注释剥离：单遍扫描（见 strip_comments）。两条正则做不到正确——「先块后行」会让行注释里
 # 出现的 `/*` 被当成块注释起点（`// 口径见 configs/*.lua` 实测吞掉 taa.frag.slang 224 行
@@ -167,7 +167,7 @@ RE_STRUCTURED_BUFFER = re.compile(
     r"\b(?:RW|Append|Consume)?StructuredBuffer\s*<\s*([A-Za-z_]\w*)")
 # 反射生成物 = 契约类型集合的**唯一机械来源**（R3 放行名单，不是手抄豁免清单：
 # 名单随 schema 自动长，加类型的人不需要知道 R3 存在）。
-GENERATED_DIR = ROOT / "rgl" / "generated"
+GENERATED_DIR = ROOT / "kdx" / "generated"
 RE_GENERATED_STRUCT = re.compile(r"^\s*export\s+struct\s+([A-Za-z_]\w*)\b", re.M)
 # 标量/向量元素类型：没有 C++ struct 对偶，stride 由类型本身定死（uint→4），
 # 灰屏那条静默偏离在这里**不存在发生地**。这是语言的类型词表，不是会漂的项目名单。
@@ -185,7 +185,7 @@ BYTE_OFFSET_BASELINE_FILE = ROOT / "tools" / "checks" / "byte_offset_baseline.js
 BYTE_OFFSET_UPDATE_CMD = ("python3 tools/check_shader_deps.py "
                           "--update-byte-offset-baseline")
 BYTE_OFFSET_BASELINE_COMMENT = (
-    "R5 裸字节偏移棘轮基线（rgl/shaders/**：ByteAddressBuffer 的 Load*/Store* **第一个实参**"
+    "R5 裸字节偏移棘轮基线（kdx/shaders/**：ByteAddressBuffer 的 Load*/Store* **第一个实参**"
     "（字节偏移位）含裸十进制字面量的调用点数，按文件记）。只准降不准升——上升的处置是把该区"
     "迁到类型化载体（ConstantBuffer / 反射契约 StructuredBuffer），**不是**改这里的数字。"
     f"下调后用 `{BYTE_OFFSET_UPDATE_CMD}` 重写本文件。判据与已知射程外 → "
@@ -243,10 +243,10 @@ def scan_scene_data_retired(texts: dict[Path, str]) -> list[tuple[Path, int, str
 # 偏移」两步走完全合法；R6 只认 `sceneData` 一个名字。缺的是**入口本身**的闸门。
 BYTE_ADDRESS_BASELINE_FILE = ROOT / "tools" / "checks" / "byte_address_baseline.json"
 BYTE_ADDRESS_BASELINE_COMMENT = (
-    "R7 基线：rgl/shaders/** 里 ByteAddressBuffer / RWByteAddressBuffer 的**存量声明**"
+    "R7 基线：kdx/shaders/** 里 ByteAddressBuffer / RWByteAddressBuffer 的**存量声明**"
     "（键 = `相对路径::变量名`，值 = 该键出现次数）。新增键 = ERROR（改名规避也是新键）；"
     "键消失 = ERROR（要求下调，不许让陈旧条目静默漂着）。正确出路 = 契约 struct 住可 import 的 "
-    ".slang + schema 登记 + 两侧吃反射生成物，样板 = rgl/shaders/cull_tables.slang。"
+    ".slang + schema 登记 + 两侧吃反射生成物，样板 = kdx/shaders/cull_tables.slang。"
     "下调命令 = `python3 tools/check_shader_deps.py --update-byte-address-baseline`。"
     "真相源另见 git:docs/archive/constantbuffer_迁移计划.md §5.2 与本脚本 docstring R7 节。")
 # `RWByteAddressBuffer` 必须排在前面，否则 `ByteAddressBuffer` 分支会从 RW 版本的中段咬进去，
@@ -302,7 +302,7 @@ def write_byte_address_baseline(path: Path, decls: dict[str, list]) -> None:
 
 # ─── R8：`.slang` 预处理段棘轮（2026-11-22；立项 docs/shader_style_check_plan.md）──
 # 判据（这条规则为什么存在）：shader 变体的正确形态是**编译期泛型特化**
-# （`rgl_shader_specialize` / slangc `-specialize <类型>`），差异住在各变体的实现体里。
+# （`kdx_shader_specialize` / slangc `-specialize <类型>`），差异住在各变体的实现体里。
 # `#if` 只在**接口本身**随门变化时才成立——binding 声明 / varying 集合 / 入口签名 /
 # push 块大小，这些是 Slang 的全局声明，不是泛型，定不到类型参数上（理由与实测 →
 # docs/shader_style_check_plan.md §1）。存量按文件棘轮：只准降不准升。
@@ -310,9 +310,9 @@ SLANG_PREPROC_BASELINE_FILE = ROOT / "tools" / "checks" / "slang_preproc_baselin
 SLANG_PREPROC_UPDATE_CMD = ("python3 tools/check_shader_deps.py "
                             "--update-slang-preproc-baseline")
 SLANG_PREPROC_BASELINE_COMMENT = (
-    "R8 基线：rgl/shaders/**/*.slang 里**条件指令**（#if/#ifdef/#ifndef/#elif/#else/#endif）"
+    "R8 基线：kdx/shaders/**/*.slang 里**条件指令**（#if/#ifdef/#ifndef/#elif/#else/#endif）"
     "的行数，按文件记。只准降不准升——上升的处置是把那段变成编译期泛型特化"
-    "（rgl_shader_specialize），或把接口做成恒定的（恒声明 + 恒绑定），**不是**改这里的数字。"
+    "（kdx_shader_specialize），或把接口做成恒定的（恒声明 + 恒绑定），**不是**改这里的数字。"
     f"下调后用 `{SLANG_PREPROC_UPDATE_CMD}` 重写本文件。"
     "判据、豁免理由与剩余清单 → docs/shader_style_check_plan.md。")
 # 条件指令：`#if` / `#ifdef` / `#ifndef` / `#elif` / `#else` / `#endif`（含 `# ifdef` 这种
@@ -373,29 +373,29 @@ def write_count_baseline(path: Path, comment: str, key: str,
 
 
 # ─── R9：`-D` 变体编译的豁免清单（2026-11-22；与 R8 配对）────────────────────
-# R8 数的是 shader 源码里的 `#if`，但一条 `#if` 可以靠**新增一个 `rgl_shader_defined` 目标**
+# R8 数的是 shader 源码里的 `#if`，但一条 `#if` 可以靠**新增一个 `kdx_shader_defined` 目标**
 # 变成两个产物：不拦机制层，「宏换成泛型」的成果会被"再开一个 -D 变体"慢慢吃回去。
 # 因而 R9 直接数**产物**：键 = `<主源>::<宏1[+宏2]>`（= SPV 基名的抽象），新增键即 ERROR。
-# 泛型特化（`rgl_shader_specialize`）不在射程内——那是目标形态，不设上限。
+# 泛型特化（`kdx_shader_specialize`）不在射程内——那是目标形态，不设上限。
 SLANG_VARIANT_BASELINE_FILE = ROOT / "tools" / "checks" / "slang_variant_baseline.json"
 SLANG_VARIANT_UPDATE_CMD = ("python3 tools/check_shader_deps.py "
                             "--update-slang-variant-baseline")
 SLANG_VARIANT_BASELINE_COMMENT = (
-    "R9 基线：rgl_shader_defined / rgl_shader_defined2 的**产物清单**"
+    "R9 基线：kdx_shader_defined / kdx_shader_defined2 的**产物清单**"
     "（键 = `<主源>::<宏1[+宏2]>`，值 = 调用次数）。新增键 = ERROR——新变体请走编译期泛型特化"
-    "（rgl_shader_specialize）；只有「接口随门变化、泛型表达不了」才留 -D，并在这里登记理由。"
+    "（kdx_shader_specialize）；只有「接口随门变化、泛型表达不了」才留 -D，并在这里登记理由。"
     f"键消失 = ERROR（收账：`{SLANG_VARIANT_UPDATE_CMD}`）。"
     "豁免表的接口差逐项说明 → docs/shader_style_check_plan.md §3。")
-# 实参形态（见 cmake/RglSlang.cmake）：
-#   rgl_shader_defined(<src> <OUT_VAR> <DEFINE> [<DEP>...])
-#   rgl_shader_defined2(<src> <OUT_VAR> <DEFINE_A> <DEFINE_B> [<DEP>...])
-RE_RGL_SHADER_DEFINED = re.compile(r"\brgl_shader_defined(2?)\s*\(([^)]*)\)")
+# 实参形态（见 cmake/KdxSlang.cmake）：
+#   kdx_shader_defined(<src> <OUT_VAR> <DEFINE> [<DEP>...])
+#   kdx_shader_defined2(<src> <OUT_VAR> <DEFINE_A> <DEFINE_B> [<DEP>...])
+RE_KDX_SHADER_DEFINED = re.compile(r"\bkdx_shader_defined(2?)\s*\(([^)]*)\)")
 
 
 def scan_defined_variants(cmake_text: str) -> dict[str, tuple[int, str]]:
     """R9 扫描（输入 = 已剥 `#` 注释的 CMakeLists 文本）→ {键: (行号, 调用原文)}。"""
     out: dict[str, tuple[int, str]] = {}
-    for m in RE_RGL_SHADER_DEFINED.finditer(cmake_text):
+    for m in RE_KDX_SHADER_DEFINED.finditer(cmake_text):
         where = cmake_text.count("\n", 0, m.start()) + 1
         raw = m.group(2).split()
         need = 4 if m.group(1) == "2" else 3
@@ -749,7 +749,7 @@ def compare_byte_offsets(counts: dict[str, int], baseline: dict[str, int]
 
 def main() -> int:
     ap = argparse.ArgumentParser(
-        description="Shader DEP 表检查（import 闭包 ⊆ rgl_shader DEP + StructuredBuffer "
+        description="Shader DEP 表检查（import 闭包 ⊆ kdx_shader DEP + StructuredBuffer "
                     "元素类型须走反射契约）")
     ap.add_argument("--strict", action="store_true",
                     help="有问题时 exit 1（默认只警告不阻断，先例 tools/checks/main.py）")
@@ -787,22 +787,22 @@ def main() -> int:
               f"本检查未执行\033[0m")
         return 1
 
-    # ── R1：rgl_shader target 的 import 闭包 ⊆ 主源 + DEP ──────────────────
+    # ── R1：kdx_shader target 的 import 闭包 ⊆ 主源 + DEP ──────────────────
     text = re.sub(r"#[^\n]*", "", CMAKE_FILE.read_text(encoding="utf-8"))
-    calls = [m for m in RE_RGL_SHADER.finditer(text)]
+    calls = [m for m in RE_KDX_SHADER.finditer(text)]
     manifest_rows: list[tuple[str, set[Path]]] = []
     for m in calls:
         where = f"{rel(CMAKE_FILE)}:{text.count(chr(10), 0, m.start()) + 1}"
         raw = m.group(2).split()
         is_spec = m.group(1) == "_specialize"
-        call = "rgl_shader_specialize" if is_spec else "rgl_shader"
+        call = "kdx_shader_specialize" if is_spec else "kdx_shader"
         need = 4 if is_spec else 2
         if len(raw) < need:
             err(where, f"{call} 调用参数不足（需 "
                        f"{'<src> <OUT_VAR> <SPECIALIZE_TYPE> <OUT_STEM>' if is_spec else '<src> <OUT_VAR>'}）"
                        f": ({' '.join(raw)})")
             continue
-        # 产物基名：rgl_shader 隐含 <src>.spv；specialize 由第 4 参显式给（产物名与源名解耦）。
+        # 产物基名：kdx_shader 隐含 <src>.spv；specialize 由第 4 参显式给（产物名与源名解耦）。
         src, stem, deps = (raw[0], raw[3], raw[4:]) if is_spec else (raw[0], raw[0], raw[2:])
         main_src = SHADERS_DIR / f"{src}.slang"
         if not main_src.exists():
@@ -951,7 +951,7 @@ def main() -> int:
                     f"49→39 一条刀清掉的形态。正确出路 = 契约 struct 住**可 import** 的 .slang"
                     f"（入口单元里的类型 check_spirv_stride.py 的 R4 探针结构性不可达）"
                     f"+ schema 登记 + 两侧吃反射生成物；完整样板 = "
-                    f"rgl/shaders/cull_tables.slang → cull_tables_types_generated.cppm。"
+                    f"kdx/shaders/cull_tables.slang → cull_tables_types_generated.cppm。"
                     f"命中 = `{line}`")
             for key in sorted(set(ba_baseline) - set(ba_decls)):
                 err(rel(BYTE_ADDRESS_BASELINE_FILE),
@@ -991,7 +991,7 @@ def main() -> int:
                     first = pp_hits[key][0][0]
                     err(f"{key}:{first}",
                         f"R8 预处理条件指令 {pp_baseline.get(key, 0)} → {pp_counts[key]} 条"
-                        f"（新增 = 回归）——变体请走编译期泛型特化（`rgl_shader_specialize` + "
+                        f"（新增 = 回归）——变体请走编译期泛型特化（`kdx_shader_specialize` + "
                         f"`-specialize <类型>`，差异住进各变体的实现体）。`#if` 只在**接口**"
                         f"随门变化时才成立（binding 声明 / varying 集合 / 入口签名 / push 块"
                         f"大小），判据与豁免表 → docs/shader_style_check_plan.md §1/§3")
@@ -1008,7 +1008,7 @@ def main() -> int:
     variants = scan_defined_variants(text)
     if not variants:
         err(rel(CMAKE_FILE),
-            "R9 一个 `rgl_shader_defined` 调用都没解析到——正则或注释剥离漂了，"
+            "R9 一个 `kdx_shader_defined` 调用都没解析到——正则或注释剥离漂了，"
             "本次**未做任何对账**；请勿把「零新增」读成「没有新 -D 变体」")
         sv_allowed = -1
     elif args.update_slang_variant_baseline:
@@ -1033,7 +1033,7 @@ def main() -> int:
                 where, src_line = variants[key]
                 err(f"{rel(CMAKE_FILE)}:{where}",
                     f"R9 新增 -D 变体 `{key}`（不在豁免表）——新变体请走编译期泛型特化"
-                    f"`rgl_shader_specialize(<src> <OUT_VAR> <类型> <产物基名> ...)`；"
+                    f"`kdx_shader_specialize(<src> <OUT_VAR> <类型> <产物基名> ...)`；"
                     f"只有「接口随门变化、泛型表达不了」才留 `-D`（理由与逐项接口差 → "
                     f"docs/shader_style_check_plan.md §3）。命中 = `{src_line}`")
             for key in sorted(set(sv_baseline) - set(variants)):
@@ -1046,7 +1046,7 @@ def main() -> int:
         print(f"\033[1;33m[shader-dep-check-WARN] {loc}: {msg}\033[0m")
     print(f"[shader-dep-check] 汇总: {len(errors)} 问题（ERROR {len(errors)}、"
           f"WARNING {len(warnings)}） / "
-          f"{len(calls)} 个 rgl_shader target、{len(slang_files)} 个 .slang、"
+          f"{len(calls)} 个 kdx_shader target、{len(slang_files)} 个 .slang、"
           f"StructuredBuffer 使用 {len(sb_uses)} 处（放行面 {len(contracts)} = 生成物 "
           f"{len(generated_contracts)} − 入口单元不可导入 {len(generated_contracts & entry_structs)}）、"
           f"R5 裸字节偏移 "

@@ -4,7 +4,7 @@
 > 按场景灯数运行期分配的 `StructuredBuffer<GpuLight>`（DI 不再固定 16 槽，前向不再固定 8 槽，
 > scene data 尾区旧灯数组已删）。下文 §2.4 / Stage 2 中 `kMaxLights = 8`、`kDiLightMaxLights = 16`
 > 与「前向不动」的句子是 2026-11-12 立项时口径，保留作历史记录；当前契约见 `docs/画质提升_plan.md`
-> §4.I / §7 与 `rgl/gfx/vkresources_lights.cppm` / `vkresources_di_lights.cppm`。
+> §4.I / §7 与 `kdx/gfx/vkresources_lights.cppm` / `vkresources_di_lights.cppm`。
 
 ## 0. 规格固定
 
@@ -17,9 +17,9 @@
 | 灯样本 target pdf | §2.8（BRDF 与材质）、§4.4（final 着色） |
 | 灯数据的打包形态 | §2.6 |
 
-本仓灯模型：`rgl/shaders/lights.slang`（`GpuLight` / `kMaxLights = 8`）、
-`rgl/shaders/pbr.slang`（直接光多灯循环、点光线性衰减）、
-`rgl/scene/render_list_impl.cppm` 的 `fillLightData`（灯 entity → `GpuLight`）。
+本仓灯模型：`kdx/shaders/lights.slang`（`GpuLight` / `kMaxLights = 8`）、
+`kdx/shaders/pbr.slang`（直接光多灯循环、点光线性衰减）、
+`kdx/scene/render_list_impl.cppm` 的 `fillLightData`（灯 entity → `GpuLight`）。
 
 ## 1. 标准默认值（逐条读自规格 §5.1）
 
@@ -154,7 +154,7 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
 | 点光能量模型 | `flux / dist²`（常见实现，规格 §2.6 的对照面） | `color·intensity·saturate(1−dist/range)`（`pbr.slang:160-172`、`rtgi_di_light.slang` Stage 1） | **刻意不同（本仓灯模型）** | `lights.slang` / `pbr.slang` / `fillLightData`；DI 采样函数与线性衰减同一式 | Stage 1 已有纯函数与测试 |
 | 灯 buffer 容量 | 标准场景 12 盏（bistro） | 前向 `kMaxLights = 8`；DI 独立 `kDiLightMaxLights = 16` | **架构/容量 scope 已处置**（DI 用独立 buffer 16） | `lights_schema.lua` / `frame_draw_list.cppm` / `vkresources_di_lights.cppm` | 已落地（2026-11-12） |
 | 初始采样 | local 8 + infinite 1 + env 1 + BRDF 1，含 MIS（§4.1） | DI 灯 buffer 的 16 槽 Uniform RIS（无 env/BRDF MIS）；GI 仍是 K=4 余弦候选 | **部分对齐（Stage 3a 起，4a 未变）** | `rtgi_di_initial.comp.slang`、`docs/restir_standard_adoption.md` §2 | Stage 4b/后续接 MIS/更多采样类 |
-| 可见性 | `enableInitialVisibility=true`（样本有效性）+ final 每帧追一根（**无复用窗口**） | DI：initial 追一根**样本有效性**射线（命中 ⟹ **保住候选数 `M`、只清样本**，不存可见性；2026-11-14 之前是"连 `M` 一起写 0"，规格 §4.1）；temporal/spatial 0 射线；final 对选中样本**无条件追恰好一根**。参考实现的可见性复用（reservoir 存可见性/屏幕距离/可见性年龄 + `maxAge 4`/`maxDistance 16` + `enableVisibilityShortcut`）**已删除（2026-11-13，规格 §9 第 31 行）**。**ray-traced bias correction 仍 blocked by previous TLAS** | **论文口径（已删除复用）** | `rtgi_di_initial.comp.slang`、`rtgi_di_final.comp.slang`、`rtgi_di_reservoir.slang`、`rgl/base/runtime_config*.cppm` | ray-traced 受 previous TLAS 约束 |
+| 可见性 | `enableInitialVisibility=true`（样本有效性）+ final 每帧追一根（**无复用窗口**） | DI：initial 追一根**样本有效性**射线（命中 ⟹ **保住候选数 `M`、只清样本**，不存可见性；2026-11-14 之前是"连 `M` 一起写 0"，规格 §4.1）；temporal/spatial 0 射线；final 对选中样本**无条件追恰好一根**。参考实现的可见性复用（reservoir 存可见性/屏幕距离/可见性年龄 + `maxAge 4`/`maxDistance 16` + `enableVisibilityShortcut`）**已删除（2026-11-13，规格 §9 第 31 行）**。**ray-traced bias correction 仍 blocked by previous TLAS** | **论文口径（已删除复用）** | `rtgi_di_initial.comp.slang`、`rtgi_di_final.comp.slang`、`rtgi_di_reservoir.slang`、`kdx/base/runtime_config*.cppm` | ray-traced 受 previous TLAS 约束 |
 | temporal 默认值 | 20 / Basic / 0.1 / 0.5 / permutation on / boiling on（0.2 ⟹ 41×） | 窗长 20、阈值 0.5 / 0.1、**单像素重投影**（论文口径：`prevPos` 是唯一候选，不做 9 邻域搜索）、**M 钳制**、**basic bias correction**。**无 boiling filter**（2026-11-13 删除；论文没有这条机制，规格 §9 第 30 行）、**无 permutation sampling**（随单像素重投影删除，规格 §9 第 29 行）、**无 pairwise MIS 于 temporal**（非默认 mode 在 spatial）、无 ray-traced 纠正（previous TLAS 约束）。 | **论文口径（与参考实现的 9 邻域/置换/沸腾不同 = scope cut）** | `rtgi_di_temporal.comp.slang`、`rtgi_di_reservoir.slang` | pairwise MIS 已在 4c-3b 作为 spatial 的非默认 mode 接上；ray-traced 仍 blocked by previous TLAS；要接回 firefly 抑制需先有本仓读数 + 能红的判据 |
 | spatial 默认值 | 1 样本 / 半径 32 / 0.1 / 0.5 / 材质相似 on / **biasCorrectionMode = Basic** | DI 4c-3b：1 样本 / 半径 32 / 0.5 / 0.1 / 完整材质相似；**biasCorrectionMode 默认 Basic**（两轮 `pi/piSum`），**Pairwise 作为可选 mode 已接**（`rtgi.di_pairwise=false` 默认，规格 §4.3 的两步 MIS 流 + 一份 pass 内过权记账）。**disocclusion boost / `discountNaiveSamples` 已删除（2026-11-13）**：邻居数恒 = `numSamples`，邻居只按表面/材质/有效性筛选；**`spatialDistance` 累加也已删除**（随可见性复用，规格 §9 第 31 行）。仍无 Jacobian（DI 不需要测度比）。GI spatial 是另一档 | **论文口径（邻居只按有效性筛选）+ 非默认 mode 可选（4c-3b）** | `rtgi_di_spatial.comp.slang`、`rtgi_di_reservoir.slang` | boost/discount 要接回需先有本仓读数 + 能红的判据 |
 | 历史 buffer 形态 | structured buffer 乒乓（3 个 reservoir buffer） | DI 4c-2：**五对** full-res **`rgba32_uint`** 纹理（initial / tmp / spatial / **shade 写回** / hist；UINT 是格式契约 —— 浮点图的 blit 不承诺位保持）+ 帧末 4 条 commit blit（reservoir 源 = **shade**）；两张图的通道布局 = 规格 §2.4（本仓自定：`res0` = 权重/身份、`res1 = (M, age, 0, 0)`、**无有效位**）。**不是** 3 缓冲下标轮转 | **架构等价，形态不同** | `render_graph_contracts.cppm`、`render_graph.cppm`（`kRtgiDiCommits`） | 保持 |
@@ -171,11 +171,11 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
 > 是**当时**的名字。现在这些代数收在 `DiReservoirStream` 的 `MergeRaw` / `MergeUpstream` /
 > `MergePairwiseNeighbor` / `ReweightCenter` / `Close` / `CloseBiasCorrected` / `ClosePairwise`
 > 与两个纯函数 `diCandidateShrink` / `diBalanceShare` 里，记账字段叫 `canonicalCredit`；
-> 逐条对照与新形态的理由 → `docs/restir_cleanroom_plan.md` §9.7。
+> 逐条对照与新形态的理由 → `git:docs/restir_cleanroom_plan.md` §9.7。
 
 ### Stage 1（已落地 2026-11-12）：灯采样纯函数契约 + 测试
 
-- 交付 `rgl/shaders/rtgi_di_light.slang`（零绑定 leaf）：`DiLight` / `DiLightSample`、
+- 交付 `kdx/shaders/rtgi_di_light.slang`（零绑定 leaf）：`DiLight` / `DiLightSample`、
   `diSamplePointLight` / `diSampleDirectionalLight` / `diLightTargetPdf`；点光用本仓线性衰减，
   方向光用 `P + toLight·1e7`，两路 `solidAnglePdf = 1.0`。
 - **不接图、不改输出**；零渲染影响。
@@ -191,7 +191,7 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
   `writeGpuLight` 一个点（含 `toRelative` 与 direction 归一化）。
 - **前向不动**：`kMaxLights = 8`、`lightArray`、scene data 布局一个字节都不改；DI 是
   **独立 buffer**。
-- **buffer 的实现位置**：分区 `rgl/gfx/vkresources_di_lights.cppm`（`module vk_resources:di_lights;`）：
+- **buffer 的实现位置**：分区 `kdx/gfx/vkresources_di_lights.cppm`（`module vk_resources:di_lights;`）：
   · `Resources::ensureDiLightSlot()`：领 `SlotSegment::Runtime` 槽，分配
     `16 × sizeof(GpuLight) = 1024B` 的 `CPU_TO_GPU + mapped` storage buffer
     （`eStorageBuffer | eShaderDeviceAddress`），写 `eStorageBuffer` 地址区间描述符，初始清零；
@@ -265,7 +265,7 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
   `O = BRDF·cos · radiance · visibility · weightSum`（不再除）。Combine 按规格 §1.2 的合并式：
   `risWeight = targetNew · incoming.weightSum · incoming.M`、
   `M += incoming.M`、`weightSum += risWeight`、选中时整组拷样本属性。
-  代数唯一来源 = `rgl/shaders/rtgi_di_reservoir.slang`（零绑定 leaf）；GPU op21 对拍 pack/unpack/
+  代数唯一来源 = `kdx/shaders/rtgi_di_reservoir.slang`（零绑定 leaf）；GPU op21 对拍 pack/unpack/
   combine/finalize（含零分母）。
 - **三条 pass**（都插在 deferred `light` 之前）：
   `rtgi_di_initial`（RIS + 初始可见性 + `diReservoirFinalize` → 写 res0/res1；同时写 surf0/1）
@@ -523,7 +523,7 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
   spatial `biasCorrectionMode = Basic`、`enableVisibilityShortcut = false` ⟹ 两个新键默认
   **false**，默认路径与 4c-3a **逐位相同**（Basic 路径一个字符未动、`diReservoirCombine` 的
   `targetNew·weightSum·M` 左结合顺序未动、`canonicalWeight` 不进打包）。
-- **配置键**（`rgl/base/runtime_config*.cppm`，相邻放 `rtgi.di` 后面）：
+- **配置键**（`kdx/base/runtime_config*.cppm`，相邻放 `rtgi.di` 后面）：
   · `rtgi.di_pairwise`（默认 **false**）：spatial 的 `biasCorrectionMode` 选 0/1；
   · `rtgi.di_visibility_shortcut`（默认 **false**）：final 的 `discardIfInvisible`。
     🔴 **该键已于 2026-11-13 删除**（final 不再有 shortcut 的消费面）。
@@ -557,7 +557,7 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
   `canonicalWeight` 不打包、push 多两格 0）；跨构建抓图有帧锚噪声，读数给同源码两次运行的
   噪声作对照。
 - 读数（wetground、`rtgi_di_out`，只记录无阈值，**均为删除 visibility shortcut 之前测的**）：
-  · **默认档 vs 4c-3a：0 / 3,686,400 字节不同**（把工作树 rgl/ 临时 stash 回 HEAD 重建 4c-3a
+  · **默认档 vs 4c-3a：0 / 3,686,400 字节不同**（把工作树 kdx/ 临时 stash 回 HEAD 重建 4c-3a
     源做同树 A/B；同源码两次运行也是 0 字节）⟹ Basic 路径确实没被动；
   · `di_pairwise=true`：与默认 159,370 字节不同（4.3%），max 255，mean 1.4656；非零 52810
     （默认 53285），mean luma 7.9526（默认 7.9634）；
@@ -644,10 +644,13 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
   比较的是相对渲染原点的 `GpuLight.position`：相机移动触发 RenderOrigin snap 时被误判成全部
   灯整体平移，`diLightHistoryWeight()` 掉 0 ⟹ DI 历史每隔几帧清零。
 - **修法**：
-  · `rtgi_di_final` 新增直出 EMA（α=0.05，≈20 帧窗）：世界点经 `prevViewProj * motion`
-    重投影，历史 `rtgi_di_out_hist` 用 4 点双线性按有效纹素归一化取样；上一帧表面历史
-    `surf_hist0/1` 做表面匹配（法向点积 ≥ 0.9 + 视深相对差 ≤ 2%），不匹配/出画/首帧/RT
-    换代/灯身份 hash 变回退当前帧；无效样本当作 `currentO=0` 进 EMA（平均可见概率）；
+  · `rtgi_di_final` 新增直出同表面重投影**真均值累积**（2026-12-27 由固定 EMA α=0.05 改为
+    `.a` 存历史长度的爬坡：`newLen = min(hw·hist.a + 1, 256.0)`、`alpha = 1/newLen`，上限 256
+    帧；旧档首帧噪声衰减慢且稳态残留方差）：世界点经 `prevViewProj * motion` 重投影，历史
+    `rtgi_di_out_hist` 用 4 点双线性按有效纹素归一化取样并同时加权 rgb 与历史长度；上一帧表面
+    历史 `surf_hist0/1` 做表面匹配（法向点积 ≥ 0.9 + 视深相对差 ≤ 2%），不匹配/出画/首帧/RT
+    换代/灯身份 hash 变回退当前帧；无效样本当作 `currentO=0` 进均值（平均可见概率）；天空
+    `.a = 0`；
   · 图侧新增附件 `rtgi_di_out_hist`（history、无 storage）与帧末提交 `rtgi_di_commit_out`
     （`rtgi_di_out` → `rtgi_di_out_hist`）；
   · `updateDiLightBuffer` 增加 `renderOrigin` 入参，在 double 域比较「相对位置 + 原点」的世界
@@ -658,7 +661,8 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
   FOCUS 水井）**：基线 `swingMean 0.01699` / `p95 0.04790` / `relP95 0.7156` →
   **0.00438 / 0.01589 / 0.2082**（mean −74%）；ALL `0.01536 / p95 0.05408` →
   `0.00884 / 0.04169`。静态对照井壁 `swingMean 0.00209`（cycles=2）。α=0.03 对比：
-  井壁 mean 0.00372、p95 0.01558（尾部无改善、拖影风险更大，故保留 0.05）。
+  井壁 mean 0.00372、p95 0.01558（尾部无改善、拖影风险更大，故保留 0.05；此段为旧 EMA 档
+  历史读数，2026-12-27 已改为真均值上限 256）。
 - **验收**：`just reflect`、`just build`、`just test`（2065/2065）、图拓扑/哈希锚/Lua plan
   等价测试同步更新。
 

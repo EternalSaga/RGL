@@ -4,7 +4,7 @@ module;
 #include <string>
 #include <string_view>
 /**
- * test_shader_manifest —— `shader_manifest.tsv` 纯解析器的判据（rlbase，纯 CPU）。
+ * test_shader_manifest —— `shader_manifest.tsv` 纯解析器的判据（kdxbase，纯 CPU）。
  *
  * ## 期望值出处（独立于被测实现）
  *
@@ -29,11 +29,11 @@ module;
  */
 export module test_shader_manifest;
 
-import rlstd;
+import kdxstd;
 import shader_manifest;
 import vkerror;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 断言解析失败、错误码 = ConfigLoadFailed，且消息含全部片段（逐条可归因）。 */
@@ -184,4 +184,4 @@ TEST_CASE("shader_manifest：行号按物理行累计（注释/空行计入）")
 		{"line 4", "expected 5", "got 4"});
 }
 
-}  // namespace RGL
+}  // namespace Knodax

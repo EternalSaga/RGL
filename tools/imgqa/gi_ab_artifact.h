@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_GI_AB_ARTIFACT_H
-#define RGL_IMGQA_GI_AB_ARTIFACT_H
+#ifndef KDX_IMGQA_GI_AB_ARTIFACT_H
+#define KDX_IMGQA_GI_AB_ARTIFACT_H
 // gi_ab_artifact.h —— 2AFC 的**交付物层**：差异度量、并排图、答案键、README（无引擎）。
 //
 // ## 这条缝
@@ -24,7 +24,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 一对图的字节域差异统计（两侧尺寸/类型必须相同，见 `giAbMeasureDiff`）。
 struct GiAbDiffStats {
@@ -71,13 +71,13 @@ struct GiAbKeyFile {
 /// 给被试看的一句话说明（中文、**无暗示性文字**：不点名哪边是什么、不给画质倾向）。
 [[nodiscard]] std::string giAbReadmeText();
 
-/// 配对图与答案键的固定落盘路径（相对 `build/rgl`）。
+/// 配对图与答案键的固定落盘路径（相对 `build/kdx`）。
 [[nodiscard]] std::string giAbPairsDir();
 [[nodiscard]] std::string giAbKeyPath();
 [[nodiscard]] std::string giAbReadmePath();
 /// 人作答的文件（`gi-ab-score` 的唯一输入；**工具永不写它**，写了就等于工具自己造答案）。
 [[nodiscard]] std::string giAbAnswersPath();
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 
-#endif  // RGL_IMGQA_GI_AB_ARTIFACT_H
+#endif  // KDX_IMGQA_GI_AB_ARTIFACT_H

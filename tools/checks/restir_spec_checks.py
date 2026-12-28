@@ -4,7 +4,7 @@
 ## 为什么要有它
 
 `docs/restir_spec.md` 是「读实现转述」那一站的产出，也是之后所有人读 ReSTIR 的唯一真相源。
-这条产线的隔离形态（见 `docs/restir_cleanroom_plan.md` §1）决定了两件事：
+这条产线的隔离形态（见 `git:docs/restir_cleanroom_plan.md` §1）决定了两件事：
 
 - 写代码的人**不许**读外部实现 ⟹ 他没法判断「这一行是刻意不同还是没做对」；
 - 读实现的人**没人复核** ⟹ 他漏掉一个常量，下游谁也看不见。
@@ -35,9 +35,9 @@
 
 ## 扫描面
 
-判据 1 = `docs/restir_spec.md` 单文件；判据 2 = `rgl/` `configs/` `tests/` 下的
-`.slang` / `.cppm` / `.cpp` / `.lua`；判据 3 的实现侧 = `rgl/shaders/(restir|rtgi_di)*`、
-`configs/runtime.lua`、`rgl/base/runtime_config*.cppm`。`third_party/` 全部跳过。
+判据 1 = `docs/restir_spec.md` 单文件；判据 2 = `kdx/` `configs/` `tests/` 下的
+`.slang` / `.cppm` / `.cpp` / `.lua`；判据 3 的实现侧 = `kdx/shaders/(restir|rtgi_di)*`、
+`configs/runtime.lua`、`kdx/base/runtime_config*.cppm`。`third_party/` 全部跳过。
 
     用法：python3 tools/checks/restir_spec_checks.py [-v]
     退出码：0 = 三条全过；1 = 有命中或扫描面建立失败（**失败不静默放行**）
@@ -69,14 +69,14 @@ SPEC_LEAKS = (
 # （`rtgi_realtime.cppm` 用它指自己的计划文档、`scene.slang` 指布局规范），按词全局匹配会把
 # 十几条别的文档的 § 抓成悬空。范围外的单元只认显式路径 `restir_spec.md`。
 SPEC_ALIAS = re.compile(r"规格|restir_spec\.md")
-ALIAS_SCOPE = re.compile(r"^rgl/.*(?:restir|rtgi_di)")
+ALIAS_SCOPE = re.compile(r"^kdx/.*(?:restir|rtgi_di)")
 SECTION_REF = re.compile(r"§\s*(\d+(?:\.\d+)*)")
-DEP_SCAN_DIRS = ("rgl/", "configs/", "tests/")
+DEP_SCAN_DIRS = ("kdx/", "configs/", "tests/")
 DEP_SCAN_EXT = (".slang", ".cppm", ".cpp", ".lua")
 
 # ── 判据 3：实现侧文件面与常量/数值提取 ────────────────────────────────
-IMPL_SHADER = re.compile(r"^rgl/shaders/(?:restir|rtgi_di)[^/]*\.slang$")
-IMPL_EXTRA = re.compile(r"^(?:configs/runtime\.lua|rgl/base/runtime_config[^/]*\.cppm)$")
+IMPL_SHADER = re.compile(r"^kdx/shaders/(?:restir|rtgi_di)[^/]*\.slang$")
+IMPL_EXTRA = re.compile(r"^(?:configs/runtime\.lua|kdx/base/runtime_config[^/]*\.cppm)$")
 STATIC_CONST = re.compile(
     r"static\s+const\s+[\w<>:]+\s+(k\w+)\s*=\s*"
     r"(0[xX][0-9a-fA-F]+|\d+(?:\.\d+)?(?:[eE]-?\d+)?)[uUfF]?\s*;")
@@ -234,7 +234,7 @@ def main() -> int:
         for h in hits:
             print(f"  ERROR {h}")
         print(f"[restir-spec] 🔴 {len(hits)} 处。三条判据各自挡什么、为什么做不到的由 SPIR-V "
-              f"比对兜底 → docs/restir_cleanroom_plan.md §2 第 2 / 5 条")
+              f"比对兜底 → git:docs/restir_cleanroom_plan.md §2 第 2 / 5 条")
         return 1
     return 0
 

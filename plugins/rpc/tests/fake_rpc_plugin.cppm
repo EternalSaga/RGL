@@ -3,24 +3,24 @@ module;
 #include <cstdlib>
 #include <cstring>
 /**
- * rgl_rpc_fake_plugin —— 测试用的假 RPC 插件（只被 rgl_tests / rpc_host 测试加载）。
+ * kdx_rpc_fake_plugin —— 测试用的假 RPC 插件（只被 kdx_tests / rpc_host 测试加载）。
  *
  * 实现与真插件相同的 rpc_api 契约，但不开端口：`create` 记下宿主回调表并按模式
- * 起一个线程调一次 `host->request`，把 (status, body) 写进 `RGL_RPC_FAKE_LOG`。
- * `RGL_RPC_FAKE_MODE` 控制失败形态（握手拒绝 / 空函数 / 创建失败）与请求模式
+ * 起一个线程调一次 `host->request`，把 (status, body) 写进 `KDX_RPC_FAKE_LOG`。
+ * `KDX_RPC_FAKE_MODE` 控制失败形态（握手拒绝 / 空函数 / 创建失败）与请求模式
  * （normal = 等测试 poll 兑现；hold = 等宿主停机结算；timeout = 等端点超时）。
  */
-export module rgl_rpc_fake_plugin;
+export module kdx_rpc_fake_plugin;
 
-import rlstd;
+import kdxstd;
 import rpc_api;
 
-using namespace RGL;
+using namespace Knodax;
 
 namespace {
 
 const char* fakeMode() {
-	const char* mode = std::getenv("RGL_RPC_FAKE_MODE");
+	const char* mode = std::getenv("KDX_RPC_FAKE_MODE");
 	return mode != nullptr ? mode : "";
 }
 
@@ -29,7 +29,7 @@ bool modeIs(const char* wanted) {
 }
 
 void logLine(const char* text) {
-	const char* path = std::getenv("RGL_RPC_FAKE_LOG");
+	const char* path = std::getenv("KDX_RPC_FAKE_LOG");
 	if (path == nullptr || path[0] == '\0')
 		return;
 	std::FILE* file = std::fopen(path, "a");
@@ -61,7 +61,7 @@ struct FakePlugin {
  * routeId 取环境变量（默认 0 = routes 端点，超时档最短），超时/停机由宿主结算。
  */
 void runRequest(const RpcHostApi* host, void* hostCtx) {
-	const char* routeText = std::getenv("RGL_RPC_FAKE_ROUTE");
+	const char* routeText = std::getenv("KDX_RPC_FAKE_ROUTE");
 	const auto routeId = routeText != nullptr ? static_cast<uint32_t>(std::atoi(routeText)) : 0u;
 	int32_t status = 0;
 	const char* body = nullptr;
@@ -112,7 +112,7 @@ const RpcPluginApi* fakeTableForMode() {
 }  // namespace
 
 extern "C" {
-export const RpcPluginApi* rgl_rpc_plugin_v1(uint32_t hostAbiVersion) noexcept {
+export const RpcPluginApi* kdx_rpc_plugin_v1(uint32_t hostAbiVersion) noexcept {
 	if (modeIs("entry_null"))
 		return nullptr;
 	if (hostAbiVersion != kRpcApiVersion)

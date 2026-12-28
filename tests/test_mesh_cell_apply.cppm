@@ -6,7 +6,7 @@ module;
 #include <initializer_list>             // modules 环境坑：initializer_list 不随 import 带进来
 #include <limits>                       // quiet_NaN（非有限尺寸反向用例）
 /**
- * test_mesh_cell_apply —— CellMap 摆放 → ECS 变换的投影判据（rlgame，零设备）。
+ * test_mesh_cell_apply —— CellMap 摆放 → ECS 变换的投影判据（kdxgame，零设备）。
  *
  * ## 变异红线声明（哪个变异让我红）
  *  M1  中心 x 用 rect.x 而不是 rect.x + rect.width/2 → 「闭式平移列」红。
@@ -58,12 +58,12 @@ module;
  */
 export module test_mesh_cell_apply;
 
-import rlstd;
+import kdxstd;
 import mesh_cell_map;      // CellMap / Placement / makeCellMap / footprintOf
 import mesh_cell_apply;    // 被判据模块（含 CellMapApplyResult）
 import scene_context;      // 内核组件 Transform / MeshRef / CullSphere
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 constexpr uint32_t kAsset = 5u;
@@ -887,4 +887,4 @@ TEST_CASE("mesh_cell_apply：目录 groupId 唯一性断言点名两个模型，
 	CHECK(validateGroupIds(withEmpty).has_value());
 }
 
-}  // namespace RGL
+}  // namespace Knodax

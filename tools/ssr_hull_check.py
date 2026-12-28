@@ -43,7 +43,7 @@ import sys
 import zlib
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MANIFEST = os.path.join(REPO, "build", "rgl", "models", "ssr_rig.manifest.json")
+MANIFEST = os.path.join(REPO, "build", "kdx", "models", "ssr_rig.manifest.json")
 
 
 def png_decode_rgb(blob):
@@ -131,13 +131,13 @@ def luma(px):
 
 
 def shoot(name, ssr):
-    """跑一次 headless 截图（走 RGL_CONFIG_DIR staging，不碰 configs 副本）。"""
+    """跑一次 headless 截图（走 KDX_CONFIG_DIR staging，不碰 configs 副本）。"""
     cmd = [sys.executable, os.path.join("tools", "smoke.py"), "shot",
            "--config-base", "qa/configs/ssr_rig", "--name", name]
     if ssr:
         cmd.append("--ssr")
     subprocess.run(cmd, cwd=REPO, check=True, stdout=subprocess.DEVNULL)
-    return os.path.join(REPO, "build", "rgl", "screenshots", f"{name}.png")
+    return os.path.join(REPO, "build", "kdx", "screenshots", f"{name}.png")
 
 
 def main():

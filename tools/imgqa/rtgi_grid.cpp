@@ -44,7 +44,7 @@
 #include <numbers>
 #include <utility>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 /// 逐条打印并 flush（🔴 正半先打再跑额外臂：额外臂抛时正半读数必须已经在 stdout 上，
 /// 债-166 同族教训）。抽出来也让 cmdRtgiGrid 的认知复杂度留在阈值内。
@@ -269,7 +269,7 @@ int cmdRtgiGrid(const std::string& configDir, bool weak)
     // ① 场景事实（数据消费层；坏数据 = 抛，rc 3）。网格判据读**引擎实际吃的** build 副本
     //    （引擎按 CWD 相对 data/presets/procedural_presets.lua 装载；源树那份由 copy_if_different
     //    同步——读引擎吃的那份才是"同一来源"的字面兑现，敏感性臂改的也是它）。
-    const std::string run = buildRglDir();
+    const std::string run = buildKdxDir();
     GridCtx c;
     Baseline base;
     std::vector<RtgiExactProbe> exact;
@@ -378,4 +378,4 @@ int cmdRtgiGrid(const std::string& configDir, bool weak)
     return ok ? 0 : 1;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

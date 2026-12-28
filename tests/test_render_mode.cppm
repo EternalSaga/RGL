@@ -21,7 +21,7 @@ module;
  *     SurfaceModel、管线规格名、ObjectMaterialExt、rtgiMaterialRecord 逐位不变；
  *  ② 同一组物理参数 (unlit/transmission/ior/metallic/roughness) 在不同名字下得到相同模式；
  *     显式数值覆盖与未知枚举拒收有清晰正反断言；
- *  ③ 源码树护栏：扫描 rgl 目录下全部 `.cppm`（剥注释），禁止重新引入按材质名/风格字符串匹配决定
+ *  ③ 源码树护栏：扫描 kdx 目录下全部 `.cppm`（剥注释），禁止重新引入按材质名/风格字符串匹配决定
  *     渲染模式的入口；显示名映射（renderModeName/FromName）只允许在边界/日志白名单文件。
  *
  * 变异红线（哪个变异让我红）：
@@ -34,7 +34,7 @@ module;
  */
 export module test_render_mode;
 
-import rlstd;
+import kdxstd;
 import render_mode;
 import material_lobes;
 import asset_profile;
@@ -46,7 +46,7 @@ import scene_forward_types_generated;
 import rtgi_probe_grid_types_generated;  // RtgiProbeGridColor（rtgiMaterialRecord 产物）
 import vkerror;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 std::string readFile(const std::filesystem::path& p) {
@@ -117,7 +117,7 @@ int countOccurrences(const std::string& hay, std::string_view needle) {
 class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
-	: path_(std::filesystem::temp_directory_path() / ("rgl_rmode_" + std::string(tag) + ".lua")) {
+	: path_(std::filesystem::temp_directory_path() / ("kdx_rmode_" + std::string(tag) + ".lua")) {
 		std::ofstream out(path_);
 		out << body;
 	}
@@ -339,7 +339,7 @@ TEST_CASE("消费点统一：fillObjectMaterialExt / rtgiMaterialRecord 只投�
 
 TEST_CASE("源码树护栏：渲染/资产装载代码禁止按材质名/风格字符串/surface_model 匹配决定渲染模式")
 {
-	const std::filesystem::path root{RGL_MODULE_SRC_DIR};
+	const std::filesystem::path root{KDX_MODULE_SRC_DIR};
 	REQUIRE(std::filesystem::exists(root));
 	// 阳性锚点先自证：读得到目录、剥注释正常、文件数不是 0（否则"零命中"是假绿）
 	size_t scanned = 0;
@@ -419,4 +419,4 @@ TEST_CASE("源码树护栏：渲染/资产装载代码禁止按材质名/风格�
 	CHECK(scanned > 100u);  // 扫描面塌了（路径错/递归失效）= 判据不存在，红
 }
 
-}  // namespace RGL
+}  // namespace Knodax

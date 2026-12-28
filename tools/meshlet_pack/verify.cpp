@@ -58,7 +58,7 @@
 
 #include <cfloat>
 
-namespace RGL::meshpack {
+namespace Knodax::meshpack {
 
 namespace {
 
@@ -331,7 +331,7 @@ bool checkDag(const PackedAsset& a, std::FILE* out)
 
 // ─── ⑤⑥⑦⑧⑨ shadow proxy N10 P1：分量划分与 L0 段重排的 invariant ──────────────────
 //
-// 五条各一条**两两不同**的错误串、前缀点名（形态照 rgl/meshlet_lod.cppm 的五条 invariant：
+// 五条各一条**两两不同**的错误串、前缀点名（形态照 kdx/meshlet_lod.cppm 的五条 invariant：
 // 它们是"产物或判据漂了"的探测器，不是审美）。⑤ 与 ⑨ 内部的子判据同样各给一条串——一条
 // invariant 塌成一条串就没法归因是"漏数"还是"重数"。
 
@@ -341,7 +341,7 @@ bool checkDag(const PackedAsset& a, std::FILE* out)
 //   · Σ 分量三角 == 分析看到的 L0 三角 —— 划分不重不漏（互不相交由并查集**构造性**成立，
 //     这条抓的是归属计数那一侧：漏一个三角、同一三角数两遍都会让它分家）
 //   · 分析看到的 L0 三角 == stats.l0Tris —— 两条**独立** L0 口径互证（stats 走 group.depth==0
-//     累加 triCount，分析走 clusters→tris→remap 逐三角解码；同 skill rgl-test-discipline
+//     累加 triCount，分析走 clusters→tris→remap 逐三角解码；同 skill kdx-test-discipline
 //     "独立复算同一量"那条：本探针四条量错里三条靠这个抓出来的）
 //   · 三顶点跨分量的 L0 三角 == 0 —— "取首顶点当整三角归属"的前提（与探针同口径）
 std::string checkComponentPartition(const PackedAsset& a)
@@ -580,4 +580,4 @@ bool verifyAsset(const PackedAsset& asset, const std::vector<SourcePrim>& prims,
     return ok;
 }
 
-}  // namespace RGL::meshpack
+}  // namespace Knodax::meshpack

@@ -3,9 +3,9 @@ module;
 #include <glm/glm.hpp>
 #include <glm/gtc/constants.hpp>          // glm::pi
 #include <glm/gtc/matrix_transform.hpp>  // 测试侧构造 proj（camera 不导出 proj 构造，见组 6 注释）
-#include <cmath>                         // std::isfinite（rlstd 未导出该数学名，GMF 直入）
+#include <cmath>                         // std::isfinite（kdxstd 未导出该数学名，GMF 直入）
 
-// 相机数学回归（批 12.1 · B1）——被测对象 = rgl/camera.cppm（rlcore 成员，纯数学）。
+// 相机数学回归（批 12.1 · B1）——被测对象 = kdx/camera.cppm（kdxcore 成员，纯数学）。
 //
 // 钉住的历史坑：
 //   · 2026-09-03「天旋地转」（事件原文见 git history，git:调试历史 现文无此条）：cameraUp 的 z 分量符号写反 → 在 (yaw=0, pitch=±45°)
@@ -19,11 +19,11 @@ module;
 //     做往返：aimAt 写入 → cameraForward/cameraView 读出，两函数互为反函数校验。
 export module test_camera;
 
-import rlstd;
+import kdxstd;
 import test_support;
 import camera;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 using testing::Lcg;
@@ -364,4 +364,4 @@ TEST_CASE("cameraView + glm::perspective：aimAt 的目标落在视锥轴上，�
 	}
 }
 
-}  // namespace RGL
+}  // namespace Knodax

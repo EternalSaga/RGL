@@ -60,17 +60,17 @@ module;
 
 export module test_ssr_viewproj;
 
-import rlstd;
+import kdxstd;
 import test_support;
 import render_list;      // fillSsrViewProj（可测接缝，12.3d 同款）
 import frame_draw_list;  // FrameDrawList / SceneFrameData.ssrViewProj
 import scene_context;    // ViewProjection（proj = 抖动后 / projUnjittered 双份的真相源）
 import scene_data;       // kSceneDataSsrOffset / kSceneDataSsrBytes / kSceneDataSkyOffset / kSceneDataBytes
 import scene_forward_types_generated;  // SsrParamsBlock（契约生成物，字段偏移双钉的对象）
-import camera;           // Camera / cameraView（rlbase，生产同源 view）
+import camera;           // Camera / cameraView（kdxbase，生产同源 view）
 import taa_jitter;       // taaJitterPixels / applyProjectionJitter（生产同源抖动注入）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /// scene.slang `sceneSsr.viewProj` 的 struct 字段偏移（两源结构的 shader 侧镜像：手抄
@@ -219,4 +219,4 @@ TEST_CASE("SSR 抖动口径：填值 = 抖动后 proj·view——开抖动 ≠ �
 	CHECK(list.sceneData.ssrViewProj == unjittered);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -10,7 +10,7 @@
 
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 std::vector<SubcommandSpec> blendLitSpecs()
 {
@@ -22,8 +22,8 @@ std::vector<SubcommandSpec> blendLitSpecs()
             {
             },
             {
-                "输入来自仓库里三份东西：`build/rgl/models/blend_lit.glb` 与 `blend_lit_opaque.glb`"
-                "（+ 两份同名 `.manifest.json` 与同名 `.rgl.lua` sidecar，由 `tools/qa_scenes.py` 的**同一个函数** "
+                "输入来自仓库里三份东西：`build/kdx/models/blend_lit.glb` 与 `blend_lit_opaque.glb`"
+                "（+ 两份同名 `.manifest.json` 与同名 `.kdx.lua` sidecar，由 `tools/qa_scenes.py` 的**同一个函数** "
                 "scene_blend_lit(blend=) 生成 ⟹ 两臂只差 alphaMode，同源是构造性的而不是注释里的），"
                 "以及冻结配置目录 `qa/configs/blend_lit`（rpc=true）。本命令只改**副本**的 "
                 "scene.lua entities[].file（出图名与帧号走 `POST /shot` 的请求字段），"
@@ -58,4 +58,4 @@ std::vector<SubcommandSpec> blendLitSpecs()
     };
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

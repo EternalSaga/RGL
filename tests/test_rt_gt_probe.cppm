@@ -8,8 +8,8 @@ module;
 /**
  * test_rt_gt_probe —— GT 同探针 direct 的**纯 CPU** 那一层（零设备、`just test` 就跑）。
  *
- * 被测 = `rgl/rt_gt_probe_math.cppm`：
- *  · `encodeGtProbeFile`：32B 头（magic `RGLGTP1` / version / probeCount / normalCount /
+ * 被测 = `kdx/rt_gt_probe_math.cppm`：
+ *  · `encodeGtProbeFile`：32B 头（magic `KDXGTP1` / version / probeCount / normalCount /
  *    floatsPerPair / payloadBytes）+ payload 的落盘契约（工具侧 `gi_gt_probe_direct.cpp` 按它读）；
  *  · `analyzeGtProbePairs`：非有限/负值/全零计数与总 E 亮度区间；
  *  · `gtProbeTotalLuminance`：总 E = E_sky + E_bounce 的口径；
@@ -28,11 +28,11 @@ module;
  */
 export module test_rt_gt_probe;
 
-import rlstd;
+import kdxstd;
 import rt_gt_probe_math;
 import rt_gt_sky_types_generated;
 
-using namespace RGL;
+using namespace Knodax;
 
 namespace {
 
@@ -61,7 +61,7 @@ TEST_CASE("encodeGtProbeFile：头字段逐字节对账（32B，magic/version/�
 		makePair(0, 0, 0, 0, 0, 0)};
 	const auto bytes = encodeGtProbeFile(pairs, 3u, 1u);
 	REQUIRE(bytes.size() == 32u + pairs.size() * sizeof(RtGtProbeDirect));
-	const char magic[8] = {'R', 'G', 'L', 'G', 'T', 'P', '1', '\0'};
+	const char magic[8] = {'K', 'D', 'X', 'G', 'T', 'P', '1', '\0'};
 	CHECK(std::memcmp(bytes.data(), magic, 8) == 0);
 	CHECK(readAt<uint32_t>(bytes, 8) == 1u);                    // version
 	CHECK(readAt<uint32_t>(bytes, 12) == 3u);                   // probeCount

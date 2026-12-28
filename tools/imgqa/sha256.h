@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_SHA256_H
-#define RGL_IMGQA_SHA256_H
+#ifndef KDX_IMGQA_SHA256_H
+#define KDX_IMGQA_SHA256_H
 // imgqa_sha256 —— imgqa 侧的**内容指纹**工具（不属于任何一台仪器，故单独一个 TU）。
 //
 // ## 为什么仓库里此前没有它、现在为什么必须有
@@ -28,7 +28,7 @@
 #include <cstdint>
 #include <string>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 流式 SHA-256（481 MB 的资产不能整份进内存，故必须分块喂）。
 class Sha256 {
@@ -57,6 +57,6 @@ private:
 /// 已知答案自检（"abc" + 空串两条标准向量）。**调用方必须拒绝在 false 时继续**。
 [[nodiscard]] bool sha256SelfTest();
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 
-#endif  // RGL_IMGQA_SHA256_H
+#endif  // KDX_IMGQA_SHA256_H

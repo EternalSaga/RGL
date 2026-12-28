@@ -27,12 +27,12 @@ module;
  */
 export module test_sim_hash;
 
-import rlstd;
+import kdxstd;
 import sim_hash;          // SimHashDetail / simStateHashU64 / simStateHash
 import scene_context;     // Transform / MeshRef / Light / SceneSpin / SceneAnimation / SceneLightClock
 import camera;            // Camera（验证表现层不进摘要）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 16 位小写 hex 的格式判据，独立于被测模块的编码过程。 */
@@ -267,4 +267,4 @@ TEST_CASE("sim_hash：相机不进摘要（Context 存在与否 / 位置变化�
 	CHECK(simStateHashU64(a, 7u) == base);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

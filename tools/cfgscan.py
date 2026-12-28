@@ -22,7 +22,7 @@
     不出声，而失效形态是**每一档都拍到同一张参考图**（整张表安静地全是 0，看起来像"这个量
     真的不敏感"）。所以开完立刻回读 staging 的 lua 核对，不留到判据阶段。
 ② **每档必须等到热重载回显**，且调用方的 `confirm` 必须认这一档。等不到 = 这个键**没接进
-    热重载白名单**（`rgl/main_wiring.cppm` 的 scene.lua 回调），当场点名，不含糊。
+    热重载白名单**（`kdx/main_wiring.cppm` 的 scene.lua 回调），当场点名，不含糊。
 ③ **每拍边际成本 < `SHOT_COST_LIMIT_S`**。超了说明这一"拍"里混进了进程级开销（重开引擎 /
     卡在某帧），此时表上的时间预算与结论都不可信。
 ④ **每档必须拿到逐位相同的两拍**才出读数（拿不到就重拍，上限 `rounds_limit` 轮）。本机
@@ -32,7 +32,7 @@
 
 ## 配置只写 staging
 
-`RGL_CONFIG_DIR` 指向的目录**同时就是** `HotReloader` 的监视目录（见 `main_wiring.cppm`
+`KDX_CONFIG_DIR` 指向的目录**同时就是** `HotReloader` 的监视目录（见 `main_wiring.cppm`
 的 `wireHotReload`），所以本模块写的是 `smoke.STAGING` 里的副本 ——
 **不碰受版本控制的 `configs/`**，跑完也不需要"把副本复原"这一步（那一步以前会漏）。
 
@@ -122,7 +122,7 @@ class Arm:
 class Scanner:
     """一次启动扫完所有档：改 staging 的配置 → 等热重载回显 → `POST /shot`。
 
-    键一律写进 `smoke.STAGING`（= `RGL_CONFIG_DIR` = 热重载监视目录）。
+    键一律写进 `smoke.STAGING`（= `KDX_CONFIG_DIR` = 热重载监视目录）。
     `arm(..., key=None)` = 不写配置直接拍（参考档）。
     """
 
@@ -130,7 +130,7 @@ class Scanner:
                  out_dir: Path | None = None) -> None:
         self.cfg = cfg if cfg is not None else regress.Cfg()
         self.quiet = quiet
-        self.out = out_dir or (regress.BUILD_RGL / ".cfgscan")
+        self.out = out_dir or (regress.BUILD_KDX / ".cfgscan")
         self.log = self.out / "scan.log"
         self.proc: subprocess.Popen | None = None
         self.logf = None
@@ -150,8 +150,8 @@ class Scanner:
             smoke.patch_lua(smoke.STAGING / "diagnostics.lua", key, val)
         self._gate_checks()
         self.logf = open(self.log, "wb")
-        self.proc = subprocess.Popen([f"./{smoke.EXE_NAME}"], cwd=regress.BUILD_RGL,
-                                     env=dict(os.environ, RGL_CONFIG_DIR=str(smoke.STAGING)),
+        self.proc = subprocess.Popen([f"./{smoke.EXE_NAME}"], cwd=regress.BUILD_KDX,
+                                     env=dict(os.environ, KDX_CONFIG_DIR=str(smoke.STAGING)),
                                      stdout=self.logf, stderr=subprocess.STDOUT)
         try:
             regress._wait_rpc(self.port, self.proc, 120)
@@ -179,7 +179,7 @@ class Scanner:
         except subprocess.TimeoutExpired:
             self.proc.kill()
             raise ScanError(f"POST /quit 后引擎没退出——日志 {self.log}"
-                            "（先 pgrep -cx rgl 清残留再重跑）")
+                            "（先 pgrep -cx kdx 清残留再重跑）")
         self.logf.close()
         self.proc = None
 
@@ -284,7 +284,7 @@ class Scanner:
         raise ScanError(
             f"改配置后 {RELOAD_TIMEOUT_S:.0f}s 内没等到热重载生效"
             f"（新增日志尾部 = {seen[-200:]!r}）——这个键没接进热重载白名单"
-            f"（rgl/main_wiring.cppm 的 scene.lua 回调），或监视目录不是 staging"
+            f"（kdx/main_wiring.cppm 的 scene.lua 回调），或监视目录不是 staging"
             f"（日志 {self.log}）")
 
 

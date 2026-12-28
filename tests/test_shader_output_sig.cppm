@@ -34,7 +34,7 @@ module;
 
 export module test_shader_output_sig;
 
-import rlstd;
+import kdxstd;
 import shader;  // spvFragmentOutputSignature
 
 namespace {
@@ -90,7 +90,7 @@ namespace {
 }  // namespace
 
 TEST_CASE("spvFragmentOutputSignature：只收 Output+Location，Input/BuiltIn 不进签名") {
-	const std::string sig = RGL::spvFragmentOutputSignature(outputsPlusNoiseSnv());
+	const std::string sig = Knodax::spvFragmentOutputSignature(outputsPlusNoiseSnv());
 	CHECK(sig == "loc0:f32;loc1:Vf32x4");
 }
 
@@ -110,8 +110,8 @@ TEST_CASE("spvFragmentOutputSignature：声明序无关（同接口不同摆法 
 		inst(kOpVariable, {4u, 11u, kStorageOutput}),
 		inst(kOpTypePointer, {5u, kStorageInput, 2u}),
 	});
-	CHECK(RGL::spvFragmentOutputSignature(reordered) ==
-		RGL::spvFragmentOutputSignature(outputsPlusNoiseSnv()));
+	CHECK(Knodax::spvFragmentOutputSignature(reordered) ==
+		Knodax::spvFragmentOutputSignature(outputsPlusNoiseSnv()));
 }
 
 TEST_CASE("spvFragmentOutputSignature：depth-only（无带 Location 的输出）= 空签名") {
@@ -125,12 +125,12 @@ TEST_CASE("spvFragmentOutputSignature：depth-only（无带 Location 的输出�
 		inst(kOpVariable, {4u, 13u, kStorageOutput}),
 		inst(kOpVariable, {5u, 12u, kStorageInput}),
 	});
-	CHECK(RGL::spvFragmentOutputSignature(depthOnly).empty());
+	CHECK(Knodax::spvFragmentOutputSignature(depthOnly).empty());
 }
 
 TEST_CASE("spvFragmentOutputSignature：坏码流返回哨兵（不与任何真实签名相等）") {
 	const std::vector<uint32_t> bad{0xDEADBEEFu, 0u, 0u, 0u, 0u, 0u};
-	CHECK(RGL::spvFragmentOutputSignature(bad) == "SPV_CORRUPT");
+	CHECK(Knodax::spvFragmentOutputSignature(bad) == "SPV_CORRUPT");
 }
 
 TEST_CASE("spvFragmentOutputSignature：接口不同必然签名不同（VU-11148 的判据面）") {
@@ -142,7 +142,7 @@ TEST_CASE("spvFragmentOutputSignature：接口不同必然签名不同（VU-1114
 		inst(kOpDecorate, {10u, kDecorationLocation, 0u}),
 		inst(kOpVariable, {3u, 10u, kStorageOutput}),
 	});
-	CHECK(RGL::spvFragmentOutputSignature(single) == "loc0:f32");
-	CHECK(RGL::spvFragmentOutputSignature(single) != RGL::spvFragmentOutputSignature(outputsPlusNoiseSnv()));
-	CHECK(RGL::spvFragmentOutputSignature(single) != "");
+	CHECK(Knodax::spvFragmentOutputSignature(single) == "loc0:f32");
+	CHECK(Knodax::spvFragmentOutputSignature(single) != Knodax::spvFragmentOutputSignature(outputsPlusNoiseSnv()));
+	CHECK(Knodax::spvFragmentOutputSignature(single) != "");
 }

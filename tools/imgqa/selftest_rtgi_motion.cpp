@@ -54,7 +54,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
@@ -553,4 +553,4 @@ void checkRtgiMotionAll(Checker& c)
     checkEdgeSharpnessAll(c);
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

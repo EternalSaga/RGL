@@ -7,7 +7,7 @@
 // 本文件不信任 manifest 里的 f，而是从**引擎实际加载的那个 .glb**里把 PNG 解出来重算。
 //
 // 引擎口径提醒：本仓加载器把 `baseColorTexture.index` 当 **images[] 下标**（不是标准
-// glTF 的 textures[] 间接层），理由见 `rgl/gltf_loader_impl.cppm:262-281`。这里按同一口径读。
+// glTF 的 textures[] 间接层），理由见 `kdx/gltf_loader_impl.cppm:262-281`。这里按同一口径读。
 //
 // ## 变异红线（哪个变异让我红）
 //   · 把 PNG 换成全不透明（A=255）→ 覆盖率 1.0 ≠ 0.5 → 抛（且正片种子里这等价于
@@ -30,7 +30,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 namespace fs = std::filesystem;
@@ -150,7 +150,7 @@ cv::Mat embeddedRgba(const GlbParts& glb, int imageIndex)
 
 double requireCutoutTextureAgreement(const CutoutTarget& t)
 {
-    const fs::path glbPath = fs::path(projectRoot()) / "build/rgl/models"
+    const fs::path glbPath = fs::path(projectRoot()) / "build/kdx/models"
         / (std::string(kCutoutGlbStem) + ".glb");
     const GlbParts glb = readGlb(glbPath);
     const auto [imageIndex, cutoff] = maskTextureIndex(glb.doc);
@@ -175,4 +175,4 @@ double requireCutoutTextureAgreement(const CutoutTarget& t)
     return cov;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

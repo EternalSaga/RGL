@@ -25,7 +25,7 @@
 | 逐位基线 | **按债-86 门分区**：新门默认关，门关态逐位不变是硬护栏；门开态用绝对量判据 + 成本验收，逐位基线不主动重立 |
 | 与渲染图 | **图侧零改动**——proxy 不产生 pass、不产生图外工作项（§3.5） |
 | MDI | **兼容性是硬性约束，不是注意事项**（§3.6 R2/R4）；阴影段真 MDI 实测净亏 +0.35ms（`mdi_plan.md` §19.18/§19.20），proxy 不得往那个方向再加压力 |
-| 库形态 | 计算模块进 **`rlbase`**（`rgl/CMakeLists.txt` 里它本就是 `add_library(rlbase STATIC …)`，被上层逐层链接）⟹ **不新建 CMake target**。三条附带收益：整层无设备依赖 ⟹ `just test` 毫秒级可钉；configure 期归属完整性闸门自动核对登记；`rules_layers` 扫 import 边，逆向依赖当场链接失败 |
+| 库形态 | 计算模块进 **`kdxbase`**（`kdx/CMakeLists.txt` 里它本就是 `add_library(kdxbase STATIC …)`，被上层逐层链接）⟹ **不新建 CMake target**。三条附带收益：整层无设备依赖 ⟹ `just test` 毫秒级可钉；configure 期归属完整性闸门自动核对登记；`rules_layers` 扫 import 边，逆向依赖当场链接失败 |
 
 > 立项过程中被实测推翻的一条论证（本会话自己犯的，写下来防重犯）：**"交付路径 GPU-bound ⟹ 不该把
 > 计算放 GPU"是反的**——GPU-bound 恰恰意味着"少量 GPU 计算换大量光栅"是正收益。而 `mdi_plan.md`
@@ -41,7 +41,7 @@
 ① 离线  tools/meshlet_pack：逐 glb primitive（= 逐材质批次）跑 clodBuild
         → VertexPool 48B / Clusters(DiskCluster.error 逐簇) / Tris(8bit 局部索引)
           / Remap(逐簇 全局顶点下标) / Groups(depth) / Nodes
-② 每帧  rgl/render_list_impl.cppm  主 opaque 遍历的同一个 each 循环内顺路：
+② 每帧  kdx/render_list_impl.cppm  主 opaque 遍历的同一个 each 循环内顺路：
           collectShadowCasters(asset, mat, 世界球, objectSlot, lodTable)
             → ShadowCandidate{ 世界球, objectSlot, 三个 pipeline 索引, 簇区间 }
         ↓ buildShadowVolumes → 逐级 casterInShadowVolume → emitShadowCasters
@@ -80,7 +80,7 @@
 
 ### 3.1 三层形状
 
-**第 1 层 `shadow_proxy_types`（rlbase，纯 CPU，进 `just test`）**
+**第 1 层 `shadow_proxy_types`（kdxbase，纯 CPU，进 `just test`）**
 
 ```
 ShadowProxyItem {
@@ -118,7 +118,7 @@ selectProxyRepr(item, level) -> ShadowRepr      // level = 量化档号，不是
 
 - **建表 = 一个纯函数**：输入 = 簇产物的只读视图（`MeshletAsset` + `MeshletRangeScan`，与
   `scanMeshletLod` 吃**同一对**入参），输出 = proxy 表。🔴 **不碰设备、不碰单例、不读配置**——这条
-  边界是 §3.3 那条"将来加烘焙"的全部前提，也是它能进 rlbase、进 `just test` 的原因。
+  边界是 §3.3 那条"将来加烘焙"的全部前提，也是它能进 kdxbase、进 `just test` 的原因。
 - 消费：`collectShadowCasters` 从主 opaque 循环里**搬出去**，改成独立一趟；`emitShadowCasters`
   只吃 proxy 条目。
 - 剔除：条目带自己的包围球 ⟹ 剔除粒度从 prim 降到分量。
@@ -216,7 +216,7 @@ proxy 网格与它同轴 ⟹ 两条性质白拿：
   判据本体 = 引擎读取侧 `kMeshletFormatVersionMax` 与 `format.h` 版本史两处必须同步，
   v2 的兼容读侧由 `tests/test_meshlet_asset.cppm` 的"v1 产物照旧可解析"用例守。
 - **R7 建表是纯函数：入参只有产物只读视图，不碰设备、不碰单例、不读配置。** 判据 = **归属即判据**：
-  模块登记进 `RGL_BASE_MODULE_SOURCES`（rlbase = 整层无设备依赖），`rules_layers` 逆向 import 当场
+  模块登记进 `KDX_BASE_MODULE_SOURCES`（kdxbase = 整层无设备依赖），`rules_layers` 逆向 import 当场
   链接失败；再加一条 `just test` 用例直接栈上构造入参调用它（能调通 = 边界成立）。
 
 ## 4. 批次拆分与验收（P0 后重排）
@@ -402,6 +402,6 @@ clodBuild 从细到粗回调，L0 段本来就在每个 prim 簇段最前面，�
 
 ### 7.4 覆盖面限制（🔴 别把 P0 读成"proxy 已被量完"）
 
-`RGL_MESHLET_MODELS` 清单里只有 bistro_exterior；债-126 点名的三个 ORCA 大资产没有簇产物。
+`KDX_MESHLET_MODELS` 清单里只有 bistro_exterior；债-126 点名的三个 ORCA 大资产没有簇产物。
 而大资产才是 proxy 收益更大的地方（分量数多、prim 内混合更严重 ⟹ prim 级"一起退"的代价更高、
 分量级的相对优势更大）。所以本节的结论在 bistro 上已经够硬，但它**低估**了收益，不是高估。

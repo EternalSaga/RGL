@@ -19,7 +19,7 @@
 //
 // `readback.h` 的容器解析、`raw_view.h` 的半/单精度解码与分位口径都是**仓库里已有**的算子；
 // 在 /tmp 里另写一份 `struct.unpack('<e')` 的读数与这里的 `p50` 不是同一个刻度，两批评的数
-// 就没法并排读（同 skill `rgl-diag`：要量新东西先给 imgqa 加子命令，别每批重写 Python）。
+// 就没法并排读（同 skill `kdx-diag`：要量新东西先给 imgqa 加子命令，别每批重写 Python）。
 // 本 TU 因此**一个算子都不写**：读盘 = `loadFrameLayer`，解码与统计 = `rawViewFieldStats`，
 // 名字→格式的对账 = `regionTierFormatError`（登记表是唯一主人）。
 //
@@ -53,7 +53,7 @@
 #include "regions_instrument.h"
 
 namespace fs = std::filesystem;
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 [[noreturn]] void fail(const std::string& what)
@@ -190,4 +190,4 @@ int runRegionsFields(const Args& args)
     return 0;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

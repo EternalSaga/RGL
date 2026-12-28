@@ -3,7 +3,7 @@
 > 状态：**调研完成（2026-12-09，strixhalo-gentoo）；待 owner 裁决后开工。**
 > 本文是长程计划 §4 P2-f 要求的那份「删桥独立计划」：显式 ops 与形状源逐字段等价 +
 > 变异红线。它不重抄机制细节，相关指针：
-> - plan/ops 接入姿势 → skill `rgl-render-feature`
+> - plan/ops 接入姿势 → skill `kdx-render-feature`
 > - 长程路线与 P2-f 原裁决 → `docs/渲染图重构_长程计划.md` §4 P2-f / §5 问题 12 / §7 条目 15
 > - Lua 前端对这件事的前置依赖 → `docs/Lua渲染图_提议.md` §6
 >
@@ -205,7 +205,7 @@ B 的纯搬移（单独一刀，零行为改动）。A 不是临时桥——它�
   - allowlist 为空且零定义 = 合法终态（不再报“未做对账”）；
   - 名单里有名字但代码里没有 = ERROR（这条保留）。
 - 更新 `docs/渲染图重构_长程计划.md` §3/§5/§7/§8、`docs/风格检查规则.md` §15、
-  skill `rgl-render-feature` §2、`docs/Lua渲染图_提议.md` S5 状态。
+  skill `kdx-render-feature` §2、`docs/Lua渲染图_提议.md` S5 状态。
 - 退出：`just gates` 六步绿；所有 RTGI/DI 冒烟 + 截图锚不变；`just checks --strict` 0 警告。
 - ✅ **完成（T2，2026-12-09）**：旧装饰器/桥/四个形状分区已删；allowlist 清零；护栏改成零入口
   终态；测试迁到 plan-only golden；文档同步。读数 → `qa/log/restir_di_ops_2026-12-09/t2/`。
@@ -259,14 +259,14 @@ denoiseShape{0,1} × denoiseSplitTail{0,1} × 起点{base, base+DI}。现有
 | `tools/checks/config.py` + `rules_text.py` | allowlist 2 条、规则要求非空 | allowlist 清空；规则改“终态零”并补自检 |
 | `docs/风格检查规则.md` §15 | 写死 2 条形状源 | 改成零入口终态 |
 | 长程计划 §3/§5/§7/§8 | P2-f“不删、终态桥” | 改为“已删桥，显式 plan”；§7 新增 T 编号 |
-| skill `rgl-render-feature` §2 | 教“复制 desc → decorate → diffPlans” | 改成“显式 ops；形状表/构造函数住 plan 分区” |
+| skill `kdx-render-feature` §2 | 教“复制 desc → decorate → diffPlans” | 改成“显式 ops；形状表/构造函数住 plan 分区” |
 | `docs/Lua渲染图_提议.md` §6/S5 | 说 ops 化是前置 | 完成后勾掉前置，S5 可开工 |
 | `docs/denoiser_rename_plan.md` | 新增（2026-12-09）：`denoise` → `denoise` 的纯改名计划 | T3 之后执行；参考文档/历史日志保留 `denoise` 并标 provenance |
 
 ## 8. 编译成本（2026-12-09 实测）
 
 测量报告（原始物证未留存）。口径 = `just build`（build 段）+
-`cmake --build build --target rgl_tests`（tests 构建段），NVMe 实际写入（`sync` 前后
+`cmake --build build --target kdx_tests`（tests 构建段），NVMe 实际写入（`sync` 前后
 `/proc/diskstats`），机器空闲、无并发重 IO。
 
 | 场景 | 触发文件 | 重编 TU | 写入 GiB | 墙钟 | 是否 >2 GiB |
@@ -291,9 +291,9 @@ denoiseShape{0,1} × denoiseSplitTail{0,1} × 起点{base, base+DI}。现有
   model 级 5.37 GiB 的级联；真正贵的是改 `render_graph_model.cppm` / 主接口声明（删桥收口
   那一刀会改主接口 BMI，重编全部 `import render_graph` 的 TU）。那一刀必须单独提交，并放在
   内存盘就位之后。
-- 挂载点注意：编译产物在 `build/`，不只是 `build/rgl/`。最小覆盖 = `build/rgl/CMakeFiles`
+- 挂载点注意：编译产物在 `build/`，不只是 `build/kdx/`。最小覆盖 = `build/kdx/CMakeFiles`
   （5.4G）+ `build/tests`（2.5G）+ `build/CMakeFiles`；最省事是整挂 `build/`（18G，zram
-  压缩后 7.6G）。只挂 `build/rgl` 会漏掉 tests 段那 3 GiB。
+  压缩后 7.6G）。只挂 `build/kdx` 会漏掉 tests 段那 3 GiB。
 
 ## 9. 开放问题（开工前需要 owner 拍板）
 

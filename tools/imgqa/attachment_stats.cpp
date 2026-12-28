@@ -7,7 +7,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 口径（0..1 分数刻度）与命名理由 → `attachment_stats.h` 声明处。
 double percentileFraction(const std::vector<float>& sorted, double p)
@@ -78,4 +78,4 @@ AttachmentStats computeAttachmentStats(const cv::Mat& vel, const cv::Mat& mask)
     return out;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

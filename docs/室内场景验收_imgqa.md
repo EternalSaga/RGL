@@ -110,8 +110,8 @@
   `entities[].visibility_group` 给实体标中性层组（如 `layer_ground` / `layer_upper`），场景档预览的
   `cutaway.hidden_groups`（或 CellMap 基础风格同名块）选择要从主相机隐藏的层组；完整场景继续加载
   两层，不靠删掉另一层来“看起来对”。上游
-  `rgl_handoff/rgl_preview/scenes/two_story_interior_{ground,upper}.lua` 草稿档由
-  「make_rgl_preview.py」生成，两份都列了全部 15 个实体和 3 盏灯，接入 Knodax 时在验收/整合配置里补层的
+  `kdx_handoff/kdx_preview/scenes/two_story_interior_{ground,upper}.lua` 草稿档由
+  「make_kdx_preview.py」生成，两份都列了全部 15 个实体和 3 盏灯，接入 Knodax 时在验收/整合配置里补层的
   `visibility_group` 与顶层 `cutaway` 块。⚠ 若改用 `data/cell_map.lua` 的 `style.cutaway` 驱动 two_story，
   `placements` 不能为空：空地图会把资产池全部停到 y=-50（只剩环境背景）。
 
@@ -203,7 +203,7 @@ A/B 对照，也不设特性门。
 
 ### 3.6 P5 基础风格与 P6 环境重载（无头探针验收）
 
-这些不是材质掩膜判据，走 `tools/smoke.py shot` + `RGL_EDITOR_PROBE` 端到端采集（配置需有
+这些不是材质掩膜判据，走 `tools/smoke.py shot` + `KDX_EDITOR_PROBE` 端到端采集（配置需有
 `data/cell_map.lua`；可加在一次性验收配置副本里）：
 
 | # | 探针 / 场景 | 读数 | 通过条件 |

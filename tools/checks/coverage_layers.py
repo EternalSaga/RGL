@@ -2,7 +2,7 @@
 
 ## 这条工具为什么存在（不是"覆盖率焦虑"）
 
-台账债-15 的原句是「`rlframe` 整层 33 模块 0% 覆盖，且没有"要不要测"的裁决」。
+台账债-15 的原句是「`kdxframe` 整层 33 模块 0% 覆盖，且没有"要不要测"的裁决」。
 它要的是**决策的取证面**，不是一个新阈值：改执行器 / 帧同步 / 剔除编舞时 `just test`
 全绿是**必然**的——这句话此前只是断言，本工具把它变成可复现的数。
 
@@ -13,7 +13,7 @@
 
 ## 归属面（模块住在哪一层）
 
-真相源 = `rgl/CMakeLists.txt` 的**七份清单**，解析直接复用 `rules_layers`
+真相源 = `kdx/CMakeLists.txt` 的**七份清单**，解析直接复用 `rules_layers`
 （`parse_layer_of_file` / `module_names`）——**另起一套解析就是两个真相源**，本仓最忌讳。
 因此这里的分层与 `libcore_closure` 那条分层规则**必然同口径**，改名一起漂、一起喊。
 
@@ -24,7 +24,7 @@
 
 ## 消费者面（口径定义 —— 本文件的判据真相源就在这里）
 
-`tests/` 链的是全部四层库（`tests/CMakeLists.txt` 的决策注释：「`import rlvk` 是**编译期**
+`tests/` 链的是全部四层库（`tests/CMakeLists.txt` 的决策注释：「`import kdxvk` 是**编译期**
 依赖 ≠ 需要一个 VkDevice 是**运行期**依赖」）。⟹ **链了四层库 ≠ 覆盖了四层**，链接面对
 "谁被测"零信息量。真正的信号只有一个：**某个测试 TU 直接 `import` 了哪个模块名**。
 
@@ -44,8 +44,8 @@
 
 1. **只认直接 import**：测试经 `render_list` 用到 `frame_draw_list` 的类型，不给
    `frame_draw_list` 记功。传递闭包会把「链了」重新读成「测了」——那正是本工具要防的误读。
-2. **只认模块名，不认符号**：`import rlvk;` 拿的是 `vk::Format` 这类**类型依赖**（就是
-   `rules_layers` §5.1 警告过的那个混淆），它算 direct，但"rlvk 被测了"这句话没有意义。
+2. **只认模块名，不认符号**：`import kdxvk;` 拿的是 `vk::Format` 这类**类型依赖**（就是
+   `rules_layers` §5.1 警告过的那个混淆），它算 direct，但"kdxvk 被测了"这句话没有意义。
    逐模块清单把消费者 TU 名字一并印出，这类条目肉眼可辨——**不做白名单过滤**，
    过滤就是替用户裁决。
 
@@ -130,7 +130,7 @@ class Report:
     modules: list[Module] = field(default_factory=list)
     tus: list[TestTU] = field(default_factory=list)
     tu_unreadable: list[str] = field(default_factory=list)
-    # 不在七份清单里的 import 名 → 命中它的 TU 数（rlstd / 测试自身模块 / 第三方）
+    # 不在七份清单里的 import 名 → 命中它的 TU 数（kdxstd / 测试自身模块 / 第三方）
     unmatched: dict[str, int] = field(default_factory=dict)
     files_per_layer: dict[int, int] = field(default_factory=dict)
 
@@ -250,7 +250,7 @@ def coverage_checks() -> list[Warning]:
     errs: list[Warning] = []
     if not rep.modules:
         errs.append(_fail("五份库清单里一个模块都没解析出来（LIB_LAYER_LIST_VARS 与 "
-                          "rgl/CMakeLists.txt 的 set() 名不匹配？），本工具未执行"
+                          "kdx/CMakeLists.txt 的 set() 名不匹配？），本工具未执行"
                           "——**没数不是 0%**"))
     if not rep.tus:
         errs.append(_fail(f"消费者扫描面为空（COVERAGE_TEST_DIRS={COVERAGE_TEST_DIRS} 下没有"
@@ -306,7 +306,7 @@ def _pct(n: int, d: int) -> str:
 def render_table(rep: Report) -> str:
     out: list[str] = []
     w = out.append
-    w("分层测试覆盖量具（债-15）｜归属真相源 = rgl/CMakeLists.txt 七份清单｜"
+    w("分层测试覆盖量具（债-15）｜归属真相源 = kdx/CMakeLists.txt 七份清单｜"
       "消费者 = tests/*.cppm 直接 import")
     w("口径 direct  = 被 ≥1 个测试 TU 直接 import（分区按主模块；不认链接面、不认传递闭包）")
     w("     offline = 其中被「含非 gpu 套件 TEST_CASE 的测试 TU」直接 import ⟹ just test 真跑到")
@@ -326,7 +326,7 @@ def render_table(rep: Report) -> str:
       f"gpu {sum(1 for t in rep.tus if t.kind == 'gpu')} / "
       f"fixture {sum(1 for t in rep.tus if t.kind == 'fixture')}")
     if rep.unmatched:
-        w("未归属 import 名（不在七份清单里：rlstd / rllogger / 测试自身模块 / 第三方）："
+        w("未归属 import 名（不在七份清单里：kdxstd / kdxlogger / 测试自身模块 / 第三方）："
           + "、".join(f"{k}×{v}" for k, v in sorted(rep.unmatched.items(),
                                                     key=lambda kv: (-kv[1], kv[0]))))
     w("")

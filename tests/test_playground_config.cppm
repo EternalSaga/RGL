@@ -6,7 +6,7 @@ module;
 #include <string_view>
 /**
  * test_playground_config —— `shader_playground` 配置 `playground.lua` 的严格解析/装载判据
- * （rlbase，纯 CPU 零设备）。
+ * （kdxbase，纯 CPU 零设备）。
  *
  * ## 期望值出处（独立于被测实现）
  *
@@ -31,12 +31,12 @@ module;
  */
 export module test_playground_config;
 
-import rlstd;
+import kdxstd;
 import lua_config;
 import playground_config;
 import vkerror;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 执行一段 Lua 文本 → 解析 PlaygroundConfig（语法错也折叠成 ConfigLoadFailed）。 */
@@ -60,13 +60,13 @@ void expectConfigError(const std::expected<PlaygroundConfig, Error>& result,
 /** 唯一临时文件路径（每次用例 tag 不同；用后清理）。 */
 std::filesystem::path tempFile(std::string_view tag) {
 	return std::filesystem::temp_directory_path() /
-		("rgl_playground_" + std::string(tag) + ".lua");
+		("kdx_playground_" + std::string(tag) + ".lua");
 }
 
-/** 仓库 configs/ 下的文件路径（RGL_TEST_CONFIG_DIR = 源仓 configs/，由 tests/CMakeLists.txt 注入）。 */
+/** 仓库 configs/ 下的文件路径（KDX_TEST_CONFIG_DIR = 源仓 configs/，由 tests/CMakeLists.txt 注入）。 */
 std::string repoConfigPath(std::string_view file) {
-#ifdef RGL_TEST_CONFIG_DIR
-	return std::string{RGL_TEST_CONFIG_DIR} + "/" + std::string{file};
+#ifdef KDX_TEST_CONFIG_DIR
+	return std::string{KDX_TEST_CONFIG_DIR} + "/" + std::string{file};
 #else
 	return "configs/" + std::string{file};
 #endif
@@ -269,4 +269,4 @@ TEST_CASE("playground_config：语法错折叠成 ConfigLoadFailed；loadPlaygro
 	CHECK(loaded->profiles.at("default").sceneProfile == "a");
 }
 
-}  // namespace RGL
+}  // namespace Knodax

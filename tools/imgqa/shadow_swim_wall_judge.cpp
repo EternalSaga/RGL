@@ -15,7 +15,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 namespace {
 
 std::string f3(double v)
@@ -192,7 +192,7 @@ Verdict judgeWallIndexUnique(const std::vector<WallCamera>& cams)
             + std::to_string(div) + "、匹配 ≥2 把尺（读不出、剔出分母）" + std::to_string(amb)
             + "、一把都不匹配 " + std::to_string(un),
         "界 = **恰 0**（两个都是）。这是「逐位相同 ⟺ 该片元取该级」这条构造性质的直接检验："
-        "钉级 k 只覆写写进 scene data 的 splits（rgl/render_list_impl.cppm 红字：级联球/切片/"
+        "钉级 k 只覆写写进 scene data 的 splits（kdx/render_list_impl.cppm 红字：级联球/切片/"
         "阴影图内容一个字都不动）⟹ 取第 k 级的片元在钉级臂里读同一张图的同一个纹素，必逐位相同；"
         "不取第 k 级的片元换了采样源，四把尺里恰好只有它那一把能给回原答案。匹配两把 = 两级的图"
         "在该像素给出同一个字节（本靶的深黑区确实可能，但那说明**该像素读不出索引**，必须剔出"
@@ -221,7 +221,7 @@ Verdict judgeWallIndexMonotone(const std::vector<WallCamera>& cams)
         "级联索引对视深单调（只在**跨两级**的档上有可判边界，本批 " + std::to_string(straddle)
             + "/4 档跨两级）：" + all,
         "界 = 低级的最大视深 ≤ 高级的最小视深（松弛量 ≥ 0），**恰 0 容差**。理由：选级用的是"
-        "视深 `dot(worldPos − eye, forward)` 的三段无条件比较（rgl/shaders/shadow.slang ①），"
+        "视深 `dot(worldPos − eye, forward)` 的三段无条件比较（kdx/shaders/shadow.slang ①），"
         "于是「索引对深度单调」是该语义的**直接推论**，不是统计假设。读出不单调只有两种解释："
         "选级不按视深（引擎语义变了），或闭式门面掩码进来了别的几何（靶的构建期 assert ⑤ 破了）"
         "——两种都必须红，不能让接缝位置带着这个洞继续报数。门面只有一级时本条没有可判边界，"
@@ -360,4 +360,4 @@ Verdict judgeWallOffsetSensitivity(const ShiftCandidate& best, double injectedM,
     return v;
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

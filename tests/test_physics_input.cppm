@@ -4,7 +4,7 @@ module;
 export module test_physics_input;
 
 /**
- * 物理输入翻译（被测 = rgl/scene/physics_scene_impl.cppm::physicsInputSystem，纯 CPU 零设备）。
+ * 物理输入翻译（被测 = kdx/scene/physics_scene_impl.cppm::physicsInputSystem，纯 CPU 零设备）。
  *
  * 它现在是「InputActions 的 physics.* 按下沿 → PhysicsActions」的一拍翻译，不再读遗留
  * InputEvents。判据的核心是**边沿而不是电平**：按住 F 的第二帧 pressed=false，必须不再置位。
@@ -16,12 +16,12 @@ export module test_physics_input;
  *  P-M4  缺 InputActions 时不解引用（直接 get）→ 「缺 ctx 安全 no-op」用例崩/红
  */
 
-import rlstd;
+import kdxstd;
 import input_types;
 import physics_scene;
 import physics_scene_types;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 一条处于按下沿的动作。 */
@@ -95,4 +95,4 @@ TEST_CASE("physics_input：动作名不匹配（旧键名 / 拼错）不置位")
 	CHECK_FALSE(actions.reset);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

@@ -1,11 +1,11 @@
 module;
 #include <doctest/doctest.h>
 /**
- * test_mesh_cell_overlay —— CellMap 叠加层中性原语构建的判据（rlgame，纯 CPU、零 ImGui）。
+ * test_mesh_cell_overlay —— CellMap 叠加层中性原语构建的判据（kdxgame，纯 CPU、零 ImGui）。
  *
  * 被测 = `mesh_cell_overlay` 的 `buildCellOverlayFrame`：把 `EditorUiLink` 上驱动发布的
  * 箭头/悬停/辅助线翻成 `OverlayFrame`。它是债-226 搬家后编辑器叠加语义的唯一可无设备
- * 测试的面；rlframe 的 ImGui 适配只负责照着画，截图截不到前景叠加层。
+ * 测试的面；kdxframe 的 ImGui 适配只负责照着画，截图截不到前景叠加层。
  *
  * ## 变异红线声明（改哪一行会让我红）
  *  M1 去掉 `tool != Select` 导致放置工具仍画箭头              → 「放置工具只画辅助线」红
@@ -20,12 +20,12 @@ module;
  */
 export module test_mesh_cell_overlay;
 
-import rlstd;
+import kdxstd;
 import editor_ui_link;
 import mesh_cell_overlay;
 import overlay_primitives;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 铺一份三轴都有效的选中摆放箭头发布量（原点/三轴终点固定）。 */
@@ -152,4 +152,4 @@ TEST_CASE("mesh_cell_overlay：无效几何与退化轴不产箭头图元") {
 }
 
 }  // namespace
-}  // namespace RGL
+}  // namespace Knodax

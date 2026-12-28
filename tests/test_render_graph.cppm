@@ -2,10 +2,10 @@ module;
 /**
  * test_render_graph —— 渲染图编译（批 12.2d）
  *
- * 被测 = rgl/render_graph.cppm（rlscene 成员）的**纯计算**部分：校验、布局链推导、
+ * 被测 = kdx/render_graph.cppm（kdxscene 成员）的**纯计算**部分：校验、布局链推导、
  * barrier 计划生成、present 转换派生、RT slot 分配、三个装饰函数。
  *
- * 它 import rlvk（要 `vk::Format` / `vk::ImageLayout` 等类型），但**不需要任何
+ * 它 import kdxvk（要 `vk::Format` / `vk::ImageLayout` 等类型），但**不需要任何
  * VkDevice** —— compileRenderGraph 是纯数据变换。**编译期类型依赖 ≠ 运行期设备依赖**，
  * 故这些用例在 `just test`（无 GPU 子集）里跑。
  *
@@ -38,13 +38,13 @@ module;
  */
 #include <doctest/doctest.h>
 #include <cstdio>            // 阳性锚点的格式名打印（doctest 把 std::string 当容器打印成字节表）
-#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import rlstd 带进来
+#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import kdxstd 带进来
                              // （clang 需要本 TU 的 GMF 里有一个真 STL 头才声明它）
 
 export module test_render_graph;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import render_graph;
 import vkerror;  // Error（compileRenderGraph 的 expected 失败侧）
 import scene_data;  // kActiveShadowCascades（render_graph 内部用它，但不 re-export）
@@ -58,7 +58,7 @@ import render_graph_feature_compiler;  // featurePlanFunction / applyFeaturePlan
 import runtime_config;                 // RuntimeConfig（adopt 夹具的输入）
 import shadow_config;                  // ShadowConfig（同上）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 // ── 最小合法图（单 opaque pass 直渲骨架）──────────────────────────────────
@@ -1915,7 +1915,7 @@ size_t passIndexOf(const RgGraphDesc& d, std::string_view name) {
 // ============================================================================
 //
 // ⚠ 2026-12-08 长程计划 §7 T6：`decoratePointShadowPass` / `decorateContactShadowPass` 两枚旧
-// 装饰器已退场（`rgl/` 内零生产调用者，图拓扑只由 `featurePlanFunction` + `applyFeaturePlan`
+// 装饰器已退场（`kdx/` 内零生产调用者，图拓扑只由 `featurePlanFunction` + `applyFeaturePlan`
 // 决定）。它们的「产物形状 + 跳过条件 + 幂等」三组用例因此**整组挪到下面** `applyPlanned`
 // 帮助函数之后（新入口要用那份帮助函数），段头写着迁移前后的对照，判据没有缩水。
 
@@ -1937,7 +1937,7 @@ size_t passIndexOf(const RgGraphDesc& d, std::string_view name) {
 // 编不过 > 让错的东西被看见），而 skip 的实际行为 = main_impl 打一条 warn 然后**降级继续跑**
 // = 该能力静默不生效 = 债-129 的病本体。「怕编译错误」不该成为不申报的理由。
 //
-// 【新契约】缺附件时装饰器**照插**，判定交回 compileRenderGraph（rgl/render_graph_impl.cppm
+// 【新契约】缺附件时装饰器**照插**，判定交回 compileRenderGraph（kdx/render_graph_impl.cppm
 // 的 `validatePassRef`）。它对「引用了不该引用的东西」有**两条**独立拒绝路径，本组逐条钉：
 //  ① 名不在附件表 → `references unknown attachment 'X'`；
 //  ② 名在表里、但本 pass 之前无人写过它 → `reads 'X' before any write in the frame`。
@@ -3388,7 +3388,7 @@ TEST_CASE("rtgi.restir_spatial 的门控：门关 = spatial 的 pass 与四张�
 	// 第 3 段的 spatial 此前**没有自己的门**：`rtgi.restir = true` 就无条件插 restir_spatial、
 	// 无条件让 resolve 读它的四张图。开 temporal 的人被动拿到了 spatial，而现场没有任何地方
 	// 说过这件事。门的粒度必须与"能被单独否证的那一刀"对齐（第 3 段读数已否证它：
-	// 交付面 p99 47.3 LSB vs 不加 spatial 的 6.39 → build/rgl/restir_gi/stage3/stage3.md）。
+	// 交付面 p99 47.3 LSB vs 不加 spatial 的 6.39 → build/kdx/restir_gi/stage3/stage3.md）。
 	const auto spatialNames = {kRestirSpatial0Name, kRestirSpatial1Name,
 		kRestirSpatial2Name, kRestirSpatialMetaName};
 
@@ -4028,7 +4028,7 @@ TEST_CASE("债-129 S3-A 新契约（ao_apply）：缺 ao 照插，compile 硬失
 // `tests/test_render_graph_order.cppm` 的行为矩阵（删一条 `after` 边必须红）。
 //
 // 🔴 【消息内容为什么不在这里断言】启动期包装层（旧的 `decorateVelocityOrThrow`）随 velocity
-// 装饰器一起退场了：装配层现在直接把 `RgRefusal` 拼进 throw 消息，而 `rgl_tests` 只链**引擎四库**
+// 装饰器一起退场了：装配层现在直接把 `RgRefusal` 拼进 throw 消息，而 `kdx_tests` 只链**引擎四库**
 // （tests/CMakeLists.txt）——main 模块带 `main()`，链进来与 doctest 的 main 冲突 ⟹ 装配层在单元层
 // 结构性不可达。单元层能做、也最该做的是下面那条**拒绝码分流**用例：次序与锚点两种失败必须落到
 // **不同的码**上（`orderConflict` vs `missingRole`），因为消息文案就是由这个码生成的——两码相同
@@ -5547,4 +5547,4 @@ TEST_CASE("P3b-BUF 外部 buffer 屏障：锚点缺失 / 命中多个 / 空名 /
 	}
 }
 
-}  // namespace RGL
+}  // namespace Knodax

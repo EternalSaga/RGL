@@ -30,7 +30,7 @@
 
 #include <opencv2/core.hpp>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// τ 的单位换算：1 个 sRGB 量化步长 → 线性亮度。**最小可量化亮度台阶**
 /// = 0.0722（Rec.709 权重最小的 B 通道）× srgbDecode(1/255) = 0.0722 × (1/255)/12.92
@@ -100,4 +100,4 @@ struct DiffBlockStat {
  */
 [[nodiscard]] int64_t erodedAreaReference(const cv::Mat& mask, int r);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

@@ -39,14 +39,14 @@ module;
 
 export module test_attachment_rt_spec;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import vkerror;
 import render_graph;
 import render_target_cache;  // RtAttachmentSpec（转换器的返回类型）
 import graph_rt_spec;        // 被测者：rtSpecFor / needsPreCreatedRtEntry
 
-namespace RGL::testing::attspec {
+namespace Knodax::testing::attspec {
 
 /** 一枚描述符声明（字段序 = 声明序）。 */
 RgAttachmentDescriptorDesc desc(uint32_t mipLevel, uint32_t mipCount, vk::DescriptorType type,
@@ -127,9 +127,9 @@ void checkSpecEquals(const RtAttachmentSpec& got, const RtAttachmentSpec& want) 
 	}
 }
 
-}  // namespace RGL::testing::attspec
+}  // namespace Knodax::testing::attspec
 
-namespace RGL {
+namespace Knodax {
 
 using testing::attspec::checkSpecEquals;
 using testing::attspec::colorRt;
@@ -144,7 +144,7 @@ using testing::attspec::singleAttachment;
 TEST_CASE("rtSpecFor 默认档：与老四参入口的规格逐字段相同（颜色 / 深度 / storageImage）") {
 	// 期望值是手写的老规格，不是「调一遍 ensure 再比」——那样两边同源，改坏也一起坏。
 	{
-		const RtAttachmentSpec got = RGL::rtSpecFor(compiledColor());
+		const RtAttachmentSpec got = Knodax::rtSpecFor(compiledColor());
 		RtAttachmentSpec want{};
 		want.aspect = vk::ImageAspectFlagBits::eColor;
 		want.mipLevels = 1;
@@ -156,7 +156,7 @@ TEST_CASE("rtSpecFor 默认档：与老四参入口的规格逐字段相同（�
 		checkSpecEquals(got, want);
 	}
 	{
-		const RtAttachmentSpec got = RGL::rtSpecFor(compiledDepth());
+		const RtAttachmentSpec got = Knodax::rtSpecFor(compiledDepth());
 		RtAttachmentSpec want{};
 		want.aspect = vk::ImageAspectFlagBits::eDepth;
 		want.mipLevels = 1;
@@ -172,7 +172,7 @@ TEST_CASE("rtSpecFor 默认档：与老四参入口的规格逐字段相同（�
 		//（自己加 = 缓存再判一次「已有同类型项」的归一化口径被绕过，两处项数对账漂移）。
 		RgCompiledAttachment att = compiledColor();
 		att.storageImage = true;
-		const RtAttachmentSpec got = RGL::rtSpecFor(att);
+		const RtAttachmentSpec got = Knodax::rtSpecFor(att);
 		CHECK(got.storageImage);
 		REQUIRE(got.descriptors.size() == 1);
 		CHECK(got.descriptors[0].type == vk::DescriptorType::eSampledImage);
@@ -190,7 +190,7 @@ TEST_CASE("rtSpecFor 多 mip / usage / 描述符：逐项透传，预发号只�
 	att.descriptors.insert(att.descriptors.begin() + 3,
 		desc(0, 8, vk::DescriptorType::eSampledImage, vk::ImageLayout::eGeneral));
 
-	const RtAttachmentSpec got = RGL::rtSpecFor(att, 4242u);
+	const RtAttachmentSpec got = Knodax::rtSpecFor(att, 4242u);
 	CHECK(got.aspect == vk::ImageAspectFlagBits::eColor);
 	CHECK(got.mipLevels == 8);  // M1：丢掉这行即红
 	// usage 原样透传：转换器不悄悄补位（M2：丢掉这行即红）
@@ -213,7 +213,7 @@ TEST_CASE("rtSpecFor 多 mip / usage / 描述符：逐项透传，预发号只�
 
 TEST_CASE("rtSpecFor 预发号：默认档采样项；显式链无采样项时不吞槽号") {
 	{
-		const RtAttachmentSpec got = RGL::rtSpecFor(compiledDepth(), 77u);
+		const RtAttachmentSpec got = Knodax::rtSpecFor(compiledDepth(), 77u);
 		REQUIRE(got.descriptors.size() == 1);
 		CHECK(got.descriptors[0].heapSlot == std::optional<uint32_t>{77u});
 	}
@@ -222,32 +222,32 @@ TEST_CASE("rtSpecFor 预发号：默认档采样项；显式链无采样项时�
 		RgCompiledAttachment att = compiledColor();
 		att.descriptors.push_back(
 			desc(0, 1, vk::DescriptorType::eStorageImage, vk::ImageLayout::eGeneral));
-		const RtAttachmentSpec got = RGL::rtSpecFor(att, 77u);
+		const RtAttachmentSpec got = Knodax::rtSpecFor(att, 77u);
 		REQUIRE(got.descriptors.size() == 1);
 		CHECK_FALSE(got.descriptors[0].heapSlot.has_value());
 	}
 }
 
 TEST_CASE("needsPreCreatedRtEntry / checkPreCreatedRtEntry：只有显式描述符链要求预建条目") {
-	CHECK_FALSE(RGL::needsPreCreatedRtEntry(compiledColor()));
+	CHECK_FALSE(Knodax::needsPreCreatedRtEntry(compiledColor()));
 	RgCompiledAttachment mips = compiledColor();
 	mips.mipLevels = 8;
-	CHECK_FALSE(RGL::needsPreCreatedRtEntry(mips));  // 无显式链 = 首建领号仍是老行为
+	CHECK_FALSE(Knodax::needsPreCreatedRtEntry(mips));  // 无显式链 = 首建领号仍是老行为
 	RgCompiledAttachment chain = compiledColor();
 	chain.descriptors.push_back(
 		desc(0, 1, vk::DescriptorType::eSampledImage, vk::ImageLayout::eShaderReadOnlyOptimal));
-	CHECK(RGL::needsPreCreatedRtEntry(chain));
+	CHECK(Knodax::needsPreCreatedRtEntry(chain));
 
 	// 执行器判据的三段：活动条目在 / 退役条目在（重建继承槽）/ 都不在（响亮失败）。
-	CHECK(RGL::checkPreCreatedRtEntry(chain, /*cacheEntryExists=*/true, false).has_value());
-	CHECK(RGL::checkPreCreatedRtEntry(chain, /*cacheEntryExists=*/false, /*retiredPending=*/true)
+	CHECK(Knodax::checkPreCreatedRtEntry(chain, /*cacheEntryExists=*/true, false).has_value());
+	CHECK(Knodax::checkPreCreatedRtEntry(chain, /*cacheEntryExists=*/false, /*retiredPending=*/true)
 		.has_value());
-	const auto missing = RGL::checkPreCreatedRtEntry(chain, /*cacheEntryExists=*/false, false);
+	const auto missing = Knodax::checkPreCreatedRtEntry(chain, /*cacheEntryExists=*/false, false);
 	REQUIRE_FALSE(missing.has_value());
 	CHECK(missing.error().message.find("pre-created") != std::string::npos);
 	CHECK(missing.error().message.find(chain.name) != std::string::npos);
 	// 反向配对：没有显式链时两个查询都 false 也必须放行（否则拒绝面变成「永远拒绝」）。
-	CHECK(RGL::checkPreCreatedRtEntry(compiledColor(), false, false).has_value());
+	CHECK(Knodax::checkPreCreatedRtEntry(compiledColor(), false, false).has_value());
 }
 
 TEST_CASE("图属多 mip 规格编译：字段透传 + aspect 仍由 kind 推导（颜色 / 深度）") {
@@ -393,4 +393,4 @@ TEST_CASE("validateAttachmentRtSpec 拒绝面：usage 覆盖（描述符 / 深�
 	CHECK(errOfSingle(depthUsage).empty());
 }
 
-}  // namespace RGL
+}  // namespace Knodax

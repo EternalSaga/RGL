@@ -1,7 +1,7 @@
 module;
 #include <doctest/doctest.h>
 /**
- * test_sim_schedule —— 每帧调度环（rgl/base/sim_schedule.cppm）的**无设备判据**。
+ * test_sim_schedule —— 每帧调度环（kdx/base/sim_schedule.cppm）的**无设备判据**。
  *
  * ## 期望值出处（独立于被测实现）
  *
@@ -23,12 +23,12 @@ module;
  */
 export module test_sim_schedule;
 
-import rlstd;
+import kdxstd;
 import sim_schedule;  // SimSchedule / SimScheduleEntry / kCapacity
 import sim_config;    // SimMode
 import frame_time;    // FrameTime
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 第 index 次 push 的闭式输入：四字段都随序号变，避开退化值。 */
@@ -122,4 +122,4 @@ TEST_CASE("sim_schedule：mode 回读 + total 逐次递增（与容量无关）"
 	CHECK(schedule.snapshot().back().frameId == 104u);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

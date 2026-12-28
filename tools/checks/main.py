@@ -1,4 +1,4 @@
-"""RGL 源码检查统一入口（CMake source_checks 目标 / just checks|doc-check|style-check）。
+"""Knodax 源码检查统一入口（CMake source_checks 目标 / just checks|doc-check|style-check）。
 
 要求 **Python ≥ 3.14**（注解惰性求值 + 项目工具链对齐）。
 
@@ -16,12 +16,12 @@ SHA 键；schema = metrics.py 文件头，CACHE_VERSION 随结构演进）：
 工具侧（批次 A：tools/imgqa 纳入样式规则）：工具单元走**独立阈值集**、关掉 impl_slim
 （C++20 modules 接口瘦身语义，对纯 .cpp 无意义），且 **Doxygen 规则跳过工具单元**
 （imgqa 注释是散文式，套 doc 规则 = 265 条噪声）。存量钉死在 tool_baseline.json
-「只准降不准升」（机制 → tool_baseline.py）；汇总单列一行报告工具侧，让 rgl 侧
+「只准降不准升」（机制 → tool_baseline.py）；汇总单列一行报告工具侧，让 kdx 侧
 「0 警告」这个既有性质仍然一眼可读。`--strict` 走**棘轮**：工具侧存量不夺非零码，
 只有基线上升才红——否则 `just checks --strict` 0 警告这条验收仪式从此永久作废。
 
 竞态契约（坑 4c）：本工具与编译并行会读到 ninja 半写的 BMI/.modmap →
-libclang crash / parse NULL。主防线 = CMake 侧 add_dependencies(source_checks rgl)
+libclang crash / parse NULL。主防线 = CMake 侧 add_dependencies(source_checks kdx)
 （构建产物就绪后才跑检查）；worker 内 bmi_stable 双采样 + 1/2/4s 退避重试兜底
 手动并行场景；全部尝试耗尽按"检查失败（跳过）"上报——**非 --strict 恒
 exit 0，任何检查失败都不阻断构建**（BrokenProcessPool 同样只警告）。
@@ -37,7 +37,7 @@ TOK_COMMENT/CACHE_VERSION 等常量 → config.py；Warning/阈值 → models.py
                                  [--impl-threshold N] [--max-gap N] [--methods]
                                  [--strict] [--verbose] [--update-tool-baseline]
 （--methods 为兼容旧调用的 no-op：方法检查现已恒开）
-（--file-threshold/--func-threshold/--cognitive-* 显式传时 rgl 与工具侧**同步生效**，
+（--file-threshold/--func-threshold/--cognitive-* 显式传时 kdx 与工具侧**同步生效**，
   不传则各用各的默认；--update-tool-baseline 用当前条数重写工具侧基线）
 """
 
@@ -120,7 +120,7 @@ def load_db(build_dir: str) -> tuple[dict[str, dict], str | None]:
     db_path = os.path.join(build_dir, "compile_commands.json")
     if not os.path.exists(db_path):
         raise SystemExit(
-            f"error: 找不到 {db_path}\n  检查器复用 RGL 构建的编译命令（modules 依赖在里面）。\n"
+            f"error: 找不到 {db_path}\n  检查器复用 Knodax 构建的编译命令（modules 依赖在里面）。\n"
             "  请先 just config && just build。")
     with open(db_path, encoding="utf-8") as f:
         db = json.load(f)
@@ -140,7 +140,7 @@ def select_units(by_file: dict[str, dict]) -> list[tuple[str, dict, bool]]:
     """db 条目 → 待检单元 [(rel, entry, is_tool)]（排除 generated/ 与 EXCLUDE_FILES）。
 
     两类单元（is_tool 区分，下游三处行为不同：阈值集 / 规则开关 / doc 规则跳过）：
-    - rgl 单元 = `.cppm` 且路径含 `/rgl/`（generated/ 与 EXCLUDE_FILES 除外）；
+    - kdx 单元 = `.cppm` 且路径含 `/kdx/`（generated/ 与 EXCLUDE_FILES 除外）；
     - 工具单元 = 落在 config.TOOL_UNIT_PREFIXES 下、后缀在 TOOL_UNIT_SUFFIXES 里
       （批次 A：tools/imgqa 的 15 个 .cpp TU；`.h` 现在没有独立编译命令，列上是为了
       将来把头挂进 target 时不用改代码）。
@@ -156,7 +156,7 @@ def select_units(by_file: dict[str, dict]) -> list[tuple[str, dict, bool]]:
             continue  # 仓库外的编译命令（vcpkg 生成物等）不检
         is_tool = (rel.startswith(TOOL_UNIT_PREFIXES)
                    and rel.endswith(TOOL_UNIT_SUFFIXES))
-        if not is_tool and not (full.endswith(".cppm") and "/rgl/" in norm):
+        if not is_tool and not (full.endswith(".cppm") and "/kdx/" in norm):
             continue
         if is_tool:
             # imgqa 的 @response(.modmap) 实测 0 字节且它没有 -fmodule-file，故允许缺失
@@ -171,7 +171,7 @@ def select_units(by_file: dict[str, dict]) -> list[tuple[str, dict, bool]]:
 
 
 def parse_args() -> argparse.Namespace:
-    ap = argparse.ArgumentParser(description="RGL 源码检查（样式 + Doxygen；需 Python ≥3.14）")
+    ap = argparse.ArgumentParser(description="Knodax 源码检查（样式 + Doxygen；需 Python ≥3.14）")
     ap.add_argument("--build-dir", default=None, help="build 目录（默认 <repo>/build）")
     ap.add_argument("--only", choices=("style", "doc", "all"), default="all",
                     help="只跑一组规则的求值（parse/缓存共享；默认 all）")
@@ -218,7 +218,7 @@ def parse_args() -> argparse.Namespace:
                     help="重写每帧渲染输入的热重载基线（§17；只收已登记理由的条目）")
     ap.add_argument("--update-jargon-baseline", action="store_true",
                     help="用当前「对话黑话」条数重写 jargon_baseline.json（§16 存量棘轮收账；"
-                         "上升时**不要**用它，处置是把那句隐喻改写成白话 → skill rgl-glossary）")
+                         "上升时**不要**用它，处置是把那句隐喻改写成白话 → skill kdx-glossary）")
     ap.add_argument("--update-raw-vulkan-baseline", action="store_true",
                     help="用当前裸 Vulkan 资源生命周期 C API 命中条数重写 "
                          "raw_vulkan_baseline.json（§19 存量棘轮收账；上升时**不要**用它，"
@@ -233,12 +233,12 @@ def parse_args() -> argparse.Namespace:
 def tool_thresholds(args: argparse.Namespace) -> Thresholds:
     """工具侧阈值集。
 
-    不传 CLI 时用 config.TOOL_*（起步与 rgl 现值一致）；**显式传了就两侧同步生效**
+    不传 CLI 时用 config.TOOL_*（起步与 kdx 现值一致）；**显式传了就两侧同步生效**
     ——阳性锚点靠这个性质：`--cognitive-threshold 200` 必须能看见工具侧条数掉下来，
     否则"阈值接到了工具单元上"这件事无法验证。impl 阈值无意义（impl_slim 已关）。
     """
-    def pick(cli: int, rgl_default: int, tool_default: int) -> int:
-        return tool_default if cli == rgl_default else cli
+    def pick(cli: int, kdx_default: int, tool_default: int) -> int:
+        return tool_default if cli == kdx_default else cli
 
     return Thresholds(
         file=pick(args.file_threshold, DEFAULT_FILE_THRESHOLD, TOOL_FILE_THRESHOLD),
@@ -275,14 +275,14 @@ def main() -> None:
     units = select_units(by_file)
     tool_rels = {rel for rel, _e, is_tool in units if is_tool}
     tool_total = len(tool_rels)
-    rgl_total = len(units) - tool_total
+    kdx_total = len(units) - tool_total
 
     # 预检构建产物（坑 4b）：clean 后首次构建 modmap/BMI 尚未生成，未就绪的跳过
     # libclang 解析——纯文本规则（分层/模块优先/STL 白名单）不受影响照常跑。
     # 工具单元（.cpp）的命令里没有 -fmodule-file，只 @ 自己的（空）modmap。
     ready = [(rel, entry) for rel, entry, _t in units if bmi_ready(entry)]
     ready_rels = {rel for rel, _e in ready}
-    rgl_notready = sum(1 for rel, _e, is_tool in units
+    kdx_notready = sum(1 for rel, _e, is_tool in units
                        if not is_tool and rel not in ready_rels)
 
     ctx = {"root": ROOT, "build": build, "libclang": libclang,
@@ -340,7 +340,7 @@ def main() -> None:
 
     if run_style:
         warnings.extend(text_checks())
-        # 编辑器 UI 归位：rgl/app 零 ImGui + 裸 ImGui 只能住 editor::imgui / hud::imgui 包装
+        # 编辑器 UI 归位：kdx/app 零 ImGui + 裸 ImGui 只能住 editor::imgui / hud::imgui 包装
         warnings.extend(app_no_imgui_checks())
         warnings.extend(imgui_namespace_checks())
         warnings.extend(editor_ui_home_checks())
@@ -365,7 +365,7 @@ def main() -> None:
         print(f"[style-check] 裸 Vulkan C API: {raw_vulkan_readout()} / "
               f"命中 {sum(raw_vulkan_counts().values())} 条 / "
               f"基线 {sum(load_raw_vulkan_baseline()[0].values())} 条")
-        print(f"[style-check] rgl/app 零 ImGui: {app_no_imgui_readout() or '**本次未执行**（规则没跑到）'}")
+        print(f"[style-check] kdx/app 零 ImGui: {app_no_imgui_readout() or '**本次未执行**（规则没跑到）'}")
         print(f"[style-check] ImGui 命名空间: {imgui_namespace_readout() or '**本次未执行**（规则没跑到）'}")
         print(f"[style-check] 编辑器 UI 归位: {editor_ui_home_readout() or '**本次未执行**（规则没跑到）'}")
         # 护栏的护栏：豁免名单与名单宽度靠合成输入钉住（理由同 RT 豁免锚）
@@ -450,9 +450,9 @@ def main() -> None:
         warnings.extend(lib_layering_checks())
         # 渲染闭包（物理模块化 §3 第一行）：与分层同组、同一个归属解析（rules_layers 文件头）
         warnings.extend(render_closure_checks())
-        # 音频闭包（docs/音频系统_plan.md §2 不变量 1）：rlgfx/rlframe/rlgame 闭包零 audio*
+        # 音频闭包（docs/音频系统_plan.md §2 不变量 1）：kdxgfx/kdxframe/kdxgame 闭包零 audio*
         warnings.extend(audio_closure_checks())
-        # 音频链接面（同 §2 不变量 2）：rgl 可执行目标不链后端/假插件/miniaudio
+        # 音频链接面（同 §2 不变量 2）：kdx 可执行目标不链后端/假插件/miniaudio
         warnings.extend(audio_link_surface_checks())
         # 子系统边界（主路径只经 main:subsystems 通用挂点，不直连 CellMap 实现/类型）
         warnings.extend(subsystem_boundary_checks())
@@ -574,9 +574,9 @@ def main() -> None:
             print(f"[style-check]   {cog:3d}  {rel}:{line}  {name}")
     if run_style:
         n_err = sum(1 for w in style_warnings if w.severity == "error")
-        skipped_note = f"、产物未就绪跳过 {rgl_notready}" if rgl_notready else ""
+        skipped_note = f"、产物未就绪跳过 {kdx_notready}" if kdx_notready else ""
         err_note = f"（其中 ERROR {n_err}）" if n_err else ""
-        print(f"[style-check] 汇总: {len(style_warnings)} 警告{err_note} / {rgl_total} 个 .cppm"
+        print(f"[style-check] 汇总: {len(style_warnings)} 警告{err_note} / {kdx_total} 个 .cppm"
               f"（缓存命中 {hits}、解析 {parsed}、失败 {len(errors)}{skipped_note}）")
         # 反射三方对账的覆盖面读数（rules_reflection）：一条「什么都没找到」的规则与一条
         # 「扫错了目录」的规则输出必须不同，所以读数每次构建都印，不藏进 --verbose。
@@ -667,11 +667,11 @@ def main() -> None:
         print("[style-check] 对话黑话棘轮: "
               + (f"{jargon_note} / 基线存量 {sum(load_jargon_baseline()[0].values())} 条"
                  if jargon_note else "**本次未执行**（规则没跑到）"))
-        if rgl_notready:
+        if kdx_notready:
             print("[style-check] 提示: 跳过 = modmap/BMI 构建产物缺失（clean 后首次构建属正常，"
                   "与编译并行时尚未生成）；本次仅跑纯文本规则，编译完成后重跑即全量生效")
         if tool_total and tool_report:
-            # 工具侧单列一行：rgl 侧「0 警告」是既有性质，不被工具侧存量污染
+            # 工具侧单列一行：kdx 侧「0 警告」是既有性质，不被工具侧存量污染
             cur, allowed = tool_report.current, tool_report.allowed
             compared, unparsed = tool_report.compared, tool_report.unparsed
             n_tool_err = sum(1 for w in tool_warnings + baseline_warnings
@@ -698,7 +698,7 @@ def main() -> None:
     if run_doc:
         print(f"[doc-check] 汇总: {len(doc_warnings)} 警告 / {doc_checked} 声明已检查"
               f"（{doc_unverified} 行号未验证、{doc_skipped} 接口已声明跳过），"
-              f"{rgl_total} 个 .cppm")
+              f"{kdx_total} 个 .cppm")
     # --strict 的计数面（**棘轮**，不是"全部警告"）：`just checks --strict` 0 警告是本项目
     # 历次批次的验收仪式（phase10b/11 多处以此收账）。工具侧一次性纳入时存量 74 条，
     # 若把它计入，这条仪式从此永久红，往后每条验收都得解释例外——仪式作废比没有仪式更贵。

@@ -10,7 +10,7 @@
 
 ## 1. 背景与动机
 
-Knodax 现行策略 = **device lost 即死**：`rgl/frame/frame_session_impl.cppm` 三处出口
+Knodax 现行策略 = **device lost 即死**：`kdx/frame/frame_session_impl.cppm` 三处出口
 （fence 等待超时 L90-105 / submit 返回 -4 L182-186 / present 返回 L273-276）
 注释原文"DEVICE_LOST：GPU 挂起/复位，不可恢复——记录后退出帧循环"。该策略本身合理
 （恢复代码 = 全代码库最不可测试的代码，见对话讨论），短板在**死得不明不白**：
@@ -136,7 +136,7 @@ canary 答"GPU 还活着吗"，masked fault 答"GPU 干了坏事但驱动帮你�
 
 ### 5.4 与 Aftermath 的关系
 
-`RGL_AFTERMATH` 编译开关保留（NV 侧 GPU dump / engine reset 追踪）。
+`KDX_AFTERMATH` 编译开关保留（NV 侧 GPU dump / engine reset 追踪）。
 本扩展是**标准化跨驱动**的对应物（AMD/Intel/NV 各自实现同一接口），
 两者叠加 = 结构化 fault 报告 + 厂商深 dump，互不替代。
 
@@ -189,15 +189,15 @@ canary 答"GPU 还活着吗"，masked fault 答"GPU 干了坏事但驱动帮你�
 
 ## 7. 集成路径（计划级，能力门控 = DGC 同款模式）
 
-1. **`rgl/gfx/vkdevice.cppm`**：precheck 加扩展探测；**链 4 字段
+1. **`kdx/gfx/vkdevice.cppm`**：precheck 加扩展探测；**链 4 字段
    `VkPhysicalDeviceFaultFeaturesKHR`**（masked bit 只在 KHR 版）进 featuresChain，
    走既有 optional feature 模式（同 eds3Feature/presentTimingFeature：类成员 + 条件链尾）；
    `getDeviceExtensions` optional 段加扩展名（按项目惯例 EXT 名）；
    `VkPhysicalDeviceFaultPropertiesKHR` 取 `maxDeviceFaultCount`
-2. **`rgl/frame/frame_session.cppm`**：三处 DeviceLost 出口 drain + 结构化日志落盘
+2. **`kdx/frame/frame_session.cppm`**：三处 DeviceLost 出口 drain + 结构化日志落盘
    （flags/groupId/description/fault VA/精度/instruction VA/vendor code；
    pNext 挂 `VkDeviceFaultShaderAbortMessageInfoKHR` 若 shader_abort 已启）
-3. **`rlvk.cppm`**：导出名单补 `vk::DeviceFaultInfoKHR` 等 `using` 行（维护规则见该文件头）
+3. **`kdxvk.cppm`**：导出名单补 `vk::DeviceFaultInfoKHR` 等 `using` 行（维护规则见该文件头）
 4. **可选批**：masked 轮询（diagnostics.lua 门控，每 N 帧 timeout=0）→ shader abort
    （**先验 Slang 对 `OpAbortKHR` 带消息变体的 spelling 支持**，未验）
 5. **能力门控**：全路径按 feature 位分支（RADV 如本表 / NV 待测 / Intel 待测），

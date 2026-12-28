@@ -3,8 +3,8 @@ module;
  * test_compute_hazard —— compute ↔ compute hazard 的**机器派生**与**双源对账**（批次 B2-2）
  *
  * 被测三面：
- *   ① `compute_access_log`（rlbase）的 hazard 判据与按类去重（纯逻辑、零设备）；
- *   ② `offgraph_sync` 的 hazard 表 + `checkComputeHazard`（rlgfx 里零设备的那半边：查表 + 消息）；
+ *   ① `compute_access_log`（kdxbase）的 hazard 判据与按类去重（纯逻辑、零设备）；
+ *   ② `offgraph_sync` 的 hazard 表 + `checkComputeHazard`（kdxgfx 里零设备的那半边：查表 + 消息）；
  *   ③ 🔴 **人工半边 ↔ 反射的双向对账**——本文件最重要的一条，缺它整张 hazard 表就是注释。
  *
  * ## 为什么值得测（这一刀买的东西）
@@ -16,7 +16,7 @@ module;
  *
  * ## 期望值的出处（不抄被测码）
  *
- * 方向（writable / readable）= 已提交生成物 `rgl/generated/compute_bindings_generated.cppm`
+ * 方向（writable / readable）= 已提交生成物 `kdx/generated/compute_bindings_generated.cppm`
  * （真相源 = 各 `.comp.slang` 的声明类型，Slang 反射实查）；边名 = `RgSyncEdgeId`。
  * 而「哪两个 binding 共享一个 heap 槽」= 七个产品调用点的字面量（`izb_shadow_impl.cppm` 等），
  * 本文件里的调用点地图是它的**手抄副本**——这条限制写在「全产品面复算」那条用例的头注释里，
@@ -48,19 +48,19 @@ module;
  * 以及非 compute 参与者（frag / mesh / 拷贝 / host）根本不在反射面里，hazard 表看不见它们。
  */
 #include <doctest/doctest.h>
-#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import rlstd 带进来
+#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import kdxstd 带进来
 #include <string>
 #include <string_view>
 #include <vector>
 
 export module test_compute_hazard;
 
-import rlstd;
+import kdxstd;
 import compute_access_log;
 import compute_bindings_generated;  // 双源对账的**另一侧**：反射方向（已提交生成物）
 import offgraph_sync;               // RgComputeHazardEdge / computeHazardEdges / checkComputeHazard
 
-namespace RGL {
+namespace Knodax {
 
 namespace {
 
@@ -361,4 +361,4 @@ TEST_CASE("全产品面复算：调用点派生出的 hazard 类集合 == hazard
 	}
 }
 
-}  // namespace RGL
+}  // namespace Knodax

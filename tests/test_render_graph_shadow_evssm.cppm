@@ -32,7 +32,7 @@ module;
  *  7. 图对矩图不发 barrier（退回 plan-only）→ 组 1 的 General/SRO barrier 断言红。
  */
 #include <doctest/doctest.h>
-#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import rlstd 带进来
+#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import kdxstd 带进来
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -41,8 +41,8 @@ module;
 
 export module test_render_graph_shadow_evssm;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import vkerror;
 import render_graph;
 import render_graph_features;
@@ -53,7 +53,7 @@ import runtime_config;
 import shadow_config;
 import pass_vocabulary;  // kEvssmMomentsState / kEvssmMomentsAttachment / kDeferredLightState
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 RgCapability allCapabilities() {
@@ -64,8 +64,8 @@ RgCapability allCapabilities() {
 }
 
 std::string configPath(std::string_view file) {
-#ifdef RGL_TEST_CONFIG_DIR
-	return std::string{RGL_TEST_CONFIG_DIR} + "/" + std::string{file};
+#ifdef KDX_TEST_CONFIG_DIR
+	return std::string{KDX_TEST_CONFIG_DIR} + "/" + std::string{file};
 #else
 	return "configs/" + std::string{file};
 #endif
@@ -309,7 +309,7 @@ TEST_CASE("planShadowEvssm 拒绝面：无 light = missingAnchor；无 shadow_ma
 
 TEST_CASE("D2a 源树契约：EvssmShadow 不再做一次性布局转移/跨 pass 边，只留级间链") {
 	const auto read = [](std::string_view rel) {
-		std::ifstream in(std::string{RGL_MODULE_SRC_DIR} + "/" + std::string{rel});
+		std::ifstream in(std::string{KDX_MODULE_SRC_DIR} + "/" + std::string{rel});
 		REQUIRE_MESSAGE(in.is_open(), "读不到 " << rel);
 		std::ostringstream ss;
 		ss << in.rdbuf();
@@ -330,4 +330,4 @@ TEST_CASE("D2a 源树契约：EvssmShadow 不再做一次性布局转移/跨 pas
 	CHECK(planSrc.find("pointEvssmMomentsAttachmentDesc") != std::string::npos);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

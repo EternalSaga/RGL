@@ -4,7 +4,7 @@ module;
 
 /**
  * test_rpc_contract —— RPC 能力单源生成物的**内部契约** + 请求形状判据
- * （rgl/generated/rpc_schema_generated.cppm、rgl/debug_rpc_shape.cppm）
+ * （kdx/generated/rpc_schema_generated.cppm、kdx/debug_rpc_shape.cppm）
  *
  * 被测 = 「一张路由表 + 两个查表函数 + 一份路由回包 + 每端点的请求字段表 + 形状校验」。
  * 它们取代了原先散在注册 / 分发 / 超时 / 回包 / 各处理函数手写解析里的字面量，所以本文件钉的
@@ -17,7 +17,7 @@ module;
  * 长什么样"。回包元素的期望串在测试里按契约式自己拼（`methodText + " " + path`），不抄被测函数
  * 的拼接结果——拼接写坏了才需要它红。
  *
- * 🔴 唯一例外：形状用例里那几条**期望文案**是从 `rgl/rpc_schema.lua` 现读的（`f.error`），
+ * 🔴 唯一例外：形状用例里那几条**期望文案**是从 `kdx/rpc_schema.lua` 现读的（`f.error`），
  * 不是手抄。为什么这里必须抄被测侧：本用例判的是"生成表里的约束**真的被执行了**"，而文案本身
  * 是不是那条契约串由 `tests/test_burst_protocol.cppm` 逐字钉（那份才是文案的行为锚）。两处都
  * 手抄 = 同一条文案有三个真相源。
@@ -54,12 +54,12 @@ module;
  */
 export module test_rpc_contract;
 
-import rlstd;
+import kdxstd;
 import debug_rpc_payload;     // rpcRoutesJson（路由回包拼装）
 import debug_rpc_shape;       // 被测：请求形状校验
 import rpc_schema_generated;  // 被测生成物
 
-namespace RGL {
+namespace Knodax {
 
 namespace {
 
@@ -361,4 +361,4 @@ TEST_CASE("rpc 形状校验：GET 端点的字段表为空（表非空 = 有人�
 	CHECK(anyPostHasFields);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

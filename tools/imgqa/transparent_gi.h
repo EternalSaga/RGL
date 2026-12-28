@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_TRANSPARENT_GI_H
-#define RGL_IMGQA_TRANSPARENT_GI_H
+#ifndef KDX_IMGQA_TRANSPARENT_GI_H
+#define KDX_IMGQA_TRANSPARENT_GI_H
 // transparent-gi 仪器内部头 —— 跨 TU 面（类型 + 声明 + 量具常数）的唯一出处。
 // 缺陷论证与三条判决线为什么这样分在 `transparent_gi.cpp` 头注释，本文件不重述。
 //
@@ -18,7 +18,7 @@
 #include <string>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 struct Projector;  // shadow_kernel_metric.h：投影口径唯一出处（本头只持引用，不重复定义）
 
@@ -96,5 +96,5 @@ void pushTransparentGiOpaqueVerdict(std::vector<Verdict>& vs, double paneOpaque,
 [[nodiscard]] std::string transparentGiFixed4(double v);
 [[nodiscard]] std::string transparentGiFixed3(double v);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 #endif

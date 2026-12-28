@@ -18,13 +18,13 @@ module;
 module audio_host:impl;
 
 import audio_host;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
-import rlstd;
+import kdxstd;
 import audio_api;
 import audio_config;
 import game_events;
 import camera;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 using PluginCreateFn = AudioPluginEntry;
@@ -332,4 +332,4 @@ AudioListener audioListenerFromCamera(const Camera& camera) {
 	};
 }
 
-}  // namespace RGL
+}  // namespace Knodax

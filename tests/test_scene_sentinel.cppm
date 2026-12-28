@@ -64,12 +64,12 @@ module;
 
 export module test_scene_sentinel;
 
-import rlstd;
+import kdxstd;
 import scene_data;  // 各表的基址/区大小/哨兵偏移 + kSceneSentinelWord（写端接缝 → scene_data_writes）
 import scene_data_writes;  // 写端接缝（P2a 自 scene_data 拆出）：writeSceneSentinels + write*Region
 import scene_forward_types_generated;  // ObjectClusterRange（writeClusterRangeRegion 的入参类型）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 手抄的七个哨兵绝对字节地址（第二源；出处 = scene_data.cppm 各区派生式，此处独立写死）。
@@ -428,4 +428,4 @@ TEST_CASE("B1a 新表写者容量闸门：多一条条目必须返回 false（�
 	CHECK(firstByteNot(staging, 0, staging.size(), std::byte { 0xa5 }) == -1);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

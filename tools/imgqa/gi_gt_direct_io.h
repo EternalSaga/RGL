@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_GI_GT_DIRECT_IO_H
-#define RGL_IMGQA_GI_GT_DIRECT_IO_H
+#ifndef KDX_IMGQA_GI_GT_DIRECT_IO_H
+#define KDX_IMGQA_GI_GT_DIRECT_IO_H
 // gi_gt_direct_io.h —— 直接辐照度 GT 臂的**输入布局层**：五张落盘表 → 类型化记录 + 布局守卫。
 //
 // ## 为什么与积分层分 TU（失效形态不同，不是行数找空位）
@@ -21,7 +21,7 @@
 #include <span>
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 直接臂读盘后的类型化输入（生命周期由调用方保证；`geom` 的指针指向 `facts.instances`）。
 struct GiGtDirectTables {
@@ -52,6 +52,6 @@ struct GiGtDirectTables {
 [[nodiscard]] GiGtDirectTables giGtReadDirectTables(const RtgiSceneFacts& facts, uint32_t probes,
     uint32_t rays, std::span<const uint8_t> probesBytes);
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa
 
-#endif  // RGL_IMGQA_GI_GT_DIRECT_IO_H
+#endif  // KDX_IMGQA_GI_GT_DIRECT_IO_H

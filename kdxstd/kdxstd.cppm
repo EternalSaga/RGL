@@ -1,0 +1,273 @@
+// kdxstd.cppm — Standard Library Module Interface for libstdc++
+// libstdc++ does not yet support `import std`, so this module wraps
+// all standard library headers used across the project and re-exports
+// the commonly used names.
+
+module;
+#include <algorithm>
+#include <array>
+#include <atomic>  // std::atomic（blackbox 生产端零锁环形缓冲；缺名补这里，不在调用点加头）
+#include <bit>     // std::bit_cast（RTGI 批 2 刀 4b-0：颜色/半轴的**逐位**比较判据用；缺名补这里）
+#include <cctype>
+#include <charconv>
+#include <cmath>
+#include <condition_variable>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <expected>
+#include <exception>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <future>
+#include <initializer_list>  // std::initializer_list（S3a：compileFeatures 的 skip 参数用）
+#include <iostream>
+#include <iterator>
+#include <limits>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <ranges>
+#include <set>
+#include <source_location>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <system_error>
+#include <string_view>
+#include <thread>
+#include <type_traits>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+export module kdxstd;
+
+// 全局作用域 C 整数名（stdint.h 系）：全库代码风格用裸 uint32_t/uint64_t 而非
+// std:: 前缀；GMF 收敛后纯接口模块无 <cstdint> 传递来源，以本模块为唯一出口。
+// （std::uint32_t 与 ::uint32_t 是同类型 typedef，与残留 GMF include 并存的
+// 重声明合法。）
+export using std::uint8_t;
+
+export using std::int8_t;  // 2026-10-12 补（★0.5-c）：meshlet_hand 逐三角手性输出 ±1 的载体
+
+export using std::int16_t;  // 2026-11-15 补：capture_sink:pixel 的 rg16_snorm 法线解码（oct 编码 (x,y)∈[-1,1]）的载体；此前靠 capture_sink 的 GMF 头传递进来，拆分区才暴露
+
+export using std::uint16_t;
+export using std::uint32_t;
+export using std::uint64_t;
+export using std::int32_t;
+export using std::int64_t;
+export using std::size_t;
+export using std::uintptr_t;  // 2026-11-27 补：SDLWindow::wrapX11 的 X11 Window 句柄载体（wx 视口包装）
+
+// <cmath> 常用名补齐（2026-09-30，批 12.1 建 kdxcore 时暴露）：sqrt/ceil/round/abs/
+// acos/atan/cos/exp/log/tan/fabs 此前**从未导出**——kdx/scene_context.cppm 里的
+// std::sqrt/std::ceil/std::round 是靠它自己 GMF 的 `#include <glm/glm.hpp>` 传递进来的
+// <cmath> 才可见的（模块 GMF 的名字在本模块 purview 可见但**不导出**），所以
+// 「kdxstd 必须导出完整可用面」这条纪律在这些名字上一直是破的——只是全库 102 个 TU
+// 都恰好 include 了 glm，没人写过一个不 include glm 却用它们的 TU。kdxcore 的测试 TU
+// 正是那种 TU，第一次把这个问题顶出来。
+// 下方 std 命名空间块里已有的（floor/fmod/sin/pow/asin/atan2/max/min）不重复导出。
+export namespace std {
+using std::array;
+using std::asin;
+using std::atan2;
+using std::atomic;
+using std::back_inserter;
+using std::bit_cast;  // 2026-10-28 补（RTGI 批 2 刀 4b-0）：颜色/半轴的**逐位**比较判据用（<bit> 在本模块 GMF）
+using std::cerr;
+using std::clamp;
+using std::condition_variable;
+using std::copy_n;
+using std::cos;
+using std::cv_status;
+using std::deque;
+using std::cout;
+using std::decay_t;  // 常用类型萃取（原债-26 的 cube 判定用例已随内建 cube 删除）
+using std::endl;
+using std::fill;
+using std::error_code;
+using std::exception;
+using std::FILE;
+using std::fclose;
+using std::fopen;
+using std::fwrite;
+using std::expected;
+using std::as_bytes;
+using std::byte;
+using std::fstream;
+using std::function;
+using std::future;
+using std::jthread;  // 2026-11-27 补：wx 外壳的引擎线程（main:wx）
+using std::initializer_list;
+using std::future_error;
+using std::future_status;
+using std::floor;
+using std::fmod;
+using std::ifstream;
+using std::invalid_argument;  // 2026-11-02 补（原始回读容器）：encodeRawImage 对未知格式 tag 抛此异常（不猜 bpp）
+using std::is_same_v;  // 常用类型萃取
+using std::lock_guard;
+using std::logic_error;
+using std::map;
+using std::max;
+using std::memcpy;
+using std::min;
+using std::move;
+using std::mutex;
+using std::numeric_limits;
+using std::ofstream;
+using std::optional;
+using std::out_of_range;
+using std::pair;
+using std::pow;
+using std::promise;
+using std::runtime_error;
+using std::set;
+using std::shared_ptr;
+using std::sin;
+using std::sqrt;   // 2026-09-30 补（批 12.1）：见下方 <cmath> 补齐说明
+using std::ceil;
+using std::round;
+using std::abs;    // 整数重载来自 <cstdlib>，浮点重载来自 <cmath>，两者都在本模块 GMF
+using std::fabs;
+using std::isfinite;  // 2026-10-08 补（批 14.3）：render_scale 合法性校验用，同 <cmath> 补齐说明
+using std::hypot;     // 2026-10-28 补（RTGI 批 2 刀 4b-0）：色度距离（两两可辨判据）用，同 <cmath> 补齐说明
+using std::log10;     // 2026-10-25 补（债-85 批 1）：coordinate_rebase 的数量级余量用，同 <cmath> 补齐说明
+using std::log2;      // 2026-11-15 补（P0 debug 读回）：原始回读的**固定尺度 log2 拉伸**可视化档用，同 <cmath> 补齐说明
+using std::lround;    // 2026-10-08 补（批 14.3）：render extent 取整用
+using std::acos;
+using std::atan;
+using std::cos;
+using std::exp;
+using std::log;
+using std::tan;
+using std::source_location;
+using std::sort;
+using std::adjacent_find;  // S5b-3 跨线程压力用例的 ticket 唯一性判据
+using std::span;
+using std::stable_sort;
+using std::string;
+using std::string_view;
+using std::strlen;
+using std::strtoull;
+using std::system;
+using std::thread;
+using std::to_chars;
+using std::errc;
+using std::to_string;
+using std::tolower;
+using std::toupper;
+using std::unexpected;
+using std::unordered_map;
+using std::upper_bound;  // env_sh：天空分层逆 CDF 的 CDF⁻¹ 查表（GT 一期采样器）
+using std::vector;
+
+// 自由函数与运算符重载（GMF 已含全部相关头；using 一个运算符名导入整个重载集）：
+// 2026-09-02 GMF 收敛后暴露的 kdxstd 洞——这些名字原先全靠各 TU 的 vulkan.hpp/glm/fmt
+// 传递 include 兜底；GMF 掏空后 std 容器/视图的跨类比较与迭代辅助必须显式导出
+// （BMI 只带声明引用的类本体，不带 namespace 作用域的自由运算符）。
+using std::advance;
+using std::begin;
+using std::distance;
+using std::end;
+using std::size;
+using std::swap;
+using std::operator&;
+using std::operator+;
+using std::operator|;
+// C++20 起 MSVC STL 的 std::array / std::string 只定义 operator<=>，关系运算符
+// （< > <= >=）由编译器重写合成。重写候选在实例化点按**关联命名空间**再查一次
+// `operator<=>`，而它同样不随 BMI 传递 ⟹ 不导出时 std::less/std::sort 会报
+// “invalid operands to binary expression”（本机实测：array<long long,3> 的 sort）。
+using std::operator<=>;
+using std::operator<;
+using std::operator<=;
+using std::operator!=;
+using std::operator==;
+using std::operator>;
+using std::operator>=;
+using std::getenv;
+using std::make_shared;
+using std::make_tuple;
+using std::memcmp;
+using std::memcpy;
+using std::memset;
+using std::nullopt;
+using std::optional;
+using std::strcmp;
+using std::tuple;
+using std::make_unique;
+using std::unique_lock;
+using std::unique_ptr;
+using std::ifstream;
+using std::ios;
+using std::ios_base;
+using std::istream;
+using std::istreambuf_iterator;  // 2026-11-21 材质接线档文本层守卫读源用
+using std::streamoff;  // 2026-10-12 补（★0-b1）：meshlet_asset 读产物文件 tellg 尺寸用
+using std::streamsize;  // 2026-12-16 补：CellMap doc 原子写文件 write 字节数用
+using std::ostream;
+using std::ofstream;
+}  // namespace std
+
+// libstdc++ internals：std 容器迭代器实体（__normal_iterator）定义于 __gnu_cxx，
+// 其比较/算术运算符是 __gnu_cxx 作用域自由函数模板——不导出则 `it != c.end()` 或
+// `it - c.begin()` 无候选（跨模块 import 后调用点看不到 GMF 里的声明；C++20 重写机制
+// 只救 ==/</<=/> 等比较，`operator-`/`operator+` 必须显式导出）。
+// ⚠ libstdc++ 16（本机 2026-10-05 系统升级 GCC 16.2.1 后实测）把 __normal_iterator
+//   的运算符改成**类内 hidden friend**（bits/stl_iterator.h 的 friend operator==/
+//   <=>），命名空间作用域查无此名 → using 声明编译红。hidden friend 经 ADL 在调用点
+//   本就可找到（__normal_iterator 可达即可），无需导出——实测 GCC 16 下删掉这些
+//   using 后全库 + tests 无一处「no match for operator」。
+//   版本闸门：_GLIBCXX_RELEASE < 16 才保留旧导出；非 libstdc++（MSVC STL 无 __gnu_cxx）
+//   同样跳过（此前该形态在 Windows 上本编不过，闸门顺带修这条潜在坑）。
+//   2026-10-21 补 operator-/operator+：本机（GCC 15 系统头）上 `it - v.begin()` 在
+//   import kdxstd 的模块里报 invalid operands（两个操作数类型逐字符相同也匹配不上），
+//   7 处索引换算同时红——正是本条注释说的「BMI 不带自由运算符」。
+#if defined(__GLIBCXX__) && _GLIBCXX_RELEASE < 16
+export namespace __gnu_cxx {
+using __gnu_cxx::operator==;
+using __gnu_cxx::operator<=>;
+using __gnu_cxx::operator-;
+using __gnu_cxx::operator+;
+}  // namespace __gnu_cxx
+#endif
+
+
+export namespace std {
+
+namespace ranges {
+using std::ranges::all_of;
+using std::ranges::any_of;
+using std::ranges::binary_search;
+using std::ranges::contains;
+using std::ranges::copy_n;
+using std::ranges::count;
+using std::ranges::count_if;
+using std::ranges::find;
+using std::ranges::find_if;
+using std::ranges::for_each;
+using std::ranges::sort;
+using std::ranges::transform;
+}  // namespace ranges
+}  // namespace std
+
+// surface-less headless 的启动配速（frame_session_impl.cppm 用；缺名补这里，调用点不加头）。
+export namespace std {
+namespace this_thread {
+using std::this_thread::sleep_for;
+using std::this_thread::get_id;  // S5b-3 单所有者守卫（一次 thread-id 比较）
+using std::this_thread::yield;   // S5b-3 跨线程压力用例的队满退让
+}  // namespace this_thread
+namespace chrono {
+using std::chrono::milliseconds;
+using std::chrono::nanoseconds;       // S5a trial 耗时读数（service 只量 CPU 时间）
+using std::chrono::steady_clock;
+using std::chrono::duration_cast;
+}  // namespace chrono
+}  // namespace std

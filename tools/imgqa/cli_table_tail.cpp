@@ -7,7 +7,7 @@
 
 #include <vector>
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /// 尾长与运动族。批 13.15 从 `specsResidualAndMotion` 拆出——加进 `--motion step` 的四条判决线
 /// 说明后原函数撞「单函数 < 120 代码行」，而拆缝正好是语义缝：上面那条是**静止机位残差 + 游动**，
@@ -97,4 +97,4 @@ std::vector<SubcommandSpec> tailAndMotionSpecs()
     };
 }
 
-}  // namespace RGL::imgqa
+}  // namespace Knodax::imgqa

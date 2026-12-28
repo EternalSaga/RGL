@@ -4,11 +4,11 @@ module;
 #include <cstring>     // std::memcmp（sh_band_gain 的逐位判据：float 的 == 会把 ±0 读成相等）
 #include <glm/glm.hpp>
 #include <filesystem>  // 临时 lua 落盘（AGENTS.md GMF 例外清单成员）
-#include <iterator>    // std::istreambuf_iterator（LogTailer 读日志增量；modules 下不靠传递 include——rgl-test-discipline §modules 环境坑同款）
+#include <iterator>    // std::istreambuf_iterator（LogTailer 读日志增量；modules 下不靠传递 include——kdx-test-discipline §modules 环境坑同款）
 
 // 五份配置 loader 的解析契约（批 12.1 · B1；批 N6a 加 shadow_config）——被测对象 =
 // scene_config / camera_config / runtime_config / diagnostics / shadow_config
-// （rlcore/rlbase 成员，Lua 沙箱 + 缺省回落）。
+// （kdxcore/kdxbase 成员，Lua 沙箱 + 缺省回落）。
 //
 // ## 判据来源纪律
 //
@@ -20,10 +20,10 @@ module;
 // ## 临时文件策略
 //
 // loader 只吃文件路径（dofile），测试用 temp_directory_path 落最小 lua、RAII 删除。
-// 不依赖 CWD（rgl 主程序要求 CWD=build/rgl/，测试不继承该约束）。
+// 不依赖 CWD（kdx 主程序要求 CWD=build/kdx/，测试不继承该约束）。
 export module test_scene_config;
 
-import rlstd;
+import kdxstd;
 import test_support;
 import scene_config;
 import camera_config;
@@ -33,13 +33,13 @@ import scene_context;  // 骨骼动画 B1b：SceneAnimation 默认值（门默�
 import diagnostics;
 import shadow_config;
 import vkerror;
-import rllogger;  // LogTailer 逼出 logger 构造（warn 阳性锚点的观测通道，见类注释）
+import kdxlogger;  // LogTailer 逼出 logger 构造（warn 阳性锚点的观测通道，见类注释）
 import procedural_preset_data;  // procPresets()（白名单拼写绊线的另一侧：刀 4b-0 起权威拼写在**数据档**，见那条用例）
 import physics_types;           // entities[].physics 的枚举值（PhysicsMotion / PhysicsShapeKind）
 import gltf_material;           // P2b：isTransparentMaterial（透明段判据本体）
 import render_mode;             // RenderMode（数值渲染模式通道）
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 using testing::expectNear;
@@ -48,7 +48,7 @@ using testing::expectNear;
 class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
-	: path_(std::filesystem::temp_directory_path() / ("rgl_cfg_" + std::string(tag) + ".lua")) {
+	: path_(std::filesystem::temp_directory_path() / ("kdx_cfg_" + std::string(tag) + ".lua")) {
 		std::ofstream out(path_);
 		out << body;
 	}
@@ -82,7 +82,7 @@ void expectVec(const glm::dvec3& got, const glm::vec3& want, double absTol = 1e-
 }
 
 /**
- * 日志增量锚点（债-11 阳性锚点的观测通道）：RLLogger 是进程单例劫持不了
+ * 日志增量锚点（债-11 阳性锚点的观测通道）：KDXLogger 是进程单例劫持不了
  *（tests/test_mdi_shadow_emit 同结论），但它的 file sink **逐条 flush**
  *（flush_on(warn)）且路径 = configs/log_level.json 的 log_file——本文件的 loader
  * 未知键 lint 早已依赖「CWD = 仓库根能读到 configs/log_level.json」这一事实
@@ -95,7 +95,7 @@ void expectVec(const glm::dvec3& got, const glm::vec3& want, double absTol = 1e-
 class LogTailer {
   public:
 	LogTailer() {
-		RLLogger::getInstance();  // 逼出构造（含 truncate），顺序必须早于 file_size
+		KDXLogger::getInstance();  // 逼出构造（含 truncate），顺序必须早于 file_size
 		std::error_code ec;
 		offset_ = std::filesystem::file_size(path(), ec);
 		if (ec)
@@ -147,7 +147,7 @@ bool hasUnknownKeyWarn(const std::string& delta, std::string_view prefix, std::s
 
 TEST_CASE("scene_config：缺文件回落默认（warn 不报错）——默认 = 3 管线 + 空 deferred 风格表 + 1 透明风格 + **空 pattern 表** + 空 entities") {
 	// 缺文件路径：temp 目录下不存在的名
-	std::string missing = (std::filesystem::temp_directory_path() / "rgl_cfg_no_such_scene.lua").string();
+	std::string missing = (std::filesystem::temp_directory_path() / "kdx_cfg_no_such_scene.lua").string();
 	auto r = loadSceneConfig(missing);
 	REQUIRE(r.has_value());
 	// 默认画像（defaultSceneConfig，scene_config_impl.cppm）。内建 cube 规格随 cube 子系统删除，
@@ -452,7 +452,7 @@ return {
 	expectVec(r->entities[1].position, glm::vec3{1.0f, 2.0f, 3.0f});
 	// **rotation 是度**：loader 契约 = 原样透传（不转弧度）。若哪天 loader 里"顺手"
 	// 转了弧度，这里 10 vs 0.1745 立刻红。应用序 X→Y→Z 的组装在 main_scene.cppm:265-267
-	// （非 rlcore，装配层职责），loader 层可测的就是"度不被动"。
+	// （非 kdxcore，装配层职责），loader 层可测的就是"度不被动"。
 	expectNear(r->entities[1].rotation.x, 10.0, 0.0, 1e-5);
 	expectNear(r->entities[1].rotation.y, 20.0, 0.0, 1e-5);
 	expectNear(r->entities[1].rotation.z, 30.0, 0.0, 1e-5);
@@ -629,7 +629,7 @@ return { play = { script = "data/x.lua", hero_asset = -3 } }
 TEST_CASE("scene_config：entities 白名单 ⊥ 预设清单（proc_* 的拼写绊线，RTGI 批 2 / 刀 4b-0 改数据驱动）") {
 	// 🔴 **绊线**（写法先例 = `tests/test_aa_target.cppm` 的杆表绊线）：type 白名单本体在
 	// `scene_config_entity.cppm::kEntityTypes`（字面量），而 proc_* 各型的**权威拼写**住在
-	// **数据档** `rgl/data/presets/procedural_presets.lua`（刀 4b-0 起从 C++ 常量搬进档，装载 =
+	// **数据档** `kdx/data/presets/procedural_presets.lua`（刀 4b-0 起从 C++ 常量搬进档，装载 =
 	// `procedural_preset_data`）。两处各写一份是有意的
 	// （配置模块不该为了一个字符串去 import 资产模块，那会把 gltf_loader 拖进解析器的编译前置），
 	// 于是"改一处没改另一处"必须有人红。它的失效形态本来完全静默：scene.lua 里写了 proc_box、
@@ -637,12 +637,12 @@ TEST_CASE("scene_config：entities 白名单 ⊥ 预设清单（proc_* 的拼写
 	// 🔴 刀 4b-0 把这条改成**遍历加载表**：期望值取**实际加载进来的 type**（不是 C++ 常量、
 	// 也不是手抄字符串）⟹ 数据档新增一枚 proc_* 而白名单忘了登记，这里**自动**红，
 	// 不再依赖"人记得给第五枚加一条断言"（原形态的缺口就写在旧注释那句"这四条要跟着加"里）。
-	// 内置档寻址：测试 CWD 不是 build/rgl/，必须先把源树绝对路径送进装载器
+	// 内置档寻址：测试 CWD 不是 build/kdx/，必须先把源树绝对路径送进装载器
 	//（幂等；每个用到内置档的用例第一行都要调，否则单跑本用例会报"数据档打不开"）。
-#ifdef RGL_PROCEDURAL_PRESET_DATA
-	setProceduralPresetDataPathForTest(RGL_PROCEDURAL_PRESET_DATA);
+#ifdef KDX_PROCEDURAL_PRESET_DATA
+	setProceduralPresetDataPathForTest(KDX_PROCEDURAL_PRESET_DATA);
 #else
-	FAIL("RGL_PROCEDURAL_PRESET_DATA 编译期宏没传（应由 tests/CMakeLists.txt 指向源树 rgl/data/）");
+	FAIL("KDX_PROCEDURAL_PRESET_DATA 编译期宏没传（应由 tests/CMakeLists.txt 指向源树 kdx/data/）");
 #endif
 	const auto& presets = procPresets().presets;
 	REQUIRE(presets.size() >= 4u);  // 前提守卫：对空表的循环恒真 = 假绿
@@ -1285,7 +1285,7 @@ TEST_CASE("camera_config：mode 非法串报错；未知顶层键忽略不崩；
 		expectNear(r->camera.fov, 30.0 * 3.14159265358979323846e0 / 180.0, 1e-6, 1e-6);
 	}
 	{
-		std::string missing = (std::filesystem::temp_directory_path() / "rgl_cfg_no_such_cam.lua").string();
+		std::string missing = (std::filesystem::temp_directory_path() / "kdx_cfg_no_such_cam.lua").string();
 		auto r = loadCameraConfig(missing);
 		REQUIRE(r.has_value());  // 缺文件 = 默认 + warn（不报错）
 		expectNear(r->camera.fov, 45.0 * 3.14159265358979323846e0 / 180.0, 1e-6, 1e-6);
@@ -1309,7 +1309,7 @@ TEST_CASE("runtime_config：空表全默认（交互窗 800×600、presentMode=i
 	CHECK(r->presentMode == PresentModePref::immediate);
 	expectNear(r->uiFontSize, 18.0, 0.0, 0.0);
 	// 缺文件同样回落（不报错）
-	std::string missing = (std::filesystem::temp_directory_path() / "rgl_cfg_no_such_rt.lua").string();
+	std::string missing = (std::filesystem::temp_directory_path() / "kdx_cfg_no_such_rt.lua").string();
 	CHECK(loadRuntimeConfig(missing).has_value());
 }
 
@@ -1837,7 +1837,7 @@ TEST_CASE("runtime_config：rtgi.denoise 十二枚（默认 = 搬走之前 shade
 			// 只认**非注释行**行首的 `child =`：本仓注释里满是键名与**旧值**，
 			// 数注释行会把"那行被注释掉了"读成"键在场"（`luaValue` 的同一条教训）。
 			// 逐行扫描自己写（不引 <sstream>）：本文件的 GMF 里没有它，而为一条测试判据
-			// 加 STL 头 = 往 AGENTS 那条"缺名去补 rlstd"的纪律里插例外。
+			// 加 STL 头 = 往 AGENTS 那条"缺名去补 kdxstd"的纪律里插例外。
 			bool present = false;
 			for (size_t at = 0; at < text.size() && !present;) {
 				size_t eol = text.find('\n', at);
@@ -2972,7 +2972,7 @@ TEST_CASE("diagnostics：空表 = 全默认（N6b 起无阴影字段；texelCana
 	// DiagnosticsConfig 删除——交付形态的真相搬到 ShadowConfig（其默认值由下方
 	// shadow_config 那组用例钉），这里只余「diagnostics 侧不再有阴影字段」的事实。
 	// 缺文件同样全默认 + warn（不报错）
-	std::string missing = (std::filesystem::temp_directory_path() / "rgl_cfg_no_such_diag.lua").string();
+	std::string missing = (std::filesystem::temp_directory_path() / "kdx_cfg_no_such_diag.lua").string();
 	auto m = loadDiagnosticsConfig(missing);
 	REQUIRE(m.has_value());
 	CHECK(m->texelCanary == ~uint64_t{0});
@@ -3401,7 +3401,7 @@ TEST_CASE("shadow_config：未知 mode fail-fast 且错误列出全部合法值�
 
 TEST_CASE("shadow_config：缺文件回落交付默认（warn 不报错，与 diagnostics 同口径）") {
 	std::string missing =
-		(std::filesystem::temp_directory_path() / "rgl_cfg_no_such_shadow.lua").string();
+		(std::filesystem::temp_directory_path() / "kdx_cfg_no_such_shadow.lua").string();
 	auto m = loadShadowConfig(missing);
 	REQUIRE(m.has_value());
 	CHECK(m->mode == ShadowConfig{}.mode);
@@ -3521,7 +3521,7 @@ TEST_CASE("shadow_config：csm.slope_bias（斜率深度偏置）——出厂 16
 		//   ② 「clamp 下界 −1 → 0」——夹到 0 与回落默认 0 同值，结果分不出来。
 		//   别把它们"顺手补回来"当成覆盖率：那种断言红了也不指向任何缺陷。
 		//   门关（本键 = 0）的真实证据在**消费点**（`test_state_kit` 断言 `depthBiasEnable ==
-		//   false`）与截图逐位对拍（skill rgl-verify 的门关口径），不在解析器里。
+		//   false`）与截图逐位对拍（skill kdx-verify 的门关口径），不在解析器里。
 		CHECK(load("return { csm = { slope_bias = -1 } }\n").has_value());  // 越界不被拒（只夹）
 	}
 	{  // 反向用例（clamp 上界；下界见上方说明——默认 0 下不可判，已删）：
@@ -4096,7 +4096,7 @@ TEST_CASE("债-11 camera 覆盖率护栏：读过的键集合 == 键表键集合
 }
 
 TEST_CASE("债-11 scene 未知键阳性锚点：拼错的键**真的打出 warn**（日志增量捕获）；正确键不误报") {
-	// 阳性锚点（rgl-test-discipline）：如果 lint 接线从未生效，本用例绿吗？——不：
+	// 阳性锚点（kdx-test-discipline）：如果 lint 接线从未生效，本用例绿吗？——不：
 	// delta 里不会出现 warn 行 → 红。变异红线：lintUnknownSceneKeys 函数体删空 /
 	// loadSceneConfig 里的调用删掉 → 前两条 CHECK 红。
 	LogTailer log;
@@ -4419,7 +4419,7 @@ TEST_CASE("债-129 开放 map 不钻（前缀条件的判据本体）：scene de
 
 TEST_CASE("material wiring 刀2：scene.lua 同目录有接线档则覆盖四段；无则不碰（qa/测试回落默认）") {
 	namespace fs = std::filesystem;
-	const fs::path dir = fs::temp_directory_path() / "rgl_wiring_overlay_cfg";
+	const fs::path dir = fs::temp_directory_path() / "kdx_wiring_overlay_cfg";
 	fs::create_directories(dir);
 	const fs::path scenePath = dir / "scene.lua";
 	const fs::path wiringPath = dir / "material_wiring.lua";
@@ -4510,4 +4510,4 @@ TEST_CASE("S3d shadowFormPlan(cfg, mode) 覆盖 cfg.mode；active 回落/覆盖/
 	setShadowConfig(ShadowConfig{});  // 收尾恢复出厂形态，免得串到别的用例
 }
 
-}  // namespace RGL
+}  // namespace Knodax

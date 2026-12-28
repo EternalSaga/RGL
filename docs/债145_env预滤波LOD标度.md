@@ -18,7 +18,7 @@
 
 ## 2. 判据设计（三条硬约束逐条对齐）
 
-约束来自 `docs/rtgi_plan.md` §5 与 skill `rgl-test-discipline`：**有界、不需要基线图像、对 LOD
+约束来自 `docs/rtgi_plan.md` §5 与 skill `kdx-test-discipline`：**有界、不需要基线图像、对 LOD
 标度单调**，且期望值的**出处必须独立于被测码**（债-138 那轮"CPU 同口径验证"正是栽在抄了一遍
 shader 的式子、两侧常数不一致结构上验不出）。
 
@@ -64,7 +64,7 @@ shader 的式子、两侧常数不一致结构上验不出）。
 
 1. **模型自检（纯 CPU，`just test` 就跑，不要设备）**：叶形归一 `∫D·cosθ·dω = 1`、分母期望
    闭式 vs 换变量数值积分、以及**容差表双向夹**（§3.4）。判据 ⓪ 的口径 = skill
-   `rgl-test-discipline`：一条对历史 bug 结构上不敏感的判据是摆设，当场红。
+   `kdx-test-discipline`：一条对历史 bug 结构上不敏感的判据是摆设，当场红。
 2. **J1 与 J2 互为对照**：J1 不含任何 LOD 常数 ⟹ 关于 LOD 的误解**藏不进** J1；J2 含 LOD 定义
    ⟹ 它红了而 J1 没红，指向的是足迹建模而不是预滤波本身。
 3. **方向约定自证**：源图 level 0 直接回读，断言太阳峰值落在生成器声明的方向上
@@ -161,7 +161,7 @@ level 6 的模型补上（那里 1.83 级的效应是 19.6%，比 level 4 强 4 
 顺带把「删掉逐样本 LOD 不可见」这条从 level 1..6 扩到 **1..L-3**（= 除顶部两级外全部），实测
 level 7/8 的核心比值也是 **1.0000** ⟹ 单向性不是低档位的特例，是**全链性质**。这条断言同时修掉
 一个自己埋的坑：第一版它遍历的是**远尾** γ，而 level 6 以上远尾是**空集** ⟹ 循环一次不跑、返回
-初值、断言恒真（skill `rgl-test-discipline`「对空集合的断言要加前提守卫」点名的正是这个）。
+初值、断言恒真（skill `kdx-test-discipline`「对空集合的断言要加前提守卫」点名的正是这个）。
 
 ### 3.4 三档分档本身是被测对象（防"分档"退化成"挑好看的数字"）
 
@@ -227,7 +227,7 @@ level 7/8 的核心比值也是 **1.0000** ⟹ 单向性不是低档位的特例
 - **BLAS 输入可以直吃现有 GPU 顶点 buffer**：glTF 加载期已去索引展开成无索引三角形列表
   （`gltf_loader_impl.cppm:447-455`），顶点是**交错 48B**（`ModelVertex`：position@0 /
   normal@12 / uv@24 / tangent@32；⚠ `gltf_loader.cppm:18` 与 `model.mesh.slang:14` 注释仍写
-  "packed 32B"，**已过期**，硬事实 = `rgl/generated/model_types_generated.cppm:17-20` 的
+  "packed 32B"，**已过期**，硬事实 = `kdx/generated/model_types_generated.cppm:17-20` 的
   `static_assert(sizeof == 48)`）。⟹ `VkAccelerationStructureTrianglesKHR` 可用
   `pTriangleData = 顶点 buffer 设备地址`、`stride = 48`、`vertexFormat = R32G32B32_SFLOAT`、
   `pIndexData = nullptr`（`VK_INDEX_TYPE_NONE_KHR`）、`triangleCount = vertices/3`。

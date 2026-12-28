@@ -33,7 +33,7 @@ module;
  * 10. Lua 词表漏 accelerationStructure / asRead / asBuildWrite 任一条 → 组 5 红。
  */
 #include <doctest/doctest.h>
-#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import rlstd 带进来
+#include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import kdxstd 带进来
 #include <fstream>
 #include <filesystem>
 #include <string>
@@ -41,20 +41,20 @@ module;
 
 export module test_attachment_as;
 
-import rlstd;
-import rlvk;
+import kdxstd;
+import kdxvk;
 import render_graph;
 import render_graph_config;  // loadRenderGraphConfig（Lua 词表那组的入口）
 import vkerror;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 临时 lua 配置（构造写盘、析构删除；形态照 test_attachment_buffer）。 */
 class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
-	: path_(std::filesystem::temp_directory_path() / ("rgl_ascfg_" + std::string(tag) + ".lua")) {
+	: path_(std::filesystem::temp_directory_path() / ("kdx_ascfg_" + std::string(tag) + ".lua")) {
 		std::ofstream out(path_);
 		out << body;
 	}
@@ -152,7 +152,7 @@ TEST_CASE("kind=accelerationStructure 未注册名即拒；消息点名注册表
 		== "render graph: accelerationStructure attachment 'rtmpAsTypoName' is not registered in "
 		   "the C++ AS registry (register it with registerAccelerationStructure before compiling "
 		   "the graph; RtAssembly owns the handle/device address/backing, the graph only declares "
-		   "and validates the name — see rgl/render_graph_buffers.cppm)");
+		   "and validates the name — see kdx/render_graph_buffers.cppm)");
 
 	// 阳性锚点（变异 1 的反向配对）：登记之后同一张图必须编得过。
 	const auto name = registerAs("rtmpAsTypoName");
@@ -371,4 +371,4 @@ TEST_CASE("Lua 词表：kind 认 accelerationStructure、usage 认 asRead/asBuil
 	CHECK(ru.error().message.find("asWrite") != std::string::npos);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

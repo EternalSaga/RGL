@@ -112,7 +112,7 @@ P2b 起以 `VK_RAY_FLAG_FORCE_NO_OPAQUE = 0x2` 走 non-opaque candidate 循环�
   （第一版曾错用 `Load`，把门关臂点光杀掉，p50 反而是 80.4；已修，见 §3。）
 - `just gates` 五道（build → test → tools-check → checks --strict → rtgi-gate-on 门开冒烟）**全绿**；
   `just doc-check` **0 警告**（3407 声明）。
-- 截图落盘：`build/rgl/screenshots/point_shadow_{ext,ext2,int,int_off,int_fix,int_off_fix}.png`；
+- 截图落盘：`build/kdx/screenshots/point_shadow_{ext,ext2,int,int_off,int_fix,int_off_fix}.png`；
   JSON：`/tmp/opencode/ps_ssim_fix.json` / `ps_diff_fix.json`（复核时按同名命令重跑）。
 
 ## 7. 运行期容量验收读数（P2-I I1，2026-12-19）
@@ -135,7 +135,7 @@ P2b 起以 `VK_RAY_FLAG_FORCE_NO_OPAQUE = 0x2` 走 non-opaque candidate 循环�
     7.86 / 14.74 / 17.30 / 22.23%，其中 99.71–99.88% 变暗（on 更暗，min Δ −0.693…−0.741）；
     尾灯臂（仅留第 5..8 / 9..16 / 17..32 盏亮）shadow on vs off 差分
     11.36 / 15.39 / 20.29%，其中 99.72–99.87% 变暗 → 超出旧槽 1..3 与 4 通道的灯确实有可见度投影。
-  - 截图：`build/rgl/screenshots/p2i_v{3,8,16,32}.png`、`p2i_v{3,8,16,32}_sh_off.png`、
+  - 截图：`build/kdx/screenshots/p2i_v{3,8,16,32}.png`、`p2i_v{3,8,16,32}_sh_off.png`、
     `p2i_v{8,16,32}_off{1..N}.png`、`p2i_v{8,16,32}_tail_sh_{on,off}.png`、
     `p2i_cap_v32_di.png`（构建产物不入库）；目检多灯夜景无破面/黑块，多灯亮池随灯数递增，
     sh_off 臂建筑阴影/遮挡消失、泛光变平（符合阴影压暗方向）。

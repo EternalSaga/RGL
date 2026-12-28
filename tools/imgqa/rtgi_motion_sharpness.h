@@ -1,5 +1,5 @@
-#ifndef RGL_IMGQA_RTGI_MOTION_SHARPNESS_H
-#define RGL_IMGQA_RTGI_MOTION_SHARPNESS_H
+#ifndef KDX_IMGQA_RTGI_MOTION_SHARPNESS_H
+#define KDX_IMGQA_RTGI_MOTION_SHARPNESS_H
 // rtgi_motion_sharpness.h —— `imgqa rtgi-motion` 的**边宽列**（10–90% 上升宽度）：
 // 采样窗口口径 + 逐帧剖面度量 + 两臂配对。无引擎、无 IO、不打印（打印在
 // `rtgi_motion_sharpness.cpp`，入口声明在 `rtgi_motion.h`）。
@@ -19,11 +19,11 @@
 // 🔴 **两列必须并排读**：单独看任何一列都能骗人（只看尖峰 → 糊；只看边宽 → 利但闪）。
 //
 // ## 数据源 = 8-bit PNG 字节域（不是线性 raw）——为什么这轮只能退到这条
-// 理想答案是线性域 raw：`/readback` 那条通路（`rgl/frame/debug_rpc_readback.cppm` +
+// 理想答案是线性域 raw：`/readback` 那条通路（`kdx/frame/debug_rpc_readback.cppm` +
 // `FrameCapturer` 的 raw 槽）确实认 `rgba16_sfloat`，float 域没有削顶、没有 tonemap。但两件事
 // 把它挡在本轮之外：
 //  ① **名单是引擎侧常量**：`/readback` 只回读 `kRawReadbackCandidates`
-//     （`rgl/base/raw_image.cppm`：ao / gbuffer_position / gbuffer_normal），端点注释明写
+//     （`kdx/base/raw_image.cppm`：ao / gbuffer_position / gbuffer_normal），端点注释明写
 //     「只接受白名单里的 debug 附件名追加在末尾」（manifest 的**顺序**是 J1 判据）。
 //     `rtgi_diffuse_full` 不在名单里 ⟹ 要它就得改引擎。
 //  ② **raw 通路没有连拍**：`/readback` 一次请求 = 一帧结算，且与 `/shotburst` 抢同一个回读槽
@@ -53,7 +53,7 @@
 #include "edge_profile_metric.h"
 #include "rtgi_motion_metric.h"  // kRtgiMotionNaN（「无定义」的唯一记号，不开第二个）
 
-namespace RGL::imgqa {
+namespace Knodax::imgqa {
 
 /**
  * 边宽列的采样窗口（像素；在 1280×720 的采集面上标定）。
@@ -154,5 +154,5 @@ struct RtgiMotionSharpPair {
 /// 自己比自己，这条必须逐位相等）。空 = NaN。
 [[nodiscard]] double rtgiMotionSharpFrameP50(const RtgiMotionSharpFrame& f);
 
-}  // namespace RGL::imgqa
-#endif  // RGL_IMGQA_RTGI_MOTION_SHARPNESS_H
+}  // namespace Knodax::imgqa
+#endif  // KDX_IMGQA_RTGI_MOTION_SHARPNESS_H

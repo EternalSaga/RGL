@@ -7,7 +7,7 @@ module;
 #include <string>
 
 /**
- * test_restir_window —— 债-215 运动自适应窗的**纯函数层判据**（rgl/base/restir_window.cppm）
+ * test_restir_window —— 债-215 运动自适应窗的**纯函数层判据**（kdx/base/restir_window.cppm）
  *
  * 期望值出处（独立于被测实现）：
  *  - 投影口径用显式视角几何闭式：相机在 (0,0,d) 看原点，右向量 = +X，
@@ -24,10 +24,10 @@ module;
  */
 export module test_restir_window;
 
-import rlstd;
+import kdxstd;
 import restir_window;
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 constexpr float kW = 1400.0f;
@@ -56,7 +56,7 @@ glm::vec2 refPixel(const glm::vec3& world, float depth, float proj00) {
 }
 
 std::string readSource(const std::string& rel) {
-	const std::string root = std::string(RGL_MODULE_SRC_DIR) + "/..";
+	const std::string root = std::string(KDX_MODULE_SRC_DIR) + "/..";
 	std::ifstream in(root + "/" + rel);
 	std::stringstream ss;
 	ss << in.rdbuf();
@@ -148,9 +148,9 @@ TEST_CASE("退化输入：视深非正 / proj00 非正 ⟹ 0（不许 NaN 漏进
 }
 
 TEST_CASE("接线对账：位移只有一个生产点，节点体只读载体（单一真相源）") {
-	const std::string tick = readSource("rgl/frame/restir_window_tick.cppm");
-	const std::string impl = readSource("rgl/frame/rtgi_restir_impl.cppm");
-	const std::string ecs = readSource("rgl/frame/ecs_impl.cppm");
+	const std::string tick = readSource("kdx/frame/restir_window_tick.cppm");
+	const std::string impl = readSource("kdx/frame/rtgi_restir_impl.cppm");
+	const std::string ecs = readSource("kdx/frame/ecs_impl.cppm");
 	CHECK(tick.find("reprojectionDisplacementPx(curVP, prevVP") != std::string::npos);
 	CHECK(impl.find("reprojectionDisplacementPx") == std::string::npos);  // 渲染器不算位移
 	CHECK(impl.find("selectRestirHistoryWindow(restirWindowLive->reprojectionPx") != std::string::npos);
@@ -160,4 +160,4 @@ TEST_CASE("接线对账：位移只有一个生产点，节点体只读载体（
 	CHECK(impl.find(".historyWindow = historyWindow,") == std::string::npos);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

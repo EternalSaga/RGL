@@ -2,7 +2,7 @@ module;
 #include <doctest/doctest.h>
 #include <glm/glm.hpp>  // glm::dvec3（模块 GMF include 不传递给 importer）
 /**
- * test_runtime_scene —— 运行期场景状态机（rgl/base/runtime_scene.cppm）的**无设备判据**。
+ * test_runtime_scene —— 运行期场景状态机（kdx/base/runtime_scene.cppm）的**无设备判据**。
  *
  * ## 期望值出处（独立于被测实现）
  *
@@ -27,10 +27,10 @@ module;
  */
 export module test_runtime_scene;
 
-import rlstd;
+import kdxstd;
 import runtime_scene;  // RuntimeSceneState / SceneActivationIntent / SceneLoadRequest / SceneSpawnPoint
 
-namespace RGL {
+namespace Knodax {
 namespace {
 
 /** 读快照并逐字段断言（快照是唯一对外的状态面；不读私有量）。 */
@@ -304,4 +304,4 @@ TEST_CASE("runtime_scene：玩法激活车道 mailbox 单槽 latest-wins、自�
 	CHECK(unloaded->requestId() == 10u);
 }
 
-}  // namespace RGL
+}  // namespace Knodax

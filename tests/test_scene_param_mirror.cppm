@@ -8,13 +8,13 @@ module;
 #include <doctest/doctest.h>
 export module test_scene_param_mirror;
 
-import rlstd;
+import kdxstd;
 import render_graph_features;
 import scene_param_mirror;
 import scene_context;
 import runtime_config;
 
-namespace RGL {
+namespace Knodax {
 
 TEST_CASE("S5 镜像：目录全部 hot 参数有映射，非默认值逐字段读回") {
 	const auto catalog = builtinFeatureCatalog();
@@ -125,4 +125,4 @@ TEST_CASE("MaterialEpoch 生产者：water 值变化才 bump，非材质与同�
 	CHECK(epoch.value == 2u);
 }
 
-}  // namespace RGL
+}  // namespace Knodax
