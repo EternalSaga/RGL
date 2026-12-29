@@ -2,7 +2,7 @@
 #define KDX_IMGQA_RAWDIFF_H
 // rawdiff.h —— `imgqa rawdiff` 的**跨 TU 面**（类型 + 纯判据函数声明）。
 //
-// ## 这台判据防的是哪一个真实缺陷（债-199，docs/denoiser_replay_plan.md §8.10/§8.11）
+// ## 这台判据防的是哪一个真实缺陷（债-199，git:docs/denoiser_replay_plan.md §8.10/§8.11）
 //
 // 截图锚只比 8-bit PNG/SSIM：实测「raw 面 15 个半分辨率 texel × 1 个 fp16 ULP」而两张 PNG 锚
 // 照样逐位命中。同时同构建同落帧的 raw 面自己也会抖（0–187 格、≤3e-4，P4c/P5a 实测），

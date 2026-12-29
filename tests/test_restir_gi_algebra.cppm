@@ -2948,7 +2948,7 @@ TEST_CASE("restir gi shader 代数：op15 是保留空槽——旧沸腾判据�
 
 // ── op22：邻域 μ±γσ 裁剪（M2 2026-11-15，**真模块** `rtgi_denoise_shape.slang`）───────────────
 // 替掉的是 B 刀（2026-11-14）的邻域包围盒那组用例：`denoiseYccBox*` 整族已随 M2 删除
-// （`docs/denoiser_mechanism_spec.md` §1.3 判"界取自本帧空间邻域"是设计性错：每帧把历史钳进
+// （`docs/denoiser_mechanism_spec.md` §1 第 3 条 判"界取自本帧空间邻域"是设计性错：每帧把历史钳进
 // "邻居现在长什么样"的盒 ⟹ 邻居色度互相耦合 ⟹ 成片低频色块，而色块正是本链的主指标）。
 // 被测换成新算式 `denoiseChanStatsNew/Add/Clip`，**仍然是产品的真函数** —— `rtgi_denoise_temporal`
 // 那条 3×3 循环调的就是这三个，本 op 用同一份 ⟹ 探针红的地方就是产品错的地方。

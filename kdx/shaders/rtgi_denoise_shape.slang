@@ -405,7 +405,7 @@ float denoiseNormHitDist(float hitDist, float viewZ, float roughness, float mete
 // ## 这一节替换掉的是什么（写清楚免得第三个人再改回去）
 //
 // 2026-11-14 的 B 刀在这里放的是「本帧 5×5 邻域的 YCoCg 逐通道包围盒」，产品侧用它当历史的
-// 否决票。**`docs/denoiser_mechanism_spec.md` §1.3 判它是设计性错的**：界取自**当前帧**的邻域
+// 否决票。**`docs/denoiser_mechanism_spec.md` §1 第 3 条 判它是设计性错的**：界取自**当前帧**的邻域
 // ⟹ 每帧把历史钳进"邻居现在长什么样"的盒 ⟹ 邻居的色度互相耦合 ⟹ 成片低频色块（= 本链的主指标）。
 // 所以盒被整条删掉，替换成**同一件事的另一种界**：慢历史向**快历史**（一条短帽的时域累积，
 // 见 `rtgi_denoise_temporal` 文件头「M2」那节）的均值 ± γ×标准差 裁剪。界的来源从"本帧空间邻域"
@@ -429,7 +429,7 @@ float denoiseNormHitDist(float hitDist, float viewZ, float roughness, float mete
 // μ±γσ 是**逐通道**的区间，而区间只有在它想约束的那个量所在的色空间里才有意义：本尾要约束的是
 // "历史的亮度/色度偏离局部估计多少"，Y 与 Co/Cg 近似正交 ⟹ 在 YCoCg 里钳 Co 不动 Y。
 // 换成线性 RGB 逐通道钳会把亮度与色度搅在一起（一个亮邻居会同时把三个通道的区间一起撑开），
-// 那与 §1.3 判掉的"邻居色度互相耦合"是同一族病。转回来才交给 lerp ⟹ 混合仍发生在线性域。
+// 那与 §1 第 3 条 判掉的"邻居色度互相耦合"是同一族病。转回来才交给 lerp ⟹ 混合仍发生在线性域。
 
 /// 邻域逐通道一阶/二阶矩 + 计数（clamp-to-fast 的界原料；YCoCg 里累加）。
 struct DenoiseChanStats
@@ -454,7 +454,7 @@ DenoiseChanStats denoiseChanStatsNew()
 ///    删掉它探针不会红（A′ 那轮"σ=0 时干脆不钳"的结构性失明是同一课）。
 /// 🔴 产品侧的 valid = 快历史那一格**自己**的帧数 `A_f`（天空/无效格写 0 ⟹ 被排除）。**不**读
 ///    当前帧的 `guides0.w`：邻域取的是**上一帧屏幕系**里的格子，拿本帧的可见性去判上一帧的格子
-///    = 又开一条"用本帧给历史划界"的路，而那正是 §1.3 判死旧盒的地方。
+///    = 又开一条"用本帧给历史划界"的路，而那正是 §1 第 3 条 判死旧盒的地方。
 DenoiseChanStats denoiseChanStatsAdd(DenoiseChanStats stats, float3 valueYCoCg, float valid)
 {
     if (valid <= 0.5)

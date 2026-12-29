@@ -305,10 +305,10 @@ int main(int argc, char* argv[]) {
 			("flags", po::value<std::string>(&slangFlagsStr), "space-separated slang compiler flags for 'slang' (SLANG_FLAGS; boost 不吞 dash 参数故用单串 split)")
 			("include,I", po::value<std::vector<std::string>>(&includePaths), "slang search path(s) for 'slang' (repeatable; -I)")
 			("output-cppm", po::value<std::string>(&outputCppmPath), "second output of 'compute-access': the binding-name -> binding-number interface table (.cppm); requires --module-name")
-			// render 的 Lua 输入面（docs/rpc_单源_plan.md §3.2 扩展 1）：项目的 schema 一律是 Lua，
+			// render 的 Lua 输入面（docs/rpc_单源_plan.md §2）：项目的 schema 一律是 Lua，
 			// 而 render 原来只吃 JSON。--lua 与 --json 二选一，转换在 schema_loader 里做。
 			("lua", po::value<std::string>(&luaPath), "Lua source for 'render' (mutually exclusive with --json; the Lua table is converted to JSON first)")
-			// render 的第二份产物（§3.2 扩展 2）：Python 客户端没有标准库 Lua 解析器 ⟹ 同一次生成
+			// render 的第二份产物（§2）：Python 客户端没有标准库 Lua 解析器 ⟹ 同一次生成
 			// 顺手产一份 JSON。它是**生成物**，不是第二真相源。
 			("output-json", po::value<std::string>(&outputJsonPath), "second output of 'render': the input data serialized as JSON (for non-C++ consumers)")
 			;
@@ -447,9 +447,9 @@ int main(int argc, char* argv[]) {
 		// 🔴 两份产物**同源同次生成**是这条子命令的形状决定的，不要拆成两条管线：拆了就是给
 		// 将来留一对可能互不一致的口径（同一张 binding 表查两次，各自可能漏一枚 shader）。
 		// 曾配过一条 checks 基线规则，经复核不合格已撤（单源 + 评论文件 ≠ 双相对账，
-		// 判据 → docs/compute_调研.md §7.12）。别因为"没有消费者"就删它：产物是九枚 compute 的
+		// 判据 → git:docs/compute_调研.md §7.12）。别因为"没有消费者"就删它：产物是九枚 compute 的
 		// binding 表第一次成为已提交的机器可读事实，新鲜度由 reflection_manifest 的 SHA1 守卫守。
-		// 立论 → docs/compute_调研.md §7.10/§7.11：图外 compute 的同步对账要回答「这个 dispatch
+		// 立论 → git:docs/compute_调研.md §7.10/§7.11：图外 compute 的同步对账要回答「这个 dispatch
 		// 会写哪些资源」，而人工申报的申报者与被判者是同一个人 ⟹ 需要一条独立机器来源。
 		if (command == "compute-access") {
 #ifdef KDX_TOOLS_WITH_SLANG
@@ -618,7 +618,7 @@ int main(int argc, char* argv[]) {
 
 		// compute-push 子命令：从 compute shader 反射 push constant 的 C++ struct（产 .cppm）。
 		//
-		// 🔴 **本管线没有 schema，也不该有**（docs/compute_调研.md §7.12 定案：双相对账成立的
+		// 🔴 **本管线没有 schema，也不该有**（git:docs/compute_调研.md §7.12 定案：双相对账成立的
 		// 前提 = 两个来源各自携带对方推不出的信息）。图形侧 6 份 *_schema.lua 配得上存在，是因为
 		// 它带 heapSlotOffset（运行期堆槽 = reservedSlots() + offset，C++ 侧分配策略，shader 里
 		// 根本没有）；而 compute push 的 schema 只能写 stride/offset/字段名——**全部是从 shader
@@ -857,7 +857,7 @@ int main(int argc, char* argv[]) {
 			}
 			out << cppm;
 			logger->info("[OK] Rendered {}", outputPath);
-			// 第二份产物：同一份输入数据序列化成 JSON（docs/rpc_单源_plan.md §3.2 扩展 2）。
+			// 第二份产物：同一份输入数据序列化成 JSON（docs/rpc_单源_plan.md §2）。
 			// 与 .cppm **同一次生成** ⟹ 结构上不可能互不一致（不一致只可能是有人手改其中一份，
 			// 那由 rules_rpc 面 1 逐条对账兜）。dump(2) 的键序 = 字典序（nlohmann 的 map 后端），
 			// 每次生成逐字节相同 ⟹ 进 SHA1 护栏不会自己制造噪声。

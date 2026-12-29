@@ -24,6 +24,7 @@ from config import (ALLOWED_CPP, AGENTS_DOC_INDEX_SECTION, AGENTS_FILE,
                     DOC_POINTER_BASELINE_FILE, DOC_POINTER_EXAMPLE_FILES,
                     DOC_POINTER_IMGQA_CLI_TABLE, DOC_POINTER_JUSTFILE,
                     DOC_POINTER_MOVED_KEY,
+                    DOC_POINTER_SECTION_KEY,
                     DOC_POINTER_TMP_KEY,
                     DOC_POINTER_PATH_EXTS, DOC_POINTER_PATH_ROOTS,
                     DOC_POINTER_REF_ROOTS, DOC_POINTER_UPDATE_CMD,
@@ -903,7 +904,7 @@ def doc_pointer_checks() -> list[Warning]:
     调试时间线文档那类 MOVE：一份文档被 70+ 处引用（docs 与代码注释各占一半），删完文件
     留下满仓悬空指针 = 后来者按指针找不到东西，比从没有过指针更贵（会怀疑是自己没找到）。
 
-    四条判定（均 error 级）：
+    判定 ①–④（均 error 级）：
     1. **悬空**：`<项目目录>/**.md` 磁盘上不存在。含通配（`*`）或 `~` 的写法跳过——
        那是模式不是路径（`docs/*_已删除.md`）；`git:` 前缀 = 原文只在 git 历史里，跳过
        （归档目录已整体删除，统一形态 `git:docs/archive/…`）。
@@ -920,7 +921,7 @@ def doc_pointer_checks() -> list[Warning]:
     🔴 基线不可用 / 扫描面为空 / 真相源解析出 0 条 ⟹ 一律 error 声明「本次未做任何对账」，
     绝不把"零警告"读成"指针都有效"（同 `rules_layers` / `rules_reflection` 的纪律）。
 
-    另两条独立判定（各自棘轮段，均 error 级）：
+    判定 ⑤–⑦（各自棘轮段，均 error 级）：
 
     5. **目录搬迁口径**（`moved` 段）：指针写的是搬家前的目录、基名唯一命中——存在性判据
        刻意容忍搬迁，但读的人看不出它旧了；新写一条旧口径即红。
@@ -932,6 +933,11 @@ def doc_pointer_checks() -> list[Warning]:
        **给出路（不是只说"不许写"）**：要当证据的东西要么**进仓库**（小文本 / 读数表，
        直接写进任务文档或台账），要么落 `~/program/kdx-artifacts/<日期>_<主题>/` 并在
        文档里写**相对主题名**而不是绝对路径（绝对路径绑的是这台机器）。
+
+    7. **文档小节号**（`sections` 段，2026-12-29 立）：`docs/x.md §3.2` 里的 3.2 必须是那份
+       文档**现存的编号标题**。①③ 只判路径存在性，压缩/重排文档会改小节号 ⟹「指针不悬空
+       但翻空」——读的人按 §3.2 找不到，只会怀疑自己没找到。`git:` 前缀 = 指旧版本，跳过；
+       `§576 行`是行号惯用法，跳过；目标文档不存在归 ①，不在这里重复报。存量只准降。
 
     扫描面/排除面见 `config.DOC_POINTER_*`（tools/checks/ 自身不扫：规则必然写出被禁名）。
     """
@@ -955,6 +961,7 @@ def doc_pointer_checks() -> list[Warning]:
                     f"悬空文档指针 {path} 磁盘上不存在——先补目的地再修指针"
                     "（见 skill kdx-doc-placement）", "error"))
     warnings.extend(_backtick_pointer_checks(files))
+    warnings.extend(_section_pointer_checks(files))
     return warnings
 
 
@@ -988,13 +995,24 @@ SCAN_BACKTICK: dict[str, int] = {}
 LAST_BACKTICK_COUNTS: dict[str, int] = {}
 LAST_MOVED_COUNTS: dict[str, int] = {}
 LAST_TMP_COUNTS: dict[str, int] = {}
+LAST_SECTION_COUNTS: dict[str, int] = {}
+# 判定 ⑦（小节号）的覆盖面读数（同 SCAN_BACKTICK：跑没跑过必须可区分）
+SCAN_SECTION: dict[str, int] = {}
 
 
 def doc_pointer_readout() -> str:
     """最近一次反引号指针对账的覆盖面读数；没跑过 = 空串（调用方据此判规则有没有跑）。"""
-    if not SCAN_BACKTICK:
-        return ""
-    return " / ".join(f"{k} {v}" for k, v in SCAN_BACKTICK.items())
+    parts: list[str] = []
+    if SCAN_BACKTICK:
+        parts.append(" / ".join(f"{k} {v}" for k, v in SCAN_BACKTICK.items()))
+    if SCAN_SECTION:
+        parts.append(" / ".join(f"{k} {v}" for k, v in SCAN_SECTION.items()))
+    return "；".join(parts)
+
+
+def doc_section_counts() -> dict[str, int]:
+    """最近一次「文档小节号」判定的逐文件条数（收账命令的输入；未跑过 = 空表）。"""
+    return dict(LAST_SECTION_COUNTS)
 
 
 def doc_pointer_counts() -> dict[str, int]:
@@ -1225,24 +1243,33 @@ def load_doc_pointer_tmp_baseline() -> tuple[dict[str, int], str | None]:
     return _load_doc_pointer_section(DOC_POINTER_TMP_KEY)
 
 
+def load_doc_pointer_section_baseline() -> tuple[dict[str, int], str | None]:
+    """读「文档小节号」棘轮段（同一基线文件的 `sections`）。缺失 = 未登记，不是零。"""
+    return _load_doc_pointer_section(DOC_POINTER_SECTION_KEY)
+
+
 def write_doc_pointer_baseline(counts: dict[str, int],
                                moved: dict[str, int] | None = None,
-                               tmp: dict[str, int] | None = None) -> str:
+                               tmp: dict[str, int] | None = None,
+                               sections: dict[str, int] | None = None) -> str:
     """按当前条数重写棘轮基线（收账）；返回写入路径。
 
-    三档都写：`files`（悬空/命令名）、`moved`（目录搬迁口径）、`tmp`（/tmp 口径，债-176）。
-    少写一档 = 收账只降一档，下一次又会喊"可下调"（或那一档整段被判「未登记」）。
+    四档都写：`files`（悬空/命令名）、`moved`（目录搬迁口径）、`tmp`（/tmp 口径，债-176）、
+    `sections`（文档小节号，判定 ⑦）。少写一档 = 收账只降一档，下一次又会喊"可下调"
+    （或那一档整段被判「未登记」）。
     """
     files = {k: int(v) for k, v in sorted(counts.items())}
     moved_files = {k: int(v) for k, v in sorted((moved or {}).items()) if v > 0}
     tmp_files = {k: int(v) for k, v in sorted((tmp or {}).items()) if v > 0}
+    section_files = {k: int(v) for k, v in sorted((sections or {}).items()) if v > 0}
     path = Path(ROOT) / DOC_POINTER_BASELINE_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(
         {"_comment": DOC_POINTER_BASELINE_COMMENT,
          "total": sum(files.values()), "files": files,
          DOC_POINTER_MOVED_KEY: moved_files,
-         DOC_POINTER_TMP_KEY: tmp_files},
+         DOC_POINTER_TMP_KEY: tmp_files,
+         DOC_POINTER_SECTION_KEY: section_files},
         ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return DOC_POINTER_BASELINE_FILE
 
@@ -1502,6 +1529,163 @@ def _backtick_pointer_checks(files: list[str]) -> list[Warning]:
                 f"/tmp 口径可下调 {cur} < {base}——用 `{DOC_POINTER_UPDATE_CMD}` 收账"))
     return warnings
 
+
+
+# ─── 判定 ⑦：文档小节号（`docs/x.md §3.2`）────────────────────────────────────
+# 动机（2026-12-29）：压缩/重排文档会改小节号，而 ①③ 只判路径存在性 ⟹ 指针"不悬空但翻空"。
+# 实测一轮压缩就留下 16 处（rpc §3.1/§3.2、evssm §3.1、compute §7.10–§7.15、denoiser §8.10…），
+# 判据必须机器化才挡得住下一轮。
+_DOC_SECTION_REF_RX = re.compile(
+    r"(?<![\w/.-])(git:)?(docs/[0-9A-Za-z_\u4e00-\u9fff./\-]+?\.md)`?"
+    r"\s*(§\s*\d+(?:\.\d+)*(?:\s*/\s*§\s*\d+(?:\.\d+)*)*)")
+_SECTION_NUM_RX = re.compile(r"\d+(?:\.\d+)*")
+# `§576 行附近` = **行号**惯用法（本仓真实存在，别当小节号），行号不是本节判据的事。
+_SECTION_LINE_SUFFIX_RX = re.compile(r"\s*行")
+# 编号标题：`## 3.` / `### 3.2` / `## §1 结论`；中文大号 `## 十四、` 单独一支（本仓有一份
+# 用中文序号的调研文档，而引用侧写的是 `§14`——不认它就会把有效指针判红）。
+_SECTION_HEAD_RX = re.compile(r"^#{2,4}\s+§?\s*(\d+(?:\.\d+)*)\.?\s")
+_SECTION_HEAD_CN_RX = re.compile(r"^#{2,4}\s*([一二三四五六七八九十]{1,3})、")
+_CN_DIGIT = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5,
+             "六": 6, "七": 7, "八": 8, "九": 9}
+_SECTION_INDEX: dict[str, frozenset[str]] = {}
+# 判据自检锚点：(样例, 期望目标文档 或 None, 期望号列表 或 None)
+_SECTION_REF_ANCHORS: tuple[tuple[str, str | None, list[str] | None], ...] = (
+    ("读数 → `docs/rtgi_plan.md` §3.4/§3.5 两处", "docs/rtgi_plan.md", ["3.4", "3.5"]),
+    ("git:docs/x.md §3 只在该版本", None, None),           # 历史口径不判
+    ("docs/rtgi_plan.md §576 行附近", None, None),         # 行号惯用法不判
+    ("§3.2 单独出现（无文档路径）", None, None),           # 裸节号不归本条
+)
+
+
+def _cn_section_number(tok: str) -> int | None:
+    """中文序号 → 整数（`一`…`九十九`；本仓只用到 `十四`，但别写成特例）。"""
+    if not tok:
+        return None
+    if tok == "十":
+        return 10
+    if "十" in tok:
+        head, _, tail = tok.partition("十")
+        tens = _CN_DIGIT.get(head, None) if head else 1
+        ones = _CN_DIGIT.get(tail, None) if tail else 0
+        if tens is None or ones is None:
+            return None
+        return tens * 10 + ones
+    return _CN_DIGIT.get(tok)
+
+
+def _section_ref_hits(src: str) -> list[tuple[int, str, list[str]]]:
+    """判定 ⑦ 的判据本体：(行号, 目标文档, 节号链)。锚点自检吃同一个函数。"""
+    hits: list[tuple[int, str, list[str]]] = []
+    for m in _DOC_SECTION_REF_RX.finditer(src):
+        if m.group(1):  # `git:docs/x.md §N` = 明写"指旧版本"，现行文档不该有那节也合法
+            continue
+        if _SECTION_LINE_SUFFIX_RX.match(src, m.end()):
+            continue
+        hits.append((src.count("\n", 0, m.start()) + 1, m.group(2),
+                     _SECTION_NUM_RX.findall(m.group(3))))
+    return hits
+
+
+def _doc_section_numbers(rel: str) -> frozenset[str] | None:
+    """目标文档的编号标题集合（含中文大号归一）；读不到 = None（调用侧跳过，不假装通过）。"""
+    cached = _SECTION_INDEX.get(rel)
+    if cached is not None:
+        return cached
+    src = read_text(Path(ROOT) / rel)
+    if src is None:
+        return None
+    nums: set[str] = set()
+    for line in src.splitlines():
+        m = _SECTION_HEAD_RX.match(line)
+        if m:
+            nums.add(m.group(1))
+            continue
+        c = _SECTION_HEAD_CN_RX.match(line)
+        if c:
+            value = _cn_section_number(c.group(1))
+            if value is not None:
+                nums.add(str(value))
+    _SECTION_INDEX[rel] = frozenset(nums)
+    return _SECTION_INDEX[rel]
+
+
+def _section_sort_key(num: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in num.split("."))
+
+
+def _section_pointer_checks(files: list[str]) -> list[Warning]:
+    """判定 ⑦ 的驱动：`docs/x.md §N` 的 N 必须是该文档现存的编号标题 → 与棘轮基线比对。"""
+    warnings: list[Warning] = []
+    for sample, want_path, want_nums in _SECTION_REF_ANCHORS:
+        hits = _section_ref_hits(sample)
+        got = (hits[0][1], hits[0][2]) if hits else (None, None)
+        if got != (want_path, want_nums):
+            warnings.append(Warning("tools/checks/rules_text.py", 0,
+                f"小节号判据自检失败：{sample!r} 解析成 {got!r}，期望 "
+                f"{(want_path, want_nums)!r}", "error"))
+    SCAN_SECTION.clear()
+    if not files:
+        SCAN_SECTION["文件"] = 0
+        return [Warning("tools/checks/config.py", 1,
+            "小节号判据（§1.7 判定 ⑦）**本次未做任何对账**：扫描面为空", "error")]
+    counts: dict[str, int] = {}
+    hits_by_file: dict[str, list[tuple[int, str]]] = {}
+    refs = 0
+    for rel in files:
+        if rel in DOC_POINTER_EXAMPLE_FILES:
+            continue
+        src = read_text(Path(ROOT) / rel)
+        if src is None:
+            continue
+        for line, target, nums in _section_ref_hits(src):
+            if not (Path(ROOT) / target).is_file():
+                continue  # ① 已判悬空路径，这里不重复报
+            have = _doc_section_numbers(target)
+            if have is None:
+                continue
+            for num in nums:
+                refs += 1
+                if num in have:
+                    continue
+                counts[rel] = counts.get(rel, 0) + 1
+                listed = ",".join(sorted(have, key=_section_sort_key)[:10]) or "（无编号标题）"
+                hits_by_file.setdefault(rel, []).append((line,
+                    f"小节指针 {target} §{num} 在该文档里不存在（现有：{listed}"
+                    f"{' …' if len(have) > 10 else ''}）——压缩/重排文档会改小节号；改成现行小节号，"
+                    f"读数只在旧版本时写 `git:{target} §{num}`"))
+    LAST_SECTION_COUNTS.clear()
+    LAST_SECTION_COUNTS.update(counts)
+    base, bad_base = _load_doc_pointer_section(DOC_POINTER_SECTION_KEY)
+    SCAN_SECTION.update({"文件": len(files) - len(DOC_POINTER_EXAMPLE_FILES),
+                         "引用": refs, "命中": sum(counts.values()),
+                         "基线": sum(base.values()) if not bad_base else 0})
+    if not refs:
+        warnings.append(Warning("tools/checks/rules_text.py", 1,
+            "小节号判据**本次未做任何对账**：扫了文件却一个 `docs/x.md §N` 都没解析出来"
+            "（_DOC_SECTION_REF_RX 坏了？）", "error"))
+    if bad_base:
+        warnings.append(Warning(DOC_POINTER_BASELINE_FILE, 1,
+            f"小节号棘轮**本次未做任何对账**：{bad_base}（当前命中 {sum(counts.values())} 条未比对）",
+            "error"))
+        return warnings
+    for rel in sorted(set(counts) | set(base)):
+        cur, was = counts.get(rel, 0), base.get(rel, 0)
+        if rel not in counts:
+            if was > 0:
+                warnings.append(Warning(rel, 0,
+                    f"小节号基线仍记 {was} 条但该文件已清零/不在扫描面——"
+                    f"用 `{DOC_POINTER_UPDATE_CMD}` 收账"))
+            continue
+        if cur > was:
+            for line, why in hits_by_file[rel]:
+                warnings.append(Warning(rel, line, why, "error"))
+            warnings.append(Warning(rel, 0,
+                f"小节号基线上升 {cur} > {was}——处置是把指针改到现存小节，不是改基线"
+                f"（基线只准降；确实清了才用 `{DOC_POINTER_UPDATE_CMD}`）", "error"))
+        elif cur < was:
+            warnings.append(Warning(rel, 0,
+                f"小节号可下调 {cur} < {was}——用 `{DOC_POINTER_UPDATE_CMD}` 收账"))
+    return warnings
 
 
 # ─── 判据契约表的「出处指针」有效性（§1.8）────────────────────────────────────

@@ -488,6 +488,13 @@ DOC_POINTER_MOVED_KEY = "moved"
 #   · 大产物 / 图片 / 日志 → `~/program/kdx-artifacts/<日期>_<主题>/`，文档里写**相对主题名**
 #     而不是绝对路径（绝对路径绑的是这台机器）。
 DOC_POINTER_TMP_KEY = "tmp"
+# 判定 ⑦ 的「文档小节号」棘轮段（同一基线文件里的 `sections`）：指针形如
+# `docs/x.md §3.2`，目标文档存在、但 §3.2 那一节已经不在里面。压缩/重排文档（2026-12 的
+# 那批清理就是）会改小节号，而§1.7 的 ①③ 只判**路径**存在性 ⟹「指针不悬空但翻空」——
+# 读的人按 §3.2 找不到东西，误以为是自己没找到。判据 = 目标 .md 的编号标题集合
+# （`## 3. / ### 3.2 / ## 十四、` 都认）里必须有这个号；`git:` 前缀 = 指旧版本，跳过；
+# `§576 行` 是行号惯用法（本仓真实存在），跳过。存量只准降。
+DOC_POINTER_SECTION_KEY = "sections"
 DOC_POINTER_UPDATE_CMD = "python3 tools/checks/main.py --update-doc-pointer-baseline"
 DOC_POINTER_BASELINE_COMMENT = (
     "反引号指针棘轮基线（§1.7 判定 ③④：反引号里写成项目路径 / `just 配方` / `imgqa 子命令`"
@@ -496,7 +503,9 @@ DOC_POINTER_BASELINE_COMMENT = (
     f"处置是改指针，不是来这里登记额度。确实清掉一批后用 `{DOC_POINTER_UPDATE_CMD}` 收账。"
     f"`{DOC_POINTER_MOVED_KEY}` 段 = 判定 ⑤「目录搬迁口径」（指针写的是搬家前的目录、基名唯一命中），"
     "同样只准降——它单独计数的理由见 config 里 DOC_POINTER_MOVED_KEY 的注释。"
-    "判据与排除形态 → docs/风格检查规则.md §1.7。")
+    f"`{DOC_POINTER_TMP_KEY}` 段 = 判定 ⑥「/tmp 口径」，`{DOC_POINTER_SECTION_KEY}` 段 = 判定 ⑦"
+    "「文档小节号」（`docs/x.md §N` 指向不存在的编号标题，压缩/重排文档后最容易漂）——同为零存量，"
+    "只准降。判据与排除形态 → docs/风格检查规则.md §1.7。")
 
 # ─── markdown 表格列数护栏（md_table_checks，债-174）────────────────────────────
 # 扫描面 = doc_pointer_files() 里的 .md（同一套目录/排除面；规则与存量处置 → 模块 docstring）。

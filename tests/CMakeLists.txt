@@ -280,7 +280,7 @@ set(KDX_TEST_SOURCES
     test_material_class.cppm     # 唯一数值渲染模式通道 RenderMode：固定数值 anchor + 显示名往返 + RenderMode→MaterialClass/SurfaceModel 派生投影 + resolveRenderMode 物理事实回落（旧 classFromStyle 已删）
     test_render_mode.cppm        # 渲染模式匹配收敛防复发：只改材质名/style 显示标签时 RenderMode/MaterialClass/SurfaceModel/管线规格/ObjectMaterialExt/rtgiMaterialRecord 逐位不变 + 物理参数映射与显式覆盖/未知枚举反例 + 源码树字符串匹配护栏（显示名映射白名单）
     test_material_wiring.cppm    # 材质接线表装载器：合法档三段 + 数值 RenderMode 查表/缺格回落 + 🔴 schema 强校验（未知键 / 必填三态 / spec 重名 / 幽灵 spec / 非法族 / 非法 mode / 旧 style 键 / route 重名）+ 合成 profile 模式表从数据档派生 + dump 的 MISSING/OK 可分且逐字节确定
-    test_world_unit_scale.cppm   # 世界单位=米 的尺度正锚（`docs/world_units_plan.md` §4.5）：出厂 sidecar `unitScale=1.0` + 世界半径闭式解落米制区间 [50,500] 并钉住 116.26 读数 + 🔴 `hitdist_meter_scale`↔`unitScale` 跨文件耦合对账（这对原本"写不出断言"）+ 不许把 0.01 提成全局常数（逃生口）。动因 = 三处口径互相矛盾全靠人肉发现，下次写回 0.01 必须**测试红**
+    test_world_unit_scale.cppm   # 世界单位=米 的尺度正锚（`docs/world_units_plan.md` §4 第 5 条）：出厂 sidecar `unitScale=1.0` + 世界半径闭式解落米制区间 [50,500] 并钉住 116.26 读数 + 🔴 `hitdist_meter_scale`↔`unitScale` 跨文件耦合对账（这对原本"写不出断言"）+ 不许把 0.01 提成全局常数（逃生口）。动因 = 三处口径互相矛盾全靠人肉发现，下次写回 0.01 必须**测试红**
     test_env_asset_contract.cppm # 配置引用 ↔ 构建供给对账（env/*.hdr）：13 处引用逐张两条通道复核（cmake ENV_HDR_FILES + 源树真有图 / qa_scenes 现生成）+ 🔴 覆盖面下限（扫描面塌了"0 缺失"就是假绿）+ 两条通道各至少命中一次 + 反向半边（喂不存在的名字必须判缺并给原因）+ LFS 指针未拉也判缺。动因：23MB 出厂天空图过去只活在 gitignore 的 Bistro_v5_2/，缺失要跑到 rtgi 门开冒烟（退出 255）才暴露
     test_render_list_shadow.cppm # fillShadowData 尾区契约：splits 哨兵/VP 拷贝/texel/params 两态（12.3d）
     test_shadow_lod_emit.cppm    # §18 批 B2 阴影段 draw 构造：级间同源（可切即切含 c0）/×2 唯一真相源/条数不变/索引公式（collect+emit 接缝）

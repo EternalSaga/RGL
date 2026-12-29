@@ -150,7 +150,7 @@ float rtgiFixedNormalWeight(float nd, float roughness)
 ///    `r = 0.737`（干鹅卵石实测中位）⟹ `+0.295` ⟹ 旧式在此处 `w ≈ e^-42 ≈ 0`，新式
 ///    `nd = 0.65` 时 `w = exp(-0.65²/(2·0.345²)) = exp(-1.775) ≈ 0.17` —— 邻居不再是"下溢成 0"，
 ///    而是一条真权重（旧式那一侧按同一式是 `exp(-84.5) ≈ 0`；两个数在原注释里各错了一处算术，
-///    2026-11-20 按 `docs/nrd_shape_math_review.md` §4.1 修正，结论不变）。
+///    2026-11-20 按 `docs/nrd_shape_math_review.md` §4 第 1 条 修正，结论不变）。
 ///    要不要更狠（`r²` 那档备选）是**实测之后**的裁决，见任务报告的"备选候选"；本刀不预设。
 /// @param sigmaNormal 该消费者在光滑面端的 σ（共享核 = `kSigmaNormal`，upsample 用自己的
 ///                    `kSigmaNormalUpsample = 0.1`：它的空间支撑只有 2 个全像素，容差本就宽一档）

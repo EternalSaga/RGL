@@ -99,7 +99,8 @@ from rules_text import (agents_doc_index_checks, agents_index_status_checks,
                         module_structure_scope_checks,
                         zero_entt_scope_checks,
                         doc_moved_counts, doc_pointer_checks,
-                        doc_pointer_counts, doc_pointer_readout, doc_tmp_counts,
+                        doc_pointer_counts, doc_pointer_readout, doc_section_counts,
+                        doc_tmp_counts,
                         generated_init_checks, generated_init_counts,
                         generated_init_readout,
                         graph_fact_predicate_checks, graph_fact_predicate_readout,
@@ -657,11 +658,13 @@ def main() -> None:
             merged = {k: v for k, v in doc_pointer_counts().items() if v > 0}
             moved = {k: v for k, v in doc_moved_counts().items() if v > 0}
             tmp = {k: v for k, v in doc_tmp_counts().items() if v > 0}
-            path = write_doc_pointer_baseline(merged, moved, tmp)
+            sections = {k: v for k, v in doc_section_counts().items() if v > 0}
+            path = write_doc_pointer_baseline(merged, moved, tmp, sections)
             print(f"[style-check] 反引号指针基线已重写: 悬空 {sum(old.values())} → "
                   f"{sum(merged.values())} 条 / {len(old)} → {len(merged)} 个文件；"
                   f"搬迁口径 {sum(moved.values())} 条 / {len(moved)} 个文件；"
-                  f"/tmp 口径 {sum(tmp.values())} 条 / {len(tmp)} 个文件 → {path}")
+                  f"/tmp 口径 {sum(tmp.values())} 条 / {len(tmp)} 个文件；"
+                  f"小节号 {sum(sections.values())} 条 / {len(sections)} 个文件 → {path}")
         text_warnings.extend(doc_pointer_checks())
         # markdown 表格列数（债-174）：与反引号指针同一种棘轮形态（按文件记存量，只准降）。
         if args.update_md_table_baseline:

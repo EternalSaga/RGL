@@ -72,7 +72,7 @@ endfunction()
 # 承重形状，不是顺手。cppm 是 C++ 消费者 ⟹ **进 KDX_GENERATED_CPPM**（JSON 那份不进）。
 #
 # 两份都**必须进 REFLECTION_PAIRS**——不进护栏的产物就是没人守的漂移产物：接口表过期时
-# "零警告"会被读成「名字与号对过账」，那正是它存在的理由的反面。立论 → docs/compute_调研.md §7.10。
+# "零警告"会被读成「名字与号对过账」，那正是它存在的理由的反面。立论 → git:docs/compute_调研.md §7.10。
 # 🔴 护栏输入 = 显式列的 comp shader **+ 整个 kdx/shaders/*.slang 的 glob**：方向与 binding 声明
 # 都会从被 import 的文件来（cull.comp.slang 的 objectMatrixTable 来自 `import scene_tables`），
 # 只列直接输入 = 改了被 import 的文件不触发护栏 = 静默使用过期表。代价是**任何** shader
@@ -117,7 +117,7 @@ endfunction()
 # compute shader 的 push constant → C++ struct（产物 = generated/<module_name>.cppm）。
 #
 # 🔴 与 kdx_reflect_slang 的差别**不是"另一条同类管线"，而是没有 schema**，且这个"没有"是
-# 定案不是省事（docs/compute_调研.md §7.12：双相对账成立的前提 = 两个来源各自携带对方推不出
+# 定案不是省事（git:docs/compute_调研.md §7.12：双相对账成立的前提 = 两个来源各自携带对方推不出
 # 的信息）。那条的 *_schema.lua 带 heapSlotOffset（运行期堆槽 = reservedSlots() + offset，
 # C++ 侧分配策略，shader 里根本没有）⟹ 配得上当第二来源；而 compute push 契约只能携带
 # stride/offset/字段名——**全部是从 shader 手抄的派生信息**，按同一条判据它不是真第二来源。
@@ -203,7 +203,7 @@ kdx_reflect_slang(shaders/restir_gi_offsets.slang shaders/restir_gi_offsets_sche
 # 其中 spawn/simulate 的 binding 表与 push 布局在下面对应的 compute 管线名单里。
 kdx_reflect_slang(shaders/vfx_particles.slang shaders/vfx_particles_schema.lua vfx_particles_types_generated)
 
-# compute binding 表（B2，docs/compute_调研.md §7.10/§7.11）——**一条管线两份产物**：
+# compute binding 表（B2，git:docs/compute_调研.md §7.10/§7.11）——**一条管线两份产物**：
 # compute_access.json（binding × 方向）+ compute_bindings_generated.cppm（binding 名 → 号）。
 # 九枚按名字典序列出，与产物的 shaders 段同序（产物自己也会排一遍，这里同序只为 diff 好读）。
 kdx_reflect_compute_access(compute_access.json compute_bindings_generated
@@ -314,7 +314,7 @@ kdx_reflect_compute_access(fragment_access.json fragment_bindings_generated
 # 🔴 上面列出的全部 kdx_reflect_slang 管线的护栏输入**至今只列直接文件、不含 import 闭包**——同一个
 # 洞（改了被 import 的 `*.slang` 不触发 SHA1 守卫 = 静默使用过期生成码），只是它落在布局
 # 契约上、比方向表更贵。本条管线用 glob 把这个洞堵上了，那些管线**本批不修**：改它们的输入
-# 集要重跑并复核全部已提交的 .cppm，是独立的一刀。账 → docs/compute_调研.md §7.11 末。
+# 集要重跑并复核全部已提交的 .cppm，是独立的一刀。账 → git:docs/compute_调研.md §7.11 末。
 
 # compute push constant 的 C++ struct（无 schema，理由见函数头注释）。按名字典序列出
 # （条数不在这里抄：名单本身是真相源，抄一次漂一次——这行此前写"八枚"而实际已是十枚）。

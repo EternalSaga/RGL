@@ -1,6 +1,6 @@
 -- kdx/rpc_schema.lua —— 引擎外部调试接口的能力清单（唯一真相源）
 --
--- 消费方与生成物：`docs/rpc_单源_plan.md` §3.2/§3.3。一句话——本文件决定
+-- 消费方与生成物：`docs/rpc_单源_plan.md` §2/§3。一句话——本文件决定
 -- 「有哪些端点、什么方法、各自怎么超时、各收哪些请求字段、各回哪些响应字段」，生成物
 -- `kdx/generated/rpc_schema_generated.cppm`（C++ 路由表）、`kdx/generated/rpc_schema.json`
 -- （非 C++ 客户端）与 `kdx/generated/rpc_schema.md`（人工可读协议参考）承载它，

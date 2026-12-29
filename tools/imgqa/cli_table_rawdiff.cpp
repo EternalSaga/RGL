@@ -30,7 +30,7 @@ std::vector<SubcommandSpec> rawdiffSpecs()
                 "`--b1`/`--b2` = **臂 B 的同构建两跑**。跨臂对拍取 `--a1` vs `--b1`，"
                 "另外两跑只用来量本臂抖动地板。本机不启引擎：四份产物必须已经落好盘"
                 "（manifest.json + raw_<name>.bin + 可视化 PNG）。",
-                "为什么必须有这条（债-199，docs/denoiser_replay_plan.md §8.10/§8.11）：截图锚只比 "
+                "为什么必须有这条（债-199，git:docs/denoiser_replay_plan.md §8.10/§8.11）：截图锚只比 "
                 "8-bit PNG/SSIM，实测「raw 面 15 个半分辨率 texel × 1 个 fp16 ULP」而两张 PNG 锚"
                 "照样逐位命中；同时同构建同落帧的 raw 面自己也会抖（0–187 格、≤3e-4）⟹ 判据不能是"
                 "固定名单里的零容差，必须用两臂各自的同构建两跑当分类器与地板。",

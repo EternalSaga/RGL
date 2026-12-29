@@ -107,7 +107,7 @@ lights = {
 
 ### 1.5 Wine 场景没有 analytic light，只有灯具几何
 
-`docs/外部资产实测.md` §4.2 的实测：`BistroInterior.fbx` 有 **4** 盏灯，
+`docs/外部资产实测.md` §4 第 2 条 的实测：`BistroInterior.fbx` 有 **4** 盏灯，
 `BistroExterior.fbx` 有 **1** 盏，**`BistroInterior_Wine.fbx` 是 0 盏**——官方 Wine 版
 本来就不靠 analytic lights 出参考图，靠 `emissiveFactor *= 1000` + 折射材质。
 
@@ -124,7 +124,7 @@ lights = {
 | `Paris_Wall_Light_Interior_02` | `(-0.64, 2.72, -4.72)` |
 | `_02A` / `_03` / `_04` / `_05` / `_06` | 都塌在原点附近，不可用 |
 
-这与 `docs/外部资产实测.md` §4.1 的结论同源（那一段说的是 `BistroInterior.fbx` 的 4 盏灯
+这与 `docs/外部资产实测.md` §4 第 1 条 的结论同源（那一段说的是 `BistroInterior.fbx` 的 4 盏灯
 被 assimp 丢了位置），但**不要把它读成 Wine 有 4 盏可恢复的灯**：Wine 是 0 盏。
 本文的 2 盏点光探针是**合成的验证灯**，不是从资产里恢复的官方数据。**只有两盏吊灯的质心是
 可信的**，它们可以作为合成点光的起点；其余壁灯的几何都塌在原点附近，不可用。
