@@ -12,6 +12,9 @@ import :plans_water;    // 水面 v0：后处理链尾、tonemap 前插 screen-s
 import :plans_bloom;    // HDR bloom：tonemap 前插四段 compute 链（prefilter → blur → apply）
 import :plans_transmission;  // 标准透射：透明段前插背景色副本 + 透明段采样它
 import :plans_material_debug;  // A3d-1 材质标定 debug 视图：light 前插独立受门 compute pass
+// `:plans_ssgi` 的定义经主接口声明（`planSsgi` 已在 `render_graph_feature_compiler.cppm` export），
+// 本分区不额外 `import :plans_ssgi`：新加一条 import 会把本文件的 import 闭包从 57 推到 58 撞预算
+// （按需 import 分片 / 拆接口是处置，不是扩基线）。定义与编译单元登记在 kdx/CMakeLists.txt。
 import :plans_izb;     // next 批收口第 2 刀：IZB 的 create（compute）+ mask（graphics）落图
 import :plans_point_shadows;  // next 批收口第 3 刀：点光阴影四档（evssm/hybrid 含 face+矩链节点）
 import kdxstd;
@@ -406,6 +409,8 @@ RgFeaturePlanFn computeChainPlanFunction(std::string_view featureId) {
 		return planShadowIzb;  // 下一批收口第 2 刀：create compute + mask graphics
 	if (featureId == "hi_z")
 		return planHiZ;  // 批 1C：主深度 → 多 mip (min,max) 金字塔 compute pass
+	if (featureId == "gi.ssgi")
+		return planSsgi;  // docs/ssgi_gtao_plan.md 阶段 3：GI 单生产者槽的屏幕空间 SSGI
 	return nullptr;
 }
 

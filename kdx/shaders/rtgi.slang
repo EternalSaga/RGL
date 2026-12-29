@@ -163,6 +163,18 @@ float readRtgiDiConsume()
 }
 
 /**
+ * SSGI 的 **GI 漫反射接管门**（scene data `finalParams.z`，读取面只此一份）。
+ * > 0.5 ⟹ SSGI 接管 GI 漫反射：`light.frag` 不叠加 RTGI 漫反射三分支与 `rtgiEmissiveDiffuse`
+ * （只输出直接光 + IBL 镜面 + 自发光），SSGI apply 在 light 后把漫反射合入同一张 `scene_hdr`
+ * （零双计）。CPU 真值 = **图事实** SSGI 落图（`RtgiGridTuning::ssgiConsume` → `fillRtgiParams`）。
+ * 门关 ⟹ 0 ⟹ 分支不进，出厂逐位不变。
+ */
+export float readRtgiSsgiConsume()
+{
+    return readRtgiParams().finalParams.z;
+}
+
+/**
  * ReSTIR 出射口径的 GI 消费（门 `readRtgiFinalBrdf`，见那条）。
  *
  * 采 binding 52 的 `rtgi_diffuse_full` 并**原样返回 .rgb**：不乘 π、不除 π、不乘 albedo。

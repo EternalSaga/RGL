@@ -124,6 +124,34 @@ void addNodeParamSchemas(RgFeatureCatalog& catalog) {
 		.params = std::move(waterParams), .effect = RgParamEffect::hot});
 }
 
+/**
+ * 实时 GI 生产段的三个子门（目录 requiresFeatures = {gi.realtime}）注入正交状态。
+ *
+ * 三条的字面注入保持原样（源树判据 `tests/test_restir_gi.cppm` 逐字找这三行）。
+ * 🔴 显式 `gi_producer = "ssgi"` 时把它们关掉：它们是实时链的子特性，SSGI 是互斥的
+ * 单生产者（Gi 槽）——而默认 runtime.lua 里 `rtgi.realtime=true` 连带
+ * `denoise_shape/denoise_split_tail=true`，若照原样保持 enabled 会被选路判
+ * `missingFeature` 导致 `gi_producer="ssgi"` 开箱即拒。只对**显式 ssgi** 关（auto/baked
+ * 仍保留原拒绝语义，`S3c compileFeatures：denoise_shape 而 realtime 假` 那条单测钉着）。
+ * 抽成函数 = builtinIntent 的认知复杂度红线（展开 3 个分支会超 15）。
+ * @param state   正交状态载体（追加三条 feature）
+ * @param runtime 运行配置（三枚配置开关 + gi_producer 显式档）
+ */
+void addRtgiRealtimeSubFeatures(RgGraphState& state, const RuntimeConfig& runtime) {
+	auto feature = [&](std::string id, bool enabled) {
+		state.orthogonal.push_back(RgFeatureState{.id = std::move(id), .enabled = enabled});
+	};
+	feature("rtgi.restir_spatial", runtime.rtgiRestirSpatial);
+	feature("rtgi.denoise_shape", runtime.rtgiDenoiseShape);
+	feature("rtgi.denoise_split_tail", runtime.rtgiDenoiseSplitTail);
+	if (runtime.giProducer == "ssgi") {
+		for (RgFeatureState& f : state.orthogonal)
+			if (f.id == "rtgi.restir_spatial" || f.id == "rtgi.denoise_shape"
+				|| f.id == "rtgi.denoise_split_tail")
+				f.enabled = false;
+	}
+}
+
 /** 配置枚举 → 语义档的映射（声明与契约见主接口）。 */
 RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& shadow,
 	bool diagnosticsPicking, bool sceneHasTransmission, bool diagnosticsMaterialDebug) {
@@ -151,7 +179,11 @@ RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& sha
 	// AO 单生产者槽：ao_producer 选 "ray"（RTAO）或 "gtao"（屏幕空间 GTAO，docs/ssgi_gtao_plan.md §6）。
 	// 旧 `ao.mode` 双通道选路已删且绝不复活；语义档名与配置串同拼写只是巧合，映射仍显式写。
 	intent("ao", runtime.aoProducer == "gtao" ? "gtao" : "ray");
-	intent("gi", runtime.rtgiRealtime ? "realtime" : "baked");
+	// GI 单生产者槽（docs/ssgi_gtao_plan.md §6）：gi_producer="auto" 保持既有 rtgi.realtime
+	// 映射（100% 兼容）；显式值直接用（非法值已在配置解析期 fail-fast）。
+	const std::string giChoice = runtime.giProducer == "auto"
+		? std::string{runtime.rtgiRealtime ? "realtime" : "baked"} : runtime.giProducer;
+	intent("gi", giChoice);
 	switch (shadow.contactShadow) {
 		case ContactShadowMode::off: intent("contact_shadow", "off"); break;
 		case ContactShadowMode::screenSpace: intent("contact_shadow", "screen"); break;
@@ -170,7 +202,7 @@ RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& sha
 	feature("ssr", runtime.ssrEnabled);
 	// GTAO 的 trace 读共享 Hi-Z 金字塔 ⟹ ao_producer = "gtao" 按需自动拉起 hi_z（同时是
 	// ao.gtao 的 requiresFeatures 前置，缺它 resolver 会判 missingFeature）。
-	feature("hi_z", runtime.hiZ || runtime.aoProducer == "gtao");
+	feature("hi_z", runtime.hiZ || runtime.aoProducer == "gtao" || giChoice == "ssgi");
 	feature("water", runtime.water.enabled);
 	feature("bloom", runtime.bloom.enabled);
 	// VFX 粒子（P2 图形侧）：创建期门 `vfx.enabled`，默认关 = plan 不跑、图里没有 vfx pass、
@@ -191,10 +223,9 @@ RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& sha
 	// 无产物，状态里这枚 active 特性不出现）。终图还叠加「服务在场且 itemCount>0」的运行期
 	// 事实（见 main:meshlet_graph）——这里只映射配置意图，不做设备/装配裁决。
 	feature("meshlet_cull", runtime.meshletAssets && runtime.meshletCull);
-	// S3a：三个分支门进正交状态（无 plan，只作 `planRtgiTrace` 的输入）。
-	feature("rtgi.restir_spatial", runtime.rtgiRestirSpatial);
-	feature("rtgi.denoise_shape", runtime.rtgiDenoiseShape);
-	feature("rtgi.denoise_split_tail", runtime.rtgiDenoiseSplitTail);
+	// S3a：三个分支门进正交状态（无 plan，只作 `planRtgiTrace` 的输入）。它们是**实时 GI
+	// 生产段**的子门；非实时 GI 生产者时不启用（判据与理由 → addRtgiRealtimeSubFeatures）。
+	addRtgiRealtimeSubFeatures(state, runtime);
 	// S1b：诊断开关不是艺术意图（进程级注入、不落盘），但图内归属/报告需要两枚正交项在 state
 	// 里，所以无论开关真假都追加；highlight 也跟着 picking 同门（两者今天共用 diagnostics.picking）。
 	feature("diagnostics.picking", diagnosticsPicking);

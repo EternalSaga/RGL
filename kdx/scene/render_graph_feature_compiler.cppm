@@ -293,6 +293,17 @@ export [[nodiscard]] RgFeaturePlan planHiZ(const RgGraphDesc& desc, const RgPlan
 export [[nodiscard]] RgFeaturePlan planGtao(const RgGraphDesc& desc, const RgPlanInput& input);
 
 /**
+ * SSGI 的计划函数（docs/ssgi_gtao_plan.md 阶段 3，`gi.ssgi`）：append `ssgi_raw`
+ * （rgba16_sfloat offscreen、半分辨率、storageImage）+ 在 deferred `light` pass 紧后插
+ * `ssgi_trace` compute pass + 紧后插 `ssgi_apply` 全屏 pass（预乘加色合入 `scene_hdr`）。
+ * 缺 deferred light = `missingAnchor`；缺 `hi_z` 或 G-buffer 契约不齐 = `missingRole`。
+ * @param desc 当前工作图（只读）
+ * @param input 计划输入（本计划忽略）
+ * @return 编辑 ops；已接过 = 空 ops
+ */
+export [[nodiscard]] RgFeaturePlan planSsgi(const RgGraphDesc& desc, const RgPlanInput& input);
+
+/**
  * IZB 的计划函数（下一批渲染图收口第 2 刀）：append 三枚 buffer 附件（`izb_head` /
  * `izb_nodes` / `izb_mask`，资源归 `IzbService`）+ 在 deferred light pass 之前依次插
  *  - `izb_create` bodyOwned compute pass（读 `depth` sampleRead、写 head/nodes storageWrite；

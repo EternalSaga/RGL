@@ -196,6 +196,18 @@ export inline constexpr std::string_view kGtaoUpsamplePassName = "gtao_upsample"
 export inline constexpr float kGtaoScale = 0.5f;
 
 /**
+ * SSGI（`gi` 单生产者槽的屏幕空间实现，docs/ssgi_gtao_plan.md §7 步骤 3）的附件 + pass 契约
+ * （单一真相源）：半分辨率 `ssgi_raw`（rgba16_sfloat offscreen、storageImage=true、
+ * extentScale = `kSsgiScale`）由 compute pass `ssgi_trace` 写、全分辨率全屏 pass
+ * `ssgi_apply` 联合双边上采样后以预乘加色合入 `scene_hdr`。
+ */
+export inline constexpr std::string_view kSsgiRawName = "ssgi_raw";
+export inline constexpr std::string_view kSsgiRawFormat = "rgba16_sfloat";
+export inline constexpr std::string_view kSsgiTracePassName = "ssgi_trace";
+export inline constexpr std::string_view kSsgiApplyPassName = "ssgi_apply";
+export inline constexpr float kSsgiScale = 0.5f;
+
+/**
  * 债-178 **接触阴影**附件契约（单一真相源，2026-11-07）——`contact_shadow` 可见度 RT
  * （r8_unorm offscreen，1 = 亮 / 0 = 被遮挡）由 `contact_shadow` pass（state = 同名）写、
  * `light` pass 采样后乘到**直接光**的阴影因子上。

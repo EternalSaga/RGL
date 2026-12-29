@@ -28,6 +28,29 @@ import gtao_body;           // GtaoTraceBody
 namespace Knodax {
 
 /**
+ * RTAO 通道的 gbuffer_normal 堆槽（`addAoChannelEntry` 的 RTAO 分支）。
+ *
+ * nullopt（图里没有 RTAO pass）= 不建 rtao 条目。有值 = 建 `rtao` 条目要烘的那枚法向槽。
+ * 🔴 法向槽取 `gbSlots[1]`（= `kGBufferAttachments` 的 normal 条目，与 addSsrTraceEntry /
+ * RtgiRealtime 同一个来源），而 gbSlots 只在 `deferredMode || ssrDecorated` 才领——rtao 通道的
+ * 图侧判据已经保证图里有 gbuffer_normal（`planRtao` 的 `missingRole`），而那张附件只在
+ * deferred 图里存在 ⟹ deferredMode 必真 ⟹ 本处必有值。写成硬失败而不是三目兜底。
+ * 纯搬移自 `main:scene`（该文件加 SSGI 接线后顶到 500 行红线；按 AO 单生产者的职责缝
+ * 归位到本分区，本分区闭包不因它增加）。
+ */
+std::optional<uint32_t> rtaoNormalSlotOrThrow(std::optional<uint32_t> rtaoTlasSlot,
+	const std::optional<std::array<uint32_t, 5>>& gbSlots) {
+	if (!rtaoTlasSlot)
+		return {};
+	if (!gbSlots)
+		throw std::runtime_error(
+			"RTAO 落图但 G-buffer 槽表不在场（gbSlots 无值）——RTAO 采 gbuffer_normal，"
+			"而它只在 deferred 装配里领槽。装饰器的 gbuffer_normal 判据与这条对不上 = 装配接线"
+			"被改过，查 gBufferSlotsAndLightEntry 的 deferredMode 分支");
+	return (*gbSlots)[1];
+}
+
+/**
  * GTAO 半分辨率 trace 节点体的登记（批 2B，docs/ssgi_gtao_plan.md 阶段 2）。
  *
  * 判据 = **图事实**「终图里有 `gtao_trace` compute pass」，不是配置意图。必须在

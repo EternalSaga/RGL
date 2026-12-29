@@ -72,6 +72,14 @@ export class StateKit {
 		gtaoUpsampleState.depthTest = false;
 		gtaoUpsampleState.depthWrite = false;
 		gtaoUpsampleState.cullMode = vk::CullModeFlagBits::eNone;
+		// docs/ssgi_gtao_plan.md 阶段 3（批 3A）：ssgi_apply pass —— 全屏大三角、无深度附件、
+		// 硬件预乘加色合入 scene_hdr（frag 恒输出 alpha=0 ⟹ 颜色 = ONE/ONE_MINUS_SRC_ALPHA
+		// 退化为纯加色，alpha = ONE/ONE_MINUS_SRC_ALPHA 且 src.a=0 ⟹ dst.a 不变）。
+		ssgiApplyState.depthTest = false;
+		ssgiApplyState.depthWrite = false;
+		ssgiApplyState.cullMode = vk::CullModeFlagBits::eNone;
+		ssgiApplyState.colorBlend = true;
+		ssgiApplyState.premultipliedBlend = true;
 		// 2026-11-07 债-178：contact_shadow pass —— 与 ao **同形**（接触阴影是另一条全屏
 		// 光线追踪 pass，不是另一种光栅形态：同样全屏大三角、G-buffer 只作 sampleRead 输入、
 		// 不挂深度附件、不混合）。
@@ -228,6 +236,7 @@ export class StateKit {
 	RenderState aoState{};          // Phase 11 批 11.4：SSAO 全屏终图（与 tonemap 同形，见 ctor 注）
 	RenderState rtaoState{};        // 2026-11-06：RTAO 通道全屏终图（与 ao 同形，见 ctor 注）
 	RenderState gtaoUpsampleState{};  // 阶段 2：GTAO 联合双边上采样全屏 pass（与 ao 同形，见 ctor 注）
+	RenderState ssgiApplyState{};     // 阶段 3：SSGI 联合双边上采样 + 预乘加色合入 scene_hdr（见 ctor 注）
 	RenderState contactShadowState{};  // 2026-11-07 债-178：接触阴影全屏终图（与 ao 同形，见 ctor 注）
 	RenderState pointShadowState{};     // 2026-11-21：前向点光硬阴影全屏终图（与 ao 同形，见 ctor 注）
 	RenderState velocityState{};    // 批 14.4：逐像素速度场 pass（与 ao 同形，见 ctor 注）
@@ -266,6 +275,7 @@ export class StateKit {
 		{"ao", &StateKit::aoState},
 		{"rtao", &StateKit::rtaoState},
 		{"gtao_upsample", &StateKit::gtaoUpsampleState},
+		{"ssgi_apply", &StateKit::ssgiApplyState},
 		{"contact_shadow", &StateKit::contactShadowState},
 		{"point_shadow", &StateKit::pointShadowState},
 		{"velocity", &StateKit::velocityState},

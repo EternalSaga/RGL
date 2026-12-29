@@ -544,6 +544,38 @@ export class ShaderRegistry {
 		uint32_t gtaoRawSlot, uint32_t samplerSlot);
 
 	/**
+	 * SSGI（`gi.ssgi`，docs/ssgi_gtao_plan.md 阶段 3）的**联合双边上采样 + 预乘加色 apply**
+	 * 全屏条目（条目名 = pass state = spec 名 = `"ssgi_apply"`）。spec = `"ssgi_apply"`
+	 * （mesh 复用 light.mesh.spv 全屏大三角 + `ssgi_apply.frag.spv`）。
+	 *
+	 * ## binding（号 = `fragment_bindings_generated` 按 binding 变量名查，同 addGtaoUpsampleEntry）
+	 *  4 = `depthTex`（全分辨率主深度，eDepth aspect）
+	 *  5 = `pointSampler`（point sampler，深度图不可过滤）
+	 *  6 = `albedoTex` / 7 = `normalTex` / 8 = `positionTex` / 9 = `metalRoughTex` /
+	 *  10 = `emissiveTex`（G-buffer 五通道 + emissive MaterialClass tag）
+	 *  11 = `aoTex`（R8 ao 附件，施加 aoOnGi）
+	 *  12 = `ssgiRawTex`（半分辨率 `ssgi_raw` 的 SAMPLED_IMAGE 堆槽）
+	 *  + scene 段（fillSceneRegionSlots，含 54 材质扩展表）+ 镜面场 75..80（appendSceneFieldSlots）
+	 * 🔴 图侧前提：`planSsgi` 给 `ssgi_apply` 追加了 `ssgi_raw` / `depth` / `ao` /
+	 * `gbuffer_*` 的 sampleRead；装配层必须同门领槽（缺一即抛）。
+	 * @param sceneHdrSlot scene_hdr 的 SAMPLED_IMAGE 堆槽（写目标，颜色附件）
+	 * @param depthSlot 深度图 SAMPLED_IMAGE heap 槽（binding 4）
+	 * @param albedoSlot G-buffer albedo 堆槽（binding 6）
+	 * @param normalSlot G-buffer normal 堆槽（binding 7）
+	 * @param positionSlot G-buffer position 堆槽（binding 8）
+	 * @param metalRoughSlot G-buffer metalrough 堆槽（binding 9）
+	 * @param emissiveSlot G-buffer emissive 堆槽（binding 10）
+	 * @param aoSlot ao RT 的 SAMPLED_IMAGE 堆槽（binding 11）
+	 * @param ssgiRawSlot ssgi_raw 的 SAMPLED_IMAGE 堆槽（binding 12）
+	 * @param samplerSlot point sampler 的 sampler heap 槽（binding 5）
+	 * @return 条目下标；规格缺失抛 runtime_error
+	 */
+	[[nodiscard]] uint32_t addSsgiApplyEntry(uint32_t sceneHdrSlot, uint32_t depthSlot,
+		uint32_t albedoSlot, uint32_t normalSlot, uint32_t positionSlot,
+		uint32_t metalRoughSlot, uint32_t emissiveSlot, uint32_t aoSlot, uint32_t ssgiRawSlot,
+		uint32_t samplerSlot);
+
+	/**
 	 * 债-178 **接触阴影** pass 的管线条目（条目名 = pass state = `"contact_shadow"`）。
 	 * spec 按档选：`"contact_shadow_ss"` / `"contact_shadow_rt"`（mesh 都复用 light.mesh.spv
 	 * 全屏大三角，只换 frag）。🔴 **pass.state 恒为基础名 `"contact_shadow"`**（StateKit /
@@ -1059,7 +1091,10 @@ export class ShaderRegistry {
 		// docs/ssgi_gtao_plan.md 阶段 2：GTAO 联合双边上采样条目（表长 22 → **23**，纯追加
 		// 不动既有行 ⟹ 门关选的还是今天那份 SPV / 那条条目）。spec 名 = 条目名 = state 名
 		// = "gtao_upsample"，mesh 复用全屏大三角，只换 frag。
-		static const std::array<Knodax::PipelineSpec, 23> kTailSpecs{{
+		// docs/ssgi_gtao_plan.md 阶段 3：SSGI 联合双边上采样 + 预乘加色 apply 条目（表长
+		// 23 → **24**，纯追加不动既有行 ⟹ 门关选的还是今天那份 SPV / 那条条目）。spec 名 =
+		// 条目名 = state 名 = "ssgi_apply"，mesh 复用全屏大三角，只换 frag。
+		static const std::array<Knodax::PipelineSpec, 24> kTailSpecs{{
 			{"tonemap", "generated_shaders/light.mesh.spv",
 				"generated_shaders/tonemap.frag.spv"},  // mesh 复用全屏大三角（Phase 8 ①）
 			{"shadow", "generated_shaders/shadow.mesh.spv", "generated_shaders/shadow.frag.spv"},
@@ -1112,6 +1147,10 @@ export class ShaderRegistry {
 			// spec 名 = 条目名 = state 名 = "gtao_upsample"，复用全屏大三角，只换 frag。
 			{"gtao_upsample", "generated_shaders/light.mesh.spv",
 				"generated_shaders/gtao_upsample.frag.spv"},
+			// SSGI 全分辨率联合双边上采样 + 预乘加色合入 scene_hdr（`gi.ssgi` 的第二条
+			// pass）：spec 名 = 条目名 = state 名 = "ssgi_apply"，复用全屏大三角，只换 frag。
+			{"ssgi_apply", "generated_shaders/light.mesh.spv",
+				"generated_shaders/ssgi_apply.frag.spv"},
 			// 债-178 接触阴影（门 configs/shadow.lua 顶层 `contact_shadow`，**三档** off/ss/rt，
 			// 默认 off）：施加点 = `light.frag` 的**直接光**阴影因子（两条 AO 通道都碰不到那一项，
 			// 裁决 → docs/rtgi_plan.md §4.3）。与 rtao 同一条「另开一条 spec 而不是改既有那条」

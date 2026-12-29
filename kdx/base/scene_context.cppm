@@ -1479,6 +1479,13 @@ export struct RtgiGridTuning {
 	/// shader 采一张没人写的 `rtgi_di_out`（binding 57 的 1×1 占位），点光无声变黑。
 	/// 生产者 = main:impl（`wirePreBakeConsumerSlots`，在 `graphResult` 可用之后）。
 	bool diConsume = false;
+	// ── SSGI 消费门（docs/ssgi_gtao_plan.md §7 步骤 3，默认 false = 逐位不变）──
+	/// SSGI 接管 GI 漫反射（= **图事实**：`ssgi_trace` / `ssgi_apply` 真的落图了）。
+	/// 每帧经 `fillRtgiParams` 写 scene data `finalParams.z`，读取面唯一 =
+	/// `rtgi.slang::readRtgiSsgiConsume`。为真时 `light.frag` 不叠加 RTGI 漫反射三分支与
+	/// `rtgiEmissiveDiffuse`（只输出直接光 + IBL 镜面 + 自发光），SSGI apply 在 light 后把漫反射
+	/// 合入同一张 `scene_hdr`（零双计）；为假 = 原 PT/ReSTIR 路径一字不动。
+	bool ssgiConsume = false;
 };
 
 }  // namespace Knodax

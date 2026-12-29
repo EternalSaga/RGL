@@ -536,13 +536,16 @@ export struct SceneFrameData {
 	///   门关写 0 是它有单测钉的既有契约）。double 域做差后收窄。生产者 = fillRtgiParams。
 	glm::vec4 rtgiGridShift{0.0f};
 	/// · finalParams —— (x = **ReSTIR final 出射 radiance 门**, y = **ReSTIR DI 点光源直出门**,
-	///   zw 保留 0)（2026-11-11 标准 BRDF final 那一刀加的第九条；2026-11-21 加 y）。
+	///   z = **SSGI 接管门**, w 保留 0)（2026-11-11 标准 BRDF final 那一刀加的第九条；
+	///   2026-11-21 加 y；docs/ssgi_gtao_plan.md 阶段 3 加 z）。
 	///   x=1 ⟹ `rtgi_diffuse_full` 装的是**出射 radiance**，light/transparent 的 GI 项直接加它，
 	///   不走 `rtgiDiffuse`（那条会再乘 π 与 albedo/π = 双乘 albedo）。读取面唯一 =
 	///   `rtgi.slang::readRtgiFinalBrdf`。y=1 ⟹ `light.frag` 采 binding 57 的 `rtgi_di_out`
-	///   并直接加；读取面唯一 = `rtgi.slang::readRtgiDiConsume`。
-	///   生产者 = fillRtgiParams，值来自 ctx `RtgiGridTuning::restirFinalBrdf` / `diConsume`
-	///   （都是**图事实**，不是配置意图，理由逐字同 realtimeConsume 那条）。
+	///   并直接加；读取面唯一 = `rtgi.slang::readRtgiDiConsume`。z=1 ⟹ SSGI 接管 GI 漫反射
+	///   （light.frag 不叠加 RTGI 漫反射，SSGI apply 合入 scene_hdr）；读取面唯一 =
+	///   `rtgi.slang::readRtgiSsgiConsume`。
+	///   生产者 = fillRtgiParams，值来自 ctx `RtgiGridTuning::restirFinalBrdf` / `diConsume` /
+	///   `ssgiConsume`（都是**图事实**，不是配置意图，理由逐字同 realtimeConsume 那条）。
 	///   默认 0 = 出厂逐位不变（门关走旧的 rtgiDiffuse 分支 / DI 分支不进）。
 	glm::vec4 rtgiFinalParams{0.0f};
 	/// · prevRtgiGridShift —— xyz = **上一帧渲染原点 − RT 原点**（债-211；w 恒 0）。

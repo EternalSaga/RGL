@@ -864,6 +864,20 @@ export struct RuntimeConfig {
 	 */
 	std::string aoProducer = "ray";
 	/**
+	 * GI 单生产者槽（configs/runtime.lua 顶层 `gi_producer` 键，docs/ssgi_gtao_plan.md §6；
+	 * 默认 `"auto"`）。**创建期**量——决定 GI 漫反射的图实现：
+	 *   `"auto"`     = 由 `rtgi.realtime` 派生（true → `"realtime"`、false → `"baked"`），
+	 *                  100% 兼容既有配置（不写本键的档行为不变）；
+	 *   `"baked"`    = `gi.baked`（启动期烘焙探针）；
+	 *   `"realtime"` = `gi.realtime`（ReSTIR RTGI 生产段 + 去噪尾）；
+	 *   `"ssgi"`     = `gi.ssgi`（屏幕空间 SSGI：半分辨率 trace + 联合双边 apply，按需自动
+	 *                  拉起 `hi_z` 共享深度金字塔；与 RTGI 互斥）。
+	 * 合法值只有这四枚，非法值 = 配置期 fail-fast（选路位静默回落 = 以为跑 SSGI 其实跑 RTGI，
+	 * A/B 臂根本没跑而判据全绿）。消费方 = `builtinIntent` 的 `intent("gi", …)` 与
+	 * `feature("hi_z", …)`。
+	 */
+	std::string giProducer = "auto";
+	/**
 	 * SSR 的 6 枚**每帧**画质参数（configs/runtime.lua `ssr` 块）。**每帧量**——与上面
 	 * `ssrEnabled`（创建期量）的区别与"为什么是一个结构" → `SsrTuning` 注释。
 	 * 消费链：main 启动期 `registry.ctx().emplace<SsrTuning>(configs.runtime.ssr)` →

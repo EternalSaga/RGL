@@ -563,6 +563,36 @@ TEST_CASE("gtao_trace 的 binding 名→号：g_depth/g_hiZ/g_normal/g_aoOut 四
 	CHECK_FALSE(find("g_aoOut").binding == 0u);  // 反向：别把输出当输入 0 号
 }
 
+TEST_CASE("ssgi_trace 的 binding 名→号：g_sceneHdr/g_depth/g_hiZ/g_normal/g_ssgiOut + 场声明面") {
+	// 出处 = kdx/shaders/ssgi_trace.comp.slang（docs/ssgi_gtao_plan.md 阶段 3 批 3A）：
+	//   [[vk::binding(0)]] g_sceneHdr / (1) g_depth / (2) g_hiZ / (3) g_normal / (4) g_ssgiOut；
+	//   import rtgi_volume_field 带出 36..45 / 64..72（统一场景辐亮度场 miss 回落）。
+	for (const std::string name : {"g_sceneHdr", "g_depth", "g_hiZ", "g_normal", "g_ssgiOut"})
+		CHECK_MESSAGE(resolveComputeBinding("ssgi_trace.comp.slang", name).has_value(),
+			"ssgi_trace 缺 binding 名：", name);
+	CHECK(*resolveComputeBinding("ssgi_trace.comp.slang", "g_sceneHdr") == 0u);
+	CHECK(*resolveComputeBinding("ssgi_trace.comp.slang", "g_depth") == 1u);
+	CHECK(*resolveComputeBinding("ssgi_trace.comp.slang", "g_hiZ") == 2u);
+	CHECK(*resolveComputeBinding("ssgi_trace.comp.slang", "g_normal") == 3u);
+	CHECK(*resolveComputeBinding("ssgi_trace.comp.slang", "g_ssgiOut") == 4u);
+	CHECK(*resolveComputeBinding("ssgi_trace.comp.slang", "sceneHeader") == 22u);
+	CHECK(*resolveComputeBinding("ssgi_trace.comp.slang", "sceneSsr") == 31u);
+	CHECK(*resolveComputeBinding("ssgi_trace.comp.slang", "rtgiGrid0") == 36u);
+	CHECK(*resolveComputeBinding("ssgi_trace.comp.slang", "rtgiEmissiveGrid8") == 72u);
+	const auto rows = computeBindings("ssgi_trace.comp.slang");
+	const auto find = [&](std::string_view name) {
+		for (const auto& b : rows)
+			if (b.name == name)
+				return b;
+		return RgComputeBinding{.name = "", .binding = 0, .writable = false, .readable = false};
+	};
+	CHECK(find("g_ssgiOut").writable);
+	CHECK_FALSE(find("g_sceneHdr").writable);
+	CHECK_FALSE(find("g_depth").writable);
+	CHECK_FALSE(find("g_hiZ").writable);
+	CHECK_FALSE(find("g_normal").writable);
+}
+
 TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 36 枚 shader，逐枚非空、按号升序") {
 	const auto shaders = computeShaderNames();
 	// 🔴 先断非空再遍历：空集合上的 for 断言恒真（假绿）。这条同时是"管线整条没跑"的探针。
@@ -608,6 +638,7 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 36 枚 shader，逐枚�
 	for (std::string_view need : {"izb_create.comp.slang", "izb_prime.comp.slang",
 	         "evssm_moments.comp.slang", "evssm_downsample.comp.slang",
 	         "point_evssm_moments.comp.slang", "cull.comp.slang", "gtao_trace.comp.slang",
+	         "ssgi_trace.comp.slang",
 	         "stream_fanout.comp.slang", "meshlet_cull.comp.slang", "rtgi_probe.comp.slang",
 	         "rtgi_surface_probe.comp.slang", "rtgi_di_initial.comp.slang",
 	         "rtgi_di_temporal.comp.slang", "rtgi_di_spatial.comp.slang",

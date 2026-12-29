@@ -1074,6 +1074,23 @@ export std::expected<RtgiStorageTarget, Error> ensureGtaoRawSlot(
 	RenderTargetCache& rtCache, vk::Extent2D renderExtent);
 
 /**
+ * SSGI（`gi.ssgi`，docs/ssgi_gtao_plan.md 阶段 3）：确保半分辨率 `ssgi_raw` RT
+ * （名字/格式/缩放 = `kSsgiRawName` / `kSsgiRawFormat`（rgba16_sfloat）/ `kSsgiScale`，
+ * storageImage=true）并返回 **sampled + storage 双槽**。
+ *
+ * 规格必须与 `planSsgi` 的图附件声明逐项一致（执行器逐帧 `ensureOffscreenAttachments`
+ * 从图声明派生；两侧漂了 `checkSpec` 当场报漂移/每帧重建）。extent 口径 = `scaleRtExtent`
+ * （与执行器逐帧装配同一个函数）。
+ * 消费者 = `SsgiTraceBody`（storage 槽写 `g_ssgiOut`）+ `addSsgiApplyEntry`（sampled 槽烘
+ * `ssgiRawTex`）。仅在 `ssgiDecorated` 为真时调用（门关 = 不领 RT、不领槽）。
+ * @param rtCache RT 缓存（ensure / heapSlot / storageSlot）
+ * @param renderExtent 本帧渲染网格（全分辨率；半分辨率由 `scaleRtExtent(..., kSsgiScale)` 现算）
+ * @return sampled/storage 槽 + generation；Error = RT 创建 / 槽缺失
+ */
+export std::expected<RtgiStorageTarget, Error> ensureSsgiRawSlot(
+	RenderTargetCache& rtCache, vk::Extent2D renderExtent);
+
+/**
  * ReSTIR DI 的直出图 `rtgi_di_out`（full-res RGBA16F，compute 写）。
  * 与全分辨率 storage 图同规格（不 scale），无门关占位：
  * 本图只在 `rtgi.di` 门开且 pass 落图时申报，调用方只有 `RtgiDiFinal` 一个。

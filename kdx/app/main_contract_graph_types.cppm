@@ -89,6 +89,11 @@ export struct CompiledGraphResult {
 	/// 装配层据此注册 `GtaoTraceBody`（`kGtaoTraceState`）与 `addGtaoUpsampleEntry`，并领
 	/// `gtao_raw` 的 sampled/storage 双槽。与 `rtaoDecorated` **互斥**（AO 单生产者槽）。
 	bool gtaoDecorated = false;
+	/// SSGI（`gi.ssgi`）实现是否落图（`applied` 含 `"gi.ssgi"`；图里因此有 `ssgi_trace` /
+	/// `ssgi_apply` 与 `ssgi_raw`）。装配层据此领 `ssgi_raw` 双槽、建 `ssgi_apply` 条目、
+	/// 注册 `SsgiTraceBody`，并置 `RtgiGridTuning::ssgiConsume`（与 `rtgiTraceDecorated`
+	/// **互斥** —— GI 单生产者槽）。
+	bool ssgiDecorated = false;
 	/// 债-178 **接触阴影**（门 configs/shadow.lua 顶层 `contact_shadow`，三档 off/ss/rt）是否落图
 	/// （档 != off **且**图里有 deferred 光照 pass **且** G-buffer 契约表齐）。落图 = 图里多了一条
 	/// `contact_shadow` 全屏 pass + 一张 R8 附件，且 light 多了一条 sampleRead 输入。装配层据此决定：

@@ -365,7 +365,7 @@ RgRefusal compileRefused(const E& error) {
 
 /** 随图事实布尔：只从 `applied` 读，不与配置意图重算（原 compileGraphOrThrow 的口径）。 */
 struct GraphFlags {
-	bool rtgiTrace = false, rtgiDi = false;
+	bool rtgiTrace = false, rtgiDi = false, ssgi = false;
 	bool contact = false, point = false, ssr = false, velocity = false;
 	bool taa = false, aoApply = false, water = false, transmission = false;
 	bool bloom = false;
@@ -383,6 +383,7 @@ GraphFlags flagsFromApplied(const std::vector<std::string>& applied) {
 			[&](const std::string& appliedId) { return appliedId == id; });
 	};
 	return GraphFlags{.rtgiTrace = has("gi.realtime"), .rtgiDi = has("rtgi.di"),
+		.ssgi = has("gi.ssgi"),
 		.contact = has("contact_shadow.ss") || has("contact_shadow.rt"),
 		// I2 Phase 1c：四档非 off 的点光阴影实现共用同一条 point_shadow pass / 资源；
 		// 只认旧 id 会让新档「pass 落了图、应用侧却没建 RT/绑定」。
@@ -610,6 +611,8 @@ std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 	out.rtaoDecorated = graphHasPassState(out.graph.passes, RgPassKind::drawLight, kRtaoState);
 	out.gtaoDecorated = graphHasPassState(out.graph.passes, RgPassKind::compute, kGtaoTraceState)
 		|| graphHasPassState(out.graph.passes, RgPassKind::drawLight, kGtaoUpsampleState);
+	// SSGI（`gi.ssgi`）：图事实取 `applied` 的实现 id（与目录 `gi` 槽互斥单选同源）。
+	out.ssgiDecorated = flags.ssgi;
 	out.contactShadowDecorated = flags.contact;
 	out.pointShadowDecorated = flags.point;
 	out.waterDecorated = flags.water;

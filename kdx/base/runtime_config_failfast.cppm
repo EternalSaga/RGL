@@ -112,6 +112,39 @@ namespace Knodax {
 }
 
 /**
+ * `gi_producer` 四态字符串键解析（docs/ssgi_gtao_plan.md 阶段 3；形态先例 = `applyAoProducerKey`）。
+ *
+ * 缺键 = 保持默认 `"auto"`（由 `rtgi.realtime` 派生，100% 兼容既有配置）；**未知值 = 返回错误
+ * 消息由调用方 fail-fast**，不静默回落（选路位静默回落 = 以为在跑 SSGI 其实跑 RTGI）。
+ * @param root runtime.lua 顶层表
+ * @param cfg  写入目标（仅在键存在且合法时被写）
+ * @param path 仅用于错误消息（与 aa 同口径带配置文件路径）
+ * @param trace 键轨迹（缺键也记 = 解析器读过它，覆盖率护栏的输入）
+ * @return nullopt = 合法（含缺键）；有值 = 错误消息
+ */
+[[nodiscard]] static std::optional<std::string> applyGiProducerKey(const LuaTable& root,
+	RuntimeConfig& cfg, std::string_view path, RuntimeKeyTrace& trace) {
+	trace.read.emplace_back("gi_producer");
+	std::optional<std::string> raw = root["gi_producer"].asString();
+	if (!raw)
+		return std::nullopt;
+	if (*raw == "auto")
+		cfg.giProducer = "auto";
+	else if (*raw == "baked")
+		cfg.giProducer = "baked";
+	else if (*raw == "realtime")
+		cfg.giProducer = "realtime";
+	else if (*raw == "ssgi")
+		cfg.giProducer = "ssgi";
+	else
+		return fmt::format(
+			"runtime config ({}): gi_producer must be \"auto\", \"baked\", \"realtime\" or "
+			"\"ssgi\", got \"{}\"",
+			path, *raw);
+	return std::nullopt;
+}
+
+/**
  * `tonemap.curve` 两态字符串键解析（P1-F1；形态先例 = `applyMeshletCoplanarKey`）。
  *
  * 缺键 / 缺块 = 保持默认 `aces`（= 出厂态 = 红线锚那份 SPV）。**未知值 = 返回错误消息由
@@ -675,6 +708,9 @@ export [[nodiscard]] std::optional<std::string> applyFailFastKeys(const LuaTable
 		return err;
 	// AO 单生产者选路（docs/ssgi_gtao_plan.md 阶段 2；与 aa 同一条 fail-fast 契约）
 	if (auto err = applyAoProducerKey(root, cfg, path, trace))
+		return err;
+	// GI 单生产者选路（docs/ssgi_gtao_plan.md 阶段 3；同一条 fail-fast 契约）
+	if (auto err = applyGiProducerKey(root, cfg, path, trace))
 		return err;
 	// tonemap 曲线档（P1-F1，两态选路位；与 aa 同一条 fail-fast 契约）
 	if (auto err = applyTonemapCurveKey(root, cfg, path, trace))

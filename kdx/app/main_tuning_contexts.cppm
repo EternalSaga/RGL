@@ -26,6 +26,28 @@ import kdxlogger;
 namespace Knodax {
 
 /**
+ * SceneSpin（全场景同一旋转）——scene.lua 三键 → registry context 的映射。
+ *
+ * 纯搬移自 `main:scene_world`（该文件实测 500/500 代码行贴线，批 3B 的 SSGI 消费门要加
+ * 一行）；判据 = 职责边界——本分区本来就是「配置值 → registry ctx 映射」，SceneSpin /
+ * SceneLightClock 是同一族的两个值类型 ctx，与 main:scene_world 的世界装配/帧循环不同轴。
+ * 三键里 `spin_frame_angle` / `spin_axis` 是**诊断激励门**（默认 0 = 关 = 逐位今天；
+ * 判据本体 = `frameDrivenSpinAngle`），消费方 = `imgqa temporal-motion`。热重载侧的
+ * 同名映射见 main_scene.cppm::wireHotReload（与 `spin` 键的既有做法一致）。
+ * @param rg 场景 registry（尚未 emplace SceneSpin）
+ * @param scene configs/scene.lua 产物
+ */
+void wireSceneSpinContext(entt::registry& rg, const SceneConfig& scene) {
+	auto& spin = rg.ctx().emplace<SceneSpin>();
+	spin.speed = scene.spin ? 1.0f : 0.0f;  // 0 = 静止（configs/scene.lua 的 spin 开关）
+	spin.frameAngle = scene.spinFrameAngle;  // rad/帧；0 = 帧驱动门关（dt 累积路径照旧）
+	spin.axis = scene.spinAxis;              // 默认 (0.5,1,0) = SceneSpin 现值
+	// 点光绕圈的帧号钟与 SceneSpin 同处装配（同一个 helper、同一份帧号来源）。
+	// 没有绕圈灯时它只是空转，不改任何已有 ctx 字段。
+	rg.ctx().emplace<SceneLightClock>();
+}
+
+/**
  * 每帧调参 context（Phase 15 批 15.1 SSR 系数 + 批 15.2 子步 A 湿面参数）+ 渲染原点门
  * （相对坐标批 3）——configs/runtime.lua 的 `ssr`/`wet` 块与 `coordinate.rebase` 键 →
  * registry context 的映射。

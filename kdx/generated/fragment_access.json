@@ -42,6 +42,44 @@
         {"binding": 73, "param": "pointShadowPolicy", "access": "none"},
         {"binding": 74, "param": "pointShadowFaces", "access": "none"}
       ]
+    },
+    {
+      "shader": "ssgi_apply.frag.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 4, "param": "depthTex", "access": "read"},
+        {"binding": 5, "param": "pointSampler", "access": "none"},
+        {"binding": 6, "param": "albedoTex", "access": "read"},
+        {"binding": 7, "param": "normalTex", "access": "read"},
+        {"binding": 8, "param": "positionTex", "access": "read"},
+        {"binding": 9, "param": "metalRoughTex", "access": "read"},
+        {"binding": 10, "param": "emissiveTex", "access": "read"},
+        {"binding": 11, "param": "aoTex", "access": "read"},
+        {"binding": 12, "param": "ssgiRawTex", "access": "read"},
+        {"binding": 22, "param": "sceneHeader", "access": "none"},
+        {"binding": 23, "param": "objectMatrixTable", "access": "read"},
+        {"binding": 24, "param": "lightArray", "access": "read"},
+        {"binding": 25, "param": "objectMvpTable", "access": "read"},
+        {"binding": 26, "param": "objectDrawTable", "access": "read"},
+        {"binding": 27, "param": "sceneIrradiance", "access": "none"},
+        {"binding": 28, "param": "sceneShadowViewProj", "access": "none"},
+        {"binding": 29, "param": "sceneShadowParams", "access": "none"},
+        {"binding": 30, "param": "sceneTaa", "access": "none"},
+        {"binding": 31, "param": "sceneSsr", "access": "none"},
+        {"binding": 32, "param": "sceneWet", "access": "none"},
+        {"binding": 33, "param": "objectClusterRangeTable", "access": "read"},
+        {"binding": 35, "param": "rtgiParams", "access": "none"},
+        {"binding": 54, "param": "objectMaterialExtTable", "access": "read"},
+        {"binding": 56, "param": "sceneTransmission", "access": "none"},
+        {"binding": 73, "param": "pointShadowPolicy", "access": "none"},
+        {"binding": 74, "param": "pointShadowFaces", "access": "none"},
+        {"binding": 75, "param": "sceneSpecularAtlas", "access": "read"},
+        {"binding": 76, "param": "sceneSpecularSampler", "access": "none"},
+        {"binding": 77, "param": "sceneFieldHeader", "access": "read"},
+        {"binding": 78, "param": "sceneFieldProbes", "access": "read"},
+        {"binding": 79, "param": "sceneFieldFallback", "access": "readWrite"},
+        {"binding": 80, "param": "sceneSpecularAtlas1", "access": "read"}
+      ]
     }
   ]
 }

@@ -137,16 +137,41 @@ TEST_CASE("阳性锚点：gtao_upsample.frag.slang 的 binding 名→号（depth
 	CHECK_FALSE(resolveFragmentBinding("gtao_upsample.frag.slang", "g_tlas").has_value());
 }
 
+TEST_CASE("阳性锚点：ssgi_apply.frag.slang 的 binding 名→号（9 枚自有 + scene/scene_tables/pbr 声明面）") {
+	// 出处 = kdx/shaders/ssgi_apply.frag.slang（docs/ssgi_gtao_plan.md 阶段 3 批 3A）：
+	//   4 depthTex / 5 pointSampler / 6 albedoTex / 7 normalTex / 8 positionTex /
+	//   9 metalRoughTex / 10 emissiveTex / 11 aoTex / 12 ssgiRawTex；
+	//   import scene_tables 带出 objectMaterialExtTable(54) 等声明面。
+	CHECK(resolveFragmentBinding("ssgi_apply.frag.slang", "depthTex") == 4u);
+	CHECK(resolveFragmentBinding("ssgi_apply.frag.slang", "pointSampler") == 5u);
+	CHECK(resolveFragmentBinding("ssgi_apply.frag.slang", "albedoTex") == 6u);
+	CHECK(resolveFragmentBinding("ssgi_apply.frag.slang", "normalTex") == 7u);
+	CHECK(resolveFragmentBinding("ssgi_apply.frag.slang", "positionTex") == 8u);
+	CHECK(resolveFragmentBinding("ssgi_apply.frag.slang", "metalRoughTex") == 9u);
+	CHECK(resolveFragmentBinding("ssgi_apply.frag.slang", "emissiveTex") == 10u);
+	CHECK(resolveFragmentBinding("ssgi_apply.frag.slang", "aoTex") == 11u);
+	CHECK(resolveFragmentBinding("ssgi_apply.frag.slang", "ssgiRawTex") == 12u);
+	CHECK(resolveFragmentBinding("ssgi_apply.frag.slang", "sceneHeader") == 22u);
+	CHECK(resolveFragmentBinding("ssgi_apply.frag.slang", "objectMaterialExtTable") == 54u);
+	// 反向：SSGI apply 不绑 TLAS（屏幕空间，不追射线）。
+	CHECK_FALSE(resolveFragmentBinding("ssgi_apply.frag.slang", "g_tlas").has_value());
+}
+
 TEST_CASE("覆盖锚点：fragment 表恰好是管线名单的镜像") {
 	const auto shaders = fragmentShaderNames();
-	REQUIRE(shaders.size() == 2u);  // 摘掉一枚 shader 就红（2 → 1 / 1 → 0）
+	REQUIRE(shaders.size() == 3u);  // 摘掉一枚 shader 就红（3 → 2）
 	CHECK(shaders[0] == "gtao_upsample.frag.slang");
 	CHECK(shaders[1] == "rtao.frag.slang");
+	CHECK(shaders[2] == "ssgi_apply.frag.slang");
 
 	// 15 = 4 枚自有 binding（4/5/6/7）+ 11 枚 scene 段（22/27/28/29/30/31/32/35/56/73/74）。
 	// 条数锚的靶 = 判别子坏掉（push constant 也收进来 / 非 table-slot 被过滤掉）或多收少收。
 	CHECK(fragmentBindings("rtao.frag.slang").size() == 15u);
 	CHECK(fragmentBindings("gtao_upsample.frag.slang").size() == 15u);
+	// ssgi_apply 额外 import scene_tables(5) + pbr(11 条 scene 段以外的 lights/specular_field)：
+	// 32 = 9 自有 + 23 声明面（scene 11 + scene_tables 4 张表 + lights 1 + specular_field 6 +
+	// material 扩展表已在 scene_tables 记 54）。
+	CHECK(fragmentBindings("ssgi_apply.frag.slang").size() == 32u);
 
 	// 表里没有的 shader = 空 span（调用方负责报错并列出名单），不是抛。
 	CHECK(fragmentBindings("nope.frag.slang").empty());

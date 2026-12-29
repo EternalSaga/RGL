@@ -191,27 +191,6 @@ void wireSceneEnvContexts(entt::registry& rg, const SceneConfig& scene, bool taa
 }
 
 /**
- * SceneSpin（全场景同一旋转）——scene.lua 三键 → registry context 的映射。
- *
- * 抽 helper 的直接原因 = `main()` 的 120 行红线，顺手把「配置 → 旋转态」收成一处。
- * 三键里 `spin_frame_angle` / `spin_axis` 是**诊断激励门**（默认 0 = 关 = 逐位今天；
- * 判据本体 = `frameDrivenSpinAngle`），消费方 = `imgqa temporal-motion`。热重载侧的
- * 同名映射见 main_scene.cppm::wireHotReload（与 `spin` 键的既有做法一致）。
- * @param rg 场景 registry（尚未 emplace SceneSpin）
- * @param scene configs/scene.lua 产物
- */
-void wireSceneSpinContext(entt::registry& rg, const SceneConfig& scene) {
-	auto& spin = rg.ctx().emplace<SceneSpin>();
-	spin.speed = scene.spin ? 1.0f : 0.0f;  // 0 = 静止（configs/scene.lua 的 spin 开关）
-	spin.frameAngle = scene.spinFrameAngle;  // rad/帧；0 = 帧驱动门关（dt 累积路径照旧）
-	spin.axis = scene.spinAxis;              // 默认 (0.5,1,0) = SceneSpin 现值
-	// 点光绕圈的帧号钟与 SceneSpin 同处装配（同一个 helper、同一份帧号来源）。
-	// 没有绕圈灯时它只是空转，不改任何已有 ctx 字段。
-	rg.ctx().emplace<SceneLightClock>();
-}
-
-
-/**
  * 实时 RTGI 单帧消费的**装配期三件事**（一次调用，返回 binding 52 的采样槽号）：
  *  ① 把「`rtgi_trace` 到底落图没有」这个**图事实**灌进 `RtgiGridTuning::realtimeConsume`
  *     （每帧由 `fillRtgiParams` 搬进 scene data `aoParams.z`，shader 侧唯一读取面 =
@@ -246,15 +225,20 @@ void wireSceneSpinContext(entt::registry& rg, const SceneConfig& scene) {
  * 或"领了槽但门没开"的半装配状态）。
  * @throw std::runtime_error 槽领取失败（RT 创建 / 无采样描述符）
  * @param rtgiTraceDecorated 图事实：ReSTIR 生产段那条 compute pass 真的落图了。
+ * @param ssgiDecorated 图事实：SSGI 落图（`gi.ssgi`；写入 `RtgiGridTuning::ssgiConsume`）。
+ *        与 `rtgiTraceDecorated` 互斥（GI 单生产者槽）；同时为真 = 装配错，当场抛。
  */
 uint32_t wireRtgiRealtimeConsume(RenderTargetCache& rtCache, const Swapchain& swapchain,
-	entt::registry& registry, bool rtgiTraceDecorated) {
+	entt::registry& registry, bool rtgiTraceDecorated, bool ssgiDecorated) {
 	auto& tuning = registry.ctx().get<RtgiGridTuning>();
 	tuning.realtimeConsume = rtgiTraceDecorated;
 	// 🔴 ReSTIR 的 final 口径门 = **图事实**：ReSTIR 生产段在图里时它写出射 radiance
 	//   （legacy 臂的入射 L 已随 2026-12-08 退役消失）。取错源 = 按入射口径消费出射
 	//   radiance = 多乘一个 albedo，画面只是"GI 暗了一点"，没有任何东西会红。
 	tuning.restirFinalBrdf = rtgiTraceDecorated;
+	tuning.ssgiConsume = ssgiDecorated;
+	if (ssgiDecorated && (tuning.realtimeConsume || tuning.restirFinalBrdf))
+		throw std::runtime_error("GI 单生产者槽同时落了 SSGI 与实时 RTGI——图事实互斥被破坏");
 	const RtgiStorageTarget target = orThrow(ensureRtgiDiffuseFullSlot(rtCache,
 		swapchain.getRenderExtent(), rtgiTraceDecorated),
 		"rtgi_diffuse_full 采样槽（binding 52）领取失败");
@@ -315,7 +299,7 @@ PreBakeConsumerSlots wirePreBakeConsumerSlots(RenderTargetCache& rtCache,
 			slots.error().describe()));
 	out.rtgiTraceDecorated = graph.rtgiTraceDecorated;
 	out.rtgiDiffuseSlot = wireRtgiRealtimeConsume(rtCache, swapchain, registry,
-		out.rtgiTraceDecorated);
+		out.rtgiTraceDecorated, graph.ssgiDecorated);
 	// ReSTIR DI 点光源直出门（`light.frag` binding 57 / scene data `finalParams.y`）：
 	// 真值 = **图事实** `rtgiDiDecorated`（四条 DI pass 真的落图），不是配置意图
 	// `rtgi.di`——门开而装饰没落图 = shader 去采一张没人写的 `rtgi_di_out`。同一枚位

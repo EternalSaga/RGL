@@ -75,6 +75,42 @@ namespace Knodax {
 		{"pointShadowFaces", 74, false, false},
 	}};
 
+	// ssgi_apply.frag.slang（32 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgFragmentBinding, 32> kFragmentBindings_ssgi_apply_frag_slang{{
+		{"depthTex", 4, false, true},
+		{"pointSampler", 5, false, false},
+		{"albedoTex", 6, false, true},
+		{"normalTex", 7, false, true},
+		{"positionTex", 8, false, true},
+		{"metalRoughTex", 9, false, true},
+		{"emissiveTex", 10, false, true},
+		{"aoTex", 11, false, true},
+		{"ssgiRawTex", 12, false, true},
+		{"sceneHeader", 22, false, false},
+		{"objectMatrixTable", 23, false, true},
+		{"lightArray", 24, false, true},
+		{"objectMvpTable", 25, false, true},
+		{"objectDrawTable", 26, false, true},
+		{"sceneIrradiance", 27, false, false},
+		{"sceneShadowViewProj", 28, false, false},
+		{"sceneShadowParams", 29, false, false},
+		{"sceneTaa", 30, false, false},
+		{"sceneSsr", 31, false, false},
+		{"sceneWet", 32, false, false},
+		{"objectClusterRangeTable", 33, false, true},
+		{"rtgiParams", 35, false, false},
+		{"objectMaterialExtTable", 54, false, true},
+		{"sceneTransmission", 56, false, false},
+		{"pointShadowPolicy", 73, false, false},
+		{"pointShadowFaces", 74, false, false},
+		{"sceneSpecularAtlas", 75, false, true},
+		{"sceneSpecularSampler", 76, false, false},
+		{"sceneFieldHeader", 77, false, true},
+		{"sceneFieldProbes", 78, false, true},
+		{"sceneFieldFallback", 79, true, true},
+		{"sceneSpecularAtlas1", 80, false, true},
+	}};
+
 	// 一张表 = shader 文件名（basename，与 SPV 同名只差后缀）+ 它的 binding 表。
 	struct RgFragmentShaderBindings {
 		std::string_view shader;
@@ -83,9 +119,10 @@ namespace Knodax {
 
 	// 全部 fragment 的接口表，按 shader 名升序（确定性排序：产物是已提交文件，
 	// 假 diff 教人跳过 diff，护栏就废了）。
-	inline constexpr std::array<RgFragmentShaderBindings, 2> kFragmentBindingTables{{
+	inline constexpr std::array<RgFragmentShaderBindings, 3> kFragmentBindingTables{{
 		{"gtao_upsample.frag.slang", std::span<const RgFragmentBinding>(kFragmentBindings_gtao_upsample_frag_slang)},
 		{"rtao.frag.slang", std::span<const RgFragmentBinding>(kFragmentBindings_rtao_frag_slang)},
+		{"ssgi_apply.frag.slang", std::span<const RgFragmentBinding>(kFragmentBindings_ssgi_apply_frag_slang)},
 	}};
 
 	// shader 名清单由表派生（不给名字单开一份可能漂的副本）。

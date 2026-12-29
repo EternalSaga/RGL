@@ -65,6 +65,8 @@ void addIntentSlots(RgFeatureCatalog& catalog) {
 			.choices = {
 				RgIntentChoice{.choice = "baked", .implementations = {"gi.baked"}},
 				RgIntentChoice{.choice = "realtime", .implementations = {"gi.realtime"}},
+				// docs/ssgi_gtao_plan.md §6「GI 生产者（gi）」单生产者槽：SSGI 与 RTGI 互斥。
+				RgIntentChoice{.choice = "ssgi", .implementations = {"gi.ssgi"}},
 			},
 			.defaultChoice = "baked",
 		},
@@ -109,7 +111,8 @@ void addImplementationSlots(RgFeatureCatalog& catalog) {
 		RgImplementationSlot{.id = "ao",
 			.alternatives = {"ao.rtao", "ao.gtao"}, .defaultAlternative = "ao.rtao"},
 		RgImplementationSlot{.id = "gi",
-			.alternatives = {"gi.baked", "gi.realtime"}, .defaultAlternative = "gi.baked"},
+			.alternatives = {"gi.baked", "gi.realtime", "gi.ssgi"},
+			.defaultAlternative = "gi.baked"},
 		RgImplementationSlot{.id = "contact_shadow",
 			.alternatives = {"contact_shadow.off", "contact_shadow.ss", "contact_shadow.rt"},
 			.defaultAlternative = "contact_shadow.off"},
@@ -216,6 +219,14 @@ void addAoGiImplementations(RgFeatureCatalog& catalog) {
 		.providesAttachments = {std::string{kSceneTlasResourceName}},
 		.providesAttachmentPrefixes = {"rtgi_", "restir_"},
 		.requiresResidency = {RgResidencyKey::rtgiRealtimeModule, RgResidencyKey::tlas}});
+	// SSGI（docs/ssgi_gtao_plan.md 阶段 3，批 3A）：屏幕空间 GI 漫反射，与 gi.realtime 互斥单选。
+	// 需要共享 Hi-Z（trace 的层次深度步进）⟹ requiresFeatures + after 都把 hi_z 拉在前面；
+	// before = ssr 保证合成在 SSR trace 之前（§2.4 光瓣隔离与次序）。
+	catalog.implementations.push_back(RgImplementationDesc{.id = "gi.ssgi",
+		.implementationSlot = "gi", .switchCost = RgSwitchCost::graph,
+		.requiresFeatures = {"hi_z"}, .after = {"hi_z"}, .before = {"ssr"},
+		.providesPasses = {std::string{kSsgiTracePassName}, std::string{kSsgiApplyPassName}},
+		.providesAttachments = {std::string{kSsgiRawName}}});
 }
 
 /** contact_shadow / point_shadows：各一条全屏 pass + 一张可见度附件。 */

@@ -904,6 +904,40 @@ TEST_CASE("GTAO 图事实：ao_producer=gtao → gtaoDecorated 真 / rtaoDecorat
 	}
 }
 
+TEST_CASE("SSGI 图事实：gi_producer=ssgi → ssgiDecorated 真 / rtgiTraceDecorated 假；realtime 反向") {
+	// 正向：gi_producer="ssgi" 落 ssgi_trace + ssgi_apply + ssgi_raw，且 rtgiTraceDecorated
+	// 必须为假（GI 单生产者槽互斥；误置真会让装配层去建 RTGI 输出槽/挂 RTGI 链）。
+	{
+		RuntimeConfig runtime = baseRuntime();
+		runtime.giProducer = "ssgi";
+		const RgGraphAssemblyContext context = makeContext(runtime, ShadowConfig{});
+		const RgGraphState state = makeState(context);
+		auto assembled = assembleGraph(context, state, false, {});
+		REQUIRE(assembled.has_value());
+		CHECK(assembled->ssgiDecorated);
+		CHECK_FALSE(assembled->rtgiTraceDecorated);
+		CHECK(hasPass(assembled->desc, kSsgiTracePassName));
+		CHECK(hasPass(assembled->desc, kSsgiApplyPassName));
+		CHECK(hasAttachment(assembled->desc, kSsgiRawName));
+		CHECK_FALSE(hasPass(assembled->desc, "rtgi_trace"));
+	}
+	// 反向：gi_producer="realtime" → rtgiTraceDecorated 真、ssgiDecorated 假且无 SSGI pass。
+	{
+		registerAccelerationStructure(kSceneTlasResourceName);
+		RuntimeConfig runtime = baseRuntime();
+		runtime.giProducer = "realtime";
+		const RgGraphAssemblyContext context = makeContext(runtime, ShadowConfig{});
+		const RgGraphState state = makeState(context);
+		auto assembled = assembleGraph(context, state, false, {});
+		REQUIRE(assembled.has_value());
+		CHECK(assembled->rtgiTraceDecorated);
+		CHECK_FALSE(assembled->ssgiDecorated);
+		CHECK_FALSE(hasPass(assembled->desc, kSsgiTracePassName));
+		CHECK_FALSE(hasPass(assembled->desc, kSsgiApplyPassName));
+		CHECK_FALSE(hasAttachment(assembled->desc, kSsgiRawName));
+	}
+}
+
 TEST_CASE("P3a2c2 ledger：图外写申报缺账本行 → 拒；有行则计数") {
 	RgGraphDesc desc = ledgerBaseGraph();
 	auto compiled = compileRenderGraph(desc);

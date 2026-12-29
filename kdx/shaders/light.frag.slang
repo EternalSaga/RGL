@@ -260,30 +260,35 @@ float4 main(LightInput input) : SV_Target0
     // 异常）——这是工具时序的责任**（先 /readback + /gt-direct 再截图）；🔴 刻意不回落 SH9：
     // 回落 = 2AFC 两臂混源。像素坐标 = SV_Position.xy（framebuffer 像素，与 G-buffer/readback
     // 的行主序 top-down 一致；`/gt-direct` 的输入正是同序 readback，两侧逐像素对齐靠它）。
-    if (giConsumed && readRtgiDirectGt() > 0.5) {
-        const int2 px = int2(input.position.xy);
-        const float3 E = directGtTex.Load(int3(px, 0)).rgb;
-        color += lambertOutgoing(E, lobes.diffuseBase);
-    } else if (readRtgiFinalBrdf() > 0.5) {
-        // 🔴 **ReSTIR 出射口径分支**（门 scene data `finalParams.x`，读取面 `readRtgiFinalBrdf`）：
-        // `rtgi_diffuse_full` 里装的是 `restir_resolve` 算好的**出射 radiance**
-        // （`BRDF·radiance·weightSum·visibility`，diffuse + specular 已合并），
-        // 所以这里**直接加**，不走 `rtgiDiffuse` —— 那条会再乘一次 π 与 albedo/π，
-        // 净效果 = 双乘 albedo（金属面直接变黑，暗墙亮墙差一个与材质成比例的量），
-        // 而画面照动、VVL 静默、编译照过。两条分支由那道门**互斥**选择，不可叠加。
-        // AO 口径与下面那条 else **逐字相同**（`× aoOnGi`，rtao 档才乘）：出射 radiance 是
-        // 间接光，SSAO/RTAO 该不该乘与它是哪个口径无关。
-        // 探针 / 对照臂 trace 两条路都在 else 那一支，本刀一字未动。
-        color += rtgiRealtimeRadiance(input.position.xy) * aoOnGi;
-    } else {
-        // 屏幕像素坐标 = `input.position.xy`（SV_Position，与上面 direct-GT 分支同一个来源）：
-        // 实时 GI 门开时它要按它把半分辨率 `rtgi_signal` 折回全分辨率（`rtgiIrradiance` 的
-        // 实时分支）。门关路径不读这个参数 ⟹ 算式逐位不变。
-        color += rtgiDiffuse(P, N, lobes.diffuseBase, input.position.xy) * aoOnGi;
+    // SSGI 接管门（scene data `finalParams.z`，图事实）：> 0.5 ⟹ SSGI 是唯一 GI 漫反射生产者
+    // ⟹ light.frag 只出直接光 + IBL 镜面 + 自发光，**不叠加** RTGI 漫反射三分支与
+    // `rtgiEmissiveDiffuse`（零双计；SSGI apply 在 light 后合入同一张 scene_hdr）。
+    if (readRtgiSsgiConsume() < 0.5) {
+        if (giConsumed && readRtgiDirectGt() > 0.5) {
+            const int2 px = int2(input.position.xy);
+            const float3 E = directGtTex.Load(int3(px, 0)).rgb;
+            color += lambertOutgoing(E, lobes.diffuseBase);
+        } else if (readRtgiFinalBrdf() > 0.5) {
+            // 🔴 **ReSTIR 出射口径分支**（门 scene data `finalParams.x`，读取面 `readRtgiFinalBrdf`）：
+            // `rtgi_diffuse_full` 里装的是 `restir_resolve` 算好的**出射 radiance**
+            // （`BRDF·radiance·weightSum·visibility`，diffuse + specular 已合并），
+            // 所以这里**直接加**，不走 `rtgiDiffuse` —— 那条会再乘一次 π 与 albedo/π，
+            // 净效果 = 双乘 albedo（金属面直接变黑，暗墙亮墙差一个与材质成比例的量），
+            // 而画面照动、VVL 静默、编译照过。两条分支由那道门**互斥**选择，不可叠加。
+            // AO 口径与下面那条 else **逐字相同**（`× aoOnGi`，rtao 档才乘）：出射 radiance 是
+            // 间接光，SSAO/RTAO 该不该乘与它是哪个口径无关。
+            // 探针 / 对照臂 trace 两条路都在 else 那一支，本刀一字未动。
+            color += rtgiRealtimeRadiance(input.position.xy) * aoOnGi;
+        } else {
+            // 屏幕像素坐标 = `input.position.xy`（SV_Position，与上面 direct-GT 分支同一个来源）：
+            // 实时 GI 门开时它要按它把半分辨率 `rtgi_signal` 折回全分辨率（`rtgiIrradiance` 的
+            // 实时分支）。门关路径不读这个参数 ⟹ 算式逐位不变。
+            color += rtgiDiffuse(P, N, lobes.diffuseBase, input.position.xy) * aoOnGi;
+        }
+        // 自发光烘焙探针场（独立于主 GI/ReSTIR；门关 = 不采样、逐位不变）。
+        if (rtgiEmissiveBakeReady())
+            color += rtgiEmissiveDiffuse(P, N, lobes.diffuseBase) * aoOnGi;
     }
-    // 自发光烘焙探针场（独立于主 GI/ReSTIR；门关 = 不采样、逐位不变）。
-    if (rtgiEmissiveBakeReady())
-        color += rtgiEmissiveDiffuse(P, N, lobes.diffuseBase) * aoOnGi;
 
     // Phase 11 批 11.2：阴影因子。当年**与 forward 三个光照风格同体**（同一份 shadow.slang，
     // forward 已随刀②.2 删除）——11.0c 的教训：两路只要有一路没接就是“只有一路有”的破口。

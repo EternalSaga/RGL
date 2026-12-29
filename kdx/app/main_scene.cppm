@@ -44,6 +44,7 @@ import restir_window;   // 债-215：RestirHistoryLive（运动自适应窗的�
                         // 节点体只读；静止档取本函数的 rtgiRestirHistory 入参，运动档派生
 import :scene_fsr;      // FSR 装配接线（computeFsrUsable / wireFsrAssembly / resolveFsrTemporal）
 import :ao;             // AO 单生产者槽接线（addAoChannelEntry / registerGtaoTraceBody）
+import :ssgi;           // SSGI trace 节点体登记（registerSsgiTraceBody）
 import shader_registry;
 import rtgi_realtime;  // 共享去噪尾节点体：RtgiAtrous / RtgiUpsample
 import rtgi_restir;    // ReSTIR GI 生产段（门 `rtgi.realtime`）：RtgiRestirInit / Temporal /
@@ -127,27 +128,6 @@ bool ensureVelocityHistory(entt::registry& registry, Resources& resources) {
 }  // namespace
 
 /**
- * RTAO 通道的 gbuffer_normal 堆槽（`addAoChannelEntry` 的 RTAO 分支）。
- *
- * nullopt（图里没有 RTAO pass）= 不建 rtao 条目。有值 = 建 `rtao` 条目要烘的那枚法向槽。
- * 🔴 法向槽取 `gbSlots[1]`（= `kGBufferAttachments` 的 normal 条目，与 addSsrTraceEntry /
- * RtgiRealtime 同一个来源），而 gbSlots 只在 `deferredMode || ssrDecorated` 才领——rtao 通道的
- * 图侧判据已经保证图里有 gbuffer_normal（`planRtao` 的 `missingRole`），而那张附件只在
- * deferred 图里存在 ⟹ deferredMode 必真 ⟹ 本处必有值。写成硬失败而不是三目兜底。
- */
-std::optional<uint32_t> rtaoNormalSlotOrThrow(std::optional<uint32_t> rtaoTlasSlot,
-	const std::optional<std::array<uint32_t, 5>>& gbSlots) {
-	if (!rtaoTlasSlot)
-		return {};
-	if (!gbSlots)
-		throw std::runtime_error(
-			"RTAO 落图但 G-buffer 槽表不在场（gbSlots 无值）——RTAO 采 gbuffer_normal，"
-			"而它只在 deferred 装配里领槽。装饰器的 gbuffer_normal 判据与这条对不上 = 装配接线"
-			"被改过，查 gBufferSlotsAndLightEntry 的 deferredMode 分支");
-	return (*gbSlots)[1];
-}
-
-/**
  * AO 单生产者槽的条目装配：RTAO（state="rtao"）与 GTAO（state="gtao_upsample"）互斥单选。
  *
  * 判据取**图事实**（`rtaoTlasSlot` 有值 ⟺ 图上 state="rtao"；`gtaoDecorated` ⟺ 图上
@@ -216,6 +196,39 @@ std::optional<BloomPassInputs> wireBloomChain(RenderTargetCache& rtCache,
 }
 
 /**
+ * SSGI 的 `ssgi_raw` 双槽 + `ssgi_apply` 全屏条目装配（docs/ssgi_gtao_plan.md 阶段 3）。
+ *
+ * 抽函数 = `assembleHdrAoChain` 的认知复杂度红线（内联这段 if/throw/嵌套把复杂度推到 18）。
+ * 判据 = **图事实** `ssgiDecorated`（`applied` 含 `gi.ssgi`），门关 = 首行早退（不领 RT、
+ * 不建条目）；门开 = ensure `ssgi_raw` 的 sampled/storage 双槽（规格与 `planSsgi` 图声明
+ * 同一份）并把 sampled 槽烘进 `ssgi_apply` 条目（storage 槽留给 `registerSsgiTraceBody`
+ * 按名取）。`ssgi_apply` 采 G-buffer 五通道 ⟹ 缺槽表是硬失败，不静默绑错图。
+ * @param pipelines       管线表（建 `ssgi_apply` 条目）
+ * @param rtCache         RT 缓存（ensure `ssgi_raw` 双槽）
+ * @param sceneHdrSlot    scene_hdr 的 SAMPLED_IMAGE 槽（`ssgi_apply` 写目标）
+ * @param depthSlot       深度采样槽（binding 4 `depthTex`）
+ * @param aoSlot          ao RT 的 SAMPLED_IMAGE 槽（binding 11 `aoTex`）
+ * @param gbSlots         G-buffer 5 槽（albedo/normal/position/metalrough/emissive）
+ * @param pointSamplerSlot point sampler 槽（binding 5）
+ * @param renderExtent    本帧渲染网格（`ssgi_raw` 半分辨率由 ensureSsgiRawSlot 现算）
+ * @param ssgiDecorated   图事实：SSGI 落图
+ */
+void wireSsgiChain(ShaderRegistry& pipelines, RenderTargetCache& rtCache, uint32_t sceneHdrSlot,
+	uint32_t depthSlot, uint32_t aoSlot,
+	const std::optional<std::array<uint32_t, 5>>& gbSlots, uint32_t pointSamplerSlot,
+	vk::Extent2D renderExtent, bool ssgiDecorated) {
+	if (!ssgiDecorated)
+		return;
+	if (!gbSlots)
+		throw std::runtime_error("SSGI 落图但 G-buffer 槽表不在场——ssgi_apply 采 G-buffer 五通道");
+	const auto ssgiRaw = orThrow(ensureSsgiRawSlot(rtCache, renderExtent),
+		"ssgi_raw RT 创建失败");
+	[[maybe_unused]] auto ssgiIdx = pipelines.addSsgiApplyEntry(sceneHdrSlot, depthSlot,
+		(*gbSlots)[0], (*gbSlots)[1], (*gbSlots)[2], (*gbSlots)[3], (*gbSlots)[4], aoSlot,
+		ssgiRaw.sampled, pointSamplerSlot);
+}
+
+/**
  * HDR 累加链 + SSAO 装配（Phase 8 批次 ① / Phase 11 批 11.4；assembleBackEnd 私有调用）。
  *
  * 装四样东西，顺序即依赖：
@@ -276,7 +289,8 @@ HdrChainSlots assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	bool aoApplyDecorated = false, bool ssrDecorated = false, bool waterDecorated = false,
 	bool bloomDecorated = false, bool vfxDecorated = false,
 	const std::optional<std::array<uint32_t, 5>>& gbSlots = {},
-	std::optional<uint32_t> rtaoTlasSlot = {}, bool gtaoDecorated = false) {
+	std::optional<uint32_t> rtaoTlasSlot = {}, bool gtaoDecorated = false,
+	bool ssgiDecorated = false) {
 	const auto hdrSlot = orThrow(ensureSceneHdrSlot(rtCache, swapchain), "scene_hdr RT 创建失败");
 	const auto aoSlot = orThrow(ensureAoSlot(rtCache, swapchain), "ao RT 创建失败");
 	const auto depthSlot = orThrow(resources.ensureDepthSampleSlot(), "深度采样槽分配失败");
@@ -298,6 +312,9 @@ HdrChainSlots assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	// "缺 G-buffer 槽表就硬失败"的理由 → addAoChannelEntry / rtaoNormalSlotOrThrow。
 	addAoChannelEntry(pipelines, depthSlot, samplers.ensurePointSampler(), rtaoTlasSlot,
 		gtaoDecorated, gtaoRawSlot, gbSlots);
+	// SSGI（`gi.ssgi`，图事实）：领 ssgi_raw 双槽 + 建 ssgi_apply 条目（判据/失败态见 helper）。
+	wireSsgiChain(pipelines, rtCache, hdrSlot, depthSlot, aoSlot, gbSlots,
+		samplers.ensurePointSampler(), swapchain.getRenderExtent(), ssgiDecorated);
 	// 批 12.6 TAA（S4.5 起 resident 模式无条件领槽/建条目；taaDecorated 只决定基础图色链）：
 	// ① 两幅 TAA RT 在 addTaaEntry 之前领槽（同 scene_hdr 契约：槽号烘进 binding，
 	//    resize 只重写描述符）；② **tonemap 的色输入槽换成 taa_out**——描述符绑定
@@ -745,8 +762,8 @@ NodeBodies makeNodeBodies(DeviceContext& device, Resources& resources,
 void registerShadowGraphBodies(ComputeRegistry& computeRegistry,
 	GraphicsRegistry& graphicsRegistry, IzbService& izbService, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
-	OffGraphSync& sync, ShaderRegistry& pipelines, const CompiledRenderGraph& graph,
-	vk::Extent2D renderExtent) {
+	OffGraphSync& sync, ShaderRegistry& pipelines, SamplerLibrary& samplers,
+	const CompiledRenderGraph& graph, vk::Extent2D renderExtent) {
 	registerEvssmMoments(computeRegistry, device, resources, rtCache, sync, graph);
 	registerIzbPasses(computeRegistry, graphicsRegistry, izbService, pipelines, graph);
 	registerPointEvssmPasses(computeRegistry, graphicsRegistry, device, resources, rtCache,
@@ -754,6 +771,9 @@ void registerShadowGraphBodies(ComputeRegistry& computeRegistry,
 	registerHiZBody(computeRegistry, device, resources, rtCache, sync, graph, renderExtent);
 	// GTAO trace 依赖 hi_z 的全 mip sampled 槽 ⟹ 必须排在 registerHiZBody 之后。
 	registerGtaoTraceBody(computeRegistry, device, resources, rtCache, sceneData, graph);
+	// SSGI trace 同样依赖 hi_z 的全 mip sampled 槽、scene_hdr 槽与 ssgi_raw storage 槽。
+	registerSsgiTraceBody(computeRegistry, device, resources, rtCache, sceneData,
+		samplers.ensureShared(), graph);
 }
 
 /** C3 候选表 + GpuCull + deferred + HDR + DGC + Renderer（装配时序见接口注释）。 */
@@ -861,7 +881,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	HdrChainSlots hdrSlots = assembleHdrAoChain(swapchain, resources, samplers, rtCache,
 		pipelines, taaDecorated, velocityDecorated, fsrUsable, aoApplyDecorated, ssrDecorated,
 		graphResult.waterDecorated, graphResult.bloomDecorated, graphResult.vfxDecorated,
-		gbSlots, rtaoTlasSlot, graphResult.gtaoDecorated);
+		gbSlots, rtaoTlasSlot, graphResult.gtaoDecorated, graphResult.ssgiDecorated);
 
 	// Phase 7b：DGC 命令生成（NVIDIA 路 / RADV 静态路 / CPU 读回重放）的选路与构造，
 	// 含那条启动期选路日志。拆出去的判据 = 失效形态不同轴（选错路 vs 装配时序错），
@@ -946,7 +966,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// 节点体 = 零分配零命令（逐位红线）。
 	registerShadowGraphBodies(*computeRegistryRaw, *nodeBodies.graphicsRegistryRaw,
 		*nodeBodies.izbServiceRaw, device, resources, rtCache, sceneData, *syncRaw, pipelines,
-		graphResult.graph, swapchain.getRenderExtent());
+		samplers, graphResult.graph, swapchain.getRenderExtent());
 	// §P3a1/P3a2a：AS 资源名注册已上移到 main:impl 的 compileGraphOrThrow 之前（图编译先于本函数，
 	// 而注册是它的拒绝面前提；注册表进程级、幂等）。本函数只消费已注册的名字。
 	// 批 14.5 第七批：TAA 与 FSR 时域互斥（判据与理由见 `resolveFsrTemporal`）。

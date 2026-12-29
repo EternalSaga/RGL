@@ -276,6 +276,16 @@ TEST_CASE("GtaoTracePush 布局：16B 两枚 uint2（outExtent/fullExtent）") {
 	CHECK(offsetof(GtaoTracePush, fullExtent) == 8);
 }
 
+TEST_CASE("SsgiTracePush 布局：16B 两枚 uint2（outExtent/fullExtent）") {
+	// 期望值出处 = kdx/shaders/ssgi_trace.comp.slang（docs/ssgi_gtao_plan.md 阶段 3 批 3A）：
+	//   struct SsgiTracePush { uint2 outExtent; uint2 fullExtent; };
+	// scalar layout = 两枚 uvec2 紧排 @0/@8，总 16（无 padding）。与 GtaoTracePush 同形但
+	// 独立 struct（各自 shader 的 push 布局单一出处）。
+	CHECK(sizeof(SsgiTracePush) == 16);
+	CHECK(offsetof(SsgiTracePush, outExtent) == 0);
+	CHECK(offsetof(SsgiTracePush, fullExtent) == 8);
+}
+
 TEST_CASE("MaterialDebugPush 布局：16B 四格零 padding（width/height/view/pad）") {
 	// 期望值出处 = kdx/shaders/material_debug.comp.slang：
 	//   struct MaterialDebugPush { uint width; uint height; uint view; uint pad; };
@@ -344,10 +354,11 @@ TEST_CASE("数量锚点：生成物里恰好 45 个 struct（漏登记一枚 sha
 	// 批 1B 共享 Hi-Z 深度金字塔新增两枚：`HiZInitPush` / `HiZDownPush`
 	// （hi_z_init / hi_z_downsample.comp.slang，2026-12 批 1B）。
 	// 批 2A GTAO 新增一枚：`GtaoTracePush`（gtao_trace.comp.slang）。
-	CHECK(countOccurrences(text, "export struct ") == 45);
+	// 批 3A SSGI 新增一枚：`SsgiTracePush`（ssgi_trace.comp.slang）。
+	CHECK(countOccurrences(text, "export struct ") == 46);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 45);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 46);
 }
 
 TEST_CASE("RtgiAtrousPush 布局：末格之后零 padding，step 在第 5 格（与 trace/temporal 的第 6 格分家）") {

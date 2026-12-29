@@ -1068,7 +1068,10 @@ struct RtgiParamsBlock
     //   0 = 走旧的 `rtgiDiffuse`（探针 / 对照臂 trace 两条路照旧，出厂逐位不变）。
     // y = **ReSTIR DI 点光源直出门**（图事实 `rtgiDiDecorated`，读取面唯一 =
     //   `rtgi.slang::readRtgiDiConsume`）：1 ⟹ light.frag 采 binding 57 的 `rtgi_di_out`
-    //   并直接加（出射 radiance）；0 = 不读。zw = 保留（恒 0）。
+    //   并直接加（出射 radiance）；0 = 不读。
+    // z = **SSGI 接管门**（图事实 ssgi 落图，读取面唯一 = `rtgi.slang::readRtgiSsgiConsume`）：
+    //   1 ⟹ light.frag 不叠加 RTGI 漫反射（SSGI apply 合入 scene_hdr，零双计）；0 = 原路径。
+    // w = 保留（恒 0）。
     // 🔴 **为什么必须新开第 9 个 vec4、而不是复用 aoParams 的保留位**（与上面那段"为什么 z/w
     //    复用 aoParams"看似矛盾，差别在门归谁）：aoParams 的四格是「AO/GI 如何组合」这一个配置面，
     //    而本位是「ReSTIR 这条 pass 的产物是什么量」—— 它由**图形态**决定，与 AO 档正交

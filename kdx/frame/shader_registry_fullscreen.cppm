@@ -185,6 +185,71 @@ namespace Knodax {
 	}
 
 	/**
+	 * addSsgiApplyEntry 实现（契约见接口注释；docs/ssgi_gtao_plan.md 阶段 3）。条目名 =
+	 * spec 名 = pass state = `"ssgi_apply"` 三处同名；binding 号同 addGtaoUpsampleEntry 走
+	 * 构建期 fragment 接口表按变量名查（债-185），不手抄。scene 段走 fillSceneRegionSlots
+	 * （含 54 材质扩展表），镜面场 75..80 走 appendSceneFieldSlots（specular_field 声明面）。
+	 */
+	uint32_t ShaderRegistry::addSsgiApplyEntry(uint32_t sceneHdrSlot, uint32_t depthSlot,
+			uint32_t albedoSlot, uint32_t normalSlot, uint32_t positionSlot,
+			uint32_t metalRoughSlot, uint32_t emissiveSlot, uint32_t aoSlot,
+			uint32_t ssgiRawSlot, uint32_t samplerSlot) {
+		if (auto idx = pipelineIndex("ssgi_apply"))
+			return *idx;
+		const Knodax::PipelineSpec* spec = findSpec("ssgi_apply");
+		if (!spec)
+			throw std::runtime_error("pipeline spec not found: ssgi_apply");
+		const uint32_t descriptorSize = res.getDescriptorHeap().getDescriptorSize();
+		Knodax::PipelineBindings b{};
+		b.descriptorSize = descriptorSize;
+		b.slotVertex = 0;   // binding 0/1 占位（mesh = light.mesh 全屏大三角，不声明顶点）
+		b.slotIndex = 1;
+		sceneData.ensure();  // 幂等创建 scene data buffer + 各子范围槽（批 N+1 起无返回槽号）
+		fillSceneRegionSlots(b);  // scene data 子范围载体（binding 表以该函数为准，别在此抄）
+		//（恒带上，SPV 未声明的那条由批 M 过滤自动裁掉——C++ 侧不登记谁用）
+		b.hasSceneData = true;
+		const uint32_t samplerHeapOffset =
+			samplerSlot * res.getSamplerHeap().getDescriptorSize();
+		const std::string shaderKey = computeShaderKey(spec->fragSpv);
+		const auto fragmentBinding = [&](std::string_view name) -> uint32_t {
+			if (const auto binding = resolveFragmentBinding(shaderKey, name))
+				return *binding;
+			throw std::runtime_error(fmt::format(
+				"addSsgiApplyEntry: shader '{}' 的接口表里没有 binding 名 '{}'"
+				"（fragment_bindings_generated 由 just reflect 生成，名单见 cmake/KdxReflection.cmake）",
+				shaderKey, name));
+		};
+		b.extra = {
+			{.binding = fragmentBinding("depthTex"), .sampler = false, .heapSlot = depthSlot},
+			{.binding = fragmentBinding("pointSampler"), .sampler = true,
+				.samplerHeapOffset = samplerHeapOffset},
+			{.binding = fragmentBinding("albedoTex"), .sampler = false, .heapSlot = albedoSlot},
+			{.binding = fragmentBinding("normalTex"), .sampler = false, .heapSlot = normalSlot},
+			{.binding = fragmentBinding("positionTex"), .sampler = false, .heapSlot = positionSlot},
+			{.binding = fragmentBinding("metalRoughTex"), .sampler = false,
+				.heapSlot = metalRoughSlot},
+			{.binding = fragmentBinding("emissiveTex"), .sampler = false,
+				.heapSlot = emissiveSlot},
+			{.binding = fragmentBinding("aoTex"), .sampler = false, .heapSlot = aoSlot},
+			{.binding = fragmentBinding("ssgiRawTex"), .sampler = false, .heapSlot = ssgiRawSlot},
+		};
+		appendSceneFieldSlots(b, "ssgi_apply entry");
+		auto entry = PipelineEntry{.name = "ssgi_apply",
+			.pipeline = Knodax::RenderPipeline(device.getDevice(), loadShaderEffect(*spec), b,
+				"ssgi_apply"),
+			.spec = *spec, .bindings = b};
+		const uint32_t index = static_cast<uint32_t>(entries.size());
+		indexByName[entry.name] = index;
+		entries.push_back(std::move(entry));
+		fullscreenStates.push_back("ssgi_apply");
+		if (auto* logger = KDXLogger::getInstance())
+			logger->info("pipeline entry: ssgi_apply（SSGI 联合双边上采样 + 预乘加色，ssgi_apply.frag；"
+				"scene_hdr slot {} / depth slot {} / ssgi_raw slot {} / ao slot {}）→ 下标 {}",
+				sceneHdrSlot, depthSlot, ssgiRawSlot, aoSlot, index);
+		return index;
+	}
+
+	/**
 	 * addContactShadowEntry 实现（契约见接口注释；债-178 接触阴影，2026-11-07 三档化）。
 	 * **pass.state 恒为 `"contact_shadow"`**；条目名由 stateName 给（ss 档 = 基础名，rt 档 =
 	 * `variantStateName` 产出的 `contact_shadow_rt`），执行器按 entryState 查条目 ⟹ 少建

@@ -215,6 +215,8 @@ kdx_reflect_compute_access(compute_access.json compute_bindings_generated
     shaders/hi_z_init.comp.slang
     # GTAO 半分辨率 trace（docs/ssgi_gtao_plan.md 阶段 2）：binding 名→号进 access 表。
     shaders/gtao_trace.comp.slang
+    # SSGI 半分辨率 trace（docs/ssgi_gtao_plan.md 阶段 3 批 3A）：binding 名→号进 access 表。
+    shaders/ssgi_trace.comp.slang
     shaders/izb_create.comp.slang
     shaders/izb_prime.comp.slang
     shaders/meshlet_cull.comp.slang
@@ -297,6 +299,7 @@ kdx_reflect_compute_access(rt_gt_access.json rt_gt_bindings_generated
 kdx_reflect_compute_access(fragment_access.json fragment_bindings_generated
     STAGE=fragment
     shaders/gtao_upsample.frag.slang
+    shaders/ssgi_apply.frag.slang
     shaders/rtao.frag.slang)
 
 # 🔴 上面列出的全部 kdx_reflect_slang 管线的护栏输入**至今只列直接文件、不含 import 闭包**——同一个
@@ -325,6 +328,9 @@ kdx_reflect_compute_push(compute_push_types_generated
     # GTAO 半分辨率 trace（docs/ssgi_gtao_plan.md 阶段 2）：GtaoTracePush 是 shader 侧 push 布局
     # 唯一出处（C++ 侧节点体在批 2B 接）。
     shaders/gtao_trace.comp.slang
+    # SSGI 半分辨率 trace（docs/ssgi_gtao_plan.md 阶段 3 批 3A）：SsgiTracePush 是 shader 侧
+    # push 布局唯一出处（C++ 侧节点体在批 3B 接）。
+    shaders/ssgi_trace.comp.slang
     shaders/izb_create.comp.slang
     shaders/izb_prime.comp.slang
     shaders/mip_gen.comp.slang

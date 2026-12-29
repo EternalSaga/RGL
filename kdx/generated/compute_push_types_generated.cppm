@@ -623,6 +623,13 @@ namespace Knodax {
     static_assert(offsetof(RtgiUpsamplePush, pad1) == 24, "Field RtgiUpsamplePush.pad1 offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiUpsamplePush, pad2) == 28, "Field RtgiUpsamplePush.pad2 offset does not match shader reflection (scalar layout drift!)");
 
+    export struct SsgiTracePush {
+        glm::uvec2 outExtent;
+        glm::uvec2 fullExtent;
+    };
+    static_assert(sizeof(SsgiTracePush) == 16, "Size of C++ struct SsgiTracePush does not match shader reflection!");
+    static_assert(offsetof(SsgiTracePush, fullExtent) == 8, "Field SsgiTracePush.fullExtent offset does not match shader reflection (scalar layout drift!)");
+
     export struct TransmissionCopyPush {
         uint32_t width;
         uint32_t height;

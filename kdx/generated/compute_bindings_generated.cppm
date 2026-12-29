@@ -720,6 +720,45 @@ namespace Knodax {
 		{"pointShadowFaces", 74, false, false},
 	}};
 
+	// ssgi_trace.comp.slang（35 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 35> kComputeBindings_ssgi_trace_comp_slang{{
+		{"g_sceneHdr", 0, false, true},
+		{"g_depth", 1, false, true},
+		{"g_hiZ", 2, false, true},
+		{"g_normal", 3, false, true},
+		{"g_ssgiOut", 4, true, true},
+		{"sceneHeader", 22, false, false},
+		{"sceneIrradiance", 27, false, false},
+		{"sceneShadowViewProj", 28, false, false},
+		{"sceneShadowParams", 29, false, false},
+		{"sceneTaa", 30, false, false},
+		{"sceneSsr", 31, false, false},
+		{"sceneWet", 32, false, false},
+		{"rtgiParams", 35, false, false},
+		{"rtgiGrid0", 36, false, true},
+		{"rtgiGrid1", 37, false, true},
+		{"rtgiGrid2", 38, false, true},
+		{"rtgiGrid3", 39, false, true},
+		{"rtgiGrid4", 40, false, true},
+		{"rtgiGrid5", 41, false, true},
+		{"rtgiGrid6", 42, false, true},
+		{"rtgiGrid7", 43, false, true},
+		{"rtgiGrid8", 44, false, true},
+		{"rtgiGridSampler", 45, false, false},
+		{"sceneTransmission", 56, false, false},
+		{"rtgiEmissiveGrid0", 64, false, true},
+		{"rtgiEmissiveGrid1", 65, false, true},
+		{"rtgiEmissiveGrid2", 66, false, true},
+		{"rtgiEmissiveGrid3", 67, false, true},
+		{"rtgiEmissiveGrid4", 68, false, true},
+		{"rtgiEmissiveGrid5", 69, false, true},
+		{"rtgiEmissiveGrid6", 70, false, true},
+		{"rtgiEmissiveGrid7", 71, false, true},
+		{"rtgiEmissiveGrid8", 72, false, true},
+		{"pointShadowPolicy", 73, false, false},
+		{"pointShadowFaces", 74, false, false},
+	}};
+
 	// stream_fanout.comp.slang（3 个 descriptor-table-slot 参数）
 	inline constexpr std::array<RgComputeBinding, 3> kComputeBindings_stream_fanout_comp_slang{{
 		{"cullTable", 0, false, true},
@@ -785,7 +824,7 @@ namespace Knodax {
 
 	// 全部 compute 的接口表，按 shader 名升序（确定性排序：产物是已提交文件，
 	// 假 diff 教人跳过 diff，护栏就废了）。
-	inline constexpr std::array<RgComputeShaderBindings, 41> kComputeBindingTables{{
+	inline constexpr std::array<RgComputeShaderBindings, 42> kComputeBindingTables{{
 		{"bloom_apply.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_apply_comp_slang)},
 		{"bloom_blur.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_blur_comp_slang)},
 		{"bloom_prefilter.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_prefilter_comp_slang)},
@@ -822,6 +861,7 @@ namespace Knodax {
 		{"rtgi_specular_probe.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_specular_probe_comp_slang)},
 		{"rtgi_surface_probe.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_surface_probe_comp_slang)},
 		{"rtgi_upsample.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_upsample_comp_slang)},
+		{"ssgi_trace.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_ssgi_trace_comp_slang)},
 		{"stream_fanout.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_stream_fanout_comp_slang)},
 		{"transmission_copy.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_transmission_copy_comp_slang)},
 		{"vfx_simulate.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_vfx_simulate_comp_slang)},

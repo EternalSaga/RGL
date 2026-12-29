@@ -324,7 +324,7 @@ TEST_CASE("词表每个名字都能解析（派生口径 + internal 段也在 st
     }
     // 计数写死 = 加/减一个状态必须是显式决定（历史上 izb_mask 落地时本文件名单少一名，
     // 各处口径同时变谎言行）。名字名单本身不在本文件抄写 = kAllNames 派生自词表。
-    CHECK(kAllNames.size() == 21);  // "skybox" 随 forward 删除（刀②.2）；2026-11-06 加 "rtao"；2026-11-07 加 "contact_shadow"；2026-11-21 加 "point_shadow"；2026-11-23 D 批加 "velocity_skinned"；下一批收口第 3 刀加 "point_evssm_face"；P2 图形侧加 "vfx_draw"；docs/ssgi_gtao_plan.md 阶段 2 批 2A 加 "gtao_upsample"
+    CHECK(kAllNames.size() == 22);  // "skybox" 随 forward 删除（刀②.2）；2026-11-06 加 "rtao"；2026-11-07 加 "contact_shadow"；2026-11-21 加 "point_shadow"；2026-11-23 D 批加 "velocity_skinned"；下一批收口第 3 刀加 "point_evssm_face"；P2 图形侧加 "vfx_draw"；docs/ssgi_gtao_plan.md 阶段 2 批 2A 加 "gtao_upsample"；阶段 3 批 3A 加 "ssgi_apply"
     // internal 档（izb_mask）**不走图但必须能被 stateFor 解析**：执行器有硬编码录制
     // 路径直接按名取它（vkrenderer_passrec 的 IZB mask）。它的独有形态是 conservative
     // =true（FTIZB 保守覆盖命门）——全表里只有它有，正反两面一起钉。
@@ -348,7 +348,14 @@ TEST_CASE("十七名实际只有六种形态（分组如实记录，防有人悄
     // D 批 velocity_skinned 是新形态（depth EQUAL + 测深 + 不写 + 不混 + 不剔），故 5 → 6。
     // P2 图形侧 vfx_draw 也是新形态（测深开 + 不写深 + 开混合 + 不剔面 = None/Less/1/0/1），
     // 故 6 → 7。
-    CHECK(sigs.size() == 7);
+    // docs/ssgi_gtao_plan.md 阶段 3 批 3A 的 ssgi_apply 是新形态（不测深 + 不写深 + 开混合 +
+    // 不剔面 = None/Less/0/0/1，预乘加色），故 7 → 8。
+    CHECK(sigs.size() == 8);
+    CHECK(kit.stateFor("ssgi_apply").depthTest == false);
+    CHECK(kit.stateFor("ssgi_apply").depthWrite == false);
+    CHECK(kit.stateFor("ssgi_apply").colorBlend == true);
+    CHECK(kit.stateFor("ssgi_apply").premultipliedBlend == true);
+    CHECK(kit.stateFor("ssgi_apply").cullMode == vk::CullModeFlagBits::eNone);
     CHECK(kit.stateFor("velocity_skinned").depthTest == true);
     CHECK(kit.stateFor("velocity_skinned").depthWrite == false);
     CHECK(kit.stateFor("velocity_skinned").depthCompareOp == vk::CompareOp::eEqual);

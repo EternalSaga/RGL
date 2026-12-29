@@ -80,6 +80,10 @@ export struct RgGraphAssemblyResult {
 	/// GTAO（`ao.gtao`）是否落图：图里有 state == `gtao_trace`（compute）或 `gtao_upsample`
 	/// （全屏）的 pass。装配层据此注册 `GtaoTraceBody` 与 `gtao_upsample` 条目。
 	bool gtaoDecorated = false;
+	/// SSGI（`gi.ssgi`）是否落图：实现 `gi.ssgi` 实际生效（图里有 `ssgi_trace` /
+	/// `ssgi_apply`）。装配层据此领 `ssgi_raw` 双槽、建 `ssgi_apply` 条目、注册
+	/// `SsgiTraceBody` 并把 `RtgiGridTuning::ssgiConsume` 置真（与 RTGI 互斥）。
+	bool ssgiDecorated = false;
 	bool contactShadowDecorated = false;
 	bool pointShadowDecorated = false;
 	/// 水面 v0 compute pass 是否落图（门 `water.enabled` 且 plan 未拒绝）。装配层据此

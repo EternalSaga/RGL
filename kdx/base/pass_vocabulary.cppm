@@ -57,14 +57,14 @@ export struct RgStateName {
 };
 
 /**
- * pass.state 全量状态名词表（**单一真相源**，20 条）——键集合 = StateKit::stateFor
+ * pass.state 全量状态名词表（**单一真相源**，22 条）——键集合 = StateKit::stateFor
  * 能解析的名字集合（static_assert 绑定）；按 scope 派生出图校验用的两个子集。
  *
  * 加一个状态 = 本表加一行 + StateKit 加成员与实现（漏实现编译不过）；
  * Lua 配置侧与文档不再各自抄名单（写错的启动报错会列出合法值）。
  * （"skybox" 条目已随 forward 绘制机制删除，2026-10-18 图变体收敛刀②.2。）
  */
-export inline constexpr std::array<RgStateName, 21> kAllPassStates{{
+export inline constexpr std::array<RgStateName, 22> kAllPassStates{{
 	{"opaque", RgStateScope::meshPass},
 	{"transparent", RgStateScope::meshPass},
 	{"picking", RgStateScope::meshPass},       // 批 10.5：id pass 重放 opaque 段
@@ -74,6 +74,9 @@ export inline constexpr std::array<RgStateName, 21> kAllPassStates{{
 	{"ao", RgStateScope::fullscreenPass},      // 批 11.4：SSAO 全屏终图
 	{"rtao", RgStateScope::fullscreenPass},    // 2026-11-06：RTAO 通道（`ao` 的互斥替身，见 kRtaoState）
 	{"gtao_upsample", RgStateScope::fullscreenPass},  // docs/ssgi_gtao_plan.md 阶段 2：GTAO 全分辨率联合双边上采样（`ao` 的另一条互斥替身，见 kGtaoUpsampleState）
+	// docs/ssgi_gtao_plan.md 阶段 3（批 3A）：SSGI 全分辨率联合双边上采样 + 预乘加色合入
+	// scene_hdr（`gi.ssgi` 的第二条 pass，见 kSsgiApplyState）。
+	{"ssgi_apply", RgStateScope::fullscreenPass},
 	// 2026-11-07 债-178：接触阴影（沿太阳方向的一条短 RT 射线，乘在**直接光**的阴影因子上）。
 	// 与两条 AO 通道**不互斥**：三条各写一张附件、各乘一个光照项（分工表 → docs/rtgi_plan.md §4.3）。
 	{"contact_shadow", RgStateScope::fullscreenPass},
@@ -296,6 +299,16 @@ export inline constexpr std::string_view kGtaoTraceState = "gtao_trace";
 export inline constexpr std::string_view kGtaoUpsampleState = "gtao_upsample";
 
 /**
+ * SSGI 两枚 state 名（docs/ssgi_gtao_plan.md 阶段 3，批 3A）：`kSsgiTraceState` = 半分辨率
+ * compute pass（`kComputePassStates` 档 = ComputeRegistry 条目名）；`kSsgiApplyState` =
+ * 全分辨率全屏 pass（`kAllPassStates` 的 fullscreenPass 档 = ShaderRegistry 固定全屏条目名，
+ * 预乘加色合入 `scene_hdr`）。
+ */
+export inline constexpr std::string_view kSsgiTraceState = "ssgi_trace";
+/** @see kSsgiTraceState（全分辨率联合双边上采样 + 预乘加色 apply 全屏 pass） */
+export inline constexpr std::string_view kSsgiApplyState = "ssgi_apply";
+
+/**
  * 接触阴影 pass 的 state 名（2026-11-07 债-178）。与 `kAoState` / `kRtaoState` 同因升为具名常量：
  * 比较侧 = `planContactShadowSs` / `planContactShadowRt`（它们锚的是 `kDeferredLightState`，
  * 本名字出现在它们插入的那条 pass 上）与单测，构造侧 = 两枚 plan 写入的 name/state 两格。
@@ -482,7 +495,9 @@ export constexpr bool isGraphicsPassState(std::string_view name) {
 // `hi_z` 特性生效时在图里，门关时这个名字不被任何人查。
 // `gtao_trace` = GTAO 的半分辨率 trace compute pass（docs/ssgi_gtao_plan.md 阶段 2），只在
 // `ao.gtao` 生效时在图里；登记理由同上（图里有 pass 而表里无条目 = 执行器构造期 throw）。
-export inline constexpr std::array<std::string_view, 29> kComputePassStates{{
+// `ssgi_trace` = SSGI 的半分辨率 trace compute pass（docs/ssgi_gtao_plan.md 阶段 3），只在
+// `gi.ssgi` 生效时在图里；登记理由同上。
+export inline constexpr std::array<std::string_view, 30> kComputePassStates{{
 	"rtgi_atrous0", "rtgi_atrous1", "rtgi_atrous2", "rtgi_upsample",
 	"restir_init", "restir_temporal", "restir_spatial", "restir_resolve",
 	"rtgi_denoise_pack", "rtgi_denoise_temporal", "rtgi_denoise_unpack",
@@ -490,7 +505,7 @@ export inline constexpr std::array<std::string_view, 29> kComputePassStates{{
 	"rtgi_di_spatial", "rtgi_di_final", "meshlet_cull", "water", "transmission_copy",
 	"material_debug",
 	"bloom_prefilter", "bloom_blur_h", "bloom_blur_v", "bloom_apply", "evssm_moments",
-	"izb_create", "point_evssm_moments", "vfx_sim", "hi_z", "gtao_trace"}};
+	"izb_create", "point_evssm_moments", "vfx_sim", "hi_z", "gtao_trace", "ssgi_trace"}};
 
 /**
  * compute pass 的 state 合法性判据（scope = compute 档成员；与 mesh/fullscreen 两档**分表**，
@@ -521,6 +536,10 @@ static_assert(isKnownStateName(kGtaoUpsampleState) && isFullscreenPassState(kGta
 	"kGtaoUpsampleState 必须是 kAllPassStates 里的 fullscreenPass 档状态名");
 static_assert(isComputePassState(kGtaoTraceState),
 	"kGtaoTraceState 必须在 kComputePassStates 里（compute 档 state = ComputeRegistry 条目名）");
+static_assert(isKnownStateName(kSsgiApplyState) && isFullscreenPassState(kSsgiApplyState),
+	"kSsgiApplyState 必须是 kAllPassStates 里的 fullscreenPass 档状态名");
+static_assert(isComputePassState(kSsgiTraceState),
+	"kSsgiTraceState 必须在 kComputePassStates 里（compute 档 state = ComputeRegistry 条目名）");
 // 接触阴影同一条绑定（债-178）：改名 = 编译不过，而不是留下恒假的死判据。
 static_assert(isKnownStateName(kContactShadowState)
 		&& isFullscreenPassState(kContactShadowState),
