@@ -259,7 +259,8 @@ std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 	Swapchain& swapchain, ShaderRegistry& pipelines, AssetTable& assets, bool deferredMode,
 	bool ssrDecorated, uint32_t rtgiAccumSlot, uint32_t rtgiDiOutSlot,
 	[[maybe_unused]] ContactShadowMode contactShadow, std::optional<uint32_t> contactTlasSlot,
-	PointShadowMode pointShadows, std::optional<uint32_t> pointTlasSlot) {
+	PointShadowMode pointShadows, std::optional<uint32_t> pointTlasSlot,
+	std::optional<uint32_t> hiZSlot) {
 	std::optional<std::array<uint32_t, 5>> gbSlots;
 	if (deferredMode || ssrDecorated)
 		gbSlots = orThrow(ensureDeferredGBufferSlots(rtCache, swapchain),
@@ -272,6 +273,9 @@ std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 		"point_shadow RT 创建失败");
 	const uint32_t whiteSlot = assets.getTexture(0).heapSlot;
 	const uint32_t tlasSlot = contactTlasSlot.value_or(pointTlasSlot.value_or(0u));
+	// 阶段 3 批 3B：共享 Hi-Z 全 mip sampled 槽（light binding 85）；未装饰 hi_z = 1×1 fallback
+	// （shader `!diTileListActive()` 早退一次都不读，恰 1.0 旁路）。
+	const uint32_t hiZBindSlot = hiZSlot.value_or(whiteSlot);
 	const uint32_t depthSlot = orThrow(resources.ensureDepthSampleSlot(), "深度采样槽分配失败");
 	const uint32_t sharedSampler = samplers.ensureShared();
 	const uint32_t pointSampler = samplers.ensurePointSampler();
@@ -302,8 +306,8 @@ std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 			(*gbSlots)[4], sharedSampler, shadowSlot, pointSampler, evssmSlot, aoSlot,
 			directGtSlot, rtgiAccumSlot, rtgiDiOutSlot,
 			variant.key.contactShadow ? contactSlot : whiteSlot,
-			variant.key.pointShadow ? pointSlot : whiteSlot, variant.stateName,
-			variant.specName, variant.key.shadow);
+			variant.key.pointShadow ? pointSlot : whiteSlot, hiZBindSlot,
+			variant.stateName, variant.specName, variant.key.shadow);
 	}
 	return gbSlots;
 }

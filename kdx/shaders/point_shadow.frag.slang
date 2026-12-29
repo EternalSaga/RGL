@@ -33,7 +33,8 @@
 // `pointShadowBackendForLight(lightIndex, viewDepth)` 选后端：`off` = 1.0；
 // `rtSsp` = `pointShadowSspForLight` 条锥内低差异射线均值（`radius <= 0` 单射线 = 硬影语义）；
 // `evssm` = 点光 EVSSM 软可见度（I2 Phase 3c：`point_shadow_evssm.slang` 的共享采样器；
-// 灯不在图集时回退单条 RT 可见度射线，不静默丢灯）。采样几何住 `point_shadow_rt.slang`
+// 灯不在图集时仅 `hybrid` 显式混合模式回退单条 RT 可见度射线，纯 `evssm` 模式直接 1.0，
+// 不隐式触发 RT 射线——判据 D7）。采样几何住 `point_shadow_rt.slang`
 // （纯函数，与 `rtgi_di_final` 共用），策略决策住 `point_shadow_policy.slang`。
 //
 // ## 门关 = 逐位不变（本文件存在的红线）
@@ -245,11 +246,15 @@ float pointLightVisibility(const GpuLight gl, float3 P, float3 N, float3 P_rt,
         return 1.0;  // 该灯该层不跑点光阴影（失效方向 = 不压暗）
     if (backend == kPointShadowBackendEvssm)
     {
-        // I2 Phase 3c：入了 EVSSM 图集的灯走软可见度；未入图集（预算外/映射缺失）
-        // 回退单条 RT 可见度射线——不静默丢灯，语义与硬影一致。
+        // I2 Phase 3c / 光栅直接光阶段 3 批 3A（判据 D7）：入了 EVSSM 图集的灯走软可见度。
+        // 未入图集（超动态预算 / di.raster 下静态灯已走静态八面体图集）：
+        //  · hybrid 显式混合模式 → 回退单条 RT 可见度射线（不静默丢灯）；
+        //  · 纯 evssm 光栅模式 → 直接 1.0，绝不隐式触发 RT 射线（超预算灯由接触阴影补齐）。
         if (pointShadowEvssmLightAvailable(lightIndex))
             return samplePointEvssm(lightIndex, P, N, pixel);
-        return tracePointVisibility(origin, L, tMax, skipInstance);
+        if (pointShadowPolicyMode() == kPointShadowPolicyModeHybrid)
+            return tracePointVisibility(origin, L, tMax, skipInstance);
+        return 1.0;
     }
     const float radius = gl.params.z;
     const uint ssp = pointShadowSspForLight(lightIndex);

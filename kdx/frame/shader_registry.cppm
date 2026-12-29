@@ -459,6 +459,10 @@ export class ShaderRegistry {
 	 *        P2-I I1 后 visibility 改经按灯数伸缩的 `PointShadowWord` storage buffer
 	 *        binding 63 读取，本参数只保留 descriptor 映射兼容，SPV 未声明时过滤不烘）。
 	 *        槽号来源 = 装配层 `ensurePointShadowSlot`（须先于本条目——mapping 烘后不能换槽）。
+	 * @param hiZSlot 共享 Hi-Z 金字塔全 mip sampled 槽（**binding 85** `hiZTex`，阶段 3 批 3B）：
+	 *        `di.raster` 不透明段 Top-2 点光屏幕空间近场接触阴影读 mip0 深度；`di.restir` /
+	 *        无 Hi-Z 落图时传 1×1 fallback 槽（shader `!diTileListActive()` 早退一次都不读）。
+	 *        恒绑定、不看门（同 46/47/52 一条纪律：SPV 恒声明 binding 85 ⟹ 缺 mapping = VVL）。
 	 * @param stateName S4.5 条目名（= 图上 `pass.entryState`）。默认 "light" = 出厂基础条目；
 	 *        变体名由 `variantStateName` 产出，调用点不手写组合。用于去重 / `PipelineEntry.name`
 	 *        / fullscreenStateNames / 日志。
@@ -475,6 +479,7 @@ export class ShaderRegistry {
 		uint32_t samplerSlot, uint32_t shadowMapSlot, uint32_t shadowSamplerSlot,
 		uint32_t evssmMapSlot, uint32_t aoSlot, uint32_t directGtSlot, uint32_t rtgiDiffuseSlot,
 		uint32_t rtgiDiOutSlot, uint32_t contactShadowSlot, uint32_t pointShadowSlot,
+		uint32_t hiZSlot,
 		std::string_view stateName = "light", std::string_view specName = {},
 		std::optional<ShadowMode> shadowMode = {});
 

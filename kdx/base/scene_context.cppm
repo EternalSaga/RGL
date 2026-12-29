@@ -1516,6 +1516,12 @@ export struct RtgiGridTuning {
 	/// shader 采一张没人写的 `rtgi_di_out`（binding 57 的 1×1 占位），点光无声变黑。
 	/// 生产者 = main:impl（`wirePreBakeConsumerSlots`，在 `graphResult` 可用之后）。
 	bool diConsume = false;
+	/// 光栅直接光 `di.raster` 落图（= **图事实** `CompiledGraphResult::diRasterDecorated`）。
+	/// 为真时静态点光由阶段 2 静态八面体阴影图集覆盖，动态 EVSSM 槽只收
+	/// `LightMobility::Dynamic` 点光（`fillPointEvssmFrameData` 把本位作为 `dynamicOnly` 传给
+	/// `selectPointEvssmLights`；位为真且无动态点光 ⟹ 每帧 0 draw）。生产者 = main:scene_world
+	/// （在 `graphResult` 可用之后一次性写）。默认 false = 旧调用兼容。
+	bool diRaster = false;
 	// ── SSGI 消费门（docs/ssgi_gtao_plan.md §7 步骤 3，默认 false = 逐位不变）──
 	/// SSGI 接管 GI 漫反射（= **图事实**：`ssgi_trace` / `ssgi_apply` 真的落图了）。
 	/// 每帧经 `fillRtgiParams` 写 scene data `finalParams.z`，读取面唯一 =

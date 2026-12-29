@@ -391,8 +391,12 @@ TEST_CASE("图哈希字节锚：字段清单少一格 / 换顺序 / 改拼写都
 	// Tiled 光源剔除新增 `di_tile_lights` buffer 附件 + `hi_z` / `di_tile_cull` 两枚 pass +
 	// light/transparent 读边；activeGraphHash 2ef319fbe9eba1b7→bb9a7618708dc814、
 	// attachmentTableHash 18d5aaf651e15849→1a2a86702e9159e5。其余三张图不含 di plan，逐位不变。
+	// 2026-12-29 阶段 3 批 3B 再录 graph[3] 一枚 activeGraphHash：不透明 light pass 新增 `hi_z`
+	// sampleRead 输入边（Top-2 点光 Hi-Z 屏幕空间近场接触阴影读 mip0 深度）；只变边不变附件 ⟹
+	// attachmentTableHash 四枚逐位不变，graph[0..2] 不含 di plan 逐位不变。
+	// 旧→新：bb9a7618708dc814→7f0e47e1eb8db499。
 	static constexpr std::array<std::string_view, 4> kActiveAnchors{
-		{"cbd2ed688eb195b8", "36751babcbd902dc", "7c5b9b7e46a61c3c", "bb9a7618708dc814"}};
+		{"cbd2ed688eb195b8", "36751babcbd902dc", "7c5b9b7e46a61c3c", "7f0e47e1eb8db499"}};
 	static constexpr std::array<std::string_view, 4> kAttachmentAnchors{
 		{"813dcb1c8b4d2546", "6724293db144bbd3", "c10480387637ae63", "1a2a86702e9159e5"}};
 	const auto graphs = hashAnchorGraphs();

@@ -4,6 +4,7 @@ import lights;   // 多灯载体（binding 24）；readLightCount/readGpuLight �
 import sky;      // 天穹射线重建：skyClipToWorld（读 @64 invViewProj）——sky 背景合成（@64 字段名 skyboxInvViewProj 的来历 = 已删的 forward skybox pass，契约字段保留）
 import shadow;   // Phase 11 批 11.2：级联阴影采样（binding 12/13；forward 三个光照风格曾与本路共用，已随刀②.2 删除）
 import pbr;      // 共享着色核（GGX / 植被 / IBL 环境光 / 多灯循环），2026-10-18 刀0 自本文件抽出
+import point_light_model;  // 点光距离衰减唯一实现（Top-2 点光接触阴影选灯得分用）
 import material_class;  // MaterialClass 具名谓词（材质类别收敛刀 A′：替换 emissive.a 开区间判据）
 import rtgi;     // RTGI SH9 探针网格取样面（binding 36..45 + rtgiIrradiance/rtgiGridReady/rtgiDiffuse）
                  //——2026-11-02 自本文件搬出，透明段同吃这一份（docs/rtgi_gt_参考路径追踪.md §3.3/§5）
@@ -92,6 +93,12 @@ import material_lobes;  // SurfaceModel / 单点派生（W-A3b：材质光瓣只
 // scene header 的 pointShadowWords = 0 → shadeLights 不读 buffer，点光因子恒 1.0（IEEE 精确旁路）。
 // 恒声明 = 恒绑定（VVL 静态活性看 SPV 声明不看门位），槽号由 Resources::pointVisibilitySlot 给。
 [[vk::binding(63, 0)]] StructuredBuffer<PointShadowWord> pointVisibilityBuffer;
+// 光栅直接光阶段 3 批 3B：不透明专用 Top-2 点光 Hi-Z 屏幕空间近场接触阴影（binding 85，
+// 全仓唯一占位、此前空闲）。`di.raster` 下绑共享 `hi_z` 的全 mip sampled 槽（mip0 `.x` =
+// 逐像素深度 d，与 `hi_z_init` 同源）；`di.restir` / 无 Hi-Z 时绑 1×1 fallback 且
+// `computeTop2PointContactShadows` 在 `!diTileListActive()` 首行早退 ⟹ 一次都不读。
+// 透明段不声明本绑定、不消费本槽（判据 D8：零屏幕空间自遮挡）。
+[[vk::binding(85, 0)]] Texture2D<float2> hiZTex;
 // 批 11.3-1e：IZB 消费 = **变体编译**——以下整块只存在于 -DIZB_CONSUME 变体 SPV
 // （kdx_shader_defined，registry 按 izb_shadow 门选 spec）。无 -D 原版 = 1e 之前
 // token 流 = 门关逐位红线构造性保证（运行时 flag 分支挡不住 slang 对源码差异的
@@ -138,6 +145,122 @@ struct LightInput
     float4 position : SV_Position;
     float2 uv       : TEXCOORD0;
 };
+
+// ── 光栅直接光阶段 3 批 3B：不透明专用 Top-2 点光 Hi-Z 屏幕空间近场接触阴影 ──────────
+// 与 kdx/base/di_contact_shadow_math.cppm 同一数学定义（短距上限 / 厚度容差 / 同分取小下标），
+// 两侧必须同步改。只补近场：静态点光图集分辨率有限的漏光、动态物体在静态灯下的接触影、
+// 超预算动态灯的近场遮挡。
+static const uint kPointContactMaxLights = 2u;
+static const uint kPointContactSteps = 8u;
+static const uint kPointContactInvalidLight = 0xFFFFFFFFu;
+
+/// 单盏点光的短距 Hi-Z 屏幕空间近场接触阴影（平方步长，命中返回末端柔和淡出可见度）。
+float tracePointContactShadowHiZ(float3 P, float3 N, float3 lightPos, float sceneRadius,
+    uint2 renderSize)
+{
+    if (sceneRadius <= 0.0)
+        return 1.0;
+    const float3 toLight = lightPos - P;
+    const float dist = length(toLight);
+    const float3 L = toLight / max(dist, 1e-4);
+    if (dot(N, L) <= 0.0 || dist <= 1e-3)
+        return 1.0;
+    const float tMax = min(dist * 0.5, clamp(sceneRadius * 0.004, 0.08, 0.35));
+    const float thickness = clamp(sceneRadius * 0.0015, 0.03, 0.25);
+    const float lift = clamp(sceneRadius * 0.0002, 0.004, 0.02);
+    if (tMax <= 0.0)
+        return 1.0;
+    const float3 origin = P + N * lift;
+    const float3 eyePos = readSceneEyePos();
+    const ObjectMatrix vp = readSsrViewProj();
+    for (uint s = 1u; s <= kPointContactSteps; ++s)
+    {
+        const float frac = float(s) / float(kPointContactSteps);
+        const float t = max(tMax * (frac * frac), 0.005);
+        const float3 Rw = origin + L * t;
+        const float4 clip = clipPos(vp, Rw);
+        if (clip.w <= 1e-4)
+            continue;
+        // uv 口径 = scene.slang `uvFromClip`（y 翻转；与 `worldFromDepth` 互逆、与深度 /
+        // Hi-Z 纹理行序同源），不能用裸 `ndc * 0.5 + 0.5`。
+        const float2 uv = uvFromClip(clip);
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0)
+            break;
+        const int2 px = clamp(int2(uv * float2(renderSize)),
+            int2(0, 0), int2(renderSize) - int2(1, 1));
+        const float d = hiZTex.Load(int3(px, 0)).x;
+        if (d >= 0.9999)
+            continue;
+        const float3 Qw = worldFromDepth(uv, d);
+        const float depthDiff = length(Rw - eyePos) - length(Qw - eyePos);
+        if (depthDiff > 0.003 && depthDiff < thickness)
+            return smoothstep(0.6, 1.0, t / tMax);
+    }
+    return 1.0;
+}
+
+/// 按 tile 列表为本像素选 Top-2 点光并分别求屏幕空间近场接触阴影可见度。
+/// `!diTileListActive()`（`di.restir` / 无 Tiled 列表）= 首行早退空槽 ⟹ 严格零开销旁路。
+PointContactShadowSlot computeTop2PointContactShadows(uint2 pixel, float3 P, float3 N)
+{
+    if (!diTileListActive())
+        return noPointContactShadow();
+    const float sceneRadius = readSsrParams().x;
+    if (sceneRadius <= 0.0)
+        return noPointContactShadow();
+    const uint2 renderSize = readSceneRenderSize();
+    const uint tileBase = diTileBaseOffset(pixel);
+    const uint count = readDiTileWord(tileBase);
+    uint idx0 = kPointContactInvalidLight;
+    uint idx1 = kPointContactInvalidLight;
+    float score0 = 0.0;
+    float score1 = 0.0;
+    float3 pos0 = float3(0.0, 0.0, 0.0);
+    float3 pos1 = float3(0.0, 0.0, 0.0);
+    for (uint k = 0u; k < count; ++k)
+    {
+        const uint i = readDiTileWord(tileBase + 1u + k);
+        const GpuLight gl = readGpuLight(i);
+        if (gl.params.y < 0.5)
+            continue;  // 定向光不参与点光接触阴影
+        const float3 toLight = gl.position.xyz - P;
+        const float dist = length(toLight);
+        const float3 L = toLight / max(dist, 1e-4);
+        const float atten = pointLightAttenuation(dist, gl.params.x, gl.params.z,
+            gl.params.w > 0.5);
+        const float lum = dot(gl.color.rgb, float3(0.2126, 0.7152, 0.0722));
+        const float score = atten * lum * max(dot(N, L), 0.1);
+        if (score <= 0.0)
+            continue;
+        if (score > score0 || (score == score0 && i < idx0))
+        {
+            idx1 = idx0;
+            score1 = score0;
+            pos1 = pos0;
+            idx0 = i;
+            score0 = score;
+            pos0 = gl.position.xyz;
+        }
+        else if (score > score1 || (score == score1 && i < idx1))
+        {
+            idx1 = i;
+            score1 = score;
+            pos1 = gl.position.xyz;
+        }
+    }
+    PointContactShadowSlot slot = noPointContactShadow();
+    if (idx0 != kPointContactInvalidLight)
+    {
+        slot.lightIdx0 = idx0;
+        slot.vis0 = tracePointContactShadowHiZ(P, N, pos0, sceneRadius, renderSize);
+    }
+    if (idx1 != kPointContactInvalidLight)
+    {
+        slot.lightIdx1 = idx1;
+        slot.vis1 = tracePointContactShadowHiZ(P, N, pos1, sceneRadius, renderSize);
+    }
+    return slot;
+}
 
 // octDecode（G-buffer oct 法线解码）批 15.1 后半起走 `import scene;` 单一来源——
 // 本文件曾是唯一消费者，ssr.frag 是第二个；抬升理由与逐字搬移纪律见 scene.slang
@@ -311,9 +434,12 @@ float4 main(LightInput input) : SV_Target0
     // 点光可见度走 P2-I I1 的按灯数伸缩 storage buffer（binding 63 + 像素坐标寻址）。
     // `di.restir` 下 `skipPointLights=true`：前向灯数组仍是全量灯（定向太阳 + 点光），
     // 点光由下面 DI 直出负责 ⟹ 前向循环必须跳过点光（不透明像素逐位不变、零双计）。
+    // 不透明专用 Top-2 点光屏幕空间近场接触阴影（`di.raster`；`!diTileListActive()` 早退空槽）。
+    const PointContactShadowSlot contactSlot
+        = computeTop2PointContactShadows(uint2(input.position.xy), P, N);
     color = shadeLights(pointVisibilityBuffer, uint2(input.position.xy), true,
         /*skipPointLights=*/readRtgiDiConsume() > 0.5, color, N, V, P,
-        lobes, model, shadowFactor, shared);
+        lobes, model, shadowFactor, shared, contactSlot);
     // ── ReSTIR DI 的点光源直出（门 = scene data finalParams.y，CPU 真值 = 图事实
     // `rtgiDiDecorated`）────────────────────────────────────────────────────────────
     // `rtgi_di_out` 里是 **出射 radiance**：`BRDF·cos·L·visibility·weightSum`（diffuse+specular

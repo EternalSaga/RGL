@@ -362,6 +362,24 @@ float pointShadowVisibility(StructuredBuffer<PointShadowWord> pointVisibility, u
     return float(byte) / 255.0;
 }
 
+/// 不透明专用 Top-2 点光屏幕空间接触阴影槽（docs/raster_di_plan.md 阶段 3 批 3B）。
+/// 零绑定纯值结构：调用方（light.frag）按 tile 列表选 Top-2 点光并短距 Hi-Z 步进得到
+/// 可见度；透明段（transparent.frag）恒传 `noPointContactShadow()` ⟹ 不读不透明深度、
+/// 零屏幕空间自遮挡（判据 D8）。
+struct PointContactShadowSlot
+{
+    uint lightIdx0;
+    float vis0;
+    uint lightIdx1;
+    float vis1;
+};
+
+/// 空槽（两槽均为无效下标 + 可见度 1.0 ⟹ 点光阴影因子 IEEE 精确旁路）。
+PointContactShadowSlot noPointContactShadow()
+{
+    return { 0xFFFFFFFFu, 1.0, 0xFFFFFFFFu, 1.0 };
+}
+
 // 直接光多灯循环（Phase 8 ③）：灯数组 = 运行期 storage buffer（lights.slang binding 24）；
 // point（type=1）距离衰减走 point_light_model 的唯一实现（普通灯线性、自发光灯具有理平方反比）、
 // dir（type=0）无衰减。count=0 回落 @0 头单灯（无显式
@@ -376,11 +394,13 @@ float pointShadowVisibility(StructuredBuffer<PointShadowWord> pointVisibility, u
 /// @param usePointVisibility false = 本调用点不接点光阴影（透明 BLEND 旧路径保持 1.0 旁路）。
 /// @param skipPointLights true = 跳过前向灯数组里的点光（`di.restir` 下点光由 DI 出射直出；
 ///        前向数组仍是全量灯 ⟹ 不按类型继续跳过就会双计）。透明/透射段恒 false。
+/// @param contactSlot Top-2 点光屏幕空间接触阴影槽（`di.raster` 不透明段由 `light.frag` 填；
+///        透明段 / 非 `di.raster` 传 `noPointContactShadow()` ⟹ 两支都不命中 = IEEE 精确旁路）。
 float3 shadeLights(StructuredBuffer<PointShadowWord> pointVisibility, uint2 pixel,
                    bool usePointVisibility, bool skipPointLights,
                    float3 color, float3 N, float3 V, float3 P,
                    MaterialLobes lobes, SurfaceModel model, float shadowFactor,
-                   SceneLight shared)
+                   SceneLight shared, PointContactShadowSlot contactSlot)
 {
     uint n = readLightCount();
     const bool extActive = lobes.clearcoat > 0.0 || dot(lobes.sheenColor, lobes.sheenColor) > 0.0;
@@ -445,6 +465,12 @@ float3 shadeLights(StructuredBuffer<PointShadowWord> pointVisibility, uint2 pixe
                 // 严禁读静态缓存（无图占位 layer=-1 的灯 sample 返回 1.0 零影响）。
                 if (!isGpuLightDynamic(gl))
                     lightShadow *= sampleStaticPointShadow(i, gl.position.xyz, P, N);
+                // 不透明专用 Top-2 点光 Hi-Z 屏幕空间近场接触阴影（`di.raster` 提供；
+                // 透明/非 di.raster = noPointContactShadow ⟹ 下标永不命中、逐位旁路）。
+                if (i == contactSlot.lightIdx0)
+                    lightShadow *= contactSlot.vis0;
+                else if (i == contactSlot.lightIdx1)
+                    lightShadow *= contactSlot.vis1;
             }
             float3 direct;
             if (vegetation)

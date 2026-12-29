@@ -79,6 +79,10 @@ export struct CompiledGraphResult {
 	/// `di` 槽的 `di.raster` 实现是否生效（与 `rtgiDiDecorated` 互斥：单生产者语义槽）。
 	/// 阶段 0 只带出槽解析事实，尚无 raster 执行链。
 	bool diRasterDecorated = false;
+	/// 共享 Hi-Z 深度金字塔是否落图（图里有 `hi_z` compute pass）。装配层据此在 C1 前
+	/// ensure 共享 `hi_z` 全 mip sampled 槽并烘进 light 条目 binding 85（阶段 3 批 3B
+	/// Top-2 点光屏幕空间近场接触阴影）；false = binding 85 绑 1×1 fallback。
+	bool hiZDecorated = false;
 	/// AO 单生产者槽的 RTAO 实现是否落图（图里有 state == `"rtao"` 的 pass）。
 	/// 落图 = `ao.rtao` plan 已把那条 `ao` pass 的 name/state 改成 `"rtao"`。装配层据此决定建
 	/// AO 条目：true = `addRtaoEntry`（条目 "rtao"，rtao.frag.spv，多绑 gbuffer_normal + TLAS），

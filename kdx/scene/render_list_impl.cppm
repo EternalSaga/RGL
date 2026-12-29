@@ -635,12 +635,15 @@ void appendShadowCalls(FrameDrawList& fresh,
 
 /**
  * I2 Phase 3a：点光 EVSSM 的每帧数据（binding 74 的 `PointShadowFaceBlock`）+ 逐 face draw 段。
+ * 阶段 3 批 3A：读 `RtgiGridTuning::diRaster`（图事实 `di.rasterDecorated`）作 `dynamicOnly`
+ * ——`di.raster` 生效时只收 Dynamic 点光（静态点光走静态八面体图集；无动态点光 ⟹ 0 draw），
+ * 逐面剔除计数回填进 `selection.culledFaceDraws`。
  *
  * 自 renderListSystem 拆出的判据 = 本函数自带完整的一条数据流（ECS 灯视图 → 选灯纯函数 →
  * 块与 draw 段），而 renderListSystem 已贴 120 行函数红线。选灯/发射的判据本体住
  * render_list_point_shadow（无设备可单测），这里只做「从 registry 取输入、把结果写回 fresh」。
  * off/rt/rt_ssp：selectPointEvssmLights 返回零块与 slotCount=0 ⟹ emit 清空三向量 ⟹ 零 draw。
- * @param rg registry（只读 Light 视图）
+ * @param rg registry（只读 Light 视图 + `RtgiGridTuning::diRaster`）
  * @param camera 相机（选灯权重用其绝对位置）
  * @param origin 本帧渲染原点（灯位置换成渲染相对空间）
  * @param candidates 本帧阴影投影体候选（候选序 = 实体迭代序）
@@ -652,10 +655,11 @@ void fillPointEvssmFrameData(entt::registry& rg, const Camera& camera,
 	std::vector<Light> lights;
 	lights.reserve(32);  // 典型灯数；不依赖 view 迭代序（选择函数按权重/下标全序排序）
 	rg.view<Light>().each([&](const Light& L) { lights.push_back(L); });
-	const PointEvssmFrameSelection selection = selectPointEvssmLights(lights,
+	const bool dynamicOnly = rg.ctx().get<RtgiGridTuning>().diRaster;
+	PointEvssmFrameSelection selection = selectPointEvssmLights(lights,
 		camera.position, origin.position.value, shadowConfig().pointShadows,
-		shadowConfig().pointShadowPolicy);
-	emitPointFaceShadowCalls(selection, candidates, fresh);
+		shadowConfig().pointShadowPolicy, dynamicOnly);
+	selection.culledFaceDraws = emitPointFaceShadowCalls(selection, candidates, fresh);
 	fresh.sceneData.pointShadowFaces = selection.block;
 }
 

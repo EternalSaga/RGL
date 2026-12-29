@@ -16,7 +16,8 @@
 //    槽由 Resources::ensurePointEvssmSampleSlot 预发号）。矩 = (z, z², −1/z, 1/z²)，
 //    z = exp(c·(2t−1))，t = 线性距离 / range（point_evssm_moments.comp 的透视口径）。
 //  · 不在图集的灯（tileBase < 0 / selected = 0 / 下标 ≥ 32）→ `pointShadowEvssmLightAvailable`
-//    为假，调用方回退 RT 单射线（不静默丢灯）。
+//    为假，调用方按策略档位处置：`hybrid` 显式混合回退 RT 单射线，纯 `evssm` 直接 1.0
+//    （不隐式触发 RT 射线，判据 D7）。
 //
 // ## 绑定面（与方向光 shadow.slang 的 15/16 同号不同 pass，互不共图）
 //   15 = 点光矩图全 mip 采样（Texture2D<float4>，GENERAL，可过滤）

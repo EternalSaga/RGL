@@ -96,6 +96,8 @@ export void addDiagnosticCloneEntries(ShaderRegistry& pipelines);
  * @param pointShadows 前向点光硬阴影档位（调用点传**图事实与档位的合取**，同 contactShadow）
  * @param pointTlasSlot 点 shadow pass 的 TLAS 堆槽（只有 `"rt"` 档读；判点在
  *        `main:shadow_slots::pointShadowTlasSlotOrThrow`）
+ * @param hiZSlot 共享 Hi-Z 全 mip sampled 槽（light 条目 binding 85，阶段 3 批 3B）；
+ *        nullopt = 未装饰 hi_z ⟹ 绑 1×1 白纹理 fallback（`!diTileListActive()` 一次都不读）
  * @return G-buffer 5 个堆槽号；既非 deferred 也非 ssr 时为空 optional（此时不建 light 条目）
  * @note G-buffer RT 创建失败 → 抛 std::runtime_error
  */
@@ -105,6 +107,6 @@ export std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 	bool ssrDecorated, uint32_t rtgiDiffuseSlot, uint32_t rtgiDiOutSlot,
 	ContactShadowMode contactShadow = ContactShadowMode::off,
 	std::optional<uint32_t> contactTlasSlot = {}, PointShadowMode pointShadows = PointShadowMode::off,
-	std::optional<uint32_t> pointTlasSlot = {});
+	std::optional<uint32_t> pointTlasSlot = {}, std::optional<uint32_t> hiZSlot = {});
 
 }  // namespace Knodax

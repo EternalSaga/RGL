@@ -471,7 +471,7 @@ namespace Knodax {
 			uint32_t samplerSlot, uint32_t shadowMapSlot, uint32_t shadowSamplerSlot,
 			uint32_t evssmMapSlot, uint32_t aoSlot, uint32_t directGtSlot,
 			uint32_t rtgiDiffuseSlot, uint32_t rtgiDiOutSlot,
-			uint32_t contactShadowSlot, uint32_t pointShadowSlot,
+			uint32_t contactShadowSlot, uint32_t pointShadowSlot, uint32_t hiZSlot,
 			std::string_view stateName, std::string_view specName,
 		std::optional<ShadowMode> shadowMode) {
 		if (auto idx = pipelineIndex(stateName))
@@ -546,6 +546,10 @@ namespace Knodax {
 		b.extra.push_back({.binding = 81, .sampler = false, .heapSlot = res.diTileLightSlot()});
 		// 静态点光八面体阴影图集（binding 82/83/84；light/transparent/model/meshlet 成对）。
 		appendStaticPointShadowSlots(b, "light entry");
+		// 光栅直接光阶段 3 批 3B：共享 Hi-Z 金字塔全 mip sampled 槽（binding 85 `hiZTex`）。
+		// `di.raster` 下绑真 hi_z（Top-2 点光近场接触阴影读 mip0 深度）；`di.restir` / 无 Hi-Z
+		// 时由调用方传 1×1 fallback，且 `!diTileListActive()` 早退一次都不读。恒绑定、不看门。
+		b.extra.push_back({.binding = 85, .sampler = false, .heapSlot = hiZSlot});
 		// RTGI 静态烘焙：9 枚 SH9 系数 3D 纹理（binding 36..44）+ 采样器（45，复用共享
 		// LINEAR）。槽号由 Resources 发号（幂等）：烘焙已跑 = 真图；门关 = 1×1×1 零占位。
 		// 🔴 槽号必须在**本条目生成之前**存在（mapping 烘焙后不能换槽）；发号与烘焙侧覆写

@@ -18,7 +18,8 @@ module;
  *     emit 后三个 draw 向量全空。
  * (g) **逐 face draw 段**：49 项边界、faceSlot 主序、每 face = 候选序、push 字节 =
  *     {objectSlot, faceSlot} 且由 pointShadowArgs 持有、groupCount = groups、
- *     MASK 管线优先。
+ *     MASK 管线优先（几何刻意放在两灯中点、半径 1.0：保守球测试下对两灯的 6 面均可见，
+ *     逐面视锥/距离/ownerSlot 剔除本体在 tests/test_di_dynamic_shadow.cppm 单独钉）。
  *
  * ## 变异红线声明（哪个变异让我红）
  *   ① lightTileBase 默认值从 −1 改成 0 → (f)/(e) 红（未入选灯被当进图集）；
@@ -26,7 +27,8 @@ module;
  *   ③ 权重漏 range² 或除错 distSq → (d) 的预算 1 两臂红；
  *   ④ 面序/up 约定写反 → (c) 的中心/符号断言红；
  *   ⑤ push 字节指向临时量（不 reserve/不持有）→ (g) 的逐条对账（值）或 ASAN（生命周期）；
- *   ⑥ off/rt/rt_ssp 也选灯 → (f) 红。
+ *   ⑥ off/rt/rt_ssp 也选灯 → (f) 红；
+ *   ⑦ 逐面剔除把可见候选误剔（阈值/矩阵转换错）→ (g) 的 24 条与 culled=0 红。
  */
 #include <doctest/doctest.h>
 
@@ -261,12 +263,16 @@ TEST_CASE("点光 EVSSM draw 发射：49 边界 / faceSlot 主序 / push 持有 
 	const PointEvssmFrameSelection sel = selectPointEvssmLights(
 		lights, glm::dvec3{0.0}, glm::dvec3{0.0}, PointShadowMode::evssm, policy);
 	REQUIRE(sel.slotCount == 2u);
-	const std::vector<ShadowCandidate> cands{
-		candidate(7, 100, 3),                    // 无 MASK → 用 pipeline
-		candidate(9, 101, 5, 200),               // MASK 有效 → 用 maskPipeline
-	};
+	ShadowCandidate c0 = candidate(7, 100, 3);   // 无 MASK → 用 pipeline
+	ShadowCandidate c1 = candidate(9, 101, 5, 200);  // MASK 有效 → 用 maskPipeline
+	// 两灯中点、半径 1.0：保守球测试对两灯 6 面均可见（不触发逐面剔除）。
+	c0.center = glm::vec3{1.5f, 0.0f, 0.0f};
+	c0.radius = 1.0f;
+	c1.center = glm::vec3{1.5f, 0.0f, 0.0f};
+	c1.radius = 1.0f;
+	const std::vector<ShadowCandidate> cands{c0, c1};
 	FrameDrawList list;
-	emitPointFaceShadowCalls(sel, cands, list);
+	CHECK(emitPointFaceShadowCalls(sel, cands, list) == 0u);
 	// 2 灯 × 6 面 × 2 候选 = 24 条；边界 49 项。
 	REQUIRE(list.pointShadowCalls.size() == 24u);
 	REQUIRE(list.pointShadowBoundaries.size() == kPointShadowEvssmFaceCapacity + 1u);

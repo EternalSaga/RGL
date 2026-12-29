@@ -606,6 +606,8 @@ std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 	out.rtgiTraceDecorated = flags.rtgiTrace;
 	out.rtgiDiDecorated = flags.rtgiDi;
 	out.diRasterDecorated = flags.diRaster;
+	// 共享 Hi-Z 金字塔落图事实（与 Renderer 帧末同步门同一个图事实表达式）。
+	out.hiZDecorated = graphHasPassState(out.graph.passes, RgPassKind::compute, kHiZState);
 	// AO 单生产者槽的两条互斥实现：判据直接取**实际图形态**（pass state），不靠实现 id
 	// 推导——`ao.gtao` 落的是 `gtao_trace`/`gtao_upsample`，绝不能把 `rtaoDecorated` 置真
 	// （那会让装配层误建 RTAO 条目并强制 TLAS 蕴含判点）。

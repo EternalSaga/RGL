@@ -335,13 +335,15 @@ set(KDX_TEST_SOURCES
     test_rtgi_params.cppm        # 2026-11-01 RTGI 网格参数尾区 @790016（4×vec4）：契约布局/区宽 + fillRtgiParams 填值（相对 origin = aabbMin − 渲染原点，double 域做差 / consume 与 aoInLighting 落槽 / 门关 +0）
     test_point_shadow_policy.cppm  # I2 Phase 1b：点光阴影策略区（PointShadowPolicyBlock，192B @1396992）布局/尾区派生 + pointShadowPolicyBlockOf 编码（off/rt 全零、三档码、覆盖容量夹取）
     test_point_shadow_evssm_data.cppm  # I2 Phase 3a：点光 EVSSM CPU 数据（图集布局数学/近平面/面矩阵约定/选灯排序/槽位映射/块填充/旧档零块/49 边界与逐 face draw 段）
+    test_di_dynamic_shadow.cppm  # 光栅直接光阶段 3 批 3A：动态点光阴影槽（dynamicOnly 隔离/超预算溢出计数/逐面视锥+距离剔除/ownerSlot 排除）+ 判据 D7 shader 不回退 RT 射线与 diRaster 图事实接线
     test_point_evssm_math.cppm   # I2 Phase 3b：point_evssm_moments 源树契约（透视逆变换/push 指数/far 矩/无 5.5）+ 线性化镜像（端点/单调/往返/退化）+ 矩编码（far 身份/fp16 上界）+ mip 链段数与构造门
     test_evssm_math.cppm         # EVSSM 消费端公式数学契约（快路/零矩/far 矩恒等/单调/LBR，11.6d bug 回归）
     test_hi_z.cppm               # 共享 Hi-Z 深度金字塔纯数学层（mip 尺寸 / NPOT 保守降采样 / 非保守反向对照）+ RgBarrierPlan::levelCount 多-mip barrier 回归（docs/ssgi_gtao_plan.md 阶段 1 批 1A）
     test_gtao.cppm               # GTAO 接入 ao 单生产者槽（docs/ssgi_gtao_plan.md 阶段 2 批 2A）：gtao_math 闭式真值/衰减/切片方向 + planGtao 形状/幂等/拒绝 + ao 槽互斥解析 + ao_producer 配置解析
     test_ssgi.cppm               # SSGI 接入 gi 单生产者槽（docs/ssgi_gtao_plan.md 阶段 3 批 3A）：ssgi_math 归一化/厚度命中/尺度不变 + planSsgi 形状/幂等/拒绝 + planSsgi+planSsr 次序自证 + gi 槽互斥解析 + gi_producer 配置解析
     test_sphere_light.cppm       # 球形区域光纯数学层（docs/raster_di_plan.md 阶段 1 批 1A 判据 D5）：radius<=0 逐位退化 + 地平线 ±h C0/C1 连续 + 单调性与 specNorm∈(0,1] 半径递减 + MRP 代表点闭式 + 极端输入无 NaN/Inf/负值
-    test_di_tile.cppm            # 光栅直接光 Tiled 光源剔除（docs/raster_di_plan.md 阶段 1 批 1B-1）：diTileGridExtent/diTileBufferWordCount 边界 + diBuildTileFrustum 自动定向与角序无关 + diSphereIntersectsTileFrustum 正反例/边界相切 + planDiRaster 形状/幂等/拒绝
+    test_di_tile.cppm            # 光栅直接光 Tiled 光源剔除（docs/raster_di_plan.md 阶段 1 批 1B-1）：diTileGridExtent/diTileBufferWordCount 边界 + diBuildTileFrustum 自动定向与角序无关 + diSphereIntersectsTileFrustum 正反例/边界相切 + planDiRaster 形状/幂等/拒绝（含阶段 3 批 3B light 的 hi_z 读边）
+    test_di_contact_shadow.cppm  # 光栅直接光阶段 3 批 3B：diPointContactRange/Thickness 闭式夹取单调零值 + diSelectTop2ContactLights 空/单/多/同分确定性/非正分过滤 + 源树接线（binding 85 / diTileListActive 早退 / D8 透明不消费）
     test_static_point_shadow.cppm # 静态点光八面体阴影图集（docs/raster_di_plan.md 阶段 2 批 2A）：八面体编解码轴向/网格/卦限往返 + selectStaticPointShadowLights 严格过滤/分层/meta/normalBias 夹取 + 缓存键逐字段敏感 + 48B 头磁盘缓存命中/缺失/篡改拒绝删除/换 key 清理 + StaticPointShadowEntry 16B 契约
     test_di_contract.cppm        # 《光栅直接光计划》阶段 0 批 0A：LightMobility Static/Dynamic（默认/显式/自动/非法/GpuLight.position.w 编码/VFX 闪光 Dynamic）+ di 单生产者语义槽（di.raster vs di.restir 互斥、与 gi/ao 三槽正交任意组合）+ di_producer 配置解析与 effectiveDiRestir 真值表
     test_layout_drift.cppm       # 图外布局对账护栏的判定 + 值可读化（批 14.4b 步 2：IZB/FSR 两处护栏收成单点）

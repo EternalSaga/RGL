@@ -305,6 +305,9 @@ PreBakeConsumerSlots wirePreBakeConsumerSlots(RenderTargetCache& rtCache,
 	// `rtgi.di`——门开而装饰没落图 = shader 去采一张没人写的 `rtgi_di_out`。同一枚位
 	// 也让 `fillLightData` 把点光从前向数组移进 DI 数组（不双计）。
 	registry.ctx().get<RtgiGridTuning>().diConsume = graph.rtgiDiDecorated;
+	// 光栅直接光图事实（`di.raster` 落图）：静态点光走阶段 2 静态八面体阴影图集，动态
+	// EVSSM 槽只收 Dynamic 点光（`fillPointEvssmFrameData` 读本位作 dynamicOnly）。
+	registry.ctx().get<RtgiGridTuning>().diRaster = graph.diRasterDecorated;
 	// DI 直出图的采样槽在 **C1 之前**领（light 条目在 assembleBackEnd 里烘 binding 57，
 	// 槽号一经烘进 mapping 即终身有效；与 binding 52 同一条时序纪律）。门关 = 占位槽
 	// 由 `rtgiDiffuseSlot`（1×1 fallback）兜底，shader 门位 0 一次都不读。

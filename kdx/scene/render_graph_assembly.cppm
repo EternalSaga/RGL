@@ -79,6 +79,10 @@ export struct RgGraphAssemblyResult {
 	/// `di` 槽的 `di.raster` 实现是否生效（语义槽解析结果；阶段 0 还没有执行计划，
 	/// 该事实供 `di` 槽互斥与后续阶段接线对账）。
 	bool diRasterDecorated = false;
+	/// 共享 Hi-Z 深度金字塔是否落图（图里有 `hi_z` compute pass）。装配层据此把共享
+	/// `hi_z` 全 mip sampled 槽在 C1 前 ensure 并烘进 light 条目 binding 85
+	/// （Top-2 点光屏幕空间近场接触阴影，阶段 3 批 3B）；false = light 绑 1×1 fallback。
+	bool hiZDecorated = false;
 	bool rtaoDecorated = false;
 	/// GTAO（`ao.gtao`）是否落图：图里有 state == `gtao_trace`（compute）或 `gtao_upsample`
 	/// （全屏）的 pass。装配层据此注册 `GtaoTraceBody` 与 `gtao_upsample` 条目。

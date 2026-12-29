@@ -12,7 +12,9 @@ module;
  *      反例（左/右/上/下外、相机背后超出半径、超过 farDist+range、零/负半径）；
  *   ④ `planDiRaster`：附件 `di_tile_lights`（buffer）、pass 顺序
  *      `hi_z < di_tile_cull < light < transparent`、compute/state/输入输出、
- *      light 与 transparent 均读 `di_tile_lights`、幂等、缺 `light`/缺 `hi_z` 拒绝。
+ *      light 与 transparent 均读 `di_tile_lights`、**light 额外读 `hi_z` sampleRead
+ *      （阶段 3 批 3B Top-2 点光接触阴影；transparent 不读 = D8）**、幂等、
+ *      缺 `light`/缺 `hi_z` 拒绝。
  *
  * ## 期望值出处（不抄被测码）
  *   - 网格/字数/视锥/6 不等式 = `kdx/base/di_tile_math.cppm` 文件头与
@@ -32,6 +34,7 @@ module;
  *      漏任一个侧面不等式或近/远平面 → 左/右/上/下/背后/超远用例对应红。
  *   5. `planDiRaster` 漏发 `di_tile_lights` / 漏插 `di_tile_cull` / 插错锚点 → 附件与顺序
  *      断言红；漏给 light 或 transparent 追加 storageRead → 消费者读边断言红；
+ *      漏给 light 追加 `hi_z` sampleRead 或误加给 transparent → 读边断言红；
  *      幂等判据删掉 → 二次 plan 非空 ops 红；缺 light/hi_z 判据删掉 → 拒绝用例红。
  */
 #include <array>
@@ -239,7 +242,8 @@ TEST_CASE("planDiRaster 形状：hi_z < di_tile_cull < light < transparent + 两
 
 	const RgFeaturePlan plan = planDiRaster(desc, RgPlanInput{});
 	REQUIRE_FALSE(plan.refusal.refused());
-	REQUIRE(plan.ops.size() == 4u);  // append 附件 + 插 pass + light/transparent 两条读边
+	// append 附件 + 插 pass + light/transparent 两条 di_tile_lights 读边 + light 的 hi_z 读边
+	REQUIRE(plan.ops.size() == 5u);
 	REQUIRE_FALSE(applyFeaturePlan(desc, plan).refused());
 
 	// ① di_tile_lights：buffer 附件。
@@ -283,6 +287,10 @@ TEST_CASE("planDiRaster 形状：hi_z < di_tile_cull < light < transparent + 两
 	const RgPassDesc* transparent = passNamed(desc, "transparent");
 	REQUIRE(transparent != nullptr);
 	CHECK(hasInputUsage(*transparent, kDiTileBufferResourceName, RgUsage::storageRead));
+	// ④b 阶段 3 批 3B：不透明 light 额外读共享 hi_z（sampleRead，Top-2 点光接触阴影 mip0）；
+	// 透明段严格不读（D8：零屏幕空间自遮挡）。
+	CHECK(hasInputUsage(*light, kHiZName, RgUsage::sampleRead));
+	CHECK_FALSE(hasInputUsage(*transparent, kHiZName, RgUsage::sampleRead));
 
 	// ⑤ 整图编译通过（buffer 生产/消费边自洽）。
 	const auto compiled = compileRenderGraph(desc);

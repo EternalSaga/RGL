@@ -57,8 +57,6 @@ import point_evssm_shadow;  // 下一批收口第 3 刀：点光 EVSSM 数据层
 import point_evssm_bodies;  // 同上：point EVSSM 的 face（graphics）/ 矩链（compute）节点体
 import meshlet_cull_body;  // S4b-3b：图首 meshlet_cull 的 bodyOwned 节点体
 import evssm_moments_body;  // 下一批收口第 1 刀：方向光 EVSSM 矩链的 bodyOwned 节点体
-import hi_z_body;          // 批 1D：共享 Hi-Z 深度金字塔的 bodyOwned 节点体
-import graph_rt_spec;      // 批 1D：图附件 → RT 缓存规格唯一转换点（rtSpecFor）
 import water_pass;         // 水面 v0：屏幕空间 compute 节点体（门 water.enabled）
 import bloom_pass;         // HDR bloom：四段 compute 节点体（门 bloom.enabled）
 import transmission_pass;  // P2b：透射背景色副本 compute 节点体（图事实 transmissionDecorated）
@@ -638,31 +636,6 @@ void registerEvssmMoments(ComputeRegistry& registry, DeviceContext& device, Reso
 }
 
 /**
- * 共享 Hi-Z 深度金字塔节点体的登记（批 1D）。
- *
- * 判据 = **图事实**「终图里有 `hi_z` compute pass」（与 Renderer 帧末同步门同一个表达式），
- * 不是配置意图：门关 = 不构造节点体 ⟹ 不构造 HiZBuilder ⟹ 零分配零命令（逐位红线不变）。
- * 金字塔 RT 规格 = 共享工厂 `hiZAttachmentDesc` → `compiledAttachmentFromDesc` → `rtSpecFor`
- * （与执行器逐帧 `ensureOffscreenAttachments` 同一份转换，规格逐字段一致）。
- * @param registry      compute 条注册表（条目名 = kHiZState）
- * @param graph         终图编译产物（pass 是判据）
- * @param renderExtent  当前渲染网格（金字塔首建 extent；跟随主深度）
- */
-void registerHiZBody(ComputeRegistry& registry, DeviceContext& device, Resources& resources,
-	RenderTargetCache& rtCache, OffGraphSync& sync, const CompiledRenderGraph& graph,
-	vk::Extent2D renderExtent) {
-	if (!graphHasPassState(graph.passes, RgPassKind::compute, kHiZState))
-		return;
-	const uint32_t depthSlot = orThrow(resources.ensureDepthSampleSlot(),
-		"Hi-Z 深度采样槽分配失败");
-	const RgAttachmentDesc desc = hiZAttachmentDesc();
-	const RgCompiledAttachment compiled = compiledAttachmentFromDesc(desc);
-	const RtAttachmentSpec spec = rtSpecFor(compiled);
-	registry.add(std::make_unique<HiZBody>(device, resources, rtCache, sync, depthSlot, spec,
-		renderExtent), std::string{kHiZState});
-}
-
-/**
  * IZB 两个图内节点体的登记（下一批收口第 2 刀）。
  *
  * 判据 = **图事实**（终图里有 `izb_create` / `izb_mask` pass），与 Renderer 帧首门同一个
@@ -859,7 +832,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// 档位只决定图拓扑（上面两枚合取值），不再决定「建不建条目」——条目按资源表恒建。
 	const auto gbSlots = gBufferSlotsAndLightEntry(resources, samplers, rtCache, swapchain,
 		pipelines, assets, deferredMode, ssrDecorated, rtgiAccumSlot, rtgiDiOutSlot,
-		contactMode, postBakeSlots.contact, pointMode, postBakeSlots.point);
+		contactMode, postBakeSlots.contact, pointMode, postBakeSlots.point, ensureLightHiZSlot(rtCache, swapchain.getRenderExtent(), graphResult.hiZDecorated));
 	// ReSTIR DI Stage 2：门开 = 领独立灯 buffer 的槽 + 分配（P2-I I1 起容量 = 场景灯数运行期给出）。
 	// 门关 = **根本不调** ⟹ 零分配/零槽/零 descriptor 写（构造性保证）。shader 消费者 =
 	// deferred `light` pass 的 binding 57（`rtgi.di_out`，点光源直出）；每帧写入在

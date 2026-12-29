@@ -462,4 +462,21 @@ export void registerDiTileCullBody(ComputeRegistry& registry, DeviceContext& dev
 	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
 	OffGraphSync& sync, const CompiledRenderGraph& graph);
 
+/**
+ * 阶段 3 批 3B：light 条目 binding 85 的共享 `hi_z` 采样槽（定义住分区 main:hi_z）。
+ * 图事实 hiZDecorated 为真 = 按图附件共享工厂 ensure 金字塔 RT 并取全 mip sampled 槽
+ * （槽号先于 addLightEntry 烘进 mapping）；否则 nullopt（绑 1×1 fallback）。
+ * 声明放本分片是因为 main:scene 已 import 它（不新增 import 闭包）。
+ */
+export std::optional<uint32_t> ensureLightHiZSlot(RenderTargetCache& rtCache,
+	vk::Extent2D renderExtent, bool hiZDecorated);
+
+/**
+ * 共享 Hi-Z 深度金字塔节点体登记（定义住分区 main:hi_z；批 1D）。
+ * 判据 = 终图里有 `hi_z` compute pass；门关 = 不构造 = 零分配零命令。
+ */
+export void registerHiZBody(ComputeRegistry& registry, DeviceContext& device, Resources& resources,
+	RenderTargetCache& rtCache, OffGraphSync& sync, const CompiledRenderGraph& graph,
+	vk::Extent2D renderExtent);
+
 }  // namespace Knodax

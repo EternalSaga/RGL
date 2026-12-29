@@ -27,7 +27,8 @@ namespace Knodax {
  * 1. append `di_tile_lights`（`RgAttachmentKind::buffer`，图内生产/消费）；
  * 2. `insertPassBefore`（锚在 `light`）：`di_tile_cull` bodyOwned compute pass（读 `hi_z`
  *    sampleRead、写 `di_tile_lights` storageWrite；dispatch 组数由节点体按 tile 数决定）；
- * 3. 给 `light` 与 `transparent`（若在图内）追加 `di_tile_lights` 的 storageRead 依赖边。
+ * 3. 给 `light` 与 `transparent`（若在图内）追加 `di_tile_lights` 的 storageRead 依赖边；
+ * 4. 给不透明 `light` 追加 `hi_z` 的 sampleRead 边（Top-2 点光 Hi-Z 接触阴影读 mip0 深度）。
  *
  * 幂等：已有 `di_tile_cull` pass = 空 ops。拒绝：无 deferred light = `missingAnchor`；
  * 缺 `hi_z` 附件 = `missingRole`。
@@ -79,6 +80,17 @@ RgFeaturePlan planDiRaster(const RgGraphDesc& desc, const RgPlanInput&) {
 			.targetPass = pass.name,
 			.input = RgPassAttachment{.attachment = std::string{kDiTileBufferResourceName},
 				.usage = RgUsage::storageRead}});
+	}
+	// 点光 Hi-Z 屏幕空间近场接触阴影（阶段 3 批 3B）：不透明 `light.frag` 声明 binding 85
+	// `hiZTex` 读共享 `hi_z`（mip0 = 逐像素深度）。把读边显式声明进图（不只靠「hi_z 恰好在
+	// light 之前」的巧合），图校验与同步验证完全闭合；透明段不读（D8）、不声明本边。
+	if (!std::ranges::any_of(desc.passes[*lightIdx].inputs, [](const RgPassAttachment& in) {
+			return in.attachment == std::string{kHiZName} && in.usage == RgUsage::sampleRead;
+		})) {
+		plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendInput,
+			.targetPass = lightName,
+			.input = RgPassAttachment{.attachment = std::string{kHiZName},
+				.usage = RgUsage::sampleRead}});
 	}
 	return plan;
 }
