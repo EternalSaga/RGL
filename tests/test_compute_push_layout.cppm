@@ -297,6 +297,21 @@ TEST_CASE("DiTileCullPush 布局：24B 三枚 uint2（fullExtent/tileCount/hiZMi
 	CHECK(offsetof(DiTileCullPush, hiZMip4Extent) == 16);
 }
 
+TEST_CASE("StaticPointShadowBakePush 布局：32B（float3+float + float + 3×uint）") {
+	// 期望值出处 = kdx/shaders/static_point_shadow_bake.comp.slang
+	// （docs/raster_di_plan.md 阶段 2 批 2A）：
+	//   struct StaticPointShadowBakePush { float3 lightPos; float range; float tMin;
+	//       uint atlasRes; uint layerOffsetWords; uint skipInstance; };
+	// scalar layout：float3 = 12B、range @12、tMin @16、三个 uint @20/@24/@28，总 32。
+	CHECK(sizeof(StaticPointShadowBakePush) == 32);
+	CHECK(offsetof(StaticPointShadowBakePush, lightPos) == 0);
+	CHECK(offsetof(StaticPointShadowBakePush, range) == 12);
+	CHECK(offsetof(StaticPointShadowBakePush, tMin) == 16);
+	CHECK(offsetof(StaticPointShadowBakePush, atlasRes) == 20);
+	CHECK(offsetof(StaticPointShadowBakePush, layerOffsetWords) == 24);
+	CHECK(offsetof(StaticPointShadowBakePush, skipInstance) == 28);
+}
+
 TEST_CASE("MaterialDebugPush 布局：16B 四格零 padding（width/height/view/pad）") {
 	// 期望值出处 = kdx/shaders/material_debug.comp.slang：
 	//   struct MaterialDebugPush { uint width; uint height; uint view; uint pad; };
@@ -308,7 +323,7 @@ TEST_CASE("MaterialDebugPush 布局：16B 四格零 padding（width/height/view/
 	CHECK(offsetof(MaterialDebugPush, pad) == 12);
 }
 
-TEST_CASE("数量锚点：生成物里恰好 47 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
+TEST_CASE("数量锚点：生成物里恰好 48 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
 	// 🔴 先钉"读到了真文件"，再钉总数——空文本上的 count==8 是假绿，而"文件读不到"恰恰是
 	// 路径写错、生成物被删这类真事故的样子。
 	const std::string text = readProduct();
@@ -367,10 +382,12 @@ TEST_CASE("数量锚点：生成物里恰好 47 个 struct（漏登记一枚 sha
 	// 批 2A GTAO 新增一枚：`GtaoTracePush`（gtao_trace.comp.slang）。
 	// 批 3A SSGI 新增一枚：`SsgiTracePush`（ssgi_trace.comp.slang）。
 	// 批 1B-1 光栅直接光 Tiled 剔除新增一枚：`DiTileCullPush`（di_tile_cull.comp.slang）。
-	CHECK(countOccurrences(text, "export struct ") == 47);
+	// 阶段 2 批 2A 静态点光八面体阴影烘焙新增一枚：`StaticPointShadowBakePush`
+	// （static_point_shadow_bake.comp.slang）。
+	CHECK(countOccurrences(text, "export struct ") == 48);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 47);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 48);
 }
 
 TEST_CASE("RtgiAtrousPush 布局：末格之后零 padding，step 在第 5 格（与 trace/temporal 的第 6 格分家）") {

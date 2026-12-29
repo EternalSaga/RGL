@@ -169,9 +169,14 @@ TEST_CASE("覆盖锚点：fragment 表恰好是管线名单的镜像") {
 	CHECK(fragmentBindings("rtao.frag.slang").size() == 15u);
 	CHECK(fragmentBindings("gtao_upsample.frag.slang").size() == 15u);
 	// ssgi_apply 额外 import scene_tables(5) + pbr(11 条 scene 段以外的 lights/specular_field)：
-	// 33 = 9 自有 + 24 声明面（scene 11 + scene_tables 4 张表 + lights 2
-	// [lightArray 24 + diTileLightBuffer 81] + specular_field 6 + material 扩展表已在 scene_tables 记 54）。
-	CHECK(fragmentBindings("ssgi_apply.frag.slang").size() == 33u);
+	// 36 = 9 自有 + 27 声明面（scene 11 + scene_tables 4 张表 + lights 2
+	// [lightArray 24 + diTileLightBuffer 81] + specular_field 6 + material 扩展表已在 scene_tables
+	// 记 54 + static_point_shadow 3 [82/83/84]）。
+	CHECK(fragmentBindings("ssgi_apply.frag.slang").size() == 36u);
+	// 阶段 2 批 2A：pbr 经 import static_point_shadow 带出图集/采样器/元数据三枚（与源码逐行同号）。
+	CHECK(resolveFragmentBinding("ssgi_apply.frag.slang", "staticPointShadowAtlas") == 82u);
+	CHECK(resolveFragmentBinding("ssgi_apply.frag.slang", "staticPointShadowSampler") == 83u);
+	CHECK(resolveFragmentBinding("ssgi_apply.frag.slang", "staticPointShadowMeta") == 84u);
 
 	// 表里没有的 shader = 空 span（调用方负责报错并列出名单），不是抛。
 	CHECK(fragmentBindings("nope.frag.slang").empty());

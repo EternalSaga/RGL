@@ -639,6 +639,21 @@ namespace Knodax {
     static_assert(sizeof(SsgiTracePush) == 16, "Size of C++ struct SsgiTracePush does not match shader reflection!");
     static_assert(offsetof(SsgiTracePush, fullExtent) == 8, "Field SsgiTracePush.fullExtent offset does not match shader reflection (scalar layout drift!)");
 
+    export struct StaticPointShadowBakePush {
+        glm::vec3 lightPos;
+        float range;
+        float tMin;
+        uint32_t atlasRes;
+        uint32_t layerOffsetWords;
+        uint32_t skipInstance;
+    };
+    static_assert(sizeof(StaticPointShadowBakePush) == 32, "Size of C++ struct StaticPointShadowBakePush does not match shader reflection!");
+    static_assert(offsetof(StaticPointShadowBakePush, range) == 12, "Field StaticPointShadowBakePush.range offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(StaticPointShadowBakePush, tMin) == 16, "Field StaticPointShadowBakePush.tMin offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(StaticPointShadowBakePush, atlasRes) == 20, "Field StaticPointShadowBakePush.atlasRes offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(StaticPointShadowBakePush, layerOffsetWords) == 24, "Field StaticPointShadowBakePush.layerOffsetWords offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(StaticPointShadowBakePush, skipInstance) == 28, "Field StaticPointShadowBakePush.skipInstance offset does not match shader reflection (scalar layout drift!)");
+
     export struct TransmissionCopyPush {
         uint32_t width;
         uint32_t height;

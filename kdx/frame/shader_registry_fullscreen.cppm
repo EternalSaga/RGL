@@ -238,6 +238,8 @@ namespace Knodax {
 		// 并绑到 Resources 的持久槽；本 pass 不调 shadeLights 时 SPV DCE 掉 81，批 M 过滤不烘。
 		b.extra.push_back({.binding = fragmentBinding("diTileLightBuffer"), .sampler = false,
 			.heapSlot = res.diTileLightSlot()});
+		// 静态点光八面体阴影图集（binding 82/83/84，pbr 经 static_point_shadow 声明）。
+		appendStaticPointShadowSlots(b, "ssgi_apply entry");
 		auto entry = PipelineEntry{.name = "ssgi_apply",
 			.pipeline = Knodax::RenderPipeline(device.getDevice(), loadShaderEffect(*spec), b,
 				"ssgi_apply"),
@@ -372,6 +374,8 @@ namespace Knodax {
 			// DCE 掉 81 ⟹ 批 M 过滤不烘；恒绑到 Resources 的持久槽以保声明面齐备）。
 			{.binding = 81, .sampler = false, .heapSlot = res.diTileLightSlot()},
 		};
+		// 静态点光阴影图集（binding 82/83/84）：本 SPV 未声明时由批 M 过滤自动跳过。
+		appendStaticPointShadowSlots(b, "point_shadow entry");
 		if (policyVariant) {
 			// I2 Phase 3c：策略变体的 SPV 声明点光 EVSSM 采样面（point_shadow_evssm.slang）。
 			// 15 = 矩图全 mip 采样堆槽；16 = 线性 clamp sampler（偏移 = 槽号 × sampler 堆槽大小）。
@@ -568,6 +572,8 @@ uint32_t ShaderRegistry::addTaaEntry(uint32_t colorSlot, uint32_t historySlot,
 		}
 		// C3d：IBL 减法与 light.frag 必须同一入口/同一批镜面场槽（binding 75..80），否则相消失效。
 		appendSceneFieldSlots(b, "ssr_trace entry");
+		// 静态点光阴影图集（binding 82/83/84，pbr 经 static_point_shadow 声明）。
+		appendStaticPointShadowSlots(b, "ssr_trace entry");
 		auto entry = PipelineEntry{.name = "ssr_trace",
 			.pipeline = Knodax::RenderPipeline(device.getDevice(), loadShaderEffect(*spec), b,
 				"ssr_trace"),

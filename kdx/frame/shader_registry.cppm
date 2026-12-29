@@ -990,6 +990,14 @@ export class ShaderRegistry {
 	void appendSceneFieldSlots(Knodax::PipelineBindings& b, const char* who);
 
 	/**
+	 * 静态点光八面体阴影图集三枚槽（binding 82 atlas / 83 sampler offset / 84 meta）追加进
+	 * PipelineBindings。pbr 经 import static_point_shadow 无条件声明它们；声明了就必须有
+	 * mapping（批 M 过滤不声明的变体）。槽号来自 `Resources::ensureStaticPointShadowFallback`
+	 * （幂等，须先于条目烘焙占位）。@param b 待填 mapping @param who 条目名（抛错定位）
+	 */
+	void appendStaticPointShadowSlots(Knodax::PipelineBindings& b, const char* who);
+
+	/**
 	 * I2 Phase 3a：evssm/hybrid 档下给一条阴影条目惰性建**点光 face 克隆**（同 bindings /
 	 * argsSize，只换 mesh SPV）。已有映射直接返回；`off`/`rt`/`rt_ssp` 不建（零额外条目）。
 	 * 判据 = `activeShadowFormPlan().pointShadows`，与图/装配同源（本函数不重述配置）。

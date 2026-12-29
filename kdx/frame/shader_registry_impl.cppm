@@ -77,6 +77,21 @@ namespace Knodax {
 		b.extra.push_back({.binding = 80, .sampler = false, .heapSlot = slots->atlas1});
 	}
 
+	// 静态点光八面体阴影图集（binding 82 atlas / 83 sampler / 84 meta；pbr 经 static_point_shadow 声明）。
+	void ShaderRegistry::appendStaticPointShadowSlots(Knodax::PipelineBindings& b, const char* who) {
+		auto ensured = res.ensureStaticPointShadowFallback();
+		if (!ensured)
+			throw std::runtime_error(std::string(who) + ": static point shadow slots: "
+				+ ensured.error().describe());
+		b.extra.push_back({.binding = 82, .sampler = false,
+			.heapSlot = res.staticPointShadowAtlasSlot()});
+		b.extra.push_back({.binding = 83, .sampler = true,
+			.samplerHeapOffset = static_cast<vk::DeviceSize>(res.staticPointShadowSamplerSlot())
+				* res.getSamplerHeap().getDescriptorSize()});
+		b.extra.push_back({.binding = 84, .sampler = false,
+			.heapSlot = res.staticPointShadowMetaSlot()});
+	}
+
 	void ShaderRegistry::appendRtgiEmissiveSlots(Knodax::PipelineBindings& b, const char* who) {
 		auto slots = res.ensureRtgiEmissiveGridSlots();
 		if (!slots)
@@ -199,6 +214,8 @@ namespace Knodax {
 		// 恒绑定、门关指 16B 全零占位（diTileListActive() 精确返回 false）；SPV 未声明 81 的
 		// 变体（不调用 shadeLights）由批 M 过滤自动裁掉。
 		b.extra.push_back({.binding = 81, .sampler = false, .heapSlot = res.diTileLightSlot()});
+		// 静态点光八面体阴影图集（binding 82/83/84，pbr 经 static_point_shadow 声明）。
+		appendStaticPointShadowSlots(b, "model entry");
 		// 条目名先落局部（批 M：RenderPipeline 的 warn/throw 消息要带条目名定位）。
 		// sampler 槽进名（P1）：同名不同 sampler 的两个条目在 indexByName 里不能互相覆盖。
 		const std::string entryName = fmt::format("{}.v{}.t{}.n{}.o{}.e{}.s{}", specName,
@@ -409,6 +426,8 @@ namespace Knodax {
 		b.extra.push_back({.binding = 63, .sampler = false, .heapSlot = res.pointVisibilitySlot()});
 		// 与 addModelEntry 成对：Tiled 剔除列表 binding 81（透明/模型 frag 的 shadeLights 读）。
 		b.extra.push_back({.binding = 81, .sampler = false, .heapSlot = res.diTileLightSlot()});
+		// 与 addModelEntry 成对：静态点光阴影图集 binding 82/83/84。
+		appendStaticPointShadowSlots(b, "meshlet entry");
 		const std::string entryName = fmt::format("meshlet.{}.t{}.n{}.o{}.e{}.s{}{}", specName,
 			textureSlot, normalSlot, ormSlot, emissiveSlot, samplerSlot, kVariantSuffix[vi]);
 		auto entry = PipelineEntry{
@@ -525,6 +544,8 @@ namespace Knodax {
 		// 光栅直接光 Tiled 剔除列表（binding 81，lights.slang 声明；pbr::shadeLights 读）。
 		// 与 addModelEntry / addMeshletEntry 成对：light.frag 全六变体都声明它。
 		b.extra.push_back({.binding = 81, .sampler = false, .heapSlot = res.diTileLightSlot()});
+		// 静态点光八面体阴影图集（binding 82/83/84；light/transparent/model/meshlet 成对）。
+		appendStaticPointShadowSlots(b, "light entry");
 		// RTGI 静态烘焙：9 枚 SH9 系数 3D 纹理（binding 36..44）+ 采样器（45，复用共享
 		// LINEAR）。槽号由 Resources 发号（幂等）：烘焙已跑 = 真图；门关 = 1×1×1 零占位。
 		// 🔴 槽号必须在**本条目生成之前**存在（mapping 烘焙后不能换槽）；发号与烘焙侧覆写

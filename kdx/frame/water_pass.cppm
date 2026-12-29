@@ -162,6 +162,8 @@ WaterPass::WaterPass(DeviceContext& device, Resources& resources, Environment& e
 	auto sceneField = resources.ensureSceneRadianceFieldSlots();
 	if (!sceneField)
 		refuseWater("场景辐亮度场槽分配失败：" + sceneField.error().describe());
+	if (auto shadowSlots = resources.ensureStaticPointShadowFallback(); !shadowSlots)
+		refuseWater("静态点光阴影占位槽分配失败：" + shadowSlots.error().describe());
 	const uint32_t lightSlot = resources.forwardLightSlot();
 	const auto* envAsset = env.get();
 	const uint32_t envMapSlot = envAsset != nullptr ? envAsset->heapSlot : 0u;
@@ -185,10 +187,14 @@ WaterPass::WaterPass(DeviceContext& device, Resources& resources, Environment& e
 		{"sceneFieldProbes", HeapSlot{sceneField->probes}},
 		{"sceneFieldFallback", HeapSlot{sceneField->fallback}},
 		{"sceneSpecularAtlas1", HeapSlot{sceneField->atlas1}},
+		// 静态点光阴影图集（pbr 经 static_point_shadow 声明；本 pass 用不到时仍须有 mapping）。
+		{"staticPointShadowAtlas", HeapSlot{resources.staticPointShadowAtlasSlot()}},
+		{"staticPointShadowMeta", HeapSlot{resources.staticPointShadowMetaSlot()}},
 	};
 	const std::vector<std::pair<std::string_view, HeapSamplerSlot>> samplerBindings{
 		{"envSamplerL", HeapSamplerSlot{envSamplerSlot}},
 		{"sceneSpecularSampler", HeapSamplerSlot{sceneField->sampler}},
+		{"staticPointShadowSampler", HeapSamplerSlot{resources.staticPointShadowSamplerSlot()}},
 	};
 	shader.emplace(makeMappedCompute(device.getDevice(), "generated_shaders/water.comp.spv",
 		bindings, samplerBindings, resources.getDescriptorHeap().getDescriptorSize(),

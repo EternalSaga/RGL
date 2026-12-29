@@ -18,6 +18,8 @@
 // 🔴 **不碰阴影**：IZB 消费（ByteAddressBuffer izbMask + izbShadowFactor）留在 light.frag——
 // 它是 light pass 专属形态，且 R7 护栏对「新增 ByteAddressBuffer 声明」是 ERROR 级。
 // 本文件收的是**已经算好的 shadowFactor 标量**，各调用方自己决定怎么得到它。
+// 唯一例外 = 静态点光八面体阴影图集（`import static_point_shadow` 带入 binding 82/83/84）：
+// 它是 `shadeLights` 点光分支的唯一阴影来源，动态点光由 `isGpuLightDynamic` 严格跳过。
 
 import scene;    // envBrdfFactor / readSceneLight（SceneLight）/ readEnvIntensity / readEnvMipRange
 import lights;   // 多灯：readLightCount / readGpuLight（lights 自带 binding 24 载体）
@@ -26,6 +28,7 @@ import material_lobes;  // MaterialLobes 单点派生（W-A3b：本文件的 F0/
 import material_transport;  // W-A3c-0：canonicalFromFields 共享字段映射
 import specular_field;  // C3d：统一场景镜面场唯一查询入口（binding 75..80；light/transparent/ssr_trace/water 同吃）
 import point_light_model;  // 点光距离衰减唯一实现（普通灯线性 / 自发光灯具有理平方反比）
+import static_point_shadow;  // 静态点光八面体阴影图集采样（binding 82/83/84；动态灯由 isGpuLightDynamic 跳过）
 
 // env 参数（头区契约字段 SceneHeaderBlock::envParams.xy，scene.slang 共用读取面；本结构只是
 // 本地成对取值，无字节偏移）。名字与字段承自 env.slang 的同名结构——刀0 把**读取面**收进着色核
@@ -434,8 +437,15 @@ float3 shadeLights(StructuredBuffer<PointShadowWord> pointVisibility, uint2 pixe
             // 点光改乘**自己的**可见度（上方 pointShadowVisibility，按灯下标动态寻址）；
             // 定向光分支仍逐字乘 shadowFactor ⟹ 外景单太阳路径逐位不变。
             float lightShadow = shadowFactor;
-            if (gl.params.y >= 0.5 && usePointVisibility)
-                lightShadow = pointShadowVisibility(pointVisibility, pixel, i);
+            if (gl.params.y >= 0.5)
+            {
+                if (usePointVisibility)
+                    lightShadow = pointShadowVisibility(pointVisibility, pixel, i);
+                // 静态点光（含自发光灯具）乘载入期烘焙的八面体图集可见度；动态点光严格跳过，
+                // 严禁读静态缓存（无图占位 layer=-1 的灯 sample 返回 1.0 零影响）。
+                if (!isGpuLightDynamic(gl))
+                    lightShadow *= sampleStaticPointShadow(i, gl.position.xyz, P, N);
+            }
             float3 direct;
             if (vegetation)
                 direct = shadeLightVeg(N, V, lobes, L, gl.color.rgb, atten) * lightShadow;

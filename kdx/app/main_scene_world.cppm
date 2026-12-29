@@ -994,7 +994,7 @@ int runSceneWorld(SceneWorldIo& io) {
 	// （纯搬移零行为变化；门判据除两条 rtgiEnabled 外各自住在 run* 内）。
 	runRtgiStartupPasses(vkDevice, vkResources, rtAssembly, registry, assetTable, assets,
 		configs, rtgiProbe, rtgiBake, rtgiSpecularBake, rtGt, rtGtSky, rtGtBounce, rtGtPixel,
-		rtgiSurfaceProbe, rtgiSurfaceBake);
+		rtgiSurfaceProbe, rtgiSurfaceBake, graphResult.diRasterDecorated);
 	// RTGI 烘焙完成后通知子系统冻结其天空表来源（运行期换 HDR 由子系统给明确拒绝归因并保留
 	// 旧环境）；未声明子系统 = 挂点一行不执行。
 	wireSubsystemsAfterRtgiBake(registry, rtgiBake.traceSlots().has_value());

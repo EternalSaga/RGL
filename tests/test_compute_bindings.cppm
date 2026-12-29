@@ -593,11 +593,12 @@ TEST_CASE("ssgi_trace 的 binding 名→号：g_sceneHdr/g_depth/g_hiZ/g_normal/
 	CHECK_FALSE(find("g_normal").writable);
 }
 
-TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 36 枚 shader，逐枚非空、按号升序") {
+TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 44 枚 shader，逐枚非空、按号升序") {
 	const auto shaders = computeShaderNames();
 	// 🔴 先断非空再遍历：空集合上的 for 断言恒真（假绿）。这条同时是"管线整条没跑"的探针。
 	REQUIRE_FALSE(shaders.empty());
-	// 覆盖锚点：36 = 当前 compute-access 管线名单长度（cmake/KdxReflection.cmake 的
+	REQUIRE(shaders.size() == 44u);
+	// 覆盖锚点：44 = 当前 compute-access 管线名单长度（cmake/KdxReflection.cmake 的
 	// kdx_reflect_compute_access 参数；**名单本身是真相源**，这里的数只是它的读数：
 	// 2026-12-08 legacy RTGI 生产段退役后从 29 减少 4 枚（rtgi_trace / rtgi_temporal /
 	// rtgi_skynee / rtgi_history_fix），G1 加 bloom 三枚（bloom_prefilter / bloom_blur /
@@ -639,6 +640,7 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 36 枚 shader，逐枚�
 	         "evssm_moments.comp.slang", "evssm_downsample.comp.slang",
 	         "point_evssm_moments.comp.slang", "cull.comp.slang", "gtao_trace.comp.slang",
 	         "ssgi_trace.comp.slang", "di_tile_cull.comp.slang",
+	         "static_point_shadow_bake.comp.slang",
 	         "stream_fanout.comp.slang", "meshlet_cull.comp.slang", "rtgi_probe.comp.slang",
 	         "rtgi_surface_probe.comp.slang", "rtgi_di_initial.comp.slang",
 	         "rtgi_di_temporal.comp.slang", "rtgi_di_spatial.comp.slang",
@@ -667,6 +669,30 @@ TEST_CASE("di_tile_cull 的 binding 名→号：g_hiZ/g_diTileOut + scene/light 
 	CHECK_FALSE(find("g_hiZ").writable);
 	CHECK_FALSE(find("lightArray").writable);
 	CHECK_FALSE(find("diTileLightBuffer").writable);
+}
+
+TEST_CASE("static_point_shadow_bake 的 binding 名→号：g_tlas/g_outPackedDepth + 图集声明面") {
+	// 出处 = kdx/shaders/static_point_shadow_bake.comp.slang（docs/raster_di_plan.md 阶段 2 批 2A）：
+	//   [[vk::binding(0)]] g_tlas / (1) g_outPackedDepth；
+	//   import static_point_shadow 带出图集声明面 82/83/84（本 pass 不读，仅复用八面体映射）。
+	CHECK(*resolveComputeBinding("static_point_shadow_bake.comp.slang", "g_tlas") == 0u);
+	CHECK(*resolveComputeBinding("static_point_shadow_bake.comp.slang", "g_outPackedDepth") == 1u);
+	CHECK(*resolveComputeBinding("static_point_shadow_bake.comp.slang", "staticPointShadowAtlas") == 82u);
+	CHECK(*resolveComputeBinding("static_point_shadow_bake.comp.slang", "staticPointShadowSampler") == 83u);
+	CHECK(*resolveComputeBinding("static_point_shadow_bake.comp.slang", "staticPointShadowMeta") == 84u);
+	const auto rows = computeBindings("static_point_shadow_bake.comp.slang");
+	const auto find = [&](std::string_view name) {
+		for (const auto& b : rows)
+			if (b.name == name)
+				return b;
+		return RgComputeBinding{.name = "", .binding = 0, .writable = false, .readable = false};
+	};
+	CHECK(find("g_outPackedDepth").writable);
+	CHECK(find("g_outPackedDepth").readable);
+	CHECK_FALSE(find("g_tlas").writable);
+	CHECK_FALSE(find("staticPointShadowAtlas").writable);
+	CHECK_FALSE(find("staticPointShadowSampler").writable);
+	CHECK_FALSE(find("staticPointShadowSampler").readable);
 }
 
 TEST_CASE("restir_spatial 的绑定面：15 条、号升序（12 空号已让给 metalrough）、**没有 sceneTaa(30)**") {

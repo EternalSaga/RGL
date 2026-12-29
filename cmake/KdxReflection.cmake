@@ -166,6 +166,8 @@ kdx_reflect_slang(shaders/model.slang shaders/model_schema.lua model_types_gener
 kdx_reflect_slang(shaders/material.slang shaders/material_schema.lua material_types_generated)
 # lights 管线（Phase 7 D3：多灯 GpuLight struct + kMaxLights/布局常量）
 kdx_reflect_slang(shaders/lights.slang shaders/lights_schema.lua lights_types_generated)
+# 静态点光八面体阴影图集契约（docs/raster_di_plan.md 阶段 2 批 2A）：StaticPointShadowEntry（16B scalar layout）。
+kdx_reflect_slang(shaders/static_point_shadow.slang shaders/static_point_shadow_schema.lua static_point_shadow_types_generated)
 # 前向头管线（Phase 7 债消）：scene.slang 的 SceneLight（forward 单灯头 @0-48）经 C API
 # 反射生成 C++ struct，替换 vkresources.cppm 原手写 LightDataGpu（双源消除）。
 kdx_reflect_slang(shaders/scene.slang shaders/scene_forward_schema.lua scene_forward_types_generated)
@@ -219,6 +221,8 @@ kdx_reflect_compute_access(compute_access.json compute_bindings_generated
     shaders/ssgi_trace.comp.slang
     # 光栅直接光 Tiled 光源剔除（docs/raster_di_plan.md 阶段 1 批 1B-1）：binding 名→号进 access 表。
     shaders/di_tile_cull.comp.slang
+    # 静态点光八面体阴影图集烘焙（docs/raster_di_plan.md 阶段 2 批 2A）：binding 名→号进 access 表。
+    shaders/static_point_shadow_bake.comp.slang
     shaders/izb_create.comp.slang
     shaders/izb_prime.comp.slang
     shaders/meshlet_cull.comp.slang
@@ -336,6 +340,9 @@ kdx_reflect_compute_push(compute_push_types_generated
     # 光栅直接光 Tiled 光源剔除（docs/raster_di_plan.md 阶段 1 批 1B-1）：DiTileCullPush 是
     # shader 侧 push 布局唯一出处（C++ 侧节点体在批 1B-2 接）。
     shaders/di_tile_cull.comp.slang
+    # 静态点光八面体阴影图集烘焙（docs/raster_di_plan.md 阶段 2 批 2A）：
+    # StaticPointShadowBakePush 是 shader 侧 push 布局唯一出处（C++ 侧执行器在批 2B 接）。
+    shaders/static_point_shadow_bake.comp.slang
     shaders/izb_create.comp.slang
     shaders/izb_prime.comp.slang
     shaders/mip_gen.comp.slang

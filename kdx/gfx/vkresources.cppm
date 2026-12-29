@@ -582,6 +582,51 @@ export class Resources {
 	/** @return 当前是否处于 active 规格（false = 占位 buffer，shader `diTileListActive()` 为 false）。 */
 	[[nodiscard]] bool diTileLightActive() const { return diTileLightActiveValue; }
 
+	// ── 静态点光八面体阴影图集（docs/raster_di_plan.md 阶段 2 批 2B；binding 82/83/84；
+	//    定义在分区 vk_resources:static_point_shadow）──
+	/**
+	 * 确保静态点光阴影三槽已发放并写合法占位（1×1×1 eR16Unorm 值 1.0 图 + eNearest/
+	 * eClampToEdge sampler + 1 项 {layer=-1} 元数据 buffer）。幂等；槽号终身稳定，
+	 * `installStaticPointShadowAtlas` 原地覆写同槽（已烘 mapping 不失效）。
+	 * 装配早期（管线构建前）调用：`di.restir` / 无静态点光时零烘焙、shader 采样恒 1.0 旁路。
+	 * @return void；Error = 槽段耗尽 / 分配 / 布局转换 / 描述符写入失败
+	 */
+	[[nodiscard]] std::expected<void, Error> ensureStaticPointShadowFallback();
+
+	/**
+	 * 用烘焙/缓存结果替换占位：创建 Texture2DArray(eR16Unorm, atlasRes×atlasRes×layerCount)
+	 * + staging 上传 + ShaderReadOnlyOptimal 布局；上传 meta storage buffer（空时保底 1 项
+	 * {layer=-1}）并原地重写 82/84 描述符（不换槽号）。
+	 * 模板参数 T = 元数据元素（生产用反射生成物 StaticPointShadowEntry，16B；模板化避免本
+	 * 接口单元 import 生成物模块，守 vkresources.cppm 的 import 闭包预算）。
+	 * @param atlasRes   单层分辨率（偶数；texels 字符主序 × layerCount）
+	 * @param layerCount 图集层数
+	 * @param texels     layerCount × atlasRes² 个 uint16 归一化深度（层主序）
+	 * @param meta       按前向灯下标排布的元数据元素（16B 元素；空 = 保底 {layer=-1}）
+	 * @return void；Error = 槽未领取 / 参数不符 / 分配 / 上传 / 描述符写入失败
+	 */
+	template <typename T>
+	[[nodiscard]] std::expected<void, Error> installStaticPointShadowAtlas(uint32_t atlasRes,
+		uint32_t layerCount, std::span<const uint16_t> texels, std::span<const T> meta) {
+		static_assert(sizeof(T) == 16u,
+			"静态点光元数据元素必须与 GPU StaticPointShadowEntry 同为 16B");
+		return installStaticPointShadowAtlasBytes(atlasRes, layerCount, texels,
+			std::span<const std::byte>(reinterpret_cast<const std::byte*>(meta.data()),
+				meta.size() * sizeof(T)), meta.size());
+	}
+	/** @return 静态点光阴影图集（binding 82）槽号（未领取 = 0xFFFFFFFF）。 */
+	[[nodiscard]] uint32_t staticPointShadowAtlasSlot() const {
+		return staticPointShadowAtlasSlotValue;
+	}
+	/** @return 静态点光阴影 sampler（binding 83）槽号（未领取 = 0xFFFFFFFF）。 */
+	[[nodiscard]] uint32_t staticPointShadowSamplerSlot() const {
+		return staticPointShadowSamplerSlotValue;
+	}
+	/** @return 静态点光阴影元数据（binding 84）槽号（未领取 = 0xFFFFFFFF）。 */
+	[[nodiscard]] uint32_t staticPointShadowMetaSlot() const {
+		return staticPointShadowMetaSlotValue;
+	}
+
 	// ── D 批（债-35 ②）上一帧动画历史 buffer（门 velocity.object_motion；定义在分区
 	//    vk_resources:velocity_history，同 di_lights 形态）──
 	/**
@@ -967,6 +1012,21 @@ export class Resources {
 	std::expected<Knodax::VmaImage, Error> makeDirectGtImage(vk::Extent2D extent);
 
 	/**
+	 * 静态点光阴影图集安装的字节形态实现（`installStaticPointShadowAtlas` 模板去掉类型后的
+	 * 落点；元数据按 16B 元素字节传入，空 meta = 保底 1 项 {layer=-1}）。定义在分区
+	 * `vk_resources:static_point_shadow`。
+	 * @param atlasRes    单层分辨率
+	 * @param layerCount  图集层数
+	 * @param texels      层主序 uint16 texel 数组
+	 * @param metaBytes   meta 原始字节（空 = 保底）
+	 * @param metaCount   meta 元素数（0 = 保底）
+	 * @return void；Error = 参数不符 / 分配 / 上传 / 描述符写入失败
+	 */
+	[[nodiscard]] std::expected<void, Error> installStaticPointShadowAtlasBytes(uint32_t atlasRes,
+		uint32_t layerCount, std::span<const uint16_t> texels,
+		std::span<const std::byte> metaBytes, size_t metaCount);
+
+	/**
 	 * 组装深度图 view create info（e2D / eD32Sfloat / eDepth aspect / levelCount =
 	 * layerCount = 1）。
 	 * @param image 深度图句柄
@@ -1139,6 +1199,15 @@ export class Resources {
 	vk::Extent2D diTileLightExtentValue{};
 	bool diTileLightActiveValue = false;
 	std::optional<VmaBuffer> diTileLightBufferValue;
+	// ── 静态点光八面体阴影图集（binding 82/83/84；定义全在分区 vk_resources:static_point_shadow）──
+	static constexpr uint32_t kNoStaticPointShadowSlot = 0xFFFFFFFFu;
+	uint32_t staticPointShadowAtlasSlotValue = kNoStaticPointShadowSlot;
+	uint32_t staticPointShadowSamplerSlotValue = kNoStaticPointShadowSlot;
+	uint32_t staticPointShadowMetaSlotValue = kNoStaticPointShadowSlot;
+	std::optional<VmaImage> staticPointShadowAtlasImage;
+	std::optional<VmaBuffer> staticPointShadowMetaBuffer;
+	ImageDescChain staticPointShadowAtlasChain{};
+	vk::SamplerCreateInfo staticPointShadowSamplerCreateInfo{};
 	// ── D 批上一帧历史 buffer（门 velocity.object_motion；定义全在分区 vk_resources:velocity_history）──
 	static constexpr uint32_t kNoVelocityHistorySlot = 0xFFFFFFFFu;
 	uint32_t velocityPaletteSlotValue = kNoVelocityHistorySlot;

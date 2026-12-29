@@ -79,7 +79,10 @@
         {"binding": 78, "param": "sceneFieldProbes", "access": "read"},
         {"binding": 79, "param": "sceneFieldFallback", "access": "readWrite"},
         {"binding": 80, "param": "sceneSpecularAtlas1", "access": "read"},
-        {"binding": 81, "param": "diTileLightBuffer", "access": "read"}
+        {"binding": 81, "param": "diTileLightBuffer", "access": "read"},
+        {"binding": 82, "param": "staticPointShadowAtlas", "access": "read"},
+        {"binding": 83, "param": "staticPointShadowSampler", "access": "none"},
+        {"binding": 84, "param": "staticPointShadowMeta", "access": "read"}
       ]
     }
   ]

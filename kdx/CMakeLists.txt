@@ -63,8 +63,8 @@ kdx_shader_specialize(procedural_geometry.frag PROC_WATERWEED_FRAG_SPV Waterweed
 # 逐物体 od.materialClass）+ unlit 特化 `TransparentUnlit`（早退折成死码，见 shader 里的接口注释）。
 # 2026-11-22 起 unlit 不再是 `#define` + `#include` 的 wrapper 文件，产物名沿用 `transparent_unlit.frag.spv`
 # ⟹ registry / configs / 测试一字不改。
-kdx_shader_specialize(transparent.frag TRANSPARENT_FRAG_SPV TransparentLit transparent.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class transmission material_lobes material_transport specular_field scene_radiance_field point_light_model)
-kdx_shader_specialize(transparent.frag TRANSPARENT_UNLIT_FRAG_SPV TransparentUnlit transparent_unlit.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class transmission material_lobes material_transport specular_field scene_radiance_field point_light_model)
+kdx_shader_specialize(transparent.frag TRANSPARENT_FRAG_SPV TransparentLit transparent.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class transmission material_lobes material_transport specular_field scene_radiance_field point_light_model static_point_shadow)
+kdx_shader_specialize(transparent.frag TRANSPARENT_UNLIT_FRAG_SPV TransparentUnlit transparent_unlit.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class transmission material_lobes material_transport specular_field scene_radiance_field point_light_model static_point_shadow)
 # Phase 7 D1：light pass（全屏大三角 mesh + 采样 G-buffer 的 deferred 光照 frag）。
 # DEP 里的 pbr = 共享着色核（2026-10-18 透明混合管线刀0 抽出，docs/透明混合管线_plan.md §1-2）：
 # 改 pbr.slang 必须触发 light.frag **全部六个变体**重编译（漏一个 = 该变体吃陈旧 SPV，
@@ -74,18 +74,18 @@ kdx_shader_specialize(transparent.frag TRANSPARENT_UNLIT_FRAG_SPV TransparentUnl
 # scene_tables（P2a）：light.frag 经 readObjectMaterialExt 读 per-object 材质扩展表（binding 54）
 # ⟹ 改它必须重编 light 六个变体（六个变体逐一登记，漏一个 = 该变体吃陈旧 SPV）。
 kdx_shader(light.mesh LIGHT_MESH_SPV)
-kdx_shader(light.frag LIGHT_FRAG_SPV scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class material_lobes material_transport specular_field scene_radiance_field point_light_model)
+kdx_shader(light.frag LIGHT_FRAG_SPV scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class material_lobes material_transport specular_field scene_radiance_field point_light_model static_point_shadow)
 # 批 11.3-1e：IZB 消费变体（-DIZB_CONSUME；门关选原版 = 逐位红线构造性保证，见 KdxSlang.cmake）
-kdx_shader_defined(light.frag LIGHT_IZB_FRAG_SPV IZB_CONSUME scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_lobes material_transport specular_field scene_radiance_field point_light_model)
+kdx_shader_defined(light.frag LIGHT_IZB_FRAG_SPV IZB_CONSUME scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_lobes material_transport specular_field scene_radiance_field point_light_model static_point_shadow)
 # 批 11.5：PCSS 接触硬化软阴影变体（-DPCSS_SOFT；阴影采样 frag = light.frag 一族——
 # forward 三个 import shadow 的 frag 已随刀②删除）。
 # 门关选原版 = 逐位红线构造性保证；IZB×PCSS 组合 = 双 define（registry 拼接顺序 = 此处顺序））
-kdx_shader_defined(light.frag LIGHT_PCSS_FRAG_SPV PCSS_SOFT scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_lobes material_transport specular_field scene_radiance_field point_light_model)
-kdx_shader_defined2(light.frag LIGHT_IZB_PCSS_FRAG_SPV IZB_CONSUME PCSS_SOFT scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_lobes material_transport specular_field scene_radiance_field point_light_model)
+kdx_shader_defined(light.frag LIGHT_PCSS_FRAG_SPV PCSS_SOFT scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_lobes material_transport specular_field scene_radiance_field point_light_model static_point_shadow)
+kdx_shader_defined2(light.frag LIGHT_IZB_PCSS_FRAG_SPV IZB_CONSUME PCSS_SOFT scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_lobes material_transport specular_field scene_radiance_field point_light_model static_point_shadow)
 # 批 11.6d-2：EVSSM 远场软阴影变体（-DEVSSM_SOFT；同 light.frag 一族 + IZB 组合，
 # 门控模式同 11.5。两门同开 = shadow.slang 内 EVSSM 优先分支）
-kdx_shader_defined(light.frag LIGHT_EVSSM_FRAG_SPV EVSSM_SOFT scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_lobes material_transport specular_field scene_radiance_field point_light_model)
-kdx_shader_defined2(light.frag LIGHT_IZB_EVSSM_FRAG_SPV IZB_CONSUME EVSSM_SOFT scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_lobes material_transport specular_field scene_radiance_field point_light_model)
+kdx_shader_defined(light.frag LIGHT_EVSSM_FRAG_SPV EVSSM_SOFT scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_lobes material_transport specular_field scene_radiance_field point_light_model static_point_shadow)
+kdx_shader_defined2(light.frag LIGHT_IZB_EVSSM_FRAG_SPV IZB_CONSUME EVSSM_SOFT scene scene_tables lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_lobes material_transport specular_field scene_radiance_field point_light_model static_point_shadow)
 # Phase 11 批 11.2：级联阴影 depth-only 管线。mesh 自带 8B push（objectIndex +
 # cascadeIndex）——**不 import material.slang**：共享的 4B DrawArgs 契约不能为阴影多加一个
 # 字段（改了 = 1591 条模型条目全重建），故阴影管线自带 push 块。frag 空壳（无输出）。
@@ -196,7 +196,7 @@ kdx_shader(ao_apply.frag AO_APPLY_FRAG_SPV scene material_class)
 # P1-D1：trace 的 IBL 相减改走 pbr.slang 的共享算式（shadeAmbient，只算环境镜面），
 # 并按 MaterialClass/材质扩展分类 ⟹ DEP 补 pbr（自身又 import lights）、
 # scene_tables（readObjectMaterialExt，binding 54）。
-kdx_shader(ssr_trace.frag SSR_TRACE_FRAG_SPV scene ssr_trace material_class pbr scene_tables lights material_lobes material_transport specular_field scene_radiance_field point_light_model)
+kdx_shader(ssr_trace.frag SSR_TRACE_FRAG_SPV scene ssr_trace material_class pbr scene_tables lights material_lobes material_transport specular_field scene_radiance_field point_light_model static_point_shadow)
 kdx_shader(ssr_apply.frag SSR_APPLY_FRAG_SPV scene material_class)
 kdx_shader(taa.frag TAA_FRAG_SPV scene material_class temporal_reprojection)
 # Phase 7b（批次 5）：GPU culling compute。契约 = cull_tables.slang（三张表的元素类型，
@@ -233,11 +233,15 @@ kdx_shader(gtao_upsample.frag GTAO_UPSAMPLE_FRAG_SPV scene material_class)
 # G-buffer 法线，写 ssgi_raw；miss 回落统一场景辐亮度场）+ 全分辨率联合双边上采样/预乘加色 apply
 # （只乘 MaterialLobes.diffuseBase，不碰 specBase；数学层与 kdx/base/ssgi_math.cppm 同式）。
 kdx_shader(ssgi_trace.comp SSGI_TRACE_SPV scene material_class rtgi_units rtgi_volume_field)
-kdx_shader(ssgi_apply.frag SSGI_APPLY_FRAG_SPV scene scene_tables pbr material_class lights material_lobes material_transport specular_field scene_radiance_field point_light_model)
+kdx_shader(ssgi_apply.frag SSGI_APPLY_FRAG_SPV scene scene_tables pbr material_class lights material_lobes material_transport specular_field scene_radiance_field point_light_model static_point_shadow)
 # 光栅直接光 Tiled 光源剔除（docs/raster_di_plan.md 阶段 1 批 1B-1）：每 workgroup = 1 个
 # 16×16 tile，读共享 hi_z mip4 `.y=maxDepth` 构造视锥，写 `di_tile_lights` storage buffer。
 # DEP = scene（skyInvVP 反投影）+ lights（灯数组读取面）。
 kdx_shader(di_tile_cull.comp DI_TILE_CULL_SPV scene lights material_class)
+# 静态点光八面体阴影图集载入期烘焙（docs/raster_di_plan.md 阶段 2 批 2A）：每线程处理
+# 一对横向相邻像素，打包 2×uint16 写入 RWStructuredBuffer<uint>（免原子）。DEP =
+# static_point_shadow（import 带出八面体映射/契约，且 82/83/84 为其声明面）。
+kdx_shader(static_point_shadow_bake.comp STATIC_POINT_SHADOW_BAKE_SPV static_point_shadow)
 # Phase 10 批次 10.5：GPU id 点选 frag（mesh 复用 model.mesh.spv；写 objectIndex+1 进 r32ui）
 kdx_shader(picking.frag PICKING_FRAG_SPV model material)
 # Phase 10 批次 10.7：点选高亮 frag（mesh 复用 model.mesh.spv；菲涅尔边缘发光 alpha 混合
@@ -386,7 +390,7 @@ kdx_shader_defined(rtgi_di_final.comp RTGI_DI_FINAL_POLICY_SPV POINT_SHADOW_POLI
 kdx_shader(rtgi_denoise_pack.comp RTGI_DENOISE_PACK_SPV scene rtgi_denoise_shape rtgi_signal_grid material_class temporal_reprojection)
 # 水面 v0（2026-12-09 拍板）：屏幕空间 compute 水，只 import scene（worldFromDepth / 参数区）。
 # DEP = scene：改 scene.slang 的契约/头区必须触发本 SPV 重编译（R1 闭包对账）。
-kdx_shader(water.comp WATER_SPV scene ssr_trace water_params pbr lights material_class material_lobes material_transport specular_field scene_radiance_field point_light_model)
+kdx_shader(water.comp WATER_SPV scene ssr_trace water_params pbr lights material_class material_lobes material_transport specular_field scene_radiance_field point_light_model static_point_shadow)
 # HDR bloom 后处理链（G1）：prefilter 读曝光（import scene）；blur / apply 不读场景参数、
 # 零共享模块（apply/blur 的核与插值算式都在各自文件里，没有可漏登的契约文件）。
 kdx_shader(bloom_prefilter.comp BLOOM_PREFILTER_SPV scene material_class)
@@ -599,6 +603,7 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/ssgi_math.cppm"  # SSGI（docs/ssgi_gtao_plan.md 阶段 3 批 3A）：余弦加权半球 / 线性视深厚度命中 / 场景半径比例最大距离（与 ssgi_trace.comp.slang 同一数学定义，零设备 ⟹ kdxbase；判据 = tests/test_ssgi.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/sphere_light_math.cppm"  # 球形区域光纯数学层（docs/raster_di_plan.md 阶段 1 批 1A）：漫反射地平线柔化 + Karis Most-Representative-Point 镜面代表点与能量归一化（与 point_light_model.slang 同一数学定义，零设备 ⟹ kdxbase；判据 = tests/test_sphere_light.cppm 的 D5）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/di_tile_math.cppm"  # 光栅直接光 Tiled 光源剔除纯数学层（docs/raster_di_plan.md 阶段 1 批 1B-1）：tile 网格/buffer 字数 + 过相机原点的 4 侧面视锥 + 球-视锥 6 不等式（与 di_tile_cull.comp.slang 同一数学定义，零设备 ⟹ kdxbase；判据 = tests/test_di_tile.cppm）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/static_point_shadow_math.cppm"  # 静态点光八面体阴影图集纯数学与持久化缓存层（docs/raster_di_plan.md 阶段 2 批 2A）：Cigolle 八面体编解码 + 静态点光筛选/meta + FNV 缓存键 + 48B 头/tmp+rename 原子落盘 + 损坏/键不符删除（与 static_point_shadow.slang 同一数学定义，零设备 ⟹ kdxbase；判据 = tests/test_static_point_shadow.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/coordinate_rebase.cppm"  # 债-85 批 1 护栏：原点 rebase 距离余量 / snap 粒度纯函数（零运行期消费者是故意的，判据 → docs/相对坐标地基_plan.md §3）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/coordinate_space.cppm"  # 债-219 刀B：原点身份的 phantom tag（Origin<Tag> + Space* tag）。纯类型零设备 ⟹ kdxbase；与 coordinate_rebase 同一坐标层（先例紧邻）但刻意分开：tag 是契约类型、rebase 是换算算式，改 tag 不该重编 rebase 的全部消费者
     "${CMAKE_CURRENT_SOURCE_DIR}/base/restir_window.cppm"  # 债-215：ReSTIR 时域窗的**运动自适应裁决**纯函数层（未抖矩阵 + taaMotion 补偿后的代表点重投影位移 → 8/2 两档阶跃）+ 单一真相源载体 RestirHistoryLive。为什么从 rtgi_restir_impl 拆出（拆的判据 = 数据流方向 + 生命周期阶段，不是文件余量）：① 输入是两帧矩阵 + 一个代表点，输出只有一个 uint32，零设备零 entt ⟹ `just test` 可闭式测；② 写活值的 tick 住 kdxframe、消费的节点体住 rtgi_restir_impl，判据只在这里有一份；③ 阈值 1.0 px 的推导与 0.5/1.0 敏感度都绑本模块文件头，不放进节点体那 800 行注释里。判据 = tests/test_restir_window.cppm
@@ -717,6 +722,7 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/rtgi_probe_grid_types_generated.cppm"  # RTGI 刀 5：SH9 探针网格两张 buffer 的元素契约 RtgiProbeGridCell / RtgiProbeGridColor（rtgi_bake 的落盘布局声明处；纯值零设备 ⟹ kdxbase）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/scene_radiance_field_types_generated.cppm"  # W-C1：统一场景辐亮度场的头部/镜面探针契约（scene_radiance_field.slang 经反射生成；漫反射元素复用 RtgiProbeGridCell；纯值零设备 ⟹ kdxbase）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/rtgi_surface_probe_types_generated.cppm"  # RTGI 表面探针（阶段 1）：播种 pass 命中记录契约 RtgiSurfaceProbeHit（rtgi_surface_probe 的 GPU 写侧 + CPU 读回共用；纯值零设备 ⟹ kdxbase）
+    "${CMAKE_CURRENT_SOURCE_DIR}/generated/static_point_shadow_types_generated.cppm"  # 静态点光八面体阴影图集契约 StaticPointShadowEntry（16B scalar layout；static_point_shadow.slang 经反射生成，CPU StaticPointShadowMetaCpu 与之逐字段一致；判据 = tests/test_static_point_shadow.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/compute_push_types_generated.cppm"  # compute push 契约（无 schema；替换 evssm/izb 手写镜像 struct）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/compute_bindings_generated.cppm"    # compute binding 名 → 号 接口表（makeMappedCompute 的查表对象；纯查表无设备 ⟹ kdxbase）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/fragment_bindings_generated.cppm"   # 债-185：fragment 入口的 binding 名 → 号 表（STAGE=fragment；addRtaoEntry 经 resolveFragmentBinding 按名查 4/5/6/7，不再手抄）。名字带 Fragment 前缀 ⟹ 与 compute 表同 TU 共存不二义；纯查表无设备 ⟹ kdxbase
@@ -759,6 +765,8 @@ set(KDX_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_rtgi_surface.cppm"  # vk_resources 的 RTGI 表面探针消费端分区 :rtgi_surface（阶段 3：binding 48..51 两段式发号/装表 + 回退计数 buffer + 退出汇总 reporter）——缝 = 职责边界（「这套查找 buffer 的槽号/描述符/计数账」vs「Resources 本体：allocator/heap/深度图/显存账」，失效形态与排查路径不重叠；buffer 随 Resources 只因生命周期红线，light/transparent 条目每帧绑这些描述符），先例 vk_resources:direct_gt 同形同法
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_rtgi_emissive.cppm"  # vk_resources 的自发光烘焙探针场纹理槽分区 :rtgi_emissive（binding 64..72 两段式发号/占位/装图；图像本体随 Resources 保活）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_scene_field.cppm"  # C2c：统一场景辐亮度场槽分区 :scene_field（binding 75..79 两段式占位/装槽 + 专用 CLAMP sampler）
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_static_point_shadow.cppm"  # vk_resources 的静态点光八面体阴影图集分区 :static_point_shadow（docs/raster_di_plan.md 阶段 2 批 2B：binding 82/83/84 两段式占位/装槽 + NEAREST/CLAMP sampler + Texture2DArray 上传）。缝 = 职责边界（「图集/sampler/meta 三槽怎么发号、占位与上传」vs「Resources 本体」），与 :scene_field/:di_tile 同型；触发 = 本刀要加三槽与上传路，按职责拆进独立分区而不是压 vkresources.cppm 行数
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/static_point_shadow_bake.cppm"  # 静态点光八面体阴影图集启动期烘焙执行器（docs/raster_di_plan.md 阶段 2 批 2B，kdxgfx）：选灯 → 磁盘缓存 → 一条 CB 同步 compute 烘焙 → staging 回读 → 装槽。缝 = 职责边界（要 VkDevice 的 GPU 烘焙/缓存接线）vs static_point_shadow_math（纯 CPU 数学/键/编解码）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_velocity_history.cppm"  # vk_resources 的上一帧动画历史 buffer 分区 :velocity_history（D 批：prev palette + prev 对象矩阵，容量 393344B；缝 = 职责边界「历史表 buffer 的槽/分配/每帧拷贝」vs「Resources 本体」，失效形态不重叠；先例 :di_lights 同型。门 velocity.object_motion 关 = 本分区零分配零命令）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_lights.cppm"  # vk_resources 的 P2-I I1 运行期灯存储分区 :lights（前向灯 storage buffer + 点光可见度 SSBO；缝 = 职责边界，容量运行期、不含固定槽数）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_di_tile.cppm"  # vk_resources 的 di_tile_lights 分区 :di_tile（docs/raster_di_plan.md 阶段 1 批 1B-2：binding 81 两态 storage buffer — di.raster = 设备本地实表 + 创建期清零，di.restir = 16B 全零占位；字节数纯公式 diTileLightBufferBytesFor 与图附件注册同源）。缝 = 职责边界：buffer 由 compute 每帧写/fragment 读、不经 staging，与前向/可见度更新流不同轴；触发 = :lights 闭包预算与 vkresources.cppm 文件行红线，按职责迁出而非压行
@@ -1131,6 +1139,7 @@ set(KDX_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_ao.cppm"  # main:ao —— AO 单生产者槽装配接线（rtao / gtao_upsample 互斥条目 + GTAOTraceBody 登记）。缝 = 职责边界：本分区只回答「AO 两条互斥实现哪条落图、条目与节点体怎么接入」，与 main:scene 的「按依赖序装配后处理链与执行器」不同轴；触发 = 批 2B 接 GTAO 后 main_scene.cppm 实测 506/500 代码行，按职责拆出而非压行数（2026-12-29）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_ssgi.cppm"  # main:ssgi —— SSGI trace 节点体登记（registerSsgiTraceBody：图事实判据 + 按名领槽）。缝 = 职责边界：本分区只回答「gi.ssgi 落图后 SsgiTraceBody 怎么登记」，与 main:scene 的「按依赖序装配后处理链与执行器」不同轴；触发 = 批 3B 接线写进 main_scene.cppm 会顶破 500 行红线（实测 483/500），按职责拆出而非压行数（2026-12-29）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_di.cppm"  # main:di —— 光栅直接光 Tiled 剔除节点体登记（registerDiTileCullBody：图事实判据 + 按名领 Hi-Z 槽 + buffer active 态核对）。缝 = 职责边界：与 main:ssgi/main:ao 同一条拆法，只回答「di.raster 落图后 DiTileCullBody 怎么登记」，守住 main_scene.cppm 500 行红线（2026-12-29）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_static_point_shadow.cppm"  # main:static_point_shadow —— 静态点光八面体阴影图集启动期烘焙的装配层接线（docs/raster_di_plan.md 阶段 2 批 2B）：收集灯记录 + 静态 mesh/transform FNV 指纹 + 取 TLAS 槽/rtOrigin → 调 kdxgfx 的 runStaticPointShadowBake。缝 = 职责边界（输入快照成形 vs GPU 烘焙/缓存），且 main_di 闭包 59/60 无余量、main_rtgi_boot 只经 :contract_rtgi 调用不新增 import
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_material_debug.cppm"  # main:material_debug 分区：A3d-1 材质标定 debug 视图的启动期装配（图事实→material_debug RT 双槽→MaterialDebugPass 登记）。拆的判据 = 职责边界（可受门关闭的 debug 片段装配 vs main:scene 后处理链/后端主干），并使 main_scene.cppm 回到 500 代码行红线内
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_vfx.cppm"  # main:vfx 分区：VFX 特性的一整段装配（运行时 + GPU 池 + vfx_sim/vfx_draw 节点体 + postRenderList 帧槽；门 = 终图里有 vfx_sim pass）。拆的判据 = 职责边界（装配 VFX 设备对象 vs main:scene 主干的后处理链/执行器装配），并使 main_scene.cppm 回到 500 代码行红线内
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene_entities.cppm"  # scene.lua → 实体那一族（module main:scene_entities）：物理形状推断/刚体挂载/模型与预设 entity 注册/灯 entity 注册/脚本模板捕获，自 main:scene 拆出（G1 bloom 接线后实测 514 > 500 代码行）。缝 = 本单元回答"实体怎么进 registry"，main:scene 回答"渲染后端怎么拼起来"；入口 registerSceneEntities 的声明仍在主接口，纯搬移（非注释行多重集差 0）

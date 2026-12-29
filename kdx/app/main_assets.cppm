@@ -624,6 +624,8 @@ void bakePipelineEntries(UploadedAssets& uploaded, const SceneConfig& scene,
 						 std::optional<uint32_t> transmissionColorSlot,
 						 std::optional<uint32_t> pointShadowSlot) {
 	const uint32_t samplerSlot = samplers.ensureShared();
+	// 静态点光八面体阴影图集（binding 82/83/84）在管线条目烘焙前落槽（两段式占位；di.restir 保持占位）。
+	orThrow(resources.ensureStaticPointShadowFallback(), "static_point_shadow 占位槽创建失败");
 	// P2b：透射背景副本 / 点光可见度的采样槽（特性关 = 白纹理首槽，恒 1.0 精确旁路）。
 	// 槽号由 wirePreBakeConsumerSlots 在 C1 之前落定（mapping 烘后不能换槽）；这里只做
 	// 「有真槽用真槽、否则白纹理」的单一处选择。

@@ -759,7 +759,7 @@ void runRtgiStartupPasses(Knodax::DeviceContext& vkDevice, Knodax::Resources& vk
 	std::optional<RtGt>& rtGt, std::optional<RtGtSky>& rtGtSky,
 		std::optional<RtGtBounce>& rtGtBounce, std::optional<RtGtPixel>& rtGtPixel,
 		std::optional<RtgiSurfaceProbe>& rtgiSurfaceProbe,
-		std::optional<RtgiSurfaceBake>& rtgiSurfaceBake) {
+		std::optional<RtgiSurfaceBake>& rtgiSurfaceBake, bool diRasterDecorated) {
 	// 🔴 天空表 HDR 来源 = **生效**环境来源，不是 scene.lua 的静态值：子系统首版数据已在
 	// 本函数之前应用（main:scene_world 的启动序），若子系统换过 HDR，env cubemap 已是新的；
 	// 三处天空表消费者（网格烘焙 / GT 天空 / 表面烘焙）再各读一次 scene.lua 就会让 GI 与
@@ -819,6 +819,11 @@ void runRtgiStartupPasses(Knodax::DeviceContext& vkDevice, Knodax::Resources& vk
 	// **不覆盖**体探针那份）：双门都开才跑，判门在函数内。时序契约见上面第 5 条。
 	runRtGtProbeSurface(rtGtSky, rtgiSurfaceProbe, vkDevice, vkResources, rtAssembly,
 		registry, assetTable, configs.runtime);
+	// 静态点光八面体阴影图集（阶段 2 批 2B）：仅 `di.raster` 落图时烘焙（TLAS 已在上面的
+	// buildSceneTlas 建好；`di.restir` 不调 ⟹ 保持 fallback 占位、运行期零负载）。
+	if (diRasterDecorated)
+		runStaticPointShadowStartupBake(vkDevice, vkResources, registry, rtAssembly, rtgiBake,
+			assetTable);
 }
 
 }  // namespace Knodax

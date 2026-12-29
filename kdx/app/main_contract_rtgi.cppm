@@ -290,7 +290,26 @@ export void runRtgiStartupPasses(Knodax::DeviceContext& vkDevice, Knodax::Resour
 	std::optional<RtGt>& rtGt, std::optional<RtGtSky>& rtGtSky,
 	std::optional<RtGtBounce>& rtGtBounce, std::optional<RtGtPixel>& rtGtPixel,
 	std::optional<RtgiSurfaceProbe>& rtgiSurfaceProbe,
-	std::optional<RtgiSurfaceBake>& rtgiSurfaceBake);
+	std::optional<RtgiSurfaceBake>& rtgiSurfaceBake, bool diRasterDecorated);
+
+/**
+ * 静态点光八面体阴影图集（docs/raster_di_plan.md 阶段 2 批 2B）的启动期烘焙接线：
+ * 从 registry 收集灯记录、对场景静态 mesh/transform 做 FNV-1a 64 指纹，取
+ * `RtgiBake::traceSlots()->tlas` 与 `RtAssembly::rtOrigin()` 调 `runStaticPointShadowBake`
+ * （缓存命中/GPU 烘焙/装槽全在 kdxgfx 那一侧）。定义在分区 main:static_point_shadow。
+ * 🔴 只由 `runRtgiStartupPasses` 在 `diRasterDecorated=true`（`di.raster` 落图）时调用；
+ * `di.restir` 不调 ⟹ 保持 fallback 占位、运行期零开销。
+ * @param vkDevice    设备层（烘焙提交 + 资源装配）
+ * @param vkResources 资源层（binding 82/83/84 三槽）
+ * @param rg          场景 registry（只读 Light / MeshRef / Transform）
+ * @param rtAssembly  已 buildTlas 的装配表（rtOrigin / TLAS 空间）
+ * @param rtgiBake    网格烘焙（TLAS 堆槽的唯一来源 = traceSlots()->tlas）
+ * @param assets      资产表（MeshAsset::geometryHash / triangleCount / vertexCount）
+ * @throws std::runtime_error TLAS 槽缺失或烘焙/装槽失败（启动期 fail-fast）
+ */
+export void runStaticPointShadowStartupBake(Knodax::DeviceContext& vkDevice,
+	Knodax::Resources& vkResources, entt::registry& rg, const RtAssembly& rtAssembly,
+	const RtgiBake& rtgiBake, const AssetTable& assets);
 
 
 /**
