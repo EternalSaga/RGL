@@ -1,11 +1,15 @@
 # SSGI + GTAO 计划（屏幕空间 GI/AO 路线）
 
-> **状态：计划，未实施。** 本计划是**当前一刀之后**的事：当前清理先把旧的 RT-off 退化档 +
-> SSAO 双通道链砍掉（`rtgi.enabled` / `ao.mode` / SSAO 通道及其 shader 全部退役，
-> RT 成为硬前置），把地基弄干净；**本计划不混在那次清理里实施**。
+> **状态：计划，未实施（2026-12-29 按最新代码现状与直接光裁决更新）。**
+> **前置已全部落地**：旧 SSAO / `ao.mode` 双通道链已彻底清理（当前 AO 槽只剩 `ao.rtao`）；
+> `docs/渲染共享底座_plan.md` 中的 `MaterialLobes` 单点派生、`TemporalReprojection` 阶段 A/B
+> （纯数学模块 + `history_events.cppm` 单源 reset）、统一场景辐亮度场（漫反射 SH9 体场 +
+> 自发光 SH9 场 + 镜面 radiance probes v4 + 磁盘持久化缓存 v5/baker v6）**均已落地**，
+> 本计划可直接消费，不再重复规划。
+> **新增配套计划**：8060S 实测表明 ReSTIR DI 独占 ~14 ms，单换 SSGI+GTAO 仍摸不到 60 FPS；
+> 统一直接光契约与光栅直接光路线（`di.raster`，含静态/动态点光分离与近场散射协作）已另立
+> `docs/raster_di_plan.md`，与本计划的 `gi` / `ao` 槽正交协作。
 > 型式先例：`docs/rtao_plan.md`（通道形状 + 验收机位 + 读数）、`docs/rtgi_plan.md`（长程分刀）。
-> **通用前置已单拎**：§5 材质分账、§4.6 重投影收敛、§2.3 场景辐亮度场与持久缓存对现行 RTGI/RTAO/IBL/SSR 路线
-> 立刻有益且不依赖 SSGI ⟹ 先按 `docs/渲染共享底座_plan.md` 实施，SSGI/GTAO 等该计划收口后再开工。
 > 🔴 **当前 Knodax 没有全局特效分级/tier 体系**：特效是各自独立的特性门/图 plan；本文「低档」
 > 只是「SSGI+GTAO 路线」的口语说法，不是要新增一个运行时 tier 枚举（§6）。
 
@@ -85,14 +89,14 @@
 
 | 光照项 | 现状（RTGI 路线） | 本计划（SSGI+GTAO 路线） | 备注 |
 |---|---|---|---|
-| 直接光 | 阴影贴图 + 接触阴影 | 同左 | 不因路线变化 |
-| GI 间接漫反射 | RTGI | **SSGI** | SSGI 打空/出屏/天空 miss 回落查 §2.3 的场景探针场 |
+| 直接光 | `di.restir` 或 `di.raster`（见 `docs/raster_di_plan.md`） | 正交可选（冲 60 FPS 推荐配 `di.raster`） | 与 GI/AO 槽正交；**不用 SSGI 吞掉 DI** |
+| GI 间接漫反射 | RTGI | **SSGI**（读含直接光的 `scene_hdr`，完成近场 1-bounce 散射） | SSGI 打空/出屏/天空 miss 回落查已落地的统一场景辐亮度场（§2.3） |
 | AO | RTAO | **GTAO** | 都写 `ao`，都乘 GI 间接漫反射 |
-| IBL 镜面 | skybox 预滤波环境贴图 | **统一场景辐亮度场**的镜面 radiance probes | 室内不再漏天空、不再把天空反射进封闭房间 |
-| SSR | 可选（`ssr.enabled`） | 同左（减法基线读同一场景场） | 与 GI 正交 |
-| 水面反射 | skybox env + SSR | 同左算法，读统一场景辐亮度场 | 与镜面同一来源 |
-| 天空背景 | skybox env | 同左 | skybox 只做相机背景 + 烘焙 miss 边界 |
-| 透明/透射 | 现有路径 | **无视**（§4.7） | 低档不纳入 GI/AO 判据 |
+| IBL 镜面 | 已切至统一场景辐亮度场镜面 probes（v4） | 同左 | 室内不再漏天空、不再把天空反射进封闭房间 |
+| SSR | 可选（`ssr.enabled`，减法基线读同一场景场） | 同左 | 与 GI 正交 |
+| 水面反射 | 已切至统一场景辐亮度场 + SSR | 同左 | 与镜面同一来源 |
+| 天空背景 | skybox env（`light.frag` 合成） | 同左 | skybox 只做相机背景 + 烘焙 miss 边界 + 覆盖外回落 |
+| 透明/透射 | 现有路径 | GI/AO **无视透明**（§4.7）；直接光按 `di` 槽契约（`docs/raster_di_plan.md`） | 低档不纳入 GI/AO 判据 |
 
 ### 2.3 统一场景辐亮度场（载入期 RT 烘焙，室内外统一）
 
@@ -245,13 +249,19 @@ GTAO（ground-truth AO）是 horizon-based 的屏幕空间 AO：从深度重建�
 | motion vectors（已有） | 时域重投影 |
 | §2.3 载入烘焙的统一场景辐亮度场（漫反射 SH9 探针） | miss / 出屏 / 打天空回落（按接收点 P,N 查表，不再用全局天空 SH） |
 
-### 4.2 射线步进
+### 4.2 射线步进与共享 Hi-Z 前置
 
+- **共享 Hi-Z 深度金字塔（新增前置）**：当前仓内主深度 `depth` 恒为单 mip（`mipLevels = 1`），
+  SSR/水面走全分辨率 2.5D DDA，**尚无 Hi-Z**。本计划在 `geometry` 后前置引入一份共享 Hi-Z
+  深度金字塔（D32 / R32F 降采样 mip 链），同时服务 **GTAO**、**SSGI 射线步进**与
+  `docs/raster_di_plan.md` 的**屏幕空间接触阴影**（三方共享，一鱼三吃；未来 SSR 也可迁移）。
 - **半分辨率**起步（成本 ÷4，低频 GI 天然适合），全分辨率作为对照臂。
 - **层次深度（Hi-Z）步进**：先用深度 mip 粗步进，再在命中层细化；退化情形（无 Hi-Z）用固定步长。
 - 步数/最大距离按**场景半径比例**定（沿用本仓现有的尺度纪律：判定 = 场景半径比例时世界 ×100 不动）。
 - **背面 / 厚度**：命中判据要有厚度容差（防止穿墙），背面按法线点积拒收。
-- **采样方向**：余弦加权半球，方向数 K 由配置定（与 ReSTIR 的 K 类似，但完全不依赖 BVH）。
+- **采样方向与可选 Screen-Space ReSTIR**：余弦加权半球，方向数 K 由配置定；后续可独立评估在
+  SSGI 内部引入 **Screen-Space ReSTIR**（时空复用屏幕空间射线）进一步压低半分辨率噪声，但**仅服务
+  GI 漫反射，绝不用于替代直接光（DI）**（已裁，见 `docs/raster_di_plan.md` §4）。
 
 ### 4.3 命中着色与能量交接
 
@@ -466,10 +476,12 @@ SSGI 低档要压噪声几乎一定需要时域累积，但它依赖的是 §4.6
 - **现状事实：Knodax 没有全局特效分级**。当前特效都是独立特性门/图 plan（`aa` 三态、
   `ssr.enabled`、`water.enabled`、`rtgi.realtime`、阴影模式等），没有统一的“低/中/高档”实体。
   因此本计划**不发明 tier 枚举、不打包「低档特性集合」**；「低档」只是使用场景的称呼。
-- **两个单生产者语义槽**：SSGI/GTAO 作为现有语义槽的新实现/plan 接入：
-  - **GI 生产者**：RTGI（baked/realtime）与 SSGI 互斥，同一时刻只有一个 GI 漫反射生产者；
-  - **AO 生产者**：RTAO 与 GTAO 互斥，同一时刻只有一个 AO 生产者（旧 `ao.mode` 枚举已退役，
-    不复活；走现有 intent/plan/能力解析的单选与冲突拒绝）。
+- **三个正交单生产者语义槽**：SSGI/GTAO 作为现有语义槽的新实现/plan 接入，与直接光槽正交：
+  - **GI 生产者（`gi`）**：RTGI（baked/realtime）与 SSGI 互斥，同一时刻只有一个 GI 漫反射生产者；
+  - **AO 生产者（`ao`）**：RTAO 与 GTAO 互斥，同一时刻只有一个 AO 生产者（旧 `ao.mode` 枚举已彻底清理，
+    不复活；走现有 intent/plan/能力解析的单选与冲突拒绝）；
+  - **DI 生产者（`di`）**：`di.restir` 与 `di.raster` 互斥（详见 `docs/raster_di_plan.md`），
+    与 GI/AO 槽完全解耦——SSGI+GTAO 既可先配 `di.restir` 独立验收，也可配 `di.raster` 跑全光栅低成本路线。
 - **其它特性保持独立**：SSR、水面、TAA/FSR、阴影/点光阴影、后处理不因选 SSGI/GTAO 自动改档或
   被塞进同一个开关。部署/QA 若要给组合起名，那只是配置 profile 的数据，不是引擎 tier 真相源。
 - **材质分账不是配置枚举**：光瓣权重永远由 canonical 材质参数派生（§5）；不要为材质类再开
@@ -487,50 +499,32 @@ SSGI 低档要压噪声几乎一定需要时域累积，但它依赖的是 §4.6
 
 按依赖序，每刀自带判据；先做能独立否证的那一刀。
 
-0. **材质分账派生层**（§5）：`MaterialLobes` 单点派生，各估计器只读它。
-   - 判据：同一参数在 RTGI/SSGI/IBL/SSR/GTAO 读到的 `diffuseBase` / `specBase` 逐位相同（V10）；
-     镜子/金属上 SSGI/GTAO 无漫反射贡献（V11）。
-0.5 **`TemporalReprojection` 共享契约收敛**（§4.6.2 / §4.6.4）：先阶段 A 抽纯数学共享
-   helper（零像素变化、保锚）→ 阶段 B 统一 reset/generation 事件与重复 rebase（单独 A/B、
-   重锚）→ `deriveVelocityField` 改成多消费者推导；阶段 C 采样网格/阈值统一非阻塞。
-   - 判据：V15（同一输入共享数学事实逐位一致，但阈值/采样/reset 策略各自保留）、V16
-     （`aa=off` + SSGI 时域仍能靠 velocity 自动开启运行）、V23（阶段 A 现有锚零漂移）、
-     V24（阶段 B reset 事件全消费者同帧失效且重锚有记录）。
-1. **GTAO 接入 AO 生产者槽**
-   - 新 pass 写 `ao` 附件；按 AO 单生产者选择/plan 接 RTAO 或 GTAO 条目（不引入全局 tier）。
-   - 判据：G-buffer 分区读数（接触区更暗、平坦区 ≈ 1）、`ao.strength=0` 逐位旁路、
-     零 VVL。
+### 已完成前置（已在代码落地，本计划直接消费）
+
+- **材质分账派生层（§5）**：`kdx/shaders/material_lobes.slang` + `kdx/base/material_lobes.cppm` 唯一派生点已落地（V10–V14 已承接）。
+- **`TemporalReprojection` 共享契约阶段 A/B（§4.6）**：`kdx/shaders/temporal_reprojection.slang`（7 个 shader 消费者）与 `kdx/base/history_events.cppm` 单源 reset 已落地（V15/V23/V24 已承接）；`VelocityConsumer::Ssgi` 枚举已在 `runtime_config.cppm` 预留，待步骤 4 接线。
+- **统一场景辐亮度场 + 持久化缓存（§2.3）**：漫反射 SH9 体场（`rtgi_volume_field.slang`）、自发光 SH9 场（`rtgi_emissive_probe.comp.slang`）、镜面 radiance probes（`specular_field.slang`，header v4）与磁盘缓存（`rtgi_bake.cppm`，format v5 / baker v6）均已落地并接入 IBL / SSR / 水面 / 次级命中（V19/V20/V22 已承接）。
+
+### 待实施阶段
+
+1. **共享 Hi-Z 深度金字塔（前置）**
+   - 在 `geometry` 后生成深度 mip 链（min/max 或按步进需求定格式），纳入渲染图标准附件，供 GTAO、SSGI 与 `docs/raster_di_plan.md` 的屏幕空间接触阴影三方共享。
+   - 判据：纯函数/合成深度单测（每层 mip 极值精确）、零 VVL、不破坏现有单 mip `depth` 消费者。
+2. **GTAO 接入 `ao` 单生产者槽**
+   - 新 pass（优先半分辨率 + 联合双边升采样，可复用 Hi-Z）写同一张 R8 `ao` 附件；在目录/plan 接入 `ao.gtao`，与 `ao.rtao` 互斥单选（不引入全局 tier）。
+   - 判据：V1–V4、V7、V8（G-buffer 分区读数：接触区更暗、平坦区 ≈ 1、`ao.strength=0` 逐位旁路、零 VVL）。
    - 此时 SSGI 未接：GI 仍走 RTGI 路线，可单独 A/B「GTAO vs RTAO」。
-1.5 **统一场景辐亮度场载入烘焙（§2.3）**
-   - 升级现有 `rtgi_probe_grid` 的命中面着色（去掉未遮挡全局天空泄漏，2–3 轮迭代/多弹射），
-     产出漫反射 SH9 探针场；新增镜面 radiance probes（预滤波 atlas/mip）。
-   - 统一消费者接线：SSGI miss fallback、`shadeAmbient` IBL 镜面、SSR `iblSpec` 减法基线、
-     水面反射、`rtgi_hit_lighting`/`restir_init` 的次级环境项；skybox 仅作相机背景 + bake miss
-     边界 + 覆盖外显式兜底。
-   - 预算实测基线 = `gentoo-9950x` 最弱 RT 设备；先调探针密度/分辨率/射线数/迭代/磁盘缓存；
-     资产预烘兜底只在实测烘不起且明确拍板后（不推荐、不默认）。
-   - **换场景/重载必须命中烘焙缓存（§2.3.4）**：冷启动首次烘一次原子落盘，缓存键 =
-  几何 + 静态灯 + sky/style + 烘焙参数 + baker 版本；换回旧场景/重载同键直接加载，不重跑
-  ray query；键变化/缺失/损坏才重烘并点名/计数，不能静默复用过期室内光或天空顶替。
-- 判据：V19（封闭室内无天空泄漏、室外正常）、V20（最弱 RT 设备冷烘载入实测墙钟/显存落盘，
-  超预算决策留痕）、V22（冷/热载入与换场景缓存命中、失效键变化可观测）。
-2. **SSGI trace + 合成 + fallback + 次序接线**
-   - 半分辨率射线步进、命中着色；miss fallback 查 §2.3 场景探针场（接收点 P,N），
-     覆盖外/未烘才显式回退天空并出声。
-   - 按 §2.4 接入 light 后、SSR trace 前的合成步：只把 GI 漫反射合入不透明色图，不碰镜面；
-     SSR trace 读到已含 GI 漫反射的 opaque 色图、仍只减 `iblSpec`。
-   - 判据：阴天/晴天机位能量比 ∈ [0.5, 2]、封闭室内机位无天空漏亮、屏幕外区域只剩回落
-     （分桶读数）、与 RTGI 的空间相关为正（不是逐位）、V21（SSR/SSGI 次序与光瓣隔离）。
-3. **SSGI 时域 / 空间滤波 + 上采样**
-   - 时域走 §4.6.2 共享契约 + SSGI 自己的历史载荷；不用现有 RTGI 降噪尾整条链。
-   - 空间滤波早期自有的轻量 à-trous / 联合双边；联合双边上采样；不合并历史状态。
-   - 判据：静止机位帧间抖动 ≤ 标定档；运动机位的 lag 读数；边缘渗色分区；V17（SSGI 开关不改变
-     现有 RTGI 降噪尾输出/语义，且不依赖其历史域）。
-4. **接入组合 + QA / 截图 / 性能对照 + 验收**
-   - GI/AO 单生产者槽接线与冲突拒绝（不引入全局 tier）；QA 配置、截图对照
-     （RTGI 路线 vs SSGI+GTAO 路线的已知退化边界）、性能读数随资产复杂度
-     （小场景 vs bistro vs 村庄）。
-   - 判据：§8 全表。
+3. **SSGI trace + 合成 + 统一场 fallback + 次序接线**
+   - 半分辨率 Hi-Z 射线步进、命中着色（只取 `diffuseBase`）；miss fallback 查已落地的统一场景辐亮度场（漫反射 SH9 + 自发光 SH9，沿用 `reservedGi0.y` 防双计），覆盖外/未烘才显式回退天空并出声。
+   - 按 §2.4 接入 `light` 后、`ssr_trace` 前的合成步：读含全部直接光与自发光的 `scene_hdr`，只把 GI 漫反射合入不透明色图，不碰镜面；`ssr_trace` 读到已含 GI 漫反射的 opaque 色图、仍只减 `iblSpec`。
+   - 判据：V9、V18、V21（阴天/晴天机位能量比 ∈ [0.5, 2]、封闭室内无天空漏亮、屏幕外分桶归因、与 RTGI 空间正相关、SSR/SSGI 次序与光瓣隔离）。
+4. **SSGI 时域 / 空间滤波 + 联合双边上采样 + `VelocityConsumer::Ssgi` 接线**
+   - 接通 `runtime_config_impl.cppm::deriveVelocityField` 的 `ssgi` 消费者开关（`aa=off` 下自动拉起 velocity/重投影）；
+   - 时域走已落地的 `TemporalReprojection` + `history_events` 与 SSGI 自己的历史载荷（不接 `rtgi_denoise_*` 整条尾）；空间滤波用轻量 à-trous / 联合双边 + 联合双边上采样；可选评估 SSGI 内部 Screen-Space ReSTIR 降噪（只服务 GI 漫反射）。
+   - 判据：V16、V17、静止帧间抖动 ≤ 标定档、运动 lag 读数、边缘渗色分区。
+5. **组合验收 + 与 `di.raster` 联调（8060S 60 FPS 闭环）**
+   - 完成 `gi` / `ao` 单生产者槽接线与冲突拒绝；先配 `di.restir` 做 GI/AO 独立验收（含已知退化边界与随资产复杂度性能曲线 V5/V6），再与 `docs/raster_di_plan.md` 的 `di.raster` 联动在 8060S 上跑 1080p 60 FPS 闭环实测。
+   - 判据：§8 全表（待实施项）+ `docs/raster_di_plan.md` §6（D9/D10/D12）。
 
 ## 8. 验收判据
 
@@ -610,14 +604,20 @@ SSGI 低档要压噪声几乎一定需要时域累积，但它依赖的是 §4.6
 - **SSGI / SSR 次序与共存**：沿用当前 RTGI ↔ SSR 合成次序 + 光瓣分账（§2.4 / V21）：SSGI
   在 light 后、SSR trace 前把漫反射合入不透明色图；SSR 仍只替换镜面光瓣，`iblSpec` 减法只减
   镜面；无特殊互斥门。
-- **重投影契约逐位边界**：§4.6.4 已裁——阶段 A 只抽纯数学 helper、现有锚逐位不变（V23）；
-  阶段 B 才能统一 reset/generation 与重复 rebase（单独 A/B、重锚，V24）；阶段 C 采样网格/
-  阈值/motion 来源统一逐项 A/B、不阻塞 SSGI；SSGI 从阶段 A 数学 + 自有策略起步。
+- **重投影契约逐位边界**：§4.6.4 已裁——阶段 A/B 已在共享底座落地；阶段 C 采样网格/
+  阈值/motion 来源统一逐项 A/B、不阻塞 SSGI；SSGI 从阶段 A 数学 + 阶段 B reset + 自有策略起步。
+- **直接光（DI）与 SSGI 边界**：已裁——**不用纯屏幕空间 SSGI 吞掉 DI**（屏幕外灯具盲区、
+  极小立体角方差与全分辨率镜面高光分账冲突）；直接光单列 `di` 语义槽并新增光栅路线 `di.raster`
+  （含静态/动态点光分离、透明物件直接光、球形区域光柔化），由 SSGI 读含直接光的 `scene_hdr`
+  自然完成近场 1-bounce 散射协作，详见 `docs/raster_di_plan.md`。
 
 **开放问题**：暂无（本计划裁决面已清零；实施时按 §7 分阶段与 V 表验收）。
 
 ## 10. 参考
 
+- 光栅直接光与统一直接光契约 → `docs/raster_di_plan.md`
+- 8060S 性能实测与分项账 → `docs/8060s_1080p_60fps_plan.md`
+- 渲染共享底座（已落地前置）→ `docs/渲染共享底座_plan.md`
 - AO 通道形状与验收机位 → `docs/rtao_plan.md`
 - RTGI 长程分刀、探针网格与实时链 → `docs/rtgi_plan.md`
 - IBL 降额、AO 与 GI 的组合、GT 对岸 → `docs/rtgi_gt_参考路径追踪.md`（§3.1 / §3.2）
