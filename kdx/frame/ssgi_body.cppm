@@ -32,6 +32,7 @@ import vk_device;             // DeviceContext
 import vk_resources;          // Resources（descriptor/sampler heap 尺寸 + compute access log）
 import scene_data;            // SceneDataService（header / irradiance / ssr / rtgi 子区）
 import render_graph;          // RgPassPlan
+import frame_draw_list;       // FrameDrawList（setFrameContext 注入确定性帧号）
 import compute_registry;      // ComputePassBody
 import shader;                // makeMappedCompute / HeapSlot / HeapSamplerSlot
 import compute_push_types_generated;  // SsgiTracePush
@@ -109,6 +110,12 @@ public:
 				sceneHdrSlot, depthSlot, hiZSlot, normalSlot, ssgiRawStorageSlot, gridSamplerSlot);
 	}
 
+	/**
+	 * 注入本帧帧号（确定性时域抖动相位的唯一自变量；不吃墙钟 ⟹ V7）。
+	 * @param list 本帧绘制列表（执行器在 record 前注入，引用只在本次 record 有效）
+	 */
+	void setFrameContext(const FrameDrawList& list) override { frameId = list.frameId; }
+
 	/** 组数由执行器按 imageExtent + sizeFrom = ssgi_raw 算好 ⟹ 本节点体不 own dispatch。 */
 	bool ownsDispatch() const override { return false; }
 
@@ -129,6 +136,8 @@ public:
 		const SsgiTracePush push{
 			.outExtent = {sizeExtent.width, sizeExtent.height},
 			.fullExtent = {renderExtent.width, renderExtent.height},
+			.frameIndex = frameId,
+			.pad = 0u,
 		};
 		const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 		const std::array<vk::ShaderEXT, 1> handles = {*shader};
@@ -140,6 +149,7 @@ public:
 
 private:
 	std::optional<vk::raii::ShaderEXT> shader;  ///< 构造期建；空 = 未装配（不应走到 record）
+	uint32_t frameId = 0u;  ///< 本帧引擎确定性帧号（setFrameContext 注入）
 };
 
 }  // namespace Knodax

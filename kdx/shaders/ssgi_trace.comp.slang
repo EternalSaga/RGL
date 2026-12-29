@@ -40,6 +40,8 @@ struct SsgiTracePush
 {
     uint2 outExtent;   // 半分辨率输出尺寸（越界守卫）
     uint2 fullExtent;  // 全分辨率渲染网格尺寸（半↔全坐标映射与 Hi-Z mip 尺寸）
+    uint  frameIndex;  // 渲染帧号（只吃确定性相位，不吃墙钟 ⟹ V7）
+    uint  pad;         // 保留（24B 布局占位）
 };
 
 [[vk::push_constant]] SsgiTracePush push;
@@ -83,6 +85,15 @@ float ssgiMaxRayDistance(float sceneRadius)
     if (sceneRadius <= 0.0)
         return 0.0;
     return max(sceneRadius * kSsgiMaxDistRadii, kSsgiMinMaxDist);
+}
+
+/// 时域抖动相位：与 kdx/base/ssgi_math.cppm::ssgiTemporalAzimuthOffset 逐式一致。
+/// 只吃帧号（不吃随机设备/墙钟）⟹ 跨进程/逐帧可复现（V7）。
+float ssgiTemporalAzimuthOffset(uint frameIndex)
+{
+    const uint phase = frameIndex % 16u;
+    const float t = float(phase) * 0.61803398875;
+    return (t - floor(t)) * 2.0 * brdfPi();
 }
 
 /// 整数 hash（纯函数，只吃输入值）。
@@ -218,10 +229,13 @@ void main(uint3 px : SV_DispatchThreadID)
 
     float3 accum = float3(0.0, 0.0, 0.0);
     uint hitCount = 0u;
+    const float azimuthOffset = ssgiTemporalAzimuthOffset(push.frameIndex);
     for (uint k = 0u; k < kSsgiRayCount; ++k)
     {
         const float2 seed = ssgiRaySeed(uint2(fullPx), k);
-        const float3 localDir = ssgiCosineHemisphere(seed.x, seed.y);
+        // 半球方位角加上确定性时间相位偏移（余弦半球 phi = 2π·u2）。
+        const float u2 = frac(seed.y + azimuthOffset / (2.0 * brdfPi()));
+        const float3 localDir = ssgiCosineHemisphere(seed.x, u2);
         const float3 dir = normalize(T * localDir.x + B * localDir.y + N * localDir.z);
         int2 hitPx;
         if (ssgiMarchHiZ(g_depth, g_hiZ, vp, O, dir, maxDist, thickness, minHitT,

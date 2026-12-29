@@ -1,6 +1,7 @@
 # SSGI + GTAO 计划（屏幕空间 GI/AO 路线）
 
-> **状态：计划，未实施（2026-12-29 按最新代码现状与直接光裁决更新）。**
+> **状态：阶段 1–4 已落地（2026-12-29）；剩阶段 5（`di.raster + Hi-Z + GTAO + SSGI`
+> 组合验收与 8060S 1080p 60 FPS 闭环）。**
 > **前置已全部落地**：旧 SSAO / `ao.mode` 双通道链已彻底清理（当前 AO 槽只剩 `ao.rtao`）；
 > `docs/渲染共享底座_plan.md` 中的 `MaterialLobes` 单点派生、`TemporalReprojection` 阶段 A/B
 > （纯数学模块 + `history_events.cppm` 单源 reset）、统一场景辐亮度场（漫反射 SH9 体场 +
@@ -505,23 +506,15 @@ SSGI 低档要压噪声几乎一定需要时域累积，但它依赖的是 §4.6
 - **`TemporalReprojection` 共享契约阶段 A/B（§4.6）**：`kdx/shaders/temporal_reprojection.slang`（7 个 shader 消费者）与 `kdx/base/history_events.cppm` 单源 reset 已落地（V15/V23/V24 已承接）；`VelocityConsumer::Ssgi` 枚举已在 `runtime_config.cppm` 预留，待步骤 4 接线。
 - **统一场景辐亮度场 + 持久化缓存（§2.3）**：漫反射 SH9 体场（`rtgi_volume_field.slang`）、自发光 SH9 场（`rtgi_emissive_probe.comp.slang`）、镜面 radiance probes（`specular_field.slang`，header v4）与磁盘缓存（`rtgi_bake.cppm`，format v5 / baker v6）均已落地并接入 IBL / SSR / 水面 / 次级命中（V19/V20/V22 已承接）。
 
+### 已完成阶段（阶段 1–4，2026-12-29 落地）
+
+1. **共享 Hi-Z 深度金字塔（已完成）** — `hi_z_init.comp.slang` + `hi_z_downsample.comp.slang` 与多-mip 渲染图 barrier；`hi_z` GPU pass 实测 5090 0.014 ms / B50 0.055 ms；合成深度单测 + 零 VVL。
+2. **GTAO 接入 `ao` 单生产者槽（已完成）** — `gtao_trace.comp.slang`（半分辨率 Hi-Z）+ `gtao_upsample.frag.slang`（联合双边）写同一张 R8 `ao`，`ao.gtao` 与 `ao.rtao` 互斥单选。GPU pass 实测（ms，5090 / B50）：`gtao_trace` 0.001 / 0.182、`gtao_upsample` 0.062 / 0.194；V1–V4、V7、V8 已承接。
+3. **SSGI trace + 合成 + 统一场 fallback + 次序接线（已完成）** — `ssgi_trace.comp.slang` 半分辨率 Hi-Z 步进 + 统一场景辐亮度场 fallback；`ssgi_apply.frag.slang` 在 `light` 后、`ssr_trace` 前把 GI 漫反射合入不透明色图（只乘 `diffuseBase`）。`ssgi_trace` 实测 5090 0.073 ms / B50 0.734 ms；V9、V18、V21 已承接。
+4. **SSGI 时域重投影 + 空间滤波 + `VelocityConsumer::Ssgi`（已完成）** — `ssgi_temporal.comp.slang`（共享 `TemporalReprojection` + `history_events` reset、3×3 variance box clamp、`alpha = max(1/newLen, 1/16)` 累积）、`ssgi_spatial.comp.slang`（5×5 step=2 à-trous 联合双边）、`deriveVelocityField` 接通 `gi_producer = "ssgi"` 消费者（`aa = "off"` 也自动拉起 velocity）。GPU 实测（ms，5090 / B50）：`ssgi_temporal` 0.020 / 0.060、`ssgi_spatial` 0.037 / 0.070、`ssgi_apply` 0.033 / 0.231、`ssgi_commit` 亦有输出。V16：`aa="off"` + `di.raster+ssgi+gtao` `--sync` 冒烟 `errors=0` / `hazard 0`；V7：`start_frame=64` 两次独立进程 sha256 逐字节一致（`daa4bb65…`）；f64 vs f65 静止帧间 SSIM 0.999955、全图均值 Δ −0.00%；跨卡 5090 vs B50 SSIM 0.996406、均值 Δ +0.10%。全低档 `gpu.frame`（不挂 `--sync`）：5090 1.081 ms（1000/gpu.frame ≈ 925 FPS）/ B50 11.714 ms（≈ 85.4 FPS），两卡 profiler 均零逐帧 RT pass。
+
 ### 待实施阶段
 
-1. **共享 Hi-Z 深度金字塔（前置）**
-   - 在 `geometry` 后生成深度 mip 链（min/max 或按步进需求定格式），纳入渲染图标准附件，供 GTAO、SSGI 与 `docs/raster_di_plan.md` 的屏幕空间接触阴影三方共享。
-   - 判据：纯函数/合成深度单测（每层 mip 极值精确）、零 VVL、不破坏现有单 mip `depth` 消费者。
-2. **GTAO 接入 `ao` 单生产者槽**
-   - 新 pass（优先半分辨率 + 联合双边升采样，可复用 Hi-Z）写同一张 R8 `ao` 附件；在目录/plan 接入 `ao.gtao`，与 `ao.rtao` 互斥单选（不引入全局 tier）。
-   - 判据：V1–V4、V7、V8（G-buffer 分区读数：接触区更暗、平坦区 ≈ 1、`ao.strength=0` 逐位旁路、零 VVL）。
-   - 此时 SSGI 未接：GI 仍走 RTGI 路线，可单独 A/B「GTAO vs RTAO」。
-3. **SSGI trace + 合成 + 统一场 fallback + 次序接线**
-   - 半分辨率 Hi-Z 射线步进、命中着色（只取 `diffuseBase`）；miss fallback 查已落地的统一场景辐亮度场（漫反射 SH9 + 自发光 SH9，沿用 `reservedGi0.y` 防双计），覆盖外/未烘才显式回退天空并出声。
-   - 按 §2.4 接入 `light` 后、`ssr_trace` 前的合成步：读含全部直接光与自发光的 `scene_hdr`，只把 GI 漫反射合入不透明色图，不碰镜面；`ssr_trace` 读到已含 GI 漫反射的 opaque 色图、仍只减 `iblSpec`。
-   - 判据：V9、V18、V21（阴天/晴天机位能量比 ∈ [0.5, 2]、封闭室内无天空漏亮、屏幕外分桶归因、与 RTGI 空间正相关、SSR/SSGI 次序与光瓣隔离）。
-4. **SSGI 时域 / 空间滤波 + 联合双边上采样 + `VelocityConsumer::Ssgi` 接线**
-   - 接通 `runtime_config_impl.cppm::deriveVelocityField` 的 `ssgi` 消费者开关（`aa=off` 下自动拉起 velocity/重投影）；
-   - 时域走已落地的 `TemporalReprojection` + `history_events` 与 SSGI 自己的历史载荷（不接 `rtgi_denoise_*` 整条尾）；空间滤波用轻量 à-trous / 联合双边 + 联合双边上采样；可选评估 SSGI 内部 Screen-Space ReSTIR 降噪（只服务 GI 漫反射）。
-   - 判据：V16、V17、静止帧间抖动 ≤ 标定档、运动 lag 读数、边缘渗色分区。
 5. **组合验收 + 与 `di.raster` 联调（8060S 60 FPS 闭环）**
    - 完成 `gi` / `ao` 单生产者槽接线与冲突拒绝；先配 `di.restir` 做 GI/AO 独立验收（含已知退化边界与随资产复杂度性能曲线 V5/V6），再与 `docs/raster_di_plan.md` 的 `di.raster` 联动在 8060S 上跑 1080p 60 FPS 闭环实测。
    - 判据：§8 全表（待实施项）+ `docs/raster_di_plan.md` §6（D9/D10/D12）。

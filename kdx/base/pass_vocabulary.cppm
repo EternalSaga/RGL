@@ -315,6 +315,11 @@ export inline constexpr std::string_view kGtaoUpsampleState = "gtao_upsample";
 export inline constexpr std::string_view kSsgiTraceState = "ssgi_trace";
 /** @see kSsgiTraceState（全分辨率联合双边上采样 + 预乘加色 apply 全屏 pass） */
 export inline constexpr std::string_view kSsgiApplyState = "ssgi_apply";
+/** SSGI 阶段 4（批 4B）：`kSsgiTemporalState` = 时域重投影/累积 compute pass，
+ *  `kSsgiSpatialState` = à-trous 联合双边空间滤波 compute pass（均属 `kComputePassStates`）。 */
+export inline constexpr std::string_view kSsgiTemporalState = "ssgi_temporal";
+/** @see kSsgiTemporalState（空间滤波 compute pass） */
+export inline constexpr std::string_view kSsgiSpatialState = "ssgi_spatial";
 
 /**
  * 接触阴影 pass 的 state 名（2026-11-07 债-178）。与 `kAoState` / `kRtaoState` 同因升为具名常量：
@@ -508,7 +513,7 @@ export constexpr bool isGraphicsPassState(std::string_view name) {
 // `di_tile_cull` = 光栅直接光 Tiled 光源剔除 compute pass（docs/raster_di_plan.md 阶段 1
 // 批 1B-1），只在 `di.raster` 生效时在图里；登记理由同上（图里有 pass 而表里无条目 =
 // 执行器构造期 throw 点名 state）。
-export inline constexpr std::array<std::string_view, 31> kComputePassStates{{
+export inline constexpr std::array<std::string_view, 33> kComputePassStates{{
 	"rtgi_atrous0", "rtgi_atrous1", "rtgi_atrous2", "rtgi_upsample",
 	"restir_init", "restir_temporal", "restir_spatial", "restir_resolve",
 	"rtgi_denoise_pack", "rtgi_denoise_temporal", "rtgi_denoise_unpack",
@@ -517,7 +522,7 @@ export inline constexpr std::array<std::string_view, 31> kComputePassStates{{
 	"material_debug",
 	"bloom_prefilter", "bloom_blur_h", "bloom_blur_v", "bloom_apply", "evssm_moments",
 	"izb_create", "point_evssm_moments", "vfx_sim", "hi_z", "gtao_trace", "ssgi_trace",
-	"di_tile_cull"}};
+	"di_tile_cull", "ssgi_temporal", "ssgi_spatial"}};
 
 /**
  * compute pass 的 state 合法性判据（scope = compute 档成员；与 mesh/fullscreen 两档**分表**，
@@ -552,6 +557,8 @@ static_assert(isKnownStateName(kSsgiApplyState) && isFullscreenPassState(kSsgiAp
 	"kSsgiApplyState 必须是 kAllPassStates 里的 fullscreenPass 档状态名");
 static_assert(isComputePassState(kSsgiTraceState),
 	"kSsgiTraceState 必须在 kComputePassStates 里（compute 档 state = ComputeRegistry 条目名）");
+static_assert(isComputePassState(kSsgiTemporalState) && isComputePassState(kSsgiSpatialState),
+	"kSsgiTemporalState / kSsgiSpatialState 必须在 kComputePassStates 里（compute 档 state = ComputeRegistry 条目名）");
 static_assert(isComputePassState(kDiTileCullState),
 	"kDiTileCullState 必须在 kComputePassStates 里（compute 档 state = ComputeRegistry 条目名）");
 // 接触阴影同一条绑定（债-178）：改名 = 编译不过，而不是留下恒假的死判据。

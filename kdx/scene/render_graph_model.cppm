@@ -1334,4 +1334,17 @@ export struct RtgiHistoryTarget {
 	uint64_t generation = 0;  ///< ensure 时刻的图代号（跨帧历史判据）
 };
 
+/**
+ * SSGI 阶段 4（批 4B）时域/空间滤波链的 RT 槽聚合：`ssgi_temp` / `ssgi_guide` /
+ * `ssgi_filtered` 走 storage 双槽，`ssgi_hist` / `ssgi_guide_hist` 走 history 单采样槽 +
+ * 当前 generation（`historyGenerationAdvanced` 的换代判据基准）。
+ */
+export struct SsgiTemporalSlots {
+	RtgiStorageTarget temp;       ///< ssgi_temp sampled + storage
+	RtgiStorageTarget guide;      ///< ssgi_guide sampled + storage
+	RtgiStorageTarget filtered;   ///< ssgi_filtered sampled + storage
+	RtgiHistoryTarget hist;       ///< ssgi_hist 采样槽 + generation
+	RtgiHistoryTarget guideHist;  ///< ssgi_guide_hist 采样槽 + generation
+};
+
 }  // namespace Knodax

@@ -32,7 +32,7 @@ namespace Knodax {
 namespace {
 
 /** velocity：一个附件 + 一条全屏 pass（必要时把前驱 depth 的 storeOp 补成 store）。 */
-RgFeaturePlan planVelocity(const RgGraphDesc& desc, const RgPlanInput&) {
+RgFeaturePlan planVelocity(const RgGraphDesc& desc, const RgPlanInput& input) {
 	RgFeaturePlan plan;
 	// S3c：次序由目录 after/before + checkAdoptionOrder 守，这里不再硬编码 taa/ao_apply 早退。
 	const auto consumerIdx = swapchainColorConsumerIndex(desc);
@@ -44,6 +44,15 @@ RgFeaturePlan planVelocity(const RgGraphDesc& desc, const RgPlanInput&) {
 	size_t insertIdx = *consumerIdx;
 	if (const auto packIdx = findPassIndexByState(desc, kRtgiDenoisePackPassName))
 		insertIdx = *packIdx;
+	// SSGI 的 ssgi_temporal 读 velocity 而插在 deferred light 紧后，因此 gi.ssgi 生效时
+	// velocity 必须落在 light 之前（与 denoise_pack 同理：消费者在 light 紧后，速度场不能
+	// 留在成片消费者之前那个「未来才写」的位置）。
+	const bool ssgiActive = std::ranges::any_of(input.activeFeatures,
+		[](const std::string& id) { return id == "gi.ssgi"; });
+	if (ssgiActive) {
+		if (const auto lightIdx = findPassIndexByState(desc, kDeferredLightState))
+			insertIdx = *lightIdx;
+	}
 	std::string depthName{std::string{kDepthName}};
 	if (const auto prior = priorDepthWriter(desc, insertIdx)) {
 		depthName = prior->second.attachment;

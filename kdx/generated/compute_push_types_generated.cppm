@@ -632,12 +632,34 @@ namespace Knodax {
     static_assert(offsetof(RtgiUpsamplePush, pad1) == 24, "Field RtgiUpsamplePush.pad1 offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiUpsamplePush, pad2) == 28, "Field RtgiUpsamplePush.pad2 offset does not match shader reflection (scalar layout drift!)");
 
+    export struct SsgiSpatialPush {
+        glm::uvec2 halfExtent;
+        glm::uvec2 pad;
+    };
+    static_assert(sizeof(SsgiSpatialPush) == 16, "Size of C++ struct SsgiSpatialPush does not match shader reflection!");
+    static_assert(offsetof(SsgiSpatialPush, pad) == 8, "Field SsgiSpatialPush.pad offset does not match shader reflection (scalar layout drift!)");
+
+    export struct SsgiTemporalPush {
+        glm::uvec2 halfExtent;
+        glm::uvec2 fullExtent;
+        uint32_t historyValid;
+        uint32_t pad;
+    };
+    static_assert(sizeof(SsgiTemporalPush) == 24, "Size of C++ struct SsgiTemporalPush does not match shader reflection!");
+    static_assert(offsetof(SsgiTemporalPush, fullExtent) == 8, "Field SsgiTemporalPush.fullExtent offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(SsgiTemporalPush, historyValid) == 16, "Field SsgiTemporalPush.historyValid offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(SsgiTemporalPush, pad) == 20, "Field SsgiTemporalPush.pad offset does not match shader reflection (scalar layout drift!)");
+
     export struct SsgiTracePush {
         glm::uvec2 outExtent;
         glm::uvec2 fullExtent;
+        uint32_t frameIndex;
+        uint32_t pad;
     };
-    static_assert(sizeof(SsgiTracePush) == 16, "Size of C++ struct SsgiTracePush does not match shader reflection!");
+    static_assert(sizeof(SsgiTracePush) == 24, "Size of C++ struct SsgiTracePush does not match shader reflection!");
     static_assert(offsetof(SsgiTracePush, fullExtent) == 8, "Field SsgiTracePush.fullExtent offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(SsgiTracePush, frameIndex) == 16, "Field SsgiTracePush.frameIndex offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(SsgiTracePush, pad) == 20, "Field SsgiTracePush.pad offset does not match shader reflection (scalar layout drift!)");
 
     export struct StaticPointShadowBakePush {
         glm::vec3 lightPos;

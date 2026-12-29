@@ -593,12 +593,58 @@ TEST_CASE("ssgi_trace 的 binding 名→号：g_sceneHdr/g_depth/g_hiZ/g_normal/
 	CHECK_FALSE(find("g_normal").writable);
 }
 
-TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 44 枚 shader，逐枚非空、按号升序") {
+TEST_CASE("ssgi_temporal 的 binding 名→号：8 张纹理 + sceneHeader/sceneTaa 声明面") {
+	// 出处 = kdx/shaders/ssgi_temporal.comp.slang（docs/ssgi_gtao_plan.md 阶段 4 批 4B）：
+	//   [[vk::binding(0)]] g_ssgiRaw / (1) g_depth / (2) g_normal / (3) g_velocity /
+	//   (4) g_ssgiHist / (5) g_ssgiGuideHist / (6) g_ssgiTempOut / (7) g_ssgiGuideOut；
+	//   import scene 带出 sceneHeader(22) / sceneTaa(30)。
+	for (const std::string name : {"g_ssgiRaw", "g_depth", "g_normal", "g_velocity", "g_ssgiHist",
+	         "g_ssgiGuideHist", "g_ssgiTempOut", "g_ssgiGuideOut"})
+		CHECK_MESSAGE(resolveComputeBinding("ssgi_temporal.comp.slang", name).has_value(),
+			"ssgi_temporal 缺 binding 名：", name);
+	CHECK(*resolveComputeBinding("ssgi_temporal.comp.slang", "g_ssgiRaw") == 0u);
+	CHECK(*resolveComputeBinding("ssgi_temporal.comp.slang", "g_depth") == 1u);
+	CHECK(*resolveComputeBinding("ssgi_temporal.comp.slang", "g_normal") == 2u);
+	CHECK(*resolveComputeBinding("ssgi_temporal.comp.slang", "g_velocity") == 3u);
+	CHECK(*resolveComputeBinding("ssgi_temporal.comp.slang", "g_ssgiHist") == 4u);
+	CHECK(*resolveComputeBinding("ssgi_temporal.comp.slang", "g_ssgiGuideHist") == 5u);
+	CHECK(*resolveComputeBinding("ssgi_temporal.comp.slang", "g_ssgiTempOut") == 6u);
+	CHECK(*resolveComputeBinding("ssgi_temporal.comp.slang", "g_ssgiGuideOut") == 7u);
+	CHECK(*resolveComputeBinding("ssgi_temporal.comp.slang", "sceneHeader") == 22u);
+	CHECK(*resolveComputeBinding("ssgi_temporal.comp.slang", "sceneTaa") == 30u);
+	const auto rows = computeBindings("ssgi_temporal.comp.slang");
+	const auto find = [&](std::string_view name) {
+		for (const auto& b : rows)
+			if (b.name == name)
+				return b;
+		return RgComputeBinding{.name = "", .binding = 0, .writable = false, .readable = false};
+	};
+	CHECK(find("g_ssgiTempOut").writable);
+	CHECK(find("g_ssgiGuideOut").writable);
+	CHECK_FALSE(find("g_ssgiRaw").writable);
+	CHECK_FALSE(find("g_ssgiHist").writable);
+	CHECK_FALSE(find("g_ssgiGuideHist").writable);
+}
+
+TEST_CASE("ssgi_spatial 的 binding 名→号：g_ssgiTemp/g_ssgiGuide/g_ssgiFilteredOut") {
+	// 出处 = kdx/shaders/ssgi_spatial.comp.slang（docs/ssgi_gtao_plan.md 阶段 4 批 4B）：
+	//   [[vk::binding(0)]] g_ssgiTemp / (1) g_ssgiGuide / (2) g_ssgiFilteredOut。
+	CHECK(*resolveComputeBinding("ssgi_spatial.comp.slang", "g_ssgiTemp") == 0u);
+	CHECK(*resolveComputeBinding("ssgi_spatial.comp.slang", "g_ssgiGuide") == 1u);
+	CHECK(*resolveComputeBinding("ssgi_spatial.comp.slang", "g_ssgiFilteredOut") == 2u);
+	const auto rows = computeBindings("ssgi_spatial.comp.slang");
+	REQUIRE(rows.size() == 3u);
+	CHECK(rows[2].writable);
+	CHECK_FALSE(rows[0].writable);
+	CHECK_FALSE(rows[1].writable);
+}
+
+TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 46 枚 shader，逐枚非空、按号升序") {
 	const auto shaders = computeShaderNames();
 	// 🔴 先断非空再遍历：空集合上的 for 断言恒真（假绿）。这条同时是"管线整条没跑"的探针。
 	REQUIRE_FALSE(shaders.empty());
-	REQUIRE(shaders.size() == 44u);
-	// 覆盖锚点：44 = 当前 compute-access 管线名单长度（cmake/KdxReflection.cmake 的
+	REQUIRE(shaders.size() == 46u);
+	// 覆盖锚点：46 = 当前 compute-access 管线名单长度（cmake/KdxReflection.cmake 的
 	// kdx_reflect_compute_access 参数；**名单本身是真相源**，这里的数只是它的读数：
 	// 2026-12-08 legacy RTGI 生产段退役后从 29 减少 4 枚（rtgi_trace / rtgi_temporal /
 	// rtgi_skynee / rtgi_history_fix），G1 加 bloom 三枚（bloom_prefilter / bloom_blur /
@@ -639,7 +685,8 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 44 枚 shader，逐枚�
 	for (std::string_view need : {"izb_create.comp.slang", "izb_prime.comp.slang",
 	         "evssm_moments.comp.slang", "evssm_downsample.comp.slang",
 	         "point_evssm_moments.comp.slang", "cull.comp.slang", "gtao_trace.comp.slang",
-	         "ssgi_trace.comp.slang", "di_tile_cull.comp.slang",
+	         "ssgi_trace.comp.slang", "ssgi_temporal.comp.slang", "ssgi_spatial.comp.slang",
+	         "di_tile_cull.comp.slang",
 	         "static_point_shadow_bake.comp.slang",
 	         "stream_fanout.comp.slang", "meshlet_cull.comp.slang", "rtgi_probe.comp.slang",
 	         "rtgi_surface_probe.comp.slang", "rtgi_di_initial.comp.slang",

@@ -219,11 +219,12 @@ void wireSsgiChain(ShaderRegistry& pipelines, RenderTargetCache& rtCache, uint32
 		return;
 	if (!gbSlots)
 		throw std::runtime_error("SSGI 落图但 G-buffer 槽表不在场——ssgi_apply 采 G-buffer 五通道");
-	const auto ssgiRaw = orThrow(ensureSsgiRawSlot(rtCache, renderExtent),
-		"ssgi_raw RT 创建失败");
+	orThrow(ensureSsgiRawSlot(rtCache, renderExtent), "ssgi_raw RT 创建失败");
+	const SsgiTemporalSlots ssgiSlots = orThrow(ensureSsgiTemporalSlots(rtCache, renderExtent),
+		"SSGI temporal/filter RT 创建失败");
 	[[maybe_unused]] auto ssgiIdx = pipelines.addSsgiApplyEntry(sceneHdrSlot, depthSlot,
 		(*gbSlots)[0], (*gbSlots)[1], (*gbSlots)[2], (*gbSlots)[3], (*gbSlots)[4], aoSlot,
-		ssgiRaw.sampled, pointSamplerSlot);
+		ssgiSlots.filtered.sampled, pointSamplerSlot);
 }
 
 /**
@@ -746,9 +747,9 @@ void registerShadowGraphBodies(ComputeRegistry& computeRegistry,
 	registerDiTileCullBody(computeRegistry, device, resources, rtCache, sceneData, sync, graph);
 	// GTAO trace 依赖 hi_z 的全 mip sampled 槽 ⟹ 必须排在 registerHiZBody 之后。
 	registerGtaoTraceBody(computeRegistry, device, resources, rtCache, sceneData, graph);
-	// SSGI trace 同样依赖 hi_z 的全 mip sampled 槽、scene_hdr 槽与 ssgi_raw storage 槽。
+	// SSGI trace/temporal/spatial 同样依赖 hi_z 全 mip sampled 槽、scene_hdr 槽与 SSGI 各附件槽。
 	registerSsgiTraceBody(computeRegistry, device, resources, rtCache, sceneData,
-		samplers.ensureShared(), graph);
+		samplers.ensureShared(), renderExtent, graph);
 }
 
 /** C3 候选表 + GpuCull + deferred + HDR + DGC + Renderer（装配时序见接口注释）。 */

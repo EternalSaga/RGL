@@ -596,6 +596,48 @@ std::expected<RtgiStorageTarget, Error> ensureSsgiRawSlot(
 }
 
 /**
+ * ensureSsgiTemporalSlots 定义（SSGI 阶段 4 时域/空间滤波链；接口注释见 render_graph.cppm）：
+ * 三张 storage 双槽（`ssgi_temp` / `ssgi_guide` / `ssgi_filtered`）+ 两张 history 单采样槽
+ * （`ssgi_hist` / `ssgi_guide_hist`）。规格全部 rgba16_sfloat 半分辨率、与 `planSsgi` 逐项同构。
+ */
+std::expected<SsgiTemporalSlots, Error> ensureSsgiTemporalSlots(
+		RenderTargetCache& rtCache, vk::Extent2D renderExtent) {
+	const vk::Format format = resolveRgFormat(std::string{kSsgiRawFormat}, vk::Format::eUndefined);
+	const vk::Extent2D halfExtent = scaleRtExtent(renderExtent, kSsgiScale);
+	SsgiTemporalSlots out{};
+	auto temp = ensureRtgiStorageTarget(
+		rtCache, std::string{kSsgiTempName}, halfExtent, format);
+	if (!temp)
+		return std::unexpected(std::move(temp).error());
+	out.temp = *temp;
+	auto guide = ensureRtgiStorageTarget(
+		rtCache, std::string{kSsgiGuideName}, halfExtent, format);
+	if (!guide)
+		return std::unexpected(std::move(guide).error());
+	out.guide = *guide;
+	auto filtered = ensureRtgiStorageTarget(
+		rtCache, std::string{kSsgiFilteredName}, halfExtent, format);
+	if (!filtered)
+		return std::unexpected(std::move(filtered).error());
+	out.filtered = *filtered;
+	auto hist = ensureRtgiHistoryTarget(rtCache, kSsgiHistName, halfExtent, format);
+	if (!hist)
+		return std::unexpected(std::move(hist).error());
+	out.hist = *hist;
+	auto guideHist = ensureRtgiHistoryTarget(rtCache, kSsgiGuideHistName, halfExtent, format);
+	if (!guideHist)
+		return std::unexpected(std::move(guideHist).error());
+	out.guideHist = *guideHist;
+	if (auto* logger = KDXLogger::getInstance())
+		logger->info("ssgi temporal/filter slots ({}, 半分辨率 ×{}): {}x{} temp {}/{} guide {}/{} "
+			"filtered {}/{} hist {} guide_hist {}",
+			kSsgiRawFormat, kSsgiScale, halfExtent.width, halfExtent.height,
+			out.temp.sampled, out.temp.storage, out.guide.sampled, out.guide.storage,
+			out.filtered.sampled, out.filtered.storage, out.hist.sampled, out.guideHist.sampled);
+	return out;
+}
+
+/**
  * ensureVfxOutSlot 定义（VFX 合成图；接口注释见 render_graph.cppm）：全分辨率
  * RGBA16F、**只走采样/渲染角色**（非 storageImage）⟹ 与执行器 `ensureOffscreenAttachments`
  * 的默认 offscreen 档同规格（单 sampled 槽，走上面的 `ensureSampleSlot` 骨架）。

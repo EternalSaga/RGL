@@ -746,6 +746,36 @@ namespace Knodax {
 		{"pointShadowFaces", 74, false, false},
 	}};
 
+	// ssgi_spatial.comp.slang（3 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 3> kComputeBindings_ssgi_spatial_comp_slang{{
+		{"g_ssgiTemp", 0, false, true},
+		{"g_ssgiGuide", 1, false, true},
+		{"g_ssgiFilteredOut", 2, true, true},
+	}};
+
+	// ssgi_temporal.comp.slang（19 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 19> kComputeBindings_ssgi_temporal_comp_slang{{
+		{"g_ssgiRaw", 0, false, true},
+		{"g_depth", 1, false, true},
+		{"g_normal", 2, false, true},
+		{"g_velocity", 3, false, true},
+		{"g_ssgiHist", 4, false, true},
+		{"g_ssgiGuideHist", 5, false, true},
+		{"g_ssgiTempOut", 6, true, true},
+		{"g_ssgiGuideOut", 7, true, true},
+		{"sceneHeader", 22, false, false},
+		{"sceneIrradiance", 27, false, false},
+		{"sceneShadowViewProj", 28, false, false},
+		{"sceneShadowParams", 29, false, false},
+		{"sceneTaa", 30, false, false},
+		{"sceneSsr", 31, false, false},
+		{"sceneWet", 32, false, false},
+		{"rtgiParams", 35, false, false},
+		{"sceneTransmission", 56, false, false},
+		{"pointShadowPolicy", 73, false, false},
+		{"pointShadowFaces", 74, false, false},
+	}};
+
 	// ssgi_trace.comp.slang（35 个 descriptor-table-slot 参数）
 	inline constexpr std::array<RgComputeBinding, 35> kComputeBindings_ssgi_trace_comp_slang{{
 		{"g_sceneHdr", 0, false, true},
@@ -863,7 +893,7 @@ namespace Knodax {
 
 	// 全部 compute 的接口表，按 shader 名升序（确定性排序：产物是已提交文件，
 	// 假 diff 教人跳过 diff，护栏就废了）。
-	inline constexpr std::array<RgComputeShaderBindings, 44> kComputeBindingTables{{
+	inline constexpr std::array<RgComputeShaderBindings, 46> kComputeBindingTables{{
 		{"bloom_apply.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_apply_comp_slang)},
 		{"bloom_blur.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_blur_comp_slang)},
 		{"bloom_prefilter.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_prefilter_comp_slang)},
@@ -901,6 +931,8 @@ namespace Knodax {
 		{"rtgi_specular_probe.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_specular_probe_comp_slang)},
 		{"rtgi_surface_probe.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_surface_probe_comp_slang)},
 		{"rtgi_upsample.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_upsample_comp_slang)},
+		{"ssgi_spatial.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_ssgi_spatial_comp_slang)},
+		{"ssgi_temporal.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_ssgi_temporal_comp_slang)},
 		{"ssgi_trace.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_ssgi_trace_comp_slang)},
 		{"static_point_shadow_bake.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_static_point_shadow_bake_comp_slang)},
 		{"stream_fanout.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_stream_fanout_comp_slang)},

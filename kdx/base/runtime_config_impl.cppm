@@ -654,7 +654,8 @@ static std::optional<std::string> readRtgiBlock(const LuaTable& root, RuntimeCon
  *   ① `aa = "fsr"` —— FSR 的 motionVectors 输入就是那张图；
  *   ② `rtgi.denoise_shape = true` —— 自研去噪尾的 temporal 要真 MV 重投影历史。它不经过 FSR、
  *      不做升频，所以 `aa=off` / `aa=taa` 下也要有这张图；
- *   ③ 未来 SSGI 时域累积（位已定义，今天显式 false —— SSGI 未立项，不新增死配置键）。
+ *   ③ `gi_producer = "ssgi"` —— SSGI 时域重投影要真 MV（V16：`aa=off` + SSGI 也自动拉起
+ *      velocity）。注意只有显式 `"ssgi"` 走这一位；`"auto"` 派生的是 realtime/baked，不吃这枚位。
  * 派生式本身在 `runtime_config.cppm::velocityConsumers`（纯函数，8 组组合有单测）；
  * 本函数只负责把配置读成三个 bool。
  *
@@ -665,7 +666,7 @@ static std::optional<std::string> readRtgiBlock(const LuaTable& root, RuntimeCon
  */
 static void deriveVelocityField(RuntimeConfig& cfg) {
 	cfg.velocityField = velocityConsumers(cfg.aaWantsFsr(), cfg.rtgiDenoiseShape,
-		/*ssgi=*/false) != 0u;
+		cfg.giProducer == "ssgi") != 0u;
 }
 
 /**

@@ -276,14 +276,35 @@ TEST_CASE("GtaoTracePush 布局：16B 两枚 uint2（outExtent/fullExtent）") {
 	CHECK(offsetof(GtaoTracePush, fullExtent) == 8);
 }
 
-TEST_CASE("SsgiTracePush 布局：16B 两枚 uint2（outExtent/fullExtent）") {
-	// 期望值出处 = kdx/shaders/ssgi_trace.comp.slang（docs/ssgi_gtao_plan.md 阶段 3 批 3A）：
-	//   struct SsgiTracePush { uint2 outExtent; uint2 fullExtent; };
-	// scalar layout = 两枚 uvec2 紧排 @0/@8，总 16（无 padding）。与 GtaoTracePush 同形但
-	// 独立 struct（各自 shader 的 push 布局单一出处）。
-	CHECK(sizeof(SsgiTracePush) == 16);
+TEST_CASE("SsgiTracePush 布局：24B（outExtent/fullExtent/frameIndex/pad）") {
+	// 期望值出处 = kdx/shaders/ssgi_trace.comp.slang（docs/ssgi_gtao_plan.md 阶段 3/4）：
+	//   struct SsgiTracePush { uint2 outExtent; uint2 fullExtent; uint frameIndex; uint pad; };
+	// scalar layout = 两枚 uvec2 紧排 @0/@8，再两格 uint @16/@20，总 24（无 padding）。
+	CHECK(sizeof(SsgiTracePush) == 24);
 	CHECK(offsetof(SsgiTracePush, outExtent) == 0);
 	CHECK(offsetof(SsgiTracePush, fullExtent) == 8);
+	CHECK(offsetof(SsgiTracePush, frameIndex) == 16);
+	CHECK(offsetof(SsgiTracePush, pad) == 20);
+}
+
+TEST_CASE("SsgiTemporalPush 布局：24B（halfExtent/fullExtent/historyValid/pad）") {
+	// 期望值出处 = kdx/shaders/ssgi_temporal.comp.slang（docs/ssgi_gtao_plan.md 阶段 4 批 4B）：
+	//   struct SsgiTemporalPush { uint2 halfExtent; uint2 fullExtent; uint historyValid; uint pad; };
+	// scalar layout = 两枚 uvec2 @0/@8，historyValid @16、pad @20，总 24。
+	CHECK(sizeof(SsgiTemporalPush) == 24);
+	CHECK(offsetof(SsgiTemporalPush, halfExtent) == 0);
+	CHECK(offsetof(SsgiTemporalPush, fullExtent) == 8);
+	CHECK(offsetof(SsgiTemporalPush, historyValid) == 16);
+	CHECK(offsetof(SsgiTemporalPush, pad) == 20);
+}
+
+TEST_CASE("SsgiSpatialPush 布局：16B（halfExtent/pad）") {
+	// 期望值出处 = kdx/shaders/ssgi_spatial.comp.slang（docs/ssgi_gtao_plan.md 阶段 4 批 4B）：
+	//   struct SsgiSpatialPush { uint2 halfExtent; uint2 pad; };
+	// scalar layout = 两枚 uvec2 @0/@8，总 16。
+	CHECK(sizeof(SsgiSpatialPush) == 16);
+	CHECK(offsetof(SsgiSpatialPush, halfExtent) == 0);
+	CHECK(offsetof(SsgiSpatialPush, pad) == 8);
 }
 
 TEST_CASE("DiTileCullPush 布局：24B 三枚 uint2（fullExtent/tileCount/hiZMip4Extent）") {
@@ -381,13 +402,15 @@ TEST_CASE("数量锚点：生成物里恰好 48 个 struct（漏登记一枚 sha
 	// （hi_z_init / hi_z_downsample.comp.slang，2026-12 批 1B）。
 	// 批 2A GTAO 新增一枚：`GtaoTracePush`（gtao_trace.comp.slang）。
 	// 批 3A SSGI 新增一枚：`SsgiTracePush`（ssgi_trace.comp.slang）。
+	// 阶段 4 批 4B 新增两枚：`SsgiTemporalPush`（ssgi_temporal.comp.slang）与
+	// `SsgiSpatialPush`（ssgi_spatial.comp.slang）。
 	// 批 1B-1 光栅直接光 Tiled 剔除新增一枚：`DiTileCullPush`（di_tile_cull.comp.slang）。
 	// 阶段 2 批 2A 静态点光八面体阴影烘焙新增一枚：`StaticPointShadowBakePush`
 	// （static_point_shadow_bake.comp.slang）。
-	CHECK(countOccurrences(text, "export struct ") == 48);
+	CHECK(countOccurrences(text, "export struct ") == 50);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 48);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 50);
 }
 
 TEST_CASE("RtgiAtrousPush 布局：末格之后零 padding，step 在第 5 格（与 trace/temporal 的第 6 格分家）") {

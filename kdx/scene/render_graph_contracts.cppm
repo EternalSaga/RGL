@@ -208,6 +208,28 @@ export inline constexpr std::string_view kSsgiApplyPassName = "ssgi_apply";
 export inline constexpr float kSsgiScale = 0.5f;
 
 /**
+ * SSGI 阶段 4（批 4B）时域/空间滤波链的附件 + pass 契约（单一真相源）：全部半分辨率
+ * `rgba16_sfloat`（复用 `kSsgiRawFormat`）：
+ *  - `ssgi_temp`：`ssgi_temporal` 写（`.rgb = accum`, `.a = histLen`），`ssgi_spatial` 读；
+ *  - `ssgi_hist`：跨帧历史（`history = true`、无 storage），写者是帧末 `ssgi_commit` blit；
+ *  - `ssgi_guide`：当前帧引导（`.xyz = N`, `.w = viewDepth`），`ssgi_spatial` 读；
+ *  - `ssgi_guide_hist`：上一帧引导历史（`history = true`、无 storage），写者 `ssgi_guide_commit`；
+ *  - `ssgi_filtered`：空间滤波输出，`ssgi_apply` 读它（不再直接读 `ssgi_raw`）。
+ */
+export inline constexpr std::string_view kSsgiTempName = "ssgi_temp";
+export inline constexpr std::string_view kSsgiHistName = "ssgi_hist";
+export inline constexpr std::string_view kSsgiGuideName = "ssgi_guide";
+export inline constexpr std::string_view kSsgiGuideHistName = "ssgi_guide_hist";
+export inline constexpr std::string_view kSsgiFilteredName = "ssgi_filtered";
+export inline constexpr std::string_view kSsgiTemporalPassName = "ssgi_temporal";
+export inline constexpr std::string_view kSsgiSpatialPassName = "ssgi_spatial";
+export inline constexpr std::string_view kSsgiCommitPassName = "ssgi_commit";
+export inline constexpr std::string_view kSsgiGuideCommitPassName = "ssgi_guide_commit";
+/** SSGI 的两张跨帧历史名单（顺序 = 节点体换代判据的比对顺序）。 */
+export inline constexpr std::array<std::string_view, 2> kSsgiHistNames{{
+	kSsgiHistName, kSsgiGuideHistName}};
+
+/**
  * 债-178 **接触阴影**附件契约（单一真相源，2026-11-07）——`contact_shadow` 可见度 RT
  * （r8_unorm offscreen，1 = 亮 / 0 = 被遮挡）由 `contact_shadow` pass（state = 同名）写、
  * `light` pass 采样后乘到**直接光**的阴影因子上。

@@ -126,6 +126,21 @@ bool containsId(const std::vector<std::string>& ids, std::string_view id) {
 	return std::ranges::any_of(ids, [&](const std::string& s) { return s == id; });
 }
 
+/** velocity 的 plan 输入：gi.ssgi 生效时 velocity 要提前到 light 之前（供 ssgi_temporal 读）。 */
+RgPlanInput ssgiActiveInput() {
+	static const std::vector<std::string> kActive{"gi.ssgi"};
+	return RgPlanInput{.activeFeatures = kActive};
+}
+
+/** 落 SSGI 的两个前置：hi_z + velocity（planSsgi 缺任一即 missingRole）。 */
+void applySsgiPrerequisites(RgGraphDesc& desc) {
+	REQUIRE_FALSE(applyFeaturePlan(desc, planHiZ(desc, RgPlanInput{})).refused());
+	const auto velocityPlan = featurePlanFunction("velocity");
+	REQUIRE(velocityPlan != nullptr);
+	REQUIRE_FALSE(applyFeaturePlan(desc, velocityPlan(desc, ssgiActiveInput())).refused());
+	REQUIRE(attachmentNamed(desc, kVelocityName) != nullptr);
+}
+
 }  // namespace
 
 TEST_CASE("ssgi: ssgiCosineHemisphere 归一化与 z >= 0（u1 边界 = 法向轴/切平面）") {
@@ -198,14 +213,13 @@ TEST_CASE("ssgi: ssgiMaxRayDistance 尺度缩放比例不变性与下限/空场�
 	CHECK(kSsgiMaxDistRadii == doctest::Approx(0.08f));
 }
 
-TEST_CASE("planSsgi 形状：先 planHiZ 再 planSsgi → ssgi_raw 半分辨率附件 + light→ssgi_trace→ssgi_apply→transparent") {
+TEST_CASE("planSsgi 形状：先 planHiZ+velocity 再 planSsgi → ssgi_raw + 5 附件 + 四段链 + 两条 commit") {
 	RgGraphDesc desc = deferredRenderGraphDesc();
-	REQUIRE_FALSE(applyFeaturePlan(desc, planHiZ(desc, RgPlanInput{})).refused());
-	REQUIRE(attachmentNamed(desc, kHiZName) != nullptr);
+	applySsgiPrerequisites(desc);
 
 	const RgFeaturePlan plan = planSsgi(desc, RgPlanInput{});
 	REQUIRE_FALSE(plan.refusal.refused());
-	REQUIRE(plan.ops.size() == 3u);
+	REQUIRE(plan.ops.size() == 12u);
 	REQUIRE_FALSE(applyFeaturePlan(desc, plan).refused());
 
 	// ① ssgi_raw：offscreen / rgba16_sfloat / 半分辨率 / storageImage。
@@ -218,20 +232,42 @@ TEST_CASE("planSsgi 形状：先 planHiZ 再 planSsgi → ssgi_raw 半分辨率�
 	CHECK(raw->extentScale == doctest::Approx(0.5f));
 	CHECK(raw->storageImage);
 
-	// ② pass 顺序：light → ssgi_trace → ssgi_apply → transparent（都在 light 紧后）。
+	// ①′ 5 张阶段 4 附件：三张 storage 双槽 + 两张 history 单槽（storageImage=false）。
+	const std::pair<std::string_view, bool> stage4[] = {
+		{kSsgiTempName, false}, {kSsgiHistName, true}, {kSsgiGuideName, false},
+		{kSsgiGuideHistName, true}, {kSsgiFilteredName, false}};
+	for (const auto& [name, isHistory] : stage4) {
+		const RgAttachmentDesc* att = attachmentNamed(desc, name);
+		REQUIRE_MESSAGE(att != nullptr, "缺附件 " << name);
+		CHECK(att->kind == RgAttachmentKind::offscreen);
+		CHECK(att->format == std::string{kSsgiRawFormat});
+		CHECK(att->extentScale == doctest::Approx(kSsgiScale));
+		CHECK(att->history == isHistory);
+		CHECK(att->storageImage == !isHistory);
+	}
+
+	// ② pass 顺序：light → ssgi_trace → ssgi_temporal → ssgi_spatial → ssgi_apply → transparent。
 	const size_t lightAt = passIndex(desc, "light");
 	const size_t traceAt = passIndex(desc, kSsgiTracePassName);
+	const size_t temporalAt = passIndex(desc, kSsgiTemporalPassName);
+	const size_t spatialAt = passIndex(desc, kSsgiSpatialPassName);
 	const size_t applyAt = passIndex(desc, kSsgiApplyPassName);
 	const size_t transparentAt = passIndex(desc, "transparent");
 	REQUIRE(lightAt < desc.passes.size());
 	REQUIRE(traceAt < desc.passes.size());
+	REQUIRE(temporalAt < desc.passes.size());
+	REQUIRE(spatialAt < desc.passes.size());
 	REQUIRE(applyAt < desc.passes.size());
 	REQUIRE(transparentAt < desc.passes.size());
 	CHECK(lightAt < traceAt);
-	CHECK(traceAt < applyAt);
+	CHECK(traceAt < temporalAt);
+	CHECK(temporalAt < spatialAt);
+	CHECK(spatialAt < applyAt);
 	CHECK(applyAt < transparentAt);
 	CHECK(traceAt == lightAt + 1u);
-	CHECK(applyAt == traceAt + 1u);
+	CHECK(temporalAt == traceAt + 1u);
+	CHECK(spatialAt == temporalAt + 1u);
+	CHECK(applyAt == spatialAt + 1u);
 
 	// ③ ssgi_trace：compute / 8×8×1 / imageExtent(sizeFrom=ssgi_raw) / 四入一出。
 	const RgPassDesc* trace = passNamed(desc, kSsgiTracePassName);
@@ -251,12 +287,44 @@ TEST_CASE("planSsgi 形状：先 planHiZ 再 planSsgi → ssgi_raw 半分辨率�
 	CHECK(trace->outputs[0].loadOp == RgLoadOp::clear);
 	CHECK(trace->outputs[0].storeOp == RgStoreOp::store);
 
-	// ④ ssgi_apply：drawLight / state=ssgi_apply / 八条输入 / 写 scene_hdr load+store。
+	// ③′ ssgi_temporal：compute / 6 入 2 出 / 读 velocity 与两张历史。
+	const RgPassDesc* temporal = passNamed(desc, kSsgiTemporalPassName);
+	REQUIRE(temporal != nullptr);
+	CHECK(temporal->kind == RgPassKind::compute);
+	CHECK(temporal->state == kSsgiTemporalState);
+	CHECK(temporal->compute.workgroup == std::array<uint32_t, 3>{8u, 8u, 1u});
+	CHECK(temporal->compute.dispatch == RgComputeDispatch::imageExtent);
+	CHECK(temporal->compute.sizeFrom == std::string{kSsgiTempName});
+	for (const auto name : {kSsgiRawName, kDepthName, kGBufferNormalName, kVelocityName,
+	         kSsgiHistName, kSsgiGuideHistName})
+		CHECK(hasSampleRead(*temporal, name));
+	REQUIRE(temporal->outputs.size() == 2u);
+	CHECK(temporal->outputs[0].attachment == std::string{kSsgiTempName});
+	CHECK(temporal->outputs[0].usage == RgUsage::storageImageWrite);
+	CHECK(temporal->outputs[1].attachment == std::string{kSsgiGuideName});
+	CHECK(temporal->outputs[1].usage == RgUsage::storageImageWrite);
+
+	// ③″ ssgi_spatial：compute / 2 入 1 出。
+	const RgPassDesc* spatial = passNamed(desc, kSsgiSpatialPassName);
+	REQUIRE(spatial != nullptr);
+	CHECK(spatial->kind == RgPassKind::compute);
+	CHECK(spatial->state == kSsgiSpatialState);
+	CHECK(spatial->compute.workgroup == std::array<uint32_t, 3>{8u, 8u, 1u});
+	CHECK(spatial->compute.dispatch == RgComputeDispatch::imageExtent);
+	CHECK(spatial->compute.sizeFrom == std::string{kSsgiFilteredName});
+	CHECK(hasSampleRead(*spatial, kSsgiTempName));
+	CHECK(hasSampleRead(*spatial, kSsgiGuideName));
+	REQUIRE(spatial->outputs.size() == 1u);
+	CHECK(spatial->outputs[0].attachment == std::string{kSsgiFilteredName});
+	CHECK(spatial->outputs[0].usage == RgUsage::storageImageWrite);
+
+	// ④ ssgi_apply：drawLight / state=ssgi_apply / 八条输入（读 ssgi_filtered 不再读 raw）/ 写 scene_hdr。
 	const RgPassDesc* apply = passNamed(desc, kSsgiApplyPassName);
 	REQUIRE(apply != nullptr);
 	CHECK(apply->kind == RgPassKind::drawLight);
 	CHECK(apply->state == kSsgiApplyState);
-	CHECK(hasSampleRead(*apply, kSsgiRawName));
+	CHECK(hasSampleRead(*apply, kSsgiFilteredName));
+	CHECK_FALSE(hasSampleRead(*apply, kSsgiRawName));
 	CHECK(hasSampleRead(*apply, kDepthName));
 	CHECK(hasSampleRead(*apply, kAoName));
 	CHECK(hasSampleRead(*apply, kGBufferAlbedoName));
@@ -270,27 +338,51 @@ TEST_CASE("planSsgi 形状：先 planHiZ 再 planSsgi → ssgi_raw 半分辨率�
 	CHECK(apply->outputs[0].loadOp == RgLoadOp::load);
 	CHECK(apply->outputs[0].storeOp == RgStoreOp::store);
 
-	// ⑤ 整图编译通过（ssgi_raw 的 storage→sampled 布局链与 scene_hdr 读写链自洽）。
+	// ④′ 帧末两条 history commit（blit：ssgi_temp→ssgi_hist、ssgi_guide→ssgi_guide_hist）。
+	const RgPassDesc* commit = passNamed(desc, kSsgiCommitPassName);
+	REQUIRE(commit != nullptr);
+	CHECK(commit->kind == RgPassKind::blit);
+	REQUIRE(commit->inputs.size() == 1u);
+	REQUIRE(commit->outputs.size() == 1u);
+	CHECK(commit->inputs[0].attachment == std::string{kSsgiTempName});
+	CHECK(commit->inputs[0].usage == RgUsage::transferRead);
+	CHECK(commit->outputs[0].attachment == std::string{kSsgiHistName});
+	CHECK(commit->outputs[0].usage == RgUsage::transferWrite);
+	const RgPassDesc* guideCommit = passNamed(desc, kSsgiGuideCommitPassName);
+	REQUIRE(guideCommit != nullptr);
+	CHECK(guideCommit->kind == RgPassKind::blit);
+	REQUIRE(guideCommit->inputs.size() == 1u);
+	REQUIRE(guideCommit->outputs.size() == 1u);
+	CHECK(guideCommit->inputs[0].attachment == std::string{kSsgiGuideName});
+	CHECK(guideCommit->outputs[0].attachment == std::string{kSsgiGuideHistName});
+
+	// ⑤ 整图编译通过（storage/采样/history commit 链与 scene_hdr 读写链自洽）。
 	const auto compiled = compileRenderGraph(desc);
 	REQUIRE_MESSAGE(compiled.has_value(), "SSGI 图编译失败");
 }
 
-TEST_CASE("planSsgi + planSsr 次序自证：两种落图顺序都得到 light < ssgi_trace < ssgi_apply < ssr_trace < transparent") {
+TEST_CASE("planSsgi + planSsr 次序自证：两种落图顺序都得到 light < ssgi_* < ssr_trace < transparent") {
 	const auto ssrPlan = featurePlanFunction("ssr");
 	REQUIRE(ssrPlan != nullptr);
 	const auto checkOrder = [](const RgGraphDesc& desc) {
 		const size_t lightAt = passIndex(desc, "light");
 		const size_t traceAt = passIndex(desc, kSsgiTracePassName);
+		const size_t temporalAt = passIndex(desc, kSsgiTemporalPassName);
+		const size_t spatialAt = passIndex(desc, kSsgiSpatialPassName);
 		const size_t applyAt = passIndex(desc, kSsgiApplyPassName);
 		const size_t ssrTraceAt = passIndex(desc, kSsrTracePassName);
 		const size_t transparentAt = passIndex(desc, "transparent");
 		REQUIRE(lightAt < desc.passes.size());
 		REQUIRE(traceAt < desc.passes.size());
+		REQUIRE(temporalAt < desc.passes.size());
+		REQUIRE(spatialAt < desc.passes.size());
 		REQUIRE(applyAt < desc.passes.size());
 		REQUIRE(ssrTraceAt < desc.passes.size());
 		REQUIRE(transparentAt < desc.passes.size());
 		CHECK(lightAt < traceAt);
-		CHECK(traceAt < applyAt);
+		CHECK(traceAt < temporalAt);
+		CHECK(temporalAt < spatialAt);
+		CHECK(spatialAt < applyAt);
 		CHECK(applyAt < ssrTraceAt);
 		CHECK(ssrTraceAt < transparentAt);
 	};
@@ -298,7 +390,7 @@ TEST_CASE("planSsgi + planSsr 次序自证：两种落图顺序都得到 light <
 	// 顺序 A：先 planSsgi 后 planSsr。
 	{
 		RgGraphDesc desc = deferredRenderGraphDesc();
-		REQUIRE_FALSE(applyFeaturePlan(desc, planHiZ(desc, RgPlanInput{})).refused());
+		applySsgiPrerequisites(desc);
 		REQUIRE_FALSE(applyFeaturePlan(desc, planSsgi(desc, RgPlanInput{})).refused());
 		REQUIRE_FALSE(applyFeaturePlan(desc, ssrPlan(desc, RgPlanInput{})).refused());
 		checkOrder(desc);
@@ -306,7 +398,7 @@ TEST_CASE("planSsgi + planSsr 次序自证：两种落图顺序都得到 light <
 	// 顺序 B：先 planSsr 后 planSsgi。
 	{
 		RgGraphDesc desc = deferredRenderGraphDesc();
-		REQUIRE_FALSE(applyFeaturePlan(desc, planHiZ(desc, RgPlanInput{})).refused());
+		applySsgiPrerequisites(desc);
 		REQUIRE_FALSE(applyFeaturePlan(desc, ssrPlan(desc, RgPlanInput{})).refused());
 		REQUIRE_FALSE(applyFeaturePlan(desc, planSsgi(desc, RgPlanInput{})).refused());
 		checkOrder(desc);
@@ -315,7 +407,7 @@ TEST_CASE("planSsgi + planSsr 次序自证：两种落图顺序都得到 light <
 
 TEST_CASE("planSsgi 幂等：同一份 desc 二次调用返回空 ops 且不再改图") {
 	RgGraphDesc desc = deferredRenderGraphDesc();
-	REQUIRE_FALSE(applyFeaturePlan(desc, planHiZ(desc, RgPlanInput{})).refused());
+	applySsgiPrerequisites(desc);
 	REQUIRE_FALSE(applyFeaturePlan(desc, planSsgi(desc, RgPlanInput{})).refused());
 	const size_t passesBefore = desc.passes.size();
 	const size_t attachmentsBefore = desc.attachments.size();
@@ -327,7 +419,7 @@ TEST_CASE("planSsgi 幂等：同一份 desc 二次调用返回空 ops 且不再�
 	CHECK(desc.attachments.size() == attachmentsBefore);
 }
 
-TEST_CASE("planSsgi 拒绝面：缺 light = missingAnchor；缺 hi_z / G-buffer 契约不齐 = missingRole") {
+TEST_CASE("planSsgi 拒绝面：缺 light = missingAnchor；缺 hi_z / velocity / G-buffer 契约不齐 = missingRole") {
 	// ① 缺 deferred light 锚点。
 	{
 		const RgFeaturePlan p = planSsgi(RgGraphDesc{}, RgPlanInput{});
@@ -345,14 +437,26 @@ TEST_CASE("planSsgi 拒绝面：缺 light = missingAnchor；缺 hi_z / G-buffer 
 		CHECK(p.refusal.anchor == kHiZName);
 		CHECK(p.ops.empty());
 	}
-	// ③ 缺 G-buffer 契约（有 light + hi_z，但少一条 G-buffer 通道）。
+	// ③ 缺 velocity（有 light + hi_z，但没有速度场）。
 	{
 		RgGraphDesc desc = deferredRenderGraphDesc();
-		desc.attachments.push_back(hiZAttachmentDesc());
+		REQUIRE_FALSE(applyFeaturePlan(desc, planHiZ(desc, RgPlanInput{})).refused());
+		REQUIRE(attachmentNamed(desc, kVelocityName) == nullptr);
+		const RgFeaturePlan p = planSsgi(desc, RgPlanInput{});
+		CHECK(p.refusal.code == RgRefusalCode::missingRole);
+		CHECK(p.refusal.feature == "gi.ssgi");
+		CHECK(p.refusal.anchor == kVelocityName);
+		CHECK(p.ops.empty());
+	}
+	// ④ 缺 G-buffer 契约（有 light + hi_z + velocity，但少一条 G-buffer 通道）。
+	{
+		RgGraphDesc desc = deferredRenderGraphDesc();
+		applySsgiPrerequisites(desc);
 		std::erase_if(desc.attachments, [](const RgAttachmentDesc& a) {
 			return a.name == kGBufferNormalName;
 		});
 		REQUIRE(attachmentNamed(desc, kHiZName) != nullptr);
+		REQUIRE(attachmentNamed(desc, kVelocityName) != nullptr);
 		REQUIRE(attachmentNamed(desc, kGBufferNormalName) == nullptr);
 		const RgFeaturePlan p = planSsgi(desc, RgPlanInput{});
 		CHECK(p.refusal.code == RgRefusalCode::missingRole);
@@ -430,6 +534,7 @@ TEST_CASE("gi 槽互斥：gi_producer=ssgi 启 gi.ssgi + hi_z、不启 gi.realti
 		CHECK(resolution->implementation == "gi.ssgi");
 		CHECK(containsId(report.activeFeatures, "gi.ssgi"));
 		CHECK(containsId(report.activeFeatures, "hi_z"));
+		CHECK(containsId(report.activeFeatures, "velocity"));
 		CHECK_FALSE(containsId(report.activeFeatures, "gi.realtime"));
 		CHECK_FALSE(containsId(report.activeFeatures, "gi.baked"));
 
@@ -437,14 +542,22 @@ TEST_CASE("gi 槽互斥：gi_producer=ssgi 启 gi.ssgi + hi_z、不启 gi.realti
 		const RgFeatureCompileResult compiled = compileFeatures(base, catalog, state, capability);
 		REQUIRE_MESSAGE(!compiled.refusal.refused(), compiled.refusal.message);
 		const auto hiZAt = std::ranges::find(compiled.applied, "hi_z");
+		const auto velocityAt = std::ranges::find(compiled.applied, "velocity");
 		const auto ssgiAt = std::ranges::find(compiled.applied, "gi.ssgi");
 		REQUIRE(hiZAt != compiled.applied.end());
+		REQUIRE(velocityAt != compiled.applied.end());
 		REQUIRE(ssgiAt != compiled.applied.end());
 		CHECK(hiZAt < ssgiAt);
+		CHECK(velocityAt < ssgiAt);
 		CHECK(std::ranges::find(compiled.applied, "gi.realtime") == compiled.applied.end());
 		CHECK(passIndex(compiled.desc, kSsgiTracePassName) < compiled.desc.passes.size());
+		CHECK(passIndex(compiled.desc, kSsgiTemporalPassName) < compiled.desc.passes.size());
+		CHECK(passIndex(compiled.desc, kSsgiSpatialPassName) < compiled.desc.passes.size());
 		CHECK(passIndex(compiled.desc, kSsgiApplyPassName) < compiled.desc.passes.size());
 		CHECK(attachmentNamed(compiled.desc, kSsgiRawName) != nullptr);
+		CHECK(attachmentNamed(compiled.desc, kSsgiFilteredName) != nullptr);
+		const auto compiledGraph = compileRenderGraph(compiled.desc);
+		REQUIRE_MESSAGE(compiledGraph.has_value(), "gi_producer=ssgi 落图后整图编译失败");
 	}
 }
 

@@ -1091,6 +1091,19 @@ export std::expected<RtgiStorageTarget, Error> ensureSsgiRawSlot(
 	RenderTargetCache& rtCache, vk::Extent2D renderExtent);
 
 /**
+ * SSGI 阶段 4（批 4B）：确保时域/空间滤波链的五张半分辨率 `rgba16_sfloat` 附件：
+ *  - `ssgi_temp` / `ssgi_guide` / `ssgi_filtered`：storage 双槽（compute 写）；
+ *  - `ssgi_hist` / `ssgi_guide_hist`：history 单采样槽 + generation（帧末 commit blit 写）。
+ * 规格必须与 `planSsgi` 的图附件声明逐项一致（storageImage / history 位），extent 口径 =
+ * `scaleRtExtent(renderExtent, kSsgiScale)`（与 `ensureSsgiRawSlot` 同一口径）。
+ * @param rtCache RT 缓存
+ * @param renderExtent 本帧渲染网格（全分辨率；半分辨率由 `kSsgiScale` 现算）
+ * @return 五张槽 + history generation；Error = RT 创建 / 槽缺失
+ */
+export std::expected<SsgiTemporalSlots, Error> ensureSsgiTemporalSlots(
+	RenderTargetCache& rtCache, vk::Extent2D renderExtent);
+
+/**
  * ReSTIR DI 的直出图 `rtgi_di_out`（full-res RGBA16F，compute 写）。
  * 与全分辨率 storage 图同规格（不 scale），无门关占位：
  * 本图只在 `rtgi.di` 门开且 pass 落图时申报，调用方只有 `RtgiDiFinal` 一个。

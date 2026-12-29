@@ -823,6 +823,42 @@
       ]
     },
     {
+      "shader": "ssgi_spatial.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_ssgiTemp", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_ssgiGuide", "access": "read"},
+        {"binding": 2, "param": "g_ssgiFilteredOut", "access": "readWrite"}
+      ]
+    },
+    {
+      "shader": "ssgi_temporal.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_ssgiRaw", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_depth", "access": "read"},
+        {"binding": 2, "param": "g_normal", "access": "read"},
+        {"binding": 3, "param": "g_velocity", "access": "read"},
+        {"binding": 4, "param": "g_ssgiHist", "access": "read"},
+        {"binding": 5, "param": "g_ssgiGuideHist", "access": "read"},
+        {"binding": 6, "param": "g_ssgiTempOut", "access": "readWrite"},
+        {"binding": 7, "param": "g_ssgiGuideOut", "access": "readWrite"},
+        {"binding": 22, "param": "sceneHeader", "access": "none"},
+        {"binding": 27, "param": "sceneIrradiance", "access": "none"},
+        {"binding": 28, "param": "sceneShadowViewProj", "access": "none"},
+        {"binding": 29, "param": "sceneShadowParams", "access": "none"},
+        {"binding": 30, "param": "sceneTaa", "access": "none"},
+        {"binding": 31, "param": "sceneSsr", "access": "none"},
+        {"binding": 32, "param": "sceneWet", "access": "none"},
+        {"binding": 35, "param": "rtgiParams", "access": "none"},
+        {"binding": 56, "param": "sceneTransmission", "access": "none"},
+        {"binding": 73, "param": "pointShadowPolicy", "access": "none"},
+        {"binding": 74, "param": "pointShadowFaces", "access": "none"}
+      ]
+    },
+    {
       "shader": "ssgi_trace.comp.slang",
       "entry": "main",
       "params": [

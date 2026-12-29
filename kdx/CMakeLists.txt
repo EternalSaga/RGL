@@ -233,6 +233,10 @@ kdx_shader(gtao_upsample.frag GTAO_UPSAMPLE_FRAG_SPV scene material_class)
 # G-buffer 法线，写 ssgi_raw；miss 回落统一场景辐亮度场）+ 全分辨率联合双边上采样/预乘加色 apply
 # （只乘 MaterialLobes.diffuseBase，不碰 specBase；数学层与 kdx/base/ssgi_math.cppm 同式）。
 kdx_shader(ssgi_trace.comp SSGI_TRACE_SPV scene material_class rtgi_units rtgi_volume_field)
+# SSGI 阶段 4 批 4B：时域重投影/累积（消费共享 temporal_reprojection 数学）与轻量 5×5 step=2
+# à-trous 联合双边空间滤波（权重与 ssgi_math 同式）。
+kdx_shader(ssgi_temporal.comp SSGI_TEMPORAL_SPV scene material_class temporal_reprojection)
+kdx_shader(ssgi_spatial.comp SSGI_SPATIAL_SPV)
 kdx_shader(ssgi_apply.frag SSGI_APPLY_FRAG_SPV scene scene_tables pbr material_class lights material_lobes material_transport specular_field scene_radiance_field point_light_model static_point_shadow)
 # 光栅直接光 Tiled 光源剔除（docs/raster_di_plan.md 阶段 1 批 1B-1）：每 workgroup = 1 个
 # 16×16 tile，读共享 hi_z mip4 `.y=maxDepth` 构造视锥，写 `di_tile_lights` storage buffer。
@@ -1009,6 +1013,7 @@ set(KDX_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/hi_z_body.cppm"  # 批 1D：`hi_z` 的 bodyOwned 节点体（共享 Hi-Z 深度金字塔）。缝 = dispatch/同步所有权那一半：图管 pass 位置 / 图属多 mip 金字塔附件 / depth→compute 布局链，本节点体持有 HiZBuilder 并录 mip0 init + 逐级降采样与 hi_z_chain 级间边
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/gtao_body.cppm"  # 批 2B：`gtao_trace` compute 节点体（GTAO 半分辨率 trace，ao 单生产者槽的屏幕空间实现）。缝 = dispatch 所有权那一半：图管 pass 位置 / gtao_raw 附件 / depth+hi_z+normal→gtao_raw 布局链与组数，本节点体只绑 shader object + GtaoTracePush + dispatch；与 hi_z_body 分文件因为依赖面不同（本模块还要 SceneDataService 的 sceneHeader/sceneSsr 子区，不持金字塔数据层）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/ssgi_body.cppm"  # 批 3B：`ssgi_trace` compute 节点体（SSGI 半分辨率 trace，gi 单生产者槽的屏幕空间实现）。缝 = dispatch 所有权那一半：图管 pass 位置 / ssgi_raw 附件 / scene_hdr+depth+hi_z+normal→ssgi_raw 布局链与组数，本节点体只绑 shader object + SsgiTracePush + dispatch；与 gtao_body 分文件因为依赖面不同（还要统一场 rtgiGrid0..8/rtgiEmissiveGrid0..8 + rtgiGridSampler 的 miss 回落）
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/ssgi_temporal_body.cppm"  # 批 4B：`ssgi_temporal` / `ssgi_spatial` compute 节点体（SSGI 过滤阶段：时域重投影/累积 + à-trous 联合双边）。缝 = 与无状态 trace 分开的「带跨帧历史状态的过滤阶段」所有权：两张 history generation 基准 + dispatchedOnce + 历史事件判据住本模块；资源全借槽号，零自有 GPU 资源
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/di_tile_body.cppm"  # 批 1B-2：`di_tile_cull` compute 节点体（光栅直接光 Tiled 光源剔除，bodyOwned）。缝 = dispatch + buffer 边所有权那一半：图管 pass 位置 / di_tile_lights 附件与逻辑依赖，本节点体绑 g_hiZ/g_diTileOut/sceneHeader/lightArray/diTileLightBuffer + DiTileCullPush + 按 tile 网格 dispatch，并在 dispatch 后发 di_tile_cull_to_readers buffer 边（buffer 档对图 plan-only）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/izb_service.cppm"  # 下一批收口第 2 刀：IZB 数据层生命周期（IzbShadow 懒构造 / extent 漂移重建 / 三枚 buffer 附件登记与写上界对账）。缝 = 生命周期所有权：节点体在 assembleBackEnd 构造、早于 Renderer，不能持 Renderer；服务被两者共享 ⟹ resize 重建后节点体每次 record 现取，无悬空/UAF
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/izb_pass_bodies.cppm"  # 同上：IZB 的两个图内节点体（`izb_create` compute = create/prime/dump/mask 清零；`izb_mask` graphics = 零附件渲染 + shadow0 段重放）。缝 = 录制所有权那一半，位置/附件/边归图

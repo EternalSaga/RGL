@@ -442,11 +442,12 @@ TEST_CASE("B2 接线源树契约：taaSystem 算一次事件，TAA/去噪/ReSTIR
 	REQUIRE_MESSAGE(passrec.size() > 1000u, "读不到 vkrenderer_passrec.cppm");
 	CHECK(countOf(passrec, "setHistoryEvents(list.historyEvents)") == 1u);
 
-	// 五个 GPU 帧消费者：每个都要经 invalidatesTemporalHistory 判事件。
+	// GPU 帧消费者：每个都要经 invalidatesTemporalHistory 判事件。
 	const std::pair<std::string_view, size_t> consumers[] = {
 		{"frame/rtgi_restir_impl.cppm", 1u},
 		{"frame/rtgi_di_impl.cppm", 2u},  // temporal + final
 		{"frame/rtgi_denoise_impl.cppm", 1u},
+		{"frame/ssgi_temporal_body.cppm", 1u},
 	};
 	for (const auto& [file, expected] : consumers) {
 		const std::string src = stripComments(readSource(file));

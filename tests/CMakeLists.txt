@@ -341,6 +341,7 @@ set(KDX_TEST_SOURCES
     test_hi_z.cppm               # 共享 Hi-Z 深度金字塔纯数学层（mip 尺寸 / NPOT 保守降采样 / 非保守反向对照）+ RgBarrierPlan::levelCount 多-mip barrier 回归（docs/ssgi_gtao_plan.md 阶段 1 批 1A）
     test_gtao.cppm               # GTAO 接入 ao 单生产者槽（docs/ssgi_gtao_plan.md 阶段 2 批 2A）：gtao_math 闭式真值/衰减/切片方向 + planGtao 形状/幂等/拒绝 + ao 槽互斥解析 + ao_producer 配置解析
     test_ssgi.cppm               # SSGI 接入 gi 单生产者槽（docs/ssgi_gtao_plan.md 阶段 3 批 3A）：ssgi_math 归一化/厚度命中/尺度不变 + planSsgi 形状/幂等/拒绝 + planSsgi+planSsr 次序自证 + gi 槽互斥解析 + gi_producer 配置解析
+    test_ssgi_temporal.cppm      # SSGI 阶段 3 批 3B：VelocityConsumer::Ssgi 接线（aa=off + gi_producer=ssgi 拉起 velocity / baked 不拉起）+ ssgi_math 时域相位/重投影权重/variance clamp/累积 + 空间 à-trous 联合双边权重
     test_sphere_light.cppm       # 球形区域光纯数学层（docs/raster_di_plan.md 阶段 1 批 1A 判据 D5）：radius<=0 逐位退化 + 地平线 ±h C0/C1 连续 + 单调性与 specNorm∈(0,1] 半径递减 + MRP 代表点闭式 + 极端输入无 NaN/Inf/负值
     test_di_tile.cppm            # 光栅直接光 Tiled 光源剔除（docs/raster_di_plan.md 阶段 1 批 1B-1）：diTileGridExtent/diTileBufferWordCount 边界 + diBuildTileFrustum 自动定向与角序无关 + diSphereIntersectsTileFrustum 正反例/边界相切 + planDiRaster 形状/幂等/拒绝（含阶段 3 批 3B light 的 hi_z 读边）
     test_di_contact_shadow.cppm  # 光栅直接光阶段 3 批 3B：diPointContactRange/Thickness 闭式夹取单调零值 + diSelectTop2ContactLights 空/单/多/同分确定性/非正分过滤 + 源树接线（binding 85 / diTileListActive 早退 / D8 透明不消费）

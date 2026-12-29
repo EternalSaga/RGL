@@ -237,9 +237,15 @@ void addAoGiImplementations(RgFeatureCatalog& catalog) {
 	// before = ssr 保证合成在 SSR trace 之前（§2.4 光瓣隔离与次序）。
 	catalog.implementations.push_back(RgImplementationDesc{.id = "gi.ssgi",
 		.implementationSlot = "gi", .switchCost = RgSwitchCost::graph,
-		.requiresFeatures = {"hi_z"}, .after = {"hi_z"}, .before = {"ssr"},
-		.providesPasses = {std::string{kSsgiTracePassName}, std::string{kSsgiApplyPassName}},
-		.providesAttachments = {std::string{kSsgiRawName}}});
+		.requiresFeatures = {"hi_z", "velocity"}, .after = {"hi_z", "velocity"},
+		.before = {"ssr"},
+		.providesPasses = {std::string{kSsgiTracePassName},
+			std::string{kSsgiTemporalPassName}, std::string{kSsgiSpatialPassName},
+			std::string{kSsgiApplyPassName}, std::string{kSsgiCommitPassName},
+			std::string{kSsgiGuideCommitPassName}},
+		.providesAttachments = {std::string{kSsgiRawName}, std::string{kSsgiTempName},
+			std::string{kSsgiHistName}, std::string{kSsgiGuideName},
+			std::string{kSsgiGuideHistName}, std::string{kSsgiFilteredName}}});
 }
 
 /** contact_shadow / point_shadows：各一条全屏 pass + 一张可见度附件。 */

@@ -2,7 +2,7 @@
 // 联合双边上采样 + 预乘加色合入 `scene_hdr`。
 //
 // ## 形态
-// 半分辨率 `ssgi_raw`（`.rgb = 入射漫反射辐照度 / π`）经 3×3 联合双边滤波升采样（空间高斯 ×
+// 半分辨率 `ssgi_filtered`（= 时域+空间滤波后的 `ssgi_raw`，`.rgb = 入射漫反射辐照度 / π`）经 3×3 联合双边滤波升采样（空间高斯 ×
 // 相对视深 × 法线 `pow(..., 8)`），乘本像素 `MaterialLobes.diffuseBase`（金属/镜面自动为 0，
 // 满足 V11；**绝不碰 `specBase`**）与 `aoOnGi = lerp(1, ao, ao.strength)`，以 alpha = 0 的
 // 预乘形态返回 —— 硬件 blend（state = ssgi_apply：colorBlend + premultipliedBlend）把 rgb
@@ -22,7 +22,7 @@
 //   9 = metalRoughTex（G-buffer .r=metal .g=rough）
 //  10 = emissiveTex（G-buffer emissive，.a = MaterialClass tag）
 //  11 = aoTex（R8 ao 附件）
-//  12 = ssgiRawTex（半分辨率 ssgi_raw，Load 3×3）
+//  12 = ssgiRawTex（半分辨率 ssgi_filtered：时域+空间滤波后的 SSGI，Load 3×3）
 //  22..74 scene 段（import scene）+ 54 材质扩展表（import scene_tables）
 
 import scene;

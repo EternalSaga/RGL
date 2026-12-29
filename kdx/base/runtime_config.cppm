@@ -503,7 +503,7 @@ export enum class VelocityConsumer : uint32_t {
 	None = 0u,
 	Fsr = 1u << 0u,          ///< FSR3-upscaler 的 motionVectors 输入
 	RtgiDenoise = 1u << 1u,  ///< 自研去噪尾 temporal 的真 MV 重投影历史
-	Ssgi = 1u << 2u,         ///< 未来 SSGI 时域累积（今天没有 SSGI 消费者，位先定义）
+	Ssgi = 1u << 2u,         ///< SSGI 时域重投影（`gi_producer = "ssgi"` 拉起）
 };
 
 /** 消费者位集（位值 = `VelocityConsumer`）。 */
@@ -518,7 +518,7 @@ export constexpr VelocityConsumers velocityConsumerBit(VelocityConsumer consumer
  * 速度场的**唯一派生式**（`deriveVelocityField` 调它；判据 = tests/test_scene_config）。
  * @param fsr `aa = "fsr"`（FSR 要 MV）
  * @param rtgiDenoise `rtgi.denoise_shape = true`（去噪尾 temporal 要 MV）
- * @param ssgi 未来 SSGI 是否开时域（今天恒 false：SSGI 未立项，不新增死配置键）
+ * @param ssgi `gi_producer = "ssgi"`（SSGI 时域累积要 MV）
  * @return 非空 = 图里要有 velocity pass
  */
 export constexpr VelocityConsumers velocityConsumers(bool fsr, bool rtgiDenoise,
@@ -795,7 +795,8 @@ export struct RuntimeConfig {
 	 *   ② `rtgi.denoise_shape = true` —— 自研去噪尾的 temporal 要用真 MV 重投影历史。它不经过
 	 *      FSR、不做升频，所以 `aa=off` / `aa=taa` 下也会有这张图（`aa=taa` 时 velocity 与
 	 *      taa 第一次可以同时在图里——目录的 `aa.taa.after = {velocity}` + `checkAdoptionOrder`
-	 *      仍拒绝"velocity 落在 taa 之后"，那条防御性覆盖因此变成可达判据）。
+	 *      仍拒绝"velocity 落在 taa 之后"，那条防御性覆盖因此变成可达判据）；
+	 *   ③ `gi_producer = "ssgi"` —— SSGI 时域重投影要真 MV（`aa=off` 也自动拉起，V16）。
 	 * 消费侧对派生关系无感知；旧「独立键（TAA 重投影线是非 FSR 消费者）」裁决**没有**被恢复，
 	 * 这里加的是第二条**结构性**来源，不是重新开放一个可手写的开关。
 	 *

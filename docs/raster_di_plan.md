@@ -1,6 +1,7 @@
 # 光栅直接光计划（统一直接光契约与 `di.raster` 路线）
 
-> **状态：计划，未实施。** 本计划与 `docs/ssgi_gtao_plan.md`（Hi-Z + GTAO + SSGI）正交配套：
+> **状态：阶段 0–3 已落地（2026-12-29）；剩阶段 4（全链路闭环验收 + 8060S 1080p 实测）。**
+> 本计划与 `docs/ssgi_gtao_plan.md`（Hi-Z + GTAO + SSGI）正交配套：
 > `ssgi_gtao_plan.md` 负责把 GI 与 AO 从逐帧 RT 迁出，本计划负责补齐**统一直接光契约**并新增
 > **`di.raster`（现代光栅直接光）**生产者，在保证静态/动态点光源分离与透明物件正确性的前提下，
 > 与 SSGI 及已落地的统一场景辐亮度场协作，支撑低端 RT 设备（如 Radeon 8060S）的 1080p 60 FPS 目标。
@@ -141,22 +142,15 @@
 
 按依赖序，每刀独立可验收；与 `docs/ssgi_gtao_plan.md` 共享 Hi-Z 前置，其余部分可并行推进：
 
-0. **统一直接光契约与 `di` 语义槽**
-   - `GpuLight` / 场景光源显式引入 `LightMobility::Static / Dynamic`；
-   - 渲染图目录新增 `di` 单生产者槽（`di.restir` vs `di.raster`），收口前向灯数组、透明段、`MaterialLobes` 消费与 `restir_init` 绑定定向光的一致性；
-   - 判据：D1、D2、D3（`di.restir` 既有行为与门禁锚零退化）。
-1. **Tiled 光源剔除 + 球形区域光模型**
-   - 新增 Tiled 剔除 compute pass（复用 Hi-Z mip 或深度 min/max）；
-   - `point_light_model.slang` 接入 `radius > 0` 的球形区域光漫反射/镜面模型（`radius == 0` 严格退化为现有点光公式，保证向后兼容）；
-   - 判据：D4（多灯扩展线性度）、D5（球形区域光能量守恒与 `radius=0` 恒等式单测）。
-2. **静态点光阴影图集载入烘焙与持久化缓存**
-   - 载入期对 `Static` 点光（含 `emissive_fixture_lights`）一次性烘焙立方体/八面体阴影图集并落盘缓存；
-   - 缓存键覆盖静态几何 + 静态灯列表 + 图集参数 + baker 版本，命中零烘焙、变更/损坏重烘并出声；
-   - 判据：D6（运行期每帧静态阴影光栅耗时 = 0、热载入缓存命中、静态灯遮挡读数正确）。
-3. **动态点光阴影槽（逐面视锥剔除）+ Hi-Z 屏幕空间接触阴影**
-   - 改造 `render_list_point_shadow` 为逐面视锥剔除 + 预算排序，专供 `Dynamic` 点光；超出预算显式降级并计数；
-   - 接入共享 Hi-Z 屏幕空间接触阴影（定向光 + Top-K 点光，仅不透明），透明段严格走解析阴影图集；
-   - 判据：D7（动态点光移动/开关无残影）、D8（透明物件正确受静态/动态点光与阴影影响，无屏幕空间自遮挡伪影）。
+### 已完成阶段（阶段 0–3，2026-12-29 落地）
+
+0. **统一直接光契约与 `di` 语义槽（已完成）** — `GpuLight`/场景光源显式 `LightMobility::Static / Dynamic`；渲染图目录新增 `di` 单生产者槽（`di_producer = "raster" | "restir"` 互斥），收口前向灯数组、透明段、`MaterialLobes` 消费与 `restir_init` 定向光一致性；D1–D3 已承接。
+1. **Tiled 光源剔除 + 球形区域光模型（已完成）** — `di_tile_cull.comp.slang`（16×16 tile）与 `point_light_model.slang` 的 `radius > 0` 球形区域光（`radius == 0` 逐位退化）；`di_tile_cull` GPU 实测 5090 0.001 ms / B50 0.002 ms；D4、D5 已承接。
+2. **静态点光阴影图集载入烘焙与持久化缓存（已完成）** — `static_point_shadow_bake` 八面体图集（`bistro_inner` 17 灯 × 256×256，2176 KB）：冷烘 33.90 ms、热命中 0.54 ms（日志 `baked 17 lights … in 33.90 ms` / `cache hit (17 lights, 256x256, 0.54 ms)`）；缓存键含静态几何 + 静态灯列表 + 图集参数 + baker 版本，损坏/键变重烘并出声；D6 已承接。
+3. **动态点光阴影槽（逐面视锥剔除）+ Hi-Z 屏幕空间接触阴影（已完成）** — `render_list_point_shadow` 逐面视锥剔除 + 动态阴影预算，不透明面接共享 Hi-Z 接触阴影（定向光 + Top-2 点光），透明段走解析阴影图集；D7、D8 已承接。全低档（`di.raster + gi.ssgi + ao.gtao`，`point_shadows=off`）实测零逐帧 RT pass：`gpu.frame`（不挂 `--sync`）5090 1.081 ms / B50 11.714 ms（1000/gpu.frame ≈ 85.4 FPS），透明段仍是最大单项（5090 0.419 ms / B50 6.509 ms）。
+
+### 待实施阶段
+
 4. **全链路闭环验收（`di.raster` + Hi-Z + GTAO + SSGI）**
    - 在 `bistro-inner`（室内多静态灯具 + 大量玻璃透射）与室外场景（定向太阳 + 动态点光）做画质/能量/性能对照；
    - 判据：D9–D12（含 8060S 1080p 帧时间实测闭环）。
