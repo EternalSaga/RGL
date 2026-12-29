@@ -37,6 +37,11 @@
 
 ## 4 查表契约
 
+- **模式的来源优先级**（在下面两条之前）：资产 sidecar 的显式数值 `render_mode` 最高；没写才按
+  glTF **物理事实**回落——`KHR_materials_unlit` → `UnlitEmissive`、`transmission > 0` →
+  `TransmissivePbr`、否则 `OpaquePbr`（唯一解析点 `kdx/base/render_mode.cppm::resolveRenderMode`）。
+  🔴 **物理事实只决定"模式"，不决定"接线内容"**：模式 → 规格这一步只查本节的表，没有自动推导，
+  也不读贴图内容（baseColor/roughness/metallic 与本案无关）。
 - **族判据先于模式查表**：`blend || transmission > 0` → 透明族，**永不**查 deferred 表。
   5-MRT `deferred_geometry*` 条目画进单附件 pass 是"编译得过、VVL 才炸"的形态；把族判据放在
   查表之前，这条就不可能被"忘了加一条检查"绕过。
