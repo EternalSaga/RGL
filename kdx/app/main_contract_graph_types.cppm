@@ -76,16 +76,19 @@ export struct CompiledGraphResult {
 	/// 有 deferred light + 完整 G-buffer 契约）。装配层据此决定 `RtgiDiInitial` 节点体是否注册；
 	/// 该 pass 写 `rtgi_di_out`，消费者 = deferred `light` pass（binding 57）。
 	bool rtgiDiDecorated = false;
-	/// AO（只剩 RTAO 一条通道）是否落图（图里有 `ao` pass **且**有 `gbuffer_normal` 附件）。
-	/// 落图 = `ao.rtao` plan 已把那条 pass 的 name/state 改成 `"rtao"`。装配层据此决定建
+	/// AO 单生产者槽的 RTAO 实现是否落图（图里有 state == `"rtao"` 的 pass）。
+	/// 落图 = `ao.rtao` plan 已把那条 `ao` pass 的 name/state 改成 `"rtao"`。装配层据此决定建
 	/// AO 条目：true = `addRtaoEntry`（条目 "rtao"，rtao.frag.spv，多绑 gbuffer_normal + TLAS），
-	/// false = 图里没有 AO pass（自定义图）⟹ 不建条目。
+	/// false = 图上没有 RTAO pass（自定义图或无 AO pass；**GTAO 落图时必须为 false**）。
 	///
-	/// 🔴 与 `rtgiTraceDecorated` 同一条「带出**实际图形态**而非配置意图」的纪律：装饰没落图时，
-	/// 装配若照样建 rtao 条目 = 图上没有 state="rtao" 的 pass（该条目白建）。今天 plan 的结构化拒绝
-	/// （`missingAnchor` / `missingRole`）会先拒启动，所以两者**暂时**等价；带出图形态 = 把
-	/// "暂时等价"变成"结构上不可能不等价"。
+	/// 🔴 与 `rtgiTraceDecorated` 同一条「带出**实际图形态**而非配置意图」的纪律：判据 = 实际图
+	/// 里有 state == `"rtao"` 的 pass（不是 `applied` 含 `ao.rtao` 的代理），GTAO 换成
+	/// `gtao_upsample` 时本字段必须保持 false（否则会误触 RTAO 专属的 TLAS 蕴含判点与条目）。
 	bool rtaoDecorated = false;
+	/// GTAO 实现是否落图（图里有 state == `"gtao_trace"` 或 `"gtao_upsample"` 的 pass）。
+	/// 装配层据此注册 `GtaoTraceBody`（`kGtaoTraceState`）与 `addGtaoUpsampleEntry`，并领
+	/// `gtao_raw` 的 sampled/storage 双槽。与 `rtaoDecorated` **互斥**（AO 单生产者槽）。
+	bool gtaoDecorated = false;
 	/// 债-178 **接触阴影**（门 configs/shadow.lua 顶层 `contact_shadow`，三档 off/ss/rt）是否落图
 	/// （档 != off **且**图里有 deferred 光照 pass **且** G-buffer 契约表齐）。落图 = 图里多了一条
 	/// `contact_shadow` 全屏 pass + 一张 R8 附件，且 light 多了一条 sampleRead 输入。装配层据此决定：

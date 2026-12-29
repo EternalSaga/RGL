@@ -873,6 +873,37 @@ TEST_CASE("P3a2c2 ledger：buffer 图内双声明缺附件↔边 行 → 拒（�
 	CHECK(ledgerEntryOf(*accepted, "ledger_readonly_buffer")->coverage == RgLedgerCoverage::none);
 }
 
+TEST_CASE("GTAO 图事实：ao_producer=gtao → gtaoDecorated 真 / rtaoDecorated 假；ray 反向") {
+	// gtao：图上出现 gtao_trace / gtao_upsample，不许把 rtaoDecorated 误置真（否则装配层会
+	// 误触 RTAO 专属条目与 TLAS 蕴含判点）。
+	{
+		RuntimeConfig runtime = baseRuntime();
+		runtime.aoProducer = "gtao";
+		const RgGraphAssemblyContext context = makeContext(runtime, ShadowConfig{});
+		const RgGraphState state = makeState(context);
+		auto assembled = assembleGraph(context, state, false, {});
+		REQUIRE(assembled.has_value());
+		CHECK(assembled->gtaoDecorated);
+		CHECK_FALSE(assembled->rtaoDecorated);
+		CHECK(hasPass(assembled->desc, kGtaoTracePassName));
+		CHECK(hasPass(assembled->desc, kGtaoUpsamplePassName));
+		CHECK_FALSE(hasPass(assembled->desc, kRtaoState));
+	}
+	// ray（默认）：图上出现 state="rtao"，gtaoDecorated 必须为假。
+	{
+		const RuntimeConfig runtime = baseRuntime();
+		const RgGraphAssemblyContext context = makeContext(runtime, ShadowConfig{});
+		const RgGraphState state = makeState(context);
+		auto assembled = assembleGraph(context, state, false, {});
+		REQUIRE(assembled.has_value());
+		CHECK(assembled->rtaoDecorated);
+		CHECK_FALSE(assembled->gtaoDecorated);
+		CHECK(hasPass(assembled->desc, kRtaoState));
+		CHECK_FALSE(hasPass(assembled->desc, kGtaoTracePassName));
+		CHECK_FALSE(hasPass(assembled->desc, kGtaoUpsamplePassName));
+	}
+}
+
 TEST_CASE("P3a2c2 ledger：图外写申报缺账本行 → 拒；有行则计数") {
 	RgGraphDesc desc = ledgerBaseGraph();
 	auto compiled = compileRenderGraph(desc);

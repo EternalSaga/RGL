@@ -77,6 +77,9 @@ export struct RgGraphAssemblyResult {
 	bool rtgiTraceDecorated = false;
 	bool rtgiDiDecorated = false;
 	bool rtaoDecorated = false;
+	/// GTAO（`ao.gtao`）是否落图：图里有 state == `gtao_trace`（compute）或 `gtao_upsample`
+	/// （全屏）的 pass。装配层据此注册 `GtaoTraceBody` 与 `gtao_upsample` 条目。
+	bool gtaoDecorated = false;
 	bool contactShadowDecorated = false;
 	bool pointShadowDecorated = false;
 	/// 水面 v0 compute pass 是否落图（门 `water.enabled` 且 plan 未拒绝）。装配层据此

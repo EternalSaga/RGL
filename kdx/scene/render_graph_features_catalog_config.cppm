@@ -148,8 +148,9 @@ RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& sha
 		case AaMode::taa: intent("aa", "aa"); break;
 		case AaMode::fsr: intent("aa", "upscale"); break;
 	}
-	// AO 只有 RTAO 一条通道（旧 `ao.mode` 双通道选路已删）。
-	intent("ao", "ray");
+	// AO 单生产者槽：ao_producer 选 "ray"（RTAO）或 "gtao"（屏幕空间 GTAO，docs/ssgi_gtao_plan.md §6）。
+	// 旧 `ao.mode` 双通道选路已删且绝不复活；语义档名与配置串同拼写只是巧合，映射仍显式写。
+	intent("ao", runtime.aoProducer == "gtao" ? "gtao" : "ray");
 	intent("gi", runtime.rtgiRealtime ? "realtime" : "baked");
 	switch (shadow.contactShadow) {
 		case ContactShadowMode::off: intent("contact_shadow", "off"); break;
@@ -167,7 +168,9 @@ RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& sha
 	}
 
 	feature("ssr", runtime.ssrEnabled);
-	feature("hi_z", runtime.hiZ);
+	// GTAO 的 trace 读共享 Hi-Z 金字塔 ⟹ ao_producer = "gtao" 按需自动拉起 hi_z（同时是
+	// ao.gtao 的 requiresFeatures 前置，缺它 resolver 会判 missingFeature）。
+	feature("hi_z", runtime.hiZ || runtime.aoProducer == "gtao");
 	feature("water", runtime.water.enabled);
 	feature("bloom", runtime.bloom.enabled);
 	// VFX 粒子（P2 图形侧）：创建期门 `vfx.enabled`，默认关 = plan 不跑、图里没有 vfx pass、

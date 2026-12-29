@@ -129,6 +129,62 @@ namespace Knodax {
 	}
 
 	/**
+	 * addGtaoUpsampleEntry 实现（契约见接口注释；docs/ssgi_gtao_plan.md 阶段 2）。条目名 =
+	 * spec 名 = pass state = `"gtao_upsample"` 三处同名；binding 号同 addRtaoEntry 走构建期
+	 * fragment 接口表按变量名查（债-185），不手抄。
+	 */
+	uint32_t ShaderRegistry::addGtaoUpsampleEntry(uint32_t depthSlot, uint32_t normalSlot,
+		uint32_t gtaoRawSlot, uint32_t samplerSlot) {
+		if (auto idx = pipelineIndex("gtao_upsample"))
+			return *idx;
+		const Knodax::PipelineSpec* spec = findSpec("gtao_upsample");
+		if (!spec)
+			throw std::runtime_error("pipeline spec not found: gtao_upsample");
+		const uint32_t descriptorSize = res.getDescriptorHeap().getDescriptorSize();
+		Knodax::PipelineBindings b{};
+		b.descriptorSize = descriptorSize;
+		b.slotVertex = 0;   // binding 0/1 占位（mesh = light.mesh 全屏大三角，不声明顶点）
+		b.slotIndex = 1;
+		sceneData.ensure();  // 幂等创建 scene data buffer + 各子范围槽（批 N+1 起无返回槽号）
+		fillSceneRegionSlots(b);  // scene data 子范围载体（binding 表以该函数为准，别在此抄）
+		//（恒带上，SPV 未声明的那条由批 M 过滤自动裁掉——C++ 侧不登记谁用）
+		b.hasSceneData = true;
+		const uint32_t samplerHeapOffset =
+			samplerSlot * res.getSamplerHeap().getDescriptorSize();
+		const std::string shaderKey = computeShaderKey(spec->fragSpv);
+		const auto fragmentBinding = [&](std::string_view name) -> uint32_t {
+			if (const auto binding = resolveFragmentBinding(shaderKey, name))
+				return *binding;
+			throw std::runtime_error(fmt::format(
+				"addGtaoUpsampleEntry: shader '{}' 的接口表里没有 binding 名 '{}'"
+				"（fragment_bindings_generated 由 just reflect 生成，名单见 cmake/KdxReflection.cmake）",
+				shaderKey, name));
+		};
+		b.extra = {
+			{.binding = fragmentBinding("depthTex"), .sampler = false, .heapSlot = depthSlot},
+			{.binding = fragmentBinding("pointSampler"), .sampler = true,
+				.samplerHeapOffset = samplerHeapOffset},
+		};
+		b.extra.push_back(
+			{.binding = fragmentBinding("normalTex"), .sampler = false, .heapSlot = normalSlot});
+		b.extra.push_back(
+			{.binding = fragmentBinding("gtaoRawTex"), .sampler = false, .heapSlot = gtaoRawSlot});
+		auto entry = PipelineEntry{.name = "gtao_upsample",
+			.pipeline = Knodax::RenderPipeline(device.getDevice(), loadShaderEffect(*spec), b,
+				"gtao_upsample"),
+			.spec = *spec, .bindings = b};
+		const uint32_t index = static_cast<uint32_t>(entries.size());
+		indexByName[entry.name] = index;
+		entries.push_back(std::move(entry));
+		fullscreenStates.push_back("gtao_upsample");
+		if (auto* logger = KDXLogger::getInstance())
+			logger->info("pipeline entry: gtao_upsample（GTAO 联合双边上采样，gtao_upsample.frag；"
+				"depth slot {} / normal slot {} / gtao_raw slot {}）→ 下标 {}",
+				depthSlot, normalSlot, gtaoRawSlot, index);
+		return index;
+	}
+
+	/**
 	 * addContactShadowEntry 实现（契约见接口注释；债-178 接触阴影，2026-11-07 三档化）。
 	 * **pass.state 恒为 `"contact_shadow"`**；条目名由 stateName 给（ss 档 = 基础名，rt 档 =
 	 * `variantStateName` 产出的 `contact_shadow_rt`），执行器按 entryState 查条目 ⟹ 少建

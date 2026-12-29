@@ -213,6 +213,8 @@ kdx_reflect_compute_access(compute_access.json compute_bindings_generated
     # init 读主深度写 mip 0、downsample 级间 NPOT 保守归约，两枚的 binding 表都进 access 与 push。
     shaders/hi_z_downsample.comp.slang
     shaders/hi_z_init.comp.slang
+    # GTAO 半分辨率 trace（docs/ssgi_gtao_plan.md 阶段 2）：binding 名→号进 access 表。
+    shaders/gtao_trace.comp.slang
     shaders/izb_create.comp.slang
     shaders/izb_prime.comp.slang
     shaders/meshlet_cull.comp.slang
@@ -294,6 +296,7 @@ kdx_reflect_compute_access(rt_gt_access.json rt_gt_bindings_generated
 # 名单加一枚 fragment shader = 加一行；JSON 方向表与 cppm 同源同次生成。
 kdx_reflect_compute_access(fragment_access.json fragment_bindings_generated
     STAGE=fragment
+    shaders/gtao_upsample.frag.slang
     shaders/rtao.frag.slang)
 
 # 🔴 上面列出的全部 kdx_reflect_slang 管线的护栏输入**至今只列直接文件、不含 import 闭包**——同一个
@@ -319,6 +322,9 @@ kdx_reflect_compute_push(compute_push_types_generated
     # HiZInitPush / HiZDownPush 是 shader 侧 push 布局的唯一出处（C++ 侧不进本批）。
     shaders/hi_z_downsample.comp.slang
     shaders/hi_z_init.comp.slang
+    # GTAO 半分辨率 trace（docs/ssgi_gtao_plan.md 阶段 2）：GtaoTracePush 是 shader 侧 push 布局
+    # 唯一出处（C++ 侧节点体在批 2B 接）。
+    shaders/gtao_trace.comp.slang
     shaders/izb_create.comp.slang
     shaders/izb_prime.comp.slang
     shaders/mip_gen.comp.slang

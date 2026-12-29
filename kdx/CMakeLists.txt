@@ -225,6 +225,10 @@ kdx_shader(point_evssm_moments.comp POINT_EVSSM_MOMENTS_SPV scene material_class
 # （与 kdx/base/hi_z_math.cppm 同一数学定义，判据 = tests/test_hi_z.cppm）
 kdx_shader(hi_z_init.comp HI_Z_INIT_SPV)
 kdx_shader(hi_z_downsample.comp HI_Z_DOWNSAMPLE_SPV)
+# GTAO（docs/ssgi_gtao_plan.md 阶段 2）：半分辨率 trace（读 depth + 共享 hi_z + G-buffer 法线，
+# 写 gtao_raw）+ 全分辨率联合双边上采样（写 R8 ao 附件；数学层与 kdx/base/gtao_math.cppm 同式）
+kdx_shader(gtao_trace.comp GTAO_TRACE_SPV scene material_class)
+kdx_shader(gtao_upsample.frag GTAO_UPSAMPLE_FRAG_SPV scene material_class)
 # Phase 10 批次 10.5：GPU id 点选 frag（mesh 复用 model.mesh.spv；写 objectIndex+1 进 r32ui）
 kdx_shader(picking.frag PICKING_FRAG_SPV model material)
 # Phase 10 批次 10.7：点选高亮 frag（mesh 复用 model.mesh.spv；菲涅尔边缘发光 alpha 混合
@@ -582,6 +586,7 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/taa_jitter.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/velocity_field.cppm"   # 批 14.4：逐像素速度场纯函数层（kdxbase，FSR 硬前置）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/hi_z_math.cppm"  # 共享 Hi-Z 深度金字塔纯数学层（docs/ssgi_gtao_plan.md 阶段 1）：mip 尺寸 + NPOT 保守 (minDepth,maxDepth) 降采样 CPU 参考（与后续 hi_z_* compute shader 同一数学定义，零设备 ⟹ kdxbase；判据 = tests/test_hi_z.cppm）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/gtao_math.cppm"  # GTAO（docs/ssgi_gtao_plan.md 阶段 2）：切片可见度闭式积分 + 距离衰减 + 切片方向（与 gtao_trace.comp.slang 同一数学定义，零设备 ⟹ kdxbase；判据 = tests/test_gtao.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/coordinate_rebase.cppm"  # 债-85 批 1 护栏：原点 rebase 距离余量 / snap 粒度纯函数（零运行期消费者是故意的，判据 → docs/相对坐标地基_plan.md §3）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/coordinate_space.cppm"  # 债-219 刀B：原点身份的 phantom tag（Origin<Tag> + Space* tag）。纯类型零设备 ⟹ kdxbase；与 coordinate_rebase 同一坐标层（先例紧邻）但刻意分开：tag 是契约类型、rebase 是换算算式，改 tag 不该重编 rebase 的全部消费者
     "${CMAKE_CURRENT_SOURCE_DIR}/base/restir_window.cppm"  # 债-215：ReSTIR 时域窗的**运动自适应裁决**纯函数层（未抖矩阵 + taaMotion 补偿后的代表点重投影位移 → 8/2 两档阶跃）+ 单一真相源载体 RestirHistoryLive。为什么从 rtgi_restir_impl 拆出（拆的判据 = 数据流方向 + 生命周期阶段，不是文件余量）：① 输入是两帧矩阵 + 一个代表点，输出只有一个 uint32，零设备零 entt ⟹ `just test` 可闭式测；② 写活值的 tick 住 kdxframe、消费的节点体住 rtgi_restir_impl，判据只在这里有一份；③ 阈值 1.0 px 的推导与 0.5/1.0 敏感度都绑本模块文件头，不放进节点体那 800 行注释里。判据 = tests/test_restir_window.cppm
@@ -872,6 +877,7 @@ set(KDX_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_transmission.cppm"  # P2b 标准透射（:plans_transmission）：append transmission_color + 透明段前插 transmission_copy compute pass + 透明段追加 sampleRead。缝 = 职责边界：透射的锚点前提（透明段唯一、scene_hdr、deferred light）只属于透射特性；失效形态 = 读没人写过的图（黑玻璃）/读到正在写的图（反馈回路）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_material_debug.cppm"  # A3d-1 材质标定 debug 视图（:plans_material_debug）：append material_debug + deferred light 前插独立 compute pass。缝 = 职责边界：门控 debug 附件/锚点前提只属于该诊断特性，与生产链特性失效形态不同轴
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_hi_z.cppm"  # 批 1C 共享 Hi-Z 深度金字塔（:plans_hi_z）：attachment 规格来自共享工厂 hiZAttachmentDesc（多 mip offscreen + per-mip storage / 全 mip sampled 描述符链）。缝 = 职责边界：按主深度写者（写 depth 的第一个 pass）定位 + 补 storeOp + 紧后插 bodyOwned compute pass，锚点判据只属于 Hi-Z；触发点 = 批 1C 往 :plans 加 planHiZ 后 476/500 代码行贴线，按职责拆到有余量
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_gtao.cppm"  # 批 2A GTAO（:plans_gtao）：append gtao_raw 半分辨率 storage 附件 + 在 state=ao 的 pass 前插 gtao_trace compute + 把它换成 gtao_upsample 并追加 gtao_raw/gbuffer_normal 读边。缝 = 职责边界：锚点/前提只属于「AO 单生产者槽的屏幕空间实现」（依赖 hi_z 与 gbuffer_normal），与通用链不同轴；与 :plans_hi_z 同一条先例
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_impl.cppm"     # 唯一写者 + 生效判定 + 申报对账（:impl）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_slot_compat.cppm"  # S4b-3b：两段图编译的图像附件名→slot 跨图对账（纯函数，零设备依赖）；缝 = 「编译一张图」vs「核对两张图的 slot 不变」，须被无设备单测直接吃
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/offgraph_contract.cppm"    # 批次 B1：图外工作申报面（挂点/读写面 → 数据；零设备调用 → just test 可测）
@@ -977,6 +983,7 @@ set(KDX_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/meshlet_cull_body.cppm"  # S4b-3b：`meshlet_cull` 的 bodyOwned 节点体（图首 compute pass 的 dispatch/组数/buffer barrier 归它）。缝 = dispatch 所有权那一半：图只管位置/附件/图像 barrier，服务管 buffer barrier；非拥有引用 + 当帧 FrameDrawList 指针，生命周期契约写在文件头
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/evssm_moments_body.cppm"  # 下一批收口第 1 刀：`evssm_moments` 的 bodyOwned 节点体（方向光 EVSSM 矩链）。缝 = dispatch/同步所有权那一半：图管 pass 位置、图属多 mip 矩图附件与逻辑依赖（shadow_map 入、矩图出、light 读），本节点体持有 EvssmShadow 并录级间 barrier 链；跨 pass 布局由图的布局链统一产出
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/hi_z_body.cppm"  # 批 1D：`hi_z` 的 bodyOwned 节点体（共享 Hi-Z 深度金字塔）。缝 = dispatch/同步所有权那一半：图管 pass 位置 / 图属多 mip 金字塔附件 / depth→compute 布局链，本节点体持有 HiZBuilder 并录 mip0 init + 逐级降采样与 hi_z_chain 级间边
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/gtao_body.cppm"  # 批 2B：`gtao_trace` compute 节点体（GTAO 半分辨率 trace，ao 单生产者槽的屏幕空间实现）。缝 = dispatch 所有权那一半：图管 pass 位置 / gtao_raw 附件 / depth+hi_z+normal→gtao_raw 布局链与组数，本节点体只绑 shader object + GtaoTracePush + dispatch；与 hi_z_body 分文件因为依赖面不同（本模块还要 SceneDataService 的 sceneHeader/sceneSsr 子区，不持金字塔数据层）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/izb_service.cppm"  # 下一批收口第 2 刀：IZB 数据层生命周期（IzbShadow 懒构造 / extent 漂移重建 / 三枚 buffer 附件登记与写上界对账）。缝 = 生命周期所有权：节点体在 assembleBackEnd 构造、早于 Renderer，不能持 Renderer；服务被两者共享 ⟹ resize 重建后节点体每次 record 现取，无悬空/UAF
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/izb_pass_bodies.cppm"  # 同上：IZB 的两个图内节点体（`izb_create` compute = create/prime/dump/mask 清零；`izb_mask` graphics = 零附件渲染 + shadow0 段重放）。缝 = 录制所有权那一半，位置/附件/边归图
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/point_evssm_bodies.cppm"  # 下一批收口第 3 刀：点光 EVSSM 的两个图内节点体（`point_evssm_face` graphics = 深度图集逐面 tile；`point_evssm_moments` compute = 矩派生 + 降采样），共享同一个 PointEvssmShadow。缝 = 录制所有权那一半（同 izb_pass_bodies），位置/附件/边归图
@@ -1104,6 +1111,7 @@ set(KDX_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_meshlet_graph.cppm"  # S4b-3b 两段图编译的终图阶段（早图 C1 / 终图 Renderer + 图像 slot 兼容核对），自 main:impl 拆出。缝 = 生命周期阶段 + 输入输出（只吃配置/能力/registry/服务/早图，吐终图或抛，不碰设备/窗口）；触发点 = main() 实测 120/120 代码行红线，按阶段拆不压行数
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene_fsr.cppm"  # main:scene_fsr —— FSR 装配接线（生效判据 / 申报 / 抖动 / 时域互斥）。缝 = 职责边界：本分区只回答「FSR 这一路接不接」，与 main:scene 的「按依赖序装配对象」不同轴；触发 = 主接口拆片后 main_scene.cppm 涨到 503/500 代码行，按职责拆出而非压行数（2026-12-28）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_ao.cppm"  # main:ao —— AO 单生产者槽装配接线（rtao / gtao_upsample 互斥条目 + GTAOTraceBody 登记）。缝 = 职责边界：本分区只回答「AO 两条互斥实现哪条落图、条目与节点体怎么接入」，与 main:scene 的「按依赖序装配后处理链与执行器」不同轴；触发 = 批 2B 接 GTAO 后 main_scene.cppm 实测 506/500 代码行，按职责拆出而非压行数（2026-12-29）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_material_debug.cppm"  # main:material_debug 分区：A3d-1 材质标定 debug 视图的启动期装配（图事实→material_debug RT 双槽→MaterialDebugPass 登记）。拆的判据 = 职责边界（可受门关闭的 debug 片段装配 vs main:scene 后处理链/后端主干），并使 main_scene.cppm 回到 500 代码行红线内
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_vfx.cppm"  # main:vfx 分区：VFX 特性的一整段装配（运行时 + GPU 池 + vfx_sim/vfx_draw 节点体 + postRenderList 帧槽；门 = 终图里有 vfx_sim pass）。拆的判据 = 职责边界（装配 VFX 设备对象 vs main:scene 主干的后处理链/执行器装配），并使 main_scene.cppm 回到 500 代码行红线内
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene_entities.cppm"  # scene.lua → 实体那一族（module main:scene_entities）：物理形状推断/刚体挂载/模型与预设 entity 注册/灯 entity 注册/脚本模板捕获，自 main:scene 拆出（G1 bloom 接线后实测 514 > 500 代码行）。缝 = 本单元回答"实体怎么进 registry"，main:scene 回答"渲染后端怎么拼起来"；入口 registerSceneEntities 的声明仍在主接口，纯搬移（非注释行多重集差 0）

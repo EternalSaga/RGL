@@ -523,6 +523,27 @@ export class ShaderRegistry {
 		uint32_t tlasSlot, uint32_t samplerSlot);
 
 	/**
+	 * GTAO（`ao.gtao`，docs/ssgi_gtao_plan.md 阶段 2）的**联合双边上采样**全屏条目
+	 * （条目名 = pass state = spec 名 = `"gtao_upsample"`）。spec = `"gtao_upsample"`
+	 * （mesh 复用 light.mesh.spv 全屏大三角 + `gtao_upsample.frag.spv`）。
+	 *
+	 * ## binding（号 = `fragment_bindings_generated` 按 binding 变量名查，同 addRtaoEntry）
+	 *  4 = `depthTex`（全分辨率主深度，eDepth aspect）
+	 *  5 = `pointSampler`（point sampler，深度图不可过滤）
+	 *  6 = `normalTex`（`gbuffer_normal` 的 SAMPLED_IMAGE 堆槽，oct 法线）
+	 *  7 = `gtaoRawTex`（半分辨率 `gtao_raw` 的 SAMPLED_IMAGE 堆槽）
+	 * 🔴 图侧前提：`planGtao` 给 `gtao_upsample` 追加了 `gtao_raw` / `gbuffer_normal` /
+	 * `depth` 的 sampleRead；装配层必须同门领槽（缺一即抛）。
+	 * @param depthSlot 深度图 SAMPLED_IMAGE heap 槽（binding 4）
+	 * @param normalSlot gbuffer_normal 的 SAMPLED_IMAGE 堆槽（binding 6）
+	 * @param gtaoRawSlot gtao_raw 的 SAMPLED_IMAGE 堆槽（binding 7）
+	 * @param samplerSlot point sampler 的 sampler heap 槽（binding 5）
+	 * @return 条目下标；规格缺失抛 runtime_error
+	 */
+	[[nodiscard]] uint32_t addGtaoUpsampleEntry(uint32_t depthSlot, uint32_t normalSlot,
+		uint32_t gtaoRawSlot, uint32_t samplerSlot);
+
+	/**
 	 * 债-178 **接触阴影** pass 的管线条目（条目名 = pass state = `"contact_shadow"`）。
 	 * spec 按档选：`"contact_shadow_ss"` / `"contact_shadow_rt"`（mesh 都复用 light.mesh.spv
 	 * 全屏大三角，只换 frag）。🔴 **pass.state 恒为基础名 `"contact_shadow"`**（StateKit /
@@ -1035,7 +1056,10 @@ export class ShaderRegistry {
 		// 与 "shadow"/"shadow_mask" 共用同一 pass 与条目族，只换 mesh SPV（SHADOW_POINT_FACE）；
 		// 由 addShadowEntry / addShadowMaskEntry 在 evssm/hybrid 档下惰性克隆（同 bindings），
 		// 旧档不建 ⟹ 零额外条目 / 零额外管线。
-		static const std::array<Knodax::PipelineSpec, 22> kTailSpecs{{
+		// docs/ssgi_gtao_plan.md 阶段 2：GTAO 联合双边上采样条目（表长 22 → **23**，纯追加
+		// 不动既有行 ⟹ 门关选的还是今天那份 SPV / 那条条目）。spec 名 = 条目名 = state 名
+		// = "gtao_upsample"，mesh 复用全屏大三角，只换 frag。
+		static const std::array<Knodax::PipelineSpec, 23> kTailSpecs{{
 			{"tonemap", "generated_shaders/light.mesh.spv",
 				"generated_shaders/tonemap.frag.spv"},  // mesh 复用全屏大三角（Phase 8 ①）
 			{"shadow", "generated_shaders/shadow.mesh.spv", "generated_shaders/shadow.frag.spv"},
@@ -1084,6 +1108,10 @@ export class ShaderRegistry {
 			// 条目名 = state 名 = "rtao"**，mesh 复用全屏大三角，只换 frag。
 			{"rtao", "generated_shaders/light.mesh.spv",
 				"generated_shaders/rtao.frag.spv"},
+			// GTAO 全分辨率联合双边上采样（与 rtao 互斥的 AO 生产者、与 ao 同出口附件）：
+			// spec 名 = 条目名 = state 名 = "gtao_upsample"，复用全屏大三角，只换 frag。
+			{"gtao_upsample", "generated_shaders/light.mesh.spv",
+				"generated_shaders/gtao_upsample.frag.spv"},
 			// 债-178 接触阴影（门 configs/shadow.lua 顶层 `contact_shadow`，**三档** off/ss/rt，
 			// 默认 off）：施加点 = `light.frag` 的**直接光**阴影因子（两条 AO 通道都碰不到那一项，
 			// 裁决 → docs/rtgi_plan.md §4.3）。与 rtao 同一条「另开一条 spec 而不是改既有那条」

@@ -108,6 +108,25 @@ namespace Knodax {
 		{"moments", 1, true, true},
 	}};
 
+	// gtao_trace.comp.slang（15 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 15> kComputeBindings_gtao_trace_comp_slang{{
+		{"g_depth", 0, false, true},
+		{"g_hiZ", 1, false, true},
+		{"g_normal", 2, false, true},
+		{"g_aoOut", 3, true, true},
+		{"sceneHeader", 22, false, false},
+		{"sceneIrradiance", 27, false, false},
+		{"sceneShadowViewProj", 28, false, false},
+		{"sceneShadowParams", 29, false, false},
+		{"sceneTaa", 30, false, false},
+		{"sceneSsr", 31, false, false},
+		{"sceneWet", 32, false, false},
+		{"rtgiParams", 35, false, false},
+		{"sceneTransmission", 56, false, false},
+		{"pointShadowPolicy", 73, false, false},
+		{"pointShadowFaces", 74, false, false},
+	}};
+
 	// hi_z_downsample.comp.slang（2 个 descriptor-table-slot 参数）
 	inline constexpr std::array<RgComputeBinding, 2> kComputeBindings_hi_z_downsample_comp_slang{{
 		{"g_mipSrc", 0, true, true},
@@ -766,7 +785,7 @@ namespace Knodax {
 
 	// 全部 compute 的接口表，按 shader 名升序（确定性排序：产物是已提交文件，
 	// 假 diff 教人跳过 diff，护栏就废了）。
-	inline constexpr std::array<RgComputeShaderBindings, 40> kComputeBindingTables{{
+	inline constexpr std::array<RgComputeShaderBindings, 41> kComputeBindingTables{{
 		{"bloom_apply.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_apply_comp_slang)},
 		{"bloom_blur.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_blur_comp_slang)},
 		{"bloom_prefilter.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_prefilter_comp_slang)},
@@ -774,6 +793,7 @@ namespace Knodax {
 		{"env_prefilter.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_env_prefilter_comp_slang)},
 		{"evssm_downsample.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_evssm_downsample_comp_slang)},
 		{"evssm_moments.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_evssm_moments_comp_slang)},
+		{"gtao_trace.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_gtao_trace_comp_slang)},
 		{"hi_z_downsample.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_hi_z_downsample_comp_slang)},
 		{"hi_z_init.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_hi_z_init_comp_slang)},
 		{"izb_create.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_izb_create_comp_slang)},

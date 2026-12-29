@@ -434,6 +434,8 @@ RgFeaturePlanFn staticFeaturePlanFunction(std::string_view featureId) {
 		return planAoApply;
 	if (featureId == "ao.rtao")
 		return planRtao;
+	if (featureId == "ao.gtao")
+		return planGtao;  // 批 2A：AO 单生产者槽的屏幕空间 GTAO（与 ao.rtao 互斥单选）
 	if (featureId == "contact_shadow.ss")
 		return planContactShadowSs;
 	if (featureId == "contact_shadow.rt")

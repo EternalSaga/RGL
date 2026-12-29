@@ -43,6 +43,7 @@ import restir_window;   // 债-215：RestirHistoryLive（运动自适应窗的�
                         // 与 denoiseLive 同型：装配期 emplace 一次进 ctx，帧循环写位移、
                         // 节点体只读；静止档取本函数的 rtgiRestirHistory 入参，运动档派生
 import :scene_fsr;      // FSR 装配接线（computeFsrUsable / wireFsrAssembly / resolveFsrTemporal）
+import :ao;             // AO 单生产者槽接线（addAoChannelEntry / registerGtaoTraceBody）
 import shader_registry;
 import rtgi_realtime;  // 共享去噪尾节点体：RtgiAtrous / RtgiUpsample
 import rtgi_restir;    // ReSTIR GI 生产段（门 `rtgi.realtime`）：RtgiRestirInit / Temporal /
@@ -126,16 +127,13 @@ bool ensureVelocityHistory(entt::registry& registry, Resources& resources) {
 }  // namespace
 
 /**
- * rtao 通道的 gbuffer_normal 堆槽（`assembleHdrAoChain` 的 RTAO 分支，抽函数降认知复杂度；
- * 抽的判据 = 这段是**一条蕴含关系的对账**，与「领 HDR/AO/阴影槽」那条主干不同轴）。
+ * RTAO 通道的 gbuffer_normal 堆槽（`addAoChannelEntry` 的 RTAO 分支）。
  *
- * nullopt（图里没有 AO pass）= 不建 rtao 条目。有值 = 建 `rtao` 条目要烘的那枚法向槽。
- *
+ * nullopt（图里没有 RTAO pass）= 不建 rtao 条目。有值 = 建 `rtao` 条目要烘的那枚法向槽。
  * 🔴 法向槽取 `gbSlots[1]`（= `kGBufferAttachments` 的 normal 条目，与 addSsrTraceEntry /
  * RtgiRealtime 同一个来源），而 gbSlots 只在 `deferredMode || ssrDecorated` 才领——rtao 通道的
  * 图侧判据已经保证图里有 gbuffer_normal（`planRtao` 的 `missingRole`），而那张附件只在
- * deferred 图里存在 ⟹ deferredMode 必真 ⟹ 本处必有值。写成硬失败而不是三目兜底：
- * 「今天不可达」依赖的是另一个函数的分支条件（同 `assembleRtgiTrace` 的判据 3 那条）。
+ * deferred 图里存在 ⟹ deferredMode 必真 ⟹ 本处必有值。写成硬失败而不是三目兜底。
  */
 std::optional<uint32_t> rtaoNormalSlotOrThrow(std::optional<uint32_t> rtaoTlasSlot,
 	const std::optional<std::array<uint32_t, 5>>& gbSlots) {
@@ -150,20 +148,38 @@ std::optional<uint32_t> rtaoNormalSlotOrThrow(std::optional<uint32_t> rtaoTlasSl
 }
 
 /**
- * AO 通道条目装配：「砍旧退化链」之后 AO 只有 RTAO 一条通道（旧 SSAO 条目已删）。
+ * AO 单生产者槽的条目装配：RTAO（state="rtao"）与 GTAO（state="gtao_upsample"）互斥单选。
  *
- * 抽函数的判据 = 「建哪条管线条目」与「图上那条 AO pass 的 state 叫什么」必须**同门**，
- * 而这件事与 `assembleHdrAoChain` 的主干（领 HDR / AO / 深度 / 阴影槽 + 色输入优先级链）不同轴。
- * 顺手把 `assembleHdrAoChain` 的认知复杂度压回红线内（分支只有一处，早返回）。
+ * 判据取**图事实**（`rtaoTlasSlot` 有值 ⟺ 图上 state="rtao"；`gtaoDecorated` ⟺ 图上
+ * `gtao_trace`/`gtao_upsample`）而不是配置意图：装饰没落图时若照样建条目 = 建了一条没有
+ * pass 执行的条目，而真正的 AO pass 查不到条目 = Renderer 构造期 throw 点名 state。
+ * 自定义图里根本没有 AO pass 时两者都为空 ⟹ 不建条目。
  *
- * 判据取**图事实**（`rtaoTlasSlot` 有值 ⟺ `ao.rtao` plan 落图）而不是配置意图：装饰没落图时
- * 若照样建 rtao 条目 = 建了一条没有 pass 执行的条目，而真正的 AO pass 查不到条目 = Renderer
- * 构造期 throw 点名 state（`ao.rtao` plan 的结构化拒绝会先拒启动；吃图形态 = 把"暂时等价"
- * 变成"结构上不可能不等价"）。自定义图里根本没有 AO pass 时 `rtaoTlasSlot` 为空 ⟹ 不建条目。
+ * @param rtaoTlasSlot RTAO 落图时的 TLAS 堆槽（nullopt = 非 RTAO）
+ * @param gtaoDecorated 图事实：GTAO 落图（`gtao_trace`/`gtao_upsample`）
+ * @param gtaoRawSlot GTAO 落图时 `gtao_raw` 的 sampled 槽（`ensureGtaoRawSlot` 产物）
+ * @param gbSlots G-buffer 5 槽（GTAO 的 normal 源 = `[1]`）
  */
 void addAoChannelEntry(ShaderRegistry& pipelines, uint32_t depthSlot, uint32_t samplerSlot,
-	std::optional<uint32_t> rtaoTlasSlot,
+	std::optional<uint32_t> rtaoTlasSlot, bool gtaoDecorated,
+	std::optional<uint32_t> gtaoRawSlot,
 	const std::optional<std::array<uint32_t, 5>>& gbSlots) {
+	if (gtaoDecorated) {
+		if (rtaoTlasSlot)
+			throw std::runtime_error(
+				"AO 单生产者槽同时落了 RTAO 与 GTAO——图事实互斥被破坏（plan/意图解析错）");
+		if (!gbSlots)
+			throw std::runtime_error(
+				"GTAO 落图但 G-buffer 槽表不在场（gbSlots 无值）——GTAO 采 gbuffer_normal，"
+				"而它只在 deferred 装配里领槽。查 gBufferSlotsAndLightEntry 的 deferredMode 分支");
+		if (!gtaoRawSlot)
+			throw std::runtime_error(
+				"GTAO 落图但 gtao_raw sampled 槽不在场——ensureGtaoRawSlot 必须先于 "
+				"addGtaoUpsampleEntry");
+		[[maybe_unused]] auto gtaoIdx = pipelines.addGtaoUpsampleEntry(depthSlot,
+			(*gbSlots)[1], *gtaoRawSlot, samplerSlot);
+		return;
+	}
 	const auto normalSlot = rtaoNormalSlotOrThrow(rtaoTlasSlot, gbSlots);
 	if (!normalSlot)
 		return;  // 图里没有 AO pass（自定义图）⟹ 没有条目要建
@@ -260,7 +276,7 @@ HdrChainSlots assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	bool aoApplyDecorated = false, bool ssrDecorated = false, bool waterDecorated = false,
 	bool bloomDecorated = false, bool vfxDecorated = false,
 	const std::optional<std::array<uint32_t, 5>>& gbSlots = {},
-	std::optional<uint32_t> rtaoTlasSlot = {}) {
+	std::optional<uint32_t> rtaoTlasSlot = {}, bool gtaoDecorated = false) {
 	const auto hdrSlot = orThrow(ensureSceneHdrSlot(rtCache, swapchain), "scene_hdr RT 创建失败");
 	const auto aoSlot = orThrow(ensureAoSlot(rtCache, swapchain), "ao RT 创建失败");
 	const auto depthSlot = orThrow(resources.ensureDepthSampleSlot(), "深度采样槽分配失败");
@@ -268,10 +284,20 @@ HdrChainSlots assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	// 无条件烘焙它（否则开关时描述绑定的图从未被任何 pass 转布局 = 采样就报 VVL）。
 	// 门控在渲染侧：关时阴影段零 draw，图内全 1.0 = 无遮挡 → 成片逐位不变。
 	orThrow(ensureShadowMapSlot(rtCache, kShadowMapSize), "阴影图 RT 创建失败");
-	// ── AO 通道选路（两条互斥，同一时刻只有一条在图上）──
-	// 条目下标由 Renderer 构造期按 state 名（"ao" / "rtao"）取；选哪条、以及"缺 G-buffer 槽表
-	// 就硬失败"的理由 → addAoChannelEntry / rtaoNormalSlotOrThrow。
-	addAoChannelEntry(pipelines, depthSlot, samplers.ensurePointSampler(), rtaoTlasSlot, gbSlots);
+	// ── AO 单生产者槽选路（RTAO / GTAO 互斥，同一时刻只有一条在图上）──
+	// GTAO 需要先 ensure 半分辨率 gtao_raw 的 sampled/storage 双槽：sampled 烘进
+	// gtao_upsample 条目（`gtaoRawTex`），storage 给 `GtaoTraceBody`（`g_aoOut`）。
+	// 规格与 planGtao 的图附件声明同一份（scaleRtExtent + r8_unorm + storageImage）。
+	std::optional<uint32_t> gtaoRawSlot;
+	if (gtaoDecorated) {
+		auto gtaoRaw = orThrow(ensureGtaoRawSlot(rtCache, swapchain.getRenderExtent()),
+			"gtao_raw RT 创建失败");
+		gtaoRawSlot = gtaoRaw.sampled;
+	}
+	// 条目下标由 Renderer 构造期按 state 名（"rtao" / "gtao_upsample"）取；选哪条、以及
+	// "缺 G-buffer 槽表就硬失败"的理由 → addAoChannelEntry / rtaoNormalSlotOrThrow。
+	addAoChannelEntry(pipelines, depthSlot, samplers.ensurePointSampler(), rtaoTlasSlot,
+		gtaoDecorated, gtaoRawSlot, gbSlots);
 	// 批 12.6 TAA（S4.5 起 resident 模式无条件领槽/建条目；taaDecorated 只决定基础图色链）：
 	// ① 两幅 TAA RT 在 addTaaEntry 之前领槽（同 scene_hdr 契约：槽号烘进 binding，
 	//    resize 只重写描述符）；② **tonemap 的色输入槽换成 taa_out**——描述符绑定
@@ -726,6 +752,8 @@ void registerShadowGraphBodies(ComputeRegistry& computeRegistry,
 	registerPointEvssmPasses(computeRegistry, graphicsRegistry, device, resources, rtCache,
 		sceneData, sync, pipelines, graph);
 	registerHiZBody(computeRegistry, device, resources, rtCache, sync, graph, renderExtent);
+	// GTAO trace 依赖 hi_z 的全 mip sampled 槽 ⟹ 必须排在 registerHiZBody 之后。
+	registerGtaoTraceBody(computeRegistry, device, resources, rtCache, sceneData, graph);
 }
 
 /** C3 候选表 + GpuCull + deferred + HDR + DGC + Renderer（装配时序见接口注释）。 */
@@ -775,7 +803,8 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// 批 13.6）或 `aoApplyDecorated`（AO 乘在专用 ao_apply pass 里，与"谁做时域"解耦）。
 	// 两者**互斥**：`planAoApply` 的第一条判点就是「taa 在图里」= `orderConflict`（旧
 	// `decorateAoApplyPass` 的同一跳过条件，该装饰器已随长程计划 §7 T7b2b2 退场）。
-	// 🔴 AO 只剩 RTAO 一条通道，恒在 light/transparent 施加（乘 GI 间接漫反射），所以
+	// 🔴 AO 单生产者槽（RTAO 或 GTAO，同一张 ao 附件）恒在 light/transparent 施加（乘 GI
+	// 间接漫反射），所以
 	// tonemap/taa/ao_apply 的整图后乘臂恒跳过。本标志仍记「时域之前有没有施加点」，
 	// 吃它的地方不再需要替 light 记「有没有乘过」。
 	registry.ctx().get<SceneEnv>().aoAppliedPreTemporal = taaDecorated || aoApplyDecorated;
@@ -832,7 +861,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	HdrChainSlots hdrSlots = assembleHdrAoChain(swapchain, resources, samplers, rtCache,
 		pipelines, taaDecorated, velocityDecorated, fsrUsable, aoApplyDecorated, ssrDecorated,
 		graphResult.waterDecorated, graphResult.bloomDecorated, graphResult.vfxDecorated,
-		gbSlots, rtaoTlasSlot);
+		gbSlots, rtaoTlasSlot, graphResult.gtaoDecorated);
 
 	// Phase 7b：DGC 命令生成（NVIDIA 路 / RADV 静态路 / CPU 读回重放）的选路与构造，
 	// 含那条启动期选路日志。拆出去的判据 = 失效形态不同轴（选错路 vs 装配时序错），

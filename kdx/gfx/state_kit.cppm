@@ -67,6 +67,11 @@ export class StateKit {
 		rtaoState.depthTest = false;
 		rtaoState.depthWrite = false;
 		rtaoState.cullMode = vk::CullModeFlagBits::eNone;
+		// docs/ssgi_gtao_plan.md 阶段 2：gtao_upsample pass —— 与 ao/rtao 同形（GTAO 的
+		// 全分辨率联合双边上采样全屏终图：不挂深度附件、不混合、全屏大三角）。
+		gtaoUpsampleState.depthTest = false;
+		gtaoUpsampleState.depthWrite = false;
+		gtaoUpsampleState.cullMode = vk::CullModeFlagBits::eNone;
 		// 2026-11-07 债-178：contact_shadow pass —— 与 ao **同形**（接触阴影是另一条全屏
 		// 光线追踪 pass，不是另一种光栅形态：同样全屏大三角、G-buffer 只作 sampleRead 输入、
 		// 不挂深度附件、不混合）。
@@ -222,6 +227,7 @@ export class StateKit {
 	RenderState tonemapState{};     // Phase 8 ①：HDR→LDR tonemap 全屏终图（与 light 同形，见 ctor 注）
 	RenderState aoState{};          // Phase 11 批 11.4：SSAO 全屏终图（与 tonemap 同形，见 ctor 注）
 	RenderState rtaoState{};        // 2026-11-06：RTAO 通道全屏终图（与 ao 同形，见 ctor 注）
+	RenderState gtaoUpsampleState{};  // 阶段 2：GTAO 联合双边上采样全屏 pass（与 ao 同形，见 ctor 注）
 	RenderState contactShadowState{};  // 2026-11-07 债-178：接触阴影全屏终图（与 ao 同形，见 ctor 注）
 	RenderState pointShadowState{};     // 2026-11-21：前向点光硬阴影全屏终图（与 ao 同形，见 ctor 注）
 	RenderState velocityState{};    // 批 14.4：逐像素速度场 pass（与 ao 同形，见 ctor 注）
@@ -259,6 +265,7 @@ export class StateKit {
 		{"light", &StateKit::lightState},
 		{"ao", &StateKit::aoState},
 		{"rtao", &StateKit::rtaoState},
+		{"gtao_upsample", &StateKit::gtaoUpsampleState},
 		{"contact_shadow", &StateKit::contactShadowState},
 		{"point_shadow", &StateKit::pointShadowState},
 		{"velocity", &StateKit::velocityState},

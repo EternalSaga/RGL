@@ -124,14 +124,29 @@ TEST_CASE("阳性锚点：rtao.frag.slang 的 binding 名→号（期望值 = sh
 	CHECK_FALSE(resolveFragmentBinding("rtao.frag.slang", "g_hits").has_value());
 }
 
+TEST_CASE("阳性锚点：gtao_upsample.frag.slang 的 binding 名→号（depth/pointSampler/normal/gtaoRaw）") {
+	// 出处 = kdx/shaders/gtao_upsample.frag.slang（docs/ssgi_gtao_plan.md 阶段 2 批 2A）：
+	//   [[vk::binding(4)]] depthTex / (5) pointSampler / (6) normalTex / (7) gtaoRawTex；
+	//   import scene 带出 sceneHeader(22)。
+	CHECK(resolveFragmentBinding("gtao_upsample.frag.slang", "depthTex") == 4u);
+	CHECK(resolveFragmentBinding("gtao_upsample.frag.slang", "pointSampler") == 5u);
+	CHECK(resolveFragmentBinding("gtao_upsample.frag.slang", "normalTex") == 6u);
+	CHECK(resolveFragmentBinding("gtao_upsample.frag.slang", "gtaoRawTex") == 7u);
+	CHECK(resolveFragmentBinding("gtao_upsample.frag.slang", "sceneHeader") == 22u);
+	// 反向：gtao_upsample 没有 TLAS（屏幕空间，不是 RTAO）。
+	CHECK_FALSE(resolveFragmentBinding("gtao_upsample.frag.slang", "g_tlas").has_value());
+}
+
 TEST_CASE("覆盖锚点：fragment 表恰好是管线名单的镜像") {
 	const auto shaders = fragmentShaderNames();
-	REQUIRE(shaders.size() == 1u);  // 摘掉一枚 shader 就红（1 → 0）
-	CHECK(shaders[0] == "rtao.frag.slang");
+	REQUIRE(shaders.size() == 2u);  // 摘掉一枚 shader 就红（2 → 1 / 1 → 0）
+	CHECK(shaders[0] == "gtao_upsample.frag.slang");
+	CHECK(shaders[1] == "rtao.frag.slang");
 
 	// 15 = 4 枚自有 binding（4/5/6/7）+ 11 枚 scene 段（22/27/28/29/30/31/32/35/56/73/74）。
 	// 条数锚的靶 = 判别子坏掉（push constant 也收进来 / 非 table-slot 被过滤掉）或多收少收。
 	CHECK(fragmentBindings("rtao.frag.slang").size() == 15u);
+	CHECK(fragmentBindings("gtao_upsample.frag.slang").size() == 15u);
 
 	// 表里没有的 shader = 空 span（调用方负责报错并列出名单），不是抛。
 	CHECK(fragmentBindings("nope.frag.slang").empty());

@@ -280,6 +280,19 @@ export [[nodiscard]] RgFeaturePlan planShadowEvssm(const RgGraphDesc& desc,
 export [[nodiscard]] RgFeaturePlan planHiZ(const RgGraphDesc& desc, const RgPlanInput& input);
 
 /**
+ * GTAO 的计划函数（docs/ssgi_gtao_plan.md 阶段 2，`ao.gtao`）：append `gtao_raw`
+ * （r8_unorm offscreen、半分辨率、storageImage）+ 在 state=`ao` 的 base pass 之前插
+ * `gtao_trace` compute pass（读 depth / `hi_z` / `gbuffer_normal`，写 `gtao_raw`）+
+ * `replacePassIdentity` 把 `ao` 改成 `gtao_upsample` + 给它追加 `gtao_raw` 与
+ * `gbuffer_normal` sampleRead。出口附件仍是同一张 R8 `ao`（与 `ao.rtao` 互斥单选）。
+ * 缺 state=`ao` 锚点 = `missingAnchor`；缺 `hi_z` 或 `gbuffer_normal` = `missingRole`。
+ * @param desc 当前工作图（只读）
+ * @param input 计划输入（本计划忽略）
+ * @return 编辑 ops；已接过 = 空 ops
+ */
+export [[nodiscard]] RgFeaturePlan planGtao(const RgGraphDesc& desc, const RgPlanInput& input);
+
+/**
  * IZB 的计划函数（下一批渲染图收口第 2 刀）：append 三枚 buffer 附件（`izb_head` /
  * `izb_nodes` / `izb_mask`，资源归 `IzbService`）+ 在 deferred light pass 之前依次插
  *  - `izb_create` bodyOwned compute pass（读 `depth` sampleRead、写 head/nodes storageWrite；

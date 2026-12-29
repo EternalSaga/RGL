@@ -534,11 +534,40 @@ TEST_CASE("A3d-1 material_debug 的绑定面：6 条实资源（号/方向）+ s
 	CHECK_FALSE(find("sceneHeader").writable);
 }
 
-TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 35 枚 shader，逐枚非空、按号升序") {
+TEST_CASE("gtao_trace 的 binding 名→号：g_depth/g_hiZ/g_normal/g_aoOut 四枚 + scene 声明面") {
+	// 出处 = kdx/shaders/gtao_trace.comp.slang（docs/ssgi_gtao_plan.md 阶段 2 批 2A）：
+	//   [[vk::binding(0)]] g_depth / (1) g_hiZ / (2) g_normal / (3) g_aoOut；
+	//   import scene 带出 sceneHeader(22) / sceneSsr(31) 等声明面（与其它 compute 同口径）。
+	// 变异红线：改 shader 的 binding 号并 reflect → 本用例红；把 g_aoOut 标成只读 →
+	// writable 断言红（compute_access_log / 节点体映射读的就是这两个方向）。
+	for (const std::string name : {"g_depth", "g_hiZ", "g_normal", "g_aoOut"})
+		CHECK_MESSAGE(resolveComputeBinding("gtao_trace.comp.slang", name).has_value(),
+			"gtao_trace 缺 binding 名：", name);
+	CHECK(*resolveComputeBinding("gtao_trace.comp.slang", "g_depth") == 0u);
+	CHECK(*resolveComputeBinding("gtao_trace.comp.slang", "g_hiZ") == 1u);
+	CHECK(*resolveComputeBinding("gtao_trace.comp.slang", "g_normal") == 2u);
+	CHECK(*resolveComputeBinding("gtao_trace.comp.slang", "g_aoOut") == 3u);
+	CHECK(*resolveComputeBinding("gtao_trace.comp.slang", "sceneHeader") == 22u);
+	CHECK(*resolveComputeBinding("gtao_trace.comp.slang", "sceneSsr") == 31u);
+	const auto rows = computeBindings("gtao_trace.comp.slang");
+	const auto find = [&](std::string_view name) {
+		for (const auto& b : rows)
+			if (b.name == name)
+				return b;
+		return RgComputeBinding{.name = "", .binding = 0, .writable = false, .readable = false};
+	};
+	CHECK(find("g_aoOut").writable);
+	CHECK_FALSE(find("g_depth").writable);
+	CHECK_FALSE(find("g_hiZ").writable);
+	CHECK_FALSE(find("g_normal").writable);
+	CHECK_FALSE(find("g_aoOut").binding == 0u);  // 反向：别把输出当输入 0 号
+}
+
+TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 36 枚 shader，逐枚非空、按号升序") {
 	const auto shaders = computeShaderNames();
 	// 🔴 先断非空再遍历：空集合上的 for 断言恒真（假绿）。这条同时是"管线整条没跑"的探针。
 	REQUIRE_FALSE(shaders.empty());
-	// 覆盖锚点：35 = 当前 compute-access 管线名单长度（cmake/KdxReflection.cmake 的
+	// 覆盖锚点：36 = 当前 compute-access 管线名单长度（cmake/KdxReflection.cmake 的
 	// kdx_reflect_compute_access 参数；**名单本身是真相源**，这里的数只是它的读数：
 	// 2026-12-08 legacy RTGI 生产段退役后从 29 减少 4 枚（rtgi_trace / rtgi_temporal /
 	// rtgi_skynee / rtgi_history_fix），G1 加 bloom 三枚（bloom_prefilter / bloom_blur /
@@ -578,7 +607,7 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 35 枚 shader，逐枚�
 	// 表里必须认得这些（= 各调用点涉及的 shader）。少一枚 = 调用点启动即抛。
 	for (std::string_view need : {"izb_create.comp.slang", "izb_prime.comp.slang",
 	         "evssm_moments.comp.slang", "evssm_downsample.comp.slang",
-	         "point_evssm_moments.comp.slang", "cull.comp.slang",
+	         "point_evssm_moments.comp.slang", "cull.comp.slang", "gtao_trace.comp.slang",
 	         "stream_fanout.comp.slang", "meshlet_cull.comp.slang", "rtgi_probe.comp.slang",
 	         "rtgi_surface_probe.comp.slang", "rtgi_di_initial.comp.slang",
 	         "rtgi_di_temporal.comp.slang", "rtgi_di_spatial.comp.slang",

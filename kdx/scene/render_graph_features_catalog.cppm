@@ -51,9 +51,11 @@ void addIntentSlots(RgFeatureCatalog& catalog) {
 		RgIntentSlot{
 			.id = "ao",
 			.implementationSlot = "ao",
-			// 砍旧退化链：AO 只有 RTAO 一条通道（旧 `screen`/SSAO 已删）。
+			// 砍旧退化链：旧 `screen`/SSAO 已删；现在是 RTAO 与 GTAO 两个互斥生产者
+			// （docs/ssgi_gtao_plan.md §6「AO 生产者（ao）」单生产者槽）。
 			.choices = {
 				RgIntentChoice{.choice = "ray", .implementations = {"ao.rtao"}},
+				RgIntentChoice{.choice = "gtao", .implementations = {"ao.gtao"}},
 			},
 			.defaultChoice = "ray",
 		},
@@ -105,7 +107,7 @@ void addImplementationSlots(RgFeatureCatalog& catalog) {
 		RgImplementationSlot{.id = "aa",
 			.alternatives = {"aa.off", "aa.taa", "aa.fsr"}, .defaultAlternative = "aa.off"},
 		RgImplementationSlot{.id = "ao",
-			.alternatives = {"ao.rtao"}, .defaultAlternative = "ao.rtao"},
+			.alternatives = {"ao.rtao", "ao.gtao"}, .defaultAlternative = "ao.rtao"},
 		RgImplementationSlot{.id = "gi",
 			.alternatives = {"gi.baked", "gi.realtime"}, .defaultAlternative = "gi.baked"},
 		RgImplementationSlot{.id = "contact_shadow",
@@ -193,6 +195,15 @@ void addAoGiImplementations(RgFeatureCatalog& catalog) {
 			RgCapabilityKey::accelerationStructure},
 		.providesPasses = {"rtao"},
 		.requiresResidency = {RgResidencyKey::tlas, RgResidencyKey::rtao}});
+	// GTAO（docs/ssgi_gtao_plan.md 阶段 2）：屏幕空间地平线 AO，与 ao.rtao 互斥单选。
+	// 需要共享 Hi-Z（trace 的层次深度步进）⟹ requiresFeatures + after 都把 hi_z 拉在前面；
+	// 出口仍是同一张 R8 `ao` 附件（/readback 名单与施加点零改动）。
+	catalog.implementations.push_back(RgImplementationDesc{.id = "ao.gtao",
+		.implementationSlot = "ao", .switchCost = RgSwitchCost::graph,
+		.structural = false,
+		.requiresFeatures = {"hi_z"}, .after = {"hi_z"},
+		.providesPasses = {std::string{kGtaoTracePassName}, std::string{kGtaoUpsamplePassName}},
+		.providesAttachments = {std::string{kGtaoRawName}}});
 	catalog.implementations.push_back(RgImplementationDesc{.id = "gi.baked",
 		.implementationSlot = "gi", .switchCost = RgSwitchCost::graph,
 		.structural = false, .requiresCapabilities = {RgCapabilityKey::rtgiBake}});

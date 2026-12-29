@@ -855,6 +855,15 @@ export struct RuntimeConfig {
 	 */
 	bool hiZ = false;
 	/**
+	 * AO 单生产者槽（configs/runtime.lua 顶层 `ao_producer` 键，docs/ssgi_gtao_plan.md 阶段 2；
+	 * 默认 `"ray"`）。**创建期**量——决定 AO 的图实现：`"ray"` = `ao.rtao`（逐帧 RT 短射线），
+	 * `"gtao"` = `ao.gtao`（屏幕空间 GTAO：半分辨率 trace + 联合双边上采样，按需自动拉起 `hi_z`）。
+	 * 只允许这两枚值，非法值 = 配置期 fail-fast。旧 `ao.mode` 键已删除、绝不复活。
+	 * 出口仍是同一张 R8 `ao` 附件（`ao.strength = 0` 仍是唯一逐位关法）。
+	 * 消费方 = `builtinIntent` 的 `intent("ao", …)` 与 `feature("hi_z", runtime.hiZ || …)`。
+	 */
+	std::string aoProducer = "ray";
+	/**
 	 * SSR 的 6 枚**每帧**画质参数（configs/runtime.lua `ssr` 块）。**每帧量**——与上面
 	 * `ssrEnabled`（创建期量）的区别与"为什么是一个结构" → `SsrTuning` 注释。
 	 * 消费链：main 启动期 `registry.ctx().emplace<SsrTuning>(configs.runtime.ssr)` →

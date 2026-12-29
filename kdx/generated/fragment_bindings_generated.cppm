@@ -37,6 +37,25 @@ namespace Knodax {
 		bool readable;
 	};
 
+	// gtao_upsample.frag.slang（15 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgFragmentBinding, 15> kFragmentBindings_gtao_upsample_frag_slang{{
+		{"depthTex", 4, false, true},
+		{"pointSampler", 5, false, false},
+		{"normalTex", 6, false, true},
+		{"gtaoRawTex", 7, false, true},
+		{"sceneHeader", 22, false, false},
+		{"sceneIrradiance", 27, false, false},
+		{"sceneShadowViewProj", 28, false, false},
+		{"sceneShadowParams", 29, false, false},
+		{"sceneTaa", 30, false, false},
+		{"sceneSsr", 31, false, false},
+		{"sceneWet", 32, false, false},
+		{"rtgiParams", 35, false, false},
+		{"sceneTransmission", 56, false, false},
+		{"pointShadowPolicy", 73, false, false},
+		{"pointShadowFaces", 74, false, false},
+	}};
+
 	// rtao.frag.slang（15 个 descriptor-table-slot 参数）
 	inline constexpr std::array<RgFragmentBinding, 15> kFragmentBindings_rtao_frag_slang{{
 		{"depthTex", 4, false, true},
@@ -64,7 +83,8 @@ namespace Knodax {
 
 	// 全部 fragment 的接口表，按 shader 名升序（确定性排序：产物是已提交文件，
 	// 假 diff 教人跳过 diff，护栏就废了）。
-	inline constexpr std::array<RgFragmentShaderBindings, 1> kFragmentBindingTables{{
+	inline constexpr std::array<RgFragmentShaderBindings, 2> kFragmentBindingTables{{
+		{"gtao_upsample.frag.slang", std::span<const RgFragmentBinding>(kFragmentBindings_gtao_upsample_frag_slang)},
 		{"rtao.frag.slang", std::span<const RgFragmentBinding>(kFragmentBindings_rtao_frag_slang)},
 	}};
 

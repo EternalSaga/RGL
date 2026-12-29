@@ -75,6 +75,14 @@ return {
     -- 创建期量（改它要重启）；语义 → runtime_config.cppm `hiZ` 声明处。
     hi_z = false,
 
+    -- AO 单生产者槽（docs/ssgi_gtao_plan.md 阶段 2，**默认 "ray"**）：
+    --   "ray"  = ao.rtao（逐帧 RT 短射线，现状默认）
+    --   "gtao" = ao.gtao（屏幕空间 GTAO：半分辨率 trace + 联合双边上采样写同一张 R8 `ao` 附件；
+    --            按需自动拉起 `hi_z` 共享深度金字塔）
+    -- 旧 `ao.mode` 键已删除、**绝不复活**；出口仍是同一张 `ao` 附件，`ao.strength = 0` 仍是唯一
+    -- 逐位关法。非法值 = 配置期 fail-fast。创建期量（改它要重启）；语义 → runtime_config.cppm `aoProducer`。
+    ao_producer = "ray",
+
     -- ── 批 14.6：抗锯齿三态开关——「谁做抗锯齿」是**一个槽位**，不是两个布尔 ──
     --   "off" = 出厂默认：无 TAA 无 FSR（**红线 A 那张图** `fdece9d0…`，逐位不变回归基准）
     --   "fsr" = FSR3-upscaler 做抗锯齿（vendor context + 图外 compute + 四张私有图；

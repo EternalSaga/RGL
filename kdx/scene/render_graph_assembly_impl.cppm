@@ -27,6 +27,7 @@ import dynamic_render_graph;  // reconcileAttachmentSyncEdges：buffer 双声明
 import runtime_config;
 import shadow_config;
 import scene_data;  // kShadowMapSize / kShadowMapFormat / kActiveShadowCascades（base finalize 日志）
+import pass_vocabulary;  // kRtaoState / kGtaoTraceState / kGtaoUpsampleState（图事实判据）
 import kdxlogger;
 
 namespace Knodax {
@@ -364,7 +365,7 @@ RgRefusal compileRefused(const E& error) {
 
 /** 随图事实布尔：只从 `applied` 读，不与配置意图重算（原 compileGraphOrThrow 的口径）。 */
 struct GraphFlags {
-	bool rtgiTrace = false, rtgiDi = false, rtao = false;
+	bool rtgiTrace = false, rtgiDi = false;
 	bool contact = false, point = false, ssr = false, velocity = false;
 	bool taa = false, aoApply = false, water = false, transmission = false;
 	bool bloom = false;
@@ -382,7 +383,7 @@ GraphFlags flagsFromApplied(const std::vector<std::string>& applied) {
 			[&](const std::string& appliedId) { return appliedId == id; });
 	};
 	return GraphFlags{.rtgiTrace = has("gi.realtime"), .rtgiDi = has("rtgi.di"),
-		.rtao = has("ao.rtao"), .contact = has("contact_shadow.ss") || has("contact_shadow.rt"),
+		.contact = has("contact_shadow.ss") || has("contact_shadow.rt"),
 		// I2 Phase 1c：四档非 off 的点光阴影实现共用同一条 point_shadow pass / 资源；
 		// 只认旧 id 会让新档「pass 落了图、应用侧却没建 RT/绑定」。
 		.point = has("point_shadows.rt") || has("point_shadows.rt_ssp")
@@ -603,7 +604,12 @@ std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 	out.ssrDecorated = flags.ssr;
 	out.rtgiTraceDecorated = flags.rtgiTrace;
 	out.rtgiDiDecorated = flags.rtgiDi;
-	out.rtaoDecorated = flags.rtao;
+	// AO 单生产者槽的两条互斥实现：判据直接取**实际图形态**（pass state），不靠实现 id
+	// 推导——`ao.gtao` 落的是 `gtao_trace`/`gtao_upsample`，绝不能把 `rtaoDecorated` 置真
+	// （那会让装配层误建 RTAO 条目并强制 TLAS 蕴含判点）。
+	out.rtaoDecorated = graphHasPassState(out.graph.passes, RgPassKind::drawLight, kRtaoState);
+	out.gtaoDecorated = graphHasPassState(out.graph.passes, RgPassKind::compute, kGtaoTraceState)
+		|| graphHasPassState(out.graph.passes, RgPassKind::drawLight, kGtaoUpsampleState);
 	out.contactShadowDecorated = flags.contact;
 	out.pointShadowDecorated = flags.point;
 	out.waterDecorated = flags.water;

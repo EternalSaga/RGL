@@ -554,6 +554,27 @@ std::expected<RtgiStorageTarget, Error> ensureWaterOutSlot(
 }
 
 /**
+ * ensureGtaoRawSlot 定义（GTAO 半分辨率 trace 输出；接口注释见 render_graph.cppm）：
+ * `kGtaoRawName` / `kAoFormat`（r8_unorm）+ `scaleRtExtent(renderExtent, kGtaoScale)` +
+ * `rtgiStorageSpec`（sampled 在前、storage 由 ensure 归一化追加），与 `planGtao` 的图附件
+ * 规格逐项同构（同 ensureWaterOutSlot 骨架）。
+ */
+std::expected<RtgiStorageTarget, Error> ensureGtaoRawSlot(
+		RenderTargetCache& rtCache, vk::Extent2D renderExtent) {
+	const vk::Format format = resolveRgFormat(std::string{kAoFormat}, vk::Format::eUndefined);
+	const vk::Extent2D extent = scaleRtExtent(renderExtent, kGtaoScale);
+	const std::string name{kGtaoRawName};
+	auto target = ensureRtgiStorageTarget(rtCache, name, extent, format);
+	if (!target)
+		return target;
+	if (auto* logger = KDXLogger::getInstance())
+		logger->info("{} ({}, 半分辨率 ×{} GTAO raw): {}x{} sample slot {} / storage slot {}",
+			kGtaoRawName, kAoFormat, kGtaoScale, extent.width, extent.height, target->sampled,
+			target->storage);
+	return target;
+}
+
+/**
  * ensureVfxOutSlot 定义（VFX 合成图；接口注释见 render_graph.cppm）：全分辨率
  * RGBA16F、**只走采样/渲染角色**（非 storageImage）⟹ 与执行器 `ensureOffscreenAttachments`
  * 的默认 offscreen 档同规格（单 sampled 槽，走上面的 `ensureSampleSlot` 骨架）。

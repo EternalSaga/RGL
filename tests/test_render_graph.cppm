@@ -800,9 +800,10 @@ TEST_CASE("blit 变体：swapchainWaitStage = Transfer，blit 两端被解析成
 // 由下方「kAllDrawSources」用例里的 CHECK_FALSE 钉住，不许静默回流。
 constexpr std::array<std::string_view, 6> kExpectMesh{"opaque", "transparent",
     "picking", "highlight", "shadow", "velocity_skinned"};  // D 批：蒙皮速度 prepass（drawMesh 段重放，depth EQUAL/不写深度）
-constexpr std::array<std::string_view, 11> kExpectFullscreen{"light", "ao", "rtao",
-    "contact_shadow", "point_shadow", "taa",
+constexpr std::array<std::string_view, 12> kExpectFullscreen{"light", "ao", "rtao",
+    "gtao_upsample", "contact_shadow", "point_shadow", "taa",
     "tonemap", "velocity", "ao_apply", "ssr_trace", "ssr"};  // 批 14.4 加 velocity（逐像素速度场）；批 14.5 加 ao_apply（AO 施加专用）；
+    // docs/ssgi_gtao_plan.md 阶段 2 批 2A 加 gtao_upsample（GTAO 全分辨率联合双边上采样，ao 的另一条互斥替身）；
     // 批 15.1 加 ssr（屏幕空间反射，deferred-only）；批 15.3B 加 ssr_trace（SSR march 半分辨率）；
     // 2026-11-06 加 rtao（AO 双通道重构：与 "ao" **互斥**的另一条完整通道，同一时刻只有一条在图上）；
     // 2026-11-07 加 contact_shadow（债-178 接触阴影：与两条 AO 通道**不互斥**，施加点 = 直接光）；
@@ -836,7 +837,7 @@ std::set<std::string_view> namesInGraphics() {
     return out;
 }
 
-TEST_CASE("kAllPassStates = 二十名、无重复、每名恰属一档") {
+TEST_CASE("kAllPassStates = 二十一名、无重复、每名恰属一档") {
     // 计数写死 = 「加一个状态」必须是显式决定（本项目的口径漂移正是从多一个名字
     // 而四处口径没人改开始的：izb_mask 落地时单测/Lua 头注释/AGENTS 三处都没跟）。
     // "skybox" 一条已随 forward 绘制机制删除（2026-10-18 刀②.2），15 → 14；
@@ -846,7 +847,8 @@ TEST_CASE("kAllPassStates = 二十名、无重复、每名恰属一档") {
     // 2026-11-23 D 批加 "velocity_skinned"（蒙皮速度 prepass，drawMesh 档），17 → 18。
     // 下一批收口第 3 刀加 "point_evssm_face"（点光 EVSSM face 图集 graphics 档），18 → 19。
     // P2 图形侧加 "vfx_draw"（VFX 粒子绘制 graphics 档），19 → 20。
-    REQUIRE(kAllPassStates.size() == 20);
+    // docs/ssgi_gtao_plan.md 阶段 2 批 2A 加 "gtao_upsample"（GTAO 联合双边上采样全屏 pass），20 → 21。
+    REQUIRE(kAllPassStates.size() == 21);
     // 无重复 + 每名都能被自己那一档承认（档判据与表自洽）。
     for (const auto& e : kAllPassStates) {
         INFO("state = " << e.name);
@@ -861,11 +863,11 @@ TEST_CASE("kAllPassStates = 二十名、无重复、每名恰属一档") {
     }
 }
 
-TEST_CASE("kFullscreenPassStates 恰含 light / ao / rtao / contact_shadow / point_shadow / taa / tonemap / velocity / ao_apply / ssr_trace / ssr 十一个（派生自 fullscreenPass 档）") {
+TEST_CASE("kFullscreenPassStates 恰含 light / ao / rtao / gtao_upsample / contact_shadow / point_shadow / taa / tonemap / velocity / ao_apply / ssr_trace / ssr 十二个（派生自 fullscreenPass 档）") {
     // 这张表决定「哪些 state 是全屏终图」：少一个 = 该 pass 在图校验里不被承认为
     // 全屏，多一个 = kind 与 state 串味的图被放行。现由 kAllPassStates 派生，
     // 故这条同时在验派生机制本身（namesInScope 填错/漏填都会红）。
-    REQUIRE(kFullscreenPassStates.size() == 11);
+    REQUIRE(kFullscreenPassStates.size() == 12);
     CHECK(toSet(kFullscreenPassStates) == toSet(kExpectFullscreen));
 }
 

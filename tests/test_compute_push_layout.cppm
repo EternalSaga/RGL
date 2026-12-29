@@ -267,6 +267,15 @@ TEST_CASE("compute push struct 名单：sizeof 与逐字段 offsetof（期望值
 	CHECK(offsetof(RtGtProbeDirectPush, tMax) == 20);
 }
 
+TEST_CASE("GtaoTracePush 布局：16B 两枚 uint2（outExtent/fullExtent）") {
+	// 期望值出处 = kdx/shaders/gtao_trace.comp.slang（docs/ssgi_gtao_plan.md 阶段 2 批 2A）：
+	//   struct GtaoTracePush { uint2 outExtent; uint2 fullExtent; };
+	// scalar layout = 两枚 uvec2 紧排 @0/@8，总 16（无 padding）。
+	CHECK(sizeof(GtaoTracePush) == 16);
+	CHECK(offsetof(GtaoTracePush, outExtent) == 0);
+	CHECK(offsetof(GtaoTracePush, fullExtent) == 8);
+}
+
 TEST_CASE("MaterialDebugPush 布局：16B 四格零 padding（width/height/view/pad）") {
 	// 期望值出处 = kdx/shaders/material_debug.comp.slang：
 	//   struct MaterialDebugPush { uint width; uint height; uint view; uint pad; };
@@ -278,7 +287,7 @@ TEST_CASE("MaterialDebugPush 布局：16B 四格零 padding（width/height/view/
 	CHECK(offsetof(MaterialDebugPush, pad) == 12);
 }
 
-TEST_CASE("数量锚点：生成物里恰好 42 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
+TEST_CASE("数量锚点：生成物里恰好 45 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
 	// 🔴 先钉"读到了真文件"，再钉总数——空文本上的 count==8 是假绿，而"文件读不到"恰恰是
 	// 路径写错、生成物被删这类真事故的样子。
 	const std::string text = readProduct();
@@ -334,10 +343,11 @@ TEST_CASE("数量锚点：生成物里恰好 42 个 struct（漏登记一枚 sha
 	// VFX 粒子（docs/粒子特效_plan.md §4.2）新增两枚：`VfxSpawnPush` / `VfxSimPush`。
 	// 批 1B 共享 Hi-Z 深度金字塔新增两枚：`HiZInitPush` / `HiZDownPush`
 	// （hi_z_init / hi_z_downsample.comp.slang，2026-12 批 1B）。
-	CHECK(countOccurrences(text, "export struct ") == 44);
+	// 批 2A GTAO 新增一枚：`GtaoTracePush`（gtao_trace.comp.slang）。
+	CHECK(countOccurrences(text, "export struct ") == 45);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 44);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 45);
 }
 
 TEST_CASE("RtgiAtrousPush 布局：末格之后零 padding，step 在第 5 格（与 trace/temporal 的第 6 格分家）") {

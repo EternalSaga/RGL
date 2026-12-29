@@ -82,6 +82,13 @@ namespace Knodax {
     };
     static_assert(sizeof(FanoutPush) == 4, "Size of C++ struct FanoutPush does not match shader reflection!");
 
+    export struct GtaoTracePush {
+        glm::uvec2 outExtent;
+        glm::uvec2 fullExtent;
+    };
+    static_assert(sizeof(GtaoTracePush) == 16, "Size of C++ struct GtaoTracePush does not match shader reflection!");
+    static_assert(offsetof(GtaoTracePush, fullExtent) == 8, "Field GtaoTracePush.fullExtent offset does not match shader reflection (scalar layout drift!)");
+
     export struct HiZDownPush {
         glm::uvec2 srcExtent;
         glm::uvec2 dstExtent;
