@@ -157,7 +157,7 @@ namespace {
  * 顺序无意义（查表是线性扫 + 无序对比较），但每条都写**为什么这条边覆盖它**：红了要能就地判断
  * 是「漏申报」还是「这条 hazard 本就不该存在」，而不是再去读一遍两个模块的录制代码。
  */
-constexpr std::array<RgComputeHazardEdge, 7> kComputeHazardEdges = {
+constexpr std::array<RgComputeHazardEdge, 9> kComputeHazardEdges = {
 	// EVSSM 矩链第一跳：moments dispatch 把矩写进 mip0（mipSlots[0]，storage image），
 	// 第一级 downsample 的 mipSrc 读同一个槽。覆盖边 = evssm_moments_chain：recordFrame 的
 	// ③ 循环在**每次** downsample dispatch 之前发它一次，第一条正好夹在 moments 写之后；
@@ -232,6 +232,27 @@ constexpr std::array<RgComputeHazardEdge, 7> kComputeHazardEdges = {
 		.readerShader = "vfx_simulate.comp.slang",
 		.readerParam = "particles",
 		.edge = RgSyncEdgeId::vfxSpawnToSimulate,
+	},
+	// Hi-Z 金字塔第一跳（批 1D）：`hi_z_init` 把主深度写进 mip0（`g_hiZMip0`），第一级
+	// downsample 的 `g_mipSrc` 读同一个槽。覆盖边 = hiZChain：`HiZBuilder::recordFrame`
+	// 在**每次** downsample dispatch 之前发它一次，第一条正好夹在 init 写之后；应发次数
+	// kHiZMipLevels−1 由 HiZBuilder 构造期 expectCount 钉死（少发一条当场红）。
+	RgComputeHazardEdge{
+		.writerShader = "hi_z_init.comp.slang",
+		.writerParam = "g_hiZMip0",
+		.readerShader = "hi_z_downsample.comp.slang",
+		.readerParam = "g_mipSrc",
+		.edge = RgSyncEdgeId::hiZChain,
+	},
+	// Hi-Z 级间：第 L 级把结果写进 mipSlots[L]（`g_mipDst`），第 L+1 级把同一个槽当
+	// `g_mipSrc` 读。还是那条 chain 边（排在每次 downsample 之前）；dst = computeReadWrite
+	// 的理由同 evssm_moments_chain（本级读 mipSrc、写 mipDst）。
+	RgComputeHazardEdge{
+		.writerShader = "hi_z_downsample.comp.slang",
+		.writerParam = "g_mipDst",
+		.readerShader = "hi_z_downsample.comp.slang",
+		.readerParam = "g_mipSrc",
+		.edge = RgSyncEdgeId::hiZChain,
 	},
 };
 

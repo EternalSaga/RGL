@@ -265,14 +265,15 @@ TEST_CASE("🔴 双源对账：hazard 表每条声明的两个 (shader,param) �
 	}
 }
 
-TEST_CASE("数量锚：hazard 表恰好 7 条（钉「有人偷偷加一条带 reason 的豁免」）") {
-	// 7 = 产品调用点与反射方向相交出的共享槽访问对全集（moments→mipSrc / mipDst→mipSrc /
-	// point moments→mipSrc / izb head / izb nodes / cull sequences / vfx spawn→simulate）。
-	// 点光矩链的级间
-	// (mipDst→mipSrc) 与方向光同类，按类去重后不另占一条（类身份 = (shader,param) 对）。
+TEST_CASE("数量锚：hazard 表恰好 9 条（钉「有人偷偷加一条带 reason 的豁免」）") {
+	// 9 = 产品调用点与反射方向相交出的共享槽访问对全集（moments→mipSrc / mipDst→mipSrc /
+	// point moments→mipSrc / izb head / izb nodes / cull sequences / vfx spawn→simulate /
+	// hi_z init→mipSrc / hi_z mipDst→mipSrc）。
+	// 点光矩链的级间 (mipDst→mipSrc) 与方向光同类，按类去重后不另占一条
+	// （类身份 = (shader,param) 对）；Hi-Z 的 init/downsample 是另一对 (shader,param)，故各占一条。
 	// 多一条 = 有人加了申报（要么真 hazard 要么豁免），
 	// 少一条 = 有人删了申报（真 hazard 裸奔）。两种都必须在这里出声，而不是留给运行期。
-	CHECK(computeHazardEdges().size() == 7);
+	CHECK(computeHazardEdges().size() == 9);
 	// 表里没有"不需要边"的豁免位：每条都必须指向一条真实存在的边、且两侧名字非空。
 	for (const auto& e : computeHazardEdges()) {
 		INFO(side(e.writerShader, e.writerParam) << " ↔ " << side(e.readerShader, e.readerParam));
@@ -336,6 +337,13 @@ TEST_CASE("全产品面复算：调用点派生出的 hazard 类集合 == hazard
 	add("vfx_simulate.comp.slang", {
 		{"particles", 600, true, true}, {"emitterParams", 602, false, true},
 		{"curveLut", 603, false, true}});
+	// 共享 Hi-Z 金字塔（批 1D，HiZBuilder）：mip 槽 130..137，深度采样槽 230。
+	// 与 evssm/point_evssm 那两组槽号互不相同（同槽会派生产品上不存在的 hazard 类）。
+	add("hi_z_init.comp.slang",
+		{{"g_depth", 230, false, true}, {"g_hiZMip0", 130, true, true}});
+	for (uint32_t level = 1; level < 8; ++level)
+		add("hi_z_downsample.comp.slang", {
+			{"g_mipSrc", 130 + level - 1, true, true}, {"g_mipDst", 130 + level, true, true}});
 
 	// 派生集合 ⊆ 表：每条派生出的 hazard 都能查到边（未申报 ⟹ 这里红并点名两侧）。
 	for (const auto& h : derived) {

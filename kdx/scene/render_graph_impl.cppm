@@ -382,6 +382,8 @@ void planBarrier(const RgPassAttachment& a, RgAttachmentSlot slot,
 		RgBarrierPlan barrier{};
 		barrier.attachment = slot;
 		barrier.aspect = compiled.aspect;
+		// 多 mip 附件的布局转换必须覆盖整条 mip 链（单 mip 恒 1）。
+		barrier.levelCount = compiled.mipLevels;
 		barrier.newLayout = *target.layout;
 		barrier.dstStage = target.stage;
 		barrier.dstAccess = target.access;
@@ -718,7 +720,8 @@ std::expected<CompiledRenderGraph, Error> compileRenderGraph(
 vk::ImageMemoryBarrier2 materializeBarrier(const RgBarrierPlan& plan, VkImage image,
 	vk::ImageLayout oldLayout) {
 	return Knodax::createImageBarrier(image, oldLayout, plan.newLayout, plan.aspect,
-		plan.srcStage, plan.dstStage, plan.srcAccess, plan.dstAccess);
+		plan.srcStage, plan.dstStage, plan.srcAccess, plan.dstAccess,
+		/*baseMipLevel=*/0, /*levelCount=*/plan.levelCount);
 }
 
 // 图事实查询面（graphHasDeferredLight / graphAttachmentSlot* / graphFsr*）在

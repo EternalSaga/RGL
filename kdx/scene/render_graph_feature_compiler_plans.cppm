@@ -404,6 +404,8 @@ RgFeaturePlanFn computeChainPlanFunction(std::string_view featureId) {
 		return planShadowEvssm;  // 矩链 compute pass + 图属多 mip offscreen 附件
 	if (featureId == "shadow.izb")
 		return planShadowIzb;  // 下一批收口第 2 刀：create compute + mask graphics
+	if (featureId == "hi_z")
+		return planHiZ;  // 批 1C：主深度 → 多 mip (min,max) 金字塔 compute pass
 	return nullptr;
 }
 

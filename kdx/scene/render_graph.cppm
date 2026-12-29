@@ -1279,6 +1279,16 @@ export std::expected<uint32_t, Error> ensureShadowMapSlot(RenderTargetCache& rts
 export RgAttachmentDesc evssmMomentsAttachmentDesc();
 
 /**
+ * 共享 Hi-Z 深度金字塔的**图属 RT 附件规格工厂**（单一来源；plan 与后续节点体 ensure 同吃
+ * 这一份）。形状：`hi_z`、offscreen、`rg32_sfloat`、extent = {0,0}（跟随渲染分辨率）、
+ * `kHiZMipLevels` 级 mip、usage = STORAGE|SAMPLED、描述符 = 前 `kHiZMipLevels` 项 per-mip
+ * STORAGE_IMAGE（General）+ 末项全 mip SAMPLED_IMAGE（ShaderReadOnly）。
+ * @return 未编译的图附件声明（plan 直接 append；节点体经 `compiledAttachmentFromDesc` +
+ *         `graph_rt_spec::rtSpecFor` 转成 RT 缓存规格）
+ */
+export RgAttachmentDesc hiZAttachmentDesc();
+
+/**
  * 点光 EVSSM 深度图集的图属 RT 附件规格工厂（`point_evssm_depth`、depthOffscreen、
  * d32_sfloat、atlasSize²；单 mip，默认 sampled 描述符 = SRO）。atlasSize =
  * `pointEvssmAtlasLayout(min(maxLights, kPointShadowEvssmMaxLights), faceResolution).atlasSize`。

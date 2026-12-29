@@ -208,7 +208,7 @@ B 的纯搬移（单独一刀，零行为改动）。A 不是临时桥——它�
   skill `kdx-render-feature` §2、`docs/Lua渲染图_提议.md` S5 状态。
 - 退出：`just gates` 六步绿；所有 RTGI/DI 冒烟 + 截图锚不变；`just checks --strict` 0 警告。
 - ✅ **完成（T2，2026-12-09）**：旧装饰器/桥/四个形状分区已删；allowlist 清零；护栏改成零入口
-  终态；测试迁到 plan-only golden；文档同步。读数 → `qa/log/restir_di_ops_2026-12-09/t2/`。
+  终态；测试迁到 plan-only golden；文档同步。读数 → 「qa/log/restir_di_ops_2026-12-09/t2/」。
 - **T2 之后另开 R 系列纯改名**：`denoise` → `denoise`，计划见
   `docs/denoiser_rename_plan.md`；不要混进删桥那一刀。
 

@@ -337,6 +337,7 @@ set(KDX_TEST_SOURCES
     test_point_shadow_evssm_data.cppm  # I2 Phase 3a：点光 EVSSM CPU 数据（图集布局数学/近平面/面矩阵约定/选灯排序/槽位映射/块填充/旧档零块/49 边界与逐 face draw 段）
     test_point_evssm_math.cppm   # I2 Phase 3b：point_evssm_moments 源树契约（透视逆变换/push 指数/far 矩/无 5.5）+ 线性化镜像（端点/单调/往返/退化）+ 矩编码（far 身份/fp16 上界）+ mip 链段数与构造门
     test_evssm_math.cppm         # EVSSM 消费端公式数学契约（快路/零矩/far 矩恒等/单调/LBR，11.6d bug 回归）
+    test_hi_z.cppm               # 共享 Hi-Z 深度金字塔纯数学层（mip 尺寸 / NPOT 保守降采样 / 非保守反向对照）+ RgBarrierPlan::levelCount 多-mip barrier 回归（docs/ssgi_gtao_plan.md 阶段 1 批 1A）
     test_layout_drift.cppm       # 图外布局对账护栏的判定 + 值可读化（批 14.4b 步 2：IZB/FSR 两处护栏收成单点）
     test_gpu_profiler_time.cppm  # 债-87 GPU 时间戳换算口径：tick 差求时长 / 纪元自检平移量与阈值边界（实机 golden）
     test_device_primitives.cppm      # gpu 套件回读原语：clear 逐像素 / 整数回环 / UNORM 量化 / 拷贝保真

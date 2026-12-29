@@ -68,6 +68,13 @@ return {
     -- 生效现场看启动日志 "render scale = ... → render WxH (swapchain WxH)"。
     render_scale = 1.0,
 
+    -- 共享 Hi-Z 深度金字塔总开关（docs/ssgi_gtao_plan.md §4.2；批 1C，**默认关**）：
+    -- 开 = geometry 之后插一条 bodyOwned compute pass（state = hi_z），把主深度归约成多 mip
+    --   `hi_z` 附件（rg32_sfloat、8 级、前 8 项 per-mip storage + 末项全 mip sampled）；
+    -- 关 = 图里没有 hi_z pass/附件、不领 RT（结构性逐位不变）。
+    -- 创建期量（改它要重启）；语义 → runtime_config.cppm `hiZ` 声明处。
+    hi_z = false,
+
     -- ── 批 14.6：抗锯齿三态开关——「谁做抗锯齿」是**一个槽位**，不是两个布尔 ──
     --   "off" = 出厂默认：无 TAA 无 FSR（**红线 A 那张图** `fdece9d0…`，逐位不变回归基准）
     --   "fsr" = FSR3-upscaler 做抗锯齿（vendor context + 图外 compute + 四张私有图；

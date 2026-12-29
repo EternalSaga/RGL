@@ -95,6 +95,24 @@
       ]
     },
     {
+      "shader": "hi_z_downsample.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_mipSrc", "access": "readWrite"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_mipDst", "access": "readWrite"}
+      ]
+    },
+    {
+      "shader": "hi_z_init.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_depth", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_hiZMip0", "access": "readWrite"}
+      ]
+    },
+    {
       "shader": "izb_create.comp.slang",
       "entry": "main",
       "params": [

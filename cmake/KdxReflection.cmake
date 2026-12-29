@@ -209,6 +209,10 @@ kdx_reflect_compute_access(compute_access.json compute_bindings_generated
     shaders/env_prefilter.comp.slang
     shaders/evssm_downsample.comp.slang
     shaders/evssm_moments.comp.slang
+    # 共享 Hi-Z 深度金字塔（docs/ssgi_gtao_plan.md §4.2；批 1B shader 先行，图/catalog 后接）：
+    # init 读主深度写 mip 0、downsample 级间 NPOT 保守归约，两枚的 binding 表都进 access 与 push。
+    shaders/hi_z_downsample.comp.slang
+    shaders/hi_z_init.comp.slang
     shaders/izb_create.comp.slang
     shaders/izb_prime.comp.slang
     shaders/meshlet_cull.comp.slang
@@ -311,6 +315,10 @@ kdx_reflect_compute_push(compute_push_types_generated
     shaders/env_prefilter.comp.slang
     shaders/evssm_downsample.comp.slang
     shaders/evssm_moments.comp.slang
+    # 共享 Hi-Z 深度金字塔（docs/ssgi_gtao_plan.md §4.2；批 1B shader 先行，图/catalog 后接）：
+    # HiZInitPush / HiZDownPush 是 shader 侧 push 布局的唯一出处（C++ 侧不进本批）。
+    shaders/hi_z_downsample.comp.slang
+    shaders/hi_z_init.comp.slang
     shaders/izb_create.comp.slang
     shaders/izb_prime.comp.slang
     shaders/mip_gen.comp.slang

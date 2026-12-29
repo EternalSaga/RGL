@@ -748,6 +748,9 @@ static void logVelocityObjectMotion(const RuntimeConfig& cfg, bool explicitValue
 		readSize("win_size", cfg.winWidth, cfg.winHeight);
 
 		applyRenderScale(root, cfg.renderScale, logger, *trace);  // 批 14.3：内部渲染分辨率倍率
+		// 共享 Hi-Z 深度金字塔总开关（批 1C，顶层键 `hi_z`，缺键 = false = 图里没有 hi_z pass）。
+		trace->read.emplace_back("hi_z");
+		readBoolKey(root, "hi_z", cfg.hiZ);
 		// velocityField 不从键读：velocity_field 键已随债-129 S2.5-C 撤并，它是纯派生件，
 		// 唯一置重点 = `deriveVelocityField`（本函数末尾调一次；来源 = VelocityConsumer 位集：
 		// aa=fsr / rtgi.denoise_shape / 未来 SSGI）。

@@ -372,6 +372,20 @@ constexpr std::array<RgSyncEdgeDesc, static_cast<size_t>(RgSyncEdgeId::count)> k
 		.gate = RgSyncGate::vfx,
 		.expectedPerFrame = 1,
 	},
+	// ===== 共享 Hi-Z 深度金字塔（批 1D；门 `hiZ`）=====
+	// 级间依赖（掩码逐位同 evssm_moments_chain）：第 L 级 downsample 写 mipDst[L]，第 L+1
+	// 级把同一个槽当 mipSrc 读（也写 mipDst[L+1]）。dst 给 computeReadWrite（既读又写）
+	// 而不是只给读：本级对 mipSrc 读、对 mipDst 写，窄一档就漏掉写侧的 WAW。
+	// 第一级之前那条同时挡 init 写 mip0 → 第一级读。应发次数 = kHiZMipLevels−1，由
+	// HiZBuilder 构造期 expectCount 覆写（构造期申报，不是录制期）。
+	RgSyncEdgeDesc{
+		.name = "hi_z_chain",
+		.scope = RgSyncScope::executionOrder,
+		.src = RgSyncUsage::computeWrite,
+		.dst = RgSyncUsage::computeReadWrite,
+		.gate = RgSyncGate::hiZ,
+		.expectedPerFrame = 1,
+	},
 };  // kEdgeTable
 
 }  // namespace

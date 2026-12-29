@@ -149,6 +149,7 @@ export enum class RgSyncGate : uint8_t {
 	skinnedBlas,    ///< 骨骼动画 C1：动态 BLAS 服务在场（`Renderer::skinnedBlas` 非空 = 动画门开 && RTGI 门开 && dynamic_tlas）
 	pointEvssm,     ///< 点光 EVSSM 矩链要跑（图里有 `point_evssm_moments` compute pass **且**本帧有点光灯入选：两个半边都是门/输入，见 Renderer 的帧末门位表）
 	vfx,            ///< VFX 特性在终图里（`vfx_sim` pass 在场）**且**本帧有活动实例（节点体真的录了：门 = 运行时本帧输出非空）
+	hiZ,            ///< 共享 Hi-Z 深度金字塔在场（图里有 `hi_z` compute pass ⟹ HiZBody 已登记，每帧恒发 mip 级间链）
 };
 
 /**
@@ -166,7 +167,7 @@ export enum class RgSyncGate : uint8_t {
  * 正确形态 = 四条边全挂父门 + else 侧无条件 `error` 日志点名根因：帧末读数此时是**症状**、
  * 那条日志是**根因**，两个都要出声，而不是让前者替后者消音。
  */
-export constexpr uint32_t kSyncGateCount = 11;
+export constexpr uint32_t kSyncGateCount = 12;
 
 /** 已登记的同步边（顺序 = 内部计数数组下标）。 */
 export enum class RgSyncEdgeId : uint8_t {
@@ -238,6 +239,11 @@ export enum class RgSyncEdgeId : uint8_t {
 	vfxParticlesPriorToSim,///< ② 粒子池跨帧写前依赖：上一帧 draw 读 + simulate 写 → 本帧 spawn 写
 	vfxSpawnToSimulate,    ///< ③ spawn 写粒子 → simulate 读写（同 buffer 两 dispatch 之间）
 	vfxParticlesToDraw,    ///< ④ simulate 写 → vfx_draw 的 task/mesh 读（同帧内）
+	// —— 共享 Hi-Z 深度金字塔（批 1D；门 `hiZ` = 图里有 `hi_z` compute pass）——
+	// 发射点 = `HiZBuilder::recordFrame` 的降采样循环：每级 dispatch 之前发一次，第一条
+	// 同时挡「init 写 mip0 → 第一级读 mipSrc」。应发次数 = kHiZMipLevels−1，由 HiZBuilder
+	// 构造期 expectCount 覆写（构造期申报，不是录制期）。
+	hiZChain,              ///< Hi-Z 金字塔 mip 级间 compute→compute（每帧 kHiZMipLevels−1 次，构造期申报）
 	count,
 };
 

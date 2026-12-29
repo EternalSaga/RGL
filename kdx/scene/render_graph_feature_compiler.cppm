@@ -268,6 +268,18 @@ export [[nodiscard]] RgFeaturePlan planShadowEvssm(const RgGraphDesc& desc,
 	const RgPlanInput& input);
 
 /**
+ * 共享 Hi-Z 深度金字塔的计划函数（批 1C）：append `hi_z` 图属多 mip offscreen 附件（规格 =
+ * `hiZAttachmentDesc` 单源：rg32_sfloat、extent {0,0} 跟随、`kHiZMipLevels` 级、每 mip storage +
+ * 全 mip sampled 描述符链）+ 给主深度写者（内建图 = `geometry`）补 `storeOp = store` + 在该写者
+ * 之后插 bodyOwned compute pass `hi_z`（读 `depth` sampleRead，写 `hi_z` storageImageWrite；
+ * `insertPassAfter` 天然位于 geometry 紧后、ao/light 之前）。缺 depth 写者 = `missingAnchor`。
+ * @param desc 当前工作图（只读）
+ * @param input 计划输入（本计划忽略）
+ * @return 编辑 ops；已接过 = 空 ops
+ */
+export [[nodiscard]] RgFeaturePlan planHiZ(const RgGraphDesc& desc, const RgPlanInput& input);
+
+/**
  * IZB 的计划函数（下一批渲染图收口第 2 刀）：append 三枚 buffer 附件（`izb_head` /
  * `izb_nodes` / `izb_mask`，资源归 `IzbService`）+ 在 deferred light pass 之前依次插
  *  - `izb_create` bodyOwned compute pass（读 `depth` sampleRead、写 head/nodes storageWrite；

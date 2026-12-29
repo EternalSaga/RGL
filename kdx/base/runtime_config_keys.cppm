@@ -73,6 +73,8 @@ constexpr std::string_view kRuntimeKeys[]{
 	"headless_backend",
 	"win_size",
 	"render_scale",
+	// 共享 Hi-Z 深度金字塔总开关（批 1C，顶层键，默认 false；语义 → RuntimeConfig::hiZ）。
+	"hi_z",
 	"aa",
 	// tonemap 曲线档（P1-F1，两态："aces" 出厂 | "filmic" 可选）。选的是 tonemap 的 SPV
 	// 变体，未知值 = 启动 fail-fast。全文 → `TonemapCurve` / `RuntimeConfig::tonemapCurve`。

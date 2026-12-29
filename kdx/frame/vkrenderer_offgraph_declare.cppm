@@ -235,6 +235,9 @@ void Renderer::offGraphEndFrame(const FrameDrawList& list) {
 		// 判据取图事实而不是「运行时本帧有没有实例」：后者是节点体刚做过的判断，拿它当门
 		// 就是自证；前者与 plan 装载同源（门 vfx.enabled）。
 		graphHasPassState(renderGraph.passes, RgPassKind::compute, kVfxSimState),
+		// 共享 Hi-Z 深度金字塔（批 1D）的门 = **图事实**（图里有 `hi_z` compute pass）。
+		// 节点体只在图事实成立时登记，record 里逐级恒发 kHiZMipLevels−1 次（不依赖本帧输入）。
+		graphHasPassState(renderGraph.passes, RgPassKind::compute, kHiZState),
 	};
 	if (auto r = offGraphSync.checkEmission(std::span<const bool>{syncActive}); !r)
 		reportOffGraphViolation(r.error());

@@ -285,6 +285,13 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"velocity"},
 		.after = {"velocity"}, .providesPasses = {"velocity_skinned"},
 		.requiresResidency = {RgResidencyKey::velocity}});
+	// 共享 Hi-Z 深度金字塔（批 1C）：正交特性。plan 在主 depth 写者（内建图 = geometry）之后
+	// 插 bodyOwned compute pass，把主深度归约成多 mip `hi_z` 附件（rg32_sfloat、kHiZMipLevels 级）。
+	// `after = {}`：锚点是 depth 写者本身，`insertPassAfter` 天然位于 geometry 紧后、ao/light 之前。
+	catalog.implementations.push_back(RgImplementationDesc{.id = "hi_z",
+		.switchCost = RgSwitchCost::graph,
+		.providesPasses = {std::string{kHiZPassName}},
+		.providesAttachments = {std::string{kHiZName}}});
 	// 水面 v0（2026-12-09 拍板；P1-E1 起接后处理链尾）：正交特性，屏幕空间 compute 水。
 	// `after` = 水面插在 TAA/FSR/SSR/ao_apply 之后、tonemap 之前（链上顺序 后处理 → water →
 	// tonemap）：水面读 tonemap 的**当前**色输入（链头产物），不读固定 scene_hdr；自身不进

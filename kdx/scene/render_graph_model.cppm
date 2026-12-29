@@ -1103,6 +1103,11 @@ export struct RgCompiledAttachment {
 export struct RgBarrierPlan {
 	RgAttachmentSlot attachment = kRgNoAttachment;
 	vk::ImageAspectFlags aspect = {};
+	// **mip 子资源范围长度**（默认 1 = 单 mip 附件逐位不变；多 mip 附件 = 该附件的
+	// `mipLevels`）。`materializeBarrier` 把它写进 `subresourceRange.levelCount`：只对 mip 0
+	// 发布局转换而消费方采全 mip 链（如 EVSSM 矩图 / Hi-Z）会让其余 mip 的布局留在旧态，
+	// VVL 报 layout mismatch（`evssm_moments` 的 READ 边正是这条）。
+	uint32_t levelCount = 1;
 	// oldLayout 来源：true = eUndefined（帧首丢弃）；false = 执行器追踪布局
 	// （帧首 = 上帧末；帧内 = 本帧上一条针对同 attachment 的计划的 newLayout）
 	bool oldLayoutDiscard = false;

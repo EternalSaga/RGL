@@ -332,10 +332,12 @@ TEST_CASE("数量锚点：生成物里恰好 42 个 struct（漏登记一枚 sha
 	// P2 自发光烘焙新增第 35 枚 `RtgiEmissiveProbePush`（rtgi_emissive_probe.comp.slang）。
 	// I2 Phase 3b 新增第 36 枚 `PointEvssmMomentsPush`（point_evssm_moments.comp.slang）。
 	// VFX 粒子（docs/粒子特效_plan.md §4.2）新增两枚：`VfxSpawnPush` / `VfxSimPush`。
-	CHECK(countOccurrences(text, "export struct ") == 42);
+	// 批 1B 共享 Hi-Z 深度金字塔新增两枚：`HiZInitPush` / `HiZDownPush`
+	// （hi_z_init / hi_z_downsample.comp.slang，2026-12 批 1B）。
+	CHECK(countOccurrences(text, "export struct ") == 44);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 42);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 44);
 }
 
 TEST_CASE("RtgiAtrousPush 布局：末格之后零 padding，step 在第 5 格（与 trace/temporal 的第 6 格分家）") {

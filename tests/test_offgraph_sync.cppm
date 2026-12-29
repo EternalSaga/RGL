@@ -84,12 +84,13 @@ struct Gates {
 	bool skinnedBlas = false;
 	bool pointEvssm = false;
 	bool vfx = false;
+	bool hiZ = false;
 };
 
 /** 门位数组（顺序 = `RgSyncGate` 声明序；帧末真实现场用**具名赋值**，见 §7.5）。 */
 constexpr std::array<bool, kSyncGateCount> gates(const Gates& g) {
 	return {g.evssm, g.izb, g.izbDump, g.izbMask, g.cull, g.cullFanout, g.meshlet, g.tlasRefit,
-		g.skinnedBlas, g.pointEvssm, g.vfx};
+		g.skinnedBlas, g.pointEvssm, g.vfx, g.hiZ};
 }
 
 /** 失败消息（绿 = 空串）；口径同 `test_offgraph_contract`。 */
@@ -456,6 +457,11 @@ TEST_CASE("offgraph_sync: 边表逐条钉死 = 旧代码 barrier 调用的等价
 			Acc::eShaderRead | Acc::eShaderWrite},
 		{RgSyncEdgeId::vfxParticlesToDraw, "vfx_particles_to_draw", buffer, vfx,
 			Stage::eComputeShader, Acc::eShaderWrite, Stage::eAllGraphics, Acc::eShaderRead},
+		// 共享 Hi-Z 金字塔级间链（批 1D）：掩码与 evssm_moments_chain **逐位相同**，但门
+		// 不同（hiZ）——金字塔独立构造，共用一个数组元素就分不开应发次数。
+		{RgSyncEdgeId::hiZChain, "hi_z_chain", executionOrder, hiZ,
+			Stage::eComputeShader, Acc::eShaderWrite, Stage::eComputeShader,
+			Acc::eShaderRead | Acc::eShaderWrite},
 	};
 	// 边数也要钉：加边不写用例 = 新边没人验（这条红比"某条边写错"更常见）。
 	REQUIRE(std::size(expects) == OffGraphSync::kEdgeCount);
@@ -903,6 +909,39 @@ TEST_CASE("offgraph_sync: 构造期申报的次数跨帧生效，本帧计数每
 	sync.beginFrame();
 	emitTimes(sync, RgSyncEdgeId::evssmMomentsChain);
 	CHECK_FALSE(sync.checkEmission(std::span<const bool>{on}).has_value());
+}
+
+TEST_CASE("offgraph_sync: Hi-Z 级间链构造期申报 7 次（kHiZMipLevels−1），门关零命令") {
+	// HiZBuilder 构造期那句 `expectCount(hiZChain, kHiZMipLevels − 1)` 的等价现场（8 级链）。
+	// 发射点 = recordFrame 降采样循环每次 dispatch 之前一条；少一圈 = 漏同步，多一条 = 白付。
+	const auto on = gates({.hiZ = true});
+	OffGraphSync sync;
+	sync.expectCount(RgSyncEdgeId::hiZChain, 7);
+
+	sync.beginFrame();
+	emitTimes(sync, RgSyncEdgeId::hiZChain, 7);
+	CHECK(messageOf(sync.checkEmission(std::span<const bool>{on})).empty());
+	CHECK(sync.emitted(RgSyncEdgeId::hiZChain) == 7u);
+
+	// 少一圈（mip 数被改动 / 循环漏发）→ 红且点名 hi_z_chain
+	sync.beginFrame();
+	emitTimes(sync, RgSyncEdgeId::hiZChain, 6);
+	const auto low = messageOf(sync.checkEmission(std::span<const bool>{on}));
+	REQUIRE_FALSE(low.empty());
+	CHECK(low.find("hi_z_chain") != std::string::npos);
+
+	// 多一条 → 同样红（次数账不是布尔账）
+	sync.beginFrame();
+	emitTimes(sync, RgSyncEdgeId::hiZChain, 8);
+	CHECK_FALSE(sync.checkEmission(std::span<const bool>{on}).has_value());
+
+	// 门关却发 → 红（逐位不变红线：门关必须零命令）
+	const auto off = gates({});
+	sync.beginFrame();
+	emitTimes(sync, RgSyncEdgeId::hiZChain, 7);
+	const auto bad = messageOf(sync.checkEmission(std::span<const bool>{off}));
+	REQUIRE_FALSE(bad.empty());
+	CHECK(bad.find("hi_z_chain") != std::string::npos);
 }
 
 TEST_CASE("offgraph_sync: 点光矩链与方向光矩链各自申报、互不覆写") {

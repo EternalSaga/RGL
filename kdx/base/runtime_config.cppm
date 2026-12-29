@@ -846,6 +846,15 @@ export struct RuntimeConfig {
 	 */
 	bool ssrEnabled = false;
 	/**
+	 * 共享 Hi-Z 深度金字塔总开关（configs/runtime.lua 顶层 `hi_z` 键，批 1C，默认 false）。
+	 * **创建期**量——决定渲染图里有没有 `hi_z` compute pass 与多 mip `hi_z` 附件。
+	 * 关（默认）= `hi_z` 不进生效集 ⟹ `planHiZ` 不落图 ⟹ 图里没有该 pass/附件、不领 RT
+	 * ⟹ **结构性**逐位不变（不是"有但旁路"）。开 = geometry 之后多一条 bodyOwned compute
+	 * pass，把主深度归约成 `rg32_sfloat`、`kHiZMipLevels` 级 (min,max) 金字塔（每 mip storage +
+	 * 全 mip sampled）。消费方 = `builtinIntent` 的 `feature("hi_z", runtime.hiZ)`。
+	 */
+	bool hiZ = false;
+	/**
 	 * SSR 的 6 枚**每帧**画质参数（configs/runtime.lua `ssr` 块）。**每帧量**——与上面
 	 * `ssrEnabled`（创建期量）的区别与"为什么是一个结构" → `SsrTuning` 注释。
 	 * 消费链：main 启动期 `registry.ctx().emplace<SsrTuning>(configs.runtime.ssr)` →

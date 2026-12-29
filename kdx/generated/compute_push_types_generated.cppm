@@ -82,6 +82,18 @@ namespace Knodax {
     };
     static_assert(sizeof(FanoutPush) == 4, "Size of C++ struct FanoutPush does not match shader reflection!");
 
+    export struct HiZDownPush {
+        glm::uvec2 srcExtent;
+        glm::uvec2 dstExtent;
+    };
+    static_assert(sizeof(HiZDownPush) == 16, "Size of C++ struct HiZDownPush does not match shader reflection!");
+    static_assert(offsetof(HiZDownPush, dstExtent) == 8, "Field HiZDownPush.dstExtent offset does not match shader reflection (scalar layout drift!)");
+
+    export struct HiZInitPush {
+        glm::uvec2 extent;
+    };
+    static_assert(sizeof(HiZInitPush) == 8, "Size of C++ struct HiZInitPush does not match shader reflection!");
+
     export struct IzbCreatePush {
         std::array<glm::vec4, 4> invVPM;
         std::array<glm::vec4, 4> lightVP;

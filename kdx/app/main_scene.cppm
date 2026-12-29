@@ -30,16 +30,9 @@ import scene_data;  // kSceneMatrixCapacity + SceneDataService（架构债务续
 import sampler_library;  // SamplerLibrary（架构债务续账步骤 4a/4b）
 import environment;  // Environment（架构债务续账步骤 3）
 import render_target_cache;  // RenderTargetCache（架构债务续账步骤 2）
-import gltf_loader;
-// aa_target 的直接 import 已随本单元的键解析退场：合成模型的键与模型本体统一由
-// main.cppm::modelDedupKeyOf + procedural_presets 提供（定义在姊妹分区 main:assets）
-import model_importer;
-import texture_pool;
-import physics_types;      // PhysicsShape / PhysicsMotion（entities[].physics → RigidBody）
-import physics_scene_types;  // PhysicsMeshTemplates / PhysicsMeshTemplate（脚本 spawn 的网格模板）
-import physics_presets;    // physicsShapeOfPreset（proc_* 的碰撞形状与渲染几何同源）
-import procedural_presets;  // proceduralPresetOf（proc_* 的渲染几何与去重键）
-import scene_config;
+// 资产上传相关的 import（gltf_loader / model_importer / texture_pool / physics_* /
+// procedural_presets / scene_config）已随资产族迁到 main:assets——本单元不使用，留着只会
+// 把它们的 import 闭包拉进来。
 import scene_context;
 import shadow_config;  // ContactShadowMode（接触阴影档位与图事实的合取，债-178）
 import runtime_config;  // RtgiDenoiseTuning / RtgiDenoiseLive（assembleBackEnd 的 `rtgiDenoise`
@@ -62,6 +55,8 @@ import point_evssm_shadow;  // 下一批收口第 3 刀：点光 EVSSM 数据层
 import point_evssm_bodies;  // 同上：point EVSSM 的 face（graphics）/ 矩链（compute）节点体
 import meshlet_cull_body;  // S4b-3b：图首 meshlet_cull 的 bodyOwned 节点体
 import evssm_moments_body;  // 下一批收口第 1 刀：方向光 EVSSM 矩链的 bodyOwned 节点体
+import hi_z_body;          // 批 1D：共享 Hi-Z 深度金字塔的 bodyOwned 节点体
+import graph_rt_spec;      // 批 1D：图附件 → RT 缓存规格唯一转换点（rtSpecFor）
 import water_pass;         // 水面 v0：屏幕空间 compute 节点体（门 water.enabled）
 import bloom_pass;         // HDR bloom：四段 compute 节点体（门 bloom.enabled）
 import transmission_pass;  // P2b：透射背景色副本 compute 节点体（图事实 transmissionDecorated）
@@ -600,6 +595,31 @@ void registerEvssmMoments(ComputeRegistry& registry, DeviceContext& device, Reso
 }
 
 /**
+ * 共享 Hi-Z 深度金字塔节点体的登记（批 1D）。
+ *
+ * 判据 = **图事实**「终图里有 `hi_z` compute pass」（与 Renderer 帧末同步门同一个表达式），
+ * 不是配置意图：门关 = 不构造节点体 ⟹ 不构造 HiZBuilder ⟹ 零分配零命令（逐位红线不变）。
+ * 金字塔 RT 规格 = 共享工厂 `hiZAttachmentDesc` → `compiledAttachmentFromDesc` → `rtSpecFor`
+ * （与执行器逐帧 `ensureOffscreenAttachments` 同一份转换，规格逐字段一致）。
+ * @param registry      compute 条注册表（条目名 = kHiZState）
+ * @param graph         终图编译产物（pass 是判据）
+ * @param renderExtent  当前渲染网格（金字塔首建 extent；跟随主深度）
+ */
+void registerHiZBody(ComputeRegistry& registry, DeviceContext& device, Resources& resources,
+	RenderTargetCache& rtCache, OffGraphSync& sync, const CompiledRenderGraph& graph,
+	vk::Extent2D renderExtent) {
+	if (!graphHasPassState(graph.passes, RgPassKind::compute, kHiZState))
+		return;
+	const uint32_t depthSlot = orThrow(resources.ensureDepthSampleSlot(),
+		"Hi-Z 深度采样槽分配失败");
+	const RgAttachmentDesc desc = hiZAttachmentDesc();
+	const RgCompiledAttachment compiled = compiledAttachmentFromDesc(desc);
+	const RtAttachmentSpec spec = rtSpecFor(compiled);
+	registry.add(std::make_unique<HiZBody>(device, resources, rtCache, sync, depthSlot, spec,
+		renderExtent), std::string{kHiZState});
+}
+
+/**
  * IZB 两个图内节点体的登记（下一批收口第 2 刀）。
  *
  * 判据 = **图事实**（终图里有 `izb_create` / `izb_mask` pass），与 Renderer 帧首门同一个
@@ -691,19 +711,21 @@ NodeBodies makeNodeBodies(DeviceContext& device, Resources& resources,
 }
 
 /**
- * shadow 族的图内节点体一次登记（EVSSM 矩链 + IZB create/mask）。
+ * 图内节点体一次登记（EVSSM 矩链 + IZB create/mask + 点光 EVSSM + Hi-Z 金字塔）。
  *
- * 两族都是「图事实成立才构造」：判据在各自 register 函数里（pass 在终图里）。
+ * 各族都是「图事实成立才构造」：判据在各自 register 函数里（pass 在终图里）。
  * 抽成一步 = 同一处装配时序与同一份注册表引用，避免调用点各传一长串同型参数。
  */
 void registerShadowGraphBodies(ComputeRegistry& computeRegistry,
 	GraphicsRegistry& graphicsRegistry, IzbService& izbService, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
-	OffGraphSync& sync, ShaderRegistry& pipelines, const CompiledRenderGraph& graph) {
+	OffGraphSync& sync, ShaderRegistry& pipelines, const CompiledRenderGraph& graph,
+	vk::Extent2D renderExtent) {
 	registerEvssmMoments(computeRegistry, device, resources, rtCache, sync, graph);
 	registerIzbPasses(computeRegistry, graphicsRegistry, izbService, pipelines, graph);
 	registerPointEvssmPasses(computeRegistry, graphicsRegistry, device, resources, rtCache,
 		sceneData, sync, pipelines, graph);
+	registerHiZBody(computeRegistry, device, resources, rtCache, sync, graph, renderExtent);
 }
 
 /** C3 候选表 + GpuCull + deferred + HDR + DGC + Renderer（装配时序见接口注释）。 */
@@ -895,7 +917,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// 节点体 = 零分配零命令（逐位红线）。
 	registerShadowGraphBodies(*computeRegistryRaw, *nodeBodies.graphicsRegistryRaw,
 		*nodeBodies.izbServiceRaw, device, resources, rtCache, sceneData, *syncRaw, pipelines,
-		graphResult.graph);
+		graphResult.graph, swapchain.getRenderExtent());
 	// §P3a1/P3a2a：AS 资源名注册已上移到 main:impl 的 compileGraphOrThrow 之前（图编译先于本函数，
 	// 而注册是它的拒绝面前提；注册表进程级、幂等）。本函数只消费已注册的名字。
 	// 批 14.5 第七批：TAA 与 FSR 时域互斥（判据与理由见 `resolveFsrTemporal`）。

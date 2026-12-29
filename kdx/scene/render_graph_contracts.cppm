@@ -49,6 +49,19 @@ namespace Knodax {
 export inline constexpr std::string_view kDepthName = "depth";
 
 /**
+ * 共享 Hi-Z 深度金字塔的图附件与 pass 契约（单一真相源，docs/ssgi_gtao_plan.md §4.2）。
+ *
+ * 形状：`hi_z` 图属多 mip offscreen 附件（`rg32_sfloat`，`kHiZMipLevels` 级，extent = {0,0}
+ * 跟随渲染分辨率，usage = STORAGE|SAMPLED，描述符 = 前 `kHiZMipLevels` 项 per-mip
+ * STORAGE_IMAGE/General + 末项全 mip SAMPLED_IMAGE/SRO）+ geometry 之后插 `hi_z` bodyOwned
+ * compute pass（读 `depth` sampleRead、写 `hi_z` storageImageWrite）。
+ * 消费方 = `planHiZ`（图声明）+ `hiZAttachmentDesc`（规格工厂）。
+ */
+export inline constexpr std::string_view kHiZName = "hi_z";
+export inline constexpr std::string_view kHiZPassName = "hi_z";
+export inline constexpr std::string_view kHiZFormat = "rg32_sfloat";
+
+/**
  * Phase 8 批次 ①：HDR 累加链附件契约（单一真相源）——内建 deferred 图的颜色目标
  * scene_hdr（rgba16_sfloat offscreen RT），tonemap pass 采样后写 swapchain。
  * 消费方 = render_graph_builtin 图描述 + Resources::ensureSceneHdrSlot（启动期建

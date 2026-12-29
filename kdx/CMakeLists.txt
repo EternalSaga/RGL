@@ -220,6 +220,11 @@ kdx_shader(evssm_moments.comp EVSSM_MOMENTS_SPV)
 kdx_shader(evssm_downsample.comp EVSSM_DOWN_SPV)
 # I2 Phase 3b：点光 EVSSM 矩派生（透视深度 → 线性距离 → 指数矩；downsample 复用上面那枚）
 kdx_shader(point_evssm_moments.comp POINT_EVSSM_MOMENTS_SPV scene material_class)
+# 共享 Hi-Z 深度金字塔（docs/ssgi_gtao_plan.md §4.2；批 1B shader 先行，图/catalog 后接）：
+# init = 主深度 → (minDepth,maxDepth) mip 0；downsample = 级间 NPOT 保守归约
+# （与 kdx/base/hi_z_math.cppm 同一数学定义，判据 = tests/test_hi_z.cppm）
+kdx_shader(hi_z_init.comp HI_Z_INIT_SPV)
+kdx_shader(hi_z_downsample.comp HI_Z_DOWNSAMPLE_SPV)
 # Phase 10 批次 10.5：GPU id 点选 frag（mesh 复用 model.mesh.spv；写 objectIndex+1 进 r32ui）
 kdx_shader(picking.frag PICKING_FRAG_SPV model material)
 # Phase 10 批次 10.7：点选高亮 frag（mesh 复用 model.mesh.spv；菲涅尔边缘发光 alpha 混合
@@ -576,6 +581,7 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/history_events.cppm"  # 渲染共享底座 B2：时域历史的**事件词表 + 失效策略 + generation 世代快照**（纯值零设备 ⟹ kdxbase）。拆的判据 = 职责边界：这里是「哪些事件算历史失效」的唯一策略点与世代精确比较，事件的**探测**（相机连续性阈值）仍住 taa_jitter 的 cameraJumps 唯一实现；scene_context（TaaState）与 rtgi 消费者都 import 本模块而不是各自手抄一份判据
     "${CMAKE_CURRENT_SOURCE_DIR}/base/taa_jitter.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/velocity_field.cppm"   # 批 14.4：逐像素速度场纯函数层（kdxbase，FSR 硬前置）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/hi_z_math.cppm"  # 共享 Hi-Z 深度金字塔纯数学层（docs/ssgi_gtao_plan.md 阶段 1）：mip 尺寸 + NPOT 保守 (minDepth,maxDepth) 降采样 CPU 参考（与后续 hi_z_* compute shader 同一数学定义，零设备 ⟹ kdxbase；判据 = tests/test_hi_z.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/coordinate_rebase.cppm"  # 债-85 批 1 护栏：原点 rebase 距离余量 / snap 粒度纯函数（零运行期消费者是故意的，判据 → docs/相对坐标地基_plan.md §3）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/coordinate_space.cppm"  # 债-219 刀B：原点身份的 phantom tag（Origin<Tag> + Space* tag）。纯类型零设备 ⟹ kdxbase；与 coordinate_rebase 同一坐标层（先例紧邻）但刻意分开：tag 是契约类型、rebase 是换算算式，改 tag 不该重编 rebase 的全部消费者
     "${CMAKE_CURRENT_SOURCE_DIR}/base/restir_window.cppm"  # 债-215：ReSTIR 时域窗的**运动自适应裁决**纯函数层（未抖矩阵 + taaMotion 补偿后的代表点重投影位移 → 8/2 两档阶跃）+ 单一真相源载体 RestirHistoryLive。为什么从 rtgi_restir_impl 拆出（拆的判据 = 数据流方向 + 生命周期阶段，不是文件余量）：① 输入是两帧矩阵 + 一个代表点，输出只有一个 uint32，零设备零 entt ⟹ `just test` 可闭式测；② 写活值的 tick 住 kdxframe、消费的节点体住 rtgi_restir_impl，判据只在这里有一份；③ 阈值 1.0 px 的推导与 0.5/1.0 敏感度都绑本模块文件头，不放进节点体那 800 行注释里。判据 = tests/test_restir_window.cppm
@@ -745,6 +751,8 @@ set(KDX_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/izb_shadow_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/evssm_shadow.cppm"      # 批 11.6d-1：EVSSM 矩图数据层（图外 compute，门控构造）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/evssm_shadow_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/hi_z.cppm"              # 批 1D：共享 Hi-Z 深度金字塔数据层（图内 compute，门控构造）：mip0 init + 逐级 NPOT 保守降采样 + hi_z_chain 级间边
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/hi_z_impl.cppm"         # 同上（实现分区：RT ensure / 描述符槽取号 / 两级 shader object / recordFrame）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/fsr_upscaler.cppm"      # 批 14.5：FSR 3.1.4 upscaler 封装（图外 compute，门控构造）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/fsr_upscaler_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/render_target_cache.cppm"
@@ -818,6 +826,7 @@ set(KDX_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_model.cppm"  # 2026-12-08 纯结构拆分（长程计划 §4 P1-b / §7 T2）：把 render_graph 主接口的**类型模型**（附件/pass/compute/整图/编译产物/计划这几组类型 + enum + 只吃这些类型和 :contracts 名字常量的 constexpr 布局与名字函数：scaleRtExtent / resolvedRtExtent / computeDispatchGroups / restirCommits / kRtgiAtrousStages 接线表 / rtgi*Name 一族）抽成**接口分区** :model。缝 = 职责边界：本分区只回答「图的声明形状是什么」（失效形态 = 字段/名字本身写错），主接口留下动词（compileRenderGraph / 图事实查询声明 / buffer 注册表 / 装饰器声明 / rtslot ensure* = 失效形态 = 布局链推错 / barrier 计划错 / 校验放过坏输入 / 堆槽号漂），与 :contracts 那次按职责拆同一条判据；触发点 = 主接口实测贴线（长程计划 §1.2 第 4 条），而注释不计阈值、拆类型才腾位。形态与 :contracts 同款：这里的类型本就是 render_graph 的公开 API（装配层 / 节点体 / 执行器 / 编辑器 / 测试全经 `import render_graph` 拿它们）⟹ 主接口 `export import :model;` 重新导出、消费方零改动，分区**不** import 主接口以断环。编辑/配方词表（RgStoreOpPatch / RgPassDeclaration / RgHighlightPlan / RgExternalRead / RgExternalConsumer）与全部函数声明**刻意留主接口**（P1-b/T3 的 :edit 裁决，不提前搬）。**纯搬移**（非注释非空行多重集差 0，逐字不动）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_facts.cppm"  # 债-129 S1a：图事实查询面（:facts 分区，解 impl 的 500 代码行红线）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_moments.cppm"  # 批 1C 图属多 mip 附件规格工厂（:moments）：evssm/point_evssm/hi_z 的附件描述（每 mip storage + 全 mip sampled 描述符链）。缝 = 输入输出类型：本分区吃常量/布局吐 RgAttachmentDesc（规格错 = barrier/槽/布局链错），与 :facts 的「编译图查询谓词」（谓词错 = 选错输入/次序判错）不同轴；触发点 = 批 1C 给 hiZAttachmentDesc 加 import hi_z_math 后 :facts import 闭包 51→52 撞预算红线，按职责整体搬出（纯搬移 + 新增 hiZ 工厂，不登记基线）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_formats.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_usage.cppm"  # B2-3：usage 推导表 + 四个 kind 谓词（解 impl 的 500 代码行红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_compute.cppm"  # compute pass 档第一刀：compute 预检 + storage 三方匹配（:compute 接口分区；拆的判据 = 职责边界「compute 申报合法性」vs「布局链推导主循环」，触发点 = 加 storageImage 两档后 :impl 实测 462/500 贴线再 +55 破线；先例 = :usage/:decorate/:rtslot 三次同款）
@@ -862,6 +871,7 @@ set(KDX_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_bloom.cppm"  # HDR bloom（:plans_bloom）：append 四张附件 + tonemap 前按序插四段 compute（prefilter→blur_h→blur_v→apply）+ redirect。缝 = 职责边界：四段互相引用的次序正确性只属于 bloom 链，不混进通用 plan；失效形态 = 辉光错位/读未来图
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_transmission.cppm"  # P2b 标准透射（:plans_transmission）：append transmission_color + 透明段前插 transmission_copy compute pass + 透明段追加 sampleRead。缝 = 职责边界：透射的锚点前提（透明段唯一、scene_hdr、deferred light）只属于透射特性；失效形态 = 读没人写过的图（黑玻璃）/读到正在写的图（反馈回路）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_material_debug.cppm"  # A3d-1 材质标定 debug 视图（:plans_material_debug）：append material_debug + deferred light 前插独立 compute pass。缝 = 职责边界：门控 debug 附件/锚点前提只属于该诊断特性，与生产链特性失效形态不同轴
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_hi_z.cppm"  # 批 1C 共享 Hi-Z 深度金字塔（:plans_hi_z）：attachment 规格来自共享工厂 hiZAttachmentDesc（多 mip offscreen + per-mip storage / 全 mip sampled 描述符链）。缝 = 职责边界：按主深度写者（写 depth 的第一个 pass）定位 + 补 storeOp + 紧后插 bodyOwned compute pass，锚点判据只属于 Hi-Z；触发点 = 批 1C 往 :plans 加 planHiZ 后 476/500 代码行贴线，按职责拆到有余量
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_impl.cppm"     # 唯一写者 + 生效判定 + 申报对账（:impl）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_slot_compat.cppm"  # S4b-3b：两段图编译的图像附件名→slot 跨图对账（纯函数，零设备依赖）；缝 = 「编译一张图」vs「核对两张图的 slot 不变」，须被无设备单测直接吃
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/offgraph_contract.cppm"    # 批次 B1：图外工作申报面（挂点/读写面 → 数据；零设备调用 → just test 可测）
@@ -966,6 +976,7 @@ set(KDX_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/material_debug_pass.cppm"  # A3d-1 材质标定 debug 视图 compute 节点体（只在 diagnostics.material_debug != off 落图时构造）：绑 material_debug.comp.spv + G-buffer/depth + material_debug storage + binding 54，填 MaterialDebugPush 发 dispatch。门关 = 构造首行早退（不领 RT/不建 shader object）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/meshlet_cull_body.cppm"  # S4b-3b：`meshlet_cull` 的 bodyOwned 节点体（图首 compute pass 的 dispatch/组数/buffer barrier 归它）。缝 = dispatch 所有权那一半：图只管位置/附件/图像 barrier，服务管 buffer barrier；非拥有引用 + 当帧 FrameDrawList 指针，生命周期契约写在文件头
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/evssm_moments_body.cppm"  # 下一批收口第 1 刀：`evssm_moments` 的 bodyOwned 节点体（方向光 EVSSM 矩链）。缝 = dispatch/同步所有权那一半：图管 pass 位置、图属多 mip 矩图附件与逻辑依赖（shadow_map 入、矩图出、light 读），本节点体持有 EvssmShadow 并录级间 barrier 链；跨 pass 布局由图的布局链统一产出
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/hi_z_body.cppm"  # 批 1D：`hi_z` 的 bodyOwned 节点体（共享 Hi-Z 深度金字塔）。缝 = dispatch/同步所有权那一半：图管 pass 位置 / 图属多 mip 金字塔附件 / depth→compute 布局链，本节点体持有 HiZBuilder 并录 mip0 init + 逐级降采样与 hi_z_chain 级间边
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/izb_service.cppm"  # 下一批收口第 2 刀：IZB 数据层生命周期（IzbShadow 懒构造 / extent 漂移重建 / 三枚 buffer 附件登记与写上界对账）。缝 = 生命周期所有权：节点体在 assembleBackEnd 构造、早于 Renderer，不能持 Renderer；服务被两者共享 ⟹ resize 重建后节点体每次 record 现取，无悬空/UAF
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/izb_pass_bodies.cppm"  # 同上：IZB 的两个图内节点体（`izb_create` compute = create/prime/dump/mask 清零；`izb_mask` graphics = 零附件渲染 + shadow0 段重放）。缝 = 录制所有权那一半，位置/附件/边归图
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/point_evssm_bodies.cppm"  # 下一批收口第 3 刀：点光 EVSSM 的两个图内节点体（`point_evssm_face` graphics = 深度图集逐面 tile；`point_evssm_moments` compute = 矩派生 + 降采样），共享同一个 PointEvssmShadow。缝 = 录制所有权那一半（同 izb_pass_bodies），位置/附件/边归图

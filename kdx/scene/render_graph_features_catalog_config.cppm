@@ -167,6 +167,7 @@ RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& sha
 	}
 
 	feature("ssr", runtime.ssrEnabled);
+	feature("hi_z", runtime.hiZ);
 	feature("water", runtime.water.enabled);
 	feature("bloom", runtime.bloom.enabled);
 	// VFX 粒子（P2 图形侧）：创建期门 `vfx.enabled`，默认关 = plan 不跑、图里没有 vfx pass、

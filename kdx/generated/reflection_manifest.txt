@@ -42,6 +42,8 @@ c0c403d1bf605a554c0f9f0499b4165321d6ca82  tools/templates/types_cppm.inja
 1ad1201555b5d83bff4b39cb528b49f79ba712ab  kdx/shaders/env_prefilter.comp.slang
 b823e0c7dcda2ab805da35003bb22db9bc27705a  kdx/shaders/evssm_downsample.comp.slang
 f53fa5cbaab8f465ae2bdaf35b2664be9419b716  kdx/shaders/evssm_moments.comp.slang
+daf4332398f785f4f2116794ce7b0ca3dc4b6f57  kdx/shaders/hi_z_downsample.comp.slang
+ea04bb5f39e66647971a701d66a9084df036eafd  kdx/shaders/hi_z_init.comp.slang
 bfed6f65273763420e0c6ad6993c77230c628214  kdx/shaders/izb_create.comp.slang
 effbf005ee0fddf5ea1f3ef0be3e952ed6fc4413  kdx/shaders/izb_prime.comp.slang
 5733647ac37ede7408d4fe03bc419d9ce4387ef2  kdx/shaders/meshlet_cull.comp.slang
@@ -168,6 +170,8 @@ fe2a991d2461c24b5d32f610cdf3d4eedaedaf88  kdx/shaders/water_params.slang
 1ad1201555b5d83bff4b39cb528b49f79ba712ab  kdx/shaders/env_prefilter.comp.slang
 b823e0c7dcda2ab805da35003bb22db9bc27705a  kdx/shaders/evssm_downsample.comp.slang
 f53fa5cbaab8f465ae2bdaf35b2664be9419b716  kdx/shaders/evssm_moments.comp.slang
+daf4332398f785f4f2116794ce7b0ca3dc4b6f57  kdx/shaders/hi_z_downsample.comp.slang
+ea04bb5f39e66647971a701d66a9084df036eafd  kdx/shaders/hi_z_init.comp.slang
 bfed6f65273763420e0c6ad6993c77230c628214  kdx/shaders/izb_create.comp.slang
 effbf005ee0fddf5ea1f3ef0be3e952ed6fc4413  kdx/shaders/izb_prime.comp.slang
 5733647ac37ede7408d4fe03bc419d9ce4387ef2  kdx/shaders/meshlet_cull.comp.slang
@@ -309,6 +313,8 @@ c34f5197d24fe71feeca5da85eab2ddc11ce54e1  kdx/shaders/env.slang
 b823e0c7dcda2ab805da35003bb22db9bc27705a  kdx/shaders/evssm_downsample.comp.slang
 f53fa5cbaab8f465ae2bdaf35b2664be9419b716  kdx/shaders/evssm_moments.comp.slang
 f853d252de80dc19e1ed93ad891f2eea83d63a6a  kdx/shaders/ggx_prefilter.slang
+daf4332398f785f4f2116794ce7b0ca3dc4b6f57  kdx/shaders/hi_z_downsample.comp.slang
+ea04bb5f39e66647971a701d66a9084df036eafd  kdx/shaders/hi_z_init.comp.slang
 e87c84925afb5191b3b4920fd887b7e30e0d9585  kdx/shaders/highlight.frag.slang
 bfed6f65273763420e0c6ad6993c77230c628214  kdx/shaders/izb_create.comp.slang
 ed9566632545b937e5c2906593fcc25fca9e84bf  kdx/shaders/izb_mask.frag.slang
@@ -435,6 +441,8 @@ c34f5197d24fe71feeca5da85eab2ddc11ce54e1  kdx/shaders/env.slang
 b823e0c7dcda2ab805da35003bb22db9bc27705a  kdx/shaders/evssm_downsample.comp.slang
 f53fa5cbaab8f465ae2bdaf35b2664be9419b716  kdx/shaders/evssm_moments.comp.slang
 f853d252de80dc19e1ed93ad891f2eea83d63a6a  kdx/shaders/ggx_prefilter.slang
+daf4332398f785f4f2116794ce7b0ca3dc4b6f57  kdx/shaders/hi_z_downsample.comp.slang
+ea04bb5f39e66647971a701d66a9084df036eafd  kdx/shaders/hi_z_init.comp.slang
 e87c84925afb5191b3b4920fd887b7e30e0d9585  kdx/shaders/highlight.frag.slang
 bfed6f65273763420e0c6ad6993c77230c628214  kdx/shaders/izb_create.comp.slang
 ed9566632545b937e5c2906593fcc25fca9e84bf  kdx/shaders/izb_mask.frag.slang
@@ -557,6 +565,8 @@ c34f5197d24fe71feeca5da85eab2ddc11ce54e1  kdx/shaders/env.slang
 b823e0c7dcda2ab805da35003bb22db9bc27705a  kdx/shaders/evssm_downsample.comp.slang
 f53fa5cbaab8f465ae2bdaf35b2664be9419b716  kdx/shaders/evssm_moments.comp.slang
 f853d252de80dc19e1ed93ad891f2eea83d63a6a  kdx/shaders/ggx_prefilter.slang
+daf4332398f785f4f2116794ce7b0ca3dc4b6f57  kdx/shaders/hi_z_downsample.comp.slang
+ea04bb5f39e66647971a701d66a9084df036eafd  kdx/shaders/hi_z_init.comp.slang
 e87c84925afb5191b3b4920fd887b7e30e0d9585  kdx/shaders/highlight.frag.slang
 bfed6f65273763420e0c6ad6993c77230c628214  kdx/shaders/izb_create.comp.slang
 ed9566632545b937e5c2906593fcc25fca9e84bf  kdx/shaders/izb_mask.frag.slang
@@ -683,6 +693,8 @@ c34f5197d24fe71feeca5da85eab2ddc11ce54e1  kdx/shaders/env.slang
 b823e0c7dcda2ab805da35003bb22db9bc27705a  kdx/shaders/evssm_downsample.comp.slang
 f53fa5cbaab8f465ae2bdaf35b2664be9419b716  kdx/shaders/evssm_moments.comp.slang
 f853d252de80dc19e1ed93ad891f2eea83d63a6a  kdx/shaders/ggx_prefilter.slang
+daf4332398f785f4f2116794ce7b0ca3dc4b6f57  kdx/shaders/hi_z_downsample.comp.slang
+ea04bb5f39e66647971a701d66a9084df036eafd  kdx/shaders/hi_z_init.comp.slang
 e87c84925afb5191b3b4920fd887b7e30e0d9585  kdx/shaders/highlight.frag.slang
 bfed6f65273763420e0c6ad6993c77230c628214  kdx/shaders/izb_create.comp.slang
 ed9566632545b937e5c2906593fcc25fca9e84bf  kdx/shaders/izb_mask.frag.slang
@@ -798,6 +810,8 @@ fe2a991d2461c24b5d32f610cdf3d4eedaedaf88  kdx/shaders/water_params.slang
 1ad1201555b5d83bff4b39cb528b49f79ba712ab  kdx/shaders/env_prefilter.comp.slang
 b823e0c7dcda2ab805da35003bb22db9bc27705a  kdx/shaders/evssm_downsample.comp.slang
 f53fa5cbaab8f465ae2bdaf35b2664be9419b716  kdx/shaders/evssm_moments.comp.slang
+daf4332398f785f4f2116794ce7b0ca3dc4b6f57  kdx/shaders/hi_z_downsample.comp.slang
+ea04bb5f39e66647971a701d66a9084df036eafd  kdx/shaders/hi_z_init.comp.slang
 bfed6f65273763420e0c6ad6993c77230c628214  kdx/shaders/izb_create.comp.slang
 effbf005ee0fddf5ea1f3ef0be3e952ed6fc4413  kdx/shaders/izb_prime.comp.slang
 6f7103e042a02ae5f043b2ee36ce3af2df96b530  kdx/shaders/mip_gen.comp.slang

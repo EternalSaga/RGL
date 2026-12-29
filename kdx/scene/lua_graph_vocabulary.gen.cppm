@@ -17,6 +17,8 @@ namespace Knodax {
 /** 图里的附件名（`k*Name` 常量；pass 名与 state 同源，prelude 再并进 state）。 */
 export inline constexpr std::string_view kRgNameVocabulary[] = {
 	kDepthName,
+	kHiZName,
+	kHiZPassName,
 	kSceneHdrName,
 	kWaterOutName,
 	kWaterHistName,
@@ -198,6 +200,7 @@ export inline constexpr std::string_view kRgFeatureVocabulary[] = {
 	"ssr",
 	"velocity",
 	"velocity_skinned",
+	"hi_z",
 	"water",
 	"bloom",
 	"vfx",

@@ -108,6 +108,18 @@ namespace Knodax {
 		{"moments", 1, true, true},
 	}};
 
+	// hi_z_downsample.comp.slang（2 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 2> kComputeBindings_hi_z_downsample_comp_slang{{
+		{"g_mipSrc", 0, true, true},
+		{"g_mipDst", 1, true, true},
+	}};
+
+	// hi_z_init.comp.slang（2 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 2> kComputeBindings_hi_z_init_comp_slang{{
+		{"g_depth", 0, false, true},
+		{"g_hiZMip0", 1, true, true},
+	}};
+
 	// izb_create.comp.slang（3 个 descriptor-table-slot 参数）
 	inline constexpr std::array<RgComputeBinding, 3> kComputeBindings_izb_create_comp_slang{{
 		{"head", 0, true, true},
@@ -754,7 +766,7 @@ namespace Knodax {
 
 	// 全部 compute 的接口表，按 shader 名升序（确定性排序：产物是已提交文件，
 	// 假 diff 教人跳过 diff，护栏就废了）。
-	inline constexpr std::array<RgComputeShaderBindings, 38> kComputeBindingTables{{
+	inline constexpr std::array<RgComputeShaderBindings, 40> kComputeBindingTables{{
 		{"bloom_apply.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_apply_comp_slang)},
 		{"bloom_blur.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_blur_comp_slang)},
 		{"bloom_prefilter.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_prefilter_comp_slang)},
@@ -762,6 +774,8 @@ namespace Knodax {
 		{"env_prefilter.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_env_prefilter_comp_slang)},
 		{"evssm_downsample.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_evssm_downsample_comp_slang)},
 		{"evssm_moments.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_evssm_moments_comp_slang)},
+		{"hi_z_downsample.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_hi_z_downsample_comp_slang)},
+		{"hi_z_init.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_hi_z_init_comp_slang)},
 		{"izb_create.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_izb_create_comp_slang)},
 		{"izb_prime.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_izb_prime_comp_slang)},
 		{"material_debug.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_material_debug_comp_slang)},
