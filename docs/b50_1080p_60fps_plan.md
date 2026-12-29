@@ -58,6 +58,29 @@ B50 硬件 RT 有效吞吐实测约 **1.15 Grays/s**（3320 万条早停射线 =
 1. `kdx/shaders/rtao.frag.slang` 射线启用 `RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH`，并评估在实时 ReSTIR GI 开启时的半分辨率/合并方案。
 2. 全链路复核 `GpuLight` / `RtgiInstanceRecord` / `RtgiProbeGridColor` 的结构体对齐（16B/64B cacheline 边界）与热冷字段分离。
 
+## 3.5 另一条 profile：全光栅低档的瓶颈是 `transparent`（2026-12-29 实测）
+
+上面 §1–§3 的账单全部属于 **ReSTIR 默认档**（`rtgi_di = true`）。另一条候选交付 profile
+`di_producer="raster" + gi_producer="ssgi" + ao_producer="gtao" + point_shadows=off`
+（**零逐帧 RT**）在 B50 上的账单完全不同：
+
+| pass | 1080p | 720p | 1080/720 |
+|---|---:|---:|---:|
+| `transparent` | **9.846** | 6.489 | 1.517 |
+| `light` | 4.046 | 1.797 | 2.252 |
+| `geometry` | 2.231 | 1.553 | 1.437 |
+| `ssgi_trace` | 1.596 | 0.712 | 2.242 |
+| `gpu.frame` | **19.912（50.2 FPS）** | 11.619（86 FPS） | 1.714 |
+
+720p 四项分解（基线 6.489 ms）：**点光循环（17 盏自发光灯具）3.67–3.85 ms（59%）** +
+**镜面探针场 8 角点三线性 0.53–0.68 ms** + **`specular_field.slang` 同址 `InterlockedAdd` 0.320 ms**
+（去掉后图逐字节不变）+ **地板 ≈1.82 ms**（496 个透明 draw 的固定成本 + 材质贴图 / `transmission_color`
+/ CSM / GI SH9）。修法候选按代价排序与未测项 → 债-231（`docs/还债总账.md`），读数 →
+`docs/还债实测数据.md` §9。
+
+⚠ 口径：`transparent` / `geometry` 的 1080/720 比只有 1.5 / 1.4（远低于面积比 2.25）⟹ 这两个
+pass 含分辨率弱相关的固定成本，**720p 上调好不等于 1080p 达标**，一切结论按 1080p 取数。
+
 ## 4. 验收口径
 - 每个 Phase 单独提交，必过 `just build`、`just test`、`just rtgi-gate-on`。
 - B50 @ 1920×1080 单实例 profiler（`diagnostics:profiler=60`）实测前后逐 pass 对比，同时核对 Rec.709 `p50 / p95 / 纯白% / 纯黑%` 与第 64 帧截图目检无画质退化。
