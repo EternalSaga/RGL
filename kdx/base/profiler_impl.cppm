@@ -78,14 +78,21 @@ const char* kindName(ZoneKind kind) {
 	return "cpu";
 }
 
-/** JSON 字符串转义（label 可能含引号/反斜杠：模板实参、匿名 lambda 名）。 */
+/** JSON 字符串转义（引号/反斜杠/控制字符；label 可能含模板实参/匿名 lambda 名）。 */
 std::string jsonEscape(std::string_view in) {
 	std::string out;
 	out.reserve(in.size() + 8);
+	static constexpr char kHex[] = "0123456789abcdef";
 	for (char c : in) {
 		if (c == '"' || c == '\\')
-			out.push_back('\\');
-		out.push_back(c);
+			out.push_back('\\'), out.push_back(c);
+		else if (static_cast<unsigned char>(c) < 0x20) {
+			const auto b = static_cast<unsigned char>(c);
+			out += "\\u00";
+			out.push_back(kHex[b >> 4]);
+			out.push_back(kHex[b & 0x0f]);
+		} else
+			out.push_back(c);
 	}
 	return out;
 }
@@ -136,9 +143,9 @@ struct ReportData {
 void accumulateCounters(const FrameSlot& slot, ReportData& out,
 	std::map<std::string, size_t>& counterIndex) {
 	for (const CounterRecord& c : slot.counters) {
-		auto [it, inserted] = counterIndex.try_emplace(std::string(c.name), out.counters.size());
+		auto [it, inserted] = counterIndex.try_emplace(c.name, out.counters.size());
 		if (inserted)
-			out.counters.push_back(CounterAgg{std::string(c.name), 0, 0,
+			out.counters.push_back(CounterAgg{c.name, 0, 0,
 				std::numeric_limits<uint64_t>::max(), 0, 0, {}});
 		CounterAgg& agg = out.counters[it->second];
 		++agg.count;
@@ -431,8 +438,8 @@ Zone::~Zone() {
 	r.kind = ZoneKind::cpu;
 	const char* fn = loc.function_name();
 	const char* file = loc.file_name();
-	r.name = label.empty() && fn ? std::string_view{fn} : label;
-	r.file = file ? std::string_view{file} : std::string_view{};
+	r.name.assign(label.empty() && fn ? std::string_view{fn} : label);
+	r.file.assign(file ? std::string_view{file} : std::string_view{});
 	slot.zones.push_back(r);
 }
 

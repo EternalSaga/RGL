@@ -28,13 +28,19 @@ namespace Knodax {
  *
  * - `profileName` = 选定 profile 名；`sceneProfile` = 要装的场景档 override；
  * - `anchor` = 锚点 profile 标记（关闭交互相机输入 / `/camera` / shader 热重载）；
- * - `rtgiDi` = 可选 runtime.rtgiDi 覆盖（nullopt = 不覆盖）。
+ * - `rtgiDi` = 可选 runtime.rtgiDi 覆盖（nullopt = 不覆盖）；
+ * - `diProducer` / `giProducer` / `aoProducer` / `pointShadows` = 可选选路覆盖
+ *   （nullopt = 不覆盖；启动期由 runtime_config / shadow_config 的单源解析器校验）。
  */
 export struct StartupProfileSelection {
 	std::string profileName;  ///< 选中的 profile 名（非空）
 	std::optional<std::string> sceneProfile;  ///< 默认场景档 override（空 = 不覆盖 scene.lua）
 	bool anchor = false;  ///< 锚点 profile
 	std::optional<bool> rtgiDi;  ///< 可选 runtime.rtgiDi 覆盖
+	std::optional<std::string> diProducer;  ///< 可选 runtime.diProducer 覆盖
+	std::optional<std::string> giProducer;  ///< 可选 runtime.giProducer 覆盖
+	std::optional<std::string> aoProducer;  ///< 可选 runtime.aoProducer 覆盖
+	std::optional<std::string> pointShadows;  ///< 可选 shadow.pointShadows 覆盖
 };
 
 /**

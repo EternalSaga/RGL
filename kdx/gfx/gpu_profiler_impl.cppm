@@ -168,7 +168,7 @@ void GpuProfiler::beginIn(vk::raii::CommandBuffer& cmd, std::string_view name, b
 	uint32_t mark = kInvalid;
 	if (s.regionCount < kMaxRegions && cursor < segLimit) {
 		Region& r = s.regions[s.regionCount];
-		r.name = name;
+		r.name.assign(name);
 		r.depth = s.openDepth;
 		r.beginQuery = segBase + cursor++;
 		r.endQuery = kInvalid;
@@ -277,7 +277,7 @@ void GpuProfiler::mergeRegions(uint32_t slot, uint32_t segBase, uint32_t segCoun
 		rec.frame = recordedFrame;
 		rec.depth = r.depth;
 		rec.kind = ZoneKind::gpu;
-		rec.name = r.name;
+		rec.name = r.name;  // 自有拷贝（Region::name 是当前帧区域名）
 		profilerPushRecord(rec);
 		++pushedZones;
 	}

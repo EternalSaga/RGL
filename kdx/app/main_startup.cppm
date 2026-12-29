@@ -172,8 +172,43 @@ std::string chooseInputConfig(bool editorInput) {
 	return "input.lua";
 }
 
+/** 启动 profile 运行时覆盖的统一日志格式（值由调用方格式化）。 */
+void logRuntimeOverride(std::string_view profileName, std::string_view key,
+	std::string_view value) {
+	if (auto* logger = KDXLogger::getInstance())
+		logger->info("runtime: {}={}（startup profile '{}' 的 {} 覆盖）", key, value, profileName,
+			key);
+}
+
 /**
- * 加载 runtime.lua 并应用启动 profile 的可选 rtgi_di 覆盖（今天仅 anchor_int）。
+ * 应用一条启动 profile 的 producer 覆盖（解析 → 报错 → 赋值 → 日志）。
+ * 单一解析入口 = runtime_config 的 parse*Producer，本函数不另抄合法值清单。
+ * @param profileName 启动 profile 名（日志/错误归因）
+ * @param key 配置键名（错误与日志点名）
+ * @param overrideValue profile 上的可选覆盖值（nullopt = 不覆盖）
+ * @param parse 单源解析器（parseDiProducer / parseGiProducer / parseAoProducer）
+ * @param target 要改写的 RuntimeConfig 字段
+ * @return false = 值非法（已日志，启动失败）
+ */
+bool applyProducerOverride(std::string_view profileName, std::string_view key,
+	const std::optional<std::string>& overrideValue,
+	std::expected<std::string, Error> (*parse)(std::string_view), std::string& target) {
+	if (!overrideValue)
+		return true;
+	auto parsed = parse(*overrideValue);
+	if (!parsed) {
+		logStartupError(fmt::format("runtime config: startup profile '{}' 的 {} 非法：{}", profileName,
+			key, parsed.error().message));
+		return false;
+	}
+	target = *parsed;
+	logRuntimeOverride(profileName, key, *parsed);
+	return true;
+}
+
+/**
+ * 加载 runtime.lua 并应用启动 profile 的可选选路覆盖（rtgi_di / di_producer / gi_producer /
+ * ao_producer）。覆盖完成后重算纯派生字段（SSGI 的 velocityField 依赖 gi_producer）。
  * @param profile 启动 profile 选择（nullopt = 未声明 profile）
  * @return 运行配置；失败 = 已日志并返回空 optional
  */
@@ -182,13 +217,47 @@ std::optional<RuntimeConfig> loadStartupRuntime(
 	auto runtime = loadConfigChecked(loadRuntimeConfig(configPath("runtime.lua").c_str()));
 	if (!runtime)
 		return std::nullopt;
-	if (profile && profile->rtgiDi) {
+	if (!profile)
+		return runtime;
+	if (profile->rtgiDi) {
 		runtime->rtgiDi = *profile->rtgiDi;
-		if (auto* logger = KDXLogger::getInstance())
-			logger->info("runtime: rtgi.di={}（startup profile '{}' 的 rtgi_di 覆盖）",
-				*profile->rtgiDi ? "true" : "false", profile->profileName);
+		logRuntimeOverride(profile->profileName, "rtgi.di", *profile->rtgiDi ? "true" : "false");
 	}
+	if (!applyProducerOverride(profile->profileName, "di_producer", profile->diProducer,
+			parseDiProducer, runtime->diProducer))
+		return std::nullopt;
+	if (!applyProducerOverride(profile->profileName, "gi_producer", profile->giProducer,
+			parseGiProducer, runtime->giProducer))
+		return std::nullopt;
+	if (!applyProducerOverride(profile->profileName, "ao_producer", profile->aoProducer,
+			parseAoProducer, runtime->aoProducer))
+		return std::nullopt;
+	refreshRuntimeDerivedFields(*runtime);
 	return runtime;
+}
+
+/**
+ * 应用启动 profile 的可选 point_shadows 覆盖到已加载的 shadow.lua 产物（发生在
+ * setShadowConfig 之前；值由 playground_config 以 parsePointShadowMode 校验过）。
+ * @param profile 启动 profile 选择
+ * @param shadow  已解析的阴影配置（原地改写）
+ * @return false = 值非法（已日志，启动失败）
+ */
+bool applyStartupPointShadowOverride(const std::optional<StartupProfileSelection>& profile,
+	ShadowConfig& shadow) {
+	if (!profile || !profile->pointShadows)
+		return true;
+	auto parsed = parsePointShadowMode(*profile->pointShadows);
+	if (!parsed) {
+		logStartupError(fmt::format("shadow config: startup profile '{}' 的 point_shadows 非法：{}",
+			profile->profileName, parsed.error().message));
+		return false;
+	}
+	shadow.pointShadows = *parsed;
+	if (auto* logger = KDXLogger::getInstance())
+		logger->info("shadow: point_shadows={}（startup profile '{}' 的 point_shadows 覆盖）",
+			pointShadowModeName(*parsed), profile->profileName);
+	return true;
 }
 
 /**
@@ -322,6 +391,8 @@ std::optional<StartupConfigs> loadAllConfigs(bool editorInput) {
 	// 失败口径与其余配置一致 = 启动失败。
 	auto shadowResult = loadConfigChecked(loadShadowConfig(configPath("shadow.lua").c_str()));
 	if (!shadowResult)
+		return std::nullopt;
+	if (!applyStartupPointShadowOverride(startupProfile, *shadowResult))
 		return std::nullopt;
 	setShadowConfig(*shadowResult);
 	// 确定性 T1a/T1b-1：sim.lua 四键必填。缺文件 / 未知键 / 类型错 / 越界 = 启动失败并点名，

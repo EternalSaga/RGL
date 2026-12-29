@@ -68,6 +68,37 @@ return {
     -- 生效现场看启动日志 "render scale = ... → render WxH (swapchain WxH)"。
     render_scale = 1.0,
 
+    -- 共享 Hi-Z 深度金字塔总开关（docs/ssgi_gtao_plan.md §4.2；批 1C，**默认关**）：
+    -- 开 = geometry 之后插一条 bodyOwned compute pass（state = hi_z），把主深度归约成多 mip
+    --   `hi_z` 附件（rg32_sfloat、8 级、前 8 项 per-mip storage + 末项全 mip sampled）；
+    -- 关 = 图里没有 hi_z pass/附件、不领 RT（结构性逐位不变）。
+    -- 创建期量（改它要重启）；语义 → runtime_config.cppm `hiZ` 声明处。
+    hi_z = false,
+
+    -- AO 单生产者槽（docs/ssgi_gtao_plan.md 阶段 2，**默认 "ray"**）：
+    --   "ray"  = ao.rtao（逐帧 RT 短射线，现状默认）
+    --   "gtao" = ao.gtao（屏幕空间 GTAO：半分辨率 trace + 联合双边上采样写同一张 R8 `ao` 附件；
+    --            按需自动拉起 `hi_z` 共享深度金字塔）
+    -- 旧 `ao.mode` 键已删除、**绝不复活**；出口仍是同一张 `ao` 附件，`ao.strength = 0` 仍是唯一
+    -- 逐位关法。非法值 = 配置期 fail-fast。创建期量（改它要重启）；语义 → runtime_config.cppm `aoProducer`。
+    ao_producer = "ray",
+
+    -- GI 单生产者槽（docs/ssgi_gtao_plan.md 阶段 3，**默认 "auto"**）：
+    --   "auto"     = 由 rtgi.realtime 派生（true → "realtime"、false → "baked"），兼容既有配置
+    --   "baked"    = gi.baked（启动期烘焙探针）
+    --   "realtime" = gi.realtime（ReSTIR RTGI 生产段 + 去噪尾）
+    --   "ssgi"     = gi.ssgi（屏幕空间 SSGI：半分辨率 trace + 联合双边 apply，按需自动拉起
+    --                `hi_z` 共享深度金字塔；与 RTGI 互斥）
+    -- 非法值 = 配置期 fail-fast。创建期量（改它要重启）；语义 → runtime_config.cppm `giProducer`。
+    gi_producer = "auto",
+
+    -- DI 单生产者槽（docs/raster_di_plan.md 阶段 0，**默认 "auto"**）：
+    --   "auto"   = 由 rtgi.di 派生（true → "restir"、false → "raster"），兼容既有配置
+    --   "raster" = di.raster（光栅直接光路线；显式覆盖 rtgi.di = true，干净关闭 ReSTIR DI）
+    --   "restir" = di.restir（ReSTIR DI 生产段 + rtgi_di_out 叠加）
+    -- 非法值 = 配置期 fail-fast。创建期量（改它要重启）；语义 → runtime_config.cppm `diProducer`。
+    di_producer = "auto",
+
     -- ── 批 14.6：抗锯齿三态开关——「谁做抗锯齿」是**一个槽位**，不是两个布尔 ──
     --   "off" = 出厂默认：无 TAA 无 FSR（**红线 A 那张图** `fdece9d0…`，逐位不变回归基准）
     --   "fsr" = FSR3-upscaler 做抗锯齿（vendor context + 图外 compute + 四张私有图；
@@ -83,11 +114,6 @@ return {
     -- 生效现场看启动日志 "fsr temporal: …" / "taa (RGBA16F): …" / "FsrUpscaler: context 就绪"；
     -- 速度场生效现场 = "velocity (RGBA16F, 像素单位 prev−cur): WxH slot N"（仅 aa="fsr" 时出现）。
     aa = "off",
-
-    -- DI 单生产者槽（docs/raster_di_plan.md 阶段 0，**默认 "auto"**）：
-    --   "auto" / "raster" / "restir"；显式 "raster" 覆盖 rtgi.di（干净关闭 ReSTIR DI）。
-    -- 语义 → runtime_config.cppm `diProducer`。
-    di_producer = "auto",
 
     -- FSR 自己的调参（批 14.6 收块：原扁平的 fsr_upscaler / fsr_temporal / fsr_jitter 三键
     -- **已删且无双读兼容**——两个真相源是本项目反复登记的反模式；upscaler 总开关的语义
@@ -740,14 +766,13 @@ return {
                      prefilter_samples = 128 },
     },
 
-    -- AO 恒为 RTAO（2026-11-06 转正）：pass state "rtao" / 条目 rtao / shaders/rtao.frag（从 G-buffer
-    -- 重建 P/N，沿法向正半球发 4 条余弦加权短射线，追那枚 TLAS）⟹ 施加点 = **GI 间接漫反射**
-    -- （light 与透明段同口径），可见度写进 R8 `ao` 附件（`/readback` 名单不变）。
-    -- 🔴 没有 `ao.mode` 选路、没有 SSAO 通道（双通道真相源已删）：AO 只有 RTAO 一条路。
+    -- AO 单生产者槽：选路在上面 `ao_producer`（"ray" = ao.rtao / "gtao" = ao.gtao）；
+    -- 本处只留出口契约：可见度写进同一张 R8 `ao` 附件（`/readback` 名单不变），施加点 =
+    -- **GI 间接漫反射**（light 与透明段同口径）。旧 `ao.mode` 双通道选路与 SSAO 通道已删除。
     -- 🔴 **没有 "off" 档**：`ao.strength = 0`（scene.lua / 资产 sidecar）就是唯一关法，而且是
     --   **逐位**的关法（AO shader 早退写 1.0、消费者乘 1）。
-    -- 画质判据（零 VVL + 接触区更暗 + 平坦区 ≈ 1 + 成片与退役前 ssao 档不同）→
-    --   kdx/shaders/rtao.frag.slang 头注释。生效现场看启动日志 `pipeline entry: rtao（…）`。
+    -- 画质判据（零 VVL + 接触区更暗 + 平坦区 ≈ 1）→ docs/rtao_plan.md；生效现场看启动日志
+    --   `pipeline entry: rtao（…）` 或 `gtao_upsample（…）`。
 
     -- DIAG：隐藏窗启动、第 N 帧后显示（可见窗 fault 排查；-1 = 立即显示）
     show_after = -1,

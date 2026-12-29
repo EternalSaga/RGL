@@ -670,6 +670,31 @@ static void deriveVelocityField(RuntimeConfig& cfg) {
 		cfg.giProducer == "ssgi") != 0u;
 }
 
+/** 生产/选路字符串解析器定义（声明见主接口；runtime.lua 与 profile 覆盖共用单源）。 */
+std::expected<std::string, Error> parseAoProducer(std::string_view name) {
+	if (name == "ray" || name == "gtao")
+		return std::string{name};
+	return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+		fmt::format("ao_producer must be \"ray\" or \"gtao\", got \"{}\"", name)});
+}
+
+std::expected<std::string, Error> parseGiProducer(std::string_view name) {
+	if (name == "auto" || name == "baked" || name == "realtime" || name == "ssgi")
+		return std::string{name};
+	return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+		fmt::format("gi_producer must be \"auto\", \"baked\", \"realtime\" or \"ssgi\", got \"{}\"",
+			name)});
+}
+
+std::expected<std::string, Error> parseDiProducer(std::string_view name) {
+	if (name == "auto" || name == "raster" || name == "restir")
+		return std::string{name};
+	return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+		fmt::format("di_producer must be \"auto\", \"raster\" or \"restir\", got \"{}\"", name)});
+}
+
+void refreshRuntimeDerivedFields(RuntimeConfig& cfg) { deriveVelocityField(cfg); }
+
 /**
  * D 批收尾：`velocity.object_motion` 未显式配置时的唯一派生点（先例 = deriveVelocityField 的
  * aa 蕴含形态，但这里配置显式值赢）。

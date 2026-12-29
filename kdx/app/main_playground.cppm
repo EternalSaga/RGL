@@ -169,6 +169,30 @@ RpcOutcome rpcHandleCamera(entt::registry& registry, uint32_t frameNow,
 	return rpcOk(std::move(out));
 }
 
+/**
+ * 回显当前 playground profile 的生效字段（含可选覆盖；抽函数守 resolve 的认知复杂度）。
+ * @param profileName 选中的 profile 名
+ * @param profile 解析后的 profile 值
+ */
+void logPlaygroundProfile(std::string_view profileName, const PlaygroundProfile& profile) {
+	auto* logger = KDXLogger::getInstance();
+	if (!logger)
+		return;
+	std::string extras;
+	if (profile.rtgiDi)
+		extras += fmt::format(", rtgi_di={}", *profile.rtgiDi ? "true" : "false");
+	if (profile.diProducer)
+		extras += fmt::format(", di_producer={}", *profile.diProducer);
+	if (profile.giProducer)
+		extras += fmt::format(", gi_producer={}", *profile.giProducer);
+	if (profile.aoProducer)
+		extras += fmt::format(", ao_producer={}", *profile.aoProducer);
+	if (profile.pointShadows)
+		extras += fmt::format(", point_shadows={}", *profile.pointShadows);
+	logger->info("playground profile: {} (scene_profile={}, anchor={}{})", profileName,
+		profile.sceneProfile, profile.anchor ? "true" : "false", extras);
+}
+
 }  // namespace
 
 /**
@@ -188,16 +212,12 @@ export std::expected<StartupProfileSelection, Error> resolvePlaygroundProfile(
 			fmt::format("playground config ({}): key 'profile' = '{}' does not name a profile in "
 				"'profiles'", configPath, config->profile)});
 	const PlaygroundProfile& profile = it->second;
-	if (auto* logger = KDXLogger::getInstance()) {
-		std::string rtgi;
-		if (profile.rtgiDi)
-			rtgi = fmt::format(", rtgi_di={}", *profile.rtgiDi ? "true" : "false");
-		logger->info("playground profile: {} (scene_profile={}, anchor={}{})",
-			config->profile, profile.sceneProfile, profile.anchor ? "true" : "false", rtgi);
-	}
+	logPlaygroundProfile(config->profile, profile);
 	return StartupProfileSelection{.profileName = config->profile,
 		.sceneProfile = profile.sceneProfile, .anchor = profile.anchor,
-		.rtgiDi = profile.rtgiDi};
+		.rtgiDi = profile.rtgiDi, .diProducer = profile.diProducer,
+		.giProducer = profile.giProducer, .aoProducer = profile.aoProducer,
+		.pointShadows = profile.pointShadows};
 }
 
 /**

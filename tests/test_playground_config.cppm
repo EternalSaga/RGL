@@ -26,7 +26,9 @@ module;
  * M8 删 `loadPlaygroundConfig` 的路径前缀或语法/读失败折叠 →「文件读取失败带路径」红；
  * M9 删 `anchor` 的子表白名单/类型检查 →「anchor 类型错拒绝」/「新 schema 未知键拒绝」红；
  * M10 删 `rtgi_di` 的子表白名单/类型检查 →「rtgi_di 类型错拒绝」/「未知键拒绝」红；
- * M11 把 `anchor`/`rtgi_di` 解析成固定值（忽略配置）→「新字段逐字段」/「真实配置」红。
+ * M11 把 `anchor`/`rtgi_di` 解析成固定值（忽略配置）→「新字段逐字段」/「真实配置」红；
+ * M12 删四个选路覆盖字段的子表白名单/类型/非空检查 →「选路覆盖字段逐字段」
+ *    「选路覆盖字段类型错拒绝」红（枚举合法值由启动期单源解析器守，不在此模块重复清单）。
  */
 export module test_playground_config;
 
@@ -167,6 +169,13 @@ return {
         anchor_ext = { scene_profile = "bistro_exterior_wetground", anchor = true },
         anchor_int = { scene_profile = "bistro_interior", anchor = true, rtgi_di = true },
         off = { scene_profile = "x", anchor = false, rtgi_di = false },
+        raster = {
+            scene_profile = "bistro_interior",
+            di_producer = "raster",
+            gi_producer = "ssgi",
+            ao_producer = "gtao",
+            point_shadows = "evssm",
+        },
     },
 }
 )");
@@ -186,7 +195,35 @@ return {
 	CHECK_FALSE(off.anchor);
 	REQUIRE(off.rtgiDi.has_value());
 	CHECK(*off.rtgiDi == false);
+	CHECK_FALSE(off.diProducer.has_value());
+	CHECK_FALSE(off.giProducer.has_value());
+	CHECK_FALSE(off.aoProducer.has_value());
+	CHECK_FALSE(off.pointShadows.has_value());
+	const auto& raster = result->profiles.at("raster");
+	REQUIRE(raster.diProducer.has_value());
+	REQUIRE(raster.giProducer.has_value());
+	REQUIRE(raster.aoProducer.has_value());
+	REQUIRE(raster.pointShadows.has_value());
+	CHECK(*raster.diProducer == "raster");
+	CHECK(*raster.giProducer == "ssgi");
+	CHECK(*raster.aoProducer == "gtao");
+	CHECK(*raster.pointShadows == "evssm");
 	CHECK(result->selectedProfile().sceneProfile == "bistro_interior");
+}
+
+TEST_CASE("playground_config：选路覆盖字段类型错与空串拒绝") {
+	expectConfigError(parseSource(R"(
+return { profile = "default", profiles = { default = { scene_profile = "a", di_producer = 1 } } }
+)"), {"profiles.default", "di_producer", "string", "number"});
+	expectConfigError(parseSource(R"(
+return { profile = "default", profiles = { default = { scene_profile = "a", gi_producer = "" } } }
+)"), {"profiles.default", "gi_producer", "non-empty"});
+	expectConfigError(parseSource(R"(
+return { profile = "default", profiles = { default = { scene_profile = "a", ao_producer = true } } }
+)"), {"profiles.default", "ao_producer", "string", "boolean"});
+	expectConfigError(parseSource(R"(
+return { profile = "default", profiles = { default = { scene_profile = "a", point_shadows = 3 } } }
+)"), {"profiles.default", "point_shadows", "string", "number"});
 }
 
 TEST_CASE("playground_config：anchor / rtgi_di 类型错拒绝（点名键与类型）") {
@@ -215,11 +252,11 @@ return { profile = "default",
 )"), {"profiles.default", "unknown key", "hot_reload"});
 }
 
-TEST_CASE("playground_config：仓库 configs/playground.lua 真实解析三个 profile（出厂数据锚）") {
+TEST_CASE("playground_config：仓库 configs/playground.lua 真实解析五个 profile（出厂数据锚）") {
 	auto loaded = loadPlaygroundConfig(repoConfigPath("playground.lua"));
 	REQUIRE(loaded.has_value());
 	CHECK(loaded->profile == "default");
-	REQUIRE(loaded->profiles.size() == 3u);
+	REQUIRE(loaded->profiles.size() == 5u);
 	const auto& def = loaded->profiles.at("default");
 	CHECK(def.sceneProfile == "bistro_exterior");
 	CHECK_FALSE(def.anchor);
@@ -233,6 +270,21 @@ TEST_CASE("playground_config：仓库 configs/playground.lua 真实解析三个 
 	CHECK(intr.anchor);
 	REQUIRE(intr.rtgiDi.has_value());
 	CHECK(*intr.rtgiDi == true);
+	for (const auto& [profileName, scene] : {
+			std::pair{"raster_ext", "bistro_exterior_wetground"},
+			std::pair{"raster_int", "bistro_interior"}}) {
+		const auto& p = loaded->profiles.at(profileName);
+		CHECK(p.sceneProfile == scene);
+		CHECK(p.anchor);
+		REQUIRE(p.diProducer.has_value());
+		REQUIRE(p.giProducer.has_value());
+		REQUIRE(p.aoProducer.has_value());
+		REQUIRE(p.pointShadows.has_value());
+		CHECK(*p.diProducer == "raster");
+		CHECK(*p.giProducer == "ssgi");
+		CHECK(*p.aoProducer == "gtao");
+		CHECK(*p.pointShadows == "evssm");
+	}
 }
 
 TEST_CASE("playground_config：引用不存在的 profile 拒绝（点名两处）") {

@@ -50,12 +50,16 @@ smoke *ARGS="":
 shot *ARGS="":
     @python tools/smoke.py shot {{ ARGS }}
 
-# 画面双基线（基线一 外景 GI imgqa wetground 机位 / 基线二 室内 DI）：定义与锚 → docs/画面基线.md
+# 画面基线（外景 GI / 室内 DI / 外景纯光栅 / 室内纯光栅）：定义与锚 → docs/画面基线.md
 baseline-ext:
     @python tools/smoke.py shot --name baseline1_ext_gi --start-frame 64 --set 'playground:profile="anchor_ext"'
 baseline-int:
     @python tools/smoke.py shot --name baseline2_int_di --start-frame 64 --set 'playground:profile="anchor_int"'
-baseline: baseline-ext baseline-int
+baseline-raster-ext:
+    @python tools/smoke.py shot --name baseline3_raster_ext --start-frame 64 --set 'playground:profile="raster_ext"'
+baseline-raster-int:
+    @python tools/smoke.py shot --name baseline4_raster_int --start-frame 64 --set 'playground:profile="raster_int"'
+baseline: baseline-ext baseline-int baseline-raster-ext baseline-raster-int
 
 # 口径 → tools/regress.py docstring；逐位哈希只作旁证；时域档必须 --start-frame
 # 截图回归：判定 = SSIM ≥ 标定档（子命令 selftest/floor/ab/burst/raw）

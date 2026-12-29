@@ -13,6 +13,8 @@
   * 基线二 = playground `anchor_int` profile（bistro 室内 DI，场景档 `bistro_interior` +
     profile 的 `rtgi_di=true`）——真实自发光灯具 + 窗外天光 + ReSTIR DI，覆盖外景几乎
     没有的直接光路径（2026-12-27 起已移除全部合成点光）；
+  * 基线三/四 = 纯光栅低档 `raster_ext` / `raster_int`（`di.raster` + `SSGI` + `GTAO` +
+    `point_shadows=evssm`；无逐帧 RT pass，静态点光走启动期烘焙图集）；
   * 另跑 proc_scene（RT pipeline / GT 最小 harness）：显式关回 legacy 尾，验烘焙 + GT 产物。
 本脚本需要真设备、起引擎（~20s），**不进 pre-push**；它本身是 `just gates` 的第五步。
 """
@@ -78,6 +80,56 @@ INT_CHECKS = GI_CHAIN_CHECKS + (
     (r"rtgi: di final",
      "🔴 基线二 ReSTIR DI final 没进图"),
 )
+# 纯光栅低档基线（raster_ext / raster_int）：图里必须是 di.raster + SSGI + GTAO + EVSSM 点光
+# 阴影，且不得出现 ReSTIR GI/DI 或 RTAO 的逐帧 RT pass。
+RASTER_BASE_CHECKS = (
+    (r"Device rtgi gate: .* -> enabled=true",
+     "🔴 设备没启用 RT（RT 仍是引擎硬前置，纯光栅只省逐帧 RT 成本）"),
+    (r"graph feature: di -> di\.raster",
+     "🔴 纯光栅基线没走 di.raster（di_producer 覆盖没生效？）"),
+    (r"graph feature: gi -> gi\.ssgi",
+     "🔴 纯光栅基线没走 gi.ssgi（gi_producer 覆盖没生效？）"),
+    (r"graph feature: ao -> ao\.gtao",
+     "🔴 纯光栅基线没走 ao.gtao（ao_producer 覆盖没生效？）"),
+    (r"graph feature: point_shadows -> point_shadows\.evssm",
+     "🔴 纯光栅基线没走 point_shadows.evssm（point_shadows 覆盖没生效？）"),
+    (r"pipeline entry: gtao_upsample",
+     "🔴 纯光栅基线 GTAO 上采样条目没烘（ao.gtao 没真正接线）"),
+    (r"ssgi: trace shader ready",
+     "🔴 纯光栅基线 SSGI trace 没装配"),
+    (r"di_tile_cull: shader ready",
+     "🔴 纯光栅基线 di_tile_cull 没装配（di.raster 的 Tiled 剔除缺席）"),
+    (r"HiZBuilder:",
+     "🔴 纯光栅基线共享 Hi-Z 没装配（GTAO/SSGI/di_tile_cull 的共同前置）"),
+    (r"\A(?=[\s\S]+)(?![\s\S]*rtgi restir: init)",
+     "🔴 纯光栅基线不该出现 ReSTIR GI 生产段"),
+    (r"\A(?=[\s\S]+)(?![\s\S]*rtgi: di initial)",
+     "🔴 纯光栅基线不该出现 ReSTIR DI"),
+    (r"\A(?=[\s\S]+)(?![\s\S]*pipeline entry: rtao)",
+     "🔴 纯光栅基线不该出现 RTAO"),
+)
+RASTER_EXT_CHECKS = RASTER_BASE_CHECKS + (
+    (r"playground profile: raster_ext",
+     "🔴 基线三没从 playground raster_ext profile 启动"),
+    (r"scene profile: bistro_exterior_wetground 生效",
+     "🔴 基线三没装进 bistro_exterior_wetground 场景档"),
+    (r"PointEvssmShadow:",
+     "🔴 基线三 EVSSM 点光阴影没构造（point_shadows=evssm 覆盖没生效）"),
+    (r"pipeline entry: point_shadow",
+     "🔴 基线三 point_shadow 条目没烘"),
+)
+RASTER_INT_CHECKS = RASTER_BASE_CHECKS + (
+    (r"playground profile: raster_int",
+     "🔴 基线四没从 playground raster_int profile 启动"),
+    (r"scene profile: bistro_interior 生效",
+     "🔴 基线四没装进 bistro_interior 场景档"),
+    (r"static_point_shadow: (baked 17 lights|cache hit \(17 lights)",
+     "🔴 基线四静态点光图集没 bake/缓存命中（17 盏灯应全部覆盖，或缓存行口径变了）"),
+    (r"PointEvssmShadow:",
+     "🔴 基线四 EVSSM 点光阴影没构造（point_shadows=evssm 覆盖没生效）"),
+    (r"pipeline entry: point_shadow",
+     "🔴 基线四 point_shadow 条目没烘"),
+)
 PROC_CHECKS = (
     (r"Device rt_pipeline gate: .* -> enabled=true",
      "🔴 proc 冒烟没启用 RT pipeline"),
@@ -106,7 +158,7 @@ BASELINES = (
         image_name="baseline1_ext_gi",
         sets=('playground:profile="anchor_ext"',),
         checks=EXT_CHECKS,
-        expected_anchor="18fd598e9325d726",
+        expected_anchor="344503ad5834c2e3",
     ),
     Baseline(
         key="baseline2_int_di",
@@ -114,7 +166,23 @@ BASELINES = (
         image_name="baseline2_int_di",
         sets=('playground:profile="anchor_int"',),
         checks=INT_CHECKS,
-        expected_anchor="46e8f3db45c13a9c",
+        expected_anchor="86aa4bf0031d69fb",
+    ),
+    Baseline(
+        key="baseline3_raster_ext",
+        label="基线三：bistro 外景纯光栅（playground raster_ext profile；di.raster+SSGI+GTAO+EVSSM）",
+        image_name="baseline3_raster_ext",
+        sets=('playground:profile="raster_ext"',),
+        checks=RASTER_EXT_CHECKS,
+        expected_anchor="4595e83e3df790d4",
+    ),
+    Baseline(
+        key="baseline4_raster_int",
+        label="基线四：bistro 室内纯光栅（playground raster_int profile；di.raster+SSGI+GTAO+EVSSM）",
+        image_name="baseline4_raster_int",
+        sets=('playground:profile="raster_int"',),
+        checks=RASTER_INT_CHECKS,
+        expected_anchor="dcd901f884cf738e",
     ),
 )
 
@@ -137,6 +205,30 @@ SELFTEST_SAMPLES = {
     r"rtgi: di temporal": "rtgi: di temporal full-res 1280x720",
     r"rtgi: di spatial": "rtgi: di spatial full-res 1280x720",
     r"rtgi: di final": "rtgi: di final full-res 1280x720",
+    r"graph feature: di -> di\.raster": "graph feature: di -> di.raster（graph，resolved）",
+    r"graph feature: gi -> gi\.ssgi": "graph feature: gi -> gi.ssgi（graph，resolved）",
+    r"graph feature: ao -> ao\.gtao": "graph feature: ao -> ao.gtao（graph，resolved）",
+    r"graph feature: point_shadows -> point_shadows\.evssm":
+        "graph feature: point_shadows -> point_shadows.evssm（graph，resolved）",
+    r"pipeline entry: gtao_upsample": "pipeline entry: gtao_upsample（GTAO 联合双边上采样）",
+    r"ssgi: trace shader ready": "ssgi: trace shader ready（scene_hdr slot 1）",
+    r"di_tile_cull: shader ready": "di_tile_cull: shader ready（hi_z slot 1 / di_tile_lights slot 2）",
+    r"HiZBuilder:": "HiZBuilder: 1280x720 rg32_sfloat x8 mip",
+    r"\A(?=[\s\S]+)(?![\s\S]*rtgi restir: init)": "ok",
+    r"\A(?=[\s\S]+)(?![\s\S]*rtgi: di initial)": "ok",
+    r"\A(?=[\s\S]+)(?![\s\S]*pipeline entry: rtao)": "ok",
+    r"playground profile: raster_ext":
+        "playground profile: raster_ext (scene_profile=bistro_exterior_wetground, anchor=true)",
+    r"playground profile: raster_int":
+        "playground profile: raster_int (scene_profile=bistro_interior, anchor=true)",
+    r"scene profile: bistro_exterior_wetground 生效":
+        "scene profile: bistro_exterior_wetground 生效（entities=1 pointLights=0 spin=false camera=yes）",
+    r"PointEvssmShadow:":
+        "PointEvssmShadow: 1280x1280 D32 图集 + 1280x1280 RGBA16F x8 mip",
+    r"pipeline entry: point_shadow":
+        "pipeline entry: point_shadow（前向点光阴影；spec point_shadow_policy = 策略变体）",
+    r"static_point_shadow: (baked 17 lights|cache hit \(17 lights)":
+        "static_point_shadow: cache hit (17 lights, 256x256, 0.52 ms)",
     r"Device rt_pipeline gate: .* -> enabled=true":
         "Device rt_pipeline gate: ray tracing=1 -> enabled=true",
     r"MASK 拒绝 0）": "MASK 拒绝 0）",
@@ -214,7 +306,8 @@ def capture_baseline(baseline: Baseline) -> bool:
 
 
 def selftest() -> int:
-    all_checks = (*GI_CHAIN_CHECKS, *EXT_CHECKS, *INT_CHECKS, *PROC_CHECKS)
+    all_checks = (*GI_CHAIN_CHECKS, *EXT_CHECKS, *INT_CHECKS, *RASTER_EXT_CHECKS,
+                  *RASTER_INT_CHECKS, *PROC_CHECKS)
     missing = [p for p, _ in all_checks if p not in SELFTEST_SAMPLES]
     if missing:
         print("🔴 selftest：以下判据模式没有阳性样本：" + ", ".join(missing))
@@ -275,7 +368,7 @@ def main(argv: list[str]) -> int:
         print("🔴 GT 总传输产物不在场（rtgi.reference 没真跑）")
         return 1
 
-    print("[rtgi-gate-on] 双画面基线 + GT 全链路全绿（外景 GI / 室内 DI / 实时烘焙）")
+    print("[rtgi-gate-on] 四画面基线 + GT 全链路全绿（外景 GI / 室内 DI / 外景纯光栅 / 室内纯光栅 / 实时烘焙）")
     return 0
 
 

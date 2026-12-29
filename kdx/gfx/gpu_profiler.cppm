@@ -125,9 +125,11 @@ export class GpuProfiler {
 	/** 查询下标/栈标记无效值（未闭合、容量丢弃；区域下标恒 < kMaxRegions 不混淆）。 */
 	static constexpr uint32_t kInvalid = ~uint32_t{0};
 
-	/** 单区域记录（begin/end 查询下标对；endQuery 未闭合 = 读回时丢弃计数）。 */
+	/** 单区域记录（begin/end 查询下标对；endQuery 未闭合 = 读回时丢弃计数）。
+	 * name 自有拷贝：渲染图重编译会销毁旧 RgPassPlan.name，而区域要滞留到槽复用完
+	 * 才读回并推入 profiler，不能留下指向旧图的 string_view。 */
 	struct Region {
-		std::string_view name;
+		std::string name;
 		uint32_t beginQuery = kInvalid;
 		uint32_t endQuery = kInvalid;
 		uint32_t depth = 0;

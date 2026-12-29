@@ -17,9 +17,12 @@ namespace Knodax {
 export enum class ZoneKind { cpu, gpu, present };
 
 /**
- * 单条 zone 记录（值快照）。name/file 为静态字符串或生命周期 ≥ dump 的 string_view
- * （字面量 / FrameSystem.name / RgPassPlan.name 均满足）；时间单位 ns（steady_clock 域，
- * 与 9.2 VK_EXT_calibrated_timestamps 的 CLOCK_MONOTONIC 校准目标同源 → CPU/GPU 同轴）。
+ * 单条 zone 记录（值快照）。name/file **由本结构自有**（std::string）：调用点只传
+ * string_view（字面量 / FrameSystem.name / RgPassPlan.name），入槽时拷贝一份。
+ * 不能存 string_view：动态重编译渲染图会销毁旧的 RgPassPlan.name，而环形窗口里的
+ * 历史帧与 GPU 读回（滞后 2 帧）仍持有旧名 ⟹ dump 写出悬空指针字节（JSON 非 UTF-8）。
+ * 时间单位 ns（steady_clock 域，与 9.2 VK_EXT_calibrated_timestamps 的 CLOCK_MONOTONIC
+ * 校准目标同源 → CPU/GPU 同轴）。
  */
 export struct ZoneRecord {
 	uint64_t startNs = 0;   // 起点（steady_clock since epoch，ns）
@@ -28,8 +31,8 @@ export struct ZoneRecord {
 	uint32_t depth = 0;     // 同线程嵌套深度（0 = 帧顶层相位）
 	uint32_t line = 0;      // 调用点行号
 	ZoneKind kind = ZoneKind::cpu;
-	std::string_view name;  // label 或 source_location::function_name()
-	std::string_view file;  // 调用点文件路径
+	std::string name;       // label 或 source_location::function_name()（自有拷贝）
+	std::string file;       // 调用点文件路径（自有拷贝）
 };
 
 /**
@@ -90,7 +93,7 @@ export uint64_t profilerCurrentFrame();
  * 外部记录回填（同线程；9.2 GPU 读回 / 9.3 present 消费）：按 rec.frame 落环形槽。
  * 槽已被挤出 = 计 orphan drops（GPU 归并滞后 2 帧 → 需 diagnostics.profiler ≥ 3，
  * 构造期告警）；window = 0 / 未开帧 = 静默 no-op。
- * @param rec 完整记录（kind 决定 trace 分轨；name/file 须活到 dump）
+ * @param rec 完整记录（kind 决定 trace 分轨；name/file 入槽时拷贝为自有字符串）
  */
 export void profilerPushRecord(const ZoneRecord& rec);
 
@@ -104,7 +107,7 @@ export struct CounterRecord {
 	uint64_t frame = 0;      // 归属逻辑帧号（profilerCurrentFrame() 采样时刻取值）
 	uint64_t tsNs = 0;       // 采样时刻（steady_clock ns；trace 时间轴定位）
 	uint64_t value = 0;      // 计数值（单位由 name 定：ns 或累计次数）
-	std::string_view name;   // 计数器名（须静态字面量等 ≥ dump 生命周期）
+	std::string name;        // 计数器名（自有拷贝；入槽后不依赖调用方字符串生命周期）
 };
 
 /**
@@ -195,7 +198,7 @@ FrameCounters g_frame;
 /** 每次 mesh draw 的命令数（pushDataEXT + bindShadersEXT + drawMeshTasksEXT；
  *  MDI 调用同值 = drawMeshTasksIndirectEXT 只替换那条 draw，见 profilerAddMdi）。 */
 constexpr uint64_t kCommandsPerDraw = 3;
-/** counter 名（静态字面量 = CounterRecord.name 生命周期要求）。 */
+/** counter 名（入槽时复制进 CounterRecord.name 的自有字符串）。 */
 constexpr std::string_view kCounterDraws = "draw.count";
 /** @see kCounterDraws */
 constexpr std::string_view kCounterCommands = "vkcmd.count";
@@ -251,16 +254,16 @@ void profilerFlushFrameCounters() {
 	const uint64_t ts = steadyNowNs();
 	const FrameCounters c = g_frame;
 	g_frame = {};  // 🔴 整体清零 = 新增计数器不需要在这里补行（漏清零的形态结构上不存在）
-	profilerPushCounter(
-		CounterRecord{.frame = frame, .tsNs = ts, .value = c.draws, .name = kCounterDraws});
-	profilerPushCounter(
-		CounterRecord{.frame = frame, .tsNs = ts, .value = c.commands, .name = kCounterCommands});
-	profilerPushCounter(CounterRecord{
-		.frame = frame, .tsNs = ts, .value = c.mdiCalls, .name = kCounterMdiCalls});
-	profilerPushCounter(
-		CounterRecord{.frame = frame, .tsNs = ts, .value = c.mdiRows, .name = kCounterMdiRows});
-	profilerPushCounter(
-		CounterRecord{.frame = frame, .tsNs = ts, .value = c.mdiTasks, .name = kCounterMdiTasks});
+	profilerPushCounter(CounterRecord{.frame = frame,
+		.tsNs = ts, .value = c.draws, .name = std::string{kCounterDraws}});
+	profilerPushCounter(CounterRecord{.frame = frame,
+		.tsNs = ts, .value = c.commands, .name = std::string{kCounterCommands}});
+	profilerPushCounter(CounterRecord{.frame = frame,
+		.tsNs = ts, .value = c.mdiCalls, .name = std::string{kCounterMdiCalls}});
+	profilerPushCounter(CounterRecord{.frame = frame,
+		.tsNs = ts, .value = c.mdiRows, .name = std::string{kCounterMdiRows}});
+	profilerPushCounter(CounterRecord{.frame = frame,
+		.tsNs = ts, .value = c.mdiTasks, .name = std::string{kCounterMdiTasks}});
 }
 
 /**

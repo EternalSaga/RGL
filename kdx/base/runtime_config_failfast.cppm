@@ -100,14 +100,10 @@ namespace Knodax {
 	std::optional<std::string> raw = root["ao_producer"].asString();
 	if (!raw)
 		return std::nullopt;
-	if (*raw == "ray")
-		cfg.aoProducer = "ray";
-	else if (*raw == "gtao")
-		cfg.aoProducer = "gtao";
-	else
-		return fmt::format(
-			"runtime config ({}): ao_producer must be \"ray\" or \"gtao\", got \"{}\"",
-			path, *raw);
+	auto parsed = parseAoProducer(*raw);
+	if (!parsed)
+		return fmt::format("runtime config ({}): {}", path, parsed.error().message);
+	cfg.aoProducer = *parsed;
 	return std::nullopt;
 }
 
@@ -128,19 +124,10 @@ namespace Knodax {
 	std::optional<std::string> raw = root["gi_producer"].asString();
 	if (!raw)
 		return std::nullopt;
-	if (*raw == "auto")
-		cfg.giProducer = "auto";
-	else if (*raw == "baked")
-		cfg.giProducer = "baked";
-	else if (*raw == "realtime")
-		cfg.giProducer = "realtime";
-	else if (*raw == "ssgi")
-		cfg.giProducer = "ssgi";
-	else
-		return fmt::format(
-			"runtime config ({}): gi_producer must be \"auto\", \"baked\", \"realtime\" or "
-			"\"ssgi\", got \"{}\"",
-			path, *raw);
+	auto parsed = parseGiProducer(*raw);
+	if (!parsed)
+		return fmt::format("runtime config ({}): {}", path, parsed.error().message);
+	cfg.giProducer = *parsed;
 	return std::nullopt;
 }
 
@@ -162,16 +149,10 @@ namespace Knodax {
 	std::optional<std::string> raw = root["di_producer"].asString();
 	if (!raw)
 		return std::nullopt;
-	if (*raw == "auto")
-		cfg.diProducer = "auto";
-	else if (*raw == "raster")
-		cfg.diProducer = "raster";
-	else if (*raw == "restir")
-		cfg.diProducer = "restir";
-	else
-		return fmt::format(
-			"runtime config ({}): di_producer must be \"auto\", \"raster\" or \"restir\", got \"{}\"",
-			path, *raw);
+	auto parsed = parseDiProducer(*raw);
+	if (!parsed)
+		return fmt::format("runtime config ({}): {}", path, parsed.error().message);
+	cfg.diProducer = *parsed;
 	return std::nullopt;
 }
 

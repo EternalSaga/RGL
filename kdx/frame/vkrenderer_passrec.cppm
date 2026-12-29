@@ -584,9 +584,9 @@ void Renderer::recordPassLoop(vk::raii::CommandBuffer& cmd,
 	// P3b：本帧图内存屏障读数清零（紧接本函数之后的 offGraphEndFrame 消费它）。
 	graphMemoryBarrierEmissions = 0;
 	// 批 9.5：CPU 侧逐 pass zone（GPU 侧 9.2 早有同名时间戳，CPU 侧此前整块无计时）。
-	// label 直接复用 pass.name（RgPassPlan.name 是 std::string，活在编译图里 ≥ dump，满足
-	// ZoneRecord.name 生命周期要求）→ 热循环零分配零字符串构造，profiler 关时只多一次分支。
-	// stats JSON 里按 kind=cpu / kind=gpu 区分同名两侧（Perfetto 也天然分轨）。
+	// label 传 pass.name 的 string_view，ZoneRecord 入槽时自有拷贝（图形重编译销毁旧
+	// pass.name 也不会悬空）；profiler 关时只多一次分支。stats JSON 里按 kind=cpu /
+	// kind=gpu 区分同名两侧（Perfetto 也天然分轨）。
 	for (uint32_t passIndex = 0; passIndex < static_cast<uint32_t>(renderGraph.passes.size());
 			++passIndex) {
 		const auto& pass = renderGraph.passes[passIndex];

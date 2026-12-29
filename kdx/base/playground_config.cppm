@@ -14,13 +14,20 @@ module;
  *
  * - 根只允许两个键：`profile`（必填、非空字符串）与 `profiles`（必填、非空表）；
  * - `profiles` 的每个键必须是非空字符串，子表白名单 = `scene_profile`（必填、非空字符串）、
- *   `anchor`（可选 bool，缺省 false）、`rtgi_di`（可选 bool，缺省“不覆盖”）；
- * - 未知键、非字符串键、类型错、空名字、空 `profiles`、`profile` 指向不存在的档位一律拒绝。
+ *   `anchor`（可选 bool，缺省 false）、`rtgi_di`（可选 bool，缺省“不覆盖”）、
+ *   `di_producer` / `gi_producer` / `ao_producer` / `point_shadows`（可选非空字符串，缺省
+ *   “不覆盖”；本模块只判类型/非空，枚举合法值由启动期主路径调用 runtime_config::
+ *   parseDiProducer/parseGiProducer/parseAoProducer 与 shadow_config::parsePointShadowMode
+ *   单一来源校验并 fail-fast，不在这里抄第二份合法值清单）；
+ * - 未知键、非字符串键、类型错、空名字、空串、空 `profiles`、`profile` 指向不存在的
+ *   档位一律拒绝；枚举合法值由启动期单源解析器拒绝（不在本模块判）。
  *
  * `anchor` = 锚点 profile 标记（结构性关闭交互输入与热重载，见 main:playground /
  * main:startup / main:subsystems）；`rtgi_di` = 可选 runtime.rtgiDi 覆盖（今天仅
- * anchor_int 需要，启动流把它真正写进 RuntimeConfig，不是假字段）。固定采集帧由门禁命令
- * `--start-frame 64` 保证，固定场景/机位由 `scene_profile` 决定，因此这里不登记假字段。
+ * anchor_int 需要，启动流把它真正写进 RuntimeConfig，不是假字段）。四个 producer/阴影
+ * 键是纯光栅 profile 的显式覆盖（逐字段写入 RuntimeConfig/ShadowConfig，不新建全局 tier
+ * 预设）。固定采集帧由门禁命令 `--start-frame 64` 保证，固定场景/机位由 `scene_profile`
+ * 决定，因此这里不登记假字段。
  */
 export module playground_config;
 import kdxfmt;
@@ -36,6 +43,10 @@ export struct PlaygroundProfile {
 	std::string sceneProfile;  ///< 要装的场景档名（scenes/<name>.lua；非空）
 	bool anchor = false;  ///< 锚点 profile：结构性关闭交互输入与 shader 热重载
 	std::optional<bool> rtgiDi;  ///< 可选 runtime.rtgiDi 覆盖（nullopt = 不覆盖）
+	std::optional<std::string> diProducer;  ///< 可选 runtime.diProducer 覆盖
+	std::optional<std::string> giProducer;  ///< 可选 runtime.giProducer 覆盖
+	std::optional<std::string> aoProducer;  ///< 可选 runtime.aoProducer 覆盖
+	std::optional<std::string> pointShadows;  ///< 可选 shadow.pointShadows 覆盖（原串，启动期单源校验）
 };
 
 /** `playground.lua` 的解析产物（全部字段来自配置，无隐藏默认回落）。 */
@@ -142,7 +153,30 @@ namespace {
 	return std::optional<bool>{*parsed};
 }
 
-/** 解析单个 `profiles.<name>` 条目（子表白名单：scene_profile / anchor / rtgi_di）。 */
+/**
+ * 读可选非空字符串键：缺键 = nullopt；存在但非字符串 = 点名类型；空串 = 点名非空。
+ * 枚举合法值不在这里判（避免与 runtime_config/shadow_config 单源解析器出现第二份清单），
+ * 由启动期调用方经各自解析器 fail-fast。
+ * @param table 所在表 @param key 键名 @param where 表位置
+ * @return 字符串（缺键 nullopt）；失败 = ConfigLoadFailed
+ */
+[[nodiscard]] std::expected<std::optional<std::string>, Error> optionalNonEmptyString(
+	const LuaTable& table, std::string_view key, std::string_view where) {
+	const LuaValue value = table[key];
+	if (!value.valid())
+		return std::optional<std::string>{};
+	const auto text = value.asString();
+	if (!text)
+		return bad(fmt::format("playground config: {}: key '{}' must be a string, got {}", where,
+			key, luaTypeName(value.get_type())));
+	if (text->empty())
+		return bad(fmt::format("playground config: {}: key '{}' must be a non-empty string",
+			where, key));
+	return std::optional<std::string>{*text};
+}
+
+/** 解析单个 `profiles.<name>` 条目（子表白名单：scene_profile / anchor / rtgi_di +
+ *  di_producer / gi_producer / ao_producer / point_shadows）。 */
 [[nodiscard]] std::expected<PlaygroundProfile, Error> parseProfileEntry(std::string_view name,
 	const LuaValue& value) {
 	const LuaTable entry = asTable(value);
@@ -150,7 +184,8 @@ namespace {
 		return bad(fmt::format("playground config: profiles.{} must be a table, got {}", name,
 			luaTypeName(value.get_type())));
 	const std::string where = fmt::format("profiles.{}", name);
-	constexpr std::string_view kProfileKeys[]{"scene_profile", "anchor", "rtgi_di"};
+	constexpr std::string_view kProfileKeys[]{"scene_profile", "anchor", "rtgi_di",
+		"di_producer", "gi_producer", "ao_producer", "point_shadows"};
 	if (auto error = lintKeys(entry, kProfileKeys, where))
 		return std::unexpected(std::move(*error));
 	auto sceneProfile = requiredString(entry, "scene_profile", where);
@@ -162,12 +197,27 @@ namespace {
 	auto rtgiDi = optionalBool(entry, "rtgi_di", where);
 	if (!rtgiDi)
 		return std::unexpected(std::move(rtgiDi.error()));
+	auto diProducer = optionalNonEmptyString(entry, "di_producer", where);
+	if (!diProducer)
+		return std::unexpected(std::move(diProducer.error()));
+	auto giProducer = optionalNonEmptyString(entry, "gi_producer", where);
+	if (!giProducer)
+		return std::unexpected(std::move(giProducer.error()));
+	auto aoProducer = optionalNonEmptyString(entry, "ao_producer", where);
+	if (!aoProducer)
+		return std::unexpected(std::move(aoProducer.error()));
+	auto pointShadows = optionalNonEmptyString(entry, "point_shadows", where);
+	if (!pointShadows)
+		return std::unexpected(std::move(pointShadows.error()));
 	return PlaygroundProfile{.sceneProfile = std::move(*sceneProfile),
-		.anchor = anchor->value_or(false), .rtgiDi = *rtgiDi};
+		.anchor = anchor->value_or(false), .rtgiDi = *rtgiDi,
+		.diProducer = std::move(*diProducer), .giProducer = std::move(*giProducer),
+		.aoProducer = std::move(*aoProducer), .pointShadows = std::move(*pointShadows)};
 }
 
 /**
- * 解析 `profiles` 段：非空表，每键非空字符串 → 子表白名单（scene_profile/anchor/rtgi_di）。
+ * 解析 `profiles` 段：非空表，每键非空字符串 → 子表白名单（scene_profile/anchor/rtgi_di/
+ * di_producer/gi_producer/ao_producer/point_shadows）。
  * @param root 根表
  * @return 有序 map；失败 = ConfigLoadFailed 并点名 profile 名/键
  */

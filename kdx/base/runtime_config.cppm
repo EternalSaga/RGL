@@ -1822,6 +1822,26 @@ export std::optional<std::string_view> renamedRuntimeKey(std::string_view key);
 
 
 /**
+ * 生产/选路字符串的**唯一合法值解析入口**（runtime.lua 与 playground profile 覆盖共用；
+ * 不允许在调用点另抄一份合法值清单）：非法值返回 Error 并列出全部合法值。
+ * @param name 配置字符串
+ * @return 规范化值；非法 = ConfigLoadFailed
+ */
+export [[nodiscard]] std::expected<std::string, Error> parseAoProducer(std::string_view name);
+/** @see parseAoProducer */
+export [[nodiscard]] std::expected<std::string, Error> parseGiProducer(std::string_view name);
+/** @see parseAoProducer */
+export [[nodiscard]] std::expected<std::string, Error> parseDiProducer(std::string_view name);
+
+/**
+ * 重算纯派生字段（当前 = velocityField；依赖 aa / rtgi.denoise_shape / gi_producer）。
+ * loadRuntimeConfig 末尾已调一次；启动期 profile 在加载后覆盖 gi_producer 时必须再调一次，
+ * 否则 SSGI 的时域速度场不会自动拉起。
+ * @param cfg 已填充 RuntimeConfig（只写派生字段）
+ */
+export void refreshRuntimeDerivedFields(RuntimeConfig& cfg);
+
+/**
  * 从 Lua 加载运行配置。文件缺失 → 默认 + warn；脚本/类型错误 → unexpected。
  * 沙箱限制同 camera_config（禁用 dofile/loadfile/package/require）。
  * @param path 配置文件路径

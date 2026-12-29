@@ -1,6 +1,6 @@
 # 光栅直接光计划（统一直接光契约与 `di.raster` 路线）
 
-> **状态：阶段 0–3 已落地（2026-12-29）；剩阶段 4（全链路闭环验收 + 8060S 1080p 实测）。**
+> **状态：阶段 0–4 全部完成（2026-12-29）；8060S 1080p 纯光栅实测 12.03 ms（PASS ≤16.67 ms）。**
 > 本计划与 `docs/ssgi_gtao_plan.md`（Hi-Z + GTAO + SSGI）正交配套：
 > `ssgi_gtao_plan.md` 负责把 GI 与 AO 从逐帧 RT 迁出，本计划负责补齐**统一直接光契约**并新增
 > **`di.raster`（现代光栅直接光）**生产者，在保证静态/动态点光源分离与透明物件正确性的前提下，
@@ -142,18 +142,17 @@
 
 按依赖序，每刀独立可验收；与 `docs/ssgi_gtao_plan.md` 共享 Hi-Z 前置，其余部分可并行推进：
 
-### 已完成阶段（阶段 0–3，2026-12-29 落地）
+### 已完成阶段（阶段 0–4，2026-12-29 落地）
 
 0. **统一直接光契约与 `di` 语义槽（已完成）** — `GpuLight`/场景光源显式 `LightMobility::Static / Dynamic`；渲染图目录新增 `di` 单生产者槽（`di_producer = "raster" | "restir"` 互斥），收口前向灯数组、透明段、`MaterialLobes` 消费与 `restir_init` 定向光一致性；D1–D3 已承接。
 1. **Tiled 光源剔除 + 球形区域光模型（已完成）** — `di_tile_cull.comp.slang`（16×16 tile）与 `point_light_model.slang` 的 `radius > 0` 球形区域光（`radius == 0` 逐位退化）；`di_tile_cull` GPU 实测 5090 0.001 ms / B50 0.002 ms；D4、D5 已承接。
 2. **静态点光阴影图集载入烘焙与持久化缓存（已完成）** — `static_point_shadow_bake` 八面体图集（`bistro_inner` 17 灯 × 256×256，2176 KB）：冷烘 33.90 ms、热命中 0.54 ms（日志 `baked 17 lights … in 33.90 ms` / `cache hit (17 lights, 256x256, 0.54 ms)`）；缓存键含静态几何 + 静态灯列表 + 图集参数 + baker 版本，损坏/键变重烘并出声；D6 已承接。
 3. **动态点光阴影槽（逐面视锥剔除）+ Hi-Z 屏幕空间接触阴影（已完成）** — `render_list_point_shadow` 逐面视锥剔除 + 动态阴影预算，不透明面接共享 Hi-Z 接触阴影（定向光 + Top-2 点光），透明段走解析阴影图集；D7、D8 已承接。全低档（`di.raster + gi.ssgi + ao.gtao`，`point_shadows=off`）实测零逐帧 RT pass：`gpu.frame`（不挂 `--sync`）5090 1.081 ms / B50 11.714 ms（1000/gpu.frame ≈ 85.4 FPS），透明段仍是最大单项（5090 0.419 ms / B50 6.509 ms）。
-
-### 待实施阶段
-
-4. **全链路闭环验收（`di.raster` + Hi-Z + GTAO + SSGI）**
-   - 在 `bistro-inner`（室内多静态灯具 + 大量玻璃透射）与室外场景（定向太阳 + 动态点光）做画质/能量/性能对照；
-   - 判据：D9–D12（含 8060S 1080p 帧时间实测闭环）。
+4. **全链路闭环验收 + 8060S 1080p 实测（已完成，2026-12-29）**
+   - 新增 `configs/playground.lua` 的 `raster_ext` / `raster_int` profile（显式 `di_producer="raster"` / `gi_producer="ssgi"` / `ao_producer="gtao"` / `point_shadows="evssm"`；`playground_config` 支持这四个覆盖字段并在启动期逐字段应用、重算 `velocityField`）。
+   - 点光阴影口径：`di.raster` 下静态点光始终走启动期烘焙八面体图集（`bistro_interior` 17 灯全覆盖，运行期 0 ms；`point_shadows=off` 时也生效）；`point_shadows="evssm"` 只启用动态点光 EVSSM 槽（纯 `evssm` 档对不在图集的灯返回 1.0，不隐式触发 RT 射线）。
+   - **8060S（`strixhalo-gentoo`）1920×1080 headless 单实例**（`raster_int` profile，`--start-frame 300`，`diagnostics:profiler=60`，不挂 `--sync`）：`gpu.frame mean 12.028 ms / p95 12.888 / max 13.278`，帧墙钟 p50 `12.16 ms`（含启动首帧 outlier 的全窗 avg `22.73 ms`），CPU `drawFrame 12.095 ms / fenceWait 6.659 ms`；逐 pass GPU 均值 `transparent 3.485 / light 2.454 / ssgi_trace 1.754 / geometry 1.450 / point_shadow 0.841 / ssgi_apply 0.515` ms。低于 16.67 ms（60 FPS）目标；硬件采样（进程全程 0.2 s 粒度，含启动爬频）`pp_dpm_sclk` avg 1171 / max 1937 MHz，`power1_average` avg 55.3 / max 80.2 W。读数细账 → `docs/近期实测数据.md` §5。
+   - 验收旁证：`--sync` 冒烟 `errors=0 / hazard 0`；第 64 帧锚 `raster_ext = 4595e83e3df790d4` / `raster_int = dcd901f884cf738e`，同构建 `KDX_RTGI_CACHE=0` 冷跑两次逐字节一致；`just rtgi-gate-on` 纳入四条基线（纯光栅用负向判据确认无 ReSTIR GI/DI、无 RTAO）。
 
 ## 6. 验收判据
 
@@ -170,7 +169,7 @@
 | D9 | **无双计（DI + SSGI + 统一场）** | 静态灯具在 `di.raster` + SSGI 下总能量与参考解同量级（能量比有界），不与自发光 SH9 体场双计 |
 | D10 | **近场散射协作可观测** | `di.raster` 照亮的漫反射强受光面旁，开 SSGI 相对关 SSGI 产生可量化的正向色溢/近场间接增量 |
 | D11 | **确定性** | 同配置固定帧号两次独立进程同图，不吃墙钟 |
-| D12 | **跨机开发与 8060S 性能实测** | 在 `gentoo-9950x`（B50 / 5090）完成功能、单测、画质 A/B 与门禁开发验收；最终在 `strixhalo-gentoo`（8060S）`bistro-inner` 1920×1080 headless 单实例实测落盘（同步记录时钟/功耗），验证 `di.raster + Hi-Z + GTAO + SSGI` 是否达到 ≤16.67 ms（60 FPS）目标 |
+| D12 | **跨机开发与 8060S 性能实测** | 在 `gentoo-9950x`（B50 / 5090）完成功能、单测、画质 A/B 与门禁开发验收；最终在 `strixhalo-gentoo`（8060S）`bistro-inner` 1920×1080 headless 单实例实测落盘（同步记录时钟/功耗），验证 `di.raster + Hi-Z + GTAO + SSGI` 是否达到 ≤16.67 ms（60 FPS）目标。**2026-12-29 已验收：`gpu.frame mean 12.028 ms`（PASS）** |
 
 ## 7. 风险与待验证假设
 

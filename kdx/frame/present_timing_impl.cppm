@@ -393,7 +393,7 @@ void PresentTiming::consumeOne(const vk::PastPresentationTimingEXT& res) {
 		rec.durNs = 0;
 		rec.frame = profilerCurrentFrame();
 		rec.kind = ZoneKind::present;
-		rec.name = "present.stage";  // 静态字面量（活到 dump）
+		rec.name = "present.stage";  // ZoneRecord.name 自有拷贝
 		profilerPushRecord(rec);
 	}
 }

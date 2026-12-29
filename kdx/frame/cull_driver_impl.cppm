@@ -28,7 +28,7 @@ namespace Knodax {
 namespace {
 
 /**
- * 债-22 门控读数计数器名（CounterRecord::name 要求生命周期 ≥ dump ⟹ 静态字面量）。
+ * 债-22 门控读数计数器名（CounterRecord::name 自有拷贝，常量只为拼写单源）。
  * 口径：每轮对账推一条，值 1 = 本轮两侧输入未变被跳过、0 = 本轮真算
  * ⟹ stats JSON `counters` 里 count = 对账轮数、avg = 跳过率、sum = 跳过数。
  */
@@ -317,9 +317,8 @@ void CullDriver::reportReconcile(std::vector<uint32_t>& cpuSlots, std::vector<ui
 		&& gpuSlots == memoGpuSlots;
 	// 门控读数（profiler 关时 profilerPushCounter 自身静默丢）：1 = 本轮跳过、0 = 本轮真算
 	// ⟹ stats JSON 里 avg = 跳过率、count = 对账轮数、sum = 跳过数。
-	profilerPushCounter(CounterRecord{
-		.frame = profilerCurrentFrame(), .tsNs = steadyNowNs(),
-		.value = unchanged ? 1ULL : 0ULL, .name = kCounterReconcileSkip});
+	profilerPushCounter(CounterRecord{.frame = profilerCurrentFrame(), .tsNs = steadyNowNs(),
+		.value = unchanged ? 1ULL : 0ULL, .name = std::string{kCounterReconcileSkip}});
 	if (unchanged)
 		return;
 	reconcileMemoValid = true;
