@@ -202,6 +202,14 @@ std::expected<uint32_t, Error> Resources::ensureDiTileLightBuffer(bool active,
 	return slotValue;
 }
 
+/** 按当前已存 active 规格刷新 Tiled 列表 buffer（resize 时调用；见接口注释）。 */
+std::expected<void, Error> Resources::refreshDiTileLightBuffer(vk::Extent2D renderExtent) {
+	auto r = ensureDiTileLightBuffer(diTileLightActiveValue, renderExtent);
+	if (!r)
+		return std::unexpected(std::move(r).error());
+	return {};
+}
+
 /** Tiled 光源剔除列表设备句柄（未创建 = 空句柄；见接口注释）。 */
 vk::Buffer Resources::diTileLightBuffer() const {
 	return diTileLightBufferValue ? vk::Buffer{diTileLightBufferValue->buffer} : vk::Buffer{};

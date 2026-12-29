@@ -575,6 +575,8 @@ export class Resources {
 	 */
 	[[nodiscard]] std::expected<uint32_t, Error> ensureDiTileLightBuffer(
 		bool active, vk::Extent2D renderExtent);
+	/** 按当前已存 active 规格刷新 `di_tile_lights` 尺寸（resize 时由 Renderer 每帧 ensure 调；幂等）。 */
+	[[nodiscard]] std::expected<void, Error> refreshDiTileLightBuffer(vk::Extent2D renderExtent);
 	/** @return `di_tile_lights` 的 storage 槽号（未领取 = 0xFFFFFFFF；binding 81 烘 mapping 用）。 */
 	[[nodiscard]] uint32_t diTileLightSlot() const { return diTileLightSlotValue; }
 	/** @return `di_tile_lights` 当前设备句柄（未创建 = 空；供 offgraph_sync buffer 边与诊断）。 */

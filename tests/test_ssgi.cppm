@@ -194,6 +194,24 @@ TEST_CASE("ssgi: ssgiThicknessHit 边界与反向（过近/过远/负厚度拒�
 	CHECK_FALSE(ssgiThicknessHit(scene + 0.001f, scene, 0.0f));
 }
 
+TEST_CASE("ssgi: ssgiThickness 绝对下限兜住室内家具、外景按半径比例放大") {
+	// 小场景/空场景：比例项低于下限，落到 0.30m 绝对下限。
+	CHECK(ssgiThickness(0.0f) == doctest::Approx(kSsgiMinThickness));
+	CHECK(ssgiThickness(10.0f) == doctest::Approx(kSsgiMinThickness));
+	CHECK(ssgiThickness(17.74f) == doctest::Approx(kSsgiMinThickness));  // 室内
+	// 大场景：比例项超过下限（外景 bistro r≈117 → 0.585m）。
+	CHECK(ssgiThickness(100.0f) == doctest::Approx(0.5f).epsilon(1e-5));
+	CHECK(ssgiThickness(117.0f) == doctest::Approx(0.585f).epsilon(1e-5));
+	// 大半径仍保持比例缩放（口径与 maxDist 同族）。
+	const float small = ssgiThickness(200.0f);
+	const float large = ssgiThickness(2000.0f);
+	CHECK(small == doctest::Approx(1.0f).epsilon(1e-5));
+	CHECK(large / small == doctest::Approx(10.0f).epsilon(1e-5));
+	// 常量镜像锚：改 shader 不改这里 = 单测红。
+	CHECK(kSsgiThicknessRadii == doctest::Approx(0.005f));
+	CHECK(kSsgiMinThickness == doctest::Approx(0.30f));
+}
+
 TEST_CASE("ssgi: ssgiMaxRayDistance 尺度缩放比例不变性与下限/空场景守卫") {
 	// 空场景 / 负半径 → 0（不追射线）。
 	CHECK(ssgiMaxRayDistance(0.0f) == 0.0f);

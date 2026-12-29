@@ -174,7 +174,7 @@ BASELINES = (
         image_name="baseline3_raster_ext",
         sets=('playground:profile="raster_ext"',),
         checks=RASTER_EXT_CHECKS,
-        expected_anchor="4595e83e3df790d4",
+        expected_anchor="8b11549e4aac347c",
     ),
     Baseline(
         key="baseline4_raster_int",
@@ -182,7 +182,7 @@ BASELINES = (
         image_name="baseline4_raster_int",
         sets=('playground:profile="raster_int"',),
         checks=RASTER_INT_CHECKS,
-        expected_anchor="dcd901f884cf738e",
+        expected_anchor="b8f5f2c3201781cf",
     ),
 )
 

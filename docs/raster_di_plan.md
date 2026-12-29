@@ -151,8 +151,8 @@
 4. **全链路闭环验收 + 8060S 1080p 实测（已完成，2026-12-29）**
    - 新增 `configs/playground.lua` 的 `raster_ext` / `raster_int` profile（显式 `di_producer="raster"` / `gi_producer="ssgi"` / `ao_producer="gtao"` / `point_shadows="evssm"`；`playground_config` 支持这四个覆盖字段并在启动期逐字段应用、重算 `velocityField`）。
    - 点光阴影口径：`di.raster` 下静态点光始终走启动期烘焙八面体图集（`bistro_interior` 17 灯全覆盖，运行期 0 ms；`point_shadows=off` 时也生效）；`point_shadows="evssm"` 只启用动态点光 EVSSM 槽（纯 `evssm` 档对不在图集的灯返回 1.0，不隐式触发 RT 射线）。
-   - **8060S（`strixhalo-gentoo`）1920×1080 headless 单实例**（`raster_int` profile，`--start-frame 300`，`diagnostics:profiler=60`，不挂 `--sync`）：`gpu.frame mean 12.028 ms / p95 12.888 / max 13.278`，帧墙钟 p50 `12.16 ms`（含启动首帧 outlier 的全窗 avg `22.73 ms`），CPU `drawFrame 12.095 ms / fenceWait 6.659 ms`；逐 pass GPU 均值 `transparent 3.485 / light 2.454 / ssgi_trace 1.754 / geometry 1.450 / point_shadow 0.841 / ssgi_apply 0.515` ms。低于 16.67 ms（60 FPS）目标；硬件采样（进程全程 0.2 s 粒度，含启动爬频）`pp_dpm_sclk` avg 1171 / max 1937 MHz，`power1_average` avg 55.3 / max 80.2 W。读数细账 → `docs/近期实测数据.md` §5。
-   - 验收旁证：`--sync` 冒烟 `errors=0 / hazard 0`；第 64 帧锚 `raster_ext = 4595e83e3df790d4` / `raster_int = dcd901f884cf738e`，同构建 `KDX_RTGI_CACHE=0` 冷跑两次逐字节一致；`just rtgi-gate-on` 纳入四条基线（纯光栅用负向判据确认无 ReSTIR GI/DI、无 RTAO）。
+   - **8060S（`strixhalo-gentoo`）1920×1080 headless 单实例**（`raster_int` profile，`--start-frame 300`，`diagnostics:profiler=60`，不挂 `--sync`）：初版 `gpu.frame mean 12.028 ms / p95 12.888 / max 13.278`；2026-12-29 修 SSGI 双计/步进与 GTAO 平面归一后重测 `gpu.frame mean 12.632 ms / p95 13.436 / max 13.515`、CPU `drawFrame 12.937 ms / fenceWait 6.715 ms`；逐 pass GPU 均值 `ssgi_trace 3.214 / transparent 3.074 / geometry 3.365 / light 2.107 / point_shadow 0.694 / gtao_trace 0.603 / ssgi_apply 0.469` ms。低于 16.67 ms（60 FPS）目标。读数细账 → `docs/近期实测数据.md` §5/§5.1。
+   - 验收旁证：`--sync` 冒烟 `errors=0 / hazard 0`；第 64 帧锚 `raster_ext = 8b11549e4aac347c` / `raster_int = b8f5f2c3201781cf`（2026-12-29 画质修复后重锚；旧 `4595e83e3df790d4` / `dcd901f884cf738e`），同构建 `KDX_RTGI_CACHE=0` 冷跑两次逐字节一致；`just rtgi-gate-on` 纳入四条基线（纯光栅用负向判据确认无 ReSTIR GI/DI、无 RTAO）。
 
 ## 6. 验收判据
 
@@ -169,7 +169,7 @@
 | D9 | **无双计（DI + SSGI + 统一场）** | 静态灯具在 `di.raster` + SSGI 下总能量与参考解同量级（能量比有界），不与自发光 SH9 体场双计 |
 | D10 | **近场散射协作可观测** | `di.raster` 照亮的漫反射强受光面旁，开 SSGI 相对关 SSGI 产生可量化的正向色溢/近场间接增量 |
 | D11 | **确定性** | 同配置固定帧号两次独立进程同图，不吃墙钟 |
-| D12 | **跨机开发与 8060S 性能实测** | 在 `gentoo-9950x`（B50 / 5090）完成功能、单测、画质 A/B 与门禁开发验收；最终在 `strixhalo-gentoo`（8060S）`bistro-inner` 1920×1080 headless 单实例实测落盘（同步记录时钟/功耗），验证 `di.raster + Hi-Z + GTAO + SSGI` 是否达到 ≤16.67 ms（60 FPS）目标。**2026-12-29 已验收：`gpu.frame mean 12.028 ms`（PASS）** |
+| D12 | **跨机开发与 8060S 性能实测** | 在 `gentoo-9950x`（B50 / 5090）完成功能、单测、画质 A/B 与门禁开发验收；最终在 `strixhalo-gentoo`（8060S）`bistro-inner` 1920×1080 headless 单实例实测落盘（同步记录时钟/功耗），验证 `di.raster + Hi-Z + GTAO + SSGI` 是否达到 ≤16.67 ms（60 FPS）目标。**2026-12-29 已验收：`gpu.frame mean 12.632 ms`（PASS）** |
 
 ## 7. 风险与待验证假设
 

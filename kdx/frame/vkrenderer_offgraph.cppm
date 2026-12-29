@@ -435,6 +435,9 @@ std::expected<void, Error> Renderer::ensureOffscreenAttachments(vk::Extent2D ext
 	// P2-I I1：点光可见度 buffer 随渲染 extent 刷新（尺寸/active 不变 = 幂等空转）。
 	if (auto refreshed = resources->refreshPointVisibilityBuffer(extent); !refreshed)
 		return std::unexpected(refreshed.error());
+	// Tiled 光源剔除列表同理：窗口放大后旧 buffer 装不下新 tile 网格，下半屏会被截断。
+	if (auto refreshed = resources->refreshDiTileLightBuffer(extent); !refreshed)
+		return std::unexpected(refreshed.error());
 	offscreenRt.assign(renderGraph.attachments.size(), nullptr);
 	// 到期退役收割（安全点语义：本函数跑在 beginFrame 围栏之后，due 帧的 GPU 引用已终结）
 	rtCache->processRetired(frame);

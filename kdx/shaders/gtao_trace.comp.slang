@@ -6,10 +6,11 @@
 //
 // 每个半分辨率像素映射到全分辨率中心像素，重建 P（`worldFromDepth`）与法线 N
 // （`octDecode`，G-buffer oct 法线单一来源），视角向量 V = normalize(eye − P)。
-// 取 3 个切片方向 × 每翼 4 步：沿切面方向在全分辨率深度上采样，读**共享 Hi-Z 金字塔**
-// 的 `.x = minDepth`（mip 随步距自适应：`clamp(floor(log2(stepPx)) − 1, 0, 5)`），
-// 把采样点投影进切面求地平线角，带 `gtaoFalloff` 距离衰减（抑制远处背景黑边 halo），
-// 再调闭式积分 `gtaoIntegrateArc(h1, h2, n)` 求平均并乘 `length(projN)`。
+// 取 3 个切片方向 × 每翼 4 步：先用共享 Hi-Z 金字塔 `.x = minDepth` 的空格早退，
+// 再从**全分辨率深度**精确重建样本位置（Hi-Z 粗层的 minDepth 可能来自邻像素，拿它直接
+// 重建 S 会让平坦斜面自遮挡），把采样点投影进切面求地平线余弦，按 `gtaoFalloff` 做距离
+// 淡出，最后按投影法线角把地平线夹进 `[n−π/2, n+π/2]` 并调闭式积分
+// `gtaoIntegrateArc(h1, h2, n)` 求平均、乘 `length(projN)`。
 //
 // 数学定义与 `kdx/base/gtao_math.cppm` **同一式**（CPU 参考是单测锚，两侧必须同步改）。
 //
@@ -44,9 +45,11 @@ struct GtaoTracePush
 [[vk::binding(3, 0)]] RWTexture2D<float> g_aoOut;
 
 // ---- 调参常量（口径见文件头；世界半径 = 系数 × SceneBounds.radius）----
-// 与 rtao.frag.slang 的 kAoTRangeRadii（0.0015）同族但略大：GTAO 是屏幕空间地平线积分，
-// 采样半径太短会被半分辨率/trace 步距淹没，0.0025 约等于 bistro 场景的接触带量级。
-static const float kGtaoRadiusRadii = 0.0025;
+// 与 rtao.frag.slang 的 kAoTRangeRadii（0.0015）同族但更大：GTAO 是屏幕空间地平线积分，
+// 室内 bistro 的 sceneRadius≈17.7m，0.02×R≈0.35m 才覆盖桌腿/椅腿的接触带（旧 0.0025
+// 只有 4cm，几乎只剩轮廓描边）；远距离再由 kGtaoMaxRadiusPx=48 像素封顶，避免外景大场景
+// 把 AO 拉成米级色斑。
+static const float kGtaoRadiusRadii = 0.02;
 // 屏幕空间像素半径夹取（半↔全坐标换算后仍保住最小邻域、封顶大半径过采样）。
 static const float kGtaoMinRadiusPx = 3.0;
 static const float kGtaoMaxRadiusPx = 48.0;
@@ -95,15 +98,16 @@ uint gtaoMipForStep(float stepPx)
     return uint(mip);
 }
 
-/// 一个切片方向的一翼：沿 +dir2D 或 −dir2D 采样求最大地平线角。
+/// 一个切片方向的一翼：沿 +dir2D 或 −dir2D 采样求最大地平线余弦（视向量 V 的夹角余弦）。
 ///
-/// `sign` = −1（h1 侧，返回 ≤ 0 的角）或 +1（h2 侧，返回 ≥ 0 的角）。远离接收点的样本由
-/// `gtaoFalloff` 拉回无遮挡基线（±π/2），不把远处背景算成遮蔽（防 halo）。
+/// 返回 `max cos(dot(d, V)/|d|)`，初值 −1（无样本 = 未遮挡的开放半球）。地平线角度
+/// 在调用方按 `±acos(cosH)` 还原后再按法线投影角 `n` 夹到 `[n−π/2, n+π/2]`；
+/// 不能在搜索阶段就把角度夹到 ±π/2：掠射面上的远处同平面样本角度可超过 90°，
+/// 提前夹掉会截短可见半球，把平坦地面误判成变暗（GTAO「平面必须恒为 1」）。
 float gtaoMarchWing(float3 P, float3 V, float3 sliceDir, float2 dir2D, float sign,
     float radius, float rPx, int2 fullPx)
 {
-    const float baseline = sign < 0.0 ? -kGtaoHalfPi : kGtaoHalfPi;
-    float horizon = baseline;
+    float horizonCos = -1.0;
     const float2 fullExt = float2(push.fullExtent);
     for (uint s = 0u; s < kGtaoStepsPerWing; ++s)
     {
@@ -112,25 +116,28 @@ float gtaoMarchWing(float3 P, float3 V, float3 sliceDir, float2 dir2D, float sig
         if (q.x < 0.0 || q.y < 0.0 || q.x >= fullExt.x || q.y >= fullExt.y)
             continue;
         const int2 samplePx = clamp(int2(floor(q)), int2(0, 0), int2(push.fullExtent) - 1);
+        // Hi-Z 粗层只用来跳过天空格，不用来重建样本位置（理由见文件头）。
         const uint mip = gtaoMipForStep(stepPx);
         const uint2 mipSize = max(push.fullExtent >> mip, uint2(1u, 1u));
         const int2 mipCoord = int2(clamp(uint2(samplePx) >> mip, uint2(0u, 0u), mipSize - 1u));
-        const float sampleDepth = g_hiZ.Load(int3(mipCoord, int(mip))).x;
+        if (g_hiZ.Load(int3(mipCoord, int(mip))).x >= kGtaoFarDepth)
+            continue;
+        const float sampleDepth = g_depth.Load(int3(samplePx, 0));
         if (sampleDepth >= kGtaoFarDepth)
             continue;
         const float2 sampleUv = (float2(samplePx) + 0.5) / fullExt;
         const float3 S = worldFromDepth(sampleUv, sampleDepth);
         const float3 d = S - P;
-        const float dist = length(d);
-        const float fade = gtaoFalloff(dist, radius);
-        const float rawAngle = clamp(atan2(dot(d, sliceDir), dot(d, V)), -kGtaoHalfPi,
-            kGtaoHalfPi);
-        // 远样本衰减回基线（±π/2）而不是衰减到 0（0 会被闭式积分读成全遮蔽）。
-        const float candidate = baseline + (rawAngle - baseline) * fade;
-        horizon = sign < 0.0 ? max(horizon, min(candidate, 0.0))
-            : min(horizon, max(candidate, 0.0));
+        const float dist2 = dot(d, d);
+        if (dist2 <= 1e-10)
+            continue;
+        const float dist = sqrt(dist2);
+        const float fade = saturate(2.0 * (1.0 - gtaoFalloff(dist, radius)));
+        const float sampleCos = dot(d, V) / dist;
+        if (sampleCos > horizonCos)
+            horizonCos = lerp(sampleCos, horizonCos, fade);
     }
-    return horizon;
+    return horizonCos;
 }
 
 /// 单个切片方向的可见度（含 projN 长度与 [n−π/2, n+π/2] 钳制）。
@@ -148,10 +155,12 @@ float gtaoSliceVisibility(float3 P, float3 N, float3 V, float3 camRight, float3 
     const float nSide = dot(N, sliceDir);
     const float n = clamp(atan2(nSide, nCoord), -kGtaoHalfPi, kGtaoHalfPi);
     const float projNLen = sqrt(nCoord * nCoord + nSide * nSide);
-    float h1 = gtaoMarchWing(P, V, sliceDir, dir2D, -1.0, radius, rPx, fullPx);
-    float h2 = gtaoMarchWing(P, V, sliceDir, dir2D, 1.0, radius, rPx, fullPx);
-    h1 = clamp(h1, max(-kGtaoHalfPi, n - kGtaoHalfPi), min(0.0, n + kGtaoHalfPi));
-    h2 = clamp(h2, max(0.0, n - kGtaoHalfPi), min(kGtaoHalfPi, n + kGtaoHalfPi));
+    const float cosH1 = gtaoMarchWing(P, V, sliceDir, dir2D, -1.0, radius, rPx, fullPx);
+    const float cosH2 = gtaoMarchWing(P, V, sliceDir, dir2D, 1.0, radius, rPx, fullPx);
+    float h1 = -acos(clamp(cosH1, -1.0, 1.0));
+    float h2 = acos(clamp(cosH2, -1.0, 1.0));
+    h1 = n + clamp(h1 - n, -kGtaoHalfPi, kGtaoHalfPi);
+    h2 = n + clamp(h2 - n, -kGtaoHalfPi, kGtaoHalfPi);
     return gtaoIntegrateArc(h1, h2, n) * projNLen;
 }
 

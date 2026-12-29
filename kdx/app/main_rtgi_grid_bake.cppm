@@ -41,12 +41,12 @@ namespace Knodax {
 namespace {
 
 /**
- * 缓存命中后按需重装**独立自发光场**（binding 64..72）——方案 A 外景实时档的冷热一致性。
+ * 缓存命中后按需重装**独立自发光场**（binding 64..72）——方案 A 实时档的冷热一致性。
  *
  * 冷烘路径的自发光场随 F0 由 `emissiveCellBake` 回调烘焙；缓存命中跳过回调（磁盘条目已含
  * 并入后的漫反射体场），但外景实时档主表面仍采样独立自发光场 ⟹ 这里补跑一次
  * `RtgiEmissiveBake`（约 1ms）。判定条件单点 = `needStandaloneEmissiveOnCacheHit`；
- * 室内档（`emissiveFixtureLights=true` ⟹ `reservedGi0.y=1`）与纯烘焙档零开销早退。
+ * SSGI 扣自发光双计也要读它，故室内档同样重装；纯烘焙档零开销早退。
  * 抽成独立函数（不是压行数）：让 `runRtgiGridBake` 保持「成形输入 → 调烘焙」的骨架，
  * 这条缓存收尾的失效形态（漏重装 → 冷热画面不一致）与输入成形不重叠。
  */
@@ -69,7 +69,7 @@ void reinstallStandaloneEmissiveOnCacheHit(Knodax::DeviceContext& vkDevice,
 		throw std::runtime_error(fmt::format(
 			"rtgi: 缓存命中后重装独立自发光场失败：{}", ran.error().describe()));
 	if (auto* logger = KDXLogger::getInstance())
-		logger->info("rtgi: 缓存命中，外景实时档重装独立自发光场（{} 枚发射样本 → binding 64..72）",
+		logger->info("rtgi: 缓存命中，实时档重装独立自发光场（{} 枚发射样本 → binding 64..72）",
 			input.emissiveSamples.size());
 }
 
@@ -224,7 +224,7 @@ bool runRtgiGridBake(RtgiBake& bake, Knodax::DeviceContext& vkDevice, Knodax::Re
 	RtgiBakeCacheHandoff handoff;
 	if (auto ran = bake.run(input, &handoff); !ran) throw std::runtime_error(
 		fmt::format("rtgi: 网格烘焙运行失败：{}", ran.error().describe()));
-	// 外景实时档缓存命中：补装独立自发光场（室内/纯烘焙档由判据早退零开销，理由见 helper）。
+	// 实时档缓存命中：补装独立自发光场（纯烘焙档由判据早退零开销，理由见 helper）。
 	reinstallStandaloneEmissiveOnCacheHit(vkDevice, vkResources, rtAssembly, runtime, input,
 		handoff.cacheHit, rg.ctx().get<RtgiGridTuning>().emissiveFixtureLights);
 	// C2c-2/3/4：镜面探针 atlas 阶段（同一 RtgiBakeInput 快照；门关零设备调用并出声，

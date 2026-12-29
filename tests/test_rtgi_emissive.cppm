@@ -311,14 +311,14 @@ TEST_CASE("rtgi.emissive：纯烘焙模式（rtgi.realtime=false）不导出自�
 	CHECK(shouldExportEmissiveFixtureLights(true, true) != shouldExportEmissiveFixtureLights(true, false));
 }
 
-TEST_CASE("rtgi.emissive：缓存命中独立自发光场重装判据（外景实时档才重装，室内/纯烘焙跳过）") {
-	// 唯一判据 = cacheHit && realtime && !emissiveFixtureLights && bake门 && 有样本。
-	// 外景实时档（realtime=true 且不导灯具点光）命中缓存必须重装 binding 64..72（冷热逐位一致）。
+TEST_CASE("rtgi.emissive：缓存命中独立自发光场重装判据（实时档重装，纯烘焙跳过）") {
+	// 唯一判据 = cacheHit && realtime && bake门 && 有样本。室内灯具点光档也要重装：
+	// SSGI 打空回落要从已并入自发光的体场里扣 E_emissive，缺独立场会与灯具直射双计。
 	CHECK(needStandaloneEmissiveOnCacheHit(true, true, false, true, true));
+	CHECK(needStandaloneEmissiveOnCacheHit(true, true, true, true, true));  // 室内（y=1）也要
 	// 逐项单翻转 → 全部 false（反向锚点：任一条件都不是冗余项，也不是恒 false）。
 	CHECK_FALSE(needStandaloneEmissiveOnCacheHit(false, true, false, true, true));  // 冷烘
 	CHECK_FALSE(needStandaloneEmissiveOnCacheHit(true, false, false, true, true));  // 纯烘焙
-	CHECK_FALSE(needStandaloneEmissiveOnCacheHit(true, true, true, true, true));    // 室内（y=1）
 	CHECK_FALSE(needStandaloneEmissiveOnCacheHit(true, true, false, false, true));  // 烘焙门关
 	CHECK_FALSE(needStandaloneEmissiveOnCacheHit(true, true, false, true, false));  // 无样本
 	// 全假也不得为真

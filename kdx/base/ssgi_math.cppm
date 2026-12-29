@@ -31,6 +31,12 @@ constexpr float kSsgiPi = 3.14159265f;
 /// 射线最大距离 = 场景半径比例（世界 ×100 尺度不变；shader 端镜像同值）。
 export inline constexpr float kSsgiMaxDistRadii = 0.08f;
 
+/// 厚度容差 = 场景半径比例（shader 端镜像同值）。
+export inline constexpr float kSsgiThicknessRadii = 0.005f;
+
+/// 厚度容差绝对下限（米；只兜住室内家具尺度，外景按半径比例算出的厚度本来更大）。
+export inline constexpr float kSsgiMinThickness = 0.30f;
+
 /**
  * 余弦加权半球的局部切空间单位向量（z >= 0）。
  *
@@ -73,6 +79,19 @@ export float ssgiMaxRayDistance(float sceneRadius) {
 		return 0.0f;
 	const float scaled = sceneRadius * kSsgiMaxDistRadii;
 	return scaled > 0.5f ? scaled : 0.5f;
+}
+
+/**
+ * 厚度命中带的宽度：`max(sceneRadius * kSsgiThicknessRadii, kSsgiMinThickness)`。
+ *
+ * 室内 bistro 的 sceneRadius≈17.7m 时比例项只有约 8.9cm，薄家具在 1.4m 射线上
+ * 很容易跨过，0.30m 下限兜住接触带；外景按比例项（≈0.59m）算出的更大。
+ * @param sceneRadius SceneBounds.radius（世界单位）
+ * @return 世界空间厚度容差（>= kSsgiMinThickness）
+ */
+export float ssgiThickness(float sceneRadius) {
+	const float scaled = sceneRadius * kSsgiThicknessRadii;
+	return scaled > kSsgiMinThickness ? scaled : kSsgiMinThickness;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

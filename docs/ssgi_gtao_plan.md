@@ -1,7 +1,7 @@
 # SSGI + GTAO 计划（屏幕空间 GI/AO 路线）
 
 > **状态：阶段 1–5 全部完成（2026-12-29）；`di.raster + Hi-Z + GTAO + SSGI` 已在 8060S
-> 1080p 闭环（`gpu.frame mean 12.028 ms`，PASS ≤16.67 ms）。**
+> 1080p 闭环（`gpu.frame mean 12.632 ms`，PASS ≤16.67 ms）。**
 > **前置已全部落地**：旧 SSAO / `ao.mode` 双通道链已彻底清理（现行 AO 槽是单生产者槽：
 > `ao.rtao` / `ao.gtao` 互斥二选一）；
 > `docs/渲染共享底座_plan.md` 中的 `MaterialLobes` 单点派生、`TemporalReprojection` 阶段 A/B
@@ -513,7 +513,8 @@ SSGI 低档要压噪声几乎一定需要时域累积，但它依赖的是 §4.6
 2. **GTAO 接入 `ao` 单生产者槽（已完成）** — `gtao_trace.comp.slang`（半分辨率 Hi-Z）+ `gtao_upsample.frag.slang`（联合双边）写同一张 R8 `ao`，`ao.gtao` 与 `ao.rtao` 互斥单选。GPU pass 实测（ms，5090 / B50）：`gtao_trace` 0.001 / 0.182、`gtao_upsample` 0.062 / 0.194；V1–V4、V7、V8 已承接。
 3. **SSGI trace + 合成 + 统一场 fallback + 次序接线（已完成）** — `ssgi_trace.comp.slang` 半分辨率 Hi-Z 步进 + 统一场景辐亮度场 fallback；`ssgi_apply.frag.slang` 在 `light` 后、`ssr_trace` 前把 GI 漫反射合入不透明色图（只乘 `diffuseBase`）。`ssgi_trace` 实测 5090 0.073 ms / B50 0.734 ms；V9、V18、V21 已承接。
 4. **SSGI 时域重投影 + 空间滤波 + `VelocityConsumer::Ssgi`（已完成）** — `ssgi_temporal.comp.slang`（共享 `TemporalReprojection` + `history_events` reset、3×3 variance box clamp、`alpha = max(1/newLen, 1/16)` 累积）、`ssgi_spatial.comp.slang`（5×5 step=2 à-trous 联合双边）、`deriveVelocityField` 接通 `gi_producer = "ssgi"` 消费者（`aa = "off"` 也自动拉起 velocity）。GPU 实测（ms，5090 / B50）：`ssgi_temporal` 0.020 / 0.060、`ssgi_spatial` 0.037 / 0.070、`ssgi_apply` 0.033 / 0.231、`ssgi_commit` 亦有输出。V16：`aa="off"` + `di.raster+ssgi+gtao` `--sync` 冒烟 `errors=0` / `hazard 0`；V7：`start_frame=64` 两次独立进程 sha256 逐字节一致（`daa4bb65…`）；f64 vs f65 静止帧间 SSIM 0.999955、全图均值 Δ −0.00%；跨卡 5090 vs B50 SSIM 0.996406、均值 Δ +0.10%。全低档 `gpu.frame`（不挂 `--sync`）：5090 1.081 ms（1000/gpu.frame ≈ 925 FPS）/ B50 11.714 ms（≈ 85.4 FPS），两卡 profiler 均零逐帧 RT pass。
-5. **组合验收 + 与 `di.raster` 联调（已完成，2026-12-29）** — `gi` / `ao` 单生产者槽接线与冲突拒绝已落地；`configs/playground.lua` 新增纯光栅 `raster_ext` / `raster_int` profile（`di.raster + SSGI + GTAO + point_shadows=evssm`，显式覆盖四枚选路字段，不建全局 tier）。8060S 1920×1080 headless（`raster_int`，`--start-frame 300`，`profiler=60`）：`gpu.frame mean 12.028 ms / p95 12.888 ms`，帧墙钟 p50 12.16 ms，达 ≤16.67 ms（60 FPS）；逐 pass `ssgi_trace 1.754 / ssgi_apply 0.515 / transparent 3.485 / light 2.454 / geometry 1.450 / point_shadow 0.841` ms；`--sync` `errors=0 / hazard 0`；第 64 帧锚 `raster_ext 4595e83e3df790d4` / `raster_int dcd901f884cf738e` 两次冷跑逐位一致。判据 D9–D12 见 `docs/raster_di_plan.md` §6，读数 → `docs/近期实测数据.md` §5。
+5. **组合验收 + 与 `di.raster` 联调（已完成，2026-12-29）** — `gi` / `ao` 单生产者槽接线与冲突拒绝已落地；`configs/playground.lua` 新增纯光栅 `raster_ext` / `raster_int` profile（`di.raster + SSGI + GTAO + point_shadows=evssm`，显式覆盖四枚选路字段，不建全局 tier）。8060S 1920×1080 headless（`raster_int`，`--start-frame 300`，`profiler=60`）：初版 `gpu.frame mean 12.028 ms / p95 12.888 ms`；2026-12-29 修 SSGI 双计/步进与 GTAO 平面归一后重测 `gpu.frame mean 12.632 ms / p95 13.436 ms`（`ssgi_trace 3.214 / transparent 3.074 / geometry 3.365 / light 2.107 / point_shadow 0.694 / gtao_trace 0.603 / ssgi_apply 0.469 ms`），达 ≤16.67 ms（60 FPS）；`--sync` `errors=0 / hazard 0`；第 64 帧锚 `raster_ext 8b11549e4aac347c` / `raster_int b8f5f2c3201781cf` 两次冷跑逐位一致。判据 D9–D12 见 `docs/raster_di_plan.md` §6，读数 → `docs/近期实测数据.md` §5/§5.1。
+6. **画质修复（2026-12-29 收尾）** — GTAO 改用全分辨率深度重建样本、地平线角不在搜索阶段提前夹到 ±90°（平坦地面 AO 0.75→0.99）、半径系数 0.0025→0.02（室内约 4→35cm，48px 封顶）；SSGI 粗层 minDepth 只用于空格早退，候选下到全分辨率判厚度并拒背面，厚度下限 0.30m（`ssgi_math::ssgiThickness`）、步数 20；灯具点光走 DI 时从体场回落扣掉独立自发光场 `E_emissive` 去双计，缓存命中同步重装独立自发光场保证冷热一致。
 
 ## 8. 验收判据
 

@@ -9,12 +9,14 @@
 // ## 算法
 // 半分辨率像素映射到全分辨率中心像素；天空早退写 0。重建世界点 P、法线 N；每像素发射
 // K=4 条确定性余弦加权半球射线（只吃像素坐标 + 射线序号的整数 hash，不吃墙钟/帧号 ⟹
-// V7 确定性）。屏幕空间 Hi-Z 分层步进：读共享 `g_hiZ` 的 `.x = minDepth` 选 mip 粗跳，
-// 命中用 `ssgiThicknessHit`（线性视深厚度带）判据并在全分辨率深度上细化，拒绝出屏 / 天空 /
-// 过近自交。命中取 `g_sceneHdr` 的 `.rgb`（萤火虫软限幅 32.0）；miss（出屏 / 超距 / 未命中）
-// 回落**统一场景辐亮度场**（`rtgiVolumeFieldIrradiance` + 独立自发光场，沿用 `reservedGi0.y`
-// 防双计与 `rtgiVolumeIncludesEmissive` 的已并入判断），仅在体场未就绪时显式回退天空
-// `irradianceSH(N)`；两者都经 `rtgi_units::toRadiance` 统一成 `E / π` 口径。
+// V7 确定性）。屏幕空间 Hi-Z 分层步进：共享 `g_hiZ` 的 `.x = minDepth` 只用于跳过
+// 「射线点还在该格所有表面之前」的空格，候选点下到全分辨率深度做 `ssgiThicknessHit`
+// 精确判定（粗层 minDepth 可能来自邻像素，直接拿它判厚度会漏掉大量真实命中），再按命中面
+// 法线点积拒收背面；拒绝出屏 / 天空 / 过近自交。命中取 `g_sceneHdr` 的 `.rgb`（萤火虫软
+// 限幅 32.0）；miss（出屏 / 超距 / 未命中）回落**统一场景辐亮度场**（`rtgiVolumeFieldIrradiance`
+// + 独立自发光场）：当灯具点光已作为直接光走 DI（`reservedGi0.y > 0.5`）且体场已并入
+// 自发光时，先扣掉独立自发光场 `E_emissive`，避免同一份自发光直射在 DI 与 GI 双计；体场
+// 未就绪才显式回退天空 `irradianceSH(N)`。两者都经 `rtgi_units::toRadiance` 统一成 `E / π` 口径。
 //
 // 数学定义与 `kdx/base/ssgi_math.cppm` 同一式（CPU 参考是单测锚，两侧必须同步改）。
 //
@@ -61,6 +63,10 @@ static const float kSsgiMaxDistRadii = 0.08;
 static const float kSsgiMinMaxDist = 0.5;
 static const float kSsgiLiftRadii = 0.0005;
 static const float kSsgiThicknessRadii = 0.005;
+// 线性视深厚度下限（米；与 kdx/base/ssgi_math.cppm::ssgiThickness 同式）：室内
+// sceneRadius≈17.7m 时 0.005×R≈8.9cm，桌面/椅腿这类 3–5cm 薄件在 1.42m 射线上很容易
+// 跨过却又在厚度带外；0.30m 带配合背面拒收兜住中近距家具（外景 0.585m 本来就更大）。
+static const float kSsgiMinThickness = 0.30;
 static const float kSsgiFireflyClamp = 32.0;
 
 /// 余弦加权半球（与 ssgi_math::ssgiCosineHemisphere 同一式）。
@@ -131,9 +137,18 @@ float3 ssgiFallbackRadiance(float3 P, float3 N)
     if (rtgiVolumeFieldReady())
     {
         float3 E = rtgiVolumeFieldIrradiance(P, N);
-        if (rtgiEmissiveFieldReady() && readRtgiParams().reservedGi0.y < 0.5
-            && !rtgiVolumeIncludesEmissive())
-            E += rtgiEmissiveFieldIrradiance(P, N);
+        if (rtgiEmissiveFieldReady())
+        {
+            const float3 Eem = rtgiEmissiveFieldIrradiance(P, N);
+            if (rtgiVolumeIncludesEmissive())
+            {
+                // 灯具点光已作为直接光走 DI 时，体场里的自发光一次弹射项会与 DI 双计。
+                if (readRtgiParams().reservedGi0.y > 0.5)
+                    E = max(E - Eem, float3(0.0, 0.0, 0.0));
+            }
+            else if (readRtgiParams().reservedGi0.y < 0.5)
+                E += Eem;
+        }
         return toRadiance(E);
     }
     return toRadiance(irradianceSH(N));
@@ -142,7 +157,8 @@ float3 ssgiFallbackRadiance(float3 P, float3 N)
 /// 屏幕空间 Hi-Z 分层步进：命中 = true 并回填全分辨率命中像素；miss = false。
 ///
 /// `minHitT` 拒绝过近自交（起点已沿法线抬升 `lift`，再拒前 `lift×2` 的命中）。
-bool ssgiMarchHiZ(Texture2D<float> depthTex, Texture2D<float2> hiZTex, ObjectMatrix vp,
+bool ssgiMarchHiZ(Texture2D<float> depthTex, Texture2D<float2> hiZTex,
+    Texture2D<float2> normalTex, ObjectMatrix vp,
     float3 O, float3 dir, float maxDist, float thickness, float minHitT, uint2 fullExtent,
     out int2 hitPx)
 {
@@ -175,17 +191,21 @@ bool ssgiMarchHiZ(Texture2D<float> depthTex, Texture2D<float2> hiZTex, ObjectMat
         const float minDepth = hiZTex.Load(int3(mipCoord, int(mip))).x;
         if (minDepth >= kSsgiFarDepth)
             continue;
-        const float2 mipUv = (float2(mipCoord) + 0.5) / float2(mipSize);
-        const float sceneViewZ = sceneViewDepth(worldFromDepth(mipUv, minDepth));
-        if (t <= minHitT || !ssgiThicknessHit(C.w, sceneViewZ, thickness))
+        // 粗层只用 minDepth 排除「射线点还在该格所有表面之前」的空格；不能拿粗层
+        // minDepth 直接做厚度判定——格子里的最近表面可能属于邻像素，会把真实候选
+        // 整批拒掉。候选一律下到全分辨率深度精确判定。
+        if (C.w < minDepth || t <= minHitT)
             continue;
-        // 命中候选：在全分辨率纹素上细化（粗 mip 的 minDepth 可能来自邻像素）。
         const float fullDepth = depthTex.Load(int3(px, 0));
         if (fullDepth >= kSsgiFarDepth)
             continue;
         const float2 fullUv = (float2(px) + 0.5) / fullSize;
         const float hitViewZ = sceneViewDepth(worldFromDepth(fullUv, fullDepth));
         if (!ssgiThicknessHit(C.w, hitViewZ, thickness))
+            continue;
+        // 背面拒收（docs/ssgi_gtao_plan.md §4.2）：命中面法向必须朝向接收点/射线来向。
+        const float3 hitN = octDecode(normalTex.Load(int3(px, 0)).xy);
+        if (dot(hitN, dir) >= 0.0)
             continue;
         hitPx = px;
         return true;
@@ -219,7 +239,7 @@ void main(uint3 px : SV_DispatchThreadID)
     const float3 P = worldFromDepth(uv, depth);
     const float3 N = octDecode(g_normal.Load(int3(fullPx, 0)).xy);
     const float lift = max(sceneRadius * kSsgiLiftRadii, 1e-4);
-    const float thickness = max(sceneRadius * kSsgiThicknessRadii, 1e-3);
+    const float thickness = max(sceneRadius * kSsgiThicknessRadii, kSsgiMinThickness);
     const float minHitT = max(lift * 2.0, 1e-4);
     const ObjectMatrix vp = readSsrViewProj();
     const float3 O = P + N * lift;
@@ -238,7 +258,7 @@ void main(uint3 px : SV_DispatchThreadID)
         const float3 localDir = ssgiCosineHemisphere(seed.x, u2);
         const float3 dir = normalize(T * localDir.x + B * localDir.y + N * localDir.z);
         int2 hitPx;
-        if (ssgiMarchHiZ(g_depth, g_hiZ, vp, O, dir, maxDist, thickness, minHitT,
+        if (ssgiMarchHiZ(g_depth, g_hiZ, g_normal, vp, O, dir, maxDist, thickness, minHitT,
                 push.fullExtent, hitPx))
         {
             const float3 rad = min(g_sceneHdr.Load(int3(hitPx, 0)).rgb,
