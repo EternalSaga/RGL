@@ -8009,10 +8009,11 @@ TEST_CASE("W-C3b 源树契约：restir_init 命中面读体场 F_k + 共享 rtgi
 	CHECK(ctor.find("if (!gridSlots)") != std::string::npos);
 	CHECK(ctor.find("gridSlots.error().describe()") != std::string::npos);
 	CHECK(impl.find("kRtgiGridBindingNames") != std::string::npos);
-	CHECK_MESSAGE(impl.find("resources.diLightSlot() != 0xFFFFFFFFu") != std::string::npos,
-		"RtgiRestirInit 的 lightArray 必须优先绑 DI 灯表（DI 门开时点光不在前向数组）");
-	CHECK_MESSAGE(impl.find("? resources.diLightSlot() : resources.forwardLightSlot()")
-		!= std::string::npos, "lightArray 的 DI/前向回落选择表达式漂了");
+	CHECK_MESSAGE(impl.find("{\"lightArray\", HeapSlot{resources.forwardLightSlot()}}")
+		!= std::string::npos,
+		"RtgiRestirInit 的 lightArray 必须直接绑前向灯表（前向数组永远是全量灯，含定向太阳）");
+	CHECK_MESSAGE(impl.find("resources.diLightSlot() != 0xFFFFFFFFu") == std::string::npos,
+		"lightArray 不得再按 DI 槽存在与否退回 DI 点光数组（会漏掉定向太阳）");
 	for (int i = 0; i < 9; ++i) {
 		const std::string name = "\"rtgiGrid" + std::to_string(i) + "\"";
 		INFO("expected grid binding name " << name);

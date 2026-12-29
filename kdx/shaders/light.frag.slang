@@ -309,14 +309,17 @@ float4 main(LightInput input) : SV_Target0
     // 直接光多灯循环（Phase 8 ③）——算式本体在 pbr.shadeLights（刀0 抽出）。🔴 color 作**初值
     // 累加**进去（不是「返回直接光再相加」）：浮点结合律不成立，抽出前后必须逐次同序。
     // 点光可见度走 P2-I I1 的按灯数伸缩 storage buffer（binding 63 + 像素坐标寻址）。
-    color = shadeLights(pointVisibilityBuffer, uint2(input.position.xy), true, color, N, V, P,
+    // `di.restir` 下 `skipPointLights=true`：前向灯数组仍是全量灯（定向太阳 + 点光），
+    // 点光由下面 DI 直出负责 ⟹ 前向循环必须跳过点光（不透明像素逐位不变、零双计）。
+    color = shadeLights(pointVisibilityBuffer, uint2(input.position.xy), true,
+        /*skipPointLights=*/readRtgiDiConsume() > 0.5, color, N, V, P,
         lobes, model, shadowFactor, shared);
     // ── ReSTIR DI 的点光源直出（门 = scene data finalParams.y，CPU 真值 = 图事实
     // `rtgiDiDecorated`）────────────────────────────────────────────────────────────
     // `rtgi_di_out` 里是 **出射 radiance**：`BRDF·cos·L·visibility·weightSum`（diffuse+specular
     // 已合并）⟹ 这里**直接加**，不再乘 albedo/π 或 cos（再乘 = 双乘，暗一个材质因子）。
-    // DI 只采点光；方向光仍走上面的 `shadeLights` ⟹ 两条路结构上不双计（`fillLightData` 的
-    // `pointLightsViaDi` 把点光从前向数组里拿走）。门关 = 不读（binding 57 指向 1×1 占位）。
+    // DI 只采点光；方向光仍走上面的 `shadeLights` ⟹ 两条路结构上不双计（前向数组含全部灯，
+    // `skipPointLights` 门跳过前向点光）。门关 = 不读（binding 57 指向 1×1 占位）。
     if (readRtgiDiConsume() > 0.5)
         color += rtgiDiOut.Load(int3(input.position.xy, 0)).rgb;
     // Phase 8 剩余批次 B：自发光相加（deferred_geometry SV_Target4 写入的第 5 G-buffer 通道，

@@ -327,8 +327,10 @@ float pointShadowVisibility(StructuredBuffer<PointShadowWord> pointVisibility, u
 /// @param lobes 单点派生的光瓣（唯一材质输入；不再收 albedo/metallic/roughness/ext）。
 /// @param model 显式表面模型：植被直接光分支按它选（`Vegetation` 走 wrap+透射，其余走标准 GGX）。
 /// @param usePointVisibility false = 本调用点不接点光阴影（透明 BLEND 旧路径保持 1.0 旁路）。
+/// @param skipPointLights true = 跳过前向灯数组里的点光（`di.restir` 下点光由 DI 出射直出；
+///        前向数组仍是全量灯 ⟹ 不按类型继续跳过就会双计）。透明/透射段恒 false。
 float3 shadeLights(StructuredBuffer<PointShadowWord> pointVisibility, uint2 pixel,
-                   bool usePointVisibility,
+                   bool usePointVisibility, bool skipPointLights,
                    float3 color, float3 N, float3 V, float3 P,
                    MaterialLobes lobes, SurfaceModel model, float shadowFactor,
                    SceneLight shared)
@@ -357,6 +359,8 @@ float3 shadeLights(StructuredBuffer<PointShadowWord> pointVisibility, uint2 pixe
         for (uint i = 0; i < n; ++i)
         {
             GpuLight gl = readGpuLight(i);
+            if (skipPointLights && gl.params.y >= 0.5)
+                continue;
             float3 L;
             float atten = 1.0;
             if (gl.params.y < 0.5)  // 定向光：照射方向 = -direction，无衰减

@@ -408,7 +408,9 @@ void writeGpuLight(const Light& L, const glm::dvec3& origin, GpuLight& G) {
 	// generated/lights_types_generated.cppm）：Light::position 是绝对层（double），
 	// 批 4 第二刀起**先减原点再收窄**落库（与头单灯 eyePos 吃**同一个** origin 入参
 	// ⟹ 灯这一侧的两个出口结构上同空间）；绝对层不出 GPU。
-	G.position = glm::vec4(toRelative(L.position, origin), 0.0f);
+	// position.w = 移动性（0.0 = Static，1.0 = Dynamic；shader 读 isGpuLightDynamic）。
+	G.position = glm::vec4(toRelative(L.position, origin),
+		L.mobility == LightMobility::Dynamic ? 1.0f : 0.0f);
 	G.color = glm::vec4(L.color * L.intensity, 0.0f);
 	// params.w = 自发光灯具所属实例槽 + 1（0 = 无主）：点光阴影用非不透明候选循环跳过该实例，
 	// 避免发光灯罩/灯泡把灯位自身遮死；GI 命中着色跳过这类点光（灯具照明走独立 E_emissive 场，防双计）。
@@ -459,19 +461,21 @@ Light fillLightData(entt::registry& rg, const glm::dvec3& cameraPosition,
 	std::vector<Light> lightSlot(nLights, zeroLight);
 	std::vector<Light> diSlot(nLights, zeroLight);
 	rg.view<Light>().each([&](const Light& L) {
-		// ReSTIR DI 消费点光源时按类型分家：点光只进 DI 数组、方向光只进前向数组。
+		// 前向数组永远保留**全部灯**（定向 + 点光 + VFX 闪光）：`di.restir` 下
+		// `light.frag` 的门位 `skipPointLights` 负责跳过点光（不双计），透明段与
+		// `restir_init` 仍需要看到完整灯表。DI 数组按类型分家：只留点光，定向光槽为零辐亮度
+		// （`rtgi_di_initial` 不与 `light.frag` 的 CSM 定向光双计）。VFX 闪光两份都进。
 		// 🔴 落槽仍按 `Light.index`（不走 view 迭代序）——DI 历史存的是槽下标，
 		// 顺序一变旧下标就指到别的灯（temporal 不报错、只错光）。
-		const bool forwardSlot = pointLightsViaDi ? (L.type == 0u) : true;
 		const bool diSlotWanted = pointLightsViaDi ? (L.type != 0u) : true;
-		if (forwardSlot && L.index < nLights)
+		if (L.index < nLights)
 			lightSlot[L.index] = L;
 		if (diSlotWanted && L.index < nLights)
 			diSlot[L.index] = L;
 	});
 	// VFX 闪光灯（P3-c）：从 registry ctx 读活动闪光，作为**额外点光**追加在场景灯之后。
 	// 不进 ECS Light（不抢 index / 不进 simHash）；门关无 ctx 键 = 零追加、逐位不变。
-	// 点光分家同场景点光：pointLightsViaDi=true 时只进 DI 数组，否则进前向 + DI 两份。
+	// 前向数组永远追加（前向 = 全量灯），DI 数组总追加（DI 只采点光，闪光就是点光）。
 	if (const auto* flashes = rg.ctx().find<VfxFlashLights>(); flashes != nullptr) {
 		const size_t count = std::min<size_t>(flashes->lights.size(), kVfxMaxFlashLights);
 		for (size_t i = 0; i < count; ++i) {
@@ -486,8 +490,8 @@ Light fillLightData(entt::registry& rg, const glm::dvec3& cameraPosition,
 			L.range = flash.range;
 			L.type = 1u;
 			L.radius = 0.0f;
-			if (!pointLightsViaDi)
-				lightSlot.push_back(L);
+			L.mobility = LightMobility::Dynamic;  // VFX 闪光 = 运行期瞬时动态点光
+			lightSlot.push_back(L);
 			diSlot.push_back(L);
 		}
 	}
@@ -509,10 +513,10 @@ Light fillLightData(entt::registry& rg, const glm::dvec3& cameraPosition,
 	out.sceneData.diLightArray.resize(diSlot.size());
 	for (size_t i = 0; i < diSlot.size(); ++i)
 		writeGpuLight(diSlot[i], origin, out.sceneData.diLightArray[i]);
-	// `restir_init`（`RtgiRestirInit` 构造期）的 binding 24：DI 槽已领取时绑 DI 数组，否则绑前向
-	// 数组；DI 门关 / 未装饰时 `pointLightsViaDi=false`，两份数组逐项同内容（含闪光追加）⟹
-	// 判 DI 数组恒等于判「restir_init 实际消费那份数组」。
-	out.hitDirectLightsEmpty = hitDirectLightsEmptyOf(out.sceneData.diLightArray);
+	// `restir_init`（`RtgiRestirInit` 构造期）的 binding 24 永远绑前向灯数组（`forwardLightSlot()`）：
+	// 前向数组现在永远是全量灯（定向太阳 + 全部点光 + VFX 闪光）⟹ 次级命中不再漏掉定向太阳。
+	// 判据必须与 `restir_init` 实际消费的那份数组同源 = 绑前向数组。
+	out.hitDirectLightsEmpty = hitDirectLightsEmptyOf(out.sceneData.lightArray);
 	return primary;
 }
 

@@ -358,6 +358,40 @@ export inline bool sphereInFrustum(const Frustum& f, const glm::vec3& c, float r
 }
 
 /**
+ * 光源移动性标记（docs/raster_di_plan.md §2.2 / §3.2）：静态点光与动态点光在数据契约上
+ * 显式分离，不按名字/强度猜。`Static` 走载入期烘焙阴影，`Dynamic` 走运行期预算槽。
+ * 进 `GpuLight.position.w`（0.0 = Static，1.0 = Dynamic），保持 64B 零膨胀。
+ */
+export enum class LightMobility : uint8_t {
+	Static = 0,   ///< 场景静态灯 / 静态自发光灯具
+	Dynamic = 1,  ///< 移动 / 开关 / 调色 / VFX 闪光等运行期可变灯
+};
+
+/**
+ * 配置字符串 → `LightMobility`（合法值只有 "static" / "dynamic"）。非法值 = nullopt，由
+ * 调用方 fail-fast（scene_config_impl 抛异常、scene_config_profile 返回结构化 Error）。
+ * @param value 配置里的字符串值
+ * @return 合法枚举；未知/大小写不符 = nullopt
+ */
+export inline std::optional<LightMobility> tryParseLightMobility(std::string_view value) {
+	if (value == "static")
+		return LightMobility::Static;
+	if (value == "dynamic")
+		return LightMobility::Dynamic;
+	return std::nullopt;
+}
+
+/**
+ * 未显式写 `mobility` 时的派生规则：配了 `orbit` 或 `step`（运行期会移动）⟹ `Dynamic`，
+ * 否则 `Static`。显式配置永远优先于本派生。
+ * @param movesAtRuntime 该灯是否配有 orbit / step
+ * @return 派生出的移动性
+ */
+export inline LightMobility defaultLightMobility(bool movesAtRuntime) {
+	return movesAtRuntime ? LightMobility::Dynamic : LightMobility::Static;
+}
+
+/**
  * 点光的按帧绕圈（Y 轴、圆心固定）。帧号驱动、与墙钟无关：同一帧号同一位置。
  *
  * 这是配置/ECS 侧的数据，只描述一盏灯怎么随帧号移动；它不进 GpuLight 契约，
@@ -439,6 +473,9 @@ export struct Light {
 	/// 自发光图元导出的灯光所属实例槽（-1 = 非模型灯具/普通点光）。写入 GpuLight.params.w
 	/// （ownerSlot+1；0 = 无主）——点光阴影射线跳过该实例，避免灯位被自己的发光灯罩/灯泡遮挡。
 	int32_t ownerSlot = -1;
+	/// 移动性标记（docs/raster_di_plan.md §2.2）：写入 GpuLight.position.w（0 = Static, 1 = Dynamic）。
+	/// 默认 Static；显式配置 / orbit|step 自动派生 / VFX 闪光（Dynamic）。
+	LightMobility mobility = LightMobility::Static;
 	// 配置/ECS 侧的可选绕圈参数：不进 GpuLight 契约、不参与任何 GPU 布局。
 	// 只有场景档写了 orbit 的灯才带值；每帧由 animationSystem 据此改写上面的 position。
 	std::optional<LightOrbit> orbit;

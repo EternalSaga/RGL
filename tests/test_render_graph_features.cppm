@@ -198,6 +198,7 @@ TEST_CASE("builtinIntent：配置枚举映射成语义档，且不出现实现�
 	CHECK(choiceOf("aa") == "off");
 	CHECK(choiceOf("ao") == "ray");
 	CHECK(choiceOf("gi") == "baked");
+	CHECK(choiceOf("di") == "raster");
 	CHECK(choiceOf("contact_shadow") == "off");
 	CHECK(choiceOf("point_shadows") == "off");
 
@@ -217,6 +218,7 @@ TEST_CASE("builtinIntent：配置枚举映射成语义档，且不出现实现�
 	CHECK(choiceOf("aa") == "upscale");
 	CHECK(choiceOf("ao") == "ray");
 	CHECK(choiceOf("gi") == "realtime");
+	CHECK(choiceOf("di") == "restir");
 	CHECK(choiceOf("contact_shadow") == "ray");
 	CHECK(choiceOf("point_shadows") == "ray");
 
@@ -229,7 +231,6 @@ TEST_CASE("builtinIntent：配置枚举映射成语义档，且不出现实现�
 	CHECK(featureOf("velocity"));
 	CHECK(featureOf("velocity_skinned"));
 	CHECK(featureOf("shadow.izb"));
-	CHECK(featureOf("rtgi.di"));
 
 	// W3：water 标量参数从 RuntimeConfig 种进图状态，schema 与种子同一份名字表。
 	runtime.water.level = 1.5f;
@@ -722,20 +723,20 @@ TEST_CASE("provenance：RTGI 链按 legacy 前缀归属，DI 用更长前缀胜�
 	CHECK(provenance.unknownCount() == 0);
 	CHECK(ownerOfPass(provenance, "rtgi_trace").feature == "gi.realtime");
 	CHECK(ownerOfPass(provenance, "restir_init").feature == "gi.realtime");
-	CHECK(ownerOfPass(provenance, "rtgi_di_initial").feature == "rtgi.di");
+	CHECK(ownerOfPass(provenance, "rtgi_di_initial").feature == "di.restir");
 	CHECK(ownerOfAttachment(provenance, "rtgi_signal").feature == "gi.realtime");
-	CHECK(ownerOfAttachment(provenance, "rtgi_di_out").feature == "rtgi.di");
+	CHECK(ownerOfAttachment(provenance, "rtgi_di_out").feature == "di.restir");
 	// scene_tlas 一个附件一个 owner：exact 申报按 activeFeatures 序取第一个。
 	// 不猜顺序：先断言实际次序（gi.realtime 在前），再断言 owner 就是它。
 	const auto& active = report.activeFeatures;
 	const auto giPos = std::ranges::find(active, "gi.realtime");
-	const auto diPos = std::ranges::find(active, "rtgi.di");
+	const auto diPos = std::ranges::find(active, "di.restir");
 	REQUIRE(giPos != active.end());
 	REQUIRE(diPos != active.end());
 	CHECK(giPos < diPos);
 	CHECK(ownerOfAttachment(provenance, kSceneTlasResourceName).feature == "gi.realtime");
-	// P3a2c1：灯 buffer 只由 rtgi.di 逐名申报（无前缀可匹配）⟹ 归属必须是它。
-	CHECK(ownerOfAttachment(provenance, kDiLightBufferResourceName).feature == "rtgi.di");
+	// P3a2c1：灯 buffer 只由 di.restir 逐名申报（无前缀可匹配）⟹ 归属必须是它。
+	CHECK(ownerOfAttachment(provenance, kDiLightBufferResourceName).feature == "di.restir");
 	CHECK(catalog.implementation("gi.realtime")->legacy);
 }
 
@@ -862,18 +863,20 @@ TEST_CASE("S3c 传递闭包：前置自己不生效时，下游不假装 active�
 	CHECK(report.selectionRefusal.anchor == "rtgi.denoise_shape");
 }
 
-TEST_CASE("S3c rtgi.di：蕴含烘焙能力（rtgiBake），不蕴含 realtime") {
+TEST_CASE("S3c di.restir：蕴含烘焙能力（rtgiBake），不蕴含 realtime") {
 	const auto catalog = builtinFeatureCatalog();
 	RuntimeConfig noBake = baseRuntime();
 	noBake.rtgiDi = true;
 	auto capability = allCapabilities();
 	capability.set(RgCapabilityKey::rtgiBake, false);
 	const auto badReport = resolve(builtinIntent(noBake, ShadowConfig{}), catalog, capability);
-	REQUIRE(badReport.selectionRefusal.refused());
-	CHECK(badReport.selectionRefusal.code == RgRefusalCode::capabilityMissing);
-	CHECK(badReport.selectionRefusal.feature == "rtgi.di");
-	CHECK(badReport.selectionRefusal.anchor == "rtgiBake");
-	CHECK(badReport.selectionRefusal.message.find("rtgiBake") != std::string::npos);
+	const auto* badDi = badReport.find("di");
+	REQUIRE(badDi != nullptr);
+	CHECK(badDi->status == RgResolutionStatus::unavailable);
+	CHECK(badDi->refusal.code == RgRefusalCode::capabilityMissing);
+	CHECK(badDi->refusal.feature == "di.restir");
+	CHECK(badDi->refusal.anchor == "rtgiBake");
+	CHECK(badDi->refusal.message.find("rtgiBake") != std::string::npos);
 
 	// 回归锚：realtime=false + di=true + 烘焙在场 = 合法（di_point 的形态）
 	RuntimeConfig diOnly = baseRuntime();
@@ -881,7 +884,9 @@ TEST_CASE("S3c rtgi.di：蕴含烘焙能力（rtgiBake），不蕴含 realtime")
 	const auto okState = builtinIntent(diOnly, ShadowConfig{});
 	const auto okReport = resolve(okState, catalog, allCapabilities());
 	CHECK_FALSE(okReport.selectionRefusal.refused());
-	CHECK(has(okReport.activeFeatures, "rtgi.di"));
+	CHECK(okReport.find("di")->status == RgResolutionStatus::resolved);
+	CHECK(okReport.find("di")->implementation == "di.restir");
+	CHECK(has(okReport.activeFeatures, "di.restir"));
 	CHECK_FALSE(has(okReport.activeFeatures, "gi.realtime"));
 }
 
@@ -1282,9 +1287,9 @@ TEST_CASE("S4b-1 dynamic_tlas：一条帧首段申报，不依赖 beforePass 字
 	CHECK(it->reads.empty());
 }
 
-TEST_CASE("P3a2c2：rtgi.di 的目录申报含 previous TLAS 逻辑名（provides 是声明面）") {
+TEST_CASE("P3a2c2：di.restir 的目录申报含 previous TLAS 逻辑名（provides 是声明面）") {
 	const auto catalog = builtinFeatureCatalog();
-	const auto* impl = catalog.implementation("rtgi.di");
+	const auto* impl = catalog.implementation("di.restir");
 	REQUIRE(impl != nullptr);
 	CHECK(std::ranges::find(impl->providesAttachments,
 		std::string{kSceneTlasPrevResourceName}) != impl->providesAttachments.end());

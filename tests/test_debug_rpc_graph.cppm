@@ -3,7 +3,7 @@ module;
  * test_debug_rpc_graph —— /graph 三个只读面的 JSON 投影（纯 CPU，无设备 / 无 registry）
  *
  * 被测 = kdx/frame/debug_rpc_graph.cppm：
- *   ① catalog 只读面投影（6 语义槽 / 能力键 / base 名字）；
+ *   ① catalog 只读面投影（7 语义槽 / 能力键 / base 名字）；
  *   ② state 结构齐全且 **state 段递归无 implementation 键**（实现名只在 resolution）；
  *   ③ resolution 的 aa → aa.off / resolved、provenance.unknownCount = 0。
  *
@@ -75,7 +75,7 @@ std::string choiceOf(const nlohmann::json& state, std::string_view slot) {
 
 }  // namespace
 
-TEST_CASE("S5a-4 graph RPC：catalog 目录面投影（6 语义槽 / 能力 / base 名字）") {
+TEST_CASE("S5a-4 graph RPC：catalog 目录面投影（7 语义槽 / 能力 / base 名字）") {
 	auto service = makeService();
 	const auto outcome = rpcGraphCatalog(service);
 	CHECK(outcome.status == 200);
@@ -83,7 +83,12 @@ TEST_CASE("S5a-4 graph RPC：catalog 目录面投影（6 语义槽 / 能力 / ba
 	CHECK(body["ok"] == true);
 	CHECK(body["basePasses"].size() > 0);
 	CHECK(body["baseAttachments"].size() > 0);
-	CHECK(body["intentSlots"].size() == 6);
+	CHECK(body["intentSlots"].size() == 7);
+	bool hasDiSlot = false;
+	for (const auto& slot : body["intentSlots"])
+		if (slot["id"] == "di" && slot["defaultChoice"] == "raster")
+			hasDiSlot = true;
+	CHECK(hasDiSlot);
 	bool rayTracing = false;
 	for (const auto& cap : body["capabilities"])
 		if (cap["key"] == "rayTracing")

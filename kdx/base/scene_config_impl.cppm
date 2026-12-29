@@ -158,6 +158,7 @@ constexpr std::string_view kSceneKeys[]{
 	"lights.intensity",
 	"lights.range",
 	"lights.radius",
+	"lights.mobility",
 	"lights.type",
 	"environment.dir",
 	"environment.faces",
@@ -325,12 +326,33 @@ std::expected<void, Error> parsePipelines(const LuaTable& root, SceneConfig& cfg
 }
 
 /**
+ * lights[].mobility 解析：显式字符串优先（合法值 "static" / "dynamic"）；缺键按该灯是否
+ * 配了 `orbit` / `step` 自动派生（运行期会移动 ⟹ Dynamic，否则 Static）；非法值 fail-fast。
+ * @param lt lights 单条目
+ * @param i 灯下标（报错点名）
+ * @return 移动性标记
+ * @throws std::runtime_error mobility 存在但类型/取值非法
+ */
+LightMobility parseLightMobility(const LuaTable& lt, uint32_t i) {
+	const LuaValue raw = lt["mobility"];
+	if (!raw.valid())
+		return defaultLightMobility(lt["orbit"].valid() || lt["step"].valid());
+	const std::optional<std::string> text = raw.asString();
+	const std::optional<LightMobility> parsed =
+		text ? tryParseLightMobility(*text) : std::nullopt;
+	if (!parsed)
+		throw std::runtime_error(fmt::format(
+			"scene config: lights[{}].mobility 须为 \"static\" 或 \"dynamic\"", i));
+	return *parsed;
+}
+
+/**
  * light 单灯段 + lights 多灯列表段解析（Phase 5 批次 2 / Phase 7 D3）。
  * lights 缺段回落合成 [light] 单灯（lights[0] = 主光）；per-light 不解析 ambient
  *（场景共享项，仅 lights[0] 进 scene data @36）。type=0 定向 / 1 点光。
  * ambient 语义：light 段是唯一可配源——lights 段被采用时 lights[0].ambient 也取
  * light 段值（否则 lights 段一存在，light.ambient 就成死配置、静默回落组件默认）。
- * 键轨迹在段入口无条件记全 light 四键 + lights 六键（同 parseEntities 口径）。
+ * 键轨迹在段入口无条件记全 light 四键 + lights 七键（同 parseEntities 口径）。
  * @param root 配置根表
  * @param cfg 目标配置（写 light/lights）
  * @param trace 键轨迹
@@ -346,6 +368,7 @@ void parseLights(const LuaTable& root, SceneConfig& cfg, SceneKeyTrace& trace) {
 	trace.read.emplace_back("lights.intensity");
 	trace.read.emplace_back("lights.range");
 	trace.read.emplace_back("lights.radius");
+	trace.read.emplace_back("lights.mobility");
 	trace.read.emplace_back("lights.type");
 	const LuaTable light = root.getTable("light");
 	if (light.valid()) {
@@ -377,6 +400,7 @@ void parseLights(const LuaTable& root, SceneConfig& cfg, SceneKeyTrace& trace) {
 			readFloat(lt, "intensity", L.intensity);
 			readFloat(lt, "range", L.range);
 			readFloat(lt, "radius", L.radius);  // 灯球半径（米；0 = 理想点光）
+			L.mobility = parseLightMobility(lt, i);
 			float type = static_cast<float>(L.type);
 			readFloat(lt, "type", type);
 			L.type = static_cast<uint32_t>(type);

@@ -250,10 +250,11 @@ RtgiRestirInit::RtgiRestirInit(DeviceContext& device, Resources& resources,
 		// 映射必须补上（漏 = VUID 报 has no mapping，smoke 当场红）。
 		{"sceneWet", HeapSlot{sceneData.wetSlot()}},
 		{"sceneSsr", HeapSlot{sceneData.ssrSlot()}},
-		// 镜面/间接次级命中要能看到全部场景灯（点光）：DI 门开时点光住 DI 独立 buffer、
-		// 不在前向数组里；未分配 DI buffer（门关）时前向数组 = 全部灯。
-		{"lightArray", HeapSlot{resources.diLightSlot() != 0xFFFFFFFFu
-			? resources.diLightSlot() : resources.forwardLightSlot()}},
+		// 镜面/间接次级命中要能看到全部场景灯：前向灯数组现在**永远是全量灯**（定向太阳 +
+		// 全部点光 + VFX 闪光）⟹ `restir_init` 次级命中直接绑前向槽，不再因 DI 槽存在而只看到
+		// 点光数组（那会漏掉定向太阳）。与 `fillLightData` 的 `hitDirectLightsEmptyOf(lightArray)`
+		// 同源。
+		{"lightArray", HeapSlot{resources.forwardLightSlot()}},
 	};
 	// 体场 F_k：9 枚 SH9 系数 3D 纹理（binding 36..44），与 `ensureRtgiGridSlots` 的返回逐位对齐。
 	// 名字表 `kRtgiGridBindingNames` 与 `kRtgiGridImageCount` 同长（static_assert 防漏一枚）。

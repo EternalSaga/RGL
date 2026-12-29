@@ -53,15 +53,15 @@ export PostBakeTlasSlots wirePostBakeTlasSlots(const CompiledGraphResult& graph,
  * 明确的落点（判点仍在 `assembleRtgiDi`，本结构只负责**带值**）。
  */
 export struct RtgiDiModeConfig {
-	bool di = false;         ///< `rtgi.di`：子系统门
+	bool di = false;         ///< 生效门 = `effectiveDiRestir()`（`di_producer` 单生产者槽 + `rtgi.di`）
 	bool pairwise = false;   ///< `rtgi.di_pairwise`：spatial 的 pairwise MIS
 	bool raytraced = false;  ///< `rtgi.di_raytraced`：temporal + spatial 的 ray-traced 纠正
 };
 
 
-/** 三枚键 → 一枚档位值的**唯一**读取点（散在调用点各读各的 = 串位的入口）。 */
+/** 三枚键/谓词 → 一枚档位值的**唯一**读取点（散在调用点各读各的 = 串位的入口）。 */
 export inline RtgiDiModeConfig diModeFromConfig(const RuntimeConfig& cfg) {
-	return {.di = cfg.rtgiDi, .pairwise = cfg.rtgiDiPairwise,
+	return {.di = cfg.effectiveDiRestir(), .pairwise = cfg.rtgiDiPairwise,
 		.raytraced = cfg.rtgiDiRaytraced};
 }
 

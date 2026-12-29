@@ -830,7 +830,7 @@ return { plan = plan }
 	RgGraphDesc base = deferredRenderGraphDesc();
 	buildShadowBasePasses(base, 4096u);
 	for (const bool previousTlas : {false, true}) {
-		std::vector<std::string> features{"rtgi.di"};
+		std::vector<std::string> features{"di.restir"};
 		if (previousTlas)
 			features.push_back("rtgi.dynamic_tlas");
 		const RgPlanInput input{.params = {}, .activeFeatures = features};

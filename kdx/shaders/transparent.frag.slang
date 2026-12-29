@@ -173,8 +173,10 @@ float4 shadeTransmission(TransparentSurface surface, float3 N, float3 P, float m
     else
         color += rtgiDiffuse(P, N, lobes.diffuseBase, surface.svPosition.xy) * aoOnGi;
     const float shadowFactor = sampleShadow1Tap(P, N);
-    color = shadeLights(pointVisibilityBuffer, uint2(surface.svPosition.xy), true, color, N, V,
-        P, lobes, model, shadowFactor, shared);
+    // 透明/透射段恒不收 `skipPointLights` 门：`di.restir` 与前向点光不双计只作用于不透明
+    // light pass；透明表面在 di.restir 与 di.raster 下都要收到完整点光。
+    color = shadeLights(pointVisibilityBuffer, uint2(surface.svPosition.xy), true,
+        /*skipPointLights=*/false, color, N, V, P, lobes, model, shadowFactor, shared);
     // 自发光与不透明段同式（灯罩的暖色自发光不因透射而丢）。
     color += od.emissive.rgb * emissiveTexture.Sample(baseColorSampler, surface.input.uv).rgb
         * od.materialClass.emissiveScale();
@@ -271,9 +273,9 @@ struct TransparentLit : ITransparentShading{
         const float shadowFactor = sampleShadow1Tap(P, N);
         // 前向点光硬阴影**第一版不接透明段**：usePointVisibility=false = 点光因子恒 1.0 的
         // IEEE 精确旁路，与改动前逐位同（透明表面不在不透明 TLAS 的遮挡判据里，接它需要另一套
-        // 口径，留待后续裁决）。
-        color = shadeLights(pointVisibilityBuffer, uint2(svPosition.xy), false, color, N, V, P,
-            lobes, model, shadowFactor, shared);
+        // 口径，留待后续裁决）。`skipPointLights=false`：透明段始终收完整点光。
+        color = shadeLights(pointVisibilityBuffer, uint2(svPosition.xy), false,
+            /*skipPointLights=*/false, color, N, V, P, lobes, model, shadowFactor, shared);
 
         // 自发光相加（emissiveFactor × emissiveTexture，HDR 域，tonemap 链收）。电平统一走
         // material_class::emissiveScale()（与 light.frag 同一份常量：光源类 ×0.25 是 2026-10-18

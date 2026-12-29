@@ -308,7 +308,7 @@ const RgPassDesc* firstStorageReadPass(const RgGraphDesc& desc, const std::strin
  * `graphicsRead` / `computeRead` 两档（与模块被切走前那条 post barrier 逐位相同；本模块在
  * kdxscene，向下 import kdxgfx 合法）。
  *
- * 门关（`rtgi.di` 不生效）= 零条；灯 buffer 附件不在图里 = 零条（自定义图没这条边）。
+ * 门关（`di.restir` 不生效）= 零条；灯 buffer 附件不在图里 = 零条（自定义图没这条边）。
  * 附件在而没有任何 `storageRead` 读者 = 拒绝：灯表拷进去却没人读，屏障无处可挂，
  * 静默跳过只会留下一个偶发数据竞争。
  *
@@ -319,7 +319,7 @@ const RgPassDesc* firstStorageReadPass(const RgGraphDesc& desc, const std::strin
 std::expected<std::vector<RgExternalBufferBarrier>, RgRefusal> planDiLightBufferBarrier(
 	const RgGraphDesc& desc, std::span<const std::string> activeFeatures) {
 	const bool diActive = std::ranges::any_of(activeFeatures,
-		[](const std::string& id) { return id == "rtgi.di"; });
+		[](const std::string& id) { return id == "di.restir"; });
 	if (!diActive)
 		return std::vector<RgExternalBufferBarrier>{};
 	const std::string bufferName{kDiLightBufferResourceName};
@@ -330,7 +330,7 @@ std::expected<std::vector<RgExternalBufferBarrier>, RgRefusal> planDiLightBuffer
 	const RgPassDesc* reader = firstStorageReadPass(desc, bufferName);
 	if (reader == nullptr)
 		return std::unexpected(RgRefusal{.code = RgRefusalCode::missingRole,
-			.feature = "rtgi.di", .anchor = bufferName,
+			.feature = "di.restir", .anchor = bufferName,
 			.message = fmt::format("DI 灯 buffer '{}' 已进图，但没有任何 pass 以 storageRead 读它"
 				"（copy→shader read 的屏障没有锚点可挂；给 DI pass 补读边，或把附件摘掉）",
 				bufferName)});
@@ -365,7 +365,7 @@ RgRefusal compileRefused(const E& error) {
 
 /** 随图事实布尔：只从 `applied` 读，不与配置意图重算（原 compileGraphOrThrow 的口径）。 */
 struct GraphFlags {
-	bool rtgiTrace = false, rtgiDi = false, ssgi = false;
+	bool rtgiTrace = false, rtgiDi = false, ssgi = false, diRaster = false;
 	bool contact = false, point = false, ssr = false, velocity = false;
 	bool taa = false, aoApply = false, water = false, transmission = false;
 	bool bloom = false;
@@ -382,8 +382,8 @@ GraphFlags flagsFromApplied(const std::vector<std::string>& applied) {
 		return std::ranges::any_of(applied,
 			[&](const std::string& appliedId) { return appliedId == id; });
 	};
-	return GraphFlags{.rtgiTrace = has("gi.realtime"), .rtgiDi = has("rtgi.di"),
-		.ssgi = has("gi.ssgi"),
+	return GraphFlags{.rtgiTrace = has("gi.realtime"), .rtgiDi = has("di.restir"),
+		.ssgi = has("gi.ssgi"), .diRaster = has("di.raster"),
 		.contact = has("contact_shadow.ss") || has("contact_shadow.rt"),
 		// I2 Phase 1c：四档非 off 的点光阴影实现共用同一条 point_shadow pass / 资源；
 		// 只认旧 id 会让新档「pass 落了图、应用侧却没建 RT/绑定」。
@@ -605,6 +605,7 @@ std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 	out.ssrDecorated = flags.ssr;
 	out.rtgiTraceDecorated = flags.rtgiTrace;
 	out.rtgiDiDecorated = flags.rtgiDi;
+	out.diRasterDecorated = flags.diRaster;
 	// AO 单生产者槽的两条互斥实现：判据直接取**实际图形态**（pass state），不靠实现 id
 	// 推导——`ao.gtao` 落的是 `gtao_trace`/`gtao_upsample`，绝不能把 `rtaoDecorated` 置真
 	// （那会让装配层误建 RTAO 条目并强制 TLAS 蕴含判点）。

@@ -603,8 +603,11 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
   不再乘 albedo/π。图侧 `planRtgiDi` 在 `light` 末尾追加 `rtgi_di_out` 的
   `sampleRead` 边（布局 eGeneral → SRO + “真有消费者”的声明）。
 - **不双计的类型分家**：`fillLightData` 增 `pointLightsViaDi`（生产值 = `RtgiGridTuning::diConsume`）。
-  true 时**点光只进 DI 数组、方向光只进前向数组**；`shadeLights` 仍只算方向光，`light.frag`
-  另加 DI 点光。门关 = false = 旧行为（全部灯进前向）。
+  > **阶段 0B（`docs/raster_di_plan.md`）更新**：前向 `lightArray` 现在**永远保留全部灯**
+  > （定向 + 点光 + VFX 闪光），透明段与 `restir_init` 消费完整灯表；`diLightArray` 仍只留
+  > 点光（定向槽零辐亮度）。不透明 `light.frag` 的点光双计改由 `shadeLights` 的
+  > `skipPointLights` 门（`readRtgiDiConsume() > 0.5`）跳过前向点光；`restir_init` binding 24
+  > 直接绑前向全量数组。
 - **🔴 被跳过的槽必须显式写成零辐亮度灯**：`std::array<Light>{}` 的默认成员初值是
   intensity=3 / 近白（不是零）。按类型跳过之后，未写的槽会变成“一盏默认 3×白灯”；
   实测症状 = 配置里所有灯为 0，画面仍是白天。修法 = `fillLightData` 用 `zeroLight`

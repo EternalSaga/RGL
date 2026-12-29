@@ -276,6 +276,7 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 		a.materialDebugDecorated,
 		a.rtgiTraceDecorated,
 		a.rtgiDiDecorated,
+		a.diRasterDecorated,
 		a.rtaoDecorated, a.gtaoDecorated, a.ssgiDecorated, a.contactShadowDecorated,
 		a.pointShadowDecorated,
 		std::move(a.highlightPlan), std::move(a.offGraphWork), std::move(seed)};

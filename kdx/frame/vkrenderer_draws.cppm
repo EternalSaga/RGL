@@ -269,11 +269,13 @@ void Renderer::executePassDraws(vk::raii::CommandBuffer& cmd, const RgPassPlan& 
 
 void Renderer::drawLightPass(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
 	const FrameDrawList& list) {
-	// 空跑裁剪（2026-12-28）：前向灯表没有有效点光时 point_shadow 输出不被任何点光分支
-	// 读取（DI 接管点光时前向灯表只剩方向光），跳过全屏 draw = 不读 G-buffer、不写可见度
+	// 空跑裁剪（2026-12-28，阶段 0B 加可见度 active 门）：前向灯表没有有效点光、或点光可见度
+	// buffer 未激活（`di.restir` 下 header words=0：`light.frag` 跳过前向点光、透明段 1.0 旁路）
+	// 时 point_shadow 输出不被任何点光分支读取，跳过全屏 draw = 不读 G-buffer、不写可见度
 	// SSBO；pass 的 clear/布局链留在图里，light 读边无需改拓扑。
 	if (pass.state == kPointShadowState
-		&& !hasEffectiveForwardPointLightOf(list.sceneData.lightArray))
+		&& (!resources->pointVisibilityActive()
+			|| !hasEffectiveForwardPointLightOf(list.sceneData.lightArray)))
 		return;
 	// Phase 7 D1 / Phase 8 ①：固定全屏单 group draw（无 push constant；采样描述符 baked 在
 	// shader object 的 extra mapping，输入 RT 的 CAO→SRO 布局转换已由 pass.barriers 完成）；

@@ -661,7 +661,7 @@ TEST_CASE("P3a2c1：DI 灯 buffer 以 resident buffer 落图；四条 DI pass �
 	}
 	// 目录申报对账：名字不匹配 `rtgi_di_` 前缀，必须在 providesAttachments 里逐名申报，
 	// 否则 adoptFeature 的 verifyProvides 直接 providesMismatch。
-	const auto* impl = builtinFeatureCatalog().implementation("rtgi.di");
+	const auto* impl = builtinFeatureCatalog().implementation("di.restir");
 	REQUIRE(impl != nullptr);
 	CHECK(std::ranges::find(impl->providesAttachments,
 		std::string{kDiLightBufferResourceName}) != impl->providesAttachments.end());
@@ -905,7 +905,7 @@ TEST_CASE("planRtgiDi：无 light / G-buffer 契约不齐 = 点名两条判据�
 	REQUIRE(noLight.passes.size() + 1 == withLight.passes.size());  // 锚点确实被摘掉
 	const auto missingLight = planRtgiDi(noLight, RgPlanInput{});
 	CHECK(missingLight.refusal.code == RgRefusalCode::missingAnchor);
-	CHECK(missingLight.refusal.feature == "rtgi.di");
+	CHECK(missingLight.refusal.feature == "di.restir");
 	CHECK(missingLight.refusal.message.find("light") != std::string::npos);
 
 	RgGraphDesc noGBuffer = baseGraph();
@@ -918,16 +918,16 @@ TEST_CASE("planRtgiDi：无 light / G-buffer 契约不齐 = 点名两条判据�
 	REQUIRE(noGBuffer.attachments.size() + 1 == withGBuffer.attachments.size());
 	const auto missingRole = planRtgiDi(noGBuffer, RgPlanInput{});
 	CHECK(missingRole.refusal.code == RgRefusalCode::missingRole);
-	CHECK(missingRole.refusal.feature == "rtgi.di");
+	CHECK(missingRole.refusal.feature == "di.restir");
 	CHECK(missingRole.refusal.anchor == "gbuffer");
 }
 
-TEST_CASE("adoptFeature：rtgi.di 经特性层落图（生效集 + DI 图事实）") {
+TEST_CASE("adoptFeature：di.restir 经特性层落图（生效集 + DI 图事实）") {
 	const auto fixture = makeFixture(diRuntime(), ShadowConfig{});
 	const auto base = baseGraph();
 	RgGraphDesc adopted = base;
 	CHECK_FALSE(adoptFeature(adopted, fixture.catalog, fixture.state,
-		fixture.resolution, "rtgi.di").refused());
+		fixture.resolution, "di.restir").refused());
 	checkDiGraphFacts(adopted, /*previousTlas=*/false);
 	// 反向：关掉 rtgi.di 后同一入口必须拒绝，不悄悄落一条 DI 链
 	RuntimeConfig disabled = diRuntime();
@@ -935,25 +935,25 @@ TEST_CASE("adoptFeature：rtgi.di 经特性层落图（生效集 + DI 图事实�
 	const auto offFixture = makeFixture(disabled, ShadowConfig{});
 	RgGraphDesc wrong = base;
 	CHECK(adoptFeature(wrong, offFixture.catalog, offFixture.state,
-		offFixture.resolution, "rtgi.di").code == RgRefusalCode::featureNotActive);
+		offFixture.resolution, "di.restir").code == RgRefusalCode::featureNotActive);
 	checkSameGraph(base, wrong);
 }
 
-TEST_CASE("compileFeatures：skip 两项不重复落 DI；不 skip 时 rtgi.di 的 plan 会落") {
+TEST_CASE("compileFeatures：skip 两项不重复落 DI；不 skip 时 di.restir 的 plan 会落") {
 	const auto base = baseGraph();
 	const auto fixture = makeFixture(diRuntime(), ShadowConfig{});
 	const auto skipped = compileFeatures(base, fixture.catalog, fixture.state,
-		fixture.capability, {}, {"gi.realtime", "rtgi.di"});
+		fixture.capability, {}, {"gi.realtime", "di.restir"});
 	REQUIRE_FALSE(skipped.refusal.refused());
 	// 原位已落的两枚都被跳过；AO 通道照常落图（它没有原位条目可跳）。
 	CHECK(std::ranges::find(skipped.desc.passes, std::string{kRtaoState}, &RgPassDesc::state)
 		!= skipped.desc.passes.end());
-	CHECK(std::ranges::find(skipped.applied, "rtgi.di") == skipped.applied.end());
+	CHECK(std::ranges::find(skipped.applied, "di.restir") == skipped.applied.end());
 
 	const auto full = compileFeatures(base, fixture.catalog, fixture.state,
 		fixture.capability);
 	REQUIRE_FALSE(full.refusal.refused());  // 不 skip：trace 与 DI 按目录次序落图
-	CHECK(std::ranges::find(full.applied, "rtgi.di") != full.applied.end());
+	CHECK(std::ranges::find(full.applied, "di.restir") != full.applied.end());
 	CHECK(passIndex(full.desc, "rtgi_di_initial") < full.desc.passes.size());
 }
 
@@ -978,7 +978,7 @@ TEST_CASE("S3c compileFeatures：trace + DI 一次落图（生效集 / 应用序
 		fixture.capability);
 	REQUIRE_FALSE(compiled.refusal.refused());
 	const auto traceIdx = std::ranges::find(compiled.applied, "gi.realtime");
-	const auto diIdx = std::ranges::find(compiled.applied, "rtgi.di");
+	const auto diIdx = std::ranges::find(compiled.applied, "di.restir");
 	REQUIRE(traceIdx != compiled.applied.end());
 	REQUIRE(diIdx != compiled.applied.end());
 	CHECK(traceIdx < diIdx);  // 目录次序：trace 先于 DI
@@ -997,7 +997,7 @@ TEST_CASE("S3c compileFeatures：baked GI + DI（di_point 形态）只落 DI（�
 		fixture.capability);
 	REQUIRE_FALSE(compiled.refusal.refused());
 	CHECK(std::ranges::find(compiled.applied, "gi.realtime") == compiled.applied.end());
-	REQUIRE(std::ranges::find(compiled.applied, "rtgi.di") != compiled.applied.end());
+	REQUIRE(std::ranges::find(compiled.applied, "di.restir") != compiled.applied.end());
 	// 没有 trace 生产段（baked GI）：ReSTIR 生产段不落图，DI 形状照落。
 	CHECK(passIndex(compiled.desc, kRestirInitPassName) == compiled.desc.passes.size());
 	checkDiGraphFacts(compiled.desc, /*previousTlas=*/false);

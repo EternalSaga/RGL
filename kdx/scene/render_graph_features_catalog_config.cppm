@@ -152,6 +152,33 @@ void addRtgiRealtimeSubFeatures(RgGraphState& state, const RuntimeConfig& runtim
 	}
 }
 
+/**
+ * 三个单生产者槽（ao / gi / di）的配置字符串 → 语义档映射（builtinIntent 抽出的
+ * 认知复杂度缝；职责 = 单生产者槽选路，三枚 auto 派生规则同住一处）。
+ * 顺序须与 catalog.intentSlots 一致（ao → gi → di），builtinIntent 在同一点调用它。
+ * @param state 艺术意图（追加 intent 项）
+ * @param runtime 运行配置（ao_producer / gi_producer / di_producer + auto 派生源门）
+ */
+void addProducerIntentSlots(RgGraphState& state, const RuntimeConfig& runtime) {
+	auto intent = [&](std::string slot, std::string choice) {
+		state.intent.push_back(
+			RgIntentSlotState{.slot = std::move(slot), .choice = std::move(choice)});
+	};
+	// AO 单生产者槽：ao_producer 选 "ray"（RTAO）或 "gtao"（屏幕空间 GTAO，docs/ssgi_gtao_plan.md §6）。
+	// 旧 `ao.mode` 双通道选路已删且绝不复活；语义档名与配置串同拼写只是巧合，映射仍显式写。
+	intent("ao", runtime.aoProducer == "gtao" ? "gtao" : "ray");
+	// GI 单生产者槽（docs/ssgi_gtao_plan.md §6）：gi_producer="auto" 保持既有 rtgi.realtime
+	// 映射（100% 兼容）；显式值直接用（非法值已在配置解析期 fail-fast）。
+	const std::string giChoice = runtime.giProducer == "auto"
+		? std::string{runtime.rtgiRealtime ? "realtime" : "baked"} : runtime.giProducer;
+	intent("gi", giChoice);
+	// DI 单生产者槽（docs/raster_di_plan.md 阶段 0）：di_producer="auto" 保持 rtgi.di 映射
+	//（100% 兼容既有配置）；显式值直接用（非法值已在配置解析期 fail-fast）。
+	const std::string diChoice = runtime.diProducer == "auto"
+		? std::string{runtime.rtgiDi ? "restir" : "raster"} : runtime.diProducer;
+	intent("di", diChoice);
+}
+
 /** 配置枚举 → 语义档的映射（声明与契约见主接口）。 */
 RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& shadow,
 	bool diagnosticsPicking, bool sceneHasTransmission, bool diagnosticsMaterialDebug) {
@@ -176,14 +203,7 @@ RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& sha
 		case AaMode::taa: intent("aa", "aa"); break;
 		case AaMode::fsr: intent("aa", "upscale"); break;
 	}
-	// AO 单生产者槽：ao_producer 选 "ray"（RTAO）或 "gtao"（屏幕空间 GTAO，docs/ssgi_gtao_plan.md §6）。
-	// 旧 `ao.mode` 双通道选路已删且绝不复活；语义档名与配置串同拼写只是巧合，映射仍显式写。
-	intent("ao", runtime.aoProducer == "gtao" ? "gtao" : "ray");
-	// GI 单生产者槽（docs/ssgi_gtao_plan.md §6）：gi_producer="auto" 保持既有 rtgi.realtime
-	// 映射（100% 兼容）；显式值直接用（非法值已在配置解析期 fail-fast）。
-	const std::string giChoice = runtime.giProducer == "auto"
-		? std::string{runtime.rtgiRealtime ? "realtime" : "baked"} : runtime.giProducer;
-	intent("gi", giChoice);
+	addProducerIntentSlots(state, runtime);
 	switch (shadow.contactShadow) {
 		case ContactShadowMode::off: intent("contact_shadow", "off"); break;
 		case ContactShadowMode::screenSpace: intent("contact_shadow", "screen"); break;
@@ -202,7 +222,8 @@ RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& sha
 	feature("ssr", runtime.ssrEnabled);
 	// GTAO 的 trace 读共享 Hi-Z 金字塔 ⟹ ao_producer = "gtao" 按需自动拉起 hi_z（同时是
 	// ao.gtao 的 requiresFeatures 前置，缺它 resolver 会判 missingFeature）。
-	feature("hi_z", runtime.hiZ || runtime.aoProducer == "gtao" || giChoice == "ssgi");
+	feature("hi_z", runtime.hiZ || runtime.aoProducer == "gtao"
+		|| runtime.giProducer == "ssgi");
 	feature("water", runtime.water.enabled);
 	feature("bloom", runtime.bloom.enabled);
 	// VFX 粒子（P2 图形侧）：创建期门 `vfx.enabled`，默认关 = plan 不跑、图里没有 vfx pass、
@@ -217,7 +238,6 @@ RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& sha
 	feature("ao_apply", runtime.aaWantsFsr());
 	feature("shadow.izb", shadow.izb);
 	feature("rtgi.bake", true);  // RT 设备能力是硬前置（旧 rtgi.enabled 配置门已删）
-	feature("rtgi.di", runtime.rtgiDi);
 	feature("rtgi.dynamic_tlas", runtime.rtgiDynamicTlas);  // S4b-1：正交开关同族映射
 	// S4b-3b：meshlet 资产与逐簇剔除两道门都开才请求图内 cull pass（单项开 = 无消费者 /
 	// 无产物，状态里这枚 active 特性不出现）。终图还叠加「服务在场且 itemCount>0」的运行期

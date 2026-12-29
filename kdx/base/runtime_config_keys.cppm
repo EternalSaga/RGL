@@ -81,6 +81,9 @@ constexpr std::string_view kRuntimeKeys[]{
 	// GI 单生产者槽（docs/ssgi_gtao_plan.md 阶段 3，顶层键 "auto" | "baked" | "realtime" | "ssgi"，
 	// 默认 "auto"；非法值配置期 fail-fast。语义 → RuntimeConfig::giProducer）。
 	"gi_producer",
+	// DI 单生产者槽（docs/raster_di_plan.md 阶段 0，顶层键 "auto" | "raster" | "restir"，
+	// 默认 "auto"；非法值配置期 fail-fast。语义 → RuntimeConfig::diProducer）。
+	"di_producer",
 	"aa",
 	// tonemap 曲线档（P1-F1，两态："aces" 出厂 | "filmic" 可选）。选的是 tonemap 的 SPV
 	// 变体，未知值 = 启动 fail-fast。全文 → `TonemapCurve` / `RuntimeConfig::tonemapCurve`。

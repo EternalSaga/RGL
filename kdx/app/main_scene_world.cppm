@@ -708,9 +708,12 @@ uint32_t ensureForwardLightStorage(Resources& vkResources, const SceneConfig& sc
 void ensurePointVisibilityStorage(Resources& vkResources, Swapchain& vkSwapchain,
 	uint32_t lightCapacity, const SceneConfig& scene, bool vfxEnabled, bool diConsume,
 	bool pointShadowDecorated) {
-	// 空跑裁剪（2026-12-28）：前向点光可见度只服务 point_shadow → 前向点光。DI 已落图
-	// （diConsume = 图事实 rtgiDiDecorated：前向灯表只剩方向光）或场景无有效点光且无 VFX
-	// 闪光时，不分配 41 MiB 级缓冲（16B 占位），header words=0，point_shadow 全屏 draw 跳过。
+	// 空跑裁剪（2026-12-28，阶段 0B 口径更新）：前向点光可见度只服务 point_shadow → 前向点光。
+	// 前向灯数组现在永远含全部灯（含点光），但 `di.restir`（diConsume = 图事实 rtgiDiDecorated）
+	// 下 `light.frag` 的 `skipPointLights` 跳过前向点光、透明段在 words=0 时按 1.0 旁路 ⟹
+	// 不需要跑 point_shadow。故 di.restir 或场景无有效点光且无 VFX 闪光时不分配 41 MiB 级缓冲
+	// （16B 占位），header words=0，point_shadow 全屏 draw 跳过（`point_shadows` 档位独立
+	// 控制 pass 是否落图，此处只决定可见度 buffer 是否 active）。
 	const bool potentialForwardPointLights = !diConsume
 		&& (hasEffectivePointLightOf(scene.lights) || vfxEnabled);
 	orThrow(vkResources.ensurePointVisibilityBuffer(vkSwapchain.getRenderExtent(), lightCapacity,

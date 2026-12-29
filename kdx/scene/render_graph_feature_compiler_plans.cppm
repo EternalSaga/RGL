@@ -395,7 +395,7 @@ RgFeaturePlan planRtao(const RgGraphDesc& desc, const RgPlanInput&) {
 RgFeaturePlanFn computeChainPlanFunction(std::string_view featureId) {
 	if (featureId == "gi.realtime")
 		return planRtgiTrace;
-	if (featureId == "rtgi.di")
+	if (featureId == "di.restir")
 		return planRtgiDi;  // S3b：显式 ops；蕴含由 computeFeatureActivation 判
 	if (featureId == "meshlet_cull")
 		return planMeshletCull;  // S4b-3b：图首 bodyOwned compute pass

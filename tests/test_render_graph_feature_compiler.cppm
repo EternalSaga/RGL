@@ -1939,13 +1939,13 @@ TEST_CASE("S3c checkAdoptionOrder：DI 已落图时再落 trace = orderConflict�
 	const auto fixture = makeFixture(runtime, ShadowConfig{});
 	RgGraphDesc desc = baseGraph();
 	REQUIRE_FALSE(adoptFeature(desc, fixture.catalog, fixture.state,
-		fixture.report, "rtgi.di").refused());  // 先造出 DI 已落图的形态
+		fixture.report, "di.restir").refused());  // 先造出 DI 已落图的形态
 	REQUIRE(findPass(desc, "rtgi_di_initial") != nullptr);
 	const RgRefusal refusal = adoptFeature(desc, fixture.catalog, fixture.state,
 		fixture.report, "gi.realtime");
 	CHECK(refusal.code == RgRefusalCode::orderConflict);
 	CHECK(refusal.feature == "gi.realtime");
-	CHECK(refusal.anchor == "rtgi.di");
+	CHECK(refusal.anchor == "di.restir");
 	CHECK(refusal.message.find("rtgi_di") != std::string::npos);
 }
 

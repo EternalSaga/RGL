@@ -72,10 +72,13 @@ export struct CompiledGraphResult {
 	/// 带出实际图形态 = 把"暂时等价"变成"结构上不可能不等价"（同 `taaDecorated` /
 	/// `fsrUsable` 那条"取实际图形态而非配置推导值"的既有纪律）。
 	bool rtgiTraceDecorated = false;
-	/// ReSTIR DI Stage 4b：四条 DI compute pass 是否落图（门 `rtgi.di` 开 **且**图里
+	/// ReSTIR DI Stage 4b：四条 DI compute pass 是否落图（`di` 槽选 `di.restir` **且**图里
 	/// 有 deferred light + 完整 G-buffer 契约）。装配层据此决定 `RtgiDiInitial` 节点体是否注册；
 	/// 该 pass 写 `rtgi_di_out`，消费者 = deferred `light` pass（binding 57）。
 	bool rtgiDiDecorated = false;
+	/// `di` 槽的 `di.raster` 实现是否生效（与 `rtgiDiDecorated` 互斥：单生产者语义槽）。
+	/// 阶段 0 只带出槽解析事实，尚无 raster 执行链。
+	bool diRasterDecorated = false;
 	/// AO 单生产者槽的 RTAO 实现是否落图（图里有 state == `"rtao"` 的 pass）。
 	/// 落图 = `ao.rtao` plan 已把那条 `ao` pass 的 name/state 改成 `"rtao"`。装配层据此决定建
 	/// AO 条目：true = `addRtaoEntry`（条目 "rtao"，rtao.frag.spv，多绑 gbuffer_normal + TLAS），

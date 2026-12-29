@@ -230,7 +230,7 @@ TEST_CASE("fillLightData：复用 FrameDrawList 32 → 3 收缩后无上帧残�
 	}
 }
 
-TEST_CASE("fillLightData：pointLightsViaDi=true 按类型分家，被跳过的槽必须是零辐亮度") {
+TEST_CASE("fillLightData：pointLightsViaDi=true 前向数组保留全部灯，DI 数组只留点光（定向槽零辐亮度）") {
 	entt::registry rg;
 	Light sun = makeLight(0);
 	sun.type = 0u;
@@ -249,15 +249,37 @@ TEST_CASE("fillLightData：pointLightsViaDi=true 按类型分家，被跳过的�
 	fillLightData(rg, glm::dvec3{kEye}, kZeroOrigin, list, /*pointLightsViaDi=*/true);
 	CHECK(list.sceneData.lightCount == 3u);
 	REQUIRE(list.sceneData.lightArray.size() == 3u);
+	// 前向数组永远保留全部灯（定向 + 点光）：di.restir 由 shader 的 skipPointLights 门控点光。
 	checkSlot(list.sceneData.lightArray[0], expectSlot(sun), "lightArray[0] (dir)");
-	for (uint32_t i = 1u; i < 3u; ++i) {
-		checkSlot(list.sceneData.lightArray[i], zeroSlot(), "forward hole");
-	}
+	checkSlot(list.sceneData.lightArray[1], expectSlot(p1), "lightArray[1] (point)");
+	checkSlot(list.sceneData.lightArray[2], expectSlot(p2), "lightArray[2] (point)");
 	CHECK(list.sceneData.diLightCount == 3u);
 	REQUIRE(list.sceneData.diLightArray.size() == 3u);
+	// DI 数组只留点光：定向光槽必须零辐亮度（不与 CSM 定向光双计）。
 	checkSlot(list.sceneData.diLightArray[0], zeroSlot(), "DI hole");
 	checkSlot(list.sceneData.diLightArray[1], expectSlot(p1), "diLightArray[1] (point)");
 	checkSlot(list.sceneData.diLightArray[2], expectSlot(p2), "diLightArray[2] (point)");
+	// VFX 闪光灯在 pointLightsViaDi=true 下两份数组都追加（前向 = 全量灯，DI = 点光）。
+	VfxFlashLights flashes;
+	VfxFlashLight flash;
+	flash.position = {1.0, 2.0, 3.0};
+	flash.color = {1.0f, 0.5f, 0.25f};
+	flash.intensity = 4.0f;
+	flash.range = 6.0f;
+	flash.duration = 0.2f;
+	flash.remaining = 0.2f;
+	flashes.lights.push_back(flash);
+	rg.ctx().emplace<VfxFlashLights>(flashes);
+	FrameDrawList flashList;
+	fillLightData(rg, glm::dvec3{kEye}, kZeroOrigin, flashList, /*pointLightsViaDi=*/true);
+	CHECK(flashList.sceneData.lightCount == 4u);
+	CHECK(flashList.sceneData.diLightCount == 4u);
+	REQUIRE(flashList.sceneData.lightArray.size() == 4u);
+	REQUIRE(flashList.sceneData.diLightArray.size() == 4u);
+	checkSlot(flashList.sceneData.lightArray[3], flashList.sceneData.diLightArray[3],
+		"VFX flash 同槽前后向/DI 逐位同");
+	CHECK(flashList.sceneData.lightArray[3].color.x == doctest::Approx(4.0f));
+	CHECK(flashList.sceneData.lightArray[3].params.y == doctest::Approx(1.0f));
 }
 
 TEST_CASE("fillLightData：自发光灯具 ownerSlot 写进 GpuLight.params.w（点光阴影跳过自身实例）") {
@@ -328,6 +350,27 @@ TEST_CASE("fillLightData：hitDirectLightsEmpty = restir_init 消费灯数组无
 	FrameDrawList litList;
 	fillLightData(sunLit, glm::dvec3{kEye}, kZeroOrigin, litList);
 	CHECK_FALSE(litList.hitDirectLightsEmpty);
+	// pointLightsViaDi=true：判据跟着**前向全量灯数组**走（与 restir_init 绑定的那份一致）。
+	// 只有亮定向光时 DI 数组是全零洞（会被判空）但前向数组有太阳 ⟹ false。
+	FrameDrawList diLitSun;
+	fillLightData(sunLit, glm::dvec3{kEye}, kZeroOrigin, diLitSun, /*pointLightsViaDi=*/true);
+	CHECK_FALSE(diLitSun.hitDirectLightsEmpty);
+	// 灯具点光与亮定向光并存：前向数组有太阳 ⟹ false（只判 DI 数组的话只有灯具点光会错判 true）。
+	entt::registry sunAndFixture;
+	sunAndFixture.emplace<Light>(sunAndFixture.create(), litSun);
+	Light diFixture = makeLight(1);
+	diFixture.type = 1u;
+	diFixture.ownerSlot = 0;
+	sunAndFixture.emplace<Light>(sunAndFixture.create(), diFixture);
+	FrameDrawList sunFixtureList;
+	fillLightData(sunAndFixture, glm::dvec3{kEye}, kZeroOrigin, sunFixtureList,
+		/*pointLightsViaDi=*/true);
+	CHECK_FALSE(sunFixtureList.hitDirectLightsEmpty);
+	// 反向用例：只有灯具点光时前向数组仍是灯具点光（无有效非灯具灯）⟹ true。
+	FrameDrawList diFixturesOnly;
+	fillLightData(fixturesOnly, glm::dvec3{kEye}, kZeroOrigin, diFixturesOnly,
+		/*pointLightsViaDi=*/true);
+	CHECK(diFixturesOnly.hitDirectLightsEmpty);
 }
 
 TEST_CASE("灯元素契约常量：GpuLight stride 64 与 kGpuLightStride 同值") {
@@ -437,13 +480,15 @@ TEST_CASE("fillLightData：VfxFlashLights 追加为额外点光（相对原点/�
 	CHECK(dg.color.x == doctest::Approx(4.0f));
 	CHECK(dg.params.y == doctest::Approx(1.0f));
 
-	// pointLightsViaDi=true：闪光点光只进 DI 数组，不占前向数组。
+	// pointLightsViaDi=true：前向数组仍是全量灯（含点光 + 闪光），DI 数组同槽也含闪光。
 	FrameDrawList diList;
 	fillLightData(rg, glm::dvec3{kEye}, origin, diList, /*pointLightsViaDi=*/true);
-	CHECK(diList.sceneData.lightCount == 2u);  // 场景两槽（点光槽是零洞），闪光不进前向
+	CHECK(diList.sceneData.lightCount == 3u);
 	CHECK(diList.sceneData.diLightCount == 3u);
-	REQUIRE(diList.sceneData.lightArray.size() == 2u);
+	REQUIRE(diList.sceneData.lightArray.size() == 3u);
 	REQUIRE(diList.sceneData.diLightArray.size() == 3u);
+	CHECK(diList.sceneData.lightArray[2].color.x == doctest::Approx(4.0f));
+	CHECK(diList.sceneData.lightArray[2].params.x == doctest::Approx(6.0f));
 	CHECK(diList.sceneData.diLightArray[2].color.x == doctest::Approx(4.0f));
 	CHECK(diList.sceneData.diLightArray[2].params.x == doctest::Approx(6.0f));
 

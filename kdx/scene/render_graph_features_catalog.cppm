@@ -71,6 +71,16 @@ void addIntentSlots(RgFeatureCatalog& catalog) {
 			.defaultChoice = "baked",
 		},
 		RgIntentSlot{
+			.id = "di",
+			.implementationSlot = "di",
+			// docs/raster_di_plan.md §2.2：直接光单生产者槽（di.raster vs di.restir 互斥单选）。
+			.choices = {
+				RgIntentChoice{.choice = "raster", .implementations = {"di.raster"}},
+				RgIntentChoice{.choice = "restir", .implementations = {"di.restir"}},
+			},
+			.defaultChoice = "raster",
+		},
+		RgIntentSlot{
 			.id = "contact_shadow",
 			.implementationSlot = "contact_shadow",
 			.choices = {
@@ -113,6 +123,9 @@ void addImplementationSlots(RgFeatureCatalog& catalog) {
 		RgImplementationSlot{.id = "gi",
 			.alternatives = {"gi.baked", "gi.realtime", "gi.ssgi"},
 			.defaultAlternative = "gi.baked"},
+		RgImplementationSlot{.id = "di",
+			.alternatives = {"di.raster", "di.restir"},
+			.defaultAlternative = "di.raster"},
 		RgImplementationSlot{.id = "contact_shadow",
 			.alternatives = {"contact_shadow.off", "contact_shadow.ss", "contact_shadow.rt"},
 			.defaultAlternative = "contact_shadow.off"},
@@ -290,6 +303,40 @@ void addShadowVisibilityImplementations(RgFeatureCatalog& catalog) {
 			RgResidencyKey::pointEvssmModule}});
 }
 
+/**
+ * `di` 单生产者槽的两条互斥实现（docs/raster_di_plan.md §2.2）：
+ *  · `di.raster` = 光栅直接光路线（Tiled 剔除 + 分离的静态/动态点光阴影 + Hi-Z 接触阴影 +
+ *    `light` pass 统一解析着色，不产 `rtgi_di_out`，不清零前向灯数组）。阶段 0 只落槽位与
+ *    配置选路；执行计划随后续阶段接入。`structural = false`（图常驻、行为性档）。
+ *  · `di.restir` = 原正交特性 `rtgi.di` 归位（ReSTIR DI 四条 compute pass + `rtgi_di_out`）。
+ */
+void addDiImplementations(RgFeatureCatalog& catalog) {
+	catalog.implementations.push_back(RgImplementationDesc{.id = "di.raster",
+		.implementationSlot = "di",
+		.switchCost = RgSwitchCost::graph,
+		.structural = false});
+	// S3c：DI 蕴含**烘焙**（初始可见性射线要 TLAS），由 `rtgiBake` 能力承载；它**不**蕴含
+	// `gi.realtime`（`qa/configs/di_point` 就是 realtime=false + di=true 的合法档）。
+	// `after = {gi.realtime}` 只管落图次序，不是前置：两条链可独立生效。
+	catalog.implementations.push_back(RgImplementationDesc{.id = "di.restir",
+		.implementationSlot = "di",
+		.switchCost = RgSwitchCost::graph,
+		.requiresCapabilities = {RgCapabilityKey::rayTracing,
+			RgCapabilityKey::accelerationStructure, RgCapabilityKey::rtgiBake},
+		.after = {"gi.realtime"},
+		.providesPassPrefixes = {"rtgi_di_"},
+		// P3a2a：同 gi.realtime——`scene_tlas` 无前缀可匹配，逐名申报。它与 gi.realtime
+		// 都可能先落图（di_point 档 = baked GI + DI），谁先落谁负责申报，目录两边都写。
+		// P3a2c1：DI 灯 buffer 也不匹配 `rtgi_di_` 前缀（名字是 `di_light_buffer`），同样逐名申报。
+		// P3a2c2：上一帧 TLAS ring 的逻辑名（只在 dynamic_tlas 档真的落图；provides 是声明面，
+		// 不要求每档都出现）。
+		.providesAttachments = {std::string{kSceneTlasResourceName},
+			std::string{kDiLightBufferResourceName},
+			std::string{kSceneTlasPrevResourceName}},
+		.providesAttachmentPrefixes = {"rtgi_di_"},
+		.requiresResidency = {RgResidencyKey::rtgiRealtimeModule, RgResidencyKey::tlas}});
+}
+
 /** 正交特性（不进组，独立开关）。 */
 void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 	catalog.implementations.push_back(RgImplementationDesc{.id = "ssr",
@@ -384,25 +431,6 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 		.executionMode = RgExecutionMode::startupBake,
 		.switchCost = RgSwitchCost::reload, .structural = false,
 		.runtimeEditable = false});
-	// S3c：DI 蕴含**烘焙**（初始可见性射线要 TLAS），由 `rtgiBake` 能力承载；它**不**蕴含
-	// `gi.realtime`（`qa/configs/di_point` 就是 realtime=false + di=true 的合法档）。
-	// `after = {gi.realtime}` 只管落图次序，不是前置：两条链可独立生效。
-	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.di",
-		.switchCost = RgSwitchCost::graph,
-		.requiresCapabilities = {RgCapabilityKey::rayTracing,
-			RgCapabilityKey::accelerationStructure, RgCapabilityKey::rtgiBake},
-		.after = {"gi.realtime"},
-		.providesPassPrefixes = {"rtgi_di_"},
-		// P3a2a：同 gi.realtime——`scene_tlas` 无前缀可匹配，逐名申报。它与 gi.realtime
-		// 都可能先落图（di_point 档 = baked GI + DI），谁先落谁负责申报，目录两边都写。
-		// P3a2c1：DI 灯 buffer 也不匹配 `rtgi_di_` 前缀（名字是 `di_light_buffer`），同样逐名申报。
-		// P3a2c2：上一帧 TLAS ring 的逻辑名（只在 dynamic_tlas 档真的落图；provides 是声明面，
-		// 不要求每档都出现）。
-		.providesAttachments = {std::string{kSceneTlasResourceName},
-			std::string{kDiLightBufferResourceName},
-			std::string{kSceneTlasPrevResourceName}},
-		.providesAttachmentPrefixes = {"rtgi_di_"},
-		.requiresResidency = {RgResidencyKey::rtgiRealtimeModule, RgResidencyKey::tlas}});
 	// S4b-1：TLAS 逐帧 refit 的帧首段申报归位（旧表由 Renderer 硬编码）。它要求 rtgiBake
 	// 能力（RT 硬前置）与 rtgi.realtime（gi.realtime 前置）：前置不满足现在由 resolver /
 	// compileFeatures 结构化拒绝；装配期 `wireRtgiDynamicTlas` 仍做设备/装配事实的硬失败，
@@ -508,6 +536,7 @@ RgFeatureCatalog builtinFeatureCatalog() {
 	addAoGiImplementations(catalog);
 	addShadowVisibilityImplementations(catalog);
 	addOrthogonalImplementations(catalog);
+	addDiImplementations(catalog);
 	addDiagnosticImplementations(catalog);
 	addMeshletCullImplementation(catalog);
 	addNodeParamSchemas(catalog);

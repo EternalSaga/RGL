@@ -84,6 +84,11 @@ return {
     -- 速度场生效现场 = "velocity (RGBA16F, 像素单位 prev−cur): WxH slot N"（仅 aa="fsr" 时出现）。
     aa = "off",
 
+    -- DI 单生产者槽（docs/raster_di_plan.md 阶段 0，**默认 "auto"**）：
+    --   "auto" / "raster" / "restir"；显式 "raster" 覆盖 rtgi.di（干净关闭 ReSTIR DI）。
+    -- 语义 → runtime_config.cppm `diProducer`。
+    di_producer = "auto",
+
     -- FSR 自己的调参（批 14.6 收块：原扁平的 fsr_upscaler / fsr_temporal / fsr_jitter 三键
     -- **已删且无双读兼容**——两个真相源是本项目反复登记的反模式；upscaler 总开关的语义
     -- 由上面 aa 的槽位承担）。仅 aa 为 fsr 时被消费；默认 true/true = FSR 的**设计点**：

@@ -21,7 +21,7 @@ import pass_vocabulary;                // kDeferredLightState
 // 删除；本分区只剩显式 plan。
 //
 // 计划仍是纯函数：入参 desc 一个字节都不动，唯一的写者是 `applyFeaturePlan`。gate 蕴含
-// （rtgi.di ⇒ rtgiBake 能力）由 :active 的前置闭包裁决，不在这里重判。
+// （di.restir ⇒ rtgiBake 能力）由 :active 的前置闭包裁决，不在这里重判。
 //
 // ⚠ D1a 起 DI 的 plan（`planRtgiDi`）同样直接产出显式 `RgEditOp`；旧 DI
 // 装饰器已随 D1b（2026-12-09）删除，桥已随 T2（2026-12-09）删除。
@@ -290,14 +290,14 @@ RgFeaturePlan planRtgiDi(const RgGraphDesc& desc, const RgPlanInput& input) {
 	RgFeaturePlan plan;
 	const auto lightIdx = rgDeferredLightIndex(desc);
 	if (!lightIdx) {
-		plan.refusal = featureRefusal(RgRefusalCode::missingAnchor, "rtgi.di",
+		plan.refusal = featureRefusal(RgRefusalCode::missingAnchor, "di.restir",
 			std::string{kDeferredLightState},
 			fmt::format("图里没有 kind=drawLight 且 state=\"{}\" 的 deferred light pass"
 				"（DI 四条 pass 锚在它之前）", kDeferredLightState));
 		return plan;
 	}
 	if (!rgGBufferContractHeld(desc)) {
-		plan.refusal = featureRefusal(RgRefusalCode::missingRole, "rtgi.di", "gbuffer",
+		plan.refusal = featureRefusal(RgRefusalCode::missingRole, "di.restir", "gbuffer",
 			"G-buffer 契约表 kGBufferAttachments 不齐 = 这张图不是 deferred 图"
 			"（light pass 的输入契约）");
 		return plan;

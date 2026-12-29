@@ -451,6 +451,7 @@ std::optional<Light> makeFixtureLight(const GltfPrimitive& prim, const GltfModel
 	L.range = range;
 	L.radius = fixture->radius;
 	L.ownerSlot = static_cast<int32_t>(ownerSlot);
+	L.mobility = LightMobility::Static;  // 场景固定自发光灯具 = 静态点光（烘焙阴影槽）
 	return L;
 }
 

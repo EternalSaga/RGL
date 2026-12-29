@@ -16,7 +16,7 @@ import scene;  // readSceneLightCount（binding 22 头区 lightCount）
 struct GpuLight
 {
     float4 direction;  // dir 光：世界方向（归一化，照射向）；point 光未用
-    float4 position;   // point 光：世界位置；dir 光未用
+    float4 position;   // point 光：世界位置（xyz），.w = mobility（0.0 = Static，1.0 = Dynamic）；dir 光未用
     float4 color;      // 光色 × intensity（CPU 预乘，同 LightDataGpu.color 语义）
     float4 params;     // .x = point 衰减半径（dir 光 = 0 表示无衰减），.y = 类型（0=dir, 1=point），
                        // .z = 发光体半径（米；0 = 理想点光），.w = 自发光灯具所属实例槽 + 1
@@ -41,4 +41,11 @@ uint readLightCount()
 GpuLight readGpuLight(uint i)
 {
     return lightArray[i];
+}
+
+// 光源移动性（position.w：0.0 = Static，1.0 = Dynamic；docs/raster_di_plan.md §2.2）。
+// 静态点光走载入期烘焙阴影，动态点光走运行期预算槽；消费方只经本函数判，不手比 .w。
+export bool isGpuLightDynamic(GpuLight gl)
+{
+    return gl.position.w > 0.5;
 }

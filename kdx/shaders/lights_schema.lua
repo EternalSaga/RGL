@@ -21,7 +21,7 @@ return {
             stride = 64,
             attributes = {
                 { name = "direction", type = "vec4", offset = 0 },
-                { name = "position",  type = "vec4", offset = 16 },
+                { name = "position",  type = "vec4", offset = 16 },  -- .w = mobility (0=Static, 1=Dynamic)
                 { name = "color",     type = "vec4", offset = 32 },
                 { name = "params",    type = "vec4", offset = 48 },  -- .x=range .y=type(0 dir/1 point) .z=radius
             },

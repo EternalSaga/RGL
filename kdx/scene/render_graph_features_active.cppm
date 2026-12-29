@@ -166,10 +166,10 @@ std::optional<RgCapabilityKey> missingCapability(const RgImplementationDesc& imp
 RgRefusal featureRefusalFor(const RgImplementationDesc& impl, const RgCapability& capability,
 	std::string_view required) {
 	if (const auto missing = missingCapability(impl, capability)) {
-		if (impl.id == "rtgi.di" && *missing == RgCapabilityKey::rtgiBake)
+		if (impl.id == "di.restir" && *missing == RgCapabilityKey::rtgiBake)
 			return makeRefusal(RgRefusalCode::capabilityMissing, impl.id, "rtgiBake",
-				"正交特性 'rtgi.di' 缺能力 rtgiBake（DI 的初始可见性射线要 TLAS）："
-				"关掉 rtgi.di 或检查 RT 烘焙是否在场");
+				"特性 'di.restir' 缺能力 rtgiBake（DI 的初始可见性射线要 TLAS）："
+				"改用 di_producer=\"raster\" 或检查 RT 烘焙是否在场");
 		return makeRefusal(RgRefusalCode::capabilityMissing, impl.id,
 			capabilityKeyName(*missing),
 			fmt::format("特性 '{}' 缺能力 {}（补齐设备/装配能力，或关掉该特性）",

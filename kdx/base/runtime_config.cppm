@@ -878,6 +878,18 @@ export struct RuntimeConfig {
 	 */
 	std::string giProducer = "auto";
 	/**
+	 * DI 单生产者槽（configs/runtime.lua 顶层 `di_producer` 键，docs/raster_di_plan.md §5
+	 * 阶段 0；默认 `"auto"`）。**创建期**量——决定直接光生产者的图实现：
+	 *   `"auto"`   = 由 `rtgi.di` 派生（true → `"restir"`、false → `"raster"`），100% 兼容
+	 *                既有配置（不写本键的档行为不变）；
+	 *   `"raster"` = `di.raster`（光栅直接光路线；**显式覆盖** `rtgi.di = true`，干净关闭
+	 *                ReSTIR DI 装配/门控）；
+	 *   `"restir"` = `di.restir`（ReSTIR DI 四条 compute pass + `rtgi_di_out` 叠加）。
+	 * 合法值只有这三枚，非法值 = 配置期 fail-fast（选路位静默回落 = 以为跑 raster 其实跑
+	 * ReSTIR）。消费方 = `builtinIntent` 的 `intent("di", …)` 与 `effectiveDiRestir()`。
+	 */
+	std::string diProducer = "auto";
+	/**
 	 * SSR 的 6 枚**每帧**画质参数（configs/runtime.lua `ssr` 块）。**每帧量**——与上面
 	 * `ssrEnabled`（创建期量）的区别与"为什么是一个结构" → `SsrTuning` 注释。
 	 * 消费链：main 启动期 `registry.ctx().emplace<SsrTuning>(configs.runtime.ssr)` →
@@ -1664,9 +1676,10 @@ export struct RuntimeConfig {
 	 * **零分配、零槽、零 descriptor 写**（构造性保证，同其余 rtgi 门关档）。
 	 *
 	 * 🔴 当前消费者 = deferred `light` pass 的 binding 57（2026-11-21）：门开且图里四条 DI
-	 * pass 落图时，`light.frag` 直接加点光出射 radiance（方向光仍走 `shadeLights`，点光由
-	 * `fillLightData(pointLightsViaDi=true)` 从前向数组移进 DI 数组）。它**不蕴含**
-	 * 不蕴含 `rtgi.realtime` 或 `rtgi.denoise_*`。阶段计划与数据契约 → `docs/restir_di_plan.md`。
+	 * pass 落图时，`light.frag` 直接加点光出射 radiance（方向光仍走 `shadeLights`；前向
+	 * `lightArray` 自阶段 0B 起永远保留全量灯，`skipPointLights` 门跳过前向点光防双计；
+	 * `diLightArray` 仍只留点光给 DI pass 消费）。它**不蕴含**
+	 * `rtgi.realtime` 或 `rtgi.denoise_*`。阶段计划与数据契约 → `docs/restir_di_plan.md`。
 	 */
 	bool rtgiDi = false;
 
@@ -1749,6 +1762,15 @@ export struct RuntimeConfig {
 	/** 「叠加条目烘 TINT 变体」的唯一推导点（同上，`aaWantsTaa()` 先例）。 */
 	[[nodiscard]] constexpr bool instrumentIsTint() const {
 		return meshletInstrument == MeshletInstrument::tint;
+	}
+	/**
+	 * 「ReSTIR DI 是否生效」的唯一推导点（`di_producer` 单生产者槽 + `rtgi.di` 兼容门）。
+	 * 装配/门控入口一律走本函数，不散写 `rtgiDi`：`di_producer = "raster"` 必须在
+	 * `rtgi.di = true` 的配置上也能干净关闭 ReSTIR DI（零撕裂）。
+	 * @return true = ReSTIR DI 生效；false = 不装配 ReSTIR DI（raster 或 auto+关）
+	 */
+	[[nodiscard]] bool effectiveDiRestir() const {
+		return diProducer == "restir" || (diProducer == "auto" && rtgiDi);
 	}
 	int showAfter = -1;               // DIAG：隐藏窗启动、第 N 帧后显示（-1 = 立即显示）
 	PresentModePref presentMode = PresentModePref::immediate;  // 窗口 present 模式（headless 忽略）

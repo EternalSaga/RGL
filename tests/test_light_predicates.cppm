@@ -5,8 +5,9 @@ module;
  * test_light_predicates —— 空跑阴影裁剪的纯值判据（kdx/base/light_predicates.cppm）。
  *
  * 背景：bistro-inner 的 sun_intensity=0（定向光 color×intensity 全零），CSM 阴影因子乘到
- * 定向光上恒为 0；rtgi_di=true 时点光只进 DI 灯表，前向灯表没有有效点光，point_shadow 的
- * 可见度输出无人读。两条空跑裁剪各问一个纯函数，这里钉住它们的判据边界：
+ * 定向光上恒为 0；`di.restir` 下前向灯表仍含全部灯（阶段 0B），但 `light.frag` 的
+ * `skipPointLights` 跳过前向点光、点光可见度 buffer inactive（header words=0），point_shadow
+ * 的可见度输出无人读。两条空跑裁剪各问一个纯函数，这里钉住它们的判据边界：
  *   - hasEffectiveDirectionalLightOf：空数组走头单灯回落；非空只认 params.y < 0.5 的非零灯；
  *   - hasEffectiveForwardPointLightOf：只认 params.y >= 0.5 的非零灯；
  *   - 启动期 hasEffectivePointLightOf(Light)：type != 0 且 color×intensity 至少一通道 > 0。

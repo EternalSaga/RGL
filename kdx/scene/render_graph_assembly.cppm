@@ -76,6 +76,9 @@ export struct RgGraphAssemblyResult {
 	bool ssrDecorated = false;
 	bool rtgiTraceDecorated = false;
 	bool rtgiDiDecorated = false;
+	/// `di` 槽的 `di.raster` 实现是否生效（语义槽解析结果；阶段 0 还没有执行计划，
+	/// 该事实供 `di` 槽互斥与后续阶段接线对账）。
+	bool diRasterDecorated = false;
 	bool rtaoDecorated = false;
 	/// GTAO（`ao.gtao`）是否落图：图里有 state == `gtao_trace`（compute）或 `gtao_upsample`
 	/// （全屏）的 pass。装配层据此注册 `GtaoTraceBody` 与 `gtao_upsample` 条目。
