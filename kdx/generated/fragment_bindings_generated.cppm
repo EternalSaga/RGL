@@ -75,8 +75,8 @@ namespace Knodax {
 		{"pointShadowFaces", 74, false, false},
 	}};
 
-	// ssgi_apply.frag.slang（32 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgFragmentBinding, 32> kFragmentBindings_ssgi_apply_frag_slang{{
+	// ssgi_apply.frag.slang（33 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgFragmentBinding, 33> kFragmentBindings_ssgi_apply_frag_slang{{
 		{"depthTex", 4, false, true},
 		{"pointSampler", 5, false, false},
 		{"albedoTex", 6, false, true},
@@ -109,6 +109,7 @@ namespace Knodax {
 		{"sceneFieldProbes", 78, false, true},
 		{"sceneFieldFallback", 79, true, true},
 		{"sceneSpecularAtlas1", 80, false, true},
+		{"diTileLightBuffer", 81, false, true},
 	}};
 
 	// 一张表 = shader 文件名（basename，与 SPV 同名只差后缀）+ 它的 binding 表。

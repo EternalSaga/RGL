@@ -150,6 +150,7 @@ export enum class RgSyncGate : uint8_t {
 	pointEvssm,     ///< 点光 EVSSM 矩链要跑（图里有 `point_evssm_moments` compute pass **且**本帧有点光灯入选：两个半边都是门/输入，见 Renderer 的帧末门位表）
 	vfx,            ///< VFX 特性在终图里（`vfx_sim` pass 在场）**且**本帧有活动实例（节点体真的录了：门 = 运行时本帧输出非空）
 	hiZ,            ///< 共享 Hi-Z 深度金字塔在场（图里有 `hi_z` compute pass ⟹ HiZBody 已登记，每帧恒发 mip 级间链）
+	diTile,         ///< 光栅直接光 Tiled 剔除在场（图里有 `di_tile_cull` compute pass ⟹ 节点体每帧恒发 `di_tile_lights` 写→读边）
 };
 
 /**
@@ -167,7 +168,7 @@ export enum class RgSyncGate : uint8_t {
  * 正确形态 = 四条边全挂父门 + else 侧无条件 `error` 日志点名根因：帧末读数此时是**症状**、
  * 那条日志是**根因**，两个都要出声，而不是让前者替后者消音。
  */
-export constexpr uint32_t kSyncGateCount = 12;
+export constexpr uint32_t kSyncGateCount = 13;
 
 /** 已登记的同步边（顺序 = 内部计数数组下标）。 */
 export enum class RgSyncEdgeId : uint8_t {
@@ -244,6 +245,10 @@ export enum class RgSyncEdgeId : uint8_t {
 	// 同时挡「init 写 mip0 → 第一级读 mipSrc」。应发次数 = kHiZMipLevels−1，由 HiZBuilder
 	// 构造期 expectCount 覆写（构造期申报，不是录制期）。
 	hiZChain,              ///< Hi-Z 金字塔 mip 级间 compute→compute（每帧 kHiZMipLevels−1 次，构造期申报）
+	// —— 光栅直接光 Tiled 光源剔除（docs/raster_di_plan.md 阶段 1 批 1B-1；门 `diTile`）——
+	// `di_tile_cull` compute 写 `di_tile_lights` → `light` / `transparent` fragment 读。buffer 档
+	// 对图是 plan-only（零 barrier 产物）⟹ 真实同步由 `DiTileCullBody` 每帧发这条边（批 1B-2）。
+	diTileCullToReaders,   ///< di_tile_cull compute 写 → light/transparent fragment 读（buffer 档）
 	count,
 };
 

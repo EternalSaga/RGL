@@ -52,3 +52,57 @@ uint pointLightSkipInstance(float4 params)
 {
     return params.w > 0.5 ? uint(params.w) - 1u : 0xFFFFFFFFu;
 }
+
+/// 球形区域光漫反射地平线柔化（`N·L` 因子；与 kdx/base/sphere_light_math.cppm 逐式一致）。
+/// `radius <= 0` 严格退化为点光 `max(cosTheta, 0)`；`radius > 0` 时以
+/// `h = clamp(radius / max(dist, radius), 0, 1)` 为地平线半宽做 C1 连续的分段二次过渡
+/// （`-h < cosTheta < h` 取 `h·t²`，`t = (cosTheta + h)/(2h)`）。
+/// @param cosTheta `N·L`（L = 指向灯中心的方向）
+/// @param radius   灯球半径（米；<= 0 = 点光退化）
+/// @param dist     接收点到灯心距离（米）
+/// @return 柔化后的 `N·L` 因子
+float sphereLightDiffuseNdotL(float cosTheta, float radius, float dist)
+{
+    if (radius <= 0.0)
+        return max(cosTheta, 0.0);
+    const float h = clamp(radius / max(dist, radius), 0.0, 1.0);
+    if (cosTheta >= h)
+        return cosTheta;
+    if (cosTheta <= -h)
+        return 0.0;
+    const float t = (cosTheta + h) / (2.0 * h);
+    return h * t * t;
+}
+
+/// 球形区域光镜面代表点 + 能量归一化（Karis 2013 Most-Representative-Point；
+/// 与 kdx/base/sphere_light_math.cppm 逐式一致）。
+/// `radius <= 0` 严格退化为点光：`dir = toLight / max(dist, 1e-4)`、`specNorm = 1.0`。
+/// @param toLight    接收点到灯心的向量（长度 = dist）
+/// @param reflectDir 反射方向（单位长度，通常 `reflect(-V, N)`）
+/// @param radius     灯球半径（米；<= 0 = 点光退化）
+/// @param dist       接收点到灯心距离（米）
+/// @param roughness  镜面粗糙度
+/// @param specNorm   出参：能量归一化因子（∈ (0, 1]）
+/// @return 代表点方向（单位长度）
+float3 sphereLightSpecRepresentative(float3 toLight, float3 reflectDir, float radius, float dist,
+                                     float roughness, out float specNorm)
+{
+    if (radius <= 0.0)
+    {
+        specNorm = 1.0;
+        return toLight / max(dist, 1e-4);
+    }
+    const float3 centerToRay = dot(toLight, reflectDir) * reflectDir - toLight;
+    const float cLen = length(centerToRay);
+    const float3 closestPoint = (cLen > 1e-5)
+        ? (toLight + centerToRay * min(radius / cLen, 1.0))
+        : toLight;
+    const float cpLen = length(closestPoint);
+    const float3 specDir = (cpLen > 1e-5)
+        ? (closestPoint / cpLen)
+        : (toLight / max(dist, 1e-4));
+    const float alpha = max(roughness * roughness, 1e-3);
+    const float alphaPrime = clamp(alpha + radius / (2.0 * max(dist, radius)), 0.0, 1.0);
+    specNorm = (alpha * alpha) / (alphaPrime * alphaPrime);
+    return specDir;
+}

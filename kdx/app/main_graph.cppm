@@ -33,7 +33,7 @@ import render_graph_features;     // builtinFeatureCatalog / builtinIntent / RgR
 import render_graph_feature_compiler;  // RgPlanProvider（W2b：外部 Lua plan）
 import pass_vocabulary;           // kVfxSimState（VFX 落图事实的判据常量）
 import lua_plan_provider;         // LuaPlanProvider（W2b：水面 plan 的生产实现）
-import vk_resources;              // diLightBufferBytesFor（DI 灯 buffer 的注册字节数，owner = Resources）
+import vk_resources;              // diLightBufferBytesFor / diTileLightBufferBytesFor（owner = Resources）
 import vfx_graph_contracts;       // registerVfxGraphResources（VFX buffer 附件的唯一登记口径）
 import runtime_config;            // RuntimeConfig（四枚图形态开关的唯一来源）
 import shadow_config;             // shadowConfig()（装配期唯一读全局阴影配置的地方）
@@ -77,6 +77,8 @@ std::runtime_error featureRefused(std::string_view requested, const RgRefusal& r
  *    previous ring 只在 `rtgi.dynamic_tlas` 时分配，但**名字注册与 ring 是否已建无关**。
  *  - DI 灯 buffer：owner = `Resources`，字节数取 `diLightBufferBytes()`（与门无关；门关时
  *    这个注册无人引用，无害）。
+ *  - 光栅直接光 Tiled 剔除列表 `di_tile_lights`：owner = `Resources`，字节数 =
+ *    `diTileBufferWordCount(renderExtent) × sizeof(DiTileWord)`（图内 buffer 档 plan-only）。
  *  - IZB 的 head/nodes/mask：owner = `IzbService`，字节数公式在 `izb_shadow` 接口。首编译
  *    之前必须已注册（`shadow.izb` 的 plan 会把它们声明成图附件）；resize 后由服务同名
  *    替换。门关时无人引用，无害。
@@ -92,6 +94,10 @@ void registerGraphResourceNames(uint32_t lightCapacity, vk::Extent2D renderExten
 	registerAccelerationStructure(kSceneTlasPrevResourceName);
 	registerBufferAttachment(kDiLightBufferResourceName,
 		[lightCapacity] { return diLightBufferBytesFor(lightCapacity); });
+	// 光栅直接光 Tiled 剔除：di.tile_lights 归 Resources 持有（图内 di_tile_cull 写、light/
+	// transparent 读；buffer 档 plan-only），字节数公式住 vk_resources:di_tile（与 ensure 同源）。
+	registerBufferAttachment(kDiTileBufferResourceName,
+		[renderExtent] { return diTileLightBufferBytesFor(renderExtent); });
 	registerIzbGraphAttachments(renderExtent, shadowConfig().izbGrid);
 	registerVfxGraphResources();
 }

@@ -386,6 +386,18 @@ constexpr std::array<RgSyncEdgeDesc, static_cast<size_t>(RgSyncEdgeId::count)> k
 		.gate = RgSyncGate::hiZ,
 		.expectedPerFrame = 1,
 	},
+	// ===== 光栅直接光 Tiled 光源剔除（阶段 1 批 1B-1；门 `diTile`）=====
+	// `di_tile_cull` compute 写 `di_tile_lights`（storage buffer）→ `light` / `transparent`
+	// 的 fragment 读（graphicsRead = AllGraphics/ShaderRead）。buffer 档只剩这一条边，发射点
+	// 在批 1B-2 的 `DiTileCullBody`（dispatch 之后、消费 pass 之前）。
+	RgSyncEdgeDesc{
+		.name = "di_tile_cull_to_readers",
+		.scope = RgSyncScope::buffer,
+		.src = RgSyncUsage::computeWrite,
+		.dst = RgSyncUsage::graphicsRead,
+		.gate = RgSyncGate::diTile,
+		.expectedPerFrame = 1,
+	},
 };  // kEdgeTable
 
 }  // namespace

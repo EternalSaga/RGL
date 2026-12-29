@@ -24,6 +24,11 @@ namespace Knodax {
     };
     static_assert(sizeof(PointShadowWord) == 4, "Size of C++ struct PointShadowWord does not match shader reflection!");
 
+    export struct DiTileWord {
+        uint32_t packed;
+    };
+    static_assert(sizeof(DiTileWord) == 4, "Size of C++ struct DiTileWord does not match shader reflection!");
+
 
 
     // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）

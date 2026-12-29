@@ -769,6 +769,8 @@ void registerShadowGraphBodies(ComputeRegistry& computeRegistry,
 	registerPointEvssmPasses(computeRegistry, graphicsRegistry, device, resources, rtCache,
 		sceneData, sync, pipelines, graph);
 	registerHiZBody(computeRegistry, device, resources, rtCache, sync, graph, renderExtent);
+	// di_tile_cull 依赖 hi_z 的全 mip sampled 槽 ⟹ 必须排在 registerHiZBody 之后。
+	registerDiTileCullBody(computeRegistry, device, resources, rtCache, sceneData, sync, graph);
 	// GTAO trace 依赖 hi_z 的全 mip sampled 槽 ⟹ 必须排在 registerHiZBody 之后。
 	registerGtaoTraceBody(computeRegistry, device, resources, rtCache, sceneData, graph);
 	// SSGI trace 同样依赖 hi_z 的全 mip sampled 槽、scene_hdr 槽与 ssgi_raw storage 槽。

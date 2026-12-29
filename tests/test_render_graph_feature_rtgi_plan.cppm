@@ -762,9 +762,13 @@ TEST_CASE("compileFeatures：factory 门 + skip 的图事实；gi=baked 不加 R
 	const auto baked = compileFeatures(base, bakedFixture.catalog, bakedFixture.state,
 		bakedFixture.capability);
 	REQUIRE_FALSE(baked.refusal.refused());
-	// AO 只剩 RTAO 一条通道 ⟹ 默认状态也会把 ao pass 换成 rtao（gi=baked 本身不加 RTGI pass）。
-	CHECK(base.passes.size() == baked.desc.passes.size());
+	// AO 只剩 RTAO 一条通道 ⟹ 默认状态也会把 ao pass 换成 rtao（尺寸不变）；
+	// 默认 di 槽 `di.raster`（阶段 1 批 1B-1）额外落 `hi_z` + `di_tile_cull` 两枚 pass ⟹
+	// 默认图比 base 多 2 枚（gi=baked 本身不加 RTGI pass）。
+	CHECK(baked.desc.passes.size() == base.passes.size() + 2u);
 	CHECK(std::ranges::find(baked.desc.passes, std::string{kRtaoState}, &RgPassDesc::state)
+		!= baked.desc.passes.end());
+	CHECK(std::ranges::find(baked.desc.passes, std::string{"di_tile_cull"}, &RgPassDesc::name)
 		!= baked.desc.passes.end());
 
 	const auto fixture = makeFixture(factoryRuntime(), ShadowConfig{});

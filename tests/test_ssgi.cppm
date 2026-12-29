@@ -367,8 +367,11 @@ TEST_CASE("gi 槽互斥：gi_producer=ssgi 启 gi.ssgi + hi_z、不启 gi.realti
 	const RgCapability capability = allCapabilities();
 
 	// 默认（gi_producer = "auto"、rtgi.realtime = false）→ gi.baked；不启 gi.ssgi、hi_z 不因 GI 被拉起。
+	// 注：默认 di 槽选 `di.raster`（阶段 1 批 1B-1「Tiled 剔除」也依赖 hi_z、会按需拉起它）⟹
+	// 要证「GI 自己不会拉 hi_z」，这里把 di 槽显式选成 `di.restir` 隔离开。
 	{
-		const RuntimeConfig runtime = baseRuntime();
+		RuntimeConfig runtime = baseRuntime();
+		runtime.diProducer = "restir";
 		CHECK(runtime.giProducer == "auto");
 		const RgGraphState state = builtinIntent(runtime, ShadowConfig{});
 		const auto choice = std::ranges::find_if(state.intent,

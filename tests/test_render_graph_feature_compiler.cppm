@@ -1711,10 +1711,12 @@ TEST_CASE("compileFeatures：拓扑序应用 plan/ops，A→B→A 回到同一�
 	const auto planA1 = compileFeatures(base, fixtureA.catalog, fixtureA.state,
 		fixtureA.capability);
 	REQUIRE_FALSE(planA1.refusal.refused());
-	// AO 只剩 RTAO 一条通道 ⟹ 默认状态也会把 base 的 ao pass 换成 rtao（唯一的默认编辑）。
-	CHECK(planA1.applied == std::vector<std::string>{"ao.rtao"});
+	// 默认编辑：ao.rtao（AO 只剩 RTAO 一条通道）+ hi_z + di.raster（阶段 1 批 1B-1 默认
+	// di 槽选 raster 且其 Tiled 剔除依赖 hi_z；目录序 + after 拓扑序 = 这三条）。
+	CHECK(planA1.applied == std::vector<std::string>{"ao.rtao", "hi_z", "di.raster"});
 	RgGraphDesc expectedA = base;
-	REQUIRE_FALSE(applyPlanned(expectedA, "ao.rtao").refused());
+	for (const auto* id : {"ao.rtao", "hi_z", "di.raster"})
+		REQUIRE_FALSE(applyPlanned(expectedA, id).refused());
 	checkSameGraph(expectedA, planA1.desc);
 
 	RuntimeConfig runtimeB = baseRuntime();
@@ -1765,8 +1767,10 @@ TEST_CASE("compileFeatures：与手工迁移序逐字段相同（拓扑序 = 旧
 	REQUIRE_FALSE(compiled.refusal.refused());
 
 	RgGraphDesc hand = base;
+	// 默认 di 槽 `di.raster`（阶段 1 批 1B-1）在目录序里最靠后，after = {"hi_z"} ⟹
+	// 拓扑序把它排在 hi_z 之后；aa.taa 在前四枚就绪后按目录序先落（早于 hi_z）。
 	for (const auto* id : {"ao.rtao", "contact_shadow.ss", "point_shadows.rt", "ssr",
-			"velocity", "velocity_skinned", "aa.taa"})
+			"velocity", "velocity_skinned", "aa.taa", "hi_z", "di.raster"})
 		CHECK(applyPlanned(hand, id).refused() == false);
 	checkSameGraph(hand, compiled.desc);
 }
@@ -2336,10 +2340,12 @@ TEST_CASE("compileFeatures 派生的 highlight 配方 golden：内建图逐字�
 					.storeOp = RgStoreOp::dontCare}}});
 		const RgFeatureCatalog catalog = builtinFeatureCatalog();
 		const RgGraphState state = builtinIntent(baseRuntime(), ShadowConfig{}, true);
-		// 骨架没有 AO pass（`ao.rtao` plan 的锚点）；本用例只测 highlight 配方 ⟹ 跳过 AO。
-		// AO 通道的形状由 test_render_graph 的 `ao.rtao plan 落图` 用例单独覆盖。
+		// 骨架没有 AO pass（`ao.rtao` plan 的锚点）也没有 deferred light pass（`di.raster`
+		// plan 的锚点）；本用例只测 highlight 配方 ⟹ 跳过 AO 与 di.raster（hi_z 有 geometry
+		// depth 写者可落，保留）。
+		// AO / di.raster 的形状由各自 plan 的用例单独覆盖。
 		const auto compiled = compileFeatures(desc, catalog, state, allCapabilities(), {},
-			{"ao.rtao"});
+			{"ao.rtao", "di.raster"});
 		REQUIRE_FALSE(compiled.refusal.refused());
 		const RgHighlightPlan& actual = compiled.highlightPlan;
 		REQUIRE(actual.applicable);

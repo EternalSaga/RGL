@@ -234,6 +234,10 @@ namespace Knodax {
 			{.binding = fragmentBinding("ssgiRawTex"), .sampler = false, .heapSlot = ssgiRawSlot},
 		};
 		appendSceneFieldSlots(b, "ssgi_apply entry");
+		// lights.slang 声明面（binding 81 diTileLightBuffer，import pbr 带入）：按变量名查到号
+		// 并绑到 Resources 的持久槽；本 pass 不调 shadeLights 时 SPV DCE 掉 81，批 M 过滤不烘。
+		b.extra.push_back({.binding = fragmentBinding("diTileLightBuffer"), .sampler = false,
+			.heapSlot = res.diTileLightSlot()});
 		auto entry = PipelineEntry{.name = "ssgi_apply",
 			.pipeline = Knodax::RenderPipeline(device.getDevice(), loadShaderEffect(*spec), b,
 				"ssgi_apply"),
@@ -364,6 +368,9 @@ namespace Knodax {
 			{.binding = 8, .sampler = false, .heapSlot = tlasSlot},
 			// P2-I I1：点光可见度输出（RWStructuredBuffer<PointShadowWord>，binding 63；按灯数伸缩）。
 			{.binding = 63, .sampler = false, .heapSlot = res.pointVisibilitySlot()},
+			// lights.slang 声明面（binding 81 diTileLightBuffer；本 pass 读灯位只走 readGpuLight，
+			// DCE 掉 81 ⟹ 批 M 过滤不烘；恒绑到 Resources 的持久槽以保声明面齐备）。
+			{.binding = 81, .sampler = false, .heapSlot = res.diTileLightSlot()},
 		};
 		if (policyVariant) {
 			// I2 Phase 3c：策略变体的 SPV 声明点光 EVSSM 采样面（point_shadow_evssm.slang）。

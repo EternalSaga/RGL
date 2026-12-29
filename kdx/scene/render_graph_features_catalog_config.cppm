@@ -152,6 +152,18 @@ void addRtgiRealtimeSubFeatures(RgGraphState& state, const RuntimeConfig& runtim
 	}
 }
 
+/** GI 单生产者槽的语义档（auto 派生 + 显式直用；builtinIntent 与 hi_z 自动拉起共用）。 */
+std::string giProducerChoice(const RuntimeConfig& runtime) {
+	return runtime.giProducer == "auto"
+		? std::string{runtime.rtgiRealtime ? "realtime" : "baked"} : runtime.giProducer;
+}
+
+/** DI 单生产者槽的语义档（auto 派生 + 显式直用；builtinIntent 与 hi_z 自动拉起共用）。 */
+std::string diProducerChoice(const RuntimeConfig& runtime) {
+	return runtime.diProducer == "auto"
+		? std::string{runtime.rtgiDi ? "restir" : "raster"} : runtime.diProducer;
+}
+
 /**
  * 三个单生产者槽（ao / gi / di）的配置字符串 → 语义档映射（builtinIntent 抽出的
  * 认知复杂度缝；职责 = 单生产者槽选路，三枚 auto 派生规则同住一处）。
@@ -169,14 +181,10 @@ void addProducerIntentSlots(RgGraphState& state, const RuntimeConfig& runtime) {
 	intent("ao", runtime.aoProducer == "gtao" ? "gtao" : "ray");
 	// GI 单生产者槽（docs/ssgi_gtao_plan.md §6）：gi_producer="auto" 保持既有 rtgi.realtime
 	// 映射（100% 兼容）；显式值直接用（非法值已在配置解析期 fail-fast）。
-	const std::string giChoice = runtime.giProducer == "auto"
-		? std::string{runtime.rtgiRealtime ? "realtime" : "baked"} : runtime.giProducer;
-	intent("gi", giChoice);
+	intent("gi", giProducerChoice(runtime));
 	// DI 单生产者槽（docs/raster_di_plan.md 阶段 0）：di_producer="auto" 保持 rtgi.di 映射
 	//（100% 兼容既有配置）；显式值直接用（非法值已在配置解析期 fail-fast）。
-	const std::string diChoice = runtime.diProducer == "auto"
-		? std::string{runtime.rtgiDi ? "restir" : "raster"} : runtime.diProducer;
-	intent("di", diChoice);
+	intent("di", diProducerChoice(runtime));
 }
 
 /** 配置枚举 → 语义档的映射（声明与契约见主接口）。 */
@@ -220,10 +228,12 @@ RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& sha
 	}
 
 	feature("ssr", runtime.ssrEnabled);
-	// GTAO 的 trace 读共享 Hi-Z 金字塔 ⟹ ao_producer = "gtao" 按需自动拉起 hi_z（同时是
-	// ao.gtao 的 requiresFeatures 前置，缺它 resolver 会判 missingFeature）。
+	// 共享 Hi-Z 深度金字塔的按需自动拉起：GTAO trace / SSGI trace / di.raster Tiled 光源剔除
+	// 都读 hi_z（也是它们的 requiresFeatures 前置，缺它 resolver 会判 missingFeature）。
+	const std::string giChoice = giProducerChoice(runtime);
+	const std::string diChoice = diProducerChoice(runtime);
 	feature("hi_z", runtime.hiZ || runtime.aoProducer == "gtao"
-		|| runtime.giProducer == "ssgi");
+		|| giChoice == "ssgi" || diChoice == "raster");
 	feature("water", runtime.water.enabled);
 	feature("bloom", runtime.bloom.enabled);
 	// VFX 粒子（P2 图形侧）：创建期门 `vfx.enabled`，默认关 = plan 不跑、图里没有 vfx pass、

@@ -46,6 +46,15 @@ namespace Knodax {
     static_assert(sizeof(CullPush) == 100, "Size of C++ struct CullPush does not match shader reflection!");
     static_assert(offsetof(CullPush, sequenceCount) == 96, "Field CullPush.sequenceCount offset does not match shader reflection (scalar layout drift!)");
 
+    export struct DiTileCullPush {
+        glm::uvec2 fullExtent;
+        glm::uvec2 tileCount;
+        glm::uvec2 hiZMip4Extent;
+    };
+    static_assert(sizeof(DiTileCullPush) == 24, "Size of C++ struct DiTileCullPush does not match shader reflection!");
+    static_assert(offsetof(DiTileCullPush, tileCount) == 8, "Field DiTileCullPush.tileCount offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(DiTileCullPush, hiZMip4Extent) == 16, "Field DiTileCullPush.hiZMip4Extent offset does not match shader reflection (scalar layout drift!)");
+
     export struct EnvPrefilterPush {
         uint32_t level;
         uint32_t mipLevels;

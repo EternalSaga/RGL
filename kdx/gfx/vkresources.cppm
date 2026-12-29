@@ -127,6 +127,15 @@ export uint32_t diLightIdentityHash(std::span<const GpuLight> lights, uint32_t c
 export vk::DeviceSize diLightBufferBytesFor(uint32_t capacity);
 
 /**
+ * `di_tile_lights` active 规格的**字节数纯公式** = `diTileBufferWordCount(extent) ×
+ * sizeof(DiTileWord)`（图附件注册与 Resources 运行期分配同一公式；定义在分区
+ * `vk_resources:di_tile`）。
+ * @param renderExtent 渲染网格（宽/高各自下限 1）
+ * @return active 规格字节数（恒 > 0）
+ */
+export vk::DeviceSize diTileLightBufferBytesFor(vk::Extent2D renderExtent);
+
+/**
  * GPU 资源内核（main 启动流初始化层构造顺序第 4 站：AppContext→DeviceContext→Swapchain→
  * Resources→ShaderRegistry→Renderer，见 main_impl.cppm）：持有 VmaAllocatorRAII + 深度图/
  * view + 两个 descriptor heap（resource / sampler，VK_EXT_descriptor_heap）。
@@ -238,53 +247,9 @@ export class Resources {
 	 * **只发号不写描述符**（内容 = IzbShadow 的 buffer，随 extent 重建换 BDA 重写同槽）
 	 * ——槽号必须终身稳定：管线条目（addIzbMaskEntry）启动期 bake 槽号，早于且晚于
 	 * 任意次 IzbShadow 重建。幂等。
-	 * @return 四槽号；Error = 槽段耗尽
+	 * @return 四槽号；Error = 槽段耗尽（定义在 vk_resources:impl）
 	 */
-	[[nodiscard]] std::expected<IzbSlots, Error> ensureIzbSlots() {
-		if (izbSlots.allocated())
-			return izbSlots;
-		struct { uint32_t* dst; const char* name; } takes[] = {
-			{&izbSlots.head, "izb.head"}, {&izbSlots.nodes, "izb.nodes"},
-			{&izbSlots.primed, "izb.primed"}, {&izbSlots.mask, "izb.mask"},
-		};
-		for (auto& take : takes) {
-			auto slot = allocSlotPersistent(Knodax::SlotSegment::Runtime, take.name);
-			if (!slot)
-				return std::unexpected(std::move(slot).error());
-			*take.dst = *slot;
-		}
-		// mask 槽 fallback 描述符（批 11.3-1e）：light.frag binding 14 **无条件绑定**
-		// （VVL 静态活性），门关 = IzbShadow 不构造时读 16B 零 buffer（flag 分支也
-		// 不读值，但 descriptor 必须有效）。IzbShadow 构造时以真位图覆写同槽。
-		if (!izbMaskFallback) {
-			vk::BufferCreateInfo fi{};
-			fi.size = 16;
-			fi.usage = vk::BufferUsageFlagBits::eStorageBuffer
-				| vk::BufferUsageFlagBits::eShaderDeviceAddress;
-			fi.sharingMode = vk::SharingMode::eExclusive;
-			VmaAllocationCreateInfo fa{};
-			fa.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
-			fa.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
-			VmaAllocationInfo fad{};
-			auto buf = allocator.createBufferWithAddress(vkDevice.getDevice(), fi, fa, &fad, "resources/izb_mask_fallback");
-			if (!buf)
-				return std::unexpected(std::move(buf).error());
-			auto* bytes = static_cast<std::byte*>(fad.pMappedData);
-			for (uint32_t i = 0; i < 16; ++i)
-				bytes[i] = std::byte{};
-			vk::DeviceAddressRangeEXT range{buf->getDeviceAddress(), 16};
-			vk::ResourceDescriptorInfoEXT desc{};
-			desc.type = vk::DescriptorType::eStorageBuffer;
-			desc.data.pAddressRange = &range;
-			auto addr = descriptorHeap.getSlotCpuAddress(izbSlots.mask);
-			if (!addr)
-				return std::unexpected(std::move(addr).error());
-			vkDevice.getDevice().writeResourceDescriptorsEXT(desc,
-				vk::HostAddressRangeEXT{*addr, descriptorHeap.getDescriptorSize()});
-			izbMaskFallback = std::move(*buf);
-		}
-		return izbSlots;
-	}
+	[[nodiscard]] std::expected<IzbSlots, Error> ensureIzbSlots();
 
 	/**
 	 * EVSSM 矩图采样槽号（批 11.6d-2，ensureIzbSlots 同盘：只发号不写描述符——
@@ -594,6 +559,28 @@ export class Resources {
 	[[nodiscard]] bool pointVisibilityActive() const { return pointVisibilityActiveValue; }
 	/** @return 可见度 buffer 的当前设备句柄（供极少数诊断/对账；空 = 未分配）。 */
 	[[nodiscard]] VkBuffer pointVisibilityBufferHandle() const;
+
+	// ── 光栅直接光 Tiled 光源剔除列表（binding 81；定义在分区 vk_resources:di_tile）──
+	/**
+	 * 确保 `di_tile_lights` storage buffer 按 (active, renderExtent) 规格分配/更新并领持久
+	 * Runtime 槽（幂等；规格变化时 waitIdle 后换 buffer 并重写同一槽描述符）。
+	 *  · active=false（`di.restir`）：只持 16B 全零占位（`buf[0] == 0` ⟹ `diTileListActive()`
+	 *    精确返回 false，shader 走原全灯循环）；`diTileLightActive()` 精确反映当前档；
+	 *  · active=true（`di.raster`）：`diTileBufferWordCount(width, height) × sizeof(DiTileWord)`
+	 *    设备本地 storage buffer，创建期清零防首帧前杂值。
+	 * 槽号终身稳定（`di_tile_cull` / `light` / `transparent` 的 binding 81 烘 mapping 依赖）。
+	 * @param active       是否处于真实 tiled 剔除档（false = 16B 全零占位）
+	 * @param renderExtent 当前渲染网格（tile 网格与 buffer 字数的尺寸来源）
+	 * @return 持久 Runtime 槽号；Error = 槽段耗尽 / buffer 分配或清零/提交失败 / 描述符写失败
+	 */
+	[[nodiscard]] std::expected<uint32_t, Error> ensureDiTileLightBuffer(
+		bool active, vk::Extent2D renderExtent);
+	/** @return `di_tile_lights` 的 storage 槽号（未领取 = 0xFFFFFFFF；binding 81 烘 mapping 用）。 */
+	[[nodiscard]] uint32_t diTileLightSlot() const { return diTileLightSlotValue; }
+	/** @return `di_tile_lights` 当前设备句柄（未创建 = 空；供 offgraph_sync buffer 边与诊断）。 */
+	[[nodiscard]] vk::Buffer diTileLightBuffer() const;
+	/** @return 当前是否处于 active 规格（false = 占位 buffer，shader `diTileListActive()` 为 false）。 */
+	[[nodiscard]] bool diTileLightActive() const { return diTileLightActiveValue; }
 
 	// ── D 批（债-35 ②）上一帧动画历史 buffer（门 velocity.object_motion；定义在分区
 	//    vk_resources:velocity_history，同 di_lights 形态）──
@@ -1146,6 +1133,12 @@ export class Resources {
 	uint32_t pointVisibilityLightCapacity = 0;
 	bool pointVisibilityActiveValue = false;
 	std::optional<VmaBuffer> pointVisibilityBuffer;
+	// ── 光栅直接光 Tiled 光源剔除列表（binding 81；定义在分区 vk_resources:di_tile）──
+	static constexpr uint32_t kNoDiTileLightSlot = 0xFFFFFFFFu;
+	uint32_t diTileLightSlotValue = kNoDiTileLightSlot;
+	vk::Extent2D diTileLightExtentValue{};
+	bool diTileLightActiveValue = false;
+	std::optional<VmaBuffer> diTileLightBufferValue;
 	// ── D 批上一帧历史 buffer（门 velocity.object_motion；定义全在分区 vk_resources:velocity_history）──
 	static constexpr uint32_t kNoVelocityHistorySlot = 0xFFFFFFFFu;
 	uint32_t velocityPaletteSlotValue = kNoVelocityHistorySlot;

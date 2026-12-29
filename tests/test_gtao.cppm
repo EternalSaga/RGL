@@ -341,8 +341,11 @@ TEST_CASE("ao 槽互斥：ao_producer=gtao 拉起 ao.gtao + hi_z、不启 ao.rta
 	const RgCapability capability = allCapabilities();
 
 	// 默认（未经配置改）= ray → ao.rtao；hi_z 不因 AO 被拉起。
+	// 注：默认 di 槽选 `di.raster`（阶段 1 批 1B-1「Tiled 剔除」也依赖 hi_z、会按需拉起它）⟹
+	// 要证「AO 自己不会拉 hi_z」，这里把 di 槽显式选成 `di.restir` 隔离开。
 	{
-		const RuntimeConfig runtime = baseRuntime();
+		RuntimeConfig runtime = baseRuntime();
+		runtime.diProducer = "restir";
 		CHECK(runtime.aoProducer == "ray");
 		const RgGraphState state = builtinIntent(runtime, ShadowConfig{});
 		const RgResolutionReport report = resolve(state, catalog, capability);

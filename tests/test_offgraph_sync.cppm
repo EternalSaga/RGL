@@ -85,12 +85,13 @@ struct Gates {
 	bool pointEvssm = false;
 	bool vfx = false;
 	bool hiZ = false;
+	bool diTile = false;
 };
 
 /** 门位数组（顺序 = `RgSyncGate` 声明序；帧末真实现场用**具名赋值**，见 §7.5）。 */
 constexpr std::array<bool, kSyncGateCount> gates(const Gates& g) {
 	return {g.evssm, g.izb, g.izbDump, g.izbMask, g.cull, g.cullFanout, g.meshlet, g.tlasRefit,
-		g.skinnedBlas, g.pointEvssm, g.vfx, g.hiZ};
+		g.skinnedBlas, g.pointEvssm, g.vfx, g.hiZ, g.diTile};
 }
 
 /** 失败消息（绿 = 空串）；口径同 `test_offgraph_contract`。 */
@@ -462,6 +463,10 @@ TEST_CASE("offgraph_sync: 边表逐条钉死 = 旧代码 barrier 调用的等价
 		{RgSyncEdgeId::hiZChain, "hi_z_chain", executionOrder, hiZ,
 			Stage::eComputeShader, Acc::eShaderWrite, Stage::eComputeShader,
 			Acc::eShaderRead | Acc::eShaderWrite},
+		// 光栅直接光 Tiled 剔除（阶段 1 批 1B-1）：compute 写 di_tile_lights → light /
+		// transparent fragment 读（AG/ShaderRead；fragment stage 含在 AllGraphics 里）。
+		{RgSyncEdgeId::diTileCullToReaders, "di_tile_cull_to_readers", buffer, diTile,
+			Stage::eComputeShader, Acc::eShaderWrite, Stage::eAllGraphics, Acc::eShaderRead},
 	};
 	// 边数也要钉：加边不写用例 = 新边没人验（这条红比"某条边写错"更常见）。
 	REQUIRE(std::size(expects) == OffGraphSync::kEdgeCount);

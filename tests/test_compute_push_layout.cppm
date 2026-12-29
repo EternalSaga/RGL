@@ -286,6 +286,17 @@ TEST_CASE("SsgiTracePush 布局：16B 两枚 uint2（outExtent/fullExtent）") {
 	CHECK(offsetof(SsgiTracePush, fullExtent) == 8);
 }
 
+TEST_CASE("DiTileCullPush 布局：24B 三枚 uint2（fullExtent/tileCount/hiZMip4Extent）") {
+	// 期望值出处 = kdx/shaders/di_tile_cull.comp.slang（docs/raster_di_plan.md 阶段 1 批 1B-1）：
+	//   struct DiTileCullPush { uint2 fullExtent; uint2 tileCount; uint2 hiZMip4Extent; };
+	// scalar layout = 三枚 uvec2 紧排 @0/@8/@16，总 24（无 padding）。与 GtaoTracePush /
+	// SsgiTracePush（两枚 uint2 = 16B）**不同尺寸**，照抄那两枚的构造体会少填 hiZMip4Extent。
+	CHECK(sizeof(DiTileCullPush) == 24);
+	CHECK(offsetof(DiTileCullPush, fullExtent) == 0);
+	CHECK(offsetof(DiTileCullPush, tileCount) == 8);
+	CHECK(offsetof(DiTileCullPush, hiZMip4Extent) == 16);
+}
+
 TEST_CASE("MaterialDebugPush 布局：16B 四格零 padding（width/height/view/pad）") {
 	// 期望值出处 = kdx/shaders/material_debug.comp.slang：
 	//   struct MaterialDebugPush { uint width; uint height; uint view; uint pad; };
@@ -297,7 +308,7 @@ TEST_CASE("MaterialDebugPush 布局：16B 四格零 padding（width/height/view/
 	CHECK(offsetof(MaterialDebugPush, pad) == 12);
 }
 
-TEST_CASE("数量锚点：生成物里恰好 45 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
+TEST_CASE("数量锚点：生成物里恰好 47 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
 	// 🔴 先钉"读到了真文件"，再钉总数——空文本上的 count==8 是假绿，而"文件读不到"恰恰是
 	// 路径写错、生成物被删这类真事故的样子。
 	const std::string text = readProduct();
@@ -355,10 +366,11 @@ TEST_CASE("数量锚点：生成物里恰好 45 个 struct（漏登记一枚 sha
 	// （hi_z_init / hi_z_downsample.comp.slang，2026-12 批 1B）。
 	// 批 2A GTAO 新增一枚：`GtaoTracePush`（gtao_trace.comp.slang）。
 	// 批 3A SSGI 新增一枚：`SsgiTracePush`（ssgi_trace.comp.slang）。
-	CHECK(countOccurrences(text, "export struct ") == 46);
+	// 批 1B-1 光栅直接光 Tiled 剔除新增一枚：`DiTileCullPush`（di_tile_cull.comp.slang）。
+	CHECK(countOccurrences(text, "export struct ") == 47);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 46);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 47);
 }
 
 TEST_CASE("RtgiAtrousPush 布局：末格之后零 padding，step 在第 5 格（与 trace/temporal 的第 6 格分家）") {

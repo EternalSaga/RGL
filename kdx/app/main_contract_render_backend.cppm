@@ -451,4 +451,15 @@ export std::unique_ptr<PickingService> wirePicking(entt::registry& registry,
  */
 export void registerDiagnosticReporters(ShutdownLedger& ledger);
 
+
+/**
+ * 光栅直接光 Tiled 剔除节点体登记（`di_tile_cull`，docs/raster_di_plan.md 阶段 1 批 1B-2）。
+ * 定义住分区 main:di（与 main_ao / main_ssgi 同一条拆法）；判据 = 终图里有 di_tile_cull pass，
+ * 且必须在 registerHiZBody 之后调用（g_hiZ 绑共享 Hi-Z 全 mip sampled 槽）。门关 = 不构造 =
+ * 零分配零命令。声明放本分片是因为 main:scene 已 import 它（不新增 import 闭包）。
+ */
+export void registerDiTileCullBody(ComputeRegistry& registry, DeviceContext& device,
+	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
+	OffGraphSync& sync, const CompiledRenderGraph& graph);
+
 }  // namespace Knodax

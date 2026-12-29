@@ -411,6 +411,8 @@ RgFeaturePlanFn computeChainPlanFunction(std::string_view featureId) {
 		return planHiZ;  // 批 1C：主深度 → 多 mip (min,max) 金字塔 compute pass
 	if (featureId == "gi.ssgi")
 		return planSsgi;  // docs/ssgi_gtao_plan.md 阶段 3：GI 单生产者槽的屏幕空间 SSGI
+	if (featureId == "di.raster")
+		return planDiRaster;  // docs/raster_di_plan.md 阶段 1 批 1B-1：Tiled 光源剔除接线
 	return nullptr;
 }
 

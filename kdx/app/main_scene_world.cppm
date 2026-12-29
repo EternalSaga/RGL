@@ -704,10 +704,14 @@ uint32_t ensureForwardLightStorage(Resources& vkResources, const SceneConfig& sc
 	return lightCapacity;
 }
 
-/** P2-I I1：确保点光可见度 storage buffer（规格随图事实/渲染网格；前向无点光消费者时占位）。 */
+/**
+ * P2-I I1 / 阶段 1 批 1B-2：确保点光可见度（binding 63）+ `di_tile_lights`（binding 81）
+ * storage buffer 按图事实/渲染网格分配（前向无点光消费者 / di.restir 时走 16B 占位）。
+ * 两者同处装配期 = 都在 C1 管线条目烘焙之前把 descriptor 槽号发给 ShaderRegistry。
+ */
 void ensurePointVisibilityStorage(Resources& vkResources, Swapchain& vkSwapchain,
 	uint32_t lightCapacity, const SceneConfig& scene, bool vfxEnabled, bool diConsume,
-	bool pointShadowDecorated) {
+	bool pointShadowDecorated, bool diRasterDecorated) {
 	// 空跑裁剪（2026-12-28，阶段 0B 口径更新）：前向点光可见度只服务 point_shadow → 前向点光。
 	// 前向灯数组现在永远含全部灯（含点光），但 `di.restir`（diConsume = 图事实 rtgiDiDecorated）
 	// 下 `light.frag` 的 `skipPointLights` 跳过前向点光、透明段在 words=0 时按 1.0 旁路 ⟹
@@ -719,6 +723,9 @@ void ensurePointVisibilityStorage(Resources& vkResources, Swapchain& vkSwapchain
 	orThrow(vkResources.ensurePointVisibilityBuffer(vkSwapchain.getRenderExtent(), lightCapacity,
 		pointShadowDecorated && potentialForwardPointLights),
 		"lights.point_visibility buffer 创建失败");
+	// Tiled 剔除列表（binding 81）：di.raster 落图 = active 设备本地实表，di.restir = 16B 零占位。
+	orThrow(vkResources.ensureDiTileLightBuffer(diRasterDecorated, vkSwapchain.getRenderExtent()),
+		"di.tile_lights buffer 创建失败");
 }
 
 /**
@@ -887,9 +894,9 @@ int runSceneWorld(SceneWorldIo& io) {
 	// 早图（含资源名注册 / water plan / 门组合自检，定义在 main:graph）。
 	auto graphResult = compileEarlyGraph(configs.runtime, graphCapability, vkDevice, assets,
 		lightCapacity, vkSwapchain.getRenderExtent());
-	// 点光可见度 storage buffer（binding 63）按渲染网格 × 灯容量分配；未落图/前向无点光消费者 = 占位。
-	ensurePointVisibilityStorage(vkResources, vkSwapchain, lightCapacity, configs.scene,
-		configs.runtime.vfx.enabled, graphResult.rtgiDiDecorated, graphResult.pointShadowDecorated);
+	// 点光可见度（binding 63）按渲染网格 × 灯容量分配；di_tile_lights（binding 81）同阶段领槽。
+	ensurePointVisibilityStorage(vkResources, vkSwapchain, lightCapacity, configs.scene, configs.runtime.vfx.enabled,
+		graphResult.rtgiDiDecorated, graphResult.pointShadowDecorated, graphResult.diRasterDecorated);
 	// Renderer 构造下移至 deferred G-buffer RT / light 管线就绪之后（deferred 模式需在构造前
 	// addLightEntry 供 Renderer 取 light 管线下标）；compiledGraph 此时保持存活（下方 move 进 Renderer）
 

@@ -145,6 +145,8 @@ export inline constexpr std::string_view kRgNameVocabulary[] = {
 	kRtgiDiSpatialPassName,
 	kRtgiDiFinalPassName,
 	kDiLightBufferResourceName,
+	kDiTileBufferResourceName,
+	kDiTileCullPassName,
 	kRestirTemporalPassName,
 	kRestirSpatialPassName,
 	kSsrPassName,

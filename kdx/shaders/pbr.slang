@@ -102,6 +102,50 @@ float3 shadeLight(float3 N, float3 V, MaterialLobes lobes,
     return atten * radiance * NdotL * (diffuse + specular);
 }
 
+// 球形区域光单灯贡献（《光栅直接光计划》docs/raster_di_plan.md 阶段 1 批 1A）：
+// `radius <= 0` 严格逐位退化为 `shadeLight`（点光原式，向后兼容）；
+// `radius > 0` 时漫反射走 `sphereLightDiffuseNdotL` 地平线柔化、镜面走
+// `sphereLightSpecRepresentative`（Karis Most-Representative-Point）并乘粗糙度能量归一化
+// `specNorm`。BRDF 项（GGX / F / Smith G / 1/π 漫反射基）与 `shadeLight` 逐式相同 ⟹
+// `radius → 0+` 极限与 `shadeLight` 连续吻合（量纲对齐核对见交付报告）。
+float3 shadeSphereLight(float3 N, float3 V, MaterialLobes lobes,
+                        float3 toLight, float dist, float radius,
+                        float3 lightColor, float atten)
+{
+    if (radius <= 0.0)
+        return shadeLight(N, V, lobes, toLight / max(dist, 1e-4), lightColor, atten);
+    const float3 L = toLight / max(dist, 1e-4);
+    const float diffNdotL = sphereLightDiffuseNdotL(dot(N, L), radius, dist);
+    const float3 diffuse = lobes.diffuseBase * (1.0 / 3.14159265) * diffNdotL;
+
+    float3 specular = float3(0.0);
+    float specNorm = 1.0;
+    const float3 R = reflect(-V, N);
+    const float3 specL = sphereLightSpecRepresentative(
+        toLight, R, radius, dist, lobes.specRoughness, specNorm);
+    const float NdotLSpec = saturate(dot(N, specL));
+    if (NdotLSpec > 0.0)
+    {
+        const float3 F0 = lobes.specBase;
+        const float roughness = lobes.specRoughness;
+        const float NdotV = max(dot(N, V), 1e-4);
+        const float3 H = normalize(V + specL);
+        const float NdotH = saturate(dot(N, H));
+        const float VdotH = saturate(dot(V, H));
+
+        const float a = roughness * roughness;
+        const float a2 = a * a;
+        const float d = NdotH * NdotH * (a2 - 1.0) + 1.0;
+        const float D = a2 / (3.14159265 * d * d + 1e-7 * a2);
+        const float3 F = F0 + (1.0 - F0) * pow(1.0 - VdotH, 5.0);
+        const float k = a * 0.5;
+        const float G = (NdotV / (NdotV * (1.0 - k) + k))
+            * (NdotLSpec / (NdotLSpec * (1.0 - k) + k));
+        specular = D * G * F / (4.0 * NdotV * NdotLSpec + 1e-4) * NdotLSpec * specNorm;
+    }
+    return (diffuse + specular) * lightColor * atten;
+}
+
 // 植被单灯贡献（对齐已删除的 forward model_vegetation 的 shadeDirect + shadeTransmit，
 // 独立副本不与其源码耦合）：漫反射 = half-Lambert wrap（保底 0.3 = 冠内弹射），叠加背光透射
 //（出射向 T=normalize(-L+0.2N)、backLit=pow(dot(V,T),3)、thickness 用 albedo 亮度近似保底 0.45）；
@@ -356,21 +400,29 @@ float3 shadeLights(StructuredBuffer<PointShadowWord> pointVisibility, uint2 pixe
     }
     else
     {
-        for (uint i = 0; i < n; ++i)
+        // Tiled 光源剔除消费（docs/raster_di_plan.md 阶段 1 批 1B）：di_tile_cull 打好的
+        // 每 tile 紧凑灯表；头部 enabled=0 时精确退化回原全灯循环（逐位兼容旧路径）。
+        const bool useTiled = diTileListActive();
+        const uint tileBase = useTiled ? diTileBaseOffset(pixel) : 0u;
+        const uint loopCount = useTiled ? readDiTileWord(tileBase) : n;
+        for (uint k = 0; k < loopCount; ++k)
         {
+            const uint i = useTiled ? readDiTileWord(tileBase + 1u + k) : k;
             GpuLight gl = readGpuLight(i);
             if (skipPointLights && gl.params.y >= 0.5)
                 continue;
             float3 L;
             float atten = 1.0;
+            float3 toLight = float3(0.0);
+            float dist = 0.0;
             if (gl.params.y < 0.5)  // 定向光：照射方向 = -direction，无衰减
             {
                 L = -gl.direction.xyz;
             }
             else                    // 点光：指向光源，衰减 = point_light_model 唯一实现
             {
-                float3 toLight = gl.position.xyz - P;
-                float dist = length(toLight);
+                toLight = gl.position.xyz - P;
+                dist = length(toLight);
                 L = toLight / max(dist, 1e-4);
                 atten = pointLightAttenuation(dist, gl.params.x, gl.params.z, gl.params.w > 0.5);
             }
@@ -384,10 +436,14 @@ float3 shadeLights(StructuredBuffer<PointShadowWord> pointVisibility, uint2 pixe
             float lightShadow = shadowFactor;
             if (gl.params.y >= 0.5 && usePointVisibility)
                 lightShadow = pointShadowVisibility(pointVisibility, pixel, i);
-            float3 direct = (vegetation
-                    ? shadeLightVeg(N, V, lobes, L, gl.color.rgb, atten)
-                    : shadeLight(N, V, lobes, L, gl.color.rgb, atten))
-                * lightShadow;
+            float3 direct;
+            if (vegetation)
+                direct = shadeLightVeg(N, V, lobes, L, gl.color.rgb, atten) * lightShadow;
+            else if (gl.params.y >= 0.5)  // 点光：球形区域光（radius=0 逐位退化为 shadeLight）
+                direct = shadeSphereLight(N, V, lobes, toLight, dist, gl.params.z,
+                    gl.color.rgb, atten) * lightShadow;
+            else
+                direct = shadeLight(N, V, lobes, L, gl.color.rgb, atten) * lightShadow;
             if (extActive)
             {
                 float baseScale = 1.0;

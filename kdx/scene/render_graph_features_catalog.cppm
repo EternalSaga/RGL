@@ -306,15 +306,19 @@ void addShadowVisibilityImplementations(RgFeatureCatalog& catalog) {
 /**
  * `di` 单生产者槽的两条互斥实现（docs/raster_di_plan.md §2.2）：
  *  · `di.raster` = 光栅直接光路线（Tiled 剔除 + 分离的静态/动态点光阴影 + Hi-Z 接触阴影 +
- *    `light` pass 统一解析着色，不产 `rtgi_di_out`，不清零前向灯数组）。阶段 0 只落槽位与
- *    配置选路；执行计划随后续阶段接入。`structural = false`（图常驻、行为性档）。
+ *    `light` pass 统一解析着色，不产 `rtgi_di_out`，不清零前向灯数组）。阶段 1 批 1B-1
+ *    接入 Tiled 剔除（`di_tile_cull` + `di_tile_lights`）⟹ 需要共享 `hi_z`，且图形态真的
+ *    变化（`structural = true`、`after = {"hi_z"}`）。
  *  · `di.restir` = 原正交特性 `rtgi.di` 归位（ReSTIR DI 四条 compute pass + `rtgi_di_out`）。
  */
 void addDiImplementations(RgFeatureCatalog& catalog) {
 	catalog.implementations.push_back(RgImplementationDesc{.id = "di.raster",
 		.implementationSlot = "di",
 		.switchCost = RgSwitchCost::graph,
-		.structural = false});
+		.structural = true,
+		.requiresFeatures = {"hi_z"}, .after = {"hi_z"},
+		.providesPasses = {std::string{kDiTileCullPassName}},
+		.providesAttachments = {std::string{kDiTileBufferResourceName}}});
 	// S3c：DI 蕴含**烘焙**（初始可见性射线要 TLAS），由 `rtgiBake` 能力承载；它**不**蕴含
 	// `gi.realtime`（`qa/configs/di_point` 就是 realtime=false + di=true 的合法档）。
 	// `after = {gi.realtime}` 只管落图次序，不是前置：两条链可独立生效。

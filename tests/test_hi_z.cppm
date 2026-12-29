@@ -172,6 +172,9 @@ RuntimeConfig hiZRuntime(bool enabled) {
 	runtime.rtgiDenoiseShape = false;
 	runtime.rtgiDenoiseSplitTail = false;
 	runtime.hiZ = enabled;
+	// 默认 di 槽是 `di.raster`，它自身 requiresFeatures hi_z ⟹ 会按需把 hi_z 拉起；
+	// 本文件测 hi_z 自身开关，用 `di.restir` 隔离开。
+	runtime.diProducer = "restir";
 	return runtime;
 }
 

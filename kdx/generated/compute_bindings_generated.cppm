@@ -89,6 +89,25 @@ namespace Knodax {
 		{"pointShadowFaces", 74, false, false},
 	}};
 
+	// di_tile_cull.comp.slang（15 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 15> kComputeBindings_di_tile_cull_comp_slang{{
+		{"g_hiZ", 0, false, true},
+		{"g_diTileOut", 1, true, true},
+		{"sceneHeader", 22, false, false},
+		{"lightArray", 24, false, true},
+		{"sceneIrradiance", 27, false, false},
+		{"sceneShadowViewProj", 28, false, false},
+		{"sceneShadowParams", 29, false, false},
+		{"sceneTaa", 30, false, false},
+		{"sceneSsr", 31, false, false},
+		{"sceneWet", 32, false, false},
+		{"rtgiParams", 35, false, false},
+		{"sceneTransmission", 56, false, false},
+		{"pointShadowPolicy", 73, false, false},
+		{"pointShadowFaces", 74, false, false},
+		{"diTileLightBuffer", 81, false, true},
+	}};
+
 	// env_prefilter.comp.slang（3 个 descriptor-table-slot 参数）
 	inline constexpr std::array<RgComputeBinding, 3> kComputeBindings_env_prefilter_comp_slang{{
 		{"srcEnv", 0, false, true},
@@ -221,8 +240,8 @@ namespace Knodax {
 		{"pointShadowFaces", 74, false, false},
 	}};
 
-	// restir_init.comp.slang（52 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 52> kComputeBindings_restir_init_comp_slang{{
+	// restir_init.comp.slang（53 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 53> kComputeBindings_restir_init_comp_slang{{
 		{"g_tlas", 0, false, true},
 		{"g_colors", 1, false, true},
 		{"g_skyCells", 2, false, true},
@@ -275,6 +294,7 @@ namespace Knodax {
 		{"rtgiEmissiveGrid8", 72, false, true},
 		{"pointShadowPolicy", 73, false, false},
 		{"pointShadowFaces", 74, false, false},
+		{"diTileLightBuffer", 81, false, true},
 	}};
 
 	// restir_resolve.comp.slang（33 个 descriptor-table-slot 参数）
@@ -459,8 +479,8 @@ namespace Knodax {
 		{"g_metalrough", 4, false, true},
 	}};
 
-	// rtgi_di_final.comp.slang（32 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 32> kComputeBindings_rtgi_di_final_comp_slang{{
+	// rtgi_di_final.comp.slang（33 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 33> kComputeBindings_rtgi_di_final_comp_slang{{
 		{"g_res0", 0, false, true},
 		{"g_res1", 1, false, true},
 		{"g_depth", 2, false, true},
@@ -493,10 +513,11 @@ namespace Knodax {
 		{"sceneTransmission", 56, false, false},
 		{"pointShadowPolicy", 73, false, false},
 		{"pointShadowFaces", 74, false, false},
+		{"diTileLightBuffer", 81, false, true},
 	}};
 
-	// rtgi_di_initial.comp.slang（26 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 26> kComputeBindings_rtgi_di_initial_comp_slang{{
+	// rtgi_di_initial.comp.slang（27 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 27> kComputeBindings_rtgi_di_initial_comp_slang{{
 		{"g_depth", 0, false, true},
 		{"g_normal", 1, false, true},
 		{"g_albedo", 2, false, true},
@@ -523,10 +544,11 @@ namespace Knodax {
 		{"sceneTransmission", 56, false, false},
 		{"pointShadowPolicy", 73, false, false},
 		{"pointShadowFaces", 74, false, false},
+		{"diTileLightBuffer", 81, false, true},
 	}};
 
-	// rtgi_di_spatial.comp.slang（25 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 25> kComputeBindings_rtgi_di_spatial_comp_slang{{
+	// rtgi_di_spatial.comp.slang（26 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 26> kComputeBindings_rtgi_di_spatial_comp_slang{{
 		{"g_src0", 0, false, true},
 		{"g_src1", 1, false, true},
 		{"g_depth", 2, false, true},
@@ -552,10 +574,11 @@ namespace Knodax {
 		{"sceneTransmission", 56, false, false},
 		{"pointShadowPolicy", 73, false, false},
 		{"pointShadowFaces", 74, false, false},
+		{"diTileLightBuffer", 81, false, true},
 	}};
 
-	// rtgi_di_temporal.comp.slang（31 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 31> kComputeBindings_rtgi_di_temporal_comp_slang{{
+	// rtgi_di_temporal.comp.slang（32 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 32> kComputeBindings_rtgi_di_temporal_comp_slang{{
 		{"g_curRes0", 0, false, true},
 		{"g_curRes1", 1, false, true},
 		{"g_histRes0", 2, false, true},
@@ -587,6 +610,7 @@ namespace Knodax {
 		{"sceneTransmission", 56, false, false},
 		{"pointShadowPolicy", 73, false, false},
 		{"pointShadowFaces", 74, false, false},
+		{"diTileLightBuffer", 81, false, true},
 	}};
 
 	// rtgi_emissive_probe.comp.slang（4 个 descriptor-table-slot 参数）
@@ -604,8 +628,8 @@ namespace Knodax {
 		{"g_hits", 2, true, true},
 	}};
 
-	// rtgi_probe_grid.comp.slang（30 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 30> kComputeBindings_rtgi_probe_grid_comp_slang{{
+	// rtgi_probe_grid.comp.slang（31 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 31> kComputeBindings_rtgi_probe_grid_comp_slang{{
 		{"g_tlas", 0, false, true},
 		{"g_rays", 1, false, true},
 		{"g_colors", 2, false, true},
@@ -636,6 +660,7 @@ namespace Knodax {
 		{"sceneTransmission", 56, false, false},
 		{"pointShadowPolicy", 73, false, false},
 		{"pointShadowFaces", 74, false, false},
+		{"diTileLightBuffer", 81, false, true},
 	}};
 
 	// rtgi_specular_box.comp.slang（3 个 descriptor-table-slot 参数）
@@ -652,8 +677,8 @@ namespace Knodax {
 		{"g_prefilterSampler", 2, false, false},
 	}};
 
-	// rtgi_specular_probe.comp.slang（36 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 36> kComputeBindings_rtgi_specular_probe_comp_slang{{
+	// rtgi_specular_probe.comp.slang（37 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 37> kComputeBindings_rtgi_specular_probe_comp_slang{{
 		{"g_tlas", 0, false, true},
 		{"g_colors", 2, false, true},
 		{"g_hitCounter", 4, true, true},
@@ -690,6 +715,7 @@ namespace Knodax {
 		{"sceneTransmission", 56, false, false},
 		{"pointShadowPolicy", 73, false, false},
 		{"pointShadowFaces", 74, false, false},
+		{"diTileLightBuffer", 81, false, true},
 	}};
 
 	// rtgi_surface_probe.comp.slang（4 个 descriptor-table-slot 参数）
@@ -787,8 +813,8 @@ namespace Knodax {
 		{"curveLut", 3, false, true},
 	}};
 
-	// water.comp.slang（25 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 25> kComputeBindings_water_comp_slang{{
+	// water.comp.slang（26 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 26> kComputeBindings_water_comp_slang{{
 		{"g_sceneColor", 0, false, true},
 		{"g_depth", 1, false, true},
 		{"g_waterOut", 2, true, true},
@@ -814,6 +840,7 @@ namespace Knodax {
 		{"sceneFieldProbes", 78, false, true},
 		{"sceneFieldFallback", 79, true, true},
 		{"sceneSpecularAtlas1", 80, false, true},
+		{"diTileLightBuffer", 81, false, true},
 	}};
 
 	// 一张表 = shader 文件名（basename，与 SPV 同名只差后缀）+ 它的 binding 表。
@@ -824,11 +851,12 @@ namespace Knodax {
 
 	// 全部 compute 的接口表，按 shader 名升序（确定性排序：产物是已提交文件，
 	// 假 diff 教人跳过 diff，护栏就废了）。
-	inline constexpr std::array<RgComputeShaderBindings, 42> kComputeBindingTables{{
+	inline constexpr std::array<RgComputeShaderBindings, 43> kComputeBindingTables{{
 		{"bloom_apply.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_apply_comp_slang)},
 		{"bloom_blur.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_blur_comp_slang)},
 		{"bloom_prefilter.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_prefilter_comp_slang)},
 		{"cull.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_cull_comp_slang)},
+		{"di_tile_cull.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_di_tile_cull_comp_slang)},
 		{"env_prefilter.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_env_prefilter_comp_slang)},
 		{"evssm_downsample.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_evssm_downsample_comp_slang)},
 		{"evssm_moments.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_evssm_moments_comp_slang)},

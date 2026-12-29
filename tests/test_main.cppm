@@ -16,3 +16,26 @@ module;
 export module test_main;
 
 import test_support;
+import di_tile_math;
+import render_graph;
+
+namespace Knodax {
+
+namespace {
+
+// 测试进程启动期的图 buffer 名登记（生产由 main:graph 的 registerGraphResourceNames
+// 登记，纯测试没有那条启动路径）：`di.raster` 是默认实现 ⟹ 默认装配图恒含
+// `di_tile_lights`，而图编译的 buffer 注册表拒绝未登记名字。字节数口径 = 纯数学层
+// `diTileBufferWordCount` × 4（1080p 上界），与后续 Resources 分配同源。
+struct DiTileRegistryBootstrap {
+	DiTileRegistryBootstrap() {
+		registerBufferAttachment(kDiTileBufferResourceName, [] {
+			return diTileBufferWordCount(1920u, 1080u) * 4u;
+		});
+	}
+};
+const DiTileRegistryBootstrap kDiTileRegistryBootstrap{};
+
+}  // namespace
+
+}  // namespace Knodax

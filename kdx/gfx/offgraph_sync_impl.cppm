@@ -302,7 +302,7 @@ namespace {
  * ⚠ 图属 image（EVSSM 矩图/深度图集）**不在这张表里**：本表只记 buffer 档的共享；
  * image 的写→读共享由图的布局链/barrier 直接物化（表只收 kind=buffer 的附件）。
  */
-constexpr std::array<RgAttachmentSyncEdge, 5> kAttachmentSyncEdges = {
+constexpr std::array<RgAttachmentSyncEdge, 6> kAttachmentSyncEdges = {
 	// meshlet 可见标志表：compute 写（帧首 prologue，图侧以 pass 0 为生产者锚点）→
 	// mesh shader 读（binding 21 早退，图侧以首个 drawSource=opaque 的 drawMesh pass 为
 	// 消费者锚点）。覆盖边 = meshlet_visible_write_to_mesh；跨帧写前依赖是另一条边
@@ -333,6 +333,12 @@ constexpr std::array<RgAttachmentSyncEdge, 5> kAttachmentSyncEdges = {
 	RgAttachmentSyncEdge{
 		.attachment = "vfx_particles",
 		.edge = RgSyncEdgeId::vfxParticlesToDraw,
+	},
+	// 光栅直接光 Tiled 剔除（批 1B-1）：`di_tile_cull`（storageWrite）→ `light` / `transparent`
+	// （storageRead）共享 `di_tile_lights`；覆盖边 = di_tile_cull_to_readers（批 1B-2 节点体发）。
+	RgAttachmentSyncEdge{
+		.attachment = "di_tile_lights",
+		.edge = RgSyncEdgeId::diTileCullToReaders,
 	},
 };
 

@@ -217,6 +217,8 @@ kdx_reflect_compute_access(compute_access.json compute_bindings_generated
     shaders/gtao_trace.comp.slang
     # SSGI 半分辨率 trace（docs/ssgi_gtao_plan.md 阶段 3 批 3A）：binding 名→号进 access 表。
     shaders/ssgi_trace.comp.slang
+    # 光栅直接光 Tiled 光源剔除（docs/raster_di_plan.md 阶段 1 批 1B-1）：binding 名→号进 access 表。
+    shaders/di_tile_cull.comp.slang
     shaders/izb_create.comp.slang
     shaders/izb_prime.comp.slang
     shaders/meshlet_cull.comp.slang
@@ -331,6 +333,9 @@ kdx_reflect_compute_push(compute_push_types_generated
     # SSGI 半分辨率 trace（docs/ssgi_gtao_plan.md 阶段 3 批 3A）：SsgiTracePush 是 shader 侧
     # push 布局唯一出处（C++ 侧节点体在批 3B 接）。
     shaders/ssgi_trace.comp.slang
+    # 光栅直接光 Tiled 光源剔除（docs/raster_di_plan.md 阶段 1 批 1B-1）：DiTileCullPush 是
+    # shader 侧 push 布局唯一出处（C++ 侧节点体在批 1B-2 接）。
+    shaders/di_tile_cull.comp.slang
     shaders/izb_create.comp.slang
     shaders/izb_prime.comp.slang
     shaders/mip_gen.comp.slang

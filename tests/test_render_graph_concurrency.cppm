@@ -192,8 +192,10 @@ TEST_CASE("S5b-3 T1 版本自洽：读回复逐份属于 A / B / A′，任何�
 	const Version a1 = versionOf(stateA(), 1);
 	const Version b2 = versionOf(stateB(), 2);
 	const Version a3 = versionOf(stateA(), 3);  // A′：回到 A 的 hash，但 revision = 3
-	REQUIRE(a1.passCount == 34);
-	REQUIRE(b2.passCount == 36);
+	// 34→36 / 36→38：默认 di 槽 `di.raster`（阶段 1 批 1B-1）额外落 `hi_z` + `di_tile_cull`
+	// 两枚 pass（A / B 都额外 +2）。
+	REQUIRE(a1.passCount == 36);
+	REQUIRE(b2.passCount == 38);
 	REQUIRE(a1.stateHash == a3.stateHash);
 	REQUIRE(a1.activeGraphHash == a3.activeGraphHash);
 	REQUIRE(a1.attachmentTableHash == a3.attachmentTableHash);

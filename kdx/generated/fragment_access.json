@@ -78,7 +78,8 @@
         {"binding": 77, "param": "sceneFieldHeader", "access": "read"},
         {"binding": 78, "param": "sceneFieldProbes", "access": "read"},
         {"binding": 79, "param": "sceneFieldFallback", "access": "readWrite"},
-        {"binding": 80, "param": "sceneSpecularAtlas1", "access": "read"}
+        {"binding": 80, "param": "sceneSpecularAtlas1", "access": "read"},
+        {"binding": 81, "param": "diTileLightBuffer", "access": "read"}
       ]
     }
   ]

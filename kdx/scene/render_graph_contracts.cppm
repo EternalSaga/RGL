@@ -916,6 +916,17 @@ export inline constexpr std::string_view kRtgiDiFinalPassName = "rtgi_di_final";
  */
 export inline constexpr std::string_view kDiLightBufferResourceName = "di_light_buffer";
 
+/**
+ * `di.raster` Tiled 光源剔除的图资源名与 pass 名（《光栅直接光计划》阶段 1 批 1B-1）。
+ *
+ * `di_tile_lights` = `RgAttachmentKind::buffer`（图内 `di_tile_cull` storageWrite、`light` /
+ * `transparent` storageRead）；布局与 shader 契约同源（`lights.slang::DiTileWord` +
+ * `kdx/base/di_tile_math.cppm`：头部 4 字 + 每 tile 64 字）。`di_tile_cull` = bodyOwned
+ * compute pass 名 / state 名（`pass_vocabulary::kDiTileCullState`）。
+ */
+export inline constexpr std::string_view kDiTileBufferResourceName = "di_tile_lights";
+export inline constexpr std::string_view kDiTileCullPassName = "di_tile_cull";
+
 export inline constexpr std::string_view kRestirTemporalPassName = "restir_temporal";
 /// 第 3 段新增的 compute pass / state 名（插在 temporal 与 resolve 之间）。
 export inline constexpr std::string_view kRestirSpatialPassName = "restir_spatial";

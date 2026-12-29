@@ -638,12 +638,35 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 36 枚 shader，逐枚�
 	for (std::string_view need : {"izb_create.comp.slang", "izb_prime.comp.slang",
 	         "evssm_moments.comp.slang", "evssm_downsample.comp.slang",
 	         "point_evssm_moments.comp.slang", "cull.comp.slang", "gtao_trace.comp.slang",
-	         "ssgi_trace.comp.slang",
+	         "ssgi_trace.comp.slang", "di_tile_cull.comp.slang",
 	         "stream_fanout.comp.slang", "meshlet_cull.comp.slang", "rtgi_probe.comp.slang",
 	         "rtgi_surface_probe.comp.slang", "rtgi_di_initial.comp.slang",
 	         "rtgi_di_temporal.comp.slang", "rtgi_di_spatial.comp.slang",
 	         "rtgi_di_final.comp.slang", "material_debug.comp.slang"})
 		CHECK(contains(joined, need));
+}
+
+TEST_CASE("di_tile_cull 的 binding 名→号：g_hiZ/g_diTileOut + scene/light 声明面") {
+	// 出处 = kdx/shaders/di_tile_cull.comp.slang（docs/raster_di_plan.md 阶段 1 批 1B-1）：
+	//   [[vk::binding(0)]] g_hiZ / (1) g_diTileOut；
+	//   import scene 带出 sceneHeader(22)；import lights 带出 lightArray(24) 与
+	//   diTileLightBuffer(81)（声明面，本 pass 不读）。
+	CHECK(*resolveComputeBinding("di_tile_cull.comp.slang", "g_hiZ") == 0u);
+	CHECK(*resolveComputeBinding("di_tile_cull.comp.slang", "g_diTileOut") == 1u);
+	CHECK(*resolveComputeBinding("di_tile_cull.comp.slang", "sceneHeader") == 22u);
+	CHECK(*resolveComputeBinding("di_tile_cull.comp.slang", "lightArray") == 24u);
+	CHECK(*resolveComputeBinding("di_tile_cull.comp.slang", "diTileLightBuffer") == 81u);
+	const auto rows = computeBindings("di_tile_cull.comp.slang");
+	const auto find = [&](std::string_view name) {
+		for (const auto& b : rows)
+			if (b.name == name)
+				return b;
+		return RgComputeBinding{.name = "", .binding = 0, .writable = false, .readable = false};
+	};
+	CHECK(find("g_diTileOut").writable);
+	CHECK_FALSE(find("g_hiZ").writable);
+	CHECK_FALSE(find("lightArray").writable);
+	CHECK_FALSE(find("diTileLightBuffer").writable);
 }
 
 TEST_CASE("restir_spatial 的绑定面：15 条、号升序（12 空号已让给 metalrough）、**没有 sceneTaa(30)**") {
@@ -777,7 +800,9 @@ TEST_CASE("restir_init 的绑定面：体场 rtgiGrid0..8 (36..44) 只读 + rtgi
 	// 表里另有 64..72（同模块声明的自发光场）：本 pass 不调用 → SPIR-V DCE → 产品映射不烘，
 	// 但反射表是**声明面**（同 `import scene` 的 28..32 先例），所以总数 = 旧 28 + 19。
 	const auto b = computeBindings("restir_init.comp.slang");
-	REQUIRE(b.size() == 52);
+	// 52 → 53：lights.slang 新增 binding 81 `diTileLightBuffer`（Tiled 光源剔除列表，
+	// docs/raster_di_plan.md 阶段 1 批 1B-1），import lights 的声明面多一条。
+	REQUIRE(b.size() == 53);
 	for (uint32_t i = 0; i < 9; ++i) {
 		const std::string name = "rtgiGrid" + std::to_string(i);
 		const auto it = std::ranges::find(b, name, &RgComputeBinding::name);

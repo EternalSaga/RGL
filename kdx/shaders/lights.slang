@@ -30,8 +30,48 @@ struct PointShadowWord
     uint packed;
 };
 
+// Tiled 光源剔除列表元素（binding 81 的 storage buffer 元素；每 uint 一个 packed 字）。
+// 独立命名 struct 让 stride-check 有契约类型可对账（生成为 C++ DiTileWord）。
+// 布局与 kdx/base/di_tile_math.cppm 同一份：头部 4 字 + 每 tile 64 字（slot0=count, 63 槽灯下标）。
+struct DiTileWord
+{
+    uint packed;
+};
+
 [[vk::binding(24, 0)]]
 StructuredBuffer<GpuLight> lightArray;
+
+[[vk::binding(81, 0)]]
+StructuredBuffer<DiTileWord> diTileLightBuffer;
+
+// Tiled 光源剔除的形态常量（与 kdx/base/di_tile_math.cppm 同值，改一侧必须同步另一侧）。
+static const uint kDiTileSize = 16u;
+static const uint kDiTileHeaderWords = 4u;
+static const uint kDiTileMaxLights = 63u;
+static const uint kDiTileStride = 64u;
+
+// Tiled 列表是否生效：头部 [0] = enabled（0 = 退回全灯遍历，逐位兼容旧路径）。
+bool diTileListActive()
+{
+    return diTileLightBuffer[0].packed != 0u;
+}
+
+// 像素所属 tile 的列表基址：header[1]=tileCountX / header[2]=tileCountY / header[3]=stride；
+// 越界像素按 clamp 到最后一格（NPOT 右/下边缘）。
+uint diTileBaseOffset(uint2 pixel)
+{
+    const uint tileCountX = diTileLightBuffer[1].packed;
+    const uint tileCountY = diTileLightBuffer[2].packed;
+    const uint stride = diTileLightBuffer[3].packed;
+    const uint tx = min(pixel.x >> 4u, tileCountX - 1u);
+    const uint ty = min(pixel.y >> 4u, tileCountY - 1u);
+    return kDiTileHeaderWords + (ty * tileCountX + tx) * stride;
+}
+
+uint readDiTileWord(uint idx)
+{
+    return diTileLightBuffer[idx].packed;
+}
 
 uint readLightCount()
 {

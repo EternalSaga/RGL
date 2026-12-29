@@ -202,6 +202,14 @@ export inline constexpr std::string_view kEvssmMomentsAttachment = "evssm_moment
  * 多 mip 附件，节点体拥有 shader/push/dispatch 与模块自己的同步。
  */
 export inline constexpr std::string_view kHiZState = "hi_z";
+
+/**
+ * 光栅直接光 Tiled 光源剔除 compute pass 的 state 名（《光栅直接光计划》阶段 1 批 1B-1，
+ * = ComputeRegistry 条目名 = 图里 pass.state = planDiRaster 插入的 pass 名）。与
+ * `kHiZState` 同族：图拥有 pass 位置与 `di_tile_lights` buffer 边，节点体拥有
+ * shader/push/dispatch 与模块自己的同步。
+ */
+export inline constexpr std::string_view kDiTileCullState = "di_tile_cull";
 /// EVSSM 矩链级数（含 mip0；= 探针口径 11.6c。消费端 maxMipLevel = 本值−1，scene data
 /// shadowEvssm.w 由 render_list 从本常量导出——禁双源写死 7）。
 export inline constexpr uint32_t kEvssmMipLevels = 8;
@@ -497,7 +505,10 @@ export constexpr bool isGraphicsPassState(std::string_view name) {
 // `ao.gtao` 生效时在图里；登记理由同上（图里有 pass 而表里无条目 = 执行器构造期 throw）。
 // `ssgi_trace` = SSGI 的半分辨率 trace compute pass（docs/ssgi_gtao_plan.md 阶段 3），只在
 // `gi.ssgi` 生效时在图里；登记理由同上。
-export inline constexpr std::array<std::string_view, 30> kComputePassStates{{
+// `di_tile_cull` = 光栅直接光 Tiled 光源剔除 compute pass（docs/raster_di_plan.md 阶段 1
+// 批 1B-1），只在 `di.raster` 生效时在图里；登记理由同上（图里有 pass 而表里无条目 =
+// 执行器构造期 throw 点名 state）。
+export inline constexpr std::array<std::string_view, 31> kComputePassStates{{
 	"rtgi_atrous0", "rtgi_atrous1", "rtgi_atrous2", "rtgi_upsample",
 	"restir_init", "restir_temporal", "restir_spatial", "restir_resolve",
 	"rtgi_denoise_pack", "rtgi_denoise_temporal", "rtgi_denoise_unpack",
@@ -505,7 +516,8 @@ export inline constexpr std::array<std::string_view, 30> kComputePassStates{{
 	"rtgi_di_spatial", "rtgi_di_final", "meshlet_cull", "water", "transmission_copy",
 	"material_debug",
 	"bloom_prefilter", "bloom_blur_h", "bloom_blur_v", "bloom_apply", "evssm_moments",
-	"izb_create", "point_evssm_moments", "vfx_sim", "hi_z", "gtao_trace", "ssgi_trace"}};
+	"izb_create", "point_evssm_moments", "vfx_sim", "hi_z", "gtao_trace", "ssgi_trace",
+	"di_tile_cull"}};
 
 /**
  * compute pass 的 state 合法性判据（scope = compute 档成员；与 mesh/fullscreen 两档**分表**，
@@ -540,6 +552,8 @@ static_assert(isKnownStateName(kSsgiApplyState) && isFullscreenPassState(kSsgiAp
 	"kSsgiApplyState 必须是 kAllPassStates 里的 fullscreenPass 档状态名");
 static_assert(isComputePassState(kSsgiTraceState),
 	"kSsgiTraceState 必须在 kComputePassStates 里（compute 档 state = ComputeRegistry 条目名）");
+static_assert(isComputePassState(kDiTileCullState),
+	"kDiTileCullState 必须在 kComputePassStates 里（compute 档 state = ComputeRegistry 条目名）");
 // 接触阴影同一条绑定（债-178）：改名 = 编译不过，而不是留下恒假的死判据。
 static_assert(isKnownStateName(kContactShadowState)
 		&& isFullscreenPassState(kContactShadowState),

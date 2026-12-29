@@ -7,6 +7,7 @@ return {
     -- storage buffer，槽号由 Resources::forwardLightSlot 领取；反射端只发类型/形状对账）。
     descriptorSlots = {
         { name = "lightArray", index = 24, shape = "storageBuffer" },
+        { name = "diTileLightBuffer", index = 81, shape = "storageBuffer" },
     },
 
     -- 元素契约常量（C++ 侧与 GpuLight 布局对账）。灯数上限已删除（运行期容量，见 Resources）。
@@ -29,6 +30,14 @@ return {
         -- 点光可见度打包字（binding 63 的 storage buffer 元素：每 uint 4 盏灯 × 8-bit）。
         {
             name = "PointShadowWord",
+            stride = 4,
+            attributes = {
+                { name = "packed", type = "uint", offset = 0 },
+            },
+        },
+        -- Tiled 光源剔除列表字（binding 81 的 storage buffer 元素：头部 4 字 + 每 tile 64 字）。
+        {
+            name = "DiTileWord",
             stride = 4,
             attributes = {
                 { name = "packed", type = "uint", offset = 0 },

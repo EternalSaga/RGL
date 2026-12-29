@@ -340,6 +340,8 @@ set(KDX_TEST_SOURCES
     test_hi_z.cppm               # 共享 Hi-Z 深度金字塔纯数学层（mip 尺寸 / NPOT 保守降采样 / 非保守反向对照）+ RgBarrierPlan::levelCount 多-mip barrier 回归（docs/ssgi_gtao_plan.md 阶段 1 批 1A）
     test_gtao.cppm               # GTAO 接入 ao 单生产者槽（docs/ssgi_gtao_plan.md 阶段 2 批 2A）：gtao_math 闭式真值/衰减/切片方向 + planGtao 形状/幂等/拒绝 + ao 槽互斥解析 + ao_producer 配置解析
     test_ssgi.cppm               # SSGI 接入 gi 单生产者槽（docs/ssgi_gtao_plan.md 阶段 3 批 3A）：ssgi_math 归一化/厚度命中/尺度不变 + planSsgi 形状/幂等/拒绝 + planSsgi+planSsr 次序自证 + gi 槽互斥解析 + gi_producer 配置解析
+    test_sphere_light.cppm       # 球形区域光纯数学层（docs/raster_di_plan.md 阶段 1 批 1A 判据 D5）：radius<=0 逐位退化 + 地平线 ±h C0/C1 连续 + 单调性与 specNorm∈(0,1] 半径递减 + MRP 代表点闭式 + 极端输入无 NaN/Inf/负值
+    test_di_tile.cppm            # 光栅直接光 Tiled 光源剔除（docs/raster_di_plan.md 阶段 1 批 1B-1）：diTileGridExtent/diTileBufferWordCount 边界 + diBuildTileFrustum 自动定向与角序无关 + diSphereIntersectsTileFrustum 正反例/边界相切 + planDiRaster 形状/幂等/拒绝
     test_di_contract.cppm        # 《光栅直接光计划》阶段 0 批 0A：LightMobility Static/Dynamic（默认/显式/自动/非法/GpuLight.position.w 编码/VFX 闪光 Dynamic）+ di 单生产者语义槽（di.raster vs di.restir 互斥、与 gi/ao 三槽正交任意组合）+ di_producer 配置解析与 effectiveDiRestir 真值表
     test_layout_drift.cppm       # 图外布局对账护栏的判定 + 值可读化（批 14.4b 步 2：IZB/FSR 两处护栏收成单点）
     test_gpu_profiler_time.cppm  # 债-87 GPU 时间戳换算口径：tick 差求时长 / 纪元自检平移量与阈值边界（实机 golden）

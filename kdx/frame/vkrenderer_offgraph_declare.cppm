@@ -238,6 +238,9 @@ void Renderer::offGraphEndFrame(const FrameDrawList& list) {
 		// 共享 Hi-Z 深度金字塔（批 1D）的门 = **图事实**（图里有 `hi_z` compute pass）。
 		// 节点体只在图事实成立时登记，record 里逐级恒发 kHiZMipLevels−1 次（不依赖本帧输入）。
 		graphHasPassState(renderGraph.passes, RgPassKind::compute, kHiZState),
+		// 光栅直接光 Tiled 剔除（阶段 1 批 1B-1）的门 = **图事实**（图里有 `di_tile_cull`
+		// compute pass）。节点体在图事实成立时登记，每帧恒发 `di_tile_lights` 写→读边。
+		graphHasPassState(renderGraph.passes, RgPassKind::compute, kDiTileCullState),
 	};
 	if (auto r = offGraphSync.checkEmission(std::span<const bool>{syncActive}); !r)
 		reportOffGraphViolation(r.error());
