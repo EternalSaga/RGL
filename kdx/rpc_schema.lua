@@ -704,7 +704,7 @@ return {
         },
         {
             name = "statePage",
-            note = "一个参数页。粗粒度登记（docs/rpc_单源_plan.md §3.1 边界②）：entries 的细目归 param_semantics 生成管线与面板控件，本表不抄 label 词表",
+            note = "一个参数页。粗粒度登记（docs/rpc_单源_plan.md §1「三条边界」第一条）：entries 的细目归 param_semantics 生成管线与面板控件，本表不抄 label 词表",
             fields = {
                 { name = "name", kind = "string", note = "页名（/param 的 page 字段的寻址值）" },
                 { name = "entries", kind = "json",

@@ -163,7 +163,7 @@ export enum class RgUsage : uint8_t {
 	storageWrite,  // compute/graphics shader 写 storage buffer（**仅 buffer 档**，无布局）
 	// 图像 storage 两档（compute pass 档第一刀）：**仅非 buffer 附件 + 仅 compute / graphics
 	// pass**，布局 = eGeneral（storage 读写 image 的唯一合法布局），barrier 由图正常发（image
-	// 侧图一直在发 barrier，plan-only 红线只管 buffer/图外侧 → docs/rtgi_plan.md §3.5）。
+	// 侧图一直在发 barrier，plan-only 红线只管 buffer/图外侧 → docs/compute_调研.md §6 D1）。
 	storageImageRead,   // compute/graphics 节点体读 storage image（eGeneral）
 	storageImageWrite,  // compute/graphics 节点体写 storage image（eGeneral）
 	// AS 两档（长程计划 §P3a1）：只作用在 `RgAttachmentKind::accelerationStructure` 上。

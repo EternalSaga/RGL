@@ -485,7 +485,7 @@ FSR 生效快照（rpcFsrJson 拼装，能力观测_plan 批 2）。FSR = 图外
 
 ### `statePage`
 
-一个参数页。粗粒度登记（docs/rpc_单源_plan.md §3.1 边界②）：entries 的细目归 param_semantics 生成管线与面板控件，本表不抄 label 词表
+一个参数页。粗粒度登记（docs/rpc_单源_plan.md §1「三条边界」第一条）：entries 的细目归 param_semantics 生成管线与面板控件，本表不抄 label 词表
 
 - `name`（string）——页名（/param 的 page 字段的寻址值）
 - `entries`（json）——条目数组，元素形状随 kind ∈ slider | int | color | drag3 | text 而异（text 无 label；min/max/speed 随 kind 出现与否）；value 经条目 get 回调现读源头 = 当前真实值（判据本体 = rpcEntriesJson）

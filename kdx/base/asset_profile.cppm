@@ -265,8 +265,9 @@ export [[nodiscard]] std::expected<std::optional<AssetProfile>, Error> loadAsset
 	std::string_view path, AssetProfileKeyTrace* trace = nullptr);
 
 /**
- * 材质精确名 → **整个 Material 条目**（**精确匹配**，`==` 不是 `find`——pattern 连连看是
- * 待退役的第二真相源，本函数是它的替代入口，docs/资产元数据_plan.md §1.1）。
+ * 材质精确名 → **整个 Material 条目**（**精确匹配**，`==` 不是 `find`——名称 pattern 兜底
+ * 已于 2026-12-24 随数值 RenderMode 收敛删除，本函数是唯一查表入口，账 →
+ * `docs/资产元数据_plan.md` §1 现状盘点第 1 条）。
  * 比 styleForMaterial 多给的是 alpha/roughness/metallic 外观覆写（合并点 projectProfileStyles
  * 要整条读）；重名在装载期已拒 ⟹ 命中至多一个，这里无需再防。
  * @param profile 已装载的 profile

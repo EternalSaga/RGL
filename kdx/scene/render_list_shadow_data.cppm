@@ -193,7 +193,7 @@ void fillShadowData(FrameDrawList& out, float shadowNear, float shadowFar,
         static_cast<float>(pcss.searchRadius), static_cast<float>(pcss.maxPenumbra), 0.0f};
     // 批 11.6 EVSSM 参数（只有 -DEVSSM_SOFT 变体读）：x = 半坡 tan(θ/2)（与 pcss 同形状但
     // 各读各的块，EVSSM 消费半坡而非全宽系数）；y/z = 搜索半径/半影上限（图集纹素 mip0 域）；
-    // w = 矩链最大 mip（EvssmShadow 8 级链固定 7，docs/evssm_plan.md §3.1）。
+    // w = 矩链最大 mip（EvssmShadow 8 级链固定 7，docs/evssm_plan.md §4.1）。
     const ShadowTuning& evssm = shadowConfig().evssm;
     const float evssmHalfAngle = degToHalfRad(evssm.sunDegrees);
     out.sceneData.shadowEvssm = {std::tan(evssmHalfAngle),
