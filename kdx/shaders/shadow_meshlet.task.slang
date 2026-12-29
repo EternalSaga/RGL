@@ -72,7 +72,7 @@ struct MdiShadowPayload
     // 债-143：行的 mesh 组数**上界**随身份一起交出去，mesh 侧据此钳制 `groupID.x ≥ meshGroupCount`
     // 的组。spec 保证这种组不存在（WorkgroupId ∈ [0, EmitMeshTasksEXT 的 X)）；本机 RADV/gfx1151
     // 的 task→mesh 派发实测偶发超发 ⟹ 引擎不再裸信那条承诺（判据与三探针读数 →
-    // docs/债140_跨驱动与上游取证.md §17）。
+    // git:docs/债140_跨驱动与上游取证.md §17）。
     uint meshGroupCount;
 };
 

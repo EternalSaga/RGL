@@ -87,7 +87,7 @@ return {
     -- 🔴 生效前置 = MDI 行表载体存在（`meshlet.mdi_shadow=true`）；关着时零调用，gate_lint 会 warn。
     heap_slot_audit = false,
 
-    -- **GPU 内存分配时毒化**（债-140 H3 实验，docs/债140_跨驱动与上游取证.md §13.5；默认关）。
+    -- **GPU 内存分配时毒化**（债-140 H3 实验，git:docs/债140_跨驱动与上游取证.md §13.5；默认关）。
     -- true = 三类 GPU 内存在**分配那一刻**整片填可辨识非零毒值（子集见 poison_scope）：
     --   heap     = bindless 描述符堆（resource + sampler 两个 heap 的**用户槽区**，避开驱动
     --              reserved 槽——那段是驱动的，host 写它是 UB）
@@ -104,7 +104,7 @@ return {
     -- 就少毒一块，而"没毒到"与"毒到了没炸"在 fault 地址读数上**完全同形**（同 cull_replay 纪律）。
     poison_scope = "all",
 
-    -- **A1 黑匣子**（债-140 锁存路线判死后的数据侧摄像头，docs/债140_跨驱动与上游取证.md §13.11；默认关）。
+    -- **A1 黑匣子**（债-140 锁存路线判死后的数据侧摄像头，git:docs/债140_跨驱动与上游取证.md §13.11；默认关）。
     -- true = 每帧把 MDI 阴影段现场事实（帧号 / 每段已写行数 / 上传的间接计数 COUNT 及其来源 /
     -- 行表首末行六字 + 整段摘要 / heap 槽台账 / DGC 状态）投进环形缓冲，独立线程异步落 ndjson。
     -- 为什么需要：devcoredump 只有复位**之后**的快照（§13.10 实测那里 fault 锁存全是复位值），

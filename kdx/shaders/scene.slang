@@ -124,7 +124,7 @@ SceneLight readSceneLight()
 //     ⚠ 本文件**不**提供 `readEnvParams()`——那个名字是 pbr.slang 返回 `EnvParams` 结构体的
 //     同名函数（无参重载撞不上，但同名不同返回类型 = 直接编译错误），别再新增。
 //     ⚠ 已知遗留副本：ssr_trace.frag 的 `EnvParamsS` / `readEnvParamsS()`（改名避撞）——
-//     合并它要重跑 ssr 档逐位探针，账挂 docs/透明混合管线_plan.md §4。
+//     合并它要重跑 ssr 档逐位探针，账挂 git:docs/透明混合管线_plan.md §4。
 //   · readExposure()：tonemap.frag.slang 唯一消费者（原形 = `envData.Load(56)`）。
 //   · readSceneEyePos()：全屏 pass 取主光 eyePos 用（原形 =
 //     `asfloat(sceneData.Load3(12))` = 主光 eyePos，装配层每帧写）。

@@ -51,6 +51,17 @@
 > 子系统加载/跳过的条件：`subsystems.lua` 是必需启动文件，声明的子集必须命中 `subsystem_manifest::supportedSubsystems()`（当前已接线：`audio` 需要 config 路径，`cellmap` 无清单 config 路径、doc 由场景档 `cell_map` 决定，`shader_playground` 需要 config 路径且由其 `playground.lua` 当前 profile 投影默认场景档 + `anchor` / 可选 `rtgi_di`）。
 > 未声明 = 零挂载（即使配置目录里存在 `audio.lua` / `playground.lua` / `data/cell_map.lua` 也不读、不接线）；其它子系统门（渲染常驻、物理按 `entities[].physics`、玩法脚本按 `play` 块、渲染图 Lua 扩展按配置门）见 `docs/架构.md` §1.4；打包边界与编辑器产物目录见同文 §3。
 
+### 1.2 内部子系统不设计 C API / ABI
+
+**Knodax 里所有自己写的代码一起编译，子系统之间永远不需要 C API / ABI。** 内部边界只经 C++ 模块
+和值类型/接口表达，不为「以后可能动态加载」预先造 `extern "C"` 壳、稳定结构体或函数表。
+早先有过“动态库 ABI 成本高”的否决理由，已撤回——**不是压缩 ABI 成本，而是根本不需要 ABI**：
+`CellMap`、`shader_playground` 与核心运行时一起编译。
+
+唯一要单独过问的是**跨 shared library 的多线程**：数据跨库、跨线程时，生命周期、内存归属与同步
+责任必须明确。已有的独立插件边界（音频后端 `plugins/audio`、RPC 插件 `plugins/rpc`）继续单独审查，
+不把这套做法推广到内部子系统。
+
 ---
 
 ## 2. 生命周期：持久层 vs 场景世界
@@ -380,6 +391,9 @@ python3 tools/smoke.py shot --config-base qa/configs/sceneflow --name sceneflow 
 - **持久槽**：IZB/EVSSM/FSR 等持久槽由每个场景的 owner 重写描述符；默认探针配置全关时该路径未实跑覆盖。
 - **RTGI 环境天空表**：沿用既有边界，运行期换 HDR 在 RTGI 烘焙在场时明确拒绝（非本次改动面）。
 - **CPU 预检范围**：只覆盖解析/存在性/机位/文档可解析；不预跑 GPU 构建与 sidecar 对账。
+- **同一能力被两个子系统声明**：没有启动期静态冲突检测（例如两个子系统都想要主摄像机）。当前是
+  过渡判据——声明 `cellmap` 时 `shader_playground` 不注册 `CameraControlHook` 且 `/camera` 409
+  （见 §2.2）；新增互斥能力时必须显式选一条优先级，不能靠声明顺序静默抢占。
 
 ---
 

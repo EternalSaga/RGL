@@ -143,7 +143,7 @@
 |---|---|
 | 图自动推导 = attachment 布局链（`usage → {layout, stage, access}` 查表） | `render_graph.cppm` 头注释「usage → {layout, stage, access} 推导规则」段 |
 | **明确不进图**：descriptor/sampler heap host-write barrier、scene data staging copy barrier、acquire/present、fence | `render_graph.cppm` 头注释「图的边界」段 |
-| `RgAttachmentKind` 现有 **buffer 档**（2026-10-15 B2-4② 起：swapchain / depth / offscreen / depthOffscreen / **buffer**），`RgUsage` 另有 `storageRead` / `storageWrite`。🔴 **但本行的结论不变**：buffer 档是 **plan-only**——`UsageInfo::layout = nullopt` ⟹ storage usage 不进 barrier 计划也不进 `beginRendering` 条目，**buffer 侧同步仍完全在图外**（图只长出"尺寸单一来源 + 依赖可校验"这半边）。把"有 buffer kind"读成"buffer 同步进图了"是本轮反复撞到的误读 | `RgAttachmentKind` / `usageInfo`（`render_graph.cppm`）；形态与判据 → `docs/compute_调研.md` §7.17 / §7.19 |
+| `RgAttachmentKind` 现有 **buffer 档**（2026-10-15 B2-4② 起：swapchain / depth / offscreen / depthOffscreen / **buffer**），`RgUsage` 另有 `storageRead` / `storageWrite`。🔴 **但本行的结论不变**：buffer 档是 **plan-only**——`UsageInfo::layout = nullopt` ⟹ storage usage 不进 barrier 计划也不进 `beginRendering` 条目，**buffer 侧同步仍完全在图外**（图只长出"尺寸单一来源 + 依赖可校验"这半边）。把"有 buffer kind"读成"buffer 同步进图了"是本轮反复撞到的误读 | `RgAttachmentKind` / `usageInfo`（`render_graph.cppm`）；形态与判据 → `git:docs/compute_调研.md` §7.17 / §7.19 |
 | 自发 `CmdPipelineBarrier2` 的模块（执行器 `vkrenderer_passrec` / `vkrenderer_offgraph` 除外）实测 **12 个**：`gpu_cull` / `IzbShadow` / `EvssmShadow` / `env_prefilter` / `mip_gen` / `texture_upload`(+cubemap) / `gpu_canary` / `fsr_upscaler` / `frame_capture` / `picking` / `vkresources`。其中做**逐帧 image 布局 sandwich** 的只有 `IzbShadow` 与 `fsr_upscaler` 两处，其余的 barrier 全是 buffer / 全局 barrier（§1.11 修正一） | `izb_shadow.cppm`（`IzbShadow` 类头注释「render_graph 无 compute kind」）、`evssm_shadow.cppm`（`EvssmShadow` 类头注释同构） |
 | IzbShadow 逐帧 barrier（`izb_shadow` 开且 shadow0 段非空）= **8 条 buffer + 2 条深度图布局**：`recordFrame` 3+2、`beginMaskPass` 4、`endMaskPass` 1；dump 帧额外走 `recordDumpCopy` **+4 条 buffer**（旧数「~10」= 把全文件 12 个 `bufferBarrier` 调用点当成了每帧数） | `IzbShadow::recordFrame` / `beginMaskPass` / `endMaskPass` / `recordDumpCopy`（`izb_shadow_impl.cppm`） |
 | 深度布局的处理方式 = **进出同值**，注释自陈「**渲染图布局追踪表不可见**，零漂移」 | `izb_shadow.cppm`（`IzbShadow::recordFrame` 文档注释）、`IzbShadow::recordFrame` ⑥ 还原 barrier 注释；`frame_capture_impl.cppm`「追踪表原值进出」注释同构 |
@@ -949,7 +949,7 @@ RPC 的 `/shot` + `/shotburst` 覆盖得了 `llm_debug` 的截图职责，且**�
 
 🔴 **2026-10-17 已立项施工**：裁决不变，施工计划 + 本轮实测删除面（5 枚键含 `dump_gbuf`、
 ~23 处互斥、smoke 42 处 / imgqa 46 处、以及"先趁双轨并存做交叉对拍"这条窗口期前置）
-→ **`docs/截图通路收敛_plan.md`**。本节保留为裁决原文，状态以该文件为准。
+→ **`git:docs/截图通路收敛_plan.md`**。本节保留为裁决原文，状态以该文件为准。
 
 **方法论（本批）**：带断言的 build 包装第一次真正拦住一次事故（临时补丁触发
 `-Werror,-Wunused-variable`，脚本直接拒绝继续 ⟹ 没有第 10 次拿旧二进制得结论）。
@@ -1645,7 +1645,7 @@ FSR 的 velocity 护栏（改前）：转换块把 barrier 的 `newLayout` 与�
 | **债-64**（采集层未收敛 / 并行未做） | **14.6/14.7 前置** | 否则"调旋钮"仍是空话。⚠ `tools/regress.py` 复用 `smoke.py` 采集层是**收敛方向**的一次实际动作 |
 | **债-40**（本帧 HDR firefly） | 14.7 首个旋钮 | `FVELOCITYFACTOR → 0` 是它的现成候选修法 |
 | **债-72**（图外 barrier 靠约定，边界外无断言） | ✅ **14.4b 收口**：A 结案 / B **否决** / C 维持不做（→ §1.21） | **护栏先于扩面**已执行；buffer 侧另立 **债-75** |
-| **债-75**（buffer 侧同步完全在图外、零对账；VVL 连开 syncval 也看不见 shader 侧访问） | ✅ **已结案（2026-10-14，批次 B1 三刀）** | 状态权威 = 总账 §1 的结案行 + `docs/compute_调研.md` §7.2–§7.9（本行不重述机制，只留 14.4b 当时的开户理由：严重度依据 = §1.21 四的实测）。**残留缺口另立债-117** |
+| **债-75**（buffer 侧同步完全在图外、零对账；VVL 连开 syncval 也看不见 shader 侧访问） | ✅ **已结案（2026-10-14，批次 B1 三刀）** | 状态权威 = 总账 §1 的结案行 + `git:docs/compute_调研.md` §7.2–§7.9（本行不重述机制，只留 14.4b 当时的开户理由：严重度依据 = §1.21 四的实测）。**残留缺口另立债-117** |
 | **债-73**（FSR 上游 4 类 spec 违规） | ③ **已结案（P11）**；①②④ 记噪声 | ③ 不处置 = 时域历史是未定义值。防线 = `just fsr-check` 的格式对账 + 冒烟白名单外即 FAIL |
 | **债-16**（两套执行世界观） | 14.5 加重、14.4b 缓解 | FSR = 图外 compute 第三例 |
 | **债-24**（compute/transfer 队列死重） | **本 phase 明确不用**（见 §3 红线） | "用上 compute shader" ≠ "用上 compute 队列" |

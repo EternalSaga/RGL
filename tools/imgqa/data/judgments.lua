@@ -827,7 +827,7 @@ N0 = `aa=off` + `rtgi.realtime`（ReSTIR，默认开）+ 去噪关，是去噪�
 · **为什么 `> 0` 不会被噪声刷绿**：SSR-on 图确有 ~400–600 px 的进程级 run-to-run 漂移（§3.3 子步 C 登记，根因 = DDA 命中边界翻转），但漂移是**同档连拍**的量，而本条数的是「变暗」这一**方向**——只加形态下差分集里连一个负号都没有，漂移再大也造不出方向性。反向自证：同图自比（A=B）差分集合为空 ⟹ 计数恒 0。
 · 与 `-domain` 互锁：本条绿而 `-domain` 红 = 减法在但漏出湿区，**不许**拿本条的绿说「湿面生效了」；两条同绿才是「减法在且只在湿区」。]],
     guards = {
-      "变异红线：`kdx/shaders/ssr_trace.frag.slang` 的置信度混合改回「只加」→ 变暗计数 4221 → 恰 0（docs/phase15_plan.md §3.3 子步 C 变异自验行）",
+      "变异红线：`kdx/shaders/ssr_trace.frag.slang` 的置信度混合改回「只加」→ 变暗计数 4221 → 恰 0（git:docs/phase15_plan.md §3.3 子步 C 变异自验行）",
       "docs/phase15_plan.md §2 批次表 15.2 行 = 判据本体（2026-10-10 用户拍板：「湿区内 Δ<0（变暗）像素占比 > 0」是「命中处减 IBL specular」生效的阳性锚点）",
       "docs/phase15_plan.md §1.1 表「差分中变暗的像素 0」= 15.1 时代（只加形态）的缺陷态读数，与本条的 0 是同一件事的两个来源",
       "tools/imgqa/selftest.cpp：注入 N 个变暗像素 → 计数 == N（反向：全非负 → 恰 0）",
@@ -843,8 +843,8 @@ N0 = `aa=off` + `rtgi.realtime`（ReSTIR，默认开）+ 去噪关，是去噪�
 · 分母口径（本条不判分母，但读数离开分母会被误读，故写死）：过门控像素 = 全图 `0 < rough < gate`，**g=0 的天空/背景排除在外**——写成 `rough < gate` 会把整片天空算进分母，1.48% 的湿区被稀释成 0.02% 量级，「漏了一点」就真的看不见了。同分母的**命中率**（|Δ|>ε ∧ 过门控 / 过门控，§3.2 未还账⑤）自 15.3 子步 A 起由算子第 ④ 行直接报，不再手算两个产物相除；它是报告值不是判据，容差红线不适用于它。
 · 尺寸不符（gbuf 与 A/B 不是同一次采集）在算子层**直接抛**，不进入本条求值。]],
     guards = {
-      "docs/phase15_plan.md §3.3 子步 C 影响域交叉行：roughness ≥ gate.y=0.40 上变暗 = 0，变暗像素 roughness max = 0.349（全部落在过门控光滑面内 = 水洼 0.05 / 湿石 0.35 两簇）",
-      "docs/phase15_plan.md §3.2/§3.3 影响域行：roughness ≥ 0.40 的像素上 gbuf 与交付图差分均 = 0，且交付图差分 13620 px 与过门控 13620 px 恰同一集合（门控同源的旁证）",
+      "git:docs/phase15_plan.md §3.3 子步 C 影响域交叉行：roughness ≥ gate.y=0.40 上变暗 = 0，变暗像素 roughness max = 0.349（全部落在过门控光滑面内 = 水洼 0.05 / 湿石 0.35 两簇）",
+      "git:docs/phase15_plan.md §3.2/§3.3 影响域行：roughness ≥ 0.40 的像素上 gbuf 与交付图差分均 = 0，且交付图差分 13620 px 与过门控 13620 px 恰同一集合（门控同源的旁证）",
       "口径反向用例（tools/imgqa/selftest.cpp）：合成 gbuf 把一个 rough ≥ gate 的像素做成变暗 → 本条计数 = 1 且 gatePixels 仍按**全图** `0<rough<gate` 计数（挪进差分集就漏）",
     },
   },
@@ -871,7 +871,7 @@ N0 = `aa=off` + `rtgi.realtime`（ReSTIR，默认开）+ 去噪关，是去噪�
 · 本条**只**钉显示链尾段（曝光 → Narkowicz ACES → sRGB 编码 → 8bit 取整），与混合方程、α、次序全部无关——它是这四条里的「地板」：它红时其余三条的读数一律不作数。
 · 为什么值得单列一条：显示链是四条判据**共用**的尾段。没有它，「ACES 常数被人改了」会同时让四条红，而现场要查的是 tonemap 而不是排序。]],
     guards = {
-      "docs/透明混合管线_plan.md §5 刀3（四区闭式对拍读数表：bg_only 闭式 (0,0,204) = 实测 (0,0,204)，零误差）",
+      "git:docs/透明混合管线_plan.md §5 刀3（四区闭式对拍读数表：bg_only 闭式 (0,0,204) = 实测 (0,0,204)，零误差）",
       "tools/imgqa/analytic.cpp 的 toBytes / roundTrip8Srgb（本项目显示链闭式的唯一一份；本条就是它在透明场景上的锚）",
     },
   },
@@ -884,7 +884,7 @@ N0 = `aa=off` + `rtgi.realtime`（ReSTIR，默认开）+ 去噪关，是去噪�
 · 本条红而 backdrop 绿 = **混合方程或 α 通路**变了（`kdx/shader.cppm` 的 colorBlend 分支：SRC_ALPHA / ONE_MINUS_SRC_ALPHA），与 tonemap 尾段无关。
 · 判别力实测：把非预乘的 SRC_ALPHA 读成 ONE（预乘模型）时本区给 **95 LSB** 差（(0,0.25,0.75) 与 (0,1,0.75) 之别）——阈值 1 与 95 之间隔着 94 档。]],
     guards = {
-      "docs/透明混合管线_plan.md §5 刀3（far_only 闭式 (0,113,187) = 实测 (0,113,187)；判别力读数：预乘混合 95 LSB）",
+      "git:docs/透明混合管线_plan.md §5 刀3（far_only 闭式 (0,113,187) = 实测 (0,113,187)；判别力读数：预乘混合 95 LSB）",
       "kdx/shader.cppm 的 colorBlend 分支（非预乘 SRC_ALPHA/ONE_MINUS_SRC_ALPHA —— 本条钉的就是这条方程）",
     },
   },
@@ -897,7 +897,7 @@ N0 = `aa=off` + `rtgi.realtime`（ReSTIR，默认开）+ 去噪关，是去噪�
 · 为什么必须有第二个 α 而不是只测一个：单点命中「α × src + (1−α) × dst」有两种非因果解释——方程对、或某个 α 恰好被某种取整蒙对（α=0.5 时 src 与 dst 的权重相等，把方程写成 `0.5·src + 0.5·dst` 这类错也照样命中）。两个互不相同的 α 各自命中一次，这两条路一起堵掉。
 · 本条与上一条的分工：两条同绿才是一句「非预乘 over 在 α∈{0.25,0.5} 上都对」。]],
     guards = {
-      "docs/透明混合管线_plan.md §5 刀3（near_only 闭式 (158,0,159) = 实测 (158,0,159)）",
+      "git:docs/透明混合管线_plan.md §5 刀3（near_only 闭式 (158,0,159) = 实测 (158,0,159)）",
       "tools/qa_scenes.py 的 scene_blend_sort（两层 α 刻意取 0.25 / 0.5 两个不同值，理由就写在该场景的设计要点注释里）",
     },
   },
@@ -911,8 +911,8 @@ N0 = `aa=off` + `rtgi.realtime`（ReSTIR，默认开）+ 去噪关，是去噪�
 · 为什么前三条绿而本条红 = 合成次序错：backdrop 锚住显示链、两条 layer 各锚住「单个 α + 非预乘 over」，重叠区新增的**唯一未知量**就是逐层合成的先后。
 · 排序键退化时本命令**拒跑**（rc=3）而不是判绿：引擎用 stable_sort，相等 distanceSq 视为已序 ⟹ 比较子 `>` 与 `<` 给出同一个序列，变异结构性不红，而画面可能因作者顺序恰好正确 = 一条恒真的判据。]],
     guards = {
-      "docs/透明混合管线_plan.md §5 刀3 的变异对照（> → < 之后 overlap 实测 (142,115,142) = 反序闭式预测，其余三区照旧零误差命中；还原后复绿）",
-      "docs/透明混合管线_plan.md §5 刀3 的判别力自检（反序 42 / 预乘 95，阈值 8 LSB 不足即拒跑）",
+      "git:docs/透明混合管线_plan.md §5 刀3 的变异对照（> → < 之后 overlap 实测 (142,115,142) = 反序闭式预测，其余三区照旧零误差命中；还原后复绿）",
+      "git:docs/透明混合管线_plan.md §5 刀3 的判别力自检（反序 42 / 预乘 95，阈值 8 LSB 不足即拒跑）",
       "kdx/render_list_impl.cppm 的 stable_sort 比较子与 distanceSq 代理键（= 变异要改的那一行，也是本条唯一约束的量）",
       "tools/qa_scenes.py 的 Piece.translation（排序代理是 node 原点；「每层一个 node 平移」这条设计就是为了让本条**能**红）",
     },
@@ -2963,7 +2963,7 @@ GT 天空项（刀 6-C）的**独立可见性**：吃 GT 落盘的采样表（�
 ⟹ deterministic，否则 jittery）与**地板**（jittery 时五项 cellsDiff/maxUlp/maxAbs/signMismatch/
 nonFiniteMismatch 逐项取两臂同构建对最大），再判跨臂 `--a1` vs `--b1`——deterministic 必须五项
 全 0，jittery 必须五项都 ≤ 地板。任一条 FAIL ⟹ rc=1。
-· **为什么不是零容差**（债-199，docs/denoiser_replay_plan.md §8.10/§8.11）：截图锚只比 8-bit
+· **为什么不是零容差**（债-199，git:docs/denoiser_replay_plan.md §8.10/§8.11）：截图锚只比 8-bit
   PNG/SSIM，实测「raw 面 15 个半分辨率 texel × 1 个 fp16 ULP」两张 PNG 锚照样逐位命中；而同构建
   同落帧的 raw 面自己也会抖（P4c/P5a 实测 0–187 格、≤3e-4）。固定名单里的零容差会把正常抖动
   判红，固定容差名单又放不过新附件，所以地板必须从**本臂本构建的两跑**现算。
@@ -2981,7 +2981,7 @@ nonFiniteMismatch 逐项取两臂同构建对最大），再判跨臂 `--a1` vs 
   PASS。债-199 面对的 raw 面（rtgi_diffuse 等）带符号、也可能有 NaN，这两类不能靠格数地板放行。]],
     guards = {
       "tools/imgqa/selftest_rawdiff.cpp：确定性阳性锚 + 1 ULP 最小复现（cells==1 且 ulp==1）/ 抖动地板放行与多 1 格越界两侧 / 四份 frame 差 1 抛 / format·尺寸第四份不一致抛 / 缺附件点名 / half 位模式 0.5·1.0·最小次正规·最大有限闭式锚",
-      "docs/denoiser_replay_plan.md §8.10（P4b 15 texel×1 ULP 而两张截图锚逐位命中 = 债-199 立案证据）+ §8.11（P4c 同构建 raw 面自抖 0–187 格 ≤3e-4 = 自校准地板理由）",
+      "git:docs/denoiser_replay_plan.md §8.10（P4b 15 texel×1 ULP 而两张截图锚逐位命中 = 债-199 立案证据）+ §8.11（P4c 同构建 raw 面自抖 0–187 格 ≤3e-4 = 自校准地板理由）",
       "变异实跑：把 deterministic 跨臂「必须逐位相同」改成恒真 → 1 ULP 用例红；删掉 checkFrames 调用 → 同落帧用例红；删掉 jittery 两项特殊档比较（恢复旧三指标行为）→ 跨臂 +0→−0 用例红；cp 回滚并核对 sha256 → 三条全绿",
     },
   },

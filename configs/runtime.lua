@@ -407,7 +407,7 @@ return {
         -- 债-140 §26/§27 **直派模拟**三态键（gfx1151 workaround，上游 Mesa#16670 已修复结案：
         -- MR !46471 合入 Mesa main，预期回移植 26.2.9/26.3.2；修复版到达前本键仍是绕行）。
         -- gfx1151 上「MDI 间接命令 × mesh 真取数链」概率性 CP 卡死
-        -- （引擎外复现 12/14，判据 → docs/债140_跨驱动与上游取证.md §26/§27）；本键把阴影段
+        -- （引擎外复现 12/14，判据 → git:docs/债140_跨驱动与上游取证.md §26/§27）；本键把阴影段
         -- 每级联的派发换成语义等价的 vkCmdDrawMeshTasksEXT(rowCount,1,1)（行表/push/task 取数
         -- 全保留，400 帧截图与 MDI 版 sha256 逐位相同 = §26.2 + §28 复跑）。
         --   "auto"（默认）= 仅 PCI 1002:1586（本机 Radeon 8060S，gfx1151 家族）命中时启用；
@@ -528,7 +528,7 @@ return {
         -- ⚠ 上面那组差值是**转正那一代（1 spp + α 地板 0.05）**量的；2026-11-06 噪声修复（→ 8 ray/pixel +
         -- α 地板 0.03）把静止机位的帧间抖动压到 mean |Δluma| **0.145 → 0.064 LSB**（静态连拍 16 帧，空臂
         -- `rtgi.realtime=false` 逐位相同 ⟹ 抖动全在实时链），但**与实时关态的逐像素差未重量**。
-        -- 读数 → `docs/还债实测数据.md` §3.10。
+        -- 读数 → `git:docs/还债实测数据.md` §3.10。
         -- 判据沿革（通路对 + 亮度量级比 + 与 GT 空间相关为正）→ 本文件 git 历史与
         -- `docs/rtgi_plan.md` §4 表；时域累积与去噪已落地（§6 刀 4 起）。
         -- 门关 = 装饰器根本不调 = 图里没有这个 pass（**结构性**逐位不变，与 ssr/taa/表面探针同一
@@ -690,7 +690,7 @@ return {
             -- `conf` ∈ [0,1] 由 pack 现算（`rtgi_denoise_shape.slang::denoiseHistoryConfidence`：上一帧历史的
             --    线性视深 vs `prevViewProj` 的预测 + 法向点积，幂 4）。🔴 **不读辐射**——把单帧噪声
             --    读成"历史不可信"那条已在 2026-11-12（空间梯度）与 2026-11-14（时域梯度 A2）各被
-            --    否决一次，负读数 → `docs/denoise_shape_plan.md` §6.1.0.5，不许重做。
+            --    否决一次，负读数 → `git:docs/denoise_shape_plan.md` §6.1.0.5，不许重做。
             -- 🔴 **0 = 出厂档，语义是"帽子不加成"，不是"这条机制没接"**：本刀的全部逐位判据
             --    （分通道档 extra=0 与 P2b 归档逐位相同）就落在"0 合法且是默认"上。
             -- 为什么不直接把 `slow_history` 调大（M2b 已实测判死全局抬帽）：帽子 12→32 那一档
@@ -766,14 +766,13 @@ return {
                      prefilter_samples = 128 },
     },
 
-    -- AO 恒为 RTAO（2026-11-06 转正）：pass state "rtao" / 条目 rtao / shaders/rtao.frag（从 G-buffer
-    -- 重建 P/N，沿法向正半球发 4 条余弦加权短射线，追那枚 TLAS）⟹ 施加点 = **GI 间接漫反射**
-    -- （light 与透明段同口径），可见度写进 R8 `ao` 附件（`/readback` 名单不变）。
-    -- 🔴 没有 `ao.mode` 选路、没有 SSAO 通道（双通道真相源已删）：AO 只有 RTAO 一条路。
+    -- AO 单生产者槽：选路在上面 `ao_producer`（"ray" = ao.rtao / "gtao" = ao.gtao）；
+    -- 本处只留出口契约：可见度写进同一张 R8 `ao` 附件（`/readback` 名单不变），施加点 =
+    -- **GI 间接漫反射**（light 与透明段同口径）。旧 `ao.mode` 双通道选路与 SSAO 通道已删除。
     -- 🔴 **没有 "off" 档**：`ao.strength = 0`（scene.lua / 资产 sidecar）就是唯一关法，而且是
     --   **逐位**的关法（AO shader 早退写 1.0、消费者乘 1）。
-    -- 画质判据（零 VVL + 接触区更暗 + 平坦区 ≈ 1 + 成片与退役前 ssao 档不同）→
-    --   kdx/shaders/rtao.frag.slang 头注释。生效现场看启动日志 `pipeline entry: rtao（…）`。
+    -- 画质判据（零 VVL + 接触区更暗 + 平坦区 ≈ 1）→ docs/rtao_plan.md；生效现场看启动日志
+    --   `pipeline entry: rtao（…）` 或 `gtao_upsample（…）`。
 
     -- DIAG：隐藏窗启动、第 N 帧后显示（可见窗 fault 排查；-1 = 立即显示）
     show_after = -1,

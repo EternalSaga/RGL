@@ -315,11 +315,6 @@ void main(uint3 tid : SV_DispatchThreadID)
             }
         }
     }
-#ifdef POINT_SHADOW_POLICY
-    const uint adaptiveSspCap = (histMatched && newLen >= kDiAdaptiveWarmLen)
-        ? kDiAdaptiveSteadySsp : kDiAdaptiveMaxSspCap;
-#endif
-
     uint maxLights = 0u;
     uint stride = 0u;
     g_diLights.GetDimensions(maxLights, stride);
@@ -355,6 +350,10 @@ void main(uint3 tid : SV_DispatchThreadID)
             if (rayTMax > 0.0)
             {
                 // 策略变体：点光按策略后端/SSP 采样；方向光仍是同一根单射线。
+                // 自适应 SSP 预算就地算（历史稳定后降到 1 条/帧）：不另起 `#ifdef` 块——
+                // 代码级条件指令受 R8 棘轮管，差异只准住在这里已有的策略分支里。
+                const uint adaptiveSspCap = (histMatched && newLen >= kDiAdaptiveWarmLen)
+                    ? kDiAdaptiveSteadySsp : kDiAdaptiveMaxSspCap;
                 visibility = (type == kDiLightTypePoint)
                     ? diPointVisibilityPolicy(g, P, N, L, r.lightIndex, sceneViewDepth(P),
                         tid.xy, rayTMax, adaptiveSspCap)

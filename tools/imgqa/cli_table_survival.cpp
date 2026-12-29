@@ -67,7 +67,7 @@ std::vector<SubcommandSpec> shadowCasterSurvivalSpecs()
                 "输出 = 每机位一张扫描表（行 = D，列 = 本影面积存活率 / 四档小块存活率(存活/总数)"
                 " / 近场接触存活 / 近场面积 / 消失 vs 变淡 px / 翻转率）——这张表就是「D 取几」的"
                 "决策材料，也是后续 shadow-proxy 与轮廓保护切法两条路的公共尺，可直接贴进 "
-                "`docs/还债实测数据.md`。同二进制连跑两次逐位一致（RPC `/shot` 钉帧 + 无墙钟输入）。",
+                "`git:docs/还债实测数据.md`。同二进制连跑两次逐位一致（RPC `/shot` 钉帧 + 无墙钟输入）。",
                 "🔴 必须走**交付配置**（仓库 `configs/`）：① 既有红线「合成 profile 上的绿不算"
                 "绿」；② 只有 bistro 有簇产物（`cmake/KdxMeshlets.cmake`），合成靶根本不进簇路径。"
                 "配置覆写只吃第 4/5/6 三枚例外门（mode / 一次性截图形态 / shadow_lod），第 7 枚"

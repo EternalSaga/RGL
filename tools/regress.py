@@ -499,7 +499,7 @@ def ssim_worst(a: list[Shot], b: list[Shot] | None, tag: str,
 # ─────────────────────────────────────────────────────────────────────────────
 # 2b. 钳位自检与亮度分位（债-141 工作包 2 · 2026-10-27）——「这张图到底有没有分辨力」
 #
-# **要防的东西**（`docs/还债总账.md` 债-141 / `docs/债140_跨驱动与上游取证.md` §8.1）：
+# **要防的东西**（`docs/还债总账.md` 债-141 / `git:docs/债140_跨驱动与上游取证.md` §8.1）：
 # 2026-10-21 的 env faces 回落 SH 漏乘 (2/size)² 立体角归一（×6.5e4）+ sRGB 当线性，让
 # **出厂画面整帧钳到白**，而 `smoke` / `test` / `regress` 全绿了 8 天。失效的不是比对算子
 # （逐位仍是红线），而是**被比的图**：钳到 255 之后任何上游差异都显示不出来，于是
@@ -1023,7 +1023,7 @@ def capture(tag: str, cfg: Cfg, runs: int, quiet: bool = False) -> list[Shot]:
     会不会漂」，而单进程连拍问的是「同一进程内帧间是否确定」——两个不同的问题，后者归
     burst / cfgscan。把 capture 改成连拍 = 把地板悄悄换成一个更弱的判据，而读数长得一模一样。
 
-    进程模型（P0 截图通路收敛，`docs/截图通路收敛_plan.md` §3）：`smoke.run_engine` =
+    进程模型（P0 截图通路收敛，`git:docs/截图通路收敛_plan.md` §3）：`smoke.run_engine` =
     spawn → 等 RPC → 轮 `/state` 到 `frame >= cfg.frames` → `POST /shot` → `GET /state` →
     `POST /quit` → wait。端口整批共用一个（staging 只铺一次，runs 次跑的是**同一份配置**；
     上一进程已 `/quit` 收口，端口必然已释放——真没释放，引擎 warn 着关 RPC，失败响在

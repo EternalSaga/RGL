@@ -44,7 +44,7 @@ export struct SlangGlobalParam {
 	std::string cppType;
 	// 读写方向（"read" / "readWrite" / "none" / …，见 accessToString）。
 	// 立论：图外 compute 的同步对账要回答「这个 dispatch 会写哪些资源」，而人工申报的
-	// 申报者与被判者同源（docs/compute_调研.md §7.10）——本字段是那条问题的**独立机器来源**。
+	// 申报者与被判者同源（git:docs/compute_调研.md §7.10）——本字段是那条问题的**独立机器来源**。
 	std::string access;
 	// 参数类别是否 = descriptor-table-slot（compute-bindings 产物的收录判据）。
 	// 🔴 判别子只能走 `getTypeLayout()->getParameterCategory()`，与 queryPushConstParamNames
@@ -54,7 +54,7 @@ export struct SlangGlobalParam {
 	bool descriptorTableSlot = false;
 };
 
-// SlangResourceAccess → 产物里的人读字符串（口径 → docs/compute_调研.md §7.11 的八种声明
+// SlangResourceAccess → 产物里的人读字符串（口径 → git:docs/compute_调研.md §7.11 的八种声明
 // 映射表）。文件内 static：它是本模块的**编码细节**，导出它等于给下游一份第二口径，而下游
 // 要判的是「可写集合」——那份集合归 tools/checks/config.py 登记，不在这里复制。
 // 🔴 未识别的枚举值落 "unknown"，绝不映射成任何已知值：slang 升级新增 access 种类时，

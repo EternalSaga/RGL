@@ -261,7 +261,7 @@ MeshletShadowArgsService::MeshletShadowArgsService(DeviceContext& device, Resour
 			anchors.tail, anchors.capacity, argHeapSlot, ring.deviceAddress);
 	// 🔴 装桩证据（**构造期**打，不在每帧的审计路径里打：它是一条启动期事实，放进被
 	// profiler zone 计时的函数里会把一次性的日志 I/O 摊成"每帧 0.027ms"的假成本——实测踩过，
-	// 见 `docs/还债实测数据.md` §4.11）。这行同时留下**基准快照的 hex**，将来报不符时可直接
+	// 见 `git:docs/还债实测数据.md` §4.11）。这行同时留下**基准快照的 hex**，将来报不符时可直接
 	// 与 ERROR 里的现场 hex 对读。门开着才打（默认关 = 交付日志不多一行）。
 	if (diagnostics().heapSlotAudit) {
 		if (auto* logger = KDXLogger::getInstance())
@@ -304,7 +304,7 @@ HeapSlotAudit auditHeapSlot(std::span<const std::byte> current,
 	a.allZero = zero;
 	// 🔴 下面两样**只在判负时**才算（实测教训：本函数每帧都跑，无条件做 → 审计自身成本
 	// 0.027 ms/帧，比它要保护的对账贵三个数量级；"读一次 host 映射应该几乎免费"的直觉
-	// 是错的，实测说话 → `docs/还债实测数据.md` §4.11）。
+	// 是错的，实测说话 → `git:docs/还债实测数据.md` §4.11）。
 	//  · hex：32 次 fmt::format；
 	//  · 地址扫描：2 形态 × 最多 25 个偏移 × 8 字节的**分支密集**比较（预测失败的代价）。
 	// 两者都只在解释一次失败时才用得上——通过时现场由构造期那行基准快照承担。

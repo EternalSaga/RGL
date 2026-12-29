@@ -53,7 +53,7 @@ alpha / n / disocclusion 不动。
 
 **验收**：§0 的主指标 + 全部守卫列同批读；任何守卫变差 = 回退。出厂锚不动（`denoise_shape` 默认 false）。
 
-> **实测结论（2026-11-15 第一刀；全列读数与四条变异 → `docs/denoise_shape_plan.md` §6.1.0.14。
+> **实测结论（2026-11-15 第一刀；全列读数与四条变异 → `git:docs/denoise_shape_plan.md` §6.1.0.14。
 > patch 已按本节的判据回退，落盘 `/tmp/opencode/rec_hist/recursive_history.patch`）**：
 > 机制**在场且很有效**——湿面静态腿 `rtgi_diffuse_full` 的 32×32 块 std p99 在 64 帧 0.742→0.564、
 > 256 帧 **0.769→0.193（0.25×）**，火点 p99.9 0.30×，推拉逐帧差 / 空间噪声 / 削顶 / 门洞块 std /
@@ -147,7 +147,7 @@ legacy 尾与出厂档逐位不变；`denoise_shape` 默认仍 false；天空格
 - M1 的通道契约（`.a` = viewZ 必须由 à-trous 第 0 轮透传）漏掉会退化一个量级，已有变异
   M4-旧 挡这条；本批必须保留该变异。
 
-### 4.6 实测结论（2026-11-16 三批做完；全列读数与判据 → `docs/denoise_shape_plan.md` §6.1.0.15）
+### 4.6 实测结论（2026-11-16 三批做完；全列读数与判据 → `git:docs/denoise_shape_plan.md` §6.1.0.15）
 
 五件里**三件成立并留下**（M1、M2 + M2b、M3），M4 试到第二批（三处实现修正）仍无收益、第三批
 整件摘掉，M5 按裁决不做。**逐件的成与败**（判据 = §4.3 的守卫列；消融 = §4.4 的
@@ -175,7 +175,7 @@ legacy 尾与出厂档逐位不变；`denoise_shape` 默认仍 false；天空格
 **交付态（第三批收口）= M1 + M2 + M2b + M3**，M4 整件摘掉、M5 按裁决不做。摘除是无损的：
 两条独立回退路径的产物逐字节相同，且湿面/门洞三条静态腿的附件 sha 与摘除前的 `before6` /
 `before4` 与更早的 `after3` **四态相同**（`da88588c98c807f6` / `e93d89e839545d87` / `d0ee1defb38f6db2`）。
-读数与判据全文 → `docs/denoise_shape_plan.md` §6.1.0.15 的第二、三批两节。
+读数与判据全文 → `git:docs/denoise_shape_plan.md` §6.1.0.15 的第二、三批两节。
 
 **两条新口径（写在这里是因为它们对"下一件改重投影的东西"都承重）**：
 ① 静止机位 **不是** mv=0（`velocity.frag.slang:25`：`prevViewProj` 是抖动后的矩阵，出厂

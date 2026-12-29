@@ -1,6 +1,6 @@
 module;
 /**
- * test_offgraph_contract —— 图外工作申报面（批次 B1 第一刀 → docs/compute_调研.md §7）
+ * test_offgraph_contract —— 图外工作申报面（批次 B1 第一刀 → git:docs/compute_调研.md §7）
  *
  * 被测 = kdx/offgraph_contract.cppm（kdxscene 成员）的**纯数据**部分：建表（锚点 → 相位）、
  * 位置契约（enter）、覆盖对账（checkCoverage）。零 `VkDevice` 调用 ⟹ 进 `just test` 子集。

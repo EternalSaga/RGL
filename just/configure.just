@@ -1,4 +1,4 @@
-# ASan/UBSan 诊断构建：开关本体 = 根 CMakeLists 的 KDX_ASAN；运行期 env 与取证批 → docs/债140_跨驱动与上游取证.md
+# ASan/UBSan 诊断构建：开关本体 = 根 CMakeLists 的 KDX_ASAN；运行期 env 与取证批 → git:docs/债140_跨驱动与上游取证.md
 # 打开 ASan/UBSan 诊断构建
 asan-on:
     @cmake -B {{ BUILD }} -DKDX_ASAN=ON

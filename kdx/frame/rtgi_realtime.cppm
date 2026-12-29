@@ -190,7 +190,7 @@ private:
 	 * ⚠ 2026-11-16 之前这枚位选的是**两个全局 K**（1.0 / 0.25）；0.25 已被逐像素 `1/√A` 取代并
 	 *   删除（同一个物理量不许留两份真相），所以本位现在只选"吃不吃那张 len 图"，而 K 本身住在
 	 *   下面的 `denoise.sigmaLuma`（配置）。尺度为什么是 `1/√A` 的推导 →
-	 *   `rtgi_atrous.comp.slang` 文件头「亮度 × 方差」那节 + `docs/denoise_shape_plan.md` §6.1.0.18。
+	 *   `rtgi_atrous.comp.slang` 文件头「亮度 × 方差」那节 + `git:docs/denoise_shape_plan.md` §6.1.0.18。
 	 */
 	uint32_t lumaSigmaCalibrated = 0u;
 	/**

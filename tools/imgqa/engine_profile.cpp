@@ -438,7 +438,7 @@ namespace {
 
 /// 交付配置模式 · runtime.lua 域：headless / 可选尺寸覆写 / 升频与 aa 键。
 /// 从 `makeProfile` 原样搬出，覆写顺序一字未动。
-/// ⚠ 这里**不**再改写一次性截图那两枚键（截图通路收敛，docs/截图通路收敛_plan.md 刀 2）：
+/// ⚠ 这里**不**再改写一次性截图那两枚键（截图通路收敛，git:docs/截图通路收敛_plan.md 刀 2）：
 /// 出图名与帧号是 `POST /shot` 的请求字段，尺寸走 `applyShotGate` 的 `headless_size`。
 void applyDeliveryRuntimeLua(const std::string& outDir, const ProfileOpts& o)
 {

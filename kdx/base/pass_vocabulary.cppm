@@ -268,17 +268,19 @@ export inline constexpr std::string_view kIzbNodesAttachment = "izb_nodes";
 export inline constexpr std::string_view kIzbMaskAttachment = "izb_mask";
 
 /**
- * AO pass 的 state 名（SSAO 通道）。与 `kDeferredLightState` / `kTonemapState` 同因升为具名常量：
+ * AO pass 的 state 名（base 图里的锚点；RTAO / GTAO 两档都替换它）。与 `kDeferredLightState` /
+ * `kTonemapState` 同因升为具名常量：
  * 比较侧（`planRtao` 认「哪条 pass 是 AO」的锚点、selfCheck）要用它，而构造侧
  * （`render_graph_builtin` 的 aoPass）仍写字面量以便阅读。
  * ⚠ 它同时是 ShaderRegistry 的固定全屏**条目名**的来源：`ao.rtao` plan 会把
  * pass 的 name 与 state 一起改成 `kRtaoState`，本名字就不再出现在图上（附件名仍是 `kAoName`，
- * 那个不随通道变）。「砍旧退化链」后 AO 只有 RTAO 一条通道，`kAoState` 只作为 plan 的锚点。
+ * 那个不随通道变）。「砍旧退化链」后 AO 是单生产者槽（`ao.rtao` / `ao.gtao`），`kAoState`
+ * 只作为两档 plan 的锚点。
  */
 export inline constexpr std::string_view kAoState = "ao";
 
 /**
- * RTAO 通道的 state 名（2026-11-06 引入；「砍旧退化链」后是 AO 的唯一通道）。
+ * RTAO 通道的 state 名（2026-11-06 引入；AO 单生产者槽的 ray 档）。
  *
  * ## 为什么是一枚**独立的 state**，而不是「`ao` pass 换烘一份 SPV」
  * 上一刀（`b7249fa`）就是后者，实测出债-184：两条通道的**施加点本来就不同**（SSAO 乘 IBL

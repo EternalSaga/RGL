@@ -1,7 +1,9 @@
 # 音频系统（动态库插件 + 事件驱动）
 
 > 本文只回答：已拍板什么、边界怎么守、分几步做、每步怎么验收、哪些事明确不做。
-> 执行时在 §9 逐段写实测读数与偏离，**不要另开进度文档**。
+> **状态（2026-12-17）：阶段 0–5 已全部落地，`just gates` 六步全绿。** 本文现在是**规范**，
+> 开工记录（原 §9 执行日志：逐阶段读数、踩坑、实听调音）已删，原文见
+> `git log --all -- docs/音频系统_plan.md`。改动契约/不变量前先读 §2。
 > 相关：`docs/架构.md` 的模块表 / main 启动流、`script_spike/README.md`（模块与 dlopen 验证）、
 > `docs/脚本长期规划.md`（模块 ABI 路线与过界红线）、`docs/物理模块化_plan.md`（可选的边界先例）。
 
@@ -33,7 +35,7 @@
   - **script_spike 当时未验**“插件自身也是 `.cppm` 编译成 `.so`”；开工第一步先做一个极小目标钉死这一点。
 - 村庄试玩现状（接线依据）：
   - 配置：`qa/configs/village_play/scene.lua` 的顶层 `play` 块（只声明脚本与主角/宝箱 asset id）。
-  - 玩法：`kdx/data/scripts/play_demo.lua`，FFI 宿主是 `kdx/game/mesh_editor/play_script.cppm` / `play_script_impl.cppm`，调研时 17 条 extern（实现后 19 条，见 §9）。
+  - 玩法：`kdx/data/scripts/play_demo.lua`，FFI 宿主是 `kdx/game/mesh_editor/play_script.cppm` / `play_script_impl.cppm`，调研时 17 条 extern，实现后 19 条。
   - 帧槽：`kdx/base/frame_hooks.cppm` 只有 `preCamera` / `postCamera` 两个具名槽。
   - 装配顺序：`main:assets` 的 `applySidecarDerivedFacts` 先把 `PlayRequest` 放进 registry ctx；
     `main:wiring` 的 `wireHotReload` 末尾调用 `wireCellMapDrain`，再到 `wirePlay`，此时 `wirePlay`
@@ -276,7 +278,7 @@ return {
 
 - 在现有 CMake/clang 下做一个极小插件目标：`.cppm` 模块编译成 `.so`，宿主
   `--export-dynamic` + `dlopen/dlsym` 调 `extern "C"` 入口，并导入 `audio_api` 纯契约模块。
-- 验收：可重复构建、dlopen 成功、模块契约符号解析正常；把结论/命令记进 §9。
+- 验收：可重复构建、dlopen 成功、模块契约符号解析正常；结论留在本文件，命令与读数见 git 历史。
 - 回滚：只删这个小目标/契约文件，不动现有构建。
 
 ### 阶段 1：kdxbase 纯层
@@ -347,96 +349,3 @@ return {
 - 不做编辑器音频编辑/时间线；编辑模式下是否静音未定，第一版音频随场景挂载，
   若需要只在实际试玩模式播放再加模式门。
 - 不做 OGG/Opus 解码，除非后续资产改用这些格式（届时在插件内加 custom decoder，不改契约）。
-
-## 9. 执行记录（2026-12-17 实测）
-
-- 阶段 0（模块 × 共享库）：
-  - 极小验证用真插件直接完成：`plugins/audio/plugin/plugin_audio.cppm`（C++20 module）+ `miniaudio_impl.cpp`
-    编译为 `build/kdx/plugins/libkdxaudio.so`，`nm -D --defined-only` 确认导出
-    `kdx_audio_plugin_v1`；宿主经 `dlopen(RTLD_NOW|RTLD_LOCAL)` + `dlsym` 取符号并检查
-    `abiVersion` / `structSize` / 函数表非空。
-  - **偏离记录**：`audio_api` 是纯值/常量/函数表契约，没有 out-of-line 宿主函数符号，插件不需要
-    运行时解析宿主导出符号，因此**没有加 `-Wl,--export-dynamic`**（script_spike 的宿主导出是
-    为"脚本调用宿主函数"服务的；本插件方向是宿主调用插件入口）。插件经 CMake 的 `kdxbase` 目标
-    取得 `audio_api`/`kdxstd` BMI；链接命令行携带 `kdxbase` 静态库但 `nm -D` 确认无任何引擎符号
-    被拉进 `.so`，`ldd` 只有系统库。同编译器（clang 23.1.6）/同 `-std=c++23`。
-  - 构建期踩坑：修改 CMake 模块图后 `just build` 遇到 Ninja `RefreshDyndepDependents`
-    断言（已知脏构建目录 + C++ modules dyndep 问题）。处置 = `ninja -C build -t clean` +
-    删除 `.ninja_deps/.ninja_log` + `just config` + `just build` 干净重建；之后增量 `just build`
-    正常（构建脚本无需改动）。
-
-- 阶段 1（kdxbase 纯层）：
-  - 新增 `kdx/base/audio_api.cppm`（POD 契约 + `AudioBackendApi` 函数表 + 版本/入口名常量）、
-    `kdx/base/audio_config.cppm` + `audio_config_impl.cppm`（严格解析未知键/类型/引用/音量）、
-    `kdx/base/game_events.cppm`（中性事件队列，`drain()` 取走即清空）。
-  - `tests/test_audio_config.cppm`：10 例 / 121 断言；`tests/test_game_events.cppm`：4 例 / 31 断言；
-    均通过（共 14 例 / 152 断言，后扩为含宿主共 23 例 / 238 断言）。
-
-- 阶段 2（玩法事件与 FFI）：
-  - `play_script` FFI 17 → 19 条，新增 `emit_event(name)` / `emit_event_at(name,x,y,z)`；无
-    `GameEventQueue` 时 no-op，不 import 任何音频模块；`tools/play_script_api.hpp` 与
-    `tools/lua/play_demo_api.lua` 已由 `just lua-stub` 重新生成，`just lua-stub-check` 通过。
-  - `kdx/data/scripts/play_demo.lua`：每次 `beginStep` 发 `play.footstep`（带主角中心坐标）；宝箱
-    关→开发一次 `play.chest_opened`（关箱不发）。
-  - `tests/test_play_script.cppm`：14 例 / 1090 断言通过（含走 2 格 = 2 条 footstep、开箱 1 条
-    chest_opened、关箱 0 条、无队列 no-op、两个 emit 原语逐字段用例）。
-
-- 阶段 3（app 挂载点 + 假插件测试）：
-  - 新增 `kdx/app/main_audio.cppm`（`main:audio`，唯一生命周期挂载点）与
-    `plugins/audio/host/audio_host.cppm` + `plugins/audio/host/audio_host_impl.cppm`
-    （宿主支持库 `kdxaudio_host`；放 `plugins/audio/` 是为了让测试可 import，同时不污染 kdxbase/kdxgame 层）。
-  - `main_startup.cppm` 读取可选 `audio.lua`；缺文件 = `nullopt`，坏档 = 启动失败点名；
-    `main_impl.cppm` 在 `wireFrameBoundaryServices` 内 `wireHotReload` 之后调用 `wireAudio`
-    （`wireHotReload → wireCellMapDrain → wirePlay` 已装 postCamera 钩子，音频钩子追加在尾部）。
-  - `plugins/audio/tests/fake_audio_plugin.cppm`：真 `dlopen` 假插件；`tests/test_audio_host.cppm`
-    9 例 / 86 断言：相机→监听者闭式、clips 名序编号与流式标志、BGM 循环 2D、事件→播放请求逐字段、
-    监听者/音量、未映射忽略、队列清空、缺失插件/入口空/ABI 版本/结构大小/空函数表/创建失败/
-    加载失败/播放失败回滚、真 miniaudio 插件 Null 后端加载 WAV+MP3 播放与缺文件回滚。
-  - 全量 `just test`：1981 例通过 / 80 例 gpu 跳过，370331 断言通过。
-
-- 阶段 4（miniaudio 插件 + 真实资产 + 村庄配置）：
-  - `vcpkg.json` 增加 `miniaudio`（vcpkg 0.11.25），`just config` 安装成功。
-  - 资产：`assets/audio/village_play/voyage.mp3`（9.2 MB，48 kHz 立体声，拷自
-    `/home/robin/program/mdi_music/out/voyage.mp3`）；`footstep.wav`（24 KB，0.25 s，48 kHz/16-bit
-    单声道，Kenney RPG Audio `footstep00.ogg` 转码）；`chest_ding.wav`（51 KB，0.54 s，48 kHz/16-bit
-    单声道，Kenney Interface Sounds `confirmation_002.ogg` 转码）；来源/许可证在
-    `assets/audio/CREDITS.md`。三者均命中 `git check-attr filter=lfs`。
-  - `qa/configs/village_play/audio.lua` 已加；`cmake/KdxRuntimeAssets.cmake` 复制到
-    `build/kdx/audio/village_play/`（`just build` 已见三条 Copying 日志）。
-  - 真插件：MP3 用流式（`ma_sound_init_from_file` + `MA_SOUND_FLAG_STREAM`），WAV 用预解码模板
-    + `ma_sound_init_copy`；Null 后端走 `ma_context_init(&ma_backend_null, 1, ...)`；空间化用
-    miniaudio 3D spatializer（inverse 衰减、1–50 m、左右声像），2D 音乐关闭 spatialization；
-    `destroy` 先停/清理声音再 `ma_engine_uninit` 再 `ma_context_uninit`。
-  - 无头端到端：
-    - `smoke --config-base qa/configs/village_play`：PASS，errors=0，日志出现
-      `audio: 已挂载 plugin='plugins/libkdxaudio.so'，clips=3，events=2，music=bgm，null_output=true`；
-    - 假插件 + `KDX_EDITOR_PROBE=cell-play-open --start-frame 1400`：PASS，假插件日志按序记录
-      BGM 播放、2 条 `play.footstep`（clip 2 spatial=1，坐标 0.25/1.02/4.25 与 0.25/1.02/3.749999）、
-      1 条 `play.chest_opened`（clip 1 spatial=1，坐标 0.5/0.2785/2.5）与退出时 `destroy`；证明
-      同帧事件消费与完整生命周期；
-    - 默认配置 `smoke --frames 8`：PASS，errors=0，日志无任何 `audio:` 行（门关零挂载）；
-    - `ldd build/kdx/kdx` 无 `libkdxaudio/miniaudio`；`nm -D` 确认插件无引擎符号引用。
-  - 未验：真实声卡实听（本机自动化只跑 Null 后端；交互窗口需人耳确认音量/听感，设备路径与
-    Null 相同，仅 miniaudio context 后端不同）。
-
-- 阶段 5（边界检查与文档收口）：
-  - `tools/checks/rules_layers.py` 新增 `audio_closure_checks`（kdxgfx/kdxframe/kdxgame 闭包零
-    `audio*`）与 `audio_link_surface_checks`（kdx 目标不链后端/假插件/miniaudio；kdxaudio 必须
-    是独立 SHARED）；`main.py` 接线并打印读数。当前读数：238 模块 / 1444 边 / 起点 80 /
-    闭包内音频模块 0 / 越界边 0。
-  - 阳性锚点实跑：临时给 `kdx/gfx/features.cppm` 加 `import audio_api;` → 1 条 ERROR（点名
-    features → audio_api 与行号），还原回 0；临时给 `target_link_libraries(kdx ...)` 加
-    `kdxaudio` → 1 条 ERROR（音频链接面越界），还原回 0。
-  - `just checks --strict` 通过（style 0 警告 / doc 0 警告、5044 声明）；`just lua-stub-check` 通过。
-  - **`just gates` 六步全绿**（build → test → tools-check → checks --strict → rtgi-gate-on →
-    velocity-check，2026-12-17 实跑）。
-  - 宿主动态库封装已含平台分支：Linux/macOS `dlopen/dlsym/dlclose`，Windows
-    `LoadLibraryA/GetProcAddress/FreeLibrary`（Windows 分支未在本机实测）。
-  - 实听反馈后调音：初版真实输出录得 BGM 约 -40 dBFS、脚步峰值约 -24 dBFS（近场 1 m
-    反比衰减在 7 m 处吃掉约 17 dB，叠加短促音效 + 低音量 = 几乎不可闻）。已把空间近场改为
-    8 m 不衰减 / rolloff 0.5 / 50 m 封顶，并把村庄配置改为 master 0.9、footstep 0.95、
-    chest_ding 0.85、bgm 0.55。复测（dev 真插件 + PipeWire 默认 sink 录制）：BGM 开头约
-    -37 dBFS、脚步峰值约 0.45（-6.9 dBFS）/步中 RMS 约 -22 dBFS、开箱峰值约 0.34
-    （-9.4 dBFS），脚步已明显高于 BGM 底噪。
-  - 文档更新：本文件、`docs/架构.md`（模块表 + main 启动流）、
-    `docs/编辑器通用设计.md` §3.4 与 `docs/脚本长期规划.md`。（AGENTS 不新增条目。）

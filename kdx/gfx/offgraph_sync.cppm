@@ -8,7 +8,7 @@ import compute_access_log;  // B2-2：RgComputeHazardClass（kdxbase 派生的 h
 namespace Knodax {
 
 /**
- * **图外同步的申报即发射**（批次 B1b 第一刀 → `docs/compute_调研.md` §7.2 / §7.3）。
+ * **图外同步的申报即发射**（批次 B1b 第一刀 → `git:docs/compute_调研.md` §7.2 / §7.3）。
  *
  * ## 这一层解决什么
  *
@@ -164,7 +164,7 @@ export enum class RgSyncGate : uint8_t {
  * （`if (sceneBuffer.buffer != VK_NULL_HANDLE)`），给它挂一道"scene buffer 就绪没"的子门是**错的**：
  * 门位口径一旦变成"这个状态合法吗"，护栏就在状态坏掉的那一刻**主动闭嘴**，而那个状态本身是 bug
  * （dispatch 要从 scene data 读对象矩阵表，buffer 不存在 ⟹ 那一读在读垃圾）。同一条裁决的先例见
- * `docs/compute_调研.md` §7.8 对 `recordCullPass` 的处置（"不要把 bug 重新藏进护栏里"）。
+ * `git:docs/compute_调研.md` §7.8 对 `recordCullPass` 的处置（"不要把 bug 重新藏进护栏里"）。
  * 正确形态 = 四条边全挂父门 + else 侧无条件 `error` 日志点名根因：帧末读数此时是**症状**、
  * 那条日志是**根因**，两个都要出声，而不是让前者替后者消音。
  */

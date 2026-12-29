@@ -50,7 +50,7 @@
 |---|---|
 | `vkCreateIndirectCommandsLayoutEXT` / `vkDestroyIndirectCommandsLayoutEXT` | layout 生命周期 |
 | `vkCreateIndirectExecutionSetEXT` / `vkDestroyIndirectExecutionSetEXT` | execution set 生命周期 |
-| `vkUpdateIndirectExecutionSetShaderEXT` | 向 set 的 slot 写入 `VkShaderEXT`（启动时一次性填充 **cull 候选条目**的 shader；**改动后必须重查 memory requirements**）。🔴 成员受 VUID-...-11148 约束：每个 fragment shader 必须与初始态**输出接口逐位相同** ⟹ 不能把整张管线表写进去（shadow/izb_mask 输出 `[]`、全屏 pass 1 个输出），判据 = `DgcCommands::createExecutionSet` 的 `spvFragmentOutputSignature` 硬检（2026-10-21 NVIDIA 实测修，见 `docs/债140_跨驱动与上游取证.md` §8.8） |
+| `vkUpdateIndirectExecutionSetShaderEXT` | 向 set 的 slot 写入 `VkShaderEXT`（启动时一次性填充 **cull 候选条目**的 shader；**改动后必须重查 memory requirements**）。🔴 成员受 VUID-...-11148 约束：每个 fragment shader 必须与初始态**输出接口逐位相同** ⟹ 不能把整张管线表写进去（shadow/izb_mask 输出 `[]`、全屏 pass 1 个输出），判据 = `DgcCommands::createExecutionSet` 的 `spvFragmentOutputSignature` 硬检（2026-10-21 NVIDIA 实测修，见 `git:docs/债140_跨驱动与上游取证.md` §8.8） |
 | `vkGetGeneratedCommandsMemoryRequirementsEXT` | `VkGeneratedCommandsMemoryRequirementsInfoEXT{set, layout, maxSequenceCount, maxDrawCount}` → `VkMemoryRequirements2`（preprocess buffer 大小） |
 
 ### 命令缓冲入口

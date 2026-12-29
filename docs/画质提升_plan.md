@@ -164,7 +164,7 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
 
 ### C. ReSTIR 动态降噪（P0/P1，重点，不许只看静态图）
 
-**现状（读自 `docs/denoiser_completion_plan.md` / `docs/denoise_shape_plan.md`）**：
+**现状（读自 `docs/denoiser_completion_plan.md` / `git:docs/denoise_shape_plan.md`）**：
 - ReSTIR（`rtgi.realtime=true`）是当前交付默认 GI；`denoise_shape=true` 的自研尾（**不是** NVIDIA NRD，
   vendor 路径已删）静态观感可用，但**运动下**的验证/机制仍欠账：历史遗留问题包括
   legacy à-trous 尾在推拉下“纯扭曲噪点”；自研尾当前重投影用整体 velocity（相机/自旋/渲染原点差，
@@ -355,7 +355,7 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
 ### G. 观感增益（P2，主链稳定后）
 
 - **G1 bloom / 自发光**：给灯罩（`M_LampGlow`）、彩窗、炉火加辉光；先修 `light.frag` 里光源类自发光
-  被压 1/4 的已知问题（债-131，透明同族同步），再定 bloom 与 TAA/FSR 的先后（债-79）。（2026-12-19 P2-H3 已落地可选 `bloom` 后处理链：默认关、夜景派生档显式开启；TAA/FSR 先后见 §7/§8；债-131 默认电平未翻，见 §8 边界）
+  被压 1/4 的已知问题（债-131，透明同族同步），再定 bloom 与 TAA/FSR 的先后（债-79 ✅ 2026-12-29）。（2026-12-19 P2-H3 已落地可选 `bloom` 后处理链：默认关、夜景派生档显式开启；TAA/FSR 先后已收口 = bloom 在 tonemap 前、FSR 读 `bloom_out`；债-131 默认电平未翻，见 §8 边界）
   自发光参与照明与夜景光源体系见 §4.H（夜景照明体系，P2-H 必做）。
 - **G2 透射 v1 → v2**：玻璃窗现在是已打光成片副本 × Beer–Lambert，无折射位移/模糊；后续做屏幕
   空间折射偏移、粗糙玻璃模糊、薄壳厚度；与 E2 的折射实现共享思路。
@@ -421,7 +421,8 @@ python3 tools/smoke.py shot --config-base .../village_fantasy/preview_config_ali
   - 与 §4.F1 协同选夜景色调/曝光：夜档独立曝光标定，看纯黑率、p50/p90、饱和像素比例与暗部
     层次（暗部可辨材质而不抬成白天）；ACES/AgX 选择用同一多机位对比，不靠“调亮”掩盖。
   - G1 bloom：灯罩/彩窗/火光/月光有克制辉光（先测 halo 半径与灯芯不过曝），与 TAA/FSR 的
-    先后按债-79 收口；不能让 bloom 把夜景整体抬灰。
+    先后已按债-79 收口（bloom 在 tonemap 前、FSR 读 `bloom_out`；残余 = FSR+bloom 运动/稳定性
+    专项与输出分辨率 bloom，见 §8 边界）；不能让 bloom 把夜景整体抬灰。
   - 水面/湿面反射（依赖 §4.E3/§4.D）：夜景灯在水面的反射高光/倒影与波纹扰动可见且不闪烁；
     无 SSR 时至少 IBL 夜天空反射正确（不沿用日天空环境）。
   - 材质：暗色石头/木头/树叶在低照度下仍有层次；避免自发光/点光把局部炸白；透明玻璃/

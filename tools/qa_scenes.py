@@ -588,7 +588,7 @@ class Piece:
     metallic: float = 0.0
     roughness: float = 0.5
     emissive: tuple | None = None    # 非 None → emissiveFactor（线性，strength 走默认 1.0）
-    # ── 透明混合管线刀3（docs/透明混合管线_plan.md §3）加的三个字段 ──────────────
+    # ── 透明混合管线刀3（git:docs/透明混合管线_plan.md §3）加的三个字段 ──────────────
     # 默认值 = 不写任何新键 ⟹ 既有七个场景的 JSON 字节全等（图像基准不破）。
     alpha: float = 1.0               # baseColorFactor[3]；< 1 才写 alphaMode="BLEND"
     unlit: bool = False              # True → 写 KHR_materials_unlit（引擎按扩展**存在性**路由）
@@ -1998,7 +1998,7 @@ def scene_blend_sort() -> Scene:
 # 出厂场景 0 个 BLEND 图元 ⟹ 每天跑的 just smoke / just regress 里透明段是个**空 pass**，
 # 而唯一常驻的透明检查 blend_sort 三层全 unlit（frag 早退，不采光照/阴影/env）⟹
 # transparent.frag 的 pbr / vegetation / light 三支 lit 变体在「有人会自动跑到」这个意义上
-# **零像素覆盖**（账 → docs/还债总账.md 债-134；边界全文 → docs/透明混合管线_plan.md §4 末行）。
+# **零像素覆盖**（账 → docs/还债总账.md 债-134；边界全文 → git:docs/透明混合管线_plan.md §4 末行）。
 # 台账规定的修法**不是**再写一条闭式判据（透明光照的闭式要复刻 BRDF + IBL + CSM，成本 > 收益），
 # 先决 = 一份可重放的透明冻结配置 + 一条弱判据。本场景 = 那份弱判据的**单变量输入**。
 #
@@ -2027,7 +2027,7 @@ def scene_blend_sort() -> Scene:
 #    反向用例（透明段条数 = 0）与像素判据的归因都是一一对应。多层叠加是 blend_sort 的活。
 # 3. **env/light 都不归零**（与 blend_sort 正相反，那边是双保险、这边是被测对象本身）：
 #    env 段还是**硬前置**（含 BLEND 图元而无 environment ⟹ 装配期 validateBlendSupport
-#    直接抛，原因见 docs/透明混合管线_plan.md §4 倒数第二行）。
+#    直接抛，原因见 git:docs/透明混合管线_plan.md §4 倒数第二行）。
 #
 # ## 不覆盖什么（honesty 字段的展开，两处必须同步）
 # 不预测任何像素值（弱判据）；不覆盖阴影遮挡（见上 1）、MASK discard、velocity/TAA

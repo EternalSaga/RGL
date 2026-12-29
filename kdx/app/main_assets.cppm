@@ -312,7 +312,7 @@ std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 	return gbSlots;
 }
 /**
- * 透明段图元的**装配期对账**（透明混合管线刀2，docs/透明混合管线_plan.md §1-4；
+ * 透明段图元的**装配期对账**（透明混合管线刀2，git:docs/透明混合管线_plan.md §1-4；
  * P2b 起判据扩到标准透射）。场景里没有透明段图元（BLEND 或 transmission > 0）⟹ 本函数
  * **一条判据都不跑**（出厂 bistro = 122 OPAQUE + 10 MASK + 0 BLEND + 0 transmission，
  * 零成本零风险）。有透明段图元而下面两条任一不过 = **拒启动**，不 warn + 继续：
@@ -664,10 +664,8 @@ void bakePipelineEntries(UploadedAssets& uploaded, const SceneConfig& scene,
 		// 管线条目（Phase 4 批次 2：按 (规格,顶点 slot,base 纹理 slot,normal slot,
 		// orm slot,emissive slot,sampler slot) 七元组组合去重——同模型全 primitive 共享一个拼接顶点
 		// slot，仅纹理槽/sampler 槽差异决定条目拆分；纹理/sampler slot 烘焙进 binding mapping，每帧
-		// 零成本；Phase 8 ③a 扩 normal/orm 槽、③ 扩 emissive 槽）。批次 3：风格派生（loader unlit
-		// 字段即数据源，与 MaterialAsset 一致性由 registerScene 金丝雀保证）→ 风格键经
-		// deferred_styles 表映射到管线规格名（缺表回落 deferred_geometry；forward 的 styles 表
-		// 半边已随刀②.2 删除）。
+		// 零成本；Phase 8 ③a 扩 normal/orm 槽、③ 扩 emissive 槽）。
+		// 管线规格不再按风格键查表（旧 deferred_styles 风格映射已随材质接线收敛删除）。
 		// 材质渲染模式 = CPU 装载/资产边界解析好的数值 RenderMode（sidecar `materials[].render_mode`
 		// 显式覆盖 + unlit/transmission 事实回落；旧 style/材质名 pattern 兜底已删除，style 只作显示）。
 		// 模式经 resolvePrimitiveSpecName 共享函数按数值查族表落规格名（叠加条目与本体条目同源）。

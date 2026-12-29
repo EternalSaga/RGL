@@ -32,7 +32,7 @@ namespace Knodax {
 // 删掉它们不是"清理冗余"，而是**那两条 assert 是关于 C++ 侧的同义反复**：量的是手抄进 C++ 的
 // struct，不是 shader——shader 换序/改类型而 C++ 没跟着动时它们照样全过，而 C++ 写的字节与
 // shader 读的字节已经错位，静默。布局现在由反射派生，生成物自带 sizeof/offsetof assert（那份
-// 量的才是编译器实查的 shader 布局）。判据与先例 → docs/compute_调研.md §7.13。
+// 量的才是编译器实查的 shader 布局）。判据与先例 → git:docs/compute_调研.md §7.13。
 // 注：本文件早先的形态是裸 `uint32_t fanPush[1]`（债-12 才结构体化），推出字节 = sequenceCount
 // 的 4B 小端，换成本生成物后逐位不变。
 //
@@ -376,7 +376,7 @@ void GpuCull::recordCullPass(vk::raii::CommandBuffer& cmd, const CullFrameInput&
 	// （宽档 `heapReadWide` 的成因 → offgraph_sync.cppm 的 usage 表）。
 	// 🔴 别再在这里加回一个本地 barrier helper、也别把六个 stage/access 字面量写回来 ——
 	// 那等于把"谁都能写 mask 字面量"这件事重新发明，而对账会立刻看不见它（它不在边表里）。
-	// 形态与理由 → `docs/compute_调研.md` §7.2 / §7.4（先例：izb_shadow_impl.cppm 同位注释）。
+	// 形态与理由 → `git:docs/compute_调研.md` §7.2 / §7.4（先例：izb_shadow_impl.cppm 同位注释）。
 	sync.emit(cmd, RgSyncEdgeId::cullHeapHostToReads);
 
 	// scene data 拷贝（staging → device buffer；compute 读对象矩阵表 @128）
@@ -405,7 +405,7 @@ void GpuCull::recordCullPass(vk::raii::CommandBuffer& cmd, const CullFrameInput&
 		// 读数**是真的**（确实没发）——但它指不出根因。所以这里先出声，两条读数一起看才成立：
 		// 本条说"为什么没发"，帧末那条说"没发这件事本身违了什么约"。**不要**为了消掉帧末
 		// 那条而给这两条边另挂一道门——门位口径会变成「scene buffer 就绪没」，那是把 bug
-		// 重新藏进护栏里（条件边的正确形态见 `docs/compute_调研.md` §7.5 第 1 条）。
+		// 重新藏进护栏里（条件边的正确形态见 `git:docs/compute_调研.md` §7.5 第 1 条）。
 		if (auto logger = KDXLogger::getInstance())
 			logger->error("GpuCull: scene data buffer 未就绪（ensure 未跑），"
 						  "本帧 cull 的 scene data 拷贝与两条同步边一并跳过");

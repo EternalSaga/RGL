@@ -23,7 +23,7 @@
 // ── 采集形态：整目录复制（RPC 形态由 runEngineOnce 在副本上铺）────────────────────
 //
 // 为什么不走 RPC 之外的另一条路（与 `shadow-kernel-scale` 同形）：截图通路收敛
-// （docs/截图通路收敛_plan.md 刀 2）之后只有一条采集通路 = `POST /shot`，出图名与帧号是它的
+// （git:docs/截图通路收敛_plan.md 刀 2）之后只有一条采集通路 = `POST /shot`，出图名与帧号是它的
 // 请求字段（`ShotOnce`）。冻结目录 `qa/configs/blend_sort/` 里那份「自截自退」的截图段已随
 // 收敛删除，本命令复制副本的唯一理由 = `runEngineOnce` 要在副本上打开 `diagnostics.rpc`，
 // 而**仓库里的冻结目录一个键不碰**。

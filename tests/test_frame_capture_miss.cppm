@@ -32,7 +32,7 @@ module;
  * ⚠ 本文件**测不到**的部分（诚实登记，别把全绿读成"整条修复已验"）：`FrameCapturer` 的
  * 状态机（`request()` 清失败、`takeFailure()` 取后即清）要构造带 `vk::raii` 成员的对象，
  * 无设备编不出来 ⟹ 那半边靠实机 RPC 冒烟验收（拼错附件名 → 400 且 warn 只一条、
- * 之后 `/shot` 仍能用），读数记在 `docs/rpc_单源_plan.md` 落地记录。
+ * 之后 `/shot` 仍能用），读数记在 `git:docs/rpc_单源_plan.md` 落地记录。
  */
 export module test_frame_capture_miss;
 

@@ -517,7 +517,7 @@ export [[nodiscard]] std::optional<size_t> swapchainColorConsumerIndex(const RgG
  *
  * 唯一生产问者 = 装配期的启动对账（`main_scene`：有 BLEND 材质而本判据为假 ⟹ 拒启动）。
  * 背景：图变体收敛刀②.2 删 forward 后，透明段照旧排序、照旧没人画、照旧不出声，
- * 交付场景（bistro 0 BLEND）完全看不出来 → `docs/透明混合管线_plan.md` §0。
+ * 交付场景（bistro 0 BLEND）完全看不出来 → `git:docs/透明混合管线_plan.md` §0。
  *
  * @param passes 编译图 pass 序列
  * @return true = 至少一个 pass 的 drawSource == "transparent"

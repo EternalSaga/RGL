@@ -53,7 +53,7 @@ export void reportOffGraphViolation(const Error& err) {
 		lg->error("{}", err.describe());  // describe() 自带 [Code] 前缀，消息本体已含归因
 }
 
-// ── 批次 B1：图外工作申报面接线（定案 → docs/compute_调研.md §6 D1；批次与判据 → §7）──
+// ── 批次 B1：图外工作申报面接线（定案 → docs/compute_调研.md §6 D1；批次与判据 → git:docs/compute_调研.md §7）──
 
 std::vector<RgOffGraphWorkDecl> Renderer::offGraphWorkDecls(
 	const std::vector<RgOffGraphWorkDecl>& featureWork) {

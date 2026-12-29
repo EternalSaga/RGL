@@ -3832,7 +3832,7 @@ TEST_CASE("rtgi.denoise_shape 的门控：门开 = pack/temporal 在 à-trous �
 	// 🔴 递归那一刀的**反向半边**（正向"源 = 第 0 轮输出"单独不够）：颜色历史的源**不许**再是
 	// `rtgi_denoise_accum`，而矩历史的源**不许**是任何一张滤过的图。两条各挡一种"看着对"的接法：
 	//  · 源接回 accum = 本刀整体被静默关掉（图合法、格式同、hist 有写者 ⟹ 编译期与 VVL 都不响，
-	//    只有读数会回到 before —— 实测见 docs/denoise_shape_plan.md §6.1.0.14 的变异表）；
+	//    只有读数会回到 before —— 实测见 git:docs/denoise_shape_plan.md §6.1.0.14 的变异表）；
 	//  · 矩历史跟着滤 = 第四刀那一族病的复发（`var = m2 − m1²` 两条矩不同口径）。
 	CHECK(std::string{rtgiDenoiseRecursionOutName()} != std::string{kRtgiDenoiseAccumName});
 	CHECK(wantCommits[0].source != kRtgiDenoiseAccumName);

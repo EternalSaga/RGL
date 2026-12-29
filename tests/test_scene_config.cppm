@@ -1040,7 +1040,7 @@ TEST_CASE("scene_config：lightOverridden / lightsOverridden / exposureOverridde
 // 判据本体 = scene_config_impl.cppm::resolvePipelineSpecName（两步：族判据 → 按数值 RenderMode 查表）。
 // 🔴 本用例守的是那条**顺序护栏**：blend 图元永不查 deferredModeMap，因此永不拿到
 // 写 5-MRT 的 deferred_geometry* 规格——透明 pass 只挂一张色附件，那种条目画进那张 pass
-// 是"编译得过、VVL 才炸"的形态（论证 → docs/透明混合管线_plan.md §1-3）。
+// 是"编译得过、VVL 才炸"的形态（论证 → git:docs/透明混合管线_plan.md §1-3）。
 //
 // **变异红线**（改坏被测码必须让本用例红，答不出 = 摆设）：
 //  A 族判据恒走 deferred → 「blend 拿透明族」三条 + 「缺格回落 transparent」一条红；

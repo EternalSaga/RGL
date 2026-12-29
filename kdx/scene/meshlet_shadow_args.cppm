@@ -395,7 +395,7 @@ export class MeshletShadowArgsService {
 	 * 此时**调用方必须出声**——"审计没跑"与"审计说没问题"是两件事。
 	 *
 	 * 成本：一次 `getSlotCpuAddress` + 一次 ≤ descriptorSize 的 memcmp（本机 32B）。描述符堆是
-	 * host-visible 映射，读它不碰总线、不进命令流（开销实测 → `docs/还债实测数据.md` §4.11）。
+	 * host-visible 映射，读它不碰总线、不进命令流（开销实测 → `git:docs/还债实测数据.md` §4.11）。
 	 */
 	[[nodiscard]] std::optional<HeapSlotAudit> auditSlot() const;
 

@@ -3,7 +3,7 @@
 // 从 `cli_table.cpp` 另立 TU 的理由与 `cli_table_blend.cpp` 逐字相同：主表撞「单文件 < 500
 // 代码行」，缝按**仪器**切。规矩与主表一致：默认值只准写在这里；flags 顺序 = 代码读取顺序
 // = `imgqa args` 回显顺序 = -h 打印顺序；summary/notes 是判据契约原文，help 只从既有权威
-// 散文（`blend_lit.cpp` / `blend_lit_metric.h` 头注释、docs/透明混合管线_plan.md §4）里摘，
+// 散文（`blend_lit.cpp` / `blend_lit_metric.h` 头注释、git:docs/透明混合管线_plan.md §4）里摘，
 // **不许新写事实**。
 // ⚠ 拼接顺序只在 `cli_table.cpp` 的 allSpecs()。
 #include "cli.h"

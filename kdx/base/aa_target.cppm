@@ -245,8 +245,9 @@ GltfModel toGltfModel(const TargetShape& shape) {
 		prim.bounds = boundsOf(prim.vertices);
 		prim.baseColor = color;
 		prim.materialIndex = matIndex;
-		prim.unlit = true;  // deferred_styles.unlit → deferred_geometry_unlit（class 3，
-		                    // 本色直出；forward 的 styles.unlit 路已随刀②.2 删除）
+		prim.unlit = true;  // 材质事实位 → RenderMode::UnlitEmissive（class 3 本色直出；
+		                    // deferred 族无专用 SPV，缺格回落 deferred_geometry，由
+		                    // od.materialClass 走 unlit 分支）
 		prim.doubleSided = true;
 		prim.metallic = 0.0f;
 		prim.roughness = 1.0f;

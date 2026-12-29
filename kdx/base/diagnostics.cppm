@@ -143,12 +143,12 @@ export struct DiagnosticsConfig {
 	 * 为什么两网都替代不了它：ASan 不插桩描述符堆（mmap 的设备可见内存，不在它的 CPU 侧
 	 * 插桩面里）；GPU-AV 查描述符**索引**越界，不查槽里存的**地址值**。
 	 *
-	 * 成本 = 每帧一次 ≤64B 的 host 映射 memcmp（实测 → `docs/还债实测数据.md` §4.11）。
+	 * 成本 = 每帧一次 ≤64B 的 host 映射 memcmp（实测 → `git:docs/还债实测数据.md` §4.11）。
 	 * 只在 MDI 行表载体存在时才有对象（`meshlet.mdi_shadow=false` 时零调用，gate_lint 出 warn）。
 	 */
 	bool heapSlotAudit = false;
 	/**
-	 * **GPU 内存分配时毒化**（债-140 H3 实验，docs/债140_跨驱动与上游取证.md §13.5；默认关）。
+	 * **GPU 内存分配时毒化**（债-140 H3 实验，git:docs/债140_跨驱动与上游取证.md §13.5；默认关）。
 	 *
 	 * 开 = 以下三类 GPU 内存**分配那一刻**整片填可辨识的非零毒值（子集由 `poisonScope` 选）：
 	 *   ① bindless 描述符堆（resource + sampler heap 的**用户槽区**，避开驱动 reserved 槽）
@@ -173,7 +173,7 @@ export struct DiagnosticsConfig {
 	 */
 	std::string poisonScope = "all";
 	/**
-	 * **A1 黑匣子**（债-140 锁存路线判死后的数据侧摄像头，docs/债140_跨驱动与上游取证.md §13.11；默认关）。
+	 * **A1 黑匣子**（债-140 锁存路线判死后的数据侧摄像头，git:docs/债140_跨驱动与上游取证.md §13.11；默认关）。
 	 *
 	 * 开 = 每帧把 MDI 阴影段的现场事实（帧号 / 每段已写行数 / 上传的间接计数 COUNT 及其来源 /
 	 * 行表首末行六字 + 整段摘要 / heap 槽台账 / DGC 状态）投进环形缓冲，由**独立线程**异步

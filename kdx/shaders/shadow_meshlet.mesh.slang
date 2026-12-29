@@ -290,7 +290,7 @@ void main(
 
     // 🔴 **债-143 钳制**（仅 MDI 两支；非 MDI 出厂支一个字节不碰）：`groupID.x ≥ 行 meshGroupCount`
     // 的组**本行根本没要**——spec 承诺 WorkgroupId ∈ [0, EmitMeshTasksEXT 的 X)，但 gfx1151 的
-    // task→mesh 派发实测偶发超发（三探针定案 → docs/债140_跨驱动与上游取证.md §17）。不钳制时
+    // task→mesh 派发实测偶发超发（三探针定案 → git:docs/债140_跨驱动与上游取证.md §17）。不钳制时
     // 这种组拿 `base + clusterStart + (slot>>1)` 读到**隔壁对象的簇条目**去画 = P2 命中。
     // 钳制 = 它们按"没要过"空转，图像不再被驱动超发污染；引擎不再裸信那条 spec 承诺。
     // 🔴 自证变体里本钳制刻意装在摄像头**之后**：P2 照响，那是"上游缺陷仍在"的活体证据——

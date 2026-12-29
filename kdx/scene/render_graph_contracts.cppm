@@ -546,7 +546,7 @@ export inline constexpr std::string_view kRtgiDenoiseHistName = "rtgi_denoise_hi
 // 🔴 **格式 = `kRtgiMomentFormat`（rgba32_sfloat），与它的源 `rtgi_fixed2` 同一档**，是这两张
 // 唯一的格式口径；denoise 尾其余六张仍是 `kRtgiSignalFormat`（rgba16_sfloat）。为什么必须跟着源走：
 // 本图存的是 **L² + var**，而 fp16 的上限是 65504 ⟹ 天空 L~400 时 L² ≈ 1.6e5 **装不下、直接 inf**
-// （`docs/denoise_shape_plan.md` §1 早记过「RELAX 内部 FP16 二阶矩，HDR 天空 L~400 有溢出风险」）。
+// （`git:docs/denoise_shape_plan.md` §1 早记过「RELAX 内部 FP16 二阶矩，HDR 天空 L~400 有溢出风险」）。
 // ⚠ 这一条**改过两次**，写清楚免得第三个人再改回去：第三刀第一版按 rgba16f 存（当时的理由是
 //   「与 denoise 尾其余各张同格式」），复测 p99 前被裁决改回 rgba32f——因为那样一来 p99 的差里同时
 //   掺着「m2 是否累积」与「fp16 是否溢出」两件事，读数无法归因。**要省那半档显存，改的是这里的
@@ -595,7 +595,7 @@ export inline constexpr std::string_view kRtgiDenoiseGuides1HistName = "rtgi_den
 // 🔴 **只在去噪尾存在时申报**（判点 = `denoiseShape`，与尾其余附件同一条合取）：它由
 //   `restir_resolve` 写；门关档多申报一张 = 逐位锚当场红（机器判据 = 那条门控用例的
 //   「两档附件差值恰好等于这张表」断言，见 `:plans_rtgi_denoise` 头注释第 ② 条）。
-// 存在理由与 miss 哨兵 = `docs/denoise_shape_plan.md` §6.1.0.21。
+// 存在理由与 miss 哨兵 = `git:docs/denoise_shape_plan.md` §6.1.0.21。
 export inline constexpr std::string_view kRtgiHitDistName = "rtgi_hitdist";
 // ── 逐样本方差的独立落点（P2a，2026-11-18 第 1 步落地、第 2 步改载荷并改名）────────────────
 // `rtgi_fixed_variance` = `restir_resolve` 的**第四条**输出：`(var·weightSum², 0)` =

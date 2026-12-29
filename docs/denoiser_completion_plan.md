@@ -25,7 +25,7 @@
 - pass/attachment/state/函数名：`rtgi_nrd_*` → `rtgi_denoise_*`（如 `rtgi_nrd_pack` → `rtgi_denoise_pack`、`nrdNormHitDist` → `denoiseNormHitDist`）。
 - 配置键：`rtgi.nrd_shape` / `rtgi.nrd_split_tail` → `rtgi.denoise_shape` / `rtgi.denoise_split_tail`（旧键不静默别名，启动日志明确报改名）。
 - 源文件：`kdx/frame/rtgi_nrd*.cppm` → `rtgi_denoise*.cppm`；shader：`kdx/shaders/rtgi_nrd_*.slang` → `rtgi_denoise_*.slang`；`tools/imgqa/temporal_step_denoise.cpp`（原名 temporal_step_nrd.cpp）；imgqa 旗标 `--nrd` → `--denoise`。
-- 文档：`docs/denoise_shape_plan.md`（原名 nrd_shape_plan.md；全仓链接已更新）。
+- 文档：`git:docs/denoise_shape_plan.md`（原名 nrd_shape_plan.md；2026-12-29 原文删除，逐刀读数在 git）。
 
 保留 `nrd` 的位置（明确是外部参考/历史）：`docs/nrd_public_algorithm_survey.md`、
 `docs/nrd_shape_math_review.md`、`review/nrd_math/`（外部 NRD 算法调研/数学复核）；
@@ -85,7 +85,7 @@ RTGI 臂不跑（用户明确暂时不管）。
 ⚠ 每台量具必须先证明它对"用户说的坏"**敏感**：拿已知最坏的一档（ReSTIR + legacy 尾）当阳性对照，
 它读不出坏 ⟹ 量具不合格、读数不算（先例 = 细节保真度量具第一版把盒模糊读成"更清晰"）。
 
-**D0 已完成（2026-11-15，零代码改动）：读数与守卫结论 → `docs/denoise_shape_plan.md` §6.1.0.13。**
+**D0 已完成（2026-11-15，零代码改动）：读数与守卫结论 → `git:docs/denoise_shape_plan.md` §6.1.0.13。**
 三条把口径改准的实测（都是"命令按原写法跑不通/读不出东西"，不是选择）：
 
 1. 🔴 **`Δ(a)` / `Δ(b)` 这两列不合格**：实现是**全帧均值亮度之差**（标量），两臂都贴在
@@ -124,7 +124,7 @@ RTGI 臂不跑（用户明确暂时不管）。
 ReSTIR 臂的默认尾换掉**不动出厂锚**：出厂档是 `restir=false`，四枚截图锚都在那一档。
 只有在"把 ReSTIR 档本身当交付档"那一天才需要换代锚，判据仍是 D0 那几列（列的取舍 → §2「D0 已完成」条）+ 静态读数成对证明。
 
-## 5. 失败总表（**上下文压缩后的唯一入口**；细节 → `docs/denoise_shape_plan.md` 对应小节）
+## 5. 失败总表（**上下文压缩后的唯一入口**；逐刀读数原文 → `git:docs/denoise_shape_plan.md` 对应小节，2026-12-29 删）
 
 ### 5.1 逐刀账
 
@@ -429,9 +429,9 @@ split/demod（外部 NRD 走的是另一条路）。上面 §5 里那些"回退"
    +33%，火点 −18% 是拿 DCR 腰斩换的；M 0/8/20 帧时零成本、涨落不降（1.04×），M=20 还把门板
    滞后从 1.63 推到 2.58；**M=0 与 M=8 交付面 SSIM 0.992** ⟹ ReSTIR 自己的时域复用对最终画面
    没有独立贡献（尾在替它兜底）。
-4. **圆盘核只治静态**：见 `denoise_shape_plan.md` §6.1.0.20（静态 0.441→0.114，运动 ≤2% 无变化，
+4. **圆盘核只治静态**：见 `git:docs/denoise_shape_plan.md` §6.1.0.20（静态 0.441→0.114，运动 ≤2% 无变化，
    代价 lag/火点都涨）⟹ 已回退，patch `/tmp/opencode/disc/`。
-5. **真 NRD 湿面的神秘方斑不是 hitDist 退化造成的**（P1.5 的对撞，读数 `denoise_shape_plan.md`
+5. **真 NRD 湿面的神秘方斑不是 hitDist 退化造成的**（P1.5 的对撞，读数 `git:docs/denoise_shape_plan.md`
    §6.1.0.22）：同一机位同一快档 dolly，`hitdist_meter_scale` 1.0 vs 0.01 两臂——喂给 NRD 的那一格
    按公式差 100 倍、画面也确实随 s 变了（比同语义的跨批地板高 15~25 倍），而方斑的三条尺子
    （自相关规则度 0.320↔0.323、块 std 0.1538↔0.1530、基频 16 px r=0.467↔0.461）全在第三位小数
@@ -456,7 +456,7 @@ split/demod（外部 NRD 走另一条路）。这三样 + 拆分解调就是"没
 | P3 | confidence / mvZ | 待做 |
 
 补齐后：如果自研尾接近 NRD ⟹ 问题原本在合同；如果接全了还不行 ⟹ 自研滤波器本身有问题。
-P1 的读数与量级失配推导 → `denoise_shape_plan.md` §6.1.0.21；P1.5（米刻度 s + 方斑对撞）→ 同文
+P1 的读数与量级失配推导 → `git:docs/denoise_shape_plan.md` §6.1.0.21；P1.5（米刻度 s + 方斑对撞）→ 同文
 §6.1.0.22。⚠ P1.5 顺手更正了 s 语义的一处**推导反了**：0.01 就是"引擎单位/真实米"的字面值
 （1 单位 ≈ 100 真实米），不是"经验标定撞上同一个数"——所以 §14.7 那一批落地时**必须把本键改回 1.0**。
 
@@ -467,7 +467,7 @@ P1 的读数与量级失配推导 → `denoise_shape_plan.md` §6.1.0.21；P1.5�
 
 ### 14.5 两个已知工具洞（**已关**，2026-11-18 量具批）
 
-两条都关了，落地与判据 → `docs/denoiser_replay_plan.md` §8.1–§8.3。要点重记三条，因为它们
+两条都关了，落地与判据 → `git:docs/denoiser_replay_plan.md` §8.1–§8.3。要点重记三条，因为它们
 决定后面还能不能拿这套量具问同类问题：
 
 1. **采集名单不再是硬编码**：`--capture` 与 `--capture --motion` 两条腿共用一份装配
@@ -516,7 +516,7 @@ P1 的读数与量级失配推导 → `denoise_shape_plan.md` §6.1.0.21；P1.5�
   （交付臂 GI 只出漫反射，镜面由 IBL/SSR 提供）。摘链实测 `gpu.frame` p50 10.725→10.114 ms，
   出厂锚 `649ede97` 两侧各两次逐位相同。
 - 用户现场 `denoise_split_tail=true`：清晰度好、模糊消失、无闪烁/斑块、**噪点略多**；与读数一致
-  （逐条对照 → `docs/denoiser_replay_plan.md` §9.2）。
+  （逐条对照 → `git:docs/denoiser_replay_plan.md` §9.2）。
 - **P3 矩阵裁决（2026-11-18，七臂 × W/SP）**：`confidence_extra` 静态噪声只降 1–2%，`dcr_rms` 掉
   3.5–7.3%，`E8 ≡ G8`（全局帽 20）⟹ **时域累积不是噪点主杠杆**；两枚键出厂保持 **0**。
   全文读数 → `/home/robin/program/p3/读数摘要.md`；设计/结论 → `docs/denoiser_replay_plan.md` §4 P3。
@@ -527,4 +527,6 @@ P1 的读数与量级失配推导 → `denoise_shape_plan.md` §6.1.0.21；P1.5�
   （债-200 的结论）。spec 相关的 P4 分支随债-204 一并消失，不再排。
 - **债/锚**：债-196（raw 末位漂移，逐位锚已降级为 SSIM + 源码锚）· 债-197（A/B 竖直面 GI）·
   世界单位锚待换代。
+- **逐刀实验读数**（试过什么、读数多少）：原文 → `git:docs/denoise_shape_plan.md`（2026-12-29 删；
+  失败结论已在本文件 §5 总表）。
 - §13 的旧刀重放清单不变，但每刀必须标注**合同档**（P1 / P1.5 / P2a / P2b / P3）。

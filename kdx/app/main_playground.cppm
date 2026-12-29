@@ -4,11 +4,11 @@ module;
  *
  * ## 这条缝是什么
  *
- * `shader_playground` 是第 0 个编辑器 / 渲染研发工作台（docs/子系统化_shader_playground_
- * 设计.md §4）。本分区是它在 app 侧的落点：
+ * `shader_playground` 是第 0 个编辑器 / 渲染研发工作台（定位 → `docs/架构.md` §3）。
+ * 本分区是它在 app 侧的落点：
  *   - **默认运行 profile 解析/投影**：读 `playground.lua`（纯解析住 kdxbase 的
  *     `playground_config`），按当前 profile 解出完整启动信息（scene_profile/anchor/rtgi_di）返回给中性启动挂点；
- *   - **`/camera` 相机命令语义**（§4.5）：请求子集解析、fps 下 target→`cameraAimAt` 反推、
+ *   - **`/camera` 相机命令语义**（归 playground，见 `docs/编辑器运行时边界与API.md` §1.1）：请求子集解析、fps 下 target→`cameraAimAt` 反推、
  *     `yaw_at_frame` 锚点、`frameDolly`、回包姿态（`rpcCameraPoseJson` 唯一编码）。旧
  *     kdxframe 相机协议模块（已删除）的内容整体迁到这里，kdxframe 不再认识相机命令语义。
  * 清单驱动 shader 热重载机制留在公共内核 kdxframe（ShaderHotReloader），本分区只承接

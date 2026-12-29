@@ -194,7 +194,7 @@ constexpr bool atrousRoundIsCopyOnly(uint32_t round, bool denoiseShape) {
  * 亮度边缘停止项是 `exp(-ΔL² / 2σ_l²)`，`σ_l = K·sqrt(var)·尺度`，`var = max(0, m2 − m1²)`。
  * 该乘的那个**尺度**不是调出来的：`sqrt(var)` 量的是单样本 σ_s，而喂进来的 `m1` 已过完 A 帧时域
  * 复用、残余只剩 `σ_s/√A` ⟹ 尺度就该是 `1/√A`，A 逐像素读 `rtgi_denoise_len.r`（推导全文在
- * `rtgi_atrous.comp.slang` 那枚常数处与 `docs/denoise_shape_plan.md` §6.1.0.18）。
+ * `rtgi_atrous.comp.slang` 那枚常数处与 `git:docs/denoise_shape_plan.md` §6.1.0.18）。
  * 于是"吃不吃它"跟着的是**矩与历史长度的口径**，而这套口径正是上面 `atrousInputNames` 按
  * `denoiseShape` 换掉的那几枚输入：门开读 `rtgi_denoise_accum/accum2/len`（同一条 temporal 的三个输出），
  * 门关读 `rtgi_fixed/fixed2`（另一条口径，且**没有**逐像素历史长度这张图）。判点因此**只有门

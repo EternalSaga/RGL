@@ -305,7 +305,7 @@ export class ShaderRegistry {
 	 * normal/orm 贴图槽
 	 *（Phase 8 ③a）、binding 8 = emissive 贴图槽（Phase ③，extra 追加，见 impl））。
 	 * 首参 specName = 管线规格名（Phase 4 批次 3：风格→规格名映射在装配层经
-	 * resolvePrimitiveSpecName（material_rules / deferred_styles）完成，本函数只认规格名）；
+	 * resolvePrimitiveSpecName（按数值 RenderMode 查两族模式表）完成，本函数只认规格名）；
 	 * 按 (规格, 顶点 slot, base 纹理 slot, normal slot,
 	 * orm slot, emissive slot, sampler slot) 七元组组合去重——同组合返回既有条目下标（不重复建
 	 * shader object）；新组合建条目并记入 indexByName / 去重表。sampler 进键是 P1 的修正：
@@ -916,7 +916,7 @@ export class ShaderRegistry {
 	 * 被 sceneHeader 占用，见 shadow_meshlet.mesh.slang 的 ⚠ 注）
 	 * @param directEmu 债-140 §27 直派模拟（gfx1151 workaround，上游 Mesa#16670）：true = task 选
 	 * MDI_DIRECT 变体 + 条目 `directTaskDispatch` 置位（执行器发直派替代间接命令）。
-	 * 判据与语义等价实证 → docs/债140_跨驱动与上游取证.md §26/§27。与 shader_selfcheck 同开时
+	 * 判据与语义等价实证 → git:docs/债140_跨驱动与上游取证.md §26/§27。与 shader_selfcheck 同开时
 	 * 自证失效（调用侧出声）。
 	 * @return 条目下标（重复调用返回同一个下标）；规格缺失抛 runtime_error
 	 */
@@ -1075,11 +1075,11 @@ export class ShaderRegistry {
 			return &it->second;
 		// forward 规格回落链（model/model_pbr/model_phong/model_pbr_ibl/skybox）已随刀②.2
 		// 删除（git:docs/archive/图变体收敛_plan.md §5）；cube 那条随内建几何一并删除。
-		// 模型 frag 两族八条的**硬编码回落表已删**（材质接线收敛刀 2.2）：这 8 条规格的
-		// 唯一真相源 = `configs/material_wiring.lua` 的 specs 段，工厂路径经 loadSceneConfig
-		// 的同目录覆盖、qa/合成/测试路径经 defaultSceneConfig() 的 9 条默认 pipelines 进入
-		// `styles`（本函数上方的 `styles.find(name)`）——所有生产路径都拿得到全规格，不再需要
-		// 第三份硬编码副本。两族同数同形的校验现在在装载器（material_wiring）里，不是编译期表长。
+		// 模型 frag 的**硬编码回落表已删**（材质接线收敛 2.2）：规格的唯一真相源 =
+		// `configs/material_wiring.lua` 的 specs 段，工厂路径经 loadSceneConfig 的同目录覆盖、
+		// qa/合成/测试路径经 defaultSceneConfig() 的 3 条默认 pipelines 进入本函数上方的
+		// `styles.find(name)`——所有生产路径都拿得到所需规格，不再需要第三份硬编码副本。
+		// 数据档的结构校验在装载器（material_wiring），不是编译期表长。
 		if (const Knodax::PipelineSpec* light = Knodax::findLightSpec(name))
 			return light;
 		// 尾部词表（tonemap/shadow/izb_mask/ao/taa）：批 12.6 起表驱动查表——旧 if 链
@@ -1151,8 +1151,9 @@ export class ShaderRegistry {
 				"generated_shaders/shadow_meshlet.task_MDI_DIRECT.spv"},
 			{"izb_mask", "generated_shaders/izb_mask.mesh.spv",
 				"generated_shaders/izb_mask.frag.spv"},
-			// 2026-11-06 AO 双通道重构：RTAO 是 AO 的**唯一通道**（pass state / 条目名 / SPV /
-			// 施加点四者同生同死）；旧的 SSAO `ao` spec 已随「砍旧退化链」删除。🔴 **spec 名 =
+			// 2026-11-06 AO 双通道重构：RTAO 是 AO 单生产者槽的 ray 档（pass state / 条目名 /
+			// SPV / 施加点四者同生同死；gtao 档见下面 `gtao_upsample`）。旧的 SSAO `ao` spec
+			// 已随「砍旧退化链」删除。🔴 **spec 名 =
 			// 条目名 = state 名 = "rtao"**，mesh 复用全屏大三角，只换 frag。
 			{"rtao", "generated_shaders/light.mesh.spv",
 				"generated_shaders/rtao.frag.spv"},

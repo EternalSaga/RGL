@@ -41,7 +41,7 @@
 //                             23=DenoiseReproject（半分辨率重投影的**对齐口径**：样本点 UV 与
 //                                UV→下标的取整；被测 = 同一份真模块，详见下面 op23 那一条）
 //                             24/25 = **保留空槽**（24 = 原 Catmull-Rom 重采样那一刀的探针，刀已
-//                                整件回退，见 `docs/denoise_shape_plan.md` §6.1.0.19；25 = 原 à-trous
+//                                整件回退，见 `git:docs/denoise_shape_plan.md` §6.1.0.19；25 = 原 à-trous
 //                                径向圆盘核探针，同刀回退，归因见 §6.1.0.20。编号**不复用**）
 //                             26=DenoiseNormHitDist（去噪命中距离归一化 `denoiseNormHitDist`；P1 真 hitDist，P1.5 加米刻度 s，
 //                                详见下面 op26 那一条）

@@ -202,7 +202,7 @@ void addAaImplementations(RgFeatureCatalog& catalog) {
 
 // ── ao：base 持 ao pass；rtao 是它的通道身份替换（不新增 pass） ──
 // ── gi：两条**最终 GI 路径**共用 rtgi_bake（共享 provider，不属于替代项） ──
-/** ao（只有 RTAO 一条通道）+ gi 两档。 */
+/** ao（单生产者槽：RTAO / GTAO）+ gi 三档。 */
 void addAoGiImplementations(RgFeatureCatalog& catalog) {
 	catalog.implementations.push_back(RgImplementationDesc{.id = "ao.rtao",
 		.implementationSlot = "ao", .switchCost = RgSwitchCost::device,

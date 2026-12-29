@@ -47,7 +47,7 @@ include_guard()
 # 即"保住对角线 ≥1.6 米的独立遮挡体"这条产品口径（`docs/shadow_proxy_plan.md` §7.1 的目标）。
 # 🔴 **门槛低于 1m 时代价爆炸**（实测，别当线性外推）：0.3m → **1.99×** 三角、0.1m → **2.41×**
 # （机理 = 一个 L0 group 有 60.6% 跨 ≥5 个分量，门槛一低几乎每个 group 都含"必须保"的分量
-# ⟹ "整组钉 L0"退化成"全量"）。读数与曲线 = `docs/还债实测数据.md` §4.8 的「数 6」表（跑
+# ⟹ "整组钉 L0"退化成"全量"）。读数与曲线 = `git:docs/还债实测数据.md` §4.8 的「数 6」表（跑
 # `python3 tools/shadow_proxy_probe.py <产物> --glb-scale 0.01` 可复现），裁决记录 =
 # `docs/shadow_proxy_plan.md` §5「门槛低于 1m」那一行（**不做**）。
 set(KDX_MESHLET_MODELS

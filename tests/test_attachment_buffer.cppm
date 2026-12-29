@@ -1,6 +1,6 @@
 module;
 /**
- * test_attachment_buffer —— 渲染图的 **buffer 档**（批次 B2-3 本体 → docs/compute_调研.md §6 D1 / §7.16）
+ * test_attachment_buffer —— 渲染图的 **buffer 档**（批次 B2-3 本体 → docs/compute_调研.md §6 D1；批次记录（§7.16）→ git:docs/compute_调研.md）
  *
  * ## 被测契约（三句话）
  *

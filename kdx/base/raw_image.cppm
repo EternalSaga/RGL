@@ -98,7 +98,7 @@ export inline constexpr std::array<std::string_view, 3> kRawReadbackCandidates{
  * 申报（判点 = `render_graph_model.cppm::rtgiHitDistName(denoiseTail)`，与 resolve 的 push 位 `outHitDist`
  * 同一个函数）。加它的理由不是"顺手多一枚"：P1.5 之后 `radiance.w` 与 `rtgi_fixed2.a` 都是它的
  * **归一化结果**，而"饱和那一堆到底是天空候选还是真远命中""外部臂喂给厂商去噪器的那一格到底是不是
- * 米制的 100 倍"这两问**只有米制原件能答**（`docs/denoise_shape_plan.md` §6.1.0.22 的"口径洞"）。
+ * 米制的 100 倍"这两问**只有米制原件能答**（`git:docs/denoise_shape_plan.md` §6.1.0.22 的"口径洞"）。
  * 可视化映射 = 白名单成员身份 + `rawReadbackPngMapping` 的**数据观察档**（`capture_sink_impl.cppm
  * ::writeRawAttachmentPng` 按那两档分岔，唯一分岔点），读图口径：R 通道 = 米，G/B/A 恒 0；
  * log 拉伸的参数与裁顶底计数进 manifest 的 `pngViz`（与另七枚同一档，不新立映射）。
@@ -110,7 +110,7 @@ export inline constexpr std::array<std::string_view, 3> kRawReadbackCandidates{
  * 的 raw 可视化档，参数与裁顶底计数写进 manifest），白名单外的名字落盘侧只能按"颜色/几何"猜
  * 一条映射，而猜出来的那张图上没有任何东西说明它是猜的。所以：加一枚 = 同时要说清它的映射。
  *
- * 🔴 **P4 驱动量预飞行那族（2026-11-18，`docs/denoiser_replay_plan.md` §5.5/§9.4）**：
+ * 🔴 **P4 驱动量预飞行那族（2026-11-18，`docs/denoiser_replay_plan.md` §5.5）**：
  * 定案是「`denoise_shape` 产生 5 个正交驱动量、由选择器映射成每像素策略参数」，而第一步要回答的
  * 问题很朴素 —— **现有契约量能不能把湿面从干面/金属/墙/植被里分出来**。留下了这四枚：
  *   · `gbuffer_metalrough`（全分辨率 `rgba8_unorm`）= `.r` metallic、`.g` roughness，**与

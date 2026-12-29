@@ -2,7 +2,8 @@
 
 > **状态：阶段 1–4 已落地（2026-12-29）；剩阶段 5（`di.raster + Hi-Z + GTAO + SSGI`
 > 组合验收与 8060S 1080p 60 FPS 闭环）。**
-> **前置已全部落地**：旧 SSAO / `ao.mode` 双通道链已彻底清理（当前 AO 槽只剩 `ao.rtao`）；
+> **前置已全部落地**：旧 SSAO / `ao.mode` 双通道链已彻底清理（现行 AO 槽是单生产者槽：
+> `ao.rtao` / `ao.gtao` 互斥二选一）；
 > `docs/渲染共享底座_plan.md` 中的 `MaterialLobes` 单点派生、`TemporalReprojection` 阶段 A/B
 > （纯数学模块 + `history_events.cppm` 单源 reset）、统一场景辐亮度场（漫反射 SH9 体场 +
 > 自发光 SH9 场 + 镜面 radiance probes v4 + 磁盘持久化缓存 v5/baker v6）**均已落地**，
@@ -76,7 +77,7 @@
 | | 现状（RTGI 路线） | 本计划（SSGI+GTAO 路线） |
 |---|---|---|
 | GI 漫反射 | ReSTIR RTGI（探针网格 / 表面探针 / ReSTIR 生产段 + 去噪尾） | **SSGI**（屏幕空间射线 + 命中着色 + 时域/空间滤波） |
-| AO | **RTAO**（4 条余弦短射线追 TLAS，写 R8 `ao`） | **GTAO**（horizon-based，深度+法线，写同一张 R8 `ao`） |
+| AO | **RTAO**（2 条余弦短射线追 TLAS，写 R8 `ao`） | **GTAO**（horizon-based，深度+法线，写同一张 R8 `ao`） |
 | AO 施加点 | GI 间接漫反射 × `lerp(1, ao, ao.strength)` | **同一口径**（同一个消费者，只换生产者） |
 | 透明/透射 | 现有透明 forward 路径 | **无视透明**（不参与 SSGI/GTAO，§4.7） |
 | 环境辐亮度 | skybox env cubemap + `irradianceSH` | **载入期 RT 烘焙的统一场景辐亮度场**（室内外同一来源，§2.3） |
@@ -615,7 +616,7 @@ SSGI 低档要压噪声几乎一定需要时域累积，但它依赖的是 §4.6
 - RTGI 长程分刀、探针网格与实时链 → `docs/rtgi_plan.md`
 - IBL 降额、AO 与 GI 的组合、GT 对岸 → `docs/rtgi_gt_参考路径追踪.md`（§3.1 / §3.2）
 - ReSTIR 标准接法与偏差表 → `docs/restir_standard_adoption.md`
-- 去噪尾与形状 → `docs/denoise_shape_plan.md`
+- 去噪尾与形状 → `git:docs/denoise_shape_plan.md`
 - 材质参数与场景默认下沉 → `docs/场景配置下沉_plan.md`；材质接线 → `docs/材质接线收敛_plan.md`
 - 架构分层与渲染图 → `docs/架构.md`
 - 机器档案/三卡与最弱 RT 设备跑法 → `docs/机器档案/gentoo-9950x.md`、`docs/机器档案/README.md`

@@ -21,14 +21,14 @@ import render_mode;  // WiringRoute::mode（唯一数值渲染模式通道；装
  * family 非枚举值 · mode 不在 RenderMode 清单 · route 指向不存在的 spec。
  * 旧版"两族同数成对"已随材质类别运行时化作废（deferred 无风格维度），见 validateRoutes。
  *
- * ## 已知盲区（留文本层，不假装解决）
- * 真 Lua 表构造器同名键会折叠，解析后的 `LuaTable` 数不出重复。若哪天数据档把 `fallback`
- * 写两遍，本装载器只会看到后写的那张。文本层重复键守卫（`countTableKeyHits` 同类机制）
- * 属于刀 2 的 fail-fast 接线面，届时补；当前数据档由单测钉住逐字节形态。
+ * ## 真 Lua 折叠同名键（文本层守卫，已落地）
+ * 真 Lua 表构造器同名键会折叠，解析后的 `LuaTable` 数不出重复。文本层重复键守卫
+ * （`countTableKeyHits` 同类机制）在源码文本上数键出现次数、与解析条目数对账，
+ * 抓出被静默折叠的那一条（`tests/test_material_wiring.cppm` 有正反两例）。
  */
 namespace Knodax {
 
-/** 渲染族：不透明（5-MRT G-buffer，一份覆盖所有类别）与透明（单色附件前向混合，按风格分变体）。 */
+/** 渲染族：不透明（5-MRT G-buffer，一份覆盖所有类别）与透明（单色附件前向混合，base + unlit 两枚特化）。 */
 export enum class WiringFamily { Deferred, Transparent };
 
 /** 一条规格：规格名 → mesh/frag 两枚 SPV 相对路径。 */

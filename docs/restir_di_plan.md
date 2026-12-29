@@ -683,7 +683,7 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
 - **不能复用 GI 的 reservoir 做 DI**：GI 的 `RestirGiReservoir` 没有 lightIndex/sampleUV，
   也没有“灯选择概率”这个自由度；把它当 DI 用会把灯选择与面采样混成一件事，M 与 target 都失去意义。
 - **confidence 依赖 DI**：2026-11-12 的 confidence v1（当前帧空间梯度）被静态读数否决
-  （p99 0.47→2.49、W8 0.55→2.55；`docs/denoise_shape_plan.md` §0.5「2026-11-12 尝试」）。根因是
+  （p99 0.47→2.49、W8 0.55→2.55；`git:docs/denoise_shape_plan.md` §0.5「2026-11-12 尝试」）。根因是
   标准的 confidence 吃**按灯索引跨帧比较**的梯度（梯度提取 → 时域滤波 → confidence 合成三 pass），
   而按灯索引比较需要 DI 的灯身份与上一帧数据。**先有 DI，
   再谈 confidence**；不要在半分辨率出口上继续加空间梯度/调 sensitivity。

@@ -18,7 +18,7 @@
 # -Xclang -disable-llvm-optzns 下 6/6 必崩** ⟹ 上游修复（PR #186752 "[C++20] [Modules]
 # Don't add discardable variables to module initializers"，2026-03-16 合入）不在 build 2 里，
 # 且**降优化级别不可能治本**。2026-11-12 安装的 binhost build 3（user patch）已含该修复：
-# 最小复现 20/20 通过、全量测试 TU 两轮 0 重试（读数 → docs/还债实测数据.md §6）。
+# 最小复现 20/20 通过、全量测试 TU 两轮 0 重试（读数 → git:docs/还债实测数据.md §6）。
 # 本脚本保留给**未打补丁的机器**；build 3 上它空转。
 #
 # ## 为什么是"重试 + 按签名判别"，不是降优化 / 不是 -j1

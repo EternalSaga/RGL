@@ -20,7 +20,7 @@ import kdxstd;
 // 旧形状源 `render_graph:decorate_rtgi_denoise` 已随 T2（2026-12-09）删除；本文件是它的显式 op
 // 后继：表与描述构造函数逐字继承（行为参数 / 顺序 / 常量不许改），形态是「往 plan.ops 发 RgEditOp」。
 // 🔴 标识符仍是旧的 `denoise` 名：本刀不做 `denoise`→`denoise` 改名（那是 R 系列，见
-// `docs/denoiser_rename_plan.md`）；文件叫 denoise 只是分区命名。
+// `git:docs/denoiser_rename_plan.md`）；文件叫 denoise 只是分区命名。
 //
 // ## 单折点
 //

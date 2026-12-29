@@ -62,15 +62,15 @@ just gates       # 六步门禁：build → test → tools-check → checks --st
   RADV 上概率性 GPU 挂死）已结案：修复 MR !46471 已合入 Mesa main，issue 已关闭；
   预期回移植到 Mesa 26.2.9 / 26.3.2（大概率，以发行版实际为准）。上游已在 main 与
   26.2.5 回移植构建上验证 0/14（含本复现工作负载）。本机独立复现器已随结案删除
-  （见 git 历史与 `docs/债140_跨驱动与上游取证.md` §35）。修复版驱动到达前，引擎对
+  （取证与归因原文只在 git 历史：`git:docs/债140_跨驱动与上游取证.md` §35）。修复版驱动到达前，引擎对
   该 PCI 的自动绕过仍保留：`meshlet.mdi_shadow_direct = "auto"`
   （直派模拟，输出与 MDI 版逐位一致）。
 
 - **gfx1151 (Radeon 8060S / Strix Halo) — mesh-shader MDI GPU hang: fixed upstream.**
   Mesa issue #16670 is closed: fix MR !46471 has merged into Mesa main, with
   backports expected in 26.2.9 / 26.3.2 (likely, subject to release).
-  The standalone reproducer was removed after closure (see git history and
-  `docs/债140_跨驱动与上游取证.md` §35). Until fixed drivers ship, the auto
+  The standalone reproducer was removed after closure (evidence and attribution
+  live only in git history: `git:docs/债140_跨驱动与上游取证.md` §35). Until fixed drivers ship, the auto
   workaround for this PCI id stays: `meshlet.mdi_shadow_direct = "auto"`
   (direct-dispatch emulation, bit-identical output).
 

@@ -16,7 +16,7 @@ import material_lobes;  // SurfaceModel / 单点派生（W-A3b：材质光瓣只
 // Phase 7 D3：升级为多灯循环——灯数据源 = scene data 尾区 GpuLight[]（lights.slang）；
 // 共享 eyePos(@12)/ambient(@36) 仍来自 scene.slang readSceneLight（与已删除的 forward 路同源）。
 // 🔴 2026-10-18 透明混合管线刀0：GGX / 植被 / IBL 环境光 / 多灯循环**算式本体**已抽进 pbr.slang
-//（docs/透明混合管线_plan.md §1-2），本文件与透明 frag 同吃那一份，不再各存副本；本文件剩下的
+//（git:docs/透明混合管线_plan.md §1-2），本文件与透明 frag 同吃那一份，不再各存副本；本文件剩下的
 // 全是 light pass 专属形态：G-buffer 读取、材质类别分支（emissive.a）、天穹合成、IZB 消费。
 // 点光（type=1）距离衰减走 point_light_model 唯一实现（普通灯线性、自发光灯具有理平方反比）；
 // 定向（type=0）atten=1。
@@ -280,12 +280,12 @@ float4 main(LightInput input) : SV_Target0
     float4 mr = metalRoughTex.Sample(gbufferSampler, uv);
     float metallic = clamp(mr.r, 0.0, 1.0);
     float roughness = clamp(mr.g, 0.04, 1.0);
-    // Phase 8 批次 F：材质类别 = emissive.a 通道（deferred_geometry 类别变体写入，clear 0 = 标准
+    // Phase 8 批次 F：材质类别 = emissive.a 通道（deferred_geometry 写入，clear 0 = 标准
     // PBR）。1=植被 / 2=光源 → 强制电介质（已删除的 forward model_vegetation/model_light 均 metallic=0）。
     // 类别 0 恒不取分支 → 标准像素算式逐位不动（D1 基线保持）。
     float4 emis = emissiveTex.Sample(gbufferSampler, uv);
     // 材质类别收敛刀 A′：G-buffer emissive.a 存的是类别 tag（0/1/2/3，由 deferred_geometry
-    // 类别变体写入），转成具名 enum，判据全走谓词，不再有 >0.5/<1.5 开区间魔数。
+    // 从 od.materialClass 写入），转成具名 enum，判据全走谓词，不再有 >0.5/<1.5 开区间魔数。
     // +0.5 round：tag 写的是精确整数（RGBA16F 无精度损失），截断回整数索引。
     const MaterialClass mc = MaterialClass(uint(emis.a + 0.5));
     // class 3（2026-10-18）：unlit = baseColor 原样出像素（glTF KHR_materials_unlit），
@@ -355,7 +355,7 @@ float4 main(LightInput input) : SV_Target0
     const SurfaceModel model = surfaceModelFromTag(ext.surfaceModel);
     const MaterialLobes lobes = deriveObjectLobes(
         canonicalFromExt(albedo, metallic, roughness, emis.rgb, ext), ext);
-    // AO 施加点：只有 RTAO 一条通道（旧 `ao.mode` 双通道选路已删），AO 只乘 **GI 间接漫反射**
+    // AO 施加点：单生产者槽（ray/gtao 二选一，旧 `ao.mode` 双通道选路已删），只乘 **GI 间接漫反射**
     //（下面各 GI 项）。IBL 只剩镜面，`shadeAmbient` 不再有漫反射项、也不收 AO。
     // ⚠ 必须走 `lerp(1, ao, ao.strength)` 这同一条式（与 taa.frag / ao_apply.frag /
     //   tonemap.frag 逐字同口径）：AO pass 只在 strength=0 时写死 1.0，**strength 的 lerp

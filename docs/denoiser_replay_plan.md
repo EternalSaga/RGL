@@ -1,12 +1,13 @@
-# 去噪尾对撞与旧刀重放（第二阶段计划）
+# 去噪尾第二阶段：P2/P3 合同、P4 定案与尾巴
 
-> 本文只回答：对撞怎么量、先补哪些工具洞、旧刀按什么症状请回来、判据边界在哪。
-> 读数与批次账写在执行时的 §执行记录。
+> 本文只回答：已定的判断、P2/P3 合同、P4 定案（已不再排）、判据边界、湿面线索、OIDN 尾巴。
+> 执行记录与逐批读数已删（原文 git）；现行状态入口 = `docs/denoiser_completion_plan.md` §15，
+> 实验读数原文 = `git:docs/denoise_shape_plan.md`（2026-12-29 删）。
 >
 > ⚠ **2026-11-22（债-204）**：spec 那条链（spec temporal / 三轮 spec à-trous / 湿面后置滤波 /
 > 四张 `_spec` 历史 + 对应附件与配置键）已整条摘掉；`rtgi.denoise.wet_spec_filter` /
 > `wet_spec_step` / `wet_spec_firefly` / `confidence_extra_spec` / `wet_far_weight` /
-> `wet_far_end` 六枚键随之删除。本文 §4/§8 里关于 "spec 那一路 / 湿面后置滤波" 的段落全部是
+> `wet_far_end` 六枚键随之删除。本文 §4 里关于 "spec 那一路 / 湿面后置滤波" 的段落全部是
 > **删除前的历史记录**，不构成现行指令。`rtgi.restir` / `rtgi.denoise_shape` / `rtgi.denoise_split_tail`
 > 三枚出厂默认仍为 **true**；legacy 尾回退 = 三枚 `--set` false。门关锚 `a8b65653…` /
 > legacy 锚 `68a09034…`（2026-11-20 近级 c0 换代后的现行值；都带 `--start-frame 64`）；
@@ -15,55 +16,19 @@
 > 与台账的锚声明块）。
 > 物理分支 `feat/physics-jolt` 已并入（merge `49e3976c`）。
 
+> **2026-12-29 压缩**：§2 测量矩阵、§3 四个工具洞（已落地）、§5 旧刀重放清单、§8 执行记录、
+> §9.1–§9.6 状态日志已删，原文见 `git log --all -- docs/denoiser_replay_plan.md`。
+> 现行状态入口 = `docs/denoiser_completion_plan.md` §15；实验读数原文 = `git:docs/denoise_shape_plan.md`（2026-12-29 删）。
+> 本文只留：已定判断、P2/P3 合同、P4 定案、判据边界、湿面线索、OIDN 尾巴。
+
 ## 1. 已定的判断（不要再翻案）
 
 - **ReSTIR 不是第一嫌疑**：真 NRD 在同一份信号上干净；P1.5 把 hitDist 从退化档标定后，NRD 的输出
   变了 15–25× 地板，而湿面方斑的规则度/间距/强度在第三位小数以下不动 ⟹ **方斑也不是 hitDist**。
 - **自研尾的差距是"我们的尾"，不是"信号"**：同一份输入交给 NRD 能干净 ⟹ 信息够。
-- 下一步不是继续找 ReSTIR 的错，而是：**两条尾在同一套面具、同一把尺下对撞 → 归因到我们的哪一环
-  → 按症状重放旧刀**。
+- 下一步不是继续找 ReSTIR 的错：**归因要落在"我们的尾"的哪一环**，不在信号侧。
 
-## 2. 测量矩阵
-
-### 2.1 四臂
-
-| 臂 | 内容 | 用途 |
-|---|---|---|
-| N0 | 现自研尾（12/6、γ=2、`denoise_shape`） | 基线 |
-| NRD | ~~`denoise_external`（真 NRD）~~ **vendor 路径 2026-11-20 已删除** | 上界参照（历史档） |
-| NEW | P2+P3 接全后的自研尾 | 本阶段主角 |
-| REF | NRD 的干净档（同 NRD，仅作目检/量级参照） | 不当"必须超过"的数值目标 |
-
-### 2.2 场景 × 运动（每个组合都出四臂）
-
-1. 静态收敛帧（落帧 256）。
-2. 慢 dolly（自动 step）。
-3. 快 dolly（自动 step ×4）。
-4. **横向 truck（左右）**——用户原话"左右移动下最明显"，**现有工具没有横向档，必须先补**。
-5. 用户湿面机位 + 方斑机位各一套（不是只跑 A/B）。
-
-口径：**同一屏幕空间运动**（自动 step 随相机距离走；世界单位归一后自然 ×100，别用绝对米数抄旧值）。
-
-### 2.3 指标（全部走 imgqa 现有算子 + region mask）
-
-- 帧间 `lag_p50/p99`、`lagdiff`；
-- 火点 `#>1/#>2/#>4`；
-- 块 `std/mean`、`dcr_rms_p50`、`ssim`；
-- **方斑规则度**（同一盒、同一把线性亮度→16 px 箱式模糊→沿 x 自相关）；
-- 逐区域：`pavement_wet near/mid/far`、`pavement_dry`、`wall_mineral`、`doorframe/doorpanel`、
-  `plaster_wall`；
-- 每张表必须带：合同档（P1/P1.5/P2/P3）、mask、**同构建地板**（没有地板 = 读数不可判）。
-
-## 3. 先补四个工具洞（不补则运动档归因做不了）
-
-1. **motion 每行只采 `kMotionAttachment`** ⟹ `--attachments` 只喂静态采集；补进 motion 路径
-   （否则运动档搭不出 ①②③④ 四级阶梯，无法回答"方斑在哪一级出现"）。
-2. **`denoise_external` 图里没有 `rtgi_diffuse`**，而采集侧三枚必请求项不可覆盖 ⟹ 该臂静态采集 404；
-   让 `requestedAttachments()` / `requiredAttachmentNames()` 吃 `--tiers`（上一批已记
-   `denoiser_completion_plan.md` §14.5）。
-3. **回读白名单缺 `rtgi_hitdist` 与 `rtgi_fixed2`** ⟹ 无法直接验证外部臂的 `.a`（hitDist）与
-   自研臂的米制距离；补白名单（只加读回，不改图）。
-4. **新增横向 motion（truck）**：左右平移，步长同样按屏幕空间自动档；与 dolly 共用阶梯/裁图/台账。
+---
 
 ## 4. P2 / P3：把 `denoise_shape` 的合同接全
 
@@ -213,22 +178,9 @@
   `denoiseHistoryConfidence` 的 op27 数值锚（完美=1 / 阈值=0 / 反向=0 / 单调）+ push/绑定/附件
   条数与门关反向半边。
 
-## 5. 旧刀按症状请回来（不按刀名）
-
-| 症状（区域） | 旧刀 | 需要的合同档 | 这次怎么用 |
-|---|---|---|---|
-| 湿面运动方斑 | 核形状（圆盘） | P1.5+ | 先归因到 **2×2 块那一族**（时域 nearest / upsample），核形状只治静态、已证 ≤2% |
-| 湿面火点 | 单边限幅 / 火点定位 | P1.5 + P3 | 用 hitDist/confidence 找**源像素**，不是只钳邻居 |
-| 门洞/远景 lag | M4 加权重投影 | P2 | 按**粗糙度**门控（不是距离）；split 后按 diffuse/specular 分开 |
-| 纹理污染细节 | Catmull-Rom 重采样 | P2 | 在 **demod 信号**上重放（振铃尺度不同），组合信号上已否决两次 |
-| 湿面法线碎 | M4 / 方差传播 | P2 | 引导项不可信时降权，而不是把核摊平 |
-| 方差估计 | varm | P2 + P3 | 方差来自 demod 信号 + confidence，不再用组合信号 |
-| K/M 全局拧 | K/M | P3 | confidence 驱动复用，代替全局翻倍（K8 已证 +46% 帧时换 −20% 涨落） |
-| 半径按距离 | radius-by-viewZ | P1.5 | 换成**真 hitDist**（viewZ 已证不是正确自变量） |
-
-每把刀必须标注：**合同档 + 改前/改后逐区域表 + 规则度 + 目检**。禁止用"不同合同档的读数"互比。
-
 ## 5.5 P4 定案形态：驱动量选择器（2026-11-18 用户拍板）
+
+> **2026-11-22 后**：spec 相关的 P4 分支随债-204 一并消失，**不再排**；本节只留设计定案，不再有执行计划。
 
 **不做「材质 × 子图」的笛卡尔积。** 湿面、干面、金属、植被各来一条子图，最后图会变成没人说得清
 哪条路径在哪个像素上生效的组合矩阵。正确形态：
@@ -273,6 +225,8 @@ P3 失败是因为只用了 `confidence` 一个驱动量当全局门。选择器
 选阈值/映射并报 precision/recall/IoU。驱动量圈不住湿面就不往下走；圈得住再参数化尾，拓扑能力组
 等驱动量证明需要再上。
 
+---
+
 ## 6. 判据边界
 
 - **静态差异不敏感，运动是主判据**；静态只用来证明"没引入新噪声"。
@@ -281,6 +235,8 @@ P3 失败是因为只用了 `confidence` 一个驱动量当全局门。选择器
   但滞后不能超过"快速运动开始拖影"的那条线（`lag÷自身地板` 与快档行间 Δ）。
 - NRD 自己也有毛病（湿面快速推拉方斑），**不追着复刻它的 bug**；它的毛病只用来划"这不是我们该修的"。
 - 所有读数必须能追溯到落盘文件；`/tmp` 不是长期存放点，读数目录用 `/home/robin/program/`。
+
+---
 
 ## 7. 独立线索：湿面看起来"不湿"（不是降噪器，2026-11-18 记）
 
@@ -309,7 +265,7 @@ P3 失败是因为只用了 `confidence` 一个驱动量当全局门。选择器
    `ssr_trace 0.092 ms + ssr 0.031 ms`，不是性能问题。
 3. 用户实测：**SSR 开着也只有颜色、没有细节**。这需要单独归因（见 7.3）。
 
-### 7.3 下一步要量的（世界单位那批之后，单实例）
+### 7.3 下一步要量的（2026-11-18 记；若重开湿面观感从这里接，单实例）
 
 1. 开 SSR，取 `ssr_trace`（半分辨率 premultiplied）在湿面盒内的 **weight 分布**与命中距离：
    - weight≈0 ⟹ 射线没命中/超出屏幕/被 fade 掉（先查 `max_distance_radii=0.52` 与屏幕边缘）；
@@ -323,421 +279,12 @@ P3 失败是因为只用了 `confidence` 一个驱动量当全局门。选择器
 
 **边界**：这一节不改变去噪器判据；它只解释"为什么湿面看起来不湿"，并给后续批次留可执行的量具。
 
-## 8. 执行记录
+---
 
-本批 = §3 的四个工具洞（**只改量具，不改渲染**），2026-11-18。执行者 = worker 会话。
-产物与日志根 = `/home/robin/program/toolfix/`（`out/` 读数落盘 · `log/` 每臂 stdout ·
-`cfg_tools/nrd_ext/` = `cfg_after/tail` 的副本 + `rtgi.nrd_external = true`，归档目录没动）。
-机位 = `worldunits/poses/A_x100/manifest.json`（米制）。**未提交**（主 agent 复核后入账）。
+## 9. 收尾状态与尾巴（原 §9.1–§9.6 已删）
 
-### 8.0 一句结论
-
-四级阶梯与左右移动**现在都能量**：`--capture --motion dolly|truck` 每行落**整份档位名单**
-（实跑每行 5 枚），`denoise_external` 臂的静态采集不再 404，`--motion truck` 从采集到出表到裁图
-整条通，`rtgi_hitdist` / `rtgi_fixed2` 有读回出口且有量具。画面没动（§8.6）。
-
-### 8.1 洞 1+2：名单装配收成一份逻辑，静态腿与 motion 腿共用
-
-新增 `tools/imgqa/regions_instrument.{h,cpp}` 的三个件：`parseStateAttachments`（`GET /state` 的
-`capabilities.attachments[]` → 清单，**附件在场与否 / extent / 格式的权威就是它**，不是工具里
-任何一份名单）、`planCaptureAttachments`（我要的档 ∩ 图里实际有的）、`rowBytesEstimate`
-（每行落盘量按 `/state` 的 w·h·bpp 算，替掉写死的「20 MiB/行」）。
-
-三条判据（`selftest_capture_attachments.cpp` 逐条闭式钉住，不启引擎）：
-
-| 形态 | 处置 | 为什么 |
-|---|---|---|
-| **默认档**而图里没有 | 跳过 + stdout 与账本点名列出 | 外部臂没有 à-trous 的 `rtgi_diffuse`、对照臂没有 ReSTIR 的 `rtgi_fixed`，**那是该臂的正常形态**，拒跑 = 这台仪器永远量不了它 |
-| **点过名**的（`--tiers` / `--attachments`）而图里没有 | **抛**，并说清它依赖哪枚门 | 静默少采一枚 = 出一张看着完整的表 |
-| 在登记表里的档，容器格式与声明不符 | **抛** | 「注释说是 16f 其实是 32f」那类错当场红，而不是到解码那步报「字节数不符」 |
-
-用法与实测（`log/run1a_ext_default_tiers.txt` / `run1b_ext_named_missing.txt` / `run2_dolly_A_tail.txt`）：
-
-```bash
-# 外部 NRD 臂静态采集：默认档缺 rtgi_diffuse 被响亮点名，其余照采（rc=0）
-imgqa regions --capture --frames 256 --delivery-shot 256 --config <cfg_tools/nrd_ext> \
-  --pose-from poses/A_x100/manifest.json --attachments rtgi_fixed2,rtgi_hitdist --clip 13 --out ... --tag A
-  编译图里有 44 枚附件｜实际请求 debug 附件 4 枚：rtgi_fixed rtgi_diffuse_full rtgi_fixed2 rtgi_hitdist
-  ⚠ 默认档里有 1 枚**不在本臂的编译图里**，已跳过：rtgi_diffuse
-# 反向：点名要图里没有的那枚 = rc=3 且点名它 + 指向权威清单
-  [采集失败] 采集名单装配：点名的附件 `rtgi_diffuse` 不在编译图里。它依赖 `rtgi.denoise_shape`…
-  要问「这条臂到底有哪些」：`GET /state` → capabilities.attachments
-# 运动档每行落整份名单（rc=0；`rows.json` 的 attachments_per_row 就是它）
-imgqa regions --capture --motion dolly --hops 4 --attachments rtgi_fixed2,rtgi_hitdist ...
-  运动档 dolly（沿视线推拉）｜图里有 49 枚附件｜每行落 5 枚 debug 附件：rtgi_fixed rtgi_diffuse
-  rtgi_diffuse_full rtgi_fixed2 rtgi_hitdist
-```
-
-### 8.2 洞 3：两枚新附件的读回通路 + 一条被抓到的潜伏错
-
-引擎侧 `kRawReadbackOptionalAttachments` 7 → **8 枚**（`rtgi_hitdist` **追加在末尾**，保住
-「前三项下标恒定」那条顺序契约）；`frame_capture_impl.cppm` 的 `graphNames` 同步 8 枚并绑
-`kRtgiHitDistName`（改名 = 编译不过）。PNG 映射的分岔点只有 `writeRawAttachmentPng` 一处，
-新名字自动走**数据观察档**，不新立映射。
-
-🔴 **顺带抓到一处从没跑通过的路径**：`region_table.h` 的注释写着「后面四枚全是半分辨率
-rgba16f」，而 `rtgi_fixed2` = `ensureRtgiFixed2Slot` 吃 `kRtgiMomentFormat` = **rgba32_sfloat**
-（实机 `/state` 与帧目录 manifest 都报 RGBA32F），而 `rawViewLuma` 当时只吃 16f ⟹
-`--tiers rtgi_fixed2` 那一站**必然抛**。修法不是「顺手放开解码」就完：格式现在是登记表的
-**声明**（`TierSpec.format`），读回时与容器头逐字对账（`regionTierFormatError`），两侧任何
-一侧漂了都红。`rawViewLuma` 同时放开到两种浮点档，权重与域一字不变（跨格式可比的前提，
-`selftest_region_geom` 钉「同一个数在两种容器里逐位同解」）。
-
-`rtgi_hitdist` **故意不进**阶梯登记表：区域的 DCR / 带通 / 火点三族阈值是**线性辐亮度**域的数
-（火点阈值 1/2/4/16），对一张存米制距离的图不成立（16 m 不是火点）——给它出一列假数比不出
-更坏。它走新算子 `rawViewFieldStats(layer, channel)` + 新命令 `--fields`（下节）。
-
-### 8.3 两枚新附件的读数（`imgqa regions --fields`，report-only）
-
-新命令把「这枚附件里到底有没有数」变成一条仓库里的命令（此前只能 /tmp 里 `struct unpack`）。
-判据族 = 三问：**没写**（非零=0）／**写常数**（distinct=1 而非零>0）／**量级对不对**。
-
-| 臂（同帧同机位 A_x100） | 附件·通道 | 读数 | 判读 |
-|---|---|---|---|
-| 自研尾 `cfg_after/tail` frame259 | `rtgi_fixed2` **A** | 非零=**0** distinct=1 | **没人写它**——与 `splitSpecular == denoiseExternal` 一致（那条写点只在外部臂） |
-| 外部臂 `denoise_ext` frame257 | `rtgi_fixed2` **A** | 非零=230400 distinct=197253 mean=0.1875 p50=0.0129 p99=1.0 | 写的是**归一化 hitDist**，[0,1] 且天空/miss 饱和在 1 |
-| 外部臂 frame257 | `rtgi_hitdist` **R** | 非零=230400 distinct=9954 mean=48.4 **p50=0.186 m** p99=max=**1000** | 米制原件：中位 18.6 cm；1000 = miss 哨兵（`denoise_shape_plan` §6.1.0.21） |
-| 自研尾 9 个 dolly 行 | `rtgi_hitdist` R p50 | 0.185913 → 0.184814 m（进场）→ 0.185181 m（出场） | 随 0.062 m 推拉单调变近再回，`distinct≈9.9k` 非常数 |
-
-两枚的**对账**（`denoiseNormHitDist`，`hitdist_meter_scale = 1.0`）：归一化分母
-`f = (3·s + |viewZ|·0.1)·lerp(20,1,smc)`，`smc` 由 roughness 给、只能取 `smc ∈ [0,1]`
-（⟹ `lerp ∈ [1,20]`），而 `|viewZ|` 这里用两个实测数当区间端点 —— 静态表实算的距离带切点
-p33 = 10.04 m / p67 = 11.14 m 与账本回显的视线深度 27.13 m ⟹ `f ∈ [4.0, 114]`。
-对 `hitdist` 的 p50 = 0.186279 m 求未饱和支 `a = h/f` ⟹ `a ∈ [0.0016, 0.046]`；
-实测 `fixed2.a` 的 p50 = 0.0129 **落在这个区间里**。另外两侧同时到顶：`hitdist` 的
-p99 = max = 1000（miss 哨兵）与 `fixed2.a` 的 p99 = max = 1.0（`saturate` 顶），也与该式一致。
-⚠ 这是**分布级**对账（把 p50 塞进闭式区间），不是逐像素恒等式：逐像素版还缺两样 ——
-`metalrough` 的读回出口（`smc` 吃 roughness）与逐像素 `|viewZ|`（现在只有相机欧氏距离）。
-补法与 `rtgi_hitdist` 同一条路（追加白名单即可，数据观察档的映射按成员身份自动生效）——已记 §8.7。
-
-日志：`log/run4_fields_ext_tiers.txt`（外部臂）、`run11_fields_tail_static.txt`（自研尾静态）、
-`run12_fields_dolly_rows.txt`（自研尾 9 个运动行）、`run14_fields_never_collected.txt`
-（反向：点名的附件在全部目录里一次都没采到 = rc=3，不出「看着完整」的空统计）。
-
-### 8.4 洞 4：truck 与 dolly 共用一台仪器
-
-轴住在 `rtgi_dolly_metric`：`RtgiMotionAxis{Forward,Right}` + `rtgiDollyRight`
-（`normalize(cross(forward, worldUp=+Y))`，视线 ∥ up 时**退化抛**）+ `rtgiTranslatePose`；
-`rtgiDollyPose` 变成它的薄壳 ⟹ **`rtgi-dolly` 那台仪器的读数逐位不变**。
-分岔只有「沿哪个单位向量平移」一处，其余（阶梯 / `i × step` / 锚点表 / dwell / 裁图 / 账本 /
-出表）一条都不分岔。产物分目录 `<tag>/dolly/` 与 `<tag>/truck/`；裁图名带腿（`truck16_*`）；
-账本 `kind` → `regions-motion-ledger` 并新增 `motion` / `axis` / `attachments_per_row` /
-`skipped_default` / `attachments_note`（名单没装配过就说「失败发生在装配之前」，不留空名单冒充
-「这批没采附件」）。
-
-出表侧核对账本的 `motion` 与本次 `--motion`（抽成纯函数 `requireLedgerLeg`，闭式锚在
-`selftest_capture_attachments.cpp`）：不一致抛；账本缺该字段只允许按 dolly 读并**出声**。
-实测：`log/run6_truck_tail_A.txt`（采，9 行 × 5 枚）、`run7_table_truck_A.txt`（出表，
-表头写「往返阶梯 truck（沿相机右向量横移）」、`ladder.motion="truck"`、裁图
-`truck_tail_A_truck00_*`）、`run8_table_truck_as_dolly.txt`（truck 产物按 dolly 出表 = rc=3）、
-`run13_wrongleg_guard.txt`（把 truck 的账本塞进 `dolly/` 目录 = rc=3 并点名两边）。
-
-闭式锚（不启引擎）：合成机位 `pos=(1,2,3) tgt=(4,2,-1)` ⟹ `right=(0.8,0,0.6)` 逐位对；
-`target − position` **逐位不变**（纯平移，没有旋转混进来）；同档两次求值逐位相同（往返
-「同位姿对比」的前提）；退化机位（视线 ∥ up）truck 抛而 dolly 照算（两条腿退化条件不同）。
-
-### 8.5 四级阶梯实测
-
-`--tiers` 现在**两侧同源**（采集侧当必请求集、出表侧当档位名单）。静态臂出四档表：
-
-```bash
-imgqa regions --labels <lab> --arm out/static_tail/A --frames 256 \
-  --tiers rtgi_fixed,rtgi_diffuse,rtgi_diffuse_full,rtgi_fixed2
-  档位（--tiers 覆盖默认阶梯）：rtgi_fixed rtgi_diffuse rtgi_diffuse_full rtgi_fixed2   # rc=0
-```
-（旧实现里这一条必抛 —— 第 4 档是 rgba32f，见 §8.2。）日志 `log/run9_table_static_4tiers.txt`。
-
-### 8.6 工具没改画面的证明
-
-`just regress ab --start-frame 64`（同会话双构建：A = 工作树、B = 基线）
-**判定 = 逐位相同** ✅：A 三跑与 B 三跑**同一个文件哈希** `20438743003f`，跨构建 0 像素差异、
-SSIM 恒 1.0（同构建地板也是 0 像素差异），钳位自检两侧一致。设备 = AMD Radeon 8060S（核显）。
-日志 `toolfix/log/regress_ab_start64.txt`。
-⚠ 这一跑发生在文档改动**之前**（文档不影响画面），代码侧与工作树提交态一致。
-
-### 8.7 本批留下的两处工具缺口
-
-1. ~~**逐像素的 hitDist 归一化对账做不了**：`smc` 吃 roughness，而 `metalrough` 不在读回白名单里。~~
-   **已关闭**（2026-11-18 P4 预飞行）：`gbuffer_metalrough` / `gbuffer_albedo` 与 `_spec` 那三枚
-   一起进了白名单（枚数不抄，唯一名单 = `kdx/base/raw_image.cppm` 那个数组）。
-   ⚠ 8-bit 的 G-buffer 两枚**不能**走原来那档 log2 拉伸（`v` 已经是量化到 [0,1] 的字节），
-   PNG 映射因此改成三档、由 `raw_image::rawReadbackPngMapping` 显式声明 —— 第一版把"白名单外"
-   当成"落到数据档"，固定三项里的 `ao`（`r8_unorm`）当场被送进数据观察档，实机 `/readback` 500
-   （留档 `/home/robin/program/p4/log/cap_static_W.log`）；锚在 `tests/test_raw_image.cppm`
-   的「白名单外那一档」（无设备，`just test` 里就拦得住）。
-2. `--fields` 只出统计不裁决；`rtgi_fixed2` 在自研尾臂 `.a` 恒 0 这件事，目前靠读那行
-   「非零=0」的人眼——如果下一批要把它当判据，就该落成一条断言（阳性/反向各一条）。
-
-### 8.8 P4 第一步「驱动量预飞行」（2026-11-18，只加读回 + 离线分析，不改渲染）
-
-**问的是 §9.4 那句话**：现有契约量能不能把 `pavement_wet` 从干面/金属/墙/植被里分出来。
-产物与日志根 = /home/robin/program/p4/（`out/` 落 14 枚附件的 `.bin`、tables 下一份
-p4_readings.json 装全部读数、读数摘要.md 是人读版、log 下每臂 stdout 与启动日志）。
-采集档 = P3 出厂副本 /home/robin/program/p3/cfg/E0；口径逐字复用 §8（{W,SP}_x100、静态 256、
-`--clip 13`、同一份标签）。引擎侧编译图 64 枚附件、`[error]` 0 行、点名附件 404 0 行。
-
-**结论（通过线写在跑之前：recall ≥ 0.9 且非湿误报 ≤ 0.05，内部格与边界带都要满足）**：
-
-- **过线了，但过的不是"测量"，是"资产"**：唯一有用的量 = 去噪尾已经在读的 `gbuffer_metalrough.g`
-  （roughness），单通道判式 `roughness ≤ 0.349` 在 W/SP 两机位、内部格与边界带**四处全过**
-  （recall ≥ 0.9999 / 非湿误报 ≤ 0.0065 / IoU ≥ 0.9989，W 的 IoU 0.9989）。
-  原因在字节上：非湿面（dry/foliage/wood/other/metal/wall）的 roughness **恒等字节 188**
-  （p05=p50=p95=0.737），湿面 13…89 ⟹ AUC(roughness) = 0.0001（0.5 = 完全分不出）。
-  ⚠ 但 W 的湿面有 **34.9% 正压在字节 89**，而 glass 的 91/105 格也是 89 ⟹ 那条 0.0008 的误报
-  **全部来自 glass**，它过线只因 glass 只占非湿内部格的 0.09% —— **不是余量，是靠面积小**。
-  本轮采集里**不存在**"同 roughness、外观不同"的湿/干对 ⟹ "泛化能力"这件事**测不到**，只登记为缺口。
-- **不需要补 `specularFraction` / `detailNeed` 来分湿面**，也不需要「材质 × 子图」（§9.4 的第一条
-  判断被这条读数支持）。confidence 那条也**没有**材质区分度：AUC 0.5125/0.5062、内部格 1%/99%
-  分位 = 0.9663/0.9995 ⟹ P3 从间接读数推的"门控无区分度"（E8 ≡ G8）**第一次被直接量到**。
-- **该测的对象要换**：真正"现有量看不出来"的在两两表里 = `foliage|wood_fabric`、`foliage|other`、
-  `wood_fabric|other`（|AUC−0.5| ≤ 0.14，三对全在 roughness/metallic 同值那一堆里；
-  13 个量没有任何一条能推到 recall 0.90 / 误报 0.05）。要不要补 `detailNeed`，先决条件是能
-  给这三对造出"同 roughness 不同外观"的阳性对照，否则补了也判不出来。
-- **`len` 通了但静态帧读不出东西**：`rtgi_denoise_len` / `rtgi_denoise_len_spec` 在两机位**恒等于 12.0**
-  （distinct=1）= E0 的 `slow_history` 帽，静态机位下慢历史全部顶到帽、`confidence_extra=0` 时
-  conf 不进公式 ⟹ 它能证明通路是活的，**不能**用来证明门控有效（`denoise_shape_plan` 那条"读不到"
-  的缺口就此关闭，同时留下一条新口径：要读 len 的动态范围必须配 motion 档）。
-- **按路噪点**（16px 高通残差 std，同一半分辨率网格；⚠ 两路量纲不同：spec 的输入是
-  `specularDemod`，已除 F0 ≈ ×25，只有"同路输出/输入之比"可比）：W 的湿面输入 std 是非湿的
-  3.4×（diffuse 0.914 vs 0.267）/ 173×（spec 108.5 vs 0.63），而两路降噪比在湿面更低
-  （0.110 / 0.087）⟹ 去噪尾现在主要在替湿面还债（与 P2/P3"湿面是火点主战场"一致）。
-  `rtgi_hitdist` 内部格里 21.5%（W）/20.2%（SP）落在 1000 m 的 miss 哨兵 ⟹ 它的 p95=1000 不是
-  "命中很远"，按米归因时要先切掉这一堆。
-- **对齐自证**：`guides0.y` 是 pack 从 `metalrough.g` 抄的，两者逐格差 max = 0.000484 ≈ fp16
-  一个 ULP ⟹ 全分辨率 G-buffer 采到半分辨率用块左上 `2*px` 这条对齐与 shader 侧一致。
-
-### 8.9 P4a 湿面 spec 后置滤波（2026-11-19，能力组默认关；读数 → `/home/robin/program/p4/p4a/`）
-
-**问的是**：只在湿面那一族格子上给 spec 路再加一次空间滤波，能不能把用户说的"湿面噪点"压下去
-而不把别处弄糊。
-
-**形态**：`rtgi_wet_spec_filter` 独立 pass（**不是** à-trous 第 4 轮），读 `rtgi_diffuse_spec` +
-pack 写的 `rtgi_wet_weight`，5×5 抽头，`lerp(center, filtered, wet)`；`wet=0` 原样透传。权重 =
-roughness 权重（0.20/0.45）× 距离门（欧氏 viewZ 5/12 m）。两枚配置键 `wet_spec_filter`
-（默认 false）/ `wet_spec_step`（默认 4）；gate off 时附件/pass 全不在图里，E0 静态与 P2b
-**逐位相同**。
-
-**第 1 档（step 8、无距离门）否决**：W wet near 块 std −10.0% / dcr −7.1%；mid −26.6% / −48.5%；
-far −33.1% / −43.3% ⟹ 远处发软；103 高光被压到 52（#>4 2→0），但 5×5 均值把它摊成 4 个 >1 邻点；
-非湿面 dry 0.17% 变、glass 68% 但 max 0.0047。
-
-**第 2 档（step 4 + viewZ 5–12 m 距离门）当前默认**：
-- W wet near：块 std **−6.9%** / dcr **−5.4%** / 火点 #>1 12→14、#>4 2→1 / mean +0.1%；
-- mid：−6.2% / −5.7%；far **0.0%**（距离门 = 0）；
-- 非湿面：metal / wall / foliage / glass / wood / other **逐像素 0**；dry 仅 266 px（max 0.0035）；
-- SP：全 0（方斑机位在距离门外）；
-- raw `rtgi_diffuse_full` 最大差 3.285（E0 7.38 → W4 4.09；不是火点）。
-
-**裁决**：**轻度降噪换轻度软化**，没有到"一眼干净"；出厂 `wet_spec_filter=false`，等用户目检
-再决定默认。远处 103 高光在第 2 档未被处理 ⟹ 下一步是**全距离的火点抑制（中值/截尾）**，不是把
-空间滤波铺回远处。
-
-**接线/判据**：pass/附件只在 `splitTail && wet_spec_filter`；`rtgiDenoiseSpecFilteredName` 唯一选名；
-`rtgiAtrousEdgeWeight` 与 à-trous 共享；`tests/test_render_graph.cppm` 的 wet 门控（差集恰好 2 附件
-+ 1 pass + 3 条反向半边）、`test_restir_gi` 的 P4a 源树契约、`test_compute_*` 的 23/14 绑定与 20B
-push。锚：门关 `93be0118`、出厂 `20438743`、E0 静态与 P2b 逐位、外部臂 SSIM 地板。
-
-### 8.10 P4b 全距离湿面火点抑制（2026-11-19，门**默认关**；读数 → `/home/robin/program/p4/p4b/`）
-
-**问的是**：P4a W4 的距离门放过了远处 103 湿面高光；能否只对**火点**做全距离抑制，而不是把空间滤波铺回远处。
-
-**形态**：新门 `rtgi.denoise.wet_spec_firefly`（默认 false，蕴含 `wet_spec_filter`）。pack 的
-`rtgi_wet_weight.y` = roughness-only 权重；pass 门开：① 5×5 step1 luma 中值 clamp（比值 4–8）
-作用在中心，**全距离**；② near/mid 的 5×5 均值换**截尾均值**（25 丢最大/最小各 3）；③ 混合吃
-clamp 后的中心。门关 = 逐字 P4a（F0 与 W4 归档 W/SP 全件逐位同）。阈值/窗口住 shader，配置只多一门。
-
-**读数**：W 远处 (566,168) 交付 luma **103.312 → 0.0336**；三带 `#>4` 全零（near 1→0 / mid 34→0 /
-far 34→0）；F1 留下的最亮 12 格比值 1.05–1.77（阈值带 [4,8] 余量四个数量级）。near 真实细节代价
-`dcr −6.4%` / 块 std −10.9%（W4 −5.4% / −6.9%）；mid/far 的 −35%/−77% 大部分是尖峰移除（F0 各有
-34 个 `#>4`，峰值 12/103 拉高全掩膜 rms）。非湿面 metal/wall/foliage/wood/other/glass/emissive
-逐格 0；`pavement_dry` 189 px（0.046%，max 136 字节）、foliage 4 px — 这 193 格自身粗糙度权重
->0 = 0，来自半分辨率 2×2 块共享与湿/干交界 2 px 上采样，不是选择器误判。
-
-**裁决**：火点 clamp 有效；**默认 false**，下一步 = 单变量消融（只留中值 clamp、关掉截尾）把 mid
-的 −35% 归因，再决定默认。当前交付/锚 `d540764a` 不变。
-
-**量具缺口（债-199）**：第一版把火点逻辑做成同路径分支，改了门关 F0 的 15 个半分辨率 texel ×1 ULP
-（3 个 8bit 像素，max 67/255），而**两张截图锚仍逐位命中** ⟹ 现有截图锚看不见这个级别；需要 raw
-附件逐位门禁。最终 F0 已恢复逐字 P4a（`p4b/tools/check_bitwise_vs_p4a.sh`，可重跑）。
-
-### 8.11 P4c 远景湿面 partial 空间强度（2026-11-19，`wet_far_weight` 默认 0；读数 → `/home/robin/program/p4/p4c/`）
-
-**问的是**：P4b 开了 firefly 后，近/中足够、**远景普通颗粒**还在（远景距离门 = 0，只有中值 clamp，没有空间均值）。
-
-**形态**：新热载键 `rtgi.denoise.wet_far_weight`（默认 0，域 [0,1]）。`denoiseWetDistanceWeight` =
-`max(nearW, farWeight·(1−sm(12,30,d)))`。⚠ **实测语义**：smoothstep 左端 clamp ⟹ far floor 在 d≤12
-也等于 farWeight，`max` 是**全距离抬底**；0.25 从 **9.72 m**、0.5 从 **8.50 m** 起接管（闭式解），
-8.33 m 以内**逐格 0 变化**。不是“只动 12 m 之外”；要真 12 m 硬台阶会在 12 m 留可见接缝，本刀不做。
-
-**读数（W，A0/A25/A50；firefly=true）**：near **逐格 0**（三档）；mid 变 38792/89496 格，`dcr`
-−9.9%/−25.4%，`#>1` 70→54→17；far 变 57824/59385 格，`dcr` **−12.1%/−23.2%**，块 std
-−5.9%/−11.2%，`#>1` **94→74→18**；`#>4` 三带全 0；(566,168) 仍 0.0336→0.0330→0.0325。
-SP 整幅在 12 m 外，A0 有权重格 = 0，A25/A50 纳 140528 格但指标只动 −0.1…−1.5%、`#>1` 恒 0 ⟹
-SP 远处本来不吵，本键在 SP 上无事发生。
-
-**非湿面**：dry 403 / foliage 255 / glass 706（该类 69%）/ wood 48 格变（A50）；逐格归因
-权重式子全 PASS，绝大多数变化格自身权重 >0（粗糙度判式作用域 ⊃ 湿面标签；**距离门是挡住远处光滑
-玻璃/木头的唯一屏障**），其余 ≤2 px 传导；幅度小（dry max|Δ| **0.0458** = P4b 5.565 的约 1/120）。
-
-**建议**：0.25 是甜点（0.5 的 far dcr −23.2% + mid −25.4% + ≥14 m 目检发软）；30 m 端点干净；
-下一刀动核（`wet_spec_step`/抽头数），不是继续抬键（A25 的 far 块 std 0.0413 仍是 near 0.0221
-的 1.9×）。两个待拍：① 强度与覆盖距离绑定（0.25→9.72 m 起）接受吗；② 远处光滑玻璃/木头被纳入（幅度小）
-认还是挡。**量具**：同构建同配置 raw 面自己会抖 0–187 格（≤3e-4，全在 `other` 近相机）；"raw
-逐位 SAME" 今后要读成"没超出本臂抖动底"（P4b 的 15 texel×1 ULP 在湿面掩膜内、不同址，仍成立）→ 债-199。
-
-### 8.12 P4d 湿面滤波的距离远端（2026-11-19，`wet_far_end` 默认 30；读数 → `/home/robin/program/p4/p4d/`）
-
-**问的是**：用户机位（`position=(55.921,5.857,33.895)`、`target=(8.343,-8.730,15.566)`、fov 45°）的
-「中距离颗粒、yaw 一下很明显」；P4c 的 far floor 在 12→30 m 衰减，是否该把覆盖推到更远。
-
-**形态**：新热载键 `rtgi.denoise.wet_far_end`（默认 30.0，合法域严格 >12）。`denoiseWetDistanceWeight`
-多一枚 `farEnd` 形参：`distW = max(nearW, farWeight·(1−sm(12, farEnd, d)))`。它与 `wet_far_weight`
-**正交**：前者 = 平台高度/强度，后者 = 衰减终点/覆盖距离；`d ≤ 12 m` 处 farFloor 恒 = farWeight，
-端点不动近处；`.y` 不乘距离。shader 里原来的 `kWetDistanceFarEdge=30.0` 收掉，30 只住成员默认与
-`configs/runtime.lua`。pack push 8→9 槽（`wetFarEnd`@32、sizeof 36），`just reflect`。
-
-**读数（用户机位 U）**：湿面掩膜 165334 px（17.94%），viewZ p10/p50/p67/p90 = 9.4/11.7/13.6/19.9 m，
-**79.5% ≤16 m**；粗糙度门均值 0.875、关死 0.71% ⟹ 选择器不是瓶颈。E30/E60/E100/E200 静态：
-near 全 0；mid dcr −0.3/−0.4/−0.4%；far dcr −1.3/−1.9/−2.3%、块 std −0.8/−1.2/−1.4%。
-yaw（Um，帧对 256/257）：wet_mid E30 4.843 → E100 4.746（**−2.0%**）、far −2.4%；near 逐位同。
-16–30 m 只占 17.5%，所以端点只买到零点几个百分点；40–60 m 权重从 0 抬到 0.12（更远取景有用）。
-
-**W50 追加**（`wet_far_weight=0.5` + `wet_far_end=100`，同帧对）：用户机位 mid 的 yaw
-4.843→4.421（**−8.7%**，`>8` 闪点 13.27%→11.12%，−16.2%）、far −4.9%；代价 = mid dcr
-−2.2%（石板浮雕变平）、far dcr −4.2%，干面变化格 128→226、植被 16→38（权重 0.5）。旧机位 W
-的 mid dcr −17.2%、`#>1` 54→17（基线权重本来低，抬 0.5 是 2–5×）。8–12 m 已在地板上的格子
-时域 +0.2%（抬系数压不动）。⟹ **0.5 只当试验档**，不翻默认；近处收益为 0 说明这枚键的作用是
-「把没治理的格子拉进来」，不是「让已治理的更狠」。
-
-**锚**：出厂 `d540764a96b384c2`、门关 `93be0118c4c7dadf` 命中；E30（显式 30 + far 0.25）与 P4c A25
-在 W/SP 的 11 枚 raw + 交付 PNG 逐位同；`just gates` 五步、test 1294/522817、test-gpu 80/40060
-全绿；5 条变异即红即绿。
-
-**量具**：`frame_yaw` 从绝对帧 0 累加，配置注入时第 64 帧已转 12.8° ⟹ yaw 表必须按 −f·N 预补偿
-（`p4d/tools/yaw_pose.py`；否则 ROI 不在标定路面，第 1 版数据已作废）。交付面静止相邻帧
-（256/257）mean|Δ| 0.741 LSB、max 47，但同档重采逐位同 ⟹ 这是帧间本底、不是进程噪声；yaw
-表的零锚必须用同帧对静止值。→ 债-199 追加。
-
-**结论/下一刀**：`wet_far_end` 是更远取景的范围键，默认 30 不动；用户 U 的中景颗粒主因是平台
-权重 0.25（8–16 m 早已在平台上），0.5 买到 −8.7% yaw 但付出中景纹理；下一步动核
-（`wet_spec_step`/抽头数）或时域，不是继续抬端点。读数 → `/home/robin/program/p4/p4d/读数摘要.md`。
-
-### 8.13 P5a pre-pass（2026-11-19，负；读数 → `/home/robin/program/p4/p4d/prepass/`）
-
-**问的是**：在 temporal 之前加一次空间复用（公开 NRD 的 pre-pass 位置），能否压红框干石/灌木的颗粒。
-
-**形态**：pack 内半分辨率 gather（depth/normal/roughness/hitDist 权重），两枚热载半径
-（diffuse/spec），默认 0；不新增 pass/附件；净室按公开 README 的行为。
-
-**读数**：`rtgi_denoise_radiance` 干石 −7.53% / 植被 −14.78% / 墙 −11.74% / 木 −10.05%；
-时域后 `rtgi_diffuse` −3.59/−11.36/−7.68/−7.84；**交付 `rtgi_diffuse_full` +0.34/+0.30/
-+0.19/+0.14**。判据① 0/4；反向未破线，湿带偏航 +2.69%（R2）接近 3% 界。
-
-**结论**：pre-pass 降输入熵有效，但交付面 0；与 full-res 信号实验（信号层 −9–31%、交付
-±1.3%）同形 ⟹ 交付颗粒住在**全分辨率几步**（upsample 核/remod/湿核），不在半分辨率输入。
-代码未保留（diff `p4/p4d/prepass/prepass_impl.diff`）；锚命中；树干净。下一刀 = 全分辨率
-核宽/权重/remod（(a)）。
-
-### 8.14 P5b 全分辨率核/remod 归因（2026-11-19，负；读数 → `/home/robin/program/p4/p4d/fullres_kernel/`）
-
-**问的是**：交付颗粒是否由全分辨率几步（`rtgi_upsample` σ/插值、remod、湿核）产生。
-
-**读数**：US05（σ 收紧）目标/对照 **±2% 内**；US2（σ 放宽）−0.2…−3.0%；**UNN（4 抽头插值
-整个换成最近样本）五个区颗粒全涨：干石 +5.3 / 植被 +5.0 / 墙 +3.2 / 木 +3.5 / 湿 +13.0%**；
-remod 关掉反向区动得比目标区多（墙 −61.6%、木 −79.4% vs 干石 −59.7%、植被 −64.3%），整图
-亮度 ×12.6、判据②大量破线，只作归因。判据 0/4。
-
-**结论**：**全分辨率几步不产生交付颗粒**。插值是唯一在轻微压它的东西，去掉插值颗粒反涨
-⟹ 那层起伏在**交给上采样的半分辨率图里就已经有了**；σ 不是旋钮，remod 无选择性。**修正
-§8.13 的“下一刀 = 全分辨率核”**：全分辨率核/remod 也判死；只剩 **输入侧钳制**（能量
-20–30×、min prob 0.05、RESTIR hitT 过滤）或 **全像素 anti-firefly**（P4b 目前只湿面）
-或结束。`slow_history`（S 档）与空间核（cv_kernel）此前已判死。HEAD `f6d804df` 的 `债-200`
-按本批更正。
-
-### 8.15 P5c 输入钳制 + 全像素 anti-firefly（2026-11-19，负；读数 → `p4/p4d/input_clamp/`、`p4/p4d/firefly_all/`）
-
-- **输入钳制**：`restirGiShade` 的 `weightSum`（公开语义的能量增长倍数，唯一消费点）。**I30（公开上沿）
-  从未开火**：36/36 附件逐位同；本场景 `|incidence·weightSum|` p50=1.002 / p99=1.818 /
-  p99.9=3.684 / max=9.32，放大≈1，离 30 一个数量级。I20（下沿）开火，交付只 **−0.3…−2.0%**、
-  亮度 −0.4…−0.8%，判据 10% 差一个数量级。`hitT` 的 lobe 概率过滤/in-lobe 回退/disocclusion
-  忽略本链不存在，只有米制 `hitDist` 当 pack 导引；最小改动清单未做（按“接线太深就停”）。
-- **全像素 anti-firefly**：AF0/AF1 同构建只差一常量，前两档逐位同；交付干石 **+1.4%**、植被
-  +0.1%、墙/木 0。**湿带 +9.2% 作废**：分支早退把 P4a 的湿面 5×5 截尾均值一起旁路了，那格是
-  “关掉原有滤波”，不是新门。闭式否证 AF2：diffuse 5×5 median ratio p50=1.00/p99=1.07/
-  max 1.9–2.4、`ratio≥3`=0；spec `ratio≥3` 0.06–0.40%、过“背景可信”只剩 11.3/23.1% ⟹ 门
-  真能动的面积 **≤0.09%**，动 0.09% 压不动 32×32 块 std。⟹ **交付颗粒是满场噪声地板，不是
-  孤立尖峰；firefly/outlier 这一族按定义无效。**
-- 判据 0/4；连同前四批 = **五条独立干预在交付面全平**。剩余 = 半分辨率去噪尾自身的输出方差
-  （`slow_history`、`cv_kernel` 各判过一次），或收口/外部 NRD。
-- **灰蒙不是本批**：C0/I20/AF1/I+AF 四档同视图同帧 p1/p50/p99/Mich/低频/被摊平全同
-  （`tab_43/44`）；窗口模式 HDR surface（`R16G16B16A16_SFLOAT+eExtendedSrgbLinearEXT`）与
-  `/shot` 的 SDR surface（`B8G8R8A8_SRGB+eSrgbNonlinear`）分叉、HDR 侧无输出变换 → 债-201。
-  `configs/diagnostics.lua no_hdr=false → true` 可强制 SDR。
-
-## 9. 当前状态（2026-11-18，压缩上下文入口）
-
-### 9.1 提交链（自世界单位起）
-
-- `af3ca908` 世界单位归一到米（`unitScale 1.0` / `hitdist 1.0` / 相机 ×100 / GI 网格 ±116.26；
-  tMin 10 cm、近平面 0.043R；债-197 在 A/B 竖直面 GI 上仍开着）。
-- `dc8d9bb2` 量具四洞（motion 每行全档位、NRD 臂采集不再 404、`rtgi_hitdist`/`rtgi_fixed2` 读回、
-  `--motion truck`）。
-- `6b2fb2b1` P2a 第 2 步（两路 split/demod 接进自研尾；门 `rtgi.denoise_split_tail` 默认关）。
-- `d20e1150` P2b（逐路方差 + spec 跨帧历史；P2a 的白方块火点根治）。
-- **`d1a1f2d1` P3（2026-11-18）** 真 mvZ + 历史置信度 + 置信度驱动的慢历史帽：两枚配置键
-  `confidence_extra` / `confidence_extra_spec` 默认 **0**；矩阵结论是**不开**（见 §4 P3）。
-
-### 9.2 用户现场（2026-11-18，`denoise_split_tail = true`）
-
-观感：**清晰度不错、模糊消失、没闪烁、没斑块、噪点有点多**。与读数逐条对上：
-
-| 观感 | 读数 |
-|---|---|
-| 清晰/不糊 | W 湿面 near dcr 0.1069（N0 0.0699、P2a 0.2724、NRD 0.1327）；湿面 mid mean/p50 1.28（P2a 2.78） |
-| 没斑块 | 8px 印子 ρ8 **−0.008**（N0 +0.217）；SP ρ8 +0.110（N0 +0.207、NRD +0.113）；truck 下同样 ≈0 |
-| 没闪烁 | 四腿时域自抖动比 P2a 降 **8.3–40×**，回到 N0 量级；lag÷自身地板 1.06–1.19 |
-| 噪点略多 | 火点 W near **12/2 = N0 同值**（P2a 220/15）；`block32_std` 0.0321（N0 0.0296、NRD 0.0286）；W 锚格 **5.727 = N0 5.712**（P2a 1242 白方块已除） |
-
-噪点的来源分两半：① 清晰度回来的必然代价（N0 看起来“干净”有一部分是 8px 方核抹平）；
-② spec 的 confidence/alpha 差距（NRD 同格 0.087 vs 我们 5.7）——后者是 P3。
-
-### 9.3 P3 之后的状态（2026-11-18）
-
-- P3 已提交 `d1a1f2d1`，默认关；矩阵裁决 `confidence_extra=0`（见 §4 P3）。
-- 用户现场仍是**湿面噪点**；P3 矩阵说明时域累积不是主杠杆，主路是 specular 的空间/视角问题。
-- 下一步 = §9.4 的驱动量选择器；「spec 空间滤波」只是其中一块策略，不是独立的全图方案。
-
-### 9.4 P4 定案：驱动量选择器（2026-11-18 用户拍板）
-
-- **不做「材质 × 子图」的笛卡尔积。** `denoise_shape` 产生 5 个正交驱动量
-  （`specularFraction` / `spatialNeed` / `temporalTrust` / `outlierRisk` / `detailNeed`），
-  选择器映射成每像素/每 tile 的策略参数；只有拓扑不同的能力组（全分辨率 remod / 额外一轮）
-  才动态插入。全文 → §5.5。
-- **为什么**：P3 的 `confidence` 单驱动量当全局门失败；湿面专属子图会组合爆炸；imgqa 的材质
-  mask 只做评测真值，运行时只用契约量。
-- **第一步（不改渲染）= 驱动量预飞行**：`gbuffer_metalrough` / `rtgi_diffuse_spec` /
-  `rtgi_denoise_guides0.z` / `rtgi_denoise_len` 进读回；W/SP 静态；在 `pavement_wet` / `pavement_dry` /
-  `wall_mineral` / `metal` / `foliage` 上出分布 + precision/recall/IoU。
-- **通过判据（预飞行前先写下来，别调到过）**：湿面召回 ≥ 0.9、非湿面误报 ≤ 0.05；先看分布再定
-  阈值。驱动量圈不住就补 `specularFraction`（resolve 的 specular 占比）或 `detailNeed`，不是
-  硬上子图。
-- **验收**：非目标 mask 不变差是硬反向判据；消融按驱动量做，不按材质做；运行时禁止读材质名。
-
-### 9.5 P4d 之后（2026-11-19，用户机位 U）
-
-- 用户机位 U（`position=(55.921,5.857,33.895)`、`target=(8.343,-8.730,15.566)`、fov 45°）的
-  中景颗粒：静止相邻帧（64/65）逐位同，yaw 才有散点；关 RTGI 白点消失 ⟹ GI spec 的时域不稳。
-- 湿面距离 p50 11.7 m、79.5% ≤16 m；`wet_far_end` 只覆盖 16–30 m 的 17.5%，E100 静态 −0.4% /
-  yaw −2.0% ⟹ 端点不是出口。`wet_far_weight=0.5` 买到 yaw mid −8.7%（`>8` −16.2%），代价
-  mid dcr −2.2% + 干面/植被 1.8×；0.5 只当试验档，未翻默认。
-- 下一刀 = 核（`wet_spec_step`/抽头数）或时域；`wet_far_end` 作为远处取景的范围键保留，默认 30。
-
-### 9.6 P5a/P5b 之后（2026-11-19）
-
-- pre-pass：输入熵 −7.5…−14.8%、时域后 −3.6…−11.4%、交付面 0；full-res 核/remod：σ ±2–3%、
-  UNN 五区反涨 +3.2…+13.0%、remod 无选择性 ⟹ **交付颗粒在交给上采样的半分辨率图里**。
-- 下一刀：输入侧钳制（能量 20–30× / min prob 0.05 / RESTIR hitT 过滤）或全像素 anti-firefly
-  （P4b 只湿面），或结束；`slow_history`（S 档）与空间核（cv_kernel）已判死。
+> P3 矩阵裁决、用户现场、P4d/P5a–P5c 的逐批状态已删；读数在 `git:docs/denoise_shape_plan.md`，
+> 原文在 git。下面只留两条仍可被引用的结论：单镜面估计器（§9.7）与 OIDN 可行性（§9.8）。
 
 ### 9.7 干面灰蒙：一个光瓣一个估计器（2026-11-20，用户拍板"先修干面灰蒙"；读数 → `/home/robin/program/noisefix/grey/`）
 
@@ -782,7 +329,7 @@ wet_near **−82.7%**（`>8` 占比 −23.4% / −28.4% / −96.1%）——去�
 | HIP | ⚠️ 内核表含 **gfx1151**（本机 GPU），但需 **ROCm ≥ 6.4.2**；**Linux + HIP 不支持外部 semaphore 导入**（2.5.0 changelog；仅 CUDA Linux / HIP Windows 有）⟹ 与 Vulkan 只能 dmabuf/FD 手工同步 | 整条 ROCm 用户态 + 每架构 kernel + 跨 API 同步 R&D |
 
 **代价要点**（详见 2026-11-20 会话记录，落盘 `/home/robin/program/noisefix/`）：
-- 现有自研空间尾全 GPU：à-trous 三轮 0.154 ms + upsample 0.038 ms（加 wet/pack/unpack < 0.3 ms，`docs/还债实测数据.md`）。OIDN CPU = 读回 0.5–1.5 ms + 推理（未测）+ 上传 + **同步点**（同步做 = 每帧等一次 GPU 排空，`cull_replay=gpu_sync` 已被这条判死；异步 = 给 GI 加一帧延迟）。**性能差 10–50× 量级，且质量未知**。
+- 现有自研空间尾全 GPU：à-trous 三轮 0.154 ms + upsample 0.038 ms（加 wet/pack/unpack < 0.3 ms，`git:docs/还债实测数据.md`）。OIDN CPU = 读回 0.5–1.5 ms + 推理（未测）+ 上传 + **同步点**（同步做 = 每帧等一次 GPU 排空，`cull_replay=gpu_sync` 已被这条判死；异步 = 给 GI 加一帧延迟）。**性能差 10–50× 量级，且质量未知**。
 - OIDN **纯空间、不保证时域稳定** ⟹ ReSTIR temporal 不能省；输入需重建出射 radiance + clean albedo/normal/depth，解调/重调制桥接与湿面/火点能力要么重建要么失去。
 - RT 模型按"独立采样 path-tracing beauty"训练，本链输入是时空复用后的相关样本且只有 GI ⟹ 收益未知。
 - 自写 Vulkan compute 推理后端 = 权重资产管线 + 通用卷积内核 + 与官方实现的 golden 对拍 + 模型版本绑定，**几周起步**，且同时维护模型与内核，与"少养一套尾"的初衷相反。

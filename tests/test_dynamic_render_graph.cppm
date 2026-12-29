@@ -433,7 +433,7 @@ TEST_CASE("撤回还原的是**申报值**而不是任何常量：原值 store �
 	// 🔴 这条是变异「撤回还原成常量 dontCare」唯一的杀手，来历要写清：生产**发不出**这种补丁
 	// （装饰器只在前写者不是 store 时发补丁 ⟹ 原值恒为 dontCare），于是"还原成常量 dontCare"
 	// 在生产可达的每一档上都**恰好也对** = 那条变异在生产形态下不可杀（等价变异，负知识见
-	// docs/compute_调研.md §7.20）。但 API 契约写的是"还原成申报单上的 originalStoreOp"，
+	// git:docs/compute_调研.md §7.20）。但 API 契约写的是"还原成申报单上的 originalStoreOp"，
 	// 所以这里手搓一张生产不发得出、图却编译得过的补丁：geometry 的 depth 从 store 改成
 	// dontCare，且**没人再读它**（highlight 不输出 depth）⟹ checkPriorWriteStore 不触发。
 	DynamicRenderGraph graph{highlightHost(RgStoreOp::store)};

@@ -62,7 +62,7 @@ export struct HeapSamplerSlot { uint32_t slot; };
  * `kdx/generated/compute_bindings_generated.cppm`（compute-access 管线的第二份产物，
  * 与 compute_access.json 同源同次生成）。引擎运行期拿不到「名字→号」映射（SPV 不持有名字），
  * 所以这张表**只能**在构建期生成，运行期只是一次查表；不引入 SPIRV-Reflect / slang 运行期
- * 查询是定案（判据 → docs/compute_调研.md §7.12）。
+ * 查询是定案（判据 → git:docs/compute_调研.md §7.12）。
  *
  * @param shader      shader 文件名（basename，如 "izb_create.comp.slang"，见 computeShaderKey）
  * @param bindingName shader 里的 binding 变量名（如 "head"）

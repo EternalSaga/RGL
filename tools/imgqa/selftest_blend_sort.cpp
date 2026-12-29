@@ -213,7 +213,7 @@ void checkBlendDisplayChain(Checker& c)
         isBytes(over, 162, 73, 141),
         std::to_string(over[0]) + "," + std::to_string(over[1]) + "," + std::to_string(over[2]));
     // 变异那一侧的金标准：反序线性 → (142,115,142) = 把排序比较子 `>` 改成 `<` 后的**实机**
-    // 读数（docs/透明混合管线_plan.md §5 刀3）。它把"工具的转录"与"实机的变异读数"钉在一起。
+    // 读数（git:docs/透明混合管线_plan.md §5 刀3）。它把"工具的转录"与"实机的变异读数"钉在一起。
     c.chk("blend-sort 显示链：反序线性 (0.375,0.25,0.375) → (142,115,142) = 变异实测值",
         isBytes(toBytes(Vec3{0.375, 0.25, 0.375}, kBlendExposure), 142, 115, 142));
     // 反向用例：这四组字节必须**互不相同**，否则"命中闭式"分不出量的是哪个区。

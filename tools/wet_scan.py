@@ -133,7 +133,7 @@ def main() -> int:
         if args.twice and len(readings) == 2:
             d0, d1 = int(readings[0]["diff"]), int(readings[1]["diff"])
             print(f"\n复现性：两次差分 {d0} vs {d1}，差 |Δ| = {abs(d0 - d1)} px"
-                  f"（对照 SSR-on run-to-run 漂移量级 ~600 px → docs/phase15_plan.md §3.3 子步 C）")
+                  f"（对照 SSR-on run-to-run 漂移量级 ~600 px → git:docs/phase15_plan.md §3.3 子步 C）")
         return 0
 
     # ── 全表 ──

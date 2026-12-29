@@ -992,7 +992,7 @@ export struct SceneEnv {
 	float exposure = 1.0f;
 	// Phase 11 批 11.4：AO 施加强度（scene.lua ao.strength；搭本 ctx 同路上传
 	// scene data @60，light/transparent 的 lerp(1, ao, strength) 消费；0 = 逐位旁路）。
-	// AO 只有 RTAO 一条通道（乘 GI 间接漫反射），旧 `ao.mode` 双通道选路已删。
+	// AO 是单生产者槽（`ao_producer` 选 ray/gtao，乘 GI 间接漫反射）；旧 `ao.mode` 双通道选路已删。
 	float aoStrength = 0.0f;
 	// 🔴 **debug-only**（configs/runtime.lua `rtgi.direct_gt`，**默认 false** = 出厂 bake 逐位不变）：
 	// true ⟹ light.frag 的 GI 项改采 `/gt-direct` 的屏幕空间逐像素直接辐照度（binding 47），

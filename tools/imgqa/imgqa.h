@@ -204,7 +204,7 @@ struct ProfileOpts {
     /// `headless_size` ← `size`（截图尺寸 = 交换链 extent，只能靠重启换档），以及把 profile
     /// 铺成 RPC 形态（`diagnostics.rpc` / `rpc_port`，见 `ensureRpcProfileForm`）。
     ///
-    /// 🔴 **出图名与帧号不在本门里**（截图通路收敛，docs/截图通路收敛_plan.md 刀 2）：它们曾是
+    /// 🔴 **出图名与帧号不在本门里**（截图通路收敛，git:docs/截图通路收敛_plan.md 刀 2）：它们曾是
     /// 配置键（出图名与 `delay_frames`），现在是 `POST /shot` 的**请求字段**——写进 lua 就是
     /// 「配置里写了、没人读」的空开关。调用侧把它们交给 `runEngineOnce` 的 `ShotOnce`。
     ///
@@ -805,7 +805,7 @@ void prepareLinear(Frame& f);
     const std::string& tag);
 
 /**
- * 一次性采集的**请求字段**（截图通路收敛，docs/截图通路收敛_plan.md 刀 2）。
+ * 一次性采集的**请求字段**（截图通路收敛，git:docs/截图通路收敛_plan.md 刀 2）。
  *
  * 这三样从前住在 runtime.lua 的截图段里（出图名 / 尺寸 / 帧号），现在出图名与帧号是
  * `POST /shot` 的请求字段、尺寸是创建期量（`headless_size`，由 `applyShotGate` 写）。

@@ -68,15 +68,15 @@ return {
     -- 4K 黑屏 UAF 复验（2026-08-28）：真实 4K 纹理（非合成 TEXTURE_FORCE_SIZE）+ 目标 <2048（llm 1280x720）
     -- = §十 4K 黑屏的精确配置；master（TexturePool 生命周期已修）上复跑，黑 = 独立内核问题，正常 = §十 定性改写为 UAF
     -- model = "models/transparent.glb",  -- Phase 5 透明排序测试（无纹理，4 primitive：2 OPAQUE + 2 BLEND α=0.25）
-    -- ── 管线规格 / 两族风格表 / pattern 兜底：已收敛到同目录 material_wiring.lua ──────
-    -- 材质接线收敛刀 2（docs/材质接线收敛_plan.md）：pipelines / deferred_styles /
-    -- transparent_styles / material_styles 四段不再写在这里，唯一真相源 =
-    -- `configs/material_wiring.lua`（loadSceneConfig 装载期覆盖，值逐字等于原四段 ⟹ 逐位不变）。
-    -- 工厂档旁边有那份接线档；qa 合成档没有，照旧回落 defaultSceneConfig() 的 C++ 默认集。
-    -- 风格键语义未变：unlit 2026-10-18 起必须在榜（KHR_materials_unlit 回落 deferred_geometry
-    -- = 被静默当 PBR 打光的 D1 破口）；blend 永不查 deferred_styles（5-MRT 画进单附件 pass
-    -- = VVL 才炸）；pbr 不上榜 = 两族回落值本身。这些逻辑住在 resolvePipelineSpecName，不在数据档。
-    -- 材质风格第一来源 = 资产 sidecar 精确名登记（债-161 批 B，bistro 22 条），pattern 兜底出厂为空。
+    -- ── 管线规格 / 两族模式表：已收敛到 scene.lua 同目录的 material_wiring.lua ──────────
+    -- 材质接线（docs/材质接线收敛_plan.md）：pipelines / deferred_styles / transparent_styles
+    -- 三段不再写在这里，唯一真相源 = `configs/material_wiring.lua`（loadSceneConfig 装载期
+    -- **整段替换**，不是合并）。本文件旁边有那份接线档；qa 里只有 bistro_out / bistro_inner
+    -- 带同目录接线档，其余回落 defaultSceneConfig() 的 3 条默认。
+    -- 路由逻辑住在 resolvePipelineSpecName：blend / transmission 图元永不查 deferred 表
+    -- （5-MRT 条目画进单附件 pass = VVL 才炸）；OpaquePbr 不上榜 = 两族回落值本身。
+    -- 材质 `style` 只是显示标签（人/GUI），不参与任何渲染判断；渲染模式来自资产 sidecar 的
+    -- 数值 `render_mode`（缺省按 unlit / transmission 事实回落，见 kdx/base/render_mode.cppm）。
 
     -- ── 场景默认（环境 / 主光 / 曝光 / AO 强度）已下沉到资产 sidecar ──────────────────
     -- 现值与逐条 look-dev 注释在 `assets/bistro_exterior.kdx.lua` 的 `scene` 段（装载期解析、
@@ -136,10 +136,11 @@ return {
     spin_frame_angle = 0.0,
     spin_axis = { 0.5, 1.0, 0.0 },
 
-    -- exposure（tonemap 曝光，ACES 前线性倍率）与 ao.strength（RTAO 施加强度）的**值**现在
-    -- 随场景默认走 sidecar（本文件写了才压过它）。AO 恒为 RTAO，施加点 = GI 间接漫反射
-    -- （light 与透明段同口径），没有 `ao.mode` 选路（SSAO 通道已退役）；`ao.strength = 0`
-    -- 是唯一关法。半径/采样数/增益等**形状**参数在 rtao.frag.slang 内，不走配置。
+    -- exposure（tonemap 曝光，ACES 前线性倍率）与 ao.strength（AO 施加强度）的**值**现在
+    -- 随场景默认走 sidecar（本文件写了才压过它）。AO 单生产者槽（默认 RTAO，可切 GTAO），
+    -- 施加点 = GI 间接漫反射（light 与透明段同口径），没有 `ao.mode` 选路（SSAO 通道已退役）；
+    -- `ao.strength = 0` 是唯一关法。半径/采样数/增益等**形状**参数在
+    -- rtao.frag.slang / gtao_trace.comp.slang 内，不走配置。
 
     -- 批 12.6 TAA 时域抗锯齿的**调参**块。批 14.6：**开关不在本文件**——「TAA 在不在图里」
     -- 是图形态问题，收进 runtime.lua 的 `aa` 三态（选 "taa" = decorateTaaPass 进图，比

@@ -8,7 +8,7 @@ module;
  * §P3a1）。本文件钉的契约只有一条：
  * **再加一个值时，代码里每一个按 kind 分派的位置都必须变成编译错误**，而不是静默
  * 继承某一档的语义。最坏的一种静默是 `aspectOf` 的三元式回落（未知 kind → eColor
- * = 往错的方向走到底，docs/compute_调研.md §7.10 点名条目），本刀把它和同类的
+ * = 往错的方向走到底，git:docs/compute_调研.md §7.10 点名条目），本刀把它和同类的
  * `isRtBackedKind` / `isDepthKind` / `frameStartDiscards` 一起改成穷尽 switch，
  * 并把四个 `validateAttachment*` 的 kind 名兜底三元式换成 `kindName`。
  *

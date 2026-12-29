@@ -51,7 +51,7 @@ kdx_shader_specialize(procedural_geometry.frag PROC_WATER_FRAG_SPV WaterPattern 
 kdx_shader_specialize(procedural_geometry.frag PROC_WATERWEED_FRAG_SPV WaterweedPattern proc_waterweed.frag model material scene normalmap scene_tables material_class procedural_patterns procedural_noise)
 # 材质类别收敛刀 B：deferred 类别 wrapper 已删——类别走逐物体 od.materialClass（运行时），
 # 本文件一份覆盖四类别（旧 Phase 8 批次 F 的 #define wrapper 形态作废）。
-# 透明混合管线刀1（docs/透明混合管线_plan.md §1-3）：BLEND 图元的前向着色 frag + 类别 wrapper
+# 透明混合管线刀1（git:docs/透明混合管线_plan.md §1-3）：BLEND 图元的前向着色 frag + 类别 wrapper
 #（刀 C 将把 veg/lamp 两份也收掉，unlit 因偏导早退保守单列）。
 # 🔴 与 deferred_geometry 那一族的根本差别 = 本族**只写一张色附件**（透明 pass 挂 scene_hdr），
 # 而 blend 图元只可能落在透明段 ⟹ 规格路由里 blend 分支必须排在 material_rules 之前
@@ -66,7 +66,7 @@ kdx_shader_specialize(procedural_geometry.frag PROC_WATERWEED_FRAG_SPV Waterweed
 kdx_shader_specialize(transparent.frag TRANSPARENT_FRAG_SPV TransparentLit transparent.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class transmission material_lobes material_transport specular_field scene_radiance_field point_light_model static_point_shadow)
 kdx_shader_specialize(transparent.frag TRANSPARENT_UNLIT_FRAG_SPV TransparentUnlit transparent_unlit.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class transmission material_lobes material_transport specular_field scene_radiance_field point_light_model static_point_shadow)
 # Phase 7 D1：light pass（全屏大三角 mesh + 采样 G-buffer 的 deferred 光照 frag）。
-# DEP 里的 pbr = 共享着色核（2026-10-18 透明混合管线刀0 抽出，docs/透明混合管线_plan.md §1-2）：
+# DEP 里的 pbr = 共享着色核（2026-10-18 透明混合管线刀0 抽出，git:docs/透明混合管线_plan.md §1-2）：
 # 改 pbr.slang 必须触发 light.frag **全部六个变体**重编译（漏一个 = 该变体吃陈旧 SPV，
 # 而门关/门开各档分别红，是最难归因的一类静默错图）；lights 仍留在 DEP 是 R1 的**传递闭包**
 # 要求（light.frag → pbr → lights），不是本文件直接 import。rtgi = GI 取样面（2026-11-02 自
@@ -892,7 +892,7 @@ set(KDX_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_rtgi.cppm"  # T1/T2（:plans_rtgi）：trace plan 的编排与拒绝面（形状住 :plans_rtgi_attach/_passes/_denoise）。缝 = 职责边界：本分区只做门读取、拒绝面与 op 编排，与 :plans 的「按契约直接写死某几枚特性形状」失效形态不同轴。T2（2026-12-09）删掉 diffPlans 桥与旧装饰器后只剩显式 plan
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_rtgi_attach.cppm"  # T1（:plans_rtgi_attach）：trace 附件申报的显式 op 版（旧 :decorate_rtgi_attach 已随 T2 删除）。缝 = 职责边界：本分区只发 appendAttachment（规格/顺序/history 档），一条 pass 都不发；失效形态 = checkSpec 项数对账 / VVL usage / 白分配 never-used 警告，与 pass 接线的「读前置拒 / 采错图」不同轴。与旧形状源逐字同表（旧文件已删，T2）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_rtgi_passes.cppm"  # T1（:plans_rtgi_passes）：trace 的 pass 接线显式 op 版（生产段 4 条、à-trous 3 条、upsample、消费者边、restir 7 条 commit、depth 借用 / AS 读边）。缝 = 职责边界：只回答「哪条 pass 插在哪、读谁写谁」，附件规格在 :plans_rtgi_attach；旧代码两处下标算术由「按发射序锚 light」取代
-    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_rtgi_denoise.cppm"  # T1（:plans_rtgi_denoise）：自研去噪尾的显式 op 版（pack/temporal/unpack 描述、附件行表、5 条 commit、splitTailArm 单折点）。缝 = 职责边界（门）：本分区一切只在 rtgi.denoise_shape 开时被消费，门关一个函数都不调用；内部标识符已随 R 系列统一为 denoise（见 docs/denoiser_rename_plan.md）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_rtgi_denoise.cppm"  # T1（:plans_rtgi_denoise）：自研去噪尾的显式 op 版（pack/temporal/unpack 描述、附件行表、5 条 commit、splitTailArm 单折点）。缝 = 职责边界（门）：本分区一切只在 rtgi.denoise_shape 开时被消费，门关一个函数都不调用；内部标识符已随 R 系列统一为 denoise（见 git:docs/denoiser_rename_plan.md）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_picking.cppm"  # S1b 诊断 picking（:plans_picking）：显式 ops，与旧 decoratePickingPass 逐字段等价。缝 = 生命周期阶段：S3c 后唯一在 main 原位 adopt 的特性（highlight 的 priorDepthWriter 依赖 picking 成为 depth 写者），失效形态与链上简单特性不同轴；触发点 = :plans 432/500 代码行贴线，按职责拆不压行数
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_highlight.cppm"  # T9a 诊断 highlight（:plans_highlight）：显式 insertPassBefore + 带申报原值的 patchStoreOp（T9c 起是唯一 plan，旧可逆配方已删）。缝 = 职责边界 + 失效形态：与 :plans_picking 同属诊断，但 picking 缺 depth 锚点，highlight 缺成片消费者/前驱 depth 写者、且是通用 ops 里唯一要保留原值（撤回还原）的 plan；塞进同一分区会让「诊断」那一档混住两条数据流
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_meshlet.cppm"  # S4b-3b（:plans_meshlet）：图首 buffer-only bodyOwned compute pass 的两张 buffer 附件 + 前插 op。缝 = 生命周期阶段 + 失效形态：图形 pass 错 = 合成顺序/布局错，本计划错 = 剔除 dispatch 不在一切消费者之前 / buffer 名与注册表分家；且 items 是启动期 off-graph 产物，producer-only 标记与 IZB 同形，理由写在文件头

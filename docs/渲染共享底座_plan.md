@@ -277,7 +277,7 @@ VVL errors=0；`just regress` 相关锚不漂或重锚有记录；门禁 `just b
 
 ## 7. 非目标与边界
 
-- 不为内部子系统设计 C API/稳定 ABI；`CellMap`/`shader_playground` 等仍与核心一起编译（见 `docs/子系统化_shader_playground_设计.md`）。
+- 不为内部子系统设计 C API/稳定 ABI；`CellMap`/`shader_playground` 等仍与核心一起编译（来由 → `docs/编辑器运行时边界与API.md` §1.2）。
 - 不复活 SSAO/RT-off 退化链、不新增全局 tier 枚举或不透明配置双源。
 - 不把 SSGI/GTAO 的专属算法提前塞进共享底座；本计划只为它们提供场/缓存/重投影/材质/图属 RT 基础。
 - 不把水面、透明、点光阴影等语义不同的消费者硬套进单一材质路径假装支持。
@@ -374,4 +374,3 @@ VVL errors=0；`just regress` 相关锚不漂或重锚有记录；门禁 `just b
   `kdx/gfx/evssm_shadow_impl.cppm`、`kdx/frame/evssm_moments_body.cppm`、`kdx/frame/point_evssm_bodies.cppm`、
   `kdx/frame/point_evssm_shadow.cppm`、`kdx/frame/point_evssm_shadow_impl.cppm`、`kdx/gfx/render_target_cache.cppm`
 - 判据/基线：`docs/rtao_plan.md`、`docs/rtgi_plan.md`、`docs/画面基线.md`、`docs/技术概念.md`
-- 相关设计：`docs/子系统化_shader_playground_设计.md`

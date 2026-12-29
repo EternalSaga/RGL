@@ -80,4 +80,4 @@ float4 main<V : ITransparentShading>(...) : SV_Target { V v; return v.shade(surf
 - 产物面：`tests/test_shader_variants.cppm`。
 
 分界判据与豁免表住 `docs/shader_style_check_plan.md`；条数与基线数字的唯一真相源是那两个 JSON
-与脚本本身。本刀读数 → `docs/材质接线收敛_plan.md`。
+与脚本本身。类别语义与"为什么只有 unlit 留特化"→ `docs/材质接线收敛_plan.md` §3/§5。

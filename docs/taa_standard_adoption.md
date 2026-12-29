@@ -7,7 +7,7 @@
 > ① `rtgi_denoise_pack` 读 velocity 但图里没有输入边，且 pack 排在 velocity pass **之前**（读到
 > 上一帧的 MV）；② `payloadMotion` 被 `taa.historyValid` 门掉，`aa=off` 时场景自旋在速度场里
 > 整段丢失；③ NRD 历史只在首帧 / resize reset，没接相机跳切。三条的判据与读数记录 →
-> `docs/denoise_shape_plan.md` §2.5。TAA 自己的速度场消费（§5 第 4 条）仍未做，理由见那里。
+> `git:docs/denoise_shape_plan.md` §2.5。TAA 自己的速度场消费（§5 第 4 条）仍未做，理由见那里。
 >
 > 🔴 **战略背景（先读，避免把本文读成交付路径）**：`aa` 是三态互斥键，出厂 `"off"`；Phase 14
 > 起时域质量的交付路径是 **FSR3 upscaler**（`docs/phase14_plan.md`），TAA 是**不依赖 vendor

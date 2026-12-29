@@ -1,4 +1,4 @@
-// rtao.frag.slang —— **光线追踪 AO**（AO 的唯一通道，「砍旧退化链」后旧 SSAO 已删）：
+// rtao.frag.slang —— **光线追踪 AO**（AO 单生产者槽的默认档 `ray`；旧 SSAO 已删，GTAO 是另一档）：
 // 写 R8 可见度附件（附件名仍是 `ao`），施加点 = **GI 间接漫反射**。
 //
 // ## 为什么是「另一条通道」而不是「`ao` pass 的第二个 frag 变体」

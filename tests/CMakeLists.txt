@@ -55,7 +55,7 @@ find_package(nlohmann_json CONFIG REQUIRED)  # test_burst_protocol 的入参类�
 # LazyCallGraph::visitReferences (using modules)），其修复 PR #186752 于 2026-03-16
 # 合入主干。本机旧的 binpkg build 2 不含（实测：上游最小复现 20/20 必崩）；
 # 2026-11-12 安装 binhost 的 build 3（user patch）后已 20/20 通过、全量测试 TU 两轮
-# 0 重试（读数 → docs/还债实测数据.md §6）。本 launcher 因此保留给**未打补丁的机器**；
+# 0 重试（读数 → git:docs/还债实测数据.md §6）。本 launcher 因此保留给**未打补丁的机器**；
 # build 3 上它空转。删不删是跨机策略，不是本机构建需要。
 #
 # 为什么这条缝在这里、为什么形态是"按崩溃签名重试"而不是别的：

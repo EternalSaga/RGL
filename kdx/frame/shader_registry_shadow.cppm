@@ -172,7 +172,7 @@ namespace Knodax {
 			if (auto* logger = KDXLogger::getInstance())
 				logger->info(
 					"pipeline entry: shadow_meshlet_mdi 用 **直派模拟变体**（gfx1151 workaround，"
-					"上游 Mesa#16670，判据 → docs/债140_跨驱动与上游取证.md §26/§27），task SPV = {}",
+					"上游 Mesa#16670，判据 → git:docs/债140_跨驱动与上游取证.md §26/§27），task SPV = {}",
 					spec->taskSpv);
 		}
 		if (selfcheck) {

@@ -182,7 +182,7 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
 - 图：`build/kdx/screenshots/proc_scene_gt.png`、`gt_sky_fraction.png`、`gt_ibl_raw.png`、
   `gt_ibl_residual.png`、`gt_ibl_ao.png`。
 - 🔴 **GI + SSAO 组合与 SSAO 施加点 A/B 的复现命令已失效**（`rtgi.enabled` / `ao.mode` /
-  `ao.in_lighting` 全退役）：旧读数留在 §2/§3 作历史。现行 AO 只有 RTAO，
+  `ao.in_lighting` 全退役）：旧读数留在 §2/§3 作历史。现行 AO 是单生产者槽（默认 RTAO，可切 GTAO），
   关法 = `--set scene:ao.strength=0`。
 - **AO 附件回读**（已存在的独立通道）：RPC `POST /shot {"attachment":"ao"}` → PNG；
   r8_unorm 原字节直接灌进 RGB（不过 gamma），见 `kdx/frame/capture_sink_impl.cppm` 的 r8 分支。

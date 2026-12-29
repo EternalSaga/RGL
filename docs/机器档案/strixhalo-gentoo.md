@@ -77,6 +77,12 @@
   固定 32 GiB carve-out 口径）。
 - 无 NVIDIA / Intel ICD：`just run-dgpu` / `just run-intel` 在本机必然失败，别照抄 9950x 的命令。
 - `VK_EXT_headless_surface` 在 instance 层可见，headless 截图路径可用；RPC 端口沿用 `8788`。
+- 🔴 **别把 `power_dpm_force_performance_level` 设成 `profile_peak`**：本机实测 2/2 分钟级
+  **整机静默死机**（2026-10 实测：无 fault、无 ring timeout、`softlockup_panic=1` 不触发、
+  journal 直接断，唯一出口 = 断电；对照 = 同机数百轮不开此档零次静默）。它与 Mesh 那条
+  Mesa 修复无关，属 SMU 命令串行化竞态（drm/amd#5171 一类）。同理 `RGP/SQTT` 在本机判死
+  ——捕获离不开 profiling 态，且实测 SQTT 载荷全零。取证 → `git:docs/债140_跨驱动与上游取证.md`
+  §13.6/§13.7。
 
 ## 现读命令
 

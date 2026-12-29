@@ -97,7 +97,7 @@ const RgGraphDesc& deferredRenderGraphDesc() {
 		// Phase 8 ①：light 不再直写 swapchain——渲入 scene_hdr（tonemap 上屏）
 		light.outputs.push_back(writeAtt(std::string{kSceneHdrName}, RgUsage::colorWrite,
 			RgLoadOp::clear, RgStoreOp::store));
-		// 透明混合管线刀1（2026-10-18，docs/透明混合管线_plan.md §1-1）：BLEND 图元的前向叠加段。
+		// 透明混合管线刀1（2026-10-18，git:docs/透明混合管线_plan.md §1-1）：BLEND 图元的前向叠加段。
 		// 三段语义：① 色 = scene_hdr **load + store**（在已打光的不透明成片上按远→近逐层 alpha
 		// 混合；clear 会把整张成片抹掉）；② depth = **load + store 借来只测不写**（写不写由
 		// StateKit 的 transparentState.depthWrite=false 决定，这里的 depthWrite 角色只是

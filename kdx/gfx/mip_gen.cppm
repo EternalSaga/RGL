@@ -44,7 +44,7 @@ namespace Knodax {
 // **那条 assert 是关于 C++ 侧的同义反复**：量的是手抄的 C++ struct，不是 shader ⟹ shader 把两个
 // 同类型字段换序而 C++ 没跟着动时它照样全过，而 C++ 写的字节与 shader 读的字节已经错位，静默。
 // 现在布局由反射派生、生成物自带 sizeof/offsetof assert；"期望值 = 去 shader 逐字段手算"这条独立
-// 判据没有丢，它挪进了 tests/test_compute_push_layout.cppm。判据与红线 → docs/compute_调研.md §7.13。
+// 判据没有丢，它挪进了 tests/test_compute_push_layout.cppm。判据与红线 → git:docs/compute_调研.md §7.13。
 
 /**
  * MipGen：2D 纹理 compute mip 链生成器（Phase 8 ③b，启动期一次性基础设施）。

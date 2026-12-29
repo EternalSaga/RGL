@@ -61,7 +61,7 @@ std::pair<size_t, bool> walkChainAt(const uint32_t* nodeData, uint32_t head, siz
 // 批次 B1b 第二刀把它删了：mask 的**唯一来源**改成 `offgraph_sync` 的 usage 词表，发射点只写
 // 边名 + 句柄（`sync.emit(cmd, edge, buffer)`），帧末按边对账实发次数。
 // ⚠ 别再在这里加回一个本地 barrier helper —— 那等于把"谁都能写 mask 字面量"这件事重新发明，
-// 而对账会立刻看不见它（它不在边表里）。形态与理由 → `docs/compute_调研.md` §7.2 / §7.4。
+// 而对账会立刻看不见它（它不在边表里）。形态与理由 → `git:docs/compute_调研.md` §7.2 / §7.4。
 
 }  // namespace
 

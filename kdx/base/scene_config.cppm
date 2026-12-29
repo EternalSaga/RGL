@@ -244,7 +244,7 @@ export struct SceneConfig {
 	// 数据档里的可读 mode 名只在装载边界一次转成数值枚举（未知值拒启动）。
 	// deferred 族默认空（OpaquePbr 恒回落 deferred_geometry）；透明族默认仅 UnlitEmissive 一格。
 	std::map<RenderMode, std::string> deferredModeMap;  // RenderMode → deferred 规格名（缺省 = deferred_geometry）
-	// 透明混合管线刀1（docs/透明混合管线_plan.md §1-3）：**同一批数值模式**在透明族里的落点。
+	// 透明混合管线刀1（git:docs/透明混合管线_plan.md §1-3）：**同一批数值模式**在透明族里的落点。
 	// 为什么是第二张表而不是给规格名加命名约定（"模式 + _transparent 后缀"之类）：约定 =
 	// 靠字符串猜的第二个真相源，改名/加模式时没有任何东西会替你核对；表是显式的，缺哪一格
 	// 回落哪一格写在 resolvePipelineSpecName 里，一眼看得完。
@@ -420,7 +420,7 @@ export inline constexpr std::string_view kTransparentSpec = "transparent";
  * `deferred_geometry*` 条目画进那张 pass 是"编译得过、VVL 才炸"的形态。把族判据放在
  * 模式查表**之前**（而不是事后校验规格名），这条就不可能被"忘了加一条检查"绕过。
  * 残余（明知不堵）：用户把 `transparent_styles` 显式指向某个 G-buffer 规格 = 自己写的
- * 配置，症状是 VVL 报错（响亮），账挂 docs/透明混合管线_plan.md §4。
+ * 配置，症状是 VVL 报错（响亮），账挂 git:docs/透明混合管线_plan.md §4。
  *
  * @param scene 场景配置（两张按 RenderMode 数值索引的映射表）
  * @param renderMode CPU 装载/资产边界解析好的唯一数值渲染模式

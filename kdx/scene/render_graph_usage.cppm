@@ -194,7 +194,7 @@ export bool isReadUsage(RgUsage u) {
 //    case」出声，写了 default 就永远不缺；三元式 `a || b ? X : Y` 更是把「其余一律 Y」这个
 //    兜底写进了语义里。本枚举每加一个新值（如 buffer 档），这三个谓词是整条链的
 //    源头（aspect 进 barrier / view / 描述符，两个布尔位进校验与 clearValue 选择），
-//    兜底 = 新 kind 静默按 image 档走完全链，而 docs/compute_调研.md §7.10 点名的正是这条。
+//    兜底 = 新 kind 静默按 image 档走完全链，而 git:docs/compute_调研.md §7.10 点名的正是这条。
 //    穷尽 switch 把失效方向换成「编译不过」：加值的人必须在这里逐个回答它是什么面、
 //    是不是图属 RT、走不走深度面——答不出来就说明机制还没想清楚，这正是需要的刹车。
 

@@ -45,7 +45,8 @@ float3 decodeTangentNormal(float4 texel, float ySign)
 /**
  * 标准 TBN：把切线空间法线变换到世界空间（对齐 Filament prepareMaterial 消费点）。
  * worldT = 世界空间切线 xyz + 手性 w（worldTangent() 产物；w 由 loader 逐三角形按
- * uv Jacobian 符号推——bistro UV 手性 92% 为负，缺 W 则镜像 UV 面法线翻错）。
+ * uv Jacobian 符号推——bistro UV 手性 82% 为负（逐三角形口径，2322319/2832120；旧注
+ * 92% / 93.5% 是「prim 内多数三角为负」的逐 prim 口径，两个数不矛盾），缺 W 则镜像 UV 面法线翻错）。
  * T 先做 Gram-Schmidt 去 N 分量（顶点插值 + 非均匀缩放破坏正交性，Filament CPU 侧
  * TANGENTS_PROVIDED 重正交化同款理由"honor the exact normal over the exact tangent"），
  * B = cross(N, T)·w（叉积 + 手性，不信任烘焙 B），再一次基变换。掠射角下无任何
@@ -173,5 +174,5 @@ float normalFiltering(float roughness, float3 geoWorldNormal)
 //    下游擦。修在产地后：全图 speck 360 → 73、饱和白像素 1.108% → 0.006%，而**本块 ② 里
 //    「ripple_amp 归零 ⟹ 湿面窗 speck 30→16」那条读数是假因果**（修复后 ripple_amp 0/0.15/
 //    0.3/0.6 四档 speck 全平）。⟹ 凡在本块口径上重跑实验，先确认 env 预滤波是修好的版本，
-//    否则量的仍是尖峰。全文 → docs/还债实测数据.md §3.4。
+//    否则量的仍是尖峰。全文 → git:docs/还债实测数据.md §3.4。
 // ──────────────────────────────────────────────────────────────────────────────

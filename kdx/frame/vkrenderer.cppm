@@ -859,7 +859,7 @@ export class Renderer {
 	 */
 	void recordSkinnedBlasUpdate(vk::raii::CommandBuffer& cmd, const FrameDrawList& list,
 		uint32_t frameSlot);
-	// ── 批次 B1：图外工作申报面（定案与批次 → `docs/compute_调研.md` §6/§7）──────────
+	// ── 批次 B1：图外工作申报面（定案与批次 → `docs/compute_调研.md` §6 D1）──────────
 	/**
 	 * 图外工作申报表（S4b-3b 起引擎-owned 归零；只剩特性目录三项；实现在 `:offgraph_declare`）。
 	 *
@@ -998,7 +998,7 @@ export class Renderer {
 	/** 最近一次事务结果（能力观测批 4，纯观测；口径见 PassToggleOutcome 注释）。 */
 	std::optional<PassToggleOutcome> pendingPassToggleOutcome;
 	/**
-	 * 图外同步发射账（批次 B1b → `docs/compute_调研.md` §7.2）：图外模块经它**申报即发射**
+	 * 图外同步发射账（批次 B1b → `git:docs/compute_调研.md` §7.2）：图外模块经它**申报即发射**
 	 * （barrier 参数由 usage 词表物化，模块不写 mask 字面量），帧末 `offGraphEndFrame` 对账
 	 * 实发次数 vs 应发次数。
 	 *

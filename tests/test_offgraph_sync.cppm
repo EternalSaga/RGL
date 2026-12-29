@@ -1,6 +1,6 @@
 module;
 /**
- * test_offgraph_sync —— 图外同步的申报即发射（批次 B1b → docs/compute_调研.md §7.2–§7.6）
+ * test_offgraph_sync —— 图外同步的申报即发射（批次 B1b → git:docs/compute_调研.md §7.2–§7.6）
  *
  * 被测 = `kdx/offgraph_sync.cppm`（kdxgfx 成员）里**零设备**的那三面：usage 词表（掩码物化）、
  * 边表（命令流的唯一来源）、发射账（`recordEmission` / `checkEmission`）。`emit` 本体要

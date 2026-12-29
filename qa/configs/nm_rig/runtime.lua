@@ -2,7 +2,7 @@
 --
 -- 为什么走 RPC /shotburst：phase-lock 口径要**同一进程内连续 16 帧**（16 个抖动相位），
 -- 单张出图那条做不到。连拍的起始帧走绝对帧锚（/shotburst 的 start_frame，债-89），
--- 帧数与相位对齐由 harness 保证。采集通路只有一条 = RPC（docs/截图通路收敛_plan.md）。
+-- 帧数与相位对齐由 harness 保证。采集通路只有一条 = RPC（git:docs/截图通路收敛_plan.md）。
 --
 -- 1280×720 = 与 bistro 报障口径一致（画面角分辨率 45°/720 = 0.0625°/px 是整套闭式预测的
 -- 分母，换分辨率要连带重算 manifest.extra.probe，别在这里随手改）。

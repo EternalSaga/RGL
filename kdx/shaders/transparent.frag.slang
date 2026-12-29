@@ -2,7 +2,7 @@
 //
 // 为什么只能前向着色：透明 pass 只挂 scene_hdr 一张色附件、按远→近逐层 alpha 混合，而
 // 一像素一套 G-buffer ⟹ deferred 表达不了多层叠加（第二层没有地方存它的 albedo/normal/alpha）。
-// 论证与失效条件 → docs/透明混合管线_plan.md §2。
+// 论证与失效条件 → git:docs/透明混合管线_plan.md §2。
 //
 // 🔴 **算式不在本文件**：GGX 直接光、植被 wrap+透射、IBL 环境光、多灯循环全在 pbr.slang，
 // 与 deferred 的 light.frag 同吃那一份（2026-10-18 刀0 抽出，逐位探针四档全绿）。本项目历史上
@@ -10,7 +10,8 @@
 // 注释不阻止漂移——所以这里**不抄第二份**。本文件负责的是前向侧独有的三件事：
 //   ① 材质从 heap 的 per-object 表读（light.frag 从 G-buffer 读，透明体不写 G-buffer）；
 //   ② alpha 出像素（混合 factors 在 applyDynamicState 的 transparentState 接线，见 shader.cppm）；
-//   ③ 材质类别由**编译期宏**给（light.frag 从 emissive.a 通道读——透明体没写那张通道）。
+//   ③ 材质类别由逐物体 `od.materialClass` 给（与 opaque 侧同一套类别语义；light.frag 从
+//      G-buffer 的 emissive.a 读，透明体不写那张通道 ⟹ 走对象表）。
 //
 // 材质类别：交付态（`TransparentLit`）从逐物体 `od.materialClass` 读
 //（0 = 标准 PBR / 1 = 植被 / 2 = 光源 / 3 = unlit），与 opaque 侧 deferred_geometry 那一族
@@ -18,7 +19,7 @@
 // 路由 = scene_config 的 resolvePipelineSpecName：blend 图元走 transparent_styles 表，其余走
 // deferred_styles。
 //
-// 与 opaque 侧的**已知不等价**（逐条带理由，账挂 docs/透明混合管线_plan.md §4）：
+// 与 opaque 侧的**已知不等价**（逐条带理由，账挂 git:docs/透明混合管线_plan.md §4）：
 //   · 湿面调制不参与：那三项调制（粗糙度空间变化 / 水膜法线扰动 / albedo 压暗）住在
 //     deferred_geometry 写 G-buffer 的路上，透明体不写 G-buffer。透明资产（玻璃/水膜片）
 //     本来也不该被当成"湿石头"。per-asset `wet_film` 同理：唯一施加点是 G-buffer 写入者
@@ -152,7 +153,7 @@ float4 shadeTransmission(TransparentSurface surface, float3 N, float3 P, float m
     SceneLight shared = readSceneLight();
     const float3 V = normalize(shared.eyePos - P);
     EnvParams env = readEnvParams();
-    // AO 施加点：只有 RTAO 一条通道（旧 `ao.mode` 选路已删）⟹ 恒乘 GI 项。
+    // AO 施加点：单生产者槽（ray/gtao，旧 `ao.mode` 选路已删）⟹ 恒乘 GI 项。
     // 强度口径与 light.frag 逐字同：`lerp(1, ao, ao.strength)`（strength 不在贴图里）。
     const float aoOnGi
         = lerp(1.0, aoTexLight.Load(int3(int2(surface.svPosition.xy), 0)).r, readAoStrength());
@@ -245,7 +246,7 @@ struct TransparentLit : ITransparentShading{
         // ⟹ 全局 IBL 漫反射整项移除（`shadeAmbient` 现在只算环境镜面），改由 `rtgiDiffuse`
         // 这一条间接项记账，否则天空被双计。算式本体在 rtgi.slang，与 light.frag 同一份
         //（本文件不抄第二份）。
-        // 🔴 AO 施加点：只有 RTAO 一条通道，透明段同样只乘 GI 那一项（RTAO 打的是**世界几何**
+        // 🔴 AO 施加点：单生产者槽（ray/gtao），透明段同样只乘 GI 那一项（RTAO 打的是**世界几何**
         //（TLAS），透明表面背后的遮挡它一样看得见）。IBL 只剩镜面，AO 不乘它。
         // 强度口径与 light.frag 逐字同：`lerp(1, ao, ao.strength)`（strength 不在贴图里）。
         // 🔴 取纹素用 `Load(像素)` 而不是 `Sample(uv)`，两个理由：① 本 pass 画的是**真实几何**，

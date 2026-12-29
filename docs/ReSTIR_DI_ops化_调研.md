@@ -184,7 +184,7 @@ B 的纯搬移（单独一刀，零行为改动）。A 不是临时桥——它�
   `:plans_rtgi_denoise`），把现有形状源的附件表、pass 描述构造函数、commit 表逐字搬过来
   （非注释行多重集差 0 的纯搬移证明），再把 “push/insert 进 desc” 改成发 `RgEditOp`。
   ⚠ 新文件用 `denoise` 命名（不叫 `denoise`）；**标识符/pass 名/配置键的完整改名另立 R 系列**，
-  见 `docs/denoiser_rename_plan.md`。T1 不要顺手做半套改名——那会把行为 diff 和纯改名
+  见 `git:docs/denoiser_rename_plan.md`。T1 不要顺手做半套改名——那会把行为 diff 和纯改名
   diff 混在一起。
 - `planRtgiTrace` 的实现换成显式 ops（`featurePlanFunction` 自动跟着切）；旧桥函数 /
   `decorateRtgiTracePass` / `diffPlans` 原样保留，只给等价测试用。
@@ -210,7 +210,7 @@ B 的纯搬移（单独一刀，零行为改动）。A 不是临时桥——它�
 - ✅ **完成（T2，2026-12-09）**：旧装饰器/桥/四个形状分区已删；allowlist 清零；护栏改成零入口
   终态；测试迁到 plan-only golden；文档同步。读数 → 「qa/log/restir_di_ops_2026-12-09/t2/」。
 - **T2 之后另开 R 系列纯改名**：`denoise` → `denoise`，计划见
-  `docs/denoiser_rename_plan.md`；不要混进删桥那一刀。
+  `git:docs/denoiser_rename_plan.md`；不要混进删桥那一刀。
 
 ## 6. 验收与变异矩阵
 
@@ -261,7 +261,7 @@ denoiseShape{0,1} × denoiseSplitTail{0,1} × 起点{base, base+DI}。现有
 | 长程计划 §3/§5/§7/§8 | P2-f“不删、终态桥” | 改为“已删桥，显式 plan”；§7 新增 T 编号 |
 | skill `kdx-render-feature` §2 | 教“复制 desc → decorate → diffPlans” | 改成“显式 ops；形状表/构造函数住 plan 分区” |
 | `docs/Lua渲染图_提议.md` §6/S5 | 说 ops 化是前置 | 完成后勾掉前置，S5 可开工 |
-| `docs/denoiser_rename_plan.md` | 新增（2026-12-09）：`denoise` → `denoise` 的纯改名计划 | T3 之后执行；参考文档/历史日志保留 `denoise` 并标 provenance |
+| `git:docs/denoiser_rename_plan.md` | 新增（2026-12-09）：`denoise` → `denoise` 的纯改名计划 | T3 之后执行；参考文档/历史日志保留 `denoise` 并标 provenance |
 
 ## 8. 编译成本（2026-12-09 实测）
 

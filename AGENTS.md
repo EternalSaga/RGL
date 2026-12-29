@@ -32,7 +32,7 @@
 - **验收门控判据 = 更正确，不是不变**：旧锚只用于防退化；产生更正确画面/结果时单独 A/B 记录并更新锚点，
   不为保旧图拒绝正确性改动（见 `docs/渲染共享底座_plan.md` 顶部验收口径）。
 - **「按下葫芦浮起瓢」是换路径的信号**：同一类症状换位置出现时停手，回标准答案/根因测量，
-  别继续扫参数（先把读数落盘，再归因；历史读数 → `docs/还债实测数据.md`）。
+  别继续扫参数（先把读数落盘，再归因；近期读数 → `docs/近期实测数据.md`，历史读数 → `git:docs/还债实测数据.md`）。
 - 命中触发词先读对应 skill；高频入口：设计取舍/拍板前 → `kdx-decide` · 改渲染 → `kdx-verify` · 加渲染特性 → `kdx-render-feature` ·
   写测试 → `kdx-test-discipline` · 建模块 → `kdx-new-module` · 抄参考实现 → `kdx-copy-homework` ·
   构建/门禁 → `kdx-build`。
@@ -63,13 +63,13 @@
   `main()` 局部量——悬空与 UAF 编译器都不报。
 - **自己写的代码永远一起编译，不设计 C API / ABI**（内部子系统只走 C++ 模块与接口，不加
   `extern "C"` 稳定壳）；唯一要单独过问的是跨 shared library 的多线程、生命周期与内存归属。
-  设计稿与来由 → `docs/子系统化_shader_playground_设计.md §0`。
+  来由与已有插件边界的范围 → `docs/编辑器运行时边界与API.md` §1.2。
 - 目录职责与架构图 = `docs/架构.md`；模块清单 = `kdx/CMakeLists.txt`；装配/启动顺序 =
   同文件 `docs/架构.md §main 启动流`；实现细节以各 `.cppm` 头注释为准。
 
 ## 其他文档
 
-- 台账 / 读数：`docs/还债总账.md`（唯一台账）· `docs/还债实测数据.md` · `docs/cpu_perf_plan.md`
+- 台账 / 读数：`docs/还债总账.md`（唯一台账）· `docs/近期实测数据.md` · `docs/cpu_perf_plan.md`
 - 机制索引：`docs/技术概念.md`（按职责分到 vulkan概念 / 架构 / 检查机制 / 构建 / 调试通道）；
   动 indirect 前读 `docs/mdi_plan.md`；动 compute 或扩渲染图前读 `docs/compute_调研.md`。
 - 本地 `Vulkan-Docs` 克隆：spec 只作语义依据，结构体字段以系统头为准。

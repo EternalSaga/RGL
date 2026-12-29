@@ -23,7 +23,7 @@ export constexpr std::string_view kWorkFsrUpscale = "fsr_upscale";       ///< FS
 export constexpr std::string_view kWorkTlasRefit = "rtgi_tlas_refit";    ///< TLAS 逐帧 refit（rtgi.dynamic_tlas，S4b-1 起归特性目录）
 
 /**
- * **图外工作申报面**（批次 B1 第一刀 → `docs/compute_调研.md` §7）。
+ * **图外工作申报面**（批次 B1 第一刀 → `git:docs/compute_调研.md` §7）。
  *
  * ## 这一层解决什么
  *
@@ -141,7 +141,7 @@ export struct RgOffGraphWorkDecl {
  *
  * 为什么用相位而不是布尔：把 meshlet_cull 的调用点从帧首段挪到 pass 循环**之后**，
  * 布尔式的"在不在循环里"会重新变成 false（循环已经结束）⟹ 那种判据抓不到这条变异
- * （§7 判据 2 要求的正是它）。相位是单调的，挪到哪一相位都对不上。
+ * （`git:docs/compute_调研.md` §7 判据 2 要求的正是它）。相位是单调的，挪到哪一相位都对不上。
  *
  * 为什么 pass 还要**再分两档**（之前 / 体内）：三个 sandwich 的契约是「录在 pass **外**的
  * 头部」——IZB 自己 beginMaskPass、FSR 发 barrier 与 compute，这些命令都不能出现在

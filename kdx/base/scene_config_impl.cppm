@@ -57,7 +57,7 @@ void readUint(const LuaTable& table, const char* key, uint32_t& into) {
 		into = *v;
 }
 
-/** defaultSceneConfig 定义（接口注释见 scene_config.cppm）：内建管线集 + material_rules + spin。
+/** defaultSceneConfig 定义（接口注释见 scene_config.cppm）：内建管线集 + 两族模式表 + spin。
  *  原 styles 表（风格→forward 规格）与 forward/skybox 规格已随刀②.2 删除。 */
 SceneConfig defaultSceneConfig() {
 	SceneConfig cfg;

@@ -5,7 +5,7 @@
 // 「单函数 < 120 代码行」（145 > 120），缝按**仪器**切。规矩与主表一致：默认值只准写在这里；
 // flags 顺序 = 代码读取顺序 = `imgqa args` 回显顺序 = -h 打印顺序；summary/notes 是判据契约
 // 原文，help 只从既有权威散文（`blend_sort.cpp` / `blend_sort_metric.h` 头注释、
-// docs/透明混合管线_plan.md §5 刀3）里摘，**不许新写事实**。
+// git:docs/透明混合管线_plan.md §5 刀3）里摘，**不许新写事实**。
 // ⚠ 拼接顺序只在 `cli_table.cpp` 的 allSpecs()。
 #include "cli.h"
 
