@@ -5,6 +5,7 @@ export module shader;
 import kdxfmt;
 
 import kdxstd;
+import file_io;    // 文件 IO 唯一出口（SPV 整读）
 import kdxvk;
 import vkerror;
 import compute_access_log;  // B2-2：ComputeAccessLog（工厂在此追加访问记录；纯值模块，kdxbase）
@@ -21,16 +22,17 @@ namespace Knodax {
  */
 export [[nodiscard]] std::expected<std::vector<uint32_t>, Error>
 loadShaderSpv(const std::string& filename) {
-	std::ifstream file(filename, std::ios::ate | std::ios::binary);
-	if (!file.is_open()) {
+	// 长度问文件系统 → 一次分配 → Reader::readExact 整块读（不做第二份字节缓冲的搬家）。
+	std::error_code sizeEc;
+	const auto fileSize = std::filesystem::file_size(std::filesystem::path{filename}, sizeEc);
+	if (sizeEc)
 		return std::unexpected(Error{ErrorCode::ShaderLoadFailed,
 			fmt::format("failed to open file: {}", filename)});
-	}
-	size_t fileSize = (size_t)file.tellg();
-	std::vector<uint32_t> buffer(fileSize / sizeof(uint32_t));
-	file.seekg(0);
-	file.read(reinterpret_cast<char*>(buffer.data()), fileSize);
-	file.close();
+	std::vector<uint32_t> buffer(static_cast<size_t>(fileSize) / sizeof(uint32_t));
+	file_io::Reader file{std::filesystem::path{filename}};
+	if (!file.good() || !file.readExact(std::as_writable_bytes(std::span{buffer})))
+		return std::unexpected(Error{ErrorCode::ShaderLoadFailed,
+			fmt::format("failed to open file: {}", filename)});
 	return buffer;
 }
 

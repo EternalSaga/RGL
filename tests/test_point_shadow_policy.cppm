@@ -25,12 +25,12 @@ module;
  */
 #include <doctest/doctest.h>
 #include <cstddef>  // offsetof
-#include <fstream>
 
 export module test_point_shadow_policy;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import frame_draw_list;  // pointShadowPolicyBlockOf / emptyPointShadowPolicyBlock / SceneFrameData
 import shadow_config;    // PointShadowMode / PointShadowPolicy / PointShadowBackend / ...
 import scene_data;       // kSceneDataPointShadowPolicy* / kSceneDataBytes / alignUp
@@ -127,9 +127,9 @@ TEST_CASE("pointShadowPolicyBlockOf：默认策略的交付值（hybrid preset �
 TEST_CASE("point_shadow_policy：rt_ssp / evssm 档强制全灯走本档后端（不被 hybrid 的 near/far 字段劫持）") {
 	// 变异红线：删掉 mode 分派、回到无条件读 selection.x/y → 本用例红（rt_ssp/evssm 两档会
 	// 悄悄变成 hybrid 默认的 near rt_ssp / far evssm，模式选择名不副实）。
-	std::ifstream in(std::string{KDX_SHADER_SRC_DIR} + "/point_shadow_policy.slang");
-	REQUIRE(in.is_open());
-	const std::string src{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+	auto srcOpt = Knodax::file_io::readText(std::string{KDX_SHADER_SRC_DIR} + "/point_shadow_policy.slang");
+	REQUIRE(srcOpt.has_value());
+	const std::string& src = *srcOpt;
 	CHECK(src.find("const uint mode = pointShadowPolicyUint(p.evssm.z);") != std::string::npos);
 	CHECK(src.find("if (mode == kPointShadowPolicyModeRtSsp)") != std::string::npos);
 	CHECK(src.find("else if (mode == kPointShadowPolicyModeEvssm)") != std::string::npos);

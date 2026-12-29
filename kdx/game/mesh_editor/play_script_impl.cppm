@@ -22,6 +22,7 @@ import play_script;      // clang 不给 partition impl unit 隐式 import 主�
 import :context;         // 共享 FFI 值类型/宿主上下文/守卫（拆出守 500 行护栏）
 import :vfx_ffi;         // 7 条 VFX extern 实现（注册表仍在本文件）
 import kdxstd;
+import file_io;   // 文件 IO 唯一出口（整读 / 整写）
 import lua.embed;
 import scene_context;    // Transform / MeshRef / SceneAnimation / AnimationState
 import mesh_cell_map;    // CellMap / kNoPlacement
@@ -422,15 +423,13 @@ void registerFfi(lua::embed::State& state, PlayScriptContext& context) {
 
 /** 读整份脚本：只做 IO，不猜路径、不回落——读不到就是装载失败。 */
 bool readScriptFile(std::string_view path, std::string& source, std::string& error) {
-	std::ifstream in{std::string(path)};
-	if (!in.is_open()) {
+	auto text = file_io::readText(path);
+	if (!text) {
 		error = fmt::format("cannot open play script '{}'", path);
+		source.clear();
 		return false;
 	}
-	source.clear();
-	char buffer[4096];
-	while (in.read(buffer, sizeof buffer) || in.gcount() > 0)
-		source.append(buffer, static_cast<size_t>(in.gcount()));
+	source = std::move(*text);
 	return true;
 }
 

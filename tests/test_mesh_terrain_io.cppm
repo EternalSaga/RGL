@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <fstream>               // std::ofstream（同上）
 #include <initializer_list>      // modules 环境坑：initializer_list 不随 import 带进来
 /**
  * test_mesh_terrain_io —— 地形 sidecar 导入（`mesh_terrain_io`）+ SHA1 出口（`file_sha1`）的判据。
@@ -51,6 +50,7 @@ export module test_mesh_terrain_io;
 import kdxfmt;
 
 import kdxstd;
+import file_io;
 import lua_config;
 import vkerror;  // Error / ErrorCode（模块 import 不传递传递依赖的名字）
 import mesh_cell_map;
@@ -96,8 +96,7 @@ class TempFile {
   public:
 	TempFile(std::string_view tag, std::string_view body)
 	: path_(std::filesystem::temp_directory_path() / ("kdx_w2_" + std::string(tag) + ".glb")) {
-		std::ofstream out(path_, std::ios::binary);
-		out << body;
+		(void)Knodax::file_io::writeText(path_, body);
 	}
 	TempFile(const TempFile&) = delete;
 	TempFile& operator=(const TempFile&) = delete;

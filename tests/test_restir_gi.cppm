@@ -5,7 +5,6 @@ module;
 #include <bit>  // std::bit_cast（邻居偏移表那条确定性判据要按位比 float）
 #include <cmath>
 #include <cstdint>
-#include <fstream>
 #include <iomanip>  // std::hex（B′ 的 OFF 态文本指纹漂了要把**实际值**打出来，不许让人再跑一遍才知道）
 #include <limits>  // std::numeric_limits（邻居图案合法域那两条 NaN / inf 用例）
 #include <tuple>  // std::tuple（B′ 用例里"三对切片跑同一条判据"的遍历载体）
@@ -240,6 +239,7 @@ module;
 export module test_restir_gi;
 
 import kdxstd;
+import file_io;
 import runtime_config;  // 第 6 刀：默认档对账要吃 RuntimeConfig{}
 // 邻居偏移表的 CPU 生成器（纯函数零设备 ⟹ 本文件测得到它）。import kdxvk/vk_device 只是
 // **编译期**依赖（AGENTS「引擎四库分层」那条：需不需要一个 VkDevice 才是运行期判据），
@@ -589,10 +589,7 @@ std::vector<std::string> splitLines(const std::string& text) {
 
 /// 读 shader 源文件（源树对账用；`KDX_SHADER_SRC_DIR` 由 tests/CMakeLists.txt 注入）。
 std::string readShader(const std::string& file) {
-	std::ifstream in(std::string(KDX_SHADER_SRC_DIR) + "/" + file);
-	std::stringstream ss;
-	ss << in.rdbuf();
-	return ss.str();
+	return Knodax::file_io::readText(std::string(KDX_SHADER_SRC_DIR) + "/" + file).value_or("");
 }
 
 /// 源树路径解析：字面路径在就直接用；不在则**按基名在 `kdx/` 下递归找，要求唯一命中**。
@@ -622,10 +619,7 @@ std::filesystem::path repoPath(const std::string& rel) {
 /// 读**源树里任意**文件（`KDX_MODULE_SRC_DIR` = <root>/kdx，其父目录 = 仓库根）。
 /// 与 `readShader` 的区别只是基准目录：本文件要读 `configs/runtime.lua` 与 `kdx/*.cppm`。
 std::string readRepoFile(const std::string& rel) {
-	std::ifstream in(repoPath(rel));
-	std::stringstream ss;
-	ss << in.rdbuf();
-	return ss.str();
+	return Knodax::file_io::readText(repoPath(rel)).value_or("");
 }
 
 /// 读 `render_graph` 的**整个接口面**（主接口 + `:model` 接口分区）并拼接。

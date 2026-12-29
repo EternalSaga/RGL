@@ -29,6 +29,7 @@ import :contract_editor_session;
 import :contract_editor;
 
 import kdxstd;
+import file_io;           // 文件 IO 唯一出口（最近项目表整读 / 整写）
 import editor_protocol;
 import kdxlogger;
 import project_model;
@@ -175,9 +176,14 @@ std::vector<std::string> loadRecentProjects() {
 	const std::string path = editorRecentProjectsPath();
 	if (path.empty())
 		return projects;
-	std::ifstream in(path);
-	std::string line;
-	while (std::getline(in, line)) {
+	const auto text = file_io::readText(path);
+	if (!text)
+		return projects;
+	std::string_view rest{*text};
+	while (!rest.empty()) {
+		const size_t eol = rest.find('\n');
+		std::string line{rest.substr(0, eol)};
+		rest = eol == std::string_view::npos ? std::string_view{} : rest.substr(eol + 1);
 		line = trimLine(std::move(line));
 		if (!line.empty() && line.front() != '#')
 			projects.push_back(std::move(line));
@@ -194,13 +200,12 @@ bool saveRecentProjects(const std::vector<std::string>& projects) {
 	std::filesystem::create_directories(std::filesystem::path{path}.parent_path(), ec);
 	if (ec)
 		return false;
-	std::ofstream out(path, std::ios::trunc);
-	if (!out.is_open())
-		return false;
-	out << "# Knodax 编辑器最近项目（用户级状态；一行一个绝对路径，不入项目文档树）\n";
-	for (const std::string& project : projects)
-		out << project << "\n";
-	return static_cast<bool>(out);
+	std::string text = "# Knodax 编辑器最近项目（用户级状态；一行一个绝对路径，不入项目文档树）\n";
+	for (const std::string& project : projects) {
+		text += project;
+		text += '\n';
+	}
+	return file_io::writeText(path, text);
 }
 
 /** 把一个项目放到最近列表最前（去重、封顶；声明见 main.cppm）。 */

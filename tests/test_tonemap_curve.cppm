@@ -29,11 +29,11 @@ module;
 #include <doctest/doctest.h>
 #include <cstdint>
 #include <string>
-#include <fstream>
 
 export module test_tonemap_curve;
 
 import kdxstd;
+import file_io;
 import runtime_config;  // TonemapCurve / loadRuntimeConfig
 
 namespace Knodax {
@@ -45,8 +45,7 @@ class TempLua {
 	TempLua(std::string_view tag, std::string_view body)
 	: path_(std::filesystem::temp_directory_path()
 		/ ("kdx_cfg_" + std::string(tag) + ".lua")) {
-		std::ofstream out(path_);
-		out << body;
+		(void)Knodax::file_io::writeText(path_, body);
 	}
 	TempLua(const TempLua&) = delete;
 	TempLua& operator=(const TempLua&) = delete;

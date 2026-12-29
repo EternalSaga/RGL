@@ -15,7 +15,7 @@ namespace Knodax {
 
 /**
  * 债-172 的天空表建表（**定义**；`SkyTableData` 与 `buildSkyTableData` 的声明在主接口——
- * 跨模块复用 + 断环的理由写在声明处，先例 readFileBytes）。
+ * 跨模块复用 + 断环的理由写在声明处，同族先例 = `asset_cache:impl` 的"声明住接口、定义住分区"）。
  *
  * 拆成独立分区的理由 = 失效形态不同：这里坏在"表/解码/覆盖"（纯 CPU，单测够得着），
  * `prepare` 坏在"GPU 资源装配"。混在一起时 `prepare` 已到 205 行 / 复杂度 25（护栏点名）。

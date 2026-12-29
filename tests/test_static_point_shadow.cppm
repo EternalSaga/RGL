@@ -39,7 +39,6 @@ module;
 #include <cstddef>
 #include <doctest/doctest.h>
 #include <filesystem>
-#include <fstream>
 #include <initializer_list>
 #include <string>
 #include <string_view>
@@ -48,6 +47,7 @@ module;
 export module test_static_point_shadow;
 
 import kdxstd;
+import file_io;
 import kdxglm;
 import scene_context;
 import static_point_shadow_math;
@@ -82,24 +82,12 @@ class TempCacheDir {
 
 /** 整读小文件（读失败 = 空）；判据用，不是被测机制。 */
 std::vector<uint8_t> readBytes(const std::filesystem::path& path) {
-	std::ifstream in(path, std::ios::binary | std::ios::ate);
-	if (!in.is_open())
-		return {};
-	const std::streamoff size = in.tellg();
-	if (size < 0)
-		return {};
-	std::vector<uint8_t> bytes(static_cast<size_t>(size));
-	in.seekg(0);
-	if (size > 0)
-		in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size));
-	return bytes;
+	return Knodax::file_io::readBytes(path).value_or(std::vector<uint8_t>{});
 }
 
 /** 用给定字节重写文件（篡改用例的落盘锚）。 */
 void writeBytes(const std::filesystem::path& path, const std::vector<uint8_t>& bytes) {
-	std::ofstream out(path, std::ios::binary | std::ios::trunc);
-	out.write(reinterpret_cast<const char*>(bytes.data()),
-		static_cast<std::streamsize>(bytes.size()));
+	(void)Knodax::file_io::writeBytes(path, bytes);
 }
 
 /** 构造一盏默认合法的静态点光（用例按需改字段）。 */

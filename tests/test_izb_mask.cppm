@@ -60,7 +60,6 @@ module;
 #include <cmath>
 #include <cstring>
 #include <format>
-#include <fstream>
 #include <limits>
 #include <map>
 
@@ -68,6 +67,7 @@ export module test_izb_mask;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import kdxvk;
 import test_device_primitives;
 import test_support;
@@ -132,15 +132,13 @@ HostSsbo makeHostSsbo(const Fixture& fx, size_t bytes, const void* src) {
 }
 
 vk::raii::ShaderModule makeModule(const Fixture& fx, const std::string& path) {
-    std::ifstream f(path, std::ios::binary | std::ios::ate);
-    REQUIRE(f);
-    std::vector<char> bytes(static_cast<size_t>(f.tellg()));
-    f.seekg(0);
-    f.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    std::error_code ec;
+    const auto n = std::filesystem::file_size(path, ec);
+    REQUIRE(!ec);
+    std::vector<uint32_t> code(n / 4);
+    Knodax::file_io::Reader in{path};
+    REQUIRE(in.readExact(std::as_writable_bytes(std::span{code})));
     vk::ShaderModuleCreateInfo mi{};
-    const std::vector<uint32_t> code(
-        reinterpret_cast<const uint32_t*>(bytes.data()),
-        reinterpret_cast<const uint32_t*>(bytes.data()) + bytes.size() / 4);
     mi.setCode(code);
     return vk::raii::ShaderModule(fx.device(), mi);
 }

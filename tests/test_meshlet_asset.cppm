@@ -40,6 +40,7 @@ module;
 export module test_meshlet_asset;
 
 import kdxstd;
+import file_io;
 import meshlet_asset;
 
 namespace Knodax {
@@ -342,8 +343,7 @@ TEST_CASE("正向：loadMeshletAsset 磁盘往返成功；不存在的文件被�
 	BuiltAsset b = makeValid();
 	const auto path = std::filesystem::temp_directory_path() / "kdx_meshlet_asset_roundtrip.bin";
 	{
-		std::ofstream out(path, std::ios::binary | std::ios::trunc);
-		out.write(reinterpret_cast<const char*>(b.bytes.data()), long(b.bytes.size()));
+		(void)Knodax::file_io::writeBytes(path, b.bytes);
 	}
 	auto r = loadMeshletAsset(path.string());
 	INFO("load 错误: " << (r ? std::string() : r.error()));

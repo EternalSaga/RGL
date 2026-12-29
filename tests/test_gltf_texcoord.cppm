@@ -38,6 +38,8 @@ export module test_gltf_texcoord;
 import kdxglm;
 
 import kdxstd;
+import kdxxjson;   // 夹具 JSON 构造（债-230：禁止手拼文档字面量）
+import file_io;
 import test_support;
 import gltf_loader;  // loadGltfModel / GltfModel / GltfPrimitive（kdxbase）
 
@@ -100,27 +102,32 @@ std::string buildGlb() {
 	}
 	for (uint32_t i : kIndices) appendU32(bin, i);
 
-	std::string json;
-	json += "{\"asset\":{\"version\":\"2.0\",\"generator\":\"kdx_tests_gltf_texcoord\"},\"scene\":0,";
-	json += "\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0}],";
-	json += "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,"
-	        "\"TEXCOORD_0\":2},\"indices\":3}]}],";
-	json += "\"buffers\":[{\"byteLength\":" + std::to_string(bin.size()) + "}],\"bufferViews\":[";
+	// 夹具一律 nlohmann 构造（手拼 JSON 文档已被 source_checks 禁：债-230 / 风格检查 §27）。
+	// bufferView / accessor 的偏移与类型是**机器可查的数组**，不是拼出来的字符串。
+	nlohmann::json bufferViews = nlohmann::json::array();
 	const size_t off[4] = {0, kPosBytes, kPosBytes + kNrmBytes, kPosBytes + kNrmBytes + kUvBytes};
 	const size_t len[4] = {kPosBytes, kNrmBytes, kUvBytes, kIdxBytes};
-	for (int v = 0; v < 4; ++v) {
-		json += "{\"buffer\":0,\"byteOffset\":" + std::to_string(off[v]) + ",\"byteLength\":" +
-			std::to_string(len[v]) + (v == 3 ? "}" : "},");
-	}
-	json += "],\"accessors\":[";
+	for (int v = 0; v < 4; ++v)
+		bufferViews.push_back({{"buffer", 0}, {"byteOffset", off[v]}, {"byteLength", len[v]}});
+	nlohmann::json accessors = nlohmann::json::array();
 	const char* type[4] = {"VEC3", "VEC3", "VEC2", "SCALAR"};
 	const uint32_t comp[4] = {5126, 5126, 5126, 5125};  // FLOAT×3 + UNSIGNED_INT
-	for (int a = 0; a < 4; ++a) {
-		json += "{\"bufferView\":" + std::to_string(a) + ",\"componentType\":" +
-			std::to_string(comp[a]) + ",\"count\":" + std::to_string(kVertexCount) +
-			",\"type\":\"" + type[a] + "\"" + (a == 3 ? "}" : "},");
-	}
-	json += "]}";
+	for (int a = 0; a < 4; ++a)
+		accessors.push_back({{"bufferView", a}, {"componentType", comp[a]},
+			{"count", kVertexCount}, {"type", type[a]}});
+	const nlohmann::json doc = {
+		{"asset", {{"version", "2.0"}, {"generator", "kdx_tests_gltf_texcoord"}}},
+		{"scene", 0},
+		{"scenes", nlohmann::json::array({{{"nodes", nlohmann::json::array({0})}}})},
+		{"nodes", nlohmann::json::array({{{"mesh", 0}}})},
+		{"meshes", nlohmann::json::array({{{"primitives", nlohmann::json::array({
+			{{"attributes", {{"POSITION", 0}, {"NORMAL", 1}, {"TEXCOORD_0", 2}}},
+			 {"indices", 3}}})}}})},
+		{"buffers", nlohmann::json::array({{{"byteLength", bin.size()}}})},
+		{"bufferViews", std::move(bufferViews)},
+		{"accessors", std::move(accessors)},
+	};
+	std::string json = doc.dump();
 
 	while (json.size() % 4 != 0) json.push_back(' ');    // JSON chunk：0x20 补（glB 规范）
 	while (bin.size() % 4 != 0) bin.push_back('\0');     // BIN chunk：0x00 补
@@ -148,10 +155,8 @@ class TempGlb {
 			("kdx_test_gltf_" +
 				std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
 				".glb")) {
-		FILE* f = std::fopen(path_.string().c_str(), "wb");  // 二进制写，Windows 不做换行翻译
-		REQUIRE(f != nullptr);
-		REQUIRE(std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size());
-		std::fclose(f);
+		// GLB 是**二进制**容器（JSON chunk 里可能有 NUL 之外的任意字节）：走 writeBytes 的字节口径。
+		REQUIRE(Knodax::file_io::writeBytes(path_, std::as_bytes(std::span{bytes})));
 	}
 	TempGlb(const TempGlb&) = delete;
 	TempGlb& operator=(const TempGlb&) = delete;

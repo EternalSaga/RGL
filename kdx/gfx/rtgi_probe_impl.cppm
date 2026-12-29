@@ -1,5 +1,4 @@
 module;
-#include <stdio.h>  // SEEK_END/SEEK_SET（C 头；宏不经 import 传递）
 #include <vk_mem_alloc.h>  // VMA C API（VmaRaii 只导出 C++ 包装，usage/flags 宏与 vmaFlushAllocation 在这里）
 module rtgi_probe:impl;
 import kdxglm;
@@ -7,6 +6,7 @@ import kdxfmt;
 
 import rtgi_probe;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;
+import file_io;      // 文件 IO 唯一出口（判据落盘：writeIfChanged / readBytes）
 import kdxvk;
 import kdxlogger;
 import vkerror;
@@ -180,8 +180,7 @@ using ProbeStats = ::Knodax::ProbeStats;
 
 /**
  * 写一张 P6 PPM（w×h RGB，行 = framebuffer 行，同 izb dumpMaskPpm）。
- * C stdio：模块环境里 ofstream 的输出被污染成指针序列（izb 首挂实录，原因未追——判据工具走最
- * 朴素的 stdio 保证可读性）。
+ * 落盘走 `file_io::writeIfChanged`（内容变了才换文件；唯一开流入口）。
  * @param path 落盘路径（相对 CWD = build/kdx/）
  * @param w,h  图像尺寸
  * @param pixel 取色器：(x, y) → rgb 三字节
@@ -203,7 +202,7 @@ bool dumpPpm(const char* path, uint32_t w, uint32_t h, ColorFn&& pixel, bool& ch
 			buf.push_back(static_cast<std::byte>(rgb[1]));
 			buf.push_back(static_cast<std::byte>(rgb[2]));
 		}
-	return writeIfChanged(path, buf, changed);
+	return file_io::writeIfChanged(path, std::span<const std::byte>(buf), changed);
 }
 
 /** 把一块 POD 数组按字节看（两份 bin 走 `writeIfChanged` 用；布局由反射生成物两侧同源钉死）。 */
@@ -267,9 +266,9 @@ ProbeDumpResult dumpProbeOutputs(const std::vector<RtgiProbeRay>& rays,
 		ray.originZ = static_cast<float>(static_cast<double>(ray.originZ) + rtOrigin.z);
 	}
 	tally("rtgi_probe_rays.bin",
-		writeIfChanged("rtgi_probe_rays.bin", asBytes(absoluteRays), changed));
+		file_io::writeIfChanged("rtgi_probe_rays.bin", asBytes(absoluteRays), changed));
 	tally("rtgi_probe_hits.bin",
-		writeIfChanged("rtgi_probe_hits.bin", asBytes(hits), changed));
+		file_io::writeIfChanged("rtgi_probe_hits.bin", asBytes(hits), changed));
 	return out;
 }
 
@@ -317,88 +316,6 @@ void logProbeSummary(const ProbeStats& s, uint32_t instanceCount, double elapsed
 }
 
 }  // namespace
-
-// —— 以下两个函数是**接口 unit 声明的模块级函数**（不属于上面那个匿名 namespace）：
-// 提到可测面是为了让 `tests/test_rtgi_probe.cppm` 能直接驱动"内容没变就不换文件"这条判据
-// ——它是本轮唯一的新逻辑，测不到等于没交付。接口只声明、实现在这里，
-// 免得把 stdio / filesystem 拖进接口 unit 的 GMF（假边会让慢模块进入本不该等它的编译前置）。
-/**
- * 读一个文件的逐字节内容。
- * @param path 相对 CWD 的路径
- * @return 文件**不存在** → `std::nullopt`；存在 → 内容（**空文件是空 span，不是 nullopt**——
- *         调用方要把"没有可比对象"当成"必须写"，把"存在但为空"误读成"没有"会让首次运行
- *         静默不产出，而"存在但为空"恰恰是上次写崩的现场，得当成不同重刷）
- */
-std::optional<std::vector<std::byte>> readFileBytes(const char* path) {
-	std::error_code ec;
-	if (!std::filesystem::exists(path, ec) || ec)
-		return {};
-	auto* f = std::fopen(path, "rb");
-	if (!f)
-		return {};
-	std::fseek(f, 0, SEEK_END);
-	const long size = std::ftell(f);
-	std::fseek(f, 0, SEEK_SET);
-	std::vector<std::byte> out;
-	if (size > 0) {
-		out.resize(static_cast<size_t>(size));
-		const auto got = std::fread(out.data(), 1, out.size(), f);
-		out.resize(got);  // 读到一半被截断（并发写 / 磁盘满）：按实际读到的比，别拿脏尾比
-	}
-	std::fclose(f);
-	return out;
-}
-
-/**
- * 🔴 **内容变了才换文件**：写临时 → 与已有的逐字节比 → 相同则删临时，不同则同目录 rename 替换。
- *
- * ## 为什么不是"哈希输入、输入没变就跳过"
- * 那个哈希必须列全**所有能改变输出的东西**——场景、相机、分辨率、预设，**以及探针 shader
- * 自己的二进制**。漏一项的后果是**给出一张看起来很新的过期命中图**，而"过期但看着像当前"
- * 是本项目最贵的那类错法（`docs/rtgi_plan.md` 立项哲学点名的"看起来已完工的半吊子"）。
- * **比输出就不用列清单**：比较对象本身就是全部输入的函数，没有能漏的东西。
- * 代价是探针照跑，但它本来就便宜（9 万条射线、几毫秒），省的是磁盘动作不是计算。
- * 完整因果与 owner 否掉"另开一个调试键"的理由 → `git:docs/rtgi批2_场景TLAS.md` §1.8。
- *
- * ## 为什么绕这一圈而不是直接 `fopen(path, "wb")`
- * 直接截断重写，中途失败（磁盘满 / 进程被杀）会留下**半张图**，而半张图能被读成"命中变少了"
- * ——那正是本模块要防的那类静默错。临时文件 + 同目录 `rename` 是原子的：读者要么看到旧的
- * 完整版本，要么看到新的完整版本。
- *
- * @param path 目标路径（相对 CWD = build/kdx/）
- * @param bytes 本次要写的内容
- * @param[out] changed 是否真的换了文件（`false` = 内容逐字节相同、旧文件原样保留、mtime 不动）
- * @return true = 成功（**含"内容相同、未换"这一支**）；false = IO 失败（调用方出声）
- */
-bool writeIfChanged(const char* path, std::span<const std::byte> bytes, bool& changed) {
-	const std::string tmp = std::string(path) + ".tmp";
-	auto* f = std::fopen(tmp.c_str(), "wb");
-	if (!f)
-		return false;
-	const auto wrote = bytes.empty() ? 0 : std::fwrite(bytes.data(), 1, bytes.size(), f);
-	const bool writeFailed = wrote != bytes.size();
-	std::fclose(f);
-	if (writeFailed) {
-		std::remove(tmp.c_str());  // 半写的临时文件别留给下次（下次比的是正式文件，不是它）
-		return false;
-	}
-	// 先比长度再逐字节（std::span 的 operator== 是 C++23，本构建档没开）
-	const auto existing = readFileBytes(path);
-	if (existing && existing->size() == bytes.size()
-		&& std::equal(existing->begin(), existing->end(), bytes.begin())) {
-		std::remove(tmp.c_str());
-		changed = false;
-		return true;
-	}
-	std::error_code ec;
-	std::filesystem::rename(tmp, path, ec);  // 跨平台替换（Windows 上 std::rename 目标存在会失败）
-	if (ec) {
-		std::remove(tmp.c_str());
-		return false;
-	}
-	changed = true;
-	return true;
-}
 
 RtgiProbe::RtgiProbe(Knodax::DeviceContext& device, Knodax::Resources& resources)
 	: impl(std::make_unique<Impl>(device, resources, device.rtgiEnabled())) {}

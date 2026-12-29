@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <fstream>
 #include <regex>
 #include <set>
 #include <sstream>
@@ -49,6 +48,7 @@ module;
 export module test_env_asset_contract;
 
 import kdxstd;
+import file_io;
 
 namespace {
 
@@ -62,10 +62,7 @@ const fs::path &repoRoot() {
 
 /** 读源树文件原文；读不到返回空串（调用方必须自己判空，别拿空串当"没有引用"）。 */
 std::string readRepo(const fs::path &rel) {
-	std::ifstream in(repoRoot() / rel);
-	std::stringstream ss;
-	ss << in.rdbuf();
-	return ss.str();
+	return Knodax::file_io::readText(repoRoot() / rel).value_or("");
 }
 
 /** 剥掉 lua 行注释：`--` 之后不算代码（注释里满是**旧值**与被否掉的方案，包括旧素材文件名）。 */
@@ -157,10 +154,9 @@ bool providedByCmake(const std::string &name, std::string &why) {
 		why = "表里认了，但源树缺 assets/env/" + name + "（跑 git lfs pull --include assets/env）";
 		return false;
 	}
-	std::ifstream in(hdr);
 	std::string head(40, '\0');
-	in.read(head.data(), 40);
-	head.resize(static_cast<std::size_t>(in.gcount()));
+	Knodax::file_io::Reader in{hdr};
+	head.resize(in.readSome(std::as_writable_bytes(std::span{head})));
 	if (head.rfind("version https://git-lfs", 0) == 0) {
 		why = "assets/env/" + name + " 还是 LFS 指针文本（对象没拉下来）：git lfs pull --include assets/env";
 		return false;

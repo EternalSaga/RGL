@@ -33,7 +33,6 @@ module;
  *   6. RuntimeConfig 把非法值静默回落 ray → 非法值报错用例红；getter/键名接错 → 解析值红。
  */
 #include <doctest/doctest.h>
-#include <fstream>
 #include <initializer_list>
 #include <string>
 #include <string_view>
@@ -41,6 +40,7 @@ module;
 export module test_gtao;
 
 import kdxstd;
+import file_io;
 import gtao_math;
 import runtime_config;
 import shadow_config;
@@ -57,8 +57,7 @@ class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
 	: path_(std::filesystem::temp_directory_path() / ("kdx_gtao_" + std::string(tag) + ".lua")) {
-		std::ofstream out(path_);
-		out << body;
+		(void)Knodax::file_io::writeText(path_, body);
 	}
 	TempLua(const TempLua&) = delete;
 	TempLua& operator=(const TempLua&) = delete;

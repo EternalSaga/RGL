@@ -4,7 +4,7 @@ import lua_graph_plan;  // clang 不给 partition impl unit 隐式 import 主接
 import lua_graph_plan_builder;  // GraphPlan / PassBuilder / AttachmentBuilder
 import lua_graph_plan_bindings;  // 生成的 Borrowable/Method 注册（apigen）
 import lua_graph_vocabulary;    // 生成的 rg.name 常量 + 格式词表
-import lua_script_source;       // readLuaScript
+import file_io;                 // 文件 IO 唯一出口（整读脚本源）
 import kdxstd;
 import render_graph;
 import render_graph_features;
@@ -261,9 +261,11 @@ bool LuaGraphPlanHost::load(std::string_view path, std::string& error) {
 		error = "lua graph plan host is not initialized";
 		return false;
 	}
-	std::string source;
-	if (!readLuaScript(path, source, error))
+	auto source = file_io::readText(path);
+	if (!source) {
+		error = "cannot open lua script '" + std::string{path} + "'";
 		return false;
+	}
 	// 候选 State 先解析（顶层零副作用）⟹ 失败时旧脚本原样保留。
 	auto candidate = impl->makeState();
 	candidate->set_budget(kPlanInstructionBudget);
@@ -275,7 +277,7 @@ bool LuaGraphPlanHost::load(std::string_view path, std::string& error) {
 		return false;
 	}
 	const std::string chunk = "@" + std::string{path};
-	auto result = candidate->run_values(source, chunk);
+	auto result = candidate->run_values(*source, chunk);
 	if (!result.outcome.ok) {
 		error = result.outcome.message;
 		if (result.outcome.over_budget)

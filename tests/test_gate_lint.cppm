@@ -25,13 +25,13 @@ module;
 #include <doctest/doctest.h>
 #include <algorithm>  // std::ranges::sort / unique / count（自由函数不经 BMI 保证传递，GMF 自带）
 #include <cstdlib>    // 金标准 harness：std::getenv（env = 重生成模式；未设 = **校验模式，不是跳过**）
-#include <fstream>    // 金标准 harness：重生成模式落盘 + 校验模式读 committed golden
 #include <initializer_list>  // modules 坑：range-for 的花括号列表要真 STL 头（只 include doctest 不够）
 #include <string>     // std::string 的 operator<（同上：ranges::sort 比较 std::string 时要它）
 
 export module test_gate_lint;
 
 import kdxstd;
+import file_io;
 import gate_lint;
 import diagnostics;
 import shadow_config;
@@ -1242,11 +1242,14 @@ int goldenVerifiedFiles = 0;
 
 /** committed golden 逐行读入（`ok = false` = 打不开，与「空文件」区分开——读不进来必须出声）。 */
 std::vector<std::string> readGoldenLines(const std::string& file, bool& ok) {
-	std::ifstream in{file};
-	ok = in.is_open();
+	auto text = Knodax::file_io::readText(file);
+	ok = text.has_value();
 	std::vector<std::string> out;
-	for (std::string line; ok && std::getline(in, line);)
-		out.push_back(line);
+	if (ok) {
+		std::istringstream ss{*text};
+		for (std::string line; std::getline(ss, line);)
+			out.push_back(line);
+	}
 	return out;
 }
 
@@ -1288,12 +1291,8 @@ TEST_CASE("gate_lint 金标准 harness：91 档全组合扫描（默认 = 校验
 	const char* const outDir = std::getenv("KDX_GATE_LINT_GOLDEN");
 	if (outDir != nullptr && *outDir != '\0') {  // 重生成模式（唯一会写文件的一条路）
 		const std::string dir{outDir};
-		std::ofstream keepFile{dir + "/gate_lint_findings.txt"};
-		std::ofstream msgFile{dir + "/gate_lint_findings_msg.txt"};
-		REQUIRE(keepFile.is_open());  // env 指了个写不进/不存在的目录 = 红，不静默吞
-		REQUIRE(msgFile.is_open());
-		keepFile << keep;
-		msgFile << msg;
+		REQUIRE(Knodax::file_io::writeText(dir + "/gate_lint_findings.txt", keep));
+		REQUIRE(Knodax::file_io::writeText(dir + "/gate_lint_findings_msg.txt", msg));
 		return;
 	}
 	// 🔴 默认路 = **校验模式，不需要任何 env**（无 env 就 return = 假绿，变异红线 ⑤）。

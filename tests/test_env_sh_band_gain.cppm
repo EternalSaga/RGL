@@ -2,7 +2,6 @@ module;
 #include <doctest/doctest.h>
 #include <array>
 #include <cstring>  // std::memcpy（逐位比较：把 9×vec4 当字节序列看）
-#include <fstream>
 #include <initializer_list>  // 范围 for 的花括号列表（modules 下不从 import 带进来）
 #include <string>
 #include <string_view>  // checkBitwise 的标签形参（modules 下不靠传递 include）
@@ -58,6 +57,7 @@ export module test_env_sh_band_gain;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import env_sh;
 
 using Knodax::applyShBandGain;
@@ -145,13 +145,10 @@ namespace fs = std::filesystem;
 
 /** 读源文件原文并剥掉行注释/块注释（注释里提几次名字都不算"代码里的调用点"）。 */
 std::string readStripped(const fs::path& path) {
-	std::ifstream in(path, std::ios::binary | std::ios::ate);
-	if (!in.good())
+	auto allOpt = Knodax::file_io::readText(path);
+	if (!allOpt)
 		return {};
-	const size_t size = static_cast<size_t>(in.tellg());
-	in.seekg(0, std::ios::beg);
-	std::string all(size, '\0');
-	in.read(all.data(), static_cast<long>(size));
+	const std::string& all = *allOpt;
 	std::string out;
 	out.reserve(all.size());
 	for (size_t i = 0; i < all.size();) {

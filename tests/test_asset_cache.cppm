@@ -90,6 +90,7 @@ export module test_asset_cache;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import image_codec;    // DecodedImage —— 缓存的载荷类型
 import asset_cache;
 
@@ -170,30 +171,14 @@ uint64_t fnvWords(const std::vector<uint8_t>& data, uint64_t seed) {
 constexpr uint64_t kPayloadSeed = 0x9ddfea08eb382d69ull;
 
 std::vector<uint8_t> readAll(const std::string& p) {
-	std::ifstream in{p, std::ios::binary | std::ios::ate};
-	if (!in.is_open())
-		return {};
-	const auto size = static_cast<size_t>(in.tellg());
-	std::vector<uint8_t> out(size);
-	if (size > 0) {
-		in.seekg(0);
-		in.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(size));
-		if (!in)
-			return {};
-	}
-	return out;
+	return Knodax::file_io::readBytes(p).value_or(std::vector<uint8_t>{});
 }
 
 /** 覆盖写一个文件（先确保父目录在——有的用例要在 store 之前自己造坏文件）。 */
 void writeAll(const std::string& p, const std::vector<uint8_t>& bytes) {
 	std::error_code ec;
 	std::filesystem::create_directories(std::filesystem::path(p).parent_path(), ec);
-	std::ofstream f{p, std::ios::binary | std::ios::trunc};
-	REQUIRE(f.is_open());
-	f.write(reinterpret_cast<const char*>(bytes.data()),
-		static_cast<std::streamsize>(bytes.size()));
-	f.flush();
-	REQUIRE(f.good());
+	REQUIRE(Knodax::file_io::writeBytes(p, bytes));
 }
 
 /** 作用域守卫：析构时删掉缓存文件（用例中途红也要清场）。 */

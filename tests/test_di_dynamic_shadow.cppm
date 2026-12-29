@@ -30,7 +30,6 @@ module;
 #include <array>
 #include <cstddef>
 #include <doctest/doctest.h>
-#include <fstream>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -40,6 +39,7 @@ export module test_di_dynamic_shadow;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import render_list_point_shadow;  // selectPointEvssmLights / emitPointFaceShadowCalls
 import frame_draw_list;           // FrameDrawList / ShadowDrawArgs
 import shadow_config;             // PointShadowMode / PointShadowPolicy / kPointShadowEvssmMaxLights
@@ -99,21 +99,11 @@ uint32_t segmentSize(const FrameDrawList& list, uint32_t faceSlot) {
 }
 
 std::string readShader(const char* file) {
-	std::ifstream in(std::string(KDX_SHADER_SRC_DIR) + "/" + file);
-	if (!in.is_open())
-		return {};
-	std::ostringstream ss;
-	ss << in.rdbuf();
-	return ss.str();
+	return Knodax::file_io::readText(std::string(KDX_SHADER_SRC_DIR) + "/" + file).value_or("");
 }
 
 std::string readKdxFile(const char* rel) {
-	std::ifstream in(std::string(KDX_SHADER_SRC_DIR) + "/../" + rel);
-	if (!in.is_open())
-		return {};
-	std::ostringstream ss;
-	ss << in.rdbuf();
-	return ss.str();
+	return Knodax::file_io::readText(std::string(KDX_SHADER_SRC_DIR) + "/../" + rel).value_or("");
 }
 
 size_t countOf(const std::string& haystack, std::string_view needle) {

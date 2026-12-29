@@ -37,6 +37,7 @@ import rt_gt;     // clang 不给 partition impl unit 隐式 import 主接口—
 import :pipeline; // makeGtProbe* / queryGtSbtGeometry / fillGtSbtSegments / makeGtDescriptorPool
 import :shared;   // makeGtBuffer / gtBindingNumber / emitBarrier
 import kdxstd;
+import file_io;   // 文件 IO 唯一出口（内容变了才换文件 / 整读）
 import kdxvk;
 import kdxlogger;
 import vkerror;
@@ -51,7 +52,7 @@ import rt_gt_probe_math;                 // GtProbeStats / GtProbeSource / encod
                                          // analyzeGtProbePairs / gtProbeOutputFile
 import rtgi_l1_normals;                  // kRtgiL1Normals / kRtgiL1NormalCount（g_normals 唯一出处）
 import compute_push_types_generated;     // RtGtProbeDirectPush
-import rtgi_probe;                       // writeIfChanged（与探针同一份 IO 约定）
+import rtgi_probe;                       // RtgiProbeRay / probeInstanceColor（IO 走 file_io）
 import timing_util;                      // steadyNowNs / toMs
 
 namespace Knodax {
@@ -451,7 +452,7 @@ std::expected<std::string, Error> writeGtProbeFile(std::span<const RtGtProbeDire
 	if (bytes.empty())
 		return std::unexpected(Error{ErrorCode::Unknown,
 			"rtgt probe: 落盘字节为空（对数与 probes×normals 不符）——不许静默截断"});
-	if (!writeIfChanged(file, std::span<const std::byte>(bytes.data(), bytes.size()), changed))
+	if (!file_io::writeIfChanged(file, std::span<const std::byte>(bytes.data(), bytes.size()), changed))
 		return std::unexpected(Error{ErrorCode::Unknown,
 			fmt::format("rtgt probe: 写盘失败 {}", file)});
 	return std::filesystem::absolute(file).string();

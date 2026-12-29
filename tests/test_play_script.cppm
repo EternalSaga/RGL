@@ -50,6 +50,7 @@ import kdxglm;
 import kdxxjson;
 
 import kdxstd;
+import file_io;
 import play_script;        // 被测宿主（PlayScript / PlayTargets / PlayRequest / PlayProbeInput）
 import runtime_scene;      // SceneActivationMailbox（request_portal 落点）
 import mesh_cell_map;      // CellMap / Placement
@@ -111,10 +112,9 @@ FrameTime frameTimeOf(uint64_t stepIndex) {
  * 否则用户调一次手感（如 2.0 → 0.33）就会红 6 条与速度无关的断言。
  */
 double scriptSpeedMetersPerSecond() {
-	std::ifstream in{KDX_PLAY_DEMO_SCRIPT};
-	REQUIRE_MESSAGE(in.is_open(), "cannot open play_demo.lua");
-	const std::string source{std::istreambuf_iterator<char>{in},
-		std::istreambuf_iterator<char>{}};
+	auto sourceOpt = Knodax::file_io::readText(KDX_PLAY_DEMO_SCRIPT);
+	REQUIRE_MESSAGE(sourceOpt.has_value(), "cannot open play_demo.lua");
+	const std::string& source = *sourceOpt;
 	const size_t speedPos = source.find("local SPEED");
 	REQUIRE_MESSAGE(speedPos != std::string::npos, "play_demo.lua 缺少 local SPEED");
 	const size_t eq = source.find('=', speedPos);
@@ -473,8 +473,7 @@ TEST_CASE("play_script：VFX FFI（play_vfx 锚点/查询/坏 id 点名/取消/�
 	const std::string path =
 		(std::filesystem::temp_directory_path() / "kdx_play_vfx_ffi.lua").string();
 	{
-		std::ofstream out(path);
-		out << R"lua(
+		(void)Knodax::file_io::writeText(path, R"lua(
 local h = nil
 
 local function on_start()
@@ -536,7 +535,7 @@ local function on_frame(frame, dt, step_index, frame_seconds, frame_driven)
 end
 
 return { on_start = on_start, on_frame = on_frame }
-)lua";
+)lua");
 	}
 	std::string error;
 	REQUIRE_MESSAGE(h.loadScript(path, error), error);
@@ -605,8 +604,7 @@ TEST_CASE("play_script：portal_near 按同层射程选最近 portal，request_p
 	const std::string path =
 		(std::filesystem::temp_directory_path() / "kdx_play_portal_ffi.lua").string();
 	{
-		std::ofstream out(path);
-		out << R"lua(
+		(void)Knodax::file_io::writeText(path, R"lua(
 local function on_start()
   local c = cell_center(16, 24)
   set_hero_pose(c.x, c.y + hero_height() * 0.5, c.z, 0)
@@ -622,7 +620,7 @@ local function on_frame(frame, dt, step_index, frame_seconds, frame_driven)
   end
 end
 return { on_start = on_start, on_frame = on_frame }
-)lua";
+)lua");
 	}
 	std::string error;
 	REQUIRE_MESSAGE(h.script.load(path, h.rg, h.targets, error), error);
@@ -661,9 +659,7 @@ TEST_CASE("play_script：装载失败的四条路径各自点名（不静默降�
 	const std::string dir = std::filesystem::temp_directory_path().string();
 	{
 		const std::string path = dir + "/kdx_play_missing_entry.lua";
-		std::ofstream out(path);
-		out << "local function on_start() end\nreturn { on_start = on_start }\n";
-		out.close();
+		(void)Knodax::file_io::writeText(path, "local function on_start() end\nreturn { on_start = on_start }\n");
 		Harness h;
 		std::string error;
 		CHECK_FALSE(h.script.load(path, h.rg, h.targets, error));
@@ -674,11 +670,10 @@ TEST_CASE("play_script：装载失败的四条路径各自点名（不静默降�
 	// ② 未声明全局 = 严格全局拒绝（与 physics_script 同一档）。
 	{
 		const std::string path = dir + "/kdx_play_global_write.lua";
-		std::ofstream out(path);
-		out << "local function on_start() end\n"
-			<< "local function on_frame(a,b,c,d,e) end\n"
-			<< "foo = 1\nreturn { on_start = on_start, on_frame = on_frame }\n";
-		out.close();
+		(void)Knodax::file_io::writeText(path,
+			std::string("local function on_start() end\n")
+			+ "local function on_frame(a,b,c,d,e) end\n"
+			+ "foo = 1\nreturn { on_start = on_start, on_frame = on_frame }\n");
 		Harness h;
 		std::string error;
 		CHECK_FALSE(h.script.load(path, h.rg, h.targets, error));
@@ -758,16 +753,16 @@ TEST_CASE("play_script：reset 换入新 State 且帧号归零（Lua 局部量�
 	const std::string path = std::filesystem::temp_directory_path().string()
 		+ "/kdx_play_reset_counter.lua";
 	{
-		std::ofstream out(path);
 		// counter 是 State 私有的局部量：换 State ⟹ 重新从 0 数；不换 ⟹ 接着数。
 		// x 写 counter，y 写宿主给的 frame：两个维度各自能红。
-		out << "local counter = 0\n"
-			<< "local function on_start() end\n"
-			<< "local function on_frame(frame)\n"
-			<< "  counter = counter + 1\n"
-			<< "  set_hero_pose(counter, frame, 0, 0)\n"
-			<< "end\n"
-			<< "return { on_start = on_start, on_frame = on_frame }\n";
+		(void)Knodax::file_io::writeText(path,
+			std::string("local counter = 0\n")
+			+ "local function on_start() end\n"
+			+ "local function on_frame(frame)\n"
+			+ "  counter = counter + 1\n"
+			+ "  set_hero_pose(counter, frame, 0, 0)\n"
+			+ "end\n"
+			+ "return { on_start = on_start, on_frame = on_frame }\n");
 	}
 	Harness h;
 	std::string error;
@@ -789,16 +784,16 @@ TEST_CASE("play_script：reset 失败保留旧 State（on_start 失败不半装�
 	const std::string path = std::filesystem::temp_directory_path().string()
 		+ "/kdx_play_reset_fail.lua";
 	{
-		std::ofstream out(path);
 		// on_start 依赖宝箱实体：它不在时索引 nil 会报错。on_frame 只写帧号。
-		out << "local function on_start()\n"
-			<< "  local chest = chest_position()\n"
-			<< "  set_hero_pose(chest.x, chest.y, chest.z, 0)\n"
-			<< "end\n"
-			<< "local function on_frame(frame)\n"
-			<< "  set_hero_pose(frame, 0, 0, 0)\n"
-			<< "end\n"
-			<< "return { on_start = on_start, on_frame = on_frame }\n";
+		(void)Knodax::file_io::writeText(path,
+			std::string("local function on_start()\n")
+			+ "  local chest = chest_position()\n"
+			+ "  set_hero_pose(chest.x, chest.y, chest.z, 0)\n"
+			+ "end\n"
+			+ "local function on_frame(frame)\n"
+			+ "  set_hero_pose(frame, 0, 0, 0)\n"
+			+ "end\n"
+			+ "return { on_start = on_start, on_frame = on_frame }\n");
 	}
 	Harness h;
 	std::string error;
@@ -883,15 +878,15 @@ TEST_CASE("play_script：emit_event 与 emit_event_at 写入中性队列（无�
 	const std::string path = std::filesystem::temp_directory_path().string()
 		+ "/kdx_play_emit_events.lua";
 	{
-		std::ofstream out(path);
-		out << "local function on_start() end\n"
-			<< "local function on_frame(frame)\n"
-			<< "  if frame == 0 then\n"
-			<< "    emit_event(\"play.ping\")\n"
-			<< "    emit_event_at(\"play.at\", 1.5, 2.5, 3.5)\n"
-			<< "  end\n"
-			<< "end\n"
-			<< "return { on_start = on_start, on_frame = on_frame }\n";
+		(void)Knodax::file_io::writeText(path,
+			std::string("local function on_start() end\n")
+			+ "local function on_frame(frame)\n"
+			+ "  if frame == 0 then\n"
+			+ "    emit_event(\"play.ping\")\n"
+			+ "    emit_event_at(\"play.at\", 1.5, 2.5, 3.5)\n"
+			+ "  end\n"
+			+ "end\n"
+			+ "return { on_start = on_start, on_frame = on_frame }\n");
 	}
 	Harness h;
 	h.rg.ctx().emplace<GameEventQueue>();

@@ -1,7 +1,6 @@
 module;
 #include <doctest/doctest.h>
 #include <initializer_list>  // modules 坑：range-for 的花括号列表要真 STL 头（只 include doctest 不够）
-#include <fstream>
 
 /**
  * test_meshlet_overlay —— **债-105**：α 影子叠加段自己的档 `meshlet.mode = "overlay"`
@@ -86,6 +85,7 @@ module;
 export module test_meshlet_overlay;
 
 import kdxstd;
+import file_io;
 import test_support;                     // Lcg（写死种子，禁真随机）
 import render_list;                      // collectMeshletOverlay / meshletTaskCount（债-105 接缝）
 import frame_draw_list;                  // DrawCall
@@ -151,8 +151,7 @@ class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
 	: path_(std::filesystem::temp_directory_path() / ("kdx_cfg_" + std::string(tag) + ".lua")) {
-		std::ofstream out(path_);
-		out << body;
+		(void)Knodax::file_io::writeText(path_, body);
 	}
 	TempLua(const TempLua&) = delete;
 	TempLua& operator=(const TempLua&) = delete;

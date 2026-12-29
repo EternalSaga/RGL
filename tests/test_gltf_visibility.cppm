@@ -22,6 +22,8 @@ export module test_gltf_visibility;
 import kdxglm;
 
 import kdxstd;
+import kdxxjson;   // 夹具 JSON 构造（债-230：禁止手拼文档字面量）
+import file_io;
 import gltf_loader;  // loadGltfModel / GltfPrimitive::visibility
 
 namespace Knodax {
@@ -42,27 +44,41 @@ std::string buildVisibilityGlb() {
 	std::string bin;
 	for (const glm::vec3 p : {glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f)})
 		for (int k = 0; k < 3; ++k) appendF32(bin, p[k]);
-	std::string json =
-		R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,1,2,3,4]}],)";
-	// node 0/3 同引用 mesh 0（首个赢）；node 1 的 extras 字段类型全错但 light_persists 合法；
-	// node 2 无 extras；node 4 的 extras 整个不是对象。
-	json += R"("nodes":[)";
-	json += R"({"mesh":0,"name":"interior_ground_floor__ceiling__M_PlasterCream",)";
-	json += R"("extras":{"asset":"interior_ground_floor","hide_group":"ceiling",)";
-	json += R"("hide_kind":"ceiling","hideable":true,"cutaway_default_hidden":true,)";
-	json += R"("inward_normal":[0,-1,0]}},)";
-	json += R"({"mesh":1,"name":"pendant","extras":{"hide_group":42,"hideable":"yes",)";
-	json += R"("inward_normal":[1,2],"light_persists":true}},)";
-	json += R"({"mesh":2,"name":"plain"},)";
-	json += R"({"mesh":0,"name":"second_instance","extras":{"hide_group":"wall_n"}},)";
-	json += R"({"mesh":3,"name":"legacy_extras","extras":"just a string"}],)";
-	json += R"("meshes":[{"primitives":[{"attributes":{"POSITION":0}}]},)";
-	json += R"({"primitives":[{"attributes":{"POSITION":0}}]},)";
-	json += R"({"primitives":[{"attributes":{"POSITION":0}}]},)";
-	json += R"({"primitives":[{"attributes":{"POSITION":0}}]}],)";
-	json += "\"buffers\":[{\"byteLength\":" + std::to_string(bin.size()) + "}],";
-	json += R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36}],)";
-	json += R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}]})";
+	// 节点 extras 是唯一变量：node 0/3 同引用 mesh 0（首个赢）；node 1 的 extras 字段类型
+	// 全错但 light_persists 合法；node 2 无 extras；node 4 的 extras 整个不是对象。
+	// 夹具一律 nlohmann 构造（手拼 JSON 文档已被 source_checks 禁：债-230 / 风格检查 §27）。
+	nlohmann::json nodes = nlohmann::json::array();
+	nodes.push_back({{"mesh", 0},
+		{"name", "interior_ground_floor__ceiling__M_PlasterCream"},
+		{"extras", {{"asset", "interior_ground_floor"}, {"hide_group", "ceiling"},
+			{"hide_kind", "ceiling"}, {"hideable", true},
+			{"cutaway_default_hidden", true},
+			{"inward_normal", nlohmann::json::array({0, -1, 0})}}}});
+	nodes.push_back({{"mesh", 1},
+		{"name", "pendant"},
+		{"extras", {{"hide_group", 42}, {"hideable", "yes"},
+			{"inward_normal", nlohmann::json::array({1, 2})}, {"light_persists", true}}}});
+	nodes.push_back({{"mesh", 2}, {"name", "plain"}});
+	nodes.push_back({{"mesh", 0}, {"name", "second_instance"},
+		{"extras", {{"hide_group", "wall_n"}}}});
+	nodes.push_back({{"mesh", 3}, {"name", "legacy_extras"}, {"extras", "just a string"}});
+	const nlohmann::json primitive = {{"attributes", {{"POSITION", 0}}}};
+	nlohmann::json meshes = nlohmann::json::array();
+	for (int m = 0; m < 4; ++m)
+		meshes.push_back({{"primitives", nlohmann::json::array({primitive})}});
+	const nlohmann::json doc = {
+		{"asset", {{"version", "2.0"}}},
+		{"scene", 0},
+		{"scenes", nlohmann::json::array({{{"nodes", nlohmann::json::array({0, 1, 2, 3, 4})}}})},
+		{"nodes", std::move(nodes)},
+		{"meshes", std::move(meshes)},
+		{"buffers", nlohmann::json::array({{{"byteLength", bin.size()}}})},
+		{"bufferViews", nlohmann::json::array({
+			{{"buffer", 0}, {"byteOffset", 0}, {"byteLength", 36}}})},
+		{"accessors", nlohmann::json::array({
+			{{"bufferView", 0}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}}})},
+	};
+	std::string json = doc.dump();
 	while (json.size() % 4 != 0) json.push_back(' ');
 	while (bin.size() % 4 != 0) bin.push_back('\0');
 
@@ -87,10 +103,8 @@ class TempGlb {
 			/ ("kdx_test_gltf_vis_"
 				+ std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())
 				+ ".glb")) {
-		FILE* f = std::fopen(path_.string().c_str(), "wb");
-		REQUIRE(f != nullptr);
-		REQUIRE(std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size());
-		std::fclose(f);
+		// GLB 是**二进制**容器（JSON chunk 里可能有 NUL 之外的任意字节）：走 writeBytes 的字节口径。
+		REQUIRE(Knodax::file_io::writeBytes(path_, std::as_bytes(std::span{bytes})));
 	}
 	TempGlb(const TempGlb&) = delete;
 	TempGlb& operator=(const TempGlb&) = delete;

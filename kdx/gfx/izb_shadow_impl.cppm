@@ -9,6 +9,7 @@ import izb_shadow;  // clang 不给 partition impl unit 隐式 import 主接口�
 import offgraph_sync;  // 批次 B1b：RgSyncEdgeId / emit（import 不传递，接口里的不算）
 import compute_push_types_generated;  // IzbCreatePush / IzbPrimePush（反射产物，布局有出处）
 import kdxstd;
+import file_io;    // 文件 IO 唯一出口（判据 mask 落盘）
 import kdxvk;
 import kdxlogger;
 import vkerror;
@@ -357,23 +358,22 @@ void IzbShadow::drainReadback() {
 // 批 11.3-1e 判据工具：mask 位图导出 PGM（w×h 0/255，行 = fb 行）——与 RPC
 // 截图目检对位（阴影带结构应落在遮挡体光源侧地面）。固定覆盖写，dump 帧后有效。
 void IzbShadow::dumpMaskPpm(const uint32_t* words, uint32_t w, uint32_t h) {
-	// C stdio：模块环境里 ofstream << 的输出被污染成指针序列（首挂实录，原因未追——
-	// 判据工具走最朴素的 stdio 保证可读性）
-	auto* f = std::fopen("izb_mask.ppm", "wb");
-	if (!f)
-		return;
+	// 先拼整份字节再一次原子落盘（file_io 是唯一开流入口；分块 fwrite 的旧写法已收掉）。
 	const auto hdr = "P6\n" + std::to_string(w) + " " + std::to_string(h) + "\n255\n";
-	std::fwrite(hdr.data(), 1, hdr.size(), f);
-	std::vector<uint8_t> row(static_cast<size_t>(w) * 3);
+	std::vector<uint8_t> bytes(hdr.begin(), hdr.end());
+	const size_t rowBytes = static_cast<size_t>(w) * 3;
+	bytes.resize(hdr.size() + rowBytes * h);
+	uint8_t* rows = bytes.data() + hdr.size();
 	for (uint32_t y = 0; y < h; ++y) {
+		uint8_t* row = rows + static_cast<size_t>(y) * rowBytes;
 		for (uint32_t x = 0; x < w; ++x) {
 			const uint32_t pid = y * w + x;
 			const bool occl = (words[pid >> 5] >> (pid & 31)) & 1u;
 			row[x * 3] = row[x * 3 + 1] = row[x * 3 + 2] = occl ? 0 : 255;
 		}
-		std::fwrite(row.data(), 1, row.size(), f);
 	}
-	std::fclose(f);
+	// 覆盖写口径与旧版逐字相同（判据工具的"dump 帧后有效"靠每次重写，不做内容比对）。
+	(void)file_io::writeBytes("izb_mask.ppm", std::span<const uint8_t>(bytes));
 }
 
 }  // namespace Knodax

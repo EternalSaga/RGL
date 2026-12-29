@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <fstream>
 #include <initializer_list>
 #include <bit>
 
@@ -63,6 +62,7 @@ export module test_procedural_preset_data;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import procedural_preset_data;
 import procedural_presets;  // proceduralPresetOf（惰性装载那条判据的被测入口）
 
@@ -141,8 +141,7 @@ class TempFile {
   public:
 	TempFile(std::string_view tag, std::string_view body)
 	: path_(std::filesystem::temp_directory_path() / ("kdx_preset_" + std::string(tag) + ".lua")) {
-		std::ofstream out(path_);
-		out << body;
+		(void)Knodax::file_io::writeText(path_, body);
 	}
 	TempFile(const TempFile&) = delete;
 	TempFile& operator=(const TempFile&) = delete;
@@ -247,8 +246,7 @@ TEST_CASE("proc_preset_data：内置档路径在场且可打开（kdx_tests 走�
 	// 🔴 宏没注入 ⟹ builtinDataPath() 直接 FAIL（形态照 KDX_GATE_LINT_GOLDEN_DIR：
 	// **只挂 kdx_tests，引擎侧没有**——引擎按 CWD 相对路径读，见 kProcPresetDataRelativePath）。
 	CHECK_FALSE(path.empty());
-	std::ifstream probe{std::string(path)};
-	CHECK(probe.is_open());
+	CHECK(Knodax::file_io::readable(std::string(path)));
 	// 宏给的是**源树**那份（工具侧 tools/proc_preset_data.py 读的也是它），不是 build 副本
 	CHECK(path.find("/kdx/data/presets/procedural_presets.lua") != std::string::npos);
 	// 覆盖已生效：装载器**不传路径**时用的就是它（正半：能装上）
@@ -310,9 +308,8 @@ TEST_CASE("proc_preset_data：proc 场景在数据档缺失时必须炸（惰性
 	// 而 kdx_tests 的 CWD 不是 build/kdx/ ⟹ 那份相对路径在这里**必然不存在**
 	// （这条同时是"相对路径确实被解析、不是被宏短路"的证据）。
 	// ⚠ 用显式传相对路径而不是改 CWD：测试进程改 CWD 会影响同进程其它用例，不可接受。
-	std::ifstream probe{std::string(kProcPresetDataRelativePath)};
 	INFO("若这条红 = kdx_tests 的 CWD 恰好有 data/presets/procedural_presets.lua，判据要换形态");
-	CHECK_FALSE(probe.is_open());
+	CHECK_FALSE(Knodax::file_io::readable(std::string(kProcPresetDataRelativePath)));
 	const auto got = loadProceduralPresetData(kProcPresetDataRelativePath);
 	REQUIRE_FALSE(got.has_value());
 	CHECK(got.error().message.find("数据档打不开") != std::string::npos);

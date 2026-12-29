@@ -4,6 +4,7 @@ import kdxfmt;
 
 import material_wiring;  // clang 不给 partition impl 隐式 import 主接口——必须显式
 import kdxstd;
+import file_io;  // 文件 IO 唯一出口
 import vkerror;
 import lua_config;
 import render_mode;  // renderModeName / renderModeFromName（数据档边界唯一显示名映射）
@@ -316,11 +317,10 @@ std::expected<MaterialWiring, Error> loadMaterialWiringText(std::string_view sou
 
 std::expected<MaterialWiring, Error> loadMaterialWiring(std::string_view path)
 {
-	std::ifstream in{std::string(path), std::ios::binary};
-	if (!in)
+	auto source = file_io::readText(path);
+	if (!source)
 		return bad(fmt::format("material_wiring: 读不到 {}", path));
-	const std::string source{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-	return loadMaterialWiringText(source, path);
+	return loadMaterialWiringText(*source, path);
 }
 
 std::string_view resolveSpecName(const MaterialWiring& wiring, RenderMode mode,

@@ -27,6 +27,7 @@ import rt_gt;     // clang 不给 partition impl unit 隐式 import 主接口—
 import :pipeline; // makeGtPixel* / queryGtSbtGeometry / fillGtSbtSegments / makeGtDescriptorPool
 import :shared;   // makeGtBuffer / gtBindingNumber / emitBarrier
 import kdxstd;
+import file_io;   // 文件 IO 唯一出口（内容变了才换文件 / 整读）
 import kdxvk;
 import kdxlogger;
 import vkerror;
@@ -39,7 +40,7 @@ import rt_gt_sky_types_generated;        // RtGtSkySample / RtGtDirection / RtGt
 import rtgi_probe_grid_types_generated;  // RtgiProbeGridColor
 import rt_gt_pixel_math;                 // GtPixelInput / GtPixelStats / encodeGtPixelFile / analyze / narrowGtPixelDirect
 import compute_push_types_generated;     // RtGtPixelPush
-import rtgi_probe;                       // writeIfChanged（与探针同一份 IO 约定）
+import rtgi_probe;                       // RtgiProbeRay / probeInstanceColor（IO 走 file_io）
 import timing_util;                      // steadyNowNs / toMs
 
 namespace Knodax {
@@ -187,7 +188,7 @@ std::expected<std::string, Error> writeGtPixelFile(std::span<const RtGtPixelDire
 	if (ec)
 		return std::unexpected(Error{ErrorCode::Unknown,
 			fmt::format("rtgt pixel: 建输出目录失败 {}：{}", kGtPixelOutputDir, ec.message())});
-	if (!writeIfChanged(kGtPixelOutputFile, std::span<const std::byte>(bytes.data(), bytes.size()),
+	if (!file_io::writeIfChanged(kGtPixelOutputFile, std::span<const std::byte>(bytes.data(), bytes.size()),
 			changed))
 		return std::unexpected(Error{ErrorCode::Unknown,
 			fmt::format("rtgt pixel: 写盘失败 {}", kGtPixelOutputFile)});

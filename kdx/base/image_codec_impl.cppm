@@ -5,6 +5,7 @@ module;
 #include <setjmp.h>   // JPEG 致命错误 setjmp/longjmp（libjpeg 标准错误处理模式）
 module image_codec:impl;
 
+import file_io;   // 文件 IO 唯一出口（整读 / 整写）
 import image_codec;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;
 
@@ -114,21 +115,12 @@ std::optional<DecodedImage> decodeRgba8(const uint8_t* data, size_t size) {
 	return std::nullopt;
 }
 
-/** 实现（契约见接口声明）：整读文件 → decodeRgba8（tellg 长度 auto 推导——
- *  streamoff/streamsize 不在 kdxstd 导出面，避免命名类型）。 */
+/** 实现（契约见接口声明）：整读文件 → decodeRgba8（读盘走 file_io::readBytes）。 */
 std::optional<DecodedImage> decodeRgba8File(const std::string& path) {
-	std::ifstream in(path, std::ios::binary);
-	if (!in)
+	auto bytes = file_io::readBytes(path);
+	if (!bytes)
 		return std::nullopt;
-	in.seekg(0, std::ios::end);
-	const auto length = in.tellg();
-	if (length < 0)
-		return std::nullopt;
-	in.seekg(0, std::ios::beg);
-	std::vector<uint8_t> bytes(static_cast<size_t>(length));
-	if (length > 0 && !in.read(reinterpret_cast<char*>(bytes.data()), length))
-		return std::nullopt;
-	return decodeRgba8(bytes.data(), bytes.size());
+	return decodeRgba8(bytes->data(), bytes->size());
 }
 
 /** 实现（契约见接口声明）：libpng 简单 API 写盘（8 位 RGBA，行距 = width×4）。 */

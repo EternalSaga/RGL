@@ -2,7 +2,6 @@ module;
 #include <doctest/doctest.h>
 #include <array>
 #include <cmath>
-#include <fstream>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -66,6 +65,7 @@ export module test_rtgi_sky_nee_estimator;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import rtgi_bake;  // 被测：skyCellCentroid（其余判据打的是估计量本身）
 import test_support;  // Lcg（固定种子采样器，本文件的确定性来源）
 

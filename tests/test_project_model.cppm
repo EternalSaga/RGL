@@ -29,6 +29,7 @@ module;
 export module test_project_model;
 
 import kdxstd;
+import file_io;
 import vkerror;
 import project_model;
 import project_model_health;
@@ -60,9 +61,7 @@ class TempProject {
 		const std::filesystem::path path = root_ / std::string(relative);
 		std::error_code ec;
 		std::filesystem::create_directories(path.parent_path(), ec);
-		std::ofstream out(path);
-		REQUIRE(out.is_open());
-		out << body;
+		REQUIRE(Knodax::file_io::writeText(path, body));
 	}
 
 	/** 项目相对路径是否存在（断言用）。 */

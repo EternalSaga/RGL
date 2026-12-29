@@ -1,7 +1,6 @@
 module;
 #include <doctest/doctest.h>
 #include <algorithm>
-#include <fstream>
 #include <iterator>
 #include <string>
 #include <string_view>
@@ -34,6 +33,7 @@ export module test_render_mode;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import render_mode;
 import material_lobes;
 import asset_profile;
@@ -49,10 +49,7 @@ namespace Knodax {
 namespace {
 
 std::string readFile(const std::filesystem::path& p) {
-	std::ifstream in(p);
-	if (!in)
-		return {};
-	return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+	return Knodax::file_io::readText(p).value_or("");
 }
 
 /** 剥注释（保留字符串字面量：护栏判的 `find("Foliage")` 就在字符串里）。 */
@@ -117,8 +114,7 @@ class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
 	: path_(std::filesystem::temp_directory_path() / ("kdx_rmode_" + std::string(tag) + ".lua")) {
-		std::ofstream out(path_);
-		out << body;
+		(void)Knodax::file_io::writeText(path_, body);
 	}
 	TempLua(const TempLua&) = delete;
 	TempLua& operator=(const TempLua&) = delete;

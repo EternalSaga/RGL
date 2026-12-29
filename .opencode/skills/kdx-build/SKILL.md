@@ -13,7 +13,7 @@ just build                                 # 增量；build-release / build-debu
 just run                                   # CWD 自动是 build/kdx/
 just reflect                               # 生成物是已提交产物；契约/schema/模板改动后必跑
 just checks | doc-check | style-check [--strict]   # 只警告；--strict 时警告也算失败
-just test                                  # tests/，无 GPU 无窗口，毫秒级
+just test                                  # tests/，无 GPU 无窗口，整轮 ~4s；**连跑两轮**比对用例数/断言数（断言被吞/漂移即红）
 just test-all | test-gpu                   # 含 TEST_SUITE("gpu")；无设备 FAIL 不 SKIP
 just tools-check                           # imgqa + selftest + meshlet_pack + lua-stub-check + rtgi 门判据自检
 just gates                                 # 六步逐条取退出码

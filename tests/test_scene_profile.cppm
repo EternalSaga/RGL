@@ -12,6 +12,7 @@ export module test_scene_profile;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import scene_config;
 import scene_config_profile;
 import scene_context;   // Light（手工构造 SceneProfile 用）
@@ -44,12 +45,10 @@ class TempProfileRoot {
 		return (root_ / "scenes" / (std::string(name) + ".lua")).string();
 	}
 	void writeScene(std::string_view body) const {
-		std::ofstream out(scenePath());
-		out << body;
+		(void)Knodax::file_io::writeText(scenePath(), body);
 	}
 	void writeProfile(std::string_view name, std::string_view body) const {
-		std::ofstream out(profilePath(name));
-		out << body;
+		(void)Knodax::file_io::writeText(profilePath(name), body);
 	}
 
   private:
@@ -677,12 +676,10 @@ return {
 
 	// A：机位写进 camera.lua（走原有的 readCameraPlacement）
 	{
-		std::ofstream out(t.rootPath() / "camera_with_pose.lua");
-		out << cameraWithPose;
+		(void)Knodax::file_io::writeText(t.rootPath() / "camera_with_pose.lua", cameraWithPose);
 	}
 	{
-		std::ofstream out(t.rootPath() / "camera_no_pose.lua");
-		out << cameraNoPose;
+		(void)Knodax::file_io::writeText(t.rootPath() / "camera_no_pose.lua", cameraNoPose);
 	}
 	t.writeProfile("pose", poseProfile);
 

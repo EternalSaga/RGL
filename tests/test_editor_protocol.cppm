@@ -30,6 +30,7 @@ import kdxglm;
  */
 
 import kdxstd;
+import file_io;
 import control_dispatch;
 import editor_protocol;
 import mesh_cell_map;  // CellMapStyle（P4 SetStyle 载荷）
@@ -56,8 +57,7 @@ constexpr std::array<EditorCommandKind, 3> kShortcutCommands{{
 
 /** @return 文件全文；读不到 = 空串 */
 std::string readSource(std::string_view path) {
-	std::ifstream in{std::string(path)};
-	return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+	return Knodax::file_io::readText(std::string(path)).value_or("");
 }
 
 /**

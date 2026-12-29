@@ -2,7 +2,6 @@ module;
 #include <doctest/doctest.h>
 #include <array>             // std::array（modules 下不从 import 带进来）
 #include <cmath>             // std::abs / std::isfinite
-#include <fstream>
 #include <initializer_list>  // 花括号列表（modules 环境坑）
 #include <set>
 #include <sstream>
@@ -32,6 +31,8 @@ export module test_animation_asset;
 import kdxglm;
 
 import kdxstd;
+import kdxxjson;   // 夹具 JSON 构造（债-230：禁止手拼文档字面量）
+import file_io;
 import test_support;
 import gltf_loader;
 
@@ -95,10 +96,8 @@ class TempGlb {
 	explicit TempGlb(const std::string& bytes)
 	: path_(fs::temp_directory_path() / ("kdx_test_anim_" +
 		std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".glb")) {
-		FILE* f = std::fopen(path_.string().c_str(), "wb");
-		REQUIRE(f != nullptr);
-		REQUIRE(std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size());
-		std::fclose(f);
+		// GLB 是**二进制**容器（JSON chunk 里可能有 NUL 之外的任意字节）：走 writeBytes 的字节口径。
+		REQUIRE(Knodax::file_io::writeBytes(path_, std::as_bytes(std::span{bytes})));
 	}
 	TempGlb(const TempGlb&) = delete;
 	TempGlb& operator=(const TempGlb&) = delete;
@@ -116,15 +115,31 @@ std::string triangleGlb(bool withNormal) {
 	if (withNormal)
 		for (int i = 0; i < 3; ++i)
 			for (int k = 0; k < 3; ++k) appendF32(bin, k == 2 ? 1.0f : 0.0f);
-	std::string json = "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
-		"\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0";
-	if (withNormal) json += ",\"NORMAL\":1";
-	json += "}}]}],\"buffers\":[{\"byteLength\":" + std::to_string(bin.size()) + "}],\"bufferViews\":["
-		"{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36}";
-	if (withNormal) json += ",{\"buffer\":0,\"byteOffset\":36,\"byteLength\":36}";
-	json += "],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}";
-	if (withNormal) json += ",{\"bufferView\":1,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}";
-	json += "]}";
+	// 夹具一律 nlohmann 构造（手拼 JSON 文档已被 source_checks 禁：债-230 / 风格检查 §27）。
+	nlohmann::json bufferViews = nlohmann::json::array();
+	nlohmann::json accessors = nlohmann::json::array();
+	bufferViews.push_back({{"buffer", 0}, {"byteOffset", 0}, {"byteLength", 36}});
+	accessors.push_back({{"bufferView", 0}, {"componentType", 5126}, {"count", 3},
+		{"type", "VEC3"}});
+	nlohmann::json attributes = {{"POSITION", 0}};
+	if (withNormal) {
+		bufferViews.push_back({{"buffer", 0}, {"byteOffset", 36}, {"byteLength", 36}});
+		accessors.push_back({{"bufferView", 1}, {"componentType", 5126}, {"count", 3},
+			{"type", "VEC3"}});
+		attributes["NORMAL"] = 1;
+	}
+	const nlohmann::json doc = {
+		{"asset", {{"version", "2.0"}}},
+		{"scene", 0},
+		{"scenes", nlohmann::json::array({{{"nodes", nlohmann::json::array({0})}}})},
+		{"nodes", nlohmann::json::array({{{"mesh", 0}}})},
+		{"meshes", nlohmann::json::array({{{"primitives", nlohmann::json::array({
+			{{"attributes", attributes}}})}}})},
+		{"buffers", nlohmann::json::array({{{"byteLength", bin.size()}}})},
+		{"bufferViews", std::move(bufferViews)},
+		{"accessors", std::move(accessors)},
+	};
+	std::string json = doc.dump();
 	return glbFromParts(json, bin);
 }
 
@@ -149,24 +164,43 @@ std::string skinnedGlb(int skinIndex, uint16_t jointValue, bool zeroWeights, boo
 	const float identity[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
 	for (float f : identity) appendF32(bin, f);                                          // off ibmOff, len 64
 
-	std::string json = "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
-		"\"nodes\":[{\"mesh\":0,\"skin\":" + std::to_string(skinIndex) + "}],"
-		"\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"JOINTS_0\":1,\"WEIGHTS_0\":2";
-	if (extraJoints1) json += ",\"JOINTS_1\":3";
-	json += "}}]}],\"skins\":[{\"joints\":[0],\"inverseBindMatrices\":" +
-		std::to_string(extraJoints1 ? 4 : 3) + "}],"
-		"\"buffers\":[{\"byteLength\":" + std::to_string(bin.size()) + "}],\"bufferViews\":["
-		"{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36},"
-		"{\"buffer\":0,\"byteOffset\":36,\"byteLength\":24},"
-		"{\"buffer\":0,\"byteOffset\":60,\"byteLength\":48}";
-	if (extraJoints1) json += ",{\"buffer\":0,\"byteOffset\":108,\"byteLength\":24}";
-	json += ",{\"buffer\":0,\"byteOffset\":" + std::to_string(ibmOff) + ",\"byteLength\":64}],"
-		"\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
-		"{\"bufferView\":1,\"componentType\":5123,\"count\":3,\"type\":\"VEC4\"},"
-		"{\"bufferView\":2,\"componentType\":5126,\"count\":3,\"type\":\"VEC4\"}";
-	if (extraJoints1) json += ",{\"bufferView\":3,\"componentType\":5123,\"count\":3,\"type\":\"VEC4\"}";
-	json += ",{\"bufferView\":" + std::to_string(extraJoints1 ? 4 : 3) +
-		",\"componentType\":5126,\"count\":1,\"type\":\"MAT4\"}]}";
+	// 夹具一律 nlohmann 构造（债-230）：字段值与旧手拼版逐字段相同，索引/偏移随参数变。
+	nlohmann::json attributes = {{"POSITION", 0}, {"JOINTS_0", 1}, {"WEIGHTS_0", 2}};
+	if (extraJoints1)
+		attributes["JOINTS_1"] = 3;
+	nlohmann::json bufferViews = nlohmann::json::array();
+	bufferViews.push_back({{"buffer", 0}, {"byteOffset", 0}, {"byteLength", 36}});
+	bufferViews.push_back({{"buffer", 0}, {"byteOffset", 36}, {"byteLength", 24}});
+	bufferViews.push_back({{"buffer", 0}, {"byteOffset", 60}, {"byteLength", 48}});
+	if (extraJoints1)
+		bufferViews.push_back({{"buffer", 0}, {"byteOffset", 108}, {"byteLength", 24}});
+	bufferViews.push_back({{"buffer", 0}, {"byteOffset", ibmOff}, {"byteLength", 64}});
+	nlohmann::json accessors = nlohmann::json::array();
+	accessors.push_back({{"bufferView", 0}, {"componentType", 5126}, {"count", 3},
+		{"type", "VEC3"}});
+	accessors.push_back({{"bufferView", 1}, {"componentType", 5123}, {"count", 3},
+		{"type", "VEC4"}});
+	accessors.push_back({{"bufferView", 2}, {"componentType", 5126}, {"count", 3},
+		{"type", "VEC4"}});
+	if (extraJoints1)
+		accessors.push_back({{"bufferView", 3}, {"componentType", 5123}, {"count", 3},
+			{"type", "VEC4"}});
+	accessors.push_back({{"bufferView", extraJoints1 ? 4 : 3}, {"componentType", 5126},
+		{"count", 1}, {"type", "MAT4"}});
+	const nlohmann::json doc = {
+		{"asset", {{"version", "2.0"}}},
+		{"scene", 0},
+		{"scenes", nlohmann::json::array({{{"nodes", nlohmann::json::array({0})}}})},
+		{"nodes", nlohmann::json::array({{{"mesh", 0}, {"skin", skinIndex}}})},
+		{"meshes", nlohmann::json::array({{{"primitives", nlohmann::json::array({
+			{{"attributes", attributes}}})}}})},
+		{"skins", nlohmann::json::array({{{"joints", nlohmann::json::array({0})},
+			{"inverseBindMatrices", extraJoints1 ? 4 : 3}}})},
+		{"buffers", nlohmann::json::array({{{"byteLength", bin.size()}}})},
+		{"bufferViews", std::move(bufferViews)},
+		{"accessors", std::move(accessors)},
+	};
+	std::string json = doc.dump();
 	return glbFromParts(json, bin);
 }
 
@@ -184,25 +218,40 @@ std::string animGlb(const std::string& path, const std::string& interp, bool wit
 	for (float f : {0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f}) appendF32(bin, f);             // 44..68 out0
 	for (float f : {0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f}) appendF32(bin, f);             // 68..92 out1
 
-	std::string json = "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
-		"\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}],"
-		"\"animations\":[{\"name\":\"AnimUnderTest\",\"samplers\":["
-		"{\"input\":1,\"output\":2,\"interpolation\":\"LINEAR\"},"
-		"{\"input\":1,\"output\":3,\"interpolation\":\"" + interp + "\"}],"
-		"\"channels\":[{\"sampler\":1,\"target\":{\"node\":0,\"path\":\"" + path + "\"}}";
+	// 夹具一律 nlohmann 构造（债-230）：两条 sampler + 一到两条 channel，
+	// 被跳过的通道由参数给定 path / interpolation（"BOGUS" 走未知插值那一支）。
+	nlohmann::json samplers = nlohmann::json::array();
+	samplers.push_back({{"input", 1}, {"output", 2}, {"interpolation", "LINEAR"}});
+	samplers.push_back({{"input", 1}, {"output", 3}, {"interpolation", interp}});
+	nlohmann::json channels = nlohmann::json::array();
+	channels.push_back({{"sampler", 1}, {"target", {{"node", 0}, {"path", path}}}});
 	if (withValidChannel)
-		json += ",{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"translation\"}}";
-	json += "]}],\"buffers\":[{\"byteLength\":" + std::to_string(bin.size()) + "}],"
-		"\"bufferViews\":["
-		"{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36},"
-		"{\"buffer\":0,\"byteOffset\":36,\"byteLength\":8},"
-		"{\"buffer\":0,\"byteOffset\":44,\"byteLength\":24},"
-		"{\"buffer\":0,\"byteOffset\":68,\"byteLength\":24}],"
-		"\"accessors\":["
-		"{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
-		"{\"bufferView\":1,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\"},"
-		"{\"bufferView\":2,\"componentType\":5126,\"count\":2,\"type\":\"VEC3\"},"
-		"{\"bufferView\":3,\"componentType\":5126,\"count\":2,\"type\":\"VEC3\"}]}";
+		channels.push_back({{"sampler", 0}, {"target", {{"node", 0}, {"path", "translation"}}}});
+	const nlohmann::json doc = {
+		{"asset", {{"version", "2.0"}}},
+		{"scene", 0},
+		{"scenes", nlohmann::json::array({{{"nodes", nlohmann::json::array({0})}}})},
+		{"nodes", nlohmann::json::array({{{"mesh", 0}}})},
+		{"meshes", nlohmann::json::array({{{"primitives", nlohmann::json::array({
+			{{"attributes", {{"POSITION", 0}}}}})}}})},
+		{"animations", nlohmann::json::array({{{"name", "AnimUnderTest"},
+			{"samplers", std::move(samplers)},
+			{"channels", std::move(channels)}}})},
+		{"buffers", nlohmann::json::array({{{"byteLength", bin.size()}}})},
+		{"bufferViews", nlohmann::json::array({
+			{{"buffer", 0}, {"byteOffset", 0}, {"byteLength", 36}},
+			{{"buffer", 0}, {"byteOffset", 36}, {"byteLength", 8}},
+			{{"buffer", 0}, {"byteOffset", 44}, {"byteLength", 24}},
+			{{"buffer", 0}, {"byteOffset", 68}, {"byteLength", 24}},
+		})},
+		{"accessors", nlohmann::json::array({
+			{{"bufferView", 0}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}},
+			{{"bufferView", 1}, {"componentType", 5126}, {"count", 2}, {"type", "SCALAR"}},
+			{{"bufferView", 2}, {"componentType", 5126}, {"count", 2}, {"type", "VEC3"}},
+			{{"bufferView", 3}, {"componentType", 5126}, {"count", 2}, {"type", "VEC3"}},
+		})},
+	};
+	std::string json = doc.dump();
 	return glbFromParts(json, bin);
 }
 
@@ -313,10 +362,9 @@ TEST_CASE("Fox 真实资产：24 joints / 3 clips / 1728 顶点平行 joints+wei
 	const fs::path path("assets/Fox.glb");
 	REQUIRE_MESSAGE(fs::is_regular_file(path),
 		"找不到 assets/Fox.glb——just test 的 CWD 必须是仓库根；缺文件先 git lfs pull --include assets/Fox.glb");
-	std::ifstream raw(path, std::ios::binary);
 	std::string head(40, '\0');
-	raw.read(head.data(), 40);
-	head.resize(static_cast<size_t>(raw.gcount()));
+	Knodax::file_io::Reader raw{path};
+	head.resize(raw.readSome(std::as_writable_bytes(std::span{head})));
 	REQUIRE_MESSAGE(head.rfind("version https://git-lfs", 0) != 0,
 		"assets/Fox.glb 还是 LFS 指针文本（对象没拉下来）：git lfs pull --include assets/Fox.glb");
 

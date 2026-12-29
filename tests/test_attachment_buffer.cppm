@@ -63,13 +63,13 @@ module;
 #include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import kdxstd 带进来
 #include <vulkan/vulkan.h>   // VK_WHOLE_SIZE / VK_QUEUE_FAMILY_IGNORED 等宏（kdxvk 不含宏）
 #include <cstdint>
-#include <fstream>
 #include <string>
 #include <string_view>
 
 export module test_attachment_buffer;
 
 import kdxstd;
+import file_io;
 import kdxvk;
 import render_graph;
 import render_graph_config;  // loadRenderGraphConfig（Lua 词表那组的入口）
@@ -86,8 +86,7 @@ class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
 	: path_(std::filesystem::temp_directory_path() / ("kdx_bufcfg_" + std::string(tag) + ".lua")) {
-		std::ofstream out(path_);
-		out << body;
+		(void)Knodax::file_io::writeText(path_, body);
 	}
 	TempLua(const TempLua&) = delete;
 	TempLua& operator=(const TempLua&) = delete;

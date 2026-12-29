@@ -4,6 +4,7 @@ import kdxfmt;
 
 import render_graph_config;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;
+import file_io;  // 文件 IO 唯一出口（探测器 / 整读）
 import vkerror;
 import kdxlogger;
 import render_graph;
@@ -368,8 +369,7 @@ std::expected<std::vector<RgPassDesc>, Error> readPasses(const LuaTable& root,
 std::expected<RgGraphDesc, Error> loadRenderGraphConfig(std::string_view path) {
 	auto* logger = KDXLogger::getInstance();
 	{
-		std::ifstream probe{std::string(path)};
-		if (!probe.is_open()) {
+		if (!file_io::readable(path)) {
 			// 缺文件不再静默换路线（旧形态缺文件 = forward 而出厂 = deferred，路径写错
 			// 就换一个渲染器——本仓实测活雷，刀②随枚举一起拆）
 			if (logger)

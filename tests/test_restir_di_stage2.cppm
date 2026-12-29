@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <fstream>
 #include <sstream>
 #include <string>
 
@@ -28,6 +27,7 @@ export module test_restir_di_stage2;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import runtime_config;       // RuntimeConfig / loadRuntimeConfig
 import lights_types_generated;  // kGpuLightStride / GpuLight
 import vk_resources;         // diLightIdentityHash / diLightBufferBytesFor（纯函数）
@@ -40,8 +40,7 @@ class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
 	: path_(std::filesystem::temp_directory_path() / ("kdx_cfg_" + std::string(tag) + ".lua")) {
-		std::ofstream out(path_);
-		out << body;
+		(void)Knodax::file_io::writeText(path_, body);
 	}
 	TempLua(const TempLua&) = delete;
 	TempLua& operator=(const TempLua&) = delete;
@@ -62,10 +61,7 @@ std::filesystem::path repoRoot() {
 
 /// 读仓库内文本文件（读不到 = 空串；调用点用空串兜底断言点名）。
 std::string readRepoText(const std::string& rel) {
-	std::ifstream in(repoRoot() / rel);
-	std::stringstream ss;
-	ss << in.rdbuf();
-	return ss.str();
+	return Knodax::file_io::readText(repoRoot() / rel).value_or("");
 }
 
 /// 去 `//` 与块注释（反向锚点必须看代码而不是注释；同 test_restir_gi::stripComments）。

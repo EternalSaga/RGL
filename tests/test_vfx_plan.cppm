@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <fstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,6 +34,7 @@ module;
 export module test_vfx_plan;
 
 import kdxstd;
+import file_io;
 import kdxvk;  // vk::DeviceSize（buffer 契约的字节类型）
 import render_graph;
 import render_graph_features;
@@ -76,8 +76,7 @@ class TempLua {
 	TempLua(std::string_view tag, std::string_view body)
 		: path_(std::filesystem::temp_directory_path()
 			/ ("kdx_vfx_plan_" + std::string{tag} + ".lua")) {
-		std::ofstream out(path_);
-		out << body;
+		(void)Knodax::file_io::writeText(path_, body);
 	}
 	TempLua(const TempLua&) = delete;
 	TempLua& operator=(const TempLua&) = delete;

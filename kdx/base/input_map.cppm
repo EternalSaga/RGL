@@ -2,6 +2,8 @@ module;
 export module input_map;
 import kdxfmt;
 
+import file_io;  // 文件 IO 唯一出口（探测器 / 整读）
+
 /**
  * input_map —— Lua 动作映射的**解析 + 求解**（kdxbase，纯 CPU，零 SDL / 零设备）。
  *
@@ -493,8 +495,7 @@ export [[nodiscard]] std::expected<InputMap, Error> parseInputMap(std::string_vi
 /** 文件入口：缺文件 = 内置默认 + warn 一次；其它错误 = ConfigLoadFailed（不回落默认）。 */
 export [[nodiscard]] std::expected<InputMap, Error> loadInputMap(std::string_view path) {
 	{
-		std::ifstream probe{std::string(path)};
-		if (!probe.is_open()) {
+		if (!file_io::readable(path)) {
 			static bool warned = false;
 			if (!warned) {
 				warned = true;
@@ -505,10 +506,11 @@ export [[nodiscard]] std::expected<InputMap, Error> loadInputMap(std::string_vie
 			return defaultInputMap();
 		}
 	}
-	std::ifstream in{std::string(path)};
-	const std::string source{std::istreambuf_iterator<char>{in},
-		std::istreambuf_iterator<char>{}};
-	return parseInputMap(source, path);
+	auto source = file_io::readText(path);
+	if (!source)
+		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+			fmt::format("input config ({}): 探测可读之后整读失败", path)});
+	return parseInputMap(*source, path);
 }
 
 /**

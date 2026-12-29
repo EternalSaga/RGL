@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <fstream>
 #include <initializer_list>
 #include <string>
 #include <string_view>
@@ -28,22 +27,14 @@ module;
 export module test_specular_field;
 
 import kdxstd;
+import file_io;
 
 namespace Knodax::testing::specular_field {
 
 const char* const kShadersDir = KDX_SHADER_SRC_DIR;
 
 std::string readFile(const std::string& path) {
-	std::ifstream f(path, std::ios::binary | std::ios::ate);
-	if (!f.is_open())
-		return {};
-	const auto size = f.tellg();
-	std::string out(static_cast<size_t>(size), '\0');
-	if (size > 0) {
-		f.seekg(0);
-		f.read(out.data(), size);
-	}
-	return out;
+	return Knodax::file_io::readText(path).value_or("");
 }
 
 std::string stripComments(const std::string& text) {

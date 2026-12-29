@@ -100,7 +100,6 @@ module;
 #include <array>
 #include <cstdint>
 #include <cstring>
-#include <fstream>
 #include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import 带进来
 #include <string>
 #include <vector>
@@ -108,6 +107,7 @@ module;
 export module test_mip_gen_chain;
 
 import kdxstd;
+import file_io;
 import kdxvk;
 import compute_push_types_generated;  // Knodax::MipGenPush（反射生成物 = 布局单一来源）
 import test_device_primitives;  // Fixture / Image2D / writeImage / submitAndWait
@@ -291,15 +291,13 @@ vk::raii::Sampler makeEngineLikeSampler(const Fixture& fx) {
 
 /** 读 SPV 建 shader module（文件缺失 = 响亮失败，不 skip）。 */
 vk::raii::ShaderModule makeModule(const Fixture& fx, const std::string& path) {
-    std::ifstream f(path, std::ios::binary | std::ios::ate);
-    REQUIRE_MESSAGE(f.is_open(), "打不开 " << path << "（引擎产物缺失 = 失败，不 skip）");
-    std::vector<char> bytes(static_cast<size_t>(f.tellg()));
-    f.seekg(0);
-    f.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    std::error_code ec;
+    const auto n = std::filesystem::file_size(path, ec);
+    REQUIRE_MESSAGE(!ec, "打不开 " << path << "（引擎产物缺失 = 失败，不 skip）");
+    std::vector<uint32_t> code(n / 4);
+    Knodax::file_io::Reader in{path};
+    REQUIRE(in.readExact(std::as_writable_bytes(std::span{code})));
     vk::ShaderModuleCreateInfo mi{};
-    const std::vector<uint32_t> code(
-        reinterpret_cast<const uint32_t*>(bytes.data()),
-        reinterpret_cast<const uint32_t*>(bytes.data()) + bytes.size() / 4);
     mi.setCode(code);  // ArrayProxyNoTemporaries：必须具名左值
     return vk::raii::ShaderModule(fx.device(), mi);
 }

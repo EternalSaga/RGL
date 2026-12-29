@@ -32,12 +32,12 @@ module;
  */
 #include <doctest/doctest.h>
 #include <cstdlib>           // std::getenv（显式运行开关）
-#include <fstream>           // 分析表落盘
 
 export module test_render_graph_lifetime;
 import kdxfmt;
 
 import kdxstd;
+import file_io;
 import kdxvk;
 import render_graph;
 import render_graph_features;
@@ -534,9 +534,7 @@ TEST_CASE("P4a：Bistro 室内生产图的附件生命周期、可别名候选�
 	checkGroups(upper);
 
 	if (const char* out = std::getenv("KDX_RG_LIFETIME_OUT")) {
-		std::ofstream file(out, std::ios::trunc);
-		REQUIRE(file.good());
-		file << renderReport(assembled, traces, conservative, upper);
+		REQUIRE(Knodax::file_io::writeText(out, renderReport(assembled, traces, conservative, upper)));
 	}
 }
 

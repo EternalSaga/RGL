@@ -972,3 +972,35 @@ COORDINATE_ORIGIN_FIELD_SUFFIXES = (
     "currentOrigin", "rasterOrigin", "tlasOrigin", "renderOrigin", "wetOrigin",
     "anchor",
 )
+
+# ─── 文件 IO 唯一出口（2026-12-29；规则 = rules_text.file_io_home_checks，§26）────────
+# 散落的 `std::ifstream` / `std::ofstream` / `std::fopen` 收口到 `kdx/base/file_io.cppm`。
+# 收口前的现场：整读有四种写法（ate+tellg / istreambuf_iterator / 4096 缓冲循环 / fseek）、
+# 原子写有四种（各自拼 `.tmp` 名，有的干脆直接截断）、"文件在不在"用 `ifstream probe` 探了八遍。
+# 单看没有一份是错的，但它们**会各自漂**——原子写（同目录唯一 tmp + rename）恰恰是"半张图被
+# 读成命中变少 / 判据静默不产出"那类错法的唯一防线，多一份副本就可能少一份。
+# 🔴 允许名单**只有一格**（唯一实现），不是基线额度：名单外出现一处流 IO 就红。
+FILE_IO_ALLOWED_FILES = {
+    "kdx/base/file_io.cppm": "唯一实现：读/写/原子写/流式 Reader·Writer + 两族字节 reinterpret 都在这里",
+}
+FILE_IO_DOC_ANCHOR = "docs/风格检查规则.md §26"
+FILE_IO_MSG = (
+    "自己开文件流——全仓唯一的文件 IO 出口是 base/file_io.cppm（readBytes / readText / "
+    "readable / writeBytes / writeBytesAtomic / writeIfChanged / Reader / Writer）；"
+    "原子写、空文件≠缺文件、失败口径只有那一份")
+# 扫描面 = kdx/（.cppm/.cpp，生成物除外）+ tests/（.cppm）。
+# 不扫 tools/：imgqa 等 C++ 工具不链 kdxbase（AGENTS「工具语言」），OpenCV 自己的
+# imread/imwrite 是工具侧的正确形态；把它们拉进来只会逼工具链引擎库。
+FILE_IO_SCAN_DIRS = ("kdx", "tests")
+
+# ─── 测试夹具禁手拼 JSON（债-230；规则 = rules_text.test_json_literal_checks，§27）────────
+# `nlohmann::json` 已是测试依赖（RPC / 协议 / 图编辑几十个文件在用），而 glTF 夹具里手写
+# `json += R"("meshes":[...)"` 的写法会被新夹具照抄传染（债-230 就是这么来的：照抄旧夹具，
+# 被一眼判为风格退化）。判据只认**整段 JSON 文档字面量**（见 rules_text 的本体注释），
+# 所以断言里的片段（`line.find("\"frame\":1234")`）与 Lua 表不会误伤。
+TEST_JSON_DOC_CHARS = ("{", "[")   # 字面量 trim 后以它开头 = 整个文档（不是片段）
+TEST_JSON_DOC_ANCHOR = "docs/风格检查规则.md §27"
+TEST_JSON_MSG = (
+    "手拼 JSON 文档字面量——测试夹具一律用 nlohmann::json 构造（仓库既有依赖）："
+    "手拼没收益（省不了行数）且易漏逗号/转义，还会被新夹具照抄传染（债-230）")
+TEST_JSON_SCAN_DIR = "tests"

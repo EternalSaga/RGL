@@ -4,8 +4,9 @@ module;
  *
  * 【为什么拆成主接口 + 分区，而不是全写进接口】缝 = **BMI 的暴露面**：接口侧只有键类型、
  * 入口声明和格式说明（消费者 texture_pool 需要的全部）；`<filesystem>` / `<fmt>` 的
- * GMF 解析与 `std::ifstream` 的模板实体只属于实现侧。先例 = `rtgi_probe` 的 readFileBytes
- * （"免得把 stdio / filesystem 拖进接口 unit 的 GMF——假边会让慢模块进入本不该等它的编译前置"）。
+ * GMF 解析与整读/原子写的模板实体只属于实现侧——"免得把 filesystem 的 GMF 拖进接口 unit
+ * 会让每个 importer 多背一条不该背的编译前置"（文件流本身已收口到 `file_io`，本分区只剩
+ * 缓存格式自己的那部分）。
  * 本分区只装**纹理载荷**（RGBA8）的头部布局与校验判据；两类载荷共用的磁盘容器原语
  * （小端 / FNV / 原子写 / 抑制 / 计数）住 `asset_cache:disk`（`asset_cache_disk.cppm`，
  * 拆的判据 = 「一只箱子装两种东西」——箱子一份、判据各一份）；环境重投影载荷住 `:env`。
@@ -18,6 +19,7 @@ import kdxfmt;
 import asset_cache;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :disk;        // 磁盘容器原语（小端 / fnvWords / payloadChecksum / say / 原子写 / 计数）
 import kdxstd;
+import file_io;      // 文件 IO 唯一出口（readBytes / writeBytesAtomic）
 import image_codec;  // DecodedImage 的字段布局（本单元直接构造它）
 import timing_util;  // steadyNowNs（读盘墙钟口径，同 rtgi_probe 的汇总行）
 
@@ -152,11 +154,11 @@ std::optional<DecodedImage> assetCacheLoad(const AssetCacheKey& key, std::string
 		return {};
 	}
 	const uint64_t t0 = steadyNowNs();
-	std::vector<uint8_t> bytes;
+	auto read = file_io::readBytes(path);
 	std::string reason;
-	if (!disk::readWholeFile(path, bytes))
+	if (!read)
 		reason = "读不了（打开失败 / 短读）";
-	else if (bytes.size() < kHeaderBytes)
+	else if (const auto& bytes = *read; bytes.size() < kHeaderBytes)
 		reason = fmt::format("文件只有 {} 字节，不足头部长度", bytes.size());
 	else if (const auto h = parseHeader(bytes.data(), key, reason); h) {
 		if (bytes.size() - kHeaderBytes != h->pixelBytes) {
@@ -206,9 +208,6 @@ void assetCacheStore(const AssetCacheKey& key, const DecodedImage& image,
 		return;
 	}
 	const std::filesystem::path final = dir / fileNameFor(key);
-	std::error_code ec;
-	// 临时名逐次写唯一 + 同目录（理由见 :disk 文件头判断 1 与 processSalt）。
-	const std::filesystem::path tmp = disk::tmpPathFor(final);
 	std::vector<uint8_t> out(kHeaderBytes + image.rgba.size());
 	uint8_t* h = out.data();
 	std::memcpy(h, kMagic.data(), 8);
@@ -225,25 +224,11 @@ void assetCacheStore(const AssetCacheKey& key, const DecodedImage& image,
 	disk::putU64(h + 56, 0);
 	std::memcpy(out.data() + kHeaderBytes, image.rgba.data(), image.rgba.size());
 
-	bool ok = false;
-	{
-		std::ofstream f{tmp, std::ios::binary | std::ios::trunc};
-		if (f.is_open()) {
-			f.write(reinterpret_cast<const char*>(out.data()),
-				static_cast<std::streamsize>(out.size()));
-			f.flush();
-			ok = f.good();
-			f.close();
-		}
-	}
-	if (!ok) {
-		std::filesystem::remove(tmp, ec);
+	if (!file_io::writeBytesAtomic(final, out)) {
 		disk::noteWriteFailure(fmt::format("写 {} 失败（打不开或写中断：磁盘满 / 只读挂载？），"
-			"本次启动不再尝试写缓存", tmp.string()));
+			"本次启动不再尝试写缓存", final.string()));
 		return;
 	}
-	if (!disk::commitRename(tmp, final))
-		return;
 	assetCacheCounters().writes++;
 }
 

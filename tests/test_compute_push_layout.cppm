@@ -1,7 +1,6 @@
 module;
 #include <doctest/doctest.h>
 #include <cstddef>  // offsetof（宏不经 BMI 传递）
-#include <fstream>
 #include <sstream>
 #include <string>
 
@@ -57,6 +56,7 @@ export module test_compute_push_layout;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import compute_push_types_generated;
 
 namespace Knodax {
@@ -66,12 +66,7 @@ namespace {
 // 读生成物文本。失败返回空串——调用方**必须**先 REQUIRE 它非空再判内容：把"读不到"与"内容里没有"
 // 混成同一个结果，反向用例就恒真（假绿）。
 std::string readProduct() {
-	std::ifstream in(KDX_COMPUTE_PUSH_CPPM);
-	if (!in.is_open())
-		return {};
-	std::ostringstream ss;
-	ss << in.rdbuf();
-	return ss.str();
+	return Knodax::file_io::readText(KDX_COMPUTE_PUSH_CPPM).value_or("");
 }
 
 // 统计非重叠出现次数（数量锚点用；std::ranges 没有现成计数子串的东西，就地手写一个，

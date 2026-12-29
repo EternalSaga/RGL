@@ -43,6 +43,7 @@ import asset_profile;  // clang 不给 partition impl unit 隐式 import 主接�
 import :lua_read;      // 通用 Lua 值读取 + 错误构造器（拆的判据 → 该文件头）
 import :material;      // materials 条目字段语法（parseMaterialEntry；拆的判据 → 该文件头）
 import kdxstd;
+import file_io;  // 文件 IO 唯一出口（探测器 / 整读）
 import vkerror;
 import kdxlogger;
 import lua_config;
@@ -550,8 +551,7 @@ std::expected<std::optional<AssetProfile>, Error> loadAssetProfile(
 		trace = &fallback;
 
 	{
-		std::ifstream probe{std::string(path)};
-		if (!probe.is_open()) {
+		if (!file_io::readable(path)) {
 			if (logger)
 				logger->warn("Asset profile not found ({}), 无 sidecar（门关态 = 现状行为）",
 					std::string(path));

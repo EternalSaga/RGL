@@ -7,7 +7,7 @@ import kdxfmt;
 import rtgi_bake;   // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :input;  // 烘焙输入分区（bakeInputIssue / instanceTableIssue / resolveEmitColors）——
                 // 纯 CPU 判据与发色解析，与"GPU 上怎么烘"不同轴，拆的裁决见该文件头
-import rtgi_probe;  // writeIfChanged（刀 4 落地的"内容变了才换文件"，不另造第二份）
+import rtgi_probe;  // RtgiProbeRay / RtgiProbeHit / ProbeStats（IO 走 file_io）
 import :dump;  // 落盘与可观测性分区（dumpGridOutputs / logGridHealth / logGridSummary）
 import :gpu;   // GPU 装配 plumbing 分区（BakeBufferMemory / 描述符 / 屏障）
 import :field; // 多弹射修正分区（bakeFieldRounds / mergeEmissiveIntoBaseline / FieldRoundTargets）
@@ -16,6 +16,7 @@ import :images; // 最终场平面 → 9 枚 3D 纹理分区（copyGridPlanesToI
 // 定义在 `:sky` 分区——本文件经 `import rtgi_bake;` 拿到声明，不再 `import :sky;`。
 import :mask;  // M1b：alpha 自检分区（maskAlphaSelfCheck）
 import kdxstd;
+import file_io;   // 文件 IO 唯一出口（内容变了才换文件 / 整读）
 import kdxvk;
 import kdxlogger;
 import vkerror;

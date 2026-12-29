@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <fstream>           // 保存/读回文件
 #include <initializer_list>  // modules 环境坑：initializer_list 不随 import 带进来
 /**
  * test_mesh_cell_session —— CellMap 会话层的判据（kdxgame，纯 CPU）。
@@ -41,6 +40,7 @@ module;
 export module test_mesh_cell_session;
 
 import kdxstd;
+import file_io;
 import mesh_cell_map;
 import mesh_cell_map_io;
 import mesh_cell_map_doc;
@@ -134,10 +134,10 @@ class TempDir {
 
 /** 读文件全文；读不到 = FAIL。 */
 std::string readTextFile(const std::filesystem::path& path) {
-	std::ifstream in(path, std::ios::binary);
-	if (!in.is_open())
+	auto text = Knodax::file_io::readText(path);
+	if (!text)
 		FAIL("读不到文件：" << path.string());
-	return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+	return *text;
 }
 
 }  // namespace
@@ -447,9 +447,7 @@ TEST_CASE("mesh_cell_session：加载后保存点按解析后规范化字节算�
 	// 旧文件带额外注释/格式：合法 Lua、解析结果相同，但磁盘字节 ≠ 规范化字节。
 	const std::string raw = "-- 旧版文件头注释与手工排版\n" + *canonical;
 	{
-		std::ofstream out(target, std::ios::binary | std::ios::trunc);
-		out.write(raw.data(), static_cast<std::streamsize>(raw.size()));
-		REQUIRE(out.good());
+		REQUIRE(Knodax::file_io::writeText(target, raw));
 	}
 	// 阳性锚点：旧文本字节摘要确实不同于规范化字节摘要（否则“不信旧字节”测不出来）。
 	REQUIRE(cellMapContentHash(raw) != cellMapContentHash(*canonical));

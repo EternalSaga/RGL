@@ -13,6 +13,7 @@ import rtgi_bake;  // 分区 impl 显式 import 主接口
 import :cache;  // 内部键/头/payload 编解码与整读文件（模块内共享，不对外 re-export）
 import :cache_spec;  // C2c-4 specular 缓存段编解码/自适应校验（模块内共享）
 import kdxstd;
+import file_io;     // 文件 IO 唯一出口（整读 / 原子流式写）
 import kdxlogger;
 import timing_util;  // steadyNowNs / toMs
 
@@ -28,25 +29,13 @@ std::string lowerAscii(std::string s) {
 	return s;
 }
 
-/** 进程内写序号（同目录唯一 tmp 名后缀；同 asset_cache_disk 先例）。 */
-std::size_t nextTmpSeq() {
-	static std::size_t seq = 0;
-	return ++seq;
-}
-
-/** 进程盐 = 静态变量地址（PIE+ASLR；只防临时名碰撞，不是原子性支点）。 */
-std::size_t processSalt() {
-	static const std::size_t anchor = 0;
-	return reinterpret_cast<std::size_t>(&anchor);
-}
-
 /** 扫描用：读一个文件并解析自洽头（失败返回 false，不抛不出声）。 */
 bool scanHeader(const std::filesystem::path& path, RtgiCacheHeaderView& out) {
-	std::vector<uint8_t> bytes;
-	if (!rtgiCacheReadWholeFile(path.string(), bytes))
+	auto bytes = file_io::readBytes(path);
+	if (!bytes)
 		return false;
 	std::string why;
-	return rtgiCacheParseHeader(bytes, out, why);
+	return rtgiCacheParseHeader(*bytes, out, why);
 }
 
 /** 找到目录里 mtime 最新的同格式缓存头（用于 miss 时点名变化组）。 */
@@ -195,40 +184,15 @@ bool writeFileAtomic(const std::string& finalPath, const std::string& dir,
 	const std::vector<uint8_t>& header, const std::vector<uint8_t>& payload) {
 	if (!ensureCacheDir(std::filesystem::path(dir)))
 		return false;
-	const std::filesystem::path tmp(fmt::format("{}.{}.{}.tmp", finalPath, nextTmpSeq(),
-		processSalt()));
-	{
-		std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-		if (!out.is_open()) {
-			if (auto* logger = KDXLogger::getInstance())
-				logger->warn("rtgi: grid bake cache 写盘失败：打不开临时文件 {}（缓存不可写只影响下次重烘）",
-					tmp.string());
-			return false;
-		}
-		out.write(reinterpret_cast<const char*>(header.data()),
-			static_cast<std::streamsize>(header.size()));
-		out.write(reinterpret_cast<const char*>(payload.data()),
-			static_cast<std::streamsize>(payload.size()));
-		out.close();
-		if (!out) {
-			std::error_code rmEc;
-			std::filesystem::remove(tmp, rmEc);
-			if (auto* logger = KDXLogger::getInstance())
-				logger->warn("rtgi: grid bake cache 写盘失败：写 {} 未完成（磁盘满？）",
-					tmp.string());
-			return false;
-		}
+	// 头 + 载荷两段流式写：同目录唯一 tmp + rename 由 file_io::AtomicWriter 给。
+	file_io::AtomicWriter out{std::filesystem::path(finalPath)};
+	if (!out.good() || !out.write(header) || !out.write(payload) || !out.commit()) {
+		if (auto* logger = KDXLogger::getInstance())
+			logger->warn("rtgi: grid bake cache 写盘失败：{} 未写成（磁盘满 / 只读挂载？）"
+				"（缓存不可写只影响下次重烘）", finalPath);
+		return false;
 	}
-	std::error_code renameEc;
-	std::filesystem::rename(tmp, std::filesystem::path(finalPath), renameEc);
-	if (!renameEc)
-		return true;
-	std::error_code rmEc;
-	std::filesystem::remove(tmp, rmEc);
-	if (auto* logger = KDXLogger::getInstance())
-		logger->warn("rtgi: grid bake cache 写盘失败：rename 到 {} 失败：{}", finalPath,
-			renameEc.message());
-	return false;
+	return true;
 }
 
 }  // namespace
@@ -277,9 +241,10 @@ RtgiGridCacheReadResult rtgiGridCacheLoad(const RtgiGridCacheKey& key,
 				out.path, out.reason);
 		return out;
 	}
-	std::vector<uint8_t> bytes;
-	if (!rtgiCacheReadWholeFile(out.path, bytes))
+	auto read = file_io::readBytes(out.path);
+	if (!read)
 		return rejectLoad(out, key, startNs, "文件读不出来（权限/IO 错误）");
+	const std::vector<uint8_t>& bytes = *read;
 	RtgiCacheHeaderView header;
 	std::string reason;
 	if (!rtgiCacheParseHeader(bytes, header, reason))

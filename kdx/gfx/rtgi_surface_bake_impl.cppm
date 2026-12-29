@@ -7,6 +7,7 @@ import kdxfmt;
 import rtgi_surface_bake;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :gpu;  // GPU 装配 plumbing 分区（SurfaceBakeSizes / 分配 / 描述符 / 屏障 / 写映射；缝 = 职责边界，先例 rtgi_bake:gpu）
 import kdxstd;
+import file_io;   // 文件 IO 唯一出口（内容变了才换文件 / 整读）
 import kdxvk;
 import kdxlogger;
 import vkerror;
@@ -15,7 +16,7 @@ import vulkan_utils;  // submitCmdBufferAndWait（启动期一次性提交的现
 import vk_device;
 import vk_resources;
 import shader;        // makeMappedCompute + HeapSlot（descriptor heap 映射的产品入口）
-import rtgi_probe;    // writeIfChanged（**内容变了才换文件**——刀 4 落盘契约的唯一实现，不另写）
+import rtgi_probe;    // RtgiProbe 的值类型（**内容变了才换文件**的落盘实现已住 file_io）
 import rtgi_bake;     // gridScanIssues / buildSkyTableData（复用面见接口头；kGridPlaneCount 归 :gpu）
 import rtgi_surface_probe;  // SurfaceProbe（输入表元素，接口经它拿到、这里读字段）
 import env_sh;                             // kSkyTableBaseFaces / kSkyTableCellsPerBase（push 形状）
@@ -548,7 +549,7 @@ std::expected<void, Error> RtgiSurfaceBake::run(const RtgiSurfaceBakeInput& inpu
 		// 落盘（writeIfChanged = 内容变了才换文件；确定性验收 = 同配置连跑两次 sha256 相同）。
 		const auto bytes = encodeSurfaceProbeCellsFile(self.bakedCells, input.raysPerProbe);
 		bool changed = false;
-		if (!writeIfChanged("rtgi_surface_probe_cells.bin", bytes, changed)
+		if (!file_io::writeIfChanged("rtgi_surface_probe_cells.bin", bytes, changed)
 			&& KDXLogger::getInstance())
 			KDXLogger::getInstance()->warn("rtgi: surface bake 落盘失败——DC 分位判据没东西可读，"
 				"检查 CWD 可写");

@@ -11,6 +11,7 @@ module;
 export module lua_config;
 
 import kdxstd;
+import file_io;  // 文件 IO 唯一出口（本模块只吃文本，读盘留在 file_io）
 import lua.embed;
 import lua.data;
 import lua.data_embed;
@@ -332,14 +333,10 @@ export std::expected<LuaTable, std::string> parseLuaConfig(std::string_view sour
 
 /** 读一份 Lua 配置文件并执行（文件读失败 = 错误，不回落默认值）。 */
 export std::expected<LuaTable, std::string> loadLuaConfigFile(std::string_view path) {
-	std::ifstream in{std::string(path)};
-	if (!in.is_open())
+	auto source = file_io::readText(path);
+	if (!source)
 		return std::unexpected("cannot open file");
-	std::string source;
-	char buffer[4096];
-	while (in.read(buffer, sizeof buffer) || in.gcount() > 0)
-		source.append(buffer, static_cast<size_t>(in.gcount()));
-	return parseLuaConfig(source, path);
+	return parseLuaConfig(*source, path);
 }
 
 }  // namespace Knodax

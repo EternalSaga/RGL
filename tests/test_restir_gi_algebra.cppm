@@ -159,7 +159,6 @@ module;
 #include <cmath>
 #include <cstdint>
 #include <cstring>
-#include <fstream>
 #include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import 带进来
 #include <string>
 #include <utility>
@@ -168,6 +167,7 @@ module;
 export module test_restir_gi_algebra;
 
 import kdxstd;
+import file_io;
 import kdxvk;
 import test_device_primitives;  // Fixture / Image2D / makeImage / writeImage / readImage
 import test_support;            // expectNear（实际值/期望值/容差全打出来）
@@ -1216,15 +1216,14 @@ std::vector<float> runCases(const std::vector<Case>& cases) {
     const vk::raii::PipelineLayout pipeLayout(fx.device(), plci);
 
     // 测试侧产物目录（tests/CMakeLists.txt 的 compile_slang_imports；缺失 = 响亮失败）
-    std::ifstream f(KDX_TEST_SHADER_DIR "/restir_gi_algebra.comp.spv", std::ios::binary | std::ios::ate);
-    REQUIRE_MESSAGE(f.is_open(), "打不开 restir_gi_algebra.comp.spv（测试 SPV 缺失 = 失败，不 skip）");
-    std::vector<char> spvBytes(static_cast<size_t>(f.tellg()));
-    f.seekg(0);
-    f.read(spvBytes.data(), static_cast<std::streamsize>(spvBytes.size()));
+    const char* const spvPath = KDX_TEST_SHADER_DIR "/restir_gi_algebra.comp.spv";
+    std::error_code ec;
+    const auto spvSize = std::filesystem::file_size(spvPath, ec);
+    REQUIRE_MESSAGE(!ec, "打不开 restir_gi_algebra.comp.spv（测试 SPV 缺失 = 失败，不 skip）");
+    std::vector<uint32_t> code(spvSize / 4);
+    Knodax::file_io::Reader in{spvPath};
+    REQUIRE(in.readExact(std::as_writable_bytes(std::span{code})));
     vk::ShaderModuleCreateInfo mi{};
-    const std::vector<uint32_t> code(
-        reinterpret_cast<const uint32_t*>(spvBytes.data()),
-        reinterpret_cast<const uint32_t*>(spvBytes.data()) + spvBytes.size() / 4);
     mi.setCode(code);  // ArrayProxyNoTemporaries：必须具名左值
     const vk::raii::ShaderModule mod(fx.device(), mi);
 

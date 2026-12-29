@@ -38,11 +38,17 @@ config COMPILER="default" BUILD_TYPE="Release":
     @python tools/configure.py "{{ COMPILER }}" "{{ BUILD_TYPE }}"
 
 # 逐条取退出码；别用 `just checks 2>&1 | grep 汇总` 判绿（管道会把失败吞成退出码 0）。
+# 🔴 每步**单独留全量日志**（/tmp/kdx_gate_<step>.log）：旧写法共用一份、每步覆盖，失败时只 tail
+# 25 行——2026-12-29 一次未复现的测试失败就是这么丢掉现场的（失败断言在 25 行之外，被下一步冲掉）。
+# 失败时先 grep 失败点（doctest 的 `ERROR:` / `[test-repeat]` / checks 的 `检查失败`）再 tail。
 # 六道门禁一条命令：build → test → tools-check → checks --strict → rtgi-gate-on → velocity-check
 gates:
     @echo "[gates] build → test → tools-check → checks --strict → rtgi-gate-on → velocity-check（逐条取退出码，任一红则本条红）"
     @rc=0; for r in build test tools-check "checks --strict" rtgi-gate-on velocity-check; do \
-      if just $r >/tmp/kdx_gate.log 2>&1; then echo "  ok   just $r"; \
-      else echo "  FAIL just $r —— 日志 /tmp/kdx_gate.log 末 25 行："; tail -25 /tmp/kdx_gate.log; rc=1; fi; \
+      log="/tmp/kdx_gate_$(echo "$r" | tr ' /' '__').log"; \
+      if just $r >"$log" 2>&1; then echo "  ok   just $r"; \
+      else echo "  FAIL just $r —— 日志 $log（全量保留；下面是失败点与末 25 行）"; \
+           grep -nE "ERROR:|FAILURE!|is NOT correct|\[test-repeat\]|检查失败" "$log" | head -20; \
+           tail -25 "$log"; rc=1; fi; \
     done; \
     if [ $rc -eq 0 ]; then echo "[gates] 全绿"; else echo "[gates] 🔴 有门禁红，别 commit"; fi; exit $rc

@@ -314,6 +314,14 @@ TEST_CASE("S5b-3 T4 跨线程压力：2 读线程 ×100 + 1 写线程，每 tick
 	std::vector<uint64_t> writeIds;
 	std::vector<std::thread> threads;
 
+	// 🔴 写线程里**不许调 `stateA()` / `stateB()`**：它们经 `baseRuntime()` / `baseShadow()` 的
+	// `REQUIRE(loaded.has_value())` 做断言，而 doctest 的断言计数器**不是线程安全的**——实测
+	// 每轮应记 400 条、实际只记到 240…248 条（其余被并发写吞掉），于是这个用例的断言总数
+	// 随调度漂移（424679→427317 整轮差值的全部来源之一，2026-12-29 定位）。
+	// 断言只在测试主线程跑：这里预建两份状态，写线程只搬副本。
+	const RgGraphState stateAB = stateA();
+	const RgGraphState stateBB = stateB();
+
 	auto submitReads = [&](size_t index) {
 		while (!go.load())
 			std::this_thread::yield();
@@ -332,7 +340,7 @@ TEST_CASE("S5b-3 T4 跨线程压力：2 读线程 ×100 + 1 写线程，每 tick
 			std::this_thread::yield();
 		for (int i = 0; i < kWrites; ++i) {
 			std::optional<RgEditTicket> ticket;
-			while (!(ticket = service.submitState(i % 2 == 0 ? stateB() : stateA(), {},
+			while (!(ticket = service.submitState(i % 2 == 0 ? stateBB : stateAB, {},
 					   RgEditMode::commit)))
 				std::this_thread::yield();
 			writeIds.push_back(ticket->id);

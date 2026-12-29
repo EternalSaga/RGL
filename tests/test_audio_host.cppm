@@ -2,7 +2,6 @@ module;
 #include <doctest/doctest.h>
 #include <cmath>
 #include <cstdlib>
-#include <fstream>
 #include <sstream>
 #include <string>
 /**
@@ -25,6 +24,7 @@ module;
 export module test_audio_host;
 
 import kdxstd;
+import file_io;
 import audio_host;
 import audio_api;
 import audio_config;
@@ -52,12 +52,9 @@ void setEnv(const char* name, const char* value) {
 
 /** 读假插件写出的整份日志（文件不存在 = 空串）。 */
 std::string readLog(const std::string& path) {
-	std::ifstream in{path};
-	if (!in.is_open())
-		return {};
-	std::ostringstream stream;
-	stream << in.rdbuf();
-	return stream.str();
+	if (auto text = Knodax::file_io::readText(path))
+		return *text;
+	return {};
 }
 
 /** 统计日志里某个子串出现的次数（用于「每条事件一次」「未映射不出现」）。 */

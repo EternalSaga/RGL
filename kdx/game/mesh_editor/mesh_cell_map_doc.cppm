@@ -25,6 +25,7 @@ export module mesh_cell_map_doc;
 import kdxfmt;
 
 import kdxstd;
+import file_io;   // 文件 IO 唯一出口（原子整写）
 import vkerror;
 import mesh_cell_map;
 import mesh_cell_map_io;
@@ -65,31 +66,10 @@ export std::expected<CellMapFileWrite, Error> writeCellMapFile(const CellMap& ma
 	if (!source)
 		return std::unexpected(std::move(source).error());
 	const std::string target{path};
-	const std::string tmp = target + ".tmp";
-	{
-		std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-		if (!out.is_open())
-			return std::unexpected(Error{ErrorCode::Unknown,
-				fmt::format("保存 {} 失败：打不开临时文件 {}", target, tmp)});
-		out.write(source->data(), static_cast<std::streamsize>(source->size()));
-		out.flush();
-		if (!out.good()) {
-			out.close();
-			std::error_code ignored;
-			std::filesystem::remove(tmp, ignored);
-			return std::unexpected(Error{ErrorCode::Unknown,
-				fmt::format("保存 {} 失败：写临时文件 {} 出错", target, tmp)});
-		}
-		out.close();
-	}
-	std::error_code ec;
-	std::filesystem::rename(tmp, target, ec);
-	if (ec) {
-		std::error_code ignored;
-		std::filesystem::remove(tmp, ignored);
+	// 原子写（同目录唯一 tmp + rename）：中途失败时已有目标文件原样不动（口径 → file_io）。
+	if (!file_io::writeTextAtomic(target, *source))
 		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("保存 {} 失败：原子替换失败（{}）", target, ec.message())});
-	}
+			fmt::format("保存 {} 失败：写临时文件或原子替换出错（磁盘满 / 只读挂载？）", target)});
 	return CellMapFileWrite{.contentHash = cellMapContentHash(*source)};
 }
 

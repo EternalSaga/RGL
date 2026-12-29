@@ -4,6 +4,7 @@ module shader_hot_reload:impl;
 
 import shader_hot_reload;
 import kdxstd;
+import file_io;      // 文件 IO 唯一出口（slangc 日志 / manifest 整读）
 import kdxlogger;
 import shader;  // loadShaderSpv + spvInterfaceSignature（守卫签名）
 import shader_manifest;
@@ -34,17 +35,16 @@ uint64_t spvHash(std::span<const uint32_t> words) {
 
 /** 读取 slangc 日志尾部用于失败原因点名（截断 + 换行压空格）。 */
 std::string readLogSnippet(const std::filesystem::path& logPath) {
-	std::ifstream in(logPath, std::ios::binary);
-	if (!in)
+	auto text = file_io::readText(logPath);
+	if (!text)
 		return "(slangc 输出不可读)";
-	std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-	for (char& c : text)
+	for (char& c : *text)
 		if (c == '\n' || c == '\r')
 			c = ' ';
 	constexpr size_t kMax = 400;
-	if (text.size() > kMax)
-		text = text.substr(text.size() - kMax);
-	return text;
+	if (text->size() > kMax)
+		*text = text->substr(text->size() - kMax);
+	return std::move(*text);
 }
 
 /** 清单阶段分布摘要（启动日志用；按 mesh/frag/comp/task/trace/unknown 顺序）。 */
@@ -143,14 +143,13 @@ bool ShaderHotReloader::loadManifest() {
 			+ manifestPath.string());
 		return false;
 	}
-	std::ifstream in(manifestPath, std::ios::binary);
-	if (!in) {
+	auto text = file_io::readText(manifestPath);
+	if (!text) {
 		warnHotReload("shader_hot_reload: shader manifest 读取失败（热重载关）: "
 			+ manifestPath.string());
 		return false;
 	}
-	const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-	auto parsed = parseShaderManifest(text);
+	auto parsed = parseShaderManifest(*text);
 	if (!parsed) {
 		warnHotReload("shader_hot_reload: shader manifest 解析失败（热重载关）: "
 			+ manifestPath.string() + " — " + parsed.error().message);

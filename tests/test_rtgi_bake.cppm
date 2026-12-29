@@ -2,7 +2,6 @@ module;
 #include <doctest/doctest.h>
 #include <cctype>
 #include <cmath>
-#include <fstream>
 #include <limits>
 #include <set>
 #include <string>
@@ -43,6 +42,7 @@ export module test_rtgi_bake;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import asset_table;    // alphaHistBelowFraction（M1b 对拍的纯算术内核）
 import rtgi_bake;      // 被测：格点阵 / golden 射线 / 坏形态扫描 / MASK alpha 自检 / 共同契约常数 / 修正轮累加
 import runtime_config;  // W-C2b：`rtgi.grid.iterations` 的解析与键轨迹（loadRuntimeConfig）
@@ -56,13 +56,10 @@ namespace {
  *  读不到源 = 对账空转，故调用侧一律先 REQUIRE 非空（skill kdx-test-discipline「对空集合的
  *  断言要加前提守卫」）。 */
 std::string readStripped(const fs::path& path) {
-	std::ifstream in(path, std::ios::binary | std::ios::ate);
-	if (!in.good())
+	auto allOpt = Knodax::file_io::readText(path);
+	if (!allOpt)
 		return {};
-	const size_t size = static_cast<size_t>(in.tellg());
-	in.seekg(0, std::ios::beg);
-	std::string all(size, '\0');
-	in.read(all.data(), static_cast<long>(size));
+	const std::string& all = *allOpt;
 	std::string out;
 	out.reserve(all.size());
 	for (size_t i = 0; i < all.size();) {
@@ -118,8 +115,7 @@ class TempRtgiLua {
   public:
 	TempRtgiLua(std::string_view tag, std::string_view body)
 		: path_(fs::temp_directory_path() / ("kdx_rtgi_bake_" + std::string(tag) + ".lua")) {
-		std::ofstream out(path_);
-		out << body;
+		(void)Knodax::file_io::writeText(path_, body);
 	}
 	TempRtgiLua(const TempRtgiLua&) = delete;
 	TempRtgiLua& operator=(const TempRtgiLua&) = delete;

@@ -1,7 +1,6 @@
 module;
 #include <doctest/doctest.h>
 #include <cmath>
-#include <fstream>     // std::ofstream
 export module test_camera_follow;
 import kdxentt;
 import kdxglm;
@@ -29,6 +28,7 @@ import kdxglm;
  */
 
 import kdxstd;
+import file_io;
 import test_support;
 import camera;
 import camera_config;  // follow.rotate / follow.sensitivity 的解析契约
@@ -55,8 +55,7 @@ class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
 	: path_(std::filesystem::temp_directory_path() / ("kdx_cfg_" + std::string(tag) + ".lua")) {
-		std::ofstream out(path_);
-		out << body;
+		(void)Knodax::file_io::writeText(path_, body);
 	}
 	TempLua(const TempLua&) = delete;
 	TempLua& operator=(const TempLua&) = delete;

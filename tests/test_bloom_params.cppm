@@ -19,13 +19,13 @@ module;
  *  - 删掉缺 tonemap / 色输入的形状拒绝 → 对应拒绝码用例红。
  */
 #include <doctest/doctest.h>
-#include <fstream>
 #include <string>
 #include <string_view>
 #include <vector>  // std::erase_if(vector)（GMF 例外：模块环境下不靠传递 include）
 export module test_bloom_params;
 
 import kdxstd;
+import file_io;
 import runtime_config;
 import render_graph;
 import render_graph_features;
@@ -40,8 +40,7 @@ class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
 	: path_(std::filesystem::temp_directory_path() / ("kdx_bloom_" + std::string(tag) + ".lua")) {
-		std::ofstream out(path_);
-		out << body;
+		(void)Knodax::file_io::writeText(path_, body);
 	}
 	TempLua(const TempLua&) = delete;
 	TempLua& operator=(const TempLua&) = delete;

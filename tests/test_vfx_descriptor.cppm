@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <fstream>                // 临时夹具写出
 #include <numbers>                // std::numbers::pi（闭式角度期望值）
 
 /**
@@ -33,6 +32,7 @@ export module test_vfx_descriptor;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import lua_config;
 import vfx_descriptor;
 import test_support;
@@ -824,8 +824,7 @@ return {
 }
 )";
 	const auto writeFile = [&dir](std::string_view name, std::string_view text) {
-		std::ofstream out{dir / std::string(name)};
-		out << text;
+		(void)Knodax::file_io::writeText(dir / std::string(name), text);
 	};
 	writeFile("demo.kdx.lua", kSource);
 	const auto ok = loadVfxDescriptorFile((dir / "demo.kdx.lua").string());

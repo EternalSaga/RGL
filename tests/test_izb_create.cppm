@@ -59,7 +59,6 @@ module;
 #include <cmath>
 #include <cstring>
 #include <format>
-#include <fstream>
 #include <limits>
 #include <map>
 
@@ -67,6 +66,7 @@ export module test_izb_create;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import kdxvk;
 import test_device_primitives;  // Fixture / submitAndWait（引擎同款引导链路）
 import test_support;            // expectNear（明面断言：实际/期望/容差全打出来）
@@ -133,15 +133,13 @@ struct GpuNode { float depth; uint32_t next; };
 const GpuNode* nodesOf(const HostSsbo& s) { return static_cast<const GpuNode*>(s.mapped); }
 
 vk::raii::ShaderModule makeModule(const Fixture& fx, const std::string& path) {
-    std::ifstream f(path, std::ios::binary | std::ios::ate);
-    REQUIRE(f);
-    std::vector<char> bytes(static_cast<size_t>(f.tellg()));
-    f.seekg(0);
-    f.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    std::error_code ec;
+    const auto n = std::filesystem::file_size(path, ec);
+    REQUIRE(!ec);
+    std::vector<uint32_t> code(n / 4);
+    Knodax::file_io::Reader in{path};
+    REQUIRE(in.readExact(std::as_writable_bytes(std::span{code})));
     vk::ShaderModuleCreateInfo mi{};
-    const std::vector<uint32_t> code(
-        reinterpret_cast<const uint32_t*>(bytes.data()),
-        reinterpret_cast<const uint32_t*>(bytes.data()) + bytes.size() / 4);
     mi.setCode(code);  // ArrayProxyNoTemporaries：必须具名左值
     return vk::raii::ShaderModule(fx.device(), mi);
 }

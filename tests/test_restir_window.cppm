@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <fstream>
 #include <sstream>
 #include <string>
 
@@ -24,6 +23,7 @@ export module test_restir_window;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import restir_window;
 
 namespace Knodax {
@@ -56,10 +56,7 @@ glm::vec2 refPixel(const glm::vec3& world, float depth, float proj00) {
 
 std::string readSource(const std::string& rel) {
 	const std::string root = std::string(KDX_MODULE_SRC_DIR) + "/..";
-	std::ifstream in(root + "/" + rel);
-	std::stringstream ss;
-	ss << in.rdbuf();
-	return ss.str();
+	return Knodax::file_io::readText(root + "/" + rel).value_or("");
 }
 
 }  // namespace

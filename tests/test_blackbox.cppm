@@ -92,6 +92,7 @@ module;
 export module test_blackbox;
 
 import kdxstd;
+import file_io;
 import blackbox;
 
 namespace Knodax {
@@ -575,13 +576,10 @@ TEST_CASE("⑨ describeMeshChainViolations 八条各有名字且可归因") {
 /** 读源文件并剥掉行注释与块注释后返回。护栏数的是**代码里的**读，注释里提几次都不算。 */
 std::string readSlangStripped(const char* file) {
 	const std::string path = std::string(KDX_SHADER_SRC_DIR) + "/" + file;
-	std::ifstream in(path, std::ios::binary | std::ios::ate);
-	if (!in.good())
-		return {};  // 读不到源 = 护栏空转，下面的 REQUIRE_FALSE(mesh.empty()) 会当场红
-	const size_t size = static_cast<size_t>(in.tellg());
-	in.seekg(0, std::ios::beg);
-	std::string all(size, '\0');
-	in.read(all.data(), static_cast<long>(size));
+	auto allOpt = Knodax::file_io::readText(path);
+	if (!allOpt)
+		return {};
+	const std::string& all = *allOpt;  // 读不到源 = 护栏空转，下面的 REQUIRE_FALSE(mesh.empty()) 会当场红
 	std::string out;
 	out.reserve(all.size());
 	for (size_t i = 0; i < all.size();) {

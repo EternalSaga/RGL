@@ -15,6 +15,7 @@ export module test_light_orbit;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import scene_config;
 import scene_config_profile;
 import scene_context;
@@ -41,8 +42,7 @@ class TempOrbitRoot {
 	std::string scenePath() const { return (root_ / "scene.lua").string(); }
 	std::string profilePath() const { return (root_ / "scenes" / "p.lua").string(); }
 	void writeProfile(std::string_view body) const {
-		std::ofstream out(profilePath());
-		out << body;
+		(void)Knodax::file_io::writeText(profilePath(), body);
 	}
 	/** 直接读场景档（不经 scene.lua 的选择键），返回 lights[i] 的 orbit。 */
 	std::expected<SceneProfile, Error> load() const { return loadSceneProfile(profilePath()); }

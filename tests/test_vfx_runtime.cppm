@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <fstream>                // 读夹具 / 写临时副本
 #include <limits>                 // 非法倍速（NaN）用例
 #include <sstream>                // 读整份夹具文本
 
@@ -52,6 +51,7 @@ export module test_vfx_runtime;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import vfx_runtime;
 import vfx_descriptor;
 import vfx_particles_types_generated;
@@ -151,9 +151,7 @@ std::filesystem::path makeFlashProbeFixtureDir() {
 	const std::filesystem::path dir = std::filesystem::temp_directory_path()
 		/ "kdx_test_vfx_runtime_flash_probe";
 	std::filesystem::create_directories(dir);
-	std::ofstream out{dir / "flash_probe.kdx.lua"};
-	REQUIRE(out.good());
-	out << R"(return {
+	const std::string source = R"(return {
     format = 1,
     id = "flash_probe",
     mode = "oneshot",
@@ -193,16 +191,15 @@ std::filesystem::path makeFlashProbeFixtureDir() {
     },
 }
 )";
+	REQUIRE(Knodax::file_io::writeText(dir / "flash_probe.kdx.lua", source));
 	return dir;
 }
 
 /** 把夹具文本里的 oneshot 换成 loop 的临时副本目录（真 loader 路径，只改一个值）。 */
 std::filesystem::path makeLoopFixtureDir() {
-	std::ifstream in{fixtureDir() / "fireball.kdx.lua"};
-	REQUIRE(in.good());
-	std::ostringstream text;
-	text << in.rdbuf();
-	std::string source = text.str();
+	auto sourceOpt = Knodax::file_io::readText(fixtureDir() / "fireball.kdx.lua");
+	REQUIRE(sourceOpt.has_value());
+	std::string source = *sourceOpt;
 	const std::string needle = "mode = \"oneshot\"";
 	const auto at = source.find(needle);
 	REQUIRE(at != std::string::npos);
@@ -210,9 +207,7 @@ std::filesystem::path makeLoopFixtureDir() {
 	const std::filesystem::path dir = std::filesystem::temp_directory_path()
 		/ "kdx_test_vfx_runtime_loop";
 	std::filesystem::create_directories(dir);
-	std::ofstream out{dir / "fireball.kdx.lua"};
-	REQUIRE(out.good());
-	out << source;
+	REQUIRE(Knodax::file_io::writeText(dir / "fireball.kdx.lua", source));
 	return dir;
 }
 

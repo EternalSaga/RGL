@@ -23,6 +23,7 @@ export module test_scene_config;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import test_support;
 import scene_config;
 import camera_config;
@@ -48,8 +49,7 @@ class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
 	: path_(std::filesystem::temp_directory_path() / ("kdx_cfg_" + std::string(tag) + ".lua")) {
-		std::ofstream out(path_);
-		out << body;
+		(void)Knodax::file_io::writeText(path_, body);
 	}
 	TempLua(const TempLua&) = delete;
 	TempLua& operator=(const TempLua&) = delete;
@@ -104,9 +104,9 @@ class LogTailer {
 	LogTailer& operator=(const LogTailer&) = delete;
 	/** 自构造以来新增的日志文本。 */
 	std::string delta() const {
-		std::ifstream in(path(), std::ios::binary);
-		REQUIRE(in.is_open());  // 读不到 = 判据不存在，FAIL 不 SKIP
-		std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+		auto dataOpt = Knodax::file_io::readText(path());
+		REQUIRE(dataOpt.has_value());
+		const std::string& data = *dataOpt;  // 读不到 = 判据不存在，FAIL 不 SKIP
 		if (data.size() < offset_)
 			return {};  // 文件被再次截断（进程内二次构造 logger）——按空增量处理，正向断言会红
 		return data.substr(static_cast<size_t>(offset_));
@@ -116,9 +116,9 @@ class LogTailer {
 	/** log_file 路径（configs/log_level.json 的字符串扫描，stdlib-only；键缺失 = 响亮红）。 */
 	static const std::filesystem::path& path() {
 		static const std::filesystem::path cached = [] {
-			std::ifstream json{"configs/log_level.json"};
-			REQUIRE(json.is_open());  // 与 loader lint 同一条 CWD 依赖
-			std::string text((std::istreambuf_iterator<char>(json)), std::istreambuf_iterator<char>());
+			auto textOpt = Knodax::file_io::readText("configs/log_level.json");
+			REQUIRE(textOpt.has_value());
+			const std::string& text = *textOpt;  // 与 loader lint 同一条 CWD 依赖
 			const auto keyPos = text.find("\"log_file\"");
 			REQUIRE(keyPos != std::string::npos);
 			const auto open = text.find('"', keyPos + 10);
@@ -1801,10 +1801,9 @@ TEST_CASE("runtime_config：rtgi.denoise 十二枚（默认 = 搬走之前 shade
 	  // 判据形态：不抄字面量——"出厂文件解析出来的"与"空配置解析出来的（= 成员默认）"逐字段比；
 	  // 反向半边（"四行都真的在场"）由下面的 present 计数钉住，否则两条相等是**空对空**的假绿。
 	  // CWD 依赖与本文件 LogTailer 同一条既有事实（`just test` 在仓库根跑，能读到 configs/）。
-		std::ifstream in{"configs/runtime.lua"};
-		REQUIRE_MESSAGE(in.is_open(), "读不到 configs/runtime.lua（CWD 不是仓库根？）");
-		std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-		in.close();
+		auto textOpt = Knodax::file_io::readText("configs/runtime.lua");
+		REQUIRE_MESSAGE(textOpt.has_value(), "读不到 configs/runtime.lua（CWD 不是仓库根？）");
+		const std::string& text = *textOpt;
 		TempLua shipped("rt_denoise_shipped", text);   // 换到临时路径 = 走同一条 loader
 		auto a = loadRuntimeConfig(shipped.pathStr());
 		REQUIRE(a.has_value());
@@ -4423,8 +4422,8 @@ TEST_CASE("material wiring 刀2：scene.lua 同目录有接线档则覆盖四段
 	const fs::path scenePath = dir / "scene.lua";
 	const fs::path wiringPath = dir / "material_wiring.lua";
 	{
-		std::ofstream(scenePath) << "return { spin = false }\n";
-		std::ofstream(wiringPath) << R"(
+		(void)Knodax::file_io::writeText(scenePath, "return { spin = false }\n");
+		(void)Knodax::file_io::writeText(wiringPath, R"(
 return {
   fallback = { deferred = "d0", transparent = "t0" },
   specs = {
@@ -4436,7 +4435,7 @@ return {
     { mode = "opaque_pbr", family = "transparent", spec = "t0" },
   },
 }
-)";
+)");
 	}
 	auto over = loadSceneConfig(scenePath.string());
 	REQUIRE(over.has_value());
@@ -4458,7 +4457,7 @@ return {
 	CHECK(plain->transparentModeMap.size() == 1);
 
 	// 坏接线档 → unexpected（不静默用默认）。
-	{ std::ofstream(wiringPath) << "return { fallback = {} }\n"; }
+	(void)Knodax::file_io::writeText(wiringPath, "return { fallback = {} }\n");
 	auto broken = loadSceneConfig(scenePath.string());
 	CHECK_FALSE(broken.has_value());
 

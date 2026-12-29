@@ -4,7 +4,6 @@ module;
 #include <bit>
 #include <cstdint>
 #include <cstdlib>
-#include <fstream>
 #include <initializer_list>
 #include <optional>
 #include <string>
@@ -43,6 +42,7 @@ export module test_rtgi_cache;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import rtgi_bake;
 import lights_types_generated;  // GpuLight（baseInput 的静态灯数组）
 
@@ -193,22 +193,11 @@ RtgiBakeInput baseInput() {
 }
 
 std::vector<uint8_t> readBytes(const fs::path& p) {
-	std::ifstream in(p, std::ios::binary | std::ios::ate);
-	if (!in.is_open())
-		return {};
-	const auto size = in.tellg();
-	std::vector<uint8_t> out(static_cast<size_t>(size));
-	if (size > 0) {
-		in.seekg(0);
-		in.read(reinterpret_cast<char*>(out.data()), size);
-	}
-	return out;
+	return Knodax::file_io::readBytes(p).value_or(std::vector<uint8_t>{});
 }
 
 void writeBytes(const fs::path& p, const std::vector<uint8_t>& bytes) {
-	std::ofstream out(p, std::ios::binary | std::ios::trunc);
-	out.write(reinterpret_cast<const char*>(bytes.data()),
-		static_cast<std::streamsize>(bytes.size()));
+	(void)Knodax::file_io::writeBytes(p, bytes);
 }
 
 void pokeU32(std::vector<uint8_t>& b, size_t off, uint32_t v) {
@@ -222,13 +211,10 @@ void pokeU64(std::vector<uint8_t>& b, size_t off, uint64_t v) {
 }
 
 std::string readStripped(const fs::path& path) {
-	std::ifstream in(path, std::ios::binary | std::ios::ate);
-	if (!in.good())
+	auto allOpt = Knodax::file_io::readText(path);
+	if (!allOpt)
 		return {};
-	const size_t size = static_cast<size_t>(in.tellg());
-	in.seekg(0, std::ios::beg);
-	std::string all(size, '\0');
-	in.read(all.data(), static_cast<long>(size));
+	const std::string& all = *allOpt;
 	std::string out;
 	for (size_t i = 0; i < all.size();) {
 		if (all.compare(i, 2, "//") == 0) {

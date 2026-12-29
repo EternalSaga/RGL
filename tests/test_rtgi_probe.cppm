@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <random>         // 临时目录名去重（同机并发跑测试不互踩）
 #include <initializer_list>
 
 /**
@@ -304,87 +303,3 @@ TEST_CASE("rtgi probe：analyzeProbeHits 合成场景（直方图/dominant/越�
 	CHECK(s5.hits == 4u);  // 其余统计不受影响
 }
 
-TEST_CASE("rtgi probe：writeIfChanged 内容变了才换文件（一正一反成对 + 四种边界）") {
-	// 🔴 成对的必要性是刀 3 的变异实测教出来的：**"相同就跳过"这类判据单独一条必假**——
-	// 一个"永远跳过、什么都不写"的假实现能骗过"第二次不重写"那条，只有"内容变了必须重刷"
-	// 这半拦得住。两条都在本用例里，缺一不算交付。
-	namespace fs = std::filesystem;
-	std::error_code ec;
-	std::random_device rd;
-	const auto dir = fs::temp_directory_path(ec)
-		/ ("kdx_wic_" + std::to_string(rd()) + "_" + std::to_string(rd()));
-	REQUIRE(fs::create_directories(dir, ec));
-	INFO(dir.string().c_str());
-
-	const auto bytesOf = [](std::initializer_list<int> vs) {
-		std::vector<std::byte> out;
-		for (const int v : vs)
-			out.push_back(static_cast<std::byte>(v));
-		return out;
-	};
-	const auto readBack = [&](const fs::path& f) {
-		return Knodax::readFileBytes(f.string().c_str());
-	};
-	const auto mtimeOf = [&] { return fs::last_write_time(dir / "blob.bin", ec); };
-	bool changed = false;
-	const auto first = bytesOf({ 1, 2, 3 });
-
-	// ① 目标不存在 → 必须写。🔴 把"没有可比对象"读成"相同"会让首次运行静默不产出，
-	//    而判据读图 / 对拍会没东西可读。
-	const auto blob = dir / "blob.bin";
-	CHECK_FALSE(readBack(blob).has_value());  // 不存在 = nullopt（区别于下面的"存在但为空"）
-	REQUIRE(Knodax::writeIfChanged(blob.string().c_str(), first, changed));
-	CHECK(changed);
-	REQUIRE(readBack(blob).has_value());
-	CHECK(readBack(blob)->size() == 3u);
-	const auto t1 = mtimeOf();
-
-	// ② 反半之一：**同内容再写 → 不重写、mtime 逐位不动**。这是本轮唯一能机器验证
-	//    "确实没碰磁盘"的读数——光比内容比不出来，内容本来就相同。
-	REQUIRE(Knodax::writeIfChanged(blob.string().c_str(), bytesOf({ 1, 2, 3 }), changed));
-	CHECK_FALSE(changed);
-	CHECK(mtimeOf() == t1);
-
-	// ③ 反半之二：**内容变了必须重刷**（"永远跳过"的假实现在 ② 上全绿，只有这条拦得住）。
-	REQUIRE(Knodax::writeIfChanged(blob.string().c_str(), bytesOf({ 9, 9 }), changed));
-	CHECK(changed);
-	// 用**内容**证"确实重刷了"（比 mtime 不等可靠：后者依赖时钟粒度）。
-	REQUIRE(readBack(blob).has_value());
-	CHECK(readBack(blob)->size() == 2u);
-
-	// ④ 长度相同、内容不同 → 也必须重刷。只比长度会静默漏掉"同尺寸改内容"，
-	//    而**换机位时 rays/hits 的字节数不变、内容全变**，正好落在这一档。
-	REQUIRE(Knodax::writeIfChanged(blob.string().c_str(), bytesOf({ 1, 1 }), changed));
-	CHECK(changed);
-	REQUIRE(readBack(blob).has_value());
-	CHECK((*readBack(blob))[0] == std::byte{ 1 });
-	CHECK((*readBack(blob))[1] == std::byte{ 1 });
-
-	// ⑤ "存在但为空" ≠ "不存在"：空文件是上次写崩的现场，必须当成"要重刷"。
-	const auto empty = dir / "empty.bin";
-	{
-		auto* f = std::fopen(empty.string().c_str(), "wb");
-		REQUIRE(f != nullptr);
-		std::fclose(f);
-	}
-	REQUIRE(readBack(empty).has_value());      // 存在
-	CHECK(readBack(empty)->empty());           // 但为空（与 ① 的 nullopt 区分开）
-	REQUIRE(Knodax::writeIfChanged(empty.string().c_str(), first, changed));
-	CHECK(changed);
-	CHECK(readBack(empty)->size() == 3u);
-
-	// ⑥ 写空内容：首次要产出空文件，第二次判"相同"跳过（别让空数组走出一条特殊路径）。
-	const auto zero = dir / "zero.bin";
-	REQUIRE(Knodax::writeIfChanged(zero.string().c_str(), {}, changed));
-	CHECK(changed);
-	REQUIRE(readBack(zero).has_value());
-	REQUIRE(Knodax::writeIfChanged(zero.string().c_str(), {}, changed));
-	CHECK_FALSE(changed);
-
-	// ⑦ 🔴 不留垃圾：任何一次调用之后都不能有 `.tmp` 残留。半写文件被下次读到 = 静默错，
-	//    而本函数存在的意义恰恰是"读者永远看到完整版本"。
-	for (const auto& e : fs::directory_iterator(dir, ec))
-		CHECK(e.path().extension() != ".tmp");
-
-	fs::remove_all(dir, ec);
-}

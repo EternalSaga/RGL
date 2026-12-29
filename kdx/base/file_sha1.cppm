@@ -27,6 +27,7 @@ export module file_sha1;
 import kdxfmt;
 
 import kdxstd;
+import file_io;   // 文件 IO 唯一出口（本模块只分块消费字节，不自己开流）
 import vkerror;
 
 namespace Knodax {
@@ -142,26 +143,24 @@ export std::string sha1Hex(std::string_view data) {
  * 空文件是合法输入（= 空串向量），不当成错误。
  */
 export std::expected<std::string, Error> sha1HexOfFile(std::string_view path) {
-	std::ifstream in(std::string{path}, std::ios::binary);
-	if (!in)
+	file_io::Reader in{std::filesystem::path{path}};
+	if (!in.good())
 		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 			fmt::format("file_sha1: 打不开 '{}'（SHA1 对账需要读它）", path)});
 	Sha1State state;
-	// 64KiB 定长缓冲；长度写成 int 字面量（read 的第二参是 streamsize，
-	// 拿 size_t 会多一次有符号/无符号转换——kdxstd 不导出 std::streamsize，也不为该加名）
-	static constexpr int kChunkBytes = 64 * 1024;
-	std::vector<char> chunk(static_cast<size_t>(kChunkBytes));
+	// 64KiB 定长缓冲（大文件不常驻内存）。
+	static constexpr std::size_t kChunkBytes = 64 * 1024;
+	std::vector<std::uint8_t> chunk(kChunkBytes);
 	for (;;) {
-		in.read(chunk.data(), kChunkBytes);
-		const auto got = in.gcount();  // 实际读到的字节数（末块必然不满）
-		if (got > 0)
-			sha1Update(state, reinterpret_cast<const uint8_t*>(chunk.data()), size_t(got));
-		if (got <= 0) {
+		const std::size_t got = in.readSome(chunk);  // 末块必然不满
+		if (got == 0) {
+			// EOF 与读错必须分开：读错的流算出一个"看着正常"的哈希 = 静默错。
 			if (in.bad())
 				return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 					fmt::format("file_sha1: 读 '{}' 失败（已读 {} 字节）", path, state.bitLength / 8)});
 			break;  // eof（或 0 字节文件）= 正常收尾
 		}
+		sha1Update(state, chunk.data(), got);
 	}
 	uint8_t digest[20];
 	sha1Finish(state, digest);

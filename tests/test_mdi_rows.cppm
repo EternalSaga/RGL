@@ -4,7 +4,6 @@ module;
 #include <vulkan/vulkan.h>  // VkDrawMeshTasksIndirectCommandEXT（C 名；kdxvk 只导出 vk:: 系，先例 test_mdi_drawindex:73）
 #include <cstring>          // std::memcpy（行首 12B → Vk 结构）
 #include <initializer_list>  // modules 坑：range-for 的花括号列表要真 STL 头（只 include doctest 不够）
-#include <fstream>
 
 /**
  * test_mdi_rows —— ★M-0 + ★M-1a（docs/mdi_plan.md §19.3 / §19.5）：真 MDI 阴影段的行表构建器
@@ -171,6 +170,7 @@ module;
 export module test_mdi_rows;
 
 import kdxstd;
+import file_io;
 import mdi_rows;         // MdiShadowRow / MdiShadowCandidate / MdiShadowRowTable / build / validate
 import runtime_config;   // 配置键 meshlet.mdi_shadow 的解析契约
 import test_support;     // Lcg（写死种子，禁真随机）
@@ -257,8 +257,7 @@ class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
 	: path_(std::filesystem::temp_directory_path() / ("kdx_cfg_" + std::string(tag) + ".lua")) {
-		std::ofstream out(path_);
-		out << body;
+		(void)Knodax::file_io::writeText(path_, body);
 	}
 	TempLua(const TempLua&) = delete;
 	TempLua& operator=(const TempLua&) = delete;

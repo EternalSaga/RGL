@@ -2,7 +2,6 @@ module;
 #include <doctest/doctest.h>
 #include <cstdint>
 #include <string>
-#include <fstream>
 
 /**
  * test_mdi_direct_emu —— 债-140 §27 **直派模拟**（gfx1151 workaround，上游 Mesa#16670）的
@@ -49,6 +48,7 @@ module;
 export module test_mdi_direct_emu;
 
 import kdxstd;
+import file_io;
 import mdi_rows;         // mdiDirectEmuGridX / GridFits / Row / SkipRow
 import runtime_config;   // MdiShadowDirectEmu / resolveMdiShadowDirectEmu / loadRuntimeConfig
 import test_support;     // Lcg（写死种子，禁真随机）
@@ -61,8 +61,7 @@ class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
 	: path_(std::filesystem::temp_directory_path() / ("kdx_cfg_" + std::string(tag) + ".lua")) {
-		std::ofstream out(path_);
-		out << body;
+		(void)Knodax::file_io::writeText(path_, body);
 	}
 	TempLua(const TempLua&) = delete;
 	TempLua& operator=(const TempLua&) = delete;

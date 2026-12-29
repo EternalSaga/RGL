@@ -1,7 +1,6 @@
 module;
 #include <doctest/doctest.h>
 #include <cstdint>
-#include <fstream>
 #include <string>
 #include <vector>
 
@@ -41,18 +40,20 @@ module;
 export module test_shader_variants;
 
 import kdxstd;
+import file_io;
 
 namespace {
 
 /** 读一枚 SPV 产物（整读成 word 流）。空 = 文件不在/读不出，调用处必须 FAIL。 */
 std::vector<uint32_t> readSpvWords(const std::string& path) {
-	std::ifstream in(path, std::ios::ate | std::ios::binary);
-	if (!in)
+	std::error_code ec;
+	const auto bytes = std::filesystem::file_size(path, ec);
+	if (ec || bytes % sizeof(uint32_t) != 0)
 		return {};
-	const auto bytes = static_cast<std::size_t>(in.tellg());
 	std::vector<uint32_t> words(bytes / sizeof(uint32_t));
-	in.seekg(0);
-	in.read(reinterpret_cast<char*>(words.data()), static_cast<std::streamsize>(bytes));
+	Knodax::file_io::Reader in{path};
+	if (!in.readExact(std::as_writable_bytes(std::span{words})))
+		return {};
 	return words;
 }
 

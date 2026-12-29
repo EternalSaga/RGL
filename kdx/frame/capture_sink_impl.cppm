@@ -6,6 +6,7 @@ import kdxxjson;
 import capture_sink;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :pixel;  // 回读字节 → RGBA8 的两条映射档（交付外观档 / 数据观察档），拆因见那份文件头
 import kdxstd;
+import file_io;      // 文件 IO 唯一出口（原始 .bin / manifest 整写）
 import image_codec;  // PNG 写盘（替代旧 stb_image_write）
 import kdxvk;
 import kdxlogger;
@@ -181,13 +182,10 @@ std::expected<std::string, Error> writeCapturePng(Knodax::Renderer& renderer, st
 	return std::filesystem::absolute(relPath).string();
 }
 
-/** 把一个二进制缓冲写到磁盘（流状态检查；失败消息带观察结果与路径）。 */
+/** 把一个二进制缓冲写到磁盘（失败消息带现场观察结果与路径）。 */
 std::expected<void, Error> writeBinaryFile(const std::filesystem::path& path,
 	std::span<const uint8_t> bytes, std::string_view what) {
-	std::ofstream out(path, std::ios::binary | std::ios::trunc);
-	out.write(reinterpret_cast<const char*>(bytes.data()),
-		static_cast<std::streamsize>(bytes.size()));
-	if (!out) {
+	if (!file_io::writeBytes(path, bytes)) {
 		const auto observed = observeWriteFailure(path);
 		if (auto* logger = KDXLogger::getInstance())
 			logger->error("capture_sink: write {} failed: {} —— {}", what, path.string(), observed);
@@ -198,12 +196,10 @@ std::expected<void, Error> writeBinaryFile(const std::filesystem::path& path,
 	return {};
 }
 
-/** 写一份 JSON 文本（同上检查流状态）。 */
+/** 写一份 JSON 文本（失败口径同 writeBinaryFile）。 */
 std::expected<void, Error> writeJsonFile(const std::filesystem::path& path,
 	const nlohmann::json& json, std::string_view what) {
-	std::ofstream out(path, std::ios::trunc);
-	out << json.dump(2);
-	if (!out) {
+	if (!file_io::writeText(path, json.dump(2))) {
 		const auto observed = observeWriteFailure(path);
 		if (auto* logger = KDXLogger::getInstance())
 			logger->error("capture_sink: write {} failed: {} —— {}", what, path.string(), observed);

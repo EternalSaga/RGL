@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <fstream>
 /**
  * test_lua_graph_plan —— S1 spike：Lua 显式 typed builder 产出的 `RgFeaturePlan`
  * 与手写 C++ plan 逐位等价（docs/Lua渲染图_提议.md §7 S1）。
@@ -25,6 +24,7 @@ module;
 export module test_lua_graph_plan;
 
 import kdxstd;
+import file_io;
 import render_graph;
 import render_graph_features;
 import render_graph_feature_compiler;
@@ -43,8 +43,7 @@ class TempLuaFile {
 	TempLuaFile(std::string_view tag, std::string_view body)
 		: path_(std::filesystem::temp_directory_path()
 			/ ("kdx_lua_graph_" + std::string{tag} + ".lua")) {
-		std::ofstream out(path_);
-		out << body;
+		(void)Knodax::file_io::writeText(path_, body);
 	}
 	TempLuaFile(const TempLuaFile&) = delete;
 	TempLuaFile& operator=(const TempLuaFile&) = delete;

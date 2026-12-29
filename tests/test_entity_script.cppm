@@ -35,6 +35,7 @@ import kdxglm;
 import kdxxjson;
 
 import kdxstd;
+import file_io;
 import entity_script;    // 被测宿主（EntityScriptHost / Binding / Targets / Error）
 import mesh_cell_map;    // CellMap / Placement / Portal / makeCellMap / rebuildPlacementColumn
 import mesh_cell_apply;  // writeTransform（与 applyCellMap 同一份拼写）
@@ -51,8 +52,7 @@ class TempScript {
   public:
 	TempScript(std::string name, std::string_view source)
 		: filePath(std::filesystem::temp_directory_path().string() + "/" + std::move(name)) {
-		std::ofstream out(filePath);
-		out << source;
+		(void)Knodax::file_io::writeText(filePath, source);
 	}
 	~TempScript() { std::filesystem::remove(filePath); }
 	TempScript(const TempScript&) = delete;

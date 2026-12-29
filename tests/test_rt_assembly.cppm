@@ -237,7 +237,6 @@ module;
 #include <cmath>
 #include <cstdint>
 #include <cstring>
-#include <fstream>
 #include <memory>
 #include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import 带进来
 #include <string>
@@ -248,6 +247,7 @@ export module test_rt_assembly;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import kdxvk;
 import model_types_generated;   // Knodax::ModelVertex = 48B 交错布局的单一真相源（自带 static_assert）
 import test_device_primitives;  // gpu::Fixture（只借它选卡、拿 physical device）
@@ -1010,13 +1010,12 @@ VkAccelerationStructureKHR buildTlas(RtDevice& d, VkAccelerationStructureKHR bla
 
 /** 读 SPV 建 shader module（测试侧 spike 产物；缺文件 = 响亮失败，不 skip）。 */
 VkShaderModule makeModule(const RtDevice& d, const std::string& path) {
-    std::ifstream f(path, std::ios::binary | std::ios::ate);
-    REQUIRE_MESSAGE(f.is_open(), "打不开 " << path << "（产物缺失 = 失败，不 skip）");
-    std::vector<char> raw(static_cast<size_t>(f.tellg()));
-    f.seekg(0);
-    f.read(raw.data(), static_cast<std::streamsize>(raw.size()));
-    const std::vector<uint32_t> code(reinterpret_cast<const uint32_t*>(raw.data()),
-        reinterpret_cast<const uint32_t*>(raw.data()) + raw.size() / 4);
+    std::error_code ec;
+    const auto n = std::filesystem::file_size(path, ec);
+    REQUIRE_MESSAGE(!ec, "打不开 " << path << "（产物缺失 = 失败，不 skip）");
+    std::vector<uint32_t> code(n / 4);
+    Knodax::file_io::Reader in{path};
+    REQUIRE(in.readExact(std::as_writable_bytes(std::span{code})));
     VkShaderModuleCreateInfo mi{};
     mi.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
     mi.codeSize = code.size() * sizeof(uint32_t);

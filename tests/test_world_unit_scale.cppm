@@ -32,7 +32,6 @@ module;
 
 #include <algorithm>
 #include <cmath>
-#include <fstream>
 #include <iterator>
 #include <optional>
 #include <regex>
@@ -44,6 +43,7 @@ export module test_world_unit_scale;
 import asset_profile;  // loadAssetProfile（出厂 sidecar 的解析入口，与本文件同层）
 import gltf_loader;    // Aabb3（sidecar asset.aabb 的值类型）
 import kdxstd;
+import file_io;
 
 namespace Knodax {
 namespace {
@@ -53,9 +53,9 @@ namespace {
 [[nodiscard]] std::string readRepoFile(const std::filesystem::path& p)
 {
 	REQUIRE(std::filesystem::exists(p));
-	std::ifstream in(p);
-	REQUIRE(in.is_open());
-	return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+	auto text = Knodax::file_io::readText(p);
+	REQUIRE(text.has_value());
+	return *text;
 }
 
 /// 从 lua 文本里抠一枚**数值**键（`key = 1.0,`）。只服务"读一个标量出来对账"，
@@ -68,9 +68,7 @@ class TempLua {
 	TempLua(std::string_view tag, std::string_view body)
 	: path_(std::filesystem::temp_directory_path()
 	        / ("kdx_wus_" + std::string(tag) + ".lua")) {  // 前缀与别的文件隔开 = 不互相踩踏
-		std::ofstream out(path_);
-		REQUIRE(out.is_open());
-		out << body;
+		REQUIRE(Knodax::file_io::writeText(path_, body));
 	}
 	TempLua(const TempLua&) = delete;
 	TempLua& operator=(const TempLua&) = delete;

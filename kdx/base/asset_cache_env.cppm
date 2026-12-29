@@ -27,6 +27,7 @@ import kdxglm;
 import asset_cache;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :disk;        // 磁盘容器原语（与 :impl 同一份，口径不分叉）
 import kdxstd;
+import file_io;   // 文件 IO 唯一出口（整读 / 原子流式写 / 分块读）
 import timing_util;  // steadyNowNs（读盘墙钟口径，与纹理段同一个 counters 字段）
 
 namespace Knodax {
@@ -169,10 +170,10 @@ EnvCacheKey envCacheKey(const uint8_t* data, size_t size, uint32_t faceSize) {
 
 /** 读 HDR 文件并算键（**定义**；"读不了 = 无缓存路径"的口径见主接口声明）。 */
 std::optional<EnvCacheKey> envCacheKeyFromFile(const std::string& path, uint32_t faceSize) {
-	std::vector<uint8_t> bytes;
-	if (!disk::readWholeFile(std::filesystem::path{path}, bytes))
+	auto bytes = file_io::readBytes(path);
+	if (!bytes)
 		return {};  // 读不了 = 无缓存路径（真错误由 decodeHdr 报，缓存不在这里替它出声）
-	return envCacheKey(bytes.data(), bytes.size(), faceSize);
+	return envCacheKey(bytes->data(), bytes->size(), faceSize);
 }
 
 /** 键 → 缓存文件相对路径（**定义**；文件名拼法与判据出口的理由见主接口声明）。 */
@@ -195,14 +196,13 @@ namespace {
  */
 std::optional<EnvCacheData> readValidatedFile(const std::filesystem::path& path,
 	const EnvCacheKey& key, std::string& reason) {
-	std::ifstream in{path, std::ios::binary};
-	if (!in.is_open()) {
+	file_io::Reader in{path};
+	if (!in.good()) {
 		reason = "读不了（打开失败）";
 		return {};
 	}
 	uint8_t head[kHeaderBytes];
-	in.read(reinterpret_cast<char*>(head), kHeaderBytes);
-	if (!in) {
+	if (!in.readExact(head)) {
 		reason = fmt::format("文件不足 {} 字节头部长度", kHeaderBytes);
 		return {};
 	}
@@ -210,10 +210,13 @@ std::optional<EnvCacheData> readValidatedFile(const std::filesystem::path& path,
 	if (!h)
 		return {};
 	// 总长核对（文件长度 vs 头部声明，同纹理侧"截断"判据；多出来的尾巴同样拒——
-	// 只有"恰好等于"才可能是本缓存完整写出的文件）。
-	in.seekg(0, std::ios::end);
-	const uint64_t fileSize = static_cast<uint64_t>(in.tellg());
-	in.seekg(static_cast<std::streamoff>(kHeaderBytes));
+	// 只有"恰好等于"才可能是本缓存完整写出的文件）。长度问文件系统，不问流游标。
+	std::error_code sizeEc;
+	const uint64_t fileSize = std::filesystem::file_size(path, sizeEc);
+	if (sizeEc) {
+		reason = fmt::format("取不到文件长度（{}）", sizeEc.message());
+		return {};
+	}
 	if (fileSize != kHeaderBytes + h->payloadBytes) {
 		reason = fmt::format("文件 {} 字节，头部声明 {} 字节（截断或尾部多余）",
 			fileSize, kHeaderBytes + h->payloadBytes);
@@ -222,11 +225,8 @@ std::optional<EnvCacheData> readValidatedFile(const std::filesystem::path& path,
 	EnvCacheData data;
 	data.faceSize = key.faceSize;
 	uint8_t shBytes[kShBytes];
-	in.read(reinterpret_cast<char*>(shBytes), kShBytes);
 	data.faces.resize(static_cast<size_t>(h->payloadBytes - kShBytes));
-	in.read(reinterpret_cast<char*>(data.faces.data()),
-		static_cast<std::streamsize>(data.faces.size()));
-	if (!in) {
+	if (!in.readExact(shBytes) || !in.readExact(data.faces)) {
 		reason = "短读（读满头部声明前 EOF）";
 		return {};
 	}
@@ -291,8 +291,6 @@ void envCacheStore(const EnvCacheKey& key, const std::array<glm::vec4, 9>& sh,
 		return;
 	}
 	const std::filesystem::path final = dir / fileNameFor(key);
-	std::error_code ec;
-	const std::filesystem::path tmp = disk::tmpPathFor(final);
 
 	uint8_t head[kHeaderBytes] = {};
 	std::memcpy(head, kMagic.data(), 8);
@@ -316,28 +314,19 @@ void envCacheStore(const EnvCacheKey& key, const std::array<glm::vec4, 9>& sh,
 	disk::putU32(head + 56, srcWidth);
 	disk::putU32(head + 60, 0);  // reserved：加字段只能往这里长，不能挪已有偏移
 
-	bool ok = false;
-	{
-		std::ofstream out{tmp, std::ios::binary | std::ios::trunc};
-		if (out.is_open()) {
-			out.write(reinterpret_cast<const char*>(head), kHeaderBytes);
-			out.write(reinterpret_cast<const char*>(shBytes), kShBytes);
-			for (uint32_t f = 0; f < 6 && out.good(); ++f)
-				out.write(reinterpret_cast<const char*>(faces[f]),
-					static_cast<std::streamsize>(faceBytesCount));
-			out.flush();
-			ok = out.good();
-			out.close();
-		}
-	}
-	if (!ok) {
-		std::filesystem::remove(tmp, ec);
+	// 分八段写（头 → SH → 6 面，顺序与读侧校验和链序逐字相同；不先拼一份连续大缓冲：
+	// 面最大可达上百 MB，翻倍内存不值）。原子性由 AtomicWriter 的同目录 tmp + rename 给。
+	file_io::AtomicWriter out{final};
+	bool ok = out.write(std::span<const uint8_t>(head, kHeaderBytes))
+		&& out.write(std::span<const uint8_t>(shBytes, kShBytes));
+	for (uint32_t f = 0; f < 6 && ok; ++f)
+		ok = out.write(std::span<const uint8_t>(faces[f],
+			static_cast<std::size_t>(faceBytesCount)));
+	if (!ok || !out.commit()) {
 		disk::noteWriteFailure(fmt::format("写 {} 失败（打不开或写中断：磁盘满 / 只读挂载？），"
-			"本次启动不再尝试写缓存", tmp.string()));
+			"本次启动不再尝试写缓存", final.string()));
 		return;
 	}
-	if (!disk::commitRename(tmp, final))
-		return;
 	assetCacheCounters().writes++;
 }
 

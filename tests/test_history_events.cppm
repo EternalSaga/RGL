@@ -1,7 +1,6 @@
 module;
 #include <doctest/doctest.h>
 #include <array>
-#include <fstream>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -39,6 +38,7 @@ import kdxentt;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import history_events;
 import taa_jitter;  // historyEventsFor / cameraJumps（事件探测的唯一实现）
 import runtime_config;  // velocityConsumers / VelocityConsumer
@@ -67,12 +67,7 @@ HistoryEvents events(uint32_t frameIndex = 1u, glm::ivec2 prevExtent = kExtent,
 
 std::string readSource(std::string_view relativePath) {
 	const std::string path = std::string{KDX_MODULE_SRC_DIR} + "/" + std::string{relativePath};
-	std::ifstream in{path};
-	if (!in.is_open())
-		return {};
-	std::ostringstream ss;
-	ss << in.rdbuf();
-	return ss.str();
+	return Knodax::file_io::readText(path).value_or("");
 }
 
 /** 去注释（只判代码，不判注释里提到的名字；写法同 test_fragment_bindings）。 */

@@ -32,6 +32,7 @@ import lua_config;                // LuaTable / loadLuaConfigFile
 import vkerror;                   // Error / ErrorCode
 import kdxlogger;
 import kdxstd;
+import file_io;  // 文件 IO 唯一出口（探测器 / 整读）
 
 namespace Knodax {
 
@@ -244,8 +245,7 @@ std::optional<Error> parseProfileScalarOptions(const LuaTable& root, SceneProfil
  */
 export [[nodiscard]] std::expected<SceneProfile, Error> loadSceneProfile(std::string_view path) {
 	{
-		std::ifstream probe{std::string(path)};
-		if (!probe.is_open())
+		if (!file_io::readable(path))
 			return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 				fmt::format("scene profile: 文件不存在 {}（scene_profile 拼错，或没拷进 build/kdx/configs/scenes/）",
 					path)});

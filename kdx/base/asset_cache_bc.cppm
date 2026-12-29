@@ -281,11 +281,11 @@ std::optional<BcCacheEntry> bcCacheLoad(const BcCacheKey& key, std::string_view 
 		return {};
 	}
 	const uint64_t t0 = steadyNowNs();
-	std::vector<uint8_t> bytes;
+	auto read = file_io::readBytes(path);
 	std::string reason;
-	if (!disk::readWholeFile(path, bytes))
+	if (!read)
 		reason = "读不了（打开失败 / 短读）";
-	else if (bytes.size() < kHeaderBytes)
+	else if (const auto& bytes = *read; bytes.size() < kHeaderBytes)
 		reason = fmt::format("文件只有 {} 字节，不足头部长度 {}", bytes.size(), kHeaderBytes);
 	else if (const auto h = parseHeader(bytes.data(), key, reason); h) {
 		if (bytes.size() - kHeaderBytes != h->payloadBytes) {
@@ -337,29 +337,13 @@ void bcCacheStore(const BcCacheKey& key, const BcCacheInfo& info,
 		return;
 	}
 	const std::filesystem::path final = dir / fileNameFor(key);
-	const std::filesystem::path tmp = disk::tmpPathFor(final);
 	std::vector<uint8_t> out(kHeaderBytes + blocks.size());
 	serializeHeader(out.data(), key, info, blocks);
-	bool ok = false;
-	{
-		std::ofstream f{tmp, std::ios::binary | std::ios::trunc};
-		if (f.is_open()) {
-			f.write(reinterpret_cast<const char*>(out.data()),
-				static_cast<std::streamsize>(out.size()));
-			f.flush();
-			ok = f.good();
-			f.close();
-		}
-	}
-	if (!ok) {
-		std::error_code ec;
-		std::filesystem::remove(tmp, ec);
+	if (!file_io::writeBytesAtomic(final, out)) {
 		disk::noteWriteFailure(fmt::format("写 BC {} 失败（打不开或写中断：磁盘满 / 只读挂载？），"
-			"本次启动不再尝试写 BC 缓存", tmp.string()));
+			"本次启动不再尝试写 BC 缓存", final.string()));
 		return;
 	}
-	if (!disk::commitRename(tmp, final))
-		return;
 	bcCacheCounters().writes++;
 }
 

@@ -33,7 +33,6 @@ module;
  */
 #include <doctest/doctest.h>
 #include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import kdxstd 带进来
-#include <fstream>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -42,6 +41,7 @@ module;
 export module test_render_graph_shadow_evssm;
 
 import kdxstd;
+import file_io;
 import kdxvk;
 import vkerror;
 import render_graph;
@@ -309,11 +309,9 @@ TEST_CASE("planShadowEvssm 拒绝面：无 light = missingAnchor；无 shadow_ma
 
 TEST_CASE("D2a 源树契约：EvssmShadow 不再做一次性布局转移/跨 pass 边，只留级间链") {
 	const auto read = [](std::string_view rel) {
-		std::ifstream in(std::string{KDX_MODULE_SRC_DIR} + "/" + std::string{rel});
-		REQUIRE_MESSAGE(in.is_open(), "读不到 " << rel);
-		std::ostringstream ss;
-		ss << in.rdbuf();
-		return ss.str();
+		auto text = Knodax::file_io::readText(std::string{KDX_MODULE_SRC_DIR} + "/" + std::string{rel});
+		REQUIRE_MESSAGE(text.has_value(), "读不到 " << rel);
+		return *text;
 	};
 	const std::string implSrc = read("gfx/evssm_shadow_impl.cppm");
 	CHECK(implSrc.find("runOnce") == std::string::npos);

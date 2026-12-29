@@ -91,6 +91,10 @@ from rules_text import (agents_doc_index_checks, agents_index_status_checks,
                         app_no_imgui_checks, app_no_imgui_readout,
                         coordinate_subtraction_checks, coordinate_subtraction_readout,
                         coordinate_subtraction_scope_checks,
+                        file_io_home_checks, file_io_readout,
+                        file_io_scope_checks,
+                        test_json_literal_checks, test_json_literal_readout,
+                        test_json_literal_scope_checks,
                         editor_ui_home_checks, editor_ui_home_readout,
                         gmf_header_whitelist_checks,
                         gmf_header_whitelist_readout,
@@ -615,6 +619,12 @@ def main() -> None:
         # 坐标原点减法只在唯一换算模块（债-219 刀C）：名单外一处即红；锚点同上防静默失效
         text_warnings.extend(coordinate_subtraction_checks())
         text_warnings.extend(coordinate_subtraction_scope_checks())
+        # 文件 IO 唯一出口（2026-12-29）：散落的 ifstream/ofstream/fopen 只准活在 base/file_io.cppm
+        text_warnings.extend(file_io_home_checks())
+        text_warnings.extend(file_io_scope_checks())
+        # 测试夹具禁手拼 JSON 文档（债-230）：整段 JSON 字面量一律 nlohmann::json 构造
+        text_warnings.extend(test_json_literal_checks())
+        text_warnings.extend(test_json_literal_scope_checks())
         text_warnings.extend(agents_doc_index_checks())
         text_warnings.extend(agents_index_status_checks())
         # 对话黑话棘轮收账（§16）：先扫一遍拿计数 → 重写基线 → 下面正式跑时与**新**基线比对。
@@ -905,6 +915,12 @@ def main() -> None:
         cs_readout = coordinate_subtraction_readout()
         print("[style-check] 坐标减法守卫: "
               + (cs_readout if cs_readout else "**本次未执行**（规则没跑到）"))
+        fio_readout = file_io_readout()
+        print("[style-check] 文件 IO 出口守卫: "
+              + (fio_readout if fio_readout else "**本次未执行**（规则没跑到）"))
+        json_readout = test_json_literal_readout()
+        print("[style-check] 测试夹具禁手拼 JSON: "
+              + (json_readout if json_readout else "**本次未执行**（规则没跑到）"))
         gen_readout = generated_init_readout()
         print("[style-check] 生成物聚合初始化: "
               + (gen_readout if gen_readout else "**本次未执行**（规则没跑到）"))

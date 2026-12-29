@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <fstream>
 #include <string>
 
 /**
@@ -44,6 +43,7 @@ import kdxentt;
 import kdxxjson;
 
 import kdxstd;
+import file_io;
 import physics;
 import physics_script;
 import camera;         // Camera（FFI 的投球/推塔 kernel 要吃它）
@@ -64,8 +64,7 @@ class TempScript {
 	TempScript(std::string_view tag, std::string_view body)
 	: path_(std::filesystem::temp_directory_path()
 		  / ("kdx_phys_script_" + std::string(tag) + ".lua")) {
-		std::ofstream out(path_);
-		out << body;
+		(void)Knodax::file_io::writeText(path_, body);
 	}
 	TempScript(const TempScript&) = delete;
 	TempScript& operator=(const TempScript&) = delete;

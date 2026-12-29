@@ -2,7 +2,6 @@ module;
 #include <doctest/doctest.h>
 #include <bit>         // std::bit_cast（逐位比较：恒等早退的判据是位形态不是数值）
 #include <cmath>       // std::signbit（−0.0f/0.0f 两枚形态的区分算子）
-#include <fstream>
 #include <initializer_list>  // 花括号列表（modules 下不从 import 带进来——kdx-test-discipline §环境坑）
 #include <iterator>    // std::istreambuf_iterator（LogTailer 读日志增量；modules 不靠传递 include）
 #include <ranges>      // std::ranges::count（scene 键轨迹那条用例；同上，不靠传递 include）
@@ -151,6 +150,7 @@ export module test_asset_profile;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import asset_profile;
 import gltf_loader;  // GltfModel / GltfPrimitive（批 B 合并点与对账实得分的输入形态）
 import material_lobes;  // SurfaceModel / WetFilmParams / surfaceModelName（W-A2 语义字段的判据面）
@@ -166,8 +166,7 @@ class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
 	: path_(std::filesystem::temp_directory_path() / ("kdx_aprof_" + std::string(tag) + ".lua")) {
-		std::ofstream out(path_);
-		out << body;
+		(void)Knodax::file_io::writeText(path_, body);
 	}
 	TempLua(const TempLua&) = delete;
 	TempLua& operator=(const TempLua&) = delete;
@@ -212,9 +211,9 @@ class LogTailer {
 	LogTailer& operator=(const LogTailer&) = delete;
 	/** 自构造以来新增的日志文本。 */
 	std::string delta() const {
-		std::ifstream in(path(), std::ios::binary);
-		REQUIRE(in.is_open());  // 读不到 = 判据不存在，FAIL 不 SKIP
-		std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+		auto dataOpt = Knodax::file_io::readText(path());
+		REQUIRE(dataOpt.has_value());
+		const std::string& data = *dataOpt;  // 读不到 = 判据不存在，FAIL 不 SKIP
 		if (data.size() < offset_)
 			return {};  // 文件被再次截断——按空增量处理，正向断言会红
 		return data.substr(static_cast<size_t>(offset_));
@@ -223,9 +222,9 @@ class LogTailer {
   private:
 	static const std::filesystem::path& path() {
 		static const std::filesystem::path cached = [] {
-			std::ifstream json{"configs/log_level.json"};
-			REQUIRE(json.is_open());  // 与 loader lint 同一条 CWD 依赖
-			std::string text((std::istreambuf_iterator<char>(json)), std::istreambuf_iterator<char>());
+			auto textOpt = Knodax::file_io::readText("configs/log_level.json");
+			REQUIRE(textOpt.has_value());
+			const std::string& text = *textOpt;  // 与 loader lint 同一条 CWD 依赖
 			const auto keyPos = text.find("\"log_file\"");
 			REQUIRE(keyPos != std::string::npos);
 			const auto open = text.find('"', keyPos + 10);

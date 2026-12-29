@@ -38,6 +38,7 @@ export module project_model_health;
 import kdxfmt;
 
 import kdxstd;
+import file_io;   // 文件 IO 唯一出口（整读 / 整写）
 import vkerror;
 import lua_config;
 import scene_config;
@@ -175,14 +176,7 @@ std::string joinPath(std::string_view root, std::string_view relative) {
 
 /** 读整份文本文件；打不开 = nullopt（调用方点名路径）。 */
 std::optional<std::string> readFileText(const std::string& path) {
-	std::ifstream in(path, std::ios::binary);
-	if (!in.is_open())
-		return std::nullopt;
-	std::string source;
-	char buffer[4096];
-	while (in.read(buffer, sizeof buffer) || in.gcount() > 0)
-		source.append(buffer, static_cast<size_t>(in.gcount()));
-	return source;
+	return file_io::readText(path);
 }
 
 /**

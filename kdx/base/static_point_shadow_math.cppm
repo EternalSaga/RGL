@@ -2,6 +2,7 @@ module;
 export module static_point_shadow_math;
 
 import kdxglm;
+import file_io;   // 文件 IO 唯一出口（整读 / 原子写）
 import kdxstd;
 import scene_context;  // Light / LightMobility（静态点光选择）
 
@@ -179,18 +180,6 @@ inline uint64_t getU64(const std::vector<uint8_t>& b, size_t off) {
 	return v;
 }
 
-/** 进程内写序号（同目录唯一 tmp 名后缀）。 */
-size_t nextTmpSeq() {
-	static size_t seq = 0u;
-	return ++seq;
-}
-
-/** 进程盐 = 静态变量地址（PIE+ASLR；只防临时名碰撞）。 */
-size_t processSalt() {
-	static const size_t anchor = 0u;
-	return reinterpret_cast<size_t>(&anchor);
-}
-
 /**
  * 内存中的缓存头字段。
  */
@@ -236,27 +225,6 @@ StaticPointShadowCacheLoadResult reject(const std::filesystem::path& file,
 	out.reason = std::move(reason);
 	removeQuietly(file);
 	return out;
-}
-
-/** 整读文件；失败返回 false 并清空。 */
-bool readWholeFile(const std::filesystem::path& file, std::vector<uint8_t>& bytes) {
-	bytes.clear();
-	std::ifstream in(file, std::ios::binary | std::ios::ate);
-	if (!in.is_open())
-		return false;
-	const std::streamoff size = in.tellg();
-	if (size < 0)
-		return false;
-	bytes.resize(static_cast<size_t>(size));
-	if (size > 0) {
-		in.seekg(0);
-		in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size));
-		if (!in) {
-			bytes.clear();
-			return false;
-		}
-	}
-	return true;
 }
 
 /**
@@ -339,7 +307,7 @@ std::vector<uint16_t> decodePayload(const std::vector<uint8_t>& bytes) {
 	return texels;
 }
 
-/** 同目录原子写：tmp 写入 + rename；失败填 errOut。 */
+/** 同目录原子写（头 + 载荷两段；tmp 与 rename 的口径归 `file_io::AtomicWriter`）。 */
 bool writeAtomic(const std::filesystem::path& file, std::span<const uint8_t> header,
 	std::span<const uint8_t> payload, std::string& errOut) {
 	const std::filesystem::path parent = file.parent_path();
@@ -351,34 +319,12 @@ bool writeAtomic(const std::filesystem::path& file, std::span<const uint8_t> hea
 			return false;
 		}
 	}
-	const std::filesystem::path tmp = file.string() + "." + std::to_string(nextTmpSeq())
-		+ "." + std::to_string(processSalt()) + ".tmp";
-	{
-		std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-		if (!out.is_open()) {
-			errOut = "打不开临时文件：" + tmp.string();
-			return false;
-		}
-		out.write(reinterpret_cast<const char*>(header.data()),
-			static_cast<std::streamsize>(header.size()));
-		out.write(reinterpret_cast<const char*>(payload.data()),
-			static_cast<std::streamsize>(payload.size()));
-		out.close();
-		if (!out) {
-			std::error_code rmEc;
-			std::filesystem::remove(tmp, rmEc);
-			errOut = "写临时文件未完成：" + tmp.string();
-			return false;
-		}
+	file_io::AtomicWriter out{file};
+	if (!out.good() || !out.write(header) || !out.write(payload) || !out.commit()) {
+		errOut = "写缓存文件失败（打不开 / 写中断 / rename）：" + file.string();
+		return false;
 	}
-	std::error_code renameEc;
-	std::filesystem::rename(tmp, file, renameEc);
-	if (!renameEc)
-		return true;
-	std::error_code rmEc;
-	std::filesystem::remove(tmp, rmEc);
-	errOut = "rename 到目标文件失败：" + file.string();
-	return false;
+	return true;
 }
 
 }  // namespace
@@ -561,9 +507,10 @@ export StaticPointShadowCacheLoadResult loadStaticPointShadowCache(
 		out.reason = "缓存文件不存在";
 		return out;
 	}
-	std::vector<uint8_t> bytes;
-	if (!readWholeFile(file, bytes))
+	auto read = file_io::readBytes(file);
+	if (!read)
 		return reject(file, StaticPointShadowCacheStatus::RejectedCorrupt, "文件读取失败");
+	const std::vector<uint8_t>& bytes = *read;
 	CacheHeader header;
 	const HeaderCheck head = parseHeader(bytes, expectedKey, expectedLayers, expectedRes, header);
 	if (!head.reason.empty())

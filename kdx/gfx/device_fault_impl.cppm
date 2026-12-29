@@ -5,6 +5,7 @@ import kdxfmt;
 
 import device_fault;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;
+import file_io;   // 文件 IO 唯一出口（vendor dump 落盘）
 import kdxvk;
 import kdxlogger;
 
@@ -387,16 +388,15 @@ uint64_t dumpVendorBinaryOnLost(const vk::raii::Device& device, const DeviceFaul
 	std::error_code ec;
 	std::filesystem::create_directories(std::filesystem::path(vendorBinaryDumpDir()), ec);
 	const auto path = std::filesystem::path(vendorBinaryDumpDir()) / vendorBinaryFileName(tag);
-	std::ofstream out(path, std::ios::binary | std::ios::trunc);
-	if (!out) {
+	// 只写驱动实回的长度（`blob` 是按第一段 size 分配的，尾部可能是未填的零）。
+	if (!file_io::writeBytes(path, std::span<const uint8_t>(blob.data(),
+			static_cast<std::size_t>(written)))) {
 		if (logger)
 			logger->error("device fault: vendor dump 取回了 {} 字节但**落盘失败**（{}）—— "
 			              "数据只活在本进程退出前，这是本次取证唯一一次机会",
 			    written, path.string());
 		return 0;
 	}
-	out.write(reinterpret_cast<const char*>(blob.data()), static_cast<std::streamsize>(written));
-	out.close();
 	if (logger)
 		logger->info("device fault: {} 已落盘 → {}（用 crashdiag / 厂商工具读）",
 		    describeVendorBinaryOutcome(VendorBinaryOutcome::dump, written), path.string());

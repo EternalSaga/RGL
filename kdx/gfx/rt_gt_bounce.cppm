@@ -17,6 +17,7 @@ import :pipeline; // makeGtBounce* / queryGtSbtGeometry / fillGtSbtSegments / ma
 import :dump;     // dumpGtBounceOutputs / logGtBounceSummary
 import :shared;   // makeGtBuffer / gtBindingNumber / emitBarrier
 import kdxstd;
+import file_io;   // 文件 IO 唯一出口（内容变了才换文件 / 整读）
 import kdxvk;
 import kdxlogger;
 import vkerror;
@@ -26,7 +27,7 @@ import vk_device;
 import vk_resources;
 import rt_assembly;                      // RtAssembly（TLAS 句柄 / 实例数组）
 import rtgi_bake;                        // gridProbePositions / gridGoldenRay / RtgiGridParams
-import rtgi_probe;                       // readFileBytes / writeIfChanged（与探针同一份 IO 约定）
+import rtgi_probe;                       // RtgiProbeRay / probeInstanceColor（IO 走 file_io）
 import rt_gt_sky_types_generated;        // RtGtSkyProbe / RtGtDirection
 import rtgi_probe_grid_types_generated;  // RtgiProbeGridColor / RtgiProbeGridCell
 import rt_gt_sky_math;                   // packGtDirections / packGtBounceColors / replay / sum
@@ -402,7 +403,7 @@ std::expected<GtBounceCpuInputs, Error> buildGtBounceCpuInputs(const RtGtBounceI
 double compareBounceWithBake(uint32_t samples, size_t probeCount,
 	const std::vector<RtgiProbeGridCell>& cells) {
 	const std::string name = fmt::format("rtgi_grid_cells_surface_r{}.bin", samples);
-	auto bytes = readFileBytes(name.c_str());
+	auto bytes = file_io::readBytes(name.c_str());
 	if (!bytes || bytes->size() != probeCount * sizeof(RtgiProbeGridCell))
 		return -1.0;
 	std::vector<RtgiProbeGridCell> bakeCells(probeCount);

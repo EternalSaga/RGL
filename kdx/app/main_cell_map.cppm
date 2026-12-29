@@ -65,6 +65,7 @@ import :cell_style;        // P5：基础风格 doc → SceneEnv/Light/SceneVisi
 import :mode;             // ModeHost（外壳模式命令 → 当前模式；有协议才创建）
 import play_script;        // P3-play：PlayProbeInput / PlayRequest / PlayScript（kdxgame 的宿主侧类型）
 import kdxstd;
+import file_io;           // 文件 IO 唯一出口（doc 探测器 / 整读）
 import ecs;               // appendConfigReloadHook（帧边界组合挂点）
 import editor_channel;    // EditorChannel / DocSnapshot / ApplyReport / ViewSnapshot
 import editor_ui_link;    // EditorUiLink（引擎内部 gizmo/状态面；只在 ctx 里有它时启用）
@@ -135,8 +136,7 @@ std::string cellMapConfigPath(std::string_view relativePath) {
 
 /** 唯一一份文档存在性检查（只在 cell_map 子系统内部用：声明了子系统就必须有可读 doc）。 */
 bool cellMapDocPresent(std::string_view relativePath) {
-	std::ifstream marker(cellMapConfigPath(relativePath));
-	return static_cast<bool>(marker);
+	return file_io::readable(cellMapConfigPath(relativePath));
 }
 
 /**
@@ -159,13 +159,13 @@ void warnTerrain(std::string_view message) {
 
 /** 读配置目录下的 doc 源码；读不到 = warn + 错误串（声明了 cellmap 就是启动失败）。 */
 std::expected<std::string, std::string> readCellMapSource(const std::string& path) {
-	std::ifstream in(path, std::ios::binary);
-	if (!in) {
+	auto source = file_io::readText(path);
+	if (!source) {
 		if (auto* logger = KDXLogger::getInstance())
 			logger->warn("cell_map: 读不到 {}（cellmap 子系统已声明，需提供可读文档）", path);
 		return std::unexpected(fmt::format("读不到文档 {}", path));
 	}
-	return std::string(std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{});
+	return std::move(*source);
 }
 
 /**

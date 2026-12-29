@@ -1,7 +1,6 @@
 module;
 #include <doctest/doctest.h>
 #include <vulkan/vulkan.h>  // VK_DESCRIPTOR_MAPPING_SOURCE_* / VK_SPIRV_RESOURCE_TYPE_* 枚举常量（kdxvk 只出类型不出这些）
-#include <fstream>
 #include <initializer_list>  // 范围 for / 聚合初始化的花括号列表（modules 下不从 import 带进来）
 #include <set>
 #include <stdexcept>  // std::runtime_error（容量边界用例的 catch 目标类型）
@@ -62,6 +61,7 @@ module;
 export module test_shader_mapping;
 
 import kdxstd;
+import file_io;
 import kdxvk;    // vk::DeviceSize（PipelineBindings/ExtraBinding 的字段类型）
 import shader;  // ShaderEffect / PipelineBindings / 被测两函数
 
@@ -76,13 +76,13 @@ namespace {
 
 	/** 读 SPV 码流。文件缺失/长度非 4 倍数 = REQUIRE **响亮失败**（静默跳过 = 假绿）。 */
 	std::vector<uint32_t> readSpv(const std::string& path) {
-		std::ifstream f(path, std::ios::binary | std::ios::ate);
-		REQUIRE(f);
-		const auto n = static_cast<size_t>(f.tellg());
+		std::error_code ec;
+		const auto n = std::filesystem::file_size(path, ec);
+		REQUIRE_FALSE(ec);  // 同原 REQUIRE(f)
 		REQUIRE(n % 4u == 0u);
 		std::vector<uint32_t> code(n / 4u);
-		f.seekg(0);
-		f.read(reinterpret_cast<char*>(code.data()), static_cast<std::streamsize>(n));
+		Knodax::file_io::Reader in{path};
+		REQUIRE(in.readExact(std::as_writable_bytes(std::span{code})));
 		return code;
 	}
 

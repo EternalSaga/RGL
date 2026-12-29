@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <fstream>               // 读回写出的文件
 #include <initializer_list>
 #include <limits>                // NaN 测试向量
 /**
@@ -26,6 +25,7 @@ module;
 export module test_mesh_cell_map_doc;
 
 import kdxstd;
+import file_io;
 import lua_config;
 import mesh_cell_map;
 import mesh_cell_map_io;
@@ -62,10 +62,10 @@ class TempDir {
 
 /** 读文件全文（二进制）；读不到 = FAIL。 */
 std::string readFile(const std::filesystem::path& path) {
-	std::ifstream in(path, std::ios::binary);
-	if (!in.is_open())
+	auto text = Knodax::file_io::readText(path);
+	if (!text)
 		FAIL("读不到文件：" << path.string());
-	return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+	return *text;
 }
 
 /** 序列化成功断言。 */

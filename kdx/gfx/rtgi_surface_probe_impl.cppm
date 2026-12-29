@@ -6,6 +6,7 @@ import kdxfmt;
 
 import rtgi_surface_probe;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;
+import file_io;   // 文件 IO 唯一出口（内容变了才换文件 / 整读）
 import kdxvk;
 import kdxlogger;
 import vkerror;
@@ -14,7 +15,7 @@ import vulkan_utils;  // submitCmdBufferAndWait（启动期一次性提交的现
 import vk_device;
 import vk_resources;
 import shader;        // makeMappedCompute + HeapSlot（descriptor heap 映射的产品入口）
-import rtgi_probe;    // writeIfChanged（**内容变了才换文件**——刀 4 落盘契约的唯一实现，不另写）
+import rtgi_probe;    // RtgiProbe 的值类型（**内容变了才换文件**的落盘实现已住 file_io）
 import rtgi_bake;     // RtgiInstanceGeometry（输入表元素，接口经它拿到、这里读字段）
 import rtgi_probe_grid_types_generated;  // RtgiProbeGridInstance（实例几何表的 GPU 元素）
 import compute_push_types_generated;     // RtgiSurfaceProbePush（反射生成物，布局有出处）
@@ -411,7 +412,7 @@ std::expected<void, Error> RtgiSurfaceProbe::run(const RtgiSurfaceProbeInput& in
 		const auto records = surfaceProbeAbsoluteRecords(self.probeTable, input.rtOrigin);
 		const auto bytes = encodeSurfaceProbeFile(records);
 		bool changed = false;
-		if (!writeIfChanged("rtgi_surface_probes.bin", bytes, changed) && KDXLogger::getInstance())
+		if (!file_io::writeIfChanged("rtgi_surface_probes.bin", bytes, changed) && KDXLogger::getInstance())
 			KDXLogger::getInstance()->warn("rtgi: surface probe 落盘失败——覆盖度判据没东西可读，"
 				"检查 CWD 可写");
 		logSurfaceSummary(stats, self.probeTable,

@@ -33,6 +33,7 @@ export module project_create;
 import kdxfmt;
 
 import kdxstd;
+import file_io;   // 文件 IO 唯一出口（骨架文件原子整写）
 import vkerror;
 import lua.data;
 import lua_config;
@@ -355,14 +356,10 @@ std::optional<Error> writeTextFile(const std::filesystem::path& path, std::strin
 		return Error{ErrorCode::ConfigLoadFailed,
 			fmt::format("project create: 无法创建目录 {}: {}", path.parent_path().string(),
 				ec.message())};
-	std::ofstream out(path, std::ios::binary | std::ios::trunc);
-	if (!out.is_open())
+	// 原子写：半份骨架文件 = 下次打开时"文件在但解析失败"，比没写更糟。
+	if (!file_io::writeTextAtomic(path, body))
 		return Error{ErrorCode::ConfigLoadFailed,
 			fmt::format("project create: 无法写入 {}", path.string())};
-	out.write(body.data(), static_cast<std::streamsize>(body.size()));
-	if (!out)
-		return Error{ErrorCode::ConfigLoadFailed,
-			fmt::format("project create: 写入失败 {}", path.string())};
 	return std::nullopt;
 }
 

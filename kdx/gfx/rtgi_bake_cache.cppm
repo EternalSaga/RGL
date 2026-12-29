@@ -13,6 +13,7 @@ import kdxglm;
  */
 import rtgi_bake;  // 分区 impl 显式 import 主接口（clang 不给隐式）
 import kdxstd;
+import file_io;    // 文件 IO 唯一出口（分块哈希 / 整读）
 import lights_types_generated;  // GpuLight（静态灯数组逐字段）
 import env_sh;  // kSkyTableBaseFaces / kSkyTableCellsPerBase（天空表形状入键）
 
@@ -371,47 +372,26 @@ std::vector<std::string> rtgiGridCacheChangedGroups(const RtgiGridCacheKey& a,
 /** 契约见主接口 `rtgi_bake.cppm` 的声明（64KiB 块链式 FNV，块长 8 的倍数）。 */
 bool rtgiGridCacheFileIdentity(const std::string& path, uint64_t& contentHash,
 	uint64_t& contentSize) {
-	std::ifstream in(path, std::ios::binary);
-	if (!in.is_open())
+	file_io::Reader in{path};
+	if (!in.good())
 		return false;
 	std::vector<uint8_t> buf(65536u);
 	uint64_t h = kRtgiHashOffsetBasis;
 	uint64_t total = 0;
-	while (in) {
-		in.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(buf.size()));
-		const std::streamsize got = in.gcount();
-		if (got <= 0)
+	for (;;) {
+		const std::size_t got = in.readSome(buf);
+		if (got == 0)
 			break;
-		h = rtgiHashWords(buf.data(), static_cast<size_t>(got), h);
+		h = rtgiHashWords(buf.data(), got, h);
 		total += static_cast<uint64_t>(got);
 	}
-	if (in.bad() || (!in.eof() && in.fail()))
+	if (in.bad())  // 读错 ≠ 读到尾：截断的流算出的哈希"看着正常"，必须拒
 		return false;
 	contentHash = h;
 	contentSize = total;
 	return true;
 }
 
-/** 内部（`:cache_disk` 用）：整读文件；0 字节是合法结果，失败清空返回 false。 */
-export bool rtgiCacheReadWholeFile(const std::string& path, std::vector<uint8_t>& bytes) {
-	bytes.clear();
-	std::ifstream in(path, std::ios::binary | std::ios::ate);
-	if (!in.is_open())
-		return false;
-	const std::streamoff size = in.tellg();
-	if (size < 0)
-		return false;
-	bytes.resize(static_cast<size_t>(size));
-	if (size > 0) {
-		in.seekg(0);
-		in.read(reinterpret_cast<char*>(bytes.data()), size);
-		if (!in) {
-			bytes.clear();
-			return false;
-		}
-	}
-	return true;
-}
 
 /** 内部（`:cache_disk` 用）：按磁盘契约拼 200B 头（15 组哈希）。 */
 export std::vector<uint8_t> rtgiCacheBuildHeader(const RtgiGridCacheKey& key,

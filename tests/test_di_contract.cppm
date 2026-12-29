@@ -31,7 +31,6 @@ module;
  */
 #include <doctest/doctest.h>
 #include <cmath>
-#include <fstream>
 #include <initializer_list>
 #include <string>
 #include <string_view>
@@ -39,6 +38,7 @@ module;
 export module test_di_contract;
 
 import kdxstd;
+import file_io;
 import kdxentt;
 import kdxglm;
 import scene_context;
@@ -61,8 +61,7 @@ class TempLua {
 	TempLua(std::string_view tag, std::string_view body)
 	: path_(std::filesystem::temp_directory_path()
 			/ ("kdx_di_contract_" + std::string(tag) + ".lua")) {
-		std::ofstream out(path_);
-		out << body;
+		(void)Knodax::file_io::writeText(path_, body);
 	}
 	TempLua(const TempLua&) = delete;
 	TempLua& operator=(const TempLua&) = delete;

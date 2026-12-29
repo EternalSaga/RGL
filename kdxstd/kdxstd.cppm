@@ -102,6 +102,7 @@ using std::fopen;
 using std::fwrite;
 using std::expected;
 using std::as_bytes;
+using std::as_writable_bytes;  // 2026-12-29 补：file_io 收口（可写 span 视作字节，SPV/资产整读用）
 using std::byte;
 using std::fstream;
 using std::function;

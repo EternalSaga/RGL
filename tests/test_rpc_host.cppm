@@ -1,7 +1,6 @@
 module;
 #include <doctest/doctest.h>
 #include <cstdlib>
-#include <fstream>
 #include <sstream>
 #include <string>
 /**
@@ -23,6 +22,8 @@ module;
 export module test_rpc_host;
 
 import kdxstd;
+import kdxxjson;   // 手拼 JSON 文档已被 source_checks 禁（债-230）：夹具一律构造式
+import file_io;
 import rpc_host;
 import debug_rpc;
 
@@ -47,12 +48,9 @@ void setEnv(const char* name, const char* value) {
 
 /** 读假插件写出的整份日志（文件不存在 = 空串）。 */
 std::string readLog(const std::string& path) {
-	std::ifstream in{path};
-	if (!in.is_open())
-		return {};
-	std::ostringstream stream;
-	stream << in.rdbuf();
-	return stream.str();
+	if (auto text = Knodax::file_io::readText(path))
+		return *text;
+	return {};
 }
 
 /** 轮询日志直到出现 needle（或超时），返回最后一次读数。 */
@@ -125,7 +123,7 @@ TEST_CASE("rpc_host：请求入队、poll 在帧边界兑现") {
 		CHECK(request.method == "GET");
 		CHECK(request.path == "/state");
 		++applied;
-		responder.resolve(200, R"({"ok":true})");
+		responder.resolve(200, nlohmann::json{{"ok", true}}.dump());
 	});
 	std::string error;
 	REQUIRE(host.start("127.0.0.1", 65000, KDX_FAKE_RPC_PLUGIN_PATH, error));
@@ -184,7 +182,7 @@ TEST_CASE("rpc_router：/quit 无场景世界也回包、其余场景路由 503�
 	bool quit = false;
 	router.setQuitHandler([&quit](const RpcRequest&, RpcResponder responder) {
 		quit = true;
-		responder.resolve(200, R"({"ok":true,"frame":7})");
+		responder.resolve(200, nlohmann::json{{"ok", true}, {"frame", 7}}.dump());
 	});
 
 	auto call = [&router](const RpcRequest& request) {
@@ -206,7 +204,7 @@ TEST_CASE("rpc_router：/quit 无场景世界也回包、其余场景路由 503�
 
 	auto provider = std::make_shared<RpcProvider>();
 	provider->apply = [](const RpcRequest&, RpcResponder responder) {
-		responder.resolve(200, R"({"ok":true,"scene":1})");
+		responder.resolve(200, nlohmann::json{{"ok", true}, {"scene", 1}}.dump());
 	};
 	providers.set(provider);
 	const RpcReply withScene = call(RpcRequest{"GET", "/state", ""});

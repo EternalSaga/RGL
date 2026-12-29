@@ -28,11 +28,12 @@ import kdxglm;
  */
 
 import rt_gt;     // clang 不给 partition 单元隐式 import 主接口——必须显式（RtGtInput 经它可见）
-import rtgi_probe;  // writeIfChanged / RtgiProbeRay / RtgiProbeHit / ProbeStats / probeInstanceColor
+import rtgi_probe;  // RtgiProbeRay / RtgiProbeHit / ProbeStats / probeInstanceColor（IO 走 file_io）
 import rt_gt_sky_math;                 // GtSkyStats / gtSkyCellFloats（天空项的自洽读数）
 import rt_gt_sky_types_generated;      // RtGtSkySample（采样表落盘，独立可见性参考的输入）
 import rtgi_probe_grid_types_generated;  // RtgiProbeGridCell（天空项 cell 与烘焙同布局）
 import kdxstd;
+import file_io;   // 文件 IO 唯一出口（内容变了才换文件 / 整读）
 import kdxlogger;
 
 namespace Knodax {
@@ -85,8 +86,8 @@ GtDumpResult dumpGtOutputs(const std::vector<RtgiProbeRay>& rays,
 		else
 			++(changed ? out.written : out.skipped);
 	};
-	tally("rt_gt_rays.bin", writeIfChanged("rt_gt_rays.bin", asBytes(absoluteRays), changed));
-	tally("rt_gt_hits.bin", writeIfChanged("rt_gt_hits.bin", asBytes(hits), changed));
+	tally("rt_gt_rays.bin", file_io::writeIfChanged("rt_gt_rays.bin", asBytes(absoluteRays), changed));
+	tally("rt_gt_hits.bin", file_io::writeIfChanged("rt_gt_hits.bin", asBytes(hits), changed));
 	return out;
 }
 
@@ -183,19 +184,19 @@ GtSkyDumpResult dumpGtSkyOutputs(const std::vector<float>& probes,
 		else
 			++(changed ? out.written : out.skipped);
 	};
-	tally("rt_gt_sky_probes.bin", writeIfChanged("rt_gt_sky_probes.bin", asBytes(probes), changed));
-	tally("rt_gt_sky_cells.bin", writeIfChanged("rt_gt_sky_cells.bin", asBytes(cells), changed));
+	tally("rt_gt_sky_probes.bin", file_io::writeIfChanged("rt_gt_sky_probes.bin", asBytes(probes), changed));
+	tally("rt_gt_sky_cells.bin", file_io::writeIfChanged("rt_gt_sky_cells.bin", asBytes(cells), changed));
 	tally("rt_gt_sky_cells_unocc.bin",
-		writeIfChanged("rt_gt_sky_cells_unocc.bin", asBytes(unocc), changed));
-	tally("rt_gt_sky_hits.bin", writeIfChanged("rt_gt_sky_hits.bin", asBytes(hitInst), changed));
+		file_io::writeIfChanged("rt_gt_sky_cells_unocc.bin", asBytes(unocc), changed));
+	tally("rt_gt_sky_hits.bin", file_io::writeIfChanged("rt_gt_sky_hits.bin", asBytes(hitInst), changed));
 	// 采样表（全探针共用）：闭式侧/独立可见性参考要**同一张表**才能把"求积噪声"消掉，
 	// 只留下可见性这一项可判（判据 → tools/imgqa 的 gt-sky-visibility）。
 	tally("rt_gt_sky_samples.bin",
-		writeIfChanged("rt_gt_sky_samples.bin", asBytes(samples), changed));
+		file_io::writeIfChanged("rt_gt_sky_samples.bin", asBytes(samples), changed));
 	// 解析天空 SH9（9 系数 × RGB，27 float）：L1 辐照度域读数要用它算 GT 自己的求积误差
 	// （无遮挡臂 vs 精确积分），那是 L1 阈值的下界。调用方已展平（本分区不碰 glm 类型）。
 	tally("rt_gt_sky_analytic.bin",
-		writeIfChanged("rt_gt_sky_analytic.bin", asBytes(analytic), changed));
+		file_io::writeIfChanged("rt_gt_sky_analytic.bin", asBytes(analytic), changed));
 	return out;
 }
 
@@ -299,10 +300,10 @@ GtBounceDumpResult dumpGtBounceOutputs(const std::vector<RtgiProbeGridCell>& cel
 			++(changed ? out.written : out.skipped);
 	};
 	tally("rt_gt_bounce_cells.bin",
-		writeIfChanged("rt_gt_bounce_cells.bin", asBytes(cells), changed));
-	tally("rt_gt_bounce_hits.bin", writeIfChanged("rt_gt_bounce_hits.bin", asBytes(hits), changed));
+		file_io::writeIfChanged("rt_gt_bounce_cells.bin", asBytes(cells), changed));
+	tally("rt_gt_bounce_hits.bin", file_io::writeIfChanged("rt_gt_bounce_hits.bin", asBytes(hits), changed));
 	if (!total.empty())
-		tally("rt_gt_cells.bin", writeIfChanged("rt_gt_cells.bin", asBytes(total), changed));
+		tally("rt_gt_cells.bin", file_io::writeIfChanged("rt_gt_cells.bin", asBytes(total), changed));
 	return out;
 }
 

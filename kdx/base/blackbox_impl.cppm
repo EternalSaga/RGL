@@ -4,6 +4,7 @@ import kdxfmt;
 
 import blackbox;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;
+import file_io;       // 文件 IO 唯一出口（落盘流 = file_io::Writer）
 import kdxlogger;    // 开录/失败/溢出三处出声（"没录上"必须有人红）
 import diagnostics; // 按门惰性开录（门与本模块同为 kdxbase，方向合规）
 
@@ -284,7 +285,7 @@ struct State {
 	std::atomic<bool> running {false};
 	std::mutex ioMu;                      ///< 保护 file / stats / 排空等待
 	std::condition_variable cv;           ///< 有新记录或要退出时唤醒写盘线程
-	std::ofstream file;
+	std::optional<file_io::Writer> file;  ///< 落盘流（file_io 是唯一开流入口；未开录 = 空）
 	BlackboxStats stats;
 	bool openAttempted = false;           ///< 只按门试开一次（失败不每帧重试刷日志）
 	bool overflowWarned = false;          ///< 溢出只 WARN 首次
@@ -338,13 +339,15 @@ bool State::drainBatch() {
 		batch += encodeBlackboxFrameNdjson(slots[c & kRingMask]);
 	consumed.store(c);
 	std::lock_guard lk(ioMu);
-	if (batch.empty() || !file.good()) {
+	if (batch.empty() || !file || !file->good()) {
 		cv.notify_all();  // 即便没写成也要放行 blackboxFlush 的等待
 		return false;
 	}
-	file.write(batch.data(), static_cast<std::streamsize>(batch.size()));
+	// 写失败在这里是**显式容忍**的（诊断设施不能把引擎带崩）；流的健康由上面的 good() 与
+	// stats.openFailures 体现，不靠这一行的返回值。
+	(void)file->write(batch);
 	// 🔴 每批必 flush：黑匣子的判据是"最后一条记录 = 案发前一帧"，不落地就等于没记。
-	file.flush();
+	(void)file->flush();
 	stats.written += n;
 	cv.notify_all();  // 唤醒 blackboxFlush
 	return true;
@@ -375,8 +378,8 @@ void State::openFromConfig() {
 	if (cfg.blackboxPath.empty())
 		return;  // "门开但没路径"由 gate_lint 出 warn，这里不重复出声
 	std::lock_guard lk(ioMu);
-	file.open(cfg.blackboxPath, std::ios::out | std::ios::trunc);
-	if (!file.good()) {
+	file.emplace(cfg.blackboxPath, file_io::Writer::Mode::Truncate);
+	if (!file->good()) {
 		++stats.openFailures;
 		// 🔴 不抛：黑匣子是诊断设施，它坏了不能把引擎带崩。但必须**红着说**——
 		//    一轮实验零产物而日志安静，是本项目最忌的"看起来已完工的半吊子"。
@@ -409,9 +412,12 @@ void State::shutdown() {
 	if (writer.joinable())
 		writer.join();
 	std::lock_guard lk(ioMu);
-	if (file.good())
-		file.flush();
-	file.close();
+	if (file) {
+		if (file->good())
+			(void)file->flush();
+		file->close();
+		file.reset();
+	}
 	stats.open = false;
 }
 
@@ -422,8 +428,8 @@ bool blackboxOpen(std::string_view path) {
 	std::lock_guard lk(st.ioMu);
 	if (st.stats.open)
 		return true;
-	st.file.open(std::string(path), std::ios::out | std::ios::trunc);
-	if (!st.file.good()) {
+	st.file.emplace(path, file_io::Writer::Mode::Truncate);
+	if (!st.file->good()) {
 		++st.stats.openFailures;
 		return false;  // 不抛：黑匣子空转，由 openFailures 明确区分"没录"与"录了没抓到"
 	}
@@ -470,8 +476,8 @@ void blackboxFlush() {
 	// 5 秒上限是护栏：真排不空（写盘线程已死）宁可带着未落盘返回，也不能把退出路径挂住。
 	st.cv.wait_for(lk, std::chrono::seconds(5),
 		[&st, target] { return st.consumed.load() >= target; });
-	if (st.file.good())
-		st.file.flush();
+	if (st.file && st.file->good())
+		(void)st.file->flush();
 }
 
 void blackboxClose() {

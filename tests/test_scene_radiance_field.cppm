@@ -9,7 +9,6 @@ module;
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <fstream>
 #include <map>
 #include <sstream>
 #include <string>
@@ -54,6 +53,7 @@ module;
 export module test_scene_radiance_field;
 
 import kdxstd;
+import file_io;
 import kdxvk;
 import test_support;
 import test_device_primitives;
@@ -71,10 +71,7 @@ using testing::gpu::writeImage;
 // ── 源树读取（同 test_material_lobes：路径拼空时 ifstream 静默给空串）────────────────
 std::string readShader(const std::string& file)
 {
-    std::ifstream in(std::string(KDX_SHADER_SRC_DIR) + "/" + file);
-    std::stringstream ss;
-    ss << in.rdbuf();
-    return ss.str();
+    return Knodax::file_io::readText(std::string(KDX_SHADER_SRC_DIR) + "/" + file).value_or("");
 }
 
 int countAll(const std::string& text, const std::string& needle)
@@ -646,15 +643,13 @@ std::vector<float> runCases(const std::vector<FieldCase>& cases)
     plci.pSetLayouts = &*dsLayout;
     const vk::raii::PipelineLayout pipeLayout(fx.device(), plci);
 
-    std::ifstream f(KDX_TEST_SHADER_DIR "/scene_radiance_field.comp.spv",
-        std::ios::binary | std::ios::ate);
-    REQUIRE_MESSAGE(f.is_open(),
-        "打不开 scene_radiance_field.comp.spv（测试 SPV 缺失 = 失败，不 skip）");
-    std::vector<char> spvBytes(static_cast<size_t>(f.tellg()));
-    f.seekg(0);
-    f.read(spvBytes.data(), static_cast<std::streamsize>(spvBytes.size()));
-    const std::vector<uint32_t> code(reinterpret_cast<const uint32_t*>(spvBytes.data()),
-        reinterpret_cast<const uint32_t*>(spvBytes.data()) + spvBytes.size() / 4);
+    const char* const spvPath = KDX_TEST_SHADER_DIR "/scene_radiance_field.comp.spv";
+    std::error_code ec;
+    const auto spvSize = std::filesystem::file_size(spvPath, ec);
+    REQUIRE_MESSAGE(!ec, "打不开 scene_radiance_field.comp.spv（测试 SPV 缺失 = 失败，不 skip）");
+    std::vector<uint32_t> code(spvSize / 4);
+    Knodax::file_io::Reader in{spvPath};
+    REQUIRE(in.readExact(std::as_writable_bytes(std::span{code})));
     vk::ShaderModuleCreateInfo mi{};
     mi.setCode(code);
     const vk::raii::ShaderModule mod(fx.device(), mi);
@@ -1017,15 +1012,13 @@ std::vector<float> runMathCases(const std::vector<MathCase>& cases)
     plci.pSetLayouts = &*dsLayout;
     const vk::raii::PipelineLayout pipeLayout(fx.device(), plci);
 
-    std::ifstream f(KDX_TEST_SHADER_DIR "/scene_radiance_field_math.comp.spv",
-        std::ios::binary | std::ios::ate);
-    REQUIRE_MESSAGE(f.is_open(),
-        "打不开 scene_radiance_field_math.comp.spv（测试 SPV 缺失 = 失败，不 skip）");
-    std::vector<char> spvBytes(static_cast<size_t>(f.tellg()));
-    f.seekg(0);
-    f.read(spvBytes.data(), static_cast<std::streamsize>(spvBytes.size()));
-    const std::vector<uint32_t> code(reinterpret_cast<const uint32_t*>(spvBytes.data()),
-        reinterpret_cast<const uint32_t*>(spvBytes.data()) + spvBytes.size() / 4);
+    const char* const spvPath = KDX_TEST_SHADER_DIR "/scene_radiance_field_math.comp.spv";
+    std::error_code ec;
+    const auto spvSize = std::filesystem::file_size(spvPath, ec);
+    REQUIRE_MESSAGE(!ec, "打不开 scene_radiance_field_math.comp.spv（测试 SPV 缺失 = 失败，不 skip）");
+    std::vector<uint32_t> code(spvSize / 4);
+    Knodax::file_io::Reader in{spvPath};
+    REQUIRE(in.readExact(std::as_writable_bytes(std::span{code})));
     vk::ShaderModuleCreateInfo mi{};
     mi.setCode(code);
     const vk::raii::ShaderModule mod(fx.device(), mi);

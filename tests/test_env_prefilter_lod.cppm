@@ -102,7 +102,6 @@ module;
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
 #include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import 带进来
 #include <limits>
 #include <string>
@@ -113,6 +112,7 @@ export module test_env_prefilter_lod;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import kdxvk;
 import env_sh;                          // cubeFaceDir = 纹素→方向映射的唯一真相源（kdxbase）
 import compute_push_types_generated;    // Knodax::EnvPrefilterPush（反射生成物 = 布局单一来源）
@@ -668,14 +668,12 @@ vk::raii::Sampler makeEngineLikeSampler(const Fixture& fx) {
 
 /** 读 SPV 建 shader module（**引擎真产物**，文件缺失 = 响亮失败，不 skip）。 */
 vk::raii::ShaderModule makeModule(const Fixture& fx, const std::string& path) {
-    std::ifstream f(path, std::ios::binary | std::ios::ate);
-    REQUIRE_MESSAGE(f.is_open(), "打不开 " << path << "（引擎产物缺失 = 失败，不 skip）");
-    std::vector<char> raw(static_cast<size_t>(f.tellg()));
-    f.seekg(0);
-    f.read(raw.data(), static_cast<std::streamsize>(raw.size()));
-    const std::vector<uint32_t> code(
-        reinterpret_cast<const uint32_t*>(raw.data()),
-        reinterpret_cast<const uint32_t*>(raw.data()) + raw.size() / 4);
+    std::error_code ec;
+    const auto n = std::filesystem::file_size(path, ec);
+    REQUIRE_MESSAGE(!ec, "打不开 " << path << "（引擎产物缺失 = 失败，不 skip）");
+    std::vector<uint32_t> code(n / 4);
+    Knodax::file_io::Reader in{path};
+    REQUIRE(in.readExact(std::as_writable_bytes(std::span{code})));
     vk::ShaderModuleCreateInfo mi{};
     mi.setCode(code);
     return vk::raii::ShaderModule(fx.device(), mi);

@@ -32,6 +32,7 @@ import kdxglm;
 
 import physics_script; // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;
+import file_io;   // 文件 IO 唯一出口（整读 / 整写）
 import lua.embed;
 import physics;
 import physics_scene;  // 三个批量 kernel（throw/push/reset）——脚本与 C++ 输入复用同一批
@@ -349,15 +350,13 @@ void registerFfi(lua::embed::State& state, ScriptContext& context) {
  * 读整份脚本。只做 IO，不猜路径、不回落——读不到就是装载/重载失败。
  */
 bool readScriptFile(std::string_view path, std::string& source, std::string& error) {
-	std::ifstream in{std::string(path)};
-	if (!in.is_open()) {
+	auto text = file_io::readText(path);
+	if (!text) {
 		error = "cannot open script file";
+		source.clear();
 		return false;
 	}
-	source.clear();
-	char buffer[4096];
-	while (in.read(buffer, sizeof buffer) || in.gcount() > 0)
-		source.append(buffer, static_cast<size_t>(in.gcount()));
+	source = std::move(*text);
 	return true;
 }
 

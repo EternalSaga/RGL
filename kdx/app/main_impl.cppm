@@ -18,6 +18,7 @@ import :contract_render_backend;
 
 import :scene_host;  // runSceneHost 定义（runEngine 调它）
 import kdxstd;
+import file_io;    // 文件 IO 唯一出口（aftermath 崩溃现场落盘）
 import vulkan_window;
 import vk_instance;
 import vk_device;
@@ -31,13 +32,14 @@ import material_types_generated;  // DrawArgs（push data 容量契约检查）
 import kdxlogger;
 using namespace Knodax;
 
-#ifdef KDX_AFTERMATH  // 编译期开关：回调体在模块 purview（std::FILE/vector 经 import kdxstd）
+#ifdef KDX_AFTERMATH  // 编译期开关：回调体在模块 purview（vector 经 import kdxstd，落盘走 file_io）
 namespace {
 // Aftermath GPU crash dump 回调：崩溃时驱动回调本函数，落盘 .bin + 解码 .json（供离线分析）。
 // 须早于任何 device 创建启用（见 main 顶部 EnableGpuCrashDumps）。
 void kdxAftermathDumpCb(const void* data, uint32_t size, void*) {
-	std::FILE* f = std::fopen("aftermath_crash.bin", "wb");
-	if (f) { std::fwrite(data, 1, size, f); std::fclose(f); }
+	// 崩溃现场优先：不原子、不比对内容，能落下多少算多少（file_io 是唯一开流入口）。
+	(void)file_io::writeBytes("aftermath_crash.bin",
+		std::span<const uint8_t>(static_cast<const uint8_t*>(data), size));
 	std::cerr << "[aftermath] crash dump " << size << " bytes\n";
 	GFSDK_AFTERMATH_GpuCrashDump_Decoder dec = nullptr;
 	if (GFSDK_AFTERMATH_SUCCEED(GFSDK_AFTERMATH_GpuCrashDump_CreateDecoder(
@@ -48,8 +50,8 @@ void kdxAftermathDumpCb(const void* data, uint32_t size, void*) {
 		if (jsonSize > 0) {
 			std::vector<char> buf(jsonSize);
 			GFSDK_AFTERMATH_GpuCrashDump_GetJSON(dec, jsonSize, buf.data());
-			std::FILE* jf = std::fopen("aftermath_crash.json", "wb");
-			if (jf) { std::fwrite(buf.data(), 1, jsonSize, jf); std::fclose(jf); }
+			(void)file_io::writeBytes("aftermath_crash.json",
+				std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(buf.data()), jsonSize));
 		}
 		GFSDK_AFTERMATH_GpuCrashDump_DestroyDecoder(dec);
 	}

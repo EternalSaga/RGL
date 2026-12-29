@@ -341,7 +341,7 @@ just shot --config-base qa/configs/water_proc  # Lua plan 特性的真实帧
 | 图外工作申报 / 同步边 | `kdx/scene/offgraph_contract.cppm`、`kdx/gfx/offgraph_sync.cppm`、`offgraph_sync_edges.cppm` |
 | 执行器 / 图外编舞 | `kdx/frame/vkrenderer_passrec.cppm`、`vkrenderer.cppm`、`vkrenderer_offgraph*.cppm` |
 | 管线条目 / 装配层 | `kdx/app/main_scene.cppm`、`main_impl.cppm`、`main_graph.cppm` |
-| Lua plan 宿主 / 对象 builder | `kdx/scene/lua_graph_plan.cppm`、`lua_graph_plan_builder.cppm`、`lua_graph_plan_impl.cppm`、`lua_plan_provider.cppm`、`lua_script_source.cppm` |
+| Lua plan 宿主 / 对象 builder | `kdx/scene/lua_graph_plan.cppm`、`lua_graph_plan_builder.cppm`、`lua_graph_plan_impl.cppm`、`lua_plan_provider.cppm`（脚本整读走 `kdx/base/file_io.cppm` 的 `readText`——原 lua_script_source 模块已随 IO 收口删除） |
 | Lua plan 生成器 / 生成物 | `tools/lua_graph_plan_api.hpp`、`tools/lua_graph_api.py`、`kdx/scene/lua_graph_plan_bindings.gen.cppm`、`lua_graph_vocabulary.gen.cppm`、`tools/lua/lua_graph_plan_api.lua` |
 | 生产 Lua plan | `kdx/data/plans/water_plan.lua`（新特性照它写） |
 | shader 契约 | `kdx/shaders/*.slang`、`just reflect` 生成物、`docs/风格检查规则.md` |

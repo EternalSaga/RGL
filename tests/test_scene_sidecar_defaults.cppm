@@ -1,7 +1,6 @@
 module;
 #include <doctest/doctest.h>
 #include <algorithm>     // std::ranges::*
-#include <fstream>
 #include <initializer_list>  // 花括号列表（modules 下不从 import 带进来——kdx-test-discipline §环境坑）
 #include <string>
 
@@ -50,6 +49,7 @@ export module test_scene_sidecar_defaults;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import scene_sidecar_defaults;
 import scene_config;
 import scene_context;  // Light（lights[0] 的字段名）

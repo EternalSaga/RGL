@@ -2,7 +2,6 @@ module;
 #include <doctest/doctest.h>
 #include <cstddef>
 #include <cstdint>
-#include <fstream>
 #include <iterator>
 #include <string>
 #include <string_view>
@@ -21,6 +20,7 @@ export module test_rtgi_specular_bake;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import runtime_config;
 import rtgi_bake;
 import rtgi_specular_bake;
@@ -32,13 +32,7 @@ namespace fs = std::filesystem;
 namespace {
 
 std::string readShader(const std::string& file) {
-	std::ifstream in(std::string(KDX_SHADER_SRC_DIR) + "/" + file);
-	std::string out;
-	in.seekg(0, std::ios::end);
-	out.resize(static_cast<size_t>(in.tellg()));
-	in.seekg(0, std::ios::beg);
-	in.read(out.data(), static_cast<std::streamsize>(out.size()));
-	return out;
+	return Knodax::file_io::readText(std::string(KDX_SHADER_SRC_DIR) + "/" + file).value_or("");
 }
 
 std::string stripComments(const std::string& text) {
@@ -82,8 +76,7 @@ class TempLua {
    public:
 	TempLua(std::string_view tag, std::string_view body)
 		: path_(fs::temp_directory_path() / ("kdx_specular_cfg_" + std::string(tag) + ".lua")) {
-		std::ofstream out(path_);
-		out << body;
+		(void)Knodax::file_io::writeText(path_, body);
 	}
 	TempLua(const TempLua&) = delete;
 	TempLua& operator=(const TempLua&) = delete;
@@ -350,10 +343,7 @@ TEST_CASE("C2c 分批烘焙与硬失败契约：probeBase 偏移 / 分批独立�
 
 	const fs::path gfxDir = fs::path(KDX_SHADER_SRC_DIR).parent_path() / "gfx";
 	const auto readStripped = [&](const char* name) {
-		std::ifstream in(gfxDir / name, std::ios::binary);
-		std::string all((std::istreambuf_iterator<char>(in)),
-			std::istreambuf_iterator<char>());
-		return stripComments(all);
+		return stripComments(Knodax::file_io::readText(gfxDir / name).value_or(""));
 	};
 	const std::string dispatch = readStripped("rtgi_specular_bake_dispatch.cppm");
 	const std::string impl = readStripped("rtgi_specular_bake_impl.cppm");

@@ -43,7 +43,6 @@ module;
 #include <doctest/doctest.h>
 #include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import 带进来
 #include <cmath>
-#include <fstream>           // shadow.slang 源树契约用例
 #include <iterator>          // std::istreambuf_iterator（同上）
 #include <limits>            // std::numeric_limits（退化跨度用例的 inf/NaN；modules 下同上）
 #include <string>            // 源树契约用例的文本缓冲
@@ -52,6 +51,7 @@ export module test_render_list_shadow;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import test_support;
 import render_list;    // fillShadowData（12.3d 接缝）/ shadowDepthBiasNdc（债-150 换算接缝）
 import frame_draw_list;  // FrameDrawList / SceneFrameData
@@ -369,9 +369,9 @@ TEST_CASE("shadow.slang：EVSSM / PCSS / PCF 三个分支都按 cascade 取本�
 	// GPU 侧代码在 `just test`（零设备）跑不到 ⟹ 这里钉**源树文本契约**（与
 	// test_scene_visibility 的 shader 源树判据同款）。它证明的是接线，不是画面：
 	// 画面侧的判据 = just shot / regress，读数进交付报告。
-	std::ifstream in(std::string{KDX_SHADER_SRC_DIR} + "/shadow.slang");
-	REQUIRE(in.is_open());
-	const std::string src{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+	auto srcOpt = Knodax::file_io::readText(std::string{KDX_SHADER_SRC_DIR} + "/shadow.slang");
+	REQUIRE(srcOpt.has_value());
+	const std::string& src = *srcOpt;
 	// 本级偏置只经这一个访问器取，下标 = 选级结果 cascade（不是常量、不是级 0）。
 	CHECK(src.find("const float bias = readShadowDepthBias()[cascade];") != std::string::npos);
 	// 三处深度比较（EVSSM / PCSS / 4 抽头 PCF）都用本级 bias；旧的单值槽不许回来。

@@ -93,12 +93,12 @@ module;
 #include <vk_mem_alloc.h>     // VmaAllocationCreateInfo / VMA_MEMORY_USAGE_*（VmaRaii 只导出 C++ 包装）
 #include <cstring>
 #include <initializer_list>   // 🔴 modules 坑：range-for 的花括号列表要真 STL 头（只 include doctest 不够）
-#include <fstream>            // SPV 读盘（照 test_mdi_drawindex 的量具口径）
 #include <string>             // INFO 里的 std::string 要有 operator<<，否则失败信息变成字节数组
 
 export module test_meshlet_shadow_args;
 
 import kdxstd;
+import file_io;
 import kdxvk;
 import vkerror;
 import VmaRaii;
@@ -208,13 +208,13 @@ static_assert(wantTag(1u, kCaseObjectA, kCaseStartA) != kTagA
 
 /** 读 SPV（缺失 = 响亮失败；产物由 tests/CMakeLists.txt 的 compile_slang 产出）。 */
 std::vector<uint32_t> readSpirv(const std::string& path) {
-	std::ifstream f(path, std::ios::binary | std::ios::ate);
-	REQUIRE(f);
-	const auto n = static_cast<size_t>(f.tellg());
+	std::error_code ec;
+	const auto n = std::filesystem::file_size(path, ec);
+	REQUIRE_FALSE(ec);  // spv 缺失 = 响亮失败（同原 REQUIRE(f)）
 	REQUIRE(n % 4u == 0u);
 	std::vector<uint32_t> code(n / 4u);
-	f.seekg(0);
-	f.read(reinterpret_cast<char*>(code.data()), static_cast<std::streamsize>(n));
+	Knodax::file_io::Reader in{path};
+	REQUIRE(in.readExact(std::as_writable_bytes(std::span{code})));
 	return code;
 }
 

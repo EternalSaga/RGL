@@ -6,6 +6,7 @@ import runtime_config;  // clang 不给 partition impl unit 隐式 import 主接
 import :keys;       // 键名真相源 + 未知键 lint（collectPresentKeys / lintUnknownRuntimeKeys）
 import :failfast;   // fail-fast 键链（applyFailFastKeys / applyPresentModeKey）
 import kdxstd;
+import file_io;  // 文件 IO 唯一出口（探测器 / 整读）
 import kdxlogger;
 import vkerror;
 import lua_config;
@@ -707,8 +708,7 @@ static void logVelocityObjectMotion(const RuntimeConfig& cfg, bool explicitValue
 		trace = &fallback;
 
 	{
-		std::ifstream probe{std::string(path)};
-		if (!probe.is_open()) {
+		if (!file_io::readable(path)) {
 			if (logger)
 				logger->warn("Runtime config not found ({}), using defaults (interactive window)",
 					std::string(path));

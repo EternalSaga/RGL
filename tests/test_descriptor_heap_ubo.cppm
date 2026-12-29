@@ -132,13 +132,13 @@ module;
 #include <cstddef>
 #include <cstring>
 #include <format>
-#include <fstream>
 #include <string>
 #include <vector>
 
 export module test_descriptor_heap_ubo;
 
 import kdxstd;
+import file_io;
 import kdxvk;
 import vkerror;                 // Error（createDescriptorHeap 的 expected 错误分支）
 import VmaRaii;                 // VmaAllocatorRAII / VmaDescriptorHeap（引擎 heap 封装）

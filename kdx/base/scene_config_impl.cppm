@@ -8,6 +8,7 @@ import scene_config_entity;   // parseEntityItem（entities 段单条目解析�
 import scene_config_profile;  // scene_profile 选择键 → loadAndApplySceneProfile（路径拼接 + 合并，见该模块文件头）
 import scene_config_styles;  // 数值 RenderMode ↔ 规格名映射表的装载期写入入口（deferred_styles / transparent_styles / 同目录接线档覆盖），见该模块文件头
 import kdxstd;
+import file_io;  // 文件 IO 唯一出口（探测器 / 整读）
 import vkerror;
 import kdxlogger;
 import scene_context;
@@ -531,9 +532,7 @@ void applyProfileOverride(SceneConfig& cfg, std::string_view profileOverride) {
 		trace = &fallback;
 
 	{
-		std::string pathStr{std::string(path)};
-		std::ifstream probe{pathStr};
-		if (!probe.is_open()) {
+		if (!file_io::readable(path)) {
 			if (logger)
 				logger->warn("Scene config not found ({}), using defaults", std::string(path));
 			return defaultSceneConfig();

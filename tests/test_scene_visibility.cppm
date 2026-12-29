@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <fstream>
 #include <iterator>
 #include <string>
 
@@ -26,6 +25,7 @@ export module test_scene_visibility;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import scene_visibility;
 import gltf_material;
 import asset_table;
@@ -193,9 +193,9 @@ TEST_CASE("scene_visibility：collectHideableGroups 去重保序并跳过不可�
 }
 
 TEST_CASE("point_shadow shader：FORCE_NO_OPAQUE 用 ray flag 0x2（错写成几何实例 0x8 会让点光阴影整体失效）") {
-	std::ifstream in(std::string{KDX_SHADER_SRC_DIR} + "/point_shadow.frag.slang");
-	REQUIRE(in.is_open());  // 读不到 shader = 判据不存在，FAIL 不 SKIP
-	const std::string src{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+	auto srcOpt = Knodax::file_io::readText(std::string{KDX_SHADER_SRC_DIR} + "/point_shadow.frag.slang");
+	REQUIRE(srcOpt.has_value());  // 读不到 shader = 判据不存在，FAIL 不 SKIP
+	const std::string& src = *srcOpt;
 	CHECK(src.find("kPointRayFlagsNonOpaque = 2u") != std::string::npos);
 	CHECK(src.find("kPointRayFlagsNonOpaque = 8u") == std::string::npos);
 	// 灯位在灯泡内部：强自发光体必须跳过，否则点光会被自己的灯泡外壳完全挡死。
@@ -204,12 +204,12 @@ TEST_CASE("point_shadow shader：FORCE_NO_OPAQUE 用 ray flag 0x2（错写成几
 }
 
 TEST_CASE("point_shadow 策略变体：RT 多 SSP 走共享几何，旧 8 射线分支原样保留") {
-	std::ifstream in(std::string{KDX_SHADER_SRC_DIR} + "/point_shadow.frag.slang");
-	REQUIRE(in.is_open());
-	const std::string src{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-	std::ifstream rtIn(std::string{KDX_SHADER_SRC_DIR} + "/point_shadow_rt.slang");
-	REQUIRE(rtIn.is_open());
-	const std::string rt{std::istreambuf_iterator<char>(rtIn), std::istreambuf_iterator<char>()};
+	auto srcOpt = Knodax::file_io::readText(std::string{KDX_SHADER_SRC_DIR} + "/point_shadow.frag.slang");
+	REQUIRE(srcOpt.has_value());
+	const std::string& src = *srcOpt;
+	auto rtOpt = Knodax::file_io::readText(std::string{KDX_SHADER_SRC_DIR} + "/point_shadow_rt.slang");
+	REQUIRE(rtOpt.has_value());
+	const std::string& rt = *rtOpt;
 
 	// 旧档路径原样保留（原版 SPV 的构造性锚）：固定 8 条 + 黄金角 + 原调用点。
 	CHECK(src.find("static const uint kSoftPointRays = 8u;") != std::string::npos);
@@ -251,9 +251,9 @@ TEST_CASE("point_shadow 策略变体：RT 多 SSP 走共享几何，旧 8 射线
 }
 
 TEST_CASE("point_shadow_evssm 采样器：绑定面 / 可用性 / 面序 / 线性化 / 镜像常数出处") {
-	std::ifstream in(std::string{KDX_SHADER_SRC_DIR} + "/point_shadow_evssm.slang");
-	REQUIRE(in.is_open());
-	const std::string src{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+	auto srcOpt = Knodax::file_io::readText(std::string{KDX_SHADER_SRC_DIR} + "/point_shadow_evssm.slang");
+	REQUIRE(srcOpt.has_value());
+	const std::string& src = *srcOpt;
 	// 绑定面：15 = 全 mip 矩图（Texture2D，可过滤），16 = 线性 clamp sampler。号 = 两个消费者
 	// （point_shadow.frag / rtgi_di_final.comp）的绑定面注释同一个。
 	CHECK(src.find("[[vk::binding(15, 0)]] Texture2D<float4> pointEvssmMoments;")

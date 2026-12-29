@@ -1,7 +1,6 @@
 module;
 #include <doctest/doctest.h>
 #include <cstdint>
-#include <fstream>
 #include <initializer_list>  // 范围 for 的花括号列表（modules 下不从 import 带进来）
 #include <string>
 #include <string_view>
@@ -43,6 +42,7 @@ module;
 export module test_fragment_bindings;
 
 import kdxstd;
+import file_io;
 import compute_bindings_generated;   // 与 fragment 表同 TU 共存 = 命名族不二义的判据
 import fragment_bindings_generated;  // 被测的表
 import shader;  // resolveFragmentBinding / computeShaderKey / resolveComputeBinding（纯函数）
@@ -55,14 +55,7 @@ namespace fs = std::filesystem;
 
 /** 整读文本文件（读不到 = 空串，调用方先 REQUIRE 长度自证）。 */
 std::string readText(const fs::path& path) {
-	std::ifstream in(path, std::ios::binary | std::ios::ate);
-	if (!in.good())
-		return {};
-	const auto size = static_cast<size_t>(in.tellg());
-	in.seekg(0, std::ios::beg);
-	std::string out(size, '\0');
-	in.read(out.data(), static_cast<std::streamsize>(size));
-	return out;
+	return Knodax::file_io::readText(path).value_or("");
 }
 
 /** 剥行注释与块注释（源树对账只该数代码；注释里出现名字不算接线）。 */

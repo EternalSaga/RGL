@@ -262,7 +262,8 @@ export struct RtgiInstanceGeometry {
 /**
  * 债-172 的天空表数据（一次性备好、由 `prepare` 上传）。
  *
- * 🔴 **声明住主接口、定义住 `:sky` 分区**（先例 = `rtgi_probe` 的 `readFileBytes`）：表面探针
+ * 🔴 **声明住主接口、定义住 `:sky` 分区**（同族先例 = `asset_cache:impl` / `meshlet_asset:impl`）：
+ * 表面探针
  * 烘焙（`rtgi_surface_bake`）要复用建表——分区对模块外不可见（`import rtgi_bake:sky;` 非法），
  * 而主接口 `export import :sky` 会成环（`:sky` import 主接口；环的实录 → rtgi_bake_mask.cppm
  * "住本分区（而非主接口）是为了断环"那条——同一条规则的用法在这里取反向：要跨模块复用的

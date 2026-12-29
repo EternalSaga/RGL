@@ -5,8 +5,9 @@ module;
  * 【这条缝是什么（为什么从 :impl 里抬出来，而不是复制一份给 :env）】
  * `asset_cache` 现在管两类载荷（纹理解码 RGBA8 / 环境重投影 SH9+RGBA16F），它们的**失效判据**
  * 各自成套（头部布局、尺寸核对 → `asset_cache_impl.cppm` / `asset_cache_env.cppm`），但**装东西的
- * 那只箱子**是同一套：小端字段读写、FNV 校验和、原子 tmp+rename、写失败抑制、坏文件整读、
- * 汇总计数。任务书对校验和的口径就是这条缝的存在理由——「复用实现里那套 fnvWords/payloadChecksum
+ * 那只箱子**是同一套：小端字段读写、FNV 校验和、写失败抑制、汇总计数。
+ * （原子 tmp+rename 与"整读一个文件"在 2026-12-29 的 IO 收口里搬进 `file_io`——那是全仓的
+ * 通用口径，不属于缓存格式；本分区只留缓存自己的东西。）任务书对校验和的口径就是这条缝的存在理由——「复用实现里那套 fnvWords/payloadChecksum
  * 口径；别新造第二套」。两份会漂的副本正是本项目反复付账的形态，所以箱子单独成一个接口分区，
  * 两个载荷分区 `import :disk;` 共用；`:disk` 导出的名字**只对模块内部可见**（主接口不
  * `export import` 它），消费者（texture_pool）一个都看不见。
@@ -24,7 +25,8 @@ module;
  *    就是同一份字节，共用临时名也只是白写一遍——真正的原子性只由 rename 给。
  *    实现上不能用 `std::filesystem::unique_path`：本机 libstdc++（GCC 16）里已经没有这个名字
  *    （C++26 移除，实测报 `no member named 'unique_path'`），而 `getpid()` 破 Windows 双平台
- *    ⟹ 改用「静态变量地址（PIE + ASLR 逐进程不同）+ 进程内写序号」，见 processSalt。
+ *    ⟹ 改用「静态变量地址（PIE + ASLR 逐进程不同）+ 进程内写序号」，实现已在
+ *    `file_io` 的 AtomicWriter（收口时搬走，口径与判据留在那条注释里）。
  * 2. **写失败只出声一次**。缓存目录不可写（只读挂载 / 磁盘满）会对 405 张图各报一次，把启动
  *    日志淹掉，而它自始至终是同一条原因。首条 warn 点名原因，汇总行补一句"另有 N 次写盘失败
  *    已抑制"——抑制是**有读数的**，不是静默。
@@ -40,6 +42,7 @@ import kdxfmt;
 import asset_cache;  // clang 不给 partition 单元隐式 import 主接口——必须显式（:impl 同款）
 import kdxstd;
 import kdxlogger;  // warn / info（坏文件点名、启动汇总行）
+import file_io;    // 文件 IO 唯一出口（readBytes / writeBytesAtomic）
 
 namespace Knodax {
 export {
@@ -143,54 +146,11 @@ inline void say(bool isWarn, const std::string& msg) {
 		logger->info("纹理缓存: {}", msg);
 }
 
-/**
- * 整读一个文件（一次分配 + 一次 read；405 个 4 MB 文件，别拿逐段循环搬）。
- * @param path 文件路径
- * @param[out] bytes 内容（"存在但为空"是**空 vector 而不是失败**——它恰恰是上次写崩的现场，
- *             调用方要把它归到"不足头部长度"那一支去 warn，而不是当成"没有文件"）
- * @return false = 打不开 / 取不到长度 / 短读（bytes 已清空）
- */
-inline bool readWholeFile(const std::filesystem::path& path, std::vector<uint8_t>& bytes) {
-	bytes.clear();
-	std::ifstream in{path, std::ios::binary | std::ios::ate};
-	if (!in.is_open())
-		return false;
-	const std::streamoff size = in.tellg();
-	if (size < 0)
-		return false;
-	bytes.resize(static_cast<size_t>(size));
-	if (size > 0) {
-		in.seekg(0);
-		in.read(reinterpret_cast<char*>(bytes.data()), size);
-		if (!in) {
-			bytes.clear();
-			return false;
-		}
-	}
-	return true;
-}
 
 /** 写盘失败的抑制计数（首条 warn 之后只进汇总行，不再逐张刷日志；两类载荷共用一份）。 */
 inline uint64_t& writeFailuresSuppressed() {
 	static uint64_t count = 0;
 	return count;
-}
-
-/**
- * 本进程的临时名盐 = 一个静态变量的地址（PIE + ASLR ⟹ 逐进程不同）。
- * 为什么不用 `std::filesystem::unique_path` / `getpid()` → 文件头判断 1。
- * 🔴 它只是省事的区分器，不是正确性支点：同一个键的缓存内容是源字节的纯函数，两个进程写同一
- * 个键写的就是同一份字节，盐真撞了也只是白写一遍。
- */
-inline std::size_t processSalt() {
-	static const std::size_t anchor = 0;
-	return reinterpret_cast<std::size_t>(&anchor);
-}
-
-/** 本进程内的写序号（与 processSalt 拼起来 = 逐次写唯一，同进程并发也不共用临时名；两类载荷共用序号）。 */
-inline std::size_t nextTmpSeq() {
-	static std::size_t seq = 0;
-	return ++seq;
 }
 
 /** 本次进程是否已经为"写不进去"出过声（首条之后抑制）。 */
@@ -238,34 +198,6 @@ inline const std::filesystem::path& cacheDirFor(const std::filesystem::path& dir
 	else
 		slot = dir;
 	return slot;
-}
-
-/**
- * 临时文件路径（与目标同目录 + 逐次唯一，理由 = 文件头判断 1）。
- * @param finalPath 目标正式路径
- * @return `<final>.<seq>.<salt>.tmp`
- */
-inline std::filesystem::path tmpPathFor(const std::filesystem::path& finalPath) {
-	return std::filesystem::path(
-		fmt::format("{}.{}.{}.tmp", finalPath.string(), nextTmpSeq(), processSalt()));
-}
-
-/**
- * 原子落盘收尾：tmp 已写完 ⟹ rename 覆盖到正式路径；失败 = 删 tmp + 走抑制口径。
- * @param tmp 已写完并 close 的临时路径
- * @param finalPath 目标正式路径
- * @return true = 条目已在 finalPath（rename 成功）
- */
-inline bool commitRename(const std::filesystem::path& tmp,
-	const std::filesystem::path& finalPath) {
-	std::error_code ec;
-	std::filesystem::rename(tmp, finalPath, ec);  // 同目录 rename = 覆盖式原子替换（POSIX rename(2)）
-	if (ec) {
-		std::filesystem::remove(tmp, ec);
-		noteWriteFailure(fmt::format("rename 到 {} 失败：{}", finalPath.string(), ec.message()));
-		return false;
-	}
-	return true;
 }
 
 }  // namespace disk

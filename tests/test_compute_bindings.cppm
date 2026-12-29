@@ -1,7 +1,7 @@
 module;
 #include <doctest/doctest.h>
 #include <cstdint>
-#include <fstream>
+#include <ios>               // std::hex / std::dec（替代原 <fstream> 的传递包含）
 #include <initializer_list>  // 花括号初始化列表（import 不带进来，GMF 自己 include）
 #include <stdexcept>
 #include <string>
@@ -57,6 +57,7 @@ module;
 export module test_compute_bindings;
 
 import kdxstd;
+import file_io;
 import compute_bindings_generated;
 import shader;  // resolveComputeBinding / computeShaderKey / resolveComputeBindings（纯函数）
 
@@ -1047,13 +1048,14 @@ namespace {
  * 宏拼出来最直白；复用会把"读哪份产物"这件事藏进被测机制里。
  */
 std::vector<uint32_t> readSpvWords(const std::string& path) {
-	std::ifstream in(path, std::ios::ate | std::ios::binary);
-	if (!in)
+	std::error_code ec;
+	const auto bytes = std::filesystem::file_size(path, ec);
+	if (ec || bytes % sizeof(uint32_t) != 0)
 		return {};
-	const auto bytes = static_cast<std::size_t>(in.tellg());
 	std::vector<uint32_t> words(bytes / sizeof(uint32_t));
-	in.seekg(0);
-	in.read(reinterpret_cast<char*>(words.data()), static_cast<std::streamsize>(bytes));
+	Knodax::file_io::Reader in{path};
+	if (!in.readExact(std::as_writable_bytes(std::span{words})))
+		return {};
 	return words;
 }
 

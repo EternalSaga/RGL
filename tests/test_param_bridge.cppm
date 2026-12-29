@@ -168,8 +168,15 @@ TEST_CASE("param_bridge：快照发布 revision 单调、双线程读写不撕�
 	CHECK(second.pages[0].name == "第二版");
 	CHECK(second.perf.fps == doctest::Approx(30.0f));
 
+	// 🔴 起点握手 = 「并发」从声称变成事实（2026-12-29 实测过反面）：
+	// 读者先把**第一轮观测跑完**，再放发布者开工；否则 300 次 publish（几十微秒）可能整段跑在
+	// "读者线程还没被调度"之前——那一轮根本没有边读边写，而 `observations > 0` 也会随机判红
+	// （门禁里 1/30 复现，就是本行上一版漏掉的那道门）。
+	std::atomic<bool> readerReady{false};
 	std::atomic<bool> stop{false};
-	std::thread publisher([&bridge, &stop] {
+	std::thread publisher([&bridge, &stop, &readerReady] {
+		while (!readerReady.load())
+			std::this_thread::yield();
 		for (int i = 0; i < 300; ++i) {
 			ParamPanelSnapshot snap;
 			snap.perf.fps = static_cast<float>(i);
@@ -183,18 +190,36 @@ TEST_CASE("param_bridge：快照发布 revision 单调、双线程读写不撕�
 			(void)bridge.submitWrite(ParamWrite{.page = "并发页", .label = "x",
 				.kind = ParamEntryKind::Slider, .value = {1.0f, 0.0f, 0.0f}});
 	});
+	// 🔴 循环里**只累计违例、不写断言**：`while (!stop)` 的迭代次数由调度决定，循环内 CHECK 会让
+	// 断言总数逐次漂移（实测 683 / 737 / 809），而"逐次不同的读数"没法当判据——更糟的是它会把
+	// "这一轮几乎什么都没观测到"藏成绿色（假绿）。断言统一搬到 join 之后。
 	uint64_t lastRevision = 0;
-	while (!stop) {
+	uint64_t observations = 0;
+	uint64_t revisionRegressions = 0;
+	uint64_t tornSnapshots = 0;
+	// 单次观测（首轮与循环共用同一份，避免"先观察一轮"抄一遍 Body 漂成两套判据）
+	const auto observe = [&] {
 		const ParamPanelSnapshot snap = bridge.snapshot();
-		CHECK(snap.revision >= lastRevision);
+		if (snap.revision < lastRevision)
+			++revisionRegressions;
 		lastRevision = snap.revision;
 		// 整份快照不撕裂：revision > 0 的每版都有当前页/帧值成对一致的空或一页
-		if (snap.revision > 0)
-			CHECK(snap.pages.size() <= 1);
+		if (snap.revision > 0 && snap.pages.size() > 1)
+			++tornSnapshots;
 		(void)bridge.takeWrites();
-	}
+		++observations;
+	};
+	observe();               // ① 首轮：发布者此刻被门挡着，这一轮是"基线观测"
+	readerReady.store(true);  // ② 放行发布者
+	while (!stop)             // ③ 这一段才是真正的"边读边写"
+		observe();
 	publisher.join();
 	writer.join();
+	CHECK(revisionRegressions == 0);
+	CHECK(tornSnapshots == 0);
+	// 前提守卫：**由上面的 observe() 首轮保证**（不是靠调度运气）。谁把首轮删掉，
+	// "零违例"立刻退化成空真——这条就是拦那一刀的。
+	CHECK(observations > 0);
 	CHECK(bridge.snapshot().revision == 302);
 }
 

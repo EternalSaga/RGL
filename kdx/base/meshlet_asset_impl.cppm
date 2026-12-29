@@ -4,6 +4,7 @@ import kdxfmt;
 
 import meshlet_asset;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;
+import file_io;  // 文件 IO 唯一出口
 
 namespace Knodax {
 namespace {
@@ -337,18 +338,16 @@ std::expected<MeshletAsset, std::string> parseMeshletAsset(std::vector<std::byte
 }
 
 std::expected<MeshletAsset, std::string> loadMeshletAsset(std::string_view path) {
-	std::ifstream in{std::string(path), std::ios::binary | std::ios::ate};
-	if (!in.is_open())
+	// 镜像的字节货币是 std::byte（parseMeshletAsset 的契约）：按文件长度一次分配，
+	// 再用 Reader::readExact 整块读满 —— 不走 readBytes 是为了不做第二份缓冲的搬家。
+	std::error_code sizeEc;
+	const auto size = std::filesystem::file_size(std::filesystem::path{path}, sizeEc);
+	if (sizeEc)
 		return std::unexpected(
 		    fmt::format("meshlet asset: file not found or not readable: {}", path));
-	const std::streamoff size = in.tellg();
-	if (size < 0)
-		return std::unexpected(
-		    fmt::format("meshlet asset: failed to query file size: {}", path));
-	std::vector<std::byte> image(static_cast<size_t>(size));
-	in.seekg(0);
-	in.read(reinterpret_cast<char*>(image.data()), size);
-	if (!in)
+	std::vector<std::byte> image(static_cast<std::size_t>(size));
+	file_io::Reader in{std::filesystem::path{path}};
+	if (!in.good() || !in.readExact(std::span{image}))
 		return std::unexpected(
 		    fmt::format("meshlet asset: file read incomplete: {}", path));
 	auto parsed = parseMeshletAsset(std::move(image));

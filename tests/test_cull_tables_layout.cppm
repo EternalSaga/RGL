@@ -1,7 +1,6 @@
 module;
 #include <doctest/doctest.h>
 #include <cstddef>  // offsetof（宏不经 BMI 传递）
-#include <fstream>
 #include <sstream>
 #include <string>
 #include <vulkan/vulkan.h>  // VkDrawMeshTasksIndirectCommandEXT（序列 @108 那 12B 的真身）
@@ -50,6 +49,7 @@ export module test_cull_tables_layout;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import cull_tables_types_generated;
 import material_types_generated;  // DrawArgs（序列 @8 槽区的真身，4B = 仅 objectIndex）
 
@@ -60,12 +60,7 @@ namespace {
 /// 读生成物文本。失败返回空串——调用方**必须**先 REQUIRE 它非空再判内容：把"读不到"与
 /// "内容里没有"混成同一个结果，反向用例就恒真（假绿）。
 std::string readProduct() {
-	std::ifstream in(KDX_CULL_TABLES_CPPM);
-	if (!in.is_open())
-		return {};
-	std::ostringstream ss;
-	ss << in.rdbuf();
-	return ss.str();
+	return Knodax::file_io::readText(KDX_CULL_TABLES_CPPM).value_or("");
 }
 
 /// 统计非重叠出现次数（数量锚点用；不复用被测机制）。

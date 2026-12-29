@@ -19,6 +19,9 @@ from config import (ALLOWED_CPP, AGENTS_DOC_INDEX_SECTION, AGENTS_FILE,
                     C_ABI_BRIDGE_HEADERS,
                     COORDINATE_ORIGIN_BASE_NAMES, COORDINATE_ORIGIN_FIELD_SUFFIXES,
                     COORDINATE_SUBTRACTION_ALLOWED_FILES,
+                    FILE_IO_ALLOWED_FILES, FILE_IO_DOC_ANCHOR, FILE_IO_MSG,
+                    FILE_IO_SCAN_DIRS,
+                    TEST_JSON_DOC_ANCHOR, TEST_JSON_MSG, TEST_JSON_SCAN_DIR,
                     COORDINATE_SUBTRACTION_DOC_ANCHOR, COORDINATE_SUBTRACTION_MSG,
                     DOC_POINTER_BARE_EXTS, DOC_POINTER_BASELINE_COMMENT,
                     DOC_POINTER_BASELINE_FILE, DOC_POINTER_EXAMPLE_FILES,
@@ -4441,4 +4444,290 @@ def coordinate_subtraction_scope_checks() -> list[Warning]:
             out.append(Warning(COORDINATE_SUBTRACTION_DOC_ANCHOR, 0,
                 f"坐标减法守卫锚点失效：「{name}」原始命中 {raw} < {raw_min}"
                 "——规则根本没认出这个形态，阴性用例是假绿", "error"))
+    return out
+
+
+# ─── 文件 IO 唯一出口（2026-12-29；docs/风格检查规则.md §26）────────────────────────
+
+# 流族：C++ iostream 的文件流（`ifstream` / `ofstream` / `fstream`，含 `std::` 前缀形态）。
+_FILE_IO_STREAM_RX = re.compile(r"\b(?:ifstream|ofstream|fstream)\b")
+# stdio 族：只有**调用形态**才算（`fopen(` / `fread(` …），外加 `std::FILE` 与 `FILE *`。
+# 不收裸 `fopen` 字样：那是本文件与文档里的正常引用词，判红它们只会淹没真信号。
+_FILE_IO_STDIO_RX = re.compile(
+    r"\b(?:fopen|freopen|fread|fwrite|fclose)\s*\(|\bstd::FILE\b|\bFILE\s*\*")
+
+# 最近一次扫描的覆盖面读数（空读数 = 扫描面没跑起来）
+FILE_IO_SCAN_NOTES: dict[str, int] = {}
+
+
+def _file_io_scan_paths() -> list[str]:
+    """扫描面 = `FILE_IO_SCAN_DIRS` 下的引擎 / 测试源码（生成物与 tools/ 不在内）。"""
+    paths = list(kdx_cppm_files()) + list(kdx_tree_files(".cpp"))
+    paths += list(project_cppm_files(tuple(d for d in FILE_IO_SCAN_DIRS if d != "kdx")))
+    return sorted(set(paths))
+
+
+def _scan_file_io(files: dict[str, str]) -> dict[str, list[tuple[int, str]]]:
+    """规则本体：吃 {仓库相对路径: 源码} → {文件: [(行号, 命中 token)]}。
+
+    🔴 不碰磁盘（射程锚点 `file_io_scope_checks` 直接喂合成输入，锚与规则共用同一份实现）。
+    注释先由 `strip_comments` 剥掉：`kdx/base` 里大量文件头在解释 IO 口径（"为什么不用
+    ifstream"），把它们判红等于让规则惩罚自己。
+
+    允许名单**不在这里**消费（由调用方 / 锚点过滤）：本体只回答「谁自己开了流」，
+    「名单里的文件也有命中」才能被数出来 = 规则没瞎的有效性读数。
+    """
+    hits: dict[str, list[tuple[int, str]]] = {}
+    for rel, src in files.items():
+        code = strip_comments(src)
+        found: list[tuple[int, str]] = []
+        for i, line in enumerate(code.splitlines(), 1):
+            m = _FILE_IO_STREAM_RX.search(line) or _FILE_IO_STDIO_RX.search(line)
+            if m:
+                found.append((i, m.group(0).strip()))
+        if found:
+            hits[rel] = list(dict.fromkeys(found))
+    return hits
+
+
+def file_io_home_checks() -> list[Warning]:
+    """§26（2026-12-29）：文件流只准活在 `kdx/base/file_io.cppm`，其余文件一处即 error。
+
+    失效必须出声：扫描面为空 / 允许名单不是一格 / 允许文件一个命中都没有 ⟹ error。
+    最后一条是关键：file_io.cppm 是唯一实现，它里面必然有 ifstream/ofstream；数到 0 =
+    正则被改坏或文件搬走了，此时「名单外 0 条」是假的干净。
+    """
+    paths = _file_io_scan_paths()
+    files = {rel: src for rel in paths if (src := read_text(Path(ROOT) / rel)) is not None}
+    hits = _scan_file_io(files)
+    allowed_hits = sum(len(v) for rel, v in hits.items()
+                       if rel in FILE_IO_ALLOWED_FILES)
+    outside = {rel: v for rel, v in hits.items() if rel not in FILE_IO_ALLOWED_FILES}
+    FILE_IO_SCAN_NOTES.clear()
+    FILE_IO_SCAN_NOTES.update({
+        "文件": len(files),
+        "允许": len(FILE_IO_ALLOWED_FILES),
+        "命中": sum(len(v) for v in hits.values()),
+        "允许命中": allowed_hits,
+        "名单外": sum(len(v) for v in outside.values()),
+    })
+    warnings: list[Warning] = []
+    if not files:
+        warnings.append(Warning("tools/checks/config.py", 0,
+            "文件 IO 出口守卫**未执行**：扫描面为空——这不是「名单外 0 条」", "error"))
+    if len(FILE_IO_ALLOWED_FILES) != 1:
+        warnings.append(Warning("tools/checks/config.py", 0,
+            f"文件 IO 出口守卫**未执行**：允许名单有 {len(FILE_IO_ALLOWED_FILES)} 格"
+            "（应只有唯一实现那一格）——放宽名单等于取消这条判据", "error"))
+    if files and not allowed_hits:
+        warnings.append(Warning("tools/checks/config.py", 0,
+            "文件 IO 出口守卫**未执行**：唯一实现文件里一个流都没数到"
+            "（正则坏了 / 文件搬走了？）——别把「名单外 0 条」读成干净", "error"))
+    for rel, found in sorted(outside.items()):
+        for lineno, token in found:
+            warnings.append(Warning(rel, lineno,
+                f"`{token}` {FILE_IO_MSG}（判据与口径见 {FILE_IO_DOC_ANCHOR}）", "error"))
+    return warnings
+
+
+def file_io_readout() -> str:
+    """覆盖面读数；空串 = 扫描面没跑起来（main 据此印「本次未执行」）。"""
+    n = FILE_IO_SCAN_NOTES.get("文件", 0)
+    if not n:
+        return ""
+    return (f"扫描 {n} 个文件 / 命中 {FILE_IO_SCAN_NOTES['命中']} 条 / "
+            f"允许 {FILE_IO_SCAN_NOTES['允许']} 个（{FILE_IO_SCAN_NOTES['允许命中']} 条）/ "
+            f"名单外 {FILE_IO_SCAN_NOTES['名单外']} 条")
+
+
+# 锚点 = (名字, {路径: 源码}, 名单外是否必须报, 原始命中下限)。
+# 第一条 = 规则自身的阳性对照（没它，「放行」无法与「规则根本没跑」区分）；
+# raw_min 让「唯一实现文件放行」必须建立在规则确实认出了它之上。
+_FILE_IO_ANCHORS: tuple[tuple[str, dict[str, str], bool, int], ...] = (
+    ("名单外 ofstream 必须报（阳性对照）",
+     {"kdx/scene/probe.cppm": "void f(const std::string& p) { std::ofstream out(p); }\n"},
+     True, 0),
+    ("名单外 ifstream 必须报",
+     {"kdx/base/probe.cppm": "void f(const char* p) { std::ifstream in(p); }\n"}, True, 0),
+    ("名单外 fopen/fwrite 必须报（C stdio 族）",
+     {"kdx/gfx/probe.cppm":
+      "void f() { std::FILE* h = std::fopen(\"x\", \"wb\"); std::fwrite(p, 1, n, h); }\n"},
+     True, 0),
+    ("tests/ 也在射程内（测试夹具不许自己开流）",
+     {"tests/test_probe.cppm":
+      "void f(const std::string& p) { std::ofstream out(p, std::ios::binary); }\n"},
+     True, 0),
+    ("唯一实现放行（原始命中 ≥1：是名单放行，不是没认出来）",
+     {"kdx/base/file_io.cppm":
+      "std::optional<Bytes> readBytes(const path& p) { std::ifstream in{p}; return {}; }\n"},
+     False, 1),
+    ("注释里的流不报（剥注释生效）",
+     {"kdx/scene/probe.cppm": "// std::ofstream out(p);\n/* ifstream */\nvoid f() {}\n"},
+     False, 0),
+    ("同名近似标识符不报（边界是判据的一部分）",
+     {"kdx/scene/probe.cppm":
+      "void f() { int myifstreamCount = 0; auto ofstreamState = 1; }\n"},
+     False, 0),
+)
+
+
+def file_io_scope_checks() -> list[Warning]:
+    """§26 护栏的护栏：名单没被放宽、token 边界与剥注释没被改坏（合成输入喂规则本体）。"""
+    out: list[Warning] = []
+    for name, files, want, raw_min in _FILE_IO_ANCHORS:
+        hits = _scan_file_io(files)
+        raw = sum(len(v) for v in hits.values())
+        bad = sorted(rel for rel in hits if rel not in FILE_IO_ALLOWED_FILES)
+        if want and not bad:
+            out.append(Warning(FILE_IO_DOC_ANCHOR, 0,
+                f"文件 IO 出口守卫锚点失效：「{name}」没报——识别被改坏或规则静默失效", "error"))
+        if not want and bad:
+            out.append(Warning(FILE_IO_DOC_ANCHOR, 0,
+                f"文件 IO 出口守卫锚点失效：「{name}」误报 {bad[0]}"
+                "——识别范围被放宽，会把合规写法判成违规", "error"))
+        if raw < raw_min:
+            out.append(Warning(FILE_IO_DOC_ANCHOR, 0,
+                f"文件 IO 出口守卫锚点失效：「{name}」原始命中 {raw} < {raw_min}"
+                "——规则根本没认出这个形态，阴性用例是假绿", "error"))
+    return out
+
+
+# ─── 测试夹具禁手拼 JSON 文档字面量（债-230；docs/风格检查规则.md §27）──────────────
+
+# 字符串字面量抽取：raw string 先认（`R"delim(...)delim"`，delim 可为空），再把 raw 段抹掉
+# 之后认普通 `"..."`（含转义）。顺序重要：raw 段里的 `"` 会被普通规则误认成两个空串。
+_JSON_RAW_RX = re.compile(r'R"([^()\\ ]*)\((.*?)\)\1"', re.S)
+_JSON_NORMAL_RX = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
+# 成员形态：raw 里是 `"key":`，普通字面量里是 `\"key\":`。
+_JSON_MEMBER_RAW_RX = re.compile(r'"[A-Za-z_][\w.]*"\s*:')
+_JSON_MEMBER_ESC_RX = re.compile(r'\\"[A-Za-z_][\w.]*\\"\s*:')
+
+# 最近一次扫描的覆盖面读数（空读数 = 扫描面没跑起来）
+TEST_JSON_SCAN_NOTES: dict[str, int] = {}
+
+
+def _string_literals(code: str) -> list[tuple[int, str]]:
+    """从**已剥注释**的源码里抽 (1-based 行号, 字面量内容)；raw 与普通两种形态都认。"""
+    out: list[tuple[int, str]] = []
+    masked = list(code)
+    for m in _JSON_RAW_RX.finditer(code):
+        line = code.count("\n", 0, m.start()) + 1
+        out.append((line, m.group(2)))
+        for i in range(m.start(), m.end()):
+            if masked[i] != "\n":
+                masked[i] = " "
+    flat = "".join(masked)
+    for m in _JSON_NORMAL_RX.finditer(flat):
+        line = flat.count("\n", 0, m.start()) + 1
+        out.append((line, m.group(1)))
+    return out
+
+
+def _scan_test_json_literals(files: dict[str, str]) -> dict[str, list[int]]:
+    """规则本体：吃 {仓库相对路径: 源码} → {文件: [行号…]}，判「整段 JSON 文档被手拼成字面量」。
+
+    **只认整段文档**：字面量 trim 后以 `{` / `[` 开头，且内含至少一个 `"key":` 成员。
+    这条边界是被真实误报逼出来的——断言里的片段（`line.find("\\"frame\\":1234")`）、
+    日志期望（`"reply ok=1 status=200 body={...}"`）、Lua 表（`{ a = 1 }`）、三元选择
+    （`x ? "a" : "b"`）都不以 `{`/`[` 开头或没有成员形态，全部放行。
+
+    🔴 不碰磁盘（射程锚点 `test_json_literal_scope_checks` 喂合成输入，锚与规则共用这份实现）。
+    """
+    hits: dict[str, list[int]] = {}
+    for rel, src in files.items():
+        code = strip_comments(src)
+        found: list[int] = []
+        for line, content in _string_literals(code):
+            trimmed = content.lstrip()
+            if not trimmed.startswith(("{", "[")):
+                continue
+            if _JSON_MEMBER_RAW_RX.search(trimmed) or _JSON_MEMBER_ESC_RX.search(trimmed):
+                found.append(line)
+        if found:
+            hits[rel] = sorted(set(found))
+    return hits
+
+
+def test_json_literal_checks() -> list[Warning]:
+    """§27（债-230）：`tests/` 里手拼 JSON 文档字面量 = error（用 nlohmann::json 构造）。
+
+    失效必须出声：扫描面为空、或扫了上百个文件却一个字符串字面量都没认出来（正则／
+    字面量抽取被改坏）⟹ error——「零命中」必须能与「规则没跑」区分开。
+    """
+    paths = list(project_cppm_files((TEST_JSON_SCAN_DIR,)))
+    files = {rel: src for rel in paths if (src := read_text(Path(ROOT) / rel)) is not None}
+    literals = sum(len(_string_literals(strip_comments(src))) for src in files.values())
+    hits = _scan_test_json_literals(files)
+    TEST_JSON_SCAN_NOTES.clear()
+    TEST_JSON_SCAN_NOTES.update({
+        "文件": len(files),
+        "字面量": literals,
+        "命中": sum(len(v) for v in hits.values()),
+    })
+    warnings: list[Warning] = []
+    if not files:
+        warnings.append(Warning("tools/checks/config.py", 0,
+            "测试夹具禁手拼 JSON 守卫**未执行**：扫描面为空——这不是「没人手拼」", "error"))
+    elif literals == 0:
+        warnings.append(Warning("tools/checks/config.py", 0,
+            "测试夹具禁手拼 JSON 守卫**未执行**：一个字符串字面量都没认出来"
+            "（字面量抽取被改坏？）——别把「0 命中」读成干净", "error"))
+    for rel, lines in sorted(hits.items()):
+        for lineno in lines:
+            warnings.append(Warning(rel, lineno,
+                f"{TEST_JSON_MSG}（判据与识别范围见 {TEST_JSON_DOC_ANCHOR}）", "error"))
+    return warnings
+
+
+def test_json_literal_readout() -> str:
+    """覆盖面读数；空串 = 扫描面没跑起来（main 据此印「本次未执行」）。"""
+    n = TEST_JSON_SCAN_NOTES.get("文件", 0)
+    if not n:
+        return ""
+    return (f"扫描 {n} 个测试 .cppm / 字符串字面量 {TEST_JSON_SCAN_NOTES['字面量']} 个 / "
+            f"手拼 JSON 文档 {TEST_JSON_SCAN_NOTES['命中']} 处")
+
+
+# 锚点 = (名字, {路径: 源码}, 是否必须报)
+_TEST_JSON_ANCHORS: tuple[tuple[str, dict[str, str], bool], ...] = (
+    ("raw string 手拼整段 glTF 必须报（阳性对照）",
+     {"tests/test_probe.cppm":
+      'void f() { std::string j = R"({"asset":{"version":"2.0"}})"; }\n'}, True),
+    ("转义引号手拼整段必须报（另一族写法）",
+     {"tests/test_probe.cppm":
+      'void f() { std::string j = "{\\"meshes\\":[{\\"primitives\\":[]}]}"; }\n'}, True),
+    ("nlohmann 构造放行",
+     {"tests/test_probe.cppm":
+      'void f() { nlohmann::json j = {{"asset", {{"version", "2.0"}}}}; }\n'}, False),
+    ("断言里的 JSON 片段放行（不是整段文档）",
+     {"tests/test_probe.cppm":
+      'void f(const std::string& line) { CHECK(line.find("\\"frame\\":1234") != 0); }\n'},
+     False),
+    ("日志期望串里的 JSON 放行（外层有别的文本）",
+     {"tests/test_probe.cppm":
+      'void f() { CHECK(log.find("reply ok=1 body={\\"ok\\":true}") != 0); }\n'}, False),
+    ("注释里的 JSON 不报（剥注释生效）",
+     {"tests/test_probe.cppm": '// std::string j = R"({"a":1})";\nvoid f() {}\n'}, False),
+    ("Lua 表字面量放行（无 JSON 成员形态）",
+     {"tests/test_probe.cppm":
+      'void f() { std::string lua = R"(return { a = 1, b = {"x"} })"; }\n'}, False),
+    ("三元选择不是 JSON 成员（冒号在字面量外）",
+     {"tests/test_probe.cppm":
+      'void f(bool d) { auto s = d ? "d32_sfloat" : "rgba8_unorm"; }\n'}, False),
+)
+
+
+def test_json_literal_scope_checks() -> list[Warning]:
+    """§27 护栏的护栏：判据没被放宽、字面量抽取没被改坏（合成输入喂规则本体）。"""
+    out: list[Warning] = []
+    for name, files, want in _TEST_JSON_ANCHORS:
+        hits = _scan_test_json_literals(files)
+        if want and not hits:
+            out.append(Warning(TEST_JSON_DOC_ANCHOR, 0,
+                f"测试夹具禁手拼 JSON 锚点失效：「{name}」没报——识别被改坏或规则静默失效",
+                "error"))
+        if not want and hits:
+            out.append(Warning(TEST_JSON_DOC_ANCHOR, 0,
+                f"测试夹具禁手拼 JSON 锚点失效：「{name}」误报"
+                "——识别范围被放宽，会把合规写法判成违规", "error"))
     return out

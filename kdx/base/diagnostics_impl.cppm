@@ -9,6 +9,7 @@ import kdxfmt;
 
 import diagnostics;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;
+import file_io;  // 文件 IO 唯一出口（探测器 / 整读）
 import kdxlogger;
 import vkerror;
 import lua_config;
@@ -671,8 +672,7 @@ static void collectPresentKeys(const LuaTable& root, DiagnosticsKeyTrace& trace)
 		trace = &fallback;
 
 	{
-		std::ifstream probe{std::string(path)};
-		if (!probe.is_open()) {
+		if (!file_io::readable(path)) {
 			if (logger)
 				logger->warn("Diagnostics config not found ({}), all off", std::string(path));
 			return cfg;

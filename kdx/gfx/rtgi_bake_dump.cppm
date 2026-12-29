@@ -16,9 +16,10 @@ import kdxfmt;
  */
 import rtgi_bake;   // clang 不给 partition 单元隐式 import 主接口——必须显式（RtgiGridParams）
 import :mask;       // MaskAlphaCheck（自检读数的文案与事实行）
-import rtgi_probe;  // writeIfChanged（刀 4 落地的"内容变了才换文件"，不另造第二份）
+import rtgi_probe;  // RtgiProbeRay / RtgiProbeHit / ProbeStats（IO 走 file_io）
 import rtgi_probe_grid_types_generated;  // RtgiProbeGridUV（M1a 的 UV 通路记录）
 import kdxstd;
+import file_io;   // 文件 IO 唯一出口（内容变了才换文件 / 整读）
 import kdxvk;        // vk::DeviceSize（汇总行的显存账口径）
 import kdxlogger;
 
@@ -105,17 +106,17 @@ GridDumpResult dumpGridOutputs(const RtgiGridParams& p, const glm::dvec3& rtOrig
 	}
 	const std::vector<float> probePositions = narrowPositions(absoluteProbes);
 	const auto probesBytes = asBytes(probePositions);
-	tally("rtgi_grid_probes.bin", writeIfChanged("rtgi_grid_probes.bin", probesBytes, changed));
-	tally("rtgi_grid_rays.bin", writeIfChanged("rtgi_grid_rays.bin", asBytes(absoluteRays), changed));
+	tally("rtgi_grid_probes.bin", file_io::writeIfChanged("rtgi_grid_probes.bin", probesBytes, changed));
+	tally("rtgi_grid_rays.bin", file_io::writeIfChanged("rtgi_grid_rays.bin", asBytes(absoluteRays), changed));
 	tally("rtgi_grid_hits.bin",
-		writeIfChanged("rtgi_grid_hits.bin", asBytes(hitInst), changed));
+		file_io::writeIfChanged("rtgi_grid_hits.bin", asBytes(hitInst), changed));
 	const std::string nameUV = fmt::format("rtgi_grid_uv_r{}.bin",
 		p.raysPerProbe * kGridRayMultiplier);
-	tally(nameUV, writeIfChanged(nameUV.c_str(), asBytes(uv), changed));
-	tally(nameA, writeIfChanged(nameA.c_str(), asBytes(cellsA), changed));
-	tally(nameB, writeIfChanged(nameB.c_str(), asBytes(cellsB), changed));
-	tally(nameSA, writeIfChanged(nameSA.c_str(), asBytes(cellsSurfaceA), changed));
-	tally(nameSB, writeIfChanged(nameSB.c_str(), asBytes(cellsSurfaceB), changed));
+	tally(nameUV, file_io::writeIfChanged(nameUV.c_str(), asBytes(uv), changed));
+	tally(nameA, file_io::writeIfChanged(nameA.c_str(), asBytes(cellsA), changed));
+	tally(nameB, file_io::writeIfChanged(nameB.c_str(), asBytes(cellsB), changed));
+	tally(nameSA, file_io::writeIfChanged(nameSA.c_str(), asBytes(cellsSurfaceA), changed));
+	tally(nameSB, file_io::writeIfChanged(nameSB.c_str(), asBytes(cellsSurfaceB), changed));
 	return out;
 }
 
@@ -133,7 +134,7 @@ bool dumpFieldRounds(const std::vector<std::vector<float>>& rounds) {
 	bool changed = false;
 	for (size_t k = 0; k < rounds.size(); ++k) {
 		const std::string name = fmt::format("rtgi_grid_field_iter{}.bin", k + 1u);
-		if (!writeIfChanged(name.c_str(), asBytes(rounds[k]), changed))
+		if (!file_io::writeIfChanged(name.c_str(), asBytes(rounds[k]), changed))
 			return false;
 	}
 	return true;
@@ -226,7 +227,7 @@ bool dumpMaskStats(const std::vector<RtgiProbeGridMaskStat>& stats,
 		});
 	}
 	bool changed = false;
-	return writeIfChanged("rtgi_mask_stats.bin", asBytes(recs), changed);
+	return file_io::writeIfChanged("rtgi_mask_stats.bin", asBytes(recs), changed);
 }
 
 /**

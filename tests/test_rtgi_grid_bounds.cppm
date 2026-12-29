@@ -2,13 +2,13 @@ module;
 #include <doctest/doctest.h>
 #include <array>
 #include <cmath>
-#include <fstream>
 #include <string>
 
 export module test_rtgi_grid_bounds;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import rtgi_grid_bounds;
 import gltf_loader;   // Aabb3
 import scene_config;  // SceneEntityDesc
@@ -22,8 +22,7 @@ class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
 	: path_(std::filesystem::temp_directory_path() / ("kdx_gridbounds_" + std::string(tag) + ".lua")) {
-		std::ofstream out(path_);
-		out << body;
+		(void)Knodax::file_io::writeText(path_, body);
 	}
 	TempLua(const TempLua&) = delete;
 	TempLua& operator=(const TempLua&) = delete;

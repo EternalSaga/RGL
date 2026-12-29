@@ -52,12 +52,12 @@ module;
 #include <vulkan/vulkan.h>  // VK_QUEUE_FAMILY_IGNORED 等宏（kdxvk 不含宏）
 #include <initializer_list>
 #include <format>
-#include <fstream>
 #include <cstring>
 
 export module test_conservative_mesh;
 
 import kdxstd;
+import file_io;
 import kdxvk;
 import test_device_primitives;  // Fixture / makeImage / readImage（引擎同款 instance→device 链路）
 
@@ -75,17 +75,16 @@ constexpr int kBigConservative = 325;          // 保守覆盖闭式解
 constexpr int kSubpxX = 17, kSubpxY = 13;      // 亚像素三角所在像素
 
 std::vector<uint32_t> readSpirv(const std::string& path) {
-    std::ifstream f(path, std::ios::binary | std::ios::ate);
-    if (!f)
+    std::error_code ec;
+    const auto n = std::filesystem::file_size(path, ec);
+    if (ec)
         throw std::runtime_error("izb_spike: SPIR-V 读不到（spv 未构建？路径对吗）: " + path);
-    const auto n = static_cast<size_t>(f.tellg());
-    std::vector<uint8_t> bytes(n);
-    f.seekg(0);
-    f.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(n));
     if (n % 4 != 0)
         throw std::runtime_error("izb_spike: SPIR-V 长度非 4 倍数: " + path);
     std::vector<uint32_t> code(n / 4);
-    std::memcpy(code.data(), bytes.data(), n);
+    Knodax::file_io::Reader in{path};
+    if (!in.good() || !in.readExact(std::as_writable_bytes(std::span{code})))
+        throw std::runtime_error("izb_spike: SPIR-V 读不到（spv 未构建？路径对吗）: " + path);
     return code;
 }
 

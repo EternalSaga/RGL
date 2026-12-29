@@ -5,6 +5,7 @@ import kdxfmt;
 
 import camera_config;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;
+import file_io;  // 文件 IO 唯一出口（探测器 / 整读）
 import kdxlogger;
 import vkerror;
 import camera;
@@ -361,9 +362,7 @@ void readCameraModeParams(const LuaTable& root, Camera& camera, CameraKeyTrace& 
 		trace = &fallback;
 
 	{
-		std::string pathStr{std::string(path)};
-		std::ifstream probe{pathStr};
-		if (!probe.is_open()) {
+		if (!file_io::readable(path)) {
 			if (logger)
 			logger->warn("Camera config not found ({}), using defaults",
 				std::string(path));

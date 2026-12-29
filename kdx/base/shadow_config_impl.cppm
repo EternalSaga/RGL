@@ -5,6 +5,7 @@ import kdxfmt;
 import shadow_config;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :policy;        // point_shadow_policy 的解析/校验分区（拆的判据见该文件头）
 import kdxstd;
+import file_io;  // 文件 IO 唯一出口（探测器 / 整读）
 import kdxlogger;
 import vkerror;
 import lua_config;
@@ -587,8 +588,7 @@ std::string describeAllShadowGates(const ShadowConfig& cfg) {
 		trace = &fallback;
 
 	{
-		std::ifstream probe{std::string(path)};
-		if (!probe.is_open()) {
+		if (!file_io::readable(path)) {
 			if (logger)
 				logger->warn("Shadow config not found ({}), defaults mode=csm izb.on=false",
 					std::string(path));

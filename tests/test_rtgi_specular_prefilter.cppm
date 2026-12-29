@@ -7,7 +7,6 @@ module;
 #include <cmath>
 #include <cstdint>
 #include <cstring>
-#include <fstream>
 #include <string>
 #include <vector>
 
@@ -28,6 +27,7 @@ export module test_rtgi_specular_prefilter;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import kdxvk;
 import vkerror;
 import VmaRaii;
@@ -49,11 +49,12 @@ constexpr uint32_t kLayers = kProbeCount * 6;
 uint32_t mipSize(uint32_t mip) { return std::max(1u, kFaceSize >> mip); }
 
 std::vector<uint32_t> loadSpv(const std::string& path) {
-	std::ifstream f(path, std::ios::binary | std::ios::ate);
-	REQUIRE_MESSAGE(f.is_open(), "打不开 SPV: " << path);
-	std::vector<uint32_t> code(static_cast<size_t>(f.tellg()) / 4);
-	f.seekg(0);
-	f.read(reinterpret_cast<char*>(code.data()), static_cast<std::streamsize>(code.size() * 4));
+	std::error_code ec;
+	const auto n = std::filesystem::file_size(path, ec);
+	REQUIRE_MESSAGE(!ec, "打不开 SPV: " << path);
+	std::vector<uint32_t> code(n / 4);
+	Knodax::file_io::Reader in{path};
+	REQUIRE(in.readExact(std::as_writable_bytes(std::span{code})));
 	return code;
 }
 

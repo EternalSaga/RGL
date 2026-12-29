@@ -33,7 +33,6 @@ module;
  *   M6 `transparent.frag` 漏传 `noPointContactShadow()` 或声明 `hiZTex` → (d) D8 断言红。
  */
 #include <doctest/doctest.h>
-#include <fstream>
 #include <initializer_list>
 #include <string>
 #include <string_view>
@@ -43,20 +42,14 @@ module;
 export module test_di_contact_shadow;
 
 import kdxstd;
+import file_io;
 import di_contact_shadow_math;
 
 namespace Knodax {
 namespace {
 
 std::string readText(const std::filesystem::path& path) {
-	std::ifstream in(path, std::ios::binary | std::ios::ate);
-	if (!in.good())
-		return {};
-	const auto size = static_cast<size_t>(in.tellg());
-	in.seekg(0, std::ios::beg);
-	std::string out(size, '\0');
-	in.read(out.data(), static_cast<std::streamsize>(size));
-	return out;
+	return Knodax::file_io::readText(path).value_or("");
 }
 
 constexpr char kShaderDir[] = KDX_SHADER_SRC_DIR;

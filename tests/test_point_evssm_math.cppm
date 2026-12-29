@@ -2,7 +2,6 @@ module;
 #include <doctest/doctest.h>
 #include <cmath>     // std::exp/std::log（自由函数不经 BMI 传递，GMF 自带）
 #include <algorithm> // std::clamp/std::max
-#include <fstream>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -32,6 +31,7 @@ export module test_point_evssm_math;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import vk_resources;      // kEvssmExponent
 import point_evssm_layout; // pointEvssmAtlasLayout（mip 链段数）
 import frame_draw_list;   // pointShadowEvssmDataActive（构造门）
@@ -44,12 +44,7 @@ constexpr float kC = kEvssmExponent;
 
 /// 读 shader 源（`KDX_SHADER_SRC_DIR` 由 tests/CMakeLists.txt 注入）。
 std::string readShader(const char* file) {
-	std::ifstream in(std::string(KDX_SHADER_SRC_DIR) + "/" + file);
-	if (!in.is_open())
-		return {};
-	std::ostringstream ss;
-	ss << in.rdbuf();
-	return ss.str();
+	return Knodax::file_io::readText(std::string(KDX_SHADER_SRC_DIR) + "/" + file).value_or("");
 }
 
 /// 子串包含（源树契约用；不复用被测机制）。

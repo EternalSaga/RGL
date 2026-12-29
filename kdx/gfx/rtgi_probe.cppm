@@ -220,36 +220,6 @@ export inline std::optional<float> probePlaneDistance(double eyeY, float dirY) {
 }
 
 /**
- * 读一个文件的逐字节内容（落盘判据要用）。
- *
- * 🔴 定义在**实现分区**、接口只声明：本接口 unit 的 GMF 只有第三方头，把 stdio/filesystem 拖进来
- * 会让每个 importer 多背一条不该背的编译前置（AGENTS「假边会让慢模块进入本不该等它的编译前置」）。
- *
- * @param path 路径（相对 CWD）
- * @return 文件**不存在** → `std::nullopt`；存在 → 内容（**空文件是空 vector，不是 nullopt**——
- *         调用方要把"没有可比对象"与"存在但为空"分开，后者是上次写崩的现场，得重刷）
- */
-export [[nodiscard]] std::optional<std::vector<std::byte>> readFileBytes(const char* path);
-
-/**
- * 🔴 **内容变了才换文件**：写临时 → 与已有的逐字节比 → 相同则删临时，不同则同目录 rename 替换。
- *
- * 存在的理由 = 探针门开态每次启动都落 4 个文件，而重复启动内容逐字节相同。
- * owner 明确**否掉了"另开一个调试键"**：一个连设计者都答不上来"默认该开还是该关"的键，
- * 就是未来的错案（你会拿一张不知道是新是旧的图去下结论）。
- * 也**不用"哈希输入、输入没变就跳过"**：那个哈希必须列全能改变输出的每一样东西
- * （场景 / 相机 / 分辨率 / 预设 / **探针 shader 自己的二进制**），漏一项就给出**一张看起来很新的
- * 过期命中图**——比输出就不用列清单，比较对象本身就是全部输入的函数。
- * 完整因果 → `git:docs/rtgi批2_场景TLAS.md` §1.8。
- *
- * @param path 目标路径（相对 CWD）
- * @param bytes 本次要写的内容
- * @param[out] changed 是否真的换了文件（`false` = 内容相同、旧文件原样保留、**mtime 不动**）
- * @return true = 成功（**含"内容相同、未换"这一支**）；false = IO 失败（调用方出声）
- */
-export bool writeIfChanged(const char* path, std::span<const std::byte> bytes, bool& changed);
-
-/**
  * "命中点落在地面平面附近"的判定带宽（米）：中心像素的命中点 y 落进 ±本带宽时，汇总行把
  * "闭式对拍适用"标出来（**信息位**，不是 WARN 判据——见 `logProbeSummary` 头注释：y=0 是
  * proc_scene 的地面事实，WARN 不硬编码场景事实）。

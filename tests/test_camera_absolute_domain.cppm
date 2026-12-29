@@ -3,7 +3,6 @@ module;
 #include <cmath>         // std::sqrt / std::asin / std::atan2 / std::fabs / std::round / std::isfinite
 #include <cstdio>        // std::snprintf（lua 字面量 %.20g）
 #include <cstring>       // std::memcmp（modules 下自由函数不从 import 带来）
-#include <fstream>       // std::ofstream
 #include <initializer_list>
 
 // 债-151 的守卫：绝对层量**不许先收窄成 float32 再相减**（一族，不是一处）。
@@ -70,6 +69,7 @@ import kdxentt;
 import kdxglm;
 
 import kdxstd;
+import file_io;
 import test_support;
 import camera;         // Camera / cameraAimAt / cameraSystem / cameraUp
 import input_types;    // InputActions / ActionValue（相机只吃动作，不再塞 SDL 事件）
@@ -132,8 +132,7 @@ class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
 	: path_(std::filesystem::temp_directory_path() / ("kdx_cfg_" + std::string(tag) + ".lua")) {
-		std::ofstream out(path_);
-		out << body;
+		(void)Knodax::file_io::writeText(path_, body);
 	}
 	TempLua(const TempLua&) = delete;
 	TempLua& operator=(const TempLua&) = delete;

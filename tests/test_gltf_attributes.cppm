@@ -45,6 +45,7 @@ import kdxglm;
 import kdxxjson;
 
 import kdxstd;
+import file_io;
 import gltf_loader;  // loadGltfModel / GltfPrimitive / GltfSampler / GltfMaterialExtensions
 
 namespace Knodax {
@@ -87,10 +88,8 @@ class TempGlb {
 			/ ("kdx_test_gltf_attr_"
 				+ std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())
 				+ ".glb")) {
-		FILE* f = std::fopen(path_.string().c_str(), "wb");
-		REQUIRE(f != nullptr);
-		REQUIRE(std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size());
-		std::fclose(f);
+		// GLB 是**二进制**容器（JSON chunk 里可能有 NUL 之外的任意字节）：走 writeBytes 的字节口径。
+		REQUIRE(Knodax::file_io::writeBytes(path_, std::as_bytes(std::span{bytes})));
 	}
 	TempGlb(const TempGlb&) = delete;
 	TempGlb& operator=(const TempGlb&) = delete;
@@ -129,24 +128,35 @@ std::string buildTangentGlb(int components, bool flipUv, bool badAccessor = fals
 
 	const size_t posB = 36, nrmB = 36, uvB = 24, tanB = sizeof(float) * 3 * components, idxB = 12;
 	const char* tanType = components == 4 ? "VEC4" : (components == 3 ? "VEC3" : "VEC2");
-	std::string json =
-		R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)";
-	json += R"("meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"TANGENT":3},"indices":4}]}],)";
-	json += "\"buffers\":[{\"byteLength\":" + std::to_string(bin.size()) + "}],";
-	json += "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":" + std::to_string(posB)
-		+ "},{\"buffer\":0,\"byteOffset\":" + std::to_string(posB) + ",\"byteLength\":"
-		+ std::to_string(nrmB) + "},{\"buffer\":0,\"byteOffset\":" + std::to_string(posB + nrmB)
-		+ ",\"byteLength\":" + std::to_string(uvB) + "},{\"buffer\":0,\"byteOffset\":"
-		+ std::to_string(posB + nrmB + uvB) + ",\"byteLength\":" + std::to_string(tanB)
-		+ "},{\"buffer\":0,\"byteOffset\":" + std::to_string(posB + nrmB + uvB + tanB)
-		+ ",\"byteLength\":" + std::to_string(idxB) + "}],";
-	json += "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},";
-	json += "{\"bufferView\":1,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},";
-	json += "{\"bufferView\":2,\"componentType\":5126,\"count\":3,\"type\":\"VEC2\"},";
-	json += "{\"bufferView\":" + std::to_string(badAccessor ? 99 : 3)
-		+ ",\"componentType\":5126,\"count\":" + std::to_string(tangentCount)
-		+ ",\"type\":\"" + tanType + "\"},";
-	json += "{\"bufferView\":4,\"componentType\":5125,\"count\":3,\"type\":\"SCALAR\"}]}";
+	// 夹具一律 nlohmann 构造（手拼 JSON 文档已被 source_checks 禁：债-230 / 风格检查 §27）。
+	nlohmann::json bufferViews = nlohmann::json::array();
+	bufferViews.push_back({{"buffer", 0}, {"byteOffset", 0}, {"byteLength", posB}});
+	bufferViews.push_back({{"buffer", 0}, {"byteOffset", posB}, {"byteLength", nrmB}});
+	bufferViews.push_back({{"buffer", 0}, {"byteOffset", posB + nrmB}, {"byteLength", uvB}});
+	bufferViews.push_back(
+		{{"buffer", 0}, {"byteOffset", posB + nrmB + uvB}, {"byteLength", tanB}});
+	bufferViews.push_back(
+		{{"buffer", 0}, {"byteOffset", posB + nrmB + uvB + tanB}, {"byteLength", idxB}});
+	const nlohmann::json doc = {
+		{"asset", {{"version", "2.0"}}},
+		{"scene", 0},
+		{"scenes", nlohmann::json::array({{{"nodes", nlohmann::json::array({0})}}})},
+		{"nodes", nlohmann::json::array({{{"mesh", 0}}})},
+		{"meshes", nlohmann::json::array({{{"primitives", nlohmann::json::array({
+			{{"attributes", {{"POSITION", 0}, {"NORMAL", 1}, {"TEXCOORD_0", 2}, {"TANGENT", 3}}},
+			 {"indices", 4}}})}}})},
+		{"buffers", nlohmann::json::array({{{"byteLength", bin.size()}}})},
+		{"bufferViews", std::move(bufferViews)},
+		{"accessors", nlohmann::json::array({
+			{{"bufferView", 0}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}},
+			{{"bufferView", 1}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}},
+			{{"bufferView", 2}, {"componentType", 5126}, {"count", 3}, {"type", "VEC2"}},
+			{{"bufferView", badAccessor ? 99 : 3}, {"componentType", 5126},
+				{"count", tangentCount}, {"type", tanType}},
+			{{"bufferView", 4}, {"componentType", 5125}, {"count", 3}, {"type", "SCALAR"}},
+		})},
+	};
+	std::string json = doc.dump();
 	return buildGlb(json, bin);
 }
 
@@ -177,54 +187,89 @@ std::string buildMetadataGlb() {
 		appendF32(bin, 1.0f);
 	}
 
-	std::string json =
-		R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)";
-	json += R"("meshes":[{"primitives":[)";
-	json += R"({"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"TANGENT":4},"indices":3,"material":0},)";
-	json += R"({"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"TANGENT":4},"indices":3,"material":1},)";
-	json += R"({"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"TANGENT":4},"indices":3,"material":2},)";
-	json += R"({"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"TANGENT":4},"indices":3,"material":3},)";
-	json += R"({"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"TANGENT":4},"indices":3,"material":4})";
-	json += R"(]}],)";
-	json += "\"buffers\":[{\"byteLength\":" + std::to_string(bin.size()) + "}],";
-	json += R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},)";
-	json += R"({"buffer":0,"byteOffset":36,"byteLength":36},)";
-	json += R"({"buffer":0,"byteOffset":72,"byteLength":24},)";
-	json += R"({"buffer":0,"byteOffset":96,"byteLength":12},)";
-	json += "{\"buffer\":0,\"byteOffset\":" + std::to_string(image0Off) + ",\"byteLength\":4},";
-	json += "{\"buffer\":0,\"byteOffset\":" + std::to_string(image1Off) + ",\"byteLength\":4},";
-	json += "{\"buffer\":0,\"byteOffset\":" + std::to_string(tangentOff) + ",\"byteLength\":48}],";
-	json += R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},)";
-	json += R"({"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},)";
-	json += R"({"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},)";
-	json += R"({"bufferView":3,"componentType":5125,"count":3,"type":"SCALAR"},)";
-	json += R"({"bufferView":6,"componentType":5126,"count":3,"type":"VEC4"}],)";
-	json += R"("images":[{"bufferView":4,"mimeType":"image/png"},{"bufferView":5,"mimeType":"image/png"}],)";
-	// textures[0].source = 1 且 textures[1].source = 0：与下标**相反**，读到哪个一目了然
-	json += R"("samplers":[{"magFilter":9729,"minFilter":9987},)";
-	json += R"({"magFilter":9729,"minFilter":9987,"wrapS":33071,"wrapT":33071},)";
-	json += R"({"wrapS":12345,"wrapT":10497}],)";
-	json += R"("textures":[{"source":1,"sampler":0},{"source":0,"sampler":1},)";
-	json += R"({"source":1},{"source":0,"sampler":2},{"source":99,"sampler":0}],)";
-	json += R"("materials":[)";
-	json += R"({"name":"Both","emissiveFactor":[0.001,0.002,0.003],)";
-	json += R"("pbrMetallicRoughness":{"baseColorTexture":{"index":0}},)";
-	json += R"("normalTexture":{"index":1},"emissiveTexture":{"index":2},)";
-	json += R"("extensions":{"KHR_materials_transmission":{"transmissionFactor":0.9},)";
-	json += R"("KHR_materials_ior":{"ior":1.33},)";
-	json += R"("KHR_materials_volume":{"thicknessFactor":0.5,"attenuationDistance":2.5,"attenuationColor":[0.9,0.8,0.7]},)";
-	json += R"("KHR_materials_clearcoat":{"clearcoatFactor":0.4,"clearcoatRoughnessFactor":0.1},)";
-	json += R"("KHR_materials_sheen":{"sheenColorFactor":[0.55,0.38,0.3],"sheenRoughnessFactor":0.7},)";
-	json += R"("KHR_materials_emissive_strength":{"emissiveStrength":1000.0}}},)";
-	json += R"({"name":"Plain","pbrMetallicRoughness":{"baseColorTexture":{"index":2}}},)";
-	json += R"({"name":"BadTex","pbrMetallicRoughness":{"baseColorTexture":{"index":99}}},)";
-	json += R"({"name":"OddWrap","pbrMetallicRoughness":{"baseColorTexture":{"index":3}},)";
-	// int 型扩展值：extNumber 的 IsInt 半边与 extVec3 的 IsInt 半边都要被走到
-	json += R"("extensions":{"KHR_materials_transmission":{"transmissionFactor":1},)";
-	json += R"("KHR_materials_ior":{"ior":2},)";
-	json += R"("KHR_materials_sheen":{"sheenColorFactor":[1,0,0],"sheenRoughnessFactor":1}}},)";
-	json += R"({"name":"BadSource","pbrMetallicRoughness":{"baseColorTexture":{"index":4}}})";
-	json += R"(]})";
+	// 夹具一律 nlohmann 构造（手拼 JSON 文档已被 source_checks 禁：债-230 / 风格检查 §27）。
+	// 🔴 int 与 float 的区别**不能丢**：材质 3 的扩展值刻意写成整数（1 / 2 / 0），
+	// 用来走 extNumber / extVec3 的 IsInt 半边；nlohmann 按字面量记整型，dump 出来仍是整数。
+	const nlohmann::json attributes = {
+		{"POSITION", 0}, {"NORMAL", 1}, {"TEXCOORD_0", 2}, {"TANGENT", 4}};
+	nlohmann::json primitives = nlohmann::json::array();
+	for (int m = 0; m < 5; ++m)
+		primitives.push_back({{"attributes", attributes}, {"indices", 3}, {"material", m}});
+	nlohmann::json materials = nlohmann::json::array();
+	materials.push_back({{"name", "Both"},
+		{"emissiveFactor", nlohmann::json::array({0.001, 0.002, 0.003})},
+		{"pbrMetallicRoughness", {{"baseColorTexture", {{"index", 0}}}}},
+		{"normalTexture", {{"index", 1}}},
+		{"emissiveTexture", {{"index", 2}}},
+		{"extensions", {
+			{"KHR_materials_transmission", {{"transmissionFactor", 0.9}}},
+			{"KHR_materials_ior", {{"ior", 1.33}}},
+			{"KHR_materials_volume", {{"thicknessFactor", 0.5}, {"attenuationDistance", 2.5},
+				{"attenuationColor", nlohmann::json::array({0.9, 0.8, 0.7})}}},
+			{"KHR_materials_clearcoat", {{"clearcoatFactor", 0.4},
+				{"clearcoatRoughnessFactor", 0.1}}},
+			{"KHR_materials_sheen", {
+				{"sheenColorFactor", nlohmann::json::array({0.55, 0.38, 0.3})},
+				{"sheenRoughnessFactor", 0.7}}},
+			{"KHR_materials_emissive_strength", {{"emissiveStrength", 1000.0}}},
+		}}});
+	materials.push_back({{"name", "Plain"},
+		{"pbrMetallicRoughness", {{"baseColorTexture", {{"index", 2}}}}}});
+	materials.push_back({{"name", "BadTex"},
+		{"pbrMetallicRoughness", {{"baseColorTexture", {{"index", 99}}}}}});
+	materials.push_back({{"name", "OddWrap"},
+		{"pbrMetallicRoughness", {{"baseColorTexture", {{"index", 3}}}}},
+		{"extensions", {
+			{"KHR_materials_transmission", {{"transmissionFactor", 1}}},
+			{"KHR_materials_ior", {{"ior", 2}}},
+			{"KHR_materials_sheen", {{"sheenColorFactor", nlohmann::json::array({1, 0, 0})},
+				{"sheenRoughnessFactor", 1}}},
+		}}});
+	materials.push_back({{"name", "BadSource"},
+		{"pbrMetallicRoughness", {{"baseColorTexture", {{"index", 4}}}}}});
+	const nlohmann::json doc = {
+		{"asset", {{"version", "2.0"}}},
+		{"scene", 0},
+		{"scenes", nlohmann::json::array({{{"nodes", nlohmann::json::array({0})}}})},
+		{"nodes", nlohmann::json::array({{{"mesh", 0}}})},
+		{"meshes", nlohmann::json::array({{{"primitives", std::move(primitives)}}})},
+		{"buffers", nlohmann::json::array({{{"byteLength", bin.size()}}})},
+		{"bufferViews", nlohmann::json::array({
+			{{"buffer", 0}, {"byteOffset", 0}, {"byteLength", 36}},
+			{{"buffer", 0}, {"byteOffset", 36}, {"byteLength", 36}},
+			{{"buffer", 0}, {"byteOffset", 72}, {"byteLength", 24}},
+			{{"buffer", 0}, {"byteOffset", 96}, {"byteLength", 12}},
+			{{"buffer", 0}, {"byteOffset", image0Off}, {"byteLength", 4}},
+			{{"buffer", 0}, {"byteOffset", image1Off}, {"byteLength", 4}},
+			{{"buffer", 0}, {"byteOffset", tangentOff}, {"byteLength", 48}},
+		})},
+		{"accessors", nlohmann::json::array({
+			{{"bufferView", 0}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}},
+			{{"bufferView", 1}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}},
+			{{"bufferView", 2}, {"componentType", 5126}, {"count", 3}, {"type", "VEC2"}},
+			{{"bufferView", 3}, {"componentType", 5125}, {"count", 3}, {"type", "SCALAR"}},
+			{{"bufferView", 6}, {"componentType", 5126}, {"count", 3}, {"type", "VEC4"}},
+		})},
+		{"images", nlohmann::json::array({
+			{{"bufferView", 4}, {"mimeType", "image/png"}},
+			{{"bufferView", 5}, {"mimeType", "image/png"}},
+		})},
+		// textures[0].source = 1 且 textures[1].source = 0：与下标**相反**，读到哪个一目了然
+		{"samplers", nlohmann::json::array({
+			{{"magFilter", 9729}, {"minFilter", 9987}},
+			{{"magFilter", 9729}, {"minFilter", 9987}, {"wrapS", 33071}, {"wrapT", 33071}},
+			{{"wrapS", 12345}, {"wrapT", 10497}},
+		})},
+		{"textures", nlohmann::json::array({
+			{{"source", 1}, {"sampler", 0}},
+			{{"source", 0}, {"sampler", 1}},
+			{{"source", 1}},
+			{{"source", 0}, {"sampler", 2}},
+			{{"source", 99}, {"sampler", 0}},
+		})},
+		{"materials", std::move(materials)},
+	};
+	std::string json = doc.dump();
 	return buildGlb(json, bin);
 }
 

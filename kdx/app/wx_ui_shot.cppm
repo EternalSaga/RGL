@@ -11,6 +11,7 @@ module;
 export module wx_ui_shot;
 
 import kdxstd;
+import file_io;      // 文件 IO 唯一出口（sidecar 整写）
 import kdxlogger;
 
 namespace Knodax {
@@ -210,44 +211,50 @@ std::string uiShotPath(wxWindow* top, int index) {
 /** 写 sidecar（每个顶层的产物/尺寸/状态 + frame/viewport 矩形 + scale）。 */
 void writeUiShotSidecar(wxFrame* frame, wxWindow* viewport, const std::vector<UiShotRecord>& records) {
 	const std::string path = joinPath(uiShotJob().dir, uiShotJob().prefix + "_frame.json");
-	std::ofstream out(path);
-	if (!out) {
-		if (auto* logger = KDXLogger::getInstance())
-			logger->warn("wx UI shot: sidecar 打不开 {}", path);
-		return;
-	}
 	const wxDateTime now = wxDateTime::Now();
 	const wxRect frameRect = frame->GetScreenRect();
-	out << "{\n  \"generated_ms\": " << now.GetValue().GetValue()
-		<< ",\n  \"generated_iso\": " << jsonString(now.ToUTC().FormatISOCombined('T').utf8_string() + "Z")
-		<< ",\n  \"project\": ";
+	// 先拼整份文本再一次落盘（file_io 是唯一开流入口；数字格式化归 std::to_string）。
+	std::string out = "{\n  \"generated_ms\": ";
+	out += std::to_string(now.GetValue().GetValue());
+	out += ",\n  \"generated_iso\": "
+		+ jsonString(now.ToUTC().FormatISOCombined('T').utf8_string() + "Z")
+		+ ",\n  \"project\": ";
 	if (const char* project = std::getenv("KDX_CONFIG_DIR"))
-		out << jsonString(project);
+		out += jsonString(project);
 	else
-		out << "null";
-	out << ",\n  \"backend\": " << jsonString(displayBackend())
-		<< ",\n  \"scale\": " << widgetScale(frame)
-		<< ",\n  \"frame\": {\"x\": " << frameRect.x << ", \"y\": " << frameRect.y
-		<< ", \"width\": " << frameRect.width << ", \"height\": " << frameRect.height << "},";
+		out += "null";
+	out += ",\n  \"backend\": " + jsonString(displayBackend());
+	out += ",\n  \"scale\": " + std::to_string(widgetScale(frame));
+	out += ",\n  \"frame\": {\"x\": " + std::to_string(frameRect.x)
+		+ ", \"y\": " + std::to_string(frameRect.y)
+		+ ", \"width\": " + std::to_string(frameRect.width)
+		+ ", \"height\": " + std::to_string(frameRect.height) + "},";
 	if (viewport != nullptr) {
 		const wxRect viewportRect = viewport->GetScreenRect();
-		out << "\n  \"viewport\": {\"x\": " << viewportRect.x - frameRect.x << ", \"y\": "
-			<< viewportRect.y - frameRect.y << ", \"width\": " << viewportRect.width
-			<< ", \"height\": " << viewportRect.height << "},";
+		out += "\n  \"viewport\": {\"x\": " + std::to_string(viewportRect.x - frameRect.x)
+			+ ", \"y\": " + std::to_string(viewportRect.y - frameRect.y)
+			+ ", \"width\": " + std::to_string(viewportRect.width)
+			+ ", \"height\": " + std::to_string(viewportRect.height) + "},";
 	} else {
-		out << "\n  \"viewport\": null,";
+		out += "\n  \"viewport\": null,";
 	}
-	out << "\n  \"windows\": [\n";
+	out += "\n  \"windows\": [\n";
 	for (size_t i = 0; i < records.size(); ++i) {
 		const UiShotRecord& record = records[i];
-		out << "    {\"index\": " << i << ", \"kind\": " << jsonString(record.kind)
-			<< ", \"title\": " << jsonString(record.title) << ", \"file\": "
-			<< (record.file.empty() ? "null" : jsonString(record.file))
-			<< ", \"width\": " << record.width << ", \"height\": " << record.height
-			<< ", \"status\": " << jsonString(record.status) << "}"
-			<< (i + 1 == records.size() ? "\n" : ",\n");
+		out += "    {\"index\": " + std::to_string(i)
+			+ ", \"kind\": " + jsonString(record.kind)
+			+ ", \"title\": " + jsonString(record.title) + ", \"file\": "
+			+ (record.file.empty() ? "null" : jsonString(record.file))
+			+ ", \"width\": " + std::to_string(record.width)
+			+ ", \"height\": " + std::to_string(record.height)
+			+ ", \"status\": " + jsonString(record.status) + "}"
+			+ (i + 1 == records.size() ? "\n" : ",\n");
 	}
-	out << "  ]\n}\n";
+	out += "  ]\n}\n";
+	if (!file_io::writeText(path, out)) {
+		if (auto* logger = KDXLogger::getInstance())
+			logger->warn("wx UI shot: sidecar 写不进去 {}", path);
+	}
 }
 
 /**

@@ -1,7 +1,9 @@
 # 分流靠 doctest 测试套件（TEST_SUITE("gpu")）；无设备时 GPU 用例直接 FAIL 不是 SKIP。
-# 单元测试：默认只跑无设备子集（透传参数给 doctest：just test -- --test-case="*级联*" / -s）
+# 单元测试：默认只跑无设备子集（透传参数给 doctest：just test -- --test-case="*级联*" / -s）。
+# 🔴 **连跑两轮并要求用例数/断言数相同**（`tools/test_repeat.py`）：断言被吞或条数随调度漂移
+# 时只跑一轮看不出来（实测 2026-12-29：同一二进制 426754…428129）。整轮 ~4 s，翻倍可忽略。
 test *ARGS="":
-    @cmake --build {{ BUILD }} --target kdx_tests && {{ TESTS_BIN }} --test-suite-exclude=gpu {{ ARGS }}
+    @cmake --build {{ BUILD }} --target kdx_tests && python3 {{ WORKSPACE }}/tools/test_repeat.py --binary {{ TESTS_BIN }} --runs 2 -- --test-suite-exclude=gpu {{ ARGS }}
 
 # 全部单元测试（含 gpu 套件：真设备 + VK_LAYER_KHRONOS_validation）
 test-all *ARGS="":

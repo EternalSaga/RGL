@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <fstream>
 #include <initializer_list>
 #include <string>
 #include <string_view>
@@ -42,6 +41,7 @@ module;
 export module test_ssgi_temporal;
 
 import kdxstd;
+import file_io;
 import kdxglm;
 import ssgi_math;
 import runtime_config;
@@ -55,8 +55,7 @@ class TempLua {
 	TempLua(std::string_view tag, std::string_view body)
 	: path_(std::filesystem::temp_directory_path()
 		/ ("kdx_ssgi_temporal_" + std::string(tag) + ".lua")) {
-		std::ofstream out(path_);
-		out << body;
+		(void)Knodax::file_io::writeText(path_, body);
 	}
 	TempLua(const TempLua&) = delete;
 	TempLua& operator=(const TempLua&) = delete;
@@ -342,18 +341,12 @@ namespace {
 
 /** 读一份源树文件（路径相对 kdx/ 根；空串 = 读不到，调用点必须先 REQUIRE 非空）。 */
 std::string readSourceFile(std::string_view path) {
-	std::ifstream in(std::string{KDX_MODULE_SRC_DIR} + "/" + std::string{path});
-	std::string text;
-	std::getline(in, text, '\0');
-	return text;
+	return Knodax::file_io::readText(std::string{KDX_MODULE_SRC_DIR} + "/" + std::string{path}).value_or("");
 }
 
 /** 读一份 shader 源（KDX_SHADER_SRC_DIR 注入）。 */
 std::string readShaderFile(std::string_view name) {
-	std::ifstream in(std::string{KDX_SHADER_SRC_DIR} + "/" + std::string{name});
-	std::string text;
-	std::getline(in, text, '\0');
-	return text;
+	return Knodax::file_io::readText(std::string{KDX_SHADER_SRC_DIR} + "/" + std::string{name}).value_or("");
 }
 
 }  // namespace

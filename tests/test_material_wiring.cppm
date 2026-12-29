@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <fstream>
 #include <iterator>
 #include <string>
 
@@ -23,6 +22,7 @@ module;
 export module test_material_wiring;
 
 import kdxstd;
+import file_io;
 import render_mode;
 import material_wiring;
 
@@ -35,8 +35,7 @@ namespace fs = std::filesystem;
 std::string writeTemp(const std::string& name, const std::string& src)
 {
 	fs::path p = fs::temp_directory_path() / name;
-	std::ofstream out(p, std::ios::binary);
-	out.write(src.data(), static_cast<std::streamsize>(src.size()));
+	(void)Knodax::file_io::writeText(p, src);
 	return p.string();
 }
 
@@ -278,8 +277,8 @@ return {
 
 	fs::path dir = fs::temp_directory_path() / "kdx_wiring_spv";
 	fs::create_directories(dir);
-	{ std::ofstream(dir / "m.spv") << "x"; }
-	{ std::ofstream(dir / "d0.spv") << "yy"; }
+	(void)Knodax::file_io::writeText(dir / "m.spv", "x");
+	(void)Knodax::file_io::writeText(dir / "d0.spv", "yy");
 	// t0.spv 故意缺
 	const auto d2 = dumpWiring(*w, dir.string());
 	CHECK(!d2.allSpvPresent);

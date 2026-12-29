@@ -52,7 +52,6 @@ module;
 #include <doctest/doctest.h>
 #include <vulkan/vulkan.h>  // VK_QUEUE_FAMILY_IGNORED 等宏（kdxvk 不含宏）
 #include <cstring>
-#include <fstream>
 #include <format>
 #include <functional>
 #include <string>
@@ -60,6 +59,7 @@ module;
 export module test_mdi_task_probe;
 
 import kdxstd;
+import file_io;
 import kdxvk;
 import test_device_primitives;  // Fixture / Image2D / makeImage / readImage（引擎同款引导链）
 
@@ -88,13 +88,13 @@ struct ArgsRow {
 static_assert(sizeof(ArgsRow) == kRowBytes, "ArgsRow 必须与 16B MDI 行布局一致（前 12B 是 args）");
 
 std::vector<uint32_t> readSpirv(const std::string& path) {
-	std::ifstream f(path, std::ios::binary | std::ios::ate);
-	REQUIRE(f);
-	const auto n = static_cast<size_t>(f.tellg());
+	std::error_code ec;
+	const auto n = std::filesystem::file_size(path, ec);
+	REQUIRE_FALSE(ec);  // spv 缺失 = 响亮失败（同原 REQUIRE(f)）
 	REQUIRE(n % 4u == 0u);
 	std::vector<uint32_t> code(n / 4u);
-	f.seekg(0);
-	f.read(reinterpret_cast<char*>(code.data()), static_cast<std::streamsize>(n));
+	Knodax::file_io::Reader in{path};
+	REQUIRE(in.readExact(std::as_writable_bytes(std::span{code})));
 	return code;
 }
 

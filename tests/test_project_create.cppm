@@ -1,6 +1,5 @@
 module;
 #include <doctest/doctest.h>
-#include <fstream>
 /**
  * test_project_create —— 从地形导出物创建最小项目（project_create，kdxgame 纯 CPU）的判据。
  *
@@ -25,6 +24,7 @@ module;
 export module test_project_create;
 
 import kdxstd;
+import file_io;
 import vkerror;
 import lua_config;
 import mesh_cell_map;
@@ -62,9 +62,7 @@ class TempWorkspace {
 		const std::filesystem::path path = root_ / std::string(relative);
 		std::error_code ec;
 		std::filesystem::create_directories(path.parent_path(), ec);
-		std::ofstream out(path, std::ios::binary);
-		REQUIRE(out.is_open());
-		out.write(body.data(), static_cast<std::streamsize>(body.size()));
+		REQUIRE(Knodax::file_io::writeText(path, body));
 	}
 
 	bool exists(std::string_view relative) const {

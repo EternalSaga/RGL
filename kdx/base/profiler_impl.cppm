@@ -8,6 +8,7 @@ import kdxfmt;
 
 import profiler;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;
+import file_io;      // 文件 IO 唯一出口（trace / stats 落盘）
 import kdxlogger;
 import diagnostics;  // diagnostics().profiler（帧窗口配置，main 启动早期 setDiagnostics）
 import timing_util;  // steadyNowNs / toMs / percentile（自本文件与 present_timing 收敛）
@@ -184,17 +185,6 @@ ReportData aggregate(const std::vector<FrameSlot*>& ordered) {
 	return out;
 }
 
-/** 写文本文件（项目写盘先例 = std::fopen/fwrite，kdxstd 导出面、main_impl:61 同款；
- *  无流操作符——格式化归 fmt、日志归 kdxlogger，栈内不该出现 <<）。 @return 是否成功。 */
-bool writeTextFile(const std::filesystem::path& path, const std::string& content) {
-	std::FILE* f = std::fopen(path.string().c_str(), "wb");
-	if (!f)
-		return false;
-	const auto written = std::fwrite(content.data(), 1, content.size(), f);
-	std::fclose(f);
-	return written == content.size();
-}
-
 /** 写 Perfetto（Chrome Trace Event JSON）主报告。 @return 是否成功打开并写完。 */
 bool writeTrace(const std::vector<FrameSlot*>& ordered, const std::filesystem::path& path) {
 	std::string out;
@@ -225,7 +215,7 @@ bool writeTrace(const std::vector<FrameSlot*>& ordered, const std::filesystem::p
 		}
 	}
 	out += "]}";
-	return writeTextFile(path, out);
+	return file_io::writeText(path, out);
 }
 
 /** 按名取计数聚合（present_ms 段消费；缺位 = nullptr，调用方整段省略不写假数）。 */
@@ -297,7 +287,7 @@ bool writeStats(const ReportData& data, const std::filesystem::path& path) {
 			c.count ? static_cast<double>(c.sum) / static_cast<double>(c.count) : 0.0);
 	}
 	out += "]}";
-	return writeTextFile(path, out);
+	return file_io::writeText(path, out);
 }
 
 /**
