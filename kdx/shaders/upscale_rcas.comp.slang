@@ -2,8 +2,8 @@
 //
 // 阶段 3 小步 H：把 vendor `RCAS`（ffx_fsr3upscaler_rcas.h + fsr1/ffx_fsr1.h 的
 // `FsrRcasCon` / `FsrRcasF` 非打包 fp32 版本、FSR_RCAS_DENOISE=1）移植过来；共享常量/
-// 纯函数在 `upscale_common.slang`。连续运算按可加 `[Differentiable]` 的纯函数拆分（落点见
-// 函数注释）；本小步只做前向精确，**暂不写** `[Differentiable]` / 反向入口。
+// 纯函数在 `upscale_common.slang`；RCAS 连续代数在可 import 的 `upscale_math_rcas.slang`
+// （已标 `[Differentiable]`；非可微点口径见该文件头注）。
 //
 // ## 当前排列
 //   fp32（RCAS 恒 fp32）、`FSR_RCAS_DENOISE=1`（`lobe *= nz`）、无 passthrough alpha。
@@ -55,6 +55,7 @@
 
 import upscale_params;
 import upscale_common;
+import upscale_math_rcas;
 
 [[vk::push_constant]] UpscaleRcasPush push;
 
@@ -79,11 +80,9 @@ float3 loadRcasInput(int2 p)
     return color.rgb;
 }
 
-/// vendor `FSR_RCAS_LIMIT`：0.25 - 1/16。
-/// vendor `FsrRcasF` 的 fp32 3×3 RCAS 滤波器（FSR_RCAS_DENOISE=1）。
-/// 可微落点：luma 加权和 / `nz` / 峰值限幅 / 合成式是连续代数（`saturate`/`min`/`max`/`abs`
-/// 折点与 `upscaleApproximateReciprocalMedium` 位技巧近似、`asfloat(con.x)` 常量位是离散/非光滑点，
-/// 保留前向；可微化时按阶段 3「可微/反向通路」口径决定光滑代理与降档）。
+/// vendor `FsrRcasF` 的 fp32 3×3 RCAS 滤波器（FSR_RCAS_DENOISE=1）：绑定层只做
+/// 3×3 邻域读取与 `asfloat(rcasConfig.x)` 位模式提取；连续数学在可微纯函数
+/// `upscaleRcasFilterColors`（`upscale_math_rcas.slang`）。
 float3 rcasFilter(int2 ip)
 {
     // 3×3 邻域（b 上、d 左、e 中、f 右、h 下）。
@@ -93,62 +92,7 @@ float3 rcasFilter(int2 ip)
     const float3 e = loadRcasInput(sp);
     const float3 f = loadRcasInput(sp + int2(1, 0));
     const float3 h = loadRcasInput(sp + int2(0, 1));
-
-    const float bR = b.r, bG = b.g, bB = b.b;
-    const float dR = d.r, dG = d.g, dB = d.b;
-    const float eR = e.r, eG = e.g, eB = e.b;
-    const float fR = f.r, fG = f.g, fB = f.b;
-    const float hR = h.r, hG = h.g, hB = h.b;
-
-    // Luma times 2.
-    const float bL = bB * 0.5 + (bR * 0.5 + bG);
-    const float dL = dB * 0.5 + (dR * 0.5 + dG);
-    const float eL = eB * 0.5 + (eR * 0.5 + eG);
-    const float fL = fB * 0.5 + (fR * 0.5 + fG);
-    const float hL = hB * 0.5 + (hR * 0.5 + hG);
-
-    // Noise detection.
-    float nz = 0.25 * bL + 0.25 * dL + 0.25 * fL + 0.25 * hL - eL;
-    const float lumaMax = max(max(bL, max(dL, eL)), max(fL, hL));
-    const float lumaMin = min(min(bL, min(dL, eL)), min(fL, hL));
-    nz = saturate(abs(nz) * upscaleApproximateReciprocalMedium(lumaMax - lumaMin));
-    nz = -0.5 * nz + 1.0;
-
-    // Min and max of ring.
-    const float mn4R = min(min(bR, min(dR, fR)), hR);
-    const float mn4G = min(min(bG, min(dG, fG)), hG);
-    const float mn4B = min(min(bB, min(dB, fB)), hB);
-    const float mx4R = max(max(bR, max(dR, fR)), hR);
-    const float mx4G = max(max(bG, max(dG, fG)), hG);
-    const float mx4B = max(max(bB, max(dB, fB)), hB);
-
-    // Immediate constants for peak range.
-    const float peakCX = 1.0;
-    const float peakCY = -1.0 * 4.0;
-
-    // Limiters (high precision reciprocals).
-    const float hitMinR = mn4R * (1.0 / (4.0 * mx4R));
-    const float hitMinG = mn4G * (1.0 / (4.0 * mx4G));
-    const float hitMinB = mn4B * (1.0 / (4.0 * mx4B));
-    const float hitMaxR = (peakCX - mx4R) * (1.0 / (4.0 * mn4R + peakCY));
-    const float hitMaxG = (peakCX - mx4G) * (1.0 / (4.0 * mn4G + peakCY));
-    const float hitMaxB = (peakCX - mx4B) * (1.0 / (4.0 * mn4B + peakCY));
-
-    const float lobeR = max(-hitMinR, hitMaxR);
-    const float lobeG = max(-hitMinG, hitMaxG);
-    const float lobeB = max(-hitMinB, hitMaxB);
-
-    float lobe = max(-kRcasLimit, min(max(lobeR, max(lobeG, lobeB)), 0.0))
-        * asfloat(push.rcasConfig.x);
-    // Apply noise removal (FSR_RCAS_DENOISE = 1).
-    lobe *= nz;
-
-    // Resolve with the medium precision rcp approximation.
-    const float rcpL = upscaleApproximateReciprocalMedium(4.0 * lobe + 1.0);
-    return float3(
-        (lobe * bR + lobe * dR + lobe * hR + lobe * fR + eR) * rcpL,
-        (lobe * bG + lobe * dG + lobe * hG + lobe * fG + eG) * rcpL,
-        (lobe * bB + lobe * dB + lobe * hB + lobe * fB + eB) * rcpL);
+    return upscaleRcasFilterColors(b, d, e, f, h, asfloat(push.rcasConfig.x));
 }
 
 /// vendor `CurrFilter`：RCAS 滤波 → 除曝光 → 写 upscaled output（alpha = 1）。

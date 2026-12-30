@@ -2,9 +2,9 @@
 //
 // 阶段 3 小步 H：把 vendor `Accumulate`（ffx_fsr3upscaler_accumulate.h + upsample.h +
 // reproject.h + sample.h 的当前排列，非 LUT / fp32 解析路径）逐函数移植过来；
-// 共享常量/纯函数在 `upscale_common.slang`。连续数学已拆成可加 `[Differentiable]` 的
-// 纯函数（落点见函数注释与 common 头注）；本小步只做前向精确，**暂不写**
-// `[Differentiable]` / 反向入口（下一小步统一做）。
+// 共享常量/纯函数在 `upscale_common.slang`；时域累积纯数学在可 import 的
+// `upscale_math_accumulate.slang`（已标 `[Differentiable]`）。绑定层保留在本文件，
+// 连续数学前向逐位不变。
 //
 // ## 当前排列（= vendor fp32 非 LUT 参考表 `build/fsr_oracle_fp32`）
 //   HDR=1、LOW_RES_MV=1、JITTERED_MV=0、DEPTH_INVERTED=0、SHARPEN=1、
@@ -71,6 +71,7 @@
 
 import upscale_params;
 import upscale_common;
+import upscale_math_accumulate;
 
 [[vk::push_constant]] UpscaleAccumulateSharpenPush push;
 
@@ -84,38 +85,6 @@ import upscale_common;
 [[vk::binding(7, 0)]] RWTexture2D<float4> g_internalUpscaledUav;
 [[vk::binding(8, 0)]] RWTexture2D<float> g_newLocks;
 [[vk::binding(9, 0)]] SamplerState g_linearClampSampler;
-
-/// vendor `AccumulationPassCommonParams`（本 pass 需要的标量子集；由 InitPassData 填）。
-struct AccumulatePassParams
-{
-    int2 iPxHrPos;
-    float2 fHrUv;
-    float2 fLrUvJittered;
-    float2 fLrUv_HwSampler;
-    float2 fMotionVector;
-    float2 fReprojectedHrUv;
-    float f4KVelocity;
-    float fDisocclusion;
-    float fReactiveMask;
-    float fShadingChange;
-    float fAccumulation;
-    float fLumaInstabilityFactor;
-    float fFarthestDepthInMeters;
-    bool bIsExistingSample;
-    bool bIsNewSample;
-};
-
-/// vendor `AccumulationPassData`（去振铃盒 + 上下采样色/权重 + 历史色 + 锁）。
-struct AccumulatePassData
-{
-    UpscaleRectificationBox clippingBox;
-    float3 fUpsampledColor;
-    float fUpsampledWeight;
-    float3 fHistoryColor;
-    float fHistoryWeight;
-    float fLock;
-    float fLockContributionThisFrame;
-};
 
 // ── vendor callbacks（binding 层，非纯函数）────────────────────────────────────────
 
@@ -178,14 +147,13 @@ float2 getMotionVector(int2 pxHrPos, float2 fHrUv)
     return loadDilatedMotionVector(mvPos);
 }
 
-// ── 纯数学函数（可加 `[Differentiable]` 的落点逐条注释在函数头）────────────────────
+// ── 绑定层函数（纹理/push 读取；连续数学在 upscale_math_accumulate.slang）──────────────
 
 /// vendor `LoadPreparedColor`：输入色 max(0) → 曝光 → YCoCg。
 /// 可微落点：`max(0)`、乘曝光、线性 YCoCg 连续（`max` 折点保留前向）。
 float3 loadPreparedColor(int2 samplePos)
 {
-    const float3 rgb = max(float3(0.0, 0.0, 0.0), loadInputColor(samplePos)) * exposure();
-    return upscaleRgbToYCoCg(rgb);
+    return upscalePrepareColor(loadInputColor(samplePos), exposure());
 }
 
 /// vendor `ClampCoord`（sample.h）：4×4 历史采样邻域夹到 `[1, size-2]`（整数，非可微）。
@@ -197,27 +165,18 @@ int2 clampCoord(int2 pxSample, int2 pxOffset, int2 textureSize)
     return result;
 }
 
-/// vendor `Lanczos2(fColor0..3, t)`（sample.h）：四抽头 Lanczos2 一维重采样。
-/// 可微落点：`sin`/加权除连续（权重 `< EPSILON` 折点保留前向）。
-float4 lanczos2Resample(float4 c0, float4 c1, float4 c2, float4 c3, float t)
-{
-    const float w0 = upscaleLanczos2(-1.0 - t);
-    const float w1 = upscaleLanczos2(-0.0 - t);
-    const float w2 = upscaleLanczos2(1.0 - t);
-    const float w3 = upscaleLanczos2(2.0 - t);
-    return (w0 * c0 + w1 * c1 + w2 * c2 + w3 * c3) / (w0 + w1 + w2 + w3);
-}
-
 /// vendor `DeclareCustomTextureSample(HistorySample, Lanczos2, FetchHistorySamples)`：
 /// 重投影历史色的 4×4 双三次 Lanczos2 采样 + 4 内点 deringing（REPROJECT Lanczos2 参考）。
-/// 可微落点：双三次加权/deringing clamp 连续（坐标 floor/夹取与 clamp 折点保留前向）。
+/// 可微落点：双三次加权/deringing clamp 连续（坐标 floor/夹取与 clamp 折点保留前向）；
+/// 非可微点：全局历史纹理读视为常数、`floor` 基点 `no_diff`。
+[Differentiable]
 float4 historySample(float2 uv, int2 textureSize)
 {
     float2 pxSample = (uv * float2(textureSize)) - float2(0.5, 0.5);
     const float2 pxFrac = frac(pxSample);
     pxSample.x = max(0.0, min(float(textureSize.x - 1), pxSample.x));
     pxSample.y = max(0.0, min(float(textureSize.y - 1), pxSample.y));
-    const int2 px = int2(floor(pxSample));
+    const int2 px = int2(no_diff(floor(pxSample)));
 
     const float4 c00 = loadHistory(clampCoord(px, int2(-1, -1), textureSize));
     const float4 c10 = loadHistory(clampCoord(px, int2(0, -1), textureSize));
@@ -256,54 +215,11 @@ float4 historySample(float2 uv, int2 textureSize)
     return colorXY;
 }
 
-/// vendor `ComputeMaxKernelWeight`：`min(1.99, 1 + (1/downscale.x - 1))`。
-/// 可微落点：关于 `downscaleFactor` 的有理式（`min` 折点保留前向）。
-float computeMaxKernelWeight()
-{
-    const float kernelSizeBias = 1.0 + (1.0 / push.downscaleFactor.x - 1.0);
-    return min(kMaxKernelWeight, kernelSizeBias);
-}
-
-/// vendor `ComputeBaseAccumulationWeight`：按 4K 速度把基础累积权重压向 0.15。
-/// 可微落点：`lerp`/`saturate`/`min` 连续（折点保留前向）。
-void computeBaseAccumulationWeight(const AccumulatePassParams params,
-    inout AccumulatePassData data)
-{
-    float baseAccumulation = params.fAccumulation;
-    baseAccumulation = min(baseAccumulation, lerp(baseAccumulation, kLowVelocityAccumulation,
-        saturate(max(0.0, (params.f4KVelocity * push.velocityFactor) / 0.5))));
-    data.fHistoryWeight = baseAccumulation;
-}
-
-/// vendor `UpdateLockStatus`：新样本清零锁 → 寿命衰减 → 本帧锁贡献 → 读新锁增强 →
-/// 下一帧额外衰减 → 预期出屏杀锁。
-/// 可微落点：连续减/饱和/lerp 链（`bIsNewSample`/`IsUvInside` 门与 `max/min` 折点保留前向）。
-void updateLockStatus(const AccumulatePassParams params, inout AccumulatePassData data)
-{
-    data.fLock *= float(params.bIsNewSample == false);
-
-    const float lifetimeDecreaseFactor = max(saturate(params.fShadingChange),
-        max(params.fReactiveMask, params.fDisocclusion));
-    data.fLock = max(0.0, data.fLock - lifetimeDecreaseFactor * kLockMax);
-
-    data.fLockContributionThisFrame = saturate(
-        saturate(data.fLock - kLockThreshold) * (kLockMax - kLockThreshold));
-
-    const float newLockIntensity = loadRwNewLocks(params.iPxHrPos)
-        * (1.0 - max(params.fShadingChange * 0.0, params.fReactiveMask));
-    data.fLock = max(0.0, min(data.fLock + newLockIntensity, kLockMax));
-
-    const float lifetimeDecrease
-        = (0.1 / push.jitterPhaseCount) * (1.0 - lifetimeDecreaseFactor);
-    data.fLock = max(0.0, data.fLock - lifetimeDecrease);
-
-    const float2 estimatedUvNextFrame = params.fHrUv - params.fMotionVector;
-    data.fLock *= float(upscaleIsUvInside(estimatedUvNextFrame) == true);
-}
-
 /// vendor `ComputeUpsampledColorAndWeight`：3×3 输入采样（HDR 首样本 tonemap）→
 /// 近似 Lanczos 加权上采样 + 指数权重去振铃盒 → 归一化/deringing → 首样本盒中心分支。
-/// 可微落点：权重多项式/盒/deringing 连续（整数采样坐标、首样本分支与 `>` 折点保留前向）。
+/// 可微落点：权重多项式/盒/deringing 连续（整数采样坐标、首样本分支与 `>` 折点保留前向）；
+/// 非可微点：纹理样本读视为常数、整数坐标 floor/clamp 与首样本分支保留前向。
+[Differentiable]
 void computeUpsampledColorAndWeight(const AccumulatePassParams params,
     inout AccumulatePassData data)
 {
@@ -325,8 +241,10 @@ void computeUpsampledColorAndWeight(const AccumulatePassParams params,
 
     float3 samples[9];
     int sampleIndex = 0;
+    [MaxIters(3)]
     for (int row = 0; row < 3; ++row)
     {
+        [MaxIters(3)]
         for (int col = 0; col < 3; ++col)
         {
             const int2 sampleColRow
@@ -344,15 +262,17 @@ void computeUpsampledColorAndWeight(const AccumulatePassParams params,
             samples[i] = upscaleRgbToYCoCg(upscaleTonemap(upscaleYCoCgToRgb(samples[i])));
     }
 
-    const float kernelBiasMax = computeMaxKernelWeight();
+    const float kernelBiasMax = computeMaxKernelWeight(push.downscaleFactor.x);
     const float kernelBiasMin = max(1.0, ((1.0 + kernelBiasMax) * 0.3));
     const float kernelBiasWeight = min(1.0 - params.fDisocclusion * 0.5,
         min(1.0 - params.fShadingChange, saturate(data.fHistoryWeight * 5.0)));
     const float kernelBias = lerp(kernelBiasMin, kernelBiasMax, kernelBiasWeight);
 
     sampleIndex = 0;
+    [MaxIters(3)]
     for (int row = 0; row < 3; ++row)
     {
+        [MaxIters(3)]
         for (int col = 0; col < 3; ++col)
         {
             const int2 sampleColRow
@@ -405,61 +325,11 @@ void computeUpsampledColorAndWeight(const AccumulatePassParams params,
     }
 }
 
-/// vendor `RectifyHistory`：按速度/最远深度/累积/反应性/明暗变化把历史色拉回去振铃盒。
-/// 可微落点：盒缩放/归一化/`lerp` 连续（`length > 1` 门与 `pow` 2 次根折点保留前向）。
-void rectifyHistory(const AccumulatePassParams params, inout AccumulatePassData data)
-{
-    const float velocityFactor4K = saturate(params.f4KVelocity / 20.0);
-    const float distanceFactor = saturate(0.75 - params.fFarthestDepthInMeters / 20.0);
-    const float accumulationFactor = 1.0 - params.fAccumulation;
-    const float reactiveFactor = pow(params.fReactiveMask, 1.0 / 2.0);
-    const float shadingChangeFactor = params.fShadingChange;
-    const float boxScaleT = max(velocityFactor4K, max(distanceFactor,
-        max(accumulationFactor, max(reactiveFactor, shadingChangeFactor))));
-
-    const float boxScale = lerp(3.0, 1.0, boxScaleT);
-    const float3 scaledBoxVec
-        = data.clippingBox.boxVec * float3(1.7, 1.0, 1.0) * boxScale;
-    const float3 clampedScaledBoxVec = max(scaledBoxVec,
-        float3(kRectificationBoxVecMin, kRectificationBoxVecMin, kRectificationBoxVecMin));
-    const float3 transformedHistoryColor
-        = (data.fHistoryColor - data.clippingBox.boxCenter) / clampedScaledBoxVec;
-
-    if (length(transformedHistoryColor) > 1.0)
-    {
-        const float3 clampedHistoryColor = normalize(transformedHistoryColor);
-        const float3 finalClampedHistoryColor
-            = (clampedHistoryColor * scaledBoxVec) + data.clippingBox.boxCenter;
-        const float historyContribution
-            = max(params.fLumaInstabilityFactor, data.fLockContributionThisFrame)
-            * params.fAccumulation * (1.0 - params.fDisocclusion);
-        data.fHistoryColor = lerp(finalClampedHistoryColor, data.fHistoryColor,
-            saturate(historyContribution));
-    }
-}
-
-/// vendor `Accumulate(params, data)`（HDR 路径）：权重保护 → YCoCg tonemap → alpha 混合 →
-/// 回 RGB 做 inverse tonemap。
-/// 可微落点：lerp/有理式/tonemap 连续（`>` 保护与 `max` 折点保留前向）。
-void accumulateColorAndWeight(const AccumulatePassParams params, inout AccumulatePassData data)
-{
-    data.fHistoryWeight *= float(data.fHistoryWeight > kUpscalerFp16Min);
-    data.fHistoryWeight = max(kUpscalerEpsilon, data.fHistoryWeight + data.fUpsampledWeight);
-
-    data.fUpsampledColor
-        = upscaleRgbToYCoCg(upscaleTonemap(upscaleYCoCgToRgb(data.fUpsampledColor)));
-    data.fHistoryColor
-        = upscaleRgbToYCoCg(upscaleTonemap(upscaleYCoCgToRgb(data.fHistoryColor)));
-
-    const float alpha = saturate(data.fUpsampledWeight / data.fHistoryWeight);
-    data.fHistoryColor = lerp(data.fHistoryColor, data.fUpsampledColor, alpha);
-    data.fHistoryColor = upscaleYCoCgToRgb(data.fHistoryColor);
-    data.fHistoryColor = upscaleInverseTonemap(data.fHistoryColor);
-}
-
 /// vendor `ReprojectHistoryColor`：重投影历史采样（Lanczos2 参考闭式）→ 去曝光/曝光 →
 /// YCoCg，并带出上帧锁值。
-/// 可微落点：采样权重/乘曝光/YCoCg 连续（坐标夹取与 deringing clamp 折点保留前向）。
+/// 可微落点：采样权重/乘曝光/YCoCg 连续（坐标夹取与 deringing clamp 折点保留前向）；
+/// 非可微点：历史纹理读视为常数，push 曝光/尺寸为常量参数。
+[Differentiable]
 void reprojectHistoryColor(AccumulatePassParams params, inout AccumulatePassData data)
 {
     const float4 reprojectedHistory
@@ -525,8 +395,8 @@ void accumulateKernel(int2 pxHrPos)
     if (params.bIsExistingSample && !params.bIsNewSample)
         reprojectHistoryColor(params, data);
 
-    updateLockStatus(params, data);
-    computeBaseAccumulationWeight(params, data);
+    updateLockStatus(params, data, loadRwNewLocks(params.iPxHrPos), push.jitterPhaseCount);
+    computeBaseAccumulationWeight(params, push.velocityFactor, data);
     computeUpsampledColorAndWeight(params, data);
     rectifyHistory(params, data);
     accumulateColorAndWeight(params, data);

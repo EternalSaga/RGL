@@ -2,9 +2,8 @@
 //
 // 阶段 3 小步 G：把 vendor `ShadingChange`（ffx_fsr3upscaler_shading_change.h + 其调用的
 // `ClampUv`/`ComputeShadingChangeLuma`/`SampleSPDMipLevel` 回调，非 LUT / fp32 解析路径）
-// 逐函数移植过来；共享常量/纯函数在 `upscale_common.slang`。连续数学已拆成可加
-// `[Differentiable]` 的纯函数（落点见函数注释与 common 头注）；本小步只做前向精确，
-// **暂不写** `[Differentiable]` / 反向入口（下一小步统一做）。
+// 逐函数移植过来；共享常量/纯函数在 `upscale_common.slang`，明暗变化采样/聚合纯数学
+// 在可 import 的 `upscale_math_shading_change.slang`（已标 `[Differentiable]`）。
 //
 // ## 绑定面（= upscale_tables 的 fp32 非 LUT 表 shading_change：srv 1 + uav 1 + sampler 1）
 //   0 = g_spdMips（spdMips 全 mip 采样视图，Texture2D<float2> + SampleLevel）
@@ -49,18 +48,13 @@
 
 import upscale_params;
 import upscale_common;
+import upscale_math_shading_change;
 
 [[vk::push_constant]] UpscaleShadingChangePush push;
 
 [[vk::binding(0, 0)]] Texture2D<float2> g_spdMips;
 [[vk::binding(1, 0)]] RWTexture2D<float> g_shadingChange;
 [[vk::binding(2, 0)]] SamplerState g_linearClampSampler;
-
-/// vendor `struct ShadingChangeLumaInfo`（3 个 mip 的 |sample.x * sample.y|）。
-struct UpscaleShadingChangeLumaInfo
-{
-    float samples[kShadingChangeMipLevelsToUse];
-};
 
 /// vendor `SampleSPDMipLevel`：`textureLod(linearClamp, fUv, float(mipLevel)).rg`。
 /// 可微落点：硬件双线性对 `fUv` 分段线性；显式 LOD 选整级 mip（离散点保留前向）。
@@ -91,7 +85,7 @@ UpscaleShadingChangeLumaInfo computeShadingChangeLuma(float2 uvJittered)
          ++mipLevel)
     {
         const float2 sample = upscaleSampleSpdMipLevel(mipUv, uint(mipLevel));
-        info.samples[mipLevel] = abs(sample.x * sample.y);
+        info.samples[mipLevel] = upscaleShadingChangeSample(sample);
     }
     return info;
 }
@@ -109,13 +103,7 @@ void shadingChangeKernel(int2 pxPos)
     const UpscaleShadingChangeLumaInfo info = computeShadingChangeLuma(uvJittered);
 
     const float scale = 1.0 + float(kShadingChangeMipStart / kShadingChangeMipLevelsToUse);
-    float shadingChange = 0.0;
-    for (int mipLevel = kShadingChangeMipStart; mipLevel < kShadingChangeMipLevelsToUse;
-         ++mipLevel)
-    {
-        if (info.samples[mipLevel] > 0.0)
-            shadingChange = max(shadingChange, info.samples[mipLevel]) * scale;
-    }
+    const float shadingChange = upscaleShadingChangeValue(info, scale);
 
     g_shadingChange[pxPos] = saturate(shadingChange);
 }

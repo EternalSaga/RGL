@@ -1,0 +1,742 @@
+#!/usr/bin/env python3
+"""upscale_grad_check —— 阶段 3 小步 I（可微层）的 dev-only 验收编排（stdlib-only）。
+
+三件事（全部离线可跑；不进 `just gates`）：
+  1. **反向入口编译门**：用本仓 SLANG_FLAGS（从 `build/kdx/generated_shaders/shader_recipes.tsv`
+     的 `#COMMON` 行读取 —— 与 `cmake/KdxSlang.cmake` 的 SLANG_FLAGS 同源，不在此抄第二份）编译
+     `tools/fsr_own_grad/upscale_grad_entry.comp.slang`（8 pass 连续数学 `bwd_diff` 链）到
+     SPIR-V；rc != 0 即失败；产物落盘 `build/fsr_own_grad/upscale_grad_entry.comp.spv`。
+  2. **有限差分 / 解析梯度对拍**：用 `slangc -target cpp` 把 `tools/fsr_own_grad/
+     upscale_grad_probe.slang` 生成 C++，g++ 编成共享库，ctypes 调每个 case 的
+     `bwd_diff` 解析梯度；Python 侧用独立 **f64** 参考函数 + 中心差分（h = max(1e-7, |x|·1e-5)）
+     对拍。RCAS 的位技巧近似倒数按 `no_diff` stop-gradient 口径：参考在基点冻结其值后做
+     中心差分（与 Slang 的 stop-gradient 语义一致）。逐 case 给 primal/梯度误差读数与容差。
+  3. **正反锚**：
+     · 正锚 = 全部 case 在容差内 PASS（且 f32 primal 与 f64 参考一致）；
+     · 反锚① = 故意放大 seed 1.5× 的 `upscale_probe_bad_grad` 必须被同一检具判 FAIL；
+     · 反锚② = 临时副本篡改 `upscale_common.slang` 的 `upscaleRgbToLuma` 前向式后重编探针，
+       case 0 必须 FAIL（证明检具抓得住函数/梯度破坏）。
+
+退出码 = 0 仅当编译门 rc=0、全部正锚 PASS、两个反锚按预期 FAIL。报告落盘 JSON。
+"""
+from __future__ import annotations
+
+import ctypes
+import hashlib
+import json
+import math
+import shutil
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+GRAD_DIR = ROOT / "tools" / "fsr_own_grad"
+OUT_DIR = ROOT / "build" / "fsr_own_grad"
+RECIPES = ROOT / "build" / "kdx" / "generated_shaders" / "shader_recipes.tsv"
+KDX_SHADERS = ROOT / "kdx" / "shaders"
+PROBE_SRC = GRAD_DIR / "upscale_grad_probe.slang"
+ENTRY_SRC = GRAD_DIR / "upscale_grad_entry.comp.slang"
+SPV_OUT = OUT_DIR / "upscale_grad_entry.comp.spv"
+PROBE_CPP = OUT_DIR / "upscale_grad_probe.cpp"
+PROBE_SO = OUT_DIR / "libupscale_grad_probe.so"
+REPORT = OUT_DIR / "gradient_report.json"
+COMPILE_LOG = OUT_DIR / "compile.log"
+
+SEED2 = (0.37, -0.61)
+SEED3 = (0.37, -0.61, 0.83)
+SEED4 = (0.37, -0.61, 0.83, -0.29)
+EPS = 6.10e-05
+FP16_MAX = 65504.0
+FP32_MIN = 1.175494351e-38
+TONEMAP_EPS = 6.10e-05
+K_RCAS_LIMIT = 0.25 - 1.0 / 16.0
+
+
+def fail(msg: str) -> None:
+    print(f"\033[1;31m[upscale-grad-ERROR]\033[0m {msg}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def run(cmd: list[str], log: list[str]) -> subprocess.CompletedProcess:
+    log.append("$ " + " ".join(str(c) for c in cmd))
+    p = subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True)
+    if p.stdout:
+        log.append(p.stdout.rstrip())
+    if p.stderr:
+        log.append(p.stderr.rstrip())
+    log.append(f"rc={p.returncode}")
+    return p
+
+
+def find_slangc() -> Path:
+    env_dir = Path("/usr/local/bin")
+    cand = ROOT / "build" / "_deps" / "slang-prebuilt-src" / "bin" / "slangc"
+    if cand.exists():
+        return cand
+    import os
+    if os.environ.get("SLANGC_DIR"):
+        q = Path(os.environ["SLANGC_DIR"]) / "slangc"
+        if q.exists():
+            return q
+    if shutil.which("slangc"):
+        return Path(shutil.which("slangc"))
+    raise SystemExit(f"找不到 slangc（期望 {cand}；先 just config）")
+
+
+def read_slang_flags() -> list[str]:
+    if not RECIPES.exists():
+        fail(f"缺 {RECIPES}（先 just config / just build 生成 shader_recipes.tsv）")
+    for line in RECIPES.read_text().splitlines():
+        if line.startswith("#COMMON\t"):
+            flags = line.split("\t", 1)[1].strip().split()
+            if not flags:
+                fail("#COMMON 行 flags 为空")
+            return flags
+    fail("shader_recipes.tsv 缺 #COMMON 行")
+
+
+def f32(x: float) -> float:
+    return struct.unpack("<f", struct.pack("<f", float(x)))[0]
+
+
+def approx_recip_medium_f32(value: float) -> float:
+    """vendor ffxApproximateReciprocalMedium 的 fp32 位技巧（按 f32 逐步舍入）。"""
+    bits = struct.unpack("<I", struct.pack("<f", f32(value)))[0]
+    b_bits = (0x7EF19FFF - bits) & 0xFFFFFFFF
+    b = struct.unpack("<f", struct.pack("<I", b_bits))[0]
+    t = f32(f32(-f32(b) * f32(value)) + 2.0)
+    return f32(f32(b) * t)
+
+
+def sat(x: float) -> float:
+    return min(1.0, max(0.0, x))
+
+
+def sign(x: float) -> float:
+    return 0.0 if x == 0.0 else (1.0 if x > 0.0 else -1.0)
+
+
+def lerp(a: float, b: float, t: float) -> float:
+    return a + (b - a) * t
+
+
+def rgb_to_luma(rgb):
+    return rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722
+
+
+def perceived_luma(rgb):
+    lum = rgb_to_luma(rgb)
+    if lum <= 216.0 / 24389.0:
+        p = lum * (24389.0 / 27.0)
+    else:
+        p = lum ** (1.0 / 3.0) * 116.0 - 16.0
+    return p * 0.01
+
+
+def view_depth_meters(dev_depth, dvx, dvy, factor):
+    return (dvy / (dev_depth - dvx)) * factor
+
+
+def depth_threshold(ndm):
+    return lerp(0.25, 0.75, sat(ndm / 100.0))
+
+
+def get4k_velocity(mvx, mvy):
+    return math.hypot(mvx * 3840.0, mvy * 2160.0)
+
+
+def min_div_max(v0, v1, on_zero):
+    m = max(v0, v1)
+    if m != 0.0:
+        return min(v0, v1) / m
+    return on_zero
+
+
+def auto_exposure_from_lavg(lavg):
+    avg = math.exp(lavg)
+    expo_iso100 = math.log2((avg * 100.0) / 12.5)
+    max_lum = (78.0 / (0.65 * 100.0)) * (2.0 ** expo_iso100)
+    return 1.0 / max_lum
+
+
+def log_luma_clamped(luma):
+    return max(EPS, math.log(luma))
+
+
+def smooth_log_luma(cur, prev, dt):
+    v = cur
+    if prev < 1e4:
+        v = prev + (v - prev) * (1.0 - math.exp(-dt))
+        v = max(0.0, v)
+    return v
+
+
+def rgb_to_ycocg(rgb):
+    r, g, b = rgb
+    return (0.25 * r + 0.5 * g + 0.25 * b,
+            0.5 * r - 0.5 * b,
+            -0.25 * r + 0.5 * g - 0.25 * b)
+
+
+def ycocg_to_rgb(yc):
+    y, co, cg = yc
+    return (y + co - cg, y + cg, y - co - cg)
+
+
+def tonemap(rgb):
+    d = max(max(0.0, rgb[0]), max(rgb[1], rgb[2])) + 1.0
+    return (rgb[0] / d, rgb[1] / d, rgb[2] / d)
+
+
+def inverse_tonemap(rgb):
+    d = max(TONEMAP_EPS, 1.0 - max(rgb[0], max(rgb[1], rgb[2])))
+    return (rgb[0] / d, rgb[1] / d, rgb[2] / d)
+
+
+def dot3(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def lanczos2_noclamp(x):
+    if abs(x) < EPS:
+        return 1.0
+    return (math.sin(math.pi * x) / (math.pi * x)) * (
+        math.sin(0.5 * math.pi * x) / (0.5 * math.pi * x))
+
+
+def lanczos2(x):
+    return lanczos2_noclamp(min(abs(x), 2.0))
+
+
+def lanczos2_approx_sq_noclamp(x2):
+    a = (2.0 / 5.0) * x2 - 1.0
+    b = (1.0 / 4.0) * x2 - 1.0
+    return ((25.0 / 16.0) * a * a - (25.0 / 16.0 - 1.0)) * (b * b)
+
+
+def lanczos2_approx_sq(x2):
+    return lanczos2_approx_sq_noclamp(min(x2, 4.0))
+
+
+def upsample_lanczos_weight(ox, oy, kw):
+    bx, by = ox * kw, oy * kw
+    return lanczos2_approx_sq(bx * bx + by * by)
+
+
+def clamp_uv(uv):
+    tx, ty = 1920.0, 1080.0
+    sx, sy = uv[0] * tx, uv[1] * ty
+    cx = max(0.5, min(sx, tx - 0.5))
+    cy = max(0.5, min(sy, ty - 0.5))
+    return (cx / 3840.0, cy / 2160.0)
+
+
+def bilinear_weights(uv):
+    sx = uv[0] * 1920.0 - 0.5
+    sy = uv[1] * 1080.0 - 0.5
+    fx = sx - math.floor(sx)
+    fy = sy - math.floor(sy)
+    return ((1.0 - fx) * (1.0 - fy), fx * (1.0 - fy),
+            (1.0 - fx) * fy, fx * fy)
+
+
+def rect_box_value(c0, c1, w0, w1):
+    # AddInitialSample -> AddSample(false) -> ComputeVarianceBoxData，返回 dot(SEED3, boxVec)
+    box_c = tuple(c0[i] * w0 for i in range(3))
+    box_v = tuple(c0[i] * (c0[i] * w0) for i in range(3))
+    weight = w0
+    box_c = tuple(box_c[i] + c1[i] * w1 for i in range(3))
+    box_v = tuple(box_v[i] + c1[i] * (c1[i] * w1) for i in range(3))
+    weight += w1
+    weight = weight if abs(weight) > FP32_MIN else 1.0
+    box_c = tuple(box_c[i] / weight for i in range(3))
+    box_v = tuple(box_v[i] / weight for i in range(3))
+    std = tuple(math.sqrt(abs(box_v[i] - box_c[i] * box_c[i])) for i in range(3))
+    return dot3(SEED3, std)
+
+
+def base_acc_weight(accumulation, velocity, vf):
+    base = accumulation
+    t = sat(max(0.0, (velocity * vf) / 0.5))
+    base = min(base, lerp(base, 0.15, t))
+    return base
+
+
+def accumulate_color_value(up, up_w, hist, hist_w):
+    hist_w = hist_w * (1.0 if hist_w > EPS else 0.0)
+    hist_w = max(EPS, hist_w + up_w)
+    up = rgb_to_ycocg(tonemap(ycocg_to_rgb(up)))
+    hist = rgb_to_ycocg(tonemap(ycocg_to_rgb(hist)))
+    alpha = sat(up_w / hist_w)
+    hist = tuple(lerp(hist[i], up[i], alpha) for i in range(3))
+    hist = ycocg_to_rgb(hist)
+    hist = inverse_tonemap(hist)
+    return dot3(SEED3, hist)
+
+
+def lanczos2_resample_x(c0, c1, c2, c3, t):
+    w0 = lanczos2(-1.0 - t)
+    w1 = lanczos2(-0.0 - t)
+    w2 = lanczos2(1.0 - t)
+    w3 = lanczos2(2.0 - t)
+    return (w0 * c0 + w1 * c1 + w2 * c2 + w3 * c3) / (w0 + w1 + w2 + w3)
+
+
+def update_accumulation_pure(acc, sc, disocc, added, min_disocc):
+    acc = lerp(acc, 0.0, sc)
+    acc = lerp(acc, min(min_disocc, acc), disocc)
+    r = math.floor(acc * 100.0 + 0.5)  # Slang round for positive values
+    acc *= 1.0 if r > 1.0 else 0.0
+    frames = sat(acc + added)
+    return acc, frames
+
+
+def shading_change_value(s0, s1, s2, scale):
+    vals = [s0, s1, s2]
+    sc = 0.0
+    for v in vals:
+        if v > 0.0:
+            sc = max(sc, v) * scale
+    return sc
+
+
+def compute_min_difference(s0, s1):
+    a = sorted(s0)
+    b = sorted(s1)
+    min_diff = FP16_MAX - 1.0
+    ia = 0
+    ib = 0
+    max_sample = min(a[4], b[4])
+    if max_sample > FP32_MIN:
+        for _ in range(5):
+            if not (min_diff < FP16_MAX):
+                break
+            diff = a[ia] - b[ib]
+            if abs(diff) > EPS:
+                diff = sign(diff) * (1.0 - min_div_max(a[ia], b[ib], 0.0))
+                min_diff = diff if abs(diff) < abs(min_diff) else min_diff
+                # 逐句顺序同 vendor/Slang：`a` 更新后，下一句的 `b` 判据用新 `a`
+                ia += 1 if a[ia] < b[ib] else 0
+                ib += 1 if a[ia] >= b[ib] else 0
+            else:
+                min_diff = FP16_MAX
+    return min_diff * (1.0 if min_diff < (FP16_MAX - 1.0) else 0.0)
+
+
+def luma_instability_factor(hist, cur, exp):
+    luma_instability = 0.0
+    diffs0 = cur - hist[0]
+    sim0 = min_div_max(cur, hist[0], 1.0)
+    max_sim = sim0
+    if sim0 < 1.0:
+        for i in range(1, 4):
+            h = hist[i]
+            diffs1 = cur - h
+            sim1 = min_div_max(cur, h, 0.0)
+            if sign(diffs0) == sign(diffs1):
+                max_sim = max(max_sim, sim1)
+        luma_instability = 1.0 if max_sim > sim0 else 0.0
+    new_w = hist[2]
+    new_w /= exp
+    factor = luma_instability * (1.0 if new_w != 0.0 else 0.0)
+    return factor
+
+
+def luma_history_x(hist, cur, exp):
+    return cur / exp
+
+
+def luma_weighted(factor, mvx, mvy, disoc, reactive, shading):
+    vel = get4k_velocity(mvx, mvy) / 20.0
+    vw = 1.0 - sat(vel)
+    w = vw * (1.0 - disoc) * (1.0 - reactive) * (1.0 - shading)
+    return factor * w
+
+
+def rcas_luma2(c):
+    return c[2] * 0.5 + (c[0] * 0.5 + c[1])
+
+
+def rcas_noise_residual(b, d, e, f, h):
+    return 0.25 * b + 0.25 * d + 0.25 * f + 0.25 * h - e
+
+
+def rcas_noise_factor_ref(base_inputs):
+    b, d, e, f, h = base_inputs
+    b32, d32, e32, f32_, h32 = [f32(v) for v in base_inputs]
+    lmax = max(max(b32, max(d32, e32)), max(f32_, h32))
+    lmin = min(min(b32, min(d32, e32)), min(f32_, h32))
+    recip = approx_recip_medium_f32(f32(lmax - lmin))
+
+    def f(x):
+        res = rcas_noise_residual(x[0], x[1], x[2], x[3], x[4])
+        nz = sat(abs(res) * recip)
+        return -0.5 * nz + 1.0
+    return f
+
+
+def rcas_ring_lobe_ref(b, d, f, h, cfg, nz):
+    # b/d/f/h are 3-tuples
+    mn = [min(min(b[i], min(d[i], f[i])), h[i]) for i in range(3)]
+    mx = [max(max(b[i], max(d[i], f[i])), h[i]) for i in range(3)]
+    peak_cx = 1.0
+    peak_cy = -4.0
+    hit_min = [mn[i] * (1.0 / (4.0 * mx[i])) for i in range(3)]
+    hit_max = [(peak_cx - mx[i]) * (1.0 / (4.0 * mn[i] + peak_cy)) for i in range(3)]
+    lobe_c = [max(-hit_min[i], hit_max[i]) for i in range(3)]
+    lobe = max(-K_RCAS_LIMIT, min(max(lobe_c[0], max(lobe_c[1], lobe_c[2])), 0.0)) * cfg
+    lobe *= nz
+    return lobe
+
+
+def rcas_resolve_ref(base_lobe, b, d, e, f, h):
+    denom = f32(f32(4.0 * f32(base_lobe)) + 1.0)
+    rcp = approx_recip_medium_f32(denom)
+    lobe = base_lobe
+    out = (
+        (lobe * b[0] + lobe * d[0] + lobe * h[0] + lobe * f[0] + e[0]) * rcp,
+        (lobe * b[1] + lobe * d[1] + lobe * h[1] + lobe * f[1] + e[1]) * rcp,
+        (lobe * b[2] + lobe * d[2] + lobe * h[2] + lobe * f[2] + e[2]) * rcp,
+    )
+    return dot3(SEED3, out)
+
+
+def make_rcas_resolve_ref(inputs):
+    b = inputs[0:3]; d = inputs[3:6]; e = inputs[6:9]
+    f = inputs[9:12]; h = inputs[12:15]; lobe = inputs[15]
+    rcp = approx_recip_medium_f32(f32(f32(4.0 * f32(lobe)) + 1.0))
+
+    def ref(x):
+        xb = x[0:3]; xd = x[3:6]; xe = x[6:9]
+        xf = x[9:12]; xh = x[12:15]; xl = x[15]
+        out = (
+            (xl * xb[0] + xl * xd[0] + xl * xh[0] + xl * xf[0] + xe[0]) * rcp,
+            (xl * xb[1] + xl * xd[1] + xl * xh[1] + xl * xf[1] + xe[1]) * rcp,
+            (xl * xb[2] + xl * xd[2] + xl * xh[2] + xl * xf[2] + xe[2]) * rcp,
+        )
+        return dot3(SEED3, out)
+    return ref
+
+
+def make_rcas_filter_ref(inputs):
+    b = inputs[0:3]; d = inputs[3:6]; e = inputs[6:9]
+    f = inputs[9:12]; h = inputs[12:15]; cfg = inputs[15]
+    # 基点冻结两处 approx reciprocal（对应 Slang 的 no_diff stop-gradient）
+    bL = [rcas_luma2(c) for c in (b, d, e, f, h)]
+    b32, d32, e32, f32_, h32 = [f32(v) for v in bL]
+    lmax = max(max(b32, max(d32, e32)), max(f32_, h32))
+    lmin = min(min(b32, min(d32, e32)), min(f32_, h32))
+    recip_noise = approx_recip_medium_f32(f32(lmax - lmin))
+    res = rcas_noise_residual(*bL)
+    nz_base = sat(abs(res) * recip_noise)
+    nz_base = -0.5 * nz_base + 1.0
+    lobe_base = rcas_ring_lobe_ref(b, d, f, h, cfg, nz_base)
+    recip_resolve = approx_recip_medium_f32(f32(f32(4.0 * f32(lobe_base)) + 1.0))
+
+    def ref(x):
+        cs = [x[0:3], x[3:6], x[6:9], x[9:12], x[12:15]]
+        lumas = [rcas_luma2(c) for c in cs]
+        res = rcas_noise_residual(*lumas)
+        nz = sat(abs(res) * recip_noise)
+        nz = -0.5 * nz + 1.0
+        lobe = rcas_ring_lobe_ref(cs[0], cs[1], cs[3], cs[4], x[15], nz)
+        xb, xd, xe, xf, xh = cs
+        out = (
+            (lobe * xb[0] + lobe * xd[0] + lobe * xh[0] + lobe * xf[0] + xe[0]) * recip_resolve,
+            (lobe * xb[1] + lobe * xd[1] + lobe * xh[1] + lobe * xf[1] + xe[1]) * recip_resolve,
+            (lobe * xb[2] + lobe * xd[2] + lobe * xh[2] + lobe * xf[2] + xe[2]) * recip_resolve,
+        )
+        return dot3(SEED3, out)
+    return ref
+
+
+class ProbeLib:
+    N = 16
+
+    def __init__(self, so_path: Path):
+        self.lib = ctypes.CDLL(str(so_path))
+        fa = ctypes.c_float
+        fp = ctypes.POINTER(ctypes.c_float)
+        self.sig = [fa] * self.N + [fp] * (self.N + 1)
+        self.lib.upscale_probe_bad_grad.argtypes = [fa, fa, fa, fp, fp, fp, fp]
+        self.lib.upscale_probe_bad_grad.restype = None
+        self.cache = {}
+
+    def probe(self, case_id: int, inputs: list[float]):
+        fn = self.cache.get(case_id)
+        if fn is None:
+            fn = getattr(self.lib, f"upscale_probe_{case_id}")
+            fn.argtypes = self.sig
+            fn.restype = None
+            self.cache[case_id] = fn
+        padded = list(inputs) + [0.0] * (self.N - len(inputs))
+        xs = [ctypes.c_float(v) for v in padded]
+        primal = ctypes.c_float()
+        grads = [ctypes.c_float() for _ in range(self.N)]
+        fn(*xs, ctypes.byref(primal), *[ctypes.byref(g) for g in grads])
+        return primal.value, [g.value for g in grads]
+
+    def bad_grad(self, x, y, z):
+        primal = ctypes.c_float()
+        g = [ctypes.c_float() for _ in range(3)]
+        self.lib.upscale_probe_bad_grad(
+            ctypes.c_float(x), ctypes.c_float(y), ctypes.c_float(z),
+            ctypes.byref(primal), *[ctypes.byref(v) for v in g])
+        return primal.value, [v.value for v in g]
+
+
+def build_cases():
+    cases = []
+
+    def add(case_id, name, inputs, n_grads, ref, p_tol=(2e-5, 3e-4), g_tol=(2e-4, 3e-3)):
+        cases.append({
+            "id": case_id, "name": name, "inputs": list(inputs),
+            "n_grads": n_grads, "ref": ref,
+            "primal_atol": p_tol[0], "primal_rtol": p_tol[1],
+            "grad_atol": g_tol[0], "grad_rtol": g_tol[1],
+        })
+
+    add(0, "rgb_to_luma", [0.2, 0.4, 0.7], 3,
+        lambda x: rgb_to_luma(x))
+    add(1, "perceived_luma", [0.3, 0.5, 0.8], 3,
+        lambda x: perceived_luma(x))
+    add(2, "view_space_depth_meters", [0.35, 0.05, 900.0, 100.0], 4,
+        lambda x: view_depth_meters(x[0], x[1], x[2], x[3]))
+    add(3, "depth_mv_px_threshold", [42.0], 1,
+        lambda x: depth_threshold(x[0]))
+    add(4, "get4k_velocity", [0.004, -0.002], 2,
+        lambda x: get4k_velocity(x[0], x[1]))
+    add(5, "min_divided_by_max", [2.0, 5.0, 0.5], 3,
+        lambda x: min_div_max(x[0], x[1], x[2]))
+    add(6, "auto_exposure_from_lavg", [-1.0], 1,
+        lambda x: auto_exposure_from_lavg(x[0]))
+    add(7, "log_luma_clamped", [0.35], 1,
+        lambda x: log_luma_clamped(x[0]))
+    add(8, "smooth_auto_exposure_log_luma", [1.5, 1.2, 0.016], 3,
+        lambda x: smooth_log_luma(x[0], x[1], x[2]))
+    add(9, "rgb_to_ycocg", [0.2, 0.4, 0.7], 3,
+        lambda x: dot3(SEED3, rgb_to_ycocg(x)))
+    add(10, "ycocg_to_rgb", [0.2, -0.1, 0.3], 3,
+        lambda x: dot3(SEED3, ycocg_to_rgb(x)))
+    add(11, "tonemap", [0.2, 0.5, 0.8], 3,
+        lambda x: dot3(SEED3, tonemap(x)))
+    add(12, "inverse_tonemap", [0.2, 0.5, 0.8], 3,
+        lambda x: dot3(SEED3, inverse_tonemap(x)))
+    add(13, "lanczos2_no_clamp", [0.7], 1,
+        lambda x: lanczos2_noclamp(x[0]))
+    add(14, "lanczos2", [0.7], 1,
+        lambda x: lanczos2(x[0]))
+    add(15, "lanczos2_approx_sq", [1.2], 1,
+        lambda x: lanczos2_approx_sq(x[0]))
+    add(16, "upsample_lanczos_weight", [0.13, -0.27, 1.4], 3,
+        lambda x: upsample_lanczos_weight(x[0], x[1], x[2]))
+    add(17, "clamp_uv", [0.33, 0.47], 2,
+        lambda x: SEED2[0] * clamp_uv(x)[0] + SEED2[1] * clamp_uv(x)[1])
+    add(18, "bilinear_weights", [0.33, 0.47], 2,
+        lambda x: sum(SEED4[i] * bilinear_weights(x)[i] for i in range(4)))
+    add(19, "rectification_box", [0.2, 0.4, 0.6, 0.5, 0.3, 0.7, 1.0, 0.6], 8,
+        lambda x: rect_box_value(x[0:3], x[3:6], x[6], x[7]))
+    add(20, "base_accumulation_weight", [0.6, 0.05, 1.0], 3,
+        lambda x: base_acc_weight(x[0], x[1], x[2]))
+    add(21, "accumulate_color_and_weight", [0.25, 0.35, 0.45, 0.3, 0.5, 0.4, 0.3, 0.6], 8,
+        lambda x: accumulate_color_value(x[0:3], x[3], x[4:7], x[7]))
+    add(22, "lanczos2_resample", [0.2, 0.35, 0.5, 0.65, 0.37], 5,
+        lambda x: lanczos2_resample_x(x[0], x[1], x[2], x[3], x[4]))
+    add(23, "update_accumulation_pure", [0.5, 0.2, 0.3, 0.05, 0.1], 5,
+        lambda x: update_accumulation_pure(x[0], x[1], x[2], x[3], x[4])[0])
+    add(24, "shading_change_sample", [0.3, -0.7], 2,
+        lambda x: abs(x[0] * x[1]))
+    add(25, "shading_change_value", [0.12, 0.34, 0.21, 1.0], 4,
+        lambda x: shading_change_value(x[0], x[1], x[2], x[3]))
+    add(26, "compute_minimum_difference",
+        [0.10, 0.22, 0.41, 0.63, 0.88, 0.12, 0.25, 0.44, 0.59, 0.91], 10,
+        lambda x: compute_min_difference(x[0:5], x[5:10]))
+    add(27, "luma_instability_factor", [0.55, 1.2, 0.2, 0.5, 0.4, 0.3], 6,
+        lambda x: luma_instability_factor((x[2], x[3], x[4], x[5]), x[0], x[1]))
+    add(28, "luma_instability_history_x", [0.55, 1.2, 0.2, 0.5, 0.4, 0.3], 6,
+        lambda x: luma_history_x((x[2], x[3], x[4], x[5]), x[0], x[1]))
+    add(29, "luma_instability_weighted", [0.7, 0.004, 0.002, 0.1, 0.2, 0.3], 6,
+        lambda x: luma_weighted(x[0], x[1], x[2], x[3], x[4], x[5]))
+    add(30, "rcas_luma2", [0.3, 0.5, 0.7], 3,
+        lambda x: rcas_luma2(x))
+    add(31, "rcas_noise_residual", [0.4, 0.5, 0.3, 0.6, 0.2], 5,
+        lambda x: rcas_noise_residual(*x))
+    nf_ref = rcas_noise_factor_ref([0.4, 0.5, 0.3, 0.6, 0.2])
+    add(32, "rcas_noise_factor", [0.4, 0.5, 0.3, 0.6, 0.2], 5, nf_ref)
+    add(33, "rcas_ring_lobe",
+        [0.5, 0.2, 0.4, 0.3, 0.6, 0.1, 0.4, 0.3, 0.5, 0.2, 0.5, 0.3, 0.8, 0.7], 14,
+        lambda x: rcas_ring_lobe_ref(x[0:3], x[3:6], x[6:9], x[9:12], x[12], x[13]))
+    res_inputs = [0.5, 0.2, 0.4, 0.3, 0.6, 0.1, 0.4, 0.4, 0.4, 0.4, 0.3, 0.5, 0.2, 0.5, 0.3, -0.05]
+    add(34, "rcas_resolve", res_inputs, 16, make_rcas_resolve_ref(res_inputs))
+    filt_inputs = [0.5, 0.2, 0.4, 0.3, 0.6, 0.1, 0.4, 0.4, 0.4, 0.4, 0.3, 0.5, 0.2, 0.5, 0.3, 0.8]
+    add(35, "rcas_filter_colors", filt_inputs, 16, make_rcas_filter_ref(filt_inputs))
+    return cases
+
+
+def eval_case(probe: ProbeLib, c: dict) -> dict:
+    x = c["inputs"]
+    ref = c["ref"]
+    primal_s, grads_s = probe.probe(c["id"], x)
+    primal_r = ref(x)
+    p_abs = abs(primal_s - primal_r)
+    p_lim = c["primal_atol"] + c["primal_rtol"] * max(1.0, abs(primal_r))
+    p_ok = p_abs <= p_lim
+
+    rows = []
+    worst_abs = 0.0
+    worst_rel = 0.0
+    grads_ok = True
+    for i in range(c["n_grads"]):
+        h = max(1e-7, abs(x[i]) * 1e-5)
+        xp = list(x); xp[i] += h
+        xm = list(x); xm[i] -= h
+        fd = (ref(xp) - ref(xm)) / (2.0 * h)
+        g_abs = abs(grads_s[i] - fd)
+        g_rel = g_abs / max(1.0, abs(fd))
+        lim = c["grad_atol"] + c["grad_rtol"] * max(1.0, abs(fd))
+        ok = g_abs <= lim
+        grads_ok = grads_ok and ok
+        worst_abs = max(worst_abs, g_abs)
+        worst_rel = max(worst_rel, g_rel)
+        rows.append({
+            "input": i, "h": h, "analytic": grads_s[i], "fd": fd,
+            "absErr": g_abs, "relErr": g_rel, "limit": lim, "ok": ok,
+        })
+    return {
+        "id": c["id"], "name": c["name"], "inputs": x,
+        "primalSlang": primal_s, "primalRef": primal_r,
+        "primalAbsErr": p_abs, "primalLimit": p_lim, "primalOk": p_ok,
+        "maxGradAbsErr": worst_abs, "maxGradRelErr": worst_rel,
+        "gradsOk": grads_ok, "pass": bool(p_ok and grads_ok),
+        "grads": rows,
+    }
+
+
+def compile_probe(slangc: Path, include_dirs: list[Path], suffix: str, log: list[str]):
+    cpp = OUT_DIR / f"upscale_grad_probe{suffix}.cpp"
+    so = OUT_DIR / f"libupscale_grad_probe{suffix}.so"
+    cmd = [str(slangc), str(PROBE_SRC), "-target", "cpp"]
+    for d in include_dirs:
+        cmd += ["-I", str(d)]
+    cmd += ["-o", str(cpp)]
+    p = run(cmd, log)
+    if p.returncode != 0:
+        return None, None, p
+    prebuilt = ROOT / "build" / "_deps" / "slang-prebuilt-src" / "include"
+    cxx = shutil.which("g++") or shutil.which("c++") or shutil.which("clang++")
+    if not cxx:
+        fail("找不到 C++ 编译器（g++/c++/clang++）")
+    cmd2 = [cxx, "-std=c++17", "-O2", "-fPIC", "-shared",
+            "-I", str(prebuilt), str(cpp), "-o", str(so)]
+    p2 = run(cmd2, log)
+    return so, p2, p
+
+
+def main() -> int:
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    log: list[str] = []
+    slangc = find_slangc()
+    flags = read_slang_flags()
+
+    # 1. 反向入口编译门（SPIR-V，本仓 SLANG_FLAGS）
+    cmd = [str(slangc), str(ENTRY_SRC), *flags,
+           "-I", str(KDX_SHADERS), "-I", str(GRAD_DIR), "-o", str(SPV_OUT)]
+    p_spv = run(cmd, log)
+    spv_ok = p_spv.returncode == 0 and SPV_OUT.exists()
+    spv_sha = hashlib.sha256(SPV_OUT.read_bytes()).hexdigest() if spv_ok else ""
+    print(f"反向入口 SPIR-V 编译: {'OK' if spv_ok else 'FAIL'} -> {SPV_OUT} "
+          f"({SPV_OUT.stat().st_size if SPV_OUT.exists() else 0} B, sha={spv_sha[:16]})")
+    if not spv_ok:
+        print((p_spv.stdout or "") + (p_spv.stderr or ""))
+        COMPILE_LOG.write_text("\n".join(log) + "\n")
+        return 1
+
+    # 2. CPU 探针编译 + 梯度对拍
+    so, p_cpp, p_slang_cpp = compile_probe(
+        slangc, [KDX_SHADERS, GRAD_DIR], "", log)
+    if so is None:
+        print((p_cpp.stdout or "") + (p_cpp.stderr or ""))
+        COMPILE_LOG.write_text("\n".join(log) + "\n")
+        return 1
+    probe = ProbeLib(so)
+    cases = build_cases()
+    results = []
+    for c in cases:
+        r = eval_case(probe, c)
+        results.append(r)
+        status = "PASS" if r["pass"] else "FAIL"
+        print(f"{r['id']:>2} {r['name']:<32} {status}  primal_err={r['primalAbsErr']:.3e}"
+              f" (lim {r['primalLimit']:.1e})  max_grad_abs={r['maxGradAbsErr']:.3e}"
+              f" max_grad_rel={r['maxGradRelErr']:.3e}")
+    all_pass = all(r["pass"] for r in results)
+
+    # 3. 反锚①：故意坏梯度必须 FAIL（同 case 0 容差）
+    case0 = next(c for c in cases if c["id"] == 0)
+    bp, bg = probe.bad_grad(case0["inputs"][0], case0["inputs"][1], case0["inputs"][2])
+    ref0 = case0["ref"]
+    fd0 = []
+    for i in range(3):
+        x = case0["inputs"]
+        h = max(1e-7, abs(x[i]) * 1e-5)
+        xp = list(x); xp[i] += h
+        xm = list(x); xm[i] -= h
+        fd0.append((ref0(xp) - ref0(xm)) / (2.0 * h))
+    bad_err = max(abs(bg[i] - fd0[i]) for i in range(3))
+    bad_lim = case0["grad_atol"] + case0["grad_rtol"] * max(1.0, max(abs(v) for v in fd0))
+    bad_grad_detected = bad_err > bad_lim
+    print(f"反锚① 坏梯度(seed×1.5): max_err={bad_err:.3e} > lim={bad_lim:.3e} -> "
+          f"{'DETECTED' if bad_grad_detected else 'MISSED'}")
+
+    # 3b. 反锚②：临时副本篡改 upscale_common 后重编探针，case 0 必须 FAIL
+    mut_dir = OUT_DIR / "mut_src"
+    mut_dir.mkdir(parents=True, exist_ok=True)
+    common_src = (KDX_SHADERS / "upscale_common.slang").read_text()
+    needle = "return dot(linearRgb, kRgbToLumaWeights);"
+    if needle not in common_src:
+        fail("反锚② 找不到 upscaleRgbToLuma 注入点（源码已漂移）")
+    mutated = common_src.replace(needle, "return dot(linearRgb, kRgbToLumaWeights) * 1.01;", 1)
+    (mut_dir / "upscale_common.slang").write_text(mutated)
+    so_mut, p_mut, _ = compile_probe(slangc, [mut_dir, KDX_SHADERS, GRAD_DIR], "_mut", log)
+    mutation_detected = False
+    mut_detail = {}
+    if so_mut is not None:
+        pm = ProbeLib(so_mut)
+        rm = eval_case(pm, case0)
+        mut_detail = {"pass": rm["pass"], "primalAbsErr": rm["primalAbsErr"],
+                      "maxGradAbsErr": rm["maxGradAbsErr"]}
+        mutation_detected = not rm["pass"]
+    else:
+        mut_detail = {"compileOk": False}
+    print(f"反锚② 函数篡改(upscaleRgbToLuma×1.01): "
+          f"{'DETECTED' if mutation_detected else 'MISSED'} {mut_detail}")
+
+    COMPILE_LOG.write_text("\n".join(log) + "\n")
+    report = {
+        "slangFlags": flags,
+        "spirv": {"path": str(SPV_OUT.relative_to(ROOT)), "bytes": SPV_OUT.stat().st_size,
+                  "sha256": spv_sha, "rc": p_spv.returncode},
+        "probeCpp": str(PROBE_CPP.relative_to(ROOT)),
+        "probeSo": str(PROBE_SO.relative_to(ROOT)),
+        "cases": len(results),
+        "allPass": all_pass,
+        "results": results,
+        "anchors": {
+            "positiveAllCasesPass": all_pass,
+            "negativeBadGradDetected": bad_grad_detected,
+            "badGrad": {"maxErr": bad_err, "limit": bad_lim},
+            "negativeMutationDetected": mutation_detected,
+            "mutation": mut_detail,
+        },
+    }
+    REPORT.write_text(json.dumps(report, indent=2, ensure_ascii=False))
+    ok = all_pass and bad_grad_detected and mutation_detected
+    print(f"upscale_grad_check: {'PASS' if ok else 'FAIL'} "
+          f"({len(results)} cases, {sum(1 for r in results if r['pass'])} pass); "
+          f"report = {REPORT}")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

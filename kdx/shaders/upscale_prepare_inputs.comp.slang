@@ -2,9 +2,9 @@
 //
 // 阶段 3 小步 E：把 vendor `PrepareInputs` 当前排列（HDR / 低分辨率速度场 / 无 jitter
 // cancellation / 标准深度 / 非 LUT / fp32）的数学解析移植过来（共享纯函数在
-// `upscale_common.slang`）。本 pass 的连续数学已拆成可加 `[Differentiable]` 的纯函数
-// （落点见函数注释与 `upscale_common.slang` 头注）；本小步只做前向精确，**暂不写**
-// `[Differentiable]` / 反向入口（下一小步统一做）。
+// `upscale_common.slang`）。本 pass 的连续纯函数已标 `[Differentiable]`（视空间深度/
+// 米制换算、重建深度 MV 阈值、4K 速度、RGBToLuma）；非可微点（9 邻域极值选择、阈值
+// 门、原子 min 回写、整数坐标）口径见函数注释与 `upscale_common.slang` 头注。
 //
 // ## 绑定面（= upscale_tables 的 fp32 非 LUT 表 prepare_inputs：srv 3 + uav 5）
 //   0 = g_inputMotionVectors（速度场，rg16_sfloat SRV）

@@ -2,9 +2,9 @@
 //
 // 阶段 3 小步 F：把 vendor `ComputeAutoExposure`（luma_pyramid.h + spd/ffx_spd.h，
 // FFX_HALF=0 / 非 LUT / fp32 解析路径）逐函数移植过来；共享纯数学与常量在
-// `upscale_common.slang`（ClampLoad / 自动曝光闭式 / SPD 归约/quad/barrier）。
-// 连续数学已拆成可加 `[Differentiable]` 的纯函数（落点见函数注释与 common 头注）；
-// 本小步只做前向精确，**暂不写** `[Differentiable]` / 反向入口（下一小步统一做）。
+// `upscale_common.slang`（ClampLoad / 自动曝光闭式与平滑 / SPD 归约/quad/barrier）。
+// 连续纯函数已标 `[Differentiable]`（log luma 夹取、自动曝光平滑/闭式、SPD 均值）；
+// 非可微点（全局原子计数/barrier/quad 归约/整数坐标）口径见函数注释与 common 头注。
 //
 // ## 绑定面（= upscale_tables 的 fp32 非 LUT 表 luma_pyramid：srv 2 + uav 4）
 //   0 = g_currentLuma（currentLuma SRV，luma_1/luma_2 相位槽）
@@ -99,7 +99,7 @@ float4 spdLoadSourceImage(int2 pxPos)
 {
     const int2 samplePos = upscaleClampLoad(pxPos, int2(0, 0), push.renderSize);
     const float luma = loadCurrentLuma(samplePos);
-    const float logLuma = max(kUpscalerEpsilon, log(luma));
+    const float logLuma = upscaleLogLumaClamped(luma);
     const float farthestDepthInMeters = loadFarthestDepth(samplePos);
     float4 outValue = float4(0.0, 0.0, 0.0, 0.0);
     outValue[kLumaLogLuma] = logLuma;
@@ -130,12 +130,8 @@ void spdStore(int2 pix, float4 outValue, uint index)
             float4 frameInfo = g_frameInfo[int2(0, 0)];
             const float sceneAvgLuma = outValue[kLumaLuma];
             const float prevLogLuma = frameInfo[kFrameInfoLogLuma];
-            float logLuma = outValue[kLumaLogLuma];
-            if (prevLogLuma < kResetAutoExposureAverageSmoothing)
-            {
-                logLuma = prevLogLuma + (logLuma - prevLogLuma) * (1.0 - exp(-push.deltaTime));
-                logLuma = max(0.0, logLuma);
-            }
+            const float logLuma = upscaleSmoothAutoExposureLogLuma(
+                outValue[kLumaLogLuma], prevLogLuma, push.deltaTime);
             frameInfo[kFrameInfoExposure] = upscaleAutoExposureFromLavg(logLuma);
             frameInfo[kFrameInfoLogLuma] = logLuma;
             frameInfo[kFrameInfoSceneAverageLuma] = sceneAvgLuma;

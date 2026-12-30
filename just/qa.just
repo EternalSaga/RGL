@@ -121,3 +121,9 @@ fsr-own-oracle:
 fsr-own-oracle-gpu:
     @cmake --build {{ BUILD }} --target fsr_own_oracle imgqa --parallel {{ NPROC }}
     @python tools/fsr_own_gpu_check.py
+
+# 阶段 3 小步 I（可微层 dev-only 验收，离线可跑、不进 gates）：8 pass 连续数学 `bwd_diff`
+# 反向入口编 SPIR-V（SLANG_FLAGS 从 shader_recipes.tsv #COMMON 单源读）+ CPU 解析梯度 vs
+# f64 参考中心差分对拍（tools/fsr_own_grad/）+ 坏梯度/函数篡改反锚。产物 build/fsr_own_grad/。
+upscale-grad-check:
+    @python tools/upscale_grad_check.py

@@ -493,6 +493,33 @@
     默认 smoke 不变。
   · 残留：`luma_instability` 内层 `accumulation > 0.9` 分支仍待 ≥4 帧参考验证；引擎 `KDX_FSR_OWN=1`
     时域全链未单独做截图逐像素对比（只 smoke/VVL/hazard）；可微层/默认接管/fp16 部署后续。
+- **小步 I：可微层（已完成）**：
+  · 8 pass 的连续纯数学按 Slang `[Differentiable]` 标注，拆成 5 个可 import 叶子模块
+    `upscale_math_{shading_change,instability,reactivity,accumulate,rcas}.slang`（入口 `.comp.slang`
+    不可 import）；`upscale_common.slang` 补 `[Differentiable]` 与 `UpscaleRectificationBox :
+    IDifferentiable`；前向表达式逐字保留，**未采用任何 A1→B 光滑代理/降档**。每个 pass 的
+    non-diff 点（原子、整数/位运算、`round/floor/sign`、纹理采样/绑定层、锁/阈值门、RCAS 近似
+    倒数 `no_diff` 等）在头注逐个显式标口径（保留前向表达/视为分段常数或 stop-grad）。
+  · Slang 限制与等价写法：`[Differentiable]` 循环须 `[MaxIters(N)]`；`floor/round/asfloat/asuint`
+    不可导 ⟹ 留在绑定层或 `no_diff`；`int/bool` 不满足 `IDifferentiable` ⟹ 结构体合成
+    Differential 过滤；全局资源/push 读不可导 ⟹ 纯函数改显式标量入参；
+    **Slang 2026.16 bug（实测）**：同模块内函数既作直接 `bwd_diff` 目标又经另一
+    `bwd_diff(outer)` 间接链调用时，间接链导数丢失为 0 ⟹ dev 探针用本地薄包装 + 每 case 独立
+    导出函数规避；后续反向入图接线需再验或立债。
+  · dev-only 反向入口编译门：`just upscale-grad-check` 用本仓 `SLANG_FLAGS` 单源把
+    `tools/fsr_own_grad/upscale_grad_entry.comp.slang`（8 pass 代表函数 `bwd_diff` 链）编译为
+    `build/fsr_own_grad/upscale_grad_entry.comp.spv`（rc=0）；36 个 per-case `__extern_cpp` 探针
+    用 `slangc -target cpp` 编共享库跑解析梯度。
+  · 梯度对拍（f64 参考 + 中心差分，不进前向 A0/A1/B）：**36/36 PASS**（覆盖 8 pass 全部数学族；
+    最大梯度相对误差 `1.148e-5`，primal 最大相对 `3.368e-5`）；反锚 2/2（坏梯度 `seed×1.5` 检出、
+    函数篡改 `RGBToLuma×1.01` 重编检出）。报告 `build/fsr_own_grad/gradient_report.json`。
+  · 前向零退化：`just fsr-own-oracle-gpu` 12 组 PASS、temporal 39/39×3 逐字节、反向锚 14/14；
+    `fsr-own-oracle`/`fsr-oracle`/`fsr-smoke`/6 臂 headless 全 PASS；`gates` 六步全绿（2624 例 /
+    432244 断言两轮一致）。7 枚前向 SPV 因拆函数/参数提升变化但 A0/A1 输出逐位无漂移
+    （`shading_change_pyramid` SPV 逐字节同旧）。
+  · 后续项（不得失踪）：参数梯度接线（现有 5 旋钮/常量走 push 与命名常量；建议新增
+    `UpscaleTrainableParams` 参数缓冲按 pass 参数组布局，纯函数已显式吃标量，反向 `bwd_diff`
+    输出 `dParams` 累加梯度缓冲）· 跨帧 BPTT 窗口 · 反向 pass 入图/屏障/可微能力位。
 
 ### 4.4 阶段 4：TAA 从 FSR 拆出（探索 + 裁决）
 

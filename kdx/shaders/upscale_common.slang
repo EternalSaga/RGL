@@ -47,24 +47,36 @@
 //  · 表达式的**运算顺序**与 vendor 源逐式对齐（父运算/操作数序不改）：A1 逐位对拍的
 //    判据就是同表达式同顺序（`imgqa fsr-oracle` 的 A1 档）。
 //
-// ## 可微落点（下一小步统一加 `[Differentiable]` / 反向入口，本步不提前写）
+// ## 可微标注与 non-diff 口径（阶段 3 小步 I）
 //
-//  · 以下连续函数都是纯函数（无副作用、无绑定），可直接标 `[Differentiable]`：
+//  · 连续纯函数已标 `[Differentiable]`，前向表达式逐位保持不变（不换光滑代理）：
 //    `upscaleRgbToLuma`、`upscaleRgbToPerceivedLuma`、
 //    `upscaleReconstructedDepthMvPxThreshold`、`upscaleGetViewSpaceDepth` /
-//    `upscaleGetViewSpaceDepthInMeters`、`upscaleMinDividedByMax`、
-//    `upscaleAutoExposureFromLavg`、`upscaleSpdReduce4`、
+//    `upscaleGetViewSpaceDepthInMeters`、`upscaleGet4KVelocity`、`upscaleMinDividedByMax`
+//    （2/3 参）、`upscaleAutoExposureFromLavg`、`upscaleLogLumaClamped`、
+//    `upscaleSmoothAutoExposureLogLuma`、`upscaleSpdReduce4`、`upscaleClampUv`、
+//    `upscaleBilinearWeights` / `upscaleBilinearWeightsFromFrac`、
 //    `upscaleRgbToYCoCg` / `upscaleYCoCgToRgb`、`upscaleTonemap` /
 //    `upscaleInverseTonemap`、`upscaleLanczos2NoClamp` / `upscaleLanczos2`、
 //    `upscaleLanczos2ApproxSqNoClamp` / `upscaleLanczos2ApproxSq`、
-//    `upscaleGetUpsampleLanczosWeight`、`upscaleRectificationBoxAddSample` /
-//    `upscaleRectificationBoxComputeVarianceBoxData`。
-//  · 非平滑/离散点（本文件内的落点，只做前向，不加梯度）：`upscaleIsOnScreen` /
-//    `upscaleIsUvInside` / `upscaleClampLoad` / `upscaleSpdRemapForWaveReduction` /
-//    `upscaleRemapForQuad`（符条件谓词与整数坐标）、`upscaleGet4KVelocity` 之后的阈值
-//    比较（原实现是 `>` 折点，可微化时按阶段 3「可微/反向通路」口径决定保留前向或光滑
-//    代理并显式降档）、`upscaleApproximateReciprocalMedium`（位技巧近似倒数，非连续）、
-//    `upscaleSpdReduceQuad` / `upscaleSpdWorkgroupBarrier`（wave 归约/同步，非纯连续）。
+//    `upscaleGetUpsampleLanczosWeight`、`upscaleRectificationBoxAddInitialSample` /
+//    `upscaleRectificationBoxAddSample` / `upscaleRectificationBoxComputeVarianceBoxData`
+//    （`UpscaleRectificationBox : IDifferentiable`）。
+//  · 非可微点处理口径（前向原式保留 ⟹ stop-gradient / 分段常数 / 离散谓词；逐处注释）：
+//    - `upscaleIsOnScreen` / `upscaleIsUvInside` / `upscaleClampLoad` /
+//      `upscaleShadingChangeRenderSize` / `upscaleShadingChangeMaxRenderSize` /
+//      `upscaleComputeHrPosFromLrPos` / `upscaleSpdRemapForWaveReduction` /
+//      `upscaleRemapForQuad`：整数坐标与布尔谓词，调用点不进入可导链（或包 `no_diff`）。
+//    - `upscaleGetBilinearSamplingData`：`floor` 基点/整数 offsets 非可微；权重由
+//      `[Differentiable] upscaleBilinearWeightsFromFrac` 提供（同一公式单源）。
+//    - `upscaleSpdReduceQuad` / `upscaleSpdWorkgroupBarrier`：wave intrinsic / 同步，
+//      无梯度（SPD 归约的均值运算由 `upscaleSpdReduce4` 承载）。
+//    - `upscaleApproximateReciprocalMedium`：位技巧近似倒数，非连续；保留前向，
+//      在可微函数中调用点一律 `no_diff(...)`（stop-gradient，不作光滑代理）。
+//    - `upscaleGet4KVelocity` 的 `length` 0 点、各 `max/min/clamp/saturate` 折点、
+//      `upscaleMinDividedByMax` 零分母分支、`upscaleLanczos2*` 的 `|x|=eps/2` 折点、
+//      自动曝光平滑的 `prevLogLuma < 1e4` 分支：保留前向控制流/原式，Slang 按所走
+//      分支求导（折点处次梯度按内置 `max/min` 定义，不另换光滑代理）。
 
 /// 标量/向量公共常量（vendor ffx_fsr3upscaler_common.h 的 FSR3UPSCALER_FP16_*）。
 static const float kUpscalerFp16Min = 6.10e-05;
@@ -117,6 +129,7 @@ static const float kReconstructedDepthMvDepthScaleMeters = 100.0;
 
 /// vendor `RGBToLuma`：线性 RGB → 线性亮度（Rec.709 权重，表达式与操作数序不变）。
 /// 可微落点：无分支线性式，直接 `[Differentiable]`。
+[Differentiable]
 float upscaleRgbToLuma(float3 linearRgb)
 {
     return dot(linearRgb, kRgbToLumaWeights);
@@ -124,6 +137,7 @@ float upscaleRgbToLuma(float3 linearRgb)
 
 /// vendor `RGBToPerceivedLuma`：线性 RGB → 感知亮度（CIE Lab 式 L* / 100）。
 /// 可微落点：分段点在 `216/24389`；两段都是平滑初等函数（线性 / pow）。
+[Differentiable]
 float upscaleRgbToPerceivedLuma(float3 linearRgb)
 {
     const float luminance = upscaleRgbToLuma(linearRgb);
@@ -137,6 +151,7 @@ float upscaleRgbToPerceivedLuma(float3 linearRgb)
 
 /// vendor `ReconstructedDepthMvPxThreshold`：按最近深度（米）在 [0.25,0.75] 像素间插值。
 /// 可微落点：`lerp(0.25,0.75,saturate(x/100))` 直接 `[Differentiable]`。
+[Differentiable]
 float upscaleReconstructedDepthMvPxThreshold(float nearestDepthInMeters)
 {
     return lerp(kReconstructedDepthMvMinPx, kReconstructedDepthMvMaxPx,
@@ -145,6 +160,7 @@ float upscaleReconstructedDepthMvPxThreshold(float nearestDepthInMeters)
 
 /// vendor `Get4KVelocity`：运动向量换算到 4K 像素速率（长度）。
 /// 可微落点：`length` 在 0 点不可导（前向保留；梯度侧按 0 点处理规则另行标注）。
+[Differentiable]
 float upscaleGet4KVelocity(float2 motionVector)
 {
     return length(motionVector * kMotionVectorTo4KScale);
@@ -159,6 +175,7 @@ bool upscaleIsOnScreen(int2 pos, int2 size)
 
 /// vendor `GetViewSpaceDepth`：设备深度 → 视空间线性深度（standard 深度排列）。
 /// 可微落点：`b / (d - a)` 是平滑有理式（d != a 定义域内）。
+[Differentiable]
 float upscaleGetViewSpaceDepth(float4 deviceToViewDepth, float deviceDepth)
 {
     return deviceToViewDepth.y / (deviceDepth - deviceToViewDepth.x);
@@ -166,6 +183,7 @@ float upscaleGetViewSpaceDepth(float4 deviceToViewDepth, float deviceDepth)
 
 /// vendor `GetViewSpaceDepthInMeters`：视空间深度 × 米/单位换算。
 /// 可微落点：线性缩放。
+[Differentiable]
 float upscaleGetViewSpaceDepthInMeters(float4 deviceToViewDepth, float deviceDepth,
     float viewSpaceToMetersFactor)
 {
@@ -175,6 +193,7 @@ float upscaleGetViewSpaceDepthInMeters(float4 deviceToViewDepth, float deviceDep
 /// vendor `MinDividedByMax(v0, v1, fOnZeroReturnValue)`：max 非零时返回 min/max，否则
 /// 返回调用方给的 `onZero`（prepare_reactivity/luma_instability 的 3 参重载）。
 /// 可微落点：除 `max != 0` 折点外是光滑有理式（折点保留前向）。
+[Differentiable]
 float upscaleMinDividedByMax(float v0, float v1, float onZero)
 {
     const float m = max(v0, v1);
@@ -182,6 +201,7 @@ float upscaleMinDividedByMax(float v0, float v1, float onZero)
 }
 
 /// vendor 2 参 `MinDividedByMax(v0, v1)`：零分母回落 0。
+[Differentiable]
 float upscaleMinDividedByMax(float v0, float v1)
 {
     return upscaleMinDividedByMax(v0, v1, 0.0);
@@ -189,6 +209,7 @@ float upscaleMinDividedByMax(float v0, float v1)
 
 /// vendor `ComputeAutoExposureFromLavg`：对数平均亮度 → 自动曝光系数（表达式序不变）。
 /// 可微落点：exp / log2 / pow(2, x) 都是平滑初等函数（前向原式不改）。
+[Differentiable]
 float upscaleAutoExposureFromLavg(float lavg)
 {
     const float avgLuma = exp(lavg);
@@ -196,6 +217,31 @@ float upscaleAutoExposureFromLavg(float lavg)
     const float maxLuminance = (kAutoExposureLmaxNumerator
         / (kAutoExposureQ * kAutoExposureIsoSpeed)) * pow(2.0, exposureIso100);
     return 1.0 / maxLuminance;
+}
+
+/// vendor luma_pyramid.h `SpdLoadSourceImage` 的 log luma 夹取（`max(EPSILON, log(luma))`）。
+/// 可微落点：`log` 在 luma>0 平滑，`max` 折点保留前向。
+[Differentiable]
+float upscaleLogLumaClamped(float luma)
+{
+    return max(kUpscalerEpsilon, log(luma));
+}
+
+/// vendor luma_pyramid.h `SpdStore` 的自动曝光对数亮度时间平滑：
+/// 上一帧 log luma 未超复位门限时走指数平滑并夹到 0，否则直通当前值。
+/// 可微落点：`prevLogLuma < kResetAutoExposureAverageSmoothing` 分支保留前向控制流，
+/// 分支内为平滑线性/exp/`max` 链（折点按所走分支求导）。
+[Differentiable]
+float upscaleSmoothAutoExposureLogLuma(float currentLogLuma, float prevLogLuma,
+    float deltaTime)
+{
+    float logLuma = currentLogLuma;
+    if (prevLogLuma < kResetAutoExposureAverageSmoothing)
+    {
+        logLuma = prevLogLuma + (logLuma - prevLogLuma) * (1.0 - exp(-deltaTime));
+        logLuma = max(0.0, logLuma);
+    }
+    return logLuma;
 }
 
 /// vendor `ClampLoad`：采样坐标 + 偏移后钳到 `[0, size-1]`（整数离散，非可微）。
@@ -214,7 +260,8 @@ bool upscaleIsUvInside(float2 uv)
 }
 
 /// vendor `ClampUv(fUv, iTextureSize, iResourceSize)`：按采样纹理尺寸半像素钳制后归一到
-/// 实际资源尺寸（离散/半像素折点，保留前向）。
+/// 实际资源尺寸（离散/半像素折点，保留前向；`max/min` 折点按次梯度）。
+[Differentiable]
 float2 upscaleClampUv(float2 uv, int2 textureSize, int2 resourceSize)
 {
     const float2 sampleLocation = uv * float2(textureSize);
@@ -236,6 +283,7 @@ int2 upscaleShadingChangeMaxRenderSize(int2 maxRenderSize)
 }
 
 /// vendor `BilinearSamplingData`（common.h）：四个邻域偏移 + 权重 + floor 基点。
+/// 非可微点：`offsets`/`basePos` 为整数坐标（floor），不参与梯度；权重由下方纯函数给。
 struct UpscaleBilinearSamplingData
 {
     int2 offsets[4];
@@ -243,8 +291,31 @@ struct UpscaleBilinearSamplingData
     int2 basePos;
 };
 
+/// vendor `GetBilinearSamplingData` 的权重多项式（输入为 `frac(uv*size - 0.5)`）。
+/// 可微落点：权重对 `pxFrac` 是双线性多项式；`frac` 在整数点折点保留前向。
+[Differentiable]
+float4 upscaleBilinearWeightsFromFrac(float2 pxFrac)
+{
+    return float4(
+        (1.0 - pxFrac.x) * (1.0 - pxFrac.y),
+        pxFrac.x * (1.0 - pxFrac.y),
+        (1.0 - pxFrac.x) * pxFrac.y,
+        pxFrac.x * pxFrac.y);
+}
+
+/// vendor `GetBilinearSamplingData` 的权重对 `uv` 的复合（`pxSample = uv*size - 0.5`）。
+/// 可微落点：`frac` 连续分段线性；供可微入口/梯度对拍直接吃 `uv`。
+[Differentiable]
+float4 upscaleBilinearWeights(float2 uv, int2 size)
+{
+    const float2 pxSample = (uv * float2(size)) - float2(0.5, 0.5);
+    const float2 pxFrac = frac(pxSample);
+    return upscaleBilinearWeightsFromFrac(pxFrac);
+}
+
 /// vendor `GetBilinearSamplingData(fUv, iSize)`：双线性采样的 4 邻域偏移/权重（表达式序不变）。
-/// 可微落点：权重对 `uv` 是分段线性多项式；`floor`/整数 offsets 是离散点（保留前向）。
+/// 非可微点：`floor`/整数 offsets 保留前向（`no_diff` 在 `[Differentiable]` 函数内标注）；
+/// 权重公式单源 = `upscaleBilinearWeightsFromFrac`。
 UpscaleBilinearSamplingData upscaleGetBilinearSamplingData(float2 uv, int2 size)
 {
     UpscaleBilinearSamplingData data;
@@ -257,10 +328,11 @@ UpscaleBilinearSamplingData upscaleGetBilinearSamplingData(float2 uv, int2 size)
     data.offsets[2] = int2(0, 1);
     data.offsets[3] = int2(1, 1);
 
-    data.weights[0] = (1.0 - pxFrac.x) * (1.0 - pxFrac.y);
-    data.weights[1] = pxFrac.x * (1.0 - pxFrac.y);
-    data.weights[2] = (1.0 - pxFrac.x) * pxFrac.y;
-    data.weights[3] = pxFrac.x * pxFrac.y;
+    const float4 weights = upscaleBilinearWeightsFromFrac(pxFrac);
+    data.weights[0] = weights.x;
+    data.weights[1] = weights.y;
+    data.weights[2] = weights.z;
+    data.weights[3] = weights.w;
     return data;
 }
 
@@ -285,6 +357,7 @@ uint2 upscaleSpdRemapForWaveReduction(uint a)
 
 /// vendor SPD `SpdReduce4`：四采样均值（先加后乘，操作数序不变）。
 /// 可微落点：线性组合直接 `[Differentiable]`。
+[Differentiable]
 float4 upscaleSpdReduce4(float4 v0, float4 v1, float4 v2, float4 v3)
 {
     return (v0 + v1 + v2 + v3) * 0.25;
@@ -331,6 +404,7 @@ static const float kRcasLimit = 0.25 - (1.0 / 16.0);
 
 /// vendor `RGBToYCoCg`（common.h）：线性 RGB → YCoCg（表达式与操作数序不变）。
 /// 可微落点：线性式，直接 `[Differentiable]`。
+[Differentiable]
 float3 upscaleRgbToYCoCg(float3 rgb)
 {
     return float3(
@@ -341,6 +415,7 @@ float3 upscaleRgbToYCoCg(float3 rgb)
 
 /// vendor `YCoCgToRGB`（common.h）：YCoCg → 线性 RGB（表达式与操作数序不变）。
 /// 可微落点：线性式，直接 `[Differentiable]`。
+[Differentiable]
 float3 upscaleYCoCgToRgb(float3 yCoCg)
 {
     return float3(
@@ -351,6 +426,7 @@ float3 upscaleYCoCgToRgb(float3 yCoCg)
 
 /// vendor `Tonemap`（common.h）：HDR 颜色按 `max(max(0,r),max(g,b))+1` 归一。
 /// 可微落点：有理式（`max` 折点保留前向）。
+[Differentiable]
 float3 upscaleTonemap(float3 rgb)
 {
     return rgb / (max(max(0.0, rgb.r), max(rgb.g, rgb.b)) + 1.0);
@@ -358,6 +434,7 @@ float3 upscaleTonemap(float3 rgb)
 
 /// vendor `InverseTonemap`（common.h）：tonemap 逆式（epsilon 下限）。
 /// 可微落点：有理式（`max` 折点保留前向）。
+[Differentiable]
 float3 upscaleInverseTonemap(float3 rgb)
 {
     return rgb / max(kUpscalerTonemapEpsilon, 1.0 - max(rgb.r, max(rgb.g, rgb.b)));
@@ -365,6 +442,7 @@ float3 upscaleInverseTonemap(float3 rgb)
 
 /// vendor `Lanczos2NoClamp`（sample.h；REPROJECT Lanczos2 参考闭式 = sin 版本）。
 /// 可微落点：`sin`/除法连续（`abs < EPSILON` 折点与 `|x|` 0 点保留前向）。
+[Differentiable]
 float upscaleLanczos2NoClamp(float x)
 {
     return abs(x) < kUpscalerEpsilon ? 1.0
@@ -373,6 +451,7 @@ float upscaleLanczos2NoClamp(float x)
 }
 
 /// vendor `Lanczos2`（sample.h）：先把 |x| 夹到 2 再走参考闭式。
+[Differentiable]
 float upscaleLanczos2(float x)
 {
     x = min(abs(x), 2.0);
@@ -381,6 +460,7 @@ float upscaleLanczos2(float x)
 
 /// vendor `Lanczos2ApproxSqNoClamp`（sample.h；FSR1 多项式近似，输入 x2 = x² ≤ 4）。
 /// 可微落点：关于 x2 的多项式，直接 `[Differentiable]`。
+[Differentiable]
 float upscaleLanczos2ApproxSqNoClamp(float x2)
 {
     const float a = (2.0 / 5.0) * x2 - 1.0;
@@ -389,6 +469,7 @@ float upscaleLanczos2ApproxSqNoClamp(float x2)
 }
 
 /// vendor `Lanczos2ApproxSq`（sample.h；UPSAMPLE 近似路径用，x2 先夹到 4）。
+[Differentiable]
 float upscaleLanczos2ApproxSq(float x2)
 {
     x2 = min(x2, 4.0);
@@ -397,6 +478,7 @@ float upscaleLanczos2ApproxSq(float x2)
 
 /// vendor `GetUpsampleLanczosWeight`（upsample.h；LANCZOS_TYPE_APPROXIMATE=2）。
 /// 可微落点：`dot` 与多项式连续（`min(...,4)` 折点保留前向）。
+[Differentiable]
 float upscaleGetUpsampleLanczosWeight(float2 srcSampleOffset, float kernelWeight)
 {
     const float2 srcSampleOffsetBiased = srcSampleOffset * kernelWeight;
@@ -404,7 +486,7 @@ float upscaleGetUpsampleLanczosWeight(float2 srcSampleOffset, float kernelWeight
 }
 
 /// vendor `struct RectificationBox`（common.h）：去振铃盒的加权中心/方差/边界。
-struct UpscaleRectificationBox
+struct UpscaleRectificationBox : IDifferentiable
 {
     float3 boxCenter;
     float3 boxVec;
@@ -414,6 +496,7 @@ struct UpscaleRectificationBox
 };
 
 /// vendor `RectificationBoxAddInitialSample`（首个样本直接建立盒，不做 min/max）。
+[Differentiable]
 UpscaleRectificationBox upscaleRectificationBoxAddInitialSample(UpscaleRectificationBox box,
     float3 colorSample, float sampleWeight)
 {
@@ -428,6 +511,7 @@ UpscaleRectificationBox upscaleRectificationBoxAddInitialSample(UpscaleRectifica
 
 /// vendor `RectificationBoxAddSample`：首样本建立盒，其余累加 min/max/加权中心/方差量。
 /// 可微落点：除 `initialSample` 分支外全是连续加乘/极值（折点保留前向）。
+[Differentiable]
 UpscaleRectificationBox upscaleRectificationBoxAddSample(bool initialSample,
     UpscaleRectificationBox box, float3 colorSample, float sampleWeight)
 {
@@ -444,6 +528,7 @@ UpscaleRectificationBox upscaleRectificationBoxAddSample(bool initialSample,
 
 /// vendor `RectificationBoxComputeVarianceBoxData`：权重归一 → 中心与标准差向量。
 /// 可微落点：除法与 `sqrt(abs(...))` 连续（`abs` 0 点与 `> FP32_MIN` 折点保留前向）。
+[Differentiable]
 UpscaleRectificationBox upscaleRectificationBoxComputeVarianceBoxData(
     UpscaleRectificationBox box)
 {

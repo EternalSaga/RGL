@@ -2,8 +2,9 @@
 //
 // 阶段 3 小步 G：把 vendor `PrepareReactivity`（ffx_fsr3upscaler_prepare_reactivity.h 及其
 // 回调，非 LUT / fp32 解析路径）逐函数移植过来；共享常量/纯函数在 `upscale_common.slang`。
-// 连续数学已拆成可加 `[Differentiable]` 的纯函数（落点见函数注释与 common 头注）；本小步
-// 只做前向精确，**暂不写** `[Differentiable]` / 反向入口（下一小步统一做）。
+// 反应性专属纯数学在可 import 的 `upscale_math_reactivity.slang`（已标 `[Differentiable]`）；
+// `computeDisocclusions` / `computeMotionDivergence` 亦标 `[Differentiable]`，非可微点
+// 口径见各函数注释与 common 头注。
 //
 // ## 绑定面（= upscale_tables 的 fp32 非 LUT 表 prepare_reactivity：srv 9 + uav 3 + sampler 1）
 //   0 = g_reconstructedPrevNearestDepth（r32_uint SRV；uintBitsToFloat 读回）
@@ -68,6 +69,7 @@
 
 import upscale_params;
 import upscale_common;
+import upscale_math_reactivity;
 
 [[vk::push_constant]] UpscalePrepareReactivityPush push;
 
@@ -146,6 +148,9 @@ float sampleTransparencyAndCompositionMask(float2 uv)
 /// 最近深度，累计遮挡并归一。
 /// 可微落点：`saturate(Ksep·halfW·depth/depthDiff)` 与线性权重式连续（阈值/IsOnScreen/
 /// `depthDifference > kUpscalerFp32Min` 折点保留前向）。
+/// 非可微点：`upscaleGet4KVelocity` 阈值门、`floor` 基点（`no_diff`）、`IsOnScreen`/
+/// `ClampLoad` 整数坐标、`loadReconstructedPrevDepth` 纹理读（视为常数）——保留前向。
+[Differentiable]
 float computeDisocclusions(float2 uv, float2 motionVector, float currentDepthViewSpace)
 {
     const float nearestDepthInMeters
@@ -156,19 +161,23 @@ float computeDisocclusions(float2 uv, float2 motionVector, float currentDepthVie
         *= (upscaleGet4KVelocity(motionVector) > reconstructedDepthMvThreshold) ? 1.0 : 0.0;
 
     const float2 reprojectedUv = uv + motionVector;
-    const UpscaleBilinearSamplingData bilinearInfo
-        = upscaleGetBilinearSamplingData(reprojectedUv, push.renderSize);
+    const float2 pxSample
+        = (reprojectedUv * float2(push.renderSize)) - float2(0.5, 0.5);
+    const int2 basePos = int2(no_diff(floor(pxSample)));
+    const float4 weights = upscaleBilinearWeights(reprojectedUv, push.renderSize);
+    const int2 offsets[4] = {int2(0, 0), int2(1, 0), int2(0, 1), int2(1, 1)};
 
     float disocclusion = 0.0;
     float weightSum = 0.0;
     bool potential = true;
+    [MaxIters(4)]
     for (int i = 0; i < 4 && potential; ++i)
     {
-        const int2 offset = bilinearInfo.offsets[i];
-        const int2 samplePos = upscaleClampLoad(bilinearInfo.basePos, offset, push.renderSize);
+        const int2 offset = offsets[i];
+        const int2 samplePos = upscaleClampLoad(basePos, offset, push.renderSize);
         if (upscaleIsOnScreen(samplePos, push.renderSize))
         {
-            const float weight = bilinearInfo.weights[i];
+            const float weight = weights[i];
             if (weight > kReconstructedDepthBilinearWeightThreshold)
             {
                 const float prevNearestDepthViewSpace = upscaleGetViewSpaceDepth(
@@ -182,7 +191,8 @@ float computeDisocclusions(float2 uv, float2 motionVector, float currentDepthVie
                         = max(currentDepthViewSpace, prevNearestDepthViewSpace);
                     const float requiredDepthSeparation
                         = kDisocclusionDepthSeparationKsep * halfViewportWidth * depthThreshold;
-                    disocclusion += saturate(requiredDepthSeparation / depthDifference) * weight;
+                    disocclusion += upscaleDisocclusionSaturate(
+                        requiredDepthSeparation, depthDifference) * weight;
                     weightSum += weight;
                 }
             }
@@ -195,6 +205,8 @@ float computeDisocclusions(float2 uv, float2 motionVector, float currentDepthVie
 
 /// vendor `ComputeMotionDivergence`：重投影点处的 dilation 深度/速度场与当前点做置信度比。
 /// 可微落点：`MinDividedByMax`/`saturate`/乘法链连续（除零与折点保留前向）。
+/// 非可微点：重投影坐标 `int2(...)` 整数化（导数 0）与纹理读视为常数，保留前向。
+[Differentiable]
 float computeMotionDivergence(float2 uv, float2 motionVector, float currentDepthSample)
 {
     const int2 pxReprojectedPos = int2((uv + motionVector) * float2(push.renderSize));
@@ -209,11 +221,8 @@ float computeMotionDivergence(float2 uv, float2 motionVector, float currentDepth
     const float currentDepthInMeters = upscaleGetViewSpaceDepthInMeters(
         push.deviceToViewDepth, currentDepthSample, push.viewSpaceToMetersFactor);
 
-    const float distanceFactor
-        = upscaleMinDividedByMax(nucleusDepthInMeters, currentDepthInMeters);
-    const float velocityFactor
-        = saturate(velocity4K / kMotionDivergenceVelocitySaturation);
-    return (1.0 - saturate(reprojectedVelocity / velocity4K)) * distanceFactor * velocityFactor;
+    return upscaleMotionDivergenceFactor(
+        nucleusDepthInMeters, currentDepthInMeters, reprojectedVelocity, velocity4K);
 }
 
 /// vendor `DilateReactiveMasks`：3×3 邻域反应性掩膜取 max（顺序 = 行优先 y,x）。
@@ -310,17 +319,10 @@ float updateAccumulation(int2 pxPos, float2 uv, float2 motionVector, float disoc
             reprojectedUv, push.previousFrameRenderSize, push.maxRenderSize);
         accumulation = saturate(sampleAccumulation(reprojectedUvHw));
     }
-    const float accumulationAddedPerFrame = push.accumulationAddedPerFrame;
-    accumulation = lerp(accumulation, 0.0, shadingChange);
-
-    const float minDisocclusionAccumulation = push.minDisocclusionAccumulation;
-    accumulation = lerp(accumulation, min(minDisocclusionAccumulation, accumulation), disocclusion);
-
-    accumulation *= (round(accumulation * kAccumulationQuantizeScale) > 1.0) ? 1.0 : 0.0;
-
-    const float accumulatedFramesToStore = saturate(accumulation + accumulationAddedPerFrame);
-    g_accumulationUav[pxPos] = accumulatedFramesToStore;
-    return accumulation;
+    const float2 updated = upscaleUpdateAccumulationPure(accumulation, shadingChange,
+        disocclusion, push.accumulationAddedPerFrame, push.minDisocclusionAccumulation);
+    g_accumulationUav[pxPos] = updated.y;
+    return updated.x;
 }
 
 /// vendor `ComputeShadingChange`：去抖动后 ClampUv 到半分辨率明暗变化图并线性采样缩放。

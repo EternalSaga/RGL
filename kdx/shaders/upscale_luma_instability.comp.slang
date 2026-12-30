@@ -2,9 +2,8 @@
 //
 // 阶段 3 小步 G：把 vendor `LumaInstability` / `ComputeLumaInstabilityFactor`
 // （ffx_fsr3upscaler_luma_instability.h 及其回调，非 LUT / fp32 解析路径）逐函数移植过来；
-// 共享常量/纯函数在 `upscale_common.slang`。连续数学已拆成可加 `[Differentiable]` 的纯函数
-// （落点见函数注释与 common 头注）；本小步只做前向精确，**暂不写** `[Differentiable]` /
-// 反向入口（下一小步统一做）。
+// 共享常量/纯函数在 `upscale_common.slang`；亮度不稳定纯数学在可 import 的
+// `upscale_math_instability.slang`（已标 `[Differentiable]`）。
 //
 // ## 绑定面（= upscale_tables 的 fp32 非 LUT 表 luma_instability：srv 5 + uav 2 + sampler 1）
 //   0 = g_inputExposure（外部曝光输入；1×1，0 回落 1.0）
@@ -60,6 +59,7 @@
 
 import upscale_params;
 import upscale_common;
+import upscale_math_instability;
 
 [[vk::push_constant]] UpscaleLumaInstabilityPush push;
 
@@ -71,13 +71,6 @@ import upscale_common;
 [[vk::binding(5, 0)]] RWTexture2D<float4> g_lumaHistoryUav;
 [[vk::binding(6, 0)]] RWTexture2D<float> g_lumaInstability;
 [[vk::binding(7, 0)]] SamplerState g_linearClampSampler;
-
-/// vendor `struct LumaInstabilityFactorData`。
-struct UpscaleLumaInstabilityData
-{
-    float4 lumaHistory;
-    float lumaInstabilityFactor;
-};
 
 /// vendor `LoadDilatedMotionVector`（texelFetch .xy）。
 float2 loadDilatedMotionVector(int2 pxPos)
@@ -110,44 +103,6 @@ float sampleCurrentLuma(float2 uv)
 float4 sampleLumaHistory(float2 uv)
 {
     return g_lumaHistorySrv.SampleLevel(g_linearClampSampler, uv, 0.0);
-}
-
-/// vendor `ComputeLumaInstabilityFactor`：当前 luma 与 4 帧历史比相似度，同号且最相似
-/// 高于上帧时判为不稳定；随后历史移位、整体除以曝光、并用最老帧非零门控。
-/// 可微落点：相似度/差式是连续有理式（`sign`/`sign==`/`>` 判据与移位/非零门是离散点，
-/// 保留前向；`sign` 在 0 点折点同样保留前向）。
-UpscaleLumaInstabilityData computeLumaInstabilityFactor(UpscaleLumaInstabilityData data,
-    float currentFrameLuma, float exposureValue)
-{
-    float lumaInstability = 0.0;
-    const float diffs0 = currentFrameLuma - data.lumaHistory.x;
-    const float similarity0
-        = upscaleMinDividedByMax(currentFrameLuma, data.lumaHistory.x, 1.0);
-
-    float maxSimilarity = similarity0;
-    if (similarity0 < 1.0)
-    {
-        for (int i = 1; i <= 3; ++i)
-        {
-            const float history = data.lumaHistory[i];
-            const float diffs1 = currentFrameLuma - history;
-            const float similarity1 = upscaleMinDividedByMax(currentFrameLuma, history);
-            if (sign(diffs0) == sign(diffs1))
-                maxSimilarity = max(maxSimilarity, similarity1);
-        }
-        lumaInstability = (maxSimilarity > similarity0) ? 1.0 : 0.0;
-    }
-
-    // 历史移位（N_MINUS_4=w=3 … N_MINUS_1=x=0；逐句顺序同 vendor）
-    data.lumaHistory.w = data.lumaHistory.z;
-    data.lumaHistory.z = data.lumaHistory.y;
-    data.lumaHistory.y = data.lumaHistory.x;
-    data.lumaHistory.x = currentFrameLuma;
-    data.lumaHistory /= exposureValue;
-
-    data.lumaInstabilityFactor
-        = lumaInstability * ((data.lumaHistory.w != 0.0) ? 1.0 : 0.0);
-    return data;
 }
 
 /// vendor `LumaInstability`：重投影出屏判定 → 反应性掩膜（4 通道饱和）→ `accumulation > 0.9`
@@ -191,10 +146,9 @@ void lumaInstabilityKernel(int2 pxPos)
 
             data = computeLumaInstabilityFactor(data, currentFrameLuma, exposureValue);
 
-            const float velocityWeight = 1.0 - saturate(upscaleGet4KVelocity(dilatedMotionVector)
-                / kLumaInstabilityVelocitySaturation);
-            data.lumaInstabilityFactor *= velocityWeight * (1.0 - disocclusion)
-                * (1.0 - reactiveMask) * (1.0 - shadingChange);
+            data.lumaInstabilityFactor = upscaleLumaInstabilityWeightedFactor(
+                data.lumaInstabilityFactor, dilatedMotionVector, disocclusion,
+                reactiveMask, shadingChange);
         }
     }
 

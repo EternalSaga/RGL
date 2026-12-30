@@ -2,9 +2,8 @@
 //
 // 阶段 3 小步 F：把 vendor `ComputeShadingChangePyramid`（shading_change_pyramid.h +
 // spd/ffx_spd.h，FFX_HALF=0 / 非 LUT / fp32 解析路径）逐函数移植过来；共享纯数学与
-// 常量在 `upscale_common.slang`。连续数学已拆成可加 `[Differentiable]` 的纯函数
-// （落点见函数注释与 common 头注）；本小步只做前向精确，**暂不写** `[Differentiable]` /
-// 反向入口（下一小步统一做）。
+// 常量在 `upscale_common.slang`；明暗变化集合/最小比例差等 pass 专属纯数学住在可 import
+// 的 `upscale_math_shading_change.slang`（已标 `[Differentiable]`，前向逐位不变）。
 //
 // ## 绑定面（= upscale_tables 的 fp32 非 LUT 表 shading_change_pyramid：srv 4 + uav 7）
 //   0 = g_currentLuma（currentLuma SRV，相位槽）
@@ -53,6 +52,7 @@
 
 import upscale_params;
 import upscale_common;
+import upscale_math_shading_change;
 
 [[vk::push_constant]] UpscaleShadingChangePyramidPush push;
 
@@ -76,13 +76,7 @@ static const int kShadingMip0Indicator = 2;
 static const int2 kShadingChangeSampleOffsets[5] = {
     int2(+0, +0), int2(-1, +0), int2(+1, +0), int2(+0, -1), int2(+0, +1)};
 
-/// vendor `struct SampleSet`。
-struct UpscaleSampleSet
-{
-    float samples[5];
-};
-
-/// vendor `struct PreviousLumaBilinearSamplesData`。
+/// vendor `struct PreviousLumaBilinearSamplesData`（`UpscaleSampleSet` 在共享数学模块）。
 struct UpscalePreviousLumaSamples
 {
     UpscaleSampleSet set;
@@ -119,59 +113,6 @@ float exposure()
     if (value == 0.0)
         value = 1.0;
     return value;
-}
-
-/// vendor `CompareSwap(i, j)` 宏：保留下标不变量（先 min 后 max，原值互不覆盖）。
-void compareSwapSample(inout float a, inout float b)
-{
-    const float tmp = min(a, b);
-    b = max(a, b);
-    a = tmp;
-}
-
-/// vendor `SortSet`（5 元素排序网络，比较交换序列逐条对齐；离散/折点，保留前向）。
-void sortSet(inout UpscaleSampleSet set)
-{
-    compareSwapSample(set.samples[0], set.samples[3]);
-    compareSwapSample(set.samples[1], set.samples[4]);
-    compareSwapSample(set.samples[0], set.samples[2]);
-    compareSwapSample(set.samples[1], set.samples[3]);
-    compareSwapSample(set.samples[0], set.samples[1]);
-    compareSwapSample(set.samples[2], set.samples[4]);
-    compareSwapSample(set.samples[1], set.samples[2]);
-    compareSwapSample(set.samples[3], set.samples[4]);
-    compareSwapSample(set.samples[2], set.samples[3]);
-}
-
-/// vendor `ComputeMinimumDifference`：排序后双指针求最接近比例差（含 sign/abs 折点与
-/// 逐句 `a`/`b` 更新序，保留前向；`upscaleMinDividedByMax` 为共享纯函数）。
-float computeMinimumDifference(UpscaleSampleSet set0, UpscaleSampleSet set1)
-{
-    float minDiff = kUpscalerFp16Max - 1.0;
-    int a = 0;
-    int b = 0;
-    sortSet(set0);
-    sortSet(set1);
-    const float maxSample = min(set0.samples[4], set1.samples[4]);
-    if (maxSample > kUpscalerFp32Min)
-    {
-        for (int i = 0; i < kShadingChangeSetSize && (minDiff < kUpscalerFp16Max); ++i)
-        {
-            float diff = set0.samples[a] - set1.samples[b];
-            if (abs(diff) > kUpscalerFp16Min)
-            {
-                diff = sign(diff) * (1.0 - upscaleMinDividedByMax(set0.samples[a], set1.samples[b]));
-                minDiff = (abs(diff) < abs(minDiff)) ? diff : minDiff;
-                a += int(set0.samples[a] < set1.samples[b]);
-                b += int(set0.samples[a] >= set1.samples[b]);
-            }
-            else
-            {
-                minDiff = kUpscalerFp16Max;
-            }
-        }
-    }
-    return minDiff * float(minDiff < (kUpscalerFp16Max - 1.0));
 }
 
 /// vendor `GetCurrentLumaBilinearSamples`：抖动后 5 邻域取当前 luma × 曝光，
