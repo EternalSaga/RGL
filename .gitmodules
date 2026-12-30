@@ -1,3 +1,3 @@
 [submodule "third_party/lua_cpp"]
 	path = third_party/lua_cpp
-	url = ssh://git@homegitea.lan:3022/robin/lua_cpp.git
+	url = ../lua_cpp.git
