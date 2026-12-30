@@ -1,3 +1,4 @@
+--!role config engine
 -- transparent_gi 的采集形态（债-181）。
 --
 -- 与 blend_lit 的根本差别：那边要 RPC 读透明段条数，本靶**只吃一张图**（`POST /shot`，

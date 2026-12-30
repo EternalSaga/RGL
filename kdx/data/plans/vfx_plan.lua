@@ -1,3 +1,4 @@
+--!role plan render
 -- vfx_plan.lua —— VFX 粒子的**生产 plan**（P2 图形侧，2026-12-23）。
 --
 -- 由 `LuaPlanProvider` 装载（main:graph 按 `runtime.vfx.enabled` 门），挂到

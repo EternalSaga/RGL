@@ -1,3 +1,4 @@
+--!role config engine
 -- 运行期换场探针的运行配置：headless（无窗离屏）+ 小尺寸 + RT/重特性全关，
 -- 让每次场景重建都只走基础 deferred 路径（换场正确性才是本目录的被测对象）。
 -- 一次性截图仍走 tools/smoke.py --config-base qa/configs/sceneflow（它会再补 RPC 段）。

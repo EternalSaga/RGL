@@ -1,3 +1,4 @@
+--!role experimental script physics
 -- physics_demo.lua —— 刚体物理的**脚本 system**（lua_cpp FFI 的第一个真实消费者）。
 --
 -- ## 谁在什么时候跑

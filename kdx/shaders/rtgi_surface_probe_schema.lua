@@ -1,3 +1,4 @@
+--!role schema shader
 -- rtgi_surface_probe_schema.lua
 -- RTGI 表面探针（阶段 1）：播种 pass 的命中记录契约（rtgi_surface_probe.slang 的
 -- RtgiSurfaceProbeHit）经 C API 反射生成 C++ struct（generated/rtgi_surface_probe_types_generated.cppm），

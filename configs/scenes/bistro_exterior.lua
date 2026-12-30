@@ -1,3 +1,4 @@
+--!role config scene
 -- 场景档：Bistro 外景（出厂默认场景）。
 -- 语义与裁决 → docs/场景档_plan.md。本档只拥有「这一张图里有什么 / 从哪看 / 转不转」：
 -- entities / lights（附加点光） / spin / camera。天空、太阳、曝光、AO 强度仍走资产 sidecar

@@ -1,3 +1,4 @@
+--!role config engine
 -- nm_rig 运行时：headless + RPC 连拍（正文沿用 qa/configs/env_band 同一套，理由见其头注）。
 --
 -- 为什么走 RPC /shotburst：phase-lock 口径要**同一进程内连续 16 帧**（16 个抖动相位），

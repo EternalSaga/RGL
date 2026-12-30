@@ -1,3 +1,4 @@
+--!role config engine
 -- CellMap 编辑器的渲染靶：地面 + 可摆放建筑的对象池（场景内容沿用旧 spike 的 16 枚 box）。
 --
 -- 这一份只提供"池子"：proc_box 的 16 个实例共用一份几何，由 `MeshRef.objectSlot`

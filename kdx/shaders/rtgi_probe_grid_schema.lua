@@ -1,3 +1,4 @@
+--!role schema shader
 -- rtgi_probe_grid_schema.lua
 -- RTGI 批 2 刀 5：世界空间 SH9 辐照度探针网格的两张 buffer 元素契约
 -- （rtgi_probe_grid.slang 的 RtgiProbeGridCell / RtgiProbeGridColor）经 C API 反射生成 C++ struct

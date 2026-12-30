@@ -1,3 +1,4 @@
+--!role config engine
 -- imgqa `ao-gt` 仪器的冻结配置（= qa/configs/readback 的副本）。
 --
 -- 本目录存在的理由：`imgqa ao-gt` 用 RPC `POST /readback` 取同帧 raw 回读（ao /

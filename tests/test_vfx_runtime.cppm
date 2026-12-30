@@ -151,7 +151,8 @@ std::filesystem::path makeFlashProbeFixtureDir() {
 	const std::filesystem::path dir = std::filesystem::temp_directory_path()
 		/ "kdx_test_vfx_runtime_flash_probe";
 	std::filesystem::create_directories(dir);
-	const std::string source = R"(return {
+	const std::string source = R"(--!role descriptor vfx
+return {
     format = 1,
     id = "flash_probe",
     mode = "oneshot",

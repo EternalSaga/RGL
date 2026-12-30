@@ -1,3 +1,4 @@
+--!role schema shader
 -- restir_gi_offsets_schema.lua
 -- ReSTIR GI spatial 的**邻居偏移表**元素契约（restir_gi_offsets.slang 的 RestirNeighborOffset）
 -- 经 C API 反射生成 C++ struct（generated/restir_gi_offsets_types_generated.cppm），

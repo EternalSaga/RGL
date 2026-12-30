@@ -1,3 +1,4 @@
+--!role config engine
 -- 渲染意图图（Phase 6，configs/render_graph.lua）
 -- 声明 attachment/pass 拓扑，C++ 编译为可执行序列（barrier/布局转换自动推导）。
 --

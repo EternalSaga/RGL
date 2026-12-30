@@ -16,6 +16,7 @@ import mesh_cell_map_io;
 import kdxstd;
 import vkerror;
 import lua.data;
+import lua.header;
 import mesh_cell_map;
 
 namespace Knodax {
@@ -310,7 +311,12 @@ std::expected<std::string, Error> toLuaSource(const CellMap& map) {
 	auto withSections = appendEntitySections(std::move(root), map);
 	if (!withSections)
 		return std::unexpected(std::move(withSections).error());
-	auto emitted = lua::data::emit_data_source(DataValue::table(std::move(*withSections)));
+	lua::header::Header header;
+	header.roles = {"doc", "level"};
+	lua::data::EmitOptions options;
+	options.header = header;
+	auto emitted = lua::data::emit_data_source(DataValue::table(std::move(*withSections)),
+		options);
 	if (!emitted)
 		return std::unexpected(writeError(fmt::format("写出失败：{}", emitted.error().message)));
 	return *emitted;

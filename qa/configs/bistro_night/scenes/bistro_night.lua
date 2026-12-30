@@ -1,3 +1,4 @@
+--!role config scene
 -- 场景档：Bistro 室内夜景（交互入口 just playground bistro-night）。
 -- 模型与两盏吊灯沿用旧 qa/configs/bistro_night/scene.lua 的夜景配置。
 return {

@@ -1,3 +1,4 @@
+--!role config engine
 -- 运行形态：headless，帧号钉死（出图走 RPC `/shot`）。
 --
 -- 与 shadow_grain 同形态（headless + 第 8 帧出图）：本靶静态（spin=false），两臂同帧同机位，

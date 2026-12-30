@@ -20,6 +20,8 @@ import entity_script;   // clang 不给 partition impl unit 隐式 import 主接
 import kdxstd;
 import file_io;   // 文件 IO 唯一出口（整读 / 整写）
 import lua.embed;
+import lua_config;
+import lua_roles_generated;
 import scene_context;    // Transform / SceneAnimation / AnimationState
 import mesh_cell_map;    // CellMap / Placement / Portal
 import mesh_play_rules;  // cellWalkable / levelAt / placementAt / cellCenterWorld / canStep …
@@ -419,6 +421,7 @@ struct EntityScriptHost::Impl {
 	/** 新建一台**已注册 FFI** 的 State（每台各注册一次；同一台重复注册会因短名重复而 abort）。 */
 	[[nodiscard]] std::unique_ptr<lua::embed::State> makeState() {
 		auto fresh = std::make_unique<lua::embed::State>(lua::embed::Lib::External);
+		requireLuaRole(*fresh, kLuaRoleScriptEntity);
 		registerFfi(*fresh, context);
 		return fresh;
 	}

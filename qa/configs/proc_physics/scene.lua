@@ -1,3 +1,4 @@
+--!role experimental config engine
 -- 程序化物理场景（闭式程序场景 + 静态烘焙 GI 线；脚本 system 的第一个真实消费者）。
 --
 -- ## 场景构成

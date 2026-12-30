@@ -1,3 +1,4 @@
+--!role config engine
 -- 动作映射（启动期解析；热重载见 main:wiring）。设计稿 docs/输入与相机控制_设计.md §3。
 -- 动作 = 一组绑定；同一动作多绑定取 OR / 绝对值最大。绑定语法大小写不敏感：
 --   key:<名字>          键盘字母/数字/Space/Enter/Escape/Up/Down/Left/Right/F1..F12

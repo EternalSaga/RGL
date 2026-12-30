@@ -1,3 +1,4 @@
+--!role config engine
 -- ssr_rig 机位：**俯角必须精确等于 tools/qa_scenes.py 的 SSR_PITCH_DEG（8°）**。
 --
 -- 闭式倒影凸包（manifest 的 probe.reflectionHullPx）是在"相机 = (0, 1.6, 0)、俯角 8°、

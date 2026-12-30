@@ -50,9 +50,13 @@ namespace {
 /** 临时 Lua 文件（RAII：析构删除；文件名由用例给，互不重名）。 */
 class TempScript {
   public:
-	TempScript(std::string name, std::string_view source)
+	TempScript(std::string name, std::string_view source,
+		std::string_view role = "script entity")
 		: filePath(std::filesystem::temp_directory_path().string() + "/" + std::move(name)) {
-		(void)Knodax::file_io::writeText(filePath, source);
+		std::string text{source};
+		if (!role.empty())
+			text = "--!role " + std::string(role) + "\n" + text;
+		(void)Knodax::file_io::writeText(filePath, text);
 	}
 	~TempScript() { std::filesystem::remove(filePath); }
 	TempScript(const TempScript&) = delete;
@@ -186,6 +190,46 @@ TEST_CASE("entity_script：入口表只认 on_start/on_interact（至少一个�
 		const EntityScriptBinding bindings[] = {{.placementId = 16, .scriptPath = script.path()}};
 		CHECK(f.load(bindings) == 0u);
 		CHECK(hasError(f.host, "foo"));
+	}
+}
+
+TEST_CASE("entity_script：角色头必须匹配 script entity（experimental 放行，错配/缺头拒绝）") {
+	constexpr std::string_view kBody = "return { on_start = function(id) end }\n";
+	{
+		const TempScript script{"kdx_entity_role_exp.lua", kBody, "experimental script entity"};
+		Fixture f;
+		const EntityScriptBinding bindings[] = {{.placementId = 17, .scriptPath = script.path()}};
+		CHECK(f.load(bindings) == 1u);
+		CHECK(f.host.errors().empty());
+	}
+	{
+		const TempScript script{"kdx_entity_role_wrong.lua", kBody, "script play"};
+		Fixture f;
+		const EntityScriptBinding bindings[] = {{.placementId = 18, .scriptPath = script.path()}};
+		CHECK(f.load(bindings) == 0u);
+		CHECK(hasError(f.host, "script play"));
+		CHECK(hasError(f.host, "script entity"));
+	}
+	{
+		const TempScript script{"kdx_entity_role_missing.lua", kBody, ""};
+		Fixture f;
+		const EntityScriptBinding bindings[] = {{.placementId = 19, .scriptPath = script.path()}};
+		CHECK(f.load(bindings) == 0u);
+		CHECK(hasError(f.host, "missing --!role"));
+	}
+}
+
+TEST_CASE("entity_script：Lib::External 下 dofile / loadfile / load 不可用") {
+	for (std::string_view name : {"dofile", "loadfile", "load"}) {
+		const std::string body = "return { on_start = function(id)\n  local f = " + std::string(name)
+			+ "\nend }\n";
+		const std::string file = "kdx_entity_sandbox_" + std::string(name) + ".lua";
+		const TempScript script{file, body};
+		Fixture f;
+		const EntityScriptBinding bindings[] = {{.placementId = 20, .scriptPath = script.path()}};
+		CHECK(f.load(bindings) == 0u);
+		CHECK(hasError(f.host, name));
+		CHECK(hasError(f.host, "not declared"));
 	}
 }
 

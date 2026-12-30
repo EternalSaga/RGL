@@ -31,7 +31,7 @@
 ## 技术要点
 
 - **Mesh shader 管线**（task/mesh）为主路径，全程 **ShaderObject + DescriptorHeap + DynamicState**（不使用旧的描述符集/管线布局模型）
-- MDI（multi-draw indirect）、DGC（device generated commands，三路：NVIDIA execute / RADV 静态 execute / CPU 读回重放）、GPU 剔除（meshlet cull）、级联阴影（含 PCSS / EVSSM / IZB）
+- MDI（multi-draw indirect）、DGC（device generated commands，三路：NVIDIA execute / RADV 静态 execute / CPU 读回重放）、级联阴影（CSM + EVSSM 软阴影；PCSS / IZB / 逐簇 GPU 剔除为可选档，出厂未开、未进基线）
 - 实时光照与动画：硬件光追 ReSTIR 全局光照（ReSTIR GI 生产段）与 ReSTIR 直接光（DI，时域/空域复用、同表面重投影时域累积），自研时域/à-trous 降噪尾；点光阴影双后端——多 SSP 光追软影与点光立方体面 EVSSM（深度图集 → 透视线性距离矩 mip 链 → 共享采样器），支持 `off` / `rt` / `rt_ssp` / `evssm` / `hybrid` 五档与编辑器可覆盖的阈值、SSP、灯预算和逐灯策略；骨骼动画（CPU 采样 → GPU 蒙皮）、previous TLAS 与逐物体/蒙皮运动矢量；离线参考路径追踪器作画质对照；vendor FSR 3.1.4
 - **渲染图**：特性层全量 plan/ops 化（旧装饰器清零），buffer / AS / DI 灯 buffer 入图 + 资源期望账本；Lua 对象 builder 前端 + apigen 生成绑定/词表/契约 stub，水面生产 plan 已用 Lua 编写；运行期图编辑服务（S5）与参数面可用
 - **C++20 modules** 全代码库：内核四层（kdxbase / kdxgfx / kdxscene / kdxframe）+ 游戏领域层（kdxgame）+ 编辑器层（kdxeditor）+ 核心运行时组合根（app）；依赖方向、越层 import 与内核不链 wx/ImGui 可机器验证

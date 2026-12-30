@@ -1,3 +1,4 @@
+--!role schema rpc
 -- kdx/rpc_schema.lua —— 引擎外部调试接口的能力清单（唯一真相源）
 --
 -- 消费方与生成物：`docs/rpc_单源_plan.md` §2/§3。一句话——本文件决定

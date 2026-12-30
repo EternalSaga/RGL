@@ -1,3 +1,4 @@
+--!role config engine
 -- 相机与控制配置（启动时加载，字段均可选，缺省回落默认值）
 return {
     mode = "fps",  -- "trackball"（轨道环绕）或 "fps"（第一人称飞行）

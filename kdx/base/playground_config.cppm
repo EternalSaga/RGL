@@ -35,6 +35,7 @@ import kdxfmt;
 import kdxstd;
 import vkerror;
 import lua_config;
+import lua_roles_generated;
 
 namespace Knodax {
 
@@ -274,7 +275,7 @@ std::expected<PlaygroundConfig, Error> parsePlaygroundConfig(const LuaTable& roo
 
 /** 读取并解析 playground.lua 文件（接口语义见上方声明注释）。 */
 std::expected<PlaygroundConfig, Error> loadPlaygroundConfig(std::string_view path) {
-	auto loaded = loadLuaConfigFile(path);
+	auto loaded = loadLuaConfigFile(path, kLuaRoleConfigEngine);
 	if (!loaded)
 		return bad(fmt::format("playground config ({}): {}", path, loaded.error()));
 	auto parsed = parsePlaygroundConfig(*loaded);

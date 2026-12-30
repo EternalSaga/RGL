@@ -49,7 +49,10 @@ class TempLua {
   public:
 	TempLua(std::string_view tag, std::string_view body)
 	: path_(std::filesystem::temp_directory_path() / ("kdx_cfg_" + std::string(tag) + ".lua")) {
-		(void)Knodax::file_io::writeText(path_, body);
+		std::string text{body};
+		if (!text.starts_with("--!"))
+			text = "--!role config engine\n" + text;
+		(void)Knodax::file_io::writeText(path_, text);
 	}
 	TempLua(const TempLua&) = delete;
 	TempLua& operator=(const TempLua&) = delete;
@@ -4422,8 +4425,9 @@ TEST_CASE("material wiring 刀2：scene.lua 同目录有接线档则覆盖四段
 	const fs::path scenePath = dir / "scene.lua";
 	const fs::path wiringPath = dir / "material_wiring.lua";
 	{
-		(void)Knodax::file_io::writeText(scenePath, "return { spin = false }\n");
-		(void)Knodax::file_io::writeText(wiringPath, R"(
+		(void)Knodax::file_io::writeText(scenePath, "--!role config engine\nreturn { spin = false }\n");
+		(void)Knodax::file_io::writeText(wiringPath, R"(--!role config engine
+
 return {
   fallback = { deferred = "d0", transparent = "t0" },
   specs = {

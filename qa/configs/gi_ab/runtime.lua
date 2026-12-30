@@ -1,3 +1,4 @@
+--!role config engine
 -- imgqa `gi-ab` / `gi-ab-score` 的 **2AFC 盲选仪**冻结配置 = 仓库 `configs/` 的副本。
 --
 -- ## 本目录是什么

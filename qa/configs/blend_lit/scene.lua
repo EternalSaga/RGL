@@ -1,3 +1,4 @@
+--!role config engine
 -- 透明段 lit 变体的常驻像素覆盖靶（债-134 先决；边界全文 → git:docs/透明混合管线_plan.md §4）。
 --
 -- 与同目录 blend_sort 的**根本差别**：那边三层全 unlit ⟹ 着色链塌成可闭式的一条式子；

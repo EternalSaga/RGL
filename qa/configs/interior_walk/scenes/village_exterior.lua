@@ -1,3 +1,4 @@
+--!role experimental config scene
 -- village_exterior 场景档：village_play scene.lua 的 entities 原样搬入（顺序 = asset id，
 -- 改顺序必须同步 scene.lua 的 play.hero_asset / chest_asset）。
 --

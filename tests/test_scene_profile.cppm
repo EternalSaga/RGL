@@ -45,10 +45,12 @@ class TempProfileRoot {
 		return (root_ / "scenes" / (std::string(name) + ".lua")).string();
 	}
 	void writeScene(std::string_view body) const {
-		(void)Knodax::file_io::writeText(scenePath(), body);
+		(void)Knodax::file_io::writeText(scenePath(),
+			std::string("--!role config engine\n") + std::string(body));
 	}
 	void writeProfile(std::string_view name, std::string_view body) const {
-		(void)Knodax::file_io::writeText(profilePath(name), body);
+		(void)Knodax::file_io::writeText(profilePath(name),
+			std::string("--!role config scene\n") + std::string(body));
 	}
 
   private:
@@ -676,10 +678,12 @@ return {
 
 	// A：机位写进 camera.lua（走原有的 readCameraPlacement）
 	{
-		(void)Knodax::file_io::writeText(t.rootPath() / "camera_with_pose.lua", cameraWithPose);
+		(void)Knodax::file_io::writeText(t.rootPath() / "camera_with_pose.lua",
+			std::string("--!role config engine\n") + cameraWithPose);
 	}
 	{
-		(void)Knodax::file_io::writeText(t.rootPath() / "camera_no_pose.lua", cameraNoPose);
+		(void)Knodax::file_io::writeText(t.rootPath() / "camera_no_pose.lua",
+			std::string("--!role config engine\n") + cameraNoPose);
 	}
 	t.writeProfile("pose", poseProfile);
 

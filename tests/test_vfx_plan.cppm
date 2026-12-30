@@ -76,7 +76,7 @@ class TempLua {
 	TempLua(std::string_view tag, std::string_view body)
 		: path_(std::filesystem::temp_directory_path()
 			/ ("kdx_vfx_plan_" + std::string{tag} + ".lua")) {
-		(void)Knodax::file_io::writeText(path_, body);
+		(void)Knodax::file_io::writeText(path_, std::string("--!role config engine\n") + std::string(body));
 	}
 	TempLua(const TempLua&) = delete;
 	TempLua& operator=(const TempLua&) = delete;

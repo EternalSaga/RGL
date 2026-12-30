@@ -38,3 +38,11 @@ lua-graph-api:
 # 重新生成并逐字节比对 + 注解/数据档 lint（进 tools-check = 进 gates）
 lua-graph-api-check:
     @python "{{ WORKSPACE }}/tools/lua_graph_api.py" --check
+
+# 重新生成 Lua 角色表 C++ 生成物（改了 kdx/lua_roles.lua 之后）
+lua-roles:
+    @python "{{ WORKSPACE }}/tools/lua_roles.py"
+
+# 角色表生成物逐字节对账（进 tools-check = 进 gates）
+lua-roles-check:
+    @python "{{ WORKSPACE }}/tools/lua_roles.py" --check

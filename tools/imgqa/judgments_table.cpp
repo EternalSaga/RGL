@@ -51,6 +51,7 @@
 #include <vector>
 
 import lua_config;
+import lua_roles_generated;
 
 namespace Knodax::imgqa {
 
@@ -137,7 +138,7 @@ std::vector<std::string> readGuards(const LuaTable& entry, std::size_t index)
 std::vector<JudgmentInfo> loadJudgments(const std::string& path)
 {
     const std::string source = readWholeFile(path);
-    auto rootResult = parseLuaConfig(source, path);
+    auto rootResult = parseLuaConfig(source, path, kLuaRoleTableQa);
     if (!rootResult)
         throw std::runtime_error("判据数据档解析失败（" + path + "）: " + rootResult.error());
 

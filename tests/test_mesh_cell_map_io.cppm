@@ -45,6 +45,7 @@ import lua_config;
 import vkerror;  // Error / ErrorCode（模块 import 不传递传递依赖的名字）
 import mesh_cell_map;
 import mesh_cell_map_io;
+import lua_roles_generated;
 
 namespace Knodax {
 namespace {
@@ -314,7 +315,8 @@ TEST_CASE("mesh_cell_map_io：反向 — placement 重复 id / 坏 yaw / scale=0
 
 TEST_CASE("mesh_cell_map_io：规范化字节契约（固定键序/缩进/浮点 .0/RLE 合并）") {
 	const std::string text = luaSourceOrFail(smallMap());
-	constexpr const char* kExpected = R"(return {
+	constexpr const char* kExpected = R"(--!role doc level
+return {
     cell_map_version = 3,
     unit_meters = 0.33,
     level_height = 0.33,
@@ -371,6 +373,26 @@ TEST_CASE("mesh_cell_map_io：规范化字节契约（固定键序/缩进/浮点
 }
 )";
 	CHECK(text == kExpected);
+}
+
+TEST_CASE("mesh_cell_map_io：写回保角色头且解析按 doc level 校验（错配/缺头拒绝）") {
+	const CellMap map = smallMap();
+	const std::string text = luaSourceOrFail(map);
+	CHECK(text.starts_with("--!role doc level\n"));
+	auto ok = parseCellMapLua(text, "cell_role_ok", CellMapParseLimits{}, kLuaRoleDocLevel);
+	REQUIRE(ok.has_value());
+
+	const std::string body = text.substr(text.find('\n') + 1);
+	auto wrong = parseCellMapLua("--!role config scene\n" + body, "cell_role_wrong",
+		CellMapParseLimits{}, kLuaRoleDocLevel);
+	REQUIRE_FALSE(wrong.has_value());
+	CHECK(wrong.error().message.find("config scene") != std::string::npos);
+	CHECK(wrong.error().message.find("doc level") != std::string::npos);
+
+	auto missing = parseCellMapLua("return {}\n", "cell_role_missing",
+		CellMapParseLimits{}, kLuaRoleDocLevel);
+	REQUIRE_FALSE(missing.has_value());
+	CHECK(missing.error().message.find("missing --!role") != std::string::npos);
 }
 
 TEST_CASE("mesh_cell_map_io：double 最短往返向量（-0/次正规/极值）且逐位保留") {

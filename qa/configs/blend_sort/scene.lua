@@ -1,3 +1,4 @@
+--!role config engine
 -- 透明排序靶场景（透明混合管线刀3，git:docs/透明混合管线_plan.md §3）。
 --
 -- 三层全 unlit ⟹ 着色链塌成「baseColor → 非预乘 over 混合 → 曝光 → ACES → sRGB」。

@@ -1,3 +1,4 @@
+--!role config engine
 -- 本靶的渲染图：**空表 = 内建 deferred**。
 --
 -- 阴影 depth pass 的 MASK 变体由装配期按材质 alphaMode 烘焙（`kdx/main_assets.cppm` 的

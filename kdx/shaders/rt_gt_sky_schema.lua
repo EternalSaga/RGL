@@ -1,3 +1,4 @@
+--!role schema shader
 -- rt_gt_sky_schema.lua
 -- GT 参考路径追踪刀 6-B：探针天空项的两张 buffer 元素契约（rt_gt_sky.slang 的
 -- RtGtSkySample / RtGtSkyProbe）经 C API 反射生成 C++ struct

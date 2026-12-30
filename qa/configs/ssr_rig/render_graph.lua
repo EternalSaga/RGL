@@ -1,3 +1,4 @@
+--!role config engine
 -- ssr_rig 的渲染图：**空表 = 内建 deferred**。
 --
 -- SSR 是 deferred-only（D1 对等已豁免，`docs/phase15_plan.md` §0.1）——靶没有 G-buffer

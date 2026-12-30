@@ -87,6 +87,9 @@ from rules_layers import (IMPORT_CLOSURE_LAST_COUNTS, audio_closure_checks,
                           write_import_closure_baseline)
 from rules_reflection import reflection_contract_checks, scan_readout
 from rules_rpc import rpc_schema_checks, rpc_schema_readout
+from rules_lua import (lua_closure_checks, lua_closure_readout, lua_readout,
+                       lua_role_checks, lua_role_scope_checks,
+                       write_lua_closure_baseline)
 from rules_text import (agents_doc_index_checks, agents_index_status_checks,
                         app_no_imgui_checks, app_no_imgui_readout,
                         coordinate_subtraction_checks, coordinate_subtraction_readout,
@@ -398,6 +401,9 @@ def parse_args() -> argparse.Namespace:
                     help="用当前逐文件 import 闭包大小重写 import_closure_baseline.json"
                          "（§24 存量棘轮收账；只准在真的清掉一批后使用，"
                          "上升时不要用它，那是拆接口/按需 import 分片的活儿）")
+    ap.add_argument("--update-lua-closure-baseline", action="store_true",
+                    help="用当前 Lua 资产/脚本引用闭合与债-161 投影的存量重写 "
+                         "lua_closure_baseline.json（只准在真的清掉一批后使用，上升时不要用它）")
     return ap.parse_args()
 
 
@@ -723,6 +729,20 @@ def main() -> None:
         text_warnings.extend(coverage_checks())
         # RPC 能力单源对账（债-125 换血）：schema ↔ .cppm ↔ .json 三方逐条 + 手写路由字面量。
         text_warnings.extend(rpc_schema_checks())
+        # Lua 角色头/路径归属/import/纯数据档越权（docs/Lua角色与资产路径治理_规范.md）。
+        text_warnings.extend(lua_role_checks())
+        # 资产/脚本引用闭合 + 债-161 纯棘轮投影（M4）：先跑一遍拿实际存量，再按需收账。
+        if args.update_lua_closure_baseline:
+            lua_closure_checks()
+            if not lua_closure_readout():
+                print("[style-check-ERROR] Lua 资产闭合基线**未重写**：本次扫描面未运行"
+                      "（覆盖面读数为空）——先修规则，别把「没数」写进基线", file=sys.stderr)
+                sys.exit(2)
+            path = write_lua_closure_baseline()
+            print(f"[style-check] Lua 资产闭合基线已重写: "
+                  f"{lua_closure_readout()} → {path}")
+        text_warnings.extend(lua_closure_checks())
+        text_warnings.extend(lua_role_scope_checks())
         # 渲染图 Lua 词表对账（债-122 另一半）：枚举加了档、词表没挂号 = 配置面写不出来。
         text_warnings.extend(rg_enum_vocab_checks())
         # 图事实谓词「无问者即红」（债-129 S1a）：查询面建了没人用 = isSchedulable 第二。
@@ -893,6 +913,12 @@ def main() -> None:
         rpc_readout = rpc_schema_readout()
         print("[style-check] RPC 能力单源对账: "
               + (rpc_readout if rpc_readout else "**本次未执行**（规则没跑到）"))
+        lua_read = lua_readout()
+        print("[style-check] Lua 角色与路径归属: "
+              + (lua_read if lua_read else "**本次未执行**（规则没跑到）"))
+        lua_closure_read = lua_closure_readout()
+        print("[style-check] Lua 资产闭合与债-161 投影: "
+              + (lua_closure_read if lua_closure_read else "**本次未执行**（规则没跑到）"))
         # 渲染图词表对账的读数（债-122）：五张表逐张「覆盖/总数」，没数与数出全过必须区分。
         vocab_readout = rg_enum_vocab_readout()
         print("[style-check] 渲染图词表对账: "

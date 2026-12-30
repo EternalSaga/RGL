@@ -1,3 +1,4 @@
+--!role meta stub
 -- 由 tools/ffi/apigen.py 生成；**不要手改**。
 -- 来源：../../tools/lua_graph_plan_api.hpp
 -- 重新生成：python3 tools/ffi/apigen.py bind --header ../../tools/lua_graph_plan_api.hpp --stub-out <file>

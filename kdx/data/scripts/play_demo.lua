@@ -1,3 +1,4 @@
+--!role experimental script play
 -- play_demo.lua —— 村庄试玩的**控制器**（游戏逻辑全部在这里；C++ 侧只有查询与写状态的原语）。
 --
 -- ## 谁在什么时候跑

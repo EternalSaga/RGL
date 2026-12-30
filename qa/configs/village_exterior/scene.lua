@@ -1,3 +1,4 @@
+--!role experimental config engine
 -- 村庄外景场景（qa/configs/village_exterior）：scene profile 给 entities/cell_map。
 return {
     scene_profile = "village_exterior",

@@ -1,3 +1,4 @@
+--!role config engine
 -- transparent_gi 场景（债-181）：透明段「吃 GI」的常驻颜色判据靶。
 --
 -- 几何事实全部来自 `tools/qa_scenes.py` 的 `scene_transparent_gi()`；本文件只给运行期

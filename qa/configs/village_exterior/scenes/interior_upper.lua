@@ -1,3 +1,4 @@
+--!role experimental config scene
 -- interior_upper 场景档（tools/gen_interior_configs.py 生成，勿手改）
 -- 严格键集：entities / lights / spin / camera / cutaway / cell_map / play。
 -- asset id = entities 的文件首次出现序；play.hero_asset 引用它。

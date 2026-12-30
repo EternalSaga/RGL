@@ -1,3 +1,4 @@
+--!role config engine
 -- shadow_cutout 机位（MASK 阴影镂空靶）：**必须与 tools/qa_scenes.py 的 CUTOUT_CAM 逐字相同**。
 --
 -- 两张卡片与它们的地面落区全部在画内、屏幕四边形两两不交（生成器 assert ③/④ 在构建期

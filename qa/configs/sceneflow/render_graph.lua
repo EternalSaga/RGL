@@ -1,3 +1,4 @@
+--!role config engine
 -- 程序化场景（qa/configs/proc_scene）的渲染图：**空表 = 内建 deferred**。
 --
 -- 选内建 deferred 而不是自定义图，两条理由：

@@ -1,3 +1,4 @@
+--!role schema shader
 -- meshlet_cull_schema.lua
 -- 逐簇剔除契约（★1-a2-i）：meshlet_cull.slang 的 MeshletCullItem + cullPush 经 C API 反射
 -- 生成 C++ struct（generated/meshlet_cull_types_generated.cppm），C++ 侧 import 生成物。

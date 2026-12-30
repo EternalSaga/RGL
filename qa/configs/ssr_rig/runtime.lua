@@ -1,3 +1,4 @@
+--!role config engine
 -- ssr_rig 靶运行时：headless 出图 + **抗锯齿锁 off**。
 --
 -- `aa = "off"` 是判据前提：FSR/TAA 会改写 tonemap 的色输入来源（`main_scene` 的色输入

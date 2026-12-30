@@ -1,3 +1,4 @@
+--!role config engine
 -- VFX 验收场景的诊断门：**全部关**（跑交付渲染路径；VVL 保持开）。
 --
 -- 键集合与 qa/configs/water_proc 逐字相同。`rpc = false` 只是仓库里这份的默认：

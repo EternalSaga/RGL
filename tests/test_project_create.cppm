@@ -62,7 +62,10 @@ class TempWorkspace {
 		const std::filesystem::path path = root_ / std::string(relative);
 		std::error_code ec;
 		std::filesystem::create_directories(path.parent_path(), ec);
-		REQUIRE(Knodax::file_io::writeText(path, body));
+		std::string text{body};
+		if (relative.ends_with(".lua"))
+			text = "--!role sidecar terrain\n" + text;
+		REQUIRE(Knodax::file_io::writeText(path, text));
 	}
 
 	bool exists(std::string_view relative) const {
@@ -137,6 +140,24 @@ TEST_CASE("project_create：从地形 sidecar + glb 生成项目骨架并通过�
 		std::error_code ec;
 		CHECK_MESSAGE(std::filesystem::is_regular_file(std::filesystem::path{projectDir} / file, ec),
 			"缺生成文件 " << file);
+	}
+	struct GeneratedRole {
+		const char* file;
+		const char* role;
+	};
+	for (const GeneratedRole& g : {
+			 GeneratedRole{"project.lua", "config project"},
+			 GeneratedRole{"scene.lua", "config engine"},
+			 GeneratedRole{"scenes/main.lua", "config scene"},
+			 GeneratedRole{"data/cell_map.lua", "doc level"},
+			 GeneratedRole{"subsystems.lua", "config engine"},
+			 GeneratedRole{"runtime.lua", "config engine"},
+		 }) {
+		auto text = Knodax::file_io::readText(
+			(std::filesystem::path{projectDir} / g.file).string());
+		REQUIRE_MESSAGE(text.has_value(), "读不到生成文件 " << g.file);
+		const std::string want = std::string("--!role ") + g.role + "\n";
+		CHECK_MESSAGE(text->starts_with(want), g.file << " 角色头不对：" << text->substr(0, 48));
 	}
 
 	// 项目层唯一口径打开：显式清单 + 唯一场景 main。

@@ -53,7 +53,9 @@ module;
 export module test_lua_config;
 
 import kdxstd;
+import file_io;
 import lua_config;
+import lua_roles_generated;
 
 namespace Knodax {
 namespace {
@@ -310,6 +312,40 @@ TEST_CASE("parseLuaConfigWithLimits：源码字节 / 指令预算 / 内存上限
 		LuaParseLimits{.maxMemoryBytes = 4096});
 	REQUIRE(!memory.has_value());
 	CHECK(memory.error().find("内存上限") != std::string::npos);
+}
+
+TEST_CASE("parseLuaConfig / loadLuaConfigFile：期望角色按基础元组校验，experimental 前缀放行") {
+	// 基础元组命中才是真实消费；experimental 只是正交可见性前缀，不应改变宿主匹配。
+	auto ok = parseLuaConfig("--!role config engine\nreturn { a = 1 }",
+		"role_ok", kLuaRoleConfigEngine);
+	REQUIRE(ok.has_value());
+	CHECK(ok->operator[]("a").asInt().value_or(-1) == 1);
+
+	auto exp = parseLuaConfig("--!role experimental config engine\nreturn { a = 2 }",
+		"role_exp", kLuaRoleConfigEngine);
+	REQUIRE(exp.has_value());
+	CHECK(exp->operator[]("a").asInt().value_or(-1) == 2);
+
+	// 错配角色：点出实际角色与期望角色，且正文一行不执行（拒绝在解析 AST 前）。
+	auto wrong = parseLuaConfig("--!role script play\nreturn { a = 3 }",
+		"role_wrong", kLuaRoleConfigEngine);
+	REQUIRE_FALSE(wrong.has_value());
+	CHECK(wrong.error().find("script play") != std::string::npos);
+	CHECK(wrong.error().find("config engine") != std::string::npos);
+
+	// 缺角色头：生产文件入口必须拒绝，不把旧无头内联文本当合规配置。
+	auto missing = parseLuaConfig("return { a = 4 }", "role_missing", kLuaRoleConfigEngine);
+	REQUIRE_FALSE(missing.has_value());
+	CHECK(missing.error().find("missing --!role") != std::string::npos);
+
+	// 文件入口走同一条校验（生产加载器消费的是这个重载）。
+	const std::string path = (std::filesystem::temp_directory_path()
+		/ "kdx_lua_config_role_file.lua").string();
+	REQUIRE(Knodax::file_io::writeText(path, "--!role experimental config engine\nreturn { b = 5 }\n"));
+	auto fileOk = loadLuaConfigFile(path, kLuaRoleConfigEngine);
+	REQUIRE(fileOk.has_value());
+	CHECK(fileOk->operator[]("b").asInt().value_or(-1) == 5);
+	std::filesystem::remove(path);
 }
 
 }  // namespace Knodax

@@ -34,7 +34,7 @@ double secondsSince(Clock::time_point start)
 /// 换到 lua_cpp 时实测）。`countTableKeyHits` 与覆写器同一套表跨度/注释口径。
 uint32_t countRtgiKey(const fs::path& runtimeLua, const char* key)
 {
-    const LuaValue root = parseLuaFile(runtimeLua.string());
+    const LuaValue root = parseLuaFile(runtimeLua.string(), LuaDataRole::ConfigEngine);
     const LuaValue* rtgi = root.find("rtgi");
     if (rtgi == nullptr || rtgi->kind != LuaValue::Kind::Table)
         throw std::runtime_error("gi-ab: 副本 runtime.lua 里没有 `rtgi` 表——注入的锚点"

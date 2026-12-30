@@ -1,3 +1,4 @@
+--!role config engine
 -- 诊断门：只留 headless 出图所需，其余全关（每一项都对应显示链上多出来的一环，
 -- 少关一项，闭式解就少一个已知量）。imgui/picking 开着会往像素上叠东西。
 return {

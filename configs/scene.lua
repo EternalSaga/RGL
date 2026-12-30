@@ -1,3 +1,4 @@
+--!role config engine
 -- 场景配置（启动时加载，字段均可选，缺省回落默认值）
 -- model 是旧兼容字段：entities 缺段时合成 [model]；地面/盒子请用场景档里的 proc_* 预设
 -- pipelines 每条: name（管线表条目名）+ mesh/frag 的 SPV 相对路径（相对 build/kdx/）

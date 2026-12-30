@@ -737,6 +737,7 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/restir_gi_offsets_types_generated.cppm"  # ReSTIR GI spatial 的邻居偏移表元素契约 RestirNeighborOffset（8B = 2×float 归一化圆盘坐标）。同上一条的形态：R4 闸门要求 StructuredBuffer 元素类型在反射契约集合内 ⟹ 进 schema。CPU 侧（`rtgi_restir_offsets.cppm::makeRestirNeighborOffsets` 生成 8192 项 + 按 sizeof 算 buffer 尺寸）与 GPU 侧（`restir_spatial.comp.slang` 的 binding 13）共用一份布局（契约原文 → shaders/restir_gi_offsets.slang）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/param_semantics_generated.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/rpc_schema_generated.cppm"  # RPC 路由表（rpc_schema.lua 的生成物；纯查表零设备 ⟹ kdxbase）
+    "${CMAKE_CURRENT_SOURCE_DIR}/generated/lua_roles_generated.cppm"  # Lua 角色表（lua_roles.lua 的生成物；运行期宿主消费；纯查表零设备 ⟹ kdxbase）
 )
 
 set(KDX_GFX_MODULE_SOURCES

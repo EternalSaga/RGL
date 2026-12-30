@@ -1,3 +1,4 @@
+--!role config engine
 -- MASK 阴影 alpha 镂空靶（imgqa shadow-cutout 的冻结输入）。
 --
 -- 两张卡片由 `tools/qa_scenes.py` 的同一个 scene_shadow_cutout() 生成，**只差材质上的

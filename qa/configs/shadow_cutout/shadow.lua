@@ -1,3 +1,4 @@
+--!role config engine
 -- 阴影门：本靶的**被测对象**。冻结值只是副本的起点；imgqa 在两臂的副本里覆写成
 -- mode = "csm"（on）与 mode = "none"（off），仓库里的本文件一个键都不碰。
 --

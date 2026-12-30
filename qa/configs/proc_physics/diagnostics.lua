@@ -1,3 +1,4 @@
+--!role experimental config engine
 -- 物理演示（qa/configs/proc_physics）的诊断门：**渲染门全关**，跑的就是交付渲染路径；
 -- 唯一例外 = `config_reload`（脚本开发场：改 physics_demo.lua 下一帧生效）。
 --

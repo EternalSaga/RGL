@@ -1,3 +1,4 @@
+--!role config engine
 -- VFX 验收场景（qa/configs/vfx_demo）：暗背景 + 地面 + 两枚参考物。
 --
 -- 目的 = 让加色粒子（火球 / 冰锥）在截图里可读、位置和尺度有参照：

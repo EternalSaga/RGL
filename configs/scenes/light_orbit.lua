@@ -1,3 +1,4 @@
+--!role experimental config scene
 -- 场景档：绕圈点光（docs/在飞帧_plan.md §3.2 的 confidence 实验激励源）。
 -- 这是实验用的激励场景，不是交付场景：一盏点光按帧号在 Y 轴-centric 圆上移动，
 -- 帧号驱动 ⟹ 同一帧号同一位置，可用 --start-frame 钉帧号做逐张可复现的截图。

@@ -44,7 +44,8 @@ import shadow_config;   // loadShadowConfig + setShadowConfig（批 N6b 回灌�
 import sim_config;      // SimTuning / parseSimTuning（确定性 T1a 时间参数）
 import audio_config;    // 按 subsystems.lua 声明装载的 audio.lua 解析
 import subsystem_manifest;  // 受支持子系统清单 + subsystems.lua 子集校验（声明才挂载）
-import lua_config;      // loadLuaConfigFile（sim.lua / audio.lua / subsystems.lua 的文件读取点）
+import lua_config;
+import lua_roles_generated;      // loadLuaConfigFile（sim.lua / audio.lua / subsystems.lua 的文件读取点）
 import kdxlogger;
 
 namespace Knodax {
@@ -81,7 +82,7 @@ std::optional<T> loadConfigChecked(std::expected<T, Error> result) {
 
 /** sim.lua 的文件读取 + 严格解析（唯一装载点；缺文件/非法键都是启动失败，无 C++ 兜底）。 */
 std::expected<SimTuning, Error> loadSimConfig(std::string_view path) {
-	auto loaded = loadLuaConfigFile(path);
+	auto loaded = loadLuaConfigFile(path, kLuaRoleConfigEngine);
 	if (!loaded)
 		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 			fmt::format("sim config ({}): {}", path, loaded.error())});
@@ -100,7 +101,7 @@ void logStartupError(std::string_view message) {
  * @return 选中的子系统；失败 = ConfigLoadFailed（消息带路径与条目/键归因）
  */
 std::expected<SubsystemSelection, Error> loadSubsystemSelection(std::string_view path) {
-	auto loaded = loadLuaConfigFile(path);
+	auto loaded = loadLuaConfigFile(path, kLuaRoleConfigEngine);
 	if (!loaded)
 		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 			fmt::format("subsystems config ({}): {}", path, loaded.error())});
@@ -281,7 +282,7 @@ std::optional<SceneConfig> loadStartupSceneConfig(
  * 声明了 audio 但文件缺失/读失败/解析失败都是启动失败，点名路径）。
  */
 std::expected<AudioConfig, Error> loadDeclaredAudioConfig(std::string_view path) {
-	auto loaded = loadLuaConfigFile(path);
+	auto loaded = loadLuaConfigFile(path, kLuaRoleConfigEngine);
 	if (!loaded)
 		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 			fmt::format("audio config ({}): {}", path, loaded.error())});

@@ -1,3 +1,4 @@
+--!role config scene
 -- 目标场景 B：地面 + 三枚球排开 + 一枚盒子，机位更近。
 -- 探针用出生机位覆盖本档 camera（证明 spawn 一路），所以这里写一份「不加 spawn 时该长什么样」。
 return {

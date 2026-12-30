@@ -1,3 +1,4 @@
+--!role config engine
 -- 村庄场景（qa/configs/village/ 草稿）：地形静态实体 + 9 种可摆放资产的启动期固定池。
 --
 -- asset id = 首次出现序（上传去重按 file）：

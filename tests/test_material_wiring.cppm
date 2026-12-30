@@ -35,7 +35,7 @@ namespace fs = std::filesystem;
 std::string writeTemp(const std::string& name, const std::string& src)
 {
 	fs::path p = fs::temp_directory_path() / name;
-	(void)Knodax::file_io::writeText(p, src);
+	(void)Knodax::file_io::writeText(p, std::string("--!role config engine\n") + src);
 	return p.string();
 }
 

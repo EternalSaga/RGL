@@ -1,3 +1,4 @@
+--!role plan render
 -- water_plan.lua —— 水面 v0 的**生产 plan**（W2b，2026-12-10）。
 --
 -- 由 `LuaPlanProvider` 装载，挂到 `RgGraphAssemblyContext::planProvider`；`featurePlanFunction`

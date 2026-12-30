@@ -1,3 +1,4 @@
+--!role config engine
 -- imgqa `gi-gt` 的 **bistro 逐像素直接 GT** 冻结配置 = 仓库 `configs/` 的副本。
 --
 -- 与仓库 `configs/` 的差异只有五个键（`imgqa gi-gt` 的语义自检会逐条钉住）：

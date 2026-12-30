@@ -1,3 +1,4 @@
+--!role config engine
 -- 本次启动要加载的子系统清单（受支持子系统完整清单住在 kdx/base/subsystem_manifest.cppm）。
 -- 格式 = 数组表，每项 { name = "<子系统名>", config = "<相对配置目录的配置路径>" }；
 -- 空表 = 零挂载，未声明的子系统即使配置目录里有对应文件也不会挂载。

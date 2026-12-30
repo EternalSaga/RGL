@@ -1,3 +1,4 @@
+--!role config engine
 -- 变体 1「带边」诊断门：只留 RPC 连拍，其余全关。
 --
 -- ⚠ 阴影键已迁出（批 N6b，docs/shadow_routes_plan.md §2）：shadow_pass / shadow_pcss /

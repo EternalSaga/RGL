@@ -1,3 +1,4 @@
+--!role experimental sidecar terrain
 -- 村庄地形的逻辑 sidecar（mesh 管视觉、本文件管逻辑；研究文档 §5 契约）。
 -- RLE 与 links 形态同 cell_map wire format；links 必填（缺失 = 导入失败）。
 -- mesh_hash = models/village_terrain.glb 全文件 SHA1；换 mesh 必须重导。

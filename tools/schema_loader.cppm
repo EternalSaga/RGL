@@ -9,6 +9,7 @@ import kdxfmt;
 
 import kdxstd;
 import lua.embed;
+import lua_roles_generated;
 
 namespace Knodax {
 
@@ -311,6 +312,14 @@ export nlohmann::json loadLuaToJson(const std::filesystem::path& luaPath) {
 	const std::string source = readLuaSource(luaPath);
 	const std::string path = luaPath.string();
 	lua::embed::State state{lua::embed::Lib::None};
+	state.set_header_policy([](std::string_view,
+		const lua::header::Header& hdr) -> std::optional<std::string> {
+		const auto role = parseLuaRoleTokens(hdr.roles);
+		if (role && role->form == LuaRoleForm::schema
+			&& (role->domain == LuaRoleDomain::shader || role->domain == LuaRoleDomain::rpc))
+			return std::nullopt;
+		return "render --lua expects --!role schema shader or schema rpc";
+	});
 	auto result = state.run_values(source, path);
 	if (!result.outcome.ok)
 		throw std::runtime_error(fmt::format("Failed to load Lua: {}: {}", path,
@@ -330,6 +339,10 @@ export Schema loadSchema(const std::filesystem::path& luaPath) {
 	const std::string source = readLuaSource(luaPath);
 	const std::string path = luaPath.string();
 	lua::embed::State state{lua::embed::Lib::None};
+	state.set_header_policy([](std::string_view,
+		const lua::header::Header& hdr) -> std::optional<std::string> {
+		return luaRoleMismatchReason(kLuaRoleSchemaShader, hdr.roles);
+	});
 	auto result = state.run_values(source, path);
 	if (!result.outcome.ok)
 		throw std::runtime_error(fmt::format("Failed to load schema: {}: {}", path,

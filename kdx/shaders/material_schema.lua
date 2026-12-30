@@ -1,3 +1,4 @@
+--!role schema shader
 -- material_schema.lua
 -- Contract definition for material.slang（Phase 4：统一 push constant DrawArgs；
 -- Phase 7b+ 最终形态：DrawArgs 仅 objectIndex（4B），其余字段全进 scene data per-object 表）

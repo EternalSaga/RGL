@@ -1,3 +1,4 @@
+--!role experimental config scene
 -- 场景档：**跳变**点光（docs/在飞帧_plan.md §3.2 的 confidence 实验激励源，第二代）。
 -- 与 `light_orbit` 的区别：灯不匀速转，而是在第 120 个帧号钟单位时**瞬移** 90°。
 -- 为什么换激励：匀速绕圈时历史里永远存着位置相近的样本，时域复用误差很小

@@ -1,3 +1,4 @@
+--!role experimental script play
 -- play_village_exterior.lua —— 村庄外景通用试玩控制器（走格/Portal/实体脚本交互；宝箱可选）。
 --
 -- 与 play_demo.lua 同一套移动与输入模型，但：出生格由本场景常量给出；宝箱可选

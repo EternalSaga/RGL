@@ -1,3 +1,4 @@
+--!role config engine
 -- 程序化场景机位（RTGI 批 2）：一眼看全「两面正交的墙 + 地面 + 三盒 + 三球」。
 --
 -- 初始朝向由 position → target **反推**（yaw/pitch，见 camera_config_impl 的

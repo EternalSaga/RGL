@@ -1,3 +1,4 @@
+--!role table qa
 -- 判据契约表（imgqa 的唯一来源）。
 -- 装载器：tools/imgqa/judgments_table.cpp（lua_cpp，经 lua_config 的 LuaTable）。
 -- 字段：name / family / why / guards；外层是数组，顺序 = `imgqa check` 的打印序。

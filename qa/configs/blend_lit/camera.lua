@@ -1,3 +1,4 @@
+--!role config engine
 -- blend_lit 机位（透明段 lit 覆盖靶）：**必须与 tools/qa_scenes.py 的 BLEND_LIT_CAM 逐字相同**。
 --
 -- 三个 pane 的屏幕区域是 harness 按「相机在 (0,0,6) 看向原点、fov_v=45°」解析算出来的；

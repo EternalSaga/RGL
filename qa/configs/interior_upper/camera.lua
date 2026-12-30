@@ -1,3 +1,4 @@
+--!role config engine
 -- 室内一楼相机参数（机位由场景档 camera 给；这里只放光学/控制参数，避免机位冲突）。
 return {
     fovDegrees = 45.0,

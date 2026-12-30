@@ -61,10 +61,14 @@ constexpr PhysicsTuning kTestTuning{1.0f / 60.0f};  // T1b-1：调度归 sim_clo
 /** 临时脚本文件（析构即删；路径活到作用域结束）。 */
 class TempScript {
   public:
-	TempScript(std::string_view tag, std::string_view body)
+	TempScript(std::string_view tag, std::string_view body,
+		std::string_view role = "script physics")
 	: path_(std::filesystem::temp_directory_path()
 		  / ("kdx_phys_script_" + std::string(tag) + ".lua")) {
-		(void)Knodax::file_io::writeText(path_, body);
+		std::string text{body};
+		if (!role.empty())
+			text = "--!role " + std::string(role) + "\n" + text;
+		(void)Knodax::file_io::writeText(path_, text);
 	}
 	TempScript(const TempScript&) = delete;
 	TempScript& operator=(const TempScript&) = delete;
@@ -141,6 +145,53 @@ local function on_frame(action_throw, action_push, action_reset, frame, dt) end
 		CHECK_FALSE(script.load(bad.pathStr(), rg, world, error));
 		CHECK_FALSE(script.loaded());
 		CHECK(error.find("foo") != std::string::npos);
+		CHECK(error.find("not declared") != std::string::npos);
+	}
+}
+
+TEST_CASE("physics_script：角色头必须匹配 script physics（experimental 放行，错配/缺头拒绝）") {
+	constexpr std::string_view kBody = R"(local function on_start() end
+local function on_frame(action_throw, action_push, action_reset, frame, dt) end
+return { on_start = on_start, on_frame = on_frame }
+)";
+	entt::registry rg;
+	PhysicsWorld world{64, kTestTuning};
+	{
+		TempScript ok("role_exp", kBody, "experimental script physics");
+		PhysicsScript script;
+		std::string error;
+		REQUIRE_MESSAGE(script.load(ok.pathStr(), rg, world, error), error);
+	}
+	{
+		TempScript wrong("role_wrong", kBody, "script play");
+		PhysicsScript script;
+		std::string error;
+		CHECK_FALSE(script.load(wrong.pathStr(), rg, world, error));
+		CHECK(error.find("script play") != std::string::npos);
+		CHECK(error.find("script physics") != std::string::npos);
+	}
+	{
+		TempScript missing("role_missing", kBody, "");
+		PhysicsScript script;
+		std::string error;
+		CHECK_FALSE(script.load(missing.pathStr(), rg, world, error));
+		CHECK(error.find("missing --!role") != std::string::npos);
+	}
+}
+
+TEST_CASE("physics_script：Lib::External 下 dofile / loadfile / load 不可用") {
+	entt::registry rg;
+	PhysicsWorld world{64, kTestTuning};
+	for (std::string_view name : {"dofile", "loadfile", "load"}) {
+		const std::string body = "local function on_start()\n  local f = " + std::string(name)
+			+ "\nend\nlocal function on_frame(a, b, c, d, e) end\n"
+			"return { on_start = on_start, on_frame = on_frame }\n";
+		const std::string tag = "sandbox_" + std::string(name);
+		TempScript scriptFile(tag, body);
+		PhysicsScript script;
+		std::string error;
+		CHECK_FALSE(script.load(scriptFile.pathStr(), rg, world, error));
+		CHECK(error.find(name) != std::string::npos);
 		CHECK(error.find("not declared") != std::string::npos);
 	}
 }

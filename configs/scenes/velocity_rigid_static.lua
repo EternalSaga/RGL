@@ -1,3 +1,4 @@
+--!role config scene
 -- 债-212 确定性速度验收的阴性对照：与 velocity_rigid_up.lua 同机位/同几何（球 frame 64 也在
 -- y=5），但球**不挂 motion**、每帧 moved=0 ⟹ prepass 零 draw，速度附件里球像素只有全屏 pass
 -- 的相机分量。用来代替「aa=fsr + velocity.object_motion=false」那臂——后者在本机触发

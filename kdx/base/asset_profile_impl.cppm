@@ -47,6 +47,7 @@ import file_io;  // 文件 IO 唯一出口（探测器 / 整读）
 import vkerror;
 import kdxlogger;
 import lua_config;
+import lua_roles_generated;
 import gltf_loader;
 import asset_profile_scene;  // parseSceneDefaults（接口侧已 export import，这里写出真实依赖）
 
@@ -559,7 +560,7 @@ std::expected<std::optional<AssetProfile>, Error> loadAssetProfile(
 		}
 	}
 
-	auto loaded = loadLuaConfigFile(path);
+	auto loaded = loadLuaConfigFile(path, kLuaRoleSidecarAsset);
 	if (!loaded)
 		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 			fmt::format("asset profile ({}): {}", path, loaded.error())});

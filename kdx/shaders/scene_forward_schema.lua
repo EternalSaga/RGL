@@ -1,3 +1,4 @@
+--!role schema shader
 -- scene_forward_schema.lua
 -- scene data 头契约（单灯头 @0-48）：scene.slang 的 SceneLight struct 经 C API 反射
 -- 生成 C++ struct（generated/scene_forward_types_generated.cppm），替换 vkresources.cppm

@@ -1,3 +1,4 @@
+--!role config scene
 -- 场景档：Bistro 室内（Wine）。第二个自带默认场景。
 -- 语义与裁决 → docs/场景档_plan.md；资产事实 → assets/bistro_interior_wine.kdx.lua。
 -- ⚠ 官方 Wine 版没有 analytic light：本档不声明任何合成点光（`lights` 段整段缺省），

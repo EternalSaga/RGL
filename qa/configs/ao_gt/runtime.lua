@@ -1,3 +1,4 @@
+--!role config engine
 -- imgqa `ao-gt` 仪器的冻结配置 = qa/configs/readback 的副本（差异清单 → diagnostics.lua
 -- 头注）。本文件在 readback 副本上只改一处：`rtgi.reference = true`（RT 恒前置）。
 --

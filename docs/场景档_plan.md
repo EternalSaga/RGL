@@ -20,7 +20,7 @@
 5. **不能靠场景档解决的三件事**（今天如实记账，别在验收里混进来）：
    玻璃/酒液的完整折射与体积（P2b 已支持 `KHR_materials_transmission`；baseline glb 无扩展，
    玻璃两条由 sidecar `transmission/ior` 物理覆写走 `shadeTransmission` v1，无屏幕空间折射位移）、
-   自发光不参与 GI（债-195）、**Wine 版本来就没有 analytic light**（官方靠
+   自发光经独立 SH9 发射面场参与漫反射 GI（灯具另有导出点光与 `E_emissive` 一跳；命中面自身自发光仍只走显示）、**Wine 版本来就没有 analytic light**（官方靠
    `emissiveFactor *= 1000` + 折射材质；4 盏灯的是 `BistroInterior.fbx`，不是这一份）。
    今天入库的这份还是 baseline 包（`emissiveStrength = 1.0`），连官方的自发光配方都没有。
 
@@ -377,7 +377,7 @@ wireStartupContexts(...)                      ← 相机 ctx 与 SceneSpin 在�
   `docs/资产元数据_plan.md` A6 已经禁止。
 - **不新建第二套场景配置合并器**：场景档、sidecar、全局三者的优先级只在
   `loadSceneConfig` 的调用链里实现一次；工具要读就读同一份组合结果。
-- **不把透射/折射/自发光 GI 混进本批**：它们各自有账（债-195、债-177 与
+- **不把透射/折射/自发光 GI 混进本批**：它们各自有账（债-177 与
   `docs/外部资产实测.md` §5），本批的验收不能因为「玻璃像奶白块」被读成场景档失败。
 - **不承诺官方的 Wine 版外观**：2026-11-21 入库/探针用的是 baseline 包（`emissiveStrength=1.0`，
   无 transmission/ior/volume），不是 `--pyscene` 产物；**2026-12-28 已用 `--pyscene`

@@ -58,14 +58,27 @@ def build_targets() -> int:
     return 0
 
 
+ROLE_HEADER = "--!role meta stub\n"
+
+
+def _ensure_role_header(path: Path) -> None:
+    text = path.read_text(encoding="utf-8")
+    if text.startswith(ROLE_HEADER):
+        return
+    path.write_text(ROLE_HEADER + text, encoding="utf-8")
+
+
 def run_apigen(header: str, stub: str, producer: str, out: str) -> int:
     env = dict(os.environ, LUACPP_BUILD=str(BUILD))
-    return subprocess.run(
+    rc = subprocess.run(
         [sys.executable, APIGEN, "stub",
          "--header", header, "--stub", stub, "--producer", producer, "--out", out,
          "--strict-strings"],
         cwd=str(ROOT), env=env,
     ).returncode
+    if rc == 0:
+        _ensure_role_header(Path(out) if Path(out).is_absolute() else ROOT / out)
+    return rc
 
 
 def check_one(header: str, stub: str, producer: str, generated: str) -> bool:

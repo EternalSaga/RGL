@@ -1,3 +1,4 @@
+--!role descriptor vfx
 return {
     format = 1,
     id = "fireball",

@@ -1,3 +1,4 @@
+--!role doc level
 -- 村庄试玩版 doc：与 cell_map.lua 同一张地形/摆布，另加一条宝箱（asset id 11）。
 -- 主角不在这张 doc 里：它是 scene.lua 的池实体，由 play 层在刷新时放到出生格 (16,24)，
 -- 走动不写 doc、不进撤销栈。宝箱打开同理 = 运行期 AnimationState，不改 doc。

@@ -1,3 +1,4 @@
+--!role experimental config render
 -- kdx/data/presets/procedural_presets.lua —— 程序化场景预设的**参数本体**（RTGI 批 2 刀 4b-0）。
 --
 -- ## 这份文件是什么（以及为什么它存在）

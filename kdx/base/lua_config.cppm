@@ -13,8 +13,10 @@ export module lua_config;
 import kdxstd;
 import file_io;  // 文件 IO 唯一出口（本模块只吃文本，读盘留在 file_io）
 import lua.embed;
+import lua.header;
 import lua.data;
 import lua.data_embed;
+import lua_roles_generated;
 
 namespace Knodax {
 
@@ -277,23 +279,42 @@ export struct LuaParseLimits {
 };
 
 /**
- * 带显式资源上限的配置解析（只给需要把不可信/巨型文本挡在 VM 外的调用方用）。
- * 超限一律走值通道并点名是哪一种上限，不把预算/内存耗尽混成普通语法错。
- * 求值仍是完整 Lua（配置档允许表达式）；返回值经 `lua.data_embed::from_embed`
- * 深拷贝到自持纯数据值树，函数/userdata 等不可表示值明确报错不静默丢弃。
+ * 给一台 State 安装角色头策略：按基础 `(form, domain)` 校验 `--!role`
+ * （允许正交 `experimental` 前缀），不匹配在解析 AST 前拒绝。
+ * @param state 目标 State
+ * @param expected 宿主期望的基础角色（生成物常量如 kLuaRoleScriptPhysics）
+ * @param exemptChunk 放行的内部 chunk 名（空 = 无例外，如渲染图 prelude）
+ */
+export void requireLuaRole(lua::embed::State& state, const LuaRole& expected,
+	std::string_view exemptChunk = {}) {
+	state.set_header_policy([expected, exemptChunk](std::string_view chunkName,
+		const lua::header::Header& header) -> std::optional<std::string> {
+		if (!exemptChunk.empty() && chunkName == exemptChunk)
+			return std::nullopt;
+		return luaRoleMismatchReason(expected, header.roles);
+	});
+}
+
+namespace detail {
+
+/**
+ * 配置源码解析的共享实现：建立纯数据 State，按需安装角色策略后执行。
  * @param source Lua 源码文本
  * @param chunkName 错误消息里的 chunk 名
- * @param limits 源码字节/指令预算/堆上限；0 = 该项不限
- * @return 根表；语法错或超限 = 可读错误串
+ * @param limits 源码字节/指令/内存上限；0 = 该项不限
+ * @param expected 期望角色；nullptr = 兼容旧入口，不校验 `--!role`
+ * @return 根表；语法错/角色不匹配/超限/无返回值 = 可读错误串
  */
-export std::expected<LuaTable, std::string> parseLuaConfigWithLimits(std::string_view source,
-	std::string_view chunkName, const LuaParseLimits& limits) {
+std::expected<LuaTable, std::string> parseLuaConfigWithRole(std::string_view source,
+	std::string_view chunkName, const LuaParseLimits& limits, const LuaRole* expected) {
 	if (limits.maxSourceBytes > 0 && source.size() > limits.maxSourceBytes)
 		return std::unexpected(std::string(chunkName) + ": 配置源码长度 "
 			+ std::to_string(source.size()) + " 字节超过上限 "
 			+ std::to_string(limits.maxSourceBytes) + " 字节");
 	// Lib::None：配置是**纯数据**，不需要任何标准库，也不给脚本任何 IO/OS 面。
 	lua::embed::State state{lua::embed::Lib::None};
+	if (expected != nullptr)
+		requireLuaRole(state, *expected);
 	if (limits.maxInstructions > 0)
 		state.set_budget(limits.maxInstructions);
 	if (limits.maxMemoryBytes > 0)
@@ -321,6 +342,29 @@ export std::expected<LuaTable, std::string> parseLuaConfigWithLimits(std::string
 	return LuaTable(owner, tableNode);
 }
 
+}  // namespace detail
+
+/**
+ * 带显式资源上限的配置解析（只给需要把不可信/巨型文本挡在 VM 外的调用方用）。
+ * 超限一律走值通道并点名是哪一种上限，不把预算/内存耗尽混成普通语法错。
+ * 求值仍是完整 Lua（配置档允许表达式）；返回值经 `lua.data_embed::from_embed`
+ * 深拷贝到自持纯数据值树，函数/userdata 等不可表示值明确报错不静默丢弃。
+ * @param source Lua 源码文本
+ * @param chunkName 错误消息里的 chunk 名
+ * @param limits 源码字节/指令预算/堆上限；0 = 该项不限
+ * @return 根表；语法错或超限 = 可读错误串
+ */
+export std::expected<LuaTable, std::string> parseLuaConfigWithLimits(std::string_view source,
+	std::string_view chunkName, const LuaParseLimits& limits) {
+	return detail::parseLuaConfigWithRole(source, chunkName, limits, nullptr);
+}
+
+/** 带期望角色校验的配置解析（按基础 form/domain 匹配，允许 experimental 前缀）。 */
+export std::expected<LuaTable, std::string> parseLuaConfigWithLimits(std::string_view source,
+	std::string_view chunkName, const LuaParseLimits& limits, const LuaRole& expected) {
+	return detail::parseLuaConfigWithRole(source, chunkName, limits, &expected);
+}
+
 /**
  * 执行一段配置源码并取其返回值（必须恰有一张表）。
  * 错误对象一律是值通道（不抛异常），消息带 chunk 名。
@@ -331,12 +375,27 @@ export std::expected<LuaTable, std::string> parseLuaConfig(std::string_view sour
 	return parseLuaConfigWithLimits(source, chunkName, LuaParseLimits{});
 }
 
+/** 带期望角色校验的配置源码入口。 */
+export std::expected<LuaTable, std::string> parseLuaConfig(std::string_view source,
+	std::string_view chunkName, const LuaRole& expected) {
+	return parseLuaConfigWithLimits(source, chunkName, LuaParseLimits{}, expected);
+}
+
 /** 读一份 Lua 配置文件并执行（文件读失败 = 错误，不回落默认值）。 */
 export std::expected<LuaTable, std::string> loadLuaConfigFile(std::string_view path) {
 	auto source = file_io::readText(path);
 	if (!source)
 		return std::unexpected("cannot open file");
 	return parseLuaConfig(*source, path);
+}
+
+/** 读一份带期望角色校验的 Lua 配置文件（生产文件加载入口统一用这个）。 */
+export std::expected<LuaTable, std::string> loadLuaConfigFile(std::string_view path,
+	const LuaRole& expected) {
+	auto source = file_io::readText(path);
+	if (!source)
+		return std::unexpected("cannot open file");
+	return parseLuaConfig(*source, path, expected);
 }
 
 }  // namespace Knodax

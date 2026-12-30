@@ -1,3 +1,4 @@
+--!role config engine
 -- wx 编辑器的动作映射（`--wx` 时优先读本文件；缺它回落 input.lua 并 warn 一次）。
 -- 与 input.lua 的唯一差别 = 左键让给编辑器工具，轨道改到右键；其余动作同名同义。
 -- 设计稿 docs/输入与相机控制_设计.md §3；面板/交互驱动见 kdx/app/main_cell_panel.cppm +

@@ -49,9 +49,18 @@ struct LuaValue {
     }
 };
 
-/// 读一份 lua 文件并取顶层返回值（必须是表）。文件读不到 / 语法错 / 数据档里出现函数等
-/// 非数据类型 = 抛（消息带文件与 lua_cpp 给的 chunk 位置）。
-[[nodiscard]] LuaValue parseLuaFile(const std::string& path);
+/// imgqa 消费的数据档角色（只列本工具实际加载的几类；运行期按基础元组校验 --!role）。
+enum class LuaDataRole {
+    ConfigEngine,  ///< 引擎/运行时配置（runtime / scene / camera / diagnostics 等）
+    ConfigScene,   ///< 场景档（scenes/<name>.lua）
+    ConfigRender,  ///< 程序化预设（允许 experimental config render 前缀）
+    TableQa,       ///< imgqa 判据/区域数据表
+};
+
+/// 读一份 lua 文件并取顶层返回值（必须是表），按期望角色校验 `--!role` 头。
+/// 文件读不到 / 角色错配或缺失 / 语法错 / 数据档里出现函数等非数据类型 = 抛
+/// （消息带文件与 lua_cpp 给的 chunk 位置）。
+[[nodiscard]] LuaValue parseLuaFile(const std::string& path, LuaDataRole role);
 
 }  // namespace Knodax::imgqa
 

@@ -1,3 +1,4 @@
+--!role schema shader
 -- scene_radiance_field_schema.lua
 -- 统一场景辐亮度场（SceneRadianceField）的提取清单 + 交叉校验期望值
 -- （scene_radiance_field.slang 的 SceneRadianceFieldHeader / SceneSpecularProbe）。

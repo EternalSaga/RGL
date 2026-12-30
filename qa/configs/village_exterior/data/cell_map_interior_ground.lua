@@ -1,3 +1,4 @@
+--!role experimental doc level
 -- interior_ground CellMap（tools/gen_interior_configs.py 生成，勿手改）
 -- 网格：32×24 格，unit_meters=0.25，level_height=0.2，
 --       origin=(-4.0, -3.0)，base_y=0.15；

@@ -7,6 +7,7 @@ import kdxstd;
 import file_io;  // 文件 IO 唯一出口
 import vkerror;
 import lua_config;
+import lua_roles_generated;
 import render_mode;  // renderModeName / renderModeFromName（数据档边界唯一显示名映射）
 
 namespace Knodax {
@@ -291,10 +292,21 @@ std::expected<void, Error> guardDuplicateTextKeys(std::string_view src,
 
 }  // namespace
 
-std::expected<MaterialWiring, Error> loadMaterialWiringText(std::string_view source,
-	std::string_view name)
+namespace {
+
+/**
+ * 材质接线档文本解析的共享实现：按需带期望角色解析并做键/重复键守卫。
+ * @param source 接线档 Lua 源码文本
+ * @param name 错误消息里的档名
+ * @param expected 期望角色；nullptr = 兼容旧文本入口，不校验角色头
+ * @return 解析后的接线表；解析或校验失败 = ConfigLoadFailed
+ */
+std::expected<MaterialWiring, Error> loadMaterialWiringTextImpl(std::string_view source,
+	std::string_view name, const LuaRole* expected)
 {
-	auto root = parseLuaConfig(source, name);
+	auto root = expected != nullptr
+		? parseLuaConfig(source, name, *expected)
+		: parseLuaConfig(source, name);
 	if (!root)
 		return bad(fmt::format("material_wiring: 解析 {} 失败 —— {}", name, root.error()));
 	if (auto e = lintKeys(*root, kRootKeys, "material_wiring"); !e)
@@ -315,12 +327,20 @@ std::expected<MaterialWiring, Error> loadMaterialWiringText(std::string_view sou
 	return out;
 }
 
+}  // namespace
+
+std::expected<MaterialWiring, Error> loadMaterialWiringText(std::string_view source,
+	std::string_view name)
+{
+	return loadMaterialWiringTextImpl(source, name, nullptr);
+}
+
 std::expected<MaterialWiring, Error> loadMaterialWiring(std::string_view path)
 {
 	auto source = file_io::readText(path);
 	if (!source)
 		return bad(fmt::format("material_wiring: 读不到 {}", path));
-	return loadMaterialWiringText(*source, path);
+	return loadMaterialWiringTextImpl(*source, path, &kLuaRoleConfigEngine);
 }
 
 std::string_view resolveSpecName(const MaterialWiring& wiring, RenderMode mode,

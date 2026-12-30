@@ -9,6 +9,7 @@ import vkerror;
 import kdxlogger;
 import render_graph;
 import lua_config;
+import lua_roles_generated;
 
 namespace Knodax {
 
@@ -379,7 +380,7 @@ std::expected<RgGraphDesc, Error> loadRenderGraphConfig(std::string_view path) {
 		}
 	}
 
-	auto loaded = loadLuaConfigFile(path);
+	auto loaded = loadLuaConfigFile(path, kLuaRoleConfigEngine);
 	if (!loaded)
 		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 			fmt::format("render graph config ({}): {}", path, loaded.error())});

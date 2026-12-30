@@ -10,6 +10,7 @@ import file_io;  // 文件 IO 唯一出口（探测器 / 整读）
 import kdxlogger;
 import vkerror;
 import lua_config;
+import lua_roles_generated;
 
 namespace Knodax {
 
@@ -741,7 +742,7 @@ static void logVelocityObjectMotion(const RuntimeConfig& cfg, bool explicitValue
 		}
 	}
 
-	auto loaded = loadLuaConfigFile(path);
+	auto loaded = loadLuaConfigFile(path, kLuaRoleConfigEngine);
 	if (!loaded)
 		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 			fmt::format("runtime config ({}): {}", path, loaded.error())});

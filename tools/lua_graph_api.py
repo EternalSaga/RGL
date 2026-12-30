@@ -261,6 +261,12 @@ def run_apigen(mode, extra):
     r = subprocess.run(cmd, cwd=str(ROOT), env=env)
     if r.returncode != 0:
         raise ApiError(f"apigen {mode} 失败（rc={r.returncode}）")
+    if "--stub-out" in extra:
+        stub_path = Path(extra[extra.index("--stub-out") + 1])
+        role_header = "--!role meta stub\n"
+        text = stub_path.read_text(encoding="utf-8")
+        if not text.startswith(role_header):
+            stub_path.write_text(role_header + text, encoding="utf-8")
 
 
 # ---------------------------------------------------------------- 标识符注解判据

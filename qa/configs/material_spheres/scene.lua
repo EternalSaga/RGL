@@ -1,3 +1,4 @@
+--!role config engine
 -- material_spheres 场景（A3d-1 材质标定球）：几何/材质/标定事实全部来自 tools/qa_scenes.py
 -- 的 scene_material_spheres() + 同名 glb/sidecar（manifest 的 calibration 块）。
 -- 本文件只给运行期载荷并把与标定无关的乘子钉死：

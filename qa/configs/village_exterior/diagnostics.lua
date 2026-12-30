@@ -1,3 +1,4 @@
+--!role experimental config engine
 -- 程序化场景（qa/configs/proc_scene）的诊断门：**全部关**，跑的就是交付渲染路径。
 --
 -- 键集合与 qa/configs/analytic 逐字相同（那份是"每一项都关掉好让着色链塌成闭式可解"，

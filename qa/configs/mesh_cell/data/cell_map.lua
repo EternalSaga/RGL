@@ -1,3 +1,4 @@
+--!role doc level
 -- CellMap 编辑器 P2b-2a 的首版 doc（stub 发布者，静态模式）。
 --
 -- 两栋 2×3 符号建筑：asset=1 是 scene.lua 里的 16 枚 proc_box 池

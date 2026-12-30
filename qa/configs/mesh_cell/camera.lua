@@ -1,3 +1,4 @@
+--!role config engine
 -- CellMap 编辑器（P2b-2a 静态模式）的近景机位：1~3 米范围看清两栋建筑。
 --
 -- 与 mesh_grid 的俯瞰机位不同：这里 target 对准第一栋建筑的中心高度（y=0.45），

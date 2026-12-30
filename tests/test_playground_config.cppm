@@ -310,7 +310,7 @@ TEST_CASE("playground_config：语法错折叠成 ConfigLoadFailed；loadPlaygro
 	// 合法文件经 loadPlaygroundConfig 正常装载（读路径本身的正向半边）
 	const std::filesystem::path path = tempFile("valid");
 	{
-		(void)Knodax::file_io::writeText(path, "return { profile = \"default\", profiles = { default = { scene_profile = \"a\" } } }\n");
+		(void)Knodax::file_io::writeText(path, std::string("--!role config engine\n") + "return { profile = \"default\", profiles = { default = { scene_profile = \"a\" } } }\n");
 	}
 	auto loaded = loadPlaygroundConfig(path.string());
 	std::error_code ec;

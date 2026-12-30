@@ -16,6 +16,7 @@
 #include <utility>
 
 import lua_config;
+import lua_roles_generated;
 
 namespace Knodax::imgqa {
 namespace {
@@ -96,10 +97,25 @@ std::string readFileOrThrow(const std::string& path)
 
 }  // namespace
 
-LuaValue parseLuaFile(const std::string& path)
+Knodax::LuaRole expectedRoleOf(LuaDataRole role)
+{
+    switch (role) {
+    case LuaDataRole::ConfigEngine:
+        return kLuaRoleConfigEngine;
+    case LuaDataRole::ConfigScene:
+        return kLuaRoleConfigScene;
+    case LuaDataRole::ConfigRender:
+        return kLuaRoleConfigRender;
+    case LuaDataRole::TableQa:
+        return kLuaRoleTableQa;
+    }
+    throw std::runtime_error("imgqa: 未知数据档角色");
+}
+
+LuaValue parseLuaFile(const std::string& path, LuaDataRole role)
 {
     const std::string source = readFileOrThrow(path);
-    auto root = parseLuaConfig(source, path);
+    auto root = parseLuaConfig(source, path, expectedRoleOf(role));
     if (!root)
         throw std::runtime_error(path + ": lua 解析失败 —— " + root.error());
     return convertTable(*root, path, 0);

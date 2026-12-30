@@ -1,3 +1,4 @@
+--!role config engine
 -- imgqa `readback` 仪器的冻结配置（= qa/configs/proc_scene 的副本，只改三处）。
 --
 -- 本目录存在的理由：`imgqa readback` 用 RPC `POST /readback` 取同帧 raw 回读并做四条常驻

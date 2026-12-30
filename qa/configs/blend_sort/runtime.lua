@@ -1,3 +1,4 @@
+--!role config engine
 return {
     headless = true,
     headless_size = { 1280, 720 },

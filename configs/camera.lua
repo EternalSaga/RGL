@@ -1,3 +1,4 @@
+--!role config engine
 -- 相机与控制配置（启动时加载，字段均可选，缺省回落默认值）
 -- 🔴 mode / position / target（机位）已下沉到 configs/scenes/<name>.lua 的 camera 段，由
 --    configs/scene.lua 的 scene_profile 选择；这里只留速度/键位/光学/诊断门。

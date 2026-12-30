@@ -1,3 +1,4 @@
+--!role experimental script entity
 -- 每实体脚本样本：挂在宝箱 placement 上，按 E 由实体脚本切换开/关动画并发语义事件。
 local open = {}
 return {

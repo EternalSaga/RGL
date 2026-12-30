@@ -1,3 +1,4 @@
+--!role config engine
 -- 室内一楼场景（qa/configs/interior_ground）：scene profile 给 entities/lights/camera/cell_map。
 return {
     scene_profile = "interior_ground",

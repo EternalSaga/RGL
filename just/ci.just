@@ -22,6 +22,7 @@ tools-check:
     @cmake --build {{ BUILD }} --target meshlet_pack
     @just lua-stub-check
     @just lua-graph-api-check
+    @just lua-roles-check
     @python tools/rtgi_gate_on.py --selftest
 
 # 工具层全套：tools-check + 非严格 checks（改完 tools/ 用这条；收尾验收用 just gates）

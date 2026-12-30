@@ -1,3 +1,4 @@
+--!role config engine
 -- 试玩输入映射（无 editor.lua ⟹ 启动读 input.lua；动作名与相机系统共用，
 -- 但 trackball 模式不消费 camera_* 平移，所以 WASD 只会被 play 层拿去走主角）。
 return {

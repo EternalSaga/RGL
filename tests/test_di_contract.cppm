@@ -58,10 +58,12 @@ namespace {
 /** 临时 lua 配置档（构造写盘、析构删除；tag 全局唯一）。 */
 class TempLua {
   public:
-	TempLua(std::string_view tag, std::string_view body)
+	TempLua(std::string_view tag, std::string_view body,
+		std::string_view role = "config engine")
 	: path_(std::filesystem::temp_directory_path()
 			/ ("kdx_di_contract_" + std::string(tag) + ".lua")) {
-		(void)Knodax::file_io::writeText(path_, body);
+		(void)Knodax::file_io::writeText(path_,
+			std::string("--!role ") + std::string(role) + "\n" + std::string(body));
 	}
 	TempLua(const TempLua&) = delete;
 	TempLua& operator=(const TempLua&) = delete;
@@ -169,7 +171,7 @@ return {
     { type = 1, step = { frame = 3, position = { 1, 2, 3 } } },
   },
 }
-)lua");
+)lua", "config scene");
 	auto profile = loadSceneProfile(ok.pathStr());
 	REQUIRE(profile.has_value());
 	REQUIRE(profile->pointLights.size() == 5);
@@ -184,7 +186,7 @@ return {
   entities = { { type = "proc_ground" } },
   lights = { { type = 1, mobility = "moving" } },
 }
-)lua");
+)lua", "config scene");
 	auto rejected = loadSceneProfile(bad.pathStr());
 	REQUIRE_FALSE(rejected.has_value());
 	CHECK(rejected.error().message.find("lights[1].mobility") != std::string::npos);

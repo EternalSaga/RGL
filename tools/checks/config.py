@@ -1004,3 +1004,35 @@ TEST_JSON_MSG = (
     "手拼 JSON 文档字面量——测试夹具一律用 nlohmann::json 构造（仓库既有依赖）："
     "手拼没收益（省不了行数）且易漏逗号/转义，还会被新夹具照抄传染（债-230）")
 TEST_JSON_SCAN_DIR = "tests"
+
+# ─── Lua 角色头与资产路径闭合（docs/Lua角色与资产路径治理_规范.md；规则 = rules_lua.*）──
+# 单一真相源 = kdx/lua_roles.lua；生成物 kdx/generated/lua_roles_generated.cppm 由
+# tools/lua_roles.py 产出。规则只负责按同一份表裁决，不另抄角色/路径名单。
+LUA_ROLES_SCHEMA_FILE = "kdx/lua_roles.lua"
+LUA_ROLES_GENERATED_FILE = "kdx/generated/lua_roles_generated.cppm"
+LUA_ROLE_DOC_ANCHOR = "docs/Lua角色与资产路径治理_规范.md"
+# 资产/脚本引用闭合与债-161 可机械化投影的只减基线（M4）。
+LUA_CLOSURE_BASELINE_FILE = "tools/checks/lua_closure_baseline.json"
+LUA_CLOSURE_UPDATE_CMD = "python3 tools/checks/main.py --update-lua-closure-baseline"
+LUA_CLOSURE_BASELINE_COMMENT = (
+    "Lua 资产/脚本引用闭合与债-161 可机械化投影的只减基线"
+    "（docs/Lua角色与资产路径治理_规范.md §4）。"
+    "`unverified_external_models` = config 场景/地形 sidecar 引用但源树 assets/ 没有的模型"
+    "（程序化 QA 场景与本地创作资产）；`assets_without_sidecar` = assets/*.glb 里尚无同名 "
+    "sidecar 的存量；`config_scene_model_unit_scale_0.01` = config 场景 type=\"model\" 仍用 "
+    "scale≈0.01 做厘米→米单位修正的存量；`material_styles` 键禁令的存量（基线 0，只准 0）。"
+    "只准降不准升：新增引用/新资产/新单位修正必须走角色与 sidecar，不是来这里登记额度。"
+    "确实清掉一批后用 `python3 tools/checks/main.py --update-lua-closure-baseline` 收账。")
+# 纯数据档（Lib::None / lua.data 消费面）禁止调用运行时宿主 FFI。
+LUA_DATA_FORMS = ("config", "sidecar", "doc", "descriptor", "schema", "table")
+# 运行时宿主 FFI 名字（脚本侧可见的 extern；数据档里出现调用即越权）。
+LUA_RUNTIME_FFI_CALLS = (
+    "spawn_box", "spawn_sphere", "apply_impulse", "apply_impulse_at",
+    "set_velocity", "teleport", "set_active", "body_position", "body_count",
+    "camera_position", "camera_forward", "physics_throw", "physics_push",
+    "physics_reset", "err_at", "log", "self_animation", "emit_event",
+    "graph_new", "rg_kind", "rg_pass", "rg_usage", "rg_load", "rg_store",
+    "rg_refusal", "rg_lookup",
+)
+# 现行允许发起受控 import 的形态（lib 自身也要允许互相引用；纯数据档一律禁）。
+LUA_IMPORT_ALLOWED_FORMS = ("script", "plan", "lib")

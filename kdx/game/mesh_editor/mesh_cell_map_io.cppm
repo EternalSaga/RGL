@@ -65,6 +65,7 @@ export module mesh_cell_map_io;
 import kdxstd;
 import vkerror;
 import lua_config;
+import lua_roles_generated;
 import mesh_cell_map;
 
 namespace Knodax {
@@ -317,6 +318,10 @@ export std::expected<CellMap, Error> parseCellMap(const LuaTable& root);
 export std::expected<LuaTable, Error> parseCellMapLuaRoot(std::string_view source,
 	std::string_view chunkName, const CellMapParseLimits& limits = CellMapParseLimits{});
 
+/** 带期望角色校验的根表入口（生产文件加载统一用这个）。 */
+export std::expected<LuaTable, Error> parseCellMapLuaRoot(std::string_view source,
+	std::string_view chunkName, const CellMapParseLimits& limits, const LuaRole& expected);
+
 /**
  * Lua 源码 → CellMap 的唯一入口：先按上限解析 Lua（源码字节/指令预算/VM 内存），
  * 再按上限解析 doc（格数/run 数/摆放/link 数）。解析器错误统一带 `cell_map: ` 前缀。
@@ -327,6 +332,10 @@ export std::expected<LuaTable, Error> parseCellMapLuaRoot(std::string_view sourc
  */
 export std::expected<CellMap, Error> parseCellMapLua(std::string_view source,
 	std::string_view chunkName, const CellMapParseLimits& limits = CellMapParseLimits{});
+
+/** 带期望角色校验的完整入口（生产文件加载统一用这个）。 */
+export std::expected<CellMap, Error> parseCellMapLua(std::string_view source,
+	std::string_view chunkName, const CellMapParseLimits& limits, const LuaRole& expected);
 
 /**
  * CellMap → Lua 源码文本（与 parseCellMap 成对的唯一出口）。

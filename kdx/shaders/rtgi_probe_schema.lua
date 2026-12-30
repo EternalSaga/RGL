@@ -1,3 +1,4 @@
+--!role schema shader
 -- rtgi_probe_schema.lua
 -- RTGI 批 2 刀 4：启动期 ray query 命中探针的两张 buffer 元素契约
 -- （rtgi_probe.slang 的 RtgiProbeRay / RtgiProbeHit）经 C API 反射生成 C++ struct

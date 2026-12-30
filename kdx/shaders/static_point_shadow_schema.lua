@@ -1,3 +1,4 @@
+--!role schema shader
 -- static_point_shadow_schema.lua
 -- 静态点光八面体阴影图集契约（反射管线）：static_point_shadow.slang 的
 -- StaticPointShadowEntry → generated/static_point_shadow_types_generated.cppm。

@@ -36,7 +36,9 @@ import kdxstd;
 import file_io;   // 文件 IO 唯一出口（骨架文件原子整写）
 import vkerror;
 import lua.data;
+import lua.header;
 import lua_config;
+import lua_roles_generated;
 import mesh_cell_map;
 import mesh_cell_map_io;
 import mesh_terrain_io;
@@ -87,9 +89,23 @@ std::string projectBaseName(const std::string& dir) {
 using DataTable = lua::data::Table;
 using DataValue = lua::data::Value;
 
+/** 骨架文件 → 角色头（project.lua = config project；scenes/ = config scene；其余 = config engine）。 */
+lua::header::Header headerForSkeletonFile(std::string_view fileName) {
+	lua::header::Header header;
+	if (fileName == "project.lua")
+		header.roles = {"config", "project"};
+	else if (fileName.ends_with(".lua") && fileName.starts_with("scenes/"))
+		header.roles = {"config", "scene"};
+	else
+		header.roles = {"config", "engine"};
+	return header;
+}
+
 /** 值树 → 规范化 Lua 数据档文本（project_create 的统一写出出口）。 */
 std::expected<std::string, Error> emitDoc(DataValue value, std::string_view fileName) {
-	auto emitted = lua::data::emit_data_source(value);
+	lua::data::EmitOptions options;
+	options.header = headerForSkeletonFile(fileName);
+	auto emitted = lua::data::emit_data_source(value, options);
 	if (!emitted)
 		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 			fmt::format("project create: 写出 {} 失败: {}", fileName, emitted.error().message)});
@@ -141,7 +157,7 @@ std::expected<std::string, Error> prepareRoot(std::string_view projectDir) {
 
 /** 读 sidecar 根表并严格解析（失败消息带文件路径）。 */
 std::expected<TerrainSidecar, Error> loadTerrainSidecar(const std::string& path) {
-	auto loaded = loadLuaConfigFile(path);
+	auto loaded = loadLuaConfigFile(path, kLuaRoleSidecarTerrain);
 	if (!loaded)
 		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 			fmt::format("project create: 地形 sidecar ({}) 读取/解析失败: {}", path, loaded.error())});

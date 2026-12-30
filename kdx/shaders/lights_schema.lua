@@ -1,3 +1,4 @@
+--!role schema shader
 -- lights_schema.lua
 -- 多灯数据契约（反射管线）：lights.slang + 本 schema → lights_types_generated.cppm
 --（GpuLight struct + kGpuLightStride 常量）。P2-I I1 起灯数组容量由运行期 storage buffer

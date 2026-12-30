@@ -1,3 +1,4 @@
+--!role config engine
 -- configs/shadow.lua — 阴影路线选择与逐档调参（批 N6a，定案 = docs/shadow_routes_plan.md §2）
 -- 全字段可选：缺文件/缺段/缺键 = 回落代码默认（= 本文件写着的这套值 = 交付形态，
 -- 解析器 = kdx/shadow_config.cppm，回显见启动日志 "shadow: mode=... izb.on=..."）。

@@ -1,3 +1,4 @@
+--!role config engine
 -- 分析探针的阴影门：**整条阴影路关掉**（原 diagnostics.lua 的 shadow_pass = false）。
 --
 -- 为什么必须显式写在这里（而不是"缺文件回落默认"）：缺 shadow.lua = 回落**交付形态**

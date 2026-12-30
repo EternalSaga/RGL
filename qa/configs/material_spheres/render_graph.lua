@@ -1,3 +1,4 @@
+--!role config engine
 -- 探针配置（qa/configs/analytic）的渲染图：**空表 = 内建 deferred**。
 --
 -- 2026-10-18 探针重立（git:docs/archive/图变体收敛_plan.md §6.1-1）：闭式解探针走 deferred 分段双锚

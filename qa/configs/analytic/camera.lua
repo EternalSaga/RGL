@@ -1,3 +1,4 @@
+--!role config engine
 -- 分析探针机位：从 +Z 正视 back_wall（法线 +Z，位于 z=-5）。
 -- 视线 forward = normalize(target-position) = (0,0,-1) **精确**，
 -- 故屏幕中心像素的 V = (0,0,1)、入射点 P = (0,5,-5)、N = (0,0,1)。

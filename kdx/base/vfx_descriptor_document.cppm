@@ -21,6 +21,7 @@ import :values;
 import :emitters;
 import kdxstd;
 import lua_config;
+import lua_roles_generated;
 
 namespace Knodax {
 
@@ -304,7 +305,7 @@ std::expected<VfxDescriptor, std::string> parseVfxDescriptorTable(const LuaTable
 /** 接口声明的实现（文档见 vfx_descriptor.cppm）：源码 → parseLuaConfig → 表校验。 */
 std::expected<VfxDescriptor, std::string> parseVfxDescriptor(std::string_view source,
 	std::string_view chunkName) {
-	auto root = parseLuaConfig(source, chunkName);
+	auto root = parseLuaConfig(source, chunkName, kLuaRoleDescriptorVfx);
 	if (!root)
 		return std::unexpected(root.error());
 	return parseVfxDescriptorTable(*root, chunkName);
@@ -312,7 +313,7 @@ std::expected<VfxDescriptor, std::string> parseVfxDescriptor(std::string_view so
 
 /** 接口声明的实现（文档见 vfx_descriptor.cppm）：唯一的文件 IO 入口 + id 与基名对账。 */
 std::expected<VfxDescriptor, std::string> loadVfxDescriptorFile(std::string_view path) {
-	auto root = loadLuaConfigFile(path);
+	auto root = loadLuaConfigFile(path, kLuaRoleDescriptorVfx);
 	if (!root)
 		return std::unexpected(fmt::format("{}: {}", path, root.error()));
 	auto descriptor = parseVfxDescriptorTable(*root, path);

@@ -1,3 +1,4 @@
+--!role doc level
 -- 村庄 CellMap 首版 doc。地形四列 + links 不在这里：terrain_source 指向
 -- 同目录 terrain.kdx.lua（导入期解析 + mesh_hash 对账；表头两文件必须一致）。
 -- 摆放表是玩法真相：footprint 作者声明，scale 只改视觉。

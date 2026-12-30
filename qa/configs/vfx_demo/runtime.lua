@@ -1,3 +1,4 @@
+--!role config engine
 -- VFX P1 真机验收场景（qa/configs/vfx_demo）的运行模式。
 --
 -- ## 用途与跑法

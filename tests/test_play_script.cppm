@@ -473,7 +473,7 @@ TEST_CASE("play_script：VFX FFI（play_vfx 锚点/查询/坏 id 点名/取消/�
 	const std::string path =
 		(std::filesystem::temp_directory_path() / "kdx_play_vfx_ffi.lua").string();
 	{
-		(void)Knodax::file_io::writeText(path, R"lua(
+		(void)Knodax::file_io::writeText(path, std::string("--!role script play\n") + R"lua(
 local h = nil
 
 local function on_start()
@@ -604,7 +604,7 @@ TEST_CASE("play_script：portal_near 按同层射程选最近 portal，request_p
 	const std::string path =
 		(std::filesystem::temp_directory_path() / "kdx_play_portal_ffi.lua").string();
 	{
-		(void)Knodax::file_io::writeText(path, R"lua(
+		(void)Knodax::file_io::writeText(path, std::string("--!role script play\n") + R"lua(
 local function on_start()
   local c = cell_center(16, 24)
   set_hero_pose(c.x, c.y + hero_height() * 0.5, c.z, 0)
@@ -654,12 +654,65 @@ return { on_start = on_start, on_frame = on_frame }
 	std::filesystem::remove(path);
 }
 
+TEST_CASE("play_script：角色头必须匹配 script play（experimental 放行，错配/缺头拒绝）") {
+	const std::string dir = std::filesystem::temp_directory_path().string();
+	auto write = [&](std::string_view tag, std::string_view header) {
+		const std::string path = dir + "/kdx_play_role_" + std::string{tag} + ".lua";
+		(void)Knodax::file_io::writeText(path,
+			std::string(header) + "local function on_start() end\n"
+			"local function on_frame(a, b, c, d, e) end\n"
+			"return { on_start = on_start, on_frame = on_frame }\n");
+		return path;
+	};
+	{
+		const std::string path = write("exp", "--!role experimental script play\n");
+		Harness h;
+		std::string error;
+		REQUIRE_MESSAGE(h.loadScript(path, error), error);
+		std::filesystem::remove(path);
+	}
+	{
+		const std::string path = write("wrong", "--!role script physics\n");
+		Harness h;
+		std::string error;
+		CHECK_FALSE(h.script.load(path, h.rg, h.targets, error));
+		CHECK(error.find("script physics") != std::string::npos);
+		CHECK(error.find("script play") != std::string::npos);
+		std::filesystem::remove(path);
+	}
+	{
+		const std::string path = write("missing", "");
+		Harness h;
+		std::string error;
+		CHECK_FALSE(h.script.load(path, h.rg, h.targets, error));
+		CHECK(error.find("missing --!role") != std::string::npos);
+		std::filesystem::remove(path);
+	}
+}
+
+TEST_CASE("play_script：Lib::External 下 dofile / loadfile / load 不可用") {
+	const std::string dir = std::filesystem::temp_directory_path().string();
+	for (std::string_view name : {"dofile", "loadfile", "load"}) {
+		const std::string path = dir + "/kdx_play_sandbox_" + std::string(name) + ".lua";
+		(void)Knodax::file_io::writeText(path,
+			"--!role script play\nlocal function on_start()\n  local f = " + std::string(name)
+			+ "\nend\nlocal function on_frame(a, b, c, d, e) end\n"
+			"return { on_start = on_start, on_frame = on_frame }\n");
+		Harness h;
+		std::string error;
+		CHECK_FALSE(h.script.load(path, h.rg, h.targets, error));
+		CHECK(error.find(name) != std::string::npos);
+		CHECK(error.find("not declared") != std::string::npos);
+		std::filesystem::remove(path);
+	}
+}
+
 TEST_CASE("play_script：装载失败的四条路径各自点名（不静默降级）") {
 	// ① 缺入口函数。
 	const std::string dir = std::filesystem::temp_directory_path().string();
 	{
 		const std::string path = dir + "/kdx_play_missing_entry.lua";
-		(void)Knodax::file_io::writeText(path, "local function on_start() end\nreturn { on_start = on_start }\n");
+		(void)Knodax::file_io::writeText(path, std::string("--!role script play\n") + "local function on_start() end\nreturn { on_start = on_start }\n");
 		Harness h;
 		std::string error;
 		CHECK_FALSE(h.script.load(path, h.rg, h.targets, error));
@@ -671,7 +724,7 @@ TEST_CASE("play_script：装载失败的四条路径各自点名（不静默降�
 	{
 		const std::string path = dir + "/kdx_play_global_write.lua";
 		(void)Knodax::file_io::writeText(path,
-			std::string("local function on_start() end\n")
+			std::string("--!role script play\n") + std::string("local function on_start() end\n")
 			+ "local function on_frame(a,b,c,d,e) end\n"
 			+ "foo = 1\nreturn { on_start = on_start, on_frame = on_frame }\n");
 		Harness h;
@@ -756,7 +809,7 @@ TEST_CASE("play_script：reset 换入新 State 且帧号归零（Lua 局部量�
 		// counter 是 State 私有的局部量：换 State ⟹ 重新从 0 数；不换 ⟹ 接着数。
 		// x 写 counter，y 写宿主给的 frame：两个维度各自能红。
 		(void)Knodax::file_io::writeText(path,
-			std::string("local counter = 0\n")
+			std::string("--!role script play\n") + std::string("local counter = 0\n")
 			+ "local function on_start() end\n"
 			+ "local function on_frame(frame)\n"
 			+ "  counter = counter + 1\n"
@@ -786,7 +839,7 @@ TEST_CASE("play_script：reset 失败保留旧 State（on_start 失败不半装�
 	{
 		// on_start 依赖宝箱实体：它不在时索引 nil 会报错。on_frame 只写帧号。
 		(void)Knodax::file_io::writeText(path,
-			std::string("local function on_start()\n")
+			std::string("--!role script play\n") + std::string("local function on_start()\n")
 			+ "  local chest = chest_position()\n"
 			+ "  set_hero_pose(chest.x, chest.y, chest.z, 0)\n"
 			+ "end\n"
@@ -879,7 +932,7 @@ TEST_CASE("play_script：emit_event 与 emit_event_at 写入中性队列（无�
 		+ "/kdx_play_emit_events.lua";
 	{
 		(void)Knodax::file_io::writeText(path,
-			std::string("local function on_start() end\n")
+			std::string("--!role script play\n") + std::string("local function on_start() end\n")
 			+ "local function on_frame(frame)\n"
 			+ "  if frame == 0 then\n"
 			+ "    emit_event(\"play.ping\")\n"

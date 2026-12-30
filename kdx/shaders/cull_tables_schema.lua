@@ -1,3 +1,4 @@
+--!role schema shader
 -- cull_tables_schema.lua
 -- GPU culling 三张 buffer 的元素契约（cull_tables.slang 的 CullEntry / CullSequence / CullCount）
 -- 经 C API 反射生成 C++ struct（generated/cull_tables_types_generated.cppm），两侧共用一份布局。

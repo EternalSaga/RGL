@@ -1,3 +1,4 @@
+--!role config engine
 -- 分析探针场景（批 12.2d）：**直接光之外的每一项都归零或关掉**。
 --
 -- 配套参考实现 = imgqa probe（把 shadeDirect + ACES + 硬件 sRGB 独立复刻一遍，作为

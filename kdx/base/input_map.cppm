@@ -29,6 +29,7 @@ import file_io;  // 文件 IO 唯一出口（探测器 / 整读）
 import kdxstd;
 import input_types;
 import lua_config;
+import lua_roles_generated;
 import vkerror;
 import kdxlogger;
 
@@ -469,12 +470,23 @@ export [[nodiscard]] std::expected<void, Error> compileInputMap(InputMap& map,
  * 解析一份 input.lua 源码（字符串入口，便于单测；文件入口见 loadInputMap）。
  * 未知动作名允许（消费方自己认）；空动作 / 非字符串绑定 / 解析失败均报错点名动作。
  */
-export [[nodiscard]] std::expected<InputMap, Error> parseInputMap(std::string_view source,
-	std::string_view chunkName) {
+namespace {
+
+/**
+ * input.lua 解析的共享实现：按需带期望角色解析源码并编译全部绑定。
+ * @param source Lua 源码文本
+ * @param chunkName 错误消息里的 chunk 名
+ * @param expected 期望角色；nullptr = 保持旧文本入口的兼容口径（不校验角色头）
+ * @return 解析后的输入映射；重复键/字段校验/绑定编译失败 = ConfigLoadFailed
+ */
+std::expected<InputMap, Error> parseInputMapImpl(std::string_view source,
+	std::string_view chunkName, const LuaRole* expected) {
 	if (const auto dup = duplicateActionKey(source))
 		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 			fmt::format("input config ({}): 重复动作 '{}'", chunkName, *dup)});
-	auto rootResult = parseLuaConfig(source, chunkName);
+	auto rootResult = expected != nullptr
+		? parseLuaConfig(source, chunkName, *expected)
+		: parseLuaConfig(source, chunkName);
 	if (!rootResult)
 		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 			fmt::format("input config ({}): {}", chunkName, rootResult.error())});
@@ -490,6 +502,20 @@ export [[nodiscard]] std::expected<InputMap, Error> parseInputMap(std::string_vi
 		return std::unexpected(std::move(compiled).error());
 	map->deadzone = *deadzone;
 	return map;
+}
+
+}  // namespace
+
+/** 解析 input.lua 源码（不强制角色，保留内联单测兼容）。 */
+export [[nodiscard]] std::expected<InputMap, Error> parseInputMap(std::string_view source,
+	std::string_view chunkName) {
+	return parseInputMapImpl(source, chunkName, nullptr);
+}
+
+/** 解析带期望角色校验的 input.lua 源码。 */
+export [[nodiscard]] std::expected<InputMap, Error> parseInputMap(std::string_view source,
+	std::string_view chunkName, const LuaRole& expected) {
+	return parseInputMapImpl(source, chunkName, &expected);
 }
 
 /** 文件入口：缺文件 = 内置默认 + warn 一次；其它错误 = ConfigLoadFailed（不回落默认）。 */
@@ -510,7 +536,7 @@ export [[nodiscard]] std::expected<InputMap, Error> loadInputMap(std::string_vie
 	if (!source)
 		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 			fmt::format("input config ({}): 探测可读之后整读失败", path)});
-	return parseInputMap(*source, path);
+	return parseInputMap(*source, path, kLuaRoleConfigEngine);
 }
 
 /**

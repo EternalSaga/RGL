@@ -42,7 +42,7 @@ class TempOrbitRoot {
 	std::string scenePath() const { return (root_ / "scene.lua").string(); }
 	std::string profilePath() const { return (root_ / "scenes" / "p.lua").string(); }
 	void writeProfile(std::string_view body) const {
-		(void)Knodax::file_io::writeText(profilePath(), body);
+		(void)Knodax::file_io::writeText(profilePath(), std::string("--!role config scene\n") + std::string(body));
 	}
 	/** 直接读场景档（不经 scene.lua 的选择键），返回 lights[i] 的 orbit。 */
 	std::expected<SceneProfile, Error> load() const { return loadSceneProfile(profilePath()); }

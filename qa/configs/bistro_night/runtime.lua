@@ -1,3 +1,4 @@
+--!role config engine
 -- configs/runtime.lua — 运行/窗口模式（2026-09-08 起环境变量全面转配置）
 -- 全部字段可选，缺文件/缺段 = 回落默认（交互窗 800x600）。
 -- 注：驱动级 env（VK_DRIVER_FILES / prime offload）不在此列——由 Justfile run-* 配方注入，

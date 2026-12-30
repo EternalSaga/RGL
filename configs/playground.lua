@@ -1,3 +1,4 @@
+--!role config engine
 -- shader_playground 子系统的运行 profile 数据（出厂交互默认 profile + 两个高画质锚点 profile
 -- + 两个纯光栅 profile）。
 -- 默认场景/机位选择归本文件（shader_playground 声明在 configs/subsystems.lua）；

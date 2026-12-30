@@ -9,7 +9,8 @@ import file_io;  // 文件 IO 唯一出口（探测器 / 整读）
 import kdxlogger;
 import vkerror;
 import camera;
-import lua_config;  // 配置层唯一 VM 入口（luacpp）
+import lua_config;
+import lua_roles_generated;  // 配置层唯一 VM 入口（luacpp）
 import lua_read;  // 批 0（相对坐标计划）：readVec3 的唯一一份实现（readCameraPlacement 内原本另有一份逐行同构的 lambda）
 
 namespace Knodax {
@@ -370,7 +371,7 @@ void readCameraModeParams(const LuaTable& root, Camera& camera, CameraKeyTrace& 
 		}
 	}
 
-	auto loaded = loadLuaConfigFile(path);
+	auto loaded = loadLuaConfigFile(path, kLuaRoleConfigEngine);
 	if (!loaded)
 		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 			fmt::format("camera config ({}): {}", path, loaded.error())});

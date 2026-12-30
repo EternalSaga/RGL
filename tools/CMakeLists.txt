@@ -35,8 +35,12 @@ endif()
 
 target_sources(reflection_tool PRIVATE
     FILE_SET CXX_MODULES
+    BASE_DIRS
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${CMAKE_SOURCE_DIR}/kdx/generated"
     FILES
         ${KDX_TOOLS_MODULE_FILES}
+        "${CMAKE_SOURCE_DIR}/kdx/generated/lua_roles_generated.cppm"
 )
 
 target_compile_features(reflection_tool PRIVATE cxx_std_23)

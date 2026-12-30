@@ -141,7 +141,7 @@ class TempFile {
   public:
 	TempFile(std::string_view tag, std::string_view body)
 	: path_(std::filesystem::temp_directory_path() / ("kdx_preset_" + std::string(tag) + ".lua")) {
-		(void)Knodax::file_io::writeText(path_, body);
+		(void)Knodax::file_io::writeText(path_, std::string("--!role experimental config render\n") + std::string(body));
 	}
 	TempFile(const TempFile&) = delete;
 	TempFile& operator=(const TempFile&) = delete;

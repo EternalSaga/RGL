@@ -61,7 +61,23 @@ class TempProject {
 		const std::filesystem::path path = root_ / std::string(relative);
 		std::error_code ec;
 		std::filesystem::create_directories(path.parent_path(), ec);
-		REQUIRE(Knodax::file_io::writeText(path, body));
+		std::string text{body};
+		const bool lua = relative.ends_with(".lua");
+		if (lua) {
+			std::string_view role = "config engine";
+			if (relative == "project.lua")
+				role = "config project";
+			else if (relative.starts_with("scenes/"))
+				role = "config scene";
+			else if (relative.ends_with(".kdx.lua"))
+				role = "sidecar terrain";
+			else if (relative.starts_with("maps/") || relative.starts_with("data/cell_map"))
+				role = "doc level";
+			else if (relative.starts_with("data/scripts/"))
+				role = "script entity";
+			text = "--!role " + std::string(role) + "\n" + text;
+		}
+		REQUIRE(Knodax::file_io::writeText(path, text));
 	}
 
 	/** 项目相对路径是否存在（断言用）。 */

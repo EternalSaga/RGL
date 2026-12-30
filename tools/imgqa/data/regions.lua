@@ -1,3 +1,4 @@
+--!role table qa
 -- regions.lua —— `imgqa regions` 的**区域规则表**（材质名 → 区域）。
 --
 -- 口径本体（匹配语义、`other` 的纪律、图例怎么出）在 `tools/imgqa/region_labels.h` 的头注释里，

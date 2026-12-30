@@ -40,10 +40,14 @@ namespace {
 /** 临时 Lua 档（仓库外；析构删除）。 */
 class TempLuaFile {
   public:
-	TempLuaFile(std::string_view tag, std::string_view body)
+	TempLuaFile(std::string_view tag, std::string_view body,
+		std::string_view role = "plan render")
 		: path_(std::filesystem::temp_directory_path()
 			/ ("kdx_lua_graph_" + std::string{tag} + ".lua")) {
-		(void)Knodax::file_io::writeText(path_, body);
+		std::string text{body};
+		if (!role.empty())
+			text = "--!role " + std::string(role) + "\n" + text;
+		(void)Knodax::file_io::writeText(path_, text);
 	}
 	TempLuaFile(const TempLuaFile&) = delete;
 	TempLuaFile& operator=(const TempLuaFile&) = delete;
@@ -598,8 +602,47 @@ return { plan = plan }
 		const RgFeaturePlan plan = host.evaluate(deferredRenderGraphDesc(), RgPlanInput{}, error);
 		CHECK(error.find("boom") != std::string::npos);
 		CHECK(error.find(script.pathStr()) != std::string::npos);
-		CHECK(error.find(":2:") != std::string::npos);  // 0-based 行号：error 在第 3 行 = 2
+		CHECK(error.find(":3:") != std::string::npos);  // 0-based 行号：角色头占 0 行，error 在第 4 行 = 3
 		CHECK(plan.refusal.code == RgRefusalCode::invalidEdit);
+	}
+}
+
+TEST_CASE("S1 Lua graph plan：角色头必须匹配 plan render（experimental 放行，错配/缺头拒绝）") {
+	constexpr std::string_view kBody = "local function plan() end\nreturn { plan = plan }\n";
+	{
+		TempLuaFile script{"role_exp", kBody, "experimental plan render"};
+		LuaGraphPlanHost host;
+		std::string error;
+		REQUIRE_MESSAGE(host.load(script.pathStr(), error), error);
+	}
+	{
+		TempLuaFile script{"role_wrong", kBody, "script play"};
+		LuaGraphPlanHost host;
+		std::string error;
+		CHECK_FALSE(host.load(script.pathStr(), error));
+		CHECK(error.find("script play") != std::string::npos);
+		CHECK(error.find("plan render") != std::string::npos);
+	}
+	{
+		TempLuaFile script{"role_missing", kBody, ""};
+		LuaGraphPlanHost host;
+		std::string error;
+		CHECK_FALSE(host.load(script.pathStr(), error));
+		CHECK(error.find("missing --!role") != std::string::npos);
+	}
+}
+
+TEST_CASE("S1 Lua graph plan：Lib::External 下 dofile / loadfile / load 不可用") {
+	for (std::string_view name : {"dofile", "loadfile", "load"}) {
+		const std::string body = "local function plan()\n  local f = " + std::string(name)
+			+ "\nend\nreturn { plan = plan }\n";
+		const std::string tag = "sandbox_" + std::string(name);
+		TempLuaFile script{tag, body};
+		LuaGraphPlanHost host;
+		std::string error;
+		CHECK_FALSE(host.load(script.pathStr(), error));
+		CHECK(error.find(name) != std::string::npos);
+		CHECK(error.find("not declared") != std::string::npos);
 	}
 }
 

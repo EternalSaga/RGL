@@ -1,3 +1,4 @@
+--!role config engine
 -- configs/diagnostics.lua — 诊断开关（全可选，缺文件/缺段 = 全关，正常路径零影响）
 -- 历史排查（4K 黑屏 UAF / 可见窗 dmabuf fault / sRGB 嫌疑）留下的门，2026-09-08 由
 -- 环境变量转本配置。启动日志会打一行 "diagnostics: ..." 汇总当前值。

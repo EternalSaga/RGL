@@ -1,3 +1,4 @@
+--!role experimental config scene
 -- 场景档：**对侧**静止点光对照（圆上 180° 处，位置 (-1.6, 1.2, 0)）。
 -- 用途 = 非匀速摆动灯（`light_swing`）在**慢相位**的对拍参照：θ = φ + 0.9·sinφ 在 φ = π 时
 -- 也是 sinφ = 0，灯正好落在圆的对面。快相位的对照是 `light_orbit_static.lua`（0° 处）。

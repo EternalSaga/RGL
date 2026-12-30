@@ -1,3 +1,4 @@
+--!role config engine
 -- 诊断门：只留「headless 出图」所需，其余全关。
 --
 -- 与 blend_lit 的唯一实质差别 = 本靶不读 `GET /state`：判据只吃一张图。但出图本身今天就

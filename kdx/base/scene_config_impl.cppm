@@ -13,6 +13,7 @@ import vkerror;
 import kdxlogger;
 import scene_context;
 import lua_config;
+import lua_roles_generated;
 import lua_read;  // 批 0（相对坐标计划）：readVec3 的唯一一份实现（这里与 camera_config_impl 曾各有一份逐行同构副本）
 import asset_profile;  // 债-161 批 B：applyUnitScale（rootTransformOf 的资产单位修正，恒等早退 = 门关逐位不变）
 import material_wiring;  // 材质接线收敛刀 2：从同目录 material_wiring.lua 覆盖 pipelines/两族风格表/pattern
@@ -539,7 +540,7 @@ void applyProfileOverride(SceneConfig& cfg, std::string_view profileOverride) {
 		}
 	}
 
-	auto loaded = loadLuaConfigFile(path);
+	auto loaded = loadLuaConfigFile(path, kLuaRoleConfigEngine);
 	if (!loaded)
 		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 			fmt::format("scene config ({}): {}", path, loaded.error())});

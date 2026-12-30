@@ -1,3 +1,4 @@
+--!role config engine
 -- 程序化场景的阴影门（RTGI 批 2）：**开**（交付形态 mode = "csm"）。
 --
 -- 与 qa/configs/analytic 的差别是刻意的、且是反过来的：那份要 `sampleShadow1Tap` 恒 1.0

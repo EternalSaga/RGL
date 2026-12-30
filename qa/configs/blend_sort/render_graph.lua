@@ -1,3 +1,4 @@
+--!role config engine
 -- 本靶的渲染图：**空表 = 内建 deferred**（含 transparent 段）。
 --
 -- 🔴 这里**不能**写自定义 attachments/passes：内建 deferred 是唯一带

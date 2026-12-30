@@ -34,6 +34,7 @@ import kdxfmt;
 import kdxstd;
 import vkerror;
 import lua_config;
+import lua_roles_generated;
 
 namespace Knodax {
 
@@ -301,7 +302,7 @@ std::optional<Error> parseManifestScenes(const LuaTable& root, const std::string
 
 /** project.lua 严格解析：白名单 + 身份段 + 场景段 + entry 必须在清单里（三段各自可证）。 */
 std::expected<ProjectManifest, Error> parseProjectManifest(const std::string& path) {
-	auto loaded = loadLuaConfigFile(path);
+	auto loaded = loadLuaConfigFile(path, kLuaRoleConfigProject);
 	if (!loaded)
 		return std::unexpected(manifestError(path, "<file>", loaded.error()));
 	const LuaTable root = *loaded;
@@ -335,7 +336,7 @@ std::expected<SceneLuaFacts, Error> readSceneLuaFacts(const std::string& path) {
 	facts.exists = std::filesystem::is_regular_file(path, ec);
 	if (!facts.exists)
 		return facts;
-	auto loaded = loadLuaConfigFile(path);
+	auto loaded = loadLuaConfigFile(path, kLuaRoleConfigEngine);
 	if (!loaded)
 		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 			fmt::format("project ({}): scene.lua: {}", path, loaded.error())});

@@ -1,3 +1,4 @@
+--!role experimental config project
 -- 项目清单（kdx.project.v1）：项目 = 目录 + 本文件，场景是项目内的单位。
 -- 严格键表：只写 docs/编辑器通用设计.md §2 定义的字段，未知键报错。
 -- 本目录同时仍是旧式 configDir：没有本文件时由 scene.lua 的 scene_profile 推断入口场景；

@@ -152,7 +152,7 @@ void rejectUnknownKeys(
 /// `regions.lua` 的根表 → 规则表（表序 = 优先级，原样保留）。
 std::vector<RegionRule> loadRegionRules(const std::string& path)
 {
-    const LuaValue root = parseLuaFile(path);
+    const LuaValue root = parseLuaFile(path, LuaDataRole::TableQa);
     std::vector<RegionRule> rules;
     for (const auto& item : root.items) {
         if (item.kind != LuaValue::Kind::Table)

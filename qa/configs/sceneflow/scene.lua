@@ -1,3 +1,4 @@
+--!role config engine
 -- 运行期换场探针（KDX_SCENE_PROBE）的场景档入口。
 --
 -- 初始场景 = sceneflow_a（场景档选择键）；探针按拍加载 sceneflow_b / 坏档 / 卸载，

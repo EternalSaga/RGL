@@ -1,3 +1,4 @@
+--!role experimental config engine
 -- 三场景串联验收（village_exterior → interior_ground → interior_upper）；每个场景档自带 cell_map/play。
 return {
     scene_profile = "village_exterior",

@@ -1,3 +1,4 @@
+--!role config engine
 -- ssr_rig 靶场景（Phase 15 批 15.0）：**让闭式倒影判据区在 SSR 关时塌成纯黑**。
 --
 -- 靶本体 = `python3 tools/qa_scenes.py --only ssr_rig`（几何与闭式倒影凸包都在

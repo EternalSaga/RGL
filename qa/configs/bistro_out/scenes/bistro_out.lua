@@ -1,3 +1,4 @@
+--!role config scene
 -- 场景档：Bistro 外景（交互入口 just playground bistro-out）。
 -- 与 configs/scenes/bistro_exterior.lua 同实体/机位；资产事实走 bistro_exterior.kdx.lua sidecar。
 return {

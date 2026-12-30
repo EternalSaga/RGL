@@ -1,3 +1,4 @@
+--!role config engine
 -- imgqa `gi-gt` 仪器的冻结配置 = qa/configs/ao_gt 的副本（差异清单 → diagnostics.lua
 -- 头注）。本文件与 ao-gt 副本相比**一个键都不改**（两枚 RTGI 门与网格参数原样保留）。
 --

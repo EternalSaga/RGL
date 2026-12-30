@@ -1,3 +1,4 @@
+--!role experimental config engine
 -- 时间策略数据档（确定性议题二 T1）：全部时间参数只住这里，C++ 不保留同名常量。
 return {
     mode = "deterministic",       -- QA 档：1 帧恰好 1 tick，保住「一帧一激励」语义

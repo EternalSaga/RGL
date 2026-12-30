@@ -1,3 +1,4 @@
+--!role config engine
 -- blend_sort 机位（透明排序靶）：**必须与 tools/qa_scenes.py 的 BLEND_SORT_CAM 逐字相同**。
 --
 -- 判据区（far-only / overlap / near-only / bg-only）的像素坐标是 harness 按

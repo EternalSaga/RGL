@@ -1,3 +1,4 @@
+--!role config engine
 -- 阴影门：整条阴影路关掉。**本靶里这条是承重的，不是省事**（与 blend_lit 同一条理由）。
 --
 -- `collectShadowCasters` 排除 blend 图元 ⟹ 开着阴影时 OPAQUE 对照板会投出影子、BLEND 板

@@ -47,7 +47,8 @@ std::vector<GlbPrim> loadScenePrimitives(const std::string& scenePath,
     const std::string effectivePath = profile.empty()
         ? scenePath
         : (sceneFile.parent_path() / "scenes" / (profile + ".lua")).string();
-    const LuaValue root = parseLuaFile(effectivePath);
+    const LuaValue root = parseLuaFile(effectivePath,
+        profile.empty() ? LuaDataRole::ConfigEngine : LuaDataRole::ConfigScene);
     const std::vector<std::string> files = sceneModelFiles(root);
     const std::filesystem::path dir = modelsDir.empty()
         ? std::filesystem::path(projectRoot()) / "build/kdx/models"

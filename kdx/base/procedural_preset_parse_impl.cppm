@@ -24,6 +24,7 @@ import kdxstd;
 import file_io;  // 文件 IO 唯一出口（探测器 / 整读）
 import vkerror;   // Error / ErrorCode / Error::describe
 import lua_config;
+import lua_roles_generated;
 import procedural_preset_types;  // 判据函数（checkProceduralPresetValues 等，本单元不重述任何阈值）
 
 namespace Knodax {
@@ -466,7 +467,7 @@ std::expected<ProceduralPresetTable, Error> parseProceduralPresetFile(std::strin
 		if (!file_io::readable(path))
 			return std::unexpected(dataError(path, "数据档打不开（缺失 / 路径错 / 无读权限）"));
 	}
-	auto root = loadLuaConfigFile(path);
+	auto root = loadLuaConfigFile(path, kLuaRoleConfigRender);
 	if (!root)
 		return std::unexpected(dataError(path, fmt::format("解析失败：{}", root.error())));
 	auto entries = readPresetsSection(*root, path);

@@ -1,3 +1,4 @@
+--!role config engine
 -- imgqa `gi-gt` 仪器的冻结配置（= qa/configs/ao_gt 的副本）。
 --
 -- 本目录存在的理由：`imgqa gi-gt` 用 RPC `POST /readback` 取同帧 raw 回读（gbuffer_position /

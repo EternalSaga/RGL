@@ -1,3 +1,4 @@
+--!role config engine
 -- material_spheres 诊断门：默认 material_debug = "off"（跑起来零额外 pass）。
 -- 分桶采集时用 `--set diagnostics:material_debug="\"diffuse_base\""` 等切到四个标定视图；
 -- 其余门全关（rpc 开 = `/shot {"attachment":...}` 采集通路；no_vvl 关 = VVL 生效）。

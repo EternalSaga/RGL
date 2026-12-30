@@ -15,6 +15,7 @@ import mesh_cell_map_io;
 import kdxstd;
 import vkerror;
 import lua_config;
+import lua_roles_generated;
 import mesh_cell_map;
 import :style_parse;   // P4 style 段解析（拆出：主文件代码行护栏）
 import :entity_parse;  // placements/portals + 共享字段适配器（同上）
@@ -388,24 +389,86 @@ std::expected<CellMap, Error> parseCellMap(const LuaTable& root) {
 }
 
 /** Lua 源码 → 根表（按 CellMap 上限执行 VM）。 */
-std::expected<LuaTable, Error> parseCellMapLuaRoot(std::string_view source,
-	std::string_view chunkName, const CellMapParseLimits& limits) {
+namespace {
+
+/**
+ * CellMap Lua 源码 → 根表的共享实现（按 CellMap 上限执行 VM，按需校验角色）。
+ * @param source Lua 源码文本
+ * @param chunkName 错误消息里的 chunk 名
+ * @param limits CellMap 解析上限（映射为 Lua 源码/指令/内存上限）
+ * @param expected 期望角色；nullptr = 兼容旧文本入口，不校验角色头
+ * @return 根表；解析/角色不匹配/超限失败 = cellMapError
+ */
+std::expected<LuaTable, Error> parseCellMapLuaRootImpl(std::string_view source,
+	std::string_view chunkName, const CellMapParseLimits& limits, const LuaRole* expected) {
 	const LuaParseLimits luaLimits{
 		.maxSourceBytes = limits.maxSourceBytes,
 		.maxInstructions = limits.maxInstructions,
 		.maxMemoryBytes = limits.maxMemoryBytes,
 	};
-	auto root = parseLuaConfigWithLimits(source, chunkName, luaLimits);
+	auto root = expected != nullptr
+		? parseLuaConfigWithLimits(source, chunkName, luaLimits, *expected)
+		: parseLuaConfigWithLimits(source, chunkName, luaLimits);
 	if (!root)
 		return std::unexpected(cellMapError(fmt::format(
 			"解析 '{}' 失败：{}", chunkName, root.error())));
 	return *root;
 }
 
+}  // namespace
+
+/**
+ * 旧文本入口：解析 CellMap Lua 根表，不校验角色头（内联单测兼容）。
+ * @param source Lua 源码文本
+ * @param chunkName 错误消息里的 chunk 名
+ * @param limits CellMap 解析上限
+ * @return 根表；解析/超限失败 = cellMapError
+ */
+std::expected<LuaTable, Error> parseCellMapLuaRoot(std::string_view source,
+	std::string_view chunkName, const CellMapParseLimits& limits) {
+	return parseCellMapLuaRootImpl(source, chunkName, limits, nullptr);
+}
+
+/**
+ * 带期望角色的 CellMap Lua 根表入口（生产文件加载走这个）。
+ * @param source Lua 源码文本
+ * @param chunkName 错误消息里的 chunk 名
+ * @param limits CellMap 解析上限
+ * @param expected 期望基础角色（允许 experimental 前缀）
+ * @return 根表；解析/角色不匹配/超限失败 = cellMapError
+ */
+std::expected<LuaTable, Error> parseCellMapLuaRoot(std::string_view source,
+	std::string_view chunkName, const CellMapParseLimits& limits, const LuaRole& expected) {
+	return parseCellMapLuaRootImpl(source, chunkName, limits, &expected);
+}
+
 /** Lua 源码 → CellMap（解析 + 上限 + doc 校验的唯一入口）。 */
+/**
+ * 旧文本入口：Lua 源码 → CellMap，不校验角色头（内联单测兼容）。
+ * @param source Lua 源码文本
+ * @param chunkName 错误消息里的 chunk 名
+ * @param limits CellMap 解析上限
+ * @return CellMap；解析或 doc 校验失败 = Error
+ */
 std::expected<CellMap, Error> parseCellMapLua(std::string_view source,
 	std::string_view chunkName, const CellMapParseLimits& limits) {
-	auto root = parseCellMapLuaRoot(source, chunkName, limits);
+	auto root = parseCellMapLuaRootImpl(source, chunkName, limits, nullptr);
+	if (!root)
+		return std::unexpected(std::move(root).error());
+	return parseCellMapWithLimits(*root, limits);
+}
+
+/**
+ * 带期望角色的 CellMap 入口：解析源码并执行上限与 doc 校验（生产路径）。
+ * @param source Lua 源码文本
+ * @param chunkName 错误消息里的 chunk 名
+ * @param limits CellMap 解析上限
+ * @param expected 期望基础角色（允许 experimental 前缀）
+ * @return CellMap；解析/角色不匹配/校验失败 = Error
+ */
+std::expected<CellMap, Error> parseCellMapLua(std::string_view source,
+	std::string_view chunkName, const CellMapParseLimits& limits, const LuaRole& expected) {
+	auto root = parseCellMapLuaRootImpl(source, chunkName, limits, &expected);
 	if (!root)
 		return std::unexpected(std::move(root).error());
 	return parseCellMapWithLimits(*root, limits);

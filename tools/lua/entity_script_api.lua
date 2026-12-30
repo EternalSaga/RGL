@@ -1,3 +1,4 @@
+--!role meta stub
 -- 由 tools/ffi/apigen.py 生成；**不要手改**。
 -- 语义来自运行时契约清单（tools/entity_ffi_contract_dump --dump-contract），
 -- 参数名来自 C++ AST（../../tools/entity_script_api.hpp）。重新生成：

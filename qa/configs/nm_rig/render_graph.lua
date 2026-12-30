@@ -1,3 +1,4 @@
+--!role config engine
 -- nm_rig 的渲染图：**空表 = 内建 deferred**。
 --
 -- 2026-10-18 图变体收敛 §6.1-3 切 deferred（原锁 forward 的三条理由逐条作废：

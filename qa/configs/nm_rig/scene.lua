@@ -1,3 +1,4 @@
+--!role config engine
 -- nm_rig（normal map 受控靶）场景配置。生成器 = tools/qa_scenes.py 的 scene_nm_rig，
 -- env = tools/env_band_hdr.py（已随图变体收敛刀②.2 删除，env_band 靶归档；重生成窄带
 -- .hdr 的脚本见 git history @ < 2026-10-18 的该文件，参数口径不变）。

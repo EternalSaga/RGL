@@ -41,6 +41,7 @@ import kdxstd;
 import file_io;   // 文件 IO 唯一出口（整读 / 整写）
 import vkerror;
 import lua_config;
+import lua_roles_generated;
 import scene_config;
 import scene_config_profile;
 import mesh_cell_map;
@@ -188,7 +189,7 @@ std::expected<CellMap, Error> loadProjectCellMap(const std::string& docPath) {
 	if (!source)
 		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 			fmt::format("cell_map: 读不到 {}", docPath)});
-	auto root = parseCellMapLuaRoot(*source, docPath);
+	auto root = parseCellMapLuaRoot(*source, docPath, CellMapParseLimits{}, kLuaRoleDocLevel);
 	if (!root)
 		return std::unexpected(root.error());
 	auto terrainSource = readTerrainSource(*root);
@@ -203,7 +204,7 @@ std::expected<CellMap, Error> loadProjectCellMap(const std::string& docPath) {
 	if (!sidecarText)
 		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 			fmt::format("terrain: 读不到 {}（doc 的 terrain_source）", sidecarStr)});
-	auto sidecarRoot = parseLuaConfig(*sidecarText, sidecarStr);
+	auto sidecarRoot = parseLuaConfig(*sidecarText, sidecarStr, kLuaRoleSidecarTerrain);
 	if (!sidecarRoot)
 		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 			fmt::format("terrain: {}: {}", sidecarStr, sidecarRoot.error())});

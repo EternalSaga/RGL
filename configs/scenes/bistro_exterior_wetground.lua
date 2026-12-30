@@ -1,3 +1,4 @@
+--!role config scene
 -- 场景档：Bistro 外景 · 画面基线一（GI 取景）。
 -- 与 `bistro_exterior.lua` 同实体、同光照；只换机位到 imgqa 的 `kBistroCams` 主用机位
 -- `wetground`（坐标单一真相源 = `tools/imgqa/temporal_residual.h::kBistroCams`）。

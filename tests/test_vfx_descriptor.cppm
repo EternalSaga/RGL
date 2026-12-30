@@ -42,7 +42,7 @@ namespace {
 
 /** 解析一段 Lua 源（chunk 名固定 "test"，错误消息断言据此对账）。 */
 std::expected<VfxDescriptor, std::string> parseSource(std::string_view source) {
-	return parseVfxDescriptor(source, "test");
+	return parseVfxDescriptor(std::string("--!role descriptor vfx\n") + std::string(source), "test");
 }
 
 /** 合法基线（导出产物形态：duration/markers/track 齐全；三种 space、两种 shape、各 curve）。 */
@@ -824,7 +824,8 @@ return {
 }
 )";
 	const auto writeFile = [&dir](std::string_view name, std::string_view text) {
-		(void)Knodax::file_io::writeText(dir / std::string(name), text);
+		(void)Knodax::file_io::writeText(dir / std::string(name),
+			std::string("--!role descriptor vfx\n") + std::string(text));
 	};
 	writeFile("demo.kdx.lua", kSource);
 	const auto ok = loadVfxDescriptorFile((dir / "demo.kdx.lua").string());

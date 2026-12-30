@@ -1,3 +1,4 @@
+--!role config engine
 -- 材质接线表：数值渲染模式（RenderMode）× 渲染族 → 管线规格 → SPV。唯一真相源。
 -- 消费方：imgqa wiring（dump 金标准）+ imgqa 合成 profile + 引擎 loadSceneConfig（同目录覆盖）。
 -- 判据：tests/test_material_wiring.cppm（schema 正反向 + spec 存在 + mode 值域 + 文本层重名）。

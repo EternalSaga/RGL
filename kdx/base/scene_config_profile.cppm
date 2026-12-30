@@ -28,7 +28,8 @@ import scene_config;              // SceneEntityDesc / SceneConfig / CameraPoseO
 import scene_config_entity;       // parseEntityItem（entities 单条目解析，复用而非复制）
 import scene_config_profile_parse;  // camera/cell_map/play 三段严格解析（拆出守 500 行）
 import scene_context;             // Light（点光的落点类型）
-import lua_config;                // LuaTable / loadLuaConfigFile
+import lua_config;
+import lua_roles_generated;                // LuaTable / loadLuaConfigFile
 import vkerror;                   // Error / ErrorCode
 import kdxlogger;
 import kdxstd;
@@ -250,7 +251,7 @@ export [[nodiscard]] std::expected<SceneProfile, Error> loadSceneProfile(std::st
 				fmt::format("scene profile: 文件不存在 {}（scene_profile 拼错，或没拷进 build/kdx/configs/scenes/）",
 					path)});
 	}
-	auto loaded = loadLuaConfigFile(path);
+	auto loaded = loadLuaConfigFile(path, kLuaRoleConfigScene);
 	if (!loaded)
 		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 			fmt::format("scene profile ({}): {}", path, loaded.error())});

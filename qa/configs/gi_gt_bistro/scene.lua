@@ -1,3 +1,4 @@
+--!role config engine
 -- 场景配置（启动时加载，字段均可选，缺省回落默认值）
 -- model 是旧兼容字段：空字符串 = 不加载模型（场景由 entities 决定）
 -- pipelines 每条: name（管线表条目名）+ mesh/frag 的 SPV 相对路径（相对 build/kdx/）

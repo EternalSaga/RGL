@@ -1,3 +1,4 @@
+--!role config engine
 -- imgqa `readback` 仪器的冻结配置 = qa/configs/proc_scene 的副本（差异清单 → diagnostics.lua
 -- 头注）。本文件只改一处：`headless = true`。
 --

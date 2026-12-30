@@ -1,3 +1,4 @@
+--!role config engine
 -- imgqa `ao-gt` 仪器的冻结配置 = qa/configs/readback 的副本（差异清单 → diagnostics.lua
 -- 头注）。本文件与 readback 副本相比**一个键都不改**：`ao.strength = 0.5` 原样保留。
 --

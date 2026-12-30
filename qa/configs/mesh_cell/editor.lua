@@ -1,3 +1,4 @@
+--!role config engine
 -- 编辑器驱动声明（存在即启用；出厂 configs/ 没有这个文件）。
 --
 -- 本目录有 `data/cell_map.lua` ⟹ 走 **CellMap 编辑器投影**（唯一的编辑器接线）：

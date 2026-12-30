@@ -1,3 +1,4 @@
+--!role config engine
 -- 诊断门：只留「headless 出图 + RPC 读条数」所需，其余全关（每一项都对应显示链上
 -- 多出来的一环，少关一项就多一个未知量）。imgui/picking 开着会往像素上叠东西。
 --

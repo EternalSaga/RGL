@@ -220,7 +220,7 @@ void inheritGroundGeometry(std::vector<LoadedPreset>& out, const char* file)
 std::vector<LoadedPreset> loadPresets(const std::string& path)
 {
     const char* file = "procedural_presets.lua";
-    const LuaValue root = parseLuaFile(path);
+    const LuaValue root = parseLuaFile(path, LuaDataRole::ConfigRender);
     const auto& presets = need(root, "presets", file);
     if (presets.kind != LuaValue::Kind::Table || presets.items.empty())
         throw std::runtime_error(std::string(file) + ": presets 必须是非空表");
@@ -424,7 +424,7 @@ void loadConfigGates(const std::string& configDir, const LuaValue& runtimeRoot,
     }
     const std::string diagPath = configDir + "/diagnostics.lua";
     if (fileExists(diagPath))
-        readOptionalBool(parseLuaFile(diagPath), "rpc", "diagnostics.lua", facts.rpc);
+        readOptionalBool(parseLuaFile(diagPath, LuaDataRole::ConfigEngine), "rpc", "diagnostics.lua", facts.rpc);
 }
 
 /// 网格 res / rays_per_probe 读取与值域校验（`rtgi.grid` 必填两键）。
@@ -517,7 +517,7 @@ void loadGridParams(const std::string& configDir,
     const std::vector<SceneEntityDesc>& entities, RtgiSceneFacts& facts)
 {
     const char* file = "runtime.lua";
-    const LuaValue root = parseLuaFile(configDir + "/runtime.lua");
+    const LuaValue root = parseLuaFile(configDir + "/runtime.lua", LuaDataRole::ConfigEngine);
     const auto* rtgi = root.find("rtgi");
     if (rtgi == nullptr || rtgi->kind != LuaValue::Kind::Table)
         return;
@@ -560,7 +560,7 @@ RtgiSceneFacts loadRtgiSceneFacts(const std::string& configDir,
         ? projectRoot() + "/kdx/data/presets/procedural_presets.lua"
         : presetPathOverride;
     const std::vector<LoadedPreset> presets = loadPresets(presetPath);
-    const LuaValue sceneRoot = parseLuaFile(configDir + "/scene.lua");
+    const LuaValue sceneRoot = parseLuaFile(configDir + "/scene.lua", LuaDataRole::ConfigEngine);
     std::vector<SceneEntityDesc> entities;
     loadEntitiesFromConfig(configDir, sceneRoot, presets, facts, entities);
     // 债-172：environment.hdr（缺段 = 无环境 ⟹ 天空判据点名"无天空可判"）
@@ -568,13 +568,13 @@ RtgiSceneFacts loadRtgiSceneFacts(const std::string& configDir,
         if (const auto* hdr = envT->find("hdr");
             hdr != nullptr && hdr->kind == LuaValue::Kind::String)
             facts.envHdr = hdr->str;
-    facts.tMax = needNum(parseLuaFile(configDir + "/camera.lua"), "far", "camera.lua");
+    facts.tMax = needNum(parseLuaFile(configDir + "/camera.lua", LuaDataRole::ConfigEngine), "far", "camera.lua");
     if (facts.tMax <= 0.0)
         throw std::runtime_error("camera.lua: far 必须 > 0");
     // `fovDegrees` 可选（缺省 = 走引擎默认），但**在场就必须是数字**：`gi-ab` 拿它与写死的
     // `kGiAbFovDegrees` 对账，而「键写成字符串」被读成 0 之后对账必然红——报错点却像
     // 「机位 fov 变了」。错型当场抛，指对人。
-    if (const LuaValue* fov = parseLuaFile(configDir + "/camera.lua").find("fovDegrees");
+    if (const LuaValue* fov = parseLuaFile(configDir + "/camera.lua", LuaDataRole::ConfigEngine).find("fovDegrees");
         fov != nullptr) {
         if (fov->kind != LuaValue::Kind::Number)
             throw std::runtime_error("camera.lua: fovDegrees 不是数字");
@@ -582,7 +582,7 @@ RtgiSceneFacts loadRtgiSceneFacts(const std::string& configDir,
         facts.cameraFovDegrees = fov->number;
     }
     loadGridParams(configDir, entities, facts);
-    loadConfigGates(configDir, parseLuaFile(configDir + "/runtime.lua"), sceneRoot, facts);
+    loadConfigGates(configDir, parseLuaFile(configDir + "/runtime.lua", LuaDataRole::ConfigEngine), sceneRoot, facts);
     return facts;
 }
 

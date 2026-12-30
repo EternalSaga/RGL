@@ -1,3 +1,4 @@
+--!role config scene
 -- D 批（债-35 ②）阳性锚激励：Fox 整体刚性平移 + 骨骼姿态冻结。
 -- 与 anim_fox 同资产/机位，差别只有：
 --   ① entities[1].motion = 每帧 +1 cm（绝对层 X）——RigidMotion 组件按帧号从注册时的 base 重算，

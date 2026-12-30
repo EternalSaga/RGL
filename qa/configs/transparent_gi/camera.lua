@@ -1,3 +1,4 @@
+--!role config engine
 -- transparent_gi 机位（债-181 颜色判据靶）：**必须与 tools/qa_scenes.py 的 TG_CAM 逐字相同**。
 --
 -- 视线 forward = normalize(target − position) = (0,0,−1) **精确**，无俯角无偏航

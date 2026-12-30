@@ -70,7 +70,8 @@ import ecs;               // appendConfigReloadHook（帧边界组合挂点）
 import editor_channel;    // EditorChannel / DocSnapshot / ApplyReport / ViewSnapshot
 import editor_ui_link;    // EditorUiLink（引擎内部 gizmo/状态面；只在 ctx 里有它时启用）
 import editor_protocol;   // EditorProtocol（wx 协议：资产表/观测/命令；面板的唯一控制面）
-import lua_config;        // parseLuaConfig（payload = Lua 源码文本）
+import lua_config;
+import lua_roles_generated;        // parseLuaConfig（payload = Lua 源码文本）
 import camera;            // Camera（探针的视角回显）
 import :cell_map_camera;  // CellMap 相机输入控制权（CameraControlHook 注册分区）
 import scene_context;     // SelectedObject（view 选中 → objectSlot 的唯一落点）
@@ -183,7 +184,7 @@ std::expected<CellMap, std::string> importTerrainDoc(const LuaTable& docRoot,
 	const auto source = readCellMapSource(sidecarPath);
 	if (!source)
 		return std::unexpected(source.error());
-	auto sidecarRoot = parseLuaConfig(*source, sidecarPath);
+	auto sidecarRoot = parseLuaConfig(*source, sidecarPath, kLuaRoleSidecarTerrain);
 	if (!sidecarRoot) {
 		const std::string error = fmt::format("terrain sidecar {} 不是合法 Lua: {}",
 			sidecarPath, sidecarRoot.error());
@@ -241,7 +242,7 @@ std::expected<CellMap, std::string> parseCellMapDoc(const LuaTable& root,
 /** Lua 源码 → CellMap；解析两步任一步失败 = warn + 错误串（不发布半份 doc）。 */
 std::expected<CellMap, std::string> parseCellMapSource(const std::string& source,
 	const std::string& path, std::string_view docRelativePath) {
-	auto root = parseCellMapLuaRoot(source, path);
+	auto root = parseCellMapLuaRoot(source, path, CellMapParseLimits{}, kLuaRoleDocLevel);
 	if (!root) {
 		const std::string error = fmt::format("{} 解析失败: {}", path, root.error().message);
 		if (auto* logger = KDXLogger::getInstance())
@@ -270,7 +271,7 @@ ApplyReport applyCellMapPayload(entt::registry& registry, const DocSnapshot& sna
 	std::vector<PlacementBinding>& bindings, bool* styleNeedsReload = nullptr) {
 	if (styleNeedsReload != nullptr)
 		*styleNeedsReload = false;
-	auto map = parseCellMapLua(snapshot.payload, "cell_map");
+	auto map = parseCellMapLua(snapshot.payload, "cell_map", CellMapParseLimits{}, kLuaRoleDocLevel);
 	if (!map) {
 		ApplyReport report;
 		report.generation = snapshot.generation;

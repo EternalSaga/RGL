@@ -1,3 +1,4 @@
+--!role config engine
 -- VFX 验收场景的渲染图：**空表 = 内建 deferred 图**。
 --
 -- vfx 的三枚 pass 由 Lua plan（kdx/data/plans/vfx_plan.lua）挂进内建图（门 = runtime.lua

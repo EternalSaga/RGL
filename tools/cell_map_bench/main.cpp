@@ -33,6 +33,7 @@
 import kdxstd;
 import vkerror;
 import lua_config;
+import lua_roles_generated;
 import mesh_cell_map;
 import mesh_cell_map_io;
 import mesh_terrain_io;
@@ -114,7 +115,7 @@ std::optional<Scenario> loadAssetScenario(std::string_view label,
 		std::printf("[跳过] 读不到 %s\n", docPath.string().c_str());
 		return std::nullopt;
 	}
-	auto root = Knodax::parseLuaConfig(*docSource, docPath.string());
+	auto root = Knodax::parseLuaConfig(*docSource, docPath.string(), Knodax::kLuaRoleDocLevel);
 	if (!root) {
 		std::printf("[失败] %s 不是合法 Lua: %s\n", docPath.string().c_str(),
 			root.error().c_str());
@@ -139,7 +140,7 @@ std::optional<Scenario> loadAssetScenario(std::string_view label,
 			return std::nullopt;
 		}
 		sc.diskSidecarBytes = sidecarSource->size();
-		auto sidecarRoot = Knodax::parseLuaConfig(*sidecarSource, sidecarPath.string());
+		auto sidecarRoot = Knodax::parseLuaConfig(*sidecarSource, sidecarPath.string(), Knodax::kLuaRoleSidecarTerrain);
 		if (!sidecarRoot) {
 			std::printf("[失败] %s 不是合法 Lua: %s\n", sidecarPath.string().c_str(),
 				sidecarRoot.error().c_str());

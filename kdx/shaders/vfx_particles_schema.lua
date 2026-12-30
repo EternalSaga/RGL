@@ -1,3 +1,4 @@
+--!role schema shader
 -- vfx_particles_schema.lua
 -- VFX 粒子契约（docs/粒子特效_plan.md §4.2/§5）：vfx_particles.slang 的粒子池元素、
 -- 生成指令、逐 emitter 参数表、曲线 LUT 元素经 C API 反射生成 C++ struct

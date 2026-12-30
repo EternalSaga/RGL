@@ -1,3 +1,4 @@
+--!role schema shader
 -- model_schema.lua
 -- Contract definition for model.slang（Phase 2：flat unlit + position/normal/uv）
 -- Used by reflection_tool to verify reflection JSON consistency

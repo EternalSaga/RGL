@@ -1,3 +1,4 @@
+--!role config engine
 -- 变体 1「带边」rig 的阴影门：**整条阴影路关掉**（原 diagnostics.lua 的 shadow_pass /
 -- shadow_pcss / shadow_evssm / izb_* 六键）。
 --

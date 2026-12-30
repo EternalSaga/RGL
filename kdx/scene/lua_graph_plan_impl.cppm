@@ -12,6 +12,8 @@ import render_graph_feature_compiler;
 import render_graph_runtime_plan;  // builtinRuntimeResourcePlan（rg.entry 的单一来源）
 import pass_vocabulary;  // kAllPassStates / kComputePassStates（rg.state 的单一来源）
 import lua.embed;
+import lua_config;
+import lua_roles_generated;
 
 // lua_graph_plan 的实现分区：宿主 State + FFI 类型/方法注册 + `rg` 枚举 prelude。
 //
@@ -242,6 +244,7 @@ struct LuaGraphPlanHost::Impl {
 	/** 新建一台已注册 plan FFI 的 State（每次 load 一台；重复注册会因短名重复 abort）。 */
 	[[nodiscard]] std::unique_ptr<lua::embed::State> makeState() {
 		auto fresh = std::make_unique<lua::embed::State>(lua::embed::Lib::External);
+		requireLuaRole(*fresh, kLuaRolePlanRender, "@rg_prelude");
 		registerPlanFfi(*fresh, context);
 		return fresh;
 	}

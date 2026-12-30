@@ -34,6 +34,8 @@ import physics_script; // clang 不给 partition impl unit 隐式 import 主接�
 import kdxstd;
 import file_io;   // 文件 IO 唯一出口（整读 / 整写）
 import lua.embed;
+import lua_config;
+import lua_roles_generated;
 import physics;
 import physics_scene;  // 三个批量 kernel（throw/push/reset）——脚本与 C++ 输入复用同一批
 import physics_types;       // RigidBody（脚本 spawn 出来的实体要挂它；2026-11-20 起住纯值层）
@@ -412,6 +414,7 @@ struct PhysicsScript::Impl {
 	 */
 	[[nodiscard]] std::unique_ptr<lua::embed::State> makeState() {
 		auto fresh = std::make_unique<lua::embed::State>(lua::embed::Lib::External);
+		requireLuaRole(*fresh, kLuaRoleScriptPhysics);
 		registerFfi(*fresh, context);
 		return fresh;
 	}
