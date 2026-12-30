@@ -1,6 +1,8 @@
 # FSR 纳入自身与可替换上采样/TAA 节点计划
 
-> **状态：开工中（2026-12-30 立；阶段 1–2 已入库，阶段 3 小步 A–D 已完成/工作区未提交，下一步 = 8 pass 真实数学）**
+> **状态：阶段 3 收尾中（2026-12-31；A–J 已入库：8 pass 全链 A1/A0 逐位 + 可微层 + 自家接管
+> 默认 `aa.fsr`；剩余 = 契约探针迁自家口径、fp32 vs 自家 fp16 部署对拍、luma_instability ≥4 帧
+> 内层分支、时域 B 档差异签收；vendor 树保留不删）**
 > 目标一句话：把现役 vendor FSR3.1.4 收成图内可替换的**上采样节点**（自家实现与黑盒实现共用契约），
 > 逐 pass 移植为自家 Slang，作为重启 **债-103**（FSR 内部启发式调参）的前置；并把时域解析（TAA）
 > 从"上采样实现内部细节"拆成独立可替换角色，用更好的时域实现替换效果一般的自研 TAA。
@@ -520,6 +522,25 @@
   · 后续项（不得失踪）：参数梯度接线（现有 5 旋钮/常量走 push 与命名常量；建议新增
     `UpscaleTrainableParams` 参数缓冲按 pass 参数组布局，纯函数已显式吃标量，反向 `bwd_diff`
     输出 `dParams` 累加梯度缓冲）· 跨帧 BPTT 窗口 · 反向 pass 入图/屏障/可微能力位。
+- **小步 J：自家接管默认 `aa.fsr`（已完成；时域 B 差异待签收）**：删 `KDX_FSR_OWN` 临时开关与
+  `upscaleOwnDevEnabled()`；catalog/provides 固定为自家 8 pass + 23 附件（`providesAttachments`
+  取 `upscaleOwnAttachmentDescs()` 单源），`aa.fsr` plan 无条件 `planUpscaleOwn`，默认登记自家
+  8 节点体；`planUpscale`/`FsrPassBody`/vendor 模块保留作对照（vendor 树不删）。相关单测更新
+  为自家拓扑断言（2624 例 / 434980 断言两轮一致）。默认 headless（RTX 5090，VVL 开）：
+  `--aa fsr` 普通/temporal/`--fsr-temporal --fsr-jitter`/`--render-scale 0.75`/`--ssr` 全 PASS
+  errors=0，`--sync` hazard 0；普通档截图与切换前 sha256 相同（`60f1f3cb…`），0.75/ssr 截图与
+  旧基线逐字节一致。`just gates` 六步全绿；`fsr-smoke`/`fsr-own-oracle-gpu`（12 组 + temporal
+  39/39×3 + 反向锚 14/14）/`fsr-own-oracle`/`fsr-oracle`/`upscale-grad-check` 全 rc=0。
+  · **`just regress` A/B（自家默认 vs HEAD vendor 默认，`--start-frame 64 --runs 3`）**：
+    `--aa off` 逐位相同（`7ff715b4…`）；`--aa taa --clip 13` 逐位相同（`68057f0f…`）；
+    `--aa fsr` 静态逐位相同（`67ad7deb…`）；`--aa fsr --fsr-temporal --fsr-jitter` 判据红：
+    A/B 各 3/3 同哈希，但 53830 像素差（5.84%，53649 个仅 1 LSB、最大 15 LSB，平均每通道
+    |Δ|=0.297 LSB），SSIM=0.9999017661 < 0.99999 < 地板 1.0。原因 = 自家 fp32 解析闭式 vs
+    vendor 本机 NVIDIA fp16 非 LUT 排列的局部精度差（符合 §4.3 预先裁决的已知替换）。未改
+    `tools/regress.py` 阈值/基线；**B 档显式预算与单独签收待用户确认**（复现命令 =
+    `just regress ab --aa fsr --fsr-temporal --fsr-jitter --start-frame 64 --runs 3`）。
+  · 残留：契约探针（`just fsr-smoke` 仍跑 vendor 对照，未迁/补自家口径）；fp16 部署排列与
+    fp32 vs 自家 fp16 对拍；`luma_instability` ≥4 帧内层分支；反向入图/训练参数缓冲。
 
 ### 4.4 阶段 4：TAA 从 FSR 拆出（探索 + 裁决）
 

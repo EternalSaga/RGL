@@ -299,7 +299,8 @@ export [[nodiscard]] RgFeaturePlan planUpscale(const RgGraphDesc& desc, const Rg
  * 22 附件 + `upscale_out` + 按 vendor 调度序的 8 条 bodyOwned compute pass + tonemap
  * redirect）；图里已有 `upscale` pass / `upscale_out` 时结构化拒绝（`orderConflict`）。
  * 幂等（已有 `upscale_prepare_inputs` = 空 ops）。缺 tonemap = `missingAnchor`；缺色输入 /
- * depth / velocity = `missingRole`。不进入目录/静态 plan 表（默认仍走 `aa.fsr` 黑盒）。
+ * depth / velocity = `missingRole`。默认 `aa.fsr` 静态 plan 表即指向本函数（vendor
+ * `planUpscale` 保留作对照/互斥拒绝面）。
  * @param desc 当前工作图（只读）
  * @param input 计划输入（本计划忽略）
  * @return 编辑 ops；已落图 = 空 ops

@@ -149,9 +149,9 @@ export inline constexpr std::string_view kTonemapState = "tonemap";
 /// `kComputePassStates` 的 `"water"` 逐字同源；消费者 = planWater / WaterPass 注册点。
 export inline constexpr std::string_view kWaterState = "water";
 
-/// 可替换上采样节点（阶段 1 `aa.fsr`，后续 `upscale.*`）的 compute state 名
+/// 可替换上采样节点（阶段 1 vendor `aa.fsr` 对照路径）的 compute state 名
 /// （= ComputeRegistry 条目名 = 图里 pass.state = planUpscale 插入的 pass 名）。
-/// 与 `kHiZState` 同族：图拥有 pass 位置与 `upscale_out` 附件，节点体拥有实现。
+/// 阶段 3 起默认 `aa.fsr` 走自家 8 pass（见下）；本条与 FsrPassBody 保留作对照。
 export inline constexpr std::string_view kUpscaleState = "upscale";
 
 /**

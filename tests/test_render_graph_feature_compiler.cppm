@@ -1843,15 +1843,28 @@ TEST_CASE("阶段 1：aa.fsr / aa.taa 的节点角色与能力元数据") {
 	CHECK(fsr->executionMode == RgExecutionMode::graphPass);
 	CHECK(fsr->switchCost == RgSwitchCost::device);
 	CHECK(fsr->role == RgNodeRole::upscale);
-	CHECK(fsr->implementationKind == RgNodeImplementationKind::opaqueNode);
+	CHECK(fsr->implementationKind == RgNodeImplementationKind::ownedPasses);
 	CHECK(fsr->capabilities.ownsTemporalHistory);
 	CHECK(fsr->capabilities.needsVelocity);
 	CHECK(fsr->capabilities.needsDepth);
 	CHECK(fsr->capabilities.needsJitter);
 	CHECK(fsr->capabilities.needsExposure);
 	CHECK(fsr->capabilities.changesResolution);
-	CHECK(sameNameSet(fsr->providesPasses, {std::string{kUpscalePassName}}));
-	CHECK(sameNameSet(fsr->providesAttachments, {std::string{kUpscaleOutName}}));
+	// 阶段 3：默认提供项 = 自家 8 pass + 23 附件（不再有开关 union；vendor 单节点不在 provides）。
+	CHECK(sameNameSet(fsr->providesPasses,
+		{"upscale_prepare_inputs", "upscale_luma_pyramid", "upscale_shading_change_pyramid",
+			"upscale_shading_change", "upscale_prepare_reactivity",
+			"upscale_luma_instability", "upscale_accumulate_sharpen", "upscale_rcas"}));
+	CHECK(sameNameSet(fsr->providesAttachments,
+		{"upscale_out", "upscale_new_locks", "upscale_lanczos_lut", "upscale_spd_atomic",
+			"upscale_accumulation_1", "upscale_accumulation_2",
+			"upscale_internal_upscaled_1", "upscale_internal_upscaled_2",
+			"upscale_default_reactivity_mask", "upscale_dilated_reactive_masks",
+			"upscale_spd_mips", "upscale_default_exposure", "upscale_frame_info",
+			"upscale_luma_history_1", "upscale_luma_history_2", "upscale_luma_1",
+			"upscale_luma_2", "upscale_shading_change", "upscale_farthest_depth_mip1",
+			"upscale_intermediate_fp16x1", "upscale_dilated_depth",
+			"upscale_dilated_motion_vectors", "upscale_reconstructed_prev_nearest_depth"}));
 	CHECK(sameNameSet(fsr->requiresFeatures, {"velocity"}));
 	CHECK(sameNameSet(fsr->after,
 		{"velocity", "velocity_skinned", "ssr", "ao_apply", "water", "vfx", "bloom"}));
@@ -1954,7 +1967,15 @@ TEST_CASE("阶段 1：planUpscale 形状 golden（附件/正文/读写边/redire
 	}
 }
 
-TEST_CASE("阶段 1：compileFeatures 把 aa.fsr 落成 upscale 节点；aa=off/taa 不含 upscale") {
+TEST_CASE("阶段 3：aa.fsr 默认走自家 8 pass（无环境开关）；aa=off/taa 不含 upscale") {
+	// 静态 plan 表固定指向 planUpscaleOwn（不再有环境开关分支；vendor planUpscale 只作对照）。
+	using PlanFnPtr = RgFeaturePlan (*)(const RgGraphDesc&, const RgPlanInput&);
+	const RgFeaturePlanFn fsrPlanFn = featurePlanFunction("aa.fsr");
+	const auto* fsrTarget = fsrPlanFn.target<PlanFnPtr>();
+	REQUIRE(fsrTarget != nullptr);
+	CHECK(*fsrTarget == &planUpscaleOwn);
+	CHECK(*fsrTarget != &planUpscale);
+
 	RuntimeConfig runtime = baseRuntime();
 	runtime.velocityField = true;
 	runtime.velocityObjectMotion = false;
@@ -1964,24 +1985,36 @@ TEST_CASE("阶段 1：compileFeatures 把 aa.fsr 落成 upscale 节点；aa=off/
 		fixture.capability);
 	REQUIRE_FALSE(result.refusal.refused());
 	CHECK(std::ranges::find(result.applied, std::string{"aa.fsr"}) != result.applied.end());
-	CHECK(findPass(result.desc, kUpscalePassName) != nullptr);
+	// 8 条自家 pass 全在图里，vendor 单节点 `upscale` 不在（默认不再走 vendor）。
+	for (const char* state : {"upscale_prepare_inputs", "upscale_luma_pyramid",
+			 "upscale_shading_change_pyramid", "upscale_shading_change",
+			 "upscale_prepare_reactivity", "upscale_luma_instability",
+			 "upscale_accumulate_sharpen", "upscale_rcas"})
+		CHECK_MESSAGE(findPass(result.desc, state) != nullptr, state);
+	CHECK(findPass(result.desc, kUpscalePassName) == nullptr);
 	CHECK(std::ranges::any_of(result.desc.attachments, [](const RgAttachmentDesc& a) {
 		return a.name == kUpscaleOutName && a.extentBase == RgAttachmentExtentBase::swapchain;
 	}));
 	const auto* tone = findPass(result.desc, "tonemap");
 	REQUIRE(tone != nullptr);
 	CHECK(hasInput(*tone, kUpscaleOutName));
-	// 阳性锚点：可编译；tonemap 前 depth 已是 SRO（原 S2c 债-213 判据的新载体是 upscale 的读边）。
+	// 阳性锚点：可编译；tonemap 前 depth 已是 SRO（原 S2c 债-213 判据的新载体是
+	// prepare_inputs 的读边）。
 	const auto compiled = compileRenderGraph(result.desc);
 	REQUIRE(compiled.has_value());
 	const size_t toneAt = compiledPassIndex(*compiled, "tonemap");
 	REQUIRE(toneAt < compiled->passes.size());
-	const auto* upscale = findPass(result.desc, kUpscalePassName);
-	REQUIRE(upscale != nullptr);
-	CHECK(hasInput(*upscale, kDepthName));
-	CHECK(hasInput(*upscale, kVelocityName));
+	const auto* prepare = findPass(result.desc, kUpscalePrepareInputsState);
+	REQUIRE(prepare != nullptr);
+	CHECK(hasInput(*prepare, kDepthName));
+	CHECK(hasInput(*prepare, kVelocityName));
+	CHECK(hasInput(*prepare, kAoAppliedName));
+	const size_t prepAt = compiledPassIndex(*compiled, kUpscalePrepareInputsState);
+	const size_t rcasAt = compiledPassIndex(*compiled, kUpscaleRcasState);
+	CHECK(prepAt < rcasAt);
+	CHECK(rcasAt < toneAt);
 
-	// 反向锚点：aa=off / aa=taa 的图不含 upscale pass / upscale_out。
+	// 反向锚点：aa=off / aa=taa 的图不含任何 upscale pass / 附件。
 	for (const AaMode aa : {AaMode::off, AaMode::taa}) {
 		RuntimeConfig other = baseRuntime();
 		other.aa = aa;
@@ -1990,21 +2023,22 @@ TEST_CASE("阶段 1：compileFeatures 把 aa.fsr 落成 upscale 节点；aa=off/
 		const auto r = compileFeatures(baseGraph(), f.catalog, f.state, f.capability);
 		REQUIRE_FALSE(r.refusal.refused());
 		CHECK(findPass(r.desc, kUpscalePassName) == nullptr);
+		CHECK(findPass(r.desc, kUpscalePrepareInputsState) == nullptr);
 		CHECK(std::ranges::none_of(r.desc.attachments, [](const RgAttachmentDesc& a) {
 			return a.name == kUpscaleOutName;
 		}));
 	}
 }
 
-/** 合成假上采样实现 id：同角色/同 provides，但实现形态与能力位不同（阶段 1 换实现结构测试）。 */
+/** 合成假上采样实现 id：同角色/同 provides，但实现描述与能力位不同（换实现结构测试）。 */
 constexpr std::string_view kFakeUpscaleId = "test.upscale_owned";
 
-/** 测试用 plan provider：只把假 upscale id 接到 C++ `planUpscale`（静态表只认内置 `aa.fsr`）。 */
+/** 测试用 plan provider：只把假 upscale id 接到 C++ `planUpscaleOwn`（静态表只认内置 `aa.fsr`）。 */
 class FakeUpscalePlanProvider final : public RgPlanProvider {
 public:
 	RgFeaturePlanFn resolve(std::string_view featureId) const override {
 		if (featureId == kFakeUpscaleId)
-			return planUpscale;
+			return planUpscaleOwn;
 		return {};
 	}
 };
@@ -2020,7 +2054,6 @@ RgFeatureCatalog fakeUpscaleCatalog() {
 		if (impl.id == "aa.fsr") {
 			RgImplementationDesc fake = impl;
 			fake.id = std::string{kFakeUpscaleId};
-			fake.implementationKind = RgNodeImplementationKind::ownedPasses;
 			fake.capabilities = RgNodeCapabilities{.ownsTemporalHistory = false,
 				.needsVelocity = true, .needsDepth = true, .needsJitter = false,
 				.needsExposure = false, .changesResolution = true};
@@ -2054,7 +2087,7 @@ RgFeatureCatalog fakeUpscaleCatalog() {
 	return catalog;
 }
 
-TEST_CASE("阶段 1：同一图拓扑换 upscale 实现描述（假 ownedPasses + provider）消费者不变") {
+TEST_CASE("阶段 3：同一图拓扑换 upscale 实现描述（假实现 + provider）消费者不变") {
 	RuntimeConfig runtime = baseRuntime();
 	runtime.velocityField = true;
 	runtime.velocityObjectMotion = false;
@@ -2084,10 +2117,10 @@ TEST_CASE("阶段 1：同一图拓扑换 upscale 实现描述（假 ownedPasses 
 	REQUIRE(baseImpl != nullptr);
 	CHECK(fakeImpl->role == RgNodeRole::upscale);
 	CHECK(fakeImpl->implementationKind == RgNodeImplementationKind::ownedPasses);
-	CHECK(baseImpl->implementationKind == RgNodeImplementationKind::opaqueNode);
+	CHECK(baseImpl->implementationKind == RgNodeImplementationKind::ownedPasses);
 	CHECK_FALSE(fakeImpl->capabilities == baseImpl->capabilities);
-	CHECK(sameNameSet(fakeImpl->providesPasses, {std::string{kUpscalePassName}}));
-	CHECK(sameNameSet(fakeImpl->providesAttachments, {std::string{kUpscaleOutName}}));
+	CHECK(sameNameSet(fakeImpl->providesPasses, baseImpl->providesPasses));
+	CHECK(sameNameSet(fakeImpl->providesAttachments, baseImpl->providesAttachments));
 
 	// 独立形状 golden（期望值硬编码，不抄内置结果）：fake 路径必须落出同形节点/附件/消费者边。
 	const auto outIt = std::ranges::find_if(fake.desc.attachments,
@@ -2098,19 +2131,21 @@ TEST_CASE("阶段 1：同一图拓扑换 upscale 实现描述（假 ownedPasses 
 	CHECK(outIt->storageImage);
 	CHECK(outIt->extentScale == 0.0f);
 	CHECK(outIt->extentBase == RgAttachmentExtentBase::swapchain);
-	const auto* up = findPass(fake.desc, kUpscalePassName);
-	REQUIRE(up != nullptr);
-	CHECK(up->kind == RgPassKind::compute);
-	CHECK(up->state == std::string{kUpscaleState});
-	CHECK(up->compute.dispatch == RgComputeDispatch::bodyOwned);
-	REQUIRE(up->outputs.size() == 1);
-	CHECK(up->outputs[0].attachment == std::string{kUpscaleOutName});
-	CHECK(up->outputs[0].usage == RgUsage::storageImageWrite);
+	const auto* prep = findPass(fake.desc, kUpscalePrepareInputsState);
+	REQUIRE(prep != nullptr);
+	CHECK(prep->kind == RgPassKind::compute);
+	CHECK(prep->state == std::string{kUpscalePrepareInputsState});
+	CHECK(prep->compute.dispatch == RgComputeDispatch::bodyOwned);
+	const auto* rcas = findPass(fake.desc, kUpscaleRcasState);
+	REQUIRE(rcas != nullptr);
+	REQUIRE(rcas->outputs.size() == 1);
+	CHECK(rcas->outputs[0].attachment == std::string{kUpscaleOutName});
+	CHECK(rcas->outputs[0].usage == RgUsage::storageImageWrite);
 	// aa=fsr 蕴含 ao_apply（目录配置），链头色输入 = ao_applied（不是 scene_hdr）。
-	CHECK(hasInput(*up, kAoAppliedName));
-	CHECK_FALSE(hasInput(*up, kSceneHdrName));
-	CHECK(hasInput(*up, kVelocityName));
-	CHECK(hasInput(*up, kDepthName));
+	CHECK(hasInput(*prep, kAoAppliedName));
+	CHECK_FALSE(hasInput(*prep, kSceneHdrName));
+	CHECK(hasInput(*prep, kVelocityName));
+	CHECK(hasInput(*prep, kDepthName));
 	const auto* tone = findPass(fake.desc, "tonemap");
 	REQUIRE(tone != nullptr);
 	CHECK(hasInput(*tone, kUpscaleOutName));
@@ -2122,7 +2157,7 @@ TEST_CASE("阶段 1：同一图拓扑换 upscale 实现描述（假 ownedPasses 
 	REQUIRE_MESSAGE(compiled.has_value(), errOf(compiled));
 }
 
-TEST_CASE("阶段 1：假 upscale 实现缺能力/缺 plan 不静默通过（反向锚）") {
+TEST_CASE("阶段 3：假 upscale 实现缺能力/缺 plan 不静默通过（反向锚）") {
 	RuntimeConfig runtime = baseRuntime();
 	runtime.velocityField = true;
 	runtime.velocityObjectMotion = false;
@@ -2138,6 +2173,7 @@ TEST_CASE("阶段 1：假 upscale 实现缺能力/缺 plan 不静默通过（反
 		&provider);
 	CHECK(refused.refusal.code == RgRefusalCode::capabilityMissing);
 	CHECK(refused.refusal.feature == std::string{kFakeUpscaleId});
+	CHECK(findPass(refused.desc, kUpscalePrepareInputsState) == nullptr);
 	CHECK(findPass(refused.desc, kUpscalePassName) == nullptr);
 	CHECK(std::ranges::none_of(refused.desc.attachments,
 		[](const RgAttachmentDesc& a) { return a.name == kUpscaleOutName; }));
@@ -2145,6 +2181,7 @@ TEST_CASE("阶段 1：假 upscale 实现缺能力/缺 plan 不静默通过（反
 	// 缺 plan（不传 provider）：假 id 没有静态 plan 条目 ⟹ 不能回落成内置 aa.fsr 落图。
 	const auto noPlan = compileFeatures(baseGraph(), fakeCatalog, state, allCapabilities());
 	CHECK(std::ranges::find(noPlan.applied, std::string{kFakeUpscaleId}) == noPlan.applied.end());
+	CHECK(findPass(noPlan.desc, kUpscalePrepareInputsState) == nullptr);
 	CHECK(findPass(noPlan.desc, kUpscalePassName) == nullptr);
 	CHECK(std::ranges::none_of(noPlan.desc.attachments,
 		[](const RgAttachmentDesc& a) { return a.name == kUpscaleOutName; }));
@@ -2159,6 +2196,7 @@ TEST_CASE("阶段 1：假 upscale 实现缺能力/缺 plan 不静默通过（反
 		= adoptFeature(direct, fakeCatalog, state, report, kFakeUpscaleId);
 	CHECK(adoptRefusal.code == RgRefusalCode::legacyNotPlanned);
 	CHECK(adoptRefusal.feature == std::string{kFakeUpscaleId});
+	CHECK(findPass(direct, kUpscalePrepareInputsState) == nullptr);
 	CHECK(findPass(direct, kUpscalePassName) == nullptr);
 }
 

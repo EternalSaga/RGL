@@ -85,9 +85,10 @@ export inline constexpr std::string_view kWaterOutFormat = kSceneHdrFormat;
  * 可替换上采样节点（阶段 1 `aa.fsr` / 后续 `upscale.*`）的图属输出附件契约
  * （单一真相源）——`upscale_out`：offscreen、`rgba16_sfloat`、storageImage=true、
  * **extentBase = swapchain**（上屏分辨率，render_scale != 1 时与渲染网格不同）。
- * 写者 = `upscale` bodyOwned compute pass（`storageImageWrite`），读者 = tonemap
- * （`sampleRead`）。消费方 = `planUpscale`、`upscaleOutAttachmentDesc`、
- * `ensureUpscaleOutSlot`、`FsrPassBody`。
+ * 写者 = 默认自家 `upscale_rcas`（`planUpscaleOwn`）或对照 `upscale`（`planUpscale`）
+ * bodyOwned compute pass（`storageImageWrite`），读者 = tonemap（`sampleRead`）。消费方 =
+ * `planUpscaleOwn` / `planUpscale`、`upscaleOutAttachmentDesc`、`ensureUpscaleOutSlot`、
+ * 自家 8 pass 节点体 / `FsrPassBody`。
  * 格式复用 `kSceneHdrFormat`：与 scene_hdr/water_out/bloom_out 同域（tonemap 前线性 HDR）。
  */
 export inline constexpr std::string_view kUpscaleOutName = "upscale_out";

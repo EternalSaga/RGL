@@ -794,15 +794,4 @@ export std::string_view refusalCodeName(RgRefusalCode code);
  */
 export std::string_view featureStatusName(RgFeatureStatus status);
 
-/**
- * 临时 dev 开关（自家上采样接管 `aa.fsr` 默认实现后移除）：`KDX_FSR_OWN=1` 时 `aa.fsr`
- * 走 `planUpscaleOwn`（8 pass 图内骨架 + 自家节点体），否则逐字走 vendor `planUpscale`。
- *
- * 开关只影响 plan 选择与目录对 `aa.fsr` 的 provides 申报（临时扩展以通过 `verifyProvides`）；
- * 不写配置键、不改 runtime.lua schema、不改 `/state` 能力申报格式。自家接管默认实现后，
- * 本函数与两处调用点一起删。
- * @return true = `KDX_FSR_OWN` 恰好为 "1"
- */
-export bool upscaleOwnDevEnabled();
-
 }  // namespace Knodax

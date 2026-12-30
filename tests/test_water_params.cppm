@@ -272,7 +272,7 @@ TEST_CASE("水面 v0：与 TAA/SSR/ao_apply/FSR 同链，读链头色输入、�
 	}
 }
 
-TEST_CASE("阶段 1：water → upscale 链（planUpscale 读水面后的链头 = water_out；tonemap 读 upscale_out）") {
+TEST_CASE("阶段 3：water → 自家 upscale 链（prepare_inputs 读链头 water_out；tonemap 读 upscale_out）") {
 	RgGraphDesc desc = deferredRenderGraphDesc();
 	const std::vector<std::string> features{"water", "aa.fsr", "velocity"};
 	const RgPlanInput input{.activeFeatures = features};
@@ -282,17 +282,21 @@ TEST_CASE("阶段 1：water → upscale 链（planUpscale 读水面后的链头 
 	adoptCppPlan(desc, input, "aa.fsr");
 
 	const auto* water = findPass(desc, "water");
-	const auto* upscale = findPass(desc, kUpscalePassName);
+	const auto* upscale = findPass(desc, kUpscalePrepareInputsState);
+	const auto* rcas = findPass(desc, kUpscaleRcasState);
 	const auto* tonemap = findPass(desc, "tonemap");
 	REQUIRE(water != nullptr);
 	REQUIRE(upscale != nullptr);
+	REQUIRE(rcas != nullptr);
 	REQUIRE(tonemap != nullptr);
+	CHECK(findPass(desc, kUpscalePassName) == nullptr);  // 默认不再走 vendor 单节点
 	CHECK(hasSampleRead(*water, kSceneHdrName));
 	CHECK(hasSampleRead(*upscale, kWaterOutName));
 	CHECK(hasSampleRead(*tonemap, kUpscaleOutName));
 	CHECK_FALSE(hasSampleRead(*tonemap, kWaterOutName));
-	CHECK(passIndex(desc, "water") < passIndex(desc, kUpscalePassName));
-	CHECK(passIndex(desc, kUpscalePassName) < passIndex(desc, "tonemap"));
+	CHECK(passIndex(desc, "water") < passIndex(desc, kUpscalePrepareInputsState));
+	CHECK(passIndex(desc, kUpscalePrepareInputsState) < passIndex(desc, kUpscaleRcasState));
+	CHECK(passIndex(desc, kUpscaleRcasState) < passIndex(desc, "tonemap"));
 	CHECK(compileRenderGraph(desc).has_value());
 }
 

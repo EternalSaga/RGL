@@ -335,7 +335,7 @@ TEST_CASE("S5a assembly：ssr 落 trace + apply 两 pass") {
 	CHECK(hasAttachment(a.desc, std::string{kSsrAppliedName}));
 }
 
-TEST_CASE("S5a assembly：aa=fsr 落 upscale 节点 + ao_apply") {
+TEST_CASE("S5a assembly：aa=fsr 落自家 8 pass upscale 链 + ao_apply") {
 	RuntimeConfig runtime = baseRuntime();
 	runtime.aa = AaMode::fsr;
 	runtime.velocityField = true;  // aa.fsr 蕴含 velocity（测试里 deriveVelocityField 不跑）
@@ -348,7 +348,13 @@ TEST_CASE("S5a assembly：aa=fsr 落 upscale 节点 + ao_apply") {
 	CHECK_FALSE(a.taaDecorated);
 	CHECK(a.aoApplyDecorated);
 	CHECK(hasPass(a.desc, "ao_apply"));
-	CHECK(hasPass(a.desc, std::string{kUpscalePassName}));
+	// 阶段 3 默认实现 = 自家 8 pass（首 pass = prepare_inputs）；vendor 单节点 `upscale` 不在图里。
+	for (const char* state : {"upscale_prepare_inputs", "upscale_luma_pyramid",
+			 "upscale_shading_change_pyramid", "upscale_shading_change",
+			 "upscale_prepare_reactivity", "upscale_luma_instability",
+			 "upscale_accumulate_sharpen", "upscale_rcas"})
+		CHECK_MESSAGE(hasPass(a.desc, state), state);
+	CHECK_FALSE(hasPass(a.desc, std::string{kUpscalePassName}));
 	CHECK(hasAttachment(a.desc, std::string{kUpscaleOutName}));
 	// tonemap 用基础 state / 空 entryState；色输入被 redirect 到 upscale_out。
 	const auto tonemap = std::ranges::find_if(a.desc.passes,
@@ -358,15 +364,17 @@ TEST_CASE("S5a assembly：aa=fsr 落 upscale 节点 + ao_apply") {
 	CHECK(tonemap->entryState.empty());
 	CHECK(hasSampleRead(*tonemap, kUpscaleOutName));
 	CHECK_FALSE(hasSampleRead(*tonemap, kSceneHdrName));
-	// 图事实：upscale 读 ao_applied（链头）并排在 tonemap 之前。
+	// 图事实：prepare_inputs 读 ao_applied（链头）并排在 tonemap 之前。
 	const auto upscale = std::ranges::find_if(a.desc.passes,
-		[](const RgPassDesc& p) { return p.name == kUpscalePassName; });
+		[](const RgPassDesc& p) { return p.name == kUpscalePrepareInputsState; });
 	REQUIRE(upscale != a.desc.passes.end());
 	CHECK(hasSampleRead(*upscale, kAoAppliedName));
 	CHECK(hasSampleRead(*upscale, kVelocityName));
 	CHECK(hasSampleRead(*upscale, kDepthName));
-	CHECK(indexOf(a.desc, "ao_apply") < indexOf(a.desc, kUpscalePassName));
-	CHECK(indexOf(a.desc, kUpscalePassName) < indexOf(a.desc, "tonemap"));
+	CHECK(indexOf(a.desc, "ao_apply") < indexOf(a.desc, kUpscalePrepareInputsState));
+	CHECK(indexOf(a.desc, kUpscalePrepareInputsState) < indexOf(a.desc, "tonemap"));
+	CHECK(indexOf(a.desc, kUpscalePrepareInputsState) < indexOf(a.desc, kUpscaleRcasState));
+	CHECK(indexOf(a.desc, kUpscaleRcasState) < indexOf(a.desc, "tonemap"));
 }
 
 TEST_CASE("P1-E1 assembly：水面接在 TAA/SSR 之后、tonemap 之前并读链头色输入") {
@@ -422,7 +430,7 @@ TEST_CASE("P1-E1 assembly：aa=fsr + 水面 = FSR 读 water_out（图外消费�
 
 	const size_t aoApplyAt = indexOf(a.desc, "ao_apply");
 	const size_t waterAt = indexOf(a.desc, "water");
-	const size_t upscaleAt = indexOf(a.desc, kUpscalePassName);
+	const size_t upscaleAt = indexOf(a.desc, kUpscalePrepareInputsState);
 	const size_t tonemapAt = indexOf(a.desc, "tonemap");
 	REQUIRE(aoApplyAt != std::string_view::npos);
 	REQUIRE(waterAt != std::string_view::npos);
@@ -430,6 +438,7 @@ TEST_CASE("P1-E1 assembly：aa=fsr + 水面 = FSR 读 water_out（图外消费�
 	REQUIRE(tonemapAt != std::string_view::npos);
 	CHECK(aoApplyAt < waterAt);
 	CHECK(waterAt < upscaleAt);
+	CHECK(indexOf(a.desc, kUpscaleRcasState) < tonemapAt);
 	CHECK(upscaleAt < tonemapAt);
 	CHECK(hasSampleRead(a.desc.passes[waterAt], std::string{kAoAppliedName}));
 	CHECK(hasSampleRead(a.desc.passes[upscaleAt], std::string{kWaterOutName}));
@@ -468,7 +477,7 @@ TEST_CASE("G1 assembly：水面上再叠 bloom，tonemap 读 bloom_out、FSR 也
 	const size_t prefilterAt = indexOf(a.desc, std::string{kBloomPrefilterState});
 	const size_t blurVAt = indexOf(a.desc, std::string{kBloomBlurVState});
 	const size_t applyAt = indexOf(a.desc, std::string{kBloomApplyState});
-	const size_t upscaleAt = indexOf(a.desc, kUpscalePassName);
+	const size_t upscaleAt = indexOf(a.desc, kUpscalePrepareInputsState);
 	const size_t tonemapAt = indexOf(a.desc, "tonemap");
 	REQUIRE(waterAt != std::string_view::npos);
 	REQUIRE(prefilterAt != std::string_view::npos);
@@ -480,6 +489,7 @@ TEST_CASE("G1 assembly：水面上再叠 bloom，tonemap 读 bloom_out、FSR 也
 	CHECK(prefilterAt < blurVAt);
 	CHECK(blurVAt < applyAt);
 	CHECK(applyAt < upscaleAt);
+	CHECK(indexOf(a.desc, kUpscaleRcasState) < tonemapAt);
 	CHECK(upscaleAt < tonemapAt);
 
 	// bloom 的色输入 = water 之后的链头（water 在场 ⟹ 不是 scene_hdr/ao_applied）。

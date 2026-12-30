@@ -1035,7 +1035,7 @@ set(KDX_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/meshlet_cull_body.cppm"  # S4b-3b：`meshlet_cull` 的 bodyOwned 节点体（图首 compute pass 的 dispatch/组数/buffer barrier 归它）。缝 = dispatch 所有权那一半：图只管位置/附件/图像 barrier，服务管 buffer barrier；非拥有引用 + 当帧 FrameDrawList 指针，生命周期契约写在文件头
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/evssm_moments_body.cppm"  # 下一批收口第 1 刀：`evssm_moments` 的 bodyOwned 节点体（方向光 EVSSM 矩链）。缝 = dispatch/同步所有权那一半：图管 pass 位置、图属多 mip 矩图附件与逻辑依赖（shadow_map 入、矩图出、light 读），本节点体持有 EvssmShadow 并录级间 barrier 链；跨 pass 布局由图的布局链统一产出
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/fsr_body.cppm"  # 阶段 1：可替换上采样节点（`aa.fsr`）的 bodyOwned compute 节点体。缝 = dispatch/黑盒实现所有权那一半：图管 pass 位置 / upscale_out 附件 / 输入三图与输出布局链，本节点体持有 vendor FsrUpscaler、录 dispatch 并紧接重绑 descriptor heap；resize 重建走 preFrame
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale_own.cppm"  # 阶段 3 小步 D 自家上采样（KDX_FSR_OWN 临时 dev 开关）节点体登记入口：终图含 upscale_prepare_inputs 时登记 8 条 ComputePassBody（共享 runtime）。缝 = dispatch/状态机/录制所有权（图管 23 附件规格与布局链）。自家接管默认实现后与开关一起收敛
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale_own.cppm"  # 阶段 3 自家上采样（默认 `aa.fsr` 实现）节点体登记入口：终图含 upscale_prepare_inputs 时登记 8 条 ComputePassBody（共享 runtime）。缝 = dispatch/状态机/录制所有权（图管 23 附件规格与布局链）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale_own_core.cppm"  # 同上（分区接口 :core）：UpscaleOwnRuntime 槽表/状态字段 + 8 pass 节点体适配器（主接口不 re-export）。拆的判据 = 职责边界：:setup 构造期装配 vs :record 逐帧录制，共享类型必须有跨分区落点
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale_own_setup.cppm"  # 同上（实现分区 :setup）：23 附件 ensure + 槽表/缺槽对账 + 1×1 缺省资源一次性清零；构造期失效形态
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale_own_bindings.cppm"  # 同上（实现分区 :bindings）：逻辑绑定→heap 槽解析（吃生成物接口表 + 资源表，吐 (名,槽) 纯值列表）；拆的判据 = import 闭包预算 + 输入输出类型（槽解析 vs shader 烘焙）

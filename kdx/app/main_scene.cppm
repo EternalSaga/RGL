@@ -258,8 +258,9 @@ void wireSsgiChain(ShaderRegistry& pipelines, RenderTargetCache& rtCache, uint32
  *        taa_out/taa_hist 与 taa 条目变体在 resident 模式无条件常驻（运行期可切换）
  * @param velocityDecorated 批 14.4：速度场已装饰落图。S4.5 起 velocity RT/条目无条件常驻；
  *        本参数只保留给调用点语义（当前函数体不消费）
- * @param fsrUsable       阶段 1：上采样节点生效（图事实 = 终图里有 `upscale` pass）；true =
- *                        先 ensure `upscale_out` 并作为 tonemap 色输入，false = 走图内链头
+ * @param fsrUsable       上采样节点生效（图事实 = 终图里有自家 `upscale_prepare_inputs`
+ *                        8 pass 或对照 vendor `upscale` pass）；true = 先 ensure
+ *                        `upscale_out` 并作为 tonemap 色输入，false = 走图内链头
  * @param ssrDecorated    批 15.1 前半：SSR pass 已装饰落图（批 15.3B 起 = trace + apply
  *                        两个 pass）。true = **基础图**的色链终点按 SSR 参与；S4.5 起
  *                        ssr_trace/ssr_applied 与 ssr 条目无条件常驻，tonemap/taa 另有
@@ -379,8 +380,8 @@ HdrChainSlots assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	// 随后覆盖成新的链头。
 	const std::optional<BloomPassInputs> bloomInputs = wireBloomChain(rtCache, pipelines,
 		samplers, graphColorSlot, aoSlot, swapchain.getRenderExtent(), bloomDecorated);
-	// 上采样节点（阶段 1）：`upscale_out` 的 sampled 槽先于 tonemap 条目领取（规格 = 共享工厂
-	// `upscaleOutAttachmentDesc`，extent = 上屏 extent）；未生效（无 upscale pass）= 读链头。
+	// 上采样节点：`upscale_out` 的 sampled 槽先于 tonemap 条目领取（规格 = 共享工厂
+	// `upscaleOutAttachmentDesc`，extent = 上屏 extent）；未生效（无上采样 pass）= 读链头。
 	const std::optional<uint32_t> upscaleOutSlot
 		= ensureUpscaleOutSlot(rtCache, swapchain.getExtent(), fsrUsable);
 	const uint32_t colorSlot = upscaleOutSlot ? *upscaleOutSlot : graphColorSlot;
@@ -902,7 +903,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// 而注册是它的拒绝面前提；注册表进程级、幂等）。本函数只消费已注册的名字。
 	// 批 14.5 第七批：TAA 与 FSR 时域互斥（判据与理由见 `resolveFsrTemporal`）。
 	const bool temporal = resolveFsrTemporal(fsrUsable, fsrTemporal, taaDecorated);
-	// 阶段 1：上采样节点体登记（判据 = 终图里有 `upscale` compute pass；门关不构造）。
+	// 上采样节点体登记（判据 = 图里有自家 8 pass 或对照 vendor `upscale`；门关不构造）。
 	registerFsrBody(*computeRegistryRaw, device, resources, rtCache, graphResult.graph,
 		swapchain.getRenderExtent(), swapchain.getExtent(), temporal);
 	return RenderBackEnd{std::move(cullAssembly.cull), std::move(dgc), std::move(dgcStatic),

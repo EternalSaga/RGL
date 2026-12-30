@@ -272,9 +272,11 @@ const std::vector<OrderRow>& orderRows() {
 		{"ssr", "water", "ssr", "water", ChainEnv::taa, {}},
 		{"aa.taa", "water", "taa", "water", ChainEnv::taa, {}},
 		{"ao_apply", "water", "ao_apply", "water", ChainEnv::fsr, {}},
-		// 阶段 1：上采样节点排在 ao_apply / water 之后（读链头输出、tonemap 之前）。
-		{"ao_apply", "aa.fsr", "ao_apply", "upscale", ChainEnv::fsr, {"velocity"}},
-		{"water", "aa.fsr", "water", "upscale", ChainEnv::fsr, {"velocity"}},
+		// 阶段 3：上采样节点（自家 8 pass，首 pass = upscale_prepare_inputs）排在
+		// ao_apply / water 之后（读链头输出、tonemap 之前）。
+		{"ao_apply", "aa.fsr", "ao_apply", "upscale_prepare_inputs", ChainEnv::fsr,
+			{"velocity"}},
+		{"water", "aa.fsr", "water", "upscale_prepare_inputs", ChainEnv::fsr, {"velocity"}},
 		// §7 T9b：诊断两条（picking 无边，只作为 highlight 的 after 前置）。
 		{"diagnostics.picking", "diagnostics.highlight", "picking", "highlight",
 			ChainEnv::taaDiagnostics, {}},
@@ -458,9 +460,21 @@ TEST_CASE("目录次序矩阵 1：链上 after / before / requires / provides �
 	CHECK(sameAsSet(implOf(catalog, "velocity_skinned").providesPasses, {"velocity_skinned"}));
 	CHECK(sameAsSet(implOf(catalog, "aa.taa").providesPasses, {"taa", "taa_commit"}));
 	CHECK(sameAsSet(implOf(catalog, "ao_apply").providesPasses, {"ao_apply"}));
-	CHECK(sameAsSet(implOf(catalog, "aa.fsr").providesPasses, {std::string{kUpscalePassName}}));
+	// 阶段 3 默认实现 = 自家 8 pass（vendor 单节点 `upscale` 保留对照，不在默认 provides）。
+	CHECK(sameAsSet(implOf(catalog, "aa.fsr").providesPasses,
+		{"upscale_prepare_inputs", "upscale_luma_pyramid", "upscale_shading_change_pyramid",
+			"upscale_shading_change", "upscale_prepare_reactivity",
+			"upscale_luma_instability", "upscale_accumulate_sharpen", "upscale_rcas"}));
 	CHECK(sameAsSet(implOf(catalog, "aa.fsr").providesAttachments,
-		{std::string{kUpscaleOutName}}));
+		{"upscale_out", "upscale_new_locks", "upscale_lanczos_lut", "upscale_spd_atomic",
+			"upscale_accumulation_1", "upscale_accumulation_2",
+			"upscale_internal_upscaled_1", "upscale_internal_upscaled_2",
+			"upscale_default_reactivity_mask", "upscale_dilated_reactive_masks",
+			"upscale_spd_mips", "upscale_default_exposure", "upscale_frame_info",
+			"upscale_luma_history_1", "upscale_luma_history_2", "upscale_luma_1",
+			"upscale_luma_2", "upscale_shading_change", "upscale_farthest_depth_mip1",
+			"upscale_intermediate_fp16x1", "upscale_dilated_depth",
+			"upscale_dilated_motion_vectors", "upscale_reconstructed_prev_nearest_depth"}));
 
 	// ── 诊断两枚（§7 T9b：两条边与「highlight 改由 compileFeatures 落图」同批落地）──
 	// picking 无边；highlight 两条：

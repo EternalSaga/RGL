@@ -29,9 +29,10 @@ namespace Knodax {
 /**
  * 批 14.5 第四批：把「抖动要不要开、序列周期是多少」写进 SceneEnv（抽函数控复杂度）。
  *
- * ⚠ 相位数**必须用与 FsrUpscaler 完全相同的两个尺寸**算：`FsrPassBody` 构造传的是
- * `swapchain.getRenderExtent()` / `swapchain.getExtent()`（fsr_body.cppm），
- * vendor 内部拿同一对尺寸自己算 `JitterSequenceLength()`（`ffx_fsr3upscaler.cpp:1010`）。
+ * ⚠ 相位数**必须用与上采样节点体完全相同的两个尺寸**算：自家 8 节点体与 `FsrPassBody`
+ * 构造传的都是 `swapchain.getRenderExtent()` / `swapchain.getExtent()`（fsr_body.cppm /
+ * upscale_own_record.cppm），vendor 内部拿同一对尺寸自己算
+ * `JitterSequenceLength()`（`ffx_fsr3upscaler.cpp:1010`）。
  * 两边不一致 ⟹ shader 里的历史寿命衰减按错的周期算，**不报错、不崩，只是糊得没道理**。
  * 这也是把这两行放在装配层、而不是塞进 taaSystem 的理由：尺寸来源只有一处，且 ecs
  * 不许 import FSR 模块（分层红线）。

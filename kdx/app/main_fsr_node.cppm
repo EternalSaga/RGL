@@ -4,7 +4,8 @@ module;
  * 入口模块 main 的分区（`main:fsr_node`）——**可替换上采样节点（阶段 1）的装配层接线**：
  *  ① `ensureUpscaleOutSlot`：tonemap 条目 binding 要先于 addTonemapEntry 拿到 `upscale_out`
  *     的 sampled 槽（规格 = 共享工厂 `upscaleOutAttachmentDesc`，extent = 上屏 extent）；
- *  ② `registerFsrBody`：终图有 `upscale` compute pass 时登记 `FsrPassBody` 节点体。
+ *  ② `registerFsrBody`：默认 `aa.fsr` 终图有 `upscale_prepare_inputs`（自家 8 pass）时
+ *     登记自家 8 条节点体；vendor 单节点 `upscale` 分支保留作显式对照（默认 plan 不产出）。
  *
  * ## 为什么是独立分区（判据 = 职责边界，不是行数）
  *
@@ -27,7 +28,7 @@ import render_target_cache;
 import graph_rt_spec;
 import compute_registry;
 import fsr_body;
-import upscale_own;       // 阶段 3 自家 8 pass 节点体登记（KDX_FSR_OWN 临时 dev 路径）
+import upscale_own;       // 阶段 3 自家 8 pass 节点体登记（默认 `aa.fsr` 实现）
 import pass_vocabulary;
 
 namespace Knodax {
@@ -60,10 +61,11 @@ std::optional<uint32_t> ensureUpscaleOutSlot(RenderTargetCache& rtCache,
 }
 
 /**
- * 上采样节点体登记（阶段 1）：判据 = 终图里有 `upscale` compute pass（图事实，与执行器
- * 核对同一表达式）；门关 = 不构造（零分配零命令）。输入名与基空间标志从图事实查询面
- * `graphFsrInputs` 解析（与 plan 的链头选择同一个来源）。
- * @param registry       compute 条注册表（条目名 = kUpscaleState）
+ * 上采样节点体登记：默认 `aa.fsr` 图里有 `upscale_prepare_inputs`（自家 8 pass 骨架）⟹
+ * 登记自家 8 条节点体；vendor 黑盒单节点 `upscale` 分支保留作显式对照（自定义/测试图仍
+ * 可走）。判据 = 图事实（与执行器核对同一表达式）；门关 = 不构造（零分配零命令）。
+ * 输入名与基空间标志从图事实查询面 `graphFsrInputs` 解析（与 plan 的链头选择同一个来源）。
+ * @param registry       compute 条注册表（条目名 = kUpscale*State）
  * @param graph          终图编译产物（pass / 附件事实）
  * @param renderExtent   首建渲染分辨率
  * @param upscaleExtent  首建上屏分辨率
@@ -72,8 +74,6 @@ std::optional<uint32_t> ensureUpscaleOutSlot(RenderTargetCache& rtCache,
 void registerFsrBody(ComputeRegistry& registry, DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, const CompiledRenderGraph& graph, vk::Extent2D renderExtent,
 	vk::Extent2D upscaleExtent, bool temporal) {
-	// 临时 dev 开关（自家接管默认实现后移除）：KDX_FSR_OWN=1 的图是 8 条 upscale_* pass，
-	// 走自家节点体登记；未设/为 0 时图里是 vendor 单节点 `upscale`，逐字走下面的 vendor 路。
 	if (graphHasPassState(graph.passes, RgPassKind::compute, kUpscalePrepareInputsState)) {
 		registerUpscaleOwnBodies(registry, device, resources, rtCache, graph, renderExtent,
 			upscaleExtent, temporal);

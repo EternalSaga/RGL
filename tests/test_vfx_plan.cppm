@@ -654,16 +654,18 @@ TEST_CASE("VFX 组合装配：aa=taa 时 vfx 在 TAA 之后且不碰 taa_hist；
 		CHECK(a.aoApplyDecorated);
 
 		const RgPassDesc* tonemap = findPass(a.desc, "tonemap");
-		const RgPassDesc* upscale = findPass(a.desc, kUpscalePassName);
+		const RgPassDesc* upscale = findPass(a.desc, kUpscalePrepareInputsState);
 		REQUIRE(tonemap != nullptr);
 		REQUIRE(upscale != nullptr);
 		CHECK(tonemap->entryState.empty());  // FSR 截色链：基础条目 = upscale_out 槽
 		CHECK(hasInput(*tonemap, kUpscaleOutName, RgUsage::sampleRead));
-		// 上采样读链头 = vfx_out（不是它下面的 ao_applied/scene_hdr）。
+		// 上采样首 pass 读链头 = vfx_out（不是它下面的 ao_applied/scene_hdr）。
 		CHECK(hasInput(*upscale, kVfxOutName, RgUsage::sampleRead));
 		CHECK(passIndexOf(a.desc, std::string{kVfxDrawState})
-			< passIndexOf(a.desc, kUpscalePassName));
-		CHECK(passIndexOf(a.desc, kUpscalePassName) < passIndexOf(a.desc, "tonemap"));
+			< passIndexOf(a.desc, kUpscalePrepareInputsState));
+		CHECK(passIndexOf(a.desc, kUpscalePrepareInputsState)
+			< passIndexOf(a.desc, "tonemap"));
+		CHECK(passIndexOf(a.desc, kUpscaleRcasState) < passIndexOf(a.desc, "tonemap"));
 		// 图事实查询面仍给出 FSR 色输入 = vfx_out（节点体按它解析输入名）。
 		const RgFsrInputs inputs = graphFsrInputs(a.graph.attachments);
 		REQUIRE(inputs.color.has_value());

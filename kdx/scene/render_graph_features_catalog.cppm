@@ -180,14 +180,17 @@ void addAaImplementations(RgFeatureCatalog& catalog) {
 		.providesPasses = {"taa", "taa_commit"},
 		.providesAttachments = {"taa_out", "taa_hist"},
 		.requiresResidency = {RgResidencyKey::taaChain}});
-	// 阶段 1：上采样角色 = 图内 bodyOwned compute pass（`upscale`）+ 图属输出附件
-	// `upscale_out`（上屏分辨率，extentBase=swapchain）；读 tonemap 当前色输入（链头）+
-	// velocity + depth。实现体是 vendor 黑盒（不透明节点），换实现只换节点体与能力位。
+	// 阶段 3：上采样角色默认实现 = 自家 8 条图内 bodyOwned compute pass（`upscale_*`，
+	// planUpscaleOwn）+ 23 枚图属附件（含 `upscale_out`，上屏分辨率、extentBase=swapchain）；
+	// 读 tonemap 当前色输入（链头）+ velocity + depth。附件规格单源 = 共享工厂
+	// `upscaleOwnAttachmentDescs()`（与 plan/节点体构造期 ensure 同源）；vendor 黑盒单节点
+	// （`planUpscale` / `FsrPassBody`，provides 1 pass + 1 附件）保留作对照/未来复用，不在
+	// 默认路径。
 	catalog.implementations.push_back(RgImplementationDesc{.id = "aa.fsr",
 		.implementationSlot = "aa", .executionMode = RgExecutionMode::graphPass,
 		.switchCost = RgSwitchCost::device,
 		.role = RgNodeRole::upscale,
-		.implementationKind = RgNodeImplementationKind::opaqueNode,
+		.implementationKind = RgNodeImplementationKind::ownedPasses,
 		.capabilities = RgNodeCapabilities{.ownsTemporalHistory = true, .needsVelocity = true,
 			.needsDepth = true, .needsJitter = true, .needsExposure = true,
 			.changesResolution = true},
@@ -196,23 +199,19 @@ void addAaImplementations(RgFeatureCatalog& catalog) {
 		// 链尾次序：读 ao_apply / water / vfx / bloom 的链头输出，排在它们之后、tonemap 之前；
 		// 与 ao_apply.requiresFeatures={"aa.fsr"} 不构成 after 环（ao_apply 不申报 after aa.fsr）。
 		.after = {"velocity", "velocity_skinned", "ssr", "ao_apply", "water", "vfx", "bloom"},
-		.providesPasses = {std::string{kUpscalePassName}},
+		.providesPasses = {std::string{kUpscalePrepareInputsState},
+			std::string{kUpscaleLumaPyramidState},
+			std::string{kUpscaleShadingChangePyramidState},
+			std::string{kUpscaleShadingChangeState},
+			std::string{kUpscalePrepareReactivityState},
+			std::string{kUpscaleLumaInstabilityState},
+			std::string{kUpscaleAccumulateSharpenState}, std::string{kUpscaleRcasState}},
 		.providesAttachments = {std::string{kUpscaleOutName}},
 		.requiresResidency = {RgResidencyKey::fsrModule, RgResidencyKey::velocity},
 	});
-	// 临时 dev 开关（自家接管默认实现后移除）：KDX_FSR_OWN=1 时 aa.fsr 的 plan 产出自家
-	// 8 pass + 23 附件，目录的 provides 临时扩展成 union（默认路径的目录元数据逐字不变）。
-	if (upscaleOwnDevEnabled()) {
-		RgImplementationDesc& fsr = catalog.implementations.back();
-		for (std::string_view state : {kUpscalePrepareInputsState, kUpscaleLumaPyramidState,
-				 kUpscaleShadingChangePyramidState, kUpscaleShadingChangeState,
-				 kUpscalePrepareReactivityState, kUpscaleLumaInstabilityState,
-				 kUpscaleAccumulateSharpenState, kUpscaleRcasState})
-			fsr.providesPasses.emplace_back(state);
-		for (const auto& att : upscaleOwnAttachmentDescs())
-			if (att.desc.name != kUpscaleOutName)
-				fsr.providesAttachments.push_back(att.desc.name);
-	}
+	for (const auto& att : upscaleOwnAttachmentDescs())
+		if (att.desc.name != kUpscaleOutName)
+			catalog.implementations.back().providesAttachments.push_back(att.desc.name);
 }
 
 // ── ao：base 持 ao pass；rtao 是它的通道身份替换（不新增 pass） ──

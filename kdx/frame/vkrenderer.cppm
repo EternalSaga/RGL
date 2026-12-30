@@ -410,8 +410,8 @@ export class Renderer {
 	// 这里四条全是**执行侧现状**：context 建没建、时域跑没跑、vendor 实收的两个尺寸。
 	// 「申报 vs 生效」的差正是这批判据要抓的窗口，两侧各只有一处来源。
 	/**
-	 * @return 上采样节点体在场（= 终图里有 `upscale` pass 且 FsrPassBody 已登记，或
-	 *         `KDX_FSR_OWN` dev 路径下自家 `upscale_prepare_inputs` 节点体已登记；门关 = false）
+	 * @return 上采样节点体在场（= 默认自家 `upscale_prepare_inputs` 节点体已登记，或
+	 *         对照路径 vendor `upscale` 的 FsrPassBody 已登记；门关 = false）
 	 */
 	[[nodiscard]] bool fsrUsable() const {
 		return computeRegistry.contains(std::string{kUpscaleState})
@@ -809,8 +809,9 @@ export class Renderer {
 	 * @param pass 当前 pass 计划
 	 */
 	void pointVisibilityPassPre(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass);
-	// 批 14.5 FSR 的图外编舞已随阶段 1 纳图：`FsrPassBody`（ComputeRegistry 条目 `upscale`）
-	// 负责节点体录制与 resize 重建；执行器帧首统一调 `computeRegistry.preFrame`。
+	// 批 14.5 FSR 的图外编舞已随阶段 1 纳图：默认自家 8 节点体 / 对照 `FsrPassBody`
+	// （ComputeRegistry 条目 `upscale`）负责节点体录制与 resize 重建；执行器帧首统一调
+	// `computeRegistry.preFrame`。
 	// S4b-3b：recordMeshletCullDispatch 已退役——剔除现在是图首 bodyOwned compute pass，
 	// dispatch 由 MeshletCullBody 在 pass 循环内调用 MeshletCullService::recordDispatch 录制。
 	// 图外申报 kWorkMeshletCull 同步退役（kOffGraphWorkCount 5→4），但 OffGraphSync 的四条
@@ -1090,7 +1091,7 @@ export class Renderer {
 	// （ComputeRegistry 持有，见 evssm_moments_body.cppm）。
 	// 点光 EVSSM（下一批收口第 3 刀）同归图内节点体（point_evssm_bodies），本类不再持有它。
 	// 批 14.5：FSR 时域生效位（`resolveFsrTemporal` 裁决后的值；`/state` fsr 段）。
-	// FsrUpscaler 本体归 `FsrPassBody`（ComputeRegistry 条目 `upscale`），本类只留观测访问器。
+	// 上采样运行时归自家 8 节点体（默认）/ `FsrPassBody`（对照，条目 `upscale`），本类只留观测访问器。
 	bool fsrTemporal = false;
 	bool memStatsLogged = false;        ///< 显存基线只打一次（首帧懒建资源入账用）
 
