@@ -249,6 +249,11 @@ const std::array<std::vector<std::string_view>, 8> kBindingNames{{
 	{"g_inputExposure", "g_rcasInput", "g_upscaledOutput"},
 }};
 
+/// 8 个 pass 的 SamplerState 绑定名（3 个线性采样 pass 各一枚；其余空）。
+constexpr std::array<std::string_view, 8> kSamplerNames{{
+	"", "", "", "g_linearClampSampler", "g_linearClampSampler", "g_linearClampSampler", "",
+	""}};
+
 }  // namespace
 
 TEST_CASE("自家 upscale plan：附件表 23 项规格逐项 + 8 pass 顺序/边 + 编译零警告") {
@@ -505,11 +510,12 @@ TEST_CASE("shader 契约：8 枚 shader 的 binding 槽位/号/方向 + 8 枚 pu
 		const auto& names = kBindingNames[i];
 		const size_t srvCount = passSpecs[i].srv.size();
 		const size_t uavCount = passSpecs[i].uav.size();
-		REQUIRE_MESSAGE(rows.size() == names.size(),
-			"binding 表条数 got=" << rows.size() << " want=" << names.size());
-		REQUIRE_MESSAGE(rows.size() == srvCount + uavCount,
-			"binding 条数必须 = 表 srv+uav (" << srvCount << "+" << uavCount << ")");
-		for (size_t j = 0; j < rows.size(); ++j) {
+		const size_t resourceCount = srvCount + uavCount;
+		const bool hasSampler = !kSamplerNames[i].empty();
+		REQUIRE_MESSAGE(rows.size() == resourceCount + (hasSampler ? 1u : 0u),
+			"binding 表条数 got=" << rows.size() << " want=" << resourceCount
+				+ (hasSampler ? 1u : 0u));
+		for (size_t j = 0; j < resourceCount; ++j) {
 			INFO("binding[" << j << "] = " << rows[j].name << " @ " << rows[j].binding);
 			CHECK(rows[j].name == names[j]);
 			CHECK(rows[j].binding == static_cast<uint32_t>(j));  // SRV 序在前、UAV 序在后
@@ -520,6 +526,14 @@ TEST_CASE("shader 契约：8 枚 shader 的 binding 槽位/号/方向 + 8 枚 pu
 				CHECK(rows[j].writable);  // RWTexture2D
 			}
 		}
+		if (hasSampler) {
+			const auto& s = rows[resourceCount];
+			INFO("sampler binding = " << s.name << " @ " << s.binding);
+			CHECK(s.name == kSamplerNames[i]);
+			CHECK(s.binding == static_cast<uint32_t>(resourceCount));
+			CHECK_FALSE(s.readable);
+			CHECK_FALSE(s.writable);
+		}
 	}
 	// 8 个 push struct 尺寸 = 契约值（生成物自带 offsetof/sizeof static_assert；本测试再把
 	// 128B 最小 push constant 保证写成编译期与运行期判据）。
@@ -527,7 +541,7 @@ TEST_CASE("shader 契约：8 枚 shader 的 binding 槽位/号/方向 + 8 枚 pu
 	static_assert(sizeof(UpscaleLumaPyramidPush) == 36u);
 	static_assert(sizeof(UpscaleShadingChangePyramidPush) == 60u);
 	static_assert(sizeof(UpscaleShadingChangePush) == 16u);
-	static_assert(sizeof(UpscalePrepareReactivityPush) == 68u);
+	static_assert(sizeof(UpscalePrepareReactivityPush) == 76u);
 	static_assert(sizeof(UpscaleLumaInstabilityPush) == 64u);
 	static_assert(sizeof(UpscaleAccumulateSharpenPush) == 104u);
 	static_assert(sizeof(UpscaleRcasPush) == 16u);
@@ -542,7 +556,8 @@ TEST_CASE("shader 契约：8 枚 shader 的 binding 槽位/号/方向 + 8 枚 pu
 	CHECK(sizeof(UpscaleAccumulateSharpenPush) == 104u);
 	CHECK(offsetof(UpscaleAccumulateSharpenPush, renderSize) == 0u);
 	CHECK(offsetof(UpscaleAccumulateSharpenPush, jitterOffset) == 56u);
-	CHECK(offsetof(UpscalePrepareReactivityPush, minDisocclusionAccumulation) == 64u);
+	CHECK(offsetof(UpscalePrepareReactivityPush, upscaleSize) == 16u);
+	CHECK(offsetof(UpscalePrepareReactivityPush, minDisocclusionAccumulation) == 72u);
 	CHECK(offsetof(UpscaleRcasPush, rcasConfig) == 0u);
 }
 

@@ -159,6 +159,18 @@ export bool upscaleIsIntegerBinding(UpscaleBinding binding) {
 }
 
 /**
+ * 某动作类在本帧是否触发（`firstExecutionClear` 看首帧、`resetClear` 看 reset，其余无条件）。
+ * @param cls               动作类
+ * @param firstExecution    是否上下文首帧
+ * @param resetAccumulation 是否本帧时域重置
+ * @return true = 本帧触发（产生清值/丢弃申报）
+ */
+export bool upscaleActionTriggeredForFrame(UpscaleActionClass cls, bool firstExecution,
+	bool resetAccumulation) {
+	return actionTriggered(cls, firstExecution, resetAccumulation);
+}
+
+/**
  * 某 pass 在 dispatch 前要发的清命令（顺序 = 动作表顺序，同目标同值去重）。
  * @param pass             当前 pass
  * @param parity           当帧 ping-pong 相位槽（resetClear 的 `accumulation` 选 srv 侧）
@@ -175,7 +187,7 @@ export std::vector<UpscaleClearOp> upscaleClearOpsForPass(UpscalePass pass,
 		const std::optional<UpscalePass> owner = owningPassFor(action);
 		if (!owner || *owner != pass)
 			continue;
-		if (!actionTriggered(action.actionClass, firstExecution, resetAccumulation))
+		if (!upscaleActionTriggeredForFrame(action.actionClass, firstExecution, resetAccumulation))
 			continue;
 		const UpscaleBinding target = resolveActionTarget(action, parity);
 		const UpscaleClearValueKind kind = upscaleIsIntegerBinding(target)

@@ -100,6 +100,15 @@ TEST_CASE("clear 决策：首帧 even（四动作类 + 去重 + 整数格式 uin
 		const auto ops = upscaleClearOpsForPass(p, even, true, true, false);
 		CHECK(ops.empty());
 	}
+
+	// 动作触发判据（清值决策与夹具 manifest 过滤的同一单源）：首帧/reset 两条件 + 无条件类。
+	CHECK(upscaleActionTriggeredForFrame(UpscaleActionClass::firstExecutionClear, true, false));
+	CHECK_FALSE(upscaleActionTriggeredForFrame(UpscaleActionClass::firstExecutionClear, false, true));
+	CHECK(upscaleActionTriggeredForFrame(UpscaleActionClass::resetClear, false, true));
+	CHECK_FALSE(upscaleActionTriggeredForFrame(UpscaleActionClass::resetClear, true, false));
+	CHECK(upscaleActionTriggeredForFrame(UpscaleActionClass::clearSpdMips, false, false));
+	CHECK(upscaleActionTriggeredForFrame(UpscaleActionClass::clearReconstructedDepth, false, false));
+	CHECK(upscaleActionTriggeredForFrame(UpscaleActionClass::discardAliasable, false, false));
 }
 
 TEST_CASE("clear 决策：续帧 odd / reset / resetClear 选 srv 侧 / depthInverted") {
@@ -222,8 +231,19 @@ TEST_CASE("8 pass 元数据：state↔表↔shader↔binding 表一致且无悬�
 		CHECK(isComputePassState(ps.stateName));
 		const auto rows = computeBindings(ps.shaderFile);
 		REQUIRE_MESSAGE(!rows.empty(), "shader 不在 compute_bindings_generated: " << ps.shaderFile);
-		REQUIRE(rows.size() == ps.srv.size() + ps.uav.size());
-		for (size_t j = 0; j < rows.size(); ++j) {
+		const size_t resourceCount = ps.srv.size() + ps.uav.size();
+		size_t resourceRows = 0;
+		for (const auto& row : rows)
+			if (row.readable || row.writable)
+				++resourceRows;
+		REQUIRE(resourceRows == resourceCount);
+		REQUIRE(rows.size() >= resourceCount);
+		for (size_t k = resourceCount; k < rows.size(); ++k) {
+			CHECK(rows[k].binding == static_cast<uint32_t>(k));
+			CHECK_FALSE(rows[k].readable);
+			CHECK_FALSE(rows[k].writable);
+		}
+		for (size_t j = 0; j < resourceCount; ++j) {
 			CHECK(rows[j].binding == static_cast<uint32_t>(j));
 			const bool isSrv = j < ps.srv.size();
 			if (isSrv)

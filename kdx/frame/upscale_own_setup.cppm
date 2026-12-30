@@ -163,6 +163,42 @@ void resolveExternalSlots(UpscaleOwnRuntime& rt, const std::string& colorName,
 	rt.defaultReactivitySlot = *rt.attachments[static_cast<size_t>(reacIdx)].sampled;
 }
 
+/**
+ * 领取并写入共享线性 clamp sampler（= vendor static `s_LinearClamp`：LINEAR/LINEAR/LINEAR、
+ * CLAMP_TO_EDGE、无各向异性、`maxLod = VK_LOD_CLAMP_NONE = 1000`）。3 个采样 pass
+ * （shading_change / prepare_reactivity / luma_instability）的 SamplerState 绑定都指向此槽。
+ * sampler create info 存 runtime 成员（驱动可延迟解释，生命周期须覆盖运行期）。
+ */
+void setupLinearClampSampler(UpscaleOwnRuntime& rt) {
+	auto slot = rt.resources->claimSamplerSlot("sampler.upscaleOwnClamp");
+	if (!slot)
+		throw std::runtime_error(fmt::format(
+			"upscale_own: 线性 clamp sampler 槽分配失败: {}", slot.error().describe()));
+	rt.linearClampSamplerSlot = *slot;
+	auto& samplerHeap = rt.resources->getSamplerHeap();
+	auto slotAddr = samplerHeap.getSlotCpuAddress(rt.linearClampSamplerSlot);
+	if (!slotAddr)
+		throw std::runtime_error(fmt::format(
+			"upscale_own: 线性 clamp sampler 槽地址失败: {}", slotAddr.error().describe()));
+	vk::SamplerCreateInfo info{};
+	info.magFilter = vk::Filter::eLinear;
+	info.minFilter = vk::Filter::eLinear;
+	info.mipmapMode = vk::SamplerMipmapMode::eLinear;
+	info.addressModeU = vk::SamplerAddressMode::eClampToEdge;
+	info.addressModeV = vk::SamplerAddressMode::eClampToEdge;
+	info.addressModeW = vk::SamplerAddressMode::eClampToEdge;
+	info.anisotropyEnable = false;
+	info.compareEnable = false;
+	info.minLod = 0.0f;
+	info.maxLod = 1000.0f;  // = VK_LOD_CLAMP_NONE（vendor 同值；显式 lod 采样不受影响）
+	info.unnormalizedCoordinates = false;
+	info.borderColor = vk::BorderColor::eIntTransparentBlack;
+	rt.linearClampSamplerInfo = info;
+	rt.samplerDescriptorSize = static_cast<uint32_t>(samplerHeap.getDescriptorSize());
+	rt.device->getDevice().writeSamplerDescriptorsEXT(rt.linearClampSamplerInfo,
+		vk::HostAddressRangeEXT{*slotAddr, samplerHeap.getDescriptorSize()});
+}
+
 /** 把 1×1 缺省 exposure/reactivity 附件清成 vendor 默认契约（exposure {0,0} / reactivity 0）。 */
 void clearDefaultResources(UpscaleOwnRuntime& rt) {
 	const int16_t expIdx
@@ -191,6 +227,7 @@ UpscaleOwnRuntime::UpscaleOwnRuntime(DeviceContext& device, Resources& resources
 	resolveExternalSlots(*this, colorName, velocityName);
 	ctx = upscaleCreateContext(UpscaleExtent{renderExtent.width, renderExtent.height},
 		UpscaleExtent{upscaleExtent.width, upscaleExtent.height}, tunables);
+	setupLinearClampSampler(*this);
 	buildAllShaders(*this);
 	clearDefaultResources(*this);
 	if (auto* logger = KDXLogger::getInstance())

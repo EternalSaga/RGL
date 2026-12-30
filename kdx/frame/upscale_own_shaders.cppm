@@ -45,6 +45,12 @@ void buildPassShaders(UpscaleOwnRuntime& rt, size_t p) {
 		bindings.reserve(entries.size());
 		for (const auto& entry : entries)
 			bindings.emplace_back(entry.name, HeapSlot{entry.slot});
+		// 采样器绑定（SamplerState → sampler heap 槽；无 sampler 行的 pass 为空表）。
+		const auto samplerEntries = buildSamplerEntries(rt, p);
+		std::vector<std::pair<std::string_view, HeapSamplerSlot>> samplerBindings;
+		samplerBindings.reserve(samplerEntries.size());
+		for (const auto& entry : samplerEntries)
+			samplerBindings.emplace_back(entry.name, HeapSamplerSlot{entry.slot});
 		// 不挂 ComputeAccessLog（传 nullptr）：那本日志是**图外** compute 的 hazard 账本
 		// （表 = `offgraph_sync_impl.cppm::kComputeHazardEdges`，覆盖的是模块手发的
 		// OffGraphSync 边）。本 8 条 pass 全在**图内**、且 vendor 同构地把同一枚 storage
@@ -53,7 +59,8 @@ void buildPassShaders(UpscaleOwnRuntime& rt, size_t p) {
 		// VVL 实跑验证），登记成图外边会变成第二条重复 barrier。名字→号/缺槽对账仍走
 		// makeMappedCompute 的 resolveComputeBindings（不因 log=nullptr 跳过）。
 		rt.shaders[p][parityIdx].emplace(makeMappedCompute(rt.device->getDevice(),
-			spvPathFor(shaderFile), bindings, descSize, nullptr));
+			spvPathFor(shaderFile), bindings, samplerBindings, descSize, rt.samplerDescriptorSize,
+			nullptr));
 	}
 }
 

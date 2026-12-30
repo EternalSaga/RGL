@@ -83,11 +83,12 @@ struct UpscaleShadingChangePush
     float2 jitterOffset;
 };
 
-/// prepare_reactivity：遮挡/反应性/新锁累积量（68B）。
+/// prepare_reactivity：遮挡/反应性/新锁累积量（76B；`upscaleSize` 供新锁高分辨率坐标换算）。
 struct UpscalePrepareReactivityPush
 {
     int2 renderSize;
     int2 previousFrameRenderSize;
+    int2 upscaleSize;
     int2 maxRenderSize;
     float4 deviceToViewDepth;
     float2 jitterOffset;

@@ -149,23 +149,15 @@ void reconstructPrevDepth(int2 pxPos, float depth, float2 motionVector, float2 r
     const float2 uv = (float2(pxPos) + float2(0.5, 0.5)) / renderSize;
     const float2 reprojectedUv = uv + motionVector;
 
-    // vendor GetBilinearSamplingData(reprojectedUv, RenderSize())
-    const float2 pxSample = (reprojectedUv * renderSize) - float2(0.5, 0.5);
-    const int2 basePos = int2(floor(pxSample));
-    const float2 pxFrac = frac(pxSample);
-    const float weight0 = (1.0 - pxFrac.x) * (1.0 - pxFrac.y);
-    const float weight1 = (pxFrac.x) * (1.0 - pxFrac.y);
-    const float weight2 = (1.0 - pxFrac.x) * (pxFrac.y);
-    const float weight3 = (pxFrac.x) * (pxFrac.y);
-
-    const int2 sampleOffsets[4] = {int2(0, 0), int2(1, 0), int2(0, 1), int2(1, 1)};
-    const float weights[4] = {weight0, weight1, weight2, weight3};
+    // vendor GetBilinearSamplingData(reprojectedUv, RenderSize())（共享纯函数）
+    const UpscaleBilinearSamplingData bilinearInfo
+        = upscaleGetBilinearSamplingData(reprojectedUv, push.renderSize);
     const int2 renderSizeInt = push.renderSize;
     for (int i = 0; i < 4; ++i)
     {
-        if (weights[i] > kReconstructedDepthBilinearWeightThreshold)
+        if (bilinearInfo.weights[i] > kReconstructedDepthBilinearWeightThreshold)
         {
-            const int2 storePos = basePos + sampleOffsets[i];
+            const int2 storePos = bilinearInfo.basePos + bilinearInfo.offsets[i];
             if (upscaleIsOnScreen(storePos, renderSizeInt))
                 InterlockedMin(g_reconstructedPrevNearestDepth[storePos], asuint(depth));
         }

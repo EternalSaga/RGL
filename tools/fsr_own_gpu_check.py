@@ -5,24 +5,34 @@
 SHA/反向锚断言；不重写对拍判据）：
   1. 跑 dev-only GPU 夹具 `fsr_own_oracle`：同一 GPU 上用自家 shader SPV + 自家
      `upscale_types/params/tables/actions` 按 8 pass 顺序/绑定（fp32 非 LUT）执行
-     `contract_probe` / `spatial_static` / `spatial_moving` 三套场景（每场景 run1/run2）。
+     `contract_probe` / `spatial_static` / `spatial_moving` / `temporal_smoke`（两帧、dump
+     frame 1 = 非 reset 奇相位）四套场景（每场景 run1/run2）。
      夹具自身已做两跑逐文件比较；本脚本再独立复核 manifest SHA ↔ 落盘 raw、run1↔run2 逐字节。
   2. 对每个设备/场景，用 `imgqa fsr-oracle` 与 `build/fsr_oracle_fp32` 的同设备同场景参考表
      对拍：
        · A0 结构面 + clear-state（真实 GPU 清值）= 硬判据；
        · `prepare_inputs` 内容附件 + 其 final 共享图 = A1 逐位硬判据；
-       · `luma_pyramid` / `shading_change_pyramid` 已实现内容（离散资源 SpdAtomicCounter/
-         FrameInfo/SpdMips 按 vendor policy 标 A0，FarthestDepthMip1 标 A1）= 逐位硬判据；
-       · 其余 5 个未实现 pass 的内容 = `UNVERIFIED` 显式 SKIP（不计入 PASS 判据）。
+       · `luma_pyramid` / `shading_change_pyramid` / `shading_change` / `prepare_reactivity` /
+         `luma_instability` 已实现内容（离散资源 SpdAtomicCounter/FrameInfo/SpdMips 按 vendor
+         policy 标 A0，其余标 A1）= 逐位硬判据；
+       · 其余 2 个未实现 pass（accumulate_sharpen/rcas）与 `shared.upscaling_output` 的内容 =
+         `UNVERIFIED` 显式 SKIP（不计入 PASS 判据）。
+       · `temporal_smoke`（ref nonBitExact=true，不改 imgqa 既有语义 = A1 差异仅 INFO）另做
+         **dev 严格逐字节诊断**：按附件名对齐比 raw 字节，已验证层必须逐字节相等（UNVERIFIED
+         占位单列不计入），并落 strict JSON。
   3. 反向锚（副本上做）：
        · A1 附件（prepare_inputs 与 luma_pyramid FarthestDepthMip1）改 1 字节 → FAIL [A1]；
        · A0 clear-state 改 1 字节 → FAIL [A0]；
        · A0 已实现内容（shading_change_pyramid SpdMips，全零场景仍参与判据）改 1 字节 →
          FAIL [A0]；
        · 全部附件改 UNVERIFIED → 无已验证层 ⇒ 整体 FAIL（UNVERIFIED 不得凑 PASS）；
-       · 单个 UNVERIFIED 附件改字节 → 仍 SKIP、不得出现 PASS [UNVERIFIED]、rc 仍 0。
+       · 单个 UNVERIFIED 附件改字节 → 仍 SKIP、不得出现 PASS [UNVERIFIED]、rc 仍 0；
+       · 新 3 pass 的 A1 内容层各改 1 字节 → FAIL [A1]；
+       · temporal_smoke 严格诊断改 1 字节 → 严格诊断报差异（且 imgqa 保持 nonBitExact INFO
+         rc=0，证明未改既有语义）。
 
-退出码 = 0 仅当全部设备/场景对拍 PASS、两跑逐字节一致、SHA 自洽且四条反向锚成立。
+退出码 = 0 仅当全部设备/场景对拍 PASS、两跑逐字节一致、SHA 自洽、temporal 严格诊断已验
+证层逐字节相等且全部反向锚成立。
 需真设备 + VVL；不进 `just gates`。参考表不存在时先跑 `just fsr-oracle-fp32`。
 """
 from __future__ import annotations
@@ -41,7 +51,7 @@ IMGQA = ROOT / "build" / "tools" / "imgqa" / "imgqa"
 OUT = ROOT / "build" / "fsr_oracle_own_gpu"
 REF = ROOT / "build" / "fsr_oracle_fp32"
 AUX = ROOT / "build" / "fsr_oracle_own_gpu_aux"
-SCENARIOS = ("contract_probe", "spatial_static", "spatial_moving")
+SCENARIOS = ("contract_probe", "spatial_static", "spatial_moving", "temporal_smoke")
 
 
 def run(cmd: list[str], expect: int | None = None) -> tuple[int, str]:
@@ -100,7 +110,8 @@ def check_own_manifest_contract(run_dir: Path, ref_dir: Path) -> None:
     # luma_pyramid/shading_change_pyramid 已实现内容按 vendor policy 分档（离散资源 A0、
     # 其余 A1）；其余 5 个未实现 pass 的内容 UNVERIFIED。
     discrete = ("SpdAtomicCounter", "FrameInfo", "SpdMips")
-    implemented_passes = ("prepare_inputs", "luma_pyramid", "shading_change_pyramid")
+    implemented_passes = ("prepare_inputs", "luma_pyramid", "shading_change_pyramid",
+                          "shading_change", "prepare_reactivity", "luma_instability")
     for a in m["attachments"]:
         p, c, t = a["pass"], a["criterion"], a["tier"]
         if c == "clear-state":
@@ -116,6 +127,79 @@ def check_own_manifest_contract(run_dir: Path, ref_dir: Path) -> None:
         else:
             if t != "UNVERIFIED":
                 raise SystemExit(f"未实现 pass 内容应标 UNVERIFIED，实为 {t}: {a['name']}")
+
+
+def compare_temporal_strict(own_dir: Path, ref_dir: Path) -> dict:
+    """temporal_smoke 的 **dev 严格逐字节诊断**（不修改 imgqa fsr-oracle 既有语义）。
+
+    ref manifest 标 `nonBitExact=true` ⟹ imgqa fsr-oracle 下 A1 差异只报 INFO；本函数按附件名
+    对齐后逐字节比较 raw 容器（header + payload），如实报告差异形态：字节数 / 首个差异偏移 /
+    差异像素数。返回 `{"matched": N, "diffs": [...]}`；diffs 为空 = 全部逐字节相等。
+    """
+    om = json.loads((own_dir / "manifest.json").read_text())
+    rm = json.loads((ref_dir / "manifest.json").read_text())
+    own_by_name = {a["name"]: a for a in om["attachments"]}
+    ref_by_name = {a["name"]: a for a in rm["attachments"]}
+    if set(own_by_name) != set(ref_by_name):
+        raise SystemExit(f"temporal 严格诊断：附件集合不一致 own={len(own_by_name)} "
+                         f"ref={len(ref_by_name)}")
+    diffs: list[dict] = []
+    matched = 0
+    verified = 0
+    unverified: list[str] = []
+    for name, ra in ref_by_name.items():
+        oa = own_by_name[name]
+        # UNVERIFIED = 未实现 pass 的占位内容（imgqa 同样显式 SKIP、不得计 PASS）：不纳入
+        # 严格诊断的"已验证层"比对，单列输出；真正已实现层才按逐字节判。
+        if oa.get("tier") == "UNVERIFIED":
+            unverified.append(name)
+            continue
+        verified += 1
+        rb = (ref_dir / ra["file"]).read_bytes()
+        ob = (own_dir / oa["file"]).read_bytes()
+        if rb == ob:
+            matched += 1
+            continue
+        first = next(i for i, (x, y) in enumerate(zip(rb, ob)) if x != y) \
+            if len(rb) == len(ob) else 0
+        # payload 起点 = 64B KDXRAW01 头；逐像素统计（bpp = bytesPerPixel）
+        hdr = 64
+        bpp = int(ra.get("bytesPerPixel", oa.get("bytesPerPixel", 0)) or 0)
+        payload_same_len = len(rb) >= hdr and len(ob) >= hdr and \
+            (len(rb) - hdr) == (len(ob) - hdr)
+        diff_bytes = diff_pixels = 0
+        first_payload_off = -1
+        if payload_same_len:
+            rp, op = rb[hdr:], ob[hdr:]
+            for i in range(len(rp)):
+                if rp[i] != op[i]:
+                    diff_bytes += 1
+                    if first_payload_off < 0:
+                        first_payload_off = i
+            if bpp > 0:
+                for p in range(0, len(rp), bpp):
+                    if rp[p:p + bpp] != op[p:p + bpp]:
+                        diff_pixels += 1
+        diffs.append({
+            "name": name,
+            "pass": ra.get("pass"),
+            "resource": ra.get("resource"),
+            "format": ra.get("format"),
+            "width": ra.get("width"),
+            "height": ra.get("height"),
+            "refBytes": len(rb),
+            "ownBytes": len(ob),
+            "firstDiffOffset": first,
+            "firstPayloadDiffOffset": first_payload_off,
+            "diffBytes": diff_bytes,
+            "diffPixels": diff_pixels,
+            "totalPixels": int(ra.get("width", 0)) * int(ra.get("height", 0)),
+            "diffPixelRatio": (diff_pixels / (int(ra.get("width", 0)) * int(ra.get("height", 0))))
+                if ra.get("width") and ra.get("height") else 0.0,
+            "refByteAtFirst": rb[first] if first < len(rb) else None,
+            "ownByteAtFirst": ob[first] if first < len(ob) else None,
+        })
+    return {"matched": matched, "total": verified, "unverified": unverified, "diffs": diffs}
 
 
 def mutate_attachment(run_dir: Path, pick, mutate_files: bool = True) -> str:
@@ -208,14 +292,51 @@ def main() -> int:
             scp_a0 = sum(1 for r in scp_rows if r["tier"] == "A0")
             if scp_a0 != 7:
                 raise SystemExit(f"shading_change_pyramid A0 PASS 行数 {scp_a0} != 7：{json_path}")
+            sc_rows = [r for r in rows if r["name"].startswith("shading_change/")]
+            if len(sc_rows) != 1 or not all(r["pass"] and not r.get("skipped")
+                                            and r["tier"] == "A1" for r in sc_rows):
+                raise SystemExit(f"shading_change 1 枚 A1 内容行未全部 PASS：{json_path}")
+            pr_rows = [r for r in rows if r["name"].startswith("prepare_reactivity/")]
+            if len(pr_rows) != 3 or not all(r["pass"] and not r.get("skipped")
+                                            and r["tier"] == "A1" for r in pr_rows):
+                raise SystemExit(f"prepare_reactivity 3 枚 A1 内容行未全部 PASS：{json_path}")
+            li_rows = [r for r in rows if r["name"].startswith("luma_instability/")]
+            if len(li_rows) != 2 or not all(r["pass"] and not r.get("skipped")
+                                            and r["tier"] == "A1" for r in li_rows):
+                raise SystemExit(f"luma_instability 2 枚 A1 内容行未全部 PASS：{json_path}")
             unv_rows = [r for r in rows if r.get("skipped")]
             if not unv_rows or any(r["pass"] for r in unv_rows):
                 raise SystemExit(f"UNVERIFIED 行未全部 SKIP/不计 PASS：{json_path}")
             if any(r["name"].startswith(("prepare_inputs/", "luma_pyramid/",
-                                         "shading_change_pyramid/")) for r in unv_rows):
+                                         "shading_change_pyramid/", "shading_change/",
+                                         "prepare_reactivity/", "luma_instability/"))
+                   for r in unv_rows):
                 raise SystemExit(f"已实现 pass 出现 UNVERIFIED SKIP 行：{json_path}")
             if "PASS [UNVERIFIED]" in out:
                 raise SystemExit("输出出现 PASS [UNVERIFIED]（UNVERIFIED 不得被算作 PASS）")
+            strict_info = None
+            if scn == "temporal_smoke":
+                # 时域非硬门槛场景的 dev 严格逐字节诊断（不改 imgqa nonBitExact 语义）
+                strict = compare_temporal_strict(own_run1, ref_run1)
+                spath = AUX / f"{name.replace(' ', '_')}_{scn}_strict.json"
+                spath.write_text(json.dumps(strict, ensure_ascii=False, indent=2) + "\n")
+                strict_info = {"matched": strict["matched"], "total": strict["total"],
+                               "unverified": strict.get("unverified", []),
+                               "diffCount": len(strict["diffs"]), "json": str(spath)}
+                if strict["diffs"]:
+                    for d in strict["diffs"]:
+                        print(f"    [temporal-strict DIFF] {d['name']} {d['format']} "
+                              f"{d['width']}x{d['height']} diffBytes={d['diffBytes']} "
+                              f"firstOffset={d['firstDiffOffset']} "
+                              f"firstPayloadOffset={d['firstPayloadDiffOffset']} "
+                              f"diffPixels={d['diffPixels']}/{d['totalPixels']} "
+                              f"ratio={d['diffPixelRatio']:.6g}")
+                    raise SystemExit(
+                        f"temporal_smoke 严格逐字节诊断发现 {len(strict['diffs'])} 枚附件差异"
+                        f"（详见 {spath}；imgqa nonBitExact 语义未改）")
+                print(f"  temporal_smoke 严格逐字节诊断：{strict['matched']}/{strict['total']} "
+                      f"已验证层逐字节相等（UNVERIFIED 占位 {len(strict.get('unverified', []))} 枚"
+                      f"不计入；dev 严格诊断；ref nonBitExact=true 未改 imgqa 语义）")
             summary.append({"device": name, "scenario": scn, "attachments": n_att,
                             "verified": rep.get("verifiedCount"),
                             "skipped": rep.get("skippedCount"),
@@ -223,11 +344,17 @@ def main() -> int:
                             "lumaPyramidA1Pass": luma_a1,
                             "lumaPyramidA0Pass": luma_a0,
                             "shadingChangePyramidA0Pass": scp_a0,
+                            "shadingChangeA1Pass": len(sc_rows),
+                            "prepareReactivityA1Pass": len(pr_rows),
+                            "lumaInstabilityA1Pass": len(li_rows),
+                            "temporalStrict": strict_info,
                             "deterministic": True})
             checked += 1
             print(f"  {scn}: A1 prepare_inputs PASS=5 / luma A1={luma_a1} A0={luma_a0} / "
-                  f"shading_change_pyramid A0={scp_a0} / verified={rep.get('verifiedCount')} "
-                  f"skipped={rep.get('skippedCount')} / deterministic=YES")
+                  f"shading_change_pyramid A0={scp_a0} / shading_change A1={len(sc_rows)} / "
+                  f"prepare_reactivity A1={len(pr_rows)} / luma_instability A1={len(li_rows)} / "
+                  f"verified={rep.get('verifiedCount')} skipped={rep.get('skippedCount')} / "
+                  f"deterministic=YES")
         print(f"  device {name}: {len(SCENARIOS)} 场景对拍 PASS")
 
     # ── 反向锚（第一台设备 + spatial_static）──────────────────────────────────────────
@@ -310,6 +437,37 @@ def main() -> int:
         raise SystemExit("shading_change_pyramid A0 内容反向锚未报 FAIL [A0]")
     anchors["shading_change_pyramid_a0_one_byte"] = True
     print(f"  反向锚 shading_change_pyramid A0 内容改 1 字节（{name}）→ FAIL [A0] ✔")
+
+    # 7-9) 新 3 pass 的 A1 内容层各改 1 字节 → FAIL [A1]
+    for pass_label in ("shading_change", "prepare_reactivity", "luma_instability"):
+        d = copy_src(f"a1_{pass_label}_mut")
+        name = mutate_attachment(d, lambda a, p=pass_label: a["tier"] == "A1"
+                                 and a["pass"] == p)
+        _, out = run([str(IMGQA), "fsr-oracle", "--ref", str(ref), "--cand", str(d)], expect=1)
+        if "FAIL [A1]" not in out or name not in out:
+            print(out[-3000:])
+            raise SystemExit(f"{pass_label} A1 反向锚未报 FAIL [A1]")
+        anchors[f"{pass_label}_a1_one_byte"] = True
+        print(f"  反向锚 {pass_label} A1 改 1 字节（{name}）→ FAIL [A1] ✔")
+
+    # 10) temporal 严格逐字节诊断反向锚：改 1 字节必在严格诊断报差异（imgqa 既有语义仍 rc=0）
+    temporal_src = own_root / "temporal_smoke" / "run1"
+    temporal_ref = ref_root_dev / "temporal_smoke" / "run1"
+    d = AUX / "temporal_strict_mut"
+    shutil.copytree(temporal_src, d)
+    name = mutate_attachment(d, lambda a: a["tier"] == "A1"
+                             and a["pass"] == "shading_change")
+    strict_mut = compare_temporal_strict(d, temporal_ref)
+    if not strict_mut["diffs"] or name not in [x["name"] for x in strict_mut["diffs"]]:
+        raise SystemExit("temporal 严格诊断反向锚未检出 1 字节改动")
+    _, out = run([str(IMGQA), "fsr-oracle", "--ref", str(temporal_ref),
+                  "--cand", str(d)], expect=0)
+    if "INFO [A1]" not in out or "nonBitExact" not in out:
+        print(out[-3000:])
+        raise SystemExit("temporal 反向锚：imgqa nonBitExact INFO 语义被改变")
+    anchors["temporal_strict_one_byte"] = True
+    print(f"  反向锚 temporal_smoke 严格诊断改 1 字节（{name}）→ 严格诊断报差异、"
+          f"imgqa 保持 nonBitExact INFO rc=0 ✔")
 
     (AUX / "summary.json").write_text(json.dumps(
         {"pairs": summary, "anchors": anchors, "out": str(out_root), "ref": str(ref_root)},

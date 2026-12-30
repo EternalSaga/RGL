@@ -170,6 +170,7 @@ UpscalePrepareReactivityPush pushPrepareReactivity(const UpscaleFrame& f) {
 	const auto& c = f.constants;
 	return {.renderSize = {c.renderSize[0], c.renderSize[1]},
 		.previousFrameRenderSize = {c.previousFrameRenderSize[0], c.previousFrameRenderSize[1]},
+		.upscaleSize = {c.upscaleSize[0], c.upscaleSize[1]},
 		.maxRenderSize = {c.maxRenderSize[0], c.maxRenderSize[1]},
 		.deviceToViewDepth = {c.deviceToViewDepth[0], c.deviceToViewDepth[1],
 			c.deviceToViewDepth[2], c.deviceToViewDepth[3]},

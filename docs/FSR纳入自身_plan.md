@@ -361,7 +361,11 @@
   `--caps fp32-nonlut`；`just fsr-oracle` 重采得真实排列（AMD LUT+fp16，NVIDIA/Intel 非 LUT+fp16）；
   新 `just fsr-oracle-fp32` 采三设备 fp32 非 LUT 参考表到 `build/fsr_oracle_fp32/`（12 组
   run1↔run2 PASS）；自家 `upscale_tables` 的 `accumulate_sharpen` 改非 LUT 7 绑定，A0 对拍基准
-  切到 fp32 非 LUT 参考表（三份全 PASS + 反向锚 5/5）。观察：默认 fp16/LUT vs fp32 非 LUT 参考
+  切到 fp32 非 LUT 参考表（三份全 PASS + 反向锚 5/5）。**2026-12-30 小步 G 重采**：dev-only
+  `fsr_oracle.cpp` 在帧循环前归一化清 0 单 mip aliasable 内部资源（`FFX_GPU_JOB_DISCARD` 在
+  Vulkan 后端 no-op，Intel `spatial_static` 未写区域曾带入驱动旧内存 `0x80`）；`just
+  fsr-oracle-fp32` 重采参考表，Intel 仅 `NewLocks` 与下游 `accumulate_sharpen/InternalUpscaled2`
+  sha 变、结构节全等。观察：默认 fp16/LUT vs fp32 非 LUT 参考
   在三个纯空间单帧场景 0/53 附件有字节差、`temporal_smoke` 各 3/39 附件有差（后续 B 档预算锚点）。
 - **小步 B：图模型最小 parity 语义（已完成）**：`RgUsage::storageImageReadWrite`（eGeneral /
   AllGraphics|ComputeShader / ShaderRead|ShaderWrite；`isReadUsage`/`isWriteUsage` 均真；仅
@@ -435,6 +439,36 @@
     本次只验证零路径；非零路径（多帧/非 reset）需后续用 `temporal_smoke` 两帧参考或补多帧场景
     纳入 A1。`gates` 六步全绿（2624 例/432192 断言两轮一致），`fsr-smoke`/`fsr-own-oracle`/
     `fsr-oracle`/默认 smoke/`KDX_FSR_OWN=1` temporal & sync headless 全部保持 PASS。
+- **小步 G：多帧场景 + `shading_change` / `prepare_reactivity` / `luma_instability`（已完成）**：
+  · 三 pass 按 vendor 源（`shading_change.h` / `prepare_reactivity.h` / `luma_instability.h`）移植
+    fp32 解析数学：`shading_change` 半分辨率 SPD mip0..2 取最大并缩放；`prepare_reactivity` 9 个
+    函数全量（disocclusion/深度与速度阈值/反应性掩膜膨胀/薄特征 9 邻域 4 拒绝掩膜/累积量化门/
+    shadingChange 采样 + NewLocks 写高分辨率坐标）；`luma_instability` 重投影/4 通道掩膜/累积
+    门/4 帧历史相似度与移位。共享数学/常量补进 `upscale_common.slang`；`upscale_params.slang`
+    的 `UpscalePrepareReactivityPush` 增 `int2 upscaleSize`（76B），生成物已 `reflect` 更新。
+  · 骨架最小补齐（sampler 绑定契约）：3 个 pass 需要 linear clamp sampler；引擎节点体领取
+    `sampler.upscaleOwnClamp`（Linear/Linear/Linear + CLAMP_TO_EDGE、anisotropy=false、
+    maxLod=LOD_CLAMP_NONE），绑定解析跳过 sampler 行并单列 `buildSamplerEntries`，`makeMappedCompute`
+    走 resource+sampler 混合重载；夹具同参建 sampler。`upscale_actions` 导出
+    `upscaleActionTriggeredForFrame`（清值决策/manifest 同源）。
+  · 夹具新增 2 帧 `temporal_smoke`（同 vendor `InputMode::Temporal`：frame0 reset、frame1 非 reset、
+    同 jitter、dump frame1 奇相位）；`run1↔run2` 逐字节，夹具 VVL 0/0。因参考 manifest 标
+    `nonBitExact=true`，不改 `imgqa fsr-oracle` 语义（A1 只报 INFO），在
+    `tools/fsr_own_gpu_check.py` 另做**严格逐字节诊断**并加反向锚：三设备 35/35 已验证层逐字节
+    相等；`shading_change_pyramid` 非零路径已闭环（F 的观察消解）。
+  · 对拍：`just fsr-own-oracle-gpu` rc=0（3 设备 × 4 场景 = 12 组 imgqa PASS + temporal 严格
+    35/35×3 + 反向锚 10/10）。空间 9 组新增层全 A1 逐位（`shading_change` 1、`prepare_reactivity`
+    3、`luma_instability` 2），`verified=49 skipped=4`（剩 accumulate_sharpen/rcas/final 占位）。
+  · 参考基线修复（dev-only `third_party/fsr/smoke/fsr_oracle.cpp`，vendor 交付库/头未动）：
+    `FFX_GPU_JOB_DISCARD` 在 Vulkan 后端是 no-op，Intel `spatial_static` 的 `NewLocks` 未写区域
+    带入驱动旧内存 `0x80`；夹具在帧循环前把单 mip aliasable 内部资源归一化清 0 并恢复布局，
+    重采 `build/fsr_oracle_fp32`（Intel 仅 `NewLocks` 与下游 `accumulate_sharpen/InternalUpscaled2`
+    sha 变，结构节全等）。
+  · **残留观察**：`luma_instability` 的 `accumulation > 0.9` 内层分支在 2 帧 `temporal_smoke`
+    上未触发（`DilatedReactiveMasks` alpha 最大 85/255），非零历史相似度分支只做了源码移植 +
+    零路径逐位验证；后续需 ≥4 帧多帧参考场景做非零逐位验证（不属永久 scope cut）。
+  · `gates` 六步全绿（2624 例 / 432233 断言两轮一致），`fsr-smoke`/`fsr-own-oracle`/`fsr-oracle`/
+    默认 smoke/`KDX_FSR_OWN=1` temporal & sync headless 全 PASS。
 
 ### 4.4 阶段 4：TAA 从 FSR 拆出（探索 + 裁决）
 

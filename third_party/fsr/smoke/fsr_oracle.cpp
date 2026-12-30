@@ -1196,6 +1196,88 @@ void clearForRun(VkCtx& c, DeviceResources& r, const std::vector<uint8_t>& color
     vkFreeCommandBuffers(c.device, c.pool, 1, &cb);
 }
 
+/// 把 aliasable/discarded 内部资源清成确定零内容（dev-only oracle 基线归一化）。
+///
+/// `FFX_GPU_JOB_DISCARD` 在 Vulkan 后端是 no-op ⟹ 被 discard 且只**稀疏写**的缓冲会把驱动
+/// 残留旧内存带进快照（实测 Intel spatial_static 的 NewLocks 未写区域 1321 字节 0x80，AMD/
+/// NVIDIA 为 0）；这属于未定义内容，不是任何实现的输出。在帧循环开始前按后端当前布局
+/// GENERAL 清 0 再原样恢复布局（不扰后端布局状态机），让参考基线跨设备/跨分配器确定。
+void clearAliasableInternal(VkCtx& c, FfxInterface& backend,
+    const std::map<int32_t, ResourceRec>& resByIndex)
+{
+    VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    cai.commandPool = c.pool;
+    cai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    cai.commandBufferCount = 1;
+    VkCommandBuffer cb = VK_NULL_HANDLE;
+    check(vkAllocateCommandBuffers(c.device, &cai, &cb), "clear-alias vkAllocateCommandBuffers");
+    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    check(vkBeginCommandBuffer(cb, &bi), "clear-alias vkBeginCommandBuffer");
+    bool any = false;
+    for (const auto& [idx, rec] : resByIndex) {
+        if (rec.isShared || (rec.flags & FFX_RESOURCE_FLAGS_ALIASABLE) == 0) continue;
+        // 多 mip（SPD_MIPS）后端按 mip 子资源追踪布局，统一 range 屏障会留 mip5 UNDEFINED；
+        // 且它每帧都被 reset/clear_spd_mips 显式清零，不需要这里归一化。
+        if (rec.mipCount > 1) continue;
+        VkImage img = VK_NULL_HANDLE;
+        VkFormat fmt = VK_FORMAT_UNDEFINED;
+        uint32_t w = 0, h = 0, mips = 0, usage = 0;
+        int32_t layout = 0;
+        if (!ffxRglOracleResourceImage(&backend, idx, &img, &fmt, &w, &h, &mips, &layout,
+                &usage) || img == VK_NULL_HANDLE || mips == 0)
+            continue;
+        const VkImageLayout cur = (VkImageLayout)layout;
+        VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, mips, 0, 1};
+        // 资源刚创建尚未被 vendor 首次使用（后端只追踪状态、实际子资源仍是 UNDEFINED）⟹
+        // 用 oldLayout=UNDEFINED 的合法丢弃转换到 GENERAL 再清 0；恢复屏障再把布局对齐回
+        // 后端追踪的 cur（aliasable 资源初始状态 = UAV ⟹ cur=GENERAL）。
+        VkImageMemoryBarrier toGeneral{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        toGeneral.srcAccessMask = 0;
+        toGeneral.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        toGeneral.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        toGeneral.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        toGeneral.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        toGeneral.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        toGeneral.image = img;
+        toGeneral.subresourceRange = range;
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toGeneral);
+        VkClearColorValue zero{};
+        if (fmt == VK_FORMAT_R32_UINT)
+            zero.uint32[0] = zero.uint32[1] = zero.uint32[2] = zero.uint32[3] = 0u;
+        // 全 mip 链一并清 0（vkCmdClearColorImage 支持多 mip range）
+        vkCmdClearColorImage(cb, img, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &range);
+        VkImageMemoryBarrier back{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        back.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        back.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+        back.newLayout = cur;
+        back.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        back.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        back.image = img;
+        back.subresourceRange = range;
+        if (cur == VK_IMAGE_LAYOUT_GENERAL) {
+            back.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &back);
+        } else {
+            back.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &back);
+        }
+        any = true;
+    }
+    check(vkEndCommandBuffer(cb), "clear-alias vkEndCommandBuffer");
+    if (any) {
+        VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        si.commandBufferCount = 1;
+        si.pCommandBuffers = &cb;
+        check(vkQueueSubmit(c.queue, 1, &si, nullptr), "clear-alias vkQueueSubmit");
+        check(vkQueueWaitIdle(c.queue), "clear-alias vkQueueWaitIdle");
+    }
+    vkFreeCommandBuffers(c.device, c.pool, 1, &cb);
+}
+
 std::vector<ResourceRec> extraSharedResources(const DeviceResources& r)
 {
     auto mk = [](const Image& im, const char* name) {
@@ -1279,6 +1361,8 @@ bool runOnce(VkCtx& c, FfxInterface& backend, const std::string& outDir,
         die("shared 资源描述与夹具建图不一致");
 
     clearForRun(c, r, colorBytes, depthBytes, motionBytes);
+    // 先归一化 aliasable/discarded 内部资源内容（避免驱动残留旧内存进快照基线）
+    clearAliasableInternal(c, backend, collector.resByIndex);
 
     FfxResource rColor = wrap(r.color, FFX_RESOURCE_USAGE_READ_ONLY, L"color");
     FfxResource rDepth = wrap(r.depth, FFX_RESOURCE_USAGE_READ_ONLY, L"depth");

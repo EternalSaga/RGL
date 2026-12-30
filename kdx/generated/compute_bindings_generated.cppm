@@ -850,8 +850,8 @@ namespace Knodax {
 		{"g_newLocks", 8, true, true},
 	}};
 
-	// upscale_luma_instability.comp.slang（7 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 7> kComputeBindings_upscale_luma_instability_comp_slang{{
+	// upscale_luma_instability.comp.slang（8 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 8> kComputeBindings_upscale_luma_instability_comp_slang{{
 		{"g_inputExposure", 0, false, true},
 		{"g_dilatedReactiveMasks", 1, false, true},
 		{"g_dilatedMotionVectors", 2, false, true},
@@ -859,6 +859,7 @@ namespace Knodax {
 		{"g_currentLuma", 4, false, true},
 		{"g_lumaHistoryUav", 5, true, true},
 		{"g_lumaInstability", 6, true, true},
+		{"g_linearClampSampler", 7, false, false},
 	}};
 
 	// upscale_luma_pyramid.comp.slang（6 个 descriptor-table-slot 参数）
@@ -883,8 +884,8 @@ namespace Knodax {
 		{"g_currentLumaUav", 7, true, true},
 	}};
 
-	// upscale_prepare_reactivity.comp.slang（12 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 12> kComputeBindings_upscale_prepare_reactivity_comp_slang{{
+	// upscale_prepare_reactivity.comp.slang（13 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 13> kComputeBindings_upscale_prepare_reactivity_comp_slang{{
 		{"g_reconstructedPrevNearestDepth", 0, false, true},
 		{"g_dilatedMotionVectors", 1, false, true},
 		{"g_dilatedDepth", 2, false, true},
@@ -897,6 +898,7 @@ namespace Knodax {
 		{"g_dilatedReactiveMasks", 9, true, true},
 		{"g_newLocks", 10, true, true},
 		{"g_accumulationUav", 11, true, true},
+		{"g_linearClampSampler", 12, false, false},
 	}};
 
 	// upscale_rcas.comp.slang（3 个 descriptor-table-slot 参数）
@@ -906,10 +908,11 @@ namespace Knodax {
 		{"g_upscaledOutput", 2, true, true},
 	}};
 
-	// upscale_shading_change.comp.slang（2 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 2> kComputeBindings_upscale_shading_change_comp_slang{{
+	// upscale_shading_change.comp.slang（3 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 3> kComputeBindings_upscale_shading_change_comp_slang{{
 		{"g_spdMips", 0, false, true},
 		{"g_shadingChange", 1, true, true},
+		{"g_linearClampSampler", 2, false, false},
 	}};
 
 	// upscale_shading_change_pyramid.comp.slang（11 个 descriptor-table-slot 参数）

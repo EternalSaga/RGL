@@ -60,6 +60,10 @@ struct UpscaleOwnRuntime {
 	uint32_t depthSlot = 0;       ///< 主深度 SAMPLED 槽
 	uint32_t defaultExposureSlot = 0;   ///< 1×1 缺省曝光 SAMPLED 槽（rg32_sfloat {0,0}）
 	uint32_t defaultReactivitySlot = 0; ///< 1×1 缺省反应性/透明度 SAMPLED 槽（r8_unorm 0）
+	uint32_t linearClampSamplerSlot = 0;  ///< sampler heap 槽：线性 + clamp（vendor s_LinearClamp）
+	uint32_t samplerDescriptorSize = 0;   ///< sampler heap 描述符尺寸（字节；:shaders 用）
+	/// sampler create info 存成员（spec 允许驱动延迟解释，生命周期必须覆盖运行期）
+	vk::SamplerCreateInfo linearClampSamplerInfo{};
 
 	/// [pass][parity]：ping-pong 绑定槽按奇偶各烘一套 shader object
 	std::array<std::array<std::optional<vk::raii::ShaderEXT>, 2>, kUpscalePassCount> shaders{};
@@ -155,6 +159,15 @@ export struct UpscaleBindingEntry {
  */
 export std::vector<UpscaleBindingEntry> buildBindingEntries(const UpscaleOwnRuntime& rt,
 	size_t passIndex, bool oddFrame);
+
+/**
+ * 解析一条 pass 的 sampler 绑定（`SamplerState` 行，slot = 共享线性 clamp sampler 槽）。
+ * @param rt        运行时（`linearClampSamplerSlot`）
+ * @param passIndex 0..7
+ * @return 按生成物接口表顺序的 (binding 名, sampler 槽) 列表；无 sampler 行 = 空
+ */
+export std::vector<UpscaleBindingEntry> buildSamplerEntries(const UpscaleOwnRuntime& rt,
+	size_t passIndex);
 
 /**
  * @param passIndex 0..7

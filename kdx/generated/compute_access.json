@@ -958,7 +958,8 @@
         {"binding": 3, "param": "g_lumaHistorySrv", "access": "read"},
         {"binding": 4, "param": "g_currentLuma", "access": "read"},
         {"binding": 5, "param": "g_lumaHistoryUav", "access": "readWrite"},
-        {"binding": 6, "param": "g_lumaInstability", "access": "readWrite"}
+        {"binding": 6, "param": "g_lumaInstability", "access": "readWrite"},
+        {"binding": 7, "param": "g_linearClampSampler", "access": "none"}
       ]
     },
     {
@@ -1005,7 +1006,8 @@
         {"binding": 8, "param": "g_inputExposure", "access": "read"},
         {"binding": 9, "param": "g_dilatedReactiveMasks", "access": "readWrite"},
         {"binding": 10, "param": "g_newLocks", "access": "readWrite"},
-        {"binding": 11, "param": "g_accumulationUav", "access": "readWrite"}
+        {"binding": 11, "param": "g_accumulationUav", "access": "readWrite"},
+        {"binding": 12, "param": "g_linearClampSampler", "access": "none"}
       ]
     },
     {
@@ -1024,7 +1026,8 @@
       "params": [
         {"binding": 0, "param": "g_spdMips", "access": "read"},
         {"binding": 0, "param": "push", "access": "none"},
-        {"binding": 1, "param": "g_shadingChange", "access": "readWrite"}
+        {"binding": 1, "param": "g_shadingChange", "access": "readWrite"},
+        {"binding": 2, "param": "g_linearClampSampler", "access": "none"}
       ]
     },
     {

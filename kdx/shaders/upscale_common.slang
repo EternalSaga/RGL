@@ -65,6 +65,8 @@ static const float kUpscalerFp16Max = 65504.0;
 static const float kUpscalerEpsilon = kUpscalerFp16Min;
 /// vendor `FSR3UPSCALER_FP32_MIN`（明暗变化金字塔的最小可判阈值）。
 static const float kUpscalerFp32Min = 1.175494351e-38;
+/// vendor `FSR3UPSCALER_FP32_MAX`（薄特征置信度 lumaMin / 不相似亮度初值哨兵）。
+static const float kUpscalerFp32Max = 3.402823466e+38;
 /// `fReconstructedDepthBilinearWeightThreshold = EPSILON * 10`（vendor common.h）。
 static const float kReconstructedDepthBilinearWeightThreshold = kUpscalerEpsilon * 10.0;
 /// vendor `resetAutoExposureAverageSmoothing`（luma 金字塔自动曝光平滑复位门限）。
@@ -82,6 +84,21 @@ static const int kFrameInfoSceneAverageLuma = 2;
 static const int kShadingChangeSetSize = 5;
 static const float kShadingChangeSamplePow = 1.0 / 1.0;
 static const int kShadingChangeMipStart = 0;
+/// vendor shading_change.h `s_MipLevelsToUse`（明暗变化聚合采样 mip 0..2）。
+static const int kShadingChangeMipLevelsToUse = 3;
+/// vendor common.h 反应性掩膜四通道序（REACTIVE / DISOCCLUSION / SHADING_CHANGE / ACCUMULAION）。
+static const int kReactiveChannel = 0;
+static const int kDisocclusionChannel = 1;
+static const int kScShadingChangeChannel = 2;
+static const int kAccumulationChannel = 3;
+/// vendor prepare_reactivity.h `Ksep` 与薄特征/累积量判据常量。
+static const float kDisocclusionDepthSeparationKsep = 1.37e-05;
+static const float kThinFeatureLumaSimilarityThreshold = 0.9;
+static const float kThinFeatureLockMinStrength = 1.0 / 100.0;
+static const float kAccumulationQuantizeScale = 100.0;
+static const float kMotionDivergenceVelocitySaturation = 10.0;
+static const float kLumaInstabilityVelocitySaturation = 20.0;
+static const float kLumaInstabilityAccumulationThreshold = 0.9;
 /// vendor `Get4KVelocity` 的 4K 分辨率尺度。
 static const float2 kMotionVectorTo4KScale = float2(3840.0, 2160.0);
 /// vendor `RGBToLuma` 的 Rec.709 线性亮度权重（顺序 r,g,b）。
@@ -148,12 +165,19 @@ float upscaleGetViewSpaceDepthInMeters(float4 deviceToViewDepth, float deviceDep
     return upscaleGetViewSpaceDepth(deviceToViewDepth, deviceDepth) * viewSpaceToMetersFactor;
 }
 
-/// vendor `MinDividedByMax(v0, v1)`：max 非零时返回 min/max，否则 0（common.h 默认分支）。
+/// vendor `MinDividedByMax(v0, v1, fOnZeroReturnValue)`：max 非零时返回 min/max，否则
+/// 返回调用方给的 `onZero`（prepare_reactivity/luma_instability 的 3 参重载）。
 /// 可微落点：除 `max != 0` 折点外是光滑有理式（折点保留前向）。
-float upscaleMinDividedByMax(float v0, float v1)
+float upscaleMinDividedByMax(float v0, float v1, float onZero)
 {
     const float m = max(v0, v1);
-    return m != 0.0 ? min(v0, v1) / m : 0.0;
+    return m != 0.0 ? min(v0, v1) / m : onZero;
+}
+
+/// vendor 2 参 `MinDividedByMax(v0, v1)`：零分母回落 0。
+float upscaleMinDividedByMax(float v0, float v1)
+{
+    return upscaleMinDividedByMax(v0, v1, 0.0);
 }
 
 /// vendor `ComputeAutoExposureFromLavg`：对数平均亮度 → 自动曝光系数（表达式序不变）。
@@ -180,6 +204,67 @@ int2 upscaleClampLoad(int2 samplePos, int2 offset, int2 textureSize)
 bool upscaleIsUvInside(float2 uv)
 {
     return (uv.x >= 0.0 && uv.x <= 1.0) && (uv.y >= 0.0 && uv.y <= 1.0);
+}
+
+/// vendor `ClampUv(fUv, iTextureSize, iResourceSize)`：按采样纹理尺寸半像素钳制后归一到
+/// 实际资源尺寸（离散/半像素折点，保留前向）。
+float2 upscaleClampUv(float2 uv, int2 textureSize, int2 resourceSize)
+{
+    const float2 sampleLocation = uv * float2(textureSize);
+    const float2 clampedLocation = max(float2(0.5, 0.5),
+        min(sampleLocation, float2(textureSize) - float2(0.5, 0.5)));
+    return clampedLocation / float2(resourceSize);
+}
+
+/// vendor `ShadingChangeRenderSize`：`int2(RenderSize() * 0.5f)`（向零截断）。
+int2 upscaleShadingChangeRenderSize(int2 renderSize)
+{
+    return int2(float2(renderSize) * 0.5);
+}
+
+/// vendor `ShadingChangeMaxRenderSize`：`int2(MaxRenderSize() * 0.5f)`。
+int2 upscaleShadingChangeMaxRenderSize(int2 maxRenderSize)
+{
+    return int2(float2(maxRenderSize) * 0.5);
+}
+
+/// vendor `BilinearSamplingData`（common.h）：四个邻域偏移 + 权重 + floor 基点。
+struct UpscaleBilinearSamplingData
+{
+    int2 offsets[4];
+    float weights[4];
+    int2 basePos;
+};
+
+/// vendor `GetBilinearSamplingData(fUv, iSize)`：双线性采样的 4 邻域偏移/权重（表达式序不变）。
+/// 可微落点：权重对 `uv` 是分段线性多项式；`floor`/整数 offsets 是离散点（保留前向）。
+UpscaleBilinearSamplingData upscaleGetBilinearSamplingData(float2 uv, int2 size)
+{
+    UpscaleBilinearSamplingData data;
+    const float2 pxSample = (uv * float2(size)) - float2(0.5, 0.5);
+    data.basePos = int2(floor(pxSample));
+    const float2 pxFrac = frac(pxSample);
+
+    data.offsets[0] = int2(0, 0);
+    data.offsets[1] = int2(1, 0);
+    data.offsets[2] = int2(0, 1);
+    data.offsets[3] = int2(1, 1);
+
+    data.weights[0] = (1.0 - pxFrac.x) * (1.0 - pxFrac.y);
+    data.weights[1] = pxFrac.x * (1.0 - pxFrac.y);
+    data.weights[2] = (1.0 - pxFrac.x) * pxFrac.y;
+    data.weights[3] = pxFrac.x * pxFrac.y;
+    return data;
+}
+
+/// vendor `ComputeHrPosFromLrPos`：低分辨率像素中心去抖动后映射到上屏网格（floor）。
+/// 非平滑点：整数坐标映射，保留前向。
+int2 upscaleComputeHrPosFromLrPos(int2 lrPos, int2 renderSize, int2 upscaleSize,
+    float2 jitterOffset)
+{
+    const float2 srcJitteredPos = float2(lrPos) + 0.5 - jitterOffset;
+    const float2 lrPosInHr = (srcJitteredPos / float2(renderSize)) * float2(upscaleSize);
+    return int2(floor(lrPosInHr));
 }
 
 /// vendor `ffxRemapForWaveReduction`：1D lane（0..63）→ 2×2 quad 对齐的 8×8 坐标。

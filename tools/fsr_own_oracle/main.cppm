@@ -15,16 +15,17 @@ module;
 // 供 `imgqa fsr-oracle` 直接与 `build/fsr_oracle_fp32`（vendor fp32 非 LUT 参考表）对拍。
 //
 // 当前接入了 `upscale_prepare_inputs` / `upscale_luma_pyramid` /
-// `upscale_shading_change_pyramid` 的数学（A1/A0 逐位目标）；其余 5 个 pass 仍是占位
-// shader（不写存储）——它们的内容附件诚实标 `UNVERIFIED`（不伪造 A1/B；imgqa 显式 SKIP）。
-// clear-state 快照来自真实 GPU 清值命令（与 vendor 清值路径同值，A0 档逐位）。
+// `upscale_shading_change_pyramid` / `upscale_shading_change` / `upscale_prepare_reactivity` /
+// `upscale_luma_instability` 的数学（A1/A0 逐位目标）；其余 2 个 pass（accumulate_sharpen /
+// rcas）仍是占位 shader（不写存储）——它们的内容附件诚实标 `UNVERIFIED`（不伪造 A1/B；imgqa
+// 显式 SKIP）。clear-state 快照来自真实 GPU 清值命令（与 vendor 清值路径同值，A0 档逐位）。
 //
 // ## 场景/输入同源
 //
 // 与 `third_party/fsr/smoke/fsr_oracle.cpp` 同源：`contract_probe` / `spatial_static` /
-// `spatial_moving` 的合成 color/depth/motion 字节（同 SHA）、320×180/640×360、固定
-// `frameTimeDelta = 16.6f`、jitter/reset 语义一致；每场景独立跑 run1/run2 并逐文件比较
-// （纯空间档两跑必须逐字节一致）。
+// `spatial_moving` / `temporal_smoke` 的合成 color/depth/motion 字节（同 SHA）、320×180/640×360、
+// 固定 `frameTimeDelta = 16.6f`、jitter/reset 语义一致；temporal_smoke 跑 2 帧（frame0 reset、
+// frame1 非 reset/奇相位）dump 第 2 帧。每场景独立跑 run1/run2 并逐文件比较（两跑逐字节自检）。
 //
 // ## 用法
 //
@@ -67,6 +68,7 @@ import upscale_params;
 import upscale_tables;
 import upscale_actions;
 import compute_push_types_generated;
+import compute_bindings_generated;
 import fsr_own_oracle_common;
 
 namespace Knodax {
@@ -333,14 +335,20 @@ struct ScenarioCfg {
 	OwnInputMode mode;
 	float jitterX;
 	float jitterY;
+	int frames;
+	int dumpFrame;
 };
 
 std::vector<ScenarioCfg> allScenarios()
 {
+	// 与 vendor `fsr_oracle.cpp::allScenarios()` 同源（帧数/dump 帧/reset 语义逐条同）：
+	// spatial_* 单帧（reset=frame==0）；temporal_smoke 2 帧（frame0 reset、frame1 非 reset，
+	// dump 第 2 帧 = frameIndex 1 / 奇相位 / previousFrame* 携带上帧）。
 	return {
-		{"contract_probe", false, OwnInputMode::ContractProbe, 0.0f, 0.0f},
-		{"spatial_static", false, OwnInputMode::Static, 0.25f, -0.25f},
-		{"spatial_moving", false, OwnInputMode::Moving, 0.25f, -0.25f},
+		{"contract_probe", false, OwnInputMode::ContractProbe, 0.0f, 0.0f, 1, 0},
+		{"spatial_static", false, OwnInputMode::Static, 0.25f, -0.25f, 1, 0},
+		{"spatial_moving", false, OwnInputMode::Moving, 0.25f, -0.25f, 1, 0},
+		{"temporal_smoke", true, OwnInputMode::Temporal, 0.25f, -0.25f, 2, 1},
 	};
 }
 
@@ -386,6 +394,7 @@ UpscalePrepareReactivityPush pushPrepareReactivity(const UpscaleFrame& f)
 	const auto& c = f.constants;
 	return {.renderSize = {c.renderSize[0], c.renderSize[1]},
 		.previousFrameRenderSize = {c.previousFrameRenderSize[0], c.previousFrameRenderSize[1]},
+		.upscaleSize = {c.upscaleSize[0], c.upscaleSize[1]},
 		.maxRenderSize = {c.maxRenderSize[0], c.maxRenderSize[1]},
 		.deviceToViewDepth = {c.deviceToViewDepth[0], c.deviceToViewDepth[1],
 			c.deviceToViewDepth[2], c.deviceToViewDepth[3]},
@@ -472,6 +481,7 @@ struct RunState {
 	VkCtx* c = nullptr;
 	std::array<Image, 64> images{};
 	Image colorImg, depthImg, motionImg;
+	VkSampler linearSampler = VK_NULL_HANDLE;  ///< vendor s_LinearClamp 同参 sampler
 };
 
 Image* resolveFixtureImage(RunState& s, UpscaleBinding logical, bool isSrv,
@@ -585,6 +595,24 @@ void buildPassGpu(RunState& s, PassGpu& pg, size_t passIndex, const UpscaleFrame
 		VkDescriptorImageInfo ii{};
 		ii.imageView = view;
 		ii.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+		infos.push_back(ii);
+	}
+	// 采样器绑定（排在 srv+uav 之后，平铺 binding 号）：3 个线性采样 pass 各 1 枚
+	const auto bindingRows = computeBindings(ps.shaderFile);
+	if (bindingRows.size() < srvCount + uavCount)
+		throw std::runtime_error(std::string("fsr_own_oracle: shader binding 表比 srv+uav 少: ")
+			+ std::string(ps.shaderFile));
+	const size_t samplerCount = bindingRows.size() - (srvCount + uavCount);
+	for (size_t k = 0; k < samplerCount; ++k) {
+		const size_t j = srvCount + uavCount + k;
+		VkDescriptorSetLayoutBinding b{};
+		b.binding = static_cast<uint32_t>(j);
+		b.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
+		b.descriptorCount = 1;
+		b.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+		layoutBindings.push_back(b);
+		VkDescriptorImageInfo ii{};
+		ii.sampler = s.linearSampler;
 		infos.push_back(ii);
 	}
 	VkDescriptorSetLayoutCreateInfo dslci{};
@@ -783,12 +811,167 @@ void dispatchOnePass(RunState& s, const PassGpu& pg, UpscalePass pass, const Ups
 	});
 }
 
+UpscaleDispatchDesc makeScenarioDispatch(const ScenarioCfg& scn, uint32_t renderW,
+	uint32_t renderH, uint32_t upscaleW, uint32_t upscaleH, bool reset)
+{
+	UpscaleDispatchDesc d{};
+	d.jitterOffset[0] = scn.jitterX;
+	d.jitterOffset[1] = scn.jitterY;
+	d.motionVectorScale[0] = 1.0f;
+	d.motionVectorScale[1] = 1.0f;
+	d.frameTimeDelta = 16.6f;
+	d.preExposure = 1.0f;
+	d.cameraNear = 0.1f;
+	d.cameraFar = 1000.0f;
+	d.cameraFovAngleVertical = 1.0f;
+	d.viewSpaceToMetersFactor = 0.0f;
+	d.renderSize = UpscaleExtent{renderW, renderH};
+	d.upscaleSize = UpscaleExtent{upscaleW, upscaleH};
+	d.flags = 0u;
+	d.reset = reset;
+	return d;
+}
+
+/** 建 vendor `s_LinearClamp` 同参 sampler（LINEAR/LINEAR/LINEAR + CLAMP_TO_EDGE，无 AF）。 */
+VkSampler createVendorLinearClampSampler(VkCtx& c)
+{
+	VkSamplerCreateInfo sci{};
+	sci.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+	sci.magFilter = VK_FILTER_LINEAR;
+	sci.minFilter = VK_FILTER_LINEAR;
+	sci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+	sci.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+	sci.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+	sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+	sci.anisotropyEnable = VK_FALSE;
+	sci.compareEnable = VK_FALSE;
+	sci.minLod = 0.0f;
+	sci.maxLod = VK_LOD_CLAMP_NONE;
+	sci.borderColor = VK_BORDER_COLOR_INT_TRANSPARENT_BLACK;
+	sci.unnormalizedCoordinates = VK_FALSE;
+	VkSampler sampler = VK_NULL_HANDLE;
+	checkVk(vkCreateSampler(c.device, &sci, nullptr, &sampler), "vkCreateSampler");
+	return sampler;
+}
+
+/** 一帧的 8 个 pass（按表序）：清值 + 自屏障 + dispatch；capture=true 时抓 A0/A1 快照。 */
+void runPassesForFrame(RunState& s, const UpscaleFrame& frame, bool firstExecution,
+	bool capture, const std::vector<OwnAttachmentMeta>& metas,
+	std::vector<std::optional<std::vector<uint8_t>>>& snapshots,
+	const std::vector<PassGpu>& gpu)
+{
+	VkCtx& c = *s.c;
+	const auto passes = upscalePassSpecs();
+	const auto findMetaFor = [&](const char* passLabel, int32_t phys, uint32_t mip,
+							   const char* criterion) -> size_t {
+		for (size_t i = 0; i < metas.size(); ++i) {
+			const auto& m = metas[i];
+			if (m.pass == passLabel && m.physBinding == phys && m.mip == mip
+				&& m.criterion == criterion)
+				return i;
+		}
+		throw std::runtime_error(std::string("fsr_own_oracle: 找不到附件 meta ")
+			+ passLabel + "/" + std::to_string(phys) + "@" + std::to_string(mip));
+	};
+	for (const auto& ps : passes) {
+		const UpscalePass pass = ps.pass;
+		const std::string label = ownPassLabel(pass);
+		const size_t pidx = static_cast<size_t>(pass);
+		const UpscalePassDispatch groups = frame.dispatch[pidx];
+		// ① owning pass 的 dispatch 前清值（纯逻辑 = upscale_actions）
+		const auto clearOps = upscaleClearOpsForPass(pass, frame.parity, firstExecution,
+			frame.resetAccumulation, /*depthInverted=*/false);
+		issueClears(s, clearOps);
+		if (capture) {
+			// 清值后、dispatch 前的 clear-state 快照（A0；同 vendor 在 clear job 后抓）
+			std::vector<int32_t> clearedTargets;
+			for (const auto& op : clearOps)
+				clearedTargets.push_back(static_cast<int32_t>(op.target));
+			for (size_t i = 0; i < metas.size(); ++i) {
+				const auto& m = metas[i];
+				if (m.criterion != "clear-state" || snapshots[i].has_value())
+					continue;
+				if (std::any_of(clearedTargets.begin(), clearedTargets.end(),
+						[&](int32_t t) { return t == m.physBinding; }))
+					snapshots[i] = readBackMip(c, s.images[static_cast<size_t>(m.physBinding)],
+						m.mip);
+			}
+		}
+		// ② dispatch
+		dispatchOnePass(s, gpu[pidx], pass, frame, groups);
+		if (!capture)
+			continue;
+		// ③ dispatch 后内容快照（本 pass 的 UAV 绑定序）
+		for (const auto& uv : ps.uav) {
+			const bool isSpd = uv >= UpscaleBinding::spdMipsLevel0
+				&& uv <= UpscaleBinding::spdMipsLevel5;
+			const int32_t phys = upscaleResolveBindingId(uv, false, frame.parity);
+			const uint32_t mip = isSpd
+				? static_cast<uint32_t>(static_cast<int32_t>(uv)
+					- static_cast<int32_t>(UpscaleBinding::spdMipsLevel0))
+				: 0u;
+			const size_t mi = findMetaFor(label.c_str(), phys, mip, "content");
+			if (!snapshots[mi].has_value())
+				snapshots[mi] = readBackMip(c, s.images[static_cast<size_t>(phys)], mip);
+		}
+	}
+	if (!capture)
+		return;
+	// ④ final 共享图（帧后回读）
+	for (size_t i = 0; i < metas.size(); ++i) {
+		const auto& m = metas[i];
+		if (m.pass != "final") continue;
+		if (!snapshots[i].has_value())
+			snapshots[i] = readBackMip(c, s.images[static_cast<size_t>(m.physBinding)], m.mip);
+	}
+}
+
+/** 一帧的 descriptor 池 + 8 个 pass 的 shader/pipeline/descriptor（按表绑定 + 当前相位）。 */
+struct FrameGpu {
+	VkDescriptorPool pool = VK_NULL_HANDLE;
+	std::vector<PassGpu> passes;
+};
+
+FrameGpu buildFrameGpu(RunState& s, const UpscaleFrame& frame, const std::string& shaderDir)
+{
+	VkCtx& c = *s.c;
+	VkDescriptorPoolSize sizes[3] = {
+		{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 64u},
+		{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 64u},
+		{VK_DESCRIPTOR_TYPE_SAMPLER, 8u}};
+	VkDescriptorPoolCreateInfo dpci{};
+	dpci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+	dpci.maxSets = 16u;
+	dpci.poolSizeCount = 3u;
+	dpci.pPoolSizes = sizes;
+	FrameGpu out;
+	out.passes.resize(kUpscalePassCount);
+	checkVk(vkCreateDescriptorPool(c.device, &dpci, nullptr, &out.pool),
+		"vkCreateDescriptorPool");
+	try {
+		for (size_t p = 0; p < kUpscalePassCount; ++p)
+			buildPassGpu(s, out.passes[p], p, frame, out.pool, shaderDir);
+	} catch (...) {
+		for (auto& pg : out.passes) destroyPassGpu(c, pg);
+		vkDestroyDescriptorPool(c.device, out.pool, nullptr);
+		throw;
+	}
+	return out;
+}
+
+void destroyFrameGpu(VkCtx& c, FrameGpu& fg)
+{
+	for (auto& pg : fg.passes) destroyPassGpu(c, pg);
+	if (fg.pool != VK_NULL_HANDLE)
+		vkDestroyDescriptorPool(c.device, fg.pool, nullptr);
+	fg = {};
+}
+
 bool runScenarioOnce(VkCtx& c, const ScenarioCfg& scn, uint32_t renderW, uint32_t renderH,
 	uint32_t upscaleW, uint32_t upscaleH, const OwnDeviceFacts& devFacts,
 	const std::string& shaderDir, const std::string& outDir, const std::string& scenarioName)
 {
 	const auto resources = upscaleResourceSpecs();
-	const auto passes = upscalePassSpecs();
 	const UpscaleExtent maxRender{renderW, renderH};
 	const UpscaleExtent maxUpscale{upscaleW, upscaleH};
 
@@ -799,6 +982,9 @@ bool runScenarioOnce(VkCtx& c, const ScenarioCfg& scn, uint32_t renderW, uint32_
 		destroyImage(c, s.colorImg);
 		destroyImage(c, s.depthImg);
 		destroyImage(c, s.motionImg);
+		if (s.linearSampler != VK_NULL_HANDLE)
+			vkDestroySampler(c.device, s.linearSampler, nullptr);
+		s.linearSampler = VK_NULL_HANDLE;
 	};
 	try {
 		// 23 枚自家资源（格式/extent/mip 唯一来源 = upscale_tables）
@@ -830,115 +1016,47 @@ bool runScenarioOnce(VkCtx& c, const ScenarioCfg& scn, uint32_t renderW, uint32_
 		uploadImage(c, s.depthImg, depthBytes);
 		uploadImage(c, s.motionImg, motionBytes);
 		clearAllResources(s);
+		s.linearSampler = createVendorLinearClampSampler(c);
 
 		// 常量/相位/组数生产 = 自家 upscale_params 单源（与引擎 buildFrameIfNeeded 同输入）
-		UpscaleDispatchDesc d{};
-		d.jitterOffset[0] = scn.jitterX;
-		d.jitterOffset[1] = scn.jitterY;
-		d.motionVectorScale[0] = 1.0f;
-		d.motionVectorScale[1] = 1.0f;
-		d.frameTimeDelta = 16.6f;
-		d.preExposure = 1.0f;
-		d.cameraNear = 0.1f;
-		d.cameraFar = 1000.0f;
-		d.cameraFovAngleVertical = 1.0f;
-		d.viewSpaceToMetersFactor = 0.0f;
-		d.renderSize = UpscaleExtent{renderW, renderH};
-		d.upscaleSize = UpscaleExtent{upscaleW, upscaleH};
-		d.flags = 0u;
-		d.reset = true;
 		const uint32_t contextFlags = static_cast<uint32_t>(UpscaleContextFlag::highDynamicRange)
 			| static_cast<uint32_t>(UpscaleContextFlag::debugChecking);
 		UpscaleContext ctx = upscaleCreateContext(maxRender, maxUpscale, UpscaleTunables{});
-		const bool firstExecution = ctx.firstExecution;
-		UpscaleFrame frame = upscaleBuildFrame(ctx, d, contextFlags);
 
-		const auto metas = ownBuildAttachmentMetas(frame, renderW, renderH, upscaleW, upscaleH);
-		std::vector<std::optional<std::vector<uint8_t>>> snapshots(metas.size());
-		const auto findMetaFor = [&](const char* passLabel, int32_t phys, uint32_t mip,
-								   const char* criterion) -> size_t {
-			for (size_t i = 0; i < metas.size(); ++i) {
-				const auto& m = metas[i];
-				if (m.pass == passLabel && m.physBinding == phys && m.mip == mip
-					&& m.criterion == criterion)
-					return i;
-			}
-			throw std::runtime_error(std::string("fsr_own_oracle: 找不到附件 meta ")
-				+ passLabel + "/" + std::to_string(phys) + "@" + std::to_string(mip));
-		};
+		std::vector<OwnAttachmentMeta> metas;
+		std::vector<std::optional<std::vector<uint8_t>>> snapshots;
+		UpscaleDispatchDesc dumpDispatch{};
+		UpscaleFrame dumpFrame{};
+		bool dumpFirstExecution = false;
+		bool haveDump = false;
 
-		// 描述符池 + 8 个 pass 的 shader/pipeline/descriptor（按表绑定 + 当前相位）
-		VkDescriptorPoolSize sizes[2] = {
-			{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 64u},
-			{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 64u}};
-		VkDescriptorPoolCreateInfo dpci{};
-		dpci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-		dpci.maxSets = 16u;
-		dpci.poolSizeCount = 2u;
-		dpci.pPoolSizes = sizes;
-		VkDescriptorPool pool = VK_NULL_HANDLE;
-		checkVk(vkCreateDescriptorPool(c.device, &dpci, nullptr, &pool),
-			"vkCreateDescriptorPool");
-		std::vector<PassGpu> gpu(kUpscalePassCount);
-		const auto destroyGpu = [&]() {
-			for (auto& pg : gpu) destroyPassGpu(c, pg);
-			if (pool != VK_NULL_HANDLE) vkDestroyDescriptorPool(c.device, pool, nullptr);
-		};
-		try {
-			for (size_t p = 0; p < kUpscalePassCount; ++p)
-				buildPassGpu(s, gpu[p], p, frame, pool, shaderDir);
-
-			for (const auto& ps : passes) {
-				const UpscalePass pass = ps.pass;
-				const std::string label = ownPassLabel(pass);
-				const size_t pidx = static_cast<size_t>(pass);
-				const UpscalePassDispatch groups = frame.dispatch[pidx];
-				// ① owning pass 的 dispatch 前清值（纯逻辑 = upscale_actions）
-				const auto clearOps = upscaleClearOpsForPass(pass, frame.parity, firstExecution,
-					frame.resetAccumulation, /*depthInverted=*/false);
-				issueClears(s, clearOps);
-				// 清值后、dispatch 前的 clear-state 快照（A0；同 vendor 在 clear job 后抓）
-				std::vector<int32_t> clearedTargets;
-				for (const auto& op : clearOps)
-					clearedTargets.push_back(static_cast<int32_t>(op.target));
-				for (size_t i = 0; i < metas.size(); ++i) {
-					const auto& m = metas[i];
-					if (m.criterion != "clear-state" || snapshots[i].has_value())
-						continue;
-					if (std::any_of(clearedTargets.begin(), clearedTargets.end(),
-							[&](int32_t t) { return t == m.physBinding; }))
-						snapshots[i] = readBackMip(c, s.images[static_cast<size_t>(m.physBinding)],
-							m.mip);
-				}
-				// ② dispatch
-				dispatchOnePass(s, gpu[pidx], pass, frame, groups);
-				// ③ dispatch 后内容快照（本 pass 的 UAV 绑定序）
-				for (const auto& uv : ps.uav) {
-					const bool isSpd = uv >= UpscaleBinding::spdMipsLevel0
-						&& uv <= UpscaleBinding::spdMipsLevel5;
-					const int32_t phys = upscaleResolveBindingId(uv, false, frame.parity);
-					const uint32_t mip = isSpd
-						? static_cast<uint32_t>(static_cast<int32_t>(uv)
-							- static_cast<int32_t>(UpscaleBinding::spdMipsLevel0))
-						: 0u;
-					const size_t mi = findMetaFor(label.c_str(), phys, mip, "content");
-					if (!snapshots[mi].has_value())
-						snapshots[mi] = readBackMip(c, s.images[static_cast<size_t>(phys)], mip);
-				}
+		// 多帧循环（同 vendor：同一 context 逐帧推进；frame0 reset，dump 帧按相位重建 descriptor）
+		for (int frameIdx = 0; frameIdx < scn.frames; ++frameIdx) {
+			const bool isDump = frameIdx == scn.dumpFrame;
+			const UpscaleDispatchDesc d = makeScenarioDispatch(scn, renderW, renderH, upscaleW,
+				upscaleH, frameIdx == 0);
+			const bool firstExecution = ctx.firstExecution;
+			const UpscaleFrame frame = upscaleBuildFrame(ctx, d, contextFlags);
+			if (isDump) {
+				metas = ownBuildAttachmentMetas(frame, renderW, renderH, upscaleW, upscaleH,
+					firstExecution);
+				snapshots.assign(metas.size(), std::nullopt);
+				dumpDispatch = d;
+				dumpFrame = frame;
+				dumpFirstExecution = firstExecution;
+				haveDump = true;
 			}
-			// ④ final 共享图（帧后回读）
-			for (size_t i = 0; i < metas.size(); ++i) {
-				const auto& m = metas[i];
-				if (m.pass != "final") continue;
-				if (!snapshots[i].has_value())
-					snapshots[i] = readBackMip(c, s.images[static_cast<size_t>(m.physBinding)],
-						m.mip);
+			FrameGpu fg = buildFrameGpu(s, frame, shaderDir);
+			try {
+				runPassesForFrame(s, frame, firstExecution, isDump, metas, snapshots, fg.passes);
+				destroyFrameGpu(c, fg);
+			} catch (...) {
+				destroyFrameGpu(c, fg);
+				throw;
 			}
-		} catch (...) {
-			destroyGpu();
-			throw;
 		}
-		destroyGpu();
+		if (!haveDump)
+			throw std::runtime_error("fsr_own_oracle: dumpFrame 越出帧数范围");
 
 		// 每个附件都必须有读数（缺 = 抓取面漏了某个 layer，按 meta 名单点名）
 		for (size_t i = 0; i < metas.size(); ++i)
@@ -949,12 +1067,14 @@ bool runScenarioOnce(VkCtx& c, const ScenarioCfg& scn, uint32_t renderW, uint32_
 		mp.device = devFacts;
 		mp.scenario = scenarioName;
 		mp.nonBitExact = scn.nonBitExact;
+		mp.dumpFrame = static_cast<uint32_t>(scn.dumpFrame);
+		mp.firstExecution = dumpFirstExecution;
 		mp.renderW = renderW;
 		mp.renderH = renderH;
 		mp.upscaleW = upscaleW;
 		mp.upscaleH = upscaleH;
-		mp.dispatch = d;
-		mp.frame = frame;
+		mp.dispatch = dumpDispatch;
+		mp.frame = dumpFrame;
 		mp.inputs = {
 			{"color", "rgba16_sfloat", renderW, renderH, 8, ownSha256Hex(colorBytes)},
 			{"depth", "r32_sfloat", renderW, renderH, 4, ownSha256Hex(depthBytes)},

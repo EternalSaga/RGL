@@ -25,6 +25,11 @@ namespace Knodax {
 
 namespace {
 
+/** 生成物行是否是采样器（`SamplerState`：readable/writable 均 false，三态编码 none）。 */
+bool isSamplerBindingRow(const RgComputeBinding& row) {
+	return !row.readable && !row.writable;
+}
+
 /** 该逻辑绑定是否是 SPD mip 级/全图（`spdMipsLevel0..5` 或 `spdMips` 本身）。 */
 bool isSpdBinding(UpscaleBinding logical) {
 	return logical == UpscaleBinding::spdMips
@@ -66,6 +71,26 @@ std::optional<uint32_t> resolveSlotFor(const UpscaleOwnRuntime& rt, UpscaleBindi
 	return isSrv ? att.sampled : att.storage;
 }
 
+/** 校验并追加一条资源 binding 行（槽序/逻辑绑定→物理槽解析；缺槽点名 throw）。 */
+void appendResourceBindingEntry(const UpscaleOwnRuntime& rt, const UpscalePassSpec& ps,
+	const UpscaleParitySlots& parity, const RgComputeBinding& row, size_t j,
+	const std::string& state, std::vector<UpscaleBindingEntry>& out) {
+	if (row.binding != static_cast<uint32_t>(j))
+		throw std::runtime_error(fmt::format(
+			"upscale_own: shader '{}' 第 {} 项 '{}' binding 号 {} ≠ 槽序 {}（接口表顺序漂移）",
+			ps.shaderFile, j, row.name, row.binding, j));
+	const bool isSrv = j < ps.srv.size();
+	const UpscaleBinding logical = isSrv ? ps.srv[j] : ps.uav[j - ps.srv.size()];
+	const auto slot = resolveSlotFor(rt, logical, isSrv, parity);
+	if (!slot)
+		throw std::runtime_error(fmt::format(
+			"upscale_own: pass '{}' shader '{}' 的 binding '{}'（逻辑绑定 {} / {}）"
+			"没有可绑的堆槽——图属附件缺槽或绑定表漂移",
+			state, ps.shaderFile, row.name, static_cast<int32_t>(logical),
+			isSrv ? "SRV" : "UAV"));
+	out.push_back(UpscaleBindingEntry{.name = row.name, .slot = *slot});
+}
+
 }  // namespace
 
 /** 解析一条 pass / 一个相位下的全部 binding 槽（契约见 :core 声明）。 */
@@ -79,28 +104,45 @@ std::vector<UpscaleBindingEntry> buildBindingEntries(const UpscaleOwnRuntime& rt
 	const std::string state{ps.stateName};
 	const auto rows = computeBindings(ps.shaderFile);
 	const size_t expected = ps.srv.size() + ps.uav.size();
-	if (rows.size() != expected)
-		throw std::runtime_error(fmt::format(
-			"upscale_own: shader '{}'（{}）binding 数 {} ≠ 表 srv+uav {}", ps.shaderFile, state,
-			rows.size(), expected));
 	const UpscaleParitySlots parity = upscaleParitySlots(oddFrame);
 	std::vector<UpscaleBindingEntry> out;
 	out.reserve(rows.size());
-	for (size_t j = 0; j < rows.size(); ++j) {
-		if (rows[j].binding != static_cast<uint32_t>(j))
+	for (const auto& row : rows) {
+		if (isSamplerBindingRow(row))
+			continue;  // sampler 行归 buildSamplerEntries（不在 srv+uav 表内）
+		const size_t j = out.size();
+		if (j >= expected)
 			throw std::runtime_error(fmt::format(
-				"upscale_own: shader '{}' 第 {} 项 '{}' binding 号 {} ≠ 槽序 {}（接口表顺序漂移）",
-				ps.shaderFile, j, rows[j].name, rows[j].binding, j));
-		const bool isSrv = j < ps.srv.size();
-		const UpscaleBinding logical = isSrv ? ps.srv[j] : ps.uav[j - ps.srv.size()];
-		const auto slot = resolveSlotFor(rt, logical, isSrv, parity);
-		if (!slot)
+				"upscale_own: shader '{}'（{}）资源 binding 数超出表 srv+uav {}",
+				ps.shaderFile, state, expected));
+		appendResourceBindingEntry(rt, ps, parity, row, j, state, out);
+	}
+	if (out.size() != expected)
+		throw std::runtime_error(fmt::format(
+			"upscale_own: shader '{}'（{}）资源 binding 数 {} ≠ 表 srv+uav {}+{}",
+			ps.shaderFile, state, out.size(), ps.srv.size(), ps.uav.size()));
+	return out;
+}
+
+/** 解析一条 pass 的 sampler 绑定（契约见 :core 声明）。 */
+std::vector<UpscaleBindingEntry> buildSamplerEntries(const UpscaleOwnRuntime& rt,
+	size_t passIndex) {
+	const auto specs = upscalePassSpecs();
+	if (passIndex >= specs.size())
+		throw std::runtime_error(fmt::format(
+			"upscale_own: pass 下标 {} 越出 8 条 pass 表", passIndex));
+	const UpscalePassSpec& ps = specs[passIndex];
+	const auto rows = computeBindings(ps.shaderFile);
+	const size_t resourceCount = ps.srv.size() + ps.uav.size();
+	std::vector<UpscaleBindingEntry> out;
+	for (const auto& row : rows) {
+		if (!isSamplerBindingRow(row))
+			continue;
+		if (row.binding != static_cast<uint32_t>(resourceCount + out.size()))
 			throw std::runtime_error(fmt::format(
-				"upscale_own: pass '{}' shader '{}' 的 binding '{}'（逻辑绑定 {} / {}）"
-				"没有可绑的堆槽——图属附件缺槽或绑定表漂移",
-				state, ps.shaderFile, rows[j].name, static_cast<int32_t>(logical),
-				isSrv ? "SRV" : "UAV"));
-		out.push_back(UpscaleBindingEntry{.name = rows[j].name, .slot = *slot});
+				"upscale_own: shader '{}' sampler '{}' binding 号 {} ≠ srv+uav+sampler 序 {}",
+				ps.shaderFile, row.name, row.binding, resourceCount + out.size()));
+		out.push_back(UpscaleBindingEntry{.name = row.name, .slot = rt.linearClampSamplerSlot});
 	}
 	return out;
 }

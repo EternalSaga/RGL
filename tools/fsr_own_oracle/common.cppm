@@ -20,8 +20,10 @@ module;
 //   · `prepare_inputs` 内容 + 其共享图（final 三张）= `A1`（同表达式 fp32 逐位目标）；
 //   · `luma_pyramid` / `shading_change_pyramid` 已实现内容：离散资源（SpdAtomicCounter/
 //     FrameInfo/SpdMips）按 vendor policy 标 `A0`，其余（FarthestDepthMip1）标 `A1`；
-//   · 其余 5 个未实现 pass 的内容 = `UNVERIFIED`（不得伪造 A1/B；imgqa 显式 SKIP，
-//     不计入 PASS 判据）。
+//   · `shading_change` / `prepare_reactivity` / `luma_instability` 已实现内容按 vendor 参考
+//     manifest 资源分档全 `A1`；
+//   · 其余 2 个未实现 pass（accumulate_sharpen / rcas）+ `shared.upscaling_output` 内容 =
+//     `UNVERIFIED`（不得伪造 A1/B；imgqa 显式 SKIP，不计入 PASS 判据）。
 //
 // This file is part of the Knodax upscaler contract (阶段 3 自家上采样实现).
 // Schema/constant layout derives from FidelityFX SDK v1.1.4 (commit c6efa6b) FSR3-upscaler
@@ -53,6 +55,7 @@ import file_io;
 import upscale_types;
 import upscale_params;
 import upscale_tables;
+import upscale_actions;
 
 namespace Knodax {
 
@@ -373,7 +376,7 @@ void ownAppendF32(std::vector<uint8_t>& out, float v)
 	for (int i = 0; i < 4; ++i) out.push_back(uint8_t((u >> (8 * i)) & 0xff));
 }
 
-export enum class OwnInputMode { ContractProbe, Static, Moving };
+export enum class OwnInputMode { ContractProbe, Static, Moving, Temporal };
 
 export std::vector<uint8_t> ownMakeColor(uint32_t w, uint32_t h, OwnInputMode mode)
 {
@@ -418,7 +421,7 @@ export std::vector<uint8_t> ownMakeMotion(uint32_t w, uint32_t h, OwnInputMode m
 			float mx = 0.0f, my = 0.0f;
 			if (mode == OwnInputMode::ContractProbe) {
 				mx = 8.0f; my = 0.0f;
-			} else if (mode == OwnInputMode::Moving) {
+			} else if (mode == OwnInputMode::Moving || mode == OwnInputMode::Temporal) {
 				mx = 0.5f + 0.25f * float(x) / float(w);
 				my = 0.25f + 0.125f * float(y) / float(h);
 			}
@@ -475,7 +478,7 @@ export struct OwnAttachmentMeta {
 };
 
 export std::vector<OwnAttachmentMeta> ownBuildAttachmentMetas(const UpscaleFrame& f, uint32_t renderW,
-	uint32_t renderH, uint32_t upscaleW, uint32_t upscaleH)
+	uint32_t renderH, uint32_t upscaleW, uint32_t upscaleH, bool firstExecution)
 {
 	const auto resources = upscaleResourceSpecs();
 	const auto passes = upscalePassSpecs();
@@ -512,8 +515,11 @@ export std::vector<OwnAttachmentMeta> ownBuildAttachmentMetas(const UpscaleFrame
 		m.tier = tier;
 		atts.push_back(std::move(m));
 	};
-	// ① 清值动作快照（顺序 = 动作表；discard 无快照，同 vendor onJobEnd）
+	// ① 清值动作快照（顺序 = 动作表；discard 无快照，同 vendor onJobEnd；只收本帧触发的动作）
 	for (const auto& act : actions) {
+		if (!upscaleActionTriggeredForFrame(act.actionClass, firstExecution,
+				f.resetAccumulation))
+			continue;
 		if (act.discarded)
 			continue;
 		int32_t phys = static_cast<int32_t>(act.target);
@@ -546,7 +552,8 @@ export std::vector<OwnAttachmentMeta> ownBuildAttachmentMetas(const UpscaleFrame
 	};
 	const auto passImplemented = [](UpscalePass p) {
 		return p == UpscalePass::prepareInputs || p == UpscalePass::lumaPyramid
-			|| p == UpscalePass::shadingChangePyramid;
+			|| p == UpscalePass::shadingChangePyramid || p == UpscalePass::shadingChange
+			|| p == UpscalePass::prepareReactivity || p == UpscalePass::lumaInstability;
 	};
 	for (const auto& p : passes) {
 		for (const auto uv : p.uav) {
@@ -592,6 +599,8 @@ export struct OwnManifestParams {
 	OwnDeviceFacts device;
 	std::string scenario;
 	bool nonBitExact = false;
+	uint32_t dumpFrame = 0;  ///< 被 dump 的帧号（同 vendor manifest `frame`）
+	bool firstExecution = false;  ///< dump 帧是否上下文首帧（动作过滤）
 	uint32_t renderW = 0, renderH = 0, upscaleW = 0, upscaleH = 0;
 	UpscaleDispatchDesc dispatch;
 	UpscaleFrame frame;
@@ -642,7 +651,7 @@ export bool ownWriteRunDir(const std::string& outDir, const OwnManifestParams& m
 		  "\"rcasBits\": \"A0\", \"dispatchBits\": \"A0\", \"inputs\": \"A0\", "
 		  "\"frame-phase\": \"A0\"},\n");
 	w.add("  \"nonBitExact\": "); w.add(m.nonBitExact ? "true" : "false");
-	w.add(",\n  \"frame\": 0,\n");
+	w.add(",\n  \"frame\": "); w.add(std::to_string(m.dumpFrame)); w.add(",\n");
 	const UpscaleConstants& c = m.frame.constants;
 	w.add("  \"frameIndex\": "); w.add(ownJsonNum(c.frameIndex));
 	w.add(", \"frameIndexBits\": "); w.add(ownJsonStr(ownHex32(ownFloatBits(c.frameIndex))));
@@ -766,10 +775,15 @@ export bool ownWriteRunDir(const std::string& outDir, const OwnManifestParams& m
 	}
 	w.add("  ],\n");
 
-	// actions
+	// actions（只发本帧触发的动作，顺序 = 动作表序 = vendor 调度序）
+	std::vector<const UpscaleActionSpec*> triggeredActions;
+	for (const auto& a : actions)
+		if (upscaleActionTriggeredForFrame(a.actionClass, m.firstExecution,
+				m.frame.resetAccumulation))
+			triggeredActions.push_back(&a);
 	w.add("  \"actions\": [\n");
-	for (size_t i = 0; i < actions.size(); ++i) {
-		const auto& a = actions[i];
+	for (size_t i = 0; i < triggeredActions.size(); ++i) {
+		const auto& a = *triggeredActions[i];
 		int32_t phys = static_cast<int32_t>(a.target);
 		if (a.target == UpscaleBinding::accumulation)
 			phys = upscaleResolveBindingId(a.target, true, m.frame.parity);
@@ -793,7 +807,8 @@ export bool ownWriteRunDir(const std::string& outDir, const OwnManifestParams& m
 			if (k) w.add(", ");
 			w.add(ownJsonStr(ownHex32(ownFloatBits(cv[k]))));
 		}
-		w.add("]}"); w.add(i + 1 == actions.size() ? "\n" : ",\n");
+		w.add("]}");
+		w.add(i + 1 == triggeredActions.size() ? "\n" : ",\n");
 	}
 	w.add("  ],\n");
 
