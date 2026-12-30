@@ -84,7 +84,7 @@ export struct FsrFrameInput {
  *
  * vendor 侧三条已实测的硬约束（出处逐条 → docs/phase14_plan.md §1.12）：
  *  - 深度输入必须申报 `FFX_RESOURCE_USAGE_DEPTHTARGET`，否则 FSR 在 D32_SFLOAT 上建
- *    COLOR aspect view = 7 条 VVL 报错（`just fsr-smoke` 探针 4 实测）。
+ *    COLOR aspect view = 7 条 VVL 报错（`just fsr-smoke-vendor` 探针 4 实测）。
  *  - `renderSize` 超过 `maxRenderSize` 是**硬失败**（`FFX_ERROR_OUT_OF_RANGE`）⟹
  *    `recordFrame` 必须检查返回码，否则 resize 超上限 = 静默不升频。
  *  - 内部共享图按 `maxRenderSize` 在 create 时定尺寸 ⟹ 改分辨率必须重建本对象

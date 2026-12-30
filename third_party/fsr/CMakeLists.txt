@@ -144,7 +144,8 @@ add_custom_target(fsr_blobs_check
     VERBATIM)
 
 # ── 最小设备 + 单 pass 冒烟（批 14.1 第一个里程碑，见 smoke/fsr_smoke.cpp 头注释）────
-# EXCLUDE_FROM_ALL：要真设备，不该在 `just build` 里跑；`just fsr-smoke` 显式构建并执行。
+# EXCLUDE_FROM_ALL：要真设备，不该在 `just build` 里跑；`just fsr-smoke-vendor` 显式构建并执行
+# （vendor 对照；自家 shader 契约探针 = `just fsr-smoke`）。
 add_executable(fsr_smoke EXCLUDE_FROM_ALL ${CMAKE_CURRENT_SOURCE_DIR}/smoke/fsr_smoke.cpp)
 target_link_libraries(fsr_smoke PRIVATE ffx_fsr3upscaler_vk Vulkan::Vulkan)
 target_compile_options(fsr_smoke PRIVATE $<$<CXX_COMPILER_ID:Clang,GNU,AppleClang>:-Wno-error;-g>)

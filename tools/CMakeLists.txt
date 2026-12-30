@@ -145,6 +145,32 @@ target_compile_features(fsr_own_oracle PRIVATE cxx_std_23)
 target_link_libraries(fsr_own_oracle PRIVATE kdxbase kdxstd Vulkan::Vulkan)
 add_dependencies(fsr_own_oracle fsr_own_oracle_spv)
 
+# fsr_own_contract：阶段 3 小步 K 的 **dev-only 自家输入契约探针**（EXCLUDE_FROM_ALL，要真设备）。
+# 用自家 SPIR-V（prepare_inputs + luma_instability）+ 自家 upscale_params/tables/types 单源，
+# 覆盖 4 条输入契约（速度场 scale/分母/符号、jitter 内容位移符号/分母/previous、深度最近方向、
+# 真实 D32_SFLOAT 深度格式）+ VVL 干净判据；不链 vendor 库、不调用 vendor API、不进交付构建。
+# 拆 5 个模块按职责边界：vk（设备/命令/VVL）/ res（图像/管线/回读）/ num（位编解码）/
+# probes（prepare_inputs 三条）/ jitter（jitter 一条）。`just fsr-smoke` 构建并跑它；
+# vendor 探针保留 `fsr_smoke` target + `just fsr-smoke-vendor` 作对照。
+set(FSR_OWN_CONTRACT_SPVS
+    "${CMAKE_BINARY_DIR}/kdx/generated_shaders/upscale_prepare_inputs.comp.spv"
+    "${CMAKE_BINARY_DIR}/kdx/generated_shaders/upscale_luma_instability.comp.spv")
+add_custom_target(fsr_own_contract_spv DEPENDS ${FSR_OWN_CONTRACT_SPVS})
+add_executable(fsr_own_contract)
+target_sources(fsr_own_contract PRIVATE
+    FILE_SET CXX_MODULES
+    BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/fsr_own_contract"
+    FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/fsr_own_contract/vk.cppm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/fsr_own_contract/res.cppm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/fsr_own_contract/num.cppm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/fsr_own_contract/probes.cppm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/fsr_own_contract/jitter.cppm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/fsr_own_contract/main.cppm")
+target_compile_features(fsr_own_contract PRIVATE cxx_std_23)
+target_link_libraries(fsr_own_contract PRIVATE kdxbase kdxstd Vulkan::Vulkan)
+add_dependencies(fsr_own_contract fsr_own_contract_spv)
+
 # imgqa：区域归因图像判据工具箱（EXCLUDE_FROM_ALL 继承本目录；just imgqa 显式构建）
 add_subdirectory(imgqa)
 # meshlet_pack：离线簇化打包器（簇化轴 ★0-a；EXCLUDE_FROM_ALL 继承本目录，

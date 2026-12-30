@@ -11,7 +11,8 @@
 // RequiredSubgroupSize 那条条件式）在本驱动上成立」。跑不通 = 当场拿到是哪一步、
 // VVL 怎么说，代价是半天而不是两周。
 //
-// 不进 rgl、不进 just build 的运行路径；`just fsr-smoke` 单独拉。
+// 不进 rgl、不进 just build 的运行路径；`just fsr-smoke-vendor` 单独拉（vendor 对照；
+// 自家 shader 的契约探针 = `just fsr-smoke`）。
 #include <FidelityFX/host/backends/vk/ffx_vk.h>
 #include <FidelityFX/host/ffx_fsr3upscaler.h>
 

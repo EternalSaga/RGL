@@ -87,8 +87,16 @@ band-threshold *ARGS="":
 cpu *ARGS="":
     @python tools/cpu_baseline.py {{ ARGS }}
 
-# FSR 最小设备 + 单 pass 冒烟（要真设备 + VVL；EXCLUDE_FROM_ALL，复用现成 build/ 配置）
+# FSR 输入契约探针（自家 shader 实现；要真设备 + VVL；EXCLUDE_FROM_ALL，复用现成 build/ 配置）：
+# 4 条契约（速度场 scale/分母/符号、jitter 符号/分母/previous、深度最近方向、真实 D32_SFLOAT
+# 深度格式）+ VVL 0 unexpected + 两跑确定性 + 脚本反锚/shader 变异验红（tools/fsr_own_contract_check.py）。
+# vendor 原探针对照 = `just fsr-smoke-vendor`。
 fsr-smoke:
+    @cmake --build {{ BUILD }} --target fsr_own_contract --parallel {{ NPROC }}
+    @python3 tools/fsr_own_contract_check.py
+
+# vendor 契约探针（最小设备 + 单 pass 冒烟；要真设备 + VVL）；对照口径，不取代自家 `just fsr-smoke`
+fsr-smoke-vendor:
     @cmake --build {{ BUILD }} --target fsr_smoke --parallel {{ NPROC }}
     {{ BUILD }}/third_party/fsr/fsr_smoke
 

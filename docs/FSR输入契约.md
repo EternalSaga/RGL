@@ -292,7 +292,8 @@ jitterY = -2.0f * jitterY / renderHeight;      // ← 官方在这里取负
 | `:229-232` | `motionVectorScale == 0` | `motionVectorScale contains zero scale value` |
 
 ⚠ **整体受 `ENABLE_DEBUG_CHECKING` 门控**（`:836-839`）——不开这个 flag，填错了**一声不吭**。
-⟹ 14.5 接线时开发期必须常开该 flag（`just fsr-smoke` 已开）。
+⟹ 14.5 接线时开发期必须常开该 flag（现役 `just fsr-smoke` = 自家探针与 vendor 对照
+`just fsr-smoke-vendor` 均已常开 validation）。
 
 另外 near/far 的四条告警（`:266-304`）等于把「inverted × infinite 四种组合下 near/far 该填什么」
 写成了可执行约束：inverted 要求 `near > far`、inverted+infinite 要求 `near == FLT_MAX`、
@@ -300,8 +301,15 @@ jitterY = -2.0f * jitterY / renderHeight;      // ← 官方在这里取负
 
 ## 6. 对账进度（14.2 判据 ②③）
 
-载体 = `third_party/fsr/smoke/fsr_smoke.cpp` 的契约探针（`just fsr-smoke` 每次都跑，
-不是可选模式——不跑的判据等于没有判据）。
+> **2026-12-31 测试入口迁移（阶段 3 小步 K）**：`just fsr-smoke` 现在跑**自家实现**的契约探针
+> `tools/fsr_own_contract/` + `tools/fsr_own_contract_check.py`（4 条契约 + VVL 0/0 白名单空 +
+> 两跑逐字节 + 反锚/变异 13/13；jitter 项改走自家实际消费路径 `luma_instability` 的
+> `lumaHistory` 当前/上一帧采样，因自家现役排列按 §3 不开 jitter cancellation）。vendor 原
+> 探针保留作对照：`just fsr-smoke-vendor`（`third_party/fsr/smoke/fsr_smoke.cpp`）。下表
+> 历史读数（vendor 探针时实测）保留作口径依据。
+
+测试代码（历史）= `third_party/fsr/smoke/fsr_smoke.cpp` 的契约探针；现役自家测试 =
+`tools/fsr_own_contract/`。两条入口每次运行都跑全部探针，不是可选模式——不跑的判据等于没有判据。
 
 | 差值 | 可跑对拍 | 状态 |
 |---|---|---|

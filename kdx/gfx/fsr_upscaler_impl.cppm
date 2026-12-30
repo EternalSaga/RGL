@@ -229,7 +229,7 @@ FsrUpscaler::FsrUpscaler(Knodax::DeviceContext& vkDevice, Knodax::Resources& res
 	//
 	// **为什么现在改是零风险**：抖动此前恒 0（TAA 默认关）⟹ 抵消项恒 0 ⟹ 开着与关着一模
 	// 一样，所以这个配对错**从没暴露过**。批 14.5 第四批把抖动打开，它立刻就会变成真错。
-	// 判据 = `just fsr-smoke` 的 §3 探针（它测的正是这一项）。
+	// 判据 = `just fsr-smoke-vendor` 的 §3 探针（它测的正是这一项）。
 	cd.flags = FFX_FSR3UPSCALER_ENABLE_HIGH_DYNAMIC_RANGE;
 	cd.maxRenderSize  = {renderExtent.width, renderExtent.height};
 	cd.maxUpscaleSize = {upscaleExtent.width, upscaleExtent.height};
@@ -291,7 +291,7 @@ void FsrUpscaler::recordFrame(vk::raii::CommandBuffer& cmd, const FsrFrameInput&
 	dd.commandList = ffxGetCommandListVK(static_cast<VkCommandBuffer>(*cmd));
 	dd.color = Impl::wrap(input.color, w, h, FFX_SURFACE_FORMAT_R16G16B16A16_FLOAT, srv, srvState);
 	// 🔴 DEPTHTARGET 是申报"这是深度"的**唯一**途径：不申报 ⟹ vendor 按 COLOR 建 view
-	// ⟹ 在 D32_SFLOAT 上建 COLOR aspect view = 7 条 VVL 报错（just fsr-smoke 探针 4 实测）。
+	// ⟹ 在 D32_SFLOAT 上建 COLOR aspect view = 7 条 VVL 报错（just fsr-smoke-vendor 探针 4 实测）。
 	dd.depth = Impl::wrap(input.depth, w, h, FFX_SURFACE_FORMAT_R32_FLOAT,
 		static_cast<FfxResourceUsage>(srv | FFX_RESOURCE_USAGE_DEPTHTARGET), srvState);
 	dd.motionVectors = Impl::wrap(input.velocity, w, h, FFX_SURFACE_FORMAT_R16G16B16A16_FLOAT,

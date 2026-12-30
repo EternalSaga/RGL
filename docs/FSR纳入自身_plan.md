@@ -1,7 +1,7 @@
 # FSR 纳入自身与可替换上采样/TAA 节点计划
 
-> **状态：阶段 3 收尾中（2026-12-31；A–J 已入库：8 pass 全链 A1/A0 逐位 + 可微层 + 自家接管
-> 默认 `aa.fsr`；剩余 = 契约探针迁自家口径、fp32 vs 自家 fp16 部署对拍、luma_instability ≥4 帧
+> **状态：阶段 3 收尾中（2026-12-31；A–K 已入库：8 pass 全链 A1/A0 逐位 + 可微层 + 自家接管
+> 默认 `aa.fsr` + 契约探针迁自家口径；剩余 = fp32 vs 自家 fp16 部署对拍、luma_instability ≥4 帧
 > 内层分支、时域 B 档差异签收；vendor 树保留不删）**
 > 目标一句话：把现役 vendor FSR3.1.4 收成图内可替换的**上采样节点**（自家实现与黑盒实现共用契约），
 > 逐 pass 移植为自家 Slang，作为重启 **债-103**（FSR 内部启发式调参）的前置；并把时域解析（TAA）
@@ -539,8 +539,20 @@
     vendor 本机 NVIDIA fp16 非 LUT 排列的局部精度差（符合 §4.3 预先裁决的已知替换）。未改
     `tools/regress.py` 阈值/基线；**B 档显式预算与单独签收待用户确认**（复现命令 =
     `just regress ab --aa fsr --fsr-temporal --fsr-jitter --start-frame 64 --runs 3`）。
-  · 残留：契约探针（`just fsr-smoke` 仍跑 vendor 对照，未迁/补自家口径）；fp16 部署排列与
-    fp32 vs 自家 fp16 对拍；`luma_instability` ≥4 帧内层分支；反向入图/训练参数缓冲。
+  · 残留：契约探针已由小步 K 迁自家口径；fp16 部署排列与 fp32 vs 自家 fp16 对拍；
+    `luma_instability` ≥4 帧内层分支；反向入图/训练参数缓冲。
+- **小步 K：契约探针迁自家口径（已完成）**：新增 dev-only `tools/fsr_own_contract/`（独立
+  Vulkan 脚手架、不链 vendor、EXCLUDE_FROM_ALL）+ `tools/fsr_own_contract_check.py`
+  （stdlib-only；两跑确定性/期望与测试输入反锚/VVL 注入/缺失 SPV/4 例 shader 变异验红/生产 SPV+源
+  SHA 前后不变）。4 条契约映射：速度场 `stored = input×scale/renderSize`（3 条）、深度最近方向
+  （4 条，回读 `dilatedDepth`）、真实 `VK_FORMAT_D32_SFLOAT+DEPTH aspect`（4 条，同期望）、
+  jitter 语义走自家实际消费路径（`luma_instability` 输出 `lumaHistory` 当前/上一帧采样，
+  5 条；因自家现役排列按 `docs/FSR输入契约.md §3` 不开 jitter cancellation，这是文档化的
+  排列差异而非缺口）。`just fsr-smoke` 改跑自家探针：4 条契约全 OK + VVL 0/0（白名单空）+
+  两跑逐字节一致 + 反锚/变异 13/13；`just fsr-smoke-vendor` 保留 vendor 对照 PASS（VVL 1
+  known destroy / 0 unexpected）。三设备手跑 PASS（AMD/NVIDIA/Intel）。`gates` 六步全绿
+  （2624 例/434980 断言两轮一致），`fsr-own-oracle-gpu`/`fsr-own-oracle`/`fsr-oracle`/
+  `upscale-grad-check`/默认 headless（普通/temporal/sync）全部 rc=0。
 
 ### 4.4 阶段 4：TAA 从 FSR 拆出（探索 + 裁决）
 
