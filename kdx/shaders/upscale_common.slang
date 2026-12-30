@@ -3,8 +3,10 @@
 //
 // This file is part of the Knodax upscaler contract. The math and constants below are
 // derived from FidelityFX SDK v1.1.4 (commit c6efa6b) FSR3-upscaler GPU reference
-// (ffx_fsr3upscaler_common.h / ffx_fsr3upscaler_prepare_inputs.h and the ffx_core_*
-// helpers they call), ported to fp32 analytic Slang for the own implementation.
+// (ffx_fsr3upscaler_common.h / ffx_fsr3upscaler_prepare_inputs.h /
+// ffx_fsr3upscaler_luma_pyramid.h / ffx_fsr3upscaler_shading_change_pyramid.h /
+// spd/ffx_spd.h and the ffx_core_* helpers they call), ported to fp32 analytic Slang
+// for the own implementation.
 //
 // Copyright (C) 2024 Advanced Micro Devices, Inc.
 //
@@ -49,17 +51,37 @@
 //  · 以下连续函数都是纯函数（无副作用、无绑定），可直接标 `[Differentiable]`：
 //    `upscaleRgbToLuma`、`upscaleRgbToPerceivedLuma`、
 //    `upscaleReconstructedDepthMvPxThreshold`、`upscaleGetViewSpaceDepth` /
-//    `upscaleGetViewSpaceDepthInMeters`。
-//  · 非平滑/离散点（本文件内的落点，只做前向，不加梯度）：`upscaleIsOnScreen`
-//    （符条件谓词）、`upscaleGet4KVelocity` 之后的阈值比较（原实现是 `>` 折点，
-//    可微化时按阶段 3「可微/反向通路」口径决定保留前向或光滑代理并显式降档）。
+//    `upscaleGetViewSpaceDepthInMeters`、`upscaleMinDividedByMax`、
+//    `upscaleAutoExposureFromLavg`、`upscaleSpdReduce4`。
+//  · 非平滑/离散点（本文件内的落点，只做前向，不加梯度）：`upscaleIsOnScreen` /
+//    `upscaleIsUvInside` / `upscaleClampLoad` / `upscaleSpdRemapForWaveReduction`
+//    （符条件谓词与整数坐标）、`upscaleGet4KVelocity` 之后的阈值比较（原实现是 `>`
+//    折点，可微化时按阶段 3「可微/反向通路」口径决定保留前向或光滑代理并显式降档）、
+//    `upscaleSpdReduceQuad` / `upscaleSpdWorkgroupBarrier`（wave 归约/同步，非纯连续）。
 
 /// 标量/向量公共常量（vendor ffx_fsr3upscaler_common.h 的 FSR3UPSCALER_FP16_*）。
 static const float kUpscalerFp16Min = 6.10e-05;
 static const float kUpscalerFp16Max = 65504.0;
 static const float kUpscalerEpsilon = kUpscalerFp16Min;
+/// vendor `FSR3UPSCALER_FP32_MIN`（明暗变化金字塔的最小可判阈值）。
+static const float kUpscalerFp32Min = 1.175494351e-38;
 /// `fReconstructedDepthBilinearWeightThreshold = EPSILON * 10`（vendor common.h）。
 static const float kReconstructedDepthBilinearWeightThreshold = kUpscalerEpsilon * 10.0;
+/// vendor `resetAutoExposureAverageSmoothing`（luma 金字塔自动曝光平滑复位门限）。
+static const float kResetAutoExposureAverageSmoothing = 1e4;
+/// vendor `ComputeAutoExposureFromLavg` 常量（S/K/q/78）。
+static const float kAutoExposureIsoSpeed = 100.0;
+static const float kAutoExposureConstantK = 12.5;
+static const float kAutoExposureQ = 0.65;
+static const float kAutoExposureLmaxNumerator = 78.0;
+/// vendor `frameInfo` 通道序（FRAME_INFO_EXPOSURE / LOG_LUMA / SCENE_AVERAGE_LUMA）。
+static const int kFrameInfoExposure = 0;
+static const int kFrameInfoLogLuma = 1;
+static const int kFrameInfoSceneAverageLuma = 2;
+/// vendor 明暗变化金字塔常量（common.h 的 SHADING_CHANGE_* / fShadingChangeSamplePow）。
+static const int kShadingChangeSetSize = 5;
+static const float kShadingChangeSamplePow = 1.0 / 1.0;
+static const int kShadingChangeMipStart = 0;
 /// vendor `Get4KVelocity` 的 4K 分辨率尺度。
 static const float2 kMotionVectorTo4KScale = float2(3840.0, 2160.0);
 /// vendor `RGBToLuma` 的 Rec.709 线性亮度权重（顺序 r,g,b）。
@@ -124,4 +146,71 @@ float upscaleGetViewSpaceDepthInMeters(float4 deviceToViewDepth, float deviceDep
     float viewSpaceToMetersFactor)
 {
     return upscaleGetViewSpaceDepth(deviceToViewDepth, deviceDepth) * viewSpaceToMetersFactor;
+}
+
+/// vendor `MinDividedByMax(v0, v1)`：max 非零时返回 min/max，否则 0（common.h 默认分支）。
+/// 可微落点：除 `max != 0` 折点外是光滑有理式（折点保留前向）。
+float upscaleMinDividedByMax(float v0, float v1)
+{
+    const float m = max(v0, v1);
+    return m != 0.0 ? min(v0, v1) / m : 0.0;
+}
+
+/// vendor `ComputeAutoExposureFromLavg`：对数平均亮度 → 自动曝光系数（表达式序不变）。
+/// 可微落点：exp / log2 / pow(2, x) 都是平滑初等函数（前向原式不改）。
+float upscaleAutoExposureFromLavg(float lavg)
+{
+    const float avgLuma = exp(lavg);
+    const float exposureIso100 = log2((avgLuma * kAutoExposureIsoSpeed) / kAutoExposureConstantK);
+    const float maxLuminance = (kAutoExposureLmaxNumerator
+        / (kAutoExposureQ * kAutoExposureIsoSpeed)) * pow(2.0, exposureIso100);
+    return 1.0 / maxLuminance;
+}
+
+/// vendor `ClampLoad`：采样坐标 + 偏移后钳到 `[0, size-1]`（整数离散，非可微）。
+int2 upscaleClampLoad(int2 samplePos, int2 offset, int2 textureSize)
+{
+    int2 result = samplePos + offset;
+    result.x = max(0, min(result.x, textureSize.x - 1));
+    result.y = max(0, min(result.y, textureSize.y - 1));
+    return result;
+}
+
+/// vendor `IsUvInside`：闭区间 [0,1]² 判定（离散谓词，保留前向）。
+bool upscaleIsUvInside(float2 uv)
+{
+    return (uv.x >= 0.0 && uv.x <= 1.0) && (uv.y >= 0.0 && uv.y <= 1.0);
+}
+
+/// vendor `ffxRemapForWaveReduction`：1D lane（0..63）→ 2×2 quad 对齐的 8×8 坐标。
+/// 逐位等价于 vendor 的 `bitfieldInsertMask(bitfieldExtract(a, ...), ...)`（整数，非可微）。
+uint2 upscaleSpdRemapForWaveReduction(uint a)
+{
+    const uint x = (a & 1u) | (((a >> 3u) & 1u) << 1u) | (((a >> 4u) & 1u) << 2u);
+    const uint y = ((a >> 1u) & 1u) | (((a >> 2u) & 1u) << 1u) | (((a >> 5u) & 1u) << 2u);
+    return uint2(x, y);
+}
+
+/// vendor SPD `SpdReduce4`：四采样均值（先加后乘，操作数序不变）。
+/// 可微落点：线性组合直接 `[Differentiable]`。
+float4 upscaleSpdReduce4(float4 v0, float4 v1, float4 v2, float4 v3)
+{
+    return (v0 + v1 + v2 + v3) * 0.25;
+}
+
+/// vendor SPD `SpdReduceQuad`：quad 内 2×2 归约（v0=自身、v1=水平换、v2=垂直换、
+/// v3=对角换；与 GLSL subgroupQuadSwapHorizontal/Vertical/Diagonal 同序）。
+float4 upscaleSpdReduceQuad(float4 v)
+{
+    const float4 v0 = v;
+    const float4 v1 = QuadReadAcrossX(v);
+    const float4 v2 = QuadReadAcrossY(v);
+    const float4 v3 = QuadReadAcrossDiagonal(v);
+    return upscaleSpdReduce4(v0, v1, v2, v3);
+}
+
+/// vendor SPD `ffxSpdWorkgroupShuffleBarrier`：workgroup 内共享内存屏障。
+void upscaleSpdWorkgroupBarrier()
+{
+    GroupMemoryBarrierWithGroupSync();
 }

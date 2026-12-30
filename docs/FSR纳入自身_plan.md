@@ -417,6 +417,24 @@
     `--aa fsr --fsr-temporal --frames 6 --gbuf 0` PASS、`--sync --frames 6 --gbuf 0` hazard 0；
     默认路径 `just smoke`/`just fsr-smoke` 不变；`just gates` 六步全绿（2624 例/432192 断言两轮
     一致）。`just fsr-own-oracle`（零设备 A0）与 `just fsr-oracle`（vendor，A1/B 判据未改）rc=0。
+- **小步 F：`luma_pyramid` + `shading_change_pyramid`（已完成）**：
+  · `upscale_common.slang` 补 SPD 归约/自动曝光/ffx_spd 位域重映射（对 0..255 全等）；
+    `upscale_luma_pyramid.comp.slang` 移植 vendor `luma_pyramid.h` + `spd/ffx_spd.h`
+    （FFX_HALF=0 非 LDS 路径：`QuadReadAcross*` 归约 + groupshared 中间量、全局 atomicAdd 旧值
+    判定末组继续 mip6..11、`SpdStore` 写 farthestDepthMip1/mip5/末 mip `frameInfo`）；
+    `upscale_shading_change_pyramid.comp.slang` 移植 `shading_change_pyramid.h`（SortSet 比较
+    交换网络、最小比例差、上下帧 luma 双线性 + 重投影、SPD mip0..5 写）。`spdMip5`/`spdAtomicCount`
+    用 `globallycoherent`；push/binding 契约未变（生成物仅 manifest SHA 变）。
+  · 夹具 tier 按 vendor policy 诚实分档：`luma_pyramid` 的 `SpdAtomicCounter`/`FrameInfo`/
+    `SpdMips` 与 `shading_change_pyramid` 全部为离散/A0 资源（另 `FarthestDepthMip1` 为 A1）；
+    反向锚增至 6/6。
+  · 对拍（3 设备 × 3 场景 = 9 组，`just fsr-own-oracle-gpu` rc=0）：新增层全逐位
+    `cells=0 ulp=0 abs=0`，`verified=43 skipped=10`，夹具 VVL 0/0、两跑逐字节一致。
+  · **观察（后续需补多帧参考）**：现有 3 个参考场景都是首帧 reset（`previousFrameRenderSize=0`
+    ⟹ `IsUvInside(NaN)=false` ⟹ `ComputeDiff=0`），故 `shading_change_pyramid` 参考内容全零，
+    本次只验证零路径；非零路径（多帧/非 reset）需后续用 `temporal_smoke` 两帧参考或补多帧场景
+    纳入 A1。`gates` 六步全绿（2624 例/432192 断言两轮一致），`fsr-smoke`/`fsr-own-oracle`/
+    `fsr-oracle`/默认 smoke/`KDX_FSR_OWN=1` temporal & sync headless 全部保持 PASS。
 
 ### 4.4 阶段 4：TAA 从 FSR 拆出（探索 + 裁决）
 

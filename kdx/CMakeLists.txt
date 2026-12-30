@@ -225,12 +225,13 @@ kdx_shader(point_evssm_moments.comp POINT_EVSSM_MOMENTS_SPV scene material_class
 # （与 kdx/base/hi_z_math.cppm 同一数学定义，判据 = tests/test_hi_z.cppm）
 kdx_shader(hi_z_init.comp HI_Z_INIT_SPV)
 kdx_shader(hi_z_downsample.comp HI_Z_DOWNSAMPLE_SPV)
-# 阶段 3 自家上采样（`upscale.fsr_own`）：8 个 pass 的占位骨架（本步只钉绑定/线程组/
-# push 契约；真实数学下一小步）。DEP = upscale_params（8 个 push 结构契约叶模块）。
+# 阶段 3 自家上采样（`upscale.fsr_own`）：8 个 pass（prepare_inputs / 两个 SPD 金字塔已
+# 真实数学，其余占位）。DEP = upscale_params（8 个 push 结构契约叶模块）+ upscale_common
+# （共享纯数学/算法常量叶模块）。
 # 绑定槽位 = upscale_tables 的 fp32 非 LUT 表（SRV 槽序在前、UAV 槽序在后，平铺 binding 号）。
 kdx_shader(upscale_prepare_inputs.comp UPSCALE_PREPARE_INPUTS_SPV upscale_params upscale_common)
-kdx_shader(upscale_luma_pyramid.comp UPSCALE_LUMA_PYRAMID_SPV upscale_params)
-kdx_shader(upscale_shading_change_pyramid.comp UPSCALE_SHADING_CHANGE_PYRAMID_SPV upscale_params)
+kdx_shader(upscale_luma_pyramid.comp UPSCALE_LUMA_PYRAMID_SPV upscale_params upscale_common)
+kdx_shader(upscale_shading_change_pyramid.comp UPSCALE_SHADING_CHANGE_PYRAMID_SPV upscale_params upscale_common)
 kdx_shader(upscale_shading_change.comp UPSCALE_SHADING_CHANGE_SPV upscale_params)
 kdx_shader(upscale_prepare_reactivity.comp UPSCALE_PREPARE_REACTIVITY_SPV upscale_params)
 kdx_shader(upscale_luma_instability.comp UPSCALE_LUMA_INSTABILITY_SPV upscale_params)

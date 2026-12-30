@@ -14,10 +14,13 @@ module;
 // 资源/动作/pass/pingPong/常量位/dispatch 位/输入 SHA 的 JSON 形态逐字段对齐
 // `third_party/fsr/smoke/oracle_manifest.h`（本夹具数据源 = `upscale_types/params/tables`
 // 的单源，不抄第二份表）；资源显示名/标识符名/pass 标签/动作类名与 vendor manifest 逐字
-// 相同，`imgqa fsr-oracle` 才能按同名附件对拍。**附件 tier 诚实标注**：
+// 相同，`imgqa fsr-oracle` 才能按同名附件对拍。**附件 tier 诚实标注**（镜同 vendor
+// oracle policy 的资源分档：离散资源 = LUT/默认常量/1×1 原子/frame info/SPD mips 恒 A0）：
 //   · clear-state（清值动作快照）= `A0`（GPU 真实清值，离散逐位）；
 //   · `prepare_inputs` 内容 + 其共享图（final 三张）= `A1`（同表达式 fp32 逐位目标）；
-//   · 其余 7 个未实现 pass 的内容 = `UNVERIFIED`（不得伪造 A1/B；imgqa 显式 SKIP，
+//   · `luma_pyramid` / `shading_change_pyramid` 已实现内容：离散资源（SpdAtomicCounter/
+//     FrameInfo/SpdMips）按 vendor policy 标 `A0`，其余（FarthestDepthMip1）标 `A1`；
+//   · 其余 5 个未实现 pass 的内容 = `UNVERIFIED`（不得伪造 A1/B；imgqa 显式 SKIP，
 //     不计入 PASS 判据）。
 //
 // This file is part of the Knodax upscaler contract (阶段 3 自家上采样实现).
@@ -526,6 +529,25 @@ export std::vector<OwnAttachmentMeta> ownBuildAttachmentMetas(const UpscaleFrame
 			add(ownActionClassName(act.actionClass), phys, mip, "clear-state", "A0");
 	}
 	// ② 各 pass 的 UAV 内容快照（顺序 = pass 表 / uav 绑定序）
+	// vendor policy 的离散资源分档（SpdAtomicCounter/FrameInfo/SpdMips 恒 A0）照抄到
+	// 夹具侧：tier 不一致会直接被 imgqa fsr-oracle 判 FAIL，不能把它们一律标 A1。
+	const auto isDiscreteResource = [](UpscaleBinding b) {
+		switch (b) {
+		case UpscaleBinding::spdAtomicCount:
+		case UpscaleBinding::frameInfo:
+		case UpscaleBinding::spdMipsLevel0:
+		case UpscaleBinding::spdMipsLevel1:
+		case UpscaleBinding::spdMipsLevel2:
+		case UpscaleBinding::spdMipsLevel3:
+		case UpscaleBinding::spdMipsLevel4:
+		case UpscaleBinding::spdMipsLevel5: return true;
+		default: return false;
+		}
+	};
+	const auto passImplemented = [](UpscalePass p) {
+		return p == UpscalePass::prepareInputs || p == UpscalePass::lumaPyramid
+			|| p == UpscalePass::shadingChangePyramid;
+	};
 	for (const auto& p : passes) {
 		for (const auto uv : p.uav) {
 			int32_t phys = upscaleResolveBindingId(uv, false, f.parity);
@@ -533,8 +555,10 @@ export std::vector<OwnAttachmentMeta> ownBuildAttachmentMetas(const UpscaleFrame
 			if (uv >= UpscaleBinding::spdMipsLevel0 && uv <= UpscaleBinding::spdMipsLevel5)
 				mip = static_cast<uint32_t>(static_cast<int32_t>(uv)
 					- static_cast<int32_t>(UpscaleBinding::spdMipsLevel0));
-			const bool implemented = p.pass == UpscalePass::prepareInputs;
-			add(ownPassLabel(p.pass), phys, mip, "content", implemented ? "A1" : "UNVERIFIED");
+			const bool implemented = passImplemented(p.pass);
+			const char* tier = !implemented ? "UNVERIFIED"
+				: (isDiscreteResource(uv) ? "A0" : "A1");
+			add(ownPassLabel(p.pass), phys, mip, "content", tier);
 		}
 	}
 	// ③ final 共享图（顺序 = shared.upscaling_output / dilatedDepth / dilatedMotionVectors / recon）
