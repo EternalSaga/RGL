@@ -17,13 +17,15 @@ module;
 // 相同，`imgqa fsr-oracle` 才能按同名附件对拍。**附件 tier 诚实标注**（镜同 vendor
 // oracle policy 的资源分档：离散资源 = LUT/默认常量/1×1 原子/frame info/SPD mips 恒 A0）：
 //   · clear-state（清值动作快照）= `A0`（GPU 真实清值，离散逐位）；
-//   · `prepare_inputs` 内容 + 其共享图（final 三张）= `A1`（同表达式 fp32 逐位目标）；
+//   · `prepare_inputs` 内容 = `A1`；final 四张共享图（含 `shared.upscaling_output`）= `A1`
+//     （同表达式 fp32 逐位目标）；
 //   · `luma_pyramid` / `shading_change_pyramid` 已实现内容：离散资源（SpdAtomicCounter/
 //     FrameInfo/SpdMips）按 vendor policy 标 `A0`，其余（FarthestDepthMip1）标 `A1`；
 //   · `shading_change` / `prepare_reactivity` / `luma_instability` 已实现内容按 vendor 参考
 //     manifest 资源分档全 `A1`；
-//   · 其余 2 个未实现 pass（accumulate_sharpen / rcas）+ `shared.upscaling_output` 内容 =
-//     `UNVERIFIED`（不得伪造 A1/B；imgqa 显式 SKIP，不计入 PASS 判据）。
+//   · `accumulate_sharpen` / `rcas` 与 `final/shared.upscaling_output` 已实现内容按 vendor
+//     参考 manifest 均标 `A1`（全链 8 pass 真实数学；不再有 SKIP 层）。
+//   · UNVERIFIED 分档语义保留：未来未实现层仍标 UNVERIFIED 由 imgqa 显式 SKIP（不计 PASS）。
 //
 // This file is part of the Knodax upscaler contract (阶段 3 自家上采样实现).
 // Schema/constant layout derives from FidelityFX SDK v1.1.4 (commit c6efa6b) FSR3-upscaler
@@ -553,7 +555,8 @@ export std::vector<OwnAttachmentMeta> ownBuildAttachmentMetas(const UpscaleFrame
 	const auto passImplemented = [](UpscalePass p) {
 		return p == UpscalePass::prepareInputs || p == UpscalePass::lumaPyramid
 			|| p == UpscalePass::shadingChangePyramid || p == UpscalePass::shadingChange
-			|| p == UpscalePass::prepareReactivity || p == UpscalePass::lumaInstability;
+			|| p == UpscalePass::prepareReactivity || p == UpscalePass::lumaInstability
+			|| p == UpscalePass::accumulateSharpen || p == UpscalePass::rcas;
 	};
 	for (const auto& p : passes) {
 		for (const auto uv : p.uav) {
@@ -569,7 +572,7 @@ export std::vector<OwnAttachmentMeta> ownBuildAttachmentMetas(const UpscaleFrame
 		}
 	}
 	// ③ final 共享图（顺序 = shared.upscaling_output / dilatedDepth / dilatedMotionVectors / recon）
-	add("final", static_cast<int32_t>(UpscaleBinding::upscaledOutput), 0u, "content", "UNVERIFIED");
+	add("final", static_cast<int32_t>(UpscaleBinding::upscaledOutput), 0u, "content", "A1");
 	add("final", static_cast<int32_t>(UpscaleBinding::dilatedDepth), 0u, "content", "A1");
 	add("final", static_cast<int32_t>(UpscaleBinding::dilatedMotionVectors), 0u, "content", "A1");
 	add("final", static_cast<int32_t>(UpscaleBinding::reconstructedPrevNearestDepth), 0u, "content",

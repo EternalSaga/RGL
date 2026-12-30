@@ -5,8 +5,9 @@
 // derived from FidelityFX SDK v1.1.4 (commit c6efa6b) FSR3-upscaler GPU reference
 // (ffx_fsr3upscaler_common.h / ffx_fsr3upscaler_prepare_inputs.h /
 // ffx_fsr3upscaler_luma_pyramid.h / ffx_fsr3upscaler_shading_change_pyramid.h /
-// spd/ffx_spd.h and the ffx_core_* helpers they call), ported to fp32 analytic Slang
-// for the own implementation.
+// ffx_fsr3upscaler_sample.h / ffx_fsr3upscaler_upsample.h / ffx_fsr3upscaler_reproject.h /
+// ffx_fsr1.h / spd/ffx_spd.h and the ffx_core_* helpers they call), ported to fp32
+// analytic Slang for the own implementation.
 //
 // Copyright (C) 2024 Advanced Micro Devices, Inc.
 //
@@ -52,11 +53,17 @@
 //    `upscaleRgbToLuma`、`upscaleRgbToPerceivedLuma`、
 //    `upscaleReconstructedDepthMvPxThreshold`、`upscaleGetViewSpaceDepth` /
 //    `upscaleGetViewSpaceDepthInMeters`、`upscaleMinDividedByMax`、
-//    `upscaleAutoExposureFromLavg`、`upscaleSpdReduce4`。
+//    `upscaleAutoExposureFromLavg`、`upscaleSpdReduce4`、
+//    `upscaleRgbToYCoCg` / `upscaleYCoCgToRgb`、`upscaleTonemap` /
+//    `upscaleInverseTonemap`、`upscaleLanczos2NoClamp` / `upscaleLanczos2`、
+//    `upscaleLanczos2ApproxSqNoClamp` / `upscaleLanczos2ApproxSq`、
+//    `upscaleGetUpsampleLanczosWeight`、`upscaleRectificationBoxAddSample` /
+//    `upscaleRectificationBoxComputeVarianceBoxData`。
 //  · 非平滑/离散点（本文件内的落点，只做前向，不加梯度）：`upscaleIsOnScreen` /
-//    `upscaleIsUvInside` / `upscaleClampLoad` / `upscaleSpdRemapForWaveReduction`
-//    （符条件谓词与整数坐标）、`upscaleGet4KVelocity` 之后的阈值比较（原实现是 `>`
-//    折点，可微化时按阶段 3「可微/反向通路」口径决定保留前向或光滑代理并显式降档）、
+//    `upscaleIsUvInside` / `upscaleClampLoad` / `upscaleSpdRemapForWaveReduction` /
+//    `upscaleRemapForQuad`（符条件谓词与整数坐标）、`upscaleGet4KVelocity` 之后的阈值
+//    比较（原实现是 `>` 折点，可微化时按阶段 3「可微/反向通路」口径决定保留前向或光滑
+//    代理并显式降档）、`upscaleApproximateReciprocalMedium`（位技巧近似倒数，非连续）、
 //    `upscaleSpdReduceQuad` / `upscaleSpdWorkgroupBarrier`（wave 归约/同步，非纯连续）。
 
 /// 标量/向量公共常量（vendor ffx_fsr3upscaler_common.h 的 FSR3UPSCALER_FP16_*）。
@@ -298,4 +305,169 @@ float4 upscaleSpdReduceQuad(float4 v)
 void upscaleSpdWorkgroupBarrier()
 {
     GroupMemoryBarrierWithGroupSync();
+}
+
+// ── common.h / sample.h / upsample.h / fsr1.h 共享数学（accumulate_sharpen + rcas 用）──
+
+/// vendor `FSR3UPSCALER_TONEMAP_EPSILON`（与 EPSILON 同值；语义上是 tonemap 逆式下限）。
+static const float kUpscalerTonemapEpsilon = 6.10e-05;
+/// vendor `fUpsampleLanczosWeightScale` / `fAverageLanczosWeightPerFrame`（平均 Lanczos 权重）。
+static const float kUpsampleLanczosWeightScale = 1.0 / 16.0;
+static const float kAverageLanczosWeightPerFrame = 0.74 * kUpsampleLanczosWeightScale;
+/// vendor `ComputeMaxKernelWeight` 的上限（1.99f）。
+static const float kMaxKernelWeight = 1.99;
+/// vendor `ComputeBaseAccumulationWeight` 的低速回退累积值（0.15f）。
+static const float kLowVelocityAccumulation = 0.15;
+/// vendor `fLockThreshold` / `fLockMax`（新锁阈值与上限）。
+static const float kLockThreshold = 1.0;
+static const float kLockMax = 2.0;
+/// vendor `RectifyHistory` / `RectificationBox` 的曲线偏置与盒向量下限。
+static const float kRectificationCurveBias = -2.3;
+static const float kRectificationBoxVecMin = 1.193e-7;
+/// vendor `Lanczos2` 的 π（sample.h `Lanczos2NoClamp`）。
+static const float kLanczos2Pi = 3.141592653589793;
+/// vendor `FSR_RCAS_LIMIT`（ffx_fsr1.h：0.25 - 1/16，锐化上限）。
+static const float kRcasLimit = 0.25 - (1.0 / 16.0);
+
+/// vendor `RGBToYCoCg`（common.h）：线性 RGB → YCoCg（表达式与操作数序不变）。
+/// 可微落点：线性式，直接 `[Differentiable]`。
+float3 upscaleRgbToYCoCg(float3 rgb)
+{
+    return float3(
+        0.25 * rgb.r + 0.5 * rgb.g + 0.25 * rgb.b,
+        0.5 * rgb.r - 0.5 * rgb.b,
+        -0.25 * rgb.r + 0.5 * rgb.g - 0.25 * rgb.b);
+}
+
+/// vendor `YCoCgToRGB`（common.h）：YCoCg → 线性 RGB（表达式与操作数序不变）。
+/// 可微落点：线性式，直接 `[Differentiable]`。
+float3 upscaleYCoCgToRgb(float3 yCoCg)
+{
+    return float3(
+        yCoCg.x + yCoCg.y - yCoCg.z,
+        yCoCg.x + yCoCg.z,
+        yCoCg.x - yCoCg.y - yCoCg.z);
+}
+
+/// vendor `Tonemap`（common.h）：HDR 颜色按 `max(max(0,r),max(g,b))+1` 归一。
+/// 可微落点：有理式（`max` 折点保留前向）。
+float3 upscaleTonemap(float3 rgb)
+{
+    return rgb / (max(max(0.0, rgb.r), max(rgb.g, rgb.b)) + 1.0);
+}
+
+/// vendor `InverseTonemap`（common.h）：tonemap 逆式（epsilon 下限）。
+/// 可微落点：有理式（`max` 折点保留前向）。
+float3 upscaleInverseTonemap(float3 rgb)
+{
+    return rgb / max(kUpscalerTonemapEpsilon, 1.0 - max(rgb.r, max(rgb.g, rgb.b)));
+}
+
+/// vendor `Lanczos2NoClamp`（sample.h；REPROJECT Lanczos2 参考闭式 = sin 版本）。
+/// 可微落点：`sin`/除法连续（`abs < EPSILON` 折点与 `|x|` 0 点保留前向）。
+float upscaleLanczos2NoClamp(float x)
+{
+    return abs(x) < kUpscalerEpsilon ? 1.0
+        : (sin(kLanczos2Pi * x) / (kLanczos2Pi * x))
+            * (sin(0.5 * kLanczos2Pi * x) / (0.5 * kLanczos2Pi * x));
+}
+
+/// vendor `Lanczos2`（sample.h）：先把 |x| 夹到 2 再走参考闭式。
+float upscaleLanczos2(float x)
+{
+    x = min(abs(x), 2.0);
+    return upscaleLanczos2NoClamp(x);
+}
+
+/// vendor `Lanczos2ApproxSqNoClamp`（sample.h；FSR1 多项式近似，输入 x2 = x² ≤ 4）。
+/// 可微落点：关于 x2 的多项式，直接 `[Differentiable]`。
+float upscaleLanczos2ApproxSqNoClamp(float x2)
+{
+    const float a = (2.0 / 5.0) * x2 - 1.0;
+    const float b = (1.0 / 4.0) * x2 - 1.0;
+    return ((25.0 / 16.0) * a * a - (25.0 / 16.0 - 1.0)) * (b * b);
+}
+
+/// vendor `Lanczos2ApproxSq`（sample.h；UPSAMPLE 近似路径用，x2 先夹到 4）。
+float upscaleLanczos2ApproxSq(float x2)
+{
+    x2 = min(x2, 4.0);
+    return upscaleLanczos2ApproxSqNoClamp(x2);
+}
+
+/// vendor `GetUpsampleLanczosWeight`（upsample.h；LANCZOS_TYPE_APPROXIMATE=2）。
+/// 可微落点：`dot` 与多项式连续（`min(...,4)` 折点保留前向）。
+float upscaleGetUpsampleLanczosWeight(float2 srcSampleOffset, float kernelWeight)
+{
+    const float2 srcSampleOffsetBiased = srcSampleOffset * kernelWeight;
+    return upscaleLanczos2ApproxSq(dot(srcSampleOffsetBiased, srcSampleOffsetBiased));
+}
+
+/// vendor `struct RectificationBox`（common.h）：去振铃盒的加权中心/方差/边界。
+struct UpscaleRectificationBox
+{
+    float3 boxCenter;
+    float3 boxVec;
+    float3 aabbMin;
+    float3 aabbMax;
+    float fBoxCenterWeight;
+};
+
+/// vendor `RectificationBoxAddInitialSample`（首个样本直接建立盒，不做 min/max）。
+UpscaleRectificationBox upscaleRectificationBoxAddInitialSample(UpscaleRectificationBox box,
+    float3 colorSample, float sampleWeight)
+{
+    box.aabbMin = colorSample;
+    box.aabbMax = colorSample;
+    const float3 weightedSample = colorSample * sampleWeight;
+    box.boxCenter = weightedSample;
+    box.boxVec = colorSample * weightedSample;
+    box.fBoxCenterWeight = sampleWeight;
+    return box;
+}
+
+/// vendor `RectificationBoxAddSample`：首样本建立盒，其余累加 min/max/加权中心/方差量。
+/// 可微落点：除 `initialSample` 分支外全是连续加乘/极值（折点保留前向）。
+UpscaleRectificationBox upscaleRectificationBoxAddSample(bool initialSample,
+    UpscaleRectificationBox box, float3 colorSample, float sampleWeight)
+{
+    if (initialSample)
+        return upscaleRectificationBoxAddInitialSample(box, colorSample, sampleWeight);
+    box.aabbMin = min(box.aabbMin, colorSample);
+    box.aabbMax = max(box.aabbMax, colorSample);
+    const float3 weightedSample = colorSample * sampleWeight;
+    box.boxCenter += weightedSample;
+    box.boxVec += colorSample * weightedSample;
+    box.fBoxCenterWeight += sampleWeight;
+    return box;
+}
+
+/// vendor `RectificationBoxComputeVarianceBoxData`：权重归一 → 中心与标准差向量。
+/// 可微落点：除法与 `sqrt(abs(...))` 连续（`abs` 0 点与 `> FP32_MIN` 折点保留前向）。
+UpscaleRectificationBox upscaleRectificationBoxComputeVarianceBoxData(
+    UpscaleRectificationBox box)
+{
+    box.fBoxCenterWeight = abs(box.fBoxCenterWeight) > kUpscalerFp32Min
+        ? box.fBoxCenterWeight : 1.0;
+    box.boxCenter /= box.fBoxCenterWeight;
+    box.boxVec /= box.fBoxCenterWeight;
+    const float3 stdDev = sqrt(abs(box.boxVec - box.boxCenter * box.boxCenter));
+    box.boxVec = stdDev;
+    return box;
+}
+
+/// vendor `ffxRemapForQuad`：1D lane（0..63）→ 8×8 quad 对齐坐标（RCAS 线程铺排）。
+/// 逐位等价 `uint2(bitfieldExtract(a,1,3), bitfieldInsertMask(bitfieldExtract(a,3,3), a, 1))`
+/// （整数，非可微）。
+uint2 upscaleRemapForQuad(uint a)
+{
+    return uint2((a >> 1u) & 7u, ((a >> 3u) & 6u) | (a & 1u));
+}
+
+/// vendor `ffxApproximateReciprocalMedium`（ffx_core_gpu_common.h 位技巧近似倒数）。
+/// 非连续点（位重解释 + 一步 Newton），保留前向。
+float upscaleApproximateReciprocalMedium(float value)
+{
+    const float b = asfloat(0x7ef19fffu - asuint(value));
+    return b * (-b * value + 2.0);
 }

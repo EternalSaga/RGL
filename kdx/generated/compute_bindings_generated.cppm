@@ -837,8 +837,8 @@ namespace Knodax {
 		{"g_transmissionColor", 1, true, true},
 	}};
 
-	// upscale_accumulate_sharpen.comp.slang（9 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 9> kComputeBindings_upscale_accumulate_sharpen_comp_slang{{
+	// upscale_accumulate_sharpen.comp.slang（10 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 10> kComputeBindings_upscale_accumulate_sharpen_comp_slang{{
 		{"g_inputExposure", 0, false, true},
 		{"g_dilatedReactiveMasks", 1, false, true},
 		{"g_dilatedMotionVectors", 2, false, true},
@@ -848,6 +848,7 @@ namespace Knodax {
 		{"g_inputColor", 6, false, true},
 		{"g_internalUpscaledUav", 7, true, true},
 		{"g_newLocks", 8, true, true},
+		{"g_linearClampSampler", 9, false, false},
 	}};
 
 	// upscale_luma_instability.comp.slang（8 个 descriptor-table-slot 参数）

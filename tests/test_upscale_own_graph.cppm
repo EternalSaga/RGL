@@ -249,10 +249,10 @@ const std::array<std::vector<std::string_view>, 8> kBindingNames{{
 	{"g_inputExposure", "g_rcasInput", "g_upscaledOutput"},
 }};
 
-/// 8 个 pass 的 SamplerState 绑定名（3 个线性采样 pass 各一枚；其余空）。
+/// 8 个 pass 的 SamplerState 绑定名（4 个线性采样 pass 各一枚；其余空）。
 constexpr std::array<std::string_view, 8> kSamplerNames{{
-	"", "", "", "g_linearClampSampler", "g_linearClampSampler", "g_linearClampSampler", "",
-	""}};
+	"", "", "", "g_linearClampSampler", "g_linearClampSampler", "g_linearClampSampler",
+	"g_linearClampSampler", ""}};
 
 }  // namespace
 

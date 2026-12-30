@@ -15,21 +15,22 @@ SHA/反向锚断言；不重写对拍判据）：
        · `luma_pyramid` / `shading_change_pyramid` / `shading_change` / `prepare_reactivity` /
          `luma_instability` 已实现内容（离散资源 SpdAtomicCounter/FrameInfo/SpdMips 按 vendor
          policy 标 A0，其余标 A1）= 逐位硬判据；
-       · 其余 2 个未实现 pass（accumulate_sharpen/rcas）与 `shared.upscaling_output` 的内容 =
-         `UNVERIFIED` 显式 SKIP（不计入 PASS 判据）。
+       · `accumulate_sharpen` / `rcas` 与 `final/shared.upscaling_output` 已实现内容 = A1
+         逐位硬判据（全链 8 pass 真实数学，不应再有 SKIP 层）。
        · `temporal_smoke`（ref nonBitExact=true，不改 imgqa 既有语义 = A1 差异仅 INFO）另做
-         **dev 严格逐字节诊断**：按附件名对齐比 raw 字节，已验证层必须逐字节相等（UNVERIFIED
-         占位单列不计入），并落 strict JSON。
+         **dev 严格逐字节诊断**：按附件名对齐比 raw 字节，已验证层必须逐字节相等（若还有
+         UNVERIFIED 占位则单列不计入），并落 strict JSON。
   3. 反向锚（副本上做）：
        · A1 附件（prepare_inputs 与 luma_pyramid FarthestDepthMip1）改 1 字节 → FAIL [A1]；
        · A0 clear-state 改 1 字节 → FAIL [A0]；
        · A0 已实现内容（shading_change_pyramid SpdMips，全零场景仍参与判据）改 1 字节 →
          FAIL [A0]；
        · 全部附件改 UNVERIFIED → 无已验证层 ⇒ 整体 FAIL（UNVERIFIED 不得凑 PASS）；
-       · 单个 UNVERIFIED 附件改字节 → 仍 SKIP、不得出现 PASS [UNVERIFIED]、rc 仍 0；
-       · 新 3 pass 的 A1 内容层各改 1 字节 → FAIL [A1]；
-       · temporal_smoke 严格诊断改 1 字节 → 严格诊断报差异（且 imgqa 保持 nonBitExact INFO
-         rc=0，证明未改既有语义）。
+       · 副本上把单层改标 UNVERIFIED 再改字节 → 仍 SKIP、不得出现 PASS [UNVERIFIED]、rc 仍 0；
+       · shading_change / prepare_reactivity / luma_instability / accumulate_sharpen / rcas /
+         final.upscaling_output 的 A1 内容层各改 1 字节 → FAIL [A1]；
+       · temporal_smoke 严格诊断改 1 字节（shading_change / accumulate_sharpen）→ 严格诊断报
+         差异（且 imgqa 保持 nonBitExact INFO rc=0，证明未改既有语义）。
 
 退出码 = 0 仅当全部设备/场景对拍 PASS、两跑逐字节一致、SHA 自洽、temporal 严格诊断已验
 证层逐字节相等且全部反向锚成立。
@@ -106,12 +107,13 @@ def check_own_manifest_contract(run_dir: Path, ref_dir: Path) -> None:
     for k, v in want.items():
         if perm.get(k) != v:
             raise SystemExit(f"own permutation.{k}={perm.get(k)!r}，期望 {v!r}：{run_dir}")
-    # tier 诚实标注：clear-state A0；prepare_inputs 内容 + final 3 共享图 A1；
-    # luma_pyramid/shading_change_pyramid 已实现内容按 vendor policy 分档（离散资源 A0、
-    # 其余 A1）；其余 5 个未实现 pass 的内容 UNVERIFIED。
+    # tier 诚实标注：clear-state A0；8 个已实现 pass 的内容 + final 4 张共享图 A1
+    # （其中 luma_pyramid/shading_change_pyramid 的离散资源 SpdAtomicCounter/FrameInfo/
+    # SpdMips 按 vendor policy 标 A0）；未实现 pass（若将来出现）才标 UNVERIFIED。
     discrete = ("SpdAtomicCounter", "FrameInfo", "SpdMips")
     implemented_passes = ("prepare_inputs", "luma_pyramid", "shading_change_pyramid",
-                          "shading_change", "prepare_reactivity", "luma_instability")
+                          "shading_change", "prepare_reactivity", "luma_instability",
+                          "accumulate_sharpen", "rcas")
     for a in m["attachments"]:
         p, c, t = a["pass"], a["criterion"], a["tier"]
         if c == "clear-state":
@@ -121,7 +123,7 @@ def check_own_manifest_contract(run_dir: Path, ref_dir: Path) -> None:
             want = "A0" if any(k in a["resource"] for k in discrete) else "A1"
             if t != want:
                 raise SystemExit(f"{p} 内容附件应标 {want}，实为 {t}: {a['name']}")
-        elif p == "final" and a["resource"] != "shared.upscaling_output":
+        elif p == "final":
             if t != "A1":
                 raise SystemExit(f"final 共享图应标 A1，实为 {t}: {a['name']}")
         else:
@@ -304,14 +306,26 @@ def main() -> int:
             if len(li_rows) != 2 or not all(r["pass"] and not r.get("skipped")
                                             and r["tier"] == "A1" for r in li_rows):
                 raise SystemExit(f"luma_instability 2 枚 A1 内容行未全部 PASS：{json_path}")
+            acc_rows = [r for r in rows if r["name"].startswith("accumulate_sharpen/")]
+            if len(acc_rows) != 2 or not all(r["pass"] and not r.get("skipped")
+                                             and r["tier"] == "A1" for r in acc_rows):
+                raise SystemExit(f"accumulate_sharpen 2 枚 A1 内容行未全部 PASS：{json_path}")
+            rcas_rows = [r for r in rows if r["name"].startswith("rcas/")]
+            if len(rcas_rows) != 1 or not all(r["pass"] and not r.get("skipped")
+                                              and r["tier"] == "A1" for r in rcas_rows):
+                raise SystemExit(f"rcas 1 枚 A1 内容行未全部 PASS：{json_path}")
+            final_out_rows = [r for r in rows
+                              if r["name"] == "final/shared.upscaling_output"]
+            if len(final_out_rows) != 1 or not all(r["pass"] and not r.get("skipped")
+                                                   and r["tier"] == "A1"
+                                                   for r in final_out_rows):
+                raise SystemExit(f"final/shared.upscaling_output 1 枚 A1 未 PASS：{json_path}")
             unv_rows = [r for r in rows if r.get("skipped")]
-            if not unv_rows or any(r["pass"] for r in unv_rows):
-                raise SystemExit(f"UNVERIFIED 行未全部 SKIP/不计 PASS：{json_path}")
-            if any(r["name"].startswith(("prepare_inputs/", "luma_pyramid/",
-                                         "shading_change_pyramid/", "shading_change/",
-                                         "prepare_reactivity/", "luma_instability/"))
-                   for r in unv_rows):
-                raise SystemExit(f"已实现 pass 出现 UNVERIFIED SKIP 行：{json_path}")
+            if unv_rows:
+                raise SystemExit(f"全链 8 pass 已实现，不应再有 SKIP/UNVERIFIED 行："
+                                 f"{json_path}（{len(unv_rows)} 枚）")
+            if rep.get("skippedCount") != 0:
+                raise SystemExit(f"skippedCount={rep.get('skippedCount')} != 0：{json_path}")
             if "PASS [UNVERIFIED]" in out:
                 raise SystemExit("输出出现 PASS [UNVERIFIED]（UNVERIFIED 不得被算作 PASS）")
             strict_info = None
@@ -347,12 +361,17 @@ def main() -> int:
                             "shadingChangeA1Pass": len(sc_rows),
                             "prepareReactivityA1Pass": len(pr_rows),
                             "lumaInstabilityA1Pass": len(li_rows),
+                            "accumulateSharpenA1Pass": len(acc_rows),
+                            "rcasA1Pass": len(rcas_rows),
+                            "finalUpscalingOutputA1Pass": len(final_out_rows),
                             "temporalStrict": strict_info,
                             "deterministic": True})
             checked += 1
             print(f"  {scn}: A1 prepare_inputs PASS=5 / luma A1={luma_a1} A0={luma_a0} / "
                   f"shading_change_pyramid A0={scp_a0} / shading_change A1={len(sc_rows)} / "
                   f"prepare_reactivity A1={len(pr_rows)} / luma_instability A1={len(li_rows)} / "
+                  f"accumulate_sharpen A1={len(acc_rows)} / rcas A1={len(rcas_rows)} / "
+                  f"final.upscaling_output A1={len(final_out_rows)} / "
                   f"verified={rep.get('verifiedCount')} skipped={rep.get('skippedCount')} / "
                   f"deterministic=YES")
         print(f"  device {name}: {len(SCENARIOS)} 场景对拍 PASS")
@@ -407,14 +426,22 @@ def main() -> int:
     print("  反向锚 全 UNVERIFIED → 整体 FAIL（无已验证层，不得凑 PASS）✔")
 
     # 4) 单个 UNVERIFIED 改字节 → 仍 SKIP、无 PASS [UNVERIFIED]、rc 仍 0
+    #    全链实现后候选已无 UNVERIFIED 层；在副本上把一枚 A1 层显式改标 UNVERIFIED
+    #    （保留 UNVERIFIED→SKIP 语义的覆盖，不删既有反向锚）。
     d = copy_src("unv_mut")
-    name = mutate_attachment(d, lambda a: a["tier"] == "UNVERIFIED")
+    mp = d / "manifest.json"
+    m = json.loads(mp.read_text())
+    unv_pick = next(a for a in m["attachments"] if a["tier"] == "A1")
+    unv_pick["tier"] = "UNVERIFIED"
+    unv_pick["unverified"] = True
+    mp.write_text(json.dumps(m, ensure_ascii=False, indent=2) + "\n")
+    name = mutate_attachment(d, lambda a: a["name"] == unv_pick["name"])
     _, out = run([str(IMGQA), "fsr-oracle", "--ref", str(ref), "--cand", str(d)], expect=0)
     if "SKIP [UNVERIFIED]" not in out or "PASS [UNVERIFIED]" in out or name not in out:
         print(out[-3000:])
         raise SystemExit("UNVERIFIED 反向锚形态不对")
     anchors["unverified_not_pass_criterion"] = True
-    print(f"  反向锚 UNVERIFIED 改字节（{name}）→ SKIP/不计 PASS、rc 仍 0 ✔")
+    print(f"  反向锚 单层改标 UNVERIFIED 再改字节（{name}）→ SKIP/不计 PASS、rc 仍 0 ✔")
 
     # 5) 新 A1 层（luma_pyramid FarthestDepthMip1）改 1 字节 → FAIL [A1]
     d = copy_src("a1_luma_mut")
@@ -450,24 +477,44 @@ def main() -> int:
         anchors[f"{pass_label}_a1_one_byte"] = True
         print(f"  反向锚 {pass_label} A1 改 1 字节（{name}）→ FAIL [A1] ✔")
 
+    # 9b) 小步 H 新增全链层：accumulate_sharpen / rcas / final.upscaling_output 各改 1 字节 → FAIL [A1]
+    for label, picker in (
+            ("accumulate_sharpen", lambda a: a["tier"] == "A1"
+             and a["pass"] == "accumulate_sharpen"),
+            ("rcas", lambda a: a["tier"] == "A1" and a["pass"] == "rcas"),
+            ("final_upscaling_output", lambda a: a["tier"] == "A1"
+             and a["pass"] == "final" and a["resource"] == "shared.upscaling_output")):
+        d = copy_src(f"a1_{label}_mut")
+        name = mutate_attachment(d, picker)
+        _, out = run([str(IMGQA), "fsr-oracle", "--ref", str(ref), "--cand", str(d)], expect=1)
+        if "FAIL [A1]" not in out or name not in out:
+            print(out[-3000:])
+            raise SystemExit(f"{label} A1 反向锚未报 FAIL [A1]")
+        anchors[f"{label}_a1_one_byte"] = True
+        print(f"  反向锚 {label} A1 改 1 字节（{name}）→ FAIL [A1] ✔")
+
     # 10) temporal 严格逐字节诊断反向锚：改 1 字节必在严格诊断报差异（imgqa 既有语义仍 rc=0）
     temporal_src = own_root / "temporal_smoke" / "run1"
     temporal_ref = ref_root_dev / "temporal_smoke" / "run1"
-    d = AUX / "temporal_strict_mut"
-    shutil.copytree(temporal_src, d)
-    name = mutate_attachment(d, lambda a: a["tier"] == "A1"
-                             and a["pass"] == "shading_change")
-    strict_mut = compare_temporal_strict(d, temporal_ref)
-    if not strict_mut["diffs"] or name not in [x["name"] for x in strict_mut["diffs"]]:
-        raise SystemExit("temporal 严格诊断反向锚未检出 1 字节改动")
-    _, out = run([str(IMGQA), "fsr-oracle", "--ref", str(temporal_ref),
-                  "--cand", str(d)], expect=0)
-    if "INFO [A1]" not in out or "nonBitExact" not in out:
-        print(out[-3000:])
-        raise SystemExit("temporal 反向锚：imgqa nonBitExact INFO 语义被改变")
-    anchors["temporal_strict_one_byte"] = True
-    print(f"  反向锚 temporal_smoke 严格诊断改 1 字节（{name}）→ 严格诊断报差异、"
-          f"imgqa 保持 nonBitExact INFO rc=0 ✔")
+    for label, picker in (
+            ("shading_change", lambda a: a["tier"] == "A1"
+             and a["pass"] == "shading_change"),
+            ("accumulate_sharpen", lambda a: a["tier"] == "A1"
+             and a["pass"] == "accumulate_sharpen")):
+        d = AUX / f"temporal_strict_mut_{label}"
+        shutil.copytree(temporal_src, d)
+        name = mutate_attachment(d, picker)
+        strict_mut = compare_temporal_strict(d, temporal_ref)
+        if not strict_mut["diffs"] or name not in [x["name"] for x in strict_mut["diffs"]]:
+            raise SystemExit(f"temporal 严格诊断反向锚（{label}）未检出 1 字节改动")
+        _, out = run([str(IMGQA), "fsr-oracle", "--ref", str(temporal_ref),
+                      "--cand", str(d)], expect=0)
+        if "INFO [A1]" not in out or "nonBitExact" not in out:
+            print(out[-3000:])
+            raise SystemExit(f"temporal 反向锚（{label}）：imgqa nonBitExact INFO 语义被改变")
+        anchors[f"temporal_strict_one_byte_{label}"] = True
+        print(f"  反向锚 temporal_smoke 严格诊断改 1 字节（{label}: {name}）→ 严格诊断报差异、"
+              f"imgqa 保持 nonBitExact INFO rc=0 ✔")
 
     (AUX / "summary.json").write_text(json.dumps(
         {"pairs": summary, "anchors": anchors, "out": str(out_root), "ref": str(ref_root)},

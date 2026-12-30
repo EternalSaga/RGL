@@ -944,7 +944,8 @@
         {"binding": 5, "param": "g_lumaInstability", "access": "read"},
         {"binding": 6, "param": "g_inputColor", "access": "read"},
         {"binding": 7, "param": "g_internalUpscaledUav", "access": "readWrite"},
-        {"binding": 8, "param": "g_newLocks", "access": "readWrite"}
+        {"binding": 8, "param": "g_newLocks", "access": "readWrite"},
+        {"binding": 9, "param": "g_linearClampSampler", "access": "none"}
       ]
     },
     {

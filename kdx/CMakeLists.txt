@@ -225,19 +225,19 @@ kdx_shader(point_evssm_moments.comp POINT_EVSSM_MOMENTS_SPV scene material_class
 # （与 kdx/base/hi_z_math.cppm 同一数学定义，判据 = tests/test_hi_z.cppm）
 kdx_shader(hi_z_init.comp HI_Z_INIT_SPV)
 kdx_shader(hi_z_downsample.comp HI_Z_DOWNSAMPLE_SPV)
-# 阶段 3 自家上采样（`upscale.fsr_own`）：8 个 pass（前 6 个已真实数学，accumulate_sharpen /
-# rcas 仍占位）。DEP = upscale_params（8 个 push 结构契约叶模块）+ upscale_common
+# 阶段 3 自家上采样（`upscale.fsr_own`）：8 个 pass 全部真实数学（小步 H 完成 accumulate_sharpen
+# 与 rcas）。DEP = upscale_params（8 个 push 结构契约叶模块）+ upscale_common
 # （共享纯数学/算法常量叶模块）。
 # 绑定槽位 = upscale_tables 的 fp32 非 LUT 表（SRV 槽序在前、UAV 槽序在后，平铺 binding 号；
-# 需要线性采样的 3 个 pass 在末尾追加一枚静态线性 clamp sampler 绑定）。
+# 需要线性采样的 4 个 pass 在末尾追加一枚静态线性 clamp sampler 绑定）。
 kdx_shader(upscale_prepare_inputs.comp UPSCALE_PREPARE_INPUTS_SPV upscale_params upscale_common)
 kdx_shader(upscale_luma_pyramid.comp UPSCALE_LUMA_PYRAMID_SPV upscale_params upscale_common)
 kdx_shader(upscale_shading_change_pyramid.comp UPSCALE_SHADING_CHANGE_PYRAMID_SPV upscale_params upscale_common)
 kdx_shader(upscale_shading_change.comp UPSCALE_SHADING_CHANGE_SPV upscale_params upscale_common)
 kdx_shader(upscale_prepare_reactivity.comp UPSCALE_PREPARE_REACTIVITY_SPV upscale_params upscale_common)
 kdx_shader(upscale_luma_instability.comp UPSCALE_LUMA_INSTABILITY_SPV upscale_params upscale_common)
-kdx_shader(upscale_accumulate_sharpen.comp UPSCALE_ACCUMULATE_SHARPEN_SPV upscale_params)
-kdx_shader(upscale_rcas.comp UPSCALE_RCAS_SPV upscale_params)
+kdx_shader(upscale_accumulate_sharpen.comp UPSCALE_ACCUMULATE_SHARPEN_SPV upscale_params upscale_common)
+kdx_shader(upscale_rcas.comp UPSCALE_RCAS_SPV upscale_params upscale_common)
 # GTAO（docs/ssgi_gtao_plan.md 阶段 2）：半分辨率 trace（读 depth + 共享 hi_z + G-buffer 法线，
 # 写 gtao_raw）+ 全分辨率联合双边上采样（写 R8 ao 附件；数学层与 kdx/base/gtao_math.cppm 同式）
 kdx_shader(gtao_trace.comp GTAO_TRACE_SPV scene material_class)

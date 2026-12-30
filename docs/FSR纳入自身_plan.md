@@ -469,6 +469,30 @@
     零路径逐位验证；后续需 ≥4 帧多帧参考场景做非零逐位验证（不属永久 scope cut）。
   · `gates` 六步全绿（2624 例 / 432233 断言两轮一致），`fsr-smoke`/`fsr-own-oracle`/`fsr-oracle`/
     默认 smoke/`KDX_FSR_OWN=1` temporal & sync headless 全 PASS。
+- **小步 H：`accumulate_sharpen` + `rcas`（已完成，8 pass 全链齐）**：
+  · `upscale_common.slang` 补 YCoCg/Tonemap/InverseTonemap、Lanczos2 参考 sin 闭式与多项式近似、
+    上采样权重、去振铃盒 RectificationBox、quad 重映射/近似倒数与具名常量（Lanczos 平均权重
+    0.74/16、lock 阈值、bias、RCAS_LIMIT 等），连续数学在注释里标出哪些纯函数可加
+    `[Differentiable]`。
+  · `upscale_accumulate_sharpen.comp.slang` 按 `accumulate.h/upsample.h/reproject.h/sample.h` 当前
+    排列完整移植（历史重投影 Lanczos2 + deringing、锁状态更新/衰减/预测出屏杀锁、基础累积权重、
+    3×3 上采样与指数权重去振铃盒、HistoryRectify、HDR YCoCg 混合、写 internal upscaled/清 newLocks）；
+    新增 sampler binding 9 `g_linearClampSampler`（srv7+uav2+sampler1）。
+  · `upscale_rcas.comp.slang` 按 `rcas.h` + `fsr1/ffx_fsr1.h` fp32 `FsrRcasF`（DENOISE=1）移植
+    （64×1×1、十字 3×3、噪声检测、ring min/max 限幅、lobe[-0.1875,0]、曝光归一、quad 重映射）；
+    `rcasConfig` 来自 `upscale_params::upscaleRcasConfig(0.2)` 单源。
+  · 夹具 tier：8 pass 内容 + `final/shared.upscaling_output` 全部按参考 manifest 标 A1/A0
+    （`skippedCount==0`，UNVERIFIED 语义/反向锚在副本上保留验证）。
+  · 对拍：`just fsr-own-oracle-gpu` rc=0（3 设备 × 4 场景 = 12 组 PASS）。空间 9 组
+    `verified=53 skipped=0` 全日逐位；`temporal_smoke` 3 设备 `verified=39 skipped=0` 且 dev 严格
+    逐字节诊断 **39/39 逐字节相等 diffCount=0**；反向锚 14/14。夹具两跑逐字节、VVL 0/0。
+  · 端到端：`KDX_FSR_OWN=1` headless（RTX 5090，VVL 开）普通 `--aa fsr --frames 6` 不再黑
+    （p50=49.3 p95=226.0），temporal/sync PASS（sync hazard 0）；`KDX_FSR_OWN=1 just shot --aa fsr
+    --start-frame 6` 与默认 vendor 路径同命令 PNG sha256 相同（纯空间单帧端到端逐字节）。
+    `gates` 六步全绿（2624 例 / 432244 断言两轮一致），`fsr-smoke`/`fsr-own-oracle`/`fsr-oracle`/
+    默认 smoke 不变。
+  · 残留：`luma_instability` 内层 `accumulation > 0.9` 分支仍待 ≥4 帧参考验证；引擎 `KDX_FSR_OWN=1`
+    时域全链未单独做截图逐像素对比（只 smoke/VVL/hazard）；可微层/默认接管/fp16 部署后续。
 
 ### 4.4 阶段 4：TAA 从 FSR 拆出（探索 + 裁决）
 

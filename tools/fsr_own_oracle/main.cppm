@@ -14,11 +14,11 @@ module;
 // 产出**与阶段 2 vendor 夹具同 schema（`fsr-oracle-v1`）的 manifest + KDXRAW01 raw**，
 // 供 `imgqa fsr-oracle` 直接与 `build/fsr_oracle_fp32`（vendor fp32 非 LUT 参考表）对拍。
 //
-// 当前接入了 `upscale_prepare_inputs` / `upscale_luma_pyramid` /
-// `upscale_shading_change_pyramid` / `upscale_shading_change` / `upscale_prepare_reactivity` /
-// `upscale_luma_instability` 的数学（A1/A0 逐位目标）；其余 2 个 pass（accumulate_sharpen /
-// rcas）仍是占位 shader（不写存储）——它们的内容附件诚实标 `UNVERIFIED`（不伪造 A1/B；imgqa
-// 显式 SKIP）。clear-state 快照来自真实 GPU 清值命令（与 vendor 清值路径同值，A0 档逐位）。
+// 当前接入全部 8 个 pass 的数学（`prepare_inputs` / `luma_pyramid` /
+// `shading_change_pyramid` / `shading_change` / `prepare_reactivity` / `luma_instability` /
+// `accumulate_sharpen` / `rcas`，A1/A0 逐位目标）；`final/shared.upscaling_output` 亦为 A1。
+// clear-state 快照来自真实 GPU 清值命令（与 vendor 清值路径同值，A0 档逐位）。
+// UNVERIFIED 分档语义仍保留（未来未实现层由 imgqa 显式 SKIP、不计 PASS）。
 //
 // ## 场景/输入同源
 //

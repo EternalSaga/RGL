@@ -1,5 +1,5 @@
 // upscale_params.slang —— 自家上采样（阶段 3 `upscale.fsr_own`）的 push constant 契约
-// （零 binding / 零 import 叶子模块；8 个占位 pass 共用）。
+// （零 binding / 零 import 叶子模块；8 个 pass 共用）。
 //
 // This file is part of the Knodax upscaler contract. Field set/layout mirrors a per-pass
 // subset of FidelityFX SDK v1.1.4 (commit c6efa6b) FSR3-upscaler host constants
