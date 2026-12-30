@@ -82,8 +82,10 @@
 
 - `RgPassKind` = `drawMesh` / `blit` / `drawLight` —— **仍无 compute 档**（图因此**不能调度** compute）
 - `RgUsage` = `colorWrite` / `depthWrite` / `sampleRead` / `transferRead` / `transferWrite` /
-  **`storageRead` / `storageWrite`** —— storage 读写**已由批次 B2-3 加入**，
-  ⟹ 图**已经能表达** compute 的依赖面（谁产谁消 / 写上界对账）
+  **`storageRead` / `storageWrite`**（buffer 档）+ **`storageImageRead` / `storageImageWrite` /
+  `storageImageReadWrite`**（image 档；readwrite = 同一引用内节点体同时读+写，eGeneral，
+  仅 compute/graphics，2026-12-30 为 FSR ping-pong 双槽补的最小 parity 语义）—— storage 读写
+  **已由批次 B2-3 加入**，⟹ 图**已经能表达** compute 的依赖面（谁产谁消 / 写上界对账）
 - `RgAttachmentKind` = `swapchain` / `depth` / `offscreen` / `depthOffscreen` / **`buffer`** ——
   buffer 档**已由 B2-3 加入**（首发客户 = `MeshletCullService` 的两张表；IZB 的 head/nodes
   同样已注册，见 `Renderer::syncIzbGraphAttachments`）。图对 buffer 档**不产生布局链**，

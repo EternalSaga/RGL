@@ -143,11 +143,13 @@ std::expected<void, Error> precheckComputeShape(const RgPassDesc& pass) {
 
 /**
  * 扫一遍 compute pass 的输出：累加总条数 / 图像写条数 / sizeFrom 是否命中图像写，
- * 并在第一条非 storageWrite / storageImageWrite 处拒（消息逐字不变，三档共用）。
+ * 并在第一条非 storageWrite / storageImageWrite / storageImageReadWrite 处拒（三档共用）。
  * 拆的判据 = 职责边界：本 helper 只做「逐条输出的 usage 白名单 + 计数」这一件事，
  * 档位判据与「旧档必须写图像」留在调用方；触发点 = S4b-3a 加档后本函数认知复杂度 16>15。
+ * storageImageReadWrite（阶段 3 小步 B parity）**计为图像写**：一次引用同时读+写，
+ * size_from 可以指向它（dispatch 尺寸来源 = 本 pass 写的图像），与 storageImageWrite 同档。
  * @param pass 待预检的 pass 声明
- * @param sizeFromHitsImageWrite [out] sizeFrom 是否命中本 pass 的一条 storageImageWrite
+ * @param sizeFromHitsImageWrite [out] sizeFrom 是否命中本 pass 的一条图像写
  * @return {输出条数, 图像写条数}；非法 usage 带定位 Error
  */
 std::expected<std::pair<uint32_t, uint32_t>, Error> scanComputeOutputs(const RgPassDesc& pass,
@@ -156,16 +158,17 @@ std::expected<std::pair<uint32_t, uint32_t>, Error> scanComputeOutputs(const RgP
 	uint32_t outputs = 0;
 	for (const auto& a : pass.outputs) {
 		++outputs;
-		if (a.usage == RgUsage::storageImageWrite) {
+		if (a.usage == RgUsage::storageImageWrite || a.usage == RgUsage::storageImageReadWrite) {
 			++imageWrites;
 			if (a.attachment == pass.compute.sizeFrom)
 				sizeFromHitsImageWrite = true;
 		}
 		else if (a.usage != RgUsage::storageWrite)
 			return std::unexpected(rgComputeError(fmt::format(
-				"render_graph: compute pass '{}' output '{}' must be storageImageWrite or "
-				"storageWrite (colorWrite/depthWrite/transfer* belong to rendering passes — a "
-				"compute pass never calls beginRendering)", pass.name, a.attachment)));
+				"render_graph: compute pass '{}' output '{}' must be storageImageWrite, "
+				"storageImageReadWrite or storageWrite (colorWrite/depthWrite/transfer* belong to "
+				"rendering passes — a compute pass never calls beginRendering)", pass.name,
+				a.attachment)));
 	}
 	return std::pair<uint32_t, uint32_t>{outputs, imageWrites};
 }
@@ -185,14 +188,15 @@ std::expected<void, Error> checkComputeHasOutput(const RgPassDesc& pass, RgCompu
 		? "is bodyOwned (no size_from and no groups)"
 		: "declares explicit compute.groups";
 	return std::unexpected(rgComputeError(fmt::format(
-		"render_graph: compute pass '{}' {} but has no output (at least one storageWrite or "
-		"storageImageWrite required)", pass.name, why)));
+		"render_graph: compute pass '{}' {} but has no output (at least one storageWrite, "
+		"storageImageWrite or storageImageReadWrite required)", pass.name, why)));
 }
 
 /**
- * compute pass 输出侧预检：只准 storageImageWrite / storageWrite（buffer 写）——三档相同。
- * imageExtent 档：至少一张 storageImageWrite + sizeFrom 命中本 pass 的图像写（指向输入 /
- * 指向别人的附件都在这里拒），两条消息逐字不变。
+ * compute pass 输出侧预检：只准 storageImageWrite / storageImageReadWrite / storageWrite
+ * （buffer 写）——三档相同。
+ * imageExtent 档：至少一张图像写（storageImageWrite 或 storageImageReadWrite）+ sizeFrom
+ * 命中本 pass 的图像写（指向输入 / 指向别人的附件都在这里拒）。
  * explicitGroups / bodyOwned 档：不要求图像（buffer-only 合法），但至少一条输出；sizeFrom
  * 为空已由逐档字段匹配保证。
  * @param pass 待预检的 pass 声明
@@ -207,22 +211,26 @@ std::expected<void, Error> precheckComputeOutputs(const RgPassDesc& pass) {
 	const auto mode = dispatchMode(pass.compute);
 	if (mode == RgComputeDispatch::explicitGroups || mode == RgComputeDispatch::bodyOwned)
 		return checkComputeHasOutput(pass, mode, outputs);
-	// imageExtent 档：两条消息逐字不变（tests/test_compute_pass.cppm 的组 3①②钉着它们）。
+	// imageExtent 档：两条消息（阶段 3 小步 B 起列举 storageImageWrite 与 storageImageReadWrite）
+	// 由 tests/test_compute_pass.cppm 的组 3①② 钉着。
 	if (imageWrites == 0u)
 		return std::unexpected(rgComputeError(fmt::format(
-			"render_graph: compute pass '{}' has no storageImageWrite output (a compute pass in "
-			"the graph must write at least one image; buffer-only production is off-graph work)",
-			pass.name)));
+			"render_graph: compute pass '{}' has no storageImageWrite or storageImageReadWrite "
+			"output (a compute pass in the graph must write at least one image; buffer-only "
+			"production is off-graph work)", pass.name)));
 	if (!sizeFromHitsImageWrite)
 		return std::unexpected(rgComputeError(fmt::format(
 			"render_graph: compute pass '{}' size_from '{}' is not one of its storageImageWrite "
-			"outputs (dispatch extent must come from an image this very pass writes)", pass.name,
-			pass.compute.sizeFrom)));
+			"or storageImageReadWrite outputs (dispatch extent must come from an image this very "
+			"pass writes)", pass.name, pass.compute.sizeFrom)));
 	return {};
 }
 
 /**
  * compute pass 输入侧预检：只准 sampleRead / storageRead / storageImageRead / asRead。
+ * 🔴 `storageImageReadWrite` **刻意不放开进 inputs**：一次引用已经同时表达读+写，它只放
+ * outputs（同一附件再进 inputs = 第二个引用 = 重复 role 被拒；图侧约定读+写合一的条目住
+ * outputs，和 compute 的输出白名单同侧）。
  * `asRead` 的 kind 约束（只准 AS 附件、只在 compute）不在这里判——那是
  * `validateUsageKindMatch` 的三方匹配（本函数只管"这档 pass 允许出现哪些 usage"）。
  * @param pass 待预检的 pass 声明
@@ -303,11 +311,12 @@ std::expected<void, Error> validateAsUsageMatch(const RgPassDesc& pass, const Rg
  * **storage 半边**的三方匹配（批次 B2-3 双向规则 + compute pass 档第一刀，规则 5-8）：
  *  5.（原有，消息逐字节不变）buffer 档 storage 用法引用**非 buffer** 附件 → 拒。image 的同步
  *     语义是布局，写成 storage = 声明"我不转布局" = 静默漏同步（syncval 实测盲区）。
- *  6.（原有）storageImage 两档引用 **buffer** 附件 → 拒。消息与规则 5 可区分（"buffer 用错"：
- *     buffer 没有布局，storageImage 档承诺的就是转布局）。
- *  7.（原有）storageImage 两档出现在**非 compute / 非 graphics** pass → 拒（"非节点体用错"：
- *     图形 pass 的写就是 colorWrite/depthWrite，绕到 storageImage 写 = 声明一个不 beginRendering
- *     的渲染写）。
+ *  6.（原有，阶段 3 小步 B 扩到 storageImageReadWrite）storageImage 三档引用 **buffer** 附件
+ *     → 拒。消息与规则 5 可区分（"buffer 用错"：buffer 没有布局，storageImage 档承诺的就是
+ *     转布局）。
+ *  7.（原有，阶段 3 小步 B 扩到 storageImageReadWrite）storageImage 三档出现在**非 compute /
+ *     非 graphics** pass → 拒（"非节点体用错"：图形 pass 的写就是 colorWrite/depthWrite，
+ *     绕到 storageImage 写 = 声明一个不 beginRendering 的渲染写）。
  *  8.（原有，消息逐字节不变）buffer 附件用非 storage 档引用 → 拒。
  * 规则 6 排在 8 前面：buffer + storageImage 同时满足"非 storage 档"，但**可归因**的那条是
  * "buffer 用错了档"，不是泛泛的"非 storage usage"。
@@ -319,8 +328,8 @@ std::expected<void, Error> validateAsUsageMatch(const RgPassDesc& pass, const Rg
 std::expected<void, Error> validateStorageUsageMatch(const RgPassDesc& pass,
 	const RgPassAttachment& a, const RgCompiledAttachment& compiled) {
 	const bool storageUsage = a.usage == RgUsage::storageRead || a.usage == RgUsage::storageWrite;
-	const bool storageImageUsage
-		= a.usage == RgUsage::storageImageRead || a.usage == RgUsage::storageImageWrite;
+	const bool storageImageUsage = a.usage == RgUsage::storageImageRead
+		|| a.usage == RgUsage::storageImageWrite || a.usage == RgUsage::storageImageReadWrite;
 	const bool bufferAttachment = compiled.kind == RgAttachmentKind::buffer;
 	if (storageUsage && !bufferAttachment)
 		return std::unexpected(rgComputeError(fmt::format(

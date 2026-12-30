@@ -302,7 +302,8 @@ std::string layerGeometryError(const OracleLayer& ra, const OracleLayer& ca)
     return {};
 }
 
-std::string precheckScalarFacts(const OracleFacts& ref, const OracleFacts& cand)
+std::string precheckScalarFacts(const OracleFacts& ref, const OracleFacts& cand,
+    bool structureOnly)
 {
     if (ref.schema != cand.schema)
         return "schema 不一致：ref='" + ref.schema + "' cand='" + cand.schema + "'";
@@ -312,18 +313,23 @@ std::string precheckScalarFacts(const OracleFacts& ref, const OracleFacts& cand)
         return "scenario 不一致：ref='" + ref.scenario + "' cand='" + cand.scenario + "'";
     if (ref.nonBitExact != cand.nonBitExact)
         return "nonBitExact 不一致（逐位档与时域 smoke 档不能互判）";
-    if (ref.deviceName != cand.deviceName)
-        return "device 不一致：ref='" + ref.deviceName + "' cand='" + cand.deviceName
-            + "'（A1 只在同设备可判）";
-    if (ref.permutationJson != cand.permutationJson)
-        return "permutation 不一致（A1 只在同 permutation 可判）：ref=" + ref.permutationJson
-            + " cand=" + cand.permutationJson;
+    // A0 结构面跨设备/跨排列成立（oracle_diff.h 头注）；structure-only 跳过这两条，
+    // 默认判据（A1/B）的设备/排列一致性仍逐字不变。
+    if (!structureOnly) {
+        if (ref.deviceName != cand.deviceName)
+            return "device 不一致：ref='" + ref.deviceName + "' cand='" + cand.deviceName
+                + "'（A1 只在同设备可判）";
+        if (ref.permutationJson != cand.permutationJson)
+            return "permutation 不一致（A1 只在同 permutation 可判）：ref=" + ref.permutationJson
+                + " cand=" + cand.permutationJson;
+    }
     return {};
 }
 
-std::string oraclePreconditionError(const OracleFacts& ref, const OracleFacts& cand)
+std::string oraclePreconditionError(const OracleFacts& ref, const OracleFacts& cand,
+    bool structureOnly)
 {
-    const std::string scalar = precheckScalarFacts(ref, cand);
+    const std::string scalar = precheckScalarFacts(ref, cand, structureOnly);
     if (!scalar.empty()) return scalar;
     if (ref.layers.empty())
         return "manifest attachments 为空——没有可判的 raw";
@@ -368,6 +374,15 @@ OracleVerdict oracleJudge(const OracleFacts& ref, const OracleLayer& ra,
     OracleVerdict v;
     (void)cand;
     v.metrics = oracleCompareLayers(ra, ca);
+    if (ca.tier == "UNVERIFIED") {
+        // 未实现 pass 的诚实占位：显式 SKIP，不参与 A0/A1/B 判据（绝不当作 PASS）。
+        v.skipped = true;
+        v.informational = true;
+        v.tierUsed = "UNVERIFIED";
+        v.pass = false;
+        v.why = "cand 标 UNVERIFIED（未实现 pass，不计入 PASS 判据）";
+        return v;
+    }
     std::string tier = ra.tier;
     if (ra.tier != ca.tier) {
         const bool explicitDowngrade = ra.tier == "A1" && ca.tier == "B"
@@ -407,6 +422,11 @@ OracleVerdict oracleJudge(const OracleFacts& ref, const OracleLayer& ra,
 std::string oracleRowText(const OracleLayer& refLayer, const OracleVerdict& v)
 {
     std::ostringstream os;
+    if (v.skipped) {
+        os << "SKIP [" << v.tierUsed << "] " << refLayer.name << " " << refLayer.format
+           << " " << refLayer.width << "x" << refLayer.height << " — " << v.why;
+        return os.str();
+    }
     os << (v.informational ? "INFO" : (v.pass ? "PASS" : "FAIL")) << " [" << v.tierUsed
        << "] " << refLayer.name << " " << refLayer.format << " " << refLayer.width << "x"
        << refLayer.height << " cells=" << v.metrics.cellsDiff << " ratio="

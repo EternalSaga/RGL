@@ -8,9 +8,9 @@ module;
  *  1. `RgPassKind::compute` 的 pass **不 beginRendering**：编译产物里它没有 colors/depth
  *     条目、没有 blitTarget（`planBeginRenderingEntry` 的兜底 else 已收窄到 transferWrite）；
  *     它的输出只产一条 →eGeneral 的 barrier。
- *  2. 图像 storage 两档（storageImageRead/Write）是**第三条轴**：只准非 buffer 附件 + 只准
- *     compute pass（`validateStorageUsageMatch` 三方匹配）；buffer 档的 storage 两档语义
- *     （无布局、plan-only）逐字节不动。
+ *  2. 图像 storage 三档（storageImageRead/Write/ReadWrite）是**第三条轴**：只准非 buffer 附件 +
+ *     只准 compute / graphics pass（`validateStorageUsageMatch` 三方匹配）；buffer 档的 storage
+ *     两档语义（无布局、plan-only）逐字节不动。readwrite 只进 outputs（inputs 白名单不放开它）。
  *  3. `sampleRead` 的 stage = AllGraphics | **ComputeShader**：ALL_GRAPHICS 不含 compute，
  *     改窄 = compute 采样 image 的 barrier 静默漏同步（VVL syncval 实测盲区）。
  *  4. dispatch 尺寸 = 「sizeFrom 附件自己的 extent 逐轴 ceil ÷ workgroup，任何轴至少 1」，
@@ -350,8 +350,8 @@ TEST_CASE("compute 预检拒绝面：无图像写 / sizeFrom 不命中 / colorWr
 		d.passes[1].outputs = {RgPassAttachment{.attachment = "rtmpCompBufOnly",
 			.usage = RgUsage::storageWrite}};
 		const auto msg = errOfBuild(d);
-		CHECK(msg.find("compute pass 'rtgi' has no storageImageWrite output")
-			!= std::string::npos);
+		CHECK(msg.find("compute pass 'rtgi' has no storageImageWrite or storageImageReadWrite "
+		               "output") != std::string::npos);
 	}
 
 	// ② sizeFrom 指向**输入**（不是本 pass 写的图像）。
@@ -359,8 +359,8 @@ TEST_CASE("compute 预检拒绝面：无图像写 / sizeFrom 不命中 / colorWr
 		auto d = computeGraph();
 		d.passes[1].compute.sizeFrom = "depth";  // depth 是本 pass 的 sampleRead 输入
 		const auto msg = errOfBuild(d);
-		CHECK(msg.find("size_from 'depth' is not one of its storageImageWrite outputs")
-			!= std::string::npos);
+		CHECK(msg.find("size_from 'depth' is not one of its storageImageWrite or "
+		               "storageImageReadWrite outputs") != std::string::npos);
 	}
 
 	// ③ sizeFrom 指向图里根本没有的名字。
@@ -368,8 +368,8 @@ TEST_CASE("compute 预检拒绝面：无图像写 / sizeFrom 不命中 / colorWr
 		auto d = computeGraph();
 		d.passes[1].compute.sizeFrom = "nope";
 		const auto msg = errOfBuild(d);
-		CHECK(msg.find("size_from 'nope' is not one of its storageImageWrite outputs")
-			!= std::string::npos);
+		CHECK(msg.find("size_from 'nope' is not one of its storageImageWrite or "
+		               "storageImageReadWrite outputs") != std::string::npos);
 	}
 
 	// ④ compute pass 带 colorWrite 输出（compute 不 beginRendering）。
@@ -378,8 +378,8 @@ TEST_CASE("compute 预检拒绝面：无图像写 / sizeFrom 不命中 / colorWr
 		d.passes[1].outputs.push_back(RgPassAttachment{.attachment = "swapchain",
 			.usage = RgUsage::colorWrite});
 		const auto msg = errOfBuild(d);
-		CHECK(msg.find("compute pass 'rtgi' output 'swapchain' must be storageImageWrite or "
-		               "storageWrite") != std::string::npos);
+		CHECK(msg.find("compute pass 'rtgi' output 'swapchain' must be storageImageWrite, "
+		               "storageImageReadWrite or storageWrite") != std::string::npos);
 	}
 
 	// ⑤ compute pass 带 drawSource（不消费绘制段）。

@@ -409,9 +409,13 @@ export class Renderer {
 	// 申报侧（gateOpen / temporalConfig）不住这里——那是配置事实，住 SceneEnv；
 	// 这里四条全是**执行侧现状**：context 建没建、时域跑没跑、vendor 实收的两个尺寸。
 	// 「申报 vs 生效」的差正是这批判据要抓的窗口，两侧各只有一处来源。
-	/** @return 上采样节点体在场（= 终图里有 `upscale` pass 且 FsrPassBody 已登记；门关 = false） */
+	/**
+	 * @return 上采样节点体在场（= 终图里有 `upscale` pass 且 FsrPassBody 已登记，或
+	 *         `KDX_FSR_OWN` dev 路径下自家 `upscale_prepare_inputs` 节点体已登记；门关 = false）
+	 */
 	[[nodiscard]] bool fsrUsable() const {
-		return computeRegistry.contains(std::string{kUpscaleState});
+		return computeRegistry.contains(std::string{kUpscaleState})
+			|| computeRegistry.contains(std::string{kUpscalePrepareInputsState});
 	}
 	/** @return vendor 时域累积历史真的在跑（= fsrUsable() && 互斥裁决后的 temporal） */
 	[[nodiscard]] bool fsrTemporalEffective() const { return fsrUsable() && fsrTemporal; }

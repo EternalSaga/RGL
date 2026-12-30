@@ -19,6 +19,8 @@ std::vector<SubcommandSpec> oracleDiffSpecs()
                 FlagSpec{"--ref", "", "参考 dump 目录（oracle/manifest.json + raw_*.bin）", FlagKind::String},
                 FlagSpec{"--cand", "", "待判 dump 目录（自家移植的 manifest.json + raw_*.bin）", FlagKind::String},
                 FlagSpec{"--json", "", "机器可读判定表落盘路径（空 = 不写）", FlagKind::String},
+                FlagSpec{"--structure-only", nullptr, "只判 A0 manifest 结构面（跳过逐附件 raw 判据；"
+                    "占位内容档用，不削弱默认 A0/A1/B）", FlagKind::Bool},
             },
             {
                 "三档判据（按 manifest 里每个 `(pass, 资源, 判据)` 的 `tier` 分派）："

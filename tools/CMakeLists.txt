@@ -105,6 +105,46 @@ add_executable(cell_map_bench cell_map_bench/main.cpp)
 target_compile_features(cell_map_bench PRIVATE cxx_std_23)
 target_link_libraries(cell_map_bench PRIVATE kdxgame kdxstd)
 
+# fsr_own_dump：阶段 3 切片 1 的 **dev-only A0 结构面对拍夹具**（零设备、EXCLUDE_FROM_ALL）。
+# 只 import kdxbase 的 upscale_types/upscale_params/upscale_tables + raw_image/file_io，
+# 输出与阶段 2 vendor 同 schema 的 manifest + 占位 raw（内容标 UNVERIFIED）；不链 vendor
+# 库、不进交付构建、交付四库零 oracle 符号。
+add_executable(fsr_own_dump)
+target_sources(fsr_own_dump PRIVATE
+    FILE_SET CXX_MODULES
+    BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/fsr_own_dump"
+    FILES "${CMAKE_CURRENT_SOURCE_DIR}/fsr_own_dump/main.cppm")
+target_compile_features(fsr_own_dump PRIVATE cxx_std_23)
+target_link_libraries(fsr_own_dump PRIVATE kdxbase kdxstd)
+
+# fsr_own_oracle：阶段 3 小步 E 的 **dev-only GPU oracle 夹具**（EXCLUDE_FROM_ALL，要真设备）。
+# 在同一 GPU 上用自家 shader SPV（build/kdx/generated_shaders/upscale_*.comp.spv）+ 自家
+# upscale_types/params/tables/actions 跑 8 pass 序列，产出同 schema `fsr-oracle-v1` 的
+# manifest + KDXRAW01 raw，供 `imgqa fsr-oracle` 与 `build/fsr_oracle_fp32` 对拍。不链
+# vendor 库、不调用 vendor 代码、不进交付构建、交付四库零 oracle 符号。
+# 依赖 8 枚自家 SPV（kdx 构建产物；显式挂文件依赖，改 shader 只重编这 8 枚）。
+find_package(Vulkan REQUIRED)
+set(FSR_OWN_ORACLE_SPVS
+    "${CMAKE_BINARY_DIR}/kdx/generated_shaders/upscale_prepare_inputs.comp.spv"
+    "${CMAKE_BINARY_DIR}/kdx/generated_shaders/upscale_luma_pyramid.comp.spv"
+    "${CMAKE_BINARY_DIR}/kdx/generated_shaders/upscale_shading_change_pyramid.comp.spv"
+    "${CMAKE_BINARY_DIR}/kdx/generated_shaders/upscale_shading_change.comp.spv"
+    "${CMAKE_BINARY_DIR}/kdx/generated_shaders/upscale_prepare_reactivity.comp.spv"
+    "${CMAKE_BINARY_DIR}/kdx/generated_shaders/upscale_luma_instability.comp.spv"
+    "${CMAKE_BINARY_DIR}/kdx/generated_shaders/upscale_accumulate_sharpen.comp.spv"
+    "${CMAKE_BINARY_DIR}/kdx/generated_shaders/upscale_rcas.comp.spv")
+add_custom_target(fsr_own_oracle_spv DEPENDS ${FSR_OWN_ORACLE_SPVS})
+add_executable(fsr_own_oracle)
+target_sources(fsr_own_oracle PRIVATE
+    FILE_SET CXX_MODULES
+    BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/fsr_own_oracle"
+    FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/fsr_own_oracle/common.cppm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/fsr_own_oracle/main.cppm")
+target_compile_features(fsr_own_oracle PRIVATE cxx_std_23)
+target_link_libraries(fsr_own_oracle PRIVATE kdxbase kdxstd Vulkan::Vulkan)
+add_dependencies(fsr_own_oracle fsr_own_oracle_spv)
+
 # imgqa：区域归因图像判据工具箱（EXCLUDE_FROM_ALL 继承本目录；just imgqa 显式构建）
 add_subdirectory(imgqa)
 # meshlet_pack：离线簇化打包器（簇化轴 ★0-a；EXCLUDE_FROM_ALL 继承本目录，

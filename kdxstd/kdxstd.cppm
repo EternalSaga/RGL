@@ -149,6 +149,7 @@ using std::acos;
 using std::atan;
 using std::cos;
 using std::exp;
+using std::exp2;  // 2026-12-30 补（阶段 3 自家上采样常量生产）：RCAS 锐度 exp2(-remapped)，vendor 用 exp2f
 using std::log;
 using std::tan;
 using std::source_location;

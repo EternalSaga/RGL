@@ -38,6 +38,8 @@ uint32_t captureBpp(vk::Format f) {
 	switch (f) {
 		case vk::Format::eR32G32B32A32Sfloat: return 16;
 		case vk::Format::eR16G16B16A16Sfloat: return 8;
+		case vk::Format::eR16Sfloat: return 2;  // 阶段 3 自家上采样：r16_sfloat 单通道半精度数据
+		case vk::Format::eR16Snorm: return 2;   // 阶段 3 自家上采样：r16_snorm LUT 保留附件
 		case vk::Format::eR8Unorm: return 1;  // ao 附件（批 11.4）：单通道 8bit 数据
 		default: return 4;
 	}

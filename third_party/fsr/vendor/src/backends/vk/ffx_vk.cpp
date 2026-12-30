@@ -46,6 +46,24 @@ extern "C" FFX_API FfxRglOracleSink ffxRglOracleGetSink(void** user)
     return g_rglOracleSink;
 }
 
+// RGL-PATCH(P15)：dev-only 能力覆盖（阶段 3 采参考表用；交付变体无此符号）。
+namespace {
+struct RglOracleCapsOverride
+{
+    uint32_t waveMin = 0;
+    uint32_t waveMax = 0;
+    int32_t fp16 = -1;
+};
+RglOracleCapsOverride g_rglOracleCapsOverride;
+}
+extern "C" FFX_API void ffxRglOracleSetCapabilityOverride(uint32_t waveLaneMin,
+    uint32_t waveLaneMax, int32_t fp16)
+{
+    g_rglOracleCapsOverride.waveMin = waveLaneMin;
+    g_rglOracleCapsOverride.waveMax = waveLaneMax;
+    g_rglOracleCapsOverride.fp16 = fp16;
+}
+
 static void rglVkOracleEmit(const FfxRglOracleEvent* ev)
 {
     void* user = NULL;
@@ -2206,6 +2224,19 @@ FfxErrorCode GetDeviceCapabilitiesVK(FfxInterface* backendInterface, FfxDeviceCa
             deviceCapabilities->shaderStorageBufferArrayNonUniformIndexing = (bool)descriptorIndexingFeatures.shaderStorageBufferArrayNonUniformIndexing;
         }
     }
+
+#ifdef FFX_RGL_FSR_DUMP
+    // RGL-PATCH(P15)：dev-only 能力覆盖（只在 oracle 变体编译；交付变体零代码）。
+    if (g_rglOracleCapsOverride.waveMin != 0 && g_rglOracleCapsOverride.waveMax != 0)
+    {
+        deviceCapabilities->waveLaneCountMin = g_rglOracleCapsOverride.waveMin;
+        deviceCapabilities->waveLaneCountMax = g_rglOracleCapsOverride.waveMax;
+    }
+    if (g_rglOracleCapsOverride.fp16 >= 0)
+    {
+        deviceCapabilities->fp16Supported = (bool)g_rglOracleCapsOverride.fp16;
+    }
+#endif
 
     return FFX_OK;
 }

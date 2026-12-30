@@ -123,6 +123,7 @@ struct PermutationFacts {
 struct Manifest {
     DeviceFacts device;
     PermutationFacts permutation;
+    std::string capsOverride = "auto";  ///< 采表所用 dev-only 能力覆盖模式（auto = 真实设备）
     std::string scenario;
     std::string policy;
     std::string tier;
@@ -154,6 +155,7 @@ struct Manifest {
         std::ostringstream o;
         o << "{\n";
         o << "  \"schema\": \"fsr-oracle-v1\",\n";
+        o << "  \"capsOverride\": " << jsonStr(capsOverride) << ",\n";
         o << "  \"device\": {\"name\": " << jsonStr(device.name)
           << ", \"vendorId\": " << device.vendorId << ", \"deviceId\": " << device.deviceId
           << ", \"deviceType\": " << device.deviceType << ", \"apiVersion\": " << device.apiVersion

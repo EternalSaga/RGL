@@ -837,6 +837,96 @@ namespace Knodax {
 		{"g_transmissionColor", 1, true, true},
 	}};
 
+	// upscale_accumulate_sharpen.comp.slang（9 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 9> kComputeBindings_upscale_accumulate_sharpen_comp_slang{{
+		{"g_inputExposure", 0, false, true},
+		{"g_dilatedReactiveMasks", 1, false, true},
+		{"g_dilatedMotionVectors", 2, false, true},
+		{"g_internalUpscaledSrv", 3, false, true},
+		{"g_farthestDepthMip1", 4, false, true},
+		{"g_lumaInstability", 5, false, true},
+		{"g_inputColor", 6, false, true},
+		{"g_internalUpscaledUav", 7, true, true},
+		{"g_newLocks", 8, true, true},
+	}};
+
+	// upscale_luma_instability.comp.slang（7 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 7> kComputeBindings_upscale_luma_instability_comp_slang{{
+		{"g_inputExposure", 0, false, true},
+		{"g_dilatedReactiveMasks", 1, false, true},
+		{"g_dilatedMotionVectors", 2, false, true},
+		{"g_lumaHistorySrv", 3, false, true},
+		{"g_currentLuma", 4, false, true},
+		{"g_lumaHistoryUav", 5, true, true},
+		{"g_lumaInstability", 6, true, true},
+	}};
+
+	// upscale_luma_pyramid.comp.slang（6 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 6> kComputeBindings_upscale_luma_pyramid_comp_slang{{
+		{"g_currentLuma", 0, false, true},
+		{"g_farthestDepth", 1, false, true},
+		{"g_spdAtomicCount", 2, true, true},
+		{"g_frameInfo", 3, true, true},
+		{"g_spdMip5", 4, true, true},
+		{"g_farthestDepthMip1", 5, true, true},
+	}};
+
+	// upscale_prepare_inputs.comp.slang（8 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 8> kComputeBindings_upscale_prepare_inputs_comp_slang{{
+		{"g_inputMotionVectors", 0, false, true},
+		{"g_inputDepth", 1, false, true},
+		{"g_inputColor", 2, false, true},
+		{"g_dilatedMotionVectors", 3, true, true},
+		{"g_dilatedDepth", 4, true, true},
+		{"g_reconstructedPrevNearestDepth", 5, true, true},
+		{"g_farthestDepth", 6, true, true},
+		{"g_currentLumaUav", 7, true, true},
+	}};
+
+	// upscale_prepare_reactivity.comp.slang（12 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 12> kComputeBindings_upscale_prepare_reactivity_comp_slang{{
+		{"g_reconstructedPrevNearestDepth", 0, false, true},
+		{"g_dilatedMotionVectors", 1, false, true},
+		{"g_dilatedDepth", 2, false, true},
+		{"g_inputReactiveMask", 3, false, true},
+		{"g_inputTransparencyAndCompositionMask", 4, false, true},
+		{"g_accumulationSrv", 5, false, true},
+		{"g_shadingChange", 6, false, true},
+		{"g_currentLuma", 7, false, true},
+		{"g_inputExposure", 8, false, true},
+		{"g_dilatedReactiveMasks", 9, true, true},
+		{"g_newLocks", 10, true, true},
+		{"g_accumulationUav", 11, true, true},
+	}};
+
+	// upscale_rcas.comp.slang（3 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 3> kComputeBindings_upscale_rcas_comp_slang{{
+		{"g_inputExposure", 0, false, true},
+		{"g_rcasInput", 1, false, true},
+		{"g_upscaledOutput", 2, true, true},
+	}};
+
+	// upscale_shading_change.comp.slang（2 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 2> kComputeBindings_upscale_shading_change_comp_slang{{
+		{"g_spdMips", 0, false, true},
+		{"g_shadingChange", 1, true, true},
+	}};
+
+	// upscale_shading_change_pyramid.comp.slang（11 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 11> kComputeBindings_upscale_shading_change_pyramid_comp_slang{{
+		{"g_currentLuma", 0, false, true},
+		{"g_previousLuma", 1, false, true},
+		{"g_dilatedMotionVectors", 2, false, true},
+		{"g_inputExposure", 3, false, true},
+		{"g_spdAtomicCount", 4, true, true},
+		{"g_spdMip0", 5, true, true},
+		{"g_spdMip1", 6, true, true},
+		{"g_spdMip2", 7, true, true},
+		{"g_spdMip3", 8, true, true},
+		{"g_spdMip4", 9, true, true},
+		{"g_spdMip5", 10, true, true},
+	}};
+
 	// vfx_simulate.comp.slang（3 个 descriptor-table-slot 参数）
 	inline constexpr std::array<RgComputeBinding, 3> kComputeBindings_vfx_simulate_comp_slang{{
 		{"particles", 0, true, true},
@@ -893,7 +983,7 @@ namespace Knodax {
 
 	// 全部 compute 的接口表，按 shader 名升序（确定性排序：产物是已提交文件，
 	// 假 diff 教人跳过 diff，护栏就废了）。
-	inline constexpr std::array<RgComputeShaderBindings, 46> kComputeBindingTables{{
+	inline constexpr std::array<RgComputeShaderBindings, 54> kComputeBindingTables{{
 		{"bloom_apply.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_apply_comp_slang)},
 		{"bloom_blur.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_blur_comp_slang)},
 		{"bloom_prefilter.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_prefilter_comp_slang)},
@@ -937,6 +1027,14 @@ namespace Knodax {
 		{"static_point_shadow_bake.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_static_point_shadow_bake_comp_slang)},
 		{"stream_fanout.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_stream_fanout_comp_slang)},
 		{"transmission_copy.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_transmission_copy_comp_slang)},
+		{"upscale_accumulate_sharpen.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_upscale_accumulate_sharpen_comp_slang)},
+		{"upscale_luma_instability.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_upscale_luma_instability_comp_slang)},
+		{"upscale_luma_pyramid.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_upscale_luma_pyramid_comp_slang)},
+		{"upscale_prepare_inputs.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_upscale_prepare_inputs_comp_slang)},
+		{"upscale_prepare_reactivity.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_upscale_prepare_reactivity_comp_slang)},
+		{"upscale_rcas.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_upscale_rcas_comp_slang)},
+		{"upscale_shading_change.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_upscale_shading_change_comp_slang)},
+		{"upscale_shading_change_pyramid.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_upscale_shading_change_pyramid_comp_slang)},
 		{"vfx_simulate.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_vfx_simulate_comp_slang)},
 		{"vfx_spawn.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_vfx_spawn_comp_slang)},
 		{"water.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_water_comp_slang)},

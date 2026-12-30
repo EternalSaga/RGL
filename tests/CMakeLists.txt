@@ -239,6 +239,7 @@ set(KDX_TEST_SOURCES
                                   # + catalog + plan 拒绝面 + 帧末门位（图事实 ∧ 输入事实）
     test_graphics_pass.cppm     # 下一批收口第 2 刀：graphics pass 档（白名单拒绝面 + 编译产物形状）
                                  # + GraphicsRegistry（fake body / 重名与空 body 拒绝 / 上下文注入）
+    test_render_graph_readwrite_usage.cppm  # 阶段 3 小步 B（parity 最小语义，纯 CPU）：storageImageReadWrite 正向（compute/graphics/history 合法、eGeneral+ShaderRead|Write barrier、不产渲染条目）+ 连续两个 readwrite 间 barrier 不被 sameLayoutRead 吞（反向对照纯读→读仍跳过）+ 非 history 首次读前置拒 + drawMesh/drawLight/blit/buffer/inputs 拒绝面 + Lua 词表/`rgUsageName`
     test_compute_pass.cppm    # 渲染图 compute pass 档第一刀（纯 CPU）：compute 图编译（eGeneral/Compute barrier、
                                  # 不产 colors/depth/blitTarget、workgroup/sizeSource 透传）+ computeDispatchGroups 闭式
                                  # + 预检/三方匹配拒绝面逐条点名 + history×compute commit 形态 + ComputeRegistry fake body
@@ -342,6 +343,9 @@ set(KDX_TEST_SOURCES
     test_point_evssm_math.cppm   # I2 Phase 3b：point_evssm_moments 源树契约（透视逆变换/push 指数/far 矩/无 5.5）+ 线性化镜像（端点/单调/往返/退化）+ 矩编码（far 身份/fp16 上界）+ mip 链段数与构造门
     test_evssm_math.cppm         # EVSSM 消费端公式数学契约（快路/零矩/far 矩恒等/单调/LBR，11.6d bug 回归）
     test_hi_z.cppm               # 共享 Hi-Z 深度金字塔纯数学层（mip 尺寸 / NPOT 保守降采样 / 非保守反向对照）+ RgBarrierPlan::levelCount 多-mip barrier 回归（docs/ssgi_gtao_plan.md 阶段 1 批 1A）
+    test_upscale_params.cppm     # 阶段 3 自家上采样常量生产 + 静态表契约（kdxbase，零设备）：vendor 标量/SPD/RCAS/dispatch/相位槽黄金位模式（阶段 2 manifest spatial_static）、首帧/第二帧/重置状态机、tunables 单一来源、23 资源/8 pass/15 动作表与别名相位解析；变异红线见文件头
+    test_upscale_own_graph.cppm  # 阶段 3 小步 C（纯 CPU）：自家 8 pass 图内骨架 planUpscaleOwn（23 附件规格表/8 pass 顺序与读写边/tonemap redirect/编译零警告）+ 关键 barrier（history 帧首提档/ping-pong readwrite/accumulate→rcas/SPD 写读）+ shader binding 槽位/号/方向与 push struct ≤128B + 幂等/互斥/缺锚拒绝面 + 反向锚（readwrite 进 inputs/漏写附件/删 history 写者）
+    test_upscale_actions.cppm    # 阶段 3 小步 D（纯 CPU）：自家上采样清值决策（首帧/续帧/reset/相位/去重/整数格式 uint32 路径）+ discard 清单 + 相位单源/重建重置语义 + 8 pass state↔表↔shader↔binding 一致与无悬空绑定
     test_gtao.cppm               # GTAO 接入 ao 单生产者槽（docs/ssgi_gtao_plan.md 阶段 2 批 2A）：gtao_math 闭式真值/衰减/切片方向 + planGtao 形状/幂等/拒绝 + ao 槽互斥解析 + ao_producer 配置解析
     test_ssgi.cppm               # SSGI 接入 gi 单生产者槽（docs/ssgi_gtao_plan.md 阶段 3 批 3A）：ssgi_math 归一化/厚度命中/尺度不变 + planSsgi 形状/幂等/拒绝 + planSsgi+planSsr 次序自证 + gi 槽互斥解析 + gi_producer 配置解析
     test_ssgi_temporal.cppm      # SSGI 阶段 3 批 3B：VelocityConsumer::Ssgi 接线（aa=off + gi_producer=ssgi 拉起 velocity / baked 不拉起）+ ssgi_math 时域相位/重投影权重/variance clamp/累积 + 空间 à-trous 联合双边权重

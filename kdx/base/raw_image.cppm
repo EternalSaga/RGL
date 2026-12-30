@@ -271,6 +271,10 @@ constexpr std::optional<uint32_t> rawBytesPerPixel(std::string_view tag) {
 		return 4u;
 	if (tag == "rg16_sfloat")
 		return 4u;
+	if (tag == "r16_sfloat")
+		return 2u;
+	if (tag == "r16_snorm")
+		return 2u;
 	if (tag == "rgba32_sfloat")
 		return 16u;
 	if (tag == "rgba16_sfloat")

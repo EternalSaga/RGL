@@ -915,6 +915,7 @@ WALLCLOCK_ALLOWED_FILES = {
     "kdx/base/blackbox_impl.cppm": "黑匣子事件时间戳采样（诊断旁路，不进画面）",
     "kdx/base/timing_util.cppm": "单调时钟 ns 基元（VK_EXT_calibrated_timestamps 的 mono 域换算）",
     "kdx/gfx/fsr_upscaler_impl.cppm": "FSR vendor 要求的 frameTimeDelta 标量（帧间墙钟，进画面参数；确定性档另案）",
+    "kdx/frame/upscale_own_record.cppm": "自家 FSR 实现与 vendor 同口径的 frameTimeDelta 标量（帧间墙钟，进画面参数；同上，确定性档另案）",
     "kdx/gfx/gpu_profiler.cppm": "GPU timestamp ↔ steady 域的仿射换算（观测通道）",
     "kdx/gfx/gpu_profiler_impl.cppm": "双读 steady_clock 夹取 GPU 读回时刻求偏移（观测通道）",
     "kdx/gfx/shader.cppm": "shader 编译耗时日志（诊断旁路）",

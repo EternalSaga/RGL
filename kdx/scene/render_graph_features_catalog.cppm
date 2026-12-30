@@ -200,6 +200,19 @@ void addAaImplementations(RgFeatureCatalog& catalog) {
 		.providesAttachments = {std::string{kUpscaleOutName}},
 		.requiresResidency = {RgResidencyKey::fsrModule, RgResidencyKey::velocity},
 	});
+	// 临时 dev 开关（自家接管默认实现后移除）：KDX_FSR_OWN=1 时 aa.fsr 的 plan 产出自家
+	// 8 pass + 23 附件，目录的 provides 临时扩展成 union（默认路径的目录元数据逐字不变）。
+	if (upscaleOwnDevEnabled()) {
+		RgImplementationDesc& fsr = catalog.implementations.back();
+		for (std::string_view state : {kUpscalePrepareInputsState, kUpscaleLumaPyramidState,
+				 kUpscaleShadingChangePyramidState, kUpscaleShadingChangeState,
+				 kUpscalePrepareReactivityState, kUpscaleLumaInstabilityState,
+				 kUpscaleAccumulateSharpenState, kUpscaleRcasState})
+			fsr.providesPasses.emplace_back(state);
+		for (const auto& att : upscaleOwnAttachmentDescs())
+			if (att.desc.name != kUpscaleOutName)
+				fsr.providesAttachments.push_back(att.desc.name);
+	}
 }
 
 // ── ao：base 持 ao pass；rtao 是它的通道身份替换（不新增 pass） ──

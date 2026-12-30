@@ -146,12 +146,18 @@ export inline constexpr std::string_view kindName(RgAttachmentKind kind) {
  * ⟹ **buffer 附件出现在 barrier 计划里这件事，在代码路径上写不出来**。这就是 §7.10 要的
  * "plan-only 的结构性护栏"，而不是一句注释。
  *
- * 🔴 **storageImage 两档与 storage 两档是相反的一条轴**（渲染图 compute pass 档第一刀）：它们
- * 作用在 **image** 附件上、**有**布局（`eGeneral`），是 compute / graphics 节点体读写图属 RT 的
- * 唯一合法方式；且只准 `kind == compute` 或 `kind == graphics` 的 pass 声明（`validatePassRef`
- * 的第三条规则）。**不许拿它们替代
+ * 🔴 **storageImage 三档与 storage 两档是相反的一条轴**（渲染图 compute pass 档第一刀 +
+ * 阶段 3 小步 B parity）：它们作用在 **image** 附件上、**有**布局（`eGeneral`），是 compute /
+ * graphics 节点体读写图属 RT 的唯一合法方式；且只准 `kind == compute` 或 `kind == graphics`
+ * 的 pass 声明（`validatePassRef` 的第三条规则）。**不许拿它们替代
  * storage 两档**，也不许改造 storage 两档去支持 image——那会把上面那条"plan-only 做成类型"的
  * 结构性护栏拆掉（buffer 会重新出现在 image barrier 计划里）。
+ *
+ * `storageImageReadWrite`（阶段 3 小步 B，给 ping-pong 的 parity pass 补最小语义）= 单个 image
+ * 附件在**一次** pass 引用里同时被节点体读+写（图侧只声明 union 覆盖两种相位；**节点体自己
+ * 按相位决定 srv/uav 绑定**）。它只放 outputs（inputs 白名单不放开它——一次引用已经把读+写
+ * 表达完，放 inputs 会出现第二个同附件引用 = 重复 role 被拒）。图侧不引入 parity 字段、不生成
+ * per-parity 计划、不改 hash 字段清单。
  */
 export enum class RgUsage : uint8_t {
 	colorWrite,    // 渲染颜色附件（dynamic rendering color attachment）
@@ -161,11 +167,16 @@ export enum class RgUsage : uint8_t {
 	transferWrite, // blit/copy 目标写
 	storageRead,   // compute/graphics shader 读 storage buffer（**仅 buffer 档**，无布局）
 	storageWrite,  // compute/graphics shader 写 storage buffer（**仅 buffer 档**，无布局）
-	// 图像 storage 两档（compute pass 档第一刀）：**仅非 buffer 附件 + 仅 compute / graphics
-	// pass**，布局 = eGeneral（storage 读写 image 的唯一合法布局），barrier 由图正常发（image
-	// 侧图一直在发 barrier，plan-only 红线只管 buffer/图外侧 → docs/compute_调研.md §6 D1）。
-	storageImageRead,   // compute/graphics 节点体读 storage image（eGeneral）
-	storageImageWrite,  // compute/graphics 节点体写 storage image（eGeneral）
+	// 图像 storage 三档（compute pass 档第一刀 + 阶段 3 小步 B parity）：**仅非 buffer 附件 +
+	// 仅 compute / graphics pass**，布局 = eGeneral（storage 读写 image 的唯一合法布局），
+	// barrier 由图正常发（image 侧图一直在发 barrier，plan-only 红线只管 buffer/图外侧 →
+	// docs/compute_调研.md §6 D1）。
+	storageImageRead,       // compute/graphics 节点体读 storage image（eGeneral）
+	storageImageWrite,      // compute/graphics 节点体写 storage image（eGeneral）
+	// 单次引用同时被节点体读+写（ping-pong parity 的最小语义）：stage = AllGraphics|ComputeShader、
+	// access = ShaderRead|ShaderWrite，barrier 按「读+写」两侧覆盖。只放 outputs；节点体自己按
+	// 相位绑 srv/uav，图侧不引入 parity。
+	storageImageReadWrite,
 	// AS 两档（长程计划 §P3a1）：只作用在 `RgAttachmentKind::accelerationStructure` 上。
 	// 与 storage 两档同一条 plan-only 形态（layout = nullopt ⟹ 图不产 barrier、不进
 	// beginRendering），区别在**谁允许用**：
@@ -216,6 +227,7 @@ export inline constexpr std::string_view rgUsageName(RgUsage usage) {
 		case RgUsage::storageWrite: return "storageWrite";
 		case RgUsage::storageImageRead: return "storageImageRead";
 		case RgUsage::storageImageWrite: return "storageImageWrite";
+		case RgUsage::storageImageReadWrite: return "storageImageReadWrite";
 		case RgUsage::asRead: return "asRead";
 		case RgUsage::asBuildWrite: return "asBuildWrite";
 		case RgUsage::asCopyWrite: return "asCopyWrite";
@@ -415,7 +427,8 @@ export inline constexpr std::array<uint32_t, 3> computeDispatchGroups(vk::Extent
  * pass 内一条附件引用（RgPassDesc.outputs/inputs 元素）：attachment 名引用
  * RgAttachmentDesc；usage 定角色（写进 outputs / 读进 inputs）；loadOp 仅写角色
  * 有意义（读角色忽略）；clear 在 loadOp=clear 时生效。
- * 同一 attachment 在同一 pass 内至多出现一次（compile 拒绝读写 feedback）。
+ * 同一 attachment 在同一 pass 内至多出现一次（compile 拒绝读写 feedback）；
+ * 需要单次引用同时读+写的节点体声明 `storageImageReadWrite`（一个 outputs 条目，取代两次引用）。
  */
 export struct RgPassAttachment {
 	std::string attachment;  // 引用 RgAttachmentDesc.name

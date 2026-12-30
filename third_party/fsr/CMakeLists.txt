@@ -106,9 +106,10 @@ endif()
 
 # ── RGL-PATCH(P15)：dev-only oracle 变体（同一 vendor 源码面 + FFX_RGL_FSR_DUMP）──────
 # 交付库 `ffx_fsr3upscaler_vk` 不带这个宏 ⟹ 钩子代码/符号根本不编译（不是运行期判空）。
-# EXCLUDE_FROM_ALL：只有 `fsr_oracle` 夹具链接；不进 `just build`，阶段 3 连本 target
-# 与全部 `RGL-PATCH(P15)` 点一起删。配置项与交付 target **逐项同款**（同一源码面的
-# 唯一差别就是这一枚宏），照抄是为了不让两个构建的警告面漂。
+# EXCLUDE_FROM_ALL：只有 `fsr_oracle` 夹具链接；不进 `just build`。vendor 树保留
+# （2026-12-30 用户裁决：frame generation 后续复用）⟹ 本 target 与 P15 观测缝保留作
+# 对照/oracle；将来退役 vendor 时再一起删。配置项与交付 target **逐项同款**（同一源码面
+# 的唯一差别就是这一枚宏），照抄是为了不让两个构建的警告面漂。
 add_library(ffx_fsr3upscaler_vk_oracle STATIC EXCLUDE_FROM_ALL ${FFX_FSR3UPSCALER_VK_SOURCES})
 target_compile_definitions(ffx_fsr3upscaler_vk_oracle PRIVATE FFX_FSR3UPSCALER FFX_RGL_FSR_DUMP)
 target_include_directories(ffx_fsr3upscaler_vk_oracle SYSTEM PUBLIC
@@ -156,8 +157,8 @@ target_compile_options(fsr_lab PRIVATE $<$<CXX_COMPILER_ID:Clang,GNU,AppleClang>
 
 # ── 逐 pass oracle 夹具（阶段 2，RGL-PATCH(P15)）──────────────────────────────────────
 # EXCLUDE_FROM_ALL：只链 oracle 变体（带 FFX_RGL_FSR_DUMP），交付库 ffx_fsr3upscaler_vk
-# 不参与本目标 ⟹ 交付构建零钩子。`just fsr-oracle` 显式构建并执行；阶段 3 删 vendor 时
-# 整体删本 target + oracle_* 头 + smoke/fsr_oracle.cpp。
+# 不参与本目标 ⟹ 交付构建零钩子。`just fsr-oracle` 显式构建并执行；vendor 树保留
+# （frame generation 复用）⟹ 本 target 与 oracle_* 夹具保留供对照/后续 frame generation。
 add_executable(fsr_oracle EXCLUDE_FROM_ALL ${CMAKE_CURRENT_SOURCE_DIR}/smoke/fsr_oracle.cpp)
 target_link_libraries(fsr_oracle PRIVATE ffx_fsr3upscaler_vk_oracle Vulkan::Vulkan)
 target_compile_features(fsr_oracle PRIVATE cxx_std_20)

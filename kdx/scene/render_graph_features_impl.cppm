@@ -556,4 +556,9 @@ std::optional<ShadowMode> shadowModeOfResolution(const RgFeatureCatalog& catalog
 	return impl ? impl->shadowMode : std::nullopt;
 }
 
+bool upscaleOwnDevEnabled() {
+	const char* value = std::getenv("KDX_FSR_OWN");
+	return value != nullptr && std::string_view{value} == "1";
+}
+
 }  // namespace Knodax

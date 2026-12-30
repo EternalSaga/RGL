@@ -45,8 +45,10 @@ export import :model;
 //   sampleRead        → ShaderReadOnlyOptimal / ShaderRead / AllGraphics|ComputeShader
 //   transferRead      → TransferSrcOptimal / TransferRead / Transfer
 //   transferWrite     → TransferDstOptimal / TransferWrite / Transfer
-//   storageImageRead  → General / ShaderRead / ComputeShader
-//   storageImageWrite → General / ShaderWrite / ComputeShader
+//   storageImageRead  → General / ShaderRead / AllGraphics|ComputeShader
+//   storageImageWrite → General / ShaderWrite / AllGraphics|ComputeShader
+//   storageImageReadWrite → General / ShaderRead|ShaderWrite / AllGraphics|ComputeShader
+//     （单次引用同时读+写；只进 outputs，节点体自己按相位绑 srv/uav、图不引入 parity）
 //   （storageRead / storageWrite 两档无布局 = buffer 档专属，见 RgAttachmentKind::buffer）
 //
 // 帧首规则（与既有实践逐位对齐，见 docs/vulkan概念.md "colorToDrawBarrier 的
@@ -65,8 +67,8 @@ namespace Knodax {
  * 词表（字符串 → vk::Format，小写下划线命名，表驱动、扩展 = impl 加一行）：
  * "inherit" = 随 swapchain 格式（执行器解析 fallback）；具名覆盖 Phase 7 G-buffer 类
  * 显式 RT 需求（rgba8_srgb/rgba8_unorm/b8g8r8a8_srgb/rgb8_srgb/rg16_snorm/rg16_unorm/
- * rgba16_sfloat/rgb16_sfloat/r32g32b32_sfloat/rgba32_sfloat/r32_sfloat/rg32_sfloat/
- * r32_uint/r8_unorm）。
+ * rg16_sfloat/r16_snorm/r16_sfloat/rgba16_sfloat/rgb16_sfloat/r32g32b32_sfloat/
+ * rgba32_sfloat/rgba32_uint/r32_sfloat/rg32_sfloat/r32_uint/r8_unorm）。
  * @param name 格式名（小写下划线）
  * @return true = 词表内（含 "inherit"）
  */
@@ -1304,6 +1306,25 @@ export RgAttachmentDesc hiZAttachmentDesc();
  * @return 未编译的图附件声明
  */
 export RgAttachmentDesc upscaleOutAttachmentDesc();
+
+/**
+ * 阶段 3 自家上采样（`upscale.fsr_own`）的**图属附件规格工厂单源**：23 枚附件
+ * （`upscale_tables` 资源表顺序：19 内部 + 3 中间共享 + `upscale_out`）。
+ *
+ * 规格（格式/extent 规则/mip/history/reserved/storageImage/描述符链）逐行由
+ * `upscale_tables::upscaleResourceSpecs()` 派生；plan 落图、节点体构造期 ensure、A0 结构面
+ * 三处吃这一份，避免"plan 声明 A、节点体 ensure B"那类槽号错配。
+ * `binding` = `UpscaleBinding` 数值（调用方转回枚举查物理角色）。
+ */
+export struct RgUpscaleOwnAttachmentDesc {
+	int32_t binding = 0;  ///< `UpscaleBinding` 数值（A0 契约值）
+	RgAttachmentDesc desc;  ///< 图附件声明
+};
+
+/**
+ * @return 23 枚自家上采样图属附件声明（顺序 = `upscale_tables` 资源表序）
+ */
+export std::vector<RgUpscaleOwnAttachmentDesc> upscaleOwnAttachmentDescs();
 
 /**
  * 点光 EVSSM 深度图集的图属 RT 附件规格工厂（`point_evssm_depth`、depthOffscreen、

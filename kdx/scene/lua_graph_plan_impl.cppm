@@ -150,7 +150,8 @@ std::string makeEnumPrelude() {
 		+ usage(RgUsage::transferWrite) + ", storageRead=" + usage(RgUsage::storageRead)
 		+ ", storageWrite=" + usage(RgUsage::storageWrite) + ", storageImageRead="
 		+ usage(RgUsage::storageImageRead) + ", storageImageWrite="
-		+ usage(RgUsage::storageImageWrite) + ", asRead=" + usage(RgUsage::asRead)
+		+ usage(RgUsage::storageImageWrite) + ", storageImageReadWrite="
+		+ usage(RgUsage::storageImageReadWrite) + ", asRead=" + usage(RgUsage::asRead)
 		+ ", asBuildWrite=" + usage(RgUsage::asBuildWrite) + ", asCopyWrite="
 		+ usage(RgUsage::asCopyWrite) + " },\n";
 	s += "  load = { clear=" + load(RgLoadOp::clear) + ", load=" + load(RgLoadOp::load)

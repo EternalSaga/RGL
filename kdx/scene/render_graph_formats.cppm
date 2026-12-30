@@ -17,10 +17,10 @@ namespace Knodax {
 /**
  * 格式词表（小写下划线 → vk::Format，接口注释是语义权威）：表驱动，扩展 = 加一行。
  * "inherit" 不在表内——语义 = 随 swapchain 格式，由 resolveRgFormat 单独短路。
- * @return 17 项词表（引用，静态存储）
+ * @return 19 项词表（引用，静态存储）
  */
-const std::array<std::pair<std::string_view, vk::Format>, 17>& rgFormatTable() {
-	static const std::array<std::pair<std::string_view, vk::Format>, 17> table = {
+const std::array<std::pair<std::string_view, vk::Format>, 19>& rgFormatTable() {
+	static const std::array<std::pair<std::string_view, vk::Format>, 19> table = {
 		std::pair{"rgba8_srgb", vk::Format::eR8G8B8A8Srgb},
 		std::pair{"rgba8_unorm", vk::Format::eR8G8B8A8Unorm},
 		std::pair{"b8g8r8a8_srgb", vk::Format::eB8G8R8A8Srgb},
@@ -28,6 +28,10 @@ const std::array<std::pair<std::string_view, vk::Format>, 17>& rgFormatTable() {
 		std::pair{"rg16_snorm", vk::Format::eR16G16Snorm},
 		std::pair{"rg16_unorm", vk::Format::eR16G16Unorm},
 		std::pair{"rg16_sfloat", vk::Format::eR16G16Sfloat},
+		// 阶段 3 自家上采样（`upscale.fsr_own`）：单通道 16-bit 内部图
+		// （r16_sfloat = luma/farthest/intermediate；r16_snorm = 128×1 lanczos LUT 保留附件）。
+		std::pair{"r16_snorm", vk::Format::eR16Snorm},
+		std::pair{"r16_sfloat", vk::Format::eR16Sfloat},
 		std::pair{"rgba16_sfloat", vk::Format::eR16G16B16A16Sfloat},
 		std::pair{"rgb16_sfloat", vk::Format::eR16G16B16Sfloat},
 		std::pair{"r32g32b32_sfloat", vk::Format::eR32G32B32Sfloat},

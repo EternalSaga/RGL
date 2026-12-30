@@ -27,6 +27,7 @@ import render_target_cache;
 import graph_rt_spec;
 import compute_registry;
 import fsr_body;
+import upscale_own;       // 阶段 3 自家 8 pass 节点体登记（KDX_FSR_OWN 临时 dev 路径）
 import pass_vocabulary;
 
 namespace Knodax {
@@ -71,6 +72,13 @@ std::optional<uint32_t> ensureUpscaleOutSlot(RenderTargetCache& rtCache,
 void registerFsrBody(ComputeRegistry& registry, DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, const CompiledRenderGraph& graph, vk::Extent2D renderExtent,
 	vk::Extent2D upscaleExtent, bool temporal) {
+	// 临时 dev 开关（自家接管默认实现后移除）：KDX_FSR_OWN=1 的图是 8 条 upscale_* pass，
+	// 走自家节点体登记；未设/为 0 时图里是 vendor 单节点 `upscale`，逐字走下面的 vendor 路。
+	if (graphHasPassState(graph.passes, RgPassKind::compute, kUpscalePrepareInputsState)) {
+		registerUpscaleOwnBodies(registry, device, resources, rtCache, graph, renderExtent,
+			upscaleExtent, temporal);
+		return;
+	}
 	if (!graphHasPassState(graph.passes, RgPassKind::compute, kUpscaleState))
 		return;
 	const RgFsrInputs inputs = graphFsrInputs(graph.attachments);

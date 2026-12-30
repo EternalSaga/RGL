@@ -9,7 +9,8 @@ module;
  *     **不进任何 barrier 计划**；声明图属 `colorWrite`/`depthWrite` 时图照常产 colors/depth
  *     条目与布局转换（barrier），执行器再把解析好的目标（`GraphicsPassTargets`）交给节点体。
  *  2. 申报白名单：state 必填、drawSource 必须为空、输入只准 sampleRead/storageRead/
- *     storageImageRead、输出只准 storageWrite/storageImageWrite/colorWrite/depthWrite。
+ *     storageImageRead、输出只准 storageWrite/storageImageWrite/storageImageReadWrite/
+ *     colorWrite/depthWrite（readwrite 只进 outputs）。
  *  3. `GraphicsRegistry`：add/find/contains + 重名与空 body 当场抛（两个模块不能抢同一 state）。
  *
  * ## 变异红线（哪个变异让我红；答不出 = 摆设）
@@ -198,7 +199,8 @@ TEST_CASE("graphics pass 申报白名单：draws / 非法 usage / 空 state 逐�
 	{
 		const auto msg = errOfBuild(graphicsGraph(RgUsage::storageRead, RgUsage::transferWrite));
 		CHECK(msg.find("graphics pass 'custom' output 'gbufOut' must be storageWrite, "
-		               "storageImageWrite, colorWrite or depthWrite") != std::string::npos);
+		               "storageImageWrite, storageImageReadWrite, colorWrite or depthWrite")
+			!= std::string::npos);
 	}
 	// 输出 colorWrite 落在 **buffer** 上：预检已放行 graphics 的颜色目标，但 storage 三方
 	// 匹配仍拒（buffer 没有渲染语义）——两条判据各管一段，不互相顶替。

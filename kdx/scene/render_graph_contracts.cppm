@@ -94,6 +94,81 @@ export inline constexpr std::string_view kUpscaleOutName = "upscale_out";
 export inline constexpr std::string_view kUpscaleFormat = kSceneHdrFormat;
 /// `upscale` pass 名（= pass.state，两者同一字符串）。
 export inline constexpr std::string_view kUpscalePassName = "upscale";
+
+/**
+ * 阶段 3 自家上采样实现（`upscale.fsr_own`）的 23 项图属附件契约（单一真相源）。
+ *
+ * 名字与 `kdx/base/upscale_tables.cppm` 的 23 资源表（19 内部 + 3 中间共享 + 输出
+ * `upscale_out`）一一对应：格式/extent 规则/mip/history 由 plan 按表派生，这里只给
+ * **图侧命名**（名字漂一处 = 「图说写 A、描述符指 B」的静默错，同 `kUpscaleOutName`）。
+ *
+ * 与 vendor 的差别（阶段 3 小步 C 裁决）：`aliasable` 资源先按**独立附件**声明——图模型
+ * 今天没有别名组/生命周期复用语义（只有分析面的 `test_render_graph_lifetime`），
+ * `upscale_tables` 的 `aliasable` 位仍留在资源表作 A0 结构面数据，等别名落地时再接线。
+ * 1×1 `lanczosLut` / `defaultReactivityMask` / `defaultExposure` 也声明为图属附件
+ * （`reserved=true`：当前绑定表无 pass 引用它们，节点体把它们当缺省/常量资源绑定）。
+ */
+export inline constexpr std::string_view kUpscaleNewLocksName = "upscale_new_locks";
+/// @see kUpscaleNewLocksName（128×1 r16_snorm，保留）
+export inline constexpr std::string_view kUpscaleLanczosLutName = "upscale_lanczos_lut";
+/// @see kUpscaleNewLocksName（1×1 r32_uint）
+export inline constexpr std::string_view kUpscaleSpdAtomicName = "upscale_spd_atomic";
+/// @see kUpscaleNewLocksName（history 相位槽 1）
+export inline constexpr std::string_view kUpscaleAccumulation1Name = "upscale_accumulation_1";
+/// @see kUpscaleNewLocksName（history 相位槽 2）
+export inline constexpr std::string_view kUpscaleAccumulation2Name = "upscale_accumulation_2";
+/// @see kUpscaleNewLocksName（history 相位槽 1，上屏分辨率）
+export inline constexpr std::string_view kUpscaleInternalUpscaled1Name
+	= "upscale_internal_upscaled_1";
+/// @see kUpscaleNewLocksName（history 相位槽 2，上屏分辨率）
+export inline constexpr std::string_view kUpscaleInternalUpscaled2Name
+	= "upscale_internal_upscaled_2";
+/// @see kUpscaleNewLocksName（1×1 r8_unorm 缺省反应性掩膜，保留）
+export inline constexpr std::string_view kUpscaleDefaultReactivityMaskName
+	= "upscale_default_reactivity_mask";
+/// @see kUpscaleNewLocksName（半分辨率 rgba8_unorm）
+export inline constexpr std::string_view kUpscaleDilatedReactiveMasksName
+	= "upscale_dilated_reactive_masks";
+/// @see kUpscaleNewLocksName（半分辨率 8 mip rg16_sfloat；每 mip storage + 全 mip sampled）
+export inline constexpr std::string_view kUpscaleSpdMipsName = "upscale_spd_mips";
+/// @see kUpscaleNewLocksName（1×1 rg32_sfloat 缺省曝光，保留）
+export inline constexpr std::string_view kUpscaleDefaultExposureName = "upscale_default_exposure";
+/// @see kUpscaleNewLocksName（1×1 rgba32_sfloat）
+export inline constexpr std::string_view kUpscaleFrameInfoName = "upscale_frame_info";
+/// @see kUpscaleNewLocksName（history 相位槽 1，rgba16_sfloat）
+export inline constexpr std::string_view kUpscaleLumaHistory1Name = "upscale_luma_history_1";
+/// @see kUpscaleNewLocksName（history 相位槽 2，rgba16_sfloat）
+export inline constexpr std::string_view kUpscaleLumaHistory2Name = "upscale_luma_history_2";
+/// @see kUpscaleNewLocksName（history 相位槽 1，r16_sfloat）
+export inline constexpr std::string_view kUpscaleLuma1Name = "upscale_luma_1";
+/// @see kUpscaleNewLocksName（history 相位槽 2，r16_sfloat）
+export inline constexpr std::string_view kUpscaleLuma2Name = "upscale_luma_2";
+/// @see kUpscaleNewLocksName（半分辨率 r8_unorm）
+export inline constexpr std::string_view kUpscaleShadingChangeName = "upscale_shading_change";
+/// @see kUpscaleNewLocksName（半分辨率 r16_sfloat）
+export inline constexpr std::string_view kUpscaleFarthestDepthMip1Name
+	= "upscale_farthest_depth_mip1";
+/// @see kUpscaleNewLocksName（r16_sfloat；farthestDepth / lumaInstability 的物理别名）
+export inline constexpr std::string_view kUpscaleIntermediateFp16x1Name
+	= "upscale_intermediate_fp16x1";
+/// @see kUpscaleNewLocksName（共享中间 1/3：r32_sfloat）
+export inline constexpr std::string_view kUpscaleDilatedDepthName = "upscale_dilated_depth";
+/// @see kUpscaleNewLocksName（共享中间 2/3：rg16_sfloat）
+export inline constexpr std::string_view kUpscaleDilatedMotionVectorsName
+	= "upscale_dilated_motion_vectors";
+/// @see kUpscaleNewLocksName（共享中间 3/3：r32_uint）
+export inline constexpr std::string_view kUpscaleReconstructedPrevNearestDepthName
+	= "upscale_reconstructed_prev_nearest_depth";
+/**
+ * SPD_MIPS 附件的静态 mip 级数（图属性 RT 的 `mipLevels` 是静态声明）。
+ *
+ * vendor 的 SPD_MIPS 建资源时 mipCount=0（按 64 像素 tile 网格的 extent 推完整链）；
+ * 阶段 2 参考表 spatial_static（320×180 → 半分辨率 160×90）实测 8 级，本步按该 A0 值钉
+ * 8（任务裁决「SPD_MIPS 多 mip 8」）。更小渲染网格下完整链更短时多余的 mip 不写不读；
+ * 更大网格（如 1280×720 → 640×360 完整链 10 级）会少 2 级——留到节点体接线对拍时按
+ * 实测决定是否改成动态 mip 链（已知与 vendor 的差别，A0 基准仍认 8）。
+ */
+export inline constexpr uint32_t kUpscaleOwnSpdMipLevels = 8u;
 /**
  * 水面跨帧历史附件（2026-12-20）：`water_hist`（rgba16_sfloat、全分辨率、history=true、
  * 无 storage view）。写者 = 帧末 `water_commit` blit（把 `water_out` 整幅拷回），读者 =

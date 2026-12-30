@@ -292,6 +292,22 @@ export [[nodiscard]] RgFeaturePlan planHiZ(const RgGraphDesc& desc, const RgPlan
 export [[nodiscard]] RgFeaturePlan planUpscale(const RgGraphDesc& desc, const RgPlanInput& input);
 
 /**
+ * 阶段 3 自家上采样实现（`upscale.fsr_own`）的**图内 8 pass 骨架**计划函数
+ * （声明/形状/clear 承载裁决见 `:plans_upscale_own` 文件头）。
+ *
+ * 与阶段 1 黑盒 `planUpscale` **并存但互斥**：本函数产出完整替换图（`upscale_tables` 表驱动的
+ * 22 附件 + `upscale_out` + 按 vendor 调度序的 8 条 bodyOwned compute pass + tonemap
+ * redirect）；图里已有 `upscale` pass / `upscale_out` 时结构化拒绝（`orderConflict`）。
+ * 幂等（已有 `upscale_prepare_inputs` = 空 ops）。缺 tonemap = `missingAnchor`；缺色输入 /
+ * depth / velocity = `missingRole`。不进入目录/静态 plan 表（默认仍走 `aa.fsr` 黑盒）。
+ * @param desc 当前工作图（只读）
+ * @param input 计划输入（本计划忽略）
+ * @return 编辑 ops；已落图 = 空 ops
+ */
+export [[nodiscard]] RgFeaturePlan planUpscaleOwn(const RgGraphDesc& desc,
+	const RgPlanInput& input);
+
+/**
  * GTAO 的计划函数（docs/ssgi_gtao_plan.md 阶段 2，`ao.gtao`）：append `gtao_raw`
  * （r8_unorm offscreen、半分辨率、storageImage）+ 在 state=`ao` 的 base pass 之前插
  * `gtao_trace` compute pass（读 depth / `hi_z` / `gbuffer_normal`，写 `gtao_raw`）+

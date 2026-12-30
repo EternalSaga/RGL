@@ -5,7 +5,8 @@
 //     交付二进制里没有事件类型、没有 sink 符号、没有回读查询（`nm` 可核）。
 //   · 本头只描述「缝里发什么」：事件类型 + 一个 sink 回调 + 一个资源句柄查询。
 //     **不含档位/比较/落盘逻辑**——那些住 dev-only 夹具 `smoke/fsr_oracle.cpp` 的
-//     concept/policy 层。阶段 3 删 vendor 时整体删本文件与所有 `RGL-PATCH(P15)` 点。
+//     concept/policy 层。vendor 树保留（2026-12-30 用户裁决：frame generation 后续复用）⟹
+//     本文件与所有 `RGL-PATCH(P15)` 点保留在 oracle 变体里；若将来退役 vendor 再整体删。
 //
 // 事件的发射点（共 8 个，逐条见 PATCHES.md P15）：
 //   1. 6 类 clear/discard/reset 动作（ACTION）——`ffx_fsr3upscaler.cpp`
@@ -96,6 +97,14 @@ FFX_API FfxRglOracleSink ffxRglOracleGetSink(void** user);
 FFX_API int32_t ffxRglOracleResourceImage(FfxInterface* backendInterface, int32_t internalIndex,
     VkImage* outImage, VkFormat* outFormat, uint32_t* outWidth, uint32_t* outHeight,
     uint32_t* outMipCount, int32_t* outLayout, uint32_t* outUsage);
+
+/// dev-only 能力覆盖（阶段 3 采「fp32 非 LUT」参考表用）：
+/// 在 `GetDeviceCapabilitiesVK` 末尾覆盖设备能力，使 vendor 在同一 GPU 上选出指定的 shader
+/// 排列（例如 waveLaneMin=16/waveLaneMax=32/fp16=0 ⟹ useLut=false、fp16=false）。
+/// 参数语义：waveLaneMin/waveLaneMax 都为 0 表示不改；fp16 < 0 表示不改（>=0 覆盖
+/// `fp16Supported`）。全传 (0, 0, -1) 清除覆盖。只在 `FFX_RGL_FSR_DUMP` 构建里存在。
+FFX_API void ffxRglOracleSetCapabilityOverride(uint32_t waveLaneMin, uint32_t waveLaneMax,
+    int32_t fp16);
 
 #if defined(__cplusplus)
 }

@@ -79,6 +79,7 @@ struct OracleMetrics {
 struct OracleVerdict {
     bool pass = false;
     bool informational = false;
+    bool skipped = false;  ///< cand 标 UNVERIFIED（未实现 pass）：不参与 PASS 判据，只报 SKIP
     std::string tierUsed;
     OracleMetrics metrics;
     std::string why;
@@ -93,13 +94,19 @@ struct OracleVerdict {
 [[nodiscard]] OracleMetrics oracleCompareLayers(const OracleLayer& a, const OracleLayer& b);
 
 /// 前置对账（纯函数）：schema/scenario/非逐位档/设备/permutation 一致 + 附件集合与几何一致。
+/// `structureOnly=true`（A0 结构面对拍）跳过设备/permutation 一致（A0 跨设备成立），
+/// 其余前置逐条不变。
 /// @return 空串 = 通过；非空 = 可直接进异常的归因文案。
-[[nodiscard]] std::string oraclePreconditionError(const OracleFacts& ref, const OracleFacts& cand);
+[[nodiscard]] std::string oraclePreconditionError(const OracleFacts& ref, const OracleFacts& cand,
+    bool structureOnly = false);
 
 /// A0 结构面逐节对账：返回空串 = 相等；非空 = 第一条不等节的点名。
 [[nodiscard]] std::string oracleStructuralDiff(const OracleFacts& ref, const OracleFacts& cand);
 
 /// 单枚附件按档分派裁决（A0/A1 逐位；B 容差 + 强制预算；显式 A1→B 降档需理由）。
+/// cand 层标 `UNVERIFIED`（未实现 pass 的诚实占位）时返回 `skipped=true` 且 `pass=false`：
+/// 它**不得被算作 PASS 判据**（命令行把它们计 SKIP、不进 rc；且全部层都 UNVERIFIED 时
+/// 没有已验证层 = 整体 FAIL）。
 [[nodiscard]] OracleVerdict oracleJudge(const OracleFacts& ref, const OracleLayer& ra,
     const OracleFacts& cand, const OracleLayer& ca);
 
@@ -108,9 +115,14 @@ struct OracleVerdict {
 
 // ── 仪器层（oracle_diff.cpp）────────────────────────────────────────────────────────────
 /// `imgqa fsr-oracle` 命令本体：读两份 dump 目录、前置对账、按档分派、出表/JSON/退码。
+/// `structureOnly=true` = **A0 结构面模式**：只判 manifest 结构节（resources/actions/
+/// passes/pingPong/constantsBits/spdBits/rcasBits/dispatchBits/inputs/frame-phase），
+/// 逐附件 raw 判据全部标 SKIP（不进 rc）；用于阶段 3 切片 1 的占位内容（tier 标 UNVERIFIED）。
+/// 默认 false = 既有 A0/A1/B 逐档判据逐字不变。
 /// @throws std::runtime_error 前置不满足 / 读盘失败 / manifest 非法（一律 rc=3）
 /// @return 0 = 全部 PASS；1 = 任一 FAIL
-int cmdFsrOracle(const std::string& refDir, const std::string& candDir, const std::string& jsonPath);
+int cmdFsrOracle(const std::string& refDir, const std::string& candDir,
+    const std::string& jsonPath, bool structureOnly);
 
 }  // namespace Knodax::imgqa
 

@@ -154,6 +154,36 @@ export inline constexpr std::string_view kWaterState = "water";
 /// 与 `kHiZState` 同族：图拥有 pass 位置与 `upscale_out` 附件，节点体拥有实现。
 export inline constexpr std::string_view kUpscaleState = "upscale";
 
+/**
+ * 自家上采样实现（阶段 3 `upscale.fsr_own`）8 个图内 compute pass 的 state 名
+ * （= ComputeRegistry 条目名 = 图里 pass.state = 对应 `upscale_*.comp.slang` 的 stem）。
+ *
+ * 与黑盒 `kUpscaleState`（单节点实现）**分槽**：`upscale.fsr_own` 是图内多 pass 实现
+ * （ownedPasses），8 条各自登记、不并成一条 state（「图里有 pass 而表里无条目 = 执行器
+ * 构造期 throw 点名 state」这条核对按名查，并名就绕过了它；先例 = bloom 四枚 / à-trous
+ * 三条）。顺序 = vendor 调度序（prepare_inputs → luma_pyramid → shading_change_pyramid →
+ * shading_change → prepare_reactivity → luma_instability → accumulate_sharpen → rcas）。
+ */
+export inline constexpr std::string_view kUpscalePrepareInputsState = "upscale_prepare_inputs";
+/** @see kUpscalePrepareInputsState（阶段 3 自家 pass 2/8：luma 金字塔） */
+export inline constexpr std::string_view kUpscaleLumaPyramidState = "upscale_luma_pyramid";
+/** @see kUpscalePrepareInputsState（阶段 3 自家 pass 3/8：明暗变化金字塔） */
+export inline constexpr std::string_view kUpscaleShadingChangePyramidState
+	= "upscale_shading_change_pyramid";
+/** @see kUpscalePrepareInputsState（阶段 3 自家 pass 4/8：明暗变化聚合） */
+export inline constexpr std::string_view kUpscaleShadingChangeState = "upscale_shading_change";
+/** @see kUpscalePrepareInputsState（阶段 3 自家 pass 5/8：反应性/遮挡/新锁） */
+export inline constexpr std::string_view kUpscalePrepareReactivityState
+	= "upscale_prepare_reactivity";
+/** @see kUpscalePrepareInputsState（阶段 3 自家 pass 6/8：亮度不稳定判据） */
+export inline constexpr std::string_view kUpscaleLumaInstabilityState
+	= "upscale_luma_instability";
+/** @see kUpscalePrepareInputsState（阶段 3 自家 pass 7/8：时域累积 + 锐化时域项） */
+export inline constexpr std::string_view kUpscaleAccumulateSharpenState
+	= "upscale_accumulate_sharpen";
+/** @see kUpscalePrepareInputsState（阶段 3 自家 pass 8/8：RCAS 锐化） */
+export inline constexpr std::string_view kUpscaleRcasState = "upscale_rcas";
+
 /// 标准透射颜色副本 pass 的 compute state 名（P2b，= ComputeRegistry 条目名 = 图里
 /// pass.state = 契约常量 `kTransmissionCopyPassName` 同一字符串）。消费者 =
 /// planMaterialTransmission / TransmissionCopyPass 注册点。
@@ -520,7 +550,10 @@ export constexpr bool isGraphicsPassState(std::string_view name) {
 // `di_tile_cull` = 光栅直接光 Tiled 光源剔除 compute pass（docs/raster_di_plan.md 阶段 1
 // 批 1B-1），只在 `di.raster` 生效时在图里；登记理由同上（图里有 pass 而表里无条目 =
 // 执行器构造期 throw 点名 state）。
-export inline constexpr std::array<std::string_view, 34> kComputePassStates{{
+// 阶段 3 小步 C 加 `upscale_*` 八条 = 自家上采样（`upscale.fsr_own`）的 8 个图内 pass。
+// 与黑盒 `upscale` 分名并存（两实现互斥，各自单测；不并成一条名 = 上面按名核对的同一理由）；
+// 8 条逐条登记（bloom 四枚 / à-trous 三条同一条判据）。
+export inline constexpr std::array<std::string_view, 42> kComputePassStates{{
 	"rtgi_atrous0", "rtgi_atrous1", "rtgi_atrous2", "rtgi_upsample",
 	"restir_init", "restir_temporal", "restir_spatial", "restir_resolve",
 	"rtgi_denoise_pack", "rtgi_denoise_temporal", "rtgi_denoise_unpack",
@@ -529,7 +562,10 @@ export inline constexpr std::array<std::string_view, 34> kComputePassStates{{
 	"material_debug",
 	"bloom_prefilter", "bloom_blur_h", "bloom_blur_v", "bloom_apply", "evssm_moments",
 	"izb_create", "point_evssm_moments", "vfx_sim", "hi_z", "gtao_trace", "ssgi_trace",
-	"di_tile_cull", "ssgi_temporal", "ssgi_spatial", "upscale"}};
+	"di_tile_cull", "ssgi_temporal", "ssgi_spatial", "upscale",
+	"upscale_prepare_inputs", "upscale_luma_pyramid", "upscale_shading_change_pyramid",
+	"upscale_shading_change", "upscale_prepare_reactivity", "upscale_luma_instability",
+	"upscale_accumulate_sharpen", "upscale_rcas"}};
 
 /**
  * compute pass 的 state 合法性判据（scope = compute 档成员；与 mesh/fullscreen 两档**分表**，
@@ -602,6 +638,16 @@ static_assert(isComputePassState(kHiZState),
 	"kHiZState 必须在 kComputePassStates 里（compute 档 state = ComputeRegistry 条目名）");
 static_assert(isComputePassState(kUpscaleState),
 	"kUpscaleState 必须在 kComputePassStates 里（compute 档 state = ComputeRegistry 条目名）");
+static_assert(isComputePassState(kUpscalePrepareInputsState)
+		&& isComputePassState(kUpscaleLumaPyramidState)
+		&& isComputePassState(kUpscaleShadingChangePyramidState)
+		&& isComputePassState(kUpscaleShadingChangeState)
+		&& isComputePassState(kUpscalePrepareReactivityState)
+		&& isComputePassState(kUpscaleLumaInstabilityState)
+		&& isComputePassState(kUpscaleAccumulateSharpenState)
+		&& isComputePassState(kUpscaleRcasState),
+	"阶段 3 自家上采样 8 条 state 必须在 kComputePassStates 里（compute 档 state = "
+	"ComputeRegistry 条目名；条目名与 upscale_*.comp.slang stem 同源）");
 static_assert(isKnownStateName(kVfxDrawState) && isGraphicsPassState(kVfxDrawState),
 	"kVfxDrawState 必须是 kAllPassStates 里的 graphicsPass 档状态名（动态状态仍走 StateKit）");
 

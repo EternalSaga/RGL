@@ -245,7 +245,8 @@ int dispatchFlagCmd(const std::string& cmd, const Args& P)
          } },
         // 阶段 2 逐 pass oracle 按档对拍：不启引擎，吃两份 dump 目录（manifest + raw 容器）。
         { "fsr-oracle", +[](const Args& a) {
-             return cmdFsrOracle(a.get("--ref"), a.get("--cand"), a.get("--json"));
+             return cmdFsrOracle(a.get("--ref"), a.get("--cand"), a.get("--json"),
+                 a.has("--structure-only"));
          } },
         { "rtgi-hits", +[](const Args& a) {
              return cmdRtgiHits(configDirOrRoot(a.get("--config")));

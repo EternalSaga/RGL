@@ -44,8 +44,10 @@ struct UsageInfo {
  * usage → {layout, stage, access} 推导表（接口注释速览的权威实现，单一真相源）：
  * colorWrite→CAO/ColorAttachmentOutput/读+写；depthWrite→DSAO/读+写/Early+LateFragmentTests；
  * sampleRead→SRO/ShaderRead/AllGraphics|ComputeShader；transferRead→TsrcO/TransferRead/Transfer；
- * transferWrite→TdstO/TransferWrite/Transfer；storageImageRead→General/ShaderRead/Compute；
- * storageImageWrite→General/ShaderWrite/Compute。
+ * transferWrite→TdstO/TransferWrite/Transfer；
+ * storageImageRead→General/ShaderRead/AllGraphics|ComputeShader；
+ * storageImageWrite→General/ShaderWrite/AllGraphics|ComputeShader；
+ * storageImageReadWrite→General/ShaderRead|ShaderWrite/AllGraphics|ComputeShader。
  *
  * 🔴 **colorWrite 的 access 是读+写**（P2b 实测补的，与 depthWrite 同形）：一个颜色附件
  *   在一个 pass 里既可能被 load（读，`LOAD_OP_LOAD`）又可能被 store/clear（写）。只给
@@ -109,18 +111,25 @@ export UsageInfo usageInfo(RgUsage u) {
 			return {std::nullopt, Stage::eAllGraphics, Acc::eShaderRead};
 		case RgUsage::storageWrite:
 			return {std::nullopt, Stage::eAllGraphics, Acc::eShaderWrite};
-		// storageImage 两档（compute pass 档第一刀）：**有布局**（eGeneral = storage 读写 image
-		// 的唯一合法布局），与上面两档相反——它们作用在 image 上，而 image 侧的布局转换
-		// **本来就是图发的**（plan-only 红线只管 buffer/图外侧，docs/rtgi_plan.md
-		// §3.5）。pass-kind 校验放行 compute 与 graphics 两档（节点体自绑描述符），故
-		// stage 必须同时覆盖两阶段：只给 ComputeShader 时 graphics 消费者声明的 storageImage*
-		// barrier 会漏掉图形阶段（同 buffer storage 两档给 AllGraphics 的理由）。
+		// storageImage 三档（compute pass 档第一刀 + 阶段 3 小步 B parity）：**有布局**
+		// （eGeneral = storage 读写 image 的唯一合法布局），与上面两档相反——它们作用在 image 上，
+		// 而 image 侧的布局转换**本来就是图发的**（plan-only 红线只管 buffer/图外侧，
+		// docs/compute_调研.md §6 定案）。pass-kind 校验放行 compute 与 graphics 两档（节点体自绑
+		// 描述符），故 stage 必须同时覆盖两阶段：只给 ComputeShader 时 graphics 消费者声明的
+		// storageImage* barrier 会漏掉图形阶段（同 buffer storage 两档给 AllGraphics 的理由）。
 		case RgUsage::storageImageRead:
 			return {vk::ImageLayout::eGeneral,
 				Stage::eAllGraphics | Stage::eComputeShader, Acc::eShaderRead};
 		case RgUsage::storageImageWrite:
 			return {vk::ImageLayout::eGeneral,
 				Stage::eAllGraphics | Stage::eComputeShader, Acc::eShaderWrite};
+		// storageImageReadWrite（阶段 3 小步 B parity）：一次引用同时读+写（eGeneral），
+		// access 必是 ShaderRead|ShaderWrite 的并集——barrier 同时给它当 src（上次读写的
+		// 依赖）与 dst（本次读写的等待），少任一半 = 读后写或写后读静默缺同步。
+		case RgUsage::storageImageReadWrite:
+			return {vk::ImageLayout::eGeneral,
+				Stage::eAllGraphics | Stage::eComputeShader,
+				Acc::eShaderRead | Acc::eShaderWrite};
 		// AS 两档（§P3a1）：**layout 留 nullopt**（加速结构不在任何 image 布局状态机里）⟹
 		// planBarrier / planBeginRenderingEntry 拿到它们直接早退，与 buffer 两档同一条
 		// plan-only 结构性护栏。stage/access 与 `offgraph_sync` 的同名原子逐位同源
@@ -146,7 +155,7 @@ export UsageInfo usageInfo(RgUsage u) {
 // 附件）、`finishPresent` 把"写过 swapchain"判成没写。与四个 kind 谓词同一条理由（见下方
 // 注释块）：把失效方向从"静默走错"换成"编译不过"。
 
-/** 写角色判定（colorWrite/depthWrite/transferWrite/storageWrite/storageImageWrite）。 */
+/** 写角色判定（colorWrite/depthWrite/transferWrite/storageWrite/storageImageWrite/storageImageReadWrite）。 */
 export bool isWriteUsage(RgUsage u) {
 	switch (u) {
 		case RgUsage::colorWrite: return true;
@@ -156,6 +165,10 @@ export bool isWriteUsage(RgUsage u) {
 		// storageImageWrite **计为写**：游标推进（读前置/store 完整性）对 compute 写的 image
 		// 同样生效——compute 写 → 图形 pass sampleRead 读是 rtgi 链的第一条消费边。
 		case RgUsage::storageImageWrite: return true;
+		// storageImageReadWrite **计为写**（同时也是读，见 isReadUsage）：游标推进/store 完整性
+		// 与写后读 barrier 都按写角色生效——不推进 everWritten 会让后续读前置看不见这档，
+		// 不触发 barrier 会让同 layout 的两个 readwrite pass 之间漏写后写同步。
+		case RgUsage::storageImageReadWrite: return true;
 		// AS 构建写算写；asRead 是读（见下一条）。asBuildWrite 在本刀只出现在图外工作项
 		// 声明里，pass 引用会在 validateUsageKindMatch 被拒——这里仍要回答它的角色，
 		// 因为那是"usage 的语义"而不是"它被允许出现在哪"。
@@ -170,13 +183,17 @@ export bool isWriteUsage(RgUsage u) {
 	}
 	return false;  // 不可达（穷尽），消 -Wreturn-type
 }
-/** 读角色判定（sampleRead/transferRead/storageRead/storageImageRead）。 */
+/** 读角色判定（sampleRead/transferRead/storageRead/storageImageRead/storageImageReadWrite）。 */
 export bool isReadUsage(RgUsage u) {
 	switch (u) {
 		case RgUsage::sampleRead: return true;
 		case RgUsage::transferRead: return true;
 		case RgUsage::storageRead: return true;
 		case RgUsage::storageImageRead: return true;
+		// storageImageReadWrite **计为读**：读前置校验对首次使用（非 history / 非 resident）
+		// 保留保守拒绝（声明同时读+写但仍要求本帧有先前写入或历史），且 planBarrier 的
+		// sameLayoutRead 必须把它排除在"纯读→纯读"之外（见 :impl 的 planBarrier）。
+		case RgUsage::storageImageReadWrite: return true;
 		case RgUsage::asRead: return true;
 		case RgUsage::colorWrite: return false;
 		case RgUsage::depthWrite: return false;

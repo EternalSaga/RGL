@@ -360,6 +360,9 @@ std::expected<RgAttachmentSlot, Error> validatePassRef(const RgPassDesc& pass,
 	// 读前置：本帧尚无写入的 attachment 不可读。**跨帧历史附件豁免**——"本帧未写先读"
 	// 正是 history 的语义（读的是上一帧留下的内容；论证与红线见
 	// RgAttachmentDesc::history 注释与 git:docs/archive/taa_plan.md §2 gap ①）。
+	// storageImageReadWrite 同时是读（isReadUsage=true）⟹ **保留这条保守语义**：首次使用
+	// 若附件既非 history 也非 resident，仍按"读 before write"拒（它在一次引用里确实会读旧值；
+	// 合法用法落在 history 附件或本帧已写过的附件上）。
 	// **resident 附件同样豁免**（P3a2c1 起通用字段，不再是 AS 的 kind 特判）：它的生产在图外
 	// （AS = RtAssembly 的 build/refit，由 offgraph 工作项的 asBuildWrite 声明；buffer =
 	// 归属模块分配并每帧 copy 写入），图内没有也不该有写者能推进 everWritten；不豁免则
@@ -396,8 +399,12 @@ void planBarrier(const RgPassAttachment& a, RgAttachmentSlot slot,
 	// 必须同时有一个 image 附件产生 barrier，否则"零 barrier"会因为图本身非法而恒真）。
 	if (!target.layout)
 		return;
-	const bool sameLayoutRead = state.lastUse && isReadUsage(*state.lastUse)
-		&& isReadUsage(a.usage) && usageInfo(*state.lastUse).layout == target.layout;
+	// 🔴 sameLayoutRead 只准跳过**纯读→纯读**（双方都 !isWriteUsage）：storageImageReadWrite
+	// 的 isReadUsage 也真，若只判 isReadUsage，两个连续 readwrite pass（都 eGeneral）会因
+	// 布局相同被误跳过 —— 写后写/读后写 hazard 漏同步。判据 = 任一侧是写角色就必须发 barrier。
+	const bool sameLayoutRead = state.lastUse && !isWriteUsage(*state.lastUse)
+		&& !isWriteUsage(a.usage) && isReadUsage(*state.lastUse) && isReadUsage(a.usage)
+		&& usageInfo(*state.lastUse).layout == target.layout;
 	if (!sameLayoutRead) {
 		RgBarrierPlan barrier{};
 		barrier.attachment = slot;
@@ -457,8 +464,10 @@ void planBeginRenderingEntry(const RgPassDesc& pass, const RgPassAttachment& a,
 			plan.colors.push_back(ap);
 		else if (a.usage == RgUsage::transferWrite)
 			plan.blitTarget = slot;  // transferWrite（blit pass）
-		// storageImageWrite（compute pass 的输出）：**不进任何 beginRendering 条目**——compute
-		// 不调 beginRendering，图对它的产物只有上面 push 进 plan.barriers 的那条 →eGeneral 转换。
+		// storageImageWrite / storageImageReadWrite（compute / graphics 节点体的 storage 输出）：
+		// **不进任何 beginRendering 条目**——它们的描述符绑定归节点体自己（readwrite 还按相位
+		// 选 srv/uav，图不引入 parity），图对它们的产物只有上面 push 进 plan.barriers 的那条
+		// →eGeneral 转换。
 		// 🔴 这里曾经是一条 `else plan.blitTarget = slot;` 兜底：加图像 storageWrite 之前它恰好
 		// 只对 transferWrite 成立，加进来之后 compute 的输出会被**误记成 blit 目标**（执行器
 		// blit 分支解引用 blitSource 时对着一个不是 transfer 端的附件发 vkCmdBlitImage）。

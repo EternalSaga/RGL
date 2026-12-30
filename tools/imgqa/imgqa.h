@@ -1831,7 +1831,7 @@ int cmdRawdiff(const std::string& a1, const std::string& a2, const std::string& 
 /// **不启引擎**、吃两份 dump 目录（manifest.json + raw_*.bin）。实现 = `oracle_diff.cpp`
 /// （仪器层）+ `oracle_diff_metric.cpp`（纯判据层）。前置不满足抛 rc=3，判据 FAIL rc=1。
 int cmdFsrOracle(const std::string& refDir, const std::string& candDir,
-    const std::string& jsonPath);
+    const std::string& jsonPath, bool structureOnly = false);
 
 /// `ao-gt`（逐像素 SSAO AO vs GT 天空可见度，report-only）：零 flag，配置/输出/阈值都是
 /// 量具的组成部分。实现 = `ao_gt.cpp`（仪器层）+ `ao_gt_metric.cpp`（纯判据层）。

@@ -932,6 +932,120 @@
       ]
     },
     {
+      "shader": "upscale_accumulate_sharpen.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_inputExposure", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_dilatedReactiveMasks", "access": "read"},
+        {"binding": 2, "param": "g_dilatedMotionVectors", "access": "read"},
+        {"binding": 3, "param": "g_internalUpscaledSrv", "access": "read"},
+        {"binding": 4, "param": "g_farthestDepthMip1", "access": "read"},
+        {"binding": 5, "param": "g_lumaInstability", "access": "read"},
+        {"binding": 6, "param": "g_inputColor", "access": "read"},
+        {"binding": 7, "param": "g_internalUpscaledUav", "access": "readWrite"},
+        {"binding": 8, "param": "g_newLocks", "access": "readWrite"}
+      ]
+    },
+    {
+      "shader": "upscale_luma_instability.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_inputExposure", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_dilatedReactiveMasks", "access": "read"},
+        {"binding": 2, "param": "g_dilatedMotionVectors", "access": "read"},
+        {"binding": 3, "param": "g_lumaHistorySrv", "access": "read"},
+        {"binding": 4, "param": "g_currentLuma", "access": "read"},
+        {"binding": 5, "param": "g_lumaHistoryUav", "access": "readWrite"},
+        {"binding": 6, "param": "g_lumaInstability", "access": "readWrite"}
+      ]
+    },
+    {
+      "shader": "upscale_luma_pyramid.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_currentLuma", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_farthestDepth", "access": "read"},
+        {"binding": 2, "param": "g_spdAtomicCount", "access": "readWrite"},
+        {"binding": 3, "param": "g_frameInfo", "access": "readWrite"},
+        {"binding": 4, "param": "g_spdMip5", "access": "readWrite"},
+        {"binding": 5, "param": "g_farthestDepthMip1", "access": "readWrite"}
+      ]
+    },
+    {
+      "shader": "upscale_prepare_inputs.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_inputMotionVectors", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_inputDepth", "access": "read"},
+        {"binding": 2, "param": "g_inputColor", "access": "read"},
+        {"binding": 3, "param": "g_dilatedMotionVectors", "access": "readWrite"},
+        {"binding": 4, "param": "g_dilatedDepth", "access": "readWrite"},
+        {"binding": 5, "param": "g_reconstructedPrevNearestDepth", "access": "readWrite"},
+        {"binding": 6, "param": "g_farthestDepth", "access": "readWrite"},
+        {"binding": 7, "param": "g_currentLumaUav", "access": "readWrite"}
+      ]
+    },
+    {
+      "shader": "upscale_prepare_reactivity.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_reconstructedPrevNearestDepth", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_dilatedMotionVectors", "access": "read"},
+        {"binding": 2, "param": "g_dilatedDepth", "access": "read"},
+        {"binding": 3, "param": "g_inputReactiveMask", "access": "read"},
+        {"binding": 4, "param": "g_inputTransparencyAndCompositionMask", "access": "read"},
+        {"binding": 5, "param": "g_accumulationSrv", "access": "read"},
+        {"binding": 6, "param": "g_shadingChange", "access": "read"},
+        {"binding": 7, "param": "g_currentLuma", "access": "read"},
+        {"binding": 8, "param": "g_inputExposure", "access": "read"},
+        {"binding": 9, "param": "g_dilatedReactiveMasks", "access": "readWrite"},
+        {"binding": 10, "param": "g_newLocks", "access": "readWrite"},
+        {"binding": 11, "param": "g_accumulationUav", "access": "readWrite"}
+      ]
+    },
+    {
+      "shader": "upscale_rcas.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_inputExposure", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_rcasInput", "access": "read"},
+        {"binding": 2, "param": "g_upscaledOutput", "access": "readWrite"}
+      ]
+    },
+    {
+      "shader": "upscale_shading_change.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_spdMips", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_shadingChange", "access": "readWrite"}
+      ]
+    },
+    {
+      "shader": "upscale_shading_change_pyramid.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_currentLuma", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_previousLuma", "access": "read"},
+        {"binding": 2, "param": "g_dilatedMotionVectors", "access": "read"},
+        {"binding": 3, "param": "g_inputExposure", "access": "read"},
+        {"binding": 4, "param": "g_spdAtomicCount", "access": "readWrite"},
+        {"binding": 5, "param": "g_spdMip0", "access": "readWrite"},
+        {"binding": 6, "param": "g_spdMip1", "access": "readWrite"},
+        {"binding": 7, "param": "g_spdMip2", "access": "readWrite"},
+        {"binding": 8, "param": "g_spdMip3", "access": "readWrite"},
+        {"binding": 9, "param": "g_spdMip4", "access": "readWrite"},
+        {"binding": 10, "param": "g_spdMip5", "access": "readWrite"}
+      ]
+    },
+    {
       "shader": "vfx_simulate.comp.slang",
       "entry": "main",
       "params": [

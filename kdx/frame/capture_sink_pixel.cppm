@@ -178,6 +178,28 @@ void convRg16Snorm(const uint8_t* src, uint8_t* out, size_t px) {
 	}
 }
 
+/** R16_SFLOAT（阶段 3 自家上采样单通道数据）→ RGBA8：half→float 后 raw8 灰度展开。 */
+void convR16Sfloat(const uint8_t* src, uint8_t* out, size_t px) {
+	for (size_t i = 0; i < px; ++i) {
+		const uint8_t v = raw8(
+			halfToFloat(static_cast<uint16_t>(src[i * 2] | (src[i * 2 + 1] << 8))));
+		out[i * 4 + 0] = v;
+		out[i * 4 + 1] = v;
+		out[i * 4 + 2] = v;
+	}
+}
+
+/** R16_SNORM（阶段 3 自家上采样 LUT 单通道）→ RGBA8：有符号归一化中点 0.5 展开。 */
+void convR16Snorm(const uint8_t* src, uint8_t* out, size_t px) {
+	for (size_t i = 0; i < px; ++i) {
+		const auto x = static_cast<int16_t>(src[i * 2] | (src[i * 2 + 1] << 8));
+		const uint8_t v = raw8(static_cast<float>(x) / 32767.0f * 0.5f + 0.5f);
+		out[i * 4 + 0] = v;
+		out[i * 4 + 1] = v;
+		out[i * 4 + 2] = v;
+	}
+}
+
 /** R32G32B32A32_SFLOAT（GB position）→ RGBA8：世界坐标 clamp 显示。 */
 void convRgba32Sfloat(const uint8_t* src, uint8_t* out, size_t px) {
 	for (size_t i = 0; i < px; ++i) {
@@ -300,6 +322,12 @@ std::vector<uint8_t> toRgba8(const Renderer::FrameCapture& cap, bool gbufRaw) {
 			return out;
 		case vk::Format::eR16G16Snorm:  // GB normal：oct 编码 (x,y)∈[-1,1] → 中点 0.5 展开
 			convRg16Snorm(src, out.data(), px);
+			return out;
+		case vk::Format::eR16Sfloat:  // 阶段 3 自家上采样单通道数据
+			convR16Sfloat(src, out.data(), px);
+			return out;
+		case vk::Format::eR16Snorm:  // 阶段 3 自家上采样 LUT 数据
+			convR16Snorm(src, out.data(), px);
 			return out;
 		case vk::Format::eR32G32B32A32Sfloat:  // GB position：世界坐标 clamp 显示
 			convRgba32Sfloat(src, out.data(), px);

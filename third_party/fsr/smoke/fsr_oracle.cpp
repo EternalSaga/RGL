@@ -5,7 +5,7 @@
 // `ffx_fsr3upscaler_vk` 无钩子代码/符号）；产出 = 同一份 raw（KDXRAW01 容器）+ manifest
 // （档位标签 / 资源/pass/动作/常量/设备与 permutation）。比较工具 = `imgqa fsr-oracle`。
 //
-// 三套场景（docs/FSR纳入自身_plan.md §4.2）：
+// 四套场景（docs/FSR纳入自身_plan.md §4.2）：
 //   1) contract_probe  —— 契约探针常量输入（常量 MV/depth/jitter，逐位档）
 //   2) spatial_static  —— 纯空间固定场景（temporal=false、每帧 reset=true、静态机位）
 //   3) spatial_moving  —— 纯空间固定场景（同上，运动机位 = 确定性非零 MV 场）
@@ -16,6 +16,10 @@
 //
 // manifest / raw 落 `--out`（默认 `build/fsr_oracle`）：`<out>/<deviceDir>/<scenario>/run{1,2}/`；
 // 设备排列表 = `<out>/devices.json` 与每设备 `permutation.json`。不进 `just build`（EXCLUDE_FROM_ALL）。
+//
+// caps 快照在 `ffxFsr3UpscalerContextCreate` 之后 probe（此前 scratch 未枚举扩展表，会回落默认）。
+// `--caps auto|fp32-nonlut|fp32-lut` 是 dev-only 能力覆盖（仅 oracle 变体有该符号），
+// 用于在同一 GPU 上采 vendor fp32 非 LUT 参考表；manifest 记录 `capsOverride` + 真实排列结果。
 #include <FidelityFX/host/backends/vk/ffx_vk.h>
 #include <FidelityFX/host/ffx_fsr3upscaler.h>
 #include <FidelityFX/host/ffx_rgl_oracle.h>
@@ -1215,10 +1219,14 @@ std::vector<ResourceRec> extraSharedResources(const DeviceResources& r)
 }
 
 /// 单次运行：新建 context（resourceFrameIndex 相位与内部初值一致）；帧帧推进；落盘。
+///
+/// caps 快照**必须**在 `ffxFsr3UpscalerContextCreate` 之后 probe：vendor 的
+/// `BackendContext_VK` 在 `CreateBackendContextVK` 里才枚举设备扩展表；在此之前
+/// `numDeviceExtensions == 0` ⟹ `GetDeviceCapabilitiesVK` 回落默认（阶段 2 元数据 bug）。
 template <class Policy>
 bool runOnce(VkCtx& c, FfxInterface& backend, const std::string& outDir,
-    const fsroracle::DeviceFacts& dev, const PermutationFacts& perm,
-    const ScenarioCfg& scn, const std::string& policyName,
+    const fsroracle::DeviceFacts& dev, const std::string& capsMode,
+    DeviceCapsSnapshot* capsOut, const ScenarioCfg& scn, const std::string& policyName,
     DeviceResources& r, uint32_t renderW, uint32_t renderH, uint32_t upscaleW, uint32_t upscaleH,
     const std::vector<uint8_t>& colorBytes, const std::vector<uint8_t>& depthBytes,
     const std::vector<uint8_t>& motionBytes,
@@ -1231,7 +1239,7 @@ bool runOnce(VkCtx& c, FfxInterface& backend, const std::string& outDir,
     collector.backend = &backend;
     collector.vk = &c;
     collector.manifest.device = dev;
-    collector.manifest.permutation = perm;
+    collector.manifest.capsOverride = capsMode;
     collector.manifest.scenario = scn.name;
     collector.manifest.policy = policyName;
     collector.manifest.tier = fsroracle::tierName(Policy::tier());
@@ -1252,6 +1260,12 @@ bool runOnce(VkCtx& c, FfxInterface& backend, const std::string& outDir,
     cd.backendInterface = backend;
     auto ctx = std::make_unique<FfxFsr3UpscalerContext>();
     check(ffxFsr3UpscalerContextCreate(ctx.get(), &cd), "ffxFsr3UpscalerContextCreate");
+
+    // 真实 caps 快照：context 创建后 backend scratch 已由 CreateBackendContextVK 填充
+    // （设备扩展表枚举完成），与 vendor createPipelineStates 做出的排列选择同源。
+    const DeviceCapsSnapshot capsSnap = probeCaps(backend, ctxFlags);
+    collector.manifest.permutation = capsSnap.perm;
+    if (capsOut) *capsOut = capsSnap;
 
     // 共享资源描述是唯一源码（我们建图的格式/尺寸与它逐项对账）。
     FfxFsr3UpscalerSharedResourceDescriptions shared{};
@@ -1325,6 +1339,22 @@ bool runOnce(VkCtx& c, FfxInterface& backend, const std::string& outDir,
         si.pCommandBuffers = &cb;
         check(vkQueueSubmit(c.queue, 1, &si, nullptr), "frame vkQueueSubmit");
         check(vkQueueWaitIdle(c.queue), "frame vkQueueWaitIdle");
+    }
+
+    // 元数据自检：`useLut` 必须与 vendor 真正选的 accumulate_sharpen 绑定表一致
+    // （LUT 排列多一枚 LANCZOS_LUT SRV；阶段 2 的错记正是这个脱节没被发现）。
+    {
+        bool sawAccumulateSharpen = false;
+        bool accBindsLut = false;
+        for (const auto& p : collector.manifest.passes) {
+            if (p.label != "accumulate_sharpen") continue;
+            sawAccumulateSharpen = true;
+            for (const auto& b : p.srv)
+                if (b.resourceId == FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_LANCZOS_LUT)
+                    accBindsLut = true;
+        }
+        if (sawAccumulateSharpen && accBindsLut != capsSnap.perm.useLut)
+            die("permutation 元数据与 accumulate_sharpen 绑定不一致（useLut 与 LANCZOS_LUT 脱节）");
     }
 
     collector.recordFinalImage(c, r.output, "shared.upscaling_output");
@@ -1428,6 +1458,7 @@ int main(int argc, char** argv)
     std::string devSel = "all";
     std::string scnSel = "all";
     std::string policySel = "a1";
+    std::string capsSel = "auto";
     uint32_t renderW = 320;
     uint32_t renderH = 180;
     for (int i = 1; i < argc; ++i) {
@@ -1440,6 +1471,7 @@ int main(int argc, char** argv)
         else if (a == "--device") devSel = next();
         else if (a == "--scenario") scnSel = next();
         else if (a == "--policy") policySel = next();
+        else if (a == "--caps") capsSel = next();
         else if (a == "--render") {
             const std::string v = next();
             const auto x = v.find('x');
@@ -1448,7 +1480,8 @@ int main(int argc, char** argv)
             renderH = (uint32_t)std::atoi(v.substr(x + 1).c_str());
         } else if (a == "--help" || a == "-h") {
             std::printf("fsr_oracle [--out DIR] [--device all|IDX|SUBSTR] [--scenario all|NAME]\n"
-                        "           [--policy a0|a1|b] [--render WxH]\n");
+                        "           [--policy a0|a1|b] [--caps auto|fp32-nonlut|fp32-lut]\n"
+                        "           [--render WxH]\n");
             return 0;
         } else {
             die(("未知参数: " + a).c_str());
@@ -1456,10 +1489,15 @@ int main(int argc, char** argv)
     }
     if (policySel != "a0" && policySel != "a1" && policySel != "b")
         die("--policy 只认 a0|a1|b");
+    // dev-only 能力覆盖（只在 oracle 变体里存在）：在任意设备上强制 vendor 选指定排列。
+    if (capsSel == "auto") ffxRglOracleSetCapabilityOverride(0u, 0u, -1);
+    else if (capsSel == "fp32-nonlut") ffxRglOracleSetCapabilityOverride(16u, 32u, 0);
+    else if (capsSel == "fp32-lut") ffxRglOracleSetCapabilityOverride(32u, 64u, 0);
+    else die("--caps 只认 auto|fp32-nonlut|fp32-lut");
     const uint32_t upscaleW = renderW * 2;
     const uint32_t upscaleH = renderH * 2;
-    log("render=%ux%u upscale=%ux%u policy=%s out=%s", renderW, renderH, upscaleW, upscaleH,
-        policySel.c_str(), outRoot.c_str());
+    log("render=%ux%u upscale=%ux%u policy=%s caps=%s out=%s", renderW, renderH, upscaleW,
+        upscaleH, policySel.c_str(), capsSel.c_str(), outRoot.c_str());
 
     VkCtx c{};
     // instance（+ validation layer）
@@ -1612,9 +1650,8 @@ int main(int argc, char** argv)
         FfxInterface backend{};
         check(ffxGetInterfaceVK(&backend, fdev, scratch, scratchSize, FFX_FSR3UPSCALER_CONTEXT_COUNT),
             "ffxGetInterfaceVK");
-        const uint32_t ctxFlags = FFX_FSR3UPSCALER_ENABLE_HIGH_DYNAMIC_RANGE
-            | FFX_FSR3UPSCALER_ENABLE_DEBUG_CHECKING;
-        const DeviceCapsSnapshot capsSnap = probeCaps(backend, ctxFlags);
+        // caps 快照在 runOnce 里 context 创建之后才 probe（见 runOnce 注释）。
+        DeviceCapsSnapshot capsSnap{};
         fsroracle::DeviceFacts devFacts;
         devFacts.name = props.deviceName;
         devFacts.vendorId = props.vendorID;
@@ -1623,11 +1660,6 @@ int main(int argc, char** argv)
         devFacts.apiVersion = props.apiVersion;
         devFacts.driverVersion = props.driverVersion;
         devFacts.vendorIndex = di;
-        log("device[%u] %s vendor=0x%04x device=0x%04x api=%u.%u.%u perm: useLut=%d fp16=%d wave=%u/%u",
-            di, devFacts.name.c_str(), devFacts.vendorId, devFacts.deviceId,
-            VK_VERSION_MAJOR(props.apiVersion), VK_VERSION_MINOR(props.apiVersion),
-            VK_VERSION_PATCH(props.apiVersion), (int)capsSnap.perm.useLut,
-            (int)capsSnap.perm.fp16, capsSnap.perm.waveLaneMin, capsSnap.perm.waveLaneMax);
 
         DeviceResources r;
         const VkImageUsageFlags su = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
@@ -1660,25 +1692,25 @@ int main(int argc, char** argv)
             bool ok1 = false, ok2 = false;
             if (policySel == "a0") {
                 ok1 = runOnce<fsroracle::ExactStructuralOracle>(c, backend, scnRoot + "/run1",
-                    devFacts, capsSnap.perm, scn, "a0", r, renderW, renderH, upscaleW, upscaleH,
-                    colorBytes, depthBytes, motionBytes, inputs);
+                    devFacts, capsSel, &capsSnap, scn, "a0", r, renderW, renderH, upscaleW,
+                    upscaleH, colorBytes, depthBytes, motionBytes, inputs);
                 ok2 = runOnce<fsroracle::ExactStructuralOracle>(c, backend, scnRoot + "/run2",
-                    devFacts, capsSnap.perm, scn, "a0", r, renderW, renderH, upscaleW, upscaleH,
-                    colorBytes, depthBytes, motionBytes, inputs);
+                    devFacts, capsSel, &capsSnap, scn, "a0", r, renderW, renderH, upscaleW,
+                    upscaleH, colorBytes, depthBytes, motionBytes, inputs);
             } else if (policySel == "b") {
-                ok1 = runOnce<fsroracle::TolerantOracle>(c, backend, scnRoot + "/run1", devFacts,
-                    capsSnap.perm, scn, "b", r, renderW, renderH, upscaleW, upscaleH, colorBytes,
-                    depthBytes, motionBytes, inputs);
-                ok2 = runOnce<fsroracle::TolerantOracle>(c, backend, scnRoot + "/run2", devFacts,
-                    capsSnap.perm, scn, "b", r, renderW, renderH, upscaleW, upscaleH, colorBytes,
-                    depthBytes, motionBytes, inputs);
+                ok1 = runOnce<fsroracle::TolerantOracle>(c, backend, scnRoot + "/run1",
+                    devFacts, capsSel, &capsSnap, scn, "b", r, renderW, renderH, upscaleW,
+                    upscaleH, colorBytes, depthBytes, motionBytes, inputs);
+                ok2 = runOnce<fsroracle::TolerantOracle>(c, backend, scnRoot + "/run2",
+                    devFacts, capsSel, &capsSnap, scn, "b", r, renderW, renderH, upscaleW,
+                    upscaleH, colorBytes, depthBytes, motionBytes, inputs);
             } else {
-                ok1 = runOnce<fsroracle::ExactFloatOracle>(c, backend, scnRoot + "/run1", devFacts,
-                    capsSnap.perm, scn, "a1", r, renderW, renderH, upscaleW, upscaleH, colorBytes,
-                    depthBytes, motionBytes, inputs);
-                ok2 = runOnce<fsroracle::ExactFloatOracle>(c, backend, scnRoot + "/run2", devFacts,
-                    capsSnap.perm, scn, "a1", r, renderW, renderH, upscaleW, upscaleH, colorBytes,
-                    depthBytes, motionBytes, inputs);
+                ok1 = runOnce<fsroracle::ExactFloatOracle>(c, backend, scnRoot + "/run1",
+                    devFacts, capsSel, &capsSnap, scn, "a1", r, renderW, renderH, upscaleW,
+                    upscaleH, colorBytes, depthBytes, motionBytes, inputs);
+                ok2 = runOnce<fsroracle::ExactFloatOracle>(c, backend, scnRoot + "/run2",
+                    devFacts, capsSel, &capsSnap, scn, "a1", r, renderW, renderH, upscaleW,
+                    upscaleH, colorBytes, depthBytes, motionBytes, inputs);
             }
             if (!ok1 || !ok2) die("dump 写盘失败");
             std::vector<std::string> diffs;
@@ -1692,10 +1724,19 @@ int main(int argc, char** argv)
             scenarioRows.emplace_back(scn.name, policySel, scn.nonBitExact, same, notes);
         }
 
+        log("device[%u] %s vendor=0x%04x device=0x%04x api=%u.%u.%u caps=%s "
+            "perm: useLut=%d fp16=%d wave=%u/%u",
+            di, devFacts.name.c_str(), devFacts.vendorId, devFacts.deviceId,
+            VK_VERSION_MAJOR(props.apiVersion), VK_VERSION_MINOR(props.apiVersion),
+            VK_VERSION_PATCH(props.apiVersion), capsSel.c_str(),
+            (int)capsSnap.perm.useLut, (int)capsSnap.perm.fp16, capsSnap.perm.waveLaneMin,
+            capsSnap.perm.waveLaneMax);
+
         // 每设备 permutation.json（机器可读排列表）
         {
             std::ostringstream o;
             o << "{\n  \"device\": " << fsroracle::jsonStr(devFacts.name)
+              << ",\n  \"capsOverride\": " << fsroracle::jsonStr(capsSel)
               << ",\n  \"vendorId\": " << devFacts.vendorId
               << ",\n  \"deviceId\": " << devFacts.deviceId
               << ",\n  \"deviceType\": " << devFacts.deviceType
@@ -1723,7 +1764,8 @@ int main(int argc, char** argv)
                 die("写 permutation.json 失败");
         }
         devicesJson += std::string(deviceCountDone ? ",\n" : "") + "  {\"device\": "
-            + fsroracle::jsonStr(devFacts.name) + ", \"vendorId\": "
+            + fsroracle::jsonStr(devFacts.name) + ", \"capsOverride\": "
+            + fsroracle::jsonStr(capsSel) + ", \"vendorId\": "
             + std::to_string(devFacts.vendorId) + ", \"deviceId\": "
             + std::to_string(devFacts.deviceId)
             + ", \"path\": " + fsroracle::jsonStr(deviceRoot)

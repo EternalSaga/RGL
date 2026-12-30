@@ -1,0 +1,226 @@
+module;
+// 本模块无 GMF 头：Vulkan 类型经 kdxvk，STL 经 kdxstd（项目纪律唯一入口）。
+export module upscale_own:core;
+
+import kdxstd;
+import kdxvk;
+import upscale_types;         // UpscaleBinding / UpscalePass / UpscaleParitySlots
+import upscale_params;        // UpscaleContext / UpscaleFrame / UpscaleTunables
+import compute_registry;      // ComputePassBody（8 条节点体基类）
+import render_graph;          // kUpscaleOwnSpdMipLevels / RgPassPlan
+import frame_draw_list;       // FrameDrawList（setFrameContext 形参；不 import = 不同实体）
+import vk_device;             // DeviceContext
+import vk_resources;          // Resources
+import render_target_cache;   // RenderTargetCache
+
+// upscale_own 的内部共享面（接口分区；主接口不 re-export ⟹ 公开面零增长，形态照
+// `rtgi_realtime:detail`）。
+//
+// ## 为什么是一条缝（判据 = 职责边界，不是文件余量）
+//
+// 本模块拆三块：`UpscaleOwnRuntime` 的**数据契约**（本分区）· 构造/装配（`:setup`）·
+// 逐帧状态与录制（`:record`）。三块共享同一个 runtime 类型与附件槽表，必须有一个能被
+// 兄弟分区 import 的落点；匿名 namespace 跨不了分区。本分区只放结构体与声明，不写
+// GPU 调用，失效形态 = 字段/接口定义错（编译期直接红）。
+
+namespace Knodax {
+
+/**
+ * 一枚自家图属附件的运行时槽表（构造期 ensure 后取号；槽号跨 resize 复用）。
+ */
+struct UpscaleOwnAttachmentSlot {
+	std::string name;                         ///< 图附件名（= RT 缓存 key）
+	int32_t binding = 0;                      ///< UpscaleBinding 数值
+	vk::Format format = vk::Format::eUndefined;  ///< 实际图像格式（清值路径判据）
+	std::optional<uint32_t> sampled;          ///< SAMPLED_IMAGE 堆槽
+	std::optional<uint32_t> storage;          ///< STORAGE_IMAGE 堆槽（单 storage 档）
+	/// SPD_MIPS 的逐 mip STORAGE 槽（每 mip 一枚；其他附件留空）
+	std::array<std::optional<uint32_t>, kUpscaleOwnSpdMipLevels> spdMips;
+};
+
+/**
+ * 自家上采样运行时（8 条 pass 共享：状态机 / 常量 / 槽表 / shader object）。
+ *
+ * 状态机本体 = `upscale_params`；本类只负责把 `FrameDrawList` 标量喂进去、按 plan 的
+ * 附件名/槽表绑 shader、在 owning pass dispatch 前发清命令与自屏障。
+ */
+struct UpscaleOwnRuntime {
+	DeviceContext* device = nullptr;
+	Resources* resources = nullptr;
+	RenderTargetCache* rtCache = nullptr;
+	bool temporal = false;        ///< 时域累积开关（false = 每帧 reset 的纯空间）
+	bool colorBaseSpace = false;  ///< 色输入已在基空间（内容位移申报 0）
+	vk::Extent2D renderExtent{};
+	vk::Extent2D upscaleExtent{};
+
+	std::array<UpscaleOwnAttachmentSlot, 23> attachments{};  ///< 23 枚图属附件槽表
+	std::array<int16_t, 64> bindingToIndex{};                ///< UpscaleBinding 数值 → 槽表下标
+	uint32_t colorSlot = 0;       ///< 色输入 SAMPLED 槽（图事实链头）
+	uint32_t velocitySlot = 0;    ///< 速度场 SAMPLED 槽
+	uint32_t depthSlot = 0;       ///< 主深度 SAMPLED 槽
+	uint32_t defaultExposureSlot = 0;   ///< 1×1 缺省曝光 SAMPLED 槽（rg32_sfloat {0,0}）
+	uint32_t defaultReactivitySlot = 0; ///< 1×1 缺省反应性/透明度 SAMPLED 槽（r8_unorm 0）
+
+	/// [pass][parity]：ping-pong 绑定槽按奇偶各烘一套 shader object
+	std::array<std::array<std::optional<vk::raii::ShaderEXT>, 2>, kUpscalePassCount> shaders{};
+
+	UpscaleTunables tunables{};  ///< 可训练参数组（默认 = vendor 基线；每帧随常量块 snapshot）
+	UpscaleContext ctx{};        ///< 常量/相位状态机（upscale_params）
+	UpscaleFrame frame{};        ///< 当前帧常量/相位/组数快照
+	bool frameValid = false;     ///< frame 是否已有本帧快照
+	bool frameBuilt = false;     ///< 本帧是否已推进过状态机
+	uint32_t builtFrameId = 0;   ///< 已建帧的引擎帧号
+	bool frameFirstExecution = false;  ///< 本帧是否上下文首帧（firstExecutionClear 条件）
+	bool dispatchedOnce = false;       ///< 是否 dispatch 过（首帧 reset 判据）
+	std::optional<int64_t> lastDispatchNs;  ///< 上次 dispatch 单调时钟 ns（frameTimeDelta 口径）
+
+	/** 本帧标量（`setFrameContext` 拷入；引用只在当次 record 期间有效）。 */
+	struct PendingInputs {
+		bool valid = false;
+		uint32_t frameId = 0;
+		float nearPlane = 0.05f;
+		float farPlane = 1000.0f;
+		float fovVertical = 1.0f;
+		float jitterPx[2]{0.0f, 0.0f};
+		float exposure = 1.0f;
+		uint32_t historyEvents = 0u;  ///< HistoryEvents 位集（taa_jitter 口径）
+	};
+	PendingInputs pending;
+
+	/**
+	 * 构造：ensure 23 枚附件 + 建 16 个 shader object + 初始化 1×1 缺省资源（定义在 :setup）。
+	 * @param device        设备层
+	 * @param resources     资源层（descriptor heap / 深度采样槽）
+	 * @param rtCache       RT 缓存（23 附件图属 RT 托管者）
+	 * @param renderExtent  首建渲染分辨率
+	 * @param upscaleExtent 首建上屏分辨率
+	 * @param colorName     图里链头色输入附件名
+	 * @param velocityName  图里速度场附件名
+	 * @param colorBaseSpace 色输入是否已在基空间（内容位移申报 0）
+	 * @param temporal      时域累积开关（false = 每帧 reset 的纯空间）
+	 */
+	UpscaleOwnRuntime(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
+		vk::Extent2D renderExtent, vk::Extent2D upscaleExtent, std::string colorName,
+		std::string velocityName, bool colorBaseSpace, bool temporal);
+
+	/**
+	 * 注入本帧标量（8 条 pass 各自调一次；同帧值相同，拷贝幂等）。
+	 * @param list 本帧绘制列表（引用只在本次 record 期间有效，立刻拷标量）
+	 */
+	void setFrameContext(const FrameDrawList& list);
+
+	/**
+	 * 帧首：extent 变化 → 重建常量上下文（等价 vendor 重建 context，历史全丢）。
+	 * @param render  本帧渲染网格
+	 * @param upscale 本帧上屏 extent
+	 */
+	void preFrame(vk::Extent2D render, vk::Extent2D upscale);
+
+	/**
+	 * 录一条 pass（`:record` 定义）：清值 + 自屏障 + push + dispatch。
+	 * @param pass         本节点体负责的 pass
+	 * @param cmd          本帧命令缓冲
+	 * @param renderExtent 本帧渲染网格（仅归因旁证；常量取 preFrame 缓存的 extent）
+	 */
+	void recordPass(UpscalePass pass, vk::raii::CommandBuffer& cmd, vk::Extent2D renderExtent);
+};
+
+/**
+ * 绑定 id → 23 附件槽表下标（越界/未登记 = -1）。
+ * @param rt      运行时（槽表）
+ * @param binding `UpscaleBinding` 数值
+ * @return 槽表下标；-1 = 越界或未登记
+ */
+export inline int16_t upscaleOwnBindingIndex(const UpscaleOwnRuntime& rt, int32_t binding) {
+	if (binding < 0 || static_cast<size_t>(binding) >= rt.bindingToIndex.size())
+		return -1;
+	return rt.bindingToIndex[static_cast<size_t>(binding)];
+}
+
+/**
+ * 一条待烘映射（binding 变量名 + heap 槽号）——`:bindings` 产出、`:shaders` 消费。
+ * 不直接带 `HeapSlot`：让解析面（:bindings）不 import shader 工厂，守住 import 闭包预算。
+ */
+export struct UpscaleBindingEntry {
+	std::string_view name;  ///< shader 里的 binding 变量名
+	uint32_t slot = 0;      ///< resource heap 槽号
+};
+
+/**
+ * 解析一条 pass / 一个相位下的全部 binding 槽（契约见 :bindings 定义）。
+ * @param rt        运行时（槽表/外部输入槽）
+ * @param passIndex 0..7
+ * @param oddFrame  true = 奇相位
+ * @return 按生成物接口表顺序的 (binding 名, 槽) 列表；缺槽/漂移 = throw
+ */
+export std::vector<UpscaleBindingEntry> buildBindingEntries(const UpscaleOwnRuntime& rt,
+	size_t passIndex, bool oddFrame);
+
+/**
+ * @param passIndex 0..7
+ * @return 该 pass 的 shader 源文件名（单源 = `upscale_tables`）
+ */
+export std::string_view upscaleOwnPassShaderFile(size_t passIndex);
+
+/**
+ * @param passIndex 0..7
+ * @return 该 pass 的 state 名（单源 = `upscale_tables` / `pass_vocabulary`）
+ */
+export std::string_view upscaleOwnPassStateName(size_t passIndex);
+
+/**
+ * 预热 16 个 shader object（8 pass × 奇偶相位；定义在 :shaders）。
+ * @param rt 运行时（填 `shaders` 槽位）
+ */
+export void buildAllShaders(UpscaleOwnRuntime& rt);
+
+/**
+ * 一条自家上采样 compute pass 的 `ComputePassBody` 适配器（共享 runtime，ownsDispatch=true）。
+ */
+class UpscaleOwnPassBody final : public ComputePassBody {
+public:
+	/**
+	 * @param runtime 8 条 pass 共享的运行时
+	 * @param pass    本节点体负责的 pass
+	 */
+	UpscaleOwnPassBody(std::shared_ptr<UpscaleOwnRuntime> runtime, UpscalePass pass)
+		: runtime(std::move(runtime)), pass(pass) {}
+
+	/** @return true（物主自定组数并录 dispatch；bodyOwned 契约） */
+	bool ownsDispatch() const override { return true; }
+
+	/**
+	 * 注入本帧标量（转发共享 runtime；同帧 8 次幂等）。
+	 * @param list 本帧绘制列表
+	 */
+	void setFrameContext(const FrameDrawList& list) override { runtime->setFrameContext(list); }
+
+	/**
+	 * 帧首 extent 变化重建（转发共享 runtime；幂等）。
+	 * @param render  本帧渲染网格
+	 * @param upscale 本帧上屏 extent
+	 */
+	void preFrame(vk::Extent2D render, vk::Extent2D upscale) override {
+		runtime->preFrame(render, upscale);
+	}
+
+	/**
+	 * 录本 pass（清值 + 自屏障 + push + dispatch；转发共享 runtime）。
+	 * @param cmd          本帧命令缓冲
+	 * @param pass         编译 pass 计划（不读）
+	 * @param groups       bodyOwned 占位（不使用）
+	 * @param sizeExtent   不使用
+	 * @param renderExtent 本帧渲染网格
+	 */
+	void record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
+		const std::array<uint32_t, 3>& /*groups*/, vk::Extent2D /*sizeExtent*/,
+		vk::Extent2D renderExtent) override {
+		runtime->recordPass(pass, cmd, renderExtent);
+	}
+
+private:
+	std::shared_ptr<UpscaleOwnRuntime> runtime;
+	UpscalePass pass;
+};
+
+}  // namespace Knodax

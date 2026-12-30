@@ -136,7 +136,10 @@ std::expected<void, Error> precheckFullscreenPass(const RgPassDesc& pass) {
  *  - `state` 必填（= GraphicsRegistry 条目名，同时是 StateKit 状态名）；
  *  - `drawSource` 必须为空（画什么归节点体，不由图字段表达）；
  *  - 输入只准 sampleRead / storageRead / storageImageRead（buffer 或模块自有图像）；
- *  - 输出只准 storageWrite / storageImageWrite / colorWrite / depthWrite。
+ *  - 输出只准 storageWrite / storageImageWrite / storageImageReadWrite / colorWrite /
+ *    depthWrite。`storageImageReadWrite`（阶段 3 小步 B parity）是单次引用同时读+写的节点体
+ *    声明，**只放 outputs**（输入侧不放开它：读+写已在同一引用里表达完，再进 inputs 会有
+ *    第二个引用）。
  *    节点体自持渲染目标仍是主形态（IZB mask 零附件、EVSSM face 自持深度图集）；
  *    声明 `colorWrite`/`depthWrite` 时改由图负责该目标：布局链与 barrier 由编译器
  *    照常产出，执行器把解析好的 view/layout/load-store/clear 作为 `GraphicsPassTargets`
@@ -162,12 +165,13 @@ std::expected<void, Error> precheckGraphicsPass(const RgPassDesc& pass) {
 				"storageImageRead", pass.name, a.attachment)));
 	for (const auto& a : pass.outputs)
 		if (a.usage != RgUsage::storageWrite && a.usage != RgUsage::storageImageWrite
-		    && a.usage != RgUsage::colorWrite && a.usage != RgUsage::depthWrite)
+		    && a.usage != RgUsage::storageImageReadWrite && a.usage != RgUsage::colorWrite
+		    && a.usage != RgUsage::depthWrite)
 			return std::unexpected(rgError(fmt::format(
 				"render_graph: graphics pass '{}' output '{}' must be storageWrite, "
-				"storageImageWrite, colorWrite or depthWrite (the node body may own its render "
-				"targets; declaring colorWrite/depthWrite makes the graph own that target's "
-				"layout chain and hand the resolved target to the body)",
+				"storageImageWrite, storageImageReadWrite, colorWrite or depthWrite (the node "
+				"body may own its render targets; declaring colorWrite/depthWrite makes the "
+				"graph own that target's layout chain and hand the resolved target to the body)",
 				pass.name, a.attachment)));
 	return {};
 }

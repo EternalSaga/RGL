@@ -278,7 +278,17 @@ kdx_reflect_compute_access(compute_access.json compute_bindings_generated
     # VFX 粒子（docs/粒子特效_plan.md §4.2）：spawn 与 simulate 两个 compute 入口。
     # 节点体要按名烘 mapping（access 表）与填 push（push 布局），两份产物都少不了。
     shaders/vfx_spawn.comp.slang
-    shaders/vfx_simulate.comp.slang)
+    shaders/vfx_simulate.comp.slang
+    # 阶段 3 自家上采样（`upscale.fsr_own`）8 个 pass 的占位骨架：binding 名→号进 access 表
+    # （槽位 = upscale_tables 的 fp32 非 LUT 表；下一小步节点体按名烘 mapping）。
+    shaders/upscale_prepare_inputs.comp.slang
+    shaders/upscale_luma_pyramid.comp.slang
+    shaders/upscale_shading_change_pyramid.comp.slang
+    shaders/upscale_shading_change.comp.slang
+    shaders/upscale_prepare_reactivity.comp.slang
+    shaders/upscale_luma_instability.comp.slang
+    shaders/upscale_accumulate_sharpen.comp.slang
+    shaders/upscale_rcas.comp.slang)
 
 # GT 参考路径追踪刀 6-A：RT pipeline 的 raygen 入口 binding 表（`STAGE=raygeneration`）。
 #
@@ -406,7 +416,17 @@ kdx_reflect_compute_push(compute_push_types_generated
     # VfxSimPush）。vfx_draw.task 的 VfxDrawPush **不**在这里：它已由 vfx_particles_schema.lua
     # 的 vertexLayouts 提取（同一类型造两份生成物 = 第二个真相源）。
     shaders/vfx_spawn.comp.slang
-    shaders/vfx_simulate.comp.slang)
+    shaders/vfx_simulate.comp.slang
+    # 阶段 3 自家上采样（`upscale.fsr_own`）8 个 pass 的 push 契约（每 pass 一个 ≤128B 结构，
+    # 字段是 vendor Fsr3UpscalerConstants/Spd/Rcas 的子集；见 shaders/upscale_params.slang）。
+    shaders/upscale_prepare_inputs.comp.slang
+    shaders/upscale_luma_pyramid.comp.slang
+    shaders/upscale_shading_change_pyramid.comp.slang
+    shaders/upscale_shading_change.comp.slang
+    shaders/upscale_prepare_reactivity.comp.slang
+    shaders/upscale_luma_instability.comp.slang
+    shaders/upscale_accumulate_sharpen.comp.slang
+    shaders/upscale_rcas.comp.slang)
 
 # features 管线（config JSON → 模板渲染，无 slangc 步骤）
 set(FEATURES_CPPM "${GEN_SRC_DIR}/features_generated.cppm")

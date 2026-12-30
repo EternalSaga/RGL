@@ -110,15 +110,37 @@ void checkOracleAll(Checker& c)
     c.chk("fsr-oracle A1→B 带理由+预算 → PASS", v.pass, v.why);
 
     // ── A0 结构面与前置 ──
-    const OracleFacts s1 = mkFacts("GPU-A", "same");
+    OracleFacts s1 = mkFacts("GPU-A", "same");
     OracleFacts s2 = mkFacts("GPU-A", "diff");
     c.chk("fsr-oracle A0 结构面相等 → 无差", oracleStructuralDiff(s1, s1).empty());
     const std::string sd = oracleStructuralDiff(s1, s2);
     c.chk("fsr-oracle A0 结构面不等 → 点名节", !sd.empty() && sd.find("section") != std::string::npos,
         sd);
-    const OracleFacts otherDev = mkFacts("GPU-B", "same");
+    OracleLayer sample = mkLayer("a", "A0", 0x3800);
+    s1.layers = {sample};
+    OracleFacts otherDev = mkFacts("GPU-B", "same");
+    otherDev.layers = {sample};
     c.chk("fsr-oracle 前置：设备不一致 → 抛（返回非空）",
         !oraclePreconditionError(s1, otherDev).empty());
+    c.chk("fsr-oracle structure-only：A0 结构面跨设备（跳过设备/排列一致性）",
+        oraclePreconditionError(s1, otherDev, true).empty());
+    OracleFacts temporalOnly = s1;
+    temporalOnly.nonBitExact = true;
+    c.chk("fsr-oracle structure-only：nonBitExact 不一致仍拒",
+        !oraclePreconditionError(s1, temporalOnly, true).empty());
+
+    // ── UNVERIFIED（未实现 pass 的诚实占位）：显式 SKIP，不得被算作 PASS 判据 ──
+    const OracleLayer refA1u = mkLayer("a", "A1", 0x3800);
+    const OracleLayer candUnv = mkLayer("b", "UNVERIFIED", 0x3800);
+    v = oracleJudge(fa, refA1u, fa, candUnv);
+    c.chk("fsr-oracle cand UNVERIFIED → SKIP（不参与 PASS 判据）",
+        v.skipped && !v.pass && v.tierUsed == "UNVERIFIED", v.why);
+    c.chk("fsr-oracle UNVERIFIED 默认口径不因 ref 档位改判（A0 ref 同样 SKIP）",
+        oracleJudge(fa, sample, fa, mkLayer("b", "UNVERIFIED", 0x3800)).skipped, "A0 ref");
+    const OracleLayer unvDataDiff = mkLayer("b", "UNVERIFIED", 0x3801);
+    v = oracleJudge(fa, refA1u, fa, unvDataDiff);
+    c.chk("fsr-oracle UNVERIFIED 数据有差也仍是 SKIP、不伪造 PASS",
+        v.skipped && !v.pass, v.why);
 }
 
 }  // namespace Knodax::imgqa

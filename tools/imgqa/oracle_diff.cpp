@@ -185,13 +185,75 @@ void writeJson(const std::string& path, const json& out)
     std::printf("  JSON → %s\n", path.c_str());
 }
 
+bool reportStructureOnlyLayers(const OracleFacts& ref, json& out)
+{
+    out["verifiedCount"] = 0;
+    out["skippedCount"] = ref.layers.size();
+    for (const auto& rl : ref.layers) {
+        // 占位内容档（tier=UNVERIFIED）不参与 A1/B 判据：只标 SKIP，不进 rc。
+        std::printf("    SKIP [STRUCT] %s — 结构面模式跳过 raw 判据\n", rl.name.c_str());
+        out["rows"].push_back({{"name", rl.name}, {"tier", "SKIP"}, {"informational", true},
+            {"pass", true}, {"why", "structure-only：内容附件不参与判据"},
+            {"metrics", json::object()}});
+    }
+    return true;
+}
+
+bool judgeAllLayers(const OracleFacts& ref, const OracleFacts& cand, json& out)
+{
+    bool allPass = true;
+    size_t verifiedTotal = 0;
+    size_t skippedTotal = 0;
+    for (const auto& rl : ref.layers) {
+        const OracleLayer* cl = findLayer(cand, rl.name);
+        const OracleVerdict v = oracleJudge(ref, rl, cand, *cl);
+        std::printf("    %s\n", oracleRowText(rl, v).c_str());
+        if (v.skipped) {
+            ++skippedTotal;
+            out["rows"].push_back({{"name", rl.name}, {"tier", v.tierUsed},
+                {"informational", true}, {"skipped", true}, {"pass", false},
+                {"why", v.why}, {"metrics", metricsJson(v)}});
+            continue;
+        }
+        ++verifiedTotal;
+        out["rows"].push_back({{"name", rl.name}, {"tier", v.tierUsed},
+            {"informational", v.informational}, {"skipped", false}, {"pass", v.pass},
+            {"why", v.why}, {"metrics", metricsJson(v)}});
+        allPass = allPass && v.pass;
+    }
+    out["verifiedCount"] = verifiedTotal;
+    out["skippedCount"] = skippedTotal;
+    if (verifiedTotal == 0) {
+        // UNVERIFIED 层不得被算作 PASS 判据：一份全部 UNVERIFIED 的 cand 没有已验证层，
+        // 不能因为"没判到失败"就出 PASS。
+        std::printf("    FAIL [GLOBAL] 没有可判的已验证层（全部 %zu 层 SKIP/UNVERIFIED）\n",
+            skippedTotal);
+        allPass = false;
+    }
+    return allPass;
+}
+
+/// A0 结构面对账 + 出表；返回结构面是否 PASS。
+bool reportStructural(const OracleFacts& ref, const OracleFacts& cand, json& out)
+{
+    const std::string structural = oracleStructuralDiff(ref, cand);
+    const bool structPass = structural.empty();
+    std::printf("  %s [A0] manifest-structure — %s\n", structPass ? "PASS" : "FAIL",
+        structPass ? "resources/actions/passes/pingPong/constants/frame-phase 逐节相等"
+                   : structural.c_str());
+    out["structural"] = {{"pass", structPass}, {"why", structural}};
+    return structPass;
+}
+
 }  // namespace
 
 int cmdFsrOracle(const std::string& refDir, const std::string& candDir,
-    const std::string& jsonPath)
+    const std::string& jsonPath, bool structureOnly)
 {
     std::printf("fsr-oracle —— FSR 逐 pass oracle dump 按档对拍（不启引擎）\n");
     std::printf("  --ref/--cand = 两份 dump 目录（manifest.json + raw_*.bin）\n");
+    if (structureOnly)
+        std::printf("  --structure-only = 只判 A0 manifest 结构面（逐附件 raw 判据 SKIP）\n");
     if (refDir.empty() || candDir.empty())
         throw std::runtime_error("必须同时给 --ref 与 --cand（两份 dump 目录）");
 
@@ -199,46 +261,33 @@ int cmdFsrOracle(const std::string& refDir, const std::string& candDir,
     OracleFacts cand = parseFacts(candDir);
     ref.layers = parseLayers(refDir, loadManifestJson(refDir));
     cand.layers = parseLayers(candDir, loadManifestJson(candDir));
-
-    const std::string pre = oraclePreconditionError(ref, cand);
+    const std::string pre = oraclePreconditionError(ref, cand, structureOnly);
     if (!pre.empty())
         throw std::runtime_error("fsr-oracle 前置不满足：" + pre);
-
-    std::printf("  scenario=%s device=%s nonBitExact=%s attachments=%zu\n",
+    std::printf("  scenario=%s device=%s nonBitExact=%s attachments=%zu%s\n",
         ref.scenario.c_str(), ref.deviceName.c_str(), ref.nonBitExact ? "true" : "false",
-        ref.layers.size());
+        ref.layers.size(), structureOnly ? " (structure-only)" : "");
 
     json out;
     out["scenario"] = ref.scenario;
     out["device"] = ref.deviceName;
     out["nonBitExact"] = ref.nonBitExact;
+    out["structureOnly"] = structureOnly;
     out["refDir"] = refDir;
     out["candDir"] = candDir;
     out["rows"] = json::array();
-    bool allPass = true;
-
-    // A0 结构/离散面：resources/actions/passes/pingPong/常量位/输入 sha/帧相位
-    const std::string structural = oracleStructuralDiff(ref, cand);
-    const bool structPass = structural.empty();
-    std::printf("  %s [A0] manifest-structure — %s\n", structPass ? "PASS" : "FAIL",
-        structPass ? "resources/actions/passes/pingPong/constants/frame-phase 逐节相等"
-                   : structural.c_str());
-    out["structural"] = {{"pass", structPass}, {"why", structural}};
-    allPass = allPass && structPass;
-
-    for (const auto& rl : ref.layers) {
-        const OracleLayer* cl = findLayer(cand, rl.name);
-        const OracleVerdict v = oracleJudge(ref, rl, cand, *cl);
-        std::printf("    %s\n", oracleRowText(rl, v).c_str());
-        out["rows"].push_back({{"name", rl.name}, {"tier", v.tierUsed},
-            {"informational", v.informational}, {"pass", v.pass}, {"why", v.why},
-            {"metrics", metricsJson(v)}});
-        allPass = allPass && v.pass;
-    }
+    const bool structPass = reportStructural(ref, cand, out);
+    const bool layersPass = structureOnly ? reportStructureOnlyLayers(ref, out)
+                                          : judgeAllLayers(ref, cand, out);
+    const bool allPass = structPass && layersPass;
     out["pass"] = allPass;
-    std::printf("\n  %s —— %zu 枚附件（A0 结构 %s）\n",
+    const size_t verified = out.contains("verifiedCount")
+        ? out["verifiedCount"].get<size_t>() : ref.layers.size();
+    const size_t skipped = out.contains("skippedCount")
+        ? out["skippedCount"].get<size_t>() : 0u;
+    std::printf("\n  %s —— %zu 枚附件（A0 结构 %s；已验证 %zu / SKIP %zu）\n",
         allPass ? "全部 PASS" : "有判据 FAIL", ref.layers.size(),
-        structPass ? "PASS" : "FAIL");
+        structPass ? "PASS" : "FAIL", verified, skipped);
     if (!jsonPath.empty()) writeJson(jsonPath, out);
     return allPass ? 0 : 1;
 }

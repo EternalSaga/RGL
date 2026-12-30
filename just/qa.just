@@ -97,8 +97,27 @@ fsr-lab *ARGS="":
     @cmake --build {{ BUILD }} --target fsr_lab --parallel {{ NPROC }}
     {{ BUILD }}/third_party/fsr/fsr_lab {{ ARGS }}
 
-# FSR 逐 pass oracle 对拍（阶段 2）：所有 Vulkan 设备 × 三套场景 dump → imgqa 按档判 + 反向锚。
+# FSR 逐 pass oracle 对拍（阶段 2）：所有 Vulkan 设备 × 四套场景 dump → imgqa 按档判 + 反向锚。
 # 产物 build/fsr_oracle/<device>/<scenario>/run{1,2}/（不入库）；不进 gates（要真设备 + VVL）。
 fsr-oracle:
     @cmake --build {{ BUILD }} --target fsr_oracle imgqa --parallel {{ NPROC }}
     @python tools/fsr_oracle_check.py
+
+# 阶段 3 切片 A：dev-only 能力覆盖采「vendor fp32 非 LUT」参考表（三设备各一份）。
+# 产物 build/fsr_oracle_fp32/（不入库）；不进 gates（要真设备 + VVL）。
+fsr-oracle-fp32:
+    @cmake --build {{ BUILD }} --target fsr_oracle imgqa --parallel {{ NPROC }}
+    @python tools/fsr_oracle_check.py --caps fp32-nonlut --out build/fsr_oracle_fp32 --no-aux
+
+# 阶段 3 切片 1：自家上采样 A0 结构面对拍（dev-only 夹具 fsr_own_dump + imgqa --structure-only）。
+# 产物 build/fsr_oracle_own/spatial_static/（占位 raw 标 UNVERIFIED）；不进 gates（dev-only 对拍）。
+fsr-own-oracle:
+    @cmake --build {{ BUILD }} --target fsr_own_dump imgqa --parallel {{ NPROC }}
+    @python tools/fsr_own_oracle_check.py
+
+# 阶段 3 小步 E：自家 GPU oracle 夹具（自家 8 pass SPV + 自家常量/清值/相位）采集 +
+# 与 build/fsr_oracle_fp32 对应设备/场景 A0+A1 对拍 + 两跑确定性 + 反向锚。
+# 产物 build/fsr_oracle_own_gpu/<device>/<scenario>/run{1,2}/（不入库）；不进 gates（要真设备）。
+fsr-own-oracle-gpu:
+    @cmake --build {{ BUILD }} --target fsr_own_oracle imgqa --parallel {{ NPROC }}
+    @python tools/fsr_own_gpu_check.py

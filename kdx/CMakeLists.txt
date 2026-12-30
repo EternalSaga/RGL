@@ -225,6 +225,17 @@ kdx_shader(point_evssm_moments.comp POINT_EVSSM_MOMENTS_SPV scene material_class
 # （与 kdx/base/hi_z_math.cppm 同一数学定义，判据 = tests/test_hi_z.cppm）
 kdx_shader(hi_z_init.comp HI_Z_INIT_SPV)
 kdx_shader(hi_z_downsample.comp HI_Z_DOWNSAMPLE_SPV)
+# 阶段 3 自家上采样（`upscale.fsr_own`）：8 个 pass 的占位骨架（本步只钉绑定/线程组/
+# push 契约；真实数学下一小步）。DEP = upscale_params（8 个 push 结构契约叶模块）。
+# 绑定槽位 = upscale_tables 的 fp32 非 LUT 表（SRV 槽序在前、UAV 槽序在后，平铺 binding 号）。
+kdx_shader(upscale_prepare_inputs.comp UPSCALE_PREPARE_INPUTS_SPV upscale_params upscale_common)
+kdx_shader(upscale_luma_pyramid.comp UPSCALE_LUMA_PYRAMID_SPV upscale_params)
+kdx_shader(upscale_shading_change_pyramid.comp UPSCALE_SHADING_CHANGE_PYRAMID_SPV upscale_params)
+kdx_shader(upscale_shading_change.comp UPSCALE_SHADING_CHANGE_SPV upscale_params)
+kdx_shader(upscale_prepare_reactivity.comp UPSCALE_PREPARE_REACTIVITY_SPV upscale_params)
+kdx_shader(upscale_luma_instability.comp UPSCALE_LUMA_INSTABILITY_SPV upscale_params)
+kdx_shader(upscale_accumulate_sharpen.comp UPSCALE_ACCUMULATE_SHARPEN_SPV upscale_params)
+kdx_shader(upscale_rcas.comp UPSCALE_RCAS_SPV upscale_params)
 # GTAO（docs/ssgi_gtao_plan.md 阶段 2）：半分辨率 trace（读 depth + 共享 hi_z + G-buffer 法线，
 # 写 gtao_raw）+ 全分辨率联合双边上采样（写 R8 ao 附件；数学层与 kdx/base/gtao_math.cppm 同式）
 kdx_shader(gtao_trace.comp GTAO_TRACE_SPV scene material_class)
@@ -601,6 +612,11 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/pass_vocabulary.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/history_events.cppm"  # 渲染共享底座 B2：时域历史的**事件词表 + 失效策略 + generation 世代快照**（纯值零设备 ⟹ kdxbase）。拆的判据 = 职责边界：这里是「哪些事件算历史失效」的唯一策略点与世代精确比较，事件的**探测**（相机连续性阈值）仍住 taa_jitter 的 cameraJumps 唯一实现；scene_context（TaaState）与 rtgi 消费者都 import 本模块而不是各自手抄一份判据
     "${CMAKE_CURRENT_SOURCE_DIR}/base/taa_jitter.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_types.cppm"  # 阶段 3 自家上采样（upscale.fsr_own）纯值类型层（kdxbase，零设备）：资源角色/pass/动作枚举 + 常量/SPD/RCAS/表条目契约；可训练参数组 = UpscaleTunables（与离散常量分组，接缝留切片 4 反向 pass）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_params.cppm"  # 阶段 3 自家上采样常量生产单源（kdxbase，零设备）：vendor 标量/SPD/RCAS/LUT/dispatch/相位槽公式移植 + 状态机；黄金值 = 阶段 2 vendor manifest（判据 = tests/test_upscale_params.cppm）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_params_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = 接口瘦身 + 函数复杂度/行数红线：常量公式/状态机/SPD/RCAS 住本例）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_tables.cppm"  # 阶段 3 自家上采样静态数据表（kdxbase，零设备）：23 资源描述 + 8 pass 绑定表 + 15 条 clear/discard/reset 动作表 + 相位/别名解析（A0 结构面对拍口径）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_actions.cppm"  # 阶段 3 小步 D 自家上采样每帧清值决策纯逻辑（kdxbase，零设备）：吃 15 条动作表 + 首帧/reset/相位/深度反转换，吐 owning pass 的清命令（含整数格式 uint32 清值路径）；判据 = tests/test_upscale_actions.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/base/velocity_field.cppm"   # 批 14.4：逐像素速度场纯函数层（kdxbase，FSR 硬前置）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/hi_z_math.cppm"  # 共享 Hi-Z 深度金字塔纯数学层（docs/ssgi_gtao_plan.md 阶段 1）：mip 尺寸 + NPOT 保守 (minDepth,maxDepth) 降采样 CPU 参考（与后续 hi_z_* compute shader 同一数学定义，零设备 ⟹ kdxbase；判据 = tests/test_hi_z.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/gtao_math.cppm"  # GTAO（docs/ssgi_gtao_plan.md 阶段 2）：切片可见度闭式积分 + 距离衰减 + 切片方向（与 gtao_trace.comp.slang 同一数学定义，零设备 ⟹ kdxbase；判据 = tests/test_gtao.cppm）
@@ -860,6 +876,7 @@ set(KDX_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_model.cppm"  # 2026-12-08 纯结构拆分（长程计划 §4 P1-b / §7 T2）：把 render_graph 主接口的**类型模型**（附件/pass/compute/整图/编译产物/计划这几组类型 + enum + 只吃这些类型和 :contracts 名字常量的 constexpr 布局与名字函数：scaleRtExtent / resolvedRtExtent / computeDispatchGroups / restirCommits / kRtgiAtrousStages 接线表 / rtgi*Name 一族）抽成**接口分区** :model。缝 = 职责边界：本分区只回答「图的声明形状是什么」（失效形态 = 字段/名字本身写错），主接口留下动词（compileRenderGraph / 图事实查询声明 / buffer 注册表 / 装饰器声明 / rtslot ensure* = 失效形态 = 布局链推错 / barrier 计划错 / 校验放过坏输入 / 堆槽号漂），与 :contracts 那次按职责拆同一条判据；触发点 = 主接口实测贴线（长程计划 §1.2 第 4 条），而注释不计阈值、拆类型才腾位。形态与 :contracts 同款：这里的类型本就是 render_graph 的公开 API（装配层 / 节点体 / 执行器 / 编辑器 / 测试全经 `import render_graph` 拿它们）⟹ 主接口 `export import :model;` 重新导出、消费方零改动，分区**不** import 主接口以断环。编辑/配方词表（RgStoreOpPatch / RgPassDeclaration / RgHighlightPlan / RgExternalRead / RgExternalConsumer）与全部函数声明**刻意留主接口**（P1-b/T3 的 :edit 裁决，不提前搬）。**纯搬移**（非注释非空行多重集差 0，逐字不动）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_facts.cppm"  # 债-129 S1a：图事实查询面（:facts 分区，解 impl 的 500 代码行红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_moments.cppm"  # 批 1C 图属多 mip 附件规格工厂（:moments）：evssm/point_evssm/hi_z 的附件描述（每 mip storage + 全 mip sampled 描述符链）。缝 = 输入输出类型：本分区吃常量/布局吐 RgAttachmentDesc（规格错 = barrier/槽/布局链错），与 :facts 的「编译图查询谓词」（谓词错 = 选错输入/次序判错）不同轴；触发点 = 批 1C 给 hiZAttachmentDesc 加 import hi_z_math 后 :facts import 闭包 51→52 撞预算红线，按职责整体搬出（纯搬移 + 新增 hiZ 工厂，不登记基线）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_upscale_own.cppm"  # 阶段 3 小步 D 自家上采样 23 枚图属附件规格工厂（:upscale_own）：吃 upscale_tables 资源表吐 RgAttachmentDesc（含 spdMips 的 eTransferDst 位与 8-mip 描述符链）。缝 = 职责边界（自家上采样附件规格 vs :moments 的矩图/金字塔与 :facts 的查询面）；从 :moments 拆出的触发 = 加 upscale import 会把 :moments 闭包 51→54 撞基线，按职责搬出不登记新基线
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_formats.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_usage.cppm"  # B2-3：usage 推导表 + 四个 kind 谓词（解 impl 的 500 代码行红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_compute.cppm"  # compute pass 档第一刀：compute 预检 + storage 三方匹配（:compute 接口分区；拆的判据 = 职责边界「compute 申报合法性」vs「布局链推导主循环」，触发点 = 加 storageImage 两档后 :impl 实测 462/500 贴线再 +55 破线；先例 = :usage/:decorate/:rtslot 三次同款）
@@ -905,6 +922,7 @@ set(KDX_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_transmission.cppm"  # P2b 标准透射（:plans_transmission）：append transmission_color + 透明段前插 transmission_copy compute pass + 透明段追加 sampleRead。缝 = 职责边界：透射的锚点前提（透明段唯一、scene_hdr、deferred light）只属于透射特性；失效形态 = 读没人写过的图（黑玻璃）/读到正在写的图（反馈回路）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_material_debug.cppm"  # A3d-1 材质标定 debug 视图（:plans_material_debug）：append material_debug + deferred light 前插独立 compute pass。缝 = 职责边界：门控 debug 附件/锚点前提只属于该诊断特性，与生产链特性失效形态不同轴
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_upscale.cppm"  # 阶段 1 可替换上采样节点（:plans_upscale）：append upscale_out（extentBase=swapchain）+ tonemap 前插 bodyOwned compute upscale（读链头色/velocity/depth）+ redirect tonemap。缝 = 职责边界：上采样角色独有的「链头色 + depth/velocity 前置 + 上屏 extent 输出」契约不混进通用后处理链；换实现只换节点体与能力位
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_upscale_own.cppm"  # 阶段 3 小步 C 自家上采样（:plans_upscale_own）：按 upscale_tables 表落 22 附件 + upscale_out、8 条 bodyOwned compute pass（vendor 调度序）+ redirect tonemap。缝 = 职责边界：与阶段 1 黑盒 plan 并存但互斥，独立分区让阶段 1 行为逐字不变、下一小步节点体只改这里
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_hi_z.cppm"  # 批 1C 共享 Hi-Z 深度金字塔（:plans_hi_z）：attachment 规格来自共享工厂 hiZAttachmentDesc（多 mip offscreen + per-mip storage / 全 mip sampled 描述符链）。缝 = 职责边界：按主深度写者（写 depth 的第一个 pass）定位 + 补 storeOp + 紧后插 bodyOwned compute pass，锚点判据只属于 Hi-Z；触发点 = 批 1C 往 :plans 加 planHiZ 后 476/500 代码行贴线，按职责拆到有余量
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_gtao.cppm"  # 批 2A GTAO（:plans_gtao）：append gtao_raw 半分辨率 storage 附件 + 在 state=ao 的 pass 前插 gtao_trace compute + 把它换成 gtao_upsample 并追加 gtao_raw/gbuffer_normal 读边。缝 = 职责边界：锚点/前提只属于「AO 单生产者槽的屏幕空间实现」（依赖 hi_z 与 gbuffer_normal），与通用链不同轴；与 :plans_hi_z 同一条先例
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_ssgi.cppm"  # 批 3A SSGI（:plans_ssgi）：append ssgi_raw 半分辨率 storage 附件 + 在 deferred light 紧后插 ssgi_trace compute 与 ssgi_apply 全屏 pass（预乘加色合入 scene_hdr）。缝 = 职责边界：锚点/前提只属于「GI 单生产者槽的屏幕空间 SSGI 实现」（锚在 light、依赖 hi_z 与 G-buffer 契约），与通用链不同轴；与 :plans_gtao 同一条先例
@@ -1013,6 +1031,12 @@ set(KDX_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/meshlet_cull_body.cppm"  # S4b-3b：`meshlet_cull` 的 bodyOwned 节点体（图首 compute pass 的 dispatch/组数/buffer barrier 归它）。缝 = dispatch 所有权那一半：图只管位置/附件/图像 barrier，服务管 buffer barrier；非拥有引用 + 当帧 FrameDrawList 指针，生命周期契约写在文件头
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/evssm_moments_body.cppm"  # 下一批收口第 1 刀：`evssm_moments` 的 bodyOwned 节点体（方向光 EVSSM 矩链）。缝 = dispatch/同步所有权那一半：图管 pass 位置、图属多 mip 矩图附件与逻辑依赖（shadow_map 入、矩图出、light 读），本节点体持有 EvssmShadow 并录级间 barrier 链；跨 pass 布局由图的布局链统一产出
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/fsr_body.cppm"  # 阶段 1：可替换上采样节点（`aa.fsr`）的 bodyOwned compute 节点体。缝 = dispatch/黑盒实现所有权那一半：图管 pass 位置 / upscale_out 附件 / 输入三图与输出布局链，本节点体持有 vendor FsrUpscaler、录 dispatch 并紧接重绑 descriptor heap；resize 重建走 preFrame
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale_own.cppm"  # 阶段 3 小步 D 自家上采样（KDX_FSR_OWN 临时 dev 开关）节点体登记入口：终图含 upscale_prepare_inputs 时登记 8 条 ComputePassBody（共享 runtime）。缝 = dispatch/状态机/录制所有权（图管 23 附件规格与布局链）。自家接管默认实现后与开关一起收敛
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale_own_core.cppm"  # 同上（分区接口 :core）：UpscaleOwnRuntime 槽表/状态字段 + 8 pass 节点体适配器（主接口不 re-export）。拆的判据 = 职责边界：:setup 构造期装配 vs :record 逐帧录制，共享类型必须有跨分区落点
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale_own_setup.cppm"  # 同上（实现分区 :setup）：23 附件 ensure + 槽表/缺槽对账 + 1×1 缺省资源一次性清零；构造期失效形态
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale_own_bindings.cppm"  # 同上（实现分区 :bindings）：逻辑绑定→heap 槽解析（吃生成物接口表 + 资源表，吐 (名,槽) 纯值列表）；拆的判据 = import 闭包预算 + 输入输出类型（槽解析 vs shader 烘焙）
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale_own_shaders.cppm"  # 同上（实现分区 :shaders）：16 个 ping-pong shader object 烘焙（makeMappedCompute；:bindings 列表 → HeapSlot）；:shaders 不再拉生成物/资源表闭包，降到预算内
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale_own_record.cppm"  # 同上（实现分区 :record）：逐帧状态机推进（与 vendor 同源标量/reset/相位）+ 清命令（kdxbase upscale_actions 决策、GENERAL 布局 + General→General 自屏障）+ 8 pass push/dispatch 与节点体登记
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/hi_z_body.cppm"  # 批 1D：`hi_z` 的 bodyOwned 节点体（共享 Hi-Z 深度金字塔）。缝 = dispatch/同步所有权那一半：图管 pass 位置 / 图属多 mip 金字塔附件 / depth→compute 布局链，本节点体持有 HiZBuilder 并录 mip0 init + 逐级降采样与 hi_z_chain 级间边
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/gtao_body.cppm"  # 批 2B：`gtao_trace` compute 节点体（GTAO 半分辨率 trace，ao 单生产者槽的屏幕空间实现）。缝 = dispatch 所有权那一半：图管 pass 位置 / gtao_raw 附件 / depth+hi_z+normal→gtao_raw 布局链与组数，本节点体只绑 shader object + GtaoTracePush + dispatch；与 hi_z_body 分文件因为依赖面不同（本模块还要 SceneDataService 的 sceneHeader/sceneSsr 子区，不持金字塔数据层）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/ssgi_body.cppm"  # 批 3B：`ssgi_trace` compute 节点体（SSGI 半分辨率 trace，gi 单生产者槽的屏幕空间实现）。缝 = dispatch 所有权那一半：图管 pass 位置 / ssgi_raw 附件 / scene_hdr+depth+hi_z+normal→ssgi_raw 布局链与组数，本节点体只绑 shader object + SsgiTracePush + dispatch；与 gtao_body 分文件因为依赖面不同（还要统一场 rtgiGrid0..8/rtgiEmissiveGrid0..8 + rtgiGridSampler 的 miss 回落）

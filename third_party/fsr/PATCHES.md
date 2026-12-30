@@ -99,7 +99,10 @@ clang 本来就发 `-Wabsolute-value`，问题从来不是缺诊断，而是**�
 
 - **新头 `include/FidelityFX/host/ffx_rgl_oracle.h`**：事件类型（8 种：`PASS_BEGIN/END`、
   `ACTION`、`BINDINGS`、`FRAME_CONSTANTS`、`RESOURCE`、`JOB_BEGIN/END`）+ sink 注册 +
-  资源句柄查询 `ffxRglOracleResourceImage`。宏未定义时整头内容被预处理掉。
+  资源句柄查询 `ffxRglOracleResourceImage` + **dev-only 能力覆盖入口**
+  `ffxRglOracleSetCapabilityOverride(waveMin, waveMax, fp16)`（阶段 3 切片 A：在任意 GPU 上
+  强制 vendor 选 fp32 非 LUT 排列采参考表；`(0,0,-1)` 清除，调用前只影响 oracle 变体进程内
+  的 `GetDeviceCapabilitiesVK` 结果，不改 vendor 探测语义本身）。宏未定义时整头内容被预处理掉。
 - **`ffx_fsr3upscaler.cpp`**：在 6 类 clear/discard/reset 动作（`first_execution_clear` /
   `reset_clear` / `clear_reconstructed_depth` / `clear_spd_atomic` / `discard_aliasable` /
   `clear_spd_mips`）、8 个 dispatch/pass 边界（`scheduleDispatch` 的 `PASS_BEGIN/END` +
@@ -111,7 +114,9 @@ clang 本来就发 `-Wabsolute-value`，问题从来不是缺诊断，而是**�
   (b) `ExecuteGpuJobsVK` 在每个 job 前后发 `JOB_BEGIN/JOB_END`（带 job 指针 + cmd buffer，
   夹具据此在边界插入回读拷贝并原样恢复布局）；(c) dump 变体给**所有**内部图 usage 补
   `TRANSFER_SRC_BIT`（只读 LUT/默认常量原本没有 UAV 位，回读需要它）；(d) 导出
-  `ffxRglOracleResourceImage`（返回 VkImage/格式/尺寸/mip/当前追踪布局）。
+  `ffxRglOracleResourceImage`（返回 VkImage/格式/尺寸/mip/当前追踪布局）；(e) 实现
+  `ffxRglOracleSetCapabilityOverride` 并在 `GetDeviceCapabilitiesVK` 末尾应用覆盖（只改返回给
+  调用方的 `FfxDeviceCapabilities`，探测流程/扩展判定逻辑不变； oracle 变体外该符号不存在）。
 - **`CMakeLists.txt`**：源表提取为 `FFX_FSR3UPSCALER_VK_SOURCES` 供两个 target 共用；新增
   `ffx_fsr3upscaler_vk_oracle`（`STATIC EXCLUDE_FROM_ALL`，同一源码面 + `FFX_RGL_FSR_DUMP`）
   与 `fsr_oracle`（`EXCLUDE_FROM_ALL`）；交付 `ffx_fsr3upscaler_vk` 配置逐项不变、不进 ALL 的
@@ -119,7 +124,7 @@ clang 本来就发 `-Wabsolute-value`，问题从来不是缺诊断，而是**�
 - **未碰 `backends/vk/shaders/**` 与 `include/FidelityFX/gpu/**`** ⟹ 无需重跑
   `just fsr-blobs`/`fsr-check`（blob 输入 SHA1 不变）。
 
-**如何删除（阶段 3 删 vendor 时一起做）**：删 `ffx_rgl_oracle.h`、
+**如何删除（vendor 退役时一起做；2026-12-30 用户裁决 vendor 树保留供 frame generation 复用，P15 暂不删）**：删 `ffx_rgl_oracle.h`、
 两个 vendor `.cpp` 里所有 `#ifdef FFX_RGL_FSR_DUMP` 块（`grep -rn RGL-PATCH(P15) vendor/` 逐条清）、
 `CMakeLists.txt` 的 oracle 两个 target、`smoke/fsr_oracle.cpp` + `smoke/oracle_{policy,format,manifest}.h`、
 `tools/imgqa/oracle_diff*` + `cli_table_oracle.cpp` + `selftest_oracle.cpp`、
