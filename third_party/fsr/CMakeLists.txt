@@ -24,7 +24,7 @@ if(NOT EXISTS ${FFX_BLOBS}/ffx_fsr3upscaler_blob_pool.h)
         "third_party/fsr/blobs/ 缺失。先跑：python3 third_party/fsr/tools/gen_ffx_shader_blobs.py")
 endif()
 
-add_library(ffx_fsr3upscaler_vk STATIC
+set(FFX_FSR3UPSCALER_VK_SOURCES
     ${FFX_VENDOR}/src/backends/vk/ffx_vk.cpp
     ${FFX_VENDOR}/src/backends/shared/ffx_shader_blobs.cpp
     ${FFX_VENDOR}/src/backends/shared/blob_accessors/ffx_fsr3upscaler_shaderblobs.cpp
@@ -36,7 +36,10 @@ add_library(ffx_fsr3upscaler_vk STATIC
     # RGL-PATCH(P7)：FrameInterpolationSwapchain 未 vendor（§4 明确不做），补显式失败桩
     ${CMAKE_CURRENT_SOURCE_DIR}/port/ffx_swapchain_framegen_stub.cpp
     # P9 的编译期护栏（static_assert-only TU）：P9 丢了要变成编译失败，不能等 -O2 崩
-    ${CMAKE_CURRENT_SOURCE_DIR}/port/ffx_abi_static_checks.cpp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/port/ffx_abi_static_checks.cpp
+    )
+
+add_library(ffx_fsr3upscaler_vk STATIC ${FFX_FSR3UPSCALER_VK_SOURCES})
 
 target_compile_definitions(ffx_fsr3upscaler_vk PRIVATE FFX_FSR3UPSCALER)
 
@@ -101,6 +104,34 @@ if(NOT WIN32)
         -include ${CMAKE_CURRENT_SOURCE_DIR}/compat/ffx_posix_compat.h)
 endif()
 
+# ── RGL-PATCH(P15)：dev-only oracle 变体（同一 vendor 源码面 + FFX_RGL_FSR_DUMP）──────
+# 交付库 `ffx_fsr3upscaler_vk` 不带这个宏 ⟹ 钩子代码/符号根本不编译（不是运行期判空）。
+# EXCLUDE_FROM_ALL：只有 `fsr_oracle` 夹具链接；不进 `just build`，阶段 3 连本 target
+# 与全部 `RGL-PATCH(P15)` 点一起删。配置项与交付 target **逐项同款**（同一源码面的
+# 唯一差别就是这一枚宏），照抄是为了不让两个构建的警告面漂。
+add_library(ffx_fsr3upscaler_vk_oracle STATIC EXCLUDE_FROM_ALL ${FFX_FSR3UPSCALER_VK_SOURCES})
+target_compile_definitions(ffx_fsr3upscaler_vk_oracle PRIVATE FFX_FSR3UPSCALER FFX_RGL_FSR_DUMP)
+target_include_directories(ffx_fsr3upscaler_vk_oracle SYSTEM PUBLIC
+    ${FFX_VENDOR}/include
+    ${FFX_VENDOR}/src/shared
+    ${FFX_VENDOR}/src/backends/shared
+    ${FFX_VENDOR}/src/components
+    ${FFX_VENDOR}/src/components/fsr3upscaler
+    ${FFX_BLOBS})
+target_link_libraries(ffx_fsr3upscaler_vk_oracle PUBLIC Vulkan::Vulkan)
+if(NOT WIN32)
+    target_link_libraries(ffx_fsr3upscaler_vk_oracle PUBLIC m)
+endif()
+target_compile_options(ffx_fsr3upscaler_vk_oracle PRIVATE
+    $<$<CXX_COMPILER_ID:Clang,GNU,AppleClang>:-Wno-error;-g>
+    $<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wno-covered-switch-default>
+    $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:${FFX_BUG_CLASS_WARNINGS}>
+    $<$<CXX_COMPILER_ID:MSVC>:/WX->)
+if(NOT WIN32)
+    target_compile_options(ffx_fsr3upscaler_vk_oracle PRIVATE
+        -include ${CMAKE_CURRENT_SOURCE_DIR}/compat/ffx_posix_compat.h)
+endif()
+
 # ── 产物护栏（与 generated/*.cppm + reflection_check 同构）──────────────────────
 # 判据 = 「生成物的输入变了、产物没重生成」→ 出声。跑生成器要 27 s，构建开头只做
 # 哈希比对；真正的重生成是 `just fsr-blobs`（人触发，产物随改动一起提交）。
@@ -122,3 +153,14 @@ target_compile_options(fsr_smoke PRIVATE $<$<CXX_COMPILER_ID:Clang,GNU,AppleClan
 add_executable(fsr_lab EXCLUDE_FROM_ALL ${CMAKE_CURRENT_SOURCE_DIR}/smoke/fsr_lab.cpp)
 target_link_libraries(fsr_lab PRIVATE ffx_fsr3upscaler_vk Vulkan::Vulkan)
 target_compile_options(fsr_lab PRIVATE $<$<CXX_COMPILER_ID:Clang,GNU,AppleClang>:-Wno-error;-g>)
+
+# ── 逐 pass oracle 夹具（阶段 2，RGL-PATCH(P15)）──────────────────────────────────────
+# EXCLUDE_FROM_ALL：只链 oracle 变体（带 FFX_RGL_FSR_DUMP），交付库 ffx_fsr3upscaler_vk
+# 不参与本目标 ⟹ 交付构建零钩子。`just fsr-oracle` 显式构建并执行；阶段 3 删 vendor 时
+# 整体删本 target + oracle_* 头 + smoke/fsr_oracle.cpp。
+add_executable(fsr_oracle EXCLUDE_FROM_ALL ${CMAKE_CURRENT_SOURCE_DIR}/smoke/fsr_oracle.cpp)
+target_link_libraries(fsr_oracle PRIVATE ffx_fsr3upscaler_vk_oracle Vulkan::Vulkan)
+target_compile_features(fsr_oracle PRIVATE cxx_std_20)
+target_compile_definitions(fsr_oracle PRIVATE FFX_RGL_FSR_DUMP)
+target_include_directories(fsr_oracle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/smoke)
+target_compile_options(fsr_oracle PRIVATE $<$<CXX_COMPILER_ID:Clang,GNU,AppleClang>:-Wno-error;-g>)

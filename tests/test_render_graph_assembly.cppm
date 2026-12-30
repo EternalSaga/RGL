@@ -335,7 +335,7 @@ TEST_CASE("S5a assembly：ssr 落 trace + apply 两 pass") {
 	CHECK(hasAttachment(a.desc, std::string{kSsrAppliedName}));
 }
 
-TEST_CASE("S5a assembly：aa=fsr 走外部实现 + ao_apply") {
+TEST_CASE("S5a assembly：aa=fsr 落 upscale 节点 + ao_apply") {
 	RuntimeConfig runtime = baseRuntime();
 	runtime.aa = AaMode::fsr;
 	runtime.velocityField = true;  // aa.fsr 蕴含 velocity（测试里 deriveVelocityField 不跑）
@@ -344,15 +344,29 @@ TEST_CASE("S5a assembly：aa=fsr 走外部实现 + ao_apply") {
 	REQUIRE(assembled.has_value());
 	const auto& a = *assembled;
 	CHECK(implementationFor(a.resolution, "aa") == "aa.fsr");
+	CHECK(appliedContains(a.applied, "aa.fsr"));
 	CHECK_FALSE(a.taaDecorated);
 	CHECK(a.aoApplyDecorated);
 	CHECK(hasPass(a.desc, "ao_apply"));
-	// FSR 只截色链：tonemap 仍用基础 state / 空 entryState。
+	CHECK(hasPass(a.desc, std::string{kUpscalePassName}));
+	CHECK(hasAttachment(a.desc, std::string{kUpscaleOutName}));
+	// tonemap 用基础 state / 空 entryState；色输入被 redirect 到 upscale_out。
 	const auto tonemap = std::ranges::find_if(a.desc.passes,
 		[](const RgPassDesc& p) { return p.name == "tonemap"; });
 	REQUIRE(tonemap != a.desc.passes.end());
 	CHECK(tonemap->state == "tonemap");
 	CHECK(tonemap->entryState.empty());
+	CHECK(hasSampleRead(*tonemap, kUpscaleOutName));
+	CHECK_FALSE(hasSampleRead(*tonemap, kSceneHdrName));
+	// 图事实：upscale 读 ao_applied（链头）并排在 tonemap 之前。
+	const auto upscale = std::ranges::find_if(a.desc.passes,
+		[](const RgPassDesc& p) { return p.name == kUpscalePassName; });
+	REQUIRE(upscale != a.desc.passes.end());
+	CHECK(hasSampleRead(*upscale, kAoAppliedName));
+	CHECK(hasSampleRead(*upscale, kVelocityName));
+	CHECK(hasSampleRead(*upscale, kDepthName));
+	CHECK(indexOf(a.desc, "ao_apply") < indexOf(a.desc, kUpscalePassName));
+	CHECK(indexOf(a.desc, kUpscalePassName) < indexOf(a.desc, "tonemap"));
 }
 
 TEST_CASE("P1-E1 assembly：水面接在 TAA/SSR 之后、tonemap 之前并读链头色输入") {
@@ -408,15 +422,19 @@ TEST_CASE("P1-E1 assembly：aa=fsr + 水面 = FSR 读 water_out（图外消费�
 
 	const size_t aoApplyAt = indexOf(a.desc, "ao_apply");
 	const size_t waterAt = indexOf(a.desc, "water");
+	const size_t upscaleAt = indexOf(a.desc, kUpscalePassName);
 	const size_t tonemapAt = indexOf(a.desc, "tonemap");
 	REQUIRE(aoApplyAt != std::string_view::npos);
 	REQUIRE(waterAt != std::string_view::npos);
+	REQUIRE(upscaleAt != std::string_view::npos);
 	REQUIRE(tonemapAt != std::string_view::npos);
 	CHECK(aoApplyAt < waterAt);
-	CHECK(waterAt < tonemapAt);
+	CHECK(waterAt < upscaleAt);
+	CHECK(upscaleAt < tonemapAt);
 	CHECK(hasSampleRead(a.desc.passes[waterAt], std::string{kAoAppliedName}));
-	CHECK(hasSampleRead(a.desc.passes[tonemapAt], std::string{kWaterOutName}));
-	// FSR 截色链：tonemap 仍走基础条目（条目槽 = FSR 零拷贝输出）。
+	CHECK(hasSampleRead(a.desc.passes[upscaleAt], std::string{kWaterOutName}));
+	CHECK(hasSampleRead(a.desc.passes[tonemapAt], std::string{kUpscaleOutName}));
+	// FSR 截色链：tonemap 仍走基础条目（条目槽 = upscale_out 的 sampled 槽）。
 	CHECK(a.desc.passes[tonemapAt].entryState.empty());
 
 	// 图外消费者解析：FSR 的色输入必须就是 water_out（不是它下面那一档）。
@@ -450,23 +468,28 @@ TEST_CASE("G1 assembly：水面上再叠 bloom，tonemap 读 bloom_out、FSR 也
 	const size_t prefilterAt = indexOf(a.desc, std::string{kBloomPrefilterState});
 	const size_t blurVAt = indexOf(a.desc, std::string{kBloomBlurVState});
 	const size_t applyAt = indexOf(a.desc, std::string{kBloomApplyState});
+	const size_t upscaleAt = indexOf(a.desc, kUpscalePassName);
 	const size_t tonemapAt = indexOf(a.desc, "tonemap");
 	REQUIRE(waterAt != std::string_view::npos);
 	REQUIRE(prefilterAt != std::string_view::npos);
 	REQUIRE(blurVAt != std::string_view::npos);
 	REQUIRE(applyAt != std::string_view::npos);
+	REQUIRE(upscaleAt != std::string_view::npos);
 	REQUIRE(tonemapAt != std::string_view::npos);
 	CHECK(waterAt < prefilterAt);
 	CHECK(prefilterAt < blurVAt);
 	CHECK(blurVAt < applyAt);
-	CHECK(applyAt < tonemapAt);
+	CHECK(applyAt < upscaleAt);
+	CHECK(upscaleAt < tonemapAt);
 
 	// bloom 的色输入 = water 之后的链头（water 在场 ⟹ 不是 scene_hdr/ao_applied）。
 	CHECK(hasSampleRead(a.desc.passes[applyAt], std::string{kWaterOutName}));
 	CHECK_FALSE(hasSampleRead(a.desc.passes[applyAt], std::string{kSceneHdrName}));
-	CHECK(hasSampleRead(a.desc.passes[tonemapAt], std::string{kBloomOutName}));
-	// FSR 截色链：tonemap 仍走基础条目（条目槽 = FSR 零拷贝输出）；bloom 的 redirect 仍是
-	// 图事实（上面那条），FSR 读 bloom_out 由图外消费者解析（下面）负责。
+	// upscale 读 bloom_out（链头），tonemap 读 upscale_out。
+	CHECK(hasSampleRead(a.desc.passes[upscaleAt], std::string{kBloomOutName}));
+	CHECK(hasSampleRead(a.desc.passes[tonemapAt], std::string{kUpscaleOutName}));
+	CHECK_FALSE(hasSampleRead(a.desc.passes[tonemapAt], std::string{kBloomOutName}));
+	// FSR 截色链：tonemap 仍走基础条目（条目槽 = upscale_out 的 sampled 槽）。
 	CHECK(a.desc.passes[tonemapAt].entryState.empty());
 
 	// 图外消费者解析：FSR 的色输入必须就是 bloom_out（不是 water_out）。

@@ -30,20 +30,22 @@ export vk::ImageLayout fsrInputLayout();
 /**
  * 一帧喂给 FSR-upscaler 的输入（批 14.5）。
  *
- * @note 三个 image 的**布局是契约的一部分**，不是"随便传个句柄"：FSR 的 VK 后端在
+ * @note 四个 image 的**布局是契约的一部分**，不是"随便传个句柄"：FSR 的 VK 后端在
  *       每个 compute job 绑定时按 SRV/UAV 自动排 layout barrier，但它靠的是
  *       `ffxGetResourceVK(..., state)` 里我们**申报**的那个 state（记账种子）——
  *       `addBarrier` 只在 `currentState != newState` 时才发（`ffx_vk.cpp:1237`）。
  *       本模块对三个输入一律申报 `FFX_RESOURCE_STATE_COMPUTE_READ`（对应布局 =
- *       `fsrInputLayout()`，单一真相源），所以**调用方必须保证它们在 dispatch 时刻真的处于
- *       那个布局**。渲染图在挂点处已把 scene_hdr/taa_out 与深度转成 SRO；velocity 是唯一
- *       不达标者（它无下游消费者，停在 CAO），由调用方在挂点转——见
- *       `Renderer::fsrTonemapPassPre` 的布局护栏。
+ *       `fsrInputLayout()`，单一真相源），对输出申报 `FFX_RESOURCE_STATE_UNORDERED_ACCESS`
+ *       （对应 GENERAL）。图属附件的布局转换全部由渲染图的 barrier 计划发；调用方
+ *       （`FsrPassBody`）只需保证 dispatch 时刻它们已处于申报布局（图保证）。
  */
 export struct FsrFrameInput {
 	vk::Image color = nullptr;     ///< HDR 颜色（渲染分辨率，SRO）
 	vk::Image depth = nullptr;     ///< D32_SFLOAT 深度（SRO）
 	vk::Image velocity = nullptr;  ///< 逐像素速度场 rgba16_sfloat（SRO）
+	/** 图属输出 RT `upscale_out`（上屏分辨率、rgba16_sfloat、GENERAL；由调用方每帧传，
+	 *  dispatch 时图已把它转到 GENERAL）。 */
+	vk::Image output = nullptr;
 	// ⚠ **不是「抖动」，是「内容位移」**——这两个名字混用过一次，代价是一整个 Phase 的
 	// 时域档（`phase14_plan.md` §1.19）。FSR 全部消费者把本字段当**渲染内容在纹理空间的实际
 	// 平移**用（`accumulate.h:110` `fLrUvJittered = fHrUv + Jitter()/RenderSize()`、
@@ -69,16 +71,16 @@ export struct FsrFrameInput {
 /**
  * AMD FSR 3.1.4 upscaler 的 Vulkan 后端封装（Phase 14 批 14.5）。
  *
- * 图外 compute（与 izb_shadow / evssm_shadow 同族编舞，render_graph 无 compute kind）：
- * 它在命令流里占一段**自己录制**的 compute pass 序列，编译图看不见它。
+ * 阶段 1 起它是图内 `upscale` compute pass（bodyOwned）的黑盒实现体：位置/附件/布局/barrier
+ * 归图（`planUpscale` + `FsrPassBody`），本类只负责录 vendor 内部的 pass 序列。
  *
- * 生命周期 = Renderer 在 runtime.aa 选 fsr（批 14.6 三态）时构造；
- * **门关 = 本对象根本不被构造**（逐位旁路红线，同 izb_shadow / evssm_shadow）。
+ * 生命周期 = `FsrPassBody`（`ComputeRegistry` 条目 `upscale`）持有，只在终图有 `upscale`
+ * pass 时构造；**门关 = 本对象根本不被构造**（逐位旁路红线）。
  *
- * 布局策略（与另两个图外模块相反，值得注意）：本模块**自己不发任何 layout barrier**，
- * 也不做"进出同值"回正——FSR 的 VK 后端会发（见 `FsrFrameInput` 头注释）。本模块的
- * 责任是**申报真实 state**，使它的记账与真实布局从第 0 帧起就一致，从而
- * **一帧都不需要转换**。三个 FSR 私有输出图常驻 GENERAL（= UAV 要的布局，同样零转换）。
+ * 布局策略：本模块**自己不发任何 layout barrier**，也不做"进出同值"回正——图属附件
+ * （色/depth/velocity + `upscale_out`）的布局转换由渲染图的 barrier 计划发；本模块的
+ * 责任是**申报真实 state**，使 vendor 的记账与真实布局一致，从而它**一帧都不需要转换**。
+ * 三张 FSR 私有共享图常驻 GENERAL（= UAV 要的布局，同样零转换）。
  *
  * vendor 侧三条已实测的硬约束（出处逐条 → docs/phase14_plan.md §1.12）：
  *  - 深度输入必须申报 `FFX_RESOURCE_USAGE_DEPTHTARGET`，否则 FSR 在 D32_SFLOAT 上建
@@ -95,16 +97,14 @@ export class FsrUpscaler {
 	 * @param resources     VMA 分配器归属（显存计入 Resources 台账，别绕过）
 	 * @param renderExtent  内部渲染分辨率（= FSR 的 renderSize 与 maxRenderSize）
 	 * @param upscaleExtent 上屏分辨率（= FSR 的 upscaleSize 与 maxUpscaleSize）
-	 * @param outputSlot    `Resources::ensureFsrSampleSlot()` 预发的采样槽；**构造即写入
-	 *        描述符**——tonemap 的色输入槽号是启动期烘进管线条目的，所以「槽已烘好却还
-	 *        没人写描述符」的窗口必须是零（这是本对象在 Renderer 构造期建、而不是像
-	 *        izb/evssm 那样首帧懒构造的唯一理由）
+	 * @note 输出不再由本对象私有自建：`recordFrame` 的 `FsrFrameInput::output` 是图属 RT
+	 *       `upscale_out`（RT 缓存的 sampled/storage 槽已由执行器/装配层托管，本对象不写
+	 *       任何 descriptor heap 描述符）。
 	 * @note 构造会 `ffxFsr3UpscalerContextCreate`；vendor 的 context 结构约 1 MiB
 	 *       ⟹ **不在栈上**（本类经 pimpl 把它放堆上，见 PATCHES.md P6 同一坑）。
 	 */
 	FsrUpscaler(Knodax::DeviceContext& vkDevice, Knodax::Resources& resources,
-		vk::Extent2D renderExtent, vk::Extent2D upscaleExtent, uint32_t outputSlot,
-		bool temporal = false);
+		vk::Extent2D renderExtent, vk::Extent2D upscaleExtent, bool temporal = false);
 	/** 销毁 vendor context（先于私有图的 VmaImage 析构——它持有这些图的 view）。 */
 	~FsrUpscaler();
 
@@ -119,9 +119,6 @@ export class FsrUpscaler {
 	 * @throw std::runtime_error dispatch 返回错误码（含 renderSize 超上限的硬失败）
 	 */
 	void recordFrame(vk::raii::CommandBuffer& cmd, const FsrFrameInput& input);
-
-	/** @return FSR 输出图（GENERAL 常驻；本批尚无消费者，见 §1.12 的接法决策）。 */
-	vk::Image outputImage() const;
 
 	/**
 	 * @return FSR 侧显存占用（字节），来自 vendor 自己的 `GetGpuMemoryUsage`。

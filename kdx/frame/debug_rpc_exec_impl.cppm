@@ -193,10 +193,12 @@ RpcOutcome rpcHandleState(RpcWiring& w) {
 		{"capabilities", rpcCapabilitiesJson(
 			w.renderer.dynamicGraphRef(), w.renderer.getRenderGraphRef(),
 			[&w](std::string_view name) { return w.renderer.getRtCacheRef().isBuilt(name); },
-			vk::Extent2D { re.width, re.height }, w.frame)},
-		// FSR 段（能力观测批 2）：FSR 是**图外 compute**，不在编译图里 ⟹ 判据吃不到能力段，
-		// 给它一个兄弟段。申报侧两枚 = SceneEnv（装配期回填的配置原值），生效侧六枚 =
-		// Renderer / FsrUpscaler 现状（context 建没建、时域跑没跑、vendor 实收尺寸）。
+			vk::Extent2D { re.width, re.height },
+			w.renderer.getSwapchainRef().getExtent(), w.frame)},
+		// FSR 段（能力观测批 2）：`upscale` 节点在图里，但 context/时域/抖动是节点体与装配
+		// 事实（不在编译图声明里）⟹ 判据吃兄弟段。申报侧两枚 = SceneEnv（装配期回填的配置
+		// 原值），生效侧六枚 = Renderer / FsrUpscaler 现状（context 建没建、时域跑没跑、
+		// vendor 实收尺寸）。
 		// 抖动接线（jitterWired / jitterPhase）也是生效侧：SceneEnv 里那两枚就是
 		// wireFsrJitter 按 fsrUsable 裁决后的值（申报值 = 配置键，今天无消费者，不报）。
 		{"fsr", rpcFsrJson(RgFsrFacts {

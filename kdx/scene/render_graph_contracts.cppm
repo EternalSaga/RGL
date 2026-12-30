@@ -80,6 +80,20 @@ export inline constexpr std::string_view kSceneHdrFormat = "rgba16_sfloat";
  */
 export inline constexpr std::string_view kWaterOutName = "water_out";
 export inline constexpr std::string_view kWaterOutFormat = kSceneHdrFormat;
+
+/**
+ * 可替换上采样节点（阶段 1 `aa.fsr` / 后续 `upscale.*`）的图属输出附件契约
+ * （单一真相源）——`upscale_out`：offscreen、`rgba16_sfloat`、storageImage=true、
+ * **extentBase = swapchain**（上屏分辨率，render_scale != 1 时与渲染网格不同）。
+ * 写者 = `upscale` bodyOwned compute pass（`storageImageWrite`），读者 = tonemap
+ * （`sampleRead`）。消费方 = `planUpscale`、`upscaleOutAttachmentDesc`、
+ * `ensureUpscaleOutSlot`、`FsrPassBody`。
+ * 格式复用 `kSceneHdrFormat`：与 scene_hdr/water_out/bloom_out 同域（tonemap 前线性 HDR）。
+ */
+export inline constexpr std::string_view kUpscaleOutName = "upscale_out";
+export inline constexpr std::string_view kUpscaleFormat = kSceneHdrFormat;
+/// `upscale` pass 名（= pass.state，两者同一字符串）。
+export inline constexpr std::string_view kUpscalePassName = "upscale";
 /**
  * 水面跨帧历史附件（2026-12-20）：`water_hist`（rgba16_sfloat、全分辨率、history=true、
  * 无 storage view）。写者 = 帧末 `water_commit` blit（把 `water_out` 整幅拷回），读者 =

@@ -32,7 +32,7 @@ import izb_service;
 // 点光 EVSSM（下一批收口第 3 刀）同样归图内节点体（point_evssm_bodies），Renderer 不再持有它。
 import vkerror;
 import diagnostics;  // no_present 诊断单例（configs/diagnostics.lua）
-import fsr_upscaler;   // 批 14.5：FSR 3.1.4 upscaler（图外 compute，门控构造）
+import pass_vocabulary;  // kUpscaleState（节点体在场判据 / `/state` fsr 段）
 import meshlet_cull_service;  // ★1-a2-i：逐簇视锥剔除（图外 compute，装配后挂裸指针）
 import offgraph_contract;  // 批次 B1：图外工作申报面（挂点/相位表；零设备调用，判据在 tests/）
 import offgraph_sync;      // 批次 B1b：图外同步发射账（barrier 由 usage 词表物化 + 帧末次数对账）
@@ -134,9 +134,9 @@ export class Renderer {
 	 * @param highlightPlan 批 B2-5：highlight 装饰**实际落图的那张申报单**（门没开 / 图形态
 	 *   不支持 = `applicable = false`，本参数整体空转）。非空即登记为「可动态撤回」——
 	 *   原值只在装饰前问得到，所以必须由装配层带进来，不能在 Renderer 里重算。
-	 * @param featureOffGraphWork S4a：特性目录声明的图外工作（编译产物带出）。S4b-3b 起
-	 *   meshlet_cull、下一批收口第 1/2 刀起 EVSSM 与 IZB 都已纳图，不再有引擎-owned 合并项
-	 *   ⟹ 本表即 kOffGraphWorkCount = 2 项（fsr / tlas），相位/门位机制不变。
+	 * @param featureOffGraphWork S4a：特性目录声明的图外工作（编译产物带出）。阶段 1 起
+	 *   FSR 纳图（upscale 节点），只剩 `rtgi_tlas_refit` 一项（kOffGraphWorkCount = 1），
+	 *   相位/门位机制不变。
 	 */
 	Renderer(Knodax::DeviceContext& vkDevice, Knodax::Swapchain& vkSwapchain, Knodax::Resources& vkResources,
 		Knodax::SceneDataService& sceneData, Knodax::Environment& env, Knodax::RenderTargetCache& rtCache,
@@ -409,17 +409,19 @@ export class Renderer {
 	// 申报侧（gateOpen / temporalConfig）不住这里——那是配置事实，住 SceneEnv；
 	// 这里四条全是**执行侧现状**：context 建没建、时域跑没跑、vendor 实收的两个尺寸。
 	// 「申报 vs 生效」的差正是这批判据要抓的窗口，两侧各只有一处来源。
-	/** @return FSR context 真的构造了（门关 / 设备轴降级 = false；口径 = `fsr` 指针非空） */
-	[[nodiscard]] bool fsrUsable() const { return fsr != nullptr; }
-	/** @return vendor 时域累积历史真的在跑（= fsrUsable() && 互斥裁决后的 temporal） */
-	[[nodiscard]] bool fsrTemporalEffective() const { return fsr != nullptr && fsrTemporal; }
-	/** @return FsrUpscaler 构造/重建时实收的渲染分辨率（未构造 = {}，调用方先问 fsrUsable()） */
-	[[nodiscard]] vk::Extent2D fsrRenderExtent() const {
-		return fsr ? fsr->getRenderExtent() : vk::Extent2D {};
+	/** @return 上采样节点体在场（= 终图里有 `upscale` pass 且 FsrPassBody 已登记；门关 = false） */
+	[[nodiscard]] bool fsrUsable() const {
+		return computeRegistry.contains(std::string{kUpscaleState});
 	}
-	/** @return FsrUpscaler 构造/重建时实收的上屏分辨率（口径同 fsrRenderExtent） */
+	/** @return vendor 时域累积历史真的在跑（= fsrUsable() && 互斥裁决后的 temporal） */
+	[[nodiscard]] bool fsrTemporalEffective() const { return fsrUsable() && fsrTemporal; }
+	/** @return FsrUpscaler 实收的渲染分辨率（未构造 = {}；节点体 preFrame 与渲染网格同步） */
+	[[nodiscard]] vk::Extent2D fsrRenderExtent() const {
+		return fsrUsable() ? swapchain->getRenderExtent() : vk::Extent2D {};
+	}
+	/** @return FsrUpscaler 实收的上屏分辨率（口径同 fsrRenderExtent；上屏 extent） */
 	[[nodiscard]] vk::Extent2D fsrUpscaleExtent() const {
-		return fsr ? fsr->getUpscaleExtent() : vk::Extent2D {};
+		return fsrUsable() ? swapchain->getExtent() : vk::Extent2D {};
 	}
 
 	// ── 批次 B2-5：pass 级动态开关（D5 收官一刀；定案 → docs/compute_调研.md §6 D5）─────
@@ -557,28 +559,22 @@ export class Renderer {
 	void recordPassLoop(vk::raii::CommandBuffer& cmd, const FrameDrawList& list,
 		uint32_t frameSlot, SlotResolver& slots);
 	/**
-	 * 绑定 resource heap + sampler heap 到命令缓冲（坑 9：与 classic descriptor set 互斥）。
-	 *
-	 * 两个调用者：① `recordFixedDataPath`（每帧一次，pass 循环之前）；② FSR dispatch
-	 * 之后——vendor 的 VK 后端用 `vkCmdBindDescriptorSets`，那会把 CB 切回 classic 模式并
-	 * **作废** heap 绑定（docs/DESCRIPTOR_HEAP_SPEC.md §坑 9 的新实例），不重绑则同帧其后
-	 * 每个 mesh draw 都报「heap was not bound」。
-	 */
-	void bindDescriptorHeaps(vk::raii::CommandBuffer& cmd) const;
-	/**
 	 * offscreen attachment RT 幂等 ensure（批次 4）：逐 offscreen 附件 resolveRgFormat +
 	 * RenderTargetCache::ensure（extent 随 swapchain resize 重建，重建含 waitIdle，录制期调用安全）。
 	 * generation 变化（新图布局 Undefined）→ 重置 attachmentLayouts[slot]，防下帧首 barrier
 	 * oldLayout 失配。手术 6：块体自 drawFrame 摘出（rtGenerations 归本函数局部）。
 	 * B2-4③′ 债-124：extent 漂移 → `RenderTargetCache::retire`（发现帧 + frames-in-flight
 	 * 到期销毁 + 还槽）；到期收割也跑在本函数（安全点内）。
-	 * @param extent 当前 swapchain extent
+	 * 阶段 1：跟随基准按 `att.extentBase` 选 renderExtent 或 swapchainExtent（口径仍唯一落点
+	 * = `resolvedRtExtent`）。
+	 * @param renderExtent    当前渲染网格（extentBase=render 的跟随基准）
+	 * @param swapchainExtent 当前上屏 extent（extentBase=swapchain 的跟随基准）
 	 * @param frame 当前帧号（退役 due 计算与收割；= session.frameNumber()）
 	 * @param offscreenRt 出参：按图 slot 填 RT 指针（非 offscreen 槽留 null），大小 = 附件数
 	 * @return void；RenderTargetCache::ensure 失败 → Error
 	 */
-	[[nodiscard]] std::expected<void, Error> ensureOffscreenAttachments(vk::Extent2D extent,
-		uint64_t frame, std::vector<RtAttachment*>& offscreenRt);
+	[[nodiscard]] std::expected<void, Error> ensureOffscreenAttachments(vk::Extent2D renderExtent,
+		vk::Extent2D swapchainExtent, uint64_t frame, std::vector<RtAttachment*>& offscreenRt);
 	/**
 	 * 安全点重编译（B2-4③′，D5 第一刀；drawFrame 在 beginFrame 之后、任何录制之前调）。
 	 * 不脏 = 零成本空转。脏 = 重编译 + **全部可失败步骤先跑完**（编译 / slot 稳定核对 /
@@ -809,27 +805,8 @@ export class Renderer {
 	 * @param pass 当前 pass 计划
 	 */
 	void pointVisibilityPassPre(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass);
-	/** 批 14.5 FSR 帧首段（与 izbPreFrame 同位，让首帧懒构造的显存
-	 *  被 `logFirstFrameMemory` 计入）。门开且图里两个输入附件齐备时构造 FsrUpscaler；
-	 *  渲染网格变化 ⟹ 重建（vendor 内部共享图按 maxRenderSize 定尺寸，**时域历史全丢**）。
-	 *  构造**不在这里**（在 Renderer ctor，理由见 `initFsr`）；门关 = 一次指针判空。 */
-	void fsrPreFrame();
-	/** 批 14.5：领 FSR 输出采样槽 + 现查三个输入附件 slot + 构造 FsrUpscaler。
-	 *  Renderer ctor 在 fsrEnabled 时调用（**不懒**，理由见 `FsrUpscaler` 接口注释），
-	 *  渲染网格变化后的重建也走它（重写同槽）。前置不满足即抛——见函数内注释。 */
-	void initFsr();
-	/**
-	 * 批 14.5：pass 循环头部 FSR sandwich（与图外帧首段同位）——仅 tonemap pass
-	 *  之前录一段图外 compute（vendor 内部一次录完全部 pass）。其余 pass 零命令。
-	 *
-	 * 本批 FSR 输出**尚无消费者**（接 tonemap 色输入是下一批），所以门开也画面逐位不变；
-	 * 活性判据 = 故意申报错的 depth state，VVL 必须响（见 docs/phase14_plan.md 14.5 判据）。
-	 *
-	 * @param colorImage    tonemap 当前采的那张色图（taa_out / scene_hdr），SRO
-	 * @param velocityImage 速度场 RT（挂点处通常还在 CAO，本函数负责转 SRO 并同步追踪表）
-	 */
-	void fsrTonemapPassPre(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
-		const FrameDrawList& list);
+	// 批 14.5 FSR 的图外编舞已随阶段 1 纳图：`FsrPassBody`（ComputeRegistry 条目 `upscale`）
+	// 负责节点体录制与 resize 重建；执行器帧首统一调 `computeRegistry.preFrame`。
 	// S4b-3b：recordMeshletCullDispatch 已退役——剔除现在是图首 bodyOwned compute pass，
 	// dispatch 由 MeshletCullBody 在 pass 循环内调用 MeshletCullService::recordDispatch 录制。
 	// 图外申报 kWorkMeshletCull 同步退役（kOffGraphWorkCount 5→4），但 OffGraphSync 的四条
@@ -869,10 +846,9 @@ export class Renderer {
 	 *
 	 * 🔴 **新增图外录制点必须在这里挂号**：没挂号的 `offGraphEnter` 会报「未申报」，
 	 * 挂号了却没录的会在帧末报「静默旁路」。
-	 * 特性-owned 三项（izb_mask / fsr_upscale / rtgi_tlas_refit）由构造参数 featureOffGraphWork
-	 * 提供；返回顺序 = 特性项（= 帧末门位数组序）。EVSSM 矩链自下一批收口第 1 刀起是图内
-	 * compute pass，不再是图外工作项。
-	 * @param featureWork 特性目录按序声明的三项
+	 * 特性-owned 一项（rtgi_tlas_refit）由构造参数 featureOffGraphWork 提供；返回顺序 =
+	 * 特性项（= 帧末门位数组序）。EVSSM 矩链 / IZB / FSR 上采样都已收进图内节点体。
+	 * @param featureWork 特性目录按序声明的项
 	 */
 	static std::vector<RgOffGraphWorkDecl> offGraphWorkDecls(
 		const std::vector<RgOffGraphWorkDecl>& featureWork);
@@ -941,28 +917,14 @@ export class Renderer {
 	 * @return 空值 = pass 与挂在它上面的申报都已就位
 	 */
 	std::expected<void, Error> restorePassTransaction(std::string_view passName);
-	/** FSR 挂点要的两个图属输入（色 + 速度场）；任一解析不到时整体为 nullopt。 */
-	struct FsrInputs {
-		vk::Image color = {};     ///< 图属色输入（tonemap 的上游 RT）
-		vk::Image velocity = {};  ///< 图属速度场输入（挂点处需转布局的那张）
-	};
-	/**
-	 * FSR 挂点要的两个图属输入（挂点与帧末门判据**共用同一个表达式**，防两处漂）。
-	 *
-	 * 取不到 = 装配错（`ensureOffscreenAttachments` 在 pass 循环之前跑完，正常路径必已存在）
-	 * ⟹ 不录。把它单独成函数是为了让帧末覆盖对账能问「这帧到底该不该录」，而不是把
-	 * 「没录」误判成静默旁路。
-	 * @return 两个 VkImage；任一解析不到 = nullopt
-	 */
-	std::optional<FsrInputs> fsrInputs();
 	/**
 	 * 申报表项数（= `offGraphWorkDecls(featureWork)` 合并后的长度 = `offGraphEndFrame` 门位数组的长度）。
 	 *
 	 * 三处之一改动而另两处没跟上 ⟹ 构造期 throw（不是每帧一条 error，也不是静默漏对账）。
 	 */
-	// S4b-3b：meshlet_cull 纳图后引擎-owned 申报归零；下一批收口第 1 刀把 EVSSM 矩链、第 2 刀
-	// 把 IZB 收进图 ⟹ 合并表只剩特性目录两项（fsr/tlas）。
-	static constexpr uint32_t kOffGraphWorkCount = 2;
+	// S4b-3b：meshlet_cull 纳图后引擎-owned 申报归零；下一批收口第 1/2 刀把 EVSSM 矩链 /
+	// IZB 收进图；阶段 1 把 FSR 纳图（upscale 节点）⟹ 合并表只剩 `rtgi_tlas_refit` 一项。
+	static constexpr uint32_t kOffGraphWorkCount = 1;
 	/**
 	 * 相位表（构造期对着**编译图**建，锚点解析不到即 throw）。
 	 *
@@ -1064,39 +1026,6 @@ export class Renderer {
 	// 不查询）；录制期随每条物化 barrier 更新为 plan.newLayout。
 	//（Phase 4 前 DIAG KDX_OFFSCREEN 的 offscreenLayout 单变量泛化为逐 slot 表）
 	std::vector<vk::ImageLayout> attachmentLayouts;
-	/**
-	 * 图外编舞用的**永久布局转换**原子原语：发一条 `pipelineBarrier2` + 写
-	 * `attachmentLayouts[slot]` + 返回实际写入的布局，三者由同一个局部量产出、不可分割。
-	 *
-	 * 为什么必须是**一个**函数而不是「调用方自己发 barrier 再自己写表」：barrier 的
-	 * `newLayout` 与写进表的值一旦是两个独立字面量，表就可能与真实布局脱钩，而**读表的护栏
-	 * 随之退化成同义反复**（恒真）。velocity 那条护栏在批 14.4b 之前就是这个形态，镜像探针
-	 * 实测恒假 → 见 `fsrTonemapPassPre` 的注释。
-	 *
-	 * 语义细则（改动前逐条读）：
-	 * - **同布局早退**：`attachmentLayouts[slot] == newLayout` 时一条命令都不发、直接返回该
-	 *   布局。⚠ 这条判据**不许改宽也不许改窄**——它决定「是否发 barrier」，而 barrier 除了
-	 *   布局转换还建执行依赖；放宽 = 少一条同步（UB），改窄 = 每帧多发转换。
-	 * - `oldLayout` 取转换前的 `attachmentLayouts[slot]`。
-	 *
-	 * 适用边界（本原语**只**服务永久转换）：
-	 * - 永久转换 = 转换后一直保持、下帧的 barrier 该拿它当 `oldLayout` ⟹ **必须写表**。
-	 * - **临时 sandwich 一律不得用它**：进出同布局的 sandwich 靠的正是「**不写表** +
-	 *   返回值与表对账」——一旦它改成写表，表就自洽 ⟹ 那条漂移护栏永远为真 = 假护栏。
-	 *   历史上的 IZB 深度 sandwich 就是这种形态（已随纳图退役：深度布局现在完全归图）。
-	 * - 目前**只有一个用户**（FSR 的 velocity 转换）。第二个用户出现时再议要不要推广。
-	 *
-	 * @param cmd       录制中的命令缓冲
-	 * @param slot      图附件 slot（`attachmentLayouts` 的下标）
-	 * @param image     该附件的 VkImage（表只记布局、不持句柄，故须由调用方给）
-	 * @param newLayout 目标布局（永久转换的落点）
-	 * @param aspect    subresourceRange 的 aspect（图属附件均为单 mip 单层）
-	 * @return 实际写入表与 barrier 的那个布局（同布局早退时 = 原值）
-	 */
-	vk::ImageLayout transitionAndTrack(vk::raii::CommandBuffer& cmd, size_t slot,
-		vk::Image image, vk::ImageLayout newLayout, vk::ImageAspectFlags aspect,
-		vk::PipelineStageFlags2 srcStage, vk::AccessFlags2 srcAccess,
-		vk::PipelineStageFlags2 dstStage, vk::AccessFlags2 dstAccess);
 	// 批 12.6 T4：RT generation 的**跨帧**快照（按图 slot 索引，与 attachmentLayouts 同
 	// 生命周期）。⚠ **必须是成员，不能是 ensureOffscreenAttachments 的局部量**：局部量每帧
 	// 归零，而 RT 首建即 generation=1（`ensure` 的早退只挡「尺寸/格式没变」，首建必走
@@ -1153,24 +1082,12 @@ export class Renderer {
 	//（词表 = pass_vocabulary kFullscreenPassStates，构造期从 registry 取；
 	// 图含对应 state 的 drawLight pass 而表内无条目 = 配置错误，构造期抛）
 	std::map<std::string, uint32_t> fullscreenPipelineIdx;
-	// descriptor heap 的 GPU 地址（VmaDescriptorHeap 管理的"描述符槽位数组"，
-	// 对齐细节见 VmaBuffer.cppm）
-	vk::DeviceAddress heapAddress = 0;
 	// 方向光 EVSSM 矩链不再是 Renderer 成员：它是图内 `evssm_moments` compute 节点体
 	// （ComputeRegistry 持有，见 evssm_moments_body.cppm）。
 	// 点光 EVSSM（下一批收口第 3 刀）同归图内节点体（point_evssm_bodies），本类不再持有它。
-	// 批 14.5：FSR 3.1.4 upscaler（门 = runtime.fsr_upscaler 且 velocity 真的进了图；
-	// **门关 = 恒 nullptr，零构造零命令逐位不变**）。
-	std::unique_ptr<Knodax::FsrUpscaler> fsr;
-	bool fsrEnabled = false;   ///< 装配层传入的门（已含 velocity 齐备判据）
-	bool fsrTemporal = false;  ///< 批 14.5：false = 每帧 reset（纯空间上采样，口径见 configs/runtime.lua）
-	int32_t fsrColorSlot = -1;    ///< FSR 色输入附件 slot（ao_applied → taa_out → scene_hdr）
-	bool fsrColorBaseSpace = false;  ///< 色输入是否已在**基空间**（= 选中的是 `taa_out`）；
-	                                 ///< 申报给 FSR 的内容位移必须由它推导，见 `initFsr`
-	int32_t fsrVelocitySlot = -1; ///< 速度场附件 slot（`transitionAndTrack` 的转换对象；布局
-	                              ///< 护栏**不读**它——理由见 `fsrTonemapPassPre` 的 ② 注释）
-	bool fsrDispatchedOnce = false;  ///< 首帧之后不再 reset（时域历史已建立）
-	int32_t fsrDepthSlot = -1;   ///< 深度附件 slot（布局护栏；FSR 自己的追踪表槽，与 IZB 无关）
+	// 批 14.5：FSR 时域生效位（`resolveFsrTemporal` 裁决后的值；`/state` fsr 段）。
+	// FsrUpscaler 本体归 `FsrPassBody`（ComputeRegistry 条目 `upscale`），本类只留观测访问器。
+	bool fsrTemporal = false;
 	bool memStatsLogged = false;        ///< 显存基线只打一次（首帧懒建资源入账用）
 
 	// scene data staging ring（Phase 5 批次 2，见 createSceneStaging；slot 数 =

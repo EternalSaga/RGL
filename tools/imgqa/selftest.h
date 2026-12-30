@@ -79,7 +79,7 @@
 //   ⚠ 断言条数 = 本文件的机械护栏：**口径必须连命令一起写死**，否则两个人数出两个数（实测踩过：
 //   旧注释只写"grep -cE 数 chk 调用点"，改前用 `c\.chk\(` 数 .cpp 得 338、用 `\bchk\b` 连 .h 与
 //   注释一起数得 343，护栏当场不可证伪）。**唯一口径**：
-//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1847
+//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1861
 //   （只数 .cpp 里的调用点，**不含** selftest.h 的成员函数定义、不含注释。）
 //   2026-11-18 读回通路批：1650 → 1705（+55）。**每族**都上过变异（不是逐条：拼名 / 空表
 //   那类平凡断言靠同族的夹具一起被覆盖，没单独买变异），可红的实测出处 =
@@ -558,5 +558,10 @@ void checkRegionCropsAll(Checker& c);
 // 调用。缝 = 被测层：这一层坏了不做任何算术，只决定「产物里到底有没有那样东西」——
 // 那两个洞（motion 只落交付面 / 外部臂静态采集 404）都住在这里，只能在这里钉住。
 void checkCaptureAttachmentsAll(Checker& c);
+
+/// `fsr-oracle` 纯判据层（阶段 2 逐 pass oracle 按档对拍）自检段：A0/A1 逐位 +
+/// nonBitExact 放行 / B 档缺预算 FAIL 与预算覆盖 / 显式 A1→B 降档理由 / A0 结构面逐节 + 设备前置。
+/// 由 `runSurfaceChecks` 直接调用（不走 testXxx 声明计数，入口住 `selftest_oracle.cpp`）。
+void checkOracleAll(Checker& c);
 
 }  // namespace Knodax::imgqa

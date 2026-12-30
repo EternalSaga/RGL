@@ -19,7 +19,8 @@ export constexpr std::string_view kWorkIzbMask = "izb_mask";              ///< I
 // 不再是图外工作项。常量保留同 kWorkMeshletCull 的理由（机制用例的「可缺席 beforePass」
 // 样例名 + 历史归因），**不要**再把它挂回申报表。
 export constexpr std::string_view kWorkEvssmMoments = "evssm_moments";   ///< EVSSM 矩图（已退役的图外名）
-export constexpr std::string_view kWorkFsrUpscale = "fsr_upscale";       ///< FSR 上采样（aa.fsr）
+// 阶段 1：FSR 已纳图（可替换上采样节点 `upscale` + 图属 `upscale_out`），`fsr_upscale` 不再是
+// 图外工作项。常量随机制一并删除（图外工作面只剩 `rtgi.tlas_refit`）。
 export constexpr std::string_view kWorkTlasRefit = "rtgi_tlas_refit";    ///< TLAS 逐帧 refit（rtgi.dynamic_tlas，S4b-1 起归特性目录）
 
 /**
@@ -36,8 +37,9 @@ export constexpr std::string_view kWorkTlasRefit = "rtgi_tlas_refit";    ///< TL
  * 表都已注册成图附件）。owner 2026-10-28 裁：「compute 不进渲染图」是**伪结论**；仍然成立的
  * 结构性理由只有「图的节点是 pass，表达不了 pass 内部」，**而它只对 IZB/EVSSM 成立**
  * （全文 + 实测执行序 → `docs/compute_调研.md` §2）。
- * 下一批收口第 2 刀之后：meshlet_cull / EVSSM / IZB 都已收进图内节点体，图外客户只剩
- * FSR 上采样与 TLAS refit；本层机制（相位/覆盖对账）原样服务它们。
+ * 下一批收口第 2 刀之后：meshlet_cull / EVSSM / IZB 都已收进图内节点体；阶段 1 起 FSR
+ * 上采样也纳图（`upscale` 节点），图外客户只剩 TLAS refit；本层机制（相位/覆盖对账）
+ * 原样服务它。
  *
  * 本层把**挂点**从注释变成**数据**，并做两件机器可查的事：
  * ① **位置契约**——工作项必须在它申报的相位被录制，挪位置就出声；

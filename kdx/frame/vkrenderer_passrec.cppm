@@ -415,7 +415,7 @@ void Renderer::recordFixedDataPath(vk::raii::CommandBuffer& cmd, const FrameDraw
 		fixedCmds += 3;  // 前 barrier + vkCmdCopyBuffer + 后 barrier
 
 	// ⑦ 把两个 descriptor heap 绑定到命令缓冲（必须在 beginRendering 之前）
-	bindDescriptorHeaps(cmd);
+	bindDescriptorHeaps(cmd, *resources);
 	profilerAddCommands(fixedCmds + 2);  // 批 9.5：+2 = bindResourceHeapEXT + bindSamplerHeapEXT
 	// ★M-1b 真 MDI 行表落 GPU（host memcpy+flush 进 ring 本帧槽，**不进命令流**，上面计数
 	// 不含它；此时 beginFrame 的 fence wait 已完成 = 写本槽不踩在途读）。fail-fast 四道与
@@ -423,36 +423,10 @@ void Renderer::recordFixedDataPath(vk::raii::CommandBuffer& cmd, const FrameDraw
 	prepareMdiShadowRows(list, frameSlot);
 }
 
-// 坑 9（docs/DESCRIPTOR_HEAP_SPEC.md §坑 9）的正主。抽成函数是因为它现在有**第二个**
-// 调用者：FSR 的 VK 后端走 `vkCmdBindDescriptorSets`，会把 CB 切进 classic 模式并**作废**
-// 这里的绑定（VVL 原话："The command buffer is currently in 'Classic Descriptor' mode
-// from previous call to vkCmdBindDescriptorSets which invalidated the previous
-// 'Descriptor Heap' mode"）⟹ 每帧 FSR dispatch 之后必须重绑，否则同帧其后的
-// vkCmdDrawMeshTasksEXT 全部报「heap was not bound」（实测 10 条）。
-void Renderer::bindDescriptorHeaps(vk::raii::CommandBuffer& cmd) const {
-	// heapRange.size 用 getHeapSize()（已扣除内部对齐偏移），而非
-	// descriptorSize * capacity——原因见 VmaBuffer.cppm。
-	// reservedRange = [0, reservedSlots * descriptorSize)：实现保留区域
-	//（如 NVIDIA 保留 6048 槽），在此声明为不可用。
-	vk::DeviceAddressRangeEXT heapRange{};
-	heapRange.address = heapAddress;
-	heapRange.size = resources->getDescriptorHeap().getHeapSize();
-	cmd.bindResourceHeapEXT(vk::BindHeapInfoEXT(
-		heapRange,
-		resources->getReservedRangeOffset(),
-		resources->getReservedRangeSize()));
-	// sampler heap 同法绑定（Phase 3：OpTypeSampler 的 sampler 描述符；每帧无条件，
-	// 与 resource heap 一致——未引用时绑定无副作用）
-	vk::DeviceAddressRangeEXT samplerHeapRange{};
-	samplerHeapRange.address = resources->getSamplerHeap().getGpuAddress();
-	samplerHeapRange.size = resources->getSamplerHeap().getHeapSize();
-	cmd.bindSamplerHeapEXT(vk::BindHeapInfoEXT(
-		samplerHeapRange,
-		0,
-		resources->getSamplerReservedRangeSize()));
-}
+// 坑 9 单源化：descriptor heap 绑定自由函数住 `vk_resources::bindDescriptorHeaps`
+// （Renderer 固定段与 FsrPassBody 在黑盒 dispatch 之后共用同一份）。
 
-// 图外 compute 编舞（FSR / 点光 EVSSM / TLAS refit 与各帧首段）住 vkrenderer_offgraph.cppm
+// 图外 compute 编舞（点光 EVSSM / TLAS refit 与各帧首段）住 vkrenderer_offgraph.cppm
 // （批 14.3 文件长度红线；职责边界 = 图内 pass 录制 vs 图外编舞）。IZB 与方向光 EVSSM 自
 // 下一批收口第 1/2 刀起是图内节点体，不在此列。
 
@@ -604,8 +578,6 @@ void Renderer::recordPassLoop(vk::raii::CommandBuffer& cmd,
 		// 读者）。固定排在 image / memory barrier 之后、pass 工作之前；句柄按名解析。
 		slots.emitBufferBarriers(pass.bufferBarriers);
 		pointVisibilityPassPre(cmd, pass);
-		fsrTonemapPassPre(cmd, pass, list);  // 批 14.5 FSR（图外 compute，录在 tonemap
-		                                     // 之前；门关 = fsr 恒空，本调用零命令）
 		// blit pass（批次 4，offscreen 图变体的 composite）：transferRead 源 → transferWrite
 		// 目标整幅拷贝；两端布局转换已由 pass.barriers 完成，无绘制、无动态状态。
 		if (pass.kind == RgPassKind::blit) {
@@ -732,7 +704,7 @@ std::expected<void, Error> Renderer::drawFrame(const FrameDrawList& list) {
 	// 私有方法，命令流逐条不变）
 	// 批 9.5：zone "drawFrame.dataPath" 在 recordFixedDataPath 首行
 	recordFixedDataPath(cmd, list, frameSlot);
-	// 批次 B1：进入「帧首段」相位——帧首图外工作（TLAS refit / FSR；IZB/EVSSM 已在图内）的申报挂点
+	// 批次 B1：进入「帧首段」相位——帧首图外工作（TLAS refit；FSR/IZB/EVSSM 阶段 1 起已在图内）的申报挂点
 	// 就在这里（heap 已绑定、scene data 已拷完，且任何 render pass 之外）。
 	// S4b-3b：逐簇剔除已纳图（图首 bodyOwned compute pass，节点体在 pass 循环内录 dispatch），
 	// 帧首不再有 recordMeshletCullDispatch 调用、也不再 offGraphEnter(kWorkMeshletCull)。
@@ -749,7 +721,8 @@ std::expected<void, Error> Renderer::drawFrame(const FrameDrawList& list) {
 	// 11.3-1d IZB 帧首段（dump 收割 + 门控构造/重建；门关 = 一次布尔判断）
 	// 批 9.5：图外帧首段各自成 zone（drawFrame.izbPre）
 	izbPreFrame();
-	fsrPreFrame();  // 批 14.5 FSR（同在此之后、统计之前：懒构造的要进 first_frame 账）
+	// 节点体帧首准备（resize 重建等；旧 fsrPreFrame 的通用化，默认空实现）。
+	computeRegistry.preFrame(swapchain->getRenderExtent(), swapchain->getExtent());
 	logFirstFrameMemory();
 
 	// 批 14.3：两个 extent 分叉。renderExtent = 内部渲染网格（几何 / G-buffer / ao / taa /
@@ -768,7 +741,7 @@ std::expected<void, Error> Renderer::drawFrame(const FrameDrawList& list) {
 	// 块体提为 ensureOffscreenAttachments 私有方法）
 	// 批 9.5：zone "drawFrame.offscreen" 在 ensureOffscreenAttachments 首行
 	std::vector<RtAttachment*> offscreenRt;
-	if (auto r = ensureOffscreenAttachments(renderExtent, frame, offscreenRt); !r)
+	if (auto r = ensureOffscreenAttachments(renderExtent, swapchainExtent, frame, offscreenRt); !r)
 		return std::unexpected(std::move(r).error());
 
 	// slot → VkImage/View 解析 + barrier 物化（手术 6：三个 lambda 改造为文件内 struct；

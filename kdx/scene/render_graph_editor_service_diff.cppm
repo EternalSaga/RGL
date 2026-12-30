@@ -151,8 +151,8 @@ std::string computeActiveGraphHash(const RgGraphDesc& desc) {
 
 /**
  * 附件表摘要的本体：按 slot 序吃 `visitAttachmentFields` 的全部字段（含 `reserved` =
- * S4.5 占位标记，漏掉 = 预规划与真引用两种状态在摘要上长得一样）。口径同
- * `computeActiveGraphHash`。
+ * S4.5 占位标记与阶段 1 的 `extentBase` 跟随基准，漏掉 = 两种不同形态在摘要上长得一样）。
+ * 口径同 `computeActiveGraphHash`。
  */
 std::string computeAttachmentTableHash(const RgGraphDesc& desc) {
 	std::string canonical;

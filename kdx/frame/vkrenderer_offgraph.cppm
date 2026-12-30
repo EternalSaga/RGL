@@ -10,13 +10,13 @@ import kdxfmt;
  * 职责边界（这就是它不留在 :passrec 的理由，不是"文件太长挪点过去"）：
  * - `:passrec` = **渲染图内**的 pass 录制：执行器盲消费编译图（barrier / load-store /
  *   布局全部来自图，手写布局转换清零）。
- * - 本分区 = **渲染图外**的编舞：IZB 与 FSR 两个阴影/后处理图在图外自己录 compute、自己发
- *   barrier、自己管布局回正。它们的命令不出现在编译图里，图内执行器**看不见也不负责**
+ * - 本分区 = **渲染图外**的编舞：IZB 与 TLAS 逐帧 refit 等图外客户在图外自己录 compute、
+ *   自己发 barrier、自己管布局回正。它们的命令不出现在编译图里，图内执行器**看不见也不负责**
  *   它们的布局正确性（这条不对称正是批 14.4b 勘察出的根因）。
- *   （方向光 EVSSM 矩链自下一批收口第 1 刀起已收进图内 compute pass，不再是本分区的客户；
- *   点光 EVSSM 另住 :point_evssm。）
+ *   （方向光 EVSSM 矩链自下一批收口第 1 刀起已收进图内 compute pass；点光 EVSSM 另住
+ *   :point_evssm；FSR 上采样阶段 1 起是图内 `upscale` 节点（FsrPassBody），不再是本分区客户。）
  *
- * 为什么现在拆：批 14.5 的 FSR-upscaler 是**第三个**图外 compute，接线代码天然长在本
+ * 为什么现在拆：批 14.5 的 FSR-upscaler 曾是**第三个**图外 compute，接线代码天然长在本
  * 分区。留在 :passrec 会让它一边涨过文件长度红线、一边把两类布局责任混进一个文件——
  * 而这两类布局的**对账方式不同**（图内查编译图，图外只能查执行器现场）。
  *
@@ -37,14 +37,10 @@ import render_graph;     // RgPassKind + graphHasPassState（IZB 帧首门 = 图
 import graph_rt_spec;    // 图属 RT 规格的唯一转换点（rtSpecFor / needsPreCreatedRtEntry）
 import pass_vocabulary;  // kMeshletCullState（终图里图首 cull pass 的判据名）/ kIzbCreateState
 import dynamic_render_graph;  // B2-4③′：graph 成员类型（meshlet 生产者/消费者声明改 desc）
-import vulkan_utils;     // layoutDrift（图外布局对账的判定 + 值可读化，批 14.4b 步 2）
-import fsr_upscaler;
 import meshlet_cull_service;  // ★1-a2-i：逐簇视锥剔除（帧首图外 compute）
 import rt_assembly;            // RTGI 逐帧 refit：updateTlasInstances / recordTlasBuild
 import offgraph_sync;    // C1：首帧一次性读 skinned 三条边的实发次数（帧末对账的可观测读数）
 import offgraph_contract;  // S4a：五个申报名常量的唯一主人（本分区的 offGraphEnter 调用点）
-import pass_vocabulary;  // kTonemapState（批 14.5 FSR 认 tonemap pass）
-import taa_jitter;        // contentShiftPx（批 14.5 第七批：申报给 FSR 的是内容位移，非投影注入量）
 
 namespace Knodax {
 
@@ -123,206 +119,6 @@ void Renderer::syncMeshletGraphAttachments() {
 // 批 11.6d-2：方向光 EVSSM 帧首段与 light-pass sandwich 已删除（下一批收口第 1 刀）——
 // 矩链现在是图内 `evssm_moments` compute pass 的节点体（evssm_moments_body.cppm），
 // 位置由图的附件/输入依赖表达，不再由 Renderer 在 pass 循环头部插入。
-
-// ── 批 14.5 FSR ────────────────────────────────────────────────────────────────
-// 批 14.5：FSR 的构造（Renderer ctor 调用；抽成方法是为了不把 ctor 的认知复杂度推过红线）。
-// 判据与装配层 `assembleBackEnd` 的 fsrUsable **必须一致**——不一致的后果是「tonemap 的色
-// 输入槽已烘进管线条目却没人写描述符」= 读到未初始化描述符，画面出垃圾且不指名，
-// 所以这里**抛**而不是静默不构造。
-void Renderer::initFsr() {
-	const auto slot = resources->ensureFsrSampleSlot();
-	if (!slot)
-		throw std::runtime_error("Renderer: FSR 采样槽领取失败");
-	// 三个输入 = 图事实，唯一来源 = `render_graph` 的查询面（债-129 S1a）。色输入优先级链
-	// `ao_applied > taa_out > scene_hdr` 与「选 taa_out ⟹ 已在基空间 ⟹ jitterOffset 必须取
-	// 0」这条不变量**整段搬进 `graphFsrColorInput`**（链与它的理由都在那儿，本处不重述）。
-	// 收口前这里是三次现查 + 两次比较，而装配层 `computeFsrUsable` 另写一份**漏了
-	// ao_applied 档**的条件集（4 条 vs 3 条）——两份判据各说各话正是这次正交化的病本体。
-	// 🔴 判齐备只准用 `complete()`：那才是与装配层共享的**判据本体**，不是共享函数名。
-	const auto inputs = graphFsrInputs(renderGraph.attachments);
-	if (!inputs.complete())
-		throw std::runtime_error(fmt::format(
-			"Renderer: fsrEnabled 但编译图里缺 FSR 输入附件（color={} velocity={} depth={}）"
-			"——装配层的 fsrUsable 判据与本处不一致 = 两处判据漂移",
-			inputs.color ? static_cast<int32_t>(inputs.color->slot) : -1,
-			inputs.velocity ? static_cast<int32_t>(*inputs.velocity) : -1,
-			inputs.depth ? static_cast<int32_t>(*inputs.depth) : -1));
-	fsrColorSlot = static_cast<int32_t>(inputs.color->slot);
-	fsrColorBaseSpace = inputs.color->baseSpace;
-	fsrVelocitySlot = static_cast<int32_t>(*inputs.velocity);
-	fsrDepthSlot = static_cast<int32_t>(*inputs.depth);
-	fsr = std::make_unique<Knodax::FsrUpscaler>(vkDevice, *resources,
-		swapchain->getRenderExtent(), swapchain->getExtent(), *slot, fsrTemporal);
-}
-
-// 只做**渲染网格变化后的重建**。构造不在这里（见 initFsr 的理由）；门关 = 一次指针判空。
-// 位置仍在帧首段、logFirstFrameMemory 之前：重建是懒的，重建出来的资源要进
-// first_frame 那笔账才不漏（批 9.5 同一病灶）。
-void Renderer::fsrPreFrame() {
-	auto z = zone("drawFrame.fsrPre");
-	if (!fsr)
-		return;
-	const auto extent = swapchain->getRenderExtent();
-	if (fsr->getRenderExtent() == extent)
-		return;
-	// vendor 的内部共享图按 maxRenderSize 定尺寸 ⟹ 渲染网格一变**必须**重建，且时域历史
-	// 全丢（不是可选项，见 §1.12 第 4 条）。重建前 waitIdle（同 RT 缓存 / izb 规则）；
-	// 重建往**同一个槽**重写输出描述符，管线条目里烘的槽号因此终身稳定。
-	vkDevice.getDevice().waitIdle();
-	initFsr();
-}
-
-// 图外编舞的**永久布局转换**原子原语（声明注释见 vkrenderer.cppm：为什么 barrier 与追踪表
-// 必须由同一个量产出、以及为什么临时 sandwich 不得用它）。目前唯一用户 = 下面的 FSR velocity。
-vk::ImageLayout Renderer::transitionAndTrack(vk::raii::CommandBuffer& cmd, size_t slot,
-	vk::Image image, vk::ImageLayout newLayout, vk::ImageAspectFlags aspect,
-	vk::PipelineStageFlags2 srcStage, vk::AccessFlags2 srcAccess,
-	vk::PipelineStageFlags2 dstStage, vk::AccessFlags2 dstAccess) {
-	const auto before = attachmentLayouts[slot];
-	// 同布局早退：一条命令都不发。判据的宽窄 = 「是否发 barrier」的判据，别改（声明处有理由）。
-	if (before == newLayout)
-		return before;
-	// ⚠ barrier 的 newLayout 与写进追踪表的值**必须是同一个变量**——本原语存在的全部理由：
-	//   一旦拆成两个字面量，表就与真实布局脱钩，而读表的护栏跟着退化成恒真的同义反复。
-	const auto written = newLayout;
-	vk::ImageMemoryBarrier2 b{};
-	b.srcStageMask = srcStage;
-	b.srcAccessMask = srcAccess;
-	b.dstStageMask = dstStage;
-	b.dstAccessMask = dstAccess;
-	b.oldLayout = before;
-	b.newLayout = written;
-	b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	b.image = image;
-	b.subresourceRange = {aspect, 0, 1, 0, 1};
-	vk::DependencyInfo dep{};
-	dep.setImageMemoryBarriers(b);
-	cmd.pipelineBarrier2(dep);
-	attachmentLayouts[slot] = written;
-	return written;
-}
-
-// FSR sandwich：只认 tonemap pass（其余 pass 零命令）。录在它**之前**、且此刻 tonemap
-// 自己的 barrier 已在 :482 物化完 ⟹ 三个输入的真实布局就是追踪表里的值。
-void Renderer::fsrTonemapPassPre(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
-	const FrameDrawList& list) {
-	if (!fsr || pass.kind != RgPassKind::drawLight || pass.state != kTonemapState)
-		return;
-	// 两个图属输入的解析已提为 `fsrInputs()`：帧末覆盖对账要问「这帧到底该不该录」，
-	// 判据必须与这里的早退**是同一个表达式**，否则「输入取不到所以没录」会被读成静默旁路。
-	const auto inputs = fsrInputs();
-	if (!inputs)
-		return;
-	const vk::Image colorImage = inputs->color;
-	const vk::Image velocityImage = inputs->velocity;
-	offGraphEnter(kWorkFsrUpscale);  // 批次 B1：门 = fsr 且两输入可解析，两者都过了才申报
-
-	// ① 速度场在挂点处于 COLOR_ATTACHMENT_OPTIMAL —— 它是全图唯一不达 FSR 要求的输入
-	//   （velocity pass 刻意没有下游消费者，布局停在 CAO 且因 attachmentLayouts 跨帧持久
-	//   而下帧继续被当 oldLayout 用）。转换走 `transitionAndTrack` ⟹ barrier 的 newLayout 与
-	//   写进追踪表的值是同一个变量，「漏写表」（债-72 形态：下帧 velocity 写 barrier 拿错
-	//   oldLayout，症状隔一整帧、报错点无辜）在写法上不可能。
-	//   自己转而不是让 vendor 转，是为了让「FSR 不改动图属资源布局」成为**结构性**事实，
-	//   不依赖 vendor 内部对 SRV 选哪个布局（那会随上游版本漂）。
-	//   转换目标取 `fsrInputLayout()`（= 向 vendor 申报的输入 state 所对应的布局，两者在
-	//   fsr_upscaler_impl 里成对定义）⟹「转成 A 却申报 B」同样写不出来。
-	transitionAndTrack(cmd, static_cast<size_t>(fsrVelocitySlot), velocityImage,
-		fsrInputLayout(), vk::ImageAspectFlagBits::eColor,
-		vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-		vk::AccessFlagBits2::eColorAttachmentWrite,
-		vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderRead);
-
-	// ② 护栏（14.4b 同款，从约定变断言）：色输入与深度进 FSR 前**必须已处于申报布局**，因为
-	//   vendor 只在 `currentState != newState` 时才发 barrier（ffx_vk.cpp:1237）——申报错 =
-	//   它跳过转换 = shader 在错误布局下读写。VVL 抓得到布局漂移，但报点在下一次使用处，
-	//   归因成本高，所以在这里先喊出「进 FSR 之前就已经错」。
-	// ⚠ 这里**没有**「速度场」那一支，不是漏写：velocity 的布局正确性现在由**结构**保证
-	//   ——转换目标就是 `fsrInputLayout()`，而它与向 vendor 申报的 state 成对定义。原来那一支
-	//   读的是 velocity 自己的追踪表槽，而上面那个转换块**无论走不走早退**都已把该槽写成申报
-	//   布局 ⟹ 断言恒假。恒假由批 14.4b 步 0 的镜像探针实测确认（改 barrier 的 newLayout 护栏
-	//   不响、改表才响）。删掉它没有减少任何保护：velocity 的洞改由**结构**堵（见上），而不是
-	//   由一条恒假断言假装在堵。保留的这两支防的是**另一件事**：图把色/深度留在非申报布局就进
-	//   FSR（图侧没转，FSR 管不着），那条职责本批一字未动。
-	// 判定与值可读化走 `vulkan_utils::layoutDrift`（与上面 IZB 那处共用，批 14.4b 步 2）；
-	// 后果说明（vendor 跳过转换）留在本处，不与 IZB 那份并。
-	if (auto* lg = KDXLogger::getInstance()) {
-		const std::pair<std::string_view, int32_t> want[] = {
-			{"fsr: 色输入附件", fsrColorSlot}, {"fsr: 深度附件", fsrDepthSlot}};
-		for (const auto& [what, slot] : want)
-			if (const auto drift = layoutDrift(what, fsrInputLayout(),
-					attachmentLayouts[static_cast<size_t>(slot)]))
-				lg->error("{} ⟹ vendor 会跳过布局转换。要么补转换、要么改申报", *drift);
-	}
-
-	FsrFrameInput in{};
-	in.color = colorImage;
-	in.depth = *resources->getDepthImage();
-	in.velocity = velocityImage;
-	in.nearPlane = list.fsrNear;
-	in.farPlane = list.fsrFar;
-	in.fovVertical = list.fsrFovVertical;
-	in.exposure = list.sceneData.exposure;  // tonemap 将施加的曝光（scene data @56）
-	// 批 14.5 第四批：把投影里那份抖动原样报给 FSR（口径 → FSR输入契约 §3）。
-	// 取 FrameDrawList 而不是重算 = 申报值与实际注入值同源，不可能漂移。
-	// 申报给 FSR 的**不是**投影注入量，而是它造成的**内容位移**（Y 轴反号）。
-	// 申报 = **色输入实际带的内容位移**（唯一来源 = `initFsr` 的分支选择，见 fsrColorBaseSpace）。
-	// 色输入是 `taa_out` 时它已在基空间、位移为 0（照投影抖动申报会让 FSR 再 un-jitter 一次）；
-	// 其余分支带抖动。此前申报走**另一条独立链路**，与这里选中哪个分支毫无耦合。
-	const auto colorShift = contentShiftPx(list.fsrJitterPx);
-	const float shiftScale = fsrColorBaseSpace ? 0.0f : 1.0f;
-	in.contentShiftX = colorShift.x * shiftScale;
-	in.contentShiftY = colorShift.y * shiftScale;
-	// 时域重置（vendor 靠它清内部历史）：首帧（没 dispatch 过）+ 同一份 `HistoryEvents`
-	// 里的失效位（首帧 / resize / 相机跳切）。B2 之前这里只认 `fsrDispatchedOnce`，
-	// resize / 跳切后 FSR 会拿另一个视图/尺寸的历史继续升频（鬼影）。
-	in.reset = !fsrDispatchedOnce || invalidatesTemporalHistory(list.historyEvents);
-	if (!fsrDispatchedOnce) {
-		if (auto* lg = KDXLogger::getInstance())
-			// 申报量进这条诊断的理由（批 14.5 第四批）：它是**成对约束的一半**，而错了
-			// 不报错——vendor 对 jitterOffset 零校验（只在 |j|>1 时 warn）。开了 fsr_jitter
-			// 却因链路某处断掉而恒报 0，画面只是"抖动白加了"，没有任何信号会喊。
-			// ⚠ 打印的是**内容位移**（不是投影注入量，两者 Y 反号）——第七批曾因读成注入量而误判。
-			lg->info("FSRDIAG near={} far={} fov={} exposure={} contentShift=({},{})",
-				in.nearPlane, in.farPlane, in.fovVertical, in.exposure,
-				in.contentShiftX, in.contentShiftY);
-		fsrDispatchedOnce = true;
-	}
-	fsr->recordFrame(cmd, in);
-	// ③ FSR 输出 → tonemap 采样读：**必须补执行依赖**（缺了是 UB，不是"可能慢一点"）。
-	//   为什么图属 barrier 覆盖不到：FSR 的输出图不是图附件（零拷贝烘采样槽），而本 pass
-	//   的全部图 barrier 都物化在 `fsrTonemapPassPre` **之前**（`vkrenderer_passrec.cppm`
-	//   的 `emitBarriers(pass.barriers)` → 本函数 → `beginPassRendering`，后者体内零 barrier）。
-	//   vendor 侧也不补：它只在每个 job **前** flush（`ffx_vk.cpp:4026`），最后一个写 UAV 的
-	//   job 之后什么都不发，`ffx_fsr3upscaler.cpp` 里 grep 不到任何 barrier/sync。
-	//   ⚠ **VVL 抓不到**：布局本身是对的（输出常驻 GENERAL，GENERAL 可采样），缺的只是
-	//   compute-write → fragment-read 的**顺序**。
-	//   曾怀疑它是"时域档发糊"的根因（失效形态确实吻合：静止 + 无抖动时「读到上一帧」与
-	//   「读到本帧」内容相同 ⟹ 看不出问题；开抖动则上一帧 = 另一个亚像素相位）。
-	//   **实测否证**：补完后交付档 6.778→6.849，没动。真根因是申报 Y 反号，见 §1.19 §二。
-	//   **但它必须留着**——缺执行依赖是 UB，与"是不是某个症状的病灶"无关；驱动换个调度
-	//   就可能真读到上一帧，而那种错一次只会让人以为是着色器问题。
-	{
-		vk::ImageMemoryBarrier2 b{};
-		b.srcStageMask = vk::PipelineStageFlagBits2::eComputeShader;
-		b.srcAccessMask = vk::AccessFlagBits2::eShaderWrite;
-		b.dstStageMask = vk::PipelineStageFlagBits2::eFragmentShader;
-		b.dstAccessMask = vk::AccessFlagBits2::eShaderRead;
-		b.oldLayout = b.newLayout = vk::ImageLayout::eGeneral;  // 不做布局转换，只要顺序
-		b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-		b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-		b.image = fsr->outputImage();
-		b.subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
-		vk::DependencyInfo dep{};
-		dep.setImageMemoryBarriers(b);
-		cmd.pipelineBarrier2(dep);
-	}
-	// vendor 的 VK 后端逐 job 走 `vkCmdBindDescriptorSets` ⟹ CB 已被切进 classic 模式，
-	// heap 绑定作废（坑 9 的新实例，VVL 会点名下一次 mesh draw「heap was not bound」）。
-	// tonemap 之后还有 pass（imgui 叠加层等），所以这里**立刻**重绑，不能等下一帧的
-	// recordFixedDataPath。
-	bindDescriptorHeaps(cmd);
-}
 
 // 批 9.5 补：显存账的**懒构造盲区**修补。logStartupBaseline 在帧循环之前打统计，而
 // IzbShadow 自下一批收口第 2 刀起归 IzbService：仍首帧 drawFrame 内懒构造（izbPreFrame）
@@ -429,14 +225,14 @@ void Renderer::recordTlasUpdate(vk::raii::CommandBuffer& cmd, const FrameDrawLis
 // B2-4③′ 债-124：extent 漂移改走**退役窗口**（retire → due 帧销毁 + 还槽），不再依赖
 // ensure 原地重建的 waitIdle；布局表在 due 前**不动**（旧 RT 仍在役，重置 = 下条 barrier
 // 拿错 oldLayout），重建那一帧由 generation 失配自然触发重置。
-std::expected<void, Error> Renderer::ensureOffscreenAttachments(vk::Extent2D extent,
-		uint64_t frame, std::vector<RtAttachment*>& offscreenRt) {
+std::expected<void, Error> Renderer::ensureOffscreenAttachments(vk::Extent2D renderExtent,
+		vk::Extent2D swapchainExtent, uint64_t frame, std::vector<RtAttachment*>& offscreenRt) {
 	auto z = zone("drawFrame.offscreen");  // 批 9.5 观测：offscreen RT 幂等 ensure（稳态 = 查表）
 	// P2-I I1：点光可见度 buffer 随渲染 extent 刷新（尺寸/active 不变 = 幂等空转）。
-	if (auto refreshed = resources->refreshPointVisibilityBuffer(extent); !refreshed)
+	if (auto refreshed = resources->refreshPointVisibilityBuffer(renderExtent); !refreshed)
 		return std::unexpected(refreshed.error());
 	// Tiled 光源剔除列表同理：窗口放大后旧 buffer 装不下新 tile 网格，下半屏会被截断。
-	if (auto refreshed = resources->refreshDiTileLightBuffer(extent); !refreshed)
+	if (auto refreshed = resources->refreshDiTileLightBuffer(renderExtent); !refreshed)
 		return std::unexpected(refreshed.error());
 	offscreenRt.assign(renderGraph.attachments.size(), nullptr);
 	// 到期退役收割（安全点语义：本函数跑在 beginFrame 围栏之后，due 帧的 GPU 引用已终结）
@@ -475,12 +271,15 @@ std::expected<void, Error> Renderer::ensureOffscreenAttachments(vk::Extent2D ext
 				continue;
 		}
 		const auto fmt = Knodax::resolveRgFormat(att.format, swapchain->getFormat().format);
-		// 尺寸：声明了独立 extent 就用它，否则跟随 swapchain（× extentScale，批 15.3B：
-		// ssr_trace 半分辨率——缩放口径与 ensureSsrTraceSlot 共用 scaleRtExtent，两处各写
-		// 一份 floor = 每帧重建）。阴影图必须独立——绑在窗口尺寸上会让阴影 texel 密度随
-		// 窗口变，且每次 resize 白白重建整张图。能力观测批 1 起「独立优先」也收进
-		// resolvedRtExtent（第二个消费者 = /state 能力段的 width/height，公式不再有两份）。
-		const vk::Extent2D rtExtent = resolvedRtExtent(att.extent, att.extentScale, extent);
+		// 尺寸：声明了独立 extent 就用它，否则跟随基准（阶段 1：按 extentBase 选渲染网格或
+		// 上屏 extent；× extentScale，批 15.3B：ssr_trace 半分辨率——缩放口径与
+		// ensureSsrTraceSlot 共用 scaleRtExtent，两处各写一份 floor = 每帧重建）。阴影图必须
+		// 独立——绑在窗口尺寸上会让阴影 texel 密度随窗口变，且每次 resize 白白重建整张图。
+		// 能力观测批 1 起「独立优先」也收进 resolvedRtExtent（第二个消费者 = /state 能力段的
+		// width/height，公式不再有两份）。
+		const vk::Extent2D base = att.extentBase == RgAttachmentExtentBase::swapchain
+			? swapchainExtent : renderExtent;
+		const vk::Extent2D rtExtent = resolvedRtExtent(att.extent, att.extentScale, base);
 		// B2-4③′ 债-124：extent 漂移 → 退役（判据与本体见 requestRetireOnDrift）。
 		requestRetireOnDrift(*rtCache, att.name, rtExtent, frame);
 		// 图属 RT 规格的唯一转换点（graph_rt_spec::rtSpecFor）：默认档与老四参入口逐字段
@@ -506,22 +305,6 @@ std::expected<void, Error> Renderer::ensureOffscreenAttachments(vk::Extent2D ext
 		}
 	}
 	return {};
-}
-
-std::optional<Renderer::FsrInputs> Renderer::fsrInputs() {
-	// 两个图属输入按**编译图里的附件名**去 RT 缓存取（drawFrame 的 ensureOffscreenAttachments
-	// 已在 pass 循环之前跑完 ⟹ 此处必已存在；取不到就是装配错，直接不录而不是崩）。
-	// 不在调用点传 VkImage 的理由：那要把本文件私有的 SlotResolver 暴露进接口分区。
-	const auto attImage = [this](int32_t slot) -> vk::Image {
-		if (slot < 0)
-			return {};
-		auto* att = rtCache->find(renderGraph.attachments[static_cast<size_t>(slot)].name);
-		return att ? static_cast<vk::Image>(att->image.image) : vk::Image{};
-	};
-	const FsrInputs inputs{attImage(fsrColorSlot), attImage(fsrVelocitySlot)};
-	if (!inputs.color || !inputs.velocity)
-		return {};
-	return inputs;
 }
 
 }  // namespace Knodax

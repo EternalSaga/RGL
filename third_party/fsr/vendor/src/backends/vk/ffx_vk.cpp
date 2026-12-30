@@ -27,6 +27,33 @@
 #include <ffx_shader_blobs.h>
 #include <ffx_breadcrumbs_list.h>
 
+// RGL-PATCH(P15)：开发期观测缝（只在 FFX_RGL_FSR_DUMP 的 oracle 变体编译；交付变体零代码）。
+#ifdef FFX_RGL_FSR_DUMP
+#include <FidelityFX/host/ffx_rgl_oracle.h>
+
+namespace {
+FfxRglOracleSink g_rglOracleSink = nullptr;
+void* g_rglOracleUser = nullptr;
+}
+extern "C" FFX_API void ffxRglOracleSetSink(FfxRglOracleSink sink, void* user)
+{
+    g_rglOracleSink = sink;
+    g_rglOracleUser = user;
+}
+extern "C" FFX_API FfxRglOracleSink ffxRglOracleGetSink(void** user)
+{
+    if (user) *user = g_rglOracleUser;
+    return g_rglOracleSink;
+}
+
+static void rglVkOracleEmit(const FfxRglOracleEvent* ev)
+{
+    void* user = NULL;
+    FfxRglOracleSink sink = ffxRglOracleGetSink(&user);
+    if (sink) sink(user, ev);
+}
+#endif
+
 #ifdef _WIN32
 #include <windows.h>
 #endif  // _WIN32
@@ -853,6 +880,11 @@ VkImageUsageFlags getVKImageUsageFlagsFromResourceUsage(FfxResourceUsage flags)
     VkImageUsageFlags ret = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     if (FFX_CONTAINS_FLAG(flags, FFX_RESOURCE_USAGE_RENDERTARGET)) ret |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     if (FFX_CONTAINS_FLAG(flags, FFX_RESOURCE_USAGE_UAV)) ret |= (VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+#ifdef FFX_RGL_FSR_DUMP
+    // RGL-PATCH(P15)：dump 变体给**所有**内部资源补 TRANSFER_SRC（含只读 LUT/默认常量，
+    // 它们的 usage 位没带 UAV，回读需要这一位；交付变体不受影响）。
+    ret |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+#endif
     return ret;
 }
 
@@ -2584,6 +2616,19 @@ FfxErrorCode CreateResourceVK(
         effectContext.vramUsage.aliasableUsageInBytes += static_cast<uint64_t>(backendResource->allocationSize);
     }
 
+#ifdef FFX_RGL_FSR_DUMP
+    {
+        FfxRglOracleEvent ev = {};
+        ev.kind = FFX_RGL_ORACLE_EVENT_RESOURCE;
+        ev.label = "backend_resource";
+        ev.resourceIdentifier = (int32_t)createResourceDescription->id;
+        ev.internalIndex = outResource->internalIndex;
+        ev.resDesc = backendResource->resourceDescription;
+        ev.resourceName = createResourceDescription->name;
+        rglVkOracleEmit(&ev);
+    }
+#endif
+
     return FFX_OK;
 }
 
@@ -4261,6 +4306,17 @@ FfxErrorCode ExecuteGpuJobsVK(FfxInterface* backendInterface, FfxCommandList com
     {
         FfxGpuJobDescription* gpuJob = &backendContext->pGpuJobs[i];
 
+#ifdef FFX_RGL_FSR_DUMP
+        {
+            FfxRglOracleEvent ev = {};
+            ev.kind = FFX_RGL_ORACLE_EVENT_JOB_BEGIN;
+            ev.label = "job_begin";
+            ev.job = gpuJob;
+            ev.commandList = (void*)vkCommandBuffer;
+            rglVkOracleEmit(&ev);
+        }
+#endif
+
         // If we have a label for the job, drop a marker for it
         if (gpuJob->jobLabel[0]) {
             beginMarkerVK(backendContext, vkCommandBuffer, gpuJob->jobLabel);
@@ -4295,6 +4351,17 @@ FfxErrorCode ExecuteGpuJobsVK(FfxInterface* backendInterface, FfxCommandList com
         if (gpuJob->jobLabel[0]) {
             endMarkerVK(backendContext, vkCommandBuffer);
         }
+
+#ifdef FFX_RGL_FSR_DUMP
+        {
+            FfxRglOracleEvent ev = {};
+            ev.kind = FFX_RGL_ORACLE_EVENT_JOB_END;
+            ev.label = "job_end";
+            ev.job = gpuJob;
+            ev.commandList = (void*)vkCommandBuffer;
+            rglVkOracleEmit(&ev);
+        }
+#endif
     }
 
     // check the execute function returned cleanly.
@@ -4306,6 +4373,34 @@ FfxErrorCode ExecuteGpuJobsVK(FfxInterface* backendInterface, FfxCommandList com
 
     return FFX_OK;
 }
+
+#ifdef FFX_RGL_FSR_DUMP
+// RGL-PATCH(P15)：dump 变体的资源句柄查询（只给 dev 夹具回读用；交付变体无此符号）。
+extern "C" FFX_API int32_t ffxRglOracleResourceImage(FfxInterface* backendInterface,
+    int32_t internalIndex, VkImage* outImage, VkFormat* outFormat, uint32_t* outWidth,
+    uint32_t* outHeight, uint32_t* outMipCount, int32_t* outLayout, uint32_t* outUsage)
+{
+    if (!backendInterface || !backendInterface->scratchBuffer || internalIndex < 0)
+        return 0;
+    BackendContext_VK* backendContext = (BackendContext_VK*)backendInterface->scratchBuffer;
+    if ((uint32_t)internalIndex >= backendContext->maxEffectContexts * FFX_MAX_RESOURCE_COUNT)
+        return 0;
+    BackendContext_VK::Resource& res = backendContext->pResources[internalIndex];
+    if (res.resourceDescription.type == FFX_RESOURCE_TYPE_BUFFER)
+        return 0;
+    if (res.imageResource == VK_NULL_HANDLE)
+        return 0;
+    if (outImage) *outImage = res.imageResource;
+    if (outLayout) *outLayout = (int32_t)getVKImageLayoutFromResourceState(res.currentState);
+    if (outUsage) *outUsage = (uint32_t)res.resourceDescription.usage;
+    if (outFormat) *outFormat = getVkFormatFromSurfaceFormatAndUsage(
+        res.resourceDescription.format, res.resourceDescription.usage);
+    if (outWidth) *outWidth = res.resourceDescription.width;
+    if (outHeight) *outHeight = res.resourceDescription.height;
+    if (outMipCount) *outMipCount = res.resourceDescription.mipCount;
+    return 1;
+}
+#endif
 
 FfxErrorCode BreadcrumbsAllocBlockVK(
     FfxInterface* backendInterface,

@@ -33,8 +33,8 @@ import :contracts;       // kRestir* / kRtgi* 那族附件名常量（本分区�
 // 跨分区依赖是 :contracts 的名字常量与 pass_vocabulary 的词表谓词。
 //
 // ⚠ 主接口**刻意留下**三组吃这些类型的东西，不要顺手搬进来：① 编辑/配方词表
-// （`RgStoreOpPatch` / `RgPassDeclaration` / `RgHighlightPlan` / `RgExternalRead` /
-// `RgExternalConsumer`）——它们是「改图」的动词宾语，归宿按长程计划 P1-b/T3 的 `:edit` 裁决，
+// （`RgStoreOpPatch` / `RgPassDeclaration` / `RgHighlightPlan`）——它们是「改图」的动词
+// 宾语，归宿按长程计划 P1-b/T3 的 `:edit` 裁决，
 // 现在搬进 `:model` 只是换个文件放；② 全部**函数声明**（格式词表、buffer 注册表、图事实谓词、
 // 装饰器、`ensure*`）——搬声明进接口分区 = 公开面换个地方长；③ `shadowAtlasColumns` /
 // `shadowTileSize` / `shadowTile` 这三枚 shadow 分块 inline 函数（长程计划 §4 P1-b 把它们列为
@@ -265,6 +265,16 @@ export struct RgAttachmentDescriptorDesc {
 };
 
 /**
+ * 图属 RT 跟随的**基准 extent**（阶段 1：`upscale_out` 必须跟随上屏 extent）。
+ * 默认 render = 既有行为逐位不变；swapchain 仅 kind=offscreen 合法（compile 校验）。
+ * 解析口径仍唯一落点 = `resolvedRtExtent` 的三个实参：调用方按本字段选 base。
+ */
+export enum class RgAttachmentExtentBase : uint8_t {
+	render = 0,    ///< 跟随渲染网格（= swapchain.getRenderExtent()）
+	swapchain,     ///< 跟随上屏 extent（= swapchain.getExtent()）
+};
+
+/**
  * 附件声明（RgGraphDesc.attachments 元素）：name 全局唯一（编译产物中的 slot 下标）；
  * kind 决定资源来源；format 仅 offscreen/depthOffscreen 可取词表具名格式（各查各表），
  * 其余档（swapchain/depth/buffer/accelerationStructure）必须 "inherit"（编译校验）。
@@ -291,6 +301,11 @@ export struct RgAttachmentDesc {
 	// 两者同时给时 extent 优先（scale 只作用于「跟随」档）。写进本字段的 pass 其渲染区域
 	// 随缩放后的 RT extent（SlotResolver::renderRectFor 第 ② 档，viewport/renderArea 同源）。
 	float extentScale = 0.0f;
+	// **跟随的基准 extent**（阶段 1：上采样输出 `upscale_out` 需要跟随上屏 extent，
+	// 而其余图属 RT 跟随渲染 extent）：仅 kind=offscreen 合法（compile 校验）。
+	// 口径仍唯一落点 = `resolvedRtExtent`，调用方按本字段选 base（renderExtent 或
+	// swapchainExtent）。render_scale=1 时两者相等 ⟹ 既有附件逐位不变。
+	RgAttachmentExtentBase extentBase = RgAttachmentExtentBase::render;
 	// **跨帧历史附件**（TAA 类；仅 kind=offscreen 合法，compile 校验）：语义 =
 	// "本帧第一手读它时，读的是**上一帧留下的内容**"。三处后果（都在 compile 落实）：
 	//   ① 豁免"读前置"校验（普通附件本帧未写先读 = 报错，历史附件必须允许）；
@@ -975,6 +990,8 @@ void visitAttachmentFields(const RgAttachmentDesc& a, const RgAttachmentDesc& b,
 		visit("descriptors.layout", static_cast<uint32_t>(da.layout),
 			static_cast<uint32_t>(db.layout));
 	}
+	// 尾追加（只增不改既有字段序）：跟随基准档（阶段 1 上采样输出跟随上屏 extent）。
+	visit("extentBase", static_cast<uint32_t>(a.extentBase), static_cast<uint32_t>(b.extentBase));
 }
 
 /**
@@ -1067,6 +1084,8 @@ export struct RgCompiledAttachment {
 	// 跟随缩放档透传（批 15.3 子步 B；0 = 跟随）：执行器装配 RT（scaleRtExtent）与
 	// renderRectFor（渲染区域随缩放后 extent）消费。非图属 RT 恒 0（registerAttachment 已校验）。
 	float extentScale = 0.0f;
+	// 跟随基准透传（阶段 1；默认 render）：执行器装配 RT 与 /state 能力段按本字段选 base。
+	RgAttachmentExtentBase extentBase = RgAttachmentExtentBase::render;
 	vk::ImageAspectFlags aspect = {};
 	// 帧首写是否走"内容丢弃"规则（swapchain/depth/depthOffscreen = true；offscreen = false
 	// 需追踪布局。depthOffscreen 归"丢弃"档：阴影图每帧整幅 clear，无跨帧内容依赖）
@@ -1143,7 +1162,7 @@ export struct RgMemoryBarrierPlan {
 /**
  * 一条**图外声明的内存屏障**：在 `beforePass` 这个 pass 之前发射 `plan`。
  *
- * 与 `RgExternalConsumer`（图外图像消费者）同族但不同轴：那条声明"谁读哪张图、要什么
+ * 与已退役的图外图像消费者声明同族但不同轴：那条声明"谁读哪张图、要什么
  * 布局"，由编译器推导图像转换；本条直接把四个掩码交给执行器（没有资源名可解析）。
  * `beforePass` 必须**恰好命中一个** pass（缺 / 多 = 编译期错误，不静默挑一个）。
  */
@@ -1280,9 +1299,10 @@ export struct RgFsrColorInput {
 /**
  * FSR 三个输入附件的解析结果（L2）——「FSR 接得起来」里**纯图事实**的那一半。
  *
- * 🔴 `complete()` 是装配层 `computeFsrUsable` 与 `Renderer::initFsr` **唯一共享的判据**：
- * 收口前两处各写一份条件集（4 条 vs 3 条，且色输入那半漏了 `ao_applied` 档），
- * 漂移的代价按原注释是「垃圾画面且不指名」。现在共享的不是函数名而是**判据本体**。
+ * 🔴 `complete()` 是装配层 `computeFsrUsable` 与 `registerFsrBody`（阶段 1 前是
+ * `Renderer::initFsr`）**唯一共享的判据**：收口前两处各写一份条件集（4 条 vs 3 条，且色
+ * 输入那半漏了 `ao_applied` 档），漂移的代价按原注释是「垃圾画面且不指名」。现在共享的
+ * 不是函数名而是**判据本体**。
  *
  * 🔴 不含设备能力（`shaderFloat16`）与「velocity 装饰是否落图」：前者是设备事实（GateEnv
  * 那一档），后者在 S1b 之前只有装饰器知道（**附件在图里 ≠ 有人在写它**）。本面只回答

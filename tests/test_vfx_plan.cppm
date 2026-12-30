@@ -427,8 +427,11 @@ TEST_CASE("VFX 目录次序：vfx 必在 bloom 之前（错误序 orderConflict 
 	const auto hasAfter = [&](std::string_view id) {
 		return std::ranges::find(vfx->after, std::string{id}) != vfx->after.end();
 	};
-	for (std::string_view earlier : {"aa.taa", "aa.fsr", "ssr", "ao_apply", "water"})
+	for (std::string_view earlier : {"aa.taa", "ssr", "ao_apply", "water"})
 		CHECK_MESSAGE(hasAfter(earlier), earlier);
+	// 阶段 1：FSR 纳图后排在 vfx 之后（读 vfx_out），关系由 aa.fsr.after 申报。
+	CHECK(std::ranges::find(catalog.implementation("aa.fsr")->after, std::string{"vfx"})
+		!= catalog.implementation("aa.fsr")->after.end());
 	CHECK(std::ranges::find(vfx->before, std::string{"bloom"}) != vfx->before.end());
 	CHECK(vfx->switchCost == RgSwitchCost::graph);
 
@@ -640,7 +643,7 @@ TEST_CASE("VFX 组合装配：aa=taa 时 vfx 在 TAA 之后且不碰 taa_hist；
 		CHECK(commit->outputs[0].attachment == std::string{kTaaHistName});
 	}
 
-	SUBCASE("aa=fsr + vfx：FSR 色输入 = vfx_out（图外消费者），tonemap 走基础条目") {
+	SUBCASE("aa=fsr + vfx：upscale 读 vfx_out，tonemap 读 upscale_out，走基础条目") {
 		RuntimeConfig runtime = legalBaseRuntime();
 		runtime.aa = AaMode::fsr;
 		runtime.velocityField = true;
@@ -651,9 +654,17 @@ TEST_CASE("VFX 组合装配：aa=taa 时 vfx 在 TAA 之后且不碰 taa_hist；
 		CHECK(a.aoApplyDecorated);
 
 		const RgPassDesc* tonemap = findPass(a.desc, "tonemap");
+		const RgPassDesc* upscale = findPass(a.desc, kUpscalePassName);
 		REQUIRE(tonemap != nullptr);
-		CHECK(tonemap->entryState.empty());  // FSR 截色链：基础条目 = vendor 输出槽
-		// 图外消费者解析：FSR 的色输入必须是 vfx_out（不是它下面的 ao_applied/scene_hdr）。
+		REQUIRE(upscale != nullptr);
+		CHECK(tonemap->entryState.empty());  // FSR 截色链：基础条目 = upscale_out 槽
+		CHECK(hasInput(*tonemap, kUpscaleOutName, RgUsage::sampleRead));
+		// 上采样读链头 = vfx_out（不是它下面的 ao_applied/scene_hdr）。
+		CHECK(hasInput(*upscale, kVfxOutName, RgUsage::sampleRead));
+		CHECK(passIndexOf(a.desc, std::string{kVfxDrawState})
+			< passIndexOf(a.desc, kUpscalePassName));
+		CHECK(passIndexOf(a.desc, kUpscalePassName) < passIndexOf(a.desc, "tonemap"));
+		// 图事实查询面仍给出 FSR 色输入 = vfx_out（节点体按它解析输入名）。
 		const RgFsrInputs inputs = graphFsrInputs(a.graph.attachments);
 		REQUIRE(inputs.color.has_value());
 		CHECK(a.graph.attachments[static_cast<size_t>(inputs.color->slot)].name

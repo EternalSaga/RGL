@@ -50,6 +50,31 @@ export enum class RgExecutionMode : uint8_t {
 	startupBake,   ///< 启动期一次性（不逐帧；只作某条替代路的 provider）
 };
 
+/** 可替换节点角色（阶段 1：上采样 / 时域解析两个角色共用同一套节点契约）。 */
+export enum class RgNodeRole : uint8_t {
+	none = 0,     ///< 普通特性/实现（默认）
+	upscale,      ///< 上采样角色：读链头色 + depth/velocity，写上屏分辨率输出
+	temporalAa,   ///< 时域解析（TAA）角色：同分辨率时域滤波
+};
+
+/** 节点实现形态：图内多 pass 自有实现 vs 单 pass 黑盒（内部私有）。 */
+export enum class RgNodeImplementationKind : uint8_t {
+	ownedPasses = 0,  ///< 图内多 pass 组成（阶段 3 自家实现）
+	opaqueNode,       ///< 单个不透明黑盒节点（阶段 1 vendor FSR）
+};
+
+/** 节点能力描述（可替换节点契约的一部分；plan 期用于互斥/依赖推导）。 */
+export struct RgNodeCapabilities {
+	bool ownsTemporalHistory = false;  ///< 自己持有跨帧时域历史（至多一个 active）
+	bool needsVelocity = false;        ///< 需要 velocity 输入
+	bool needsDepth = false;           ///< 需要 depth 输入
+	bool needsJitter = false;          ///< 需要抖动参数
+	bool needsExposure = false;        ///< 需要曝光标量
+	bool changesResolution = false;    ///< 输出 extent = 上屏 extent（非渲染 extent）
+	/** 值相等（测试/契约核对用）。 */
+	bool operator==(const RgNodeCapabilities&) const = default;
+};
+
 /** 参数类型（节点参数 schema 的类型词表）。 */
 export enum class RgParamType : uint8_t {
 	boolean,      ///< 布尔开关
@@ -296,14 +321,13 @@ export struct RgImplementationDesc {
 	bool structural = true;                          ///< true = 关 = 不在图里；false = 图常驻、行为性关闭
 	bool runtimeEditable = true;                     ///< 运行期可编辑
 	bool legacy = false;                             ///< 尚未迁移到逐名 provides（S0 的 RTGI 前缀档）
+	RgNodeRole role = RgNodeRole::none;              ///< 可替换节点角色（默认非节点角色）
+	RgNodeImplementationKind implementationKind = RgNodeImplementationKind::ownedPasses;
+	RgNodeCapabilities capabilities;                 ///< 节点能力描述（默认全 false）
 	std::vector<RgCapabilityKey> requiresCapabilities;  ///< 设备/装配前置
 	std::vector<std::string> requiresFeatures;       ///< 图内特性前置（例：aa.fsr 要 velocity）
 	std::vector<std::string> after;                  ///< 显式次序：本特性排在这些之后
 	std::vector<std::string> before;                 ///< 显式次序：本特性排在这些之前
-	// 图外图像消费者的边界声明（S2c / 债-213）：本实现 active 时，compileFeatures 把它收进
-	// RgFeatureCompileResult::externalConsumers，交给 compileRenderGraph 在挂点前补布局转换。
-	// 第一版只有 aa.fsr 声明（depth + 锚点色输入）；IZB / EVSSM 仍模块自转，不在这里声明。
-	std::vector<RgExternalConsumer> externalConsumers;
 	std::vector<std::string> providesPasses;         ///< 逐名申报的 pass
 	std::vector<std::string> providesPassPrefixes;   ///< 前缀申报（legacy 档；S3 换逐名）
 	std::vector<std::string> providesAttachments;    ///< 逐名申报的附件
@@ -500,7 +524,7 @@ export void addNodeParamSchemas(RgFeatureCatalog& catalog);
  * 🔴 不按 active 过滤：申报集要稳定，启用与否由 Renderer 现有门位数组表达（OffGraphWorkTable
  * 的既有语义）。下一批收口第 1 刀起 EVSSM 矩链已纳图，不再有引擎-owned 申报。
  * @param catalog 特性目录
- * @return 特性拥有的三项申报（izb_mask / fsr_upscale / rtgi_tlas_refit）
+ * @return 特性拥有的申报（阶段 1 起只剩 rtgi_tlas_refit 一项）
  */
 export [[nodiscard]] std::vector<RgOffGraphWorkDecl> offGraphWorkDecls(
 	const RgFeatureCatalog& catalog);

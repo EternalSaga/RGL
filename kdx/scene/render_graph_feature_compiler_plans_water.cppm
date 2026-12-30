@@ -20,7 +20,7 @@ import pass_vocabulary;                // kWaterState / kTonemapState
 //
 // ## v0 的边界（精确）
 //
-//  · 次序不在本函数判：目录 `water.after = {aa.taa, aa.fsr, ssr, ao_apply}` +
+//  · 次序不在本函数判：目录 `water.after = {aa.taa, ssr, ao_apply}` +
 //    `checkAdoptionOrder` 保证水面落在它们之后、tonemap 之前；本函数只按当前工作图解析链头。
 //  · 只读「tonemap 当前色输入」+ `depth`，只写 `water_out`；不读 G-buffer、不读历史、不写深度。
 //  · 参数（水位/波速/颜色/吸收）不进 plan：它们在 scene data 里，由 WaterTuning 每帧填。

@@ -542,20 +542,22 @@ TEST_CASE("S5b-3 修①：运行期改到 unavailable 的语义槽结构化拒�
 	CHECK(aa->implementation == "aa.off");
 }
 
-TEST_CASE("S5b-3 修①：启动就降级的外部档没被改到 → 不阻塞无关编辑") {
+TEST_CASE("S5b-3 修①：启动就降级的档没被改到 → 不阻塞无关编辑") {
 	SinkSpy spy;
-	auto ctx = makeContextNoFsr();
-	ctx.runtime.aa = AaMode::fsr;
-	ctx.runtime.velocityField = true;
+	// 阶段 1 起 aa.fsr 有 plan（不可用会拒启动），改用无 plan 的 gi.baked 作降级档：
+	// 缺 rtgiBake 能力 ⟹ gi 槽 unavailable，但 gi.baked 没有 plan ⟹ compileFeatures 跳过它。
+	auto ctx = makeContext();
+	ctx.capability.set(RgCapabilityKey::rtgiBake, false);
+	ctx.runtime.rtgiRealtime = false;
+	ctx.runtime.rtgiDenoiseShape = false;
+	ctx.runtime.rtgiDenoiseSplitTail = false;
+	ctx.runtime.rtgiRestirSpatial = false;
 	RgGraphState initial = builtinIntent(ctx.runtime, ctx.shadow, false);
-	for (auto& feature : initial.orthogonal)
-		if (feature.id == "ao_apply")
-			feature.enabled = false;  // 它 requires aa.fsr；本机该档降级，启动图里不能留
 	RgGraphEditorService service(ctx, std::move(initial), {}, spy.fn(), noopParam());
 	const auto startupResolution = service.resolution();  // 同前：view 先接住
-	const auto* startupAa = startupResolution.resolution.find("aa");
-	REQUIRE(startupAa != nullptr);
-	CHECK(startupAa->status == RgResolutionStatus::unavailable);  // 启动降级档确实在
+	const auto* startupGi = startupResolution.resolution.find("gi");
+	REQUIRE(startupGi != nullptr);
+	CHECK(startupGi->status == RgResolutionStatus::unavailable);  // 启动降级档确实在
 
 	const auto before = service.state().snapshot;
 	const auto trial = runDelta(service, choiceEdit("shadow.quality", "soft"),
@@ -570,9 +572,9 @@ TEST_CASE("S5b-3 修①：启动就降级的外部档没被改到 → 不阻塞�
 	CHECK(spy.calls == 1);
 	CHECK(service.state().snapshot.revision == before.revision + 1);
 	const auto afterResolution = service.resolution();  // 同前：view 先接住
-	const auto* aaAfter = afterResolution.resolution.find("aa");
-	REQUIRE(aaAfter != nullptr);
-	CHECK(aaAfter->status == RgResolutionStatus::unavailable);  // 没被顺手修好，也不阻塞
+	const auto* giAfter = afterResolution.resolution.find("gi");
+	REQUIRE(giAfter != nullptr);
+	CHECK(giAfter->status == RgResolutionStatus::unavailable);  // 没被顺手修好，也不阻塞
 }
 
 TEST_CASE("S5b-3 修①：整份状态把槽切到 unavailable 同样拒绝") {

@@ -3,7 +3,7 @@ module render_graph_features:catalog;
 import render_graph_features;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;
 import render_graph;      // deferredRenderGraphDesc + buildShadowBasePasses + kDepthName（base 名字与附件名现取）
-import pass_vocabulary;   // kTonemapState（aa.fsr 的图外消费者挂点 state）+ VFX 的 state 名
+import pass_vocabulary;   // VFX 的 state 名
 import shadow_config;     // ShadowMode（shadow.* 实现的行为档）
 
 // S0 目录：纯目录数据（语义槽 / 实现组 / 实现清单 / base 名字），与 resolver 的判定逻辑
@@ -166,36 +166,38 @@ void addShadowImplementations(RgFeatureCatalog& catalog) {
 		.requiresResidency = {RgResidencyKey::shadowVariants, RgResidencyKey::evssmModule}});
 }
 
-/** aa 三档：off / 自研 TAA / FSR 外部上采样。 */
+/** aa 三档：off / 自研 TAA / 可替换上采样节点（阶段 1 = vendor FSR 黑盒）。 */
 void addAaImplementations(RgFeatureCatalog& catalog) {
 	catalog.implementations.push_back(RgImplementationDesc{.id = "aa.off",
 		.implementationSlot = "aa", .switchCost = RgSwitchCost::graph});
 	catalog.implementations.push_back(RgImplementationDesc{.id = "aa.taa",
 		.implementationSlot = "aa", .switchCost = RgSwitchCost::graph,
+		.role = RgNodeRole::temporalAa,
+		.implementationKind = RgNodeImplementationKind::ownedPasses,
+		.capabilities = RgNodeCapabilities{.ownsTemporalHistory = true, .needsVelocity = true,
+			.needsDepth = true, .needsJitter = true},
 		.after = {"ssr", "velocity", "velocity_skinned"},
 		.providesPasses = {"taa", "taa_commit"},
 		.providesAttachments = {"taa_out", "taa_hist"},
 		.requiresResidency = {RgResidencyKey::taaChain}});
+	// 阶段 1：上采样角色 = 图内 bodyOwned compute pass（`upscale`）+ 图属输出附件
+	// `upscale_out`（上屏分辨率，extentBase=swapchain）；读 tonemap 当前色输入（链头）+
+	// velocity + depth。实现体是 vendor 黑盒（不透明节点），换实现只换节点体与能力位。
 	catalog.implementations.push_back(RgImplementationDesc{.id = "aa.fsr",
-		.implementationSlot = "aa", .executionMode = RgExecutionMode::external,
+		.implementationSlot = "aa", .executionMode = RgExecutionMode::graphPass,
 		.switchCost = RgSwitchCost::device,
+		.role = RgNodeRole::upscale,
+		.implementationKind = RgNodeImplementationKind::opaqueNode,
+		.capabilities = RgNodeCapabilities{.ownsTemporalHistory = true, .needsVelocity = true,
+			.needsDepth = true, .needsJitter = true, .needsExposure = true,
+			.changesResolution = true},
 		.requiresCapabilities = {RgCapabilityKey::fsrUpscaler},
 		.requiresFeatures = {"velocity"},
-		// S2c / 债-213：FSR 在图外读 depth + 锚点 pass 的色输入。以前这条 depth→SRO 靠
-		// velocity_skinned 顺手给 tonemap 加边，关掉 object_motion 就复现债-213；现在由声明驱动。
-		.externalConsumers = {RgExternalConsumer{
-			.name = "fsr_upscale",
-			.anchorKind = RgPassKind::drawLight,
-			.anchorState = std::string{kTonemapState},
-			.reads = {RgExternalRead{.attachment = std::string{kDepthName}}},
-			.readAnchorColorInput = true,
-		}},
-		// S4a：FSR 的图外 compute 申报（锚点照抄 Renderer 旧表，mayBeAbsent 保留债-128 理由）。
-		// 与上面 S2c 的 externalConsumers 是两条独立边：那条管图像布局转换，这条管工作项位置。
-		.offGraphWork = {RgOffGraphWorkDecl{.name = std::string{kWorkFsrUpscale},
-			.anchor = RgOffGraphAnchor{.kind = RgOffGraphAnchor::Kind::beforePass,
-				.passKind = RgPassKind::drawLight, .passState = std::string{kTonemapState},
-				.mayBeAbsent = true}}},
+		// 链尾次序：读 ao_apply / water / vfx / bloom 的链头输出，排在它们之后、tonemap 之前；
+		// 与 ao_apply.requiresFeatures={"aa.fsr"} 不构成 after 环（ao_apply 不申报 after aa.fsr）。
+		.after = {"velocity", "velocity_skinned", "ssr", "ao_apply", "water", "vfx", "bloom"},
+		.providesPasses = {std::string{kUpscalePassName}},
+		.providesAttachments = {std::string{kUpscaleOutName}},
 		.requiresResidency = {RgResidencyKey::fsrModule, RgResidencyKey::velocity},
 	});
 }
@@ -372,38 +374,37 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 		.providesPasses = {std::string{kHiZPassName}},
 		.providesAttachments = {std::string{kHiZName}}});
 	// 水面 v0（2026-12-09 拍板；P1-E1 起接后处理链尾）：正交特性，屏幕空间 compute 水。
-	// `after` = 水面插在 TAA/FSR/SSR/ao_apply 之后、tonemap 之前（链上顺序 后处理 → water →
+	// `after` = 水面插在 TAA/SSR/ao_apply 之后、tonemap 之前（链上顺序 后处理 → water →
 	// tonemap）：水面读 tonemap 的**当前**色输入（链头产物），不读固定 scene_hdr；自身不进
 	// TAA（没有运动矢量，进 TAA 只会拖影），静止相机 + 静水档走 water_hist 静态累积，所以
-	// 必须排在 TAA/FSR 之后。
-	// `aa.fsr` 没有图内 pass，这条边对它是语义申报（FSR 在图外读 tonemap 的色输入 = 水面
-	// 输出）；其余三枚由 `checkAdoptionOrder` 当硬次序判。
+	// 必须排在 TAA 之后。阶段 1 起 `aa.fsr` 是图内上采样节点、自己申报 after 含 water
+	//（见 `aa.fsr.after`），不再需要 water 反向挂它。
 	catalog.implementations.push_back(RgImplementationDesc{.id = "water",
 		.switchCost = RgSwitchCost::graph,
-		.after = {"aa.taa", "aa.fsr", "ssr", "ao_apply"},
+		.after = {"aa.taa", "ssr", "ao_apply"},
 		.providesPasses = {"water", "water_commit"},
 		.providesAttachments = {"water_out", "water_hist"}});
 	// HDR bloom（P2-H3/G1）：正交特性，四段 compute 后处理链。
-	// `after` = TAA/FSR（语义顺序）/SSR/ao_apply/water 之后、tonemap 之前：bloom 读 tonemap 的
-	// **当前**色输入（water 在场时 = water_out），并把 tonemap 色输入 redirect 到 bloom_out；
-	// FSR 的色输入链同样读到 bloom_out（graphFsrColorInput）。`aa.fsr` 没有图内 pass，这条
-	// 边对它是语义申报（FR 在图外读 tonemap 锚点色输入 = bloom_out）。
+	// `after` = TAA/SSR/ao_apply/water 之后、tonemap 之前：bloom 读 tonemap 的**当前**色输入
+	//（water 在场时 = water_out），并把 tonemap 色输入 redirect 到 bloom_out。阶段 1 起
+	// `aa.fsr` 的 after 含 bloom（上采样读 bloom_out 链头），由 `aa.fsr.after` 单向承担。
 	catalog.implementations.push_back(RgImplementationDesc{.id = "bloom",
 		.switchCost = RgSwitchCost::graph,
-		.after = {"aa.taa", "aa.fsr", "ssr", "ao_apply", "water"},
+		.after = {"aa.taa", "ssr", "ao_apply", "water"},
 		.providesPasses = {"bloom_prefilter", "bloom_blur_h", "bloom_blur_v", "bloom_apply"},
 		.providesAttachments = {"bloom_prefiltered", "bloom_blur_h", "bloom_blur_v",
 			"bloom_out"}});
 	// VFX 粒子（P2 图形侧，docs/粒子特效_plan.md §5）：正交特性，Lua plan 是唯一 owner
 	//（`kdx/data/plans/vfx_plan.lua`；没有同 id 的 C++ 生产 plan）。
-	// `after` = TAA/FSR/SSR/ao_apply/water 之后（读 swapchain 色消费者的当前色输入 =
+	// `after` = TAA/SSR/ao_apply/water 之后（读 swapchain 色消费者的当前色输入 =
 	// 后处理链链头产物，与 water/bloom 同一条链尾逻辑）；`before = {bloom}` = 粒子先叠进
-	// vfx_out，bloom 再对整幅做辉光（晚落 = bloom 读不到粒子）。
+	// vfx_out，bloom 再对整幅做辉光（晚落 = bloom 读不到粒子）。`aa.fsr` 的 after 含 vfx，
+	// 上采样读到的链头在 vfx_out 之后。
 	// `providesAttachments` 必须列全 plan 追加的**五枚**附件（不只是图像）：verifyProvides
 	// 对新增附件逐名对账，buffer 附件也是附件（resident 不豁免申报）。
 	catalog.implementations.push_back(RgImplementationDesc{.id = "vfx",
 		.switchCost = RgSwitchCost::graph,
-		.after = {"aa.taa", "aa.fsr", "ssr", "ao_apply", "water"},
+		.after = {"aa.taa", "ssr", "ao_apply", "water"},
 		.before = {"bloom"},
 		.providesPasses = {std::string{kVfxSimState}, std::string{kVfxCopyPassName},
 			std::string{kVfxDrawState}},

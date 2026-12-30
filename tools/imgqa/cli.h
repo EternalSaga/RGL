@@ -95,6 +95,10 @@ const SubcommandSpec* findSubcommand(const std::string& name);
 /// 代码行」，缝按仪器切）。-h 位置 = 表尾（理由见 `cli_table.cpp` 的 allSpecs() 注）。
 [[nodiscard]] std::vector<SubcommandSpec> rawdiffSpecs();
 
+/// `fsr-oracle` 段的正文在 `cli_table_oracle.cpp`（阶段 2 逐 pass oracle dump 按档对拍；
+/// 同各段的拆法：主表撞 500 行，缝按仪器切）。-h 位置 = 表尾。
+[[nodiscard]] std::vector<SubcommandSpec> oracleDiffSpecs();
+
 /// `ao-gt` 段的正文在 `cli_table_ao_gt.cpp`（同 readback 段的拆法，缝按仪器切）。-h 位置 =
 /// 表尾（理由见 `cli_table.cpp` 的 allSpecs() 注）。
 [[nodiscard]] std::vector<SubcommandSpec> aoGtSpecs();

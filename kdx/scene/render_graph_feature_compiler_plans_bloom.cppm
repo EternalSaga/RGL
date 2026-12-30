@@ -19,8 +19,8 @@ import pass_vocabulary;                // kTonemapState / 四条 kBloom*State
 //
 // ## 链序不在本函数判
 //
-// 目录 `bloom.after = {aa.taa, aa.fsr, ssr, ao_apply, water}` + `checkAdoptionOrder` 保证
-// bloom 落在 TAA/FSR/SSR/ao_apply/water 之后、tonemap 之前；本函数只按当前工作图解析
+// 目录 `bloom.after = {aa.taa, ssr, ao_apply, water}` + `checkAdoptionOrder` 保证
+// bloom 落在 TAA/SSR/ao_apply/water 之后、tonemap 之前；本函数只按当前工作图解析
 // tonemap 的**当前色输入**（链头产物）并把它 redirect 到 `bloom_out`。
 //
 // ## 形状

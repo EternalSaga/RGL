@@ -29,8 +29,8 @@ namespace Knodax {
 /**
  * 批 14.5 第四批：把「抖动要不要开、序列周期是多少」写进 SceneEnv（抽函数控复杂度）。
  *
- * ⚠ 相位数**必须用与 FsrUpscaler 完全相同的两个尺寸**算：`initFsr` 传的是
- * `swapchain.getRenderExtent()` / `swapchain.getExtent()`（vkrenderer_offgraph.cppm:180），
+ * ⚠ 相位数**必须用与 FsrUpscaler 完全相同的两个尺寸**算：`FsrPassBody` 构造传的是
+ * `swapchain.getRenderExtent()` / `swapchain.getExtent()`（fsr_body.cppm），
  * vendor 内部拿同一对尺寸自己算 `JitterSequenceLength()`（`ffx_fsr3upscaler.cpp:1010`）。
  * 两边不一致 ⟹ shader 里的历史寿命衰减按错的周期算，**不报错、不崩，只是糊得没道理**。
  * 这也是把这两行放在装配层、而不是塞进 taaSystem 的理由：尺寸来源只有一处，且 ecs
@@ -57,17 +57,17 @@ void wireFsrJitter(entt::registry& registry, Swapchain& swapchain, bool fsrUsabl
  *
  *  🔴 **第三条（齐备）的唯一来源 = `render_graph` 的图事实查询面 `graphFsrInputs`**
  *  （债-129 S1a 收口）。收口前这里自己写一份 `(has(taa_out) || has(scene_hdr)) && …`，
- *  **色输入那一档漏了 `ao_applied`**，与 `Renderer::initFsr` 的三分支链条件集不同
- *  （4 条 vs 3 条）——两处判据各写一份策略，就是这次正交化要治的病本体。
+ *  **色输入那一档漏了 `ao_applied`**，与收口前 `Renderer::initFsr`（阶段 1 已退役）的
+ *  三分支链条件集不同（4 条 vs 3 条）——两处判据各写一份策略，就是这次正交化要治的病本体。
  *
  *  🔴 **第一条与第二条不在查询面里**，且不是偷懒：velocity 附件在图里 ≠ 有人在写它
  *  （装饰落图才是），而「装饰落没落」今天只有装饰器知道 → S1b 把它变成图带出的来源记录。
  *  设备能力是设备事实（GateEnv 那一档）。
  *
- *  之所以不能留到运行期再判：装配层要把 FSR 的输出采样槽**烘进 tonemap 管线条目**，烘了却
- *  没人写描述符 = 读到未初始化描述符。`Renderer::initFsr` 是同一判据的另一半（它只查齐备
- *  那一条，不满足即抛）——两半现在共享同一个 `graphFsrInputs`，漂移在**共享的那一半**上
- *  结构性不可能；剩下的两半本来就该只有一处判。
+ *  之所以不能留到运行期再判：装配层要把 `upscale_out` 的采样槽**烘进 tonemap 管线条目**，烘了
+ *  却没人写描述符 = 读到未初始化描述符；`registerFsrBody` 按同一份图事实构造节点体（阶段 1
+ *  起 `Renderer::initFsr` 已退役）——两处共享同一个 `graphFsrInputs`，漂移在**共享的那一半**
+ *  上结构性不可能；剩下的两半本来就该只有一处判。
  *
  *  抽成函数而不是内联在 `assembleBackEnd` 里，是因为内联版把该函数的认知复杂度推到 20、
  *  函数体推到 101 行，双双超 style 红线。

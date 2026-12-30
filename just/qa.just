@@ -96,3 +96,9 @@ fsr-smoke:
 fsr-lab *ARGS="":
     @cmake --build {{ BUILD }} --target fsr_lab --parallel {{ NPROC }}
     {{ BUILD }}/third_party/fsr/fsr_lab {{ ARGS }}
+
+# FSR 逐 pass oracle 对拍（阶段 2）：所有 Vulkan 设备 × 三套场景 dump → imgqa 按档判 + 反向锚。
+# 产物 build/fsr_oracle/<device>/<scenario>/run{1,2}/（不入库）；不进 gates（要真设备 + VVL）。
+fsr-oracle:
+    @cmake --build {{ BUILD }} --target fsr_oracle imgqa --parallel {{ NPROC }}
+    @python tools/fsr_oracle_check.py

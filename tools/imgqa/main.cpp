@@ -176,12 +176,125 @@ int cmdMotionNoiseFromArgs(const Args& a)
         a.integer("--cycles"), a.get("--focus-box"), a.get("--json"));
 }
 
+/// 「读参数 → 一句转发」的 flag 命令查表（与 dispatch 拆分：dispatch 加 fsr-oracle 后 121 行
+/// 顶到工具侧 120 行上限；缝 = 元命令/位置参数 vs 一句转发的查表，同 kMeta 那条拆法）。
+/// ⚠ 进这张表的前提 = 函数体**只有一句转发**；要判分支的（refuse / note 收位置参数）留在 dispatch。
+int dispatchFlagCmd(const std::string& cmd, const Args& P)
+{
+    // 「读参数 → 一句转发」的算子同形 ⟹ 合成查表，理由与上面 kMeta 同一条：本函数的认知复杂度
+    // 已到护栏上限（15），逐条加 if 会出界（第 8 条子命令就付过一次账）。
+    // ⚠ 进这张表的前提 = 函数体**只有一句转发**；要判分支的（refuse / note 收位置参数）留在 if 里。
+    // lambda 无捕获 ⟹ 转函数指针，与 kMeta 同型；`Args` 的取值接口全是 const，故按 const& 传。
+    static const std::map<std::string, int (*)(const Args&)> kFlagCmd = {
+        // 唯一「一句转发」之外还要**整枚 Args** 的命令：它 10 枚 flag，逐枚转参数只会让这里
+        // 变成第二份默认值现场（注册表才是默认值的唯一真相源）。实现 → `regions.cpp`。
+        { "regions", cmdRegions },
+        { "aa-coverage", +[](const Args& a) {
+             return cmdAaCoverage(a.integer("--warm"), a.number("--feedback"),
+                 a.has("--base-space"), a.number("--kernel"));
+         } },
+        { "taa-swim", +[](const Args& a) {
+             return cmdTaaSwim(a.integer("--pairs"), a.integer("--warm"));
+         } },
+        { "diffstruct", +[](const Args& a) {
+             return cmdDiffStruct(a.get("--a"), a.get("--b"), a.get("--gbuf"), a.number("--gate"),
+                 a.has("--expect-dark"), a.number("--min-delta"));
+         } },
+        { "meandiff", +[](const Args& a) {
+             return cmdMeanDiff(a.get("--a"), a.get("--b"), a.number("--core"), a.number("--gain"),
+                 a.get("--out"));
+         } },
+        // 单图亮度分布读数（P1-F1）：一个必填图 + 可选 JSON 落盘，只出数不判决。
+        { "luma-stats", +[](const Args& a) {
+             return cmdLumaStats(a.get("--a"), a.get("--json"));
+         } },
+        // 火点指标：G-buffer 材质启发式分格 + 局部孤立对比读数（report-only）。
+        { "firefly", +[](const Args& a) {
+             return cmdFirefly(a.get("--dir"), a.get("--image"), a.get("--json"));
+         } },
+        // 动态噪点：G-buffer 分格 × 同相位回访摆幅（report-only，自己驱动引擎）。
+        { "motion-noise", cmdMotionNoiseFromArgs },
+        { "attachment-stats", +[](const Args& a) {
+             return cmdAttachmentStats(a.get("--vel"), a.get("--mask"), a.number("--threshold"),
+                 a.integer("--mask-id"), a.get("--json"));
+          } },
+        { "material-check", +[](const Args& a) {
+             return cmdMaterialCheck(a.get("--arm"), a.get("--glb"), a.get("--objectid"),
+                 a.get("--baseline-arm"), a.get("--baseline-objectid"), a.get("--materials"),
+                 a.get("--groups"), a.get("--image"), a.get("--baseline-image"),
+                 a.get("--json"), a.get("--scene"), a.get("--models-dir"),
+                 a.get("--objectid-transparent"));
+          } },
+        { "diffblock", +[](const Args& a) {
+             return cmdDiffBlock(a.get("--a"), a.get("--b"), a.integer("--r"), a.number("--tau"),
+                 a.integer("--top"), a.get("--json"));
+         } },
+        // 同上：一个 flag（--config = 冻结配置目录，相对路径按工程根展开，同 `probe` 的
+        // `--config` 惯例）。容差/界全部是推导量，**刻意不做成 flag**（可调 = 可被调绿）。
+        // 场景无关的两图判据（同 diffblock 一族：不启引擎、PASS=0/FAIL=1）。阈值默认 1.0，
+        // 放宽必须显式给 --min，依据只有 judgments.lua 里那两个实测锚（地板 + 灵敏度）。
+        { "ssim", +[](const Args& a) {
+             return cmdSsim(a.get("--a"), a.get("--b"), a.number("--min"), a.get("--align"),
+                 a.get("--range"), a.get("--json"), a.has("--allow-domain-mismatch"));
+         } },
+        // 债-199：不启引擎的四目录 raw 对拍。四个目录名就是语义（两臂 × 每臂两跑），六枚
+        // flag 逐枚转发；默认值（全空串）只在 cli_table_rawdiff.cpp 里写。
+        { "rawdiff", +[](const Args& a) {
+             return cmdRawdiff(a.get("--a1"), a.get("--a2"), a.get("--b1"), a.get("--b2"),
+                 a.get("--attachments"), a.get("--json"));
+         } },
+        // 阶段 2 逐 pass oracle 按档对拍：不启引擎，吃两份 dump 目录（manifest + raw 容器）。
+        { "fsr-oracle", +[](const Args& a) {
+             return cmdFsrOracle(a.get("--ref"), a.get("--cand"), a.get("--json"));
+         } },
+        { "rtgi-hits", +[](const Args& a) {
+             return cmdRtgiHits(configDirOrRoot(a.get("--config")));
+         } },
+        // 同上：一个 flag（--config = 冻结配置目录，相对路径按工程根展开）。网格参数从该目录
+        // runtime.lua 的 rtgi.grid 读，容差全部是推导量，**刻意不做成 flag**（可调 = 可被调绿）。
+        // --weak（刀 5b，决定 G）= 浅臂：**显式开关**，不做自动降级（自动降级 = 配置一漂就从
+        // 强判据静默变弱判据）。分流与判据 → rtgi_grid.cpp::runWeakArm。
+        { "rtgi-grid", +[](const Args& a) {
+             return cmdRtgiGrid(configDirOrRoot(a.get("--config")), a.has("--weak"));
+         } },
+        // 同上：吃交付配置副本（`--config` 相对路径按工程根展开，同 `rtgi-hits`/`rtgi-grid` 惯例）。
+        // `--config-b` 空串 = A/A 自检（cmdRtgiMotion 内判），非空才按工程根展开成第二臂基底。
+        // 判据阈值（yaw/dolly/edge-pct/warm/burst）是量具的组成部分，但**本命令是运动态对比仪器**，
+        // 与闭式对拍族「容差是推导量不做成 flag」不同：这里没有容差，只有激励与采集参数。
+        // `--yaw` 要连「有没有显式给」一起吃（`has`）：两枚激励互斥，而只给 `--dolly` 时 `--yaw`
+        // 仍是它的默认值（非零）——只看**值**就把这种命令误判成「两个激励都给了」，默认档会跑不了。
+        { "rtgi-motion", +[](const Args& a) {
+             const std::string b = a.get("--config-b");
+             return cmdRtgiMotion(configDirOrRoot(a.get("--config")),
+                 b.empty() ? std::string{} : configDirOrRoot(b), a.integer("--warm"),
+                 a.integer("--burst"), a.number("--yaw"), a.number("--dolly"), a.has("--yaw"),
+                 a.number("--edge-pct"), a.get("--attachment"), a.has("--attachment"),
+                 a.get("--ladder"), a.get("--out"));
+         } },
+        // 同上：吃交付配置副本（`--config` 相对路径按工程根展开）。参数全是**激励与采集**量
+        // （step / stride / dwell / frames / warm / ref-warm / probe / edge-pct），没有
+        // 容差可调 ⟹ 本命令没有任何画质阈值，非零退出只可能来自七道仪器守卫。
+        { "rtgi-dolly", +[](const Args& a) {
+             const std::string b = a.get("--config-b");
+             return cmdRtgiDolly(configDirOrRoot(a.get("--config")),
+                 b.empty() ? std::string{} : configDirOrRoot(b), a.get("--camera"),
+                 a.get("--camera-pose"),
+                 a.number("--step"), a.integer("--stride"), a.integer("--frames"),
+                 a.integer("--warm"), a.integer("--dwell"), a.integer("--ref-warm"),
+                 a.number("--probe"), a.number("--edge-pct"), a.get("--attachment"),
+                 a.has("--no-roundtrip"), a.get("--out"));
+         } },
+    };
+    if (const auto fn = kFlagCmd.find(cmd); fn != kFlagCmd.end())
+        return fn->second(P);
+    return -1;  // 未命中：交回 dispatch 走 note / notWired（只打印一次未接线）
+}
+
 /// 子命令分发。**这里不许出现默认值字面量**——值一律来自注册表（cli_table.cpp），
 /// 于是 -h 文本、`imgqa args` 回显与本函数不可能再各说各话。
 ///
-/// 分派按家族拆三条链（temporal-* 走前缀、机位几何类走名字表、其余留在本函数）：
-/// 21 条 if 挤一个函数 = 认知复杂度 33（error 级），拆开每条都在护栏内，
-/// 而「一条命令一行」的形态没变。
+/// 分派按家族拆链（temporal-* 走前缀、机位几何类走名字表、元命令走 kMeta 表、
+/// 一句转发的 flag 命令走 dispatchFlagCmd 表）；本函数只留"要判分支"的 refuse/note。
 int dispatch(const std::string& cmd, const Args& P)
 {
     if (cmd.rfind("temporal", 0) == 0)
@@ -251,108 +364,10 @@ int dispatch(const std::string& cmd, const Args& P)
         const auto pos = P.positional();
         return cmdRefuse(pos.empty() ? "" : pos[0]);
     }
-    // 「读参数 → 一句转发」的算子同形 ⟹ 合成查表，理由与上面 kMeta 同一条：本函数的认知复杂度
-    // 已到护栏上限（15），逐条加 if 会出界（第 8 条子命令就付过一次账）。
-    // ⚠ 进这张表的前提 = 函数体**只有一句转发**；要判分支的（refuse / note 收位置参数）留在 if 里。
-    // lambda 无捕获 ⟹ 转函数指针，与 kMeta 同型；`Args` 的取值接口全是 const，故按 const& 传。
-    static const std::map<std::string, int (*)(const Args&)> kFlagCmd = {
-        // 唯一「一句转发」之外还要**整枚 Args** 的命令：它 10 枚 flag，逐枚转参数只会让这里
-        // 变成第二份默认值现场（注册表才是默认值的唯一真相源）。实现 → `regions.cpp`。
-        { "regions", cmdRegions },
-        { "aa-coverage", +[](const Args& a) {
-             return cmdAaCoverage(a.integer("--warm"), a.number("--feedback"),
-                 a.has("--base-space"), a.number("--kernel"));
-         } },
-        { "taa-swim", +[](const Args& a) {
-             return cmdTaaSwim(a.integer("--pairs"), a.integer("--warm"));
-         } },
-        { "diffstruct", +[](const Args& a) {
-             return cmdDiffStruct(a.get("--a"), a.get("--b"), a.get("--gbuf"), a.number("--gate"),
-                 a.has("--expect-dark"), a.number("--min-delta"));
-         } },
-        { "meandiff", +[](const Args& a) {
-             return cmdMeanDiff(a.get("--a"), a.get("--b"), a.number("--core"), a.number("--gain"),
-                 a.get("--out"));
-         } },
-        // 单图亮度分布读数（P1-F1）：一个必填图 + 可选 JSON 落盘，只出数不判决。
-        { "luma-stats", +[](const Args& a) {
-             return cmdLumaStats(a.get("--a"), a.get("--json"));
-         } },
-        // 火点指标：G-buffer 材质启发式分格 + 局部孤立对比读数（report-only）。
-        { "firefly", +[](const Args& a) {
-             return cmdFirefly(a.get("--dir"), a.get("--image"), a.get("--json"));
-         } },
-        // 动态噪点：G-buffer 分格 × 同相位回访摆幅（report-only，自己驱动引擎）。
-        { "motion-noise", cmdMotionNoiseFromArgs },
-        { "attachment-stats", +[](const Args& a) {
-             return cmdAttachmentStats(a.get("--vel"), a.get("--mask"), a.number("--threshold"),
-                 a.integer("--mask-id"), a.get("--json"));
-          } },
-        { "material-check", +[](const Args& a) {
-             return cmdMaterialCheck(a.get("--arm"), a.get("--glb"), a.get("--objectid"),
-                 a.get("--baseline-arm"), a.get("--baseline-objectid"), a.get("--materials"),
-                 a.get("--groups"), a.get("--image"), a.get("--baseline-image"),
-                 a.get("--json"), a.get("--scene"), a.get("--models-dir"),
-                 a.get("--objectid-transparent"));
-          } },
-        { "diffblock", +[](const Args& a) {
-             return cmdDiffBlock(a.get("--a"), a.get("--b"), a.integer("--r"), a.number("--tau"),
-                 a.integer("--top"), a.get("--json"));
-         } },
-        // 同上：一个 flag（--config = 冻结配置目录，相对路径按工程根展开，同 `probe` 的
-        // `--config` 惯例）。容差/界全部是推导量，**刻意不做成 flag**（可调 = 可被调绿）。
-        // 场景无关的两图判据（同 diffblock 一族：不启引擎、PASS=0/FAIL=1）。阈值默认 1.0，
-        // 放宽必须显式给 --min，依据只有 judgments.lua 里那两个实测锚（地板 + 灵敏度）。
-        { "ssim", +[](const Args& a) {
-             return cmdSsim(a.get("--a"), a.get("--b"), a.number("--min"), a.get("--align"),
-                 a.get("--range"), a.get("--json"), a.has("--allow-domain-mismatch"));
-         } },
-        // 债-199：不启引擎的四目录 raw 对拍。四个目录名就是语义（两臂 × 每臂两跑），六枚
-        // flag 逐枚转发；默认值（全空串）只在 cli_table_rawdiff.cpp 里写。
-        { "rawdiff", +[](const Args& a) {
-             return cmdRawdiff(a.get("--a1"), a.get("--a2"), a.get("--b1"), a.get("--b2"),
-                 a.get("--attachments"), a.get("--json"));
-         } },
-        { "rtgi-hits", +[](const Args& a) {
-             return cmdRtgiHits(configDirOrRoot(a.get("--config")));
-         } },
-        // 同上：一个 flag（--config = 冻结配置目录，相对路径按工程根展开）。网格参数从该目录
-        // runtime.lua 的 rtgi.grid 读，容差全部是推导量，**刻意不做成 flag**（可调 = 可被调绿）。
-        // --weak（刀 5b，决定 G）= 浅臂：**显式开关**，不做自动降级（自动降级 = 配置一漂就从
-        // 强判据静默变弱判据）。分流与判据 → rtgi_grid.cpp::runWeakArm。
-        { "rtgi-grid", +[](const Args& a) {
-             return cmdRtgiGrid(configDirOrRoot(a.get("--config")), a.has("--weak"));
-         } },
-        // 同上：吃交付配置副本（`--config` 相对路径按工程根展开，同 `rtgi-hits`/`rtgi-grid` 惯例）。
-        // `--config-b` 空串 = A/A 自检（cmdRtgiMotion 内判），非空才按工程根展开成第二臂基底。
-        // 判据阈值（yaw/dolly/edge-pct/warm/burst）是量具的组成部分，但**本命令是运动态对比仪器**，
-        // 与闭式对拍族「容差是推导量不做成 flag」不同：这里没有容差，只有激励与采集参数。
-        // `--yaw` 要连「有没有显式给」一起吃（`has`）：两枚激励互斥，而只给 `--dolly` 时 `--yaw`
-        // 仍是它的默认值（非零）——只看**值**就把这种命令误判成「两个激励都给了」，默认档会跑不了。
-        { "rtgi-motion", +[](const Args& a) {
-             const std::string b = a.get("--config-b");
-             return cmdRtgiMotion(configDirOrRoot(a.get("--config")),
-                 b.empty() ? std::string{} : configDirOrRoot(b), a.integer("--warm"),
-                 a.integer("--burst"), a.number("--yaw"), a.number("--dolly"), a.has("--yaw"),
-                 a.number("--edge-pct"), a.get("--attachment"), a.has("--attachment"),
-                 a.get("--ladder"), a.get("--out"));
-         } },
-        // 同上：吃交付配置副本（`--config` 相对路径按工程根展开）。参数全是**激励与采集**量
-        // （step / stride / dwell / frames / warm / ref-warm / probe / edge-pct），没有
-        // 容差可调 ⟹ 本命令没有任何画质阈值，非零退出只可能来自七道仪器守卫。
-        { "rtgi-dolly", +[](const Args& a) {
-             const std::string b = a.get("--config-b");
-             return cmdRtgiDolly(configDirOrRoot(a.get("--config")),
-                 b.empty() ? std::string{} : configDirOrRoot(b), a.get("--camera"),
-                 a.get("--camera-pose"),
-                 a.number("--step"), a.integer("--stride"), a.integer("--frames"),
-                 a.integer("--warm"), a.integer("--dwell"), a.integer("--ref-warm"),
-                 a.number("--probe"), a.number("--edge-pct"), a.get("--attachment"),
-                 a.has("--no-roundtrip"), a.get("--out"));
-         } },
-    };
-    if (const auto fn = kFlagCmd.find(cmd); fn != kFlagCmd.end())
-        return fn->second(P);
+    if (cmd.rfind("note", 0) != 0) {
+        const int rc = dispatchFlagCmd(cmd, P);
+        if (rc != -1) return rc;
+    }
     if (cmd == "note") {
         std::string text;
         for (const auto& p : P.positional())

@@ -10,7 +10,7 @@ import vulkan_utils;  // createImageBarrier（物化用）
 import pass_vocabulary;  // kDeferredLightState
 import :usage;  // usageInfo / isWriteUsage / isReadUsage + 四个 kind 谓词（兄弟分区，B2-3 拆出）
 import :precheck;  // precheckPass：pass 申报合法性（兄弟分区，S2c 拆出解 478/500 贴线）
-import :external;  // planExternalReads / validateExternalConsumers（图外声明解析层）
+import :external;  // validateExternalMemoryBarriers / validateExternalBufferBarriers（图外声明解析层）
 import :compute;  // precheckComputePass / validateUsageKindMatch（兄弟分区，compute pass 档第一刀拆出）
 import :attachment_spec;  // validateAttachmentRtSpec（图属 RT 规格：多 mip / usage / 描述符链）
 
@@ -133,9 +133,26 @@ std::expected<void, Error> validateAttachmentExtentScale(const RgAttachmentDesc&
 	return {};
 }
 
-/** ① 历史附件按 kind 校验：跨帧历史只对图属颜色 RT（offscreen）开放——swapchain/depth
- *  内容由执行器按帧重建（present 后缓冲未定义、深度图每帧 clear），"上一帧内容"这个
- *  概念对它们不成立；depthOffscreen（阴影图）同理每帧整幅 clear。@return 失败带定位 Error */
+/**
+ * ① 跟随基准档按 kind 校验（阶段 1）：`swapchain` 基准只对图属颜色 RT（offscreen）开放——
+ * swapchain/depth 由执行器持有、尺寸语义固定，depthOffscreen（阴影图）与窗口解耦用静态
+ * extent。@return 失败带定位 Error
+ */
+std::expected<void, Error> validateAttachmentExtentBase(const RgAttachmentDesc& att) {
+	if (att.extentBase == RgAttachmentExtentBase::render)
+		return {};
+	if (att.kind != RgAttachmentKind::offscreen)
+		return std::unexpected(rgError(fmt::format(
+			"render graph: extentBase=swapchain is only allowed on offscreen attachments, but "
+			"'{}' is {}", att.name, kindName(att.kind))));
+	return {};
+}
+
+/**
+ * ① 历史附件按 kind 校验：跨帧历史只对图属颜色 RT（offscreen）开放——swapchain/depth
+ * 内容由执行器按帧重建（present 后缓冲未定义、深度图每帧 clear），"上一帧内容"这个
+ * 概念对它们不成立；depthOffscreen（阴影图）同理每帧整幅 clear。@return 失败带定位 Error
+ */
 std::expected<void, Error> validateAttachmentHistory(const RgAttachmentDesc& att) {
 	if (!att.history)
 		return {};
@@ -267,6 +284,8 @@ std::expected<void, Error> registerAttachment(const RgAttachmentDesc& att, Compi
 		return std::unexpected(std::move(r).error());
 	if (auto r = validateAttachmentExtentScale(att); !r)
 		return std::unexpected(std::move(r).error());
+	if (auto r = validateAttachmentExtentBase(att); !r)
+		return std::unexpected(std::move(r).error());
 	if (auto r = validateAttachmentHistory(att); !r)
 		return std::unexpected(std::move(r).error());
 	if (auto r = validateAttachmentStorageImage(att); !r)
@@ -285,6 +304,7 @@ std::expected<void, Error> registerAttachment(const RgAttachmentDesc& att, Compi
 		.format = att.format,
 		.extent = att.extent,  // 独立 RT 尺寸透传（执行器装配消费；非图属 RT 恒 {0,0}）
 		.extentScale = att.extentScale,  // 跟随缩放档透传（批 15.3B；非图属 RT 恒 0）
+		.extentBase = att.extentBase,  // 跟随基准透传（阶段 1；非 offscreen 恒 render）
 		.aspect = aspectOf(att.kind),
 		// 帧首丢弃规则见 frameStartDiscards（穷尽 switch 谓词，理由写在那儿）
 		.frameStartDiscard = frameStartDiscards(att.kind),
@@ -498,38 +518,6 @@ std::expected<void, Error> checkPriorWriteStore(const CompiledRenderGraph& graph
 	return {};
 }
 
-/**
- * S2c 落盘：把 `:external` 解析出的注入请求变成锚点 pass 前的 barrier + 游标推进。
- * 🔴 **与图内读同一条 store 完整性判据**：先走 `checkPriorWriteStore`，失败原样返回
- * （消息已点名 attachment 与前驱 pass），再发 barrier / 推进游标——顺序不可倒：
- * 外部消费者没有自己的 `thisPassUses`，不会经过 `advanceCursors`，少了这一句就等于
- * 读了一张前驱 DontCare 的附件却编译通过（内容已丢，只有像素层面看得见）。
- * 图**代发这一条图像布局转换**（外部消费者没有自己的 barrier 发射点），但只发图像——
- * 走的是与图内 sampleRead 边同一个 `planBarrier`，所以 buffer/AS 的 plan-only 红线不变。
- * @param passIdx 锚点 pass 下标（store 完整性判据要用）
- * @param requests 解析层产出的请求（按声明序）
- * @param ctx 编译上下文
- * @param plan 锚点 pass 的计划
- */
-std::expected<void, Error> applyExternalReadRequests(uint32_t passIdx,
-	const std::vector<RgExternalReadRequest>& requests, CompileCtx& ctx, RgPassPlan& plan) {
-	for (const auto& request : requests) {
-		if (auto r = checkPriorWriteStore(ctx.graph, ctx.slots[request.slot], passIdx,
-			    request.slot);
-			!r)
-			return std::unexpected(std::move(r).error());
-		if (request.needsBarrier) {
-			const RgPassAttachment read{
-				.attachment = request.attachment, .usage = RgUsage::sampleRead};
-			planBarrier(read, request.slot, ctx.graph.attachments[request.slot],
-				usageInfo(RgUsage::sampleRead), ctx.slots[request.slot], plan);
-		}
-		ctx.slots[request.slot].lastUse = RgUsage::sampleRead;
-		++ctx.slots[request.slot].useCount;
-	}
-	return {};
-}
-
 /** 游标推进 + store 完整性延后校验（先 checkPriorWriteStore 后推进游标，保原检查顺序：报错先于写更新）。 */
 std::expected<void, Error> advanceCursors(const CompiledRenderGraph& graph,
 	std::vector<SlotState>& slots, uint32_t passIdx,
@@ -602,39 +590,11 @@ std::expected<void, Error> finishPresent(CompileCtx& ctx) {
 }
 
 /**
- * 在某条 pass 上落「以它为锚点」的全部图外消费者声明（无声明 = 空操作）。
- * @param passIdx 当前 pass 下标（与锚点表比对）
- * @param pass 当前 pass 声明（色输入解析要读它）
- * @param consumers 消费者声明表
- * @param anchors 各声明的锚点下标（与 consumers 同序）
- * @param ctx 编译上下文
- * @param plan 当前 pass 的计划
- */
-std::expected<void, Error> injectConsumersAt(uint32_t passIdx, const RgPassDesc& pass,
-	std::span<const RgExternalConsumer> consumers, const std::vector<uint32_t>& anchors,
-	CompileCtx& ctx, RgPassPlan& plan) {
-	for (size_t ci = 0; ci < consumers.size(); ++ci) {
-		if (anchors[ci] != passIdx)
-			continue;
-		// 游标用读函数透传（零拷贝、与主循环同源；不用 span<派生>避免指针算术错 slot）。
-		auto requests = planExternalReads(consumers[ci], pass, ctx.graph, ctx.nameToSlot,
-			[&](RgAttachmentSlot slot) { return ctx.slots[slot].lastUse; },
-			[&](RgAttachmentSlot slot) { return ctx.slots[slot].everWritten; });
-		if (!requests)
-			return std::unexpected(std::move(requests).error());
-		if (auto r = applyExternalReadRequests(passIdx, *requests, ctx, plan); !r)
-			return std::unexpected(std::move(r).error());
-	}
-	return {};
-}
-
-/**
- * 单 pass 的编译：预检 → 建计划 → 外部消费者注入 → planPassUses → push + 推进游标。
+ * 单 pass 的编译：预检 → 建计划 → planPassUses → push + 推进游标。
  * 抽成 helper 是为了让 `compileRenderGraph` 保持五步骨架（ cognitive 不顶线），
  * 而不是把 pass 级细节与主流程判据混在一个函数里。
  */
 std::expected<void, Error> compileOnePass(uint32_t passIdx, const RgGraphDesc& desc,
-	std::span<const RgExternalConsumer> consumers, const std::vector<uint32_t>& anchors,
 	CompileCtx& ctx) {
 	const auto& pass = desc.passes[passIdx];
 	if (auto r = precheckPass(pass, passIdx); !r)
@@ -658,11 +618,6 @@ std::expected<void, Error> compileOnePass(uint32_t passIdx, const RgGraphDesc& d
 		plan.computeSizeSource = ctx.resolve(pass.compute.sizeFrom);
 		plan.computeGroups = pass.compute.groups;
 	}
-	// 🔴 必须在 planPassUses **之前**：外部消费者先把 lastUse 推进到 sampleRead，锚点 pass
-	// 自己的 sampleRead 边随后会看到同布局读→读而跳过，不重复发 barrier（幂等）。
-	if (auto r = injectConsumersAt(passIdx, pass, consumers, anchors, ctx, plan); !r)
-		return std::unexpected(std::move(r).error());
-
 	std::vector<std::pair<RgAttachmentSlot, RgUsage>> thisPassUses;
 	if (auto r = planPassUses(pass, ctx, plan, thisPassUses); !r)
 		return std::unexpected(std::move(r).error());
@@ -674,23 +629,23 @@ std::expected<void, Error> compileOnePass(uint32_t passIdx, const RgGraphDesc& d
 
 }  // namespace
 
-/** compileRenderGraph 定义（接口注释见 render_graph.cppm）：五步 = ①registerAttachments ②逐 pass 编译（含 S2c 外部消费者注入）③④⑤历史完整性 / 帧末 present。 */
+/** compileRenderGraph 定义（接口注释见 render_graph.cppm）：五步 = ①registerAttachments ②逐 pass 编译 ③④⑤历史完整性 / 帧末 present。 */
 std::expected<CompiledRenderGraph, Error> compileRenderGraph(
-	const RgGraphDesc& desc, std::span<const RgExternalConsumer> externalConsumers,
+	const RgGraphDesc& desc,
 	std::span<const RgExternalMemoryBarrier> externalMemoryBarriers,
 	std::span<const RgExternalBufferBarrier> externalBufferBarriers) {
 	CompileCtx ctx;
 	if (auto r = registerAttachments(desc, ctx); !r)
 		return std::unexpected(std::move(r).error());
 
-	// S2c / P3b / P3b-BUF：三族外部声明各整体校验一次（锚点唯一命中），再按同序归到锚点 pass 下标。
-	auto anchors = resolveExternalAnchors(desc, externalConsumers, externalMemoryBarriers,
+	// P3b / P3b-BUF：两族外部声明各整体校验一次（锚点唯一命中），再按同序归到锚点 pass 下标。
+	auto anchors = resolveExternalAnchors(desc, externalMemoryBarriers,
 		externalBufferBarriers);
 	if (!anchors)
 		return std::unexpected(std::move(anchors).error());
 
 	for (uint32_t passIdx = 0; passIdx < desc.passes.size(); ++passIdx)
-		if (auto r = compileOnePass(passIdx, desc, externalConsumers, anchors->consumers, ctx); !r)
+		if (auto r = compileOnePass(passIdx, desc, ctx); !r)
 			return std::unexpected(std::move(r).error());
 
 	// P3b / P3b-BUF：内存/ buffer 屏障不参与布局链，pass 计划齐了再按锚点落盘（理由见 :external 的 helper 注释）。

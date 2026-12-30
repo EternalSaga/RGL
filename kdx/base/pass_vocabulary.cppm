@@ -149,6 +149,11 @@ export inline constexpr std::string_view kTonemapState = "tonemap";
 /// `kComputePassStates` 的 `"water"` 逐字同源；消费者 = planWater / WaterPass 注册点。
 export inline constexpr std::string_view kWaterState = "water";
 
+/// 可替换上采样节点（阶段 1 `aa.fsr`，后续 `upscale.*`）的 compute state 名
+/// （= ComputeRegistry 条目名 = 图里 pass.state = planUpscale 插入的 pass 名）。
+/// 与 `kHiZState` 同族：图拥有 pass 位置与 `upscale_out` 附件，节点体拥有实现。
+export inline constexpr std::string_view kUpscaleState = "upscale";
+
 /// 标准透射颜色副本 pass 的 compute state 名（P2b，= ComputeRegistry 条目名 = 图里
 /// pass.state = 契约常量 `kTransmissionCopyPassName` 同一字符串）。消费者 =
 /// planMaterialTransmission / TransmissionCopyPass 注册点。
@@ -515,7 +520,7 @@ export constexpr bool isGraphicsPassState(std::string_view name) {
 // `di_tile_cull` = 光栅直接光 Tiled 光源剔除 compute pass（docs/raster_di_plan.md 阶段 1
 // 批 1B-1），只在 `di.raster` 生效时在图里；登记理由同上（图里有 pass 而表里无条目 =
 // 执行器构造期 throw 点名 state）。
-export inline constexpr std::array<std::string_view, 33> kComputePassStates{{
+export inline constexpr std::array<std::string_view, 34> kComputePassStates{{
 	"rtgi_atrous0", "rtgi_atrous1", "rtgi_atrous2", "rtgi_upsample",
 	"restir_init", "restir_temporal", "restir_spatial", "restir_resolve",
 	"rtgi_denoise_pack", "rtgi_denoise_temporal", "rtgi_denoise_unpack",
@@ -524,7 +529,7 @@ export inline constexpr std::array<std::string_view, 33> kComputePassStates{{
 	"material_debug",
 	"bloom_prefilter", "bloom_blur_h", "bloom_blur_v", "bloom_apply", "evssm_moments",
 	"izb_create", "point_evssm_moments", "vfx_sim", "hi_z", "gtao_trace", "ssgi_trace",
-	"di_tile_cull", "ssgi_temporal", "ssgi_spatial"}};
+	"di_tile_cull", "ssgi_temporal", "ssgi_spatial", "upscale"}};
 
 /**
  * compute pass 的 state 合法性判据（scope = compute 档成员；与 mesh/fullscreen 两档**分表**，
@@ -595,6 +600,8 @@ static_assert(isComputePassState(kVfxSimState),
 	"kVfxSimState 必须在 kComputePassStates 里（compute 档 state = ComputeRegistry 条目名）");
 static_assert(isComputePassState(kHiZState),
 	"kHiZState 必须在 kComputePassStates 里（compute 档 state = ComputeRegistry 条目名）");
+static_assert(isComputePassState(kUpscaleState),
+	"kUpscaleState 必须在 kComputePassStates 里（compute 档 state = ComputeRegistry 条目名）");
 static_assert(isKnownStateName(kVfxDrawState) && isGraphicsPassState(kVfxDrawState),
 	"kVfxDrawState 必须是 kAllPassStates 里的 graphicsPass 档状态名（动态状态仍走 StateKit）");
 

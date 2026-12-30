@@ -95,9 +95,9 @@ std::vector<std::string> newlyActiveIds(const std::vector<std::string>& trial,
 /**
  * 本次**新解析出来**的实现 id：逐语义槽比 `implementation`，再并上正交项的新 active 集。
  *
- * 🔴 为什么不能只看 `activeFeatures`：外部档（`aa.fsr`）不进 activeFeatures（它没有图内
- * pass），只查 active delta 会把它整个漏掉——trial 会假绿成 `executable=true`，直到 commit
- * 才被拒。槽解析差集才是「用户这次请求换的实现」的完整集合。
+ * 🔴 为什么不能只看 `activeFeatures`：外部档 / 无图内 pass 的实现不进 activeFeatures，
+ * 只查 active delta 会把它整个漏掉——trial 会假绿成 `executable=true`，直到 commit 才被拒。
+ * 槽解析差集才是「用户这次请求换的实现」的完整集合。
  */
 std::vector<std::string> newlyResolvedImplementationIds(
 	const RgResolutionReport& trial, const RgResolutionReport& committed) {
@@ -146,8 +146,8 @@ export [[nodiscard]] RgRefusal rgValidateDesiredState(const RgGraphState& desire
 
 /**
  * 本次「choice 变了」的槽里，trial 解析成 unavailable 的第一行。
- * 缝 = 运行期入口 vs 启动期降级：启动就不可用、本次没碰的外部档（aa=fsr 降级档）不进这条，
- * 不能阻塞无关编辑；只在编译层加拒绝会把启动期的「门开但接不起来 → 降级跑」改掉。
+ * 缝 = 运行期入口 vs 启动期降级：启动就不可用、本次没碰的实现（例如能力不齐的外部档）不进
+ * 这条，不能阻塞无关编辑；只在编译层加拒绝会把启动期的降级语义改掉。
  */
 export [[nodiscard]] const RgResolution* rgNewlyUnavailableSlot(const RgFeatureCatalog& catalog,
 	const RgGraphState& trialState, const RgGraphState& committedState,

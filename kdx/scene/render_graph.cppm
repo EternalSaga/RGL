@@ -274,40 +274,6 @@ export struct RgHighlightPlan {
 };
 
 /**
- * 图外消费者的一条**读声明**（S2c / 债-213）：外部读者在挂点声明「读哪个附件、要什么布局」。
- *
- * 🔴 为什么它必须落到图上而不是靠某条图内 pass 的副作用：FSR 在 tonemap 之前读 depth/色，
- * 而图里最后一条 depth 写把布局留在 `DepthStencilAttachmentOptimal`；此前靠
- * `velocity_skinned` 顺手给 tonemap 加一条 depth sampleRead 把布局转回
- * `ShaderReadOnlyOptimal`——那是**依赖另一条 pass 的副作用**（关掉 object_motion 就复现）。
- * 声明挂在实现描述上（`aa.fsr`），由 `compileFeatures` 收集，`compileRenderGraph` 吞回不变量
- * 与转换：图代发这一条**图像**布局转换，buffer / AS 的 barrier 仍由模块发（plan-only 红线）。
- *
- * @note 第一版 `usage` 只接受 `sampleRead`；其余档编译期拒。
- */
-export struct RgExternalRead {
-	std::string attachment;              // 显式附件名；空 = 用锚点 pass 的首个 sampleRead 色输入
-	RgUsage usage = RgUsage::sampleRead; // 第一版只允许 sampleRead（→ eShaderReadOnlyOptimal）
-};
-
-/**
- * 一个图外图像消费者在**图内挂点**的边界声明（S2c / 债-213）。
- *
- * 挂点 = `(anchorKind, anchorState)` 必须**恰好命中一个** pass；0 个或多个都是编译期错误，
- * 不静默挑一个（与 `OffGraphSchedule::build` 的锚点口径一致）。`reads` 与
- * `readAnchorColorInput` 至少给一项，否则消费者没有读需求，声明没有意义。
- *
- * @note 名字非空且全局唯一；`compileFeatures` 按 active 项收集时也会查重。
- */
-export struct RgExternalConsumer {
-	std::string name;                    // "fsr_upscale"
-	RgPassKind anchorKind = RgPassKind::drawLight;
-	std::string anchorState;             // kTonemapState
-	std::vector<RgExternalRead> reads;
-	bool readAnchorColorInput = false;   // 锚点 pass 的首个 sampleRead 色输入
-};
-
-/**
  * **图事实层**判据：编译图里是否有 deferred 光照 pass（`kind == drawLight` 且
  * `state == kDeferredLightState`）。
  *
@@ -598,10 +564,6 @@ export std::expected<vk::BufferMemoryBarrier2, Error> materializeBufferBarrier(
  * 失败返回带定位信息的 RenderGraphInvalid Error（名字引用、同 pass 读写冲突、
  * 读先于写、后续使用的写丢 store、swapchain 永不写等，见 impl）。
  *
- * `externalConsumers` = S2c 的**图外图像消费者声明**（第一版只有 `aa.fsr`）：编译器在每条
- * 声明的锚点 pass 之前补必要的 `sampleRead` 图像布局转换（缺声明 = 不补，缺锚点/缺附件 =
- * 编译期拒绝）。默认空 = 既有调用点行为逐位不变。
- *
  * `externalMemoryBarriers` = P3b 的**图外内存屏障声明**：每条把一组全局内存屏障掩码挂到
  * 一个 `beforePass` 锚点上，编译器把 plan 追加进该 pass 的 `RgPassPlan::memoryBarriers`
  * （执行器在图像 barrier 之后、pass 工作之前发）。`beforePass` 必须**恰好命中一个** pass。
@@ -613,13 +575,12 @@ export std::expected<vk::BufferMemoryBarrier2, Error> materializeBufferBarrier(
  * 向 `registerBufferHandle` 的注册表解析）。锚点规则与内存屏障**同一条**（恰好命中一个
  * pass），buffer 名不得为空。默认空 = 既有调用点逐位不变。
  * @param desc 渲染意图声明
- * @param externalConsumers 图外消费者边界声明（可空）
  * @param externalMemoryBarriers 图外内存屏障声明（可空）
  * @param externalBufferBarriers 图外 buffer 屏障声明（可空）
  * @return 编译产物；校验失败返回 Error
  */
 export [[nodiscard]] std::expected<CompiledRenderGraph, Error> compileRenderGraph(
-	const RgGraphDesc& desc, std::span<const RgExternalConsumer> externalConsumers = {},
+	const RgGraphDesc& desc,
 	std::span<const RgExternalMemoryBarrier> externalMemoryBarriers = {},
 	std::span<const RgExternalBufferBarrier> externalBufferBarriers = {});
 
@@ -1334,6 +1295,15 @@ export RgAttachmentDesc evssmMomentsAttachmentDesc();
  *         `graph_rt_spec::rtSpecFor` 转成 RT 缓存规格）
  */
 export RgAttachmentDesc hiZAttachmentDesc();
+
+/**
+ * 可替换上采样节点（阶段 1 `aa.fsr`）的**图属 RT 附件规格工厂**（单一来源；plan、
+ * 启动期 ensure、节点体构造期 ensure 三处同吃这一份）。
+ * 形状：`upscale_out`、offscreen、rgba16_sfloat、extent = {0,0}、extentScale = 0、
+ * **extentBase = swapchain**（上屏分辨率）、storageImage = true（采样槽 + storage 槽）。
+ * @return 未编译的图附件声明
+ */
+export RgAttachmentDesc upscaleOutAttachmentDesc();
 
 /**
  * 点光 EVSSM 深度图集的图属 RT 附件规格工厂（`point_evssm_depth`、depthOffscreen、

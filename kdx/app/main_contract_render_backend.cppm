@@ -479,4 +479,19 @@ export void registerHiZBody(ComputeRegistry& registry, DeviceContext& device, Re
 	RenderTargetCache& rtCache, OffGraphSync& sync, const CompiledRenderGraph& graph,
 	vk::Extent2D renderExtent);
 
+/**
+ * 阶段 1：`upscale_out` 图属 RT 启动期 ensure + sampled 槽（定义住分区 main:fsr_node）。
+ * 槽号必须先于 addTonemapEntry 烘进 mapping；未生效 = nullopt。
+ */
+export std::optional<uint32_t> ensureUpscaleOutSlot(RenderTargetCache& rtCache,
+	vk::Extent2D swapchainExtent, bool fsrUsable);
+
+/**
+ * 阶段 1：上采样节点体登记（定义住分区 main:fsr_node）。判据 = 终图里有 `upscale`
+ * compute pass；门关 = 不构造 = 零分配零命令。
+ */
+export void registerFsrBody(ComputeRegistry& registry, DeviceContext& device, Resources& resources,
+	RenderTargetCache& rtCache, const CompiledRenderGraph& graph, vk::Extent2D renderExtent,
+	vk::Extent2D upscaleExtent, bool temporal);
+
 }  // namespace Knodax

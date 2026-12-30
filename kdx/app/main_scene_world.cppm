@@ -349,7 +349,9 @@ RgCapability graphCapabilityOf(const DeviceContext& device, const RuntimeConfig&
 	capability.set(RgCapabilityKey::accelerationStructure, device.rtgiEnabled());
 	// RTGI 是硬前置：设备建成 ⟹ 烘焙能力在位（旧 rtgi.enabled 配置门已删）。
 	capability.set(RgCapabilityKey::rtgiBake, device.rtgiEnabled());
-	capability.set(RgCapabilityKey::fsrUpscaler, runtime.aaWantsFsr());
+	// 阶段 1：上采样节点已纳图（`upscale` pass + FsrPassBody）——设备缺 shaderFloat16/Int16 时
+	// 节点体无法构造，把设备事实并进能力键，让 resolver/compileFeatures 结构化拒绝（不静默降级）。
+	capability.set(RgCapabilityKey::fsrUpscaler, runtime.aaWantsFsr() && device.shader16Supported());
 	return capability;
 }
 

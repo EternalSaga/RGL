@@ -227,14 +227,15 @@ TEST_CASE("水面 v0：planWater 落图（water_out + compute pass + tonemap red
 TEST_CASE("水面 v0：与 TAA/SSR/ao_apply/FSR 同链，读链头色输入、插在它们之后") {
 	struct Row {
 		const char* feature;     ///< 同开的特性 id（进 activeFeatures）
-		const char* planId;      ///< 要落图的 C++ plan；nullptr = 纯外部档（aa.fsr）
-		const char* witnessPass; ///< 该特性落图后的见证 pass；nullptr = 无图内 pass
+		const char* planId;      ///< 要落图的 C++ plan；nullptr = 不在水面之前落图（aa.fsr 阶段 1 起排在水面之后）
+		const char* witnessPass; ///< 该特性落图后的见证 pass；nullptr = 水面之前无见证 pass
 		std::string_view expectedInput;  ///< 水面 pass 应读的链头附件
 	};
 	const Row rows[] = {
 		{"aa.taa", "aa.taa", "taa", kTaaOutName},
 		{"ssr", "ssr", "ssr", kSsrAppliedName},
 		{"ao_apply", "ao_apply", "ao_apply", kAoAppliedName},
+		// 阶段 1：aa.fsr 排在水面**之后**（读 water_out），因此不改变水面读到的链头。
 		{"aa.fsr", nullptr, nullptr, kSceneHdrName},
 	};
 	for (const Row& row : rows) {
@@ -269,6 +270,30 @@ TEST_CASE("水面 v0：与 TAA/SSR/ao_apply/FSR 同链，读链头色输入、�
 		}
 		CHECK(compileRenderGraph(desc).has_value());
 	}
+}
+
+TEST_CASE("阶段 1：water → upscale 链（planUpscale 读水面后的链头 = water_out；tonemap 读 upscale_out）") {
+	RgGraphDesc desc = deferredRenderGraphDesc();
+	const std::vector<std::string> features{"water", "aa.fsr", "velocity"};
+	const RgPlanInput input{.activeFeatures = features};
+	adoptCppPlan(desc, input, "velocity");
+	const RgRefusal waterApplied = applyFeaturePlan(desc, planWater(desc, input));
+	REQUIRE_MESSAGE(!waterApplied.refused(), waterApplied.message);
+	adoptCppPlan(desc, input, "aa.fsr");
+
+	const auto* water = findPass(desc, "water");
+	const auto* upscale = findPass(desc, kUpscalePassName);
+	const auto* tonemap = findPass(desc, "tonemap");
+	REQUIRE(water != nullptr);
+	REQUIRE(upscale != nullptr);
+	REQUIRE(tonemap != nullptr);
+	CHECK(hasSampleRead(*water, kSceneHdrName));
+	CHECK(hasSampleRead(*upscale, kWaterOutName));
+	CHECK(hasSampleRead(*tonemap, kUpscaleOutName));
+	CHECK_FALSE(hasSampleRead(*tonemap, kWaterOutName));
+	CHECK(passIndex(desc, "water") < passIndex(desc, kUpscalePassName));
+	CHECK(passIndex(desc, kUpscalePassName) < passIndex(desc, "tonemap"));
+	CHECK(compileRenderGraph(desc).has_value());
 }
 
 TEST_CASE("水面 v0：TAA+SSR 全链的落图次序（ssr → taa → water → tonemap）") {

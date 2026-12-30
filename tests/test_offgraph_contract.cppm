@@ -853,33 +853,26 @@ TEST_CASE("offscreen 形态（无 tonemap）：fsr_upscale 不可调度而 meshl
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// S4a / S4b-1 / S4b-3b / 下一批收口：目录两项的合并表（meshlet_cull、evssm、izb 纳图后归零）
+// S4a / S4b-1 / S4b-3b / 下一批收口 / 阶段 1：目录合并表（只剩 rtgi_tlas_refit 一项）
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("目录两项：meshlet_cull / evssm / izb 退役后表 = 两项，仍能被 OffGraphSchedule 建表") {
+TEST_CASE("阶段 1：FSR 纳图后合并表 = 一项（rtgi_tlas_refit），仍能被 OffGraphSchedule 建表") {
 	const auto featureWorks = offGraphWorkDecls(builtinFeatureCatalog());
 	// P3a1：目录里 rtgi.dynamic_tlas 的 writes 声明了 scene_tlas ⟹ 建表前必须注册它
 	// （生产由装配层在 Renderer 装配前登记；单测自己登记）。
 	registerAccelerationStructure(kSceneTlasResourceName);
 	registerAccelerationStructure(kSceneTlasPrevResourceName);
-	// 与 Renderer::offGraphWorkDecls 同一条链：它原样返回目录两项
-	// （meshlet_cull / evssm 矩链 / izb 都已迁进图，kOffGraphWorkCount 同步 4→3→2）。
 	std::vector<RgOffGraphWorkDecl> merged = featureWorks;
-	REQUIRE(merged.size() == 2);
-	for (size_t i = 0; i < merged.size(); ++i)
-		for (size_t j = 0; j < i; ++j)
-			CHECK(merged[i].name != merged[j].name);
+	REQUIRE(merged.size() == 1);
+	CHECK(merged[0].name == kWorkTlasRefit);
 
 	OffGraphWorkTable table(merged);  // 与 Renderer 同一条「表 → 在场列表 → 建表」链
 	auto built = OffGraphSchedule::build(table.activeDecls(), builtinLikePasses());
 	REQUIRE(built.has_value());
-	CHECK(built->workCount() == 2);
+	CHECK(built->workCount() == 1);
 	const auto all = table.all();
-	REQUIRE(all.size() == 2);
-	// 目录序（fsr → tlas_refit）；门位按名字求值，行为与旧表逐条一致。
-	CHECK(all[0].name == kWorkFsrUpscale);
-	CHECK(all[1].name == kWorkTlasRefit);
-	CHECK(built->isSchedulable(kWorkFsrUpscale));
+	REQUIRE(all.size() == 1);
+	CHECK(all[0].name == kWorkTlasRefit);
 	CHECK(built->isSchedulable(kWorkTlasRefit));
 }
 

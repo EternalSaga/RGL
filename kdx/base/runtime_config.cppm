@@ -808,8 +808,9 @@ export struct RuntimeConfig {
 	 * 缺键 = off = 出厂默认 = 红线 A 那张图。未知值 = 解析期 fail-fast（present_mode
 	 * 的既有纪律：配置笔误不静默回落）。
 	 *
-	 * fsr 态 = 原 `fsr_upscaler` 的语义（构造 vendor context + 图外 compute + 四张
-	 * 私有图；关态零构造逐位不变的红线原样继承，只是门从布尔换成了槽位）。
+	 * fsr 态 = 原 `fsr_upscaler` 的语义（阶段 1 起为图内 `upscale` 节点 + `upscale_out`
+	 * 图属 RT + vendor 保留的三张私有共享图；关态零构造逐位不变的红线原样继承，只是门从
+	 * 布尔换成了槽位）。
 	 * taa 态 = 原 `scene.lua taa.enabled` 的语义（`aa.taa` 落不落图的图形态开关）。
 	 */
 	AaMode aa = AaMode::off;

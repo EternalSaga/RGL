@@ -19,6 +19,30 @@ import diagnostics;  // 债-140 H3 毒化实验（poisonActiveFor / fillGpuPoiso
 
 namespace Knodax {
 
+/** 绑定 resource heap + sampler heap（声明与理由见 vkresources.cppm）。 */
+void bindDescriptorHeaps(vk::raii::CommandBuffer& cmd, const Knodax::Resources& resources) {
+	// heapRange.size 用 getHeapSize()（已扣除内部对齐偏移），而非
+	// descriptorSize * capacity——原因见 VmaBuffer.cppm。
+	// reservedRange = [0, reservedSlots * descriptorSize)：实现保留区域
+	//（如 NVIDIA 保留 6048 槽），在此声明为不可用。
+	vk::DeviceAddressRangeEXT heapRange{};
+	heapRange.address = resources.getDescriptorHeap().getGpuAddress();
+	heapRange.size = resources.getDescriptorHeap().getHeapSize();
+	cmd.bindResourceHeapEXT(vk::BindHeapInfoEXT(
+		heapRange,
+		resources.getReservedRangeOffset(),
+		resources.getReservedRangeSize()));
+	// sampler heap 同法绑定（Phase 3：OpTypeSampler 的 sampler 描述符；每帧无条件，
+	// 与 resource heap 一致——未引用时绑定无副作用）
+	vk::DeviceAddressRangeEXT samplerHeapRange{};
+	samplerHeapRange.address = resources.getSamplerHeap().getGpuAddress();
+	samplerHeapRange.size = resources.getSamplerHeap().getHeapSize();
+	cmd.bindSamplerHeapEXT(vk::BindHeapInfoEXT(
+		samplerHeapRange,
+		0,
+		resources.getSamplerReservedRangeSize()));
+}
+
 // Resources 重方法定义（ctor/sampler/sceneData/heap 创建，2026-09-02
 // 编译提速 A 方案）：函数体移出接口 TU，BMI 只留类声明；本单元是叶子边。
 //（ensure*/create* 均为启动期一次性路径，无跨 TU 内联价值）

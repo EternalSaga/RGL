@@ -5194,13 +5194,6 @@ TEST_CASE("P3a2c2：previous TLAS ring 的图声明按档申报且幂等") {
 	expectCompileOk(predeclared);
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// 组 N：S2c 图外消费者边界布局（债-213）
-//
-// 被测 = compileRenderGraph(desc, externalConsumers)：图外消费者只声明"读哪个附件、要什么
-// 布局"，图在锚点 pass 前补图像布局转换。没有声明 = 没有这条需求；缺锚点/附件 = 编译期拒。
-// ═══════════════════════════════════════════════════════════════════════════
-
 /** deferred 骨架的一个最小变体：depth 写后图内没有 depth 读（债-213 复现形态）。 */
 RgGraphDesc externalConsumerGraph() {
 	RgGraphDesc d;
@@ -5219,17 +5212,6 @@ RgGraphDesc externalConsumerGraph() {
 	return d;
 }
 
-/** 与 aa.fsr 同形的图外消费者声明。 */
-RgExternalConsumer fsrConsumer() {
-	return RgExternalConsumer{
-		.name = "fsr_upscale",
-		.anchorKind = RgPassKind::drawLight,
-		.anchorState = "tonemap",
-		.reads = {RgExternalRead{.attachment = "depth"}},
-		.readAnchorColorInput = true,
-	};
-}
-
 /** 编译产物里按名字找 pass；找不到即失败。 */
 // 内部链接：同名 helper 在 test_render_graph_feature_compiler 里也有一份。MSVC ABI 的
 // mangling 不编码模块归属，模块级 external 符号在 lld-link 下会撞 duplicate symbol。
@@ -5240,147 +5222,10 @@ static size_t compiledPassIndex(const CompiledRenderGraph& g, std::string_view n
 	return g.passes.size();
 }
 
-TEST_CASE("S2c 阳性：depth 写后图内无 depth 读，consumer 使 tonemap 前有 depth→SRO barrier") {
-	const auto g = compileRenderGraph(externalConsumerGraph(), std::vector<RgExternalConsumer>{fsrConsumer()});
-	INFO(errOf(g));
-	REQUIRE(g.has_value());
-	const size_t toneIdx = compiledPassIndex(*g, "tonemap");
-	REQUIRE(toneIdx < g->passes.size());
-	const auto depthSlot = slotOf(*g, "depth");
-	REQUIRE(depthSlot != kRgNoAttachment);
-
-	const auto* depthBarrier = barrierFor(g->passes[toneIdx], depthSlot);
-	REQUIRE(depthBarrier != nullptr);  // 阳性锚点：这条 barrier 就是债-213 的修复本体
-	CHECK(depthBarrier->newLayout == vk::ImageLayout::eShaderReadOnlyOptimal);
-	CHECK(depthBarrier->dstStage ==
-		(vk::PipelineStageFlagBits2::eAllGraphics | vk::PipelineStageFlagBits2::eComputeShader));
-	CHECK(depthBarrier->dstAccess == vk::AccessFlagBits2::eShaderRead);
-	// 锚点色输入（scene_hdr）在同一 pass 也有一条 SRO barrier：证明锚点解析走的是"首个色输入"。
-	const auto* colorBarrier = barrierFor(g->passes[toneIdx], slotOf(*g, "scene_hdr"));
-	CHECK(colorBarrier != nullptr);
-	CHECK(colorBarrier->newLayout == vk::ImageLayout::eShaderReadOnlyOptimal);
-}
-
-TEST_CASE("S2c 反向：同一图不带 consumer → tonemap 前没有 depth SRO barrier") {
-	const auto g = compileRenderGraph(externalConsumerGraph());
-	REQUIRE(g.has_value());
-	const size_t toneIdx = compiledPassIndex(*g, "tonemap");
-	REQUIRE(toneIdx < g->passes.size());
-	CHECK(barrierFor(g->passes[toneIdx], slotOf(*g, "depth")) == nullptr);
-	// 阳性锚点：图本身合法且 tonemap 确有色输入 barrier —— 否则"没有 depth barrier"会恒真。
-	CHECK(barrierFor(g->passes[toneIdx], slotOf(*g, "scene_hdr")) != nullptr);
-}
-
-TEST_CASE("S2c 幂等：锚点前已有 depth sampleRead → 不再新增 depth barrier") {
-	auto d = externalConsumerGraph();
-	const size_t toneIdx = passIndexOf(d, "tonemap");
-	REQUIRE(toneIdx < d.passes.size());
-	d.attachments.push_back(offscreenAtt("velocity", "rg16_sfloat"));
-	d.passes.insert(d.passes.begin() + static_cast<long>(toneIdx),
-		RgPassDesc{.name = "velocity", .kind = RgPassKind::drawLight, .state = "velocity",
-			.outputs = {colorOut("velocity")}, .inputs = {sampleIn("depth")}});
-
-	const auto g = compileRenderGraph(d, std::vector<RgExternalConsumer>{fsrConsumer()});
-	INFO(errOf(g));
-	REQUIRE(g.has_value());
-	const auto depthSlot = slotOf(*g, "depth");
-	const size_t velocityIdx = compiledPassIndex(*g, "velocity");
-	const size_t newToneIdx = compiledPassIndex(*g, "tonemap");
-	REQUIRE(velocityIdx < g->passes.size());
-	REQUIRE(newToneIdx < g->passes.size());
-	CHECK(barrierFor(g->passes[velocityIdx], depthSlot) != nullptr);  // 图内那条已在
-	CHECK(barrierFor(g->passes[newToneIdx], depthSlot) == nullptr);   // 幂等：不重复发
-}
-
-TEST_CASE("S2c 拒绝：缺锚点 / 缺附件 / 锚点无色输入，消息点名 consumer + anchor/attachment") {
-	{
-		auto consumer = fsrConsumer();
-		consumer.anchorState = "no_such_state";
-		const auto g = compileRenderGraph(externalConsumerGraph(), std::vector<RgExternalConsumer>{consumer});
-		REQUIRE_FALSE(g.has_value());
-		CHECK(g.error().code == ErrorCode::RenderGraphInvalid);
-		CHECK(g.error().message.find("fsr_upscale") != std::string::npos);
-		CHECK(g.error().message.find("anchor") != std::string::npos);
-	}
-	{
-		auto consumer = fsrConsumer();
-		consumer.reads = {RgExternalRead{.attachment = "no_such_depth"}};
-		const auto g = compileRenderGraph(externalConsumerGraph(), std::vector<RgExternalConsumer>{consumer});
-		REQUIRE_FALSE(g.has_value());
-		CHECK(g.error().code == ErrorCode::RenderGraphInvalid);
-		CHECK(g.error().message.find("fsr_upscale") != std::string::npos);
-		CHECK(g.error().message.find("no_such_depth") != std::string::npos);
-	}
-	{
-		auto d = externalConsumerGraph();
-		const size_t toneIdx = passIndexOf(d, "tonemap");
-		REQUIRE(toneIdx < d.passes.size());
-		d.passes[toneIdx].inputs.clear();  // anchor pass 没有 sampleRead 色输入
-		const auto g = compileRenderGraph(d, std::vector<RgExternalConsumer>{fsrConsumer()});
-		REQUIRE_FALSE(g.has_value());
-		CHECK(g.error().code == ErrorCode::RenderGraphInvalid);
-		CHECK(g.error().message.find("fsr_upscale") != std::string::npos);
-		CHECK(g.error().message.find("color input") != std::string::npos);
-	}
-	{
-		// plan-only 红线：图外消费者只能声明图像读，buffer 的 barrier 归归属模块。
-		registerBufferAttachment("s2c_ext_buf", [] { return vk::DeviceSize{64}; });
-		auto d = externalConsumerGraph();
-		d.attachments.push_back(RgAttachmentDesc{.name = "s2c_ext_buf",
-			.kind = RgAttachmentKind::buffer});
-		auto consumer = fsrConsumer();
-		consumer.reads = {RgExternalRead{.attachment = "s2c_ext_buf"}};
-		consumer.readAnchorColorInput = false;
-		const auto g = compileRenderGraph(d, std::vector<RgExternalConsumer>{consumer});
-		REQUIRE_FALSE(g.has_value());
-		CHECK(g.error().code == ErrorCode::RenderGraphInvalid);
-		CHECK(g.error().message.find("fsr_upscale") != std::string::npos);
-		CHECK(g.error().message.find("buffer") != std::string::npos);
-	}
-}
-
-TEST_CASE("S2c store 完整性：外部读遇到前驱 DontCare 写 → 拒绝；改回 store → 通过且 depth barrier 仍在") {
-	// 外部读没有自己的 thisPassUses，不会走 advanceCursors；这条用例钉的是
-	// applyExternalReadRequests 必须复用图内读那条 checkPriorWriteStore 判据。
-	auto d = externalConsumerGraph();
-	const size_t transparentIdx = passIndexOf(d, "transparent");
-	REQUIRE(transparentIdx < d.passes.size());
-	bool foundDepthWrite = false;
-	for (auto& out : d.passes[transparentIdx].outputs)
-		if (out.attachment == "depth") {
-			out.storeOp = RgStoreOp::dontCare;  // 锚点前最后一条 depth 写丢了内容
-			foundDepthWrite = true;
-		}
-	REQUIRE(foundDepthWrite);
-
-	{
-		const auto g = compileRenderGraph(d, std::vector<RgExternalConsumer>{fsrConsumer()});
-		REQUIRE_FALSE(g.has_value());
-		CHECK(g.error().code == ErrorCode::RenderGraphInvalid);
-		CHECK(g.error().message.find("DontCare") != std::string::npos);
-		CHECK(g.error().message.find("depth") != std::string::npos);
-		// 阳性锚点：同一张图不带 consumer 时仍编得过 —— 拒绝确实来自外部读的 store 判据。
-		const auto without = compileRenderGraph(d);
-		CHECK(without.has_value());
-	}
-	{
-		for (auto& out : d.passes[transparentIdx].outputs)
-			if (out.attachment == "depth")
-				out.storeOp = RgStoreOp::store;
-		const auto g = compileRenderGraph(d, std::vector<RgExternalConsumer>{fsrConsumer()});
-		REQUIRE(g.has_value());
-		const size_t toneIdx = compiledPassIndex(*g, "tonemap");
-		REQUIRE(toneIdx < g->passes.size());
-		const auto* barrier = barrierFor(g->passes[toneIdx], slotOf(*g, "depth"));
-		REQUIRE(barrier != nullptr);
-		CHECK(barrier->newLayout == vk::ImageLayout::eShaderReadOnlyOptimal);
-	}
-}
-
 // ═══════════════════════════════════════════════════════════════════════════
 // 组 N2：P3b 图外内存屏障声明（RgExternalMemoryBarrier，长程计划 §P3）
 //
-// 被测 = compileRenderGraph(desc, externalConsumers, externalMemoryBarriers)：图外声明
+// 被测 = compileRenderGraph(desc, externalMemoryBarriers, externalBufferBarriers)：图外声明
 // 「在某 pass 之前发这组全局内存屏障」，编译器把 plan 追加进该 pass 的
 // `RgPassPlan::memoryBarriers`。锚点 `beforePass` 必须恰好命中一个 pass。
 // ═══════════════════════════════════════════════════════════════════════════
@@ -5397,7 +5242,7 @@ RgMemoryBarrierPlan asBuildToRayQueryPlan() {
 }
 
 TEST_CASE("P3b 外部内存屏障：锚点 pass 前恰好一条，四掩码与 reason 原样透传") {
-	const auto g = compileRenderGraph(externalConsumerGraph(), {},
+	const auto g = compileRenderGraph(externalConsumerGraph(),
 		std::vector<RgExternalMemoryBarrier>{
 			{.beforePass = "light", .plan = asBuildToRayQueryPlan()}});
 	INFO(errOf(g));
@@ -5426,7 +5271,7 @@ TEST_CASE("P3b 外部内存屏障：不带声明 = 全图零条（默认参数�
 
 TEST_CASE("P3b 外部内存屏障：锚点缺失 / 命中多个 / 空名 = 编译期拒绝并点名") {
 	{
-		const auto g = compileRenderGraph(externalConsumerGraph(), {},
+		const auto g = compileRenderGraph(externalConsumerGraph(),
 			std::vector<RgExternalMemoryBarrier>{
 				{.beforePass = "no_such_pass", .plan = asBuildToRayQueryPlan()}});
 		REQUIRE_FALSE(g.has_value());
@@ -5439,7 +5284,7 @@ TEST_CASE("P3b 外部内存屏障：锚点缺失 / 命中多个 / 空名 = 编�
 		const size_t toneIdx = passIndexOf(d, "tonemap");
 		REQUIRE(toneIdx < d.passes.size());
 		d.passes[toneIdx].name = "light";  // 两个同名 pass ⟹ 锚点不再唯一
-		const auto g = compileRenderGraph(d, {},
+		const auto g = compileRenderGraph(d,
 			std::vector<RgExternalMemoryBarrier>{
 				{.beforePass = "light", .plan = asBuildToRayQueryPlan()}});
 		REQUIRE_FALSE(g.has_value());
@@ -5448,7 +5293,7 @@ TEST_CASE("P3b 外部内存屏障：锚点缺失 / 命中多个 / 空名 = 编�
 		CHECK(g.error().message.find("2 passes") != std::string::npos);
 	}
 	{
-		const auto g = compileRenderGraph(externalConsumerGraph(), {},
+		const auto g = compileRenderGraph(externalConsumerGraph(),
 			std::vector<RgExternalMemoryBarrier>{
 				{.beforePass = "", .plan = asBuildToRayQueryPlan()}});
 		REQUIRE_FALSE(g.has_value());
@@ -5479,7 +5324,7 @@ RgBufferBarrierPlan diLightCopyToReadPlan() {
 }
 
 TEST_CASE("P3b-BUF 外部 buffer 屏障：锚点 pass 前恰好一条，五字段原样透传") {
-	const auto g = compileRenderGraph(externalConsumerGraph(), {}, {},
+	const auto g = compileRenderGraph(externalConsumerGraph(), {},
 		std::vector<RgExternalBufferBarrier>{
 			{.beforePass = "light", .plan = diLightCopyToReadPlan()}});
 	INFO(errOf(g));
@@ -5510,7 +5355,7 @@ TEST_CASE("P3b-BUF 外部 buffer 屏障：不带声明 = 全图零条（默认�
 
 TEST_CASE("P3b-BUF 外部 buffer 屏障：锚点缺失 / 命中多个 / 空名 / 空 buffer 名 = 编译期拒绝并点名") {
 	{
-		const auto g = compileRenderGraph(externalConsumerGraph(), {}, {},
+		const auto g = compileRenderGraph(externalConsumerGraph(), {},
 			std::vector<RgExternalBufferBarrier>{
 				{.beforePass = "no_such_pass", .plan = diLightCopyToReadPlan()}});
 		REQUIRE_FALSE(g.has_value());
@@ -5523,7 +5368,7 @@ TEST_CASE("P3b-BUF 外部 buffer 屏障：锚点缺失 / 命中多个 / 空名 /
 		const size_t toneIdx = passIndexOf(d, "tonemap");
 		REQUIRE(toneIdx < d.passes.size());
 		d.passes[toneIdx].name = "light";  // 两个同名 pass ⟹ 锚点不再唯一
-		const auto g = compileRenderGraph(d, {}, {},
+		const auto g = compileRenderGraph(d, {},
 			std::vector<RgExternalBufferBarrier>{
 				{.beforePass = "light", .plan = diLightCopyToReadPlan()}});
 		REQUIRE_FALSE(g.has_value());
@@ -5532,7 +5377,7 @@ TEST_CASE("P3b-BUF 外部 buffer 屏障：锚点缺失 / 命中多个 / 空名 /
 		CHECK(g.error().message.find("2 passes") != std::string::npos);
 	}
 	{
-		const auto g = compileRenderGraph(externalConsumerGraph(), {}, {},
+		const auto g = compileRenderGraph(externalConsumerGraph(), {},
 			std::vector<RgExternalBufferBarrier>{
 				{.beforePass = "", .plan = diLightCopyToReadPlan()}});
 		REQUIRE_FALSE(g.has_value());
@@ -5542,7 +5387,7 @@ TEST_CASE("P3b-BUF 外部 buffer 屏障：锚点缺失 / 命中多个 / 空名 /
 	{
 		auto plan = diLightCopyToReadPlan();
 		plan.buffer.clear();
-		const auto g = compileRenderGraph(externalConsumerGraph(), {}, {},
+		const auto g = compileRenderGraph(externalConsumerGraph(), {},
 			std::vector<RgExternalBufferBarrier>{{.beforePass = "light", .plan = plan}});
 		REQUIRE_FALSE(g.has_value());
 		CHECK(g.error().code == ErrorCode::RenderGraphInvalid);

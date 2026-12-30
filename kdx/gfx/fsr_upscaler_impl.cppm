@@ -16,7 +16,6 @@ import kdxlogger;
 import vk_device;
 import vk_resources;
 import VmaRaii;
-import vulkan_utils;  // ImageDescChain + writeImageDescriptorToHeap（描述符链的唯一物化点）
 
 namespace Knodax {
 
@@ -101,8 +100,9 @@ struct FsrUpscaler::Impl {
 	/// vendor 的 context 结构约 1 MiB（PATCHES.md P6）⟹ 堆上，别放栈/成员值。
 	std::unique_ptr<FfxFsr3UpscalerContext> ctx;
 
-	// ── 四张 FSR 私有图（GENERAL 常驻；usage 含 STORAGE，RT 缓存给不了）──
-	VmaImage output, dilatedDepth, dilatedMv, reconDepth;
+	// ── 三张 FSR 私有共享图（GENERAL 常驻；usage 含 STORAGE + TRANSFER_DST）──
+	// 输出不在这里：它是图属 RT `upscale_out`（`FsrFrameInput::output` 每帧传入）。
+	VmaImage dilatedDepth, dilatedMv, reconDepth;
 	/** 上面四张图**各自真实的**格式（= 建图时 vendor 给的那份描述里的格式）。
 	 *  必须存下来：`Impl::wrap` 报给 vendor 的格式若与 image view 不符，VVL 判
 	 *  「OpTypeImage 的 Format 与 VkImageView 不符 ⟹ 该变量所有读写值未定义」，
@@ -114,13 +114,6 @@ struct FsrUpscaler::Impl {
 	 *  ⚠ 这是墙钟量 ⟹ **门开时 FSR 的输出不是帧号纯函数**（红线只管门关，但 FSR 侧的
 	 *  逐位回归判据因此不成立，14.6 立判据时要按这个口径来）。 */
 	std::optional<std::chrono::steady_clock::time_point> lastDispatch;
-	/** 输出图的 image 描述符指针链（viewCreate/imageDesc/resourceDesc/dst 四字段互指）——
-	 *  **必须常驻成员**：descriptor heap 语义下 `VkImageDescriptorInfoEXT::pView` 存的是指针
-	 *  （EvssmShadow 的 `sampleViewCreate` 同一坑），栈上临时量不报错、用到才炸。类型单点 =
-	 *  `vulkan_utils` 的 ImageDescChain；未写描述符 = 全零链（本模块只在构造期写一次，
-	 *  读侧没有"建没建"的分支，故不需要原 std::optional 的空/非空区分）。 */
-	ImageDescChain outputChain{};
-	uint32_t outputSlot = 0;
 	/** 时域累积开关（构造期定）。false = **每帧 reset** = 只用 EASU+RCAS 的纯空间上采样。
 	 *  默认关的实测理由（本机、静态场景、renderScale=0.5，边缘能量 mean|∇|）：
 	 *    双线性 7.95 < 本路径 8.43，而开时域累积掉到 **3.78**（比双线性还糊）；
@@ -132,8 +125,7 @@ struct FsrUpscaler::Impl {
 	 *  ⚠ 关掉时域 = 输出是**帧号纯函数** ⟹ FSR 档可以做逐位回归（时域档做不到，
 	 *    vendor 还要 frameTimeDelta 这个墙钟量）。 */
 	bool temporal = false;
-	FfxSurfaceFormat outputFormat = FFX_SURFACE_FORMAT_UNKNOWN,
-		dilatedDepthFormat = FFX_SURFACE_FORMAT_UNKNOWN,
+	FfxSurfaceFormat dilatedDepthFormat = FFX_SURFACE_FORMAT_UNKNOWN,
 		dilatedMvFormat = FFX_SURFACE_FORMAT_UNKNOWN,
 		reconDepthFormat = FFX_SURFACE_FORMAT_UNKNOWN;
 
@@ -198,9 +190,8 @@ struct FsrUpscaler::Impl {
 };
 
 FsrUpscaler::FsrUpscaler(Knodax::DeviceContext& vkDevice, Knodax::Resources& resources,
-	vk::Extent2D renderExtent, vk::Extent2D upscaleExtent, uint32_t outputSlot, bool temporal)
+	vk::Extent2D renderExtent, vk::Extent2D upscaleExtent, bool temporal)
 	: impl(std::make_unique<Impl>()) {
-	impl->outputSlot = outputSlot;
 	impl->temporal = temporal;
 	impl->deviceCtx     = &vkDevice;
 	impl->resources     = &resources;
@@ -263,42 +254,9 @@ FsrUpscaler::FsrUpscaler(Knodax::DeviceContext& vkDevice, Knodax::Resources& res
 		"dilatedMotionVectors");
 	impl->dilatedMvFormat   = shared.dilatedMotionVectors.resourceDescription.format;
 
-	// 输出图：与输入同格式（HDR 线性），上屏分辨率。FSR 以 UAV 写 ⟹ 必须 STORAGE，
-	// 这正是它**不能**走 RenderTargetCache 的原因（RT 缓存的 usage 无 STORAGE）。
-	{
-		FfxCreateResourceDescription outDesc{};
-		auto& rd = outDesc.resourceDescription;
-		rd.type   = FFX_RESOURCE_TYPE_TEXTURE2D;
-		rd.format = FFX_SURFACE_FORMAT_R16G16B16A16_FLOAT;
-		rd.width  = upscaleExtent.width;
-		rd.height = upscaleExtent.height;
-		rd.depth  = 1;
-		rd.mipCount = 1;
-		rd.flags  = FFX_RESOURCE_FLAGS_NONE;
-		rd.usage  = static_cast<FfxResourceUsage>(
-			FFX_RESOURCE_USAGE_UAV | FFX_RESOURCE_USAGE_READ_ONLY);
-		impl->output       = impl->createShared(vkDevice, outDesc, "fsr_output");
-		impl->outputFormat = outDesc.resourceDescription.format;
-	}
-
-	// 输出图的采样描述符写进装配层预发的槽（EvssmShadow 的 momentsSampleSlot 同族），
-	// tonemap 的色输入 binding 就指向它——**零拷贝**：FSR 直接写这张图，tonemap 直接读。
-	// ⚠ layout 申报 **GENERAL**：本图常驻 GENERAL（FSR 以 UAV 写它），而 heap 语义下描述符
-	//   里的 layout 必须与真实布局一致。采样一个 GENERAL 图合法（SAMPLED_IMAGE 描述符的
-	//   允许布局含 GENERAL），前提是图有 SAMPLED usage——createShared 里申请了。
-	// 描述符链常驻成员 outputChain（pView 指它的 viewCreate，v341 契约）；填链与写描述符的
-	// 单点 = vulkan_utils::writeImageDescriptorToHeap。
-	// ⚠ 错误策略**不**跟着 helper 统一：本模块是启动期 fail-fast 契约 ⟹ 槽地址解析失败照旧抛。
-	if (auto w = writeImageDescriptorToHeap(vkDevice.getDevice(), resources.getDescriptorHeap(),
-			impl->outputChain, impl->outputSlot, *impl->output, toVkFormat(impl->outputFormat),
-			vk::ImageViewType::e2D, 0, 1, 0, 1, vk::ImageAspectFlagBits::eColor,
-			vk::DescriptorType::eSampledImage, vk::ImageLayout::eGeneral); !w)
-		throw std::runtime_error(fmt::format("FsrUpscaler: 槽 {} 地址解析失败",
-			impl->outputSlot));
-
 	if (auto* lg = KDXLogger::getInstance())
-		lg->info("FsrUpscaler: context 就绪（输出槽 {}）render={}x{} upscale={}x{} vram={} MiB",
-			impl->outputSlot, renderExtent.width, renderExtent.height, upscaleExtent.width,
+		lg->info("FsrUpscaler: context 就绪 render={}x{} upscale={}x{} vram={} MiB",
+			renderExtent.width, renderExtent.height, upscaleExtent.width,
 			upscaleExtent.height, vramBytes() / (1024 * 1024));
 }
 
@@ -348,8 +306,10 @@ void FsrUpscaler::recordFrame(vk::raii::CommandBuffer& cmd, const FsrFrameInput&
 		uav, uavState);
 	dd.reconstructedPrevNearestDepth = Impl::wrap(*impl->reconDepth, w, h,
 		impl->reconDepthFormat, uav, uavState);
-	dd.output = Impl::wrap(*impl->output, impl->upscaleExtent.width,
-		impl->upscaleExtent.height, impl->outputFormat, uav, uavState);
+	if (static_cast<VkImage>(input.output) == VK_NULL_HANDLE)
+		throw std::runtime_error("FsrUpscaler: recordFrame 缺图属输出图 upscale_out");
+	dd.output = Impl::wrap(input.output, impl->upscaleExtent.width,
+		impl->upscaleExtent.height, FFX_SURFACE_FORMAT_R16G16B16A16_FLOAT, uav, uavState);
 	// ── dispatch 的**标量**输入（批 14.5 第二批补漏）──────────────────────────────
 	// ⚠ 这三个字段原本全被零初始化成了 0/false，而 14.2 的《FSR输入契约》只写了四个
 	//   **输入资源**的口径、一个标量都没写 ⟹ 照着那份文档接线就把它们全漏了。后果实测：
@@ -393,10 +353,6 @@ void FsrUpscaler::recordFrame(vk::raii::CommandBuffer& cmd, const FsrFrameInput&
 			"FsrUpscaler: dispatch 失败 ({}) —— render={}x{} upscale={}x{}。"
 			"若为 OUT_OF_RANGE：内部共享图按 maxRenderSize 定尺寸，改分辨率必须重建本对象",
 			static_cast<int>(e), w, h, impl->upscaleExtent.width, impl->upscaleExtent.height));
-}
-
-vk::Image FsrUpscaler::outputImage() const {
-	return *impl->output;
 }
 
 vk::Extent2D FsrUpscaler::getRenderExtent() const {

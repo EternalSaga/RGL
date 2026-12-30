@@ -46,6 +46,97 @@ static const uint32_t FSR3UPSCALER_MAX_QUEUED_FRAMES = 16;
 
 #include "ffx_fsr3upscaler_private.h"
 
+// RGL-PATCH(P15)：开发期观测缝（只在 FFX_RGL_FSR_DUMP 的 oracle 变体编译；交付变体零代码）。
+// 只发事件，不含档位/比较/落盘逻辑；事件与查询原型见 ffx_rgl_oracle.h。
+#ifdef FFX_RGL_FSR_DUMP
+#include <FidelityFX/host/ffx_rgl_oracle.h>
+
+static void rglOracleEmit(FfxRglOracleEvent* ev)
+{
+    void* user = NULL;
+    FfxRglOracleSink sink = ffxRglOracleGetSink(&user);
+    if (sink) sink(user, ev);
+}
+
+static void rglOracleAction(int actionClass, const char* label, int resourceId, const float* clear)
+{
+    FfxRglOracleEvent ev = {};
+    ev.kind = FFX_RGL_ORACLE_EVENT_ACTION;
+    ev.actionClass = actionClass;
+    ev.label = label;
+    ev.resourceIdentifier = resourceId;
+    if (clear) memcpy(ev.clearValue, clear, 4 * sizeof(float));
+    rglOracleEmit(&ev);
+}
+
+static void rglOracleBinding(const char* slot, int srvId, int uavId, int isOddFrame,
+    uint32_t resourceFrameIndex)
+{
+    FfxRglOracleEvent ev = {};
+    ev.kind = FFX_RGL_ORACLE_EVENT_BINDINGS;
+    ev.label = slot;
+    ev.bindingSrvId = srvId;
+    ev.bindingUavId = uavId;
+    ev.isOddFrame = isOddFrame;
+    ev.resourceFrameIndex = resourceFrameIndex;
+    rglOracleEmit(&ev);
+}
+
+static int32_t rglOraclePassOrdinal = 0;
+
+static const char* rglOraclePassLabel(const FfxFsr3UpscalerContext_Private* context,
+    const FfxPipelineState* pipeline)
+{
+    if (pipeline == &context->pipelinePrepareInputs) return "prepare_inputs";
+    if (pipeline == &context->pipelineLumaPyramid) return "luma_pyramid";
+    if (pipeline == &context->pipelineShadingChangePyramid) return "shading_change_pyramid";
+    if (pipeline == &context->pipelineShadingChange) return "shading_change";
+    if (pipeline == &context->pipelinePrepareReactivity) return "prepare_reactivity";
+    if (pipeline == &context->pipelineLumaInstability) return "luma_instability";
+    if (pipeline == &context->pipelineAccumulate) return "accumulate";
+    if (pipeline == &context->pipelineAccumulateSharpen) return "accumulate_sharpen";
+    if (pipeline == &context->pipelineRCAS) return "rcas";
+    if (pipeline == &context->pipelineDebugView) return "debug_view";
+    return "unknown";
+}
+
+static int32_t rglOraclePassId(const FfxFsr3UpscalerContext_Private* context,
+    const FfxPipelineState* pipeline)
+{
+    if (pipeline == &context->pipelinePrepareInputs) return FFX_FSR3UPSCALER_PASS_PREPARE_INPUTS;
+    if (pipeline == &context->pipelineLumaPyramid) return FFX_FSR3UPSCALER_PASS_LUMA_PYRAMID;
+    if (pipeline == &context->pipelineShadingChangePyramid) return FFX_FSR3UPSCALER_PASS_SHADING_CHANGE_PYRAMID;
+    if (pipeline == &context->pipelineShadingChange) return FFX_FSR3UPSCALER_PASS_SHADING_CHANGE;
+    if (pipeline == &context->pipelinePrepareReactivity) return FFX_FSR3UPSCALER_PASS_PREPARE_REACTIVITY;
+    if (pipeline == &context->pipelineLumaInstability) return FFX_FSR3UPSCALER_PASS_LUMA_INSTABILITY;
+    if (pipeline == &context->pipelineAccumulate) return FFX_FSR3UPSCALER_PASS_ACCUMULATE;
+    if (pipeline == &context->pipelineAccumulateSharpen) return FFX_FSR3UPSCALER_PASS_ACCUMULATE_SHARPEN;
+    if (pipeline == &context->pipelineRCAS) return FFX_FSR3UPSCALER_PASS_RCAS;
+    if (pipeline == &context->pipelineDebugView) return FFX_FSR3UPSCALER_PASS_DEBUG_VIEW;
+    return FFX_FSR3UPSCALER_PASS_COUNT;
+}
+
+static void rglOraclePass(const FfxFsr3UpscalerContext_Private* context,
+    const FfxPipelineState* pipeline, int kind, uint32_t dimX, uint32_t dimY)
+{
+    FfxRglOracleEvent ev = {};
+    ev.kind = kind;
+    ev.passOrdinal = rglOraclePassOrdinal;
+    ev.pass = rglOraclePassId(context, pipeline);
+    ev.label = rglOraclePassLabel(context, pipeline);
+    ev.dims[0] = dimX;
+    ev.dims[1] = dimY;
+    ev.dims[2] = 1;
+    for (uint32_t i = 0; i < pipeline->srvTextureCount && ev.srvCount < 16; ++i)
+        ev.srvIds[ev.srvCount++] = (int32_t)pipeline->srvTextureBindings[i].resourceIdentifier;
+    for (uint32_t i = 0; i < pipeline->uavTextureCount && ev.uavCount < 16; ++i)
+        ev.uavIds[ev.uavCount++] = (int32_t)pipeline->uavTextureBindings[i].resourceIdentifier;
+    rglOracleEmit(&ev);
+    if (kind == FFX_RGL_ORACLE_EVENT_PASS_END)
+        ++rglOraclePassOrdinal;
+}
+#endif  // FFX_RGL_FSR_DUMP
+
 // lists to map shader resource bindpoint name to resource identifier
 typedef struct ResourceBinding
 {
@@ -758,6 +849,9 @@ static void setupDeviceDepthToViewSpaceDepthParams(FfxFsr3UpscalerContext_Privat
 
 static void scheduleDispatch(FfxFsr3UpscalerContext_Private* context, const FfxFsr3UpscalerDispatchDescription*, const FfxPipelineState* pipeline, uint32_t dispatchX, uint32_t dispatchY)
 {
+#ifdef FFX_RGL_FSR_DUMP
+    rglOraclePass(context, pipeline, FFX_RGL_ORACLE_EVENT_PASS_BEGIN, dispatchX, dispatchY);
+#endif
     FfxComputeJobDescription jobDescriptor = {};
 
     for (uint32_t currentShaderResourceViewIndex = 0; currentShaderResourceViewIndex < pipeline->srvTextureCount; ++currentShaderResourceViewIndex) {
@@ -808,6 +902,9 @@ static void scheduleDispatch(FfxFsr3UpscalerContext_Private* context, const FfxF
     dispatchJob.computeJobDescriptor = jobDescriptor;
 
     context->contextDescription.backendInterface.fpScheduleGpuJob(&context->contextDescription.backendInterface, &dispatchJob);
+#ifdef FFX_RGL_FSR_DUMP
+    rglOraclePass(context, pipeline, FFX_RGL_ORACLE_EVENT_PASS_END, dispatchX, dispatchY);
+#endif
 }
 
 FFX_API FfxErrorCode ffxFsr3UpscalerGetSharedResourceDescriptions(FfxFsr3UpscalerContext* context, FfxFsr3UpscalerSharedResourceDescriptions* SharedResources)
@@ -832,6 +929,9 @@ FFX_API FfxErrorCode ffxFsr3UpscalerGetSharedResourceDescriptions(FfxFsr3Upscale
 
 static FfxErrorCode fsr3upscalerDispatch(FfxFsr3UpscalerContext_Private* context, const FfxFsr3UpscalerDispatchDescription* params)
 {
+#ifdef FFX_RGL_FSR_DUMP
+    rglOraclePassOrdinal = 0;
+#endif
 
     if ((context->contextDescription.flags & FFX_FSR3UPSCALER_ENABLE_DEBUG_CHECKING) == FFX_FSR3UPSCALER_ENABLE_DEBUG_CHECKING)
     {
@@ -851,16 +951,32 @@ static FfxErrorCode fsr3upscalerDispatch(FfxFsr3UpscalerContext_Private* context
         wcscpy_s(clearJob.jobLabel, L"Clear Accumulation 1");
         clearJob.clearJobDescriptor.target = context->srvResources[FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_ACCUMULATION_1];
         context->contextDescription.backendInterface.fpScheduleGpuJob(&context->contextDescription.backendInterface, &clearJob);
+#ifdef FFX_RGL_FSR_DUMP
+        rglOracleAction(FFX_RGL_ORACLE_ACTION_FIRST_EXECUTION_CLEAR, "first_execution_clear",
+            FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_ACCUMULATION_1, clearValuesToZeroFloat);
+#endif
         wcscpy_s(clearJob.jobLabel, L"Clear Accumulation 2");
         clearJob.clearJobDescriptor.target = context->srvResources[FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_ACCUMULATION_2];
         context->contextDescription.backendInterface.fpScheduleGpuJob(&context->contextDescription.backendInterface, &clearJob);
+#ifdef FFX_RGL_FSR_DUMP
+        rglOracleAction(FFX_RGL_ORACLE_ACTION_FIRST_EXECUTION_CLEAR, "first_execution_clear",
+            FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_ACCUMULATION_2, clearValuesToZeroFloat);
+#endif
 
         wcscpy_s(clearJob.jobLabel, L"Clear Temporal Luma 1");
         clearJob.clearJobDescriptor.target = context->srvResources[FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_LUMA_1];
         context->contextDescription.backendInterface.fpScheduleGpuJob(&context->contextDescription.backendInterface, &clearJob);
+#ifdef FFX_RGL_FSR_DUMP
+        rglOracleAction(FFX_RGL_ORACLE_ACTION_FIRST_EXECUTION_CLEAR, "first_execution_clear",
+            FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_LUMA_1, clearValuesToZeroFloat);
+#endif
         wcscpy_s(clearJob.jobLabel, L"Clear Temporal Luma 2");
         clearJob.clearJobDescriptor.target = context->srvResources[FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_LUMA_2];
         context->contextDescription.backendInterface.fpScheduleGpuJob(&context->contextDescription.backendInterface, &clearJob);
+#ifdef FFX_RGL_FSR_DUMP
+        rglOracleAction(FFX_RGL_ORACLE_ACTION_FIRST_EXECUTION_CLEAR, "first_execution_clear",
+            FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_LUMA_2, clearValuesToZeroFloat);
+#endif
     }
 
     // Prepare per frame descriptor tables
@@ -916,6 +1032,31 @@ static FfxErrorCode fsr3upscalerDispatch(FfxFsr3UpscalerContext_Private* context
     }
 
     context->contextDescription.backendInterface.fpRegisterResource(&context->contextDescription.backendInterface, &params->output, context->effectContextId, &context->uavResources[FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_UPSCALED_OUTPUT]);
+#ifdef FFX_RGL_FSR_DUMP
+    {
+        // 外部（夹具分配、动态注册）资源的句柄映射：快照要靠 internalIndex→名字认输出/三张 shared。
+        struct { const wchar_t* name; int32_t id; FfxResourceDescription desc; int32_t idx; } ex[] = {
+            { L"shared.upscaling_output", -1, params->output.description,
+              context->uavResources[FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_UPSCALED_OUTPUT].internalIndex },
+            { L"shared.dilatedMotionVectors", -2, params->dilatedMotionVectors.description,
+              context->srvResources[FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_DILATED_MOTION_VECTORS].internalIndex },
+            { L"shared.dilatedDepth", -3, params->dilatedDepth.description,
+              context->srvResources[FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_DILATED_DEPTH].internalIndex },
+            { L"shared.reconstructedPrevNearestDepth", -4, params->reconstructedPrevNearestDepth.description,
+              context->srvResources[FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_RECONSTRUCTED_PREVIOUS_NEAREST_DEPTH].internalIndex },
+        };
+        for (size_t i = 0; i < _countof(ex); ++i) {
+            FfxRglOracleEvent ev = {};
+            ev.kind = FFX_RGL_ORACLE_EVENT_RESOURCE;
+            ev.label = "external_resource";
+            ev.resourceIdentifier = ex[i].id;
+            ev.internalIndex = ex[i].idx;
+            ev.resDesc = ex[i].desc;
+            ev.resourceName = ex[i].name;
+            rglOracleEmit(&ev);
+        }
+    }
+#endif
     context->srvResources[FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_ACCUMULATION] = context->srvResources[accumulationSrvResourceIndex];
     context->srvResources[FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_INTERNAL_UPSCALED_COLOR] = context->srvResources[upscaledColorSrvResourceIndex];
     context->uavResources[FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_ACCUMULATION] = context->uavResources[accumulationUavResourceIndex];
@@ -934,6 +1075,22 @@ static FfxErrorCode fsr3upscalerDispatch(FfxFsr3UpscalerContext_Private* context
 
     context->srvResources[FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_LUMA_INSTABILITY] = context->srvResources[FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_INTERMEDIATE_FP16x1];
     context->uavResources[FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_LUMA_INSTABILITY] = context->uavResources[FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_INTERMEDIATE_FP16x1];
+
+#ifdef FFX_RGL_FSR_DUMP
+    rglOracleBinding("accumulation", accumulationSrvResourceIndex, accumulationUavResourceIndex,
+        isOddFrame ? 1 : 0, context->resourceFrameIndex);
+    rglOracleBinding("internal_upscaled_color", upscaledColorSrvResourceIndex, upscaledColorUavResourceIndex,
+        isOddFrame ? 1 : 0, context->resourceFrameIndex);
+    rglOracleBinding("luma_history", lumaHistorySrvResourceIndex, lumaHistoryUavResourceIndex,
+        isOddFrame ? 1 : 0, context->resourceFrameIndex);
+    rglOracleBinding("current_luma", currentLumaSrvResourceIndex, currentLumaUavResourceIndex,
+        isOddFrame ? 1 : 0, context->resourceFrameIndex);
+    rglOracleBinding("previous_luma", previousLumaSrvResourceIndex, -1,
+        isOddFrame ? 1 : 0, context->resourceFrameIndex);
+    rglOracleBinding("intermediate_fp16x1", FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_INTERMEDIATE_FP16x1,
+        FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_INTERMEDIATE_FP16x1, isOddFrame ? 1 : 0,
+        context->resourceFrameIndex);
+#endif
 
     // actual resource size may differ from render/display resolution (e.g. due to Hw/API restrictions), so query the descriptor for UVs adjustment
     const FfxResourceDescription resourceDescInputColor = context->contextDescription.backendInterface.fpGetResourceDescription(&context->contextDescription.backendInterface, context->srvResources[FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_INPUT_COLOR]);
@@ -1049,10 +1206,18 @@ static FfxErrorCode fsr3upscalerDispatch(FfxFsr3UpscalerContext_Private* context
         memcpy(clearJob.clearJobDescriptor.color, clearValuesToZeroFloat, 4 * sizeof(float));
         clearJob.clearJobDescriptor.target = context->srvResources[accumulationSrvResourceIndex];
         context->contextDescription.backendInterface.fpScheduleGpuJob(&context->contextDescription.backendInterface, &clearJob);
+#ifdef FFX_RGL_FSR_DUMP
+        rglOracleAction(FFX_RGL_ORACLE_ACTION_RESET_CLEAR, "reset_clear",
+            (int)accumulationSrvResourceIndex, clearValuesToZeroFloat);
+#endif
 
         wcscpy_s(clearJob.jobLabel, L"Clear Scene Luminance");
         clearJob.clearJobDescriptor.target = context->srvResources[FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_SPD_MIPS];
         context->contextDescription.backendInterface.fpScheduleGpuJob(&context->contextDescription.backendInterface, &clearJob);
+#ifdef FFX_RGL_FSR_DUMP
+        rglOracleAction(FFX_RGL_ORACLE_ACTION_RESET_CLEAR, "reset_clear",
+            FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_SPD_MIPS, clearValuesToZeroFloat);
+#endif
 
         // Auto exposure always used to track luma changes in locking logic
         {
@@ -1061,6 +1226,10 @@ static FfxErrorCode fsr3upscalerDispatch(FfxFsr3UpscalerContext_Private* context
             wcscpy_s(clearJob.jobLabel, L"Clear Frame Info");
             clearJob.clearJobDescriptor.target = context->srvResources[FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_FRAME_INFO];
             context->contextDescription.backendInterface.fpScheduleGpuJob(&context->contextDescription.backendInterface, &clearJob);
+#ifdef FFX_RGL_FSR_DUMP
+            rglOracleAction(FFX_RGL_ORACLE_ACTION_RESET_CLEAR, "reset_clear",
+                FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_FRAME_INFO, clearValuesExposure);
+#endif
         }
     }
 
@@ -1074,6 +1243,10 @@ static FfxErrorCode fsr3upscalerDispatch(FfxFsr3UpscalerContext_Private* context
         wcscpy_s(clearJob.jobLabel, L"Clear Reconstructed Previous Nearest Depth");
         clearJob.clearJobDescriptor.target = context->srvResources[FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_RECONSTRUCTED_PREVIOUS_NEAREST_DEPTH];
         context->contextDescription.backendInterface.fpScheduleGpuJob(&context->contextDescription.backendInterface, &clearJob);
+#ifdef FFX_RGL_FSR_DUMP
+        rglOracleAction(FFX_RGL_ORACLE_ACTION_CLEAR_RECONSTRUCTED, "clear_reconstructed_depth",
+            FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_RECONSTRUCTED_PREVIOUS_NEAREST_DEPTH, clearDepthValue);
+#endif
     }
 
     // Suggested by Enduring to resolve issues with running FSR3 on console via the RHI backend in the plugin as this resource won't be cleared to 0 by default.
@@ -1084,6 +1257,10 @@ static FfxErrorCode fsr3upscalerDispatch(FfxFsr3UpscalerContext_Private* context
 		memcpy(clearJob.clearJobDescriptor.color, clearValuesToZeroFloat, 4 * sizeof(float));
 		clearJob.clearJobDescriptor.target = context->uavResources[FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_SPD_ATOMIC_COUNT];
 		context->contextDescription.backendInterface.fpScheduleGpuJob(&context->contextDescription.backendInterface, &clearJob);
+#ifdef FFX_RGL_FSR_DUMP
+		rglOracleAction(FFX_RGL_ORACLE_ACTION_CLEAR_SPD_ATOMIC, "clear_spd_atomic",
+			FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_SPD_ATOMIC_COUNT, clearValuesToZeroFloat);
+#endif
 	}
 
     // Auto exposure
@@ -1112,6 +1289,25 @@ static FfxErrorCode fsr3upscalerDispatch(FfxFsr3UpscalerContext_Private* context
     context->contextDescription.backendInterface.fpStageConstantBufferDataFunc(&context->contextDescription.backendInterface, &luminancePyramidConstants, sizeof(luminancePyramidConstants), &context->constantBuffers[FFX_FSR3UPSCALER_CONSTANTBUFFER_IDENTIFIER_SPD]);
     context->contextDescription.backendInterface.fpStageConstantBufferDataFunc(&context->contextDescription.backendInterface, &rcasConsts,                sizeof(rcasConsts),                &context->constantBuffers[FFX_FSR3UPSCALER_CONSTANTBUFFER_IDENTIFIER_RCAS]);
 
+#ifdef FFX_RGL_FSR_DUMP
+    {
+        FfxRglOracleEvent ev = {};
+        ev.kind = FFX_RGL_ORACLE_EVENT_FRAME_CONSTANTS;
+        ev.label = "frame_constants";
+        ev.dispatch = params;
+        ev.constants = &context->constants;
+        ev.constantsSize = sizeof(context->constants);
+        ev.spdConstants = &luminancePyramidConstants;
+        ev.spdConstantsSize = sizeof(luminancePyramidConstants);
+        ev.rcasConstants = &rcasConsts;
+        ev.rcasConstantsSize = sizeof(rcasConsts);
+        ev.frameIndex = context->constants.frameIndex;
+        ev.resourceFrameIndex = context->resourceFrameIndex;
+        ev.resetAccumulation = resetAccumulation ? 1 : 0;
+        rglOracleEmit(&ev);
+    }
+#endif
+
     {
         FfxResourceInternal aliasableResources[] = {
             context->uavResources[FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_INTERMEDIATE_FP16x1],
@@ -1127,6 +1323,19 @@ static FfxErrorCode fsr3upscalerDispatch(FfxFsr3UpscalerContext_Private* context
             FfxGpuJobDescription discardJob = { FFX_GPU_JOB_DISCARD };
             discardJob.discardJobDescriptor.target = aliasableResources[i];
             context->contextDescription.backendInterface.fpScheduleGpuJob(&context->contextDescription.backendInterface, &discardJob);
+#ifdef FFX_RGL_FSR_DUMP
+            {
+                static const int32_t rglAliasableIds[] = {
+                    FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_INTERMEDIATE_FP16x1,
+                    FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_SHADING_CHANGE,
+                    FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_NEW_LOCKS,
+                    FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_FARTHEST_DEPTH_MIP1,
+                    FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_DILATED_REACTIVE_MASKS,
+                };
+                rglOracleAction(FFX_RGL_ORACLE_ACTION_DISCARD_ALIASABLE, "discard_aliasable",
+                    rglAliasableIds[i], NULL);
+            }
+#endif
         }
         // SPD counter needs to be cleared
         {
@@ -1136,6 +1345,10 @@ static FfxErrorCode fsr3upscalerDispatch(FfxFsr3UpscalerContext_Private* context
             memcpy(clearJob.clearJobDescriptor.color, clearValuesToZeroFloat, 4 * sizeof(float));
             clearJob.clearJobDescriptor.target = context->uavResources[FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_SPD_MIPS];
             context->contextDescription.backendInterface.fpScheduleGpuJob(&context->contextDescription.backendInterface, &clearJob);
+#ifdef FFX_RGL_FSR_DUMP
+            rglOracleAction(FFX_RGL_ORACLE_ACTION_CLEAR_SPD_MIPS, "clear_spd_mips",
+                FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_SPD_MIPS, clearValuesToZeroFloat);
+#endif
         }
     }
 

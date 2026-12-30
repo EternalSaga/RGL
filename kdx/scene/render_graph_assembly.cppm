@@ -1,9 +1,9 @@
 export module render_graph_assembly;
 
 import kdxstd;
-import render_graph;            // RgGraphDesc / CompiledRenderGraph / RgHighlightPlan / RgExternalConsumer
+import render_graph;            // RgGraphDesc / CompiledRenderGraph / RgHighlightPlan
 import render_graph_features;   // RgFeatureCatalog / RgResolutionReport / RgProvenance / RgRefusal
-import render_graph_feature_compiler;  // RgFeatureCompileResult（applied / externalConsumers）
+import render_graph_feature_compiler;  // RgFeatureCompileResult（applied / highlightPlan）
 import render_graph_runtime_plan;      // RgRuntimeResourcePlan / selectVariantStates（S4.5）
 import offgraph_contract;       // RgOffGraphWorkDecl
 import offgraph_sync;           // RgSyncEdgeId（图外写账本行的证明边）
@@ -65,7 +65,6 @@ export struct RgGraphAssemblyResult {
 	 *  （见 render_graph_runtime_plan::completeResidencyFromAppFacts）。 */
 	RgResidency residency;
 	std::vector<std::string> applied;              ///< 实际应用序
-	std::vector<RgExternalConsumer> externalConsumers;
 	RgHighlightPlan highlightPlan;                 ///< 从 compileFeatures 实际应用的 highlight plan 派生（未生效 = applicable false）
 	std::vector<RgOffGraphWorkDecl> offGraphWork;  ///< 目录声明的图外工作（不按 active 过滤）
 

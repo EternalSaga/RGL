@@ -6,13 +6,12 @@ import kdxfmt;
  * vk_renderer:offgraph_declare —— **图外工作的申报面与帧末对账**（批次 B1 的 Renderer 侧胶水）
  *
  * ## 这条缝按什么切（不是"offgraph 满了找一块搬"）
- * `vk_renderer:offgraph` = 各**图外客户**（FSR / 点光 EVSSM / TLAS 逐帧 refit 等）的
+ * `vk_renderer:offgraph` = 各**图外客户**（TLAS 逐帧 refit 等）的
  * 录制编舞：它的失效形态是**画面错**（少一条 dispatch、barrier 挡错 mask）。本分区 = 那套
- * **护栏机制**在 Renderer 侧的胶水：门位规则（S4b-3b 起引擎-owned 申报项归零，目录三项）、
- * 帧末两条对账（覆盖 = 工作项有没有在挂点录 / 发射 = barrier 有没有发够）。特性-owned 三项
- * （izb_mask / fsr_upscale 于 S4a，rtgi_tlas_refit 于 S4b-1）的申报已归位到
- * `render_graph_features` 目录；五个申报名常量统一住 `offgraph_contract`（其中
- * meshlet_cull / evssm_moments 已退役为历史名）。
+ * **护栏机制**在 Renderer 侧的胶水：门位规则（S4b-3b 起引擎-owned 申报项归零，目录项）、
+ * 帧末两条对账（覆盖 = 工作项有没有在挂点录 / 发射 = barrier 有没有发够）。特性-owned
+ * rtgi_tlas_refit 的申报在 `render_graph_features` 目录；申报名常量统一住
+ * `offgraph_contract`（其中 meshlet_cull / evssm_moments / fsr_upscale 已退役为历史名）。
  * 它的失效形态是**判据静默失效而画面全对**
  * ——「在册却没有门位规则」那一行 error 就是为这一格准备的。两类东西对账方式不同、修复位置
  * 不同，混在一个文件里时"加一个图外客户"要同时改两件事，最容易漏的恰好是后者。
@@ -44,7 +43,7 @@ import render_graph_assembly;  // offGraphWriteCoverages / findOffGraphWriteCove
 
 namespace Knodax {
 
-// S4a：五个申报名已归位到 `offgraph_contract`（本分区 continue 从那里 import，见文件头）；
+// S4a：申报名已归位到 `offgraph_contract`（本分区 continue 从那里 import，见文件头）；
 // 这里不再定义第二份常量。特性目录与 Renderer 都从同一个模块取名字。
 
 /** 违规出声（A 档口径：只点名不改行为，交付路径命令流逐位不变）。 */
@@ -59,11 +58,11 @@ std::vector<RgOffGraphWorkDecl> Renderer::offGraphWorkDecls(
 	const std::vector<RgOffGraphWorkDecl>& featureWork) {
 	// 顺序 = 帧末门位数组的顺序（offGraphEndFrame），项数 = kOffGraphWorkCount（构造期核对）。
 	// S4b-3b：meshlet_cull 已纳图（图首 bodyOwned compute pass），引擎-owned 申报归零；
-	// 下一批收口第 1 刀把 EVSSM 矩链收进图；第 2 刀又把 IZB 收进图 ⟹ 本表从此**原样**返回
-	// 目录两项（fsr_upscale / rtgi_tlas_refit）。
+	// 下一批收口第 1/2 刀把 EVSSM 矩链 / IZB 收进图；阶段 1 又把 FSR 纳图（upscale 节点）
+	// ⟹ 本表**原样**返回目录一项（rtgi_tlas_refit）。
 	// 锚点仍用 pass_vocabulary 的状态名常量，不用字面量：状态名一旦改名，这里跟着走，
 	// 而原先写在 C++ 里的字符串比较会静默失配（判据 = 启动期 throw，不是画面悄悄不对）。
-	// 相位/门位/覆盖机制完全不动（仍按名字求值）；kOffGraphWorkCount 4→3→2 与之同步。
+	// 相位/门位/覆盖机制完全不动（仍按名字求值）；kOffGraphWorkCount 4→3→2→1 与之同步。
 	return featureWork;
 }
 
@@ -84,8 +83,7 @@ std::optional<bool> Renderer::offGraphGateActive(
 		return tlasRefit != nullptr;
 	// next批收口第 2 刀：kWorkIzbMask 随 IZB 纳图退役（IZB 的两个节点体在 pass 循环内，
 	// 不再有图外挂点）。它的 buffer 同步边仍由 OffGraphSync 对账，见 syncActive 的门。
-	if (name == kWorkFsrUpscale)
-		return fsr != nullptr && fsrInputs().has_value();
+	// 阶段 1：kWorkFsrUpscale 随 FSR 纳图（upscale 节点）退役，不再是图外工作项。
 	// 在册却没有规则 = 申报表加了项而门位没跟上。返回 nullopt 让调用方出声：
 	// 原先的 `std::array<bool, N>` 形态下这种漏法是**编译不过**（长度不符），改成
 	// 按名求值后必须留一条运行期的等价护栏，否则「新增图外工作静默不参与对账」复活。

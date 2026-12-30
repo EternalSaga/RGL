@@ -215,7 +215,7 @@ TEST_CASE("能力段：内建 deferred 图逐条 == 编译产物（阳性锚 + �
 	RtBuiltProbe probe;
 	probe.built = graphRtNames(*compiled);
 	probe.built.erase("ao");
-	const auto caps = rpcCapabilitiesJson(graph, *compiled, probe.callback(), kExtent, 42);
+	const auto caps = rpcCapabilitiesJson(graph, *compiled, probe.callback(), kExtent, kExtent, 42);
 
 	// ── 阳性锚：先钉「非空」再遍历（空集合上的 for 恒真）──
 	REQUIRE_FALSE(caps["attachments"].empty());
@@ -303,7 +303,7 @@ TEST_CASE("能力段：脏窗口里跟编译产物走，不跟 desc 走（§6 �
 	CHECK(std::ranges::find(compiled->passes, "highlight", &RgPassPlan::name) !=
 	      compiled->passes.end());
 
-	const auto caps = rpcCapabilitiesJson(graph, *compiled, kAllBuilt, kExtent, 7);
+	const auto caps = rpcCapabilitiesJson(graph, *compiled, kAllBuilt, kExtent, kExtent, 7);
 	// 🔴 主断言：能力段 = 这一帧实际在画什么 = 编译图 ⟹ 必须有 highlight。
 	// 变异「passes 改从 graph.desc() 取」（= graphStatus 的错误来源）在这里红。
 	const auto names = passNames(caps);
@@ -313,7 +313,7 @@ TEST_CASE("能力段：脏窗口里跟编译产物走，不跟 desc 走（§6 �
 	// 反向半边：重编译落图后，能力段跟着编译图把它摘掉、dirty 归位。
 	auto fresh = graph.recompile();
 	REQUIRE(fresh.has_value());
-	const auto caps2 = rpcCapabilitiesJson(graph, *fresh, kAllBuilt, kExtent, 8);
+	const auto caps2 = rpcCapabilitiesJson(graph, *fresh, kAllBuilt, kExtent, kExtent, 8);
 	const auto names2 = passNames(caps2);
 	CHECK(std::ranges::find(names2, "highlight") == names2.end());
 	CHECK(caps2["dirty"] == false);
@@ -328,7 +328,7 @@ TEST_CASE("能力段：ssr 门关则名单里没有 ssr_*，门开则有（§6 �
 	auto compiledOff = compileRenderGraph(off);
 	REQUIRE(compiledOff.has_value());
 	DynamicRenderGraph graphOff {off};
-	const auto capsOff = rpcCapabilitiesJson(graphOff, *compiledOff, kAllBuilt, kExtent, 1);
+	const auto capsOff = rpcCapabilitiesJson(graphOff, *compiledOff, kAllBuilt, kExtent, kExtent, 1);
 	const auto offPassNames = passNames(capsOff);
 	for (const auto& name : {"ssr_trace", "ssr_applied", "ssr"}) {
 		CHECK(findAttachment(capsOff, name) == nullptr);
@@ -342,7 +342,7 @@ TEST_CASE("能力段：ssr 门关则名单里没有 ssr_*，门开则有（§6 �
 	auto compiledOn = compileRenderGraph(on);
 	REQUIRE(compiledOn.has_value());
 	DynamicRenderGraph graphOn {on};
-	const auto capsOn = rpcCapabilitiesJson(graphOn, *compiledOn, kAllBuilt, kExtent, 2);
+	const auto capsOn = rpcCapabilitiesJson(graphOn, *compiledOn, kAllBuilt, kExtent, kExtent, 2);
 	CHECK(attachmentNames(capsOn) == [&] {
 		std::vector<std::string> n;
 		for (const auto& a : compiledOn->attachments)
@@ -368,7 +368,7 @@ TEST_CASE("能力段：kind 矩阵（手构编译产物覆盖五档附件 × 三
 	DynamicRenderGraph graph {minimalDesc()};
 	RtBuiltProbe probe;
 	probe.built = {"follow"};  // independent / shadow_like 没建，follow 建了
-	const auto caps = rpcCapabilitiesJson(graph, compiled, probe.callback(), kExtent, 9);
+	const auto caps = rpcCapabilitiesJson(graph, compiled, probe.callback(), kExtent, kExtent, 9);
 
 	// buffer 档：无图像尺寸恒 0、不占缓存不问。
 	const auto* buf = findAttachment(caps, "table_buf");
@@ -409,10 +409,35 @@ TEST_CASE("能力段：kind 矩阵（手构编译产物覆盖五档附件 × 三
 	CHECK((*lp)["kind"] == "drawLight");
 }
 
+TEST_CASE("能力段：extentBase=swapchain 的图属 RT 按上屏 extent 报宽高（与 render 不同源）") {
+	CompiledRenderGraph compiled;
+	compiled.attachments = {
+		RgCompiledAttachment {.name = "render_follow", .kind = RgAttachmentKind::offscreen,
+			.format = "rgba16_sfloat"},
+		RgCompiledAttachment {.name = "upscale_out", .kind = RgAttachmentKind::offscreen,
+			.format = "rgba16_sfloat",
+			.extentBase = RgAttachmentExtentBase::swapchain, .storageImage = true},
+	};
+	compiled.passes = {
+		RgPassPlan {.name = "upscale", .kind = RgPassKind::compute, .state = "upscale"}};
+	DynamicRenderGraph graph {minimalDesc()};
+	const auto caps = rpcCapabilitiesJson(graph, compiled, kAllBuilt,
+		vk::Extent2D {960u, 540u}, vk::Extent2D {1280u, 720u}, 3);
+	const auto* render = findAttachment(caps, "render_follow");
+	REQUIRE(render != nullptr);
+	CHECK((*render)["width"] == 960);
+	CHECK((*render)["height"] == 540);
+	const auto* up = findAttachment(caps, "upscale_out");
+	REQUIRE(up != nullptr);
+	CHECK((*up)["width"] == 1280);
+	CHECK((*up)["height"] == 720);
+	CHECK((*up)["rtBuilt"] == true);
+}
+
 TEST_CASE("能力段：空编译图回空数组而不是缺键/null（退化守卫）") {
 	CompiledRenderGraph empty;
 	DynamicRenderGraph graph {minimalDesc()};
-	const auto caps = rpcCapabilitiesJson(graph, empty, kAllBuilt, kExtent, 0);
+	const auto caps = rpcCapabilitiesJson(graph, empty, kAllBuilt, kExtent, kExtent, 0);
 	CHECK(caps.is_object());
 	CHECK(caps["attachments"].is_array());
 	CHECK(caps["attachments"].empty());

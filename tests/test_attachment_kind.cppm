@@ -325,6 +325,33 @@ TEST_CASE("validateAttachmentExtentScale：三档非 offscreen 的拒绝消息�
 	CHECK(compileRenderGraph(singleAttGraph(std::move(ok))).has_value());
 }
 
+TEST_CASE("validateAttachmentExtentBase：extentBase=swapchain 只对 offscreen 开放（逐字节拒绝）") {
+	for (const auto& [kind, want] : {std::pair{RgAttachmentKind::swapchain, "swapchain"},
+		     {RgAttachmentKind::depth, "depth"}, {RgAttachmentKind::depthOffscreen, "depthOffscreen"},
+		     {RgAttachmentKind::buffer, "buffer"},
+		     {RgAttachmentKind::accelerationStructure, "accelerationStructure"}}) {
+		RgAttachmentDesc att;
+		att.name = "att";
+		att.kind = kind;
+		att.format = kind == RgAttachmentKind::depthOffscreen ? "d32_sfloat" : "inherit";
+		att.extentBase = RgAttachmentExtentBase::swapchain;
+		INFO("kind=" << static_cast<int>(kind));
+		CHECK(errOfSingle(att)
+			== std::string("render graph: extentBase=swapchain is only allowed on offscreen "
+			               "attachments, but 'att' is ") + want);
+	}
+	// 反向配对：offscreen + swapchain 合法，且编译产物透传该字段。
+	RgAttachmentDesc ok;
+	ok.name = "upscale_out";
+	ok.kind = RgAttachmentKind::offscreen;
+	ok.format = "rgba16_sfloat";
+	ok.extentBase = RgAttachmentExtentBase::swapchain;
+	auto g = compileRenderGraph(singleAttGraph(std::move(ok)));
+	REQUIRE(g.has_value());
+	REQUIRE(g->attachments.size() == 1);
+	CHECK(g->attachments[0].extentBase == RgAttachmentExtentBase::swapchain);
+}
+
 TEST_CASE("validateAttachmentHistory：三档非 offscreen 的拒绝消息逐字节（注意前缀是 render_graph: 带下划线）") {
 	// ⚠ 本条消息前缀是 `render_graph:`（下划线），而组 4 其它三条是 `render graph:`（空格）。
 	// 逐字节断言把这一点也钉住 —— 这正是"顺手统一文案"会踩的地方。

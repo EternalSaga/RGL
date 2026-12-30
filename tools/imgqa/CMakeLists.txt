@@ -45,6 +45,12 @@ add_executable(imgqa
     selftest_material_mask.cpp
     # `rawdiff` 的 spec 段（同 readback 段的拆法：主表撞 500 行，缝按仪器切；债-199）。
     cli_table_rawdiff.cpp
+    # `fsr-oracle`（阶段 2 逐 pass oracle 按档对拍）的 spec 段 + 纯判据层 + 仪器层 + 自检段。
+    # 缝按仪器切（同 rawdiff）：metric 不碰磁盘/引擎，instrument 只做 manifest/raw 读盘与出表。
+    cli_table_oracle.cpp
+    oracle_diff_metric.cpp
+    oracle_diff.cpp
+    selftest_oracle.cpp
     # `ao-gt` 的 spec 段（同 readback 段的拆法：主表撞 500 行，缝按仪器切）。
     cli_table_ao_gt.cpp
     # `gi-gt` 的 spec 段（同 ao-gt 段的拆法：主表撞 500 行，缝按仪器切）。

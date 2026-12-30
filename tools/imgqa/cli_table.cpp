@@ -545,6 +545,10 @@ std::vector<SubcommandSpec> allSpecs()
     // 不插进既有条目之间。它紧挨 ssim 是刻意的：ssim 比的是 8-bit PNG 相似度，本条比的是 raw
     // 容器逐位差 + 自校准地板（债-199 实测那 1 ULP 前者看不见、后者看得见）。
     append(rawdiffSpecs());
+    // `fsr-oracle` 追加在表尾（正文住 `cli_table_oracle.cpp`）：同各段的理由——-h 顺序只是打印序，
+    // 不插进既有条目之间。它紧挨 rawdiff 是顺带的：两台都是「不启引擎、吃落盘 raw 容器」的判据，
+    // 区别是一个比两臂 raw 逐位、一个按 A0/A1/B 档位分派（后者要显式预算）。
+    append(oracleDiffSpecs());
     return table;
 }
 

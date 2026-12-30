@@ -170,7 +170,8 @@ const RgPassDesc* findPass(const RgGraphDesc& desc, std::string_view name) {
  *  两枚描述符同样非默认且互不相同——长度、类型、布局、mip 段各一格）。 */
 RgAttachmentDesc fullAttachment() {
 	return RgAttachmentDesc{.name = "probe_attachment", .kind = RgAttachmentKind::depthOffscreen,
-		.format = "d32_sfloat", .extent = {32u, 16u}, .extentScale = 0.25f, .history = true,
+		.format = "d32_sfloat", .extent = {32u, 16u}, .extentScale = 0.25f,
+		.extentBase = RgAttachmentExtentBase::swapchain, .history = true,
 		.storageImage = true, .reserved = true, .resident = true, .mipLevels = 4u,
 		.usage = vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled,
 		.descriptors = {
@@ -201,11 +202,11 @@ RgPassDesc fullPass() {
 }
 
 /** 🔴 期望字段清单（**只活在测试里**，与 `:model` 的三枚访问器逐格对账）。 */
-constexpr std::array<std::string_view, 21> kExpectedAttachmentFields{{"name", "kind", "format",
+constexpr std::array<std::string_view, 22> kExpectedAttachmentFields{{"name", "kind", "format",
 	"extent[0]", "extent[1]", "extentScale", "history", "storageImage", "reserved", "resident",
 	"mipLevels", "usage", "descriptorCount", "descriptors.mipLevel", "descriptors.mipCount",
 	"descriptors.type", "descriptors.layout", "descriptors.mipLevel", "descriptors.mipCount",
-	"descriptors.type", "descriptors.layout"}};
+	"descriptors.type", "descriptors.layout", "extentBase"}};
 constexpr std::array<std::string_view, 9> kExpectedPassAttachmentFields{{"attachment", "usage",
 	"loadOp", "storeOp", "clear.color[0]", "clear.color[1]", "clear.color[2]", "clear.color[3]",
 	"clear.depth"}};
@@ -1817,12 +1818,10 @@ TEST_CASE("compileFeatures：已迁移特性不可用 = 拒绝，不静默跳过
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// 组 4：S2c 图外消费者（aa.fsr）从特性层到图编译器的整条声明链
+// 组 4：阶段 1 可替换上采样节点（aa.fsr）——目录角色/能力 + plan 形状 + 拒绝 + 互斥
 // ═══════════════════════════════════════════════════════════════════════════
 
 /** 编译产物按名字找 pass；找不到即返回 size（判红）。 */
-// 内部链接：同名 helper 在 test_render_graph 里也有一份。MSVC ABI 的 mangling 不编码
-// 模块归属，模块级 external 符号在 lld-link 下会撞 duplicate symbol。
 static size_t compiledPassIndex(const CompiledRenderGraph& graph, std::string_view name) {
 	for (size_t i = 0; i < graph.passes.size(); ++i)
 		if (graph.passes[i].name == name)
@@ -1830,62 +1829,367 @@ static size_t compiledPassIndex(const CompiledRenderGraph& graph, std::string_vi
 	return graph.passes.size();
 }
 
-/** tonemap 之前（含它自己）depth 最后一次布局转换的目标；nullopt = 全程没有。 */
-std::optional<vk::ImageLayout> depthLayoutBeforeTonemap(const CompiledRenderGraph& graph,
-	std::string_view tonemapName) {
-	const size_t toneIdx = compiledPassIndex(graph, tonemapName);
-	if (toneIdx == graph.passes.size())
-		return std::nullopt;
-	size_t depthSlot = kRgNoAttachment;
-	for (size_t i = 0; i < graph.attachments.size(); ++i)
-		if (graph.attachments[i].name == kDepthName)
-			depthSlot = static_cast<RgAttachmentSlot>(i);
-	if (depthSlot == kRgNoAttachment)
-		return std::nullopt;
-	std::optional<vk::ImageLayout> layout;
-	for (size_t i = 0; i <= toneIdx; ++i)
-		for (const auto& barrier : graph.passes[i].barriers)
-			if (barrier.attachment == depthSlot)
-				layout = barrier.newLayout;
-	return layout;
+/** 两字符串集合相等（顺序无关；期望值硬编码在用例里）。 */
+bool sameNameSet(std::vector<std::string> actual, std::vector<std::string> expected) {
+	std::ranges::sort(actual);
+	std::ranges::sort(expected);
+	return actual == expected;
 }
 
-TEST_CASE("S2c 特性层：aa=fsr 收集 fsr_upscale，编译后 tonemap 前 depth 为 SRO；aa=off 为空") {
+TEST_CASE("阶段 1：aa.fsr / aa.taa 的节点角色与能力元数据") {
+	const auto catalog = builtinFeatureCatalog();
+	const auto* fsr = catalog.implementation("aa.fsr");
+	REQUIRE(fsr != nullptr);
+	CHECK(fsr->executionMode == RgExecutionMode::graphPass);
+	CHECK(fsr->switchCost == RgSwitchCost::device);
+	CHECK(fsr->role == RgNodeRole::upscale);
+	CHECK(fsr->implementationKind == RgNodeImplementationKind::opaqueNode);
+	CHECK(fsr->capabilities.ownsTemporalHistory);
+	CHECK(fsr->capabilities.needsVelocity);
+	CHECK(fsr->capabilities.needsDepth);
+	CHECK(fsr->capabilities.needsJitter);
+	CHECK(fsr->capabilities.needsExposure);
+	CHECK(fsr->capabilities.changesResolution);
+	CHECK(sameNameSet(fsr->providesPasses, {std::string{kUpscalePassName}}));
+	CHECK(sameNameSet(fsr->providesAttachments, {std::string{kUpscaleOutName}}));
+	CHECK(sameNameSet(fsr->requiresFeatures, {"velocity"}));
+	CHECK(sameNameSet(fsr->after,
+		{"velocity", "velocity_skinned", "ssr", "ao_apply", "water", "vfx", "bloom"}));
+
+	const auto* taa = catalog.implementation("aa.taa");
+	REQUIRE(taa != nullptr);
+	CHECK(taa->role == RgNodeRole::temporalAa);
+	CHECK(taa->implementationKind == RgNodeImplementationKind::ownedPasses);
+	CHECK(taa->capabilities.ownsTemporalHistory);
+	CHECK(taa->capabilities.needsVelocity);
+	CHECK(taa->capabilities.needsDepth);
+	CHECK(taa->capabilities.needsJitter);
+	CHECK_FALSE(taa->capabilities.needsExposure);
+	CHECK_FALSE(taa->capabilities.changesResolution);
+}
+
+TEST_CASE("阶段 1：planUpscale 形状 golden（附件/正文/读写边/redirect/幂等/拒绝）") {
+	// 形状：先落 velocity（提供 velocity 附件与前置 pass），再跑 planUpscale。
+	RgGraphDesc d = baseGraph();
+	REQUIRE_FALSE(applyPlanned(d, "velocity").refused());
+	const RgFeaturePlan plan = planUpscale(d, RgPlanInput{});
+	REQUIRE_FALSE(plan.refusal.refused());
+	REQUIRE(plan.ops.size() == 3);
+	CHECK(plan.ops[0].kind == RgEditOpKind::appendAttachment);
+	CHECK(plan.ops[0].attachment.name == std::string{kUpscaleOutName});
+	CHECK(plan.ops[0].attachment.kind == RgAttachmentKind::offscreen);
+	CHECK(plan.ops[0].attachment.format == std::string{kUpscaleFormat});
+	CHECK(plan.ops[0].attachment.storageImage);
+	CHECK(plan.ops[0].attachment.extentScale == 0.0f);
+	CHECK(plan.ops[0].attachment.extentBase == RgAttachmentExtentBase::swapchain);
+
+	CHECK(plan.ops[1].kind == RgEditOpKind::insertPassBefore);
+	CHECK(plan.ops[1].anchor == "tonemap");
+	CHECK(plan.ops[1].pass.name == std::string{kUpscalePassName});
+	CHECK(plan.ops[1].pass.kind == RgPassKind::compute);
+	CHECK(plan.ops[1].pass.state == std::string{kUpscaleState});
+	CHECK(plan.ops[1].pass.compute.dispatch == RgComputeDispatch::bodyOwned);
+	REQUIRE(plan.ops[1].pass.outputs.size() == 1);
+	CHECK(plan.ops[1].pass.outputs[0].attachment == std::string{kUpscaleOutName});
+	CHECK(plan.ops[1].pass.outputs[0].usage == RgUsage::storageImageWrite);
+	CHECK(plan.ops[1].pass.outputs[0].loadOp == RgLoadOp::clear);
+	CHECK(plan.ops[1].pass.outputs[0].storeOp == RgStoreOp::store);
+	REQUIRE(plan.ops[1].pass.inputs.size() == 3);
+	CHECK(hasInput(plan.ops[1].pass, kSceneHdrName));
+	CHECK(hasInput(plan.ops[1].pass, kVelocityName));
+	CHECK(hasInput(plan.ops[1].pass, kDepthName));
+
+	CHECK(plan.ops[2].kind == RgEditOpKind::redirectInput);
+	CHECK(plan.ops[2].targetPass == "tonemap");
+	CHECK(plan.ops[2].fromAttachment == std::string{kSceneHdrName});
+	CHECK(plan.ops[2].toAttachment == std::string{kUpscaleOutName});
+
+	REQUIRE_FALSE(applyFeaturePlan(d, plan).refused());
+	const auto* up = findPass(d, kUpscalePassName);
+	const auto* tone = findPass(d, "tonemap");
+	REQUIRE(up != nullptr);
+	REQUIRE(tone != nullptr);
+	CHECK(hasInput(*tone, kUpscaleOutName));
+	CHECK_FALSE(hasInput(*tone, kSceneHdrName));
+	// 阳性锚点：整图可编译（upscale bodyOwned pass + upscale_out storageImageWrite 合法）。
+	const auto compiled = compileRenderGraph(d);
+	REQUIRE_MESSAGE(compiled.has_value(), errOf(compiled));
+
+	// 幂等：再跑一次 = 空 ops。
+	const RgFeaturePlan again = planUpscale(d, RgPlanInput{});
+	CHECK_FALSE(again.refusal.refused());
+	CHECK(again.ops.empty());
+
+	// 拒绝面：缺 tonemap → missingAnchor；缺色输入 / depth / velocity → missingRole。
+	{
+		RgGraphDesc noTone = baseGraph();
+		REQUIRE_FALSE(applyPlanned(noTone, "velocity").refused());
+		std::erase_if(noTone.passes, [](const RgPassDesc& p) { return p.name == "tonemap"; });
+		const auto p = planUpscale(noTone, RgPlanInput{});
+		CHECK(p.refusal.code == RgRefusalCode::missingAnchor);
+	}
+	{
+		RgGraphDesc noColor = baseGraph();
+		REQUIRE_FALSE(applyPlanned(noColor, "velocity").refused());
+		for (auto& p : noColor.passes)
+			if (p.name == "tonemap")
+				p.inputs.clear();
+		const auto p = planUpscale(noColor, RgPlanInput{});
+		CHECK(p.refusal.code == RgRefusalCode::missingRole);
+	}
+	{
+		RgGraphDesc noVel = baseGraph();
+		const auto p = planUpscale(noVel, RgPlanInput{});
+		CHECK(p.refusal.code == RgRefusalCode::missingRole);
+		CHECK(p.refusal.anchor == std::string{kVelocityName});
+	}
+	{
+		RgGraphDesc noDepth = baseGraph();
+		REQUIRE_FALSE(applyPlanned(noDepth, "velocity").refused());
+		std::erase_if(noDepth.attachments,
+			[](const RgAttachmentDesc& a) { return a.name == kDepthName; });
+		const auto p = planUpscale(noDepth, RgPlanInput{});
+		CHECK(p.refusal.code == RgRefusalCode::missingRole);
+		CHECK(p.refusal.anchor == std::string{kDepthName});
+	}
+}
+
+TEST_CASE("阶段 1：compileFeatures 把 aa.fsr 落成 upscale 节点；aa=off/taa 不含 upscale") {
 	RuntimeConfig runtime = baseRuntime();
-	ShadowConfig shadow;
 	runtime.velocityField = true;
-	// velocity.object_motion=false = 债-213 复现臂（没有 velocity_skinned 给 tonemap 顺手加边）。
 	runtime.velocityObjectMotion = false;
 	runtime.aa = AaMode::fsr;
-	const auto fsrFixture = makeFixture(runtime, shadow);
-	const auto result = compileFeatures(baseGraph(), fsrFixture.catalog, fsrFixture.state,
-		fsrFixture.capability);
+	const auto fixture = makeFixture(runtime, ShadowConfig{});
+	const auto result = compileFeatures(baseGraph(), fixture.catalog, fixture.state,
+		fixture.capability);
 	REQUIRE_FALSE(result.refusal.refused());
-	REQUIRE(result.externalConsumers.size() == 1);
-	CHECK(result.externalConsumers[0].name == "fsr_upscale");
-	CHECK(result.externalConsumers[0].anchorState == "tonemap");
-	CHECK(result.externalConsumers[0].readAnchorColorInput);
-
-	const auto compiled = compileRenderGraph(result.desc, result.externalConsumers);
-	if (!compiled.has_value())
-		MESSAGE(compiled.error().describe());
+	CHECK(std::ranges::find(result.applied, std::string{"aa.fsr"}) != result.applied.end());
+	CHECK(findPass(result.desc, kUpscalePassName) != nullptr);
+	CHECK(std::ranges::any_of(result.desc.attachments, [](const RgAttachmentDesc& a) {
+		return a.name == kUpscaleOutName && a.extentBase == RgAttachmentExtentBase::swapchain;
+	}));
+	const auto* tone = findPass(result.desc, "tonemap");
+	REQUIRE(tone != nullptr);
+	CHECK(hasInput(*tone, kUpscaleOutName));
+	// 阳性锚点：可编译；tonemap 前 depth 已是 SRO（原 S2c 债-213 判据的新载体是 upscale 的读边）。
+	const auto compiled = compileRenderGraph(result.desc);
 	REQUIRE(compiled.has_value());
-	CHECK(depthLayoutBeforeTonemap(*compiled, "tonemap") ==
-		vk::ImageLayout::eShaderReadOnlyOptimal);
+	const size_t toneAt = compiledPassIndex(*compiled, "tonemap");
+	REQUIRE(toneAt < compiled->passes.size());
+	const auto* upscale = findPass(result.desc, kUpscalePassName);
+	REQUIRE(upscale != nullptr);
+	CHECK(hasInput(*upscale, kDepthName));
+	CHECK(hasInput(*upscale, kVelocityName));
 
-	// aa=off 时没有任何图外声明，图也不因缺声明而拒（缺声明 = 没有这条需求）。
-	RuntimeConfig offRuntime = baseRuntime();
-	offRuntime.velocityField = true;
-	offRuntime.velocityObjectMotion = false;
-	const auto offFixture = makeFixture(offRuntime, shadow);
-	const auto offResult = compileFeatures(baseGraph(), offFixture.catalog, offFixture.state,
-		offFixture.capability);
-	REQUIRE_FALSE(offResult.refusal.refused());
-	CHECK(offResult.externalConsumers.empty());
-	const auto offCompiled = compileRenderGraph(offResult.desc, offResult.externalConsumers);
-	REQUIRE(offCompiled.has_value());
-	// 反向锚点：出厂 off 档不因 S2c 改动而多出一条 depth SRO（velocity 那条仍照旧）。
-	CHECK(depthLayoutBeforeTonemap(*offCompiled, "tonemap").has_value());
+	// 反向锚点：aa=off / aa=taa 的图不含 upscale pass / upscale_out。
+	for (const AaMode aa : {AaMode::off, AaMode::taa}) {
+		RuntimeConfig other = baseRuntime();
+		other.aa = aa;
+		other.velocityField = true;
+		const auto f = makeFixture(other, ShadowConfig{});
+		const auto r = compileFeatures(baseGraph(), f.catalog, f.state, f.capability);
+		REQUIRE_FALSE(r.refusal.refused());
+		CHECK(findPass(r.desc, kUpscalePassName) == nullptr);
+		CHECK(std::ranges::none_of(r.desc.attachments, [](const RgAttachmentDesc& a) {
+			return a.name == kUpscaleOutName;
+		}));
+	}
+}
+
+/** 合成假上采样实现 id：同角色/同 provides，但实现形态与能力位不同（阶段 1 换实现结构测试）。 */
+constexpr std::string_view kFakeUpscaleId = "test.upscale_owned";
+
+/** 测试用 plan provider：只把假 upscale id 接到 C++ `planUpscale`（静态表只认内置 `aa.fsr`）。 */
+class FakeUpscalePlanProvider final : public RgPlanProvider {
+public:
+	RgFeaturePlanFn resolve(std::string_view featureId) const override {
+		if (featureId == kFakeUpscaleId)
+			return planUpscale;
+		return {};
+	}
+};
+
+/**
+ * 合成目录：把 `aa` 语义槽 choice `upscale` 的候选换成一个假实现（id/形态/能力位不同，
+ * provides 与 after 契约相同，plan 由外部 provider 提供）。`state`（艺术意图）保持不动。
+ */
+RgFeatureCatalog fakeUpscaleCatalog() {
+	RgFeatureCatalog catalog = builtinFeatureCatalog();
+	bool replaced = false;
+	for (auto& impl : catalog.implementations)
+		if (impl.id == "aa.fsr") {
+			RgImplementationDesc fake = impl;
+			fake.id = std::string{kFakeUpscaleId};
+			fake.implementationKind = RgNodeImplementationKind::ownedPasses;
+			fake.capabilities = RgNodeCapabilities{.ownsTemporalHistory = false,
+				.needsVelocity = true, .needsDepth = true, .needsJitter = false,
+				.needsExposure = false, .changesResolution = true};
+			impl = std::move(fake);
+			replaced = true;
+			break;
+		}
+	if (!replaced)
+		return catalog;
+	const auto rewriteId = [&](std::vector<std::string>& list) {
+		for (auto& item : list)
+			if (item == "aa.fsr")
+				item = std::string{kFakeUpscaleId};
+	};
+	for (auto& slot : catalog.intentSlots)
+		if (slot.id == "aa")
+			for (auto& choice : slot.choices)
+				if (choice.choice == "upscale")
+					rewriteId(choice.implementations);
+	for (auto& slot : catalog.implementationSlots)
+		if (slot.id == "aa") {
+			rewriteId(slot.alternatives);
+			if (slot.defaultAlternative == "aa.fsr")
+				slot.defaultAlternative = std::string{kFakeUpscaleId};
+		}
+	for (auto& impl : catalog.implementations) {
+		rewriteId(impl.requiresFeatures);
+		rewriteId(impl.after);
+		rewriteId(impl.before);
+	}
+	return catalog;
+}
+
+TEST_CASE("阶段 1：同一图拓扑换 upscale 实现描述（假 ownedPasses + provider）消费者不变") {
+	RuntimeConfig runtime = baseRuntime();
+	runtime.velocityField = true;
+	runtime.velocityObjectMotion = false;
+	runtime.aa = AaMode::fsr;
+	const RgGraphState state = builtinIntent(runtime, ShadowConfig{});
+	const RgCapability capability = allCapabilities();
+	const RgFeatureCatalog builtin = builtinFeatureCatalog();
+	const auto built = compileFeatures(baseGraph(), builtin, state, capability);
+	REQUIRE_FALSE(built.refusal.refused());
+	REQUIRE(std::ranges::find(built.applied, std::string{"aa.fsr"}) != built.applied.end());
+
+	RgFeatureCatalog fakeCatalog = fakeUpscaleCatalog();
+	FakeUpscalePlanProvider provider;
+	const auto fake = compileFeatures(baseGraph(), fakeCatalog, state, capability, {}, {},
+		&provider);
+	REQUIRE_FALSE(fake.refusal.refused());
+	CHECK(std::ranges::find(fake.applied, std::string{kFakeUpscaleId}) != fake.applied.end());
+	CHECK(std::ranges::find(fake.applied, std::string{"aa.fsr"}) == fake.applied.end());
+
+	// 真解析到假实现，且目录元数据与内置不同（不是复用 aa.fsr 描述）。
+	const auto* resolved = fake.resolution.find("aa");
+	REQUIRE(resolved != nullptr);
+	CHECK(resolved->implementation == std::string{kFakeUpscaleId});
+	const auto* fakeImpl = fakeCatalog.implementation(kFakeUpscaleId);
+	const auto* baseImpl = builtin.implementation("aa.fsr");
+	REQUIRE(fakeImpl != nullptr);
+	REQUIRE(baseImpl != nullptr);
+	CHECK(fakeImpl->role == RgNodeRole::upscale);
+	CHECK(fakeImpl->implementationKind == RgNodeImplementationKind::ownedPasses);
+	CHECK(baseImpl->implementationKind == RgNodeImplementationKind::opaqueNode);
+	CHECK_FALSE(fakeImpl->capabilities == baseImpl->capabilities);
+	CHECK(sameNameSet(fakeImpl->providesPasses, {std::string{kUpscalePassName}}));
+	CHECK(sameNameSet(fakeImpl->providesAttachments, {std::string{kUpscaleOutName}}));
+
+	// 独立形状 golden（期望值硬编码，不抄内置结果）：fake 路径必须落出同形节点/附件/消费者边。
+	const auto outIt = std::ranges::find_if(fake.desc.attachments,
+		[](const RgAttachmentDesc& a) { return a.name == kUpscaleOutName; });
+	REQUIRE(outIt != fake.desc.attachments.end());
+	CHECK(outIt->kind == RgAttachmentKind::offscreen);
+	CHECK(outIt->format == std::string{kUpscaleFormat});
+	CHECK(outIt->storageImage);
+	CHECK(outIt->extentScale == 0.0f);
+	CHECK(outIt->extentBase == RgAttachmentExtentBase::swapchain);
+	const auto* up = findPass(fake.desc, kUpscalePassName);
+	REQUIRE(up != nullptr);
+	CHECK(up->kind == RgPassKind::compute);
+	CHECK(up->state == std::string{kUpscaleState});
+	CHECK(up->compute.dispatch == RgComputeDispatch::bodyOwned);
+	REQUIRE(up->outputs.size() == 1);
+	CHECK(up->outputs[0].attachment == std::string{kUpscaleOutName});
+	CHECK(up->outputs[0].usage == RgUsage::storageImageWrite);
+	// aa=fsr 蕴含 ao_apply（目录配置），链头色输入 = ao_applied（不是 scene_hdr）。
+	CHECK(hasInput(*up, kAoAppliedName));
+	CHECK_FALSE(hasInput(*up, kSceneHdrName));
+	CHECK(hasInput(*up, kVelocityName));
+	CHECK(hasInput(*up, kDepthName));
+	const auto* tone = findPass(fake.desc, "tonemap");
+	REQUIRE(tone != nullptr);
+	CHECK(hasInput(*tone, kUpscaleOutName));
+	CHECK_FALSE(hasInput(*tone, kSceneHdrName));
+
+	// 与内置 aa.fsr 路径同形（消费者不变；差异只在实现 id/kind/capabilities）。
+	checkSameGraph(built.desc, fake.desc);
+	const auto compiled = compileRenderGraph(fake.desc);
+	REQUIRE_MESSAGE(compiled.has_value(), errOf(compiled));
+}
+
+TEST_CASE("阶段 1：假 upscale 实现缺能力/缺 plan 不静默通过（反向锚）") {
+	RuntimeConfig runtime = baseRuntime();
+	runtime.velocityField = true;
+	runtime.velocityObjectMotion = false;
+	runtime.aa = AaMode::fsr;
+	const RgGraphState state = builtinIntent(runtime, ShadowConfig{});
+	const RgFeatureCatalog fakeCatalog = fakeUpscaleCatalog();
+	FakeUpscalePlanProvider provider;
+
+	// 缺能力：解析不可用 → compileFeatures 结构化 capabilityMissing，图不落 upscale 节点。
+	RgCapability noCap = allCapabilities();
+	noCap.set(RgCapabilityKey::fsrUpscaler, false);
+	const auto refused = compileFeatures(baseGraph(), fakeCatalog, state, noCap, {}, {},
+		&provider);
+	CHECK(refused.refusal.code == RgRefusalCode::capabilityMissing);
+	CHECK(refused.refusal.feature == std::string{kFakeUpscaleId});
+	CHECK(findPass(refused.desc, kUpscalePassName) == nullptr);
+	CHECK(std::ranges::none_of(refused.desc.attachments,
+		[](const RgAttachmentDesc& a) { return a.name == kUpscaleOutName; }));
+
+	// 缺 plan（不传 provider）：假 id 没有静态 plan 条目 ⟹ 不能回落成内置 aa.fsr 落图。
+	const auto noPlan = compileFeatures(baseGraph(), fakeCatalog, state, allCapabilities());
+	CHECK(std::ranges::find(noPlan.applied, std::string{kFakeUpscaleId}) == noPlan.applied.end());
+	CHECK(findPass(noPlan.desc, kUpscalePassName) == nullptr);
+	CHECK(std::ranges::none_of(noPlan.desc.attachments,
+		[](const RgAttachmentDesc& a) { return a.name == kUpscaleOutName; }));
+	const auto* tone = findPass(noPlan.desc, "tonemap");
+	REQUIRE(tone != nullptr);
+	CHECK_FALSE(hasInput(*tone, kUpscaleOutName));
+
+	// 直接 adopt 假 id（无 provider）必须结构化拒绝，不是静默跳过。
+	const RgResolutionReport report = resolve(state, fakeCatalog, allCapabilities());
+	RgGraphDesc direct = baseGraph();
+	const RgRefusal adoptRefusal
+		= adoptFeature(direct, fakeCatalog, state, report, kFakeUpscaleId);
+	CHECK(adoptRefusal.code == RgRefusalCode::legacyNotPlanned);
+	CHECK(adoptRefusal.feature == std::string{kFakeUpscaleId});
+	CHECK(findPass(direct, kUpscalePassName) == nullptr);
+}
+
+TEST_CASE("阶段 1：两个 ownsTemporalHistory active 实现 → orderConflict 点名两者（正反锚）") {
+	auto fixture = makeFixture([] {
+		RuntimeConfig r = baseRuntime();
+		r.aa = AaMode::taa;
+		return r;
+	}(), ShadowConfig{});
+	// 合成第二个带时域历史的正交实现（enabled）——结构性互斥不是按实现 id 写死。
+	fixture.catalog.implementations.push_back(RgImplementationDesc{
+		.id = "test.temporal",
+		.role = RgNodeRole::temporalAa,
+		.implementationKind = RgNodeImplementationKind::ownedPasses,
+		.capabilities = RgNodeCapabilities{.ownsTemporalHistory = true}});
+	fixture.state.orthogonal.push_back(
+		RgFeatureState{.id = "test.temporal", .enabled = true});
+
+	const auto bad = compileFeatures(baseGraph(), fixture.catalog, fixture.state,
+		fixture.capability);
+	CHECK(bad.refusal.code == RgRefusalCode::orderConflict);
+	CHECK(bad.refusal.message.find("aa.taa") != std::string::npos);
+	CHECK(bad.refusal.message.find("test.temporal") != std::string::npos);
+
+	// 反向锚点：同一个目录/状态去掉那枚合成时域节点 → 正常落图（单时域合法）。
+	fixture.catalog.implementations.pop_back();
+	fixture.state.orthogonal.pop_back();
+	const auto ok = compileFeatures(baseGraph(), fixture.catalog, fixture.state,
+		fixture.capability);
+	CHECK_FALSE(ok.refusal.refused());
+	CHECK(std::ranges::find(ok.applied, std::string{"aa.taa"}) != ok.applied.end());
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

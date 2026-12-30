@@ -163,29 +163,6 @@ struct AttachmentTrace {
 	}
 };
 
-/** 图外消费者的附件名集合（externalConsumers 的 reads + 「锚点首个 sampleRead 色输入」）。 */
-std::set<std::string> externalAttachmentNames(const RgGraphAssemblyResult& assembled) {
-	std::set<std::string> names;
-	for (const auto& consumer : assembled.externalConsumers) {
-		for (const auto& read : consumer.reads)
-			if (!read.attachment.empty())
-				names.insert(read.attachment);
-		if (!consumer.readAnchorColorInput)
-			continue;
-		for (const auto& pass : assembled.desc.passes) {
-			if (pass.kind != consumer.anchorKind || pass.state != consumer.anchorState)
-				continue;
-			for (const auto& input : pass.inputs)
-				if (input.usage == RgUsage::sampleRead) {
-					names.insert(input.attachment);
-					break;
-				}
-			break;
-		}
-	}
-	return names;
-}
-
 /** 结构排除面（纯图事实；「已烘焙稳定槽」是架构事实，另列，不在这里）。 */
 std::string structuralExclusion(const AttachmentTrace& trace) {
 	switch (trace.kind) {
@@ -493,7 +470,8 @@ TEST_CASE("P4a：Bistro 室内生产图的附件生命周期、可别名候选�
 	REQUIRE(assembled.deferredMode);
 	REQUIRE_FALSE(assembled.desc.attachments.empty());
 
-	const std::set<std::string> external = externalAttachmentNames(assembled);
+	// 阶段 1：externalConsumers 机制已退役（图外消费者唯一用户 aa.fsr 已纳图）。
+	const std::set<std::string> external{};
 	const std::vector<AttachmentTrace> traces =
 		traceGraph(assembled.desc, assembled.graph, external);
 

@@ -10,7 +10,7 @@ import shadow_config;          // 点光 EVSSM 策略默认值（RgPlanInput 默
 // 名字冲突、申报对账都由本模块的唯一写者 `applyFeaturePlan` 做。
 //
 // **哪些实现有 plan 的名单不在这里抄** = `featurePlanFunction`（:plans）的查表体。今天落在表外的
-// 实现有一个共同点：**自己不声明图编辑**——图外消费者（`aa.fsr`）、图外帧首/启动期工作
+// 实现有一个共同点：**自己不声明图编辑**——图外帧首/启动期工作
 // （`rtgi.dynamic_tlas` / `rtgi.bake`）、关档与行为档（`aa.off` /
 // `gi.baked` / `contact_shadow.off` / `point_shadows.off`）、RTGI trace 的五枚分支门（只进
 // `RgPlanInput::activeFeatures`，改图的是 `planRtgiTrace`）、基础图构造（`shadow.none/csm/pcss`
@@ -203,7 +203,7 @@ export [[nodiscard]] RgFeaturePlan planMeshletCull(const RgGraphDesc& desc,
 /**
  * 水面 v0 的计划函数（2026-12-09）：append `water_out` + 在 tonemap 前插 compute pass
  * + redirect tonemap 的色输入。水面读 tonemap 的**当前**色输入（后处理链链头产物），
- * 次序由目录 `water.after = {aa.taa, aa.fsr, ssr, ao_apply}` 承担。缺 tonemap =
+ * 次序由目录 `water.after = {aa.taa, ssr, ao_apply}` 承担。缺 tonemap =
  * `missingAnchor`；缺 depth / 色输入 = `missingRole`。
  * @param desc 当前工作图（只读）
  * @param input 计划输入（本计划忽略；水面参数在 scene data，不在 plan 里）
@@ -218,8 +218,8 @@ export [[nodiscard]] RgFeaturePlan planWater(const RgGraphDesc& desc, const RgPl
  * apply）+ 把 tonemap 的色输入 redirect 到 `bloom_out`。
  *
  * 链序：bloom 读 tonemap 的**当前**色输入（可能是 scene_hdr / ssr_applied / taa_out /
- * ao_applied / water_out），次序由目录 `bloom.after = {aa.taa, aa.fsr, ssr, ao_apply,
- * water}` 承担（TAA/FSR 之后、tonemap 之前）。缺 tonemap = `missingAnchor`；tonemap 没有
+ * ao_applied / water_out），次序由目录 `bloom.after = {aa.taa, ssr, ao_apply, water}`
+ * 承担（TAA 之后、tonemap 之前）。缺 tonemap = `missingAnchor`；tonemap 没有
  * sampleRead 色输入 = `missingRole`。
  * @param desc 当前工作图（只读）
  * @param input 计划输入（本计划忽略；参数在 BloomTuning，由节点体持有）
@@ -278,6 +278,18 @@ export [[nodiscard]] RgFeaturePlan planShadowEvssm(const RgGraphDesc& desc,
  * @return 编辑 ops；已接过 = 空 ops
  */
 export [[nodiscard]] RgFeaturePlan planHiZ(const RgGraphDesc& desc, const RgPlanInput& input);
+
+/**
+ * 可替换上采样节点的计划函数（阶段 1 `aa.fsr`）：append `upscale_out`（规格 =
+ * `upscaleOutAttachmentDesc`：offscreen rgba16_sfloat storageImage extentBase=swapchain）+
+ * 在 tonemap 之前插 bodyOwned compute pass `upscale`（读 tonemap 当前色输入 / velocity /
+ * depth，写 upscale_out）+ redirect tonemap 旧色输入 → `upscale_out`。
+ * 缺 tonemap = `missingAnchor`；缺色输入 / depth / velocity = `missingRole`。
+ * @param desc 当前工作图（只读）
+ * @param input 计划输入（本计划忽略）
+ * @return 编辑 ops；已接过 = 空 ops
+ */
+export [[nodiscard]] RgFeaturePlan planUpscale(const RgGraphDesc& desc, const RgPlanInput& input);
 
 /**
  * GTAO 的计划函数（docs/ssgi_gtao_plan.md 阶段 2，`ao.gtao`）：append `gtao_raw`
@@ -404,10 +416,6 @@ export struct RgFeatureCompileResult {
 	RgFeatureReport report;           ///< 特性状态报告
 	RgProvenance provenance;          ///< 归属表
 	std::vector<std::string> applied; ///< 实际应用的实现 id（拓扑序）
-	// S2c / 债-213：从 report 中 active 的实现收集来的图外消费者声明。
-	// 🔴 不能只从 applied / plannedActiveOrder 收集：aa.fsr 是 external 档、**没有 plan**，
-	// 它不在那两张表里（按 report 的 active 项收才是它的真实生效口径）。
-	std::vector<RgExternalConsumer> externalConsumers;
 	/**
 	 * 从**实际应用**的 `diagnostics.highlight` plan 派生的运行期申报单（T9b）。
 	 * 未生效 / 门关 / 拒绝时 `applicable = false`（Renderer 门关档的行为）。

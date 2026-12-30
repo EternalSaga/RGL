@@ -663,6 +663,8 @@ void runSurfaceChecks(Checker& c)
     testRtgiGridTolerance(c);
     testRtgiGridInject(c);
     testRtgiGridWeak(c);
+    // `fsr-oracle`（阶段 2 逐 pass oracle 按档对拍）：A0/A1 逐位、B 预算强制、降档理由。
+    checkOracleAll(c);
 }  // （runSurfaceChecks 后半到此）
 
 }  // namespace

@@ -327,15 +327,12 @@ Renderer::Renderer(Knodax::DeviceContext& vkDevice, Knodax::Swapchain& vkSwapcha
 	  session(vkDevice, vkSwapchain, vkResources, diagnostics().noPresent,
 		diagnostics().gpuFrameOverlap),
 	  graphicsCommandPool(vkDevice.getGraphicsCommandPool()) {
-		// 批 14.5：FSR 门。在体内赋值而非初始化列表——成员声明序在 graphicsCommandPool
-		// 之后，塞进列表要赌顺序（-Werror=reorder），体内赋值零风险且只此一次。
-		this->fsrEnabled = fsrEnabled;
+		// 批 14.5：FSR 时域生效位（在体内赋值而非初始化列表——成员声明序在
+		// graphicsCommandPool 之后，塞进列表要赌顺序；体内赋值零风险且只此一次）。
+		(void)fsrEnabled;
 		this->fsrTemporal = fsrTemporal;
 		this->rtgiDi = rtgiDi;
-		// 批 14.5：FSR 在**构造期**建，不像 izb/evssm 那样首帧懒构造——tonemap 的色输入
-		// 槽号是启动期烘进管线条目的，「槽已烘进条目却还没人写描述符」的窗口必须为零。
-		if (fsrEnabled)
-			initFsr();
+		// 阶段 1：FsrUpscaler 归 FsrPassBody（由装配层在 Renderer 之前登记）；本类不再构造它。
 		validateRenderGraphForExecutor(this->renderGraph, shaderRegistry);
 		registerHighlightRecipe(highlightPlan);
 		// 批次 B1：图外工作申报面对着**编译图**解析成相位表。失败即 throw（同下面
@@ -359,8 +356,6 @@ Renderer::Renderer(Knodax::DeviceContext& vkDevice, Knodax::Swapchain& vkSwapcha
 			auto logger = KDXLogger::getInstance();
 			if (logger) logger->warn("RenderGraph: {}", warning);
 		}
-		// descriptor heap 的 GPU 端地址，每帧传给 vkCmdBindResourceHeapEXT
-		heapAddress = vkResources.getDescriptorHeap().getGpuAddress();
 		// 四段状态值构造已迁 StateKit（Phase 10 批次 0 手术 1，语义注释随迁 state_kit.cppm）
 		// Phase 8 ①泛化：逐词表名（"light"/"tonemap"）从 registry 取固定全屏管线下标；
 		// 图含对应 state 的 drawLight pass 而条目缺失 = 配置错误（main 须先建条目）

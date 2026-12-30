@@ -1,10 +1,15 @@
 # compute 现状调研：图外 compute、渲染图边界、队列归属
 
+> **2026-12-30 阶段 1 更新**：FSR 上采样也纳图了——`aa.fsr` 现为图内 `upscale` compute 节点
+> （`FsrPassBody`）+ 图属 RT `upscale_out`（extentBase=swapchain），`externalConsumers` 与
+> `kWorkFsrUpscale` 退役；图外工作申报只剩 `rtgi_tlas_refit`（TLAS 逐帧 refit/copy），图外 compute
+> 客户只剩 TLAS refit 与 IZB/EVSSM 内部仍保留的模块侧同步。下文 §0/§1/§2 的 FSR/图外清单是历史快照。
+
 > **2026-12-22 收口更新**：本篇 §0/§1/§2 的图外清单是历史快照；方向光 EVSSM 矩链、
 > IZB（create compute + mask graphics）、点光 EVSSM（face graphics + moments compute）已全部
 > 收进渲染图（新增 `RgAttachmentKind::externalImage` 与 `RgPassKind::graphics`/`GraphicsRegistry`），
-> 图外 compute 只剩 FSR vendor 黑盒（`aa.fsr`，设计边界）与 TLAS 逐帧 refit/copy（AS build/copy，
-> 走 `RgOffGraphWorkDecl` 图外写申报 + 图产 barrier）。现行清单读 `kdx/scene/render_graph_features_catalog.cppm`
+> 图外 compute 只剩 TLAS 逐帧 refit/copy（AS build/copy，走 `RgOffGraphWorkDecl` 图外写申报 + 图产
+> barrier；FSR 阶段 1 起也已纳图）。现行清单读 `kdx/scene/render_graph_features_catalog.cppm`
 > 与 `kdx/scene/render_graph_feature_compiler_plans*.cppm`，别把下文旧表当现状。
 
 > **2026-12-29 压缩**：原 §7.1–§7.21 的批次落地记录（约 1300 行）已删，原文见

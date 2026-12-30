@@ -395,10 +395,15 @@ TEST_CASE("图哈希字节锚：字段清单少一格 / 换顺序 / 改拼写都
 	// sampleRead 输入边（Top-2 点光 Hi-Z 屏幕空间近场接触阴影读 mip0 深度）；只变边不变附件 ⟹
 	// attachmentTableHash 四枚逐位不变，graph[0..2] 不含 di plan 逐位不变。
 	// 旧→新：bb9a7618708dc814→7f0e47e1eb8db499。
+	// 2026-12-30 阶段 1 再录**四枚** attachmentTableHash（activeGraphHash 四枚逐位不变）：
+	// `visitAttachmentFields` 尾追加 `extentBase` 一格（图属 RT「跟随上屏 extent」档，
+	// 模型扩展导致，不是画面变化）⟹ 每个附件都多进一个默认值字段。
+	// 旧→新：813dcb1c8b4d2546→024e5fdb0a10f762、6724293db144bbd3→87d7a1a4e47178a7、
+	// c10480387637ae63→04c5c980a9c7daeb、1a2a86702e9159e5→13448c74274db413。
 	static constexpr std::array<std::string_view, 4> kActiveAnchors{
 		{"cbd2ed688eb195b8", "36751babcbd902dc", "7c5b9b7e46a61c3c", "7f0e47e1eb8db499"}};
 	static constexpr std::array<std::string_view, 4> kAttachmentAnchors{
-		{"813dcb1c8b4d2546", "6724293db144bbd3", "c10480387637ae63", "1a2a86702e9159e5"}};
+		{"024e5fdb0a10f762", "87d7a1a4e47178a7", "04c5c980a9c7daeb", "13448c74274db413"}};
 	const auto graphs = hashAnchorGraphs();
 	REQUIRE(graphs.size() == kActiveAnchors.size());  // 夹具漂了先在这里红，别拿错锚
 	for (size_t i = 0; i < graphs.size(); ++i) {

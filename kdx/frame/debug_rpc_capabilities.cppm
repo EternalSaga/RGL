@@ -19,8 +19,9 @@ namespace Knodax {
  * 「引擎当前具备哪些渲染能力」此前只有两处可观测形态：编译产物本体（进程内）与启动日志
  * 文案（批 2 之前外部只能抓这个）。本函数把前者变成一个 JSON 段；批 2 已把消费者
  * （smoke.py 的 RT / render-scale 判据 + cpu_baseline.py）迁到读这里——日志行保留给人读，
- * 不再是判据契约。FSR 是图外 compute、不在编译图里，它的判据吃**兄弟段** `fsr`
- * （本文件的 rpcFsrJson，申报侧 × 生效侧八枚事实）。
+ * 不再是判据契约。FSR 节点阶段 1 起在图里（`upscale` / `upscale_out` 进能力段），但 context
+ * 构造、时域裁决、抖动接线仍是节点体/装配事实 ⟹ 申报侧×生效侧八枚事实吃**兄弟段** `fsr`
+ * （本文件的 rpcFsrJson）。
  *
  * ## 🔴 内容一律从编译产物现算，本函数没有第二个内容来源
  *
@@ -56,14 +57,16 @@ namespace Knodax {
  * @param compiled 编译产物（能力段内容的唯一来源；执行器当前持有的那一份）
  * @param rtBuilt  按名问「这张 RT 建没建」（生产 = RenderTargetCache::isBuilt；单测注入
  *                 录制器核对「逐个问、只问图属 RT」）
- * @param renderExtent 渲染网格（跟随档尺寸的基准，与 ensureOffscreenAttachments 同口径）
+ * @param renderExtent 渲染网格（extentBase=render 的跟随基准，与 ensureOffscreenAttachments
+ *                     同口径）
+ * @param swapchainExtent 上屏 extent（extentBase=swapchain 的跟随基准，阶段 1）
  * @param frame    本快照属于哪一帧（运行期图可被 PUT /graph/state 热插拔，没有帧号无法复现）
  * @return capabilities 段的 JSON 对象（键集 = `kdx/rpc_schema.lua` 的 `stateCapabilities`）
  */
 export nlohmann::json rpcCapabilitiesJson(const DynamicRenderGraph& graph,
 	const CompiledRenderGraph& compiled,
 	const std::function<bool(std::string_view)>& rtBuilt,
-	vk::Extent2D renderExtent, uint32_t frame) {
+	vk::Extent2D renderExtent, vk::Extent2D swapchainExtent, uint32_t frame) {
 	nlohmann::json attachments = nlohmann::json::array();
 	for (const auto& att : compiled.attachments) {
 		nlohmann::json entry;
@@ -84,7 +87,9 @@ export nlohmann::json rpcCapabilitiesJson(const DynamicRenderGraph& graph,
 				break;
 			case RgAttachmentKind::offscreen:
 			case RgAttachmentKind::depthOffscreen: {
-				const auto rt = resolvedRtExtent(att.extent, att.extentScale, renderExtent);
+				const vk::Extent2D base = att.extentBase == RgAttachmentExtentBase::swapchain
+					? swapchainExtent : renderExtent;
+				const auto rt = resolvedRtExtent(att.extent, att.extentScale, base);
 				entry["width"] = rt.width;
 				entry["height"] = rt.height;
 				entry["rtBuilt"] = rtBuilt(att.name);
@@ -123,10 +128,10 @@ export nlohmann::json rpcCapabilitiesJson(const DynamicRenderGraph& graph,
  * `/state` 的 `fsr` 段入参：FSR 的**申报侧 + 生效侧**八枚事实（能力观测批 2）。
  *
  * 为什么这一段是 `capabilities` 的**兄弟段**而不是塞进能力段：能力段的内容一律从
- * 编译产物现算（§3.1），而 FSR 是**图外 compute**——它的 context 构造、时域裁决、
- * 抖动接线都不在编译图里，硬塞会把「能力段 = 图事实」这条来源单一性弄脏。
- * 「velocity 附件在图」推不出「FSR 接起来了」（设备轴 shader16 降级档就是反例），
- * 所以这四条判据需要自己的出口，而不是复用附件名单。
+ * 编译产物现算（§3.1），而 FSR 的 context 构造、时域裁决、抖动接线不在编译图声明里
+ *（`upscale` 节点体 preFrame/构造期事实），硬塞会把「能力段 = 图事实」这条来源单一性弄脏。
+ * 「velocity 附件在图」推不出「FSR context 真起来了」，所以这枚判据需要自己的出口，
+ * 而不是复用附件名单。
  *
  * 取数分工（每枚只有一个来源，调用点 = rpcHandleState）：
  *  - `gateOpen` / `temporalConfig` = 申报侧（SceneEnv，装配期回填的配置原值）；

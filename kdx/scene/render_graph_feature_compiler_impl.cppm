@@ -240,34 +240,31 @@ bool skipped(std::string_view id, const Skip& skip) {
 }
 
 /**
- * S2c / 债-213：从 report 的 **active 项**收集图外消费者声明。
- * 🔴 不能从 `applied` / `plannedActiveOrder` 收：`aa.fsr` 是 external 档、**没有 plan**，
- * 它从来不进那两张表；而它恰恰是唯一有边界声明的实现。
+ * 结构性互斥（阶段 1 可替换节点契约）：active 实现里至多一个 `capabilities.ownsTemporalHistory`
+ * 为真。两个时域节点串联/并存 = 双重时域滤波，返回 `orderConflict` 并点名两者，
+ * 不静默挑一个。
  * @param catalog 特性目录
  * @param report 特性报告（active 才是真实生效口径）
- * @param skip 本次不落图的 id（S3a：原位已落的不重复收声明）
- * @return 声明表；重名/空名 = 结构化拒绝（点名实现与消费者）
+ * @return 首个冲突的结构化拒绝；none = 合法
  */
-template <typename Skip>
-std::expected<std::vector<RgExternalConsumer>, RgRefusal> collectExternalConsumers(
-	const RgFeatureCatalog& catalog, const RgFeatureReport& report, const Skip& skip) {
-	std::vector<RgExternalConsumer> consumers;
+RgRefusal checkSingleTemporalHistory(const RgFeatureCatalog& catalog,
+	const RgFeatureReport& report) {
+	std::string first;
 	for (const auto& impl : catalog.implementations) {
-		const auto* entry = featureReportEntry(report, impl.id);
-		if (!entry || entry->status != RgFeatureStatus::active || skipped(impl.id, skip))
+		if (!impl.capabilities.ownsTemporalHistory)
 			continue;
-		for (const auto& consumer : impl.externalConsumers) {
-			if (consumer.name.empty()
-				|| std::ranges::any_of(consumers, [&](const RgExternalConsumer& c) {
-					return c.name == consumer.name;
-				}))
-				return std::unexpected(featureRefusal(RgRefusalCode::nameCollision, impl.id,
-					consumer.name, fmt::format("图外消费者 '{}' 名字为空或重复（实现 '{}'）",
-						            consumer.name, impl.id)));
-			consumers.push_back(consumer);
+		const auto* entry = featureReportEntry(report, impl.id);
+		if (!entry || entry->status != RgFeatureStatus::active)
+			continue;
+		if (first.empty()) {
+			first = impl.id;
+			continue;
 		}
+		return featureRefusal(RgRefusalCode::orderConflict, impl.id, first,
+			fmt::format("节点能力互斥：'{}' 与 '{}' 都声明 ownsTemporalHistory=true"
+				"（两个时域节点不允许串联/并存，只能生效其一）", first, impl.id));
 	}
-	return consumers;
+	return {};
 }
 
 /** 某 id 是否已在 order 里。 */
@@ -573,13 +570,12 @@ RgFeatureCompileResult compileFeatures(const RgGraphDesc& base,
 	result.resolution = resolve(state, catalog, capability, overrides);
 	result.report = buildFeatureReport(catalog, state, capability, result.resolution);
 
-	// S2c：按 report 的 active 项收集图外消费者（aa.fsr 无 plan，不在 applied 里）。
-	auto consumers = collectExternalConsumers(catalog, result.report, skip);
-	if (!consumers) {
-		result.refusal = std::move(consumers).error();
+	// 阶段 1 结构性互斥：active 实现里至多一个 ownsTemporalHistory（两个时域节点不允许并存）。
+	if (const RgRefusal temporalConflict = checkSingleTemporalHistory(catalog, result.report);
+		temporalConflict.refused()) {
+		result.refusal = temporalConflict;
 		return result;
 	}
-	result.externalConsumers = std::move(*consumers);
 
 	const auto order = plannedActiveOrder(catalog, result.report, skip, result.refusal, provider);
 	if (result.refusal.refused())

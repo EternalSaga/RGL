@@ -267,11 +267,14 @@ const std::vector<OrderRow>& orderRows() {
 		{"velocity_skinned", "aa.taa", "velocity_skinned", "taa", ChainEnv::taa, {"velocity"}},
 		{"velocity_skinned", "ao_apply", "velocity_skinned", "ao_apply", ChainEnv::fsr,
 			{"velocity"}},
-		// P1-E1：水面在后处理链尾。三档分别代表 aa.taa / ssr / ao_apply（aa.fsr 无图内
-		// pass，它的次序是语义申报，落不到图上的见证）。
+		// P1-E1：水面在链上（aa.taa / ssr / ao_apply 之后；aa.fsr 阶段 1 纳图后排在
+		// 水面之后，另有专门的 aa.fsr 行）。
 		{"ssr", "water", "ssr", "water", ChainEnv::taa, {}},
 		{"aa.taa", "water", "taa", "water", ChainEnv::taa, {}},
 		{"ao_apply", "water", "ao_apply", "water", ChainEnv::fsr, {}},
+		// 阶段 1：上采样节点排在 ao_apply / water 之后（读链头输出、tonemap 之前）。
+		{"ao_apply", "aa.fsr", "ao_apply", "upscale", ChainEnv::fsr, {"velocity"}},
+		{"water", "aa.fsr", "water", "upscale", ChainEnv::fsr, {"velocity"}},
 		// §7 T9b：诊断两条（picking 无边，只作为 highlight 的 after 前置）。
 		{"diagnostics.picking", "diagnostics.highlight", "picking", "highlight",
 			ChainEnv::taaDiagnostics, {}},
@@ -417,7 +420,9 @@ TEST_CASE("目录次序矩阵 1：链上 after / before / requires / provides �
 		{"velocity_skinned", {"velocity"}},
 		{"aa.taa", {"ssr", "velocity", "velocity_skinned"}},
 		{"ao_apply", {"ssr", "velocity", "velocity_skinned"}},
-		{"water", {"aa.taa", "aa.fsr", "ssr", "ao_apply"}},
+		{"water", {"aa.taa", "ssr", "ao_apply"}},
+		{"aa.fsr",
+			{"velocity", "velocity_skinned", "ssr", "ao_apply", "water", "vfx", "bloom"}},
 	};
 	for (const auto& want : kExpect) {
 		INFO("实现 " << want.id);
@@ -453,6 +458,9 @@ TEST_CASE("目录次序矩阵 1：链上 after / before / requires / provides �
 	CHECK(sameAsSet(implOf(catalog, "velocity_skinned").providesPasses, {"velocity_skinned"}));
 	CHECK(sameAsSet(implOf(catalog, "aa.taa").providesPasses, {"taa", "taa_commit"}));
 	CHECK(sameAsSet(implOf(catalog, "ao_apply").providesPasses, {"ao_apply"}));
+	CHECK(sameAsSet(implOf(catalog, "aa.fsr").providesPasses, {std::string{kUpscalePassName}}));
+	CHECK(sameAsSet(implOf(catalog, "aa.fsr").providesAttachments,
+		{std::string{kUpscaleOutName}}));
 
 	// ── 诊断两枚（§7 T9b：两条边与「highlight 改由 compileFeatures 落图」同批落地）──
 	// picking 无边；highlight 两条：

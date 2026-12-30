@@ -59,7 +59,7 @@ import shadow_config;  // PointShadowMode / PointShadowPolicy（点光阴影策�
 
 namespace Knodax {
 
-/** 批 14.5：填 FSR 的相机输入（执行器侧唯一消费者 = `Renderer::fsrTonemapPassPre`）。
+/** 批 14.5：填 FSR 的相机输入（执行器侧唯一消费者 = `FsrPassBody`，经 `FrameDrawList` 读取）。
  *
  * near/far 取 `ViewProjection`，**不是** `Camera` 原值：`projectionSystem` 按场景包围球做
  * 自适应 near/far 并把实际生效值写回 ViewProjection（ecs_impl.cppm:349-363），取配置原值

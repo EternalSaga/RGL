@@ -71,6 +71,19 @@ RgAttachmentDesc hiZAttachmentDesc() {
 	return desc;
 }
 
+/** 可替换上采样节点输出附件工厂（契约见主接口声明）。 */
+RgAttachmentDesc upscaleOutAttachmentDesc() {
+	RgAttachmentDesc desc;
+	desc.name = std::string{kUpscaleOutName};
+	desc.kind = RgAttachmentKind::offscreen;
+	desc.format = std::string{kUpscaleFormat};
+	desc.extent = {0u, 0u};  // 跟随 extentBase 指定的基准
+	desc.extentScale = 0.0f;
+	desc.extentBase = RgAttachmentExtentBase::swapchain;  // 上屏分辨率
+	desc.storageImage = true;
+	return desc;
+}
+
 /** 点光 EVSSM 深度图集附件工厂（契约见主接口声明）。 */
 RgAttachmentDesc pointEvssmDepthAttachmentDesc(uint32_t maxLights, uint32_t faceResolution) {
 	const PointEvssmAtlasLayout layout = pointEvssmAtlasLayout(

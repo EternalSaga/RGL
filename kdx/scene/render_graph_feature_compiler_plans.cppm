@@ -418,6 +418,8 @@ RgFeaturePlanFn computeChainPlanFunction(std::string_view featureId) {
 		return planShadowIzb;  // 下一批收口第 2 刀：create compute + mask graphics
 	if (featureId == "hi_z")
 		return planHiZ;  // 批 1C：主深度 → 多 mip (min,max) 金字塔 compute pass
+	if (featureId == "aa.fsr")
+		return planUpscale;  // 阶段 1：可替换上采样节点（读链头色/depth/velocity → upscale_out）
 	if (featureId == "gi.ssgi")
 		return planSsgi;  // docs/ssgi_gtao_plan.md 阶段 3：GI 单生产者槽的屏幕空间 SSGI
 	if (featureId == "di.raster")

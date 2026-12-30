@@ -453,9 +453,10 @@ TEST_CASE("B2 接线源树契约：taaSystem 算一次事件，TAA/去噪/ReSTIR
 		CHECK_MESSAGE(countOf(src, "historyGenerationAdvanced(") >= 1u,
 			file << " 没用共享的世代快照（第二份换代判据实现）");
 	}
-	const std::string offgraph = stripComments(readSource("frame/vkrenderer_offgraph.cppm"));
-	REQUIRE_MESSAGE(offgraph.size() > 1000u, "读不到 vkrenderer_offgraph.cppm");
-	CHECK(countOf(offgraph, "invalidatesTemporalHistory(list.historyEvents)") == 1u);
+	// 阶段 1：FSR 的失效判据随节点体从 vkrenderer_offgraph 迁到 fsr_body（唯一消费者）。
+	const std::string fsrBody = stripComments(readSource("frame/fsr_body.cppm"));
+	REQUIRE_MESSAGE(fsrBody.size() > 1000u, "读不到 fsr_body.cppm");
+	CHECK(countOf(fsrBody, "invalidatesTemporalHistory(historyEvents)") == 1u);
 
 	// velocity 派生：唯一算式 = velocityConsumers(...)；旧 `aa || denoise` 字面式不许回来。
 	const std::string cfg = stripComments(readSource("base/runtime_config_impl.cppm"));

@@ -561,8 +561,8 @@ std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 		return std::unexpected(std::move(externalBufferBarriers.error()));
 
 	const GraphFlags flags = flagsFromApplied(featureCompile.applied);
-	auto compiledGraph = compileRenderGraph(desc, featureCompile.externalConsumers,
-		*externalMemoryBarriers, *externalBufferBarriers);
+	auto compiledGraph = compileRenderGraph(desc, *externalMemoryBarriers,
+		*externalBufferBarriers);
 	if (!compiledGraph)
 		return std::unexpected(compileRefused(compiledGraph.error()));
 
@@ -595,7 +595,6 @@ std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 	out.provenance = std::move(provenance);
 	out.residency = residency;
 	out.applied = featureCompile.applied;
-	out.externalConsumers = featureCompile.externalConsumers;
 	out.highlightPlan = std::move(featureCompile.highlightPlan);
 	out.offGraphWork = std::move(offGraphWork);
 	out.deferredMode = graphHasDeferredLight(out.graph.passes);

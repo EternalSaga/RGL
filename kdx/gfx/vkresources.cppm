@@ -349,30 +349,6 @@ export class Resources {
 	[[nodiscard]] std::expected<uint32_t, Error> ensurePointEvssmSampleSlot();
 
 	/**
-	 * FSR 输出图的采样堆槽号（Phase 14 批 14.5 第二批）。
-	 *
-	 * 与 `ensureEvssmSampleSlot` 同族：**只发号不写描述符**——内容 = `FsrUpscaler` 的私有
-	 * 输出图，由它构造时以真 view 覆写同槽（渲染网格变化重建后重写同槽）。
-	 *
-	 * 与 EVSSM 那条的**关键差别 = 不写 fallback 描述符**：EVSSM 的 binding 15 在 SPV 里是
-	 * **静态**声明的（任何配置组合下都必须有效），而本槽是**启动期烘进 tonemap 管线条目**
-	 * 的色输入槽号——装配层只在全部前置都已核实（门开 + velocity 进图 + shader16 + 三个
-	 * 输入附件都在图里）时才烘它，所以「槽已烘进条目却无人写描述符」这个形态被装配层
-	 * 挡死，不需要 fallback 兜底（`FsrUpscaler` 因此改在 Renderer 构造期建，不留窗口）。
-	 *
-	 * 幂等。@return 槽号；Error = 槽段耗尽
-	 */
-	[[nodiscard]] std::expected<uint32_t, Error> ensureFsrSampleSlot() {
-		if (fsrSampleSlot != kNoFsrSampleSlot)
-			return fsrSampleSlot;
-		auto slot = allocSlotPersistent(Knodax::SlotSegment::Runtime, "fsr.output");
-		if (!slot)
-			return std::unexpected(std::move(slot).error());
-		fsrSampleSlot = *slot;
-		return fsrSampleSlot;
-	}
-
-	/**
 	 * RTGI 探针网格的 9 枚 3D 纹理采样槽（light.frag binding 36..44）。
 	 *
 	 * 槽号必须**先于管线条目烘焙**存在（light 条目在 assembleBackEnd 建，晚于烘焙），
@@ -978,7 +954,7 @@ export class Resources {
 	static constexpr uint32_t kNoDepthSampleSlot = 0xFFFFFFFFu;
 	/** EVSSM 矩图采样槽"未领取"哨兵（批 11.6d-2，同 kNoDepthSampleSlot 惯例）。 */
 	static constexpr uint32_t kNoEvssmSampleSlot = 0xFFFFFFFFu;
-	static constexpr uint32_t kNoFsrSampleSlot = 0xFFFFFFFFu;
+
 
 	/**
 	 * 把当前深度图写进 depthSampleSlot 槽（SAMPLED_IMAGE / eDepth aspect）。
@@ -1077,7 +1053,6 @@ export class Resources {
 	 *  evssmSampleSlot 刻意分开：两条矩链各自构造，共用一槽 = 一方的图覆写另一方）。
 	 *  定义在分区 vk_resources:point_evssm。 */
 	uint32_t pointEvssmSampleSlot = kNoEvssmSampleSlot;
-	uint32_t fsrSampleSlot = kNoFsrSampleSlot;  ///< 批 14.5：FSR 输出采样槽（ensureFsrSampleSlot 发号）
 	/** EVSSM 矩图槽 fallback 1×1 RGBA16F 零图（批 11.6d-2，发号时创建，同
 	 * izbMaskFallback 思路：variant 静态活性 vs EvssmShadow 条件构造的缺口兜底）。 */
 	std::optional<Knodax::VmaImage> evssmFallback;
@@ -1251,6 +1226,15 @@ export class Resources {
 	/** 场景账：每段一份「尚未归还」的槽集合（freeSlot 即时移除；endSceneScope 批量归还）。 */
 	std::array<std::set<uint32_t>, kSlotSegmentCount> sceneOwnedSlots{};
 };
+
+/**
+ * 把 resource heap + sampler heap 绑定到命令缓冲（坑 9：与 classic descriptor set 互斥）。
+ * 单源自由函数——Renderer 每帧固定段与黑盒节点体（FSR vendor 的 `vkCmdBindDescriptorSets`
+ * 会把 CB 切回 classic 模式并作废 heap 绑定）共用这一份，不复制第二份。
+ * @param cmd       目标命令缓冲
+ * @param resources 资源层（descriptor heap / sampler heap 与保留区口径）
+ */
+export void bindDescriptorHeaps(vk::raii::CommandBuffer& cmd, const Knodax::Resources& resources);
 
 /**
  * 退出收口的**表面探针回退汇总行**（ShutdownLedger reporter，登记点

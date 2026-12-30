@@ -1205,60 +1205,38 @@ TEST_CASE("S3d EVSSM 不再被幽灵能力 evssmShadow 挡住（空能力集也 
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// 组 12：S4a / S4b-1 / 下一批收口第 2 刀 —— 图外工作申报归位（特性-owned 两项）
+// 组 12：S4a / S4b-1 / 下一批收口第 2 刀 / 阶段 1 —— 图外工作申报归位（特性-owned 一项）
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("S4b-1 offGraphWorkDecls：恰好两项、名字唯一、与目录实现一一对应") {
+TEST_CASE("S4b-1 offGraphWorkDecls：恰好一项（rtgi_tlas_refit）、名字唯一、与目录实现一一对应") {
 	const auto catalog = builtinFeatureCatalog();
 	const auto works = offGraphWorkDecls(catalog);
-	REQUIRE(works.size() == 2);
-	// 目录序（不是旧 Renderer 表序）：aa.fsr → rtgi.dynamic_tlas。
-	// 门位按名字求值，顺序只决定门位数组位序，覆盖对账两半边同源 ⇒ 行为逐条不变。
-	const auto has = [&](std::string_view name) {
-		return std::ranges::find_if(works, [&](const RgOffGraphWorkDecl& work) {
-			return work.name == name;
-		}) != works.end();
-	};
-	CHECK_FALSE(has(kWorkIzbMask));  // 下一批收口第 2 刀：IZB 纳图，不再是图外工作项
-	CHECK(has(kWorkFsrUpscale));
-	CHECK(has(kWorkTlasRefit));  // S4b-1：从 Renderer 硬编码搬进目录
-	for (size_t i = 0; i < works.size(); ++i)
-		for (size_t j = 0; j < i; ++j)
-			CHECK(works[i].name != works[j].name);
+	REQUIRE(works.size() == 1);
+	CHECK(works[0].name == kWorkTlasRefit);  // S4b-1：从 Renderer 硬编码搬进目录
 	for (const auto& impl : catalog.implementations) {
-		if (impl.id == "aa.fsr" || impl.id == "rtgi.dynamic_tlas")
+		if (impl.id == "rtgi.dynamic_tlas")
 			CHECK(impl.offGraphWork.size() == 1);
 		else
-			CHECK(impl.offGraphWork.empty());  // 含 shadow.izb：已改 graphPass
+			CHECK(impl.offGraphWork.empty());  // 含 aa.fsr（阶段 1 纳图）/ shadow.izb
 	}
-	// S4b-3b 起 meshlet_cull 已纳图（图首 compute pass），下一批收口第 1/2 刀又把 evssm 矩链
-	// 与 IZB 收进图——引擎-owned 归零，三项都不进图外申报目录，也不在 Renderer 的合并表里
-	// （kOffGraphWorkCount 2）。
+	// S4b-3b 起 meshlet_cull 已纳图，下一批收口第 1/2 刀把 evssm 矩链与 IZB 收进图，阶段 1
+	// 把 FSR 纳图——均不在图外申报目录，也不在 Renderer 的合并表里（kOffGraphWorkCount 1）。
 	const auto noneOf = [&](std::string_view name) {
 		return std::ranges::find_if(works, [&](const RgOffGraphWorkDecl& work) {
 			return work.name == name;
 		}) == works.end();
 	};
+	CHECK(noneOf("fsr_upscale"));
 	CHECK(noneOf(kWorkMeshletCull));
 	CHECK(noneOf(kWorkEvssmMoments));
 	CHECK(noneOf(kWorkIzbMask));
 }
 
-TEST_CASE("S4a 锚点逐字段等于旧表：drawLight + tonemap，mayBeAbsent") {
+TEST_CASE("S4a 阶段 1：生产申报表不再含任何 beforePass 项") {
 	const auto catalog = builtinFeatureCatalog();
 	const auto works = offGraphWorkDecls(catalog);
-	REQUIRE(works.size() == 2);
-	for (const auto& work : works) {
-		if (work.name == kWorkTlasRefit)
-			continue;  // S4b-1：帧首段锚点，另有用例（不依赖 beforePass 字段）
-		CHECK(work.anchor.kind == RgOffGraphAnchor::Kind::beforePass);
-		CHECK(work.anchor.passKind == RgPassKind::drawLight);
-		CHECK(work.anchor.mayBeAbsent);
-		if (work.name == kWorkFsrUpscale)
-			CHECK(work.anchor.passState == "tonemap");
-		else
-			CHECK(work.anchor.passState == "light");
-	}
+	REQUIRE(works.size() == 1);
+	CHECK(works[0].anchor.kind == RgOffGraphAnchor::Kind::framePrologue);
 }
 
 TEST_CASE("S4b-1 dynamic_tlas：一条帧首段申报，不依赖 beforePass 字段") {
@@ -1271,7 +1249,7 @@ TEST_CASE("S4b-1 dynamic_tlas：一条帧首段申报，不依赖 beforePass 字
 	// framePrologue 恒可解析：不标 mayBeAbsent，也不消费 passKind / passState（不是 beforePass）。
 	CHECK_FALSE(impl->offGraphWork[0].anchor.mayBeAbsent);
 	const auto works = offGraphWorkDecls(catalog);
-	REQUIRE(works.size() == 2);
+	REQUIRE(works.size() == 1);
 	const auto it = std::ranges::find_if(works, [&](const RgOffGraphWorkDecl& work) {
 		return work.name == kWorkTlasRefit;
 	});

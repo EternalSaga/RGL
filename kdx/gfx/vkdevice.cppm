@@ -46,8 +46,10 @@ static void enableRtgiBindlessFeatures(Knodax::FeatureChain& featuresChain,
  * 版本从 `enumerateDeviceExtensionProperties` 的表里过滤掉了（同一机制另见
  * docs/phase14_plan.md §1.12 第 6 条：FSR 自己的排列探测正是因此恒选最低配）。
  *
- * 语义是 **optional**：缺位的机器只是跑不了 FSR，不该连应用都起不来（消费侧 =
- * `Renderer::fsrPreFrame` 探测后降级，同 samplerAnisotropy → 不开 AF 的模式）。
+ * 语义是**设备事实**（不是配置开关）：缺位的机器跑不了 FSR。阶段 1 起上采样节点已纳图
+ * （`upscale` pass + `FsrPassBody`），消费侧 = `graphCapabilityOf` 把
+ * `runtime.aaWantsFsr() && shader16Supported()` 写进 `RgCapabilityKey::fsrUpscaler`，缺位时
+ * resolver 在特性层结构化拒绝，不会静默少一条 pass 或构造无法执行的节点体。
  */
 bool probeShader16Supported(const vk::raii::PhysicalDevice& device) {
 	const auto probed = device.getFeatures2<vk::PhysicalDeviceFeatures2,

@@ -75,6 +75,15 @@ public:
 	 */
 	virtual void setFrameSlot(uint32_t) {}
 	/**
+	 * 帧首准备（旧 `Renderer::fsrPreFrame` 的通用化）：Renderer 在帧首段（pass 循环之前、
+	 * 首次显存统计之前）对全部已登记节点体各调一次。节点体可在此做 resize 重建等帧首
+	 * 工作（例：`FsrPassBody` 在渲染或上屏 extent 变化时 waitIdle 后重建 vendor context）。
+	 * 默认空实现——旧节点体零改动。
+	 * @param renderExtent    本帧渲染网格
+	 * @param swapchainExtent 本帧上屏 extent
+	 */
+	virtual void preFrame(vk::Extent2D, vk::Extent2D) {}
+	/**
 	 * 本节点体是否自己拥有 dispatch（S4b-3a）：默认 false，旧节点体一行不动。
 	 * 🔴 bodyOwned 节点体**必须** override 返回 true——图把组数交回节点体时，它同时接手
 	 * `vkCmdDispatch` 与自己的 buffer/AS barrier；忘了 override = 图与节点体契约不一致，
@@ -161,6 +170,15 @@ public:
 			if (e.name == name)
 				return e.body.get();
 		return nullptr;
+	}
+	/**
+	 * 帧首准备：对全部已登记节点体调一次 `preFrame`（顺序 = 注册序；默认空实现无副作用）。
+	 * @param renderExtent    本帧渲染网格
+	 * @param swapchainExtent 本帧上屏 extent
+	 */
+	void preFrame(vk::Extent2D renderExtent, vk::Extent2D swapchainExtent) {
+		for (auto& entry : entries)
+			entry.body->preFrame(renderExtent, swapchainExtent);
 	}
 	/**
 	 * 名字是否已登记（构造期「图里有 pass 但无条目」核对的判据）。

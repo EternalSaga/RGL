@@ -43,6 +43,7 @@ import restir_window;   // 债-215：RestirHistoryLive（运动自适应窗的�
                         // 与 denoiseLive 同型：装配期 emplace 一次进 ctx，帧循环写位移、
                         // 节点体只读；静止档取本函数的 rtgiRestirHistory 入参，运动档派生
 import :scene_fsr;      // FSR 装配接线（computeFsrUsable / wireFsrAssembly / resolveFsrTemporal）
+import :scene_cull;     // GPU 剔除候选表 + GpuCull 分配 + 静态 DGC 门快照（assembleCull）
 import :ao;             // AO 单生产者槽接线（addAoChannelEntry / registerGtaoTraceBody）
 import :ssgi;           // SSGI trace 节点体登记（registerSsgiTraceBody）
 import shader_registry;
@@ -257,8 +258,8 @@ void wireSsgiChain(ShaderRegistry& pipelines, RenderTargetCache& rtCache, uint32
  *        taa_out/taa_hist 与 taa 条目变体在 resident 模式无条件常驻（运行期可切换）
  * @param velocityDecorated 批 14.4：速度场已装饰落图。S4.5 起 velocity RT/条目无条件常驻；
  *        本参数只保留给调用点语义（当前函数体不消费）
- * @param fsrEnabled      批 14.5：FSR upscaler 门（装配层已把
- *                        「velocity 真的进了图」并进本参数，见 main_impl）
+ * @param fsrUsable       阶段 1：上采样节点生效（图事实 = 终图里有 `upscale` pass）；true =
+ *                        先 ensure `upscale_out` 并作为 tonemap 色输入，false = 走图内链头
  * @param ssrDecorated    批 15.1 前半：SSR pass 已装饰落图（批 15.3B 起 = trace + apply
  *                        两个 pass）。true = **基础图**的色链终点按 SSR 参与；S4.5 起
  *                        ssr_trace/ssr_applied 与 ssr 条目无条件常驻，tonemap/taa 另有
@@ -335,8 +336,8 @@ HdrChainSlots assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	// 批 14.5 第二批：色输入优先级 **FSR > TAA > scene_hdr**。FSR 在图里时它读
 	// taa_out/scene_hdr、写自己那张私有图，这里把它的输出采样槽**烘进 tonemap 条目**——
 	// 零拷贝（不新建图附件、不动图词表），先例 = EvssmShadow 的 momentsSampleSlot。
-	// ⚠ 判据由调用方算好传进来（`fsrUsable`），本函数**不再自行判断**：槽号一旦烘进管线条目
-	//   就必须有人写描述符，两处判据漂移 = 读到未初始化描述符（`Renderer::initFsr` 是另一处）。
+	// ⚠ 图事实判据由调用方算好传进来（`fsrUsable`），本函数**不再自行判断**：槽号一旦烘进管线
+	//   条目就必须有人写描述符，两处判据漂移 = 读到未初始化描述符（`registerFsrBody` 是另一处）。
 	// 批 14.5 第三批：ao_apply 在图里时**图**已把 tonemap 的色输入换成 ao_applied
 	//（`planAoApply` 的 `redirectInput` 干的；旧 `decorateAoApplyPass` 已随长程计划 §7 T7b2b2 退场），
 	// 所以烘进条目的堆槽必须跟着换——否则「图说采 A、描述符
@@ -378,8 +379,11 @@ HdrChainSlots assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	// 随后覆盖成新的链头。
 	const std::optional<BloomPassInputs> bloomInputs = wireBloomChain(rtCache, pipelines,
 		samplers, graphColorSlot, aoSlot, swapchain.getRenderExtent(), bloomDecorated);
-	const uint32_t colorSlot = fsrUsable
-		? orThrow(resources.ensureFsrSampleSlot(), "FSR 输出采样槽领取失败") : graphColorSlot;
+	// 上采样节点（阶段 1）：`upscale_out` 的 sampled 槽先于 tonemap 条目领取（规格 = 共享工厂
+	// `upscaleOutAttachmentDesc`，extent = 上屏 extent）；未生效（无 upscale pass）= 读链头。
+	const std::optional<uint32_t> upscaleOutSlot
+		= ensureUpscaleOutSlot(rtCache, swapchain.getExtent(), fsrUsable);
+	const uint32_t colorSlot = upscaleOutSlot ? *upscaleOutSlot : graphColorSlot;
 	// 基础 tonemap = 旧路径（FSR 或实际末级色链）；变体条目各自绑固定色链终点。
 	[[maybe_unused]] auto tonemapIdx = pipelines.addTonemapEntry(colorSlot, aoSlot,
 		samplers.ensureShared());
@@ -442,46 +446,6 @@ HdrChainSlots assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 }
 
 /**
- * C3：GPU culling 候选表（candidate = 不透明 primitive）。
- *
- * ## 为什么从 `assembleBackEnd` 拆出来（判据 = 职责，不是行数）
- *
- * 那一段是「**从 registry 抽数据**」：输入 = registry 的三个组件 + 资产表，输出 = 一张表，
- * 没有装配时序、没有设备调用、失败形态是「抽错/漏抽」。`assembleBackEnd` 是「**按依赖序装配
- * 对象**」：它的每一行都在维护一条时序契约（谁必须先构造、谁的槽号必须先存在），失败形态是
- * 悬空指针与构造期 throw。两类行混在一个函数里，改装配序的人会误动数据判据，反之亦然。
- * 拆完 `assembleBackEnd` 的代码行也从贴线（103 > 100，source_checks 点名过）回到有余量。
- *
- * 🔴 **守卫与迭代序与 render_list 的 CPU 路径完全一致**（同 view、同守卫）——GPU 输出固定槽
- * 非紧凑，重放序与 CPU opaque 段序逐位一致（截图 BIT-IDENTICAL 的前提）。透明段不入候选
- * （CPU 排序路径不受 GPU culling 影响）。这三条是**判据**，搬家时一条都不能变。
- */
-std::vector<CullEntry> buildCullCandidates(const AssetTable& assets, entt::registry& registry) {
-	std::vector<CullEntry> cullEntries;
-	registry.view<MeshRef, MaterialRef, CullSphere>().each(
-		[&](const MeshRef& meshRef, const MaterialRef& matRef, const CullSphere& cull) {
-			const auto& asset = assets.get(meshRef.asset);
-			if (asset.pipelineIndex == kInvalidPipelineIndex)
-				return;
-			if (asset.groupCount == 0)
-				return;
-			const auto& mat = assets.getMaterial(matRef.material);
-			if (mat.isTransparent())
-				return;
-			// 🔴 **指定初始化**不是风格选择（债-118 实测教训）：位置聚合初始化与字段名**无关**——
-			// CullEntry 现在是反射生成物，改 cull_tables.slang 的字段名会编译失败，但**同类型字段换序**
-			// （objectSlot/pipelineIndex/groupCount… 全是 uint32_t）在位置初始化下照样编得过、值静默串位。
-			// C++20 要求指定初始化按声明序书写 ⟹ 换序也编不过。两个洞一起堵，本处才是"改布局要编译期
-			// 知道"的承重墙（同款理由逐字见 gpu_cull_impl.cppm 的 FanoutPush 注释）。
-			cullEntries.push_back(CullEntry{.centerX = cull.center.x, .centerY = cull.center.y, .centerZ = cull.center.z,
-				.radius = cull.radius, .objectSlot = meshRef.objectSlot, .pipelineIndex = asset.pipelineIndex,
-				.groupCount = asset.groupCount, .totalTriangles = asset.triangleCount, .vertexOffset = asset.vertexOffset,
-				.baseColor = mat.baseColor, .roughnessMetallic = roughnessMetallic(mat)});  // 字段序单源 = asset_table::roughnessMetallic
-		});
-	return cullEntries;
-}
-
-/**
  * DGC 三条路的产物（`assembleDgcPaths` 的返回）。至多一个非空——互斥判据见那个函数。
  */
 struct DgcPaths {
@@ -499,7 +463,7 @@ struct DgcPaths {
  * 读回重放），判据全部关于**设备能力 + 候选表是否非空 + 构造有没有抛**，失效形态是
  * 「选错路」与「构造失败却没回落重放」。`assembleBackEnd` 回答的是「按什么依赖序装配对象」，
  * 失效形态是悬空引用与构造期 throw。两类行混在一起，改装配序的人会误动选路判据，反之亦然
- * （同 `buildCullCandidates` 那次拆分的判据，逐字见它的头注释）。
+ * （同 `main:scene_cull` 那次拆分的判据，逐字见它的头注释）。
  *
  * 🔴 **互斥判据在本函数内**：`dgc` 非空 ⟹ 不再构造 `dgcStatic`（两条 execute 路同时在场 =
  * 下游不知道听谁）。搬移时这条判据一个字都没改，只是从三元表达式变成了 `if`（见下面那条注释）。
@@ -507,7 +471,7 @@ struct DgcPaths {
  * @param device             设备（能力位 `getDgcSupport()` 从这里现取，不在调用方算第二份）
  * @param pipelines          管线表（DGC 的 execution set 容量 = 2×条目数）
  * @param cull               已构造的 GpuCull（候选表 = 序列 pipelineIndex 的唯一来源）
- * @param dgcStaticEnabled   静态路的门（调用方算：能力 ∧ 诊断门 ∧ 候选表非空）
+ * @param dgcStaticEnabled   静态路的门（`assembleCull` 快照带出：能力 ∧ 诊断门 ∧ 候选非空）
  * @param dgcStaticEntryCount 候选表**之外**的条目数快照（sky/light 等杂项条目此刻还没加入，
  *                             DgcStaticCommands 必须与 GpuCull 用同一个 N，见构造注释）
  * @return 一对至多一个非空的指针（都空 = 读回重放路）
@@ -804,21 +768,11 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// tonemap/taa/ao_apply 的整图后乘臂恒跳过。本标志仍记「时域之前有没有施加点」，
 	// 吃它的地方不再需要替 light 记「有没有乘过」。
 	registry.ctx().get<SceneEnv>().aoAppliedPreTemporal = taaDecorated || aoApplyDecorated;
-	// C3：GPU culling 候选表（本体见 `buildCullCandidates`——拆出去的判据是职责：那一段是
-	// 「从 registry 抽数据」，本函数是「按依赖序装配对象」，两者失效形态不同轴）。
-	const std::vector<CullEntry> cullEntries = buildCullCandidates(assets, registry);
-	// 静态 shader DGC 路选路（spike，git:docs/archive/radv_static_dgc_spike.md）：IES 路缺席
-	// （非 graphicsIndirect）但全集含 MESH 且 diagnostics.dgcStatic 开 → per-entry 流
-	// 随 GpuCull 分配（fanout kernel 输出）。N = 此刻管线表条目数——sky/light 条目在
-	// 其后加入、非 candidate，DgcStaticCommands 必须用同一数保证流布局一致。
-	const auto& dgcSup = device.getDgcSupport();
-	const uint32_t dgcStaticEntryCount = static_cast<uint32_t>(pipelines.entriesView().size());
-	const bool dgcStaticEnabled = !dgcSup.graphicsIndirect && dgcSup.staticGraphicsIndirect
-		&& diagnostics().dgcStatic && !cullEntries.empty();
-	// GpuCull 堆分配（Renderer 持其指针，聚合返回时局部析构会悬空——见 RenderBackEnd
-	// 注释）；先构造（sky/light 条目等杂项条目其后加入，见上 N 快照契约）
-	auto cull = std::make_unique<GpuCull>(device, resources, sceneData, cullEntries,
-		dgcStaticEnabled ? dgcStaticEntryCount : 0u);
+	// C3 + 静态 DGC：候选表 → GpuCull 分配 + 门/条目数快照（本体与判据见 `main:scene_cull`；
+	// 条目数在此刻现取——sky/light 等杂项条目在其后加入，DgcStaticCommands 流布局契约要求
+	// 与 GpuCull 构造用同一个 N）。
+	CullAssembly cullAssembly = assembleCull(device, resources, sceneData, assets, registry,
+		static_cast<uint32_t>(pipelines.entriesView().size()));
 
 	// 天空盒管线条目（addSkyEntry + SceneEnv 回填）已随 forward 绘制机制删除
 	// （2026-10-18 图变体收敛刀②.2，git:docs/archive/图变体收敛_plan.md §6.2：deferred 的天穹对应物
@@ -862,9 +816,10 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// Phase 7b：DGC 命令生成（NVIDIA 路 / RADV 静态路 / CPU 读回重放）的选路与构造，
 	// 含那条启动期选路日志。拆出去的判据 = 失效形态不同轴（选错路 vs 装配时序错），
 	// 逐字见 `assembleDgcPaths` 的头注释。`dgcStaticEnabled` 与 `dgcStaticEntryCount`
-	// 留在调用方算：前者要读候选表（本函数上面刚造完 cull），后者是**此刻**的管线表条目数
-	// ——sky/light 等杂项条目在其后加入，那个 N 必须是加之前的快照（契约见 GpuCull 构造）。
-	DgcPaths paths = assembleDgcPaths(device, pipelines, *cull, dgcStaticEnabled, dgcStaticEntryCount);
+	// 是 `assembleCull` 带出的快照（后者 = 此刻管线表条目数，sky/light 等杂项条目在其后加入，
+	// 那个 N 必须是加之前的快照——契约见 GpuCull 构造）。
+	DgcPaths paths = assembleDgcPaths(device, pipelines, *cullAssembly.cull,
+		cullAssembly.dgcStaticEnabled, cullAssembly.dgcStaticEntryCount);
 	std::unique_ptr<DgcCommands> dgc = std::move(paths.dgc);
 	std::unique_ptr<DgcStaticCommands> dgcStatic = std::move(paths.dgcStatic);
 	// Renderer 以 prvalue **直接初始化**进聚合并 move-init 的 RenderBackEnd 槽位——
@@ -874,7 +829,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// （2026-09-15 勘误）。raw 指针在 unique_ptr 移走前捕获（聚合元素按声明序求值：
 	// cull/dgc/dgcStatic/sync/computeRegistry 先 move、Renderer 后构造，对象本体不换地址）。
 	// struct 内析构逆序 renderer→computeRegistry→sync→dgcStatic→dgc→cull 不变，与拆分前 main 局部变量序一致。
-	auto* cullRaw = cull.get();
+	auto* cullRaw = cullAssembly.cull.get();
 	auto* dgcRaw = dgc.get();
 	auto* dgcStaticRaw = dgcStatic.get();
 	// compute pass 档第一刀：compute 条注册表（本刀恒空 = 出厂图无 compute pass，核对循环
@@ -947,7 +902,10 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// 而注册是它的拒绝面前提；注册表进程级、幂等）。本函数只消费已注册的名字。
 	// 批 14.5 第七批：TAA 与 FSR 时域互斥（判据与理由见 `resolveFsrTemporal`）。
 	const bool temporal = resolveFsrTemporal(fsrUsable, fsrTemporal, taaDecorated);
-	return RenderBackEnd{std::move(cull), std::move(dgc), std::move(dgcStatic),
+	// 阶段 1：上采样节点体登记（判据 = 终图里有 `upscale` compute pass；门关不构造）。
+	registerFsrBody(*computeRegistryRaw, device, resources, rtCache, graphResult.graph,
+		swapchain.getRenderExtent(), swapchain.getExtent(), temporal);
+	return RenderBackEnd{std::move(cullAssembly.cull), std::move(dgc), std::move(dgcStatic),
 		std::move(sync), std::move(vfx.runtime), std::move(vfx.pool),
 		std::move(computeRegistry),
 		std::move(nodeBodies.graphicsRegistry), std::move(nodeBodies.izbService),

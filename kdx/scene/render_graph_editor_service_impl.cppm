@@ -282,9 +282,9 @@ bool RgGraphEditorService::trialEdit(const QueuedCommand& command,
 	// 旧侧不查：旧实现是当前 live 图，资源必然在场；查它只是让快照自证。
 	const RgResolutionReport trialReport = resolve(trialState, assemblyContext.catalog,
 		assemblyContext.capability, overrides);
-	// 🔴 运行期把「改到的槽」切到 unavailable 必须结构化拒绝（启动期降级语义不动）：外部档
-	// （aa.fsr）没有 plan 函数，compileFeatures 跳过它，assembleGraph 会静默少一条 pass 而
-	// 不报——前段消费 resolver 已经算好的 refusal，不改编译层、不抄第二份能力表。
+	// 🔴 运行期把「改到的槽」切到 unavailable 必须结构化拒绝（启动期降级语义不动）：没有
+	// plan 函数的实现（external 档 / 关档）会被 compileFeatures 跳过，assembleGraph 会静默
+	// 少一条 pass 而不报——前段消费 resolver 已经算好的 refusal，不改编译层、不抄第二份能力表。
 	if (const auto* unavailable = rgNewlyUnavailableSlot(assemblyContext.catalog, trialState,
 			committedState, trialReport)) {
 		result.refusal = unavailableRefusal(unavailable);

@@ -251,6 +251,7 @@ RgCompiledAttachment compiledAttachmentFromDesc(const RgAttachmentDesc& desc) {
 	out.format = desc.format;
 	out.extent = desc.extent;
 	out.extentScale = desc.extentScale;
+	out.extentBase = desc.extentBase;
 	out.aspect = aspectOf(desc.kind);
 	out.frameStartDiscard = frameStartDiscards(desc.kind);
 	out.history = desc.history;

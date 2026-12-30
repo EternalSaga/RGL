@@ -32,6 +32,7 @@ vendor = `third_party/fsr/vendor/`，来源 = FidelityFX-SDK tag **v1.1.4**（co
 | P11 | `include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_callbacks_glsl.h`（`rw_luma_history`） | VVL 每次 dispatch 一条：storage image 的 `OpTypeImage` Format 与 `VkImageView` 不符，判「**整个 image 读写值未定义**」 | 写侧声明 `layout(..., rgba8)`，host 侧却把资源建成 `FFX_SURFACE_FORMAT_R16G16B16A16_FLOAT`（`ffx_fsr3upscaler.cpp:592/595`）。**权威口径 = HLSL 回调的 `RWTexture2D<FfxFloat32x4>`**（DX 的 UAV 格式取自资源、限定符被忽略 ⟹ Windows 永远看不见这条）⟹ 改限定符对齐资源（`rgba16f`），**不是**反过来把资源降成 8-bit：存进去的是 4 槽 luma 历史，HDR 下 luma 可远大于 1，UNORM 会同时截顶并把精度压到 1/255 |
 | P12 | `src/backends/vk/ffx_vk.cpp`（`findMemoryTypeIndex`） | VVL 每帧数十条 `VUID-vkAllocateMemory-deviceCoherentMemory-02790` | 本后端从不启用 `deviceCoherentMemory` 特性，而 RADV 把某个 memory type 同时标成 `DEVICE_LOCAL\|DEVICE_COHERENT` ⟹ 「只要 device-local」那条匹配选中它 = 未启用特性就分配 coherent 内存。跳过该位（VMA 同做法）。<br>⚠ 这条在 `just fsr-smoke` 里原本是**白名单**条目；渲染器侧接 FSR（批 14.5）后它会按帧刷屏， 故就地修掉而不是继续白名单 | 
 | P13 | `src/backends/vk/ffx_vk.cpp`（clear job 的 `VkImageSubresourceRange`） | `vkCmdClearColorImage` 报 `VUID-VkImageSubresourceRange-layerCount-01721`（9 条/次） | `layerCount` 直接取 `resourceDescription.depth`，而 **TEXTURE2D 的 `depth` 是未填的 0** ⟹ 整条 clear 无效。`depth ? depth : 1`。同 P12：原本是 `just fsr-smoke` 白名单条目，渲染器侧会按帧刷屏，故修而不白名单 | 
+| P15 | `include/FidelityFX/host/ffx_rgl_oracle.h`（新 dev-only 头）· `src/components/fsr3upscaler/ffx_fsr3upscaler.cpp` · `src/backends/vk/ffx_vk.cpp`· `CMakeLists.txt` | 阶段 2 需要逐 pass oracle 观测面，但交付库不得带钩子 | 全部代码在 `#ifdef FFX_RGL_FSR_DUMP` 下编译：只给 `ffx_fsr3upscaler_vk_oracle`（`EXCLUDE_FROM_ALL`，dev-only `fsr_oracle` 夹具链接）定义该宏；交付 `ffx_fsr3upscaler_vk` 不定义 ⟹ 预处理后零代码/零符号（`nm` 可核） |
 | P14 | `src/components/fsr3upscaler/ffx_fsr3upscaler.cpp`（`lanczos2()`） | **没有任何机制出声**：FSR 时域档画面发糊（1:1 静止机位边缘能量只有不接 FSR 的 46%）。不崩、无 VVL、警告被降级 | `return abs(value) < FFX_EPSILON ? 1.f : <闭式>` 是**非限定调用**，而 libstdc++ 的 `<cmath>` 只把浮点 `abs` 重载放进 `std::`，全局作用域只有 `<stdlib.h>` 的 `::abs(int)` ⟹ **浮点参数被截断成整数**：`|v| < 1` 一律截成 0 ⟹ `0 < 1e-6` 成立 ⟹ **`lanczos2(v)` 在整个 `|v| < 1` 区间返回 1.0**。转折点精确落在 `|v| = 1`（整数截断的签名；`FFX_EPSILON = 1e-06f` 排除了"epsilon 本身很大"这个竞争假设）。<br>**后果链**：host 生成的 128×1 Lanczos LUT 退化成**阶跃**（实测 i=0…63 全存 `32767`，i=64 起才回到真核值）⟹ **Lanczos2 在 x=1 的零点没了** ⟹ VK 后端 `SampleLanczos2Weight` 采它做历史读取权重 ⟹ t=0 的核从 `[0 1 0]` 变成 **`[¼½¼]`**（σ=0.707 的 3×3 低通）⟹ 再被 accumulate 的 α≈2.3% EMA **放大 ~44 倍**。<br>**上游为什么在 Windows 上不出事**：MSVC 的 `<math.h>`/`<corecrt.h>` 在**全局命名空间**提供 inline 浮点 `abs` 重载 ⟹ `abs(float)` 正常。本机实测 **gcc 与 clang 在 libstdc++ 下都出错**；clang 会发 `-Wabsolute-value`，但本 target 按「vendor 警告不背账」加了 `-Wno-error`（`third_party/fsr/CMakeLists.txt:61`）⟹ **这条警告我们的构建一直在打印，只是没人读**。修法 = `fabsf`。同类面已扫：vendor host 代码里非限定 `abs(` 现 **0 命中** |
 
 **P1–P6 = 编译期（clang/libc++ 与 MSVC 的差异）；P7 = 链接期；P8–P10 = 运行期崩溃；
@@ -91,6 +92,39 @@ clang 本来就发 `-Wabsolute-value`，问题从来不是缺诊断，而是**�
 
 **沉淀地址**：`GUARD: -Werror=absolute-value on ffx_fsr3upscaler_vk`（+ `just build` 退出码透传）。
 同类面已扫：vendor host 代码里非限定 `abs(` 现 **0 命中**。
+
+### P15：阶段 2 逐 pass oracle 观测缝（dev-only，交付库零代码/零符号）
+
+**输入/影响面**（全部以 `// RGL-PATCH(P15)` 标注，全部在 `#ifdef FFX_RGL_FSR_DUMP` 内）：
+
+- **新头 `include/FidelityFX/host/ffx_rgl_oracle.h`**：事件类型（8 种：`PASS_BEGIN/END`、
+  `ACTION`、`BINDINGS`、`FRAME_CONSTANTS`、`RESOURCE`、`JOB_BEGIN/END`）+ sink 注册 +
+  资源句柄查询 `ffxRglOracleResourceImage`。宏未定义时整头内容被预处理掉。
+- **`ffx_fsr3upscaler.cpp`**：在 6 类 clear/discard/reset 动作（`first_execution_clear` /
+  `reset_clear` / `clear_reconstructed_depth` / `clear_spd_atomic` / `discard_aliasable` /
+  `clear_spd_mips`）、8 个 dispatch/pass 边界（`scheduleDispatch` 的 `PASS_BEGIN/END` +
+  标签/维度/srv-uav id）、每帧 ping-pong 绑定（`BINDINGS`）、每帧常量快照指针
+  （`FRAME_CONSTANTS`：`Fsr3UpscalerConstants` + SPD/RCAS 次级常量 + dispatch + frameIndex）
+  以及外部共享/输出资源句柄（4 枚 negative id `RESOURCE` 事件）各发一次事件。**只发事件**，
+  不含档位/比较/落盘逻辑（那些住 dev-only 夹具）。
+- **`ffx_vk.cpp`**：(a) `CreateResourceVK` 末尾发 `RESOURCE`（internalIndex/描述/id/名）；
+  (b) `ExecuteGpuJobsVK` 在每个 job 前后发 `JOB_BEGIN/JOB_END`（带 job 指针 + cmd buffer，
+  夹具据此在边界插入回读拷贝并原样恢复布局）；(c) dump 变体给**所有**内部图 usage 补
+  `TRANSFER_SRC_BIT`（只读 LUT/默认常量原本没有 UAV 位，回读需要它）；(d) 导出
+  `ffxRglOracleResourceImage`（返回 VkImage/格式/尺寸/mip/当前追踪布局）。
+- **`CMakeLists.txt`**：源表提取为 `FFX_FSR3UPSCALER_VK_SOURCES` 供两个 target 共用；新增
+  `ffx_fsr3upscaler_vk_oracle`（`STATIC EXCLUDE_FROM_ALL`，同一源码面 + `FFX_RGL_FSR_DUMP`）
+  与 `fsr_oracle`（`EXCLUDE_FROM_ALL`）；交付 `ffx_fsr3upscaler_vk` 配置逐项不变、不进 ALL 的
+  dev target 不参与 `just build` / `just gates`。
+- **未碰 `backends/vk/shaders/**` 与 `include/FidelityFX/gpu/**`** ⟹ 无需重跑
+  `just fsr-blobs`/`fsr-check`（blob 输入 SHA1 不变）。
+
+**如何删除（阶段 3 删 vendor 时一起做）**：删 `ffx_rgl_oracle.h`、
+两个 vendor `.cpp` 里所有 `#ifdef FFX_RGL_FSR_DUMP` 块（`grep -rn RGL-PATCH(P15) vendor/` 逐条清）、
+`CMakeLists.txt` 的 oracle 两个 target、`smoke/fsr_oracle.cpp` + `smoke/oracle_{policy,format,manifest}.h`、
+`tools/imgqa/oracle_diff*` + `cli_table_oracle.cpp` + `selftest_oracle.cpp`、
+`tools/fsr_oracle_check.py` 与 `just fsr-oracle`。交付 target 的编译面不因删除而改变
+（宏从未定义）。
 
 ## 已知上游问题（VVL 实测，非本仓引入）
 
