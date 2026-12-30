@@ -4,7 +4,7 @@ module;
 #include <sstream>                // 读整份夹具文本
 
 /**
- * test_vfx_runtime —— VFX 时间轴运行时（vfx_runtime，kdxscene，零设备）的判据。
+ * test_vfx_runtime —— VFX 时间轴运行时（vfx_runtime，kdxbase，零设备）的判据。
  *
  * ## 被测
  *

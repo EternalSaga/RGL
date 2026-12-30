@@ -35,8 +35,9 @@ constexpr uint32_t kInvalidEmitterSlot = 0xFFFFFFFFu;
 /** LUT 每 emitter 的键数（三通道 × 采样数；与 VfxLutKey 表的固定划分一致）。 */
 constexpr uint32_t kLutKeysPerEmitter = kVfxLutChannels * kVfxLutSamples;
 
-/** 软粒子衰减距离（米）。描述符 schema 目前没有这个字段：先给一个具名基准值，
- *  真正可调时走 VfxEmitterGpu.softDistance 的唯一写入点（本文件）。 */
+/** 软粒子衰减距离（米）的 CPU 基准值。GPU 契约 schema 已有 `softDistance` 字段
+ *  （`vfx_particles_schema.lua`），但 sidecar 键与 CPU 可调路径尚未接：本文件仍写这个
+ *  具名常量到 `VfxEmitterGpu.softDistance` 的唯一写入点，真正可调时改成从描述符取值。 */
 constexpr float kSoftDistanceMeters = 0.5f;
 
 /** 粒子池区间（半开 [begin, end)）。 */

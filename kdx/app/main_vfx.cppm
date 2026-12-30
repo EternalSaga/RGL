@@ -18,11 +18,10 @@ import compute_registry;
 import graphics_registry;
 import offgraph_sync;
 import pass_vocabulary;  // kVfxSimState / kVfxDrawState
-import frame_hooks;      // FrameHooks / PostRenderListHook（时间轴的帧槽）
+import frame_hooks;      // FrameHooks / PreRenderListHook（时间轴的帧槽）
 import frame_session;   // FrameSession::kFramesInFlight（池的 staging 环深）
 import frame_time;      // FrameTime（帧槽回调的 dt）
-import frame_draw_list;  // FrameDrawList（帧槽回调取渲染原点）
-import scene_context;    // VfxFlashLight(s) / advanceVfxFlashLights / addVfxFlashLight
+import scene_context;    // RenderOrigin（帧槽取渲染原点）/ VfxFlashLight(s) / advanceVfxFlashLights / addVfxFlashLight
 import game_events;       // 中性语义事件队列（marker/light_flash → vfx.*；无队列 = 仅 drain 清空）
 import kdxlogger;         // 探针启动日志（P1 QA 探针的唯一出声点）
 import vfx_runtime;
@@ -172,8 +171,9 @@ struct VfxAssembly {
  * （`main:graph` 只在 `runtime.vfx.enabled` 时挂 `vfx_plan.lua`）。门关 = 首行返回空装配
  * ⟹ 零 buffer、零槽、零 shader/pipeline、零命令、零文件访问（构造性，不是"建了不用"）。
  *
- * 池的 4 个 buffer 句柄在这里注册进图（图计划只存名字）；帧槽在绘制列表之后推进时间轴
- * （dt 与渲染原点都是本帧量）。
+ * 池的 4 个 buffer 句柄在这里注册进图（图计划只存名字）；帧槽在绘制列表**之前**推进时间
+ * 轴（`preRenderList`：RenderOrigin 已由 projection 产出，dt 与渲染原点都是本帧量；放在
+ * renderlist 之后会让本帧产生的 `light_flash` 漏出本帧灯表 = 点光晚一帧）。
  *
  * @param device           设备层
  * @param resources        资源层
@@ -209,14 +209,14 @@ VfxAssembly assembleVfx(DeviceContext& device, Resources& resources, entt::regis
 		*out.pool, sync), std::string{kVfxSimState});
 	graphicsRegistry.add(std::make_unique<VfxDrawBody>(device, resources, *out.runtime,
 		*out.pool), std::string{kVfxDrawState});
-	// 帧槽：绘制列表之后、drawFrame 之前推进展示时间。捕获 shared_ptr：registry 里的 lambda
-	// 可能活过后端。
+	// 帧槽：绘制列表之前（renderlist / fillLightData 之前）、taa 之后推进展示时间。
+	// 捕获 shared_ptr：registry 里的 lambda 可能活过后端。
 	auto& hooks = ensureFrameHooks(registry);
-	hooks.postRenderList = PostRenderListHook{.name = "vfx",
+	hooks.preRenderList = PreRenderListHook{.name = "vfx",
 		.fn = [runtime = out.runtime](entt::registry& rg, const FrameTime& ft) {
-			const auto& list = rg.ctx().get<FrameDrawList>();
+			const auto& origin = rg.ctx().get<RenderOrigin>();
 			runtime->update(VfxFrameUpdate{.dtSeconds = ft.dtSeconds,
-				.renderOrigin = list.renderOrigin});
+				.renderOrigin = origin.position.value});
 			// 单一事件取走方：marker/闪光 → 中性语义队列 + 活动闪光灯表（无队列也 drain 清空）。
 			const VfxEvents events = runtime->drainEvents();
 			publishVfxEvents(rg, *runtime, events);

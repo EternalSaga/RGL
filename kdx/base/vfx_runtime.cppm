@@ -1,7 +1,7 @@
 module;
 
 /**
- * vfx_runtime —— VFX 效果实例的 **CPU 时间轴最简版**（kdxscene，零设备、可单测）。
+ * vfx_runtime —— VFX 效果实例的 **CPU 时间轴最简版**（kdxbase，零设备、可单测）。
  *
  * ## 分工（GPU 优先原则 → docs/粒子特效_plan.md §4.2b）
  *

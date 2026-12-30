@@ -44,6 +44,9 @@ module;
  *   ⓔ `ensureFrameHooks` 的 `find` 早退删掉（改成无条件 `emplace`）→ 「第二次取不覆盖已填的槽」
  *      那条红（entt context 对同类型重复 emplace 会当场 assert，同样红，只是红法不同）
  *   ⓕ `hasPreCamera()` / `hasPostCamera()` 的返回**互换** → 两条 hasXxx 用例各红一条
+ *   Ⓖ `framePhaseOrder` 里把 `preRenderList` 的 push 挪到 `renderlist` **之后** → 「第三槽」的
+ *      逐位序列与 `preRenderList < renderlist` 不等式红；它守的是 P3-c 点光**同帧**可见性
+ *      （时间轴晚一步 ⟹ 本帧 light_flash 进不了本帧灯表）
  */
 export module test_frame_hooks;
 import kdxentt;
@@ -74,10 +77,10 @@ const char* phaseName(FramePhase phase) {
 		return "projection";
 	case FramePhase::taa:
 		return "taa";
+	case FramePhase::preRenderList:
+		return "preRenderList";
 	case FramePhase::renderlist:
 		return "renderlist";
-	case FramePhase::postRenderList:
-		return "postRenderList";
 	}
 	return "<未知相位>";
 }
@@ -259,22 +262,26 @@ TEST_CASE("phaseName 自证：九个相位标签各钉一次拼写（判据消�
 	CHECK(std::string_view(phaseName(FramePhase::bounds)) == "bounds");
 	CHECK(std::string_view(phaseName(FramePhase::projection)) == "projection");
 	CHECK(std::string_view(phaseName(FramePhase::taa)) == "taa");
+	CHECK(std::string_view(phaseName(FramePhase::preRenderList)) == "preRenderList");
 	CHECK(std::string_view(phaseName(FramePhase::renderlist)) == "renderlist");
-	CHECK(std::string_view(phaseName(FramePhase::postRenderList)) == "postRenderList");
 }
 
-TEST_CASE("framePhaseOrder 第三槽：postRenderList 只排在 renderlist 之后、缺省不出现") {
+TEST_CASE("framePhaseOrder 第三槽：preRenderList 只排在 taa 与 renderlist 之间、缺省不出现") {
 	// 缺省两参调用 = 旧行为（第三相不出现）⟹ 既有场景零变化。
-	CHECK_MESSAGE(countPhase(framePhaseOrder(true, true), FramePhase::postRenderList) == 0u,
-		"没填 postRenderList 槽却出现了该相位");
+	CHECK_MESSAGE(countPhase(framePhaseOrder(true, true), FramePhase::preRenderList) == 0u,
+		"没填 preRenderList 槽却出现了该相位");
 	const auto got = framePhaseOrder(true, true, true);
 	checkOrder("三槽", got, {
 		FramePhase::preCamera, FramePhase::camera, FramePhase::postCamera,
 		FramePhase::animation, FramePhase::bounds, FramePhase::projection,
-		FramePhase::taa, FramePhase::renderlist, FramePhase::postRenderList});
-	// 🔴 承重顺序：它必须在 renderlist 之后（VFX 时间轴要读本帧 FrameDrawList）。
-	CHECK_MESSAGE(indexOf(got, FramePhase::renderlist) < indexOf(got, FramePhase::postRenderList),
-		"postRenderList 没排在 renderlist 之后 —— 时间轴读不到本帧绘制列表");
+		FramePhase::taa, FramePhase::preRenderList, FramePhase::renderlist});
+	// 🔴 承重顺序：它必须在 renderlist 之前（VFX 时间轴本帧产生的 light_flash 要同帧进
+	//    灯表 → fillLightData）；排在 renderlist 之后 = 点光晚一帧（P3-c 验收就在这里）。
+	CHECK_MESSAGE(indexOf(got, FramePhase::preRenderList) < indexOf(got, FramePhase::renderlist),
+		"preRenderList 没排在 renderlist 之前 —— 本帧 light_flash 进不了本帧灯表（点光晚一帧）");
+	// 另一半：RenderOrigin 由 projection 产出，preRenderList 不许跑到它前面（会读到上一帧原点）。
+	CHECK_MESSAGE(indexOf(got, FramePhase::projection) < indexOf(got, FramePhase::preRenderList),
+		"preRenderList 跑到了 projection 之前 —— 时间轴读的是上一帧渲染原点");
 }
 
 }  // namespace Knodax

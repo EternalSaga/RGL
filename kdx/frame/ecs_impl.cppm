@@ -689,8 +689,10 @@ std::optional<Error> drawFrameChecked(Knodax::Renderer& renderer, entt::registry
  *   → projection（Camera+SceneBounds+WindowExtent→ViewProjection，**并生产 RenderOrigin**：
  *   相对坐标批 5 第 1 刀起原点是本 system 内部算的（粒度 ← 级联球半径 ← near/far，三者
  *   唯一同在处），批 4 第二刀那份「view 减原点」现在吃的是它自己刚写的值）
- *   → taa（抖动注入 + 帧间簿记，批 12.6）→ renderlist（→FrameDrawList，实例矩阵
- *   批 3 起、灯数据 eyePos/position 批 4 第二刀起、阴影盒心回减批 5 第 1 刀起吃原点）
+ *   → taa（抖动注入 + 帧间簿记，批 12.6）→ preRenderList?（组合根填的「绘制列表前」槽：
+ *   VFX 时间轴推进，RenderOrigin 已由 projection 产出、drawFrame 未开始）→ renderlist
+ *   （→FrameDrawList，实例矩阵批 3 起、灯数据 eyePos/position 批 4 第二刀起、阴影盒心回减
+ *   批 5 第 1 刀起吃原点）
  * 🔴 批 4 第一刀新增、批 5 第 1 刀改写的次序约束：**projection 必须排在 taa 与 renderlist
  *   之前** —— 那两者读的都是 projection **本帧**写的原点（taa 还要拿它跟自己记的上一帧原点
  *   算跨帧差）。原来这条由「origin 排在 taa 之前」保证，而 origin 又必须排在 camera 之后；
@@ -717,10 +719,10 @@ std::vector<FrameSystem> buildFrameSystems(entt::registry& rg, Knodax::Resources
 	// 槽可用性判据用 FrameHooks 自己的成员（不在这里另写一份"has_value 就算有"）
 	const bool hasPreCamera = hooks != nullptr && hooks->hasPreCamera();
 	const bool hasPostCamera = hooks != nullptr && hooks->hasPostCamera();
-	const bool hasPostRenderList = hooks != nullptr && hooks->hasPostRenderList();
+	const bool hasPreRenderList = hooks != nullptr && hooks->hasPreRenderList();
 	std::vector<FrameSystem> systems;
 	systems.reserve(9u);
-	for (const auto phase : framePhaseOrder(hasPreCamera, hasPostCamera, hasPostRenderList)) {
+	for (const auto phase : framePhaseOrder(hasPreCamera, hasPostCamera, hasPreRenderList)) {
 		switch (phase) {
 		case FramePhase::preCamera:
 			// 每次调用现读槽（不快照）：组合根在帧循环期间换掉 fn，下一帧即生效。
@@ -765,6 +767,16 @@ std::vector<FrameSystem> buildFrameSystems(entt::registry& rg, Knodax::Resources
 				taaSystem(rg, ft);
 			}});
 			break;
+		case FramePhase::preRenderList:
+			// 第三枚帧槽消费者（VFX 时间轴）：必须在 renderlist/fillLightData 之前更新——
+			// 本帧产生的 light_flash 要同帧进灯表，否则点光晚一帧（RenderOrigin 由 projection
+			// 产出，VfxRuntime 不依赖 FrameDrawList）；引用现读槽，不快照。
+			systems.push_back({hooks->preRenderList->name,
+				[hooks](entt::registry& rg, const Knodax::FrameTime& ft) {
+					if (hooks->hasPreRenderList())
+						hooks->preRenderList->fn(rg, ft);
+				}});
+			break;
 		case FramePhase::renderlist:
 			systems.push_back({"renderlist", [&](entt::registry& rg, const Knodax::FrameTime&) {
 				const auto& extent = rg.ctx().get<RenderExtent>();
@@ -773,15 +785,6 @@ std::vector<FrameSystem> buildFrameSystems(entt::registry& rg, Knodax::Resources
 				// 采集期与录制期同值，执行器 prepareMdiShadowRows 有机器核对，失配 = 抛）
 				renderer.currentFrameSlot(), {extent.width, extent.height});
 			}});
-			break;
-		case FramePhase::postRenderList:
-			// 第二枚帧槽消费者（VFX 时间轴）：本帧 FrameDrawList 已产出（渲染原点/相机都在
-			// 里面）且 drawFrame 还没开始；引用现读槽，不快照。
-			systems.push_back({hooks->postRenderList->name,
-				[hooks](entt::registry& rg, const Knodax::FrameTime& ft) {
-					if (hooks->hasPostRenderList())
-						hooks->postRenderList->fn(rg, ft);
-				}});
 			break;
 		}
 	}
@@ -818,7 +821,7 @@ void recordFramePerf(entt::registry& rg) {
 }  // namespace
 
 /** 实现流水（语义/契约见接口声明）：按 `framePhaseOrder` 构建显式 system 列表
- * （preCamera?→camera→postCamera?→animation→bounds→projection→taa→renderlist）→
+ * （preCamera?→camera→postCamera?→animation→bounds→projection→taa→preRenderList?→renderlist）→
  * 主循环：eventSystem → AppExit 判定 → advanceFrame（墙钟单点采样 + dt 限幅 + 帧号推进）
  * → resizeSystem（失败 = waitForIdle 后退出循环返回 Error）→ system 链 →
  * texel 金丝雀（帧 N 一次性，drawFrame 前）→ drawFrame（失败 = 记录 lastError 退出循环）

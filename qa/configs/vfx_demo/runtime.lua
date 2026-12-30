@@ -13,7 +13,8 @@
 -- ## 帧号 ↔ 效果时间（deterministic 60 Hz，一帧一固定步）
 --
 -- `--start-frame N`（绝对帧号，1 起）截的是 frameId = N−1 那一帧；VFX 帧槽在每帧
--- postRenderList 推进一次、从第 0 帧起每帧 dt = 1/60 s ⟹ 截帧时效果时间 = N/60 s。
+-- preRenderList（renderlist 之前，点光同帧）推进一次、从第 0 帧起每帧 dt = 1/60 s ⟹ 截帧时
+-- 效果时间 = N/60 s。
 -- 于是 fireball 的 `hit` @0.60 s = `--start-frame 36`，ice_spike 的 `hit` @0.50 s = 30。
 --
 -- ## 其余键

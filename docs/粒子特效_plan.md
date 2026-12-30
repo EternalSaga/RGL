@@ -1,8 +1,11 @@
 # 粒子特效 / 魔法演出（VFX）计划
 
 > 状态：P0–P2 已完成并在 B50 上验收（2026-12-23）；P3-a～P3-d 代码与无设备单测已完成
-> （2026-12-26，`just test` 全绿；真机 vfx_demo 点光观感/8060S 复测待跑，见 §10 末）；
-> 8060S 未复测。验收读数与遗留项见 §10。
+> （2026-12-26）；2026-12-30 在 B50（gentoo-9950x）完成 P3-c `light_flash` 真机 A/B 验收并修复
+> 帧序（VFX 时间轴帧槽挪到 `preRenderList`，点光同帧可见）：`just test`
+> 2598 cases / 427051 assertions（两轮一致）；`just regress-vfx` 火球 f36 `a06da595c398`、冰锥
+> f21 `0e6778158b72`（各 2/2 逐位稳定、errors=0）。**未完成**：8060S 复测（strixhalo-gentoo 本次
+> 不可达，未测）；编辑器 wx 真机交互演示（P3-d 只验了协议/纯值控制器单测）。验收读数与遗留项见 §10。
 > 目标：为格子地图上的**回合制 / ATB** 法术提供 GPU 驱动的 **3D 程序化粒子**特效；
 > Blender 只做时间轴与发射器轨迹，参数走 Lua 配置，运行时不依赖 `.blend`。
 >
@@ -41,8 +44,8 @@
 
 | 层 | 职责 |
 |---|---|
-| `kdxbase` | VFX 描述类型、Lua 解析/校验、曲线求值、时间轴采样后的纯数学、生成指令枚举；零设备可单测 |
-| `kdxscene` | 效果实例表、锚点换算（caster/target/between）、生命周期/时间缩放/marker 事件、渲染图特性 catalog + plan/ops |
+| `kdxbase` | VFX 描述类型、Lua 解析/校验、曲线求值、时间轴运行时（`VfxRuntime`：效果实例表、锚点换算 caster/target/between、生命周期/时间缩放/marker/light_flash 事件）、时间轴采样后的纯数学、生成指令枚举；零设备可单测 |
+| `kdxscene` | 只留渲染图特性侧：图契约（`vfx_graph_contracts`）、catalog 登记（`render_graph_features_catalog*`）、Lua plan/ops 消费（`data/plans/vfx_plan.lua`） |
 | `kdxgfx` | 持久粒子存储缓冲池、资源/管线持有 |
 | `kdxframe` | compute 模拟与粒子绘制的录制、与图执行/ShaderRegistry/StateKit 接线 |
 | `kdxgame` | `play_script` 侧的 VFX 播放/查询绑定（经通用 FFI 宿主与外接上下文，不 import 渲染器） |
@@ -69,6 +72,10 @@ goldensun_assets/vfx/
 ```
 
 引擎侧从配置目录加载：`data/vfx/<id>.kdx.lua`（如 `qa/configs/<name>/data/vfx/fireball.kdx.lua`，来自 `vfx/export/` 安装）。玩法脚本/场景配置以 id 引用效果。
+
+> 现状注记（2026-12-30）：NAS 上当前文件名仍是 fireball.rgl.lua / ice_spike.rgl.lua，
+> 导出目录 export/ 下为 *.rgl.lua（2026-12-30 用户确认「资产还没改名，以后顺手改」）；本计划的 `.kdx.lua`
+> 是目标命名，仓内配置目录与接口口径不变，待 NAS 改名后同步。
 
 ### 3.2 Blender 工程约定（作者按此做）
 
@@ -428,7 +435,7 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
     （task+mesh+frag `RenderPipeline`，`GraphicsPassTargets` 的 `vfx_out` colorWrite，16 粒子/task 组，
     `drawMeshTasksEXT` 直派、4096 组上限拆分；预乘 `ONE/ONE_MINUS_SRC_ALPHA` + frag 对 add 输出 alpha=0）。
   - 装配 `kdx/app/main_vfx.cppm`：以图事实（有 `vfx_sim` pass）门控；门关零分配/零槽/零条目/零帧槽（附件数 61 基线：
-    出厂 smoke 门关与不设门逐位一致）。`postRenderList` 帧槽推进时间轴；OffGraphSync 新门 `vfx` + 4 条边
+    出厂 smoke 门关与不设门逐位一致）。`preRenderList` 帧槽（renderlist 之前，点光同帧；见 P3 收尾）推进时间轴；OffGraphSync 新门 `vfx` + 4 条边
     （`vfx_upload_to_sim` / `vfx_particles_prior_to_sim` / `vfx_spawn_to_simulate` / `vfx_particles_to_draw`），
     hazard/附件账本与测试同步。QA 触发（P1 临时探针）`KDX_VFX_PROBE=<id>`（门关不读 env；未知 id 响亮报错）。
   - QA 配置 `qa/configs/vfx_demo/`（`vfx.enabled=true`、deterministic 60Hz、固定机位、暗背景、真产物
@@ -444,7 +451,7 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
     `vfx_draw`(graphics) 全锚在 `swapchain_color_consumer()` 前并 redirect 其色输入；catalog `vfx`
     after `{aa.taa, aa.fsr, ssr, ao_apply, water}` / before `{bloom}`；`runtime.vfx.enabled` 门（默认 false，严格解析）；
     `kdx/scene/vfx_graph_contracts.cppm` + `kdx/base/vfx_pool_contract.cppm`（容量/字节单一来源）；
-    `tests/test_vfx_plan.cppm` 7 cases（内建图/自定义 Lua 图/拒绝面/次序/门映射/buffer 契约/water+vfx 多 provider）。
+    `tests/test_vfx_plan.cppm` 8 cases（内建图/自定义 Lua 图/拒绝面/次序/门映射/buffer 契约/water+vfx 多 provider/aa=taa·fsr 组合装配）。
   - 真机验证（B50）：TAA 下执行序 `taa → vfx_copy → vfx_sim → vfx_draw → tonemap → taa_commit`、描述符条目
     `tonemap_vfx`、TAA 无滞后混合（粒子能量比 0.999–1.001、无残影）；bloom 组合见粒子辉光（+16% 亮度）、
     `tonemap_bloom` 优先级正确；water/bloom+water 组合正常；FSR 空间/时域组合编译/出图/`--sync` 通过，
@@ -452,7 +459,9 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
     冰锥 f21 `aec11db6…`，各 2/2 同哈希）与 P1 基线逐位一致；既有 `just regress floor --start-frame 64`
     通过（读得 `673f122f…`，与 `configs/runtime.lua` 旧锚不同，未追因）。
   - 已知缺口/风险：**8060S 尚未复测**；FSR 时域无粒子 velocity 可能轻微累积（能量比 off +3.4%，纯空间 +0.13%）；
-    task 组级剔除未做全局预算剔除；透明排序未做；softDistance 仍是具名常量（schema 尚无该字段）；
+    task 组级剔除未做全局预算剔除；透明排序未做；`softDistance` 的 GPU 契约 schema 已有该字段
+    （`kdx/shaders/vfx_particles_schema.lua`），但 sidecar 键与 CPU 可调路径未接，CPU 仍写具名常量
+    `kSoftDistanceMeters`（`kdx/base/vfx_runtime_impl.cppm`）；
     `vfx_draw` 的 `vfx_out` 链路依赖 `wireVfxChain` 烘焙消费者描述符变体（不要再只 redirect 图边）。
 
 ### P3 落地记录（2026-12-26；代码与无设备单测已完成）
@@ -479,7 +488,7 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
   `vfx_skip(handle)`、`vfx_set_paused(bool)`、`vfx_set_time_scale(scale)`。锚点由脚本用现有
   `hero_position`/`cell_center` 计算后显式传入（表不跨界；玩法锚点选择留在 Lua）。
 - `tools/play_script_api.hpp` + `tools/lua/play_demo_api.lua` 已重生成（`just lua-stub`）。
-- 事件消费：`main_vfx` 的 postRenderList 帧槽是单一 `drainEvents` 取走方，把 marker / light_flash 转成中性
+- 事件消费：`main_vfx` 的 preRenderList 帧槽是单一 `drainEvents` 取走方，把 marker / light_flash 转成中性
   `GameEventQueue`（`vfx.release` / `vfx.hit` / `vfx.end` / `vfx.light_flash`，带位置）；无队列只清空不累积。
 - 判据 `tests/test_play_script.cppm`：真宿主跑临时 Lua 调 7 条 FFI（锚点换算 → skip 补发 hit 世界位置对账、
   坏 id 点名日志/坏句柄/坏 marker/非法倍速拒绝、cancel、暂停/倍速）；契约表更新为 30 条 extern。
@@ -509,12 +518,35 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
 - 判据 `tests/test_editor_protocol.cppm`（命令名/入队载荷/裸提交拒绝/队列满拒绝）+
   `tests/test_vfx_preview.cppm`（锚点闭式、越界/空 id/坏 id 点名、起/替换/停与 fireball hit 世界位置对账）。
 
-**P3 待收尾（真机/跨机，不进无设备 `just test`）**
+**P3 收尾（2026-12-30，B50 / gentoo-9950x 实测）**
 
-- 真机 `vfx_demo`：hit 帧点光对目标附近可见性对照（P3-c 验收）；编辑器真机演示选格触发 fireball 1.2 s /
-  ice_spike 1.0 s + 暂停/×2/跳过/取消/`hit` 同步结算；`KDX_VFX_PROBE` 暂留作 QA 内部口与 `regress-vfx` 锚。
-- 8060S（RDNA3.5 共享内存）复测与 `GpuProfiler` 读数落盘；TAA+bloom 观感锚复核；透明排序/半分辨率
-  按实测决定（P4）。收尾跑 `just gates` 六步取退出码。
+- **帧序修复（P3-c 点光同帧可见）**：原 `main_vfx` 的帧槽挂在 `renderListSystem` / `fillLightData`
+  之后推进 VfxRuntime ⟹ fireball `hit`@f36 的 `light_flash` 在 f36 renderlist 里读不到，只能从 f37
+  起进灯表。帧槽改挂 `preRenderList`（`taa` 之后、`renderlist` 之前；`RenderOrigin` 由 `projection`
+  产出，VfxRuntime 不依赖 FrameDrawList），避免点光晚一帧；`kdx/base/frame_hooks.cppm` /
+  `frame/ecs_impl.cppm` / `app/main_vfx.cppm` / `tests/test_frame_hooks.cppm` 同步改名并补顺序不等式
+  （`projection < preRenderList < renderlist`，变异红线 Ⓖ = 挪到 renderlist 之后 → 判据红）。
+- **B50 点光 A/B（命中帧）**：fireball 描述符 `intensity` 8.0→0.0 的另一份配置为 off 臂；f35 两臂
+  同哈希 `be720ed3d61e`（SAME），**f36 起 DIFF**（on `a06da595c398` vs off `74e87b0a82bb`，
+  diff_pixels=403291、bbox=(0,318)-(1280,720)、max_channel_diff=179；f36 两臂 403k 像素差，投影
+  闪光中心 (971,360)，r=60 内平均 RGB 增量 71.45、r=200 内 35.88），f37 仍 DIFF。`range=6.0` 的
+  点光把地面整体照亮属预期（左半屏 x<640 平均增量 9.87）。落盘（持久证据目录
+  `~/program/kdx-artifacts/2026-12-30_vfx_p3_wrapup/`）：A/B 汇总文本、六张截图（on/off × f35/36/37）
+  与单次运行日志。
+- **测试/回归读数**：`just test` 2598 cases / 427051 assertions（两轮一致，新增 1 条 `projection <
+  preRenderList` 断言）；`just regress-vfx`（B50）火球 f36 新锚 `a06da595c398`（有意 A/B：f36 多了
+  本帧闪光，非退化）、冰锥 f21 `0e6778158b72`，各 2/2 逐位稳定、errors=0；`just gates` 六步
+  （build / test / tools-check / checks --strict / rtgi-gate-on / velocity-check）全绿（退出码 0）。
+- **TAA+bloom 观感复核（B50）**：`qa/configs/vfx_demo` 临时副本置 `aa="taa"`、`bloom.enabled=true`
+  跑 fireball f36：smoke PASS（errors=0，attachments=30，纯白 0.000% / 纯黑 0.000%，p50=52.7 /
+  p95=134.9）；看图粒子命中爆发与点光照亮参考盒/地面正常，无黑屏/爆亮/穿帮。截图与日志同住持久证据目录。
+
+**P3 未完待办（真机/跨机，不进无设备 `just test`）**
+
+- 编辑器 wx 真机交互演示：选格触发 fireball 1.2 s / ice_spike 1.0 s + 暂停/×2/跳过/取消/`hit` 同步
+  结算（本次**未做**，仅协议与纯值控制器单测）；`KDX_VFX_PROBE` 暂留作 QA 内部口与 `regress-vfx` 锚。
+- 8060S（RDNA3.5 共享内存）复测与 `GpuProfiler` 读数落盘：本次**未测**（主机 `strixhalo-gentoo`
+  无法解析/不可达）；透明排序/半分辨率按实测决定（P4）。
 
 ## 11. 指针
 
