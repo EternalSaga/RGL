@@ -23,9 +23,12 @@ module;
 // ## 场景/输入同源
 //
 // 与 `third_party/fsr/smoke/fsr_oracle.cpp` 同源：`contract_probe` / `spatial_static` /
-// `spatial_moving` / `temporal_smoke` 的合成 color/depth/motion 字节（同 SHA）、320×180/640×360、
-// 固定 `frameTimeDelta = 16.6f`、jitter/reset 语义一致；temporal_smoke 跑 2 帧（frame0 reset、
-// frame1 非 reset/奇相位）dump 第 2 帧。每场景独立跑 run1/run2 并逐文件比较（两跑逐字节自检）。
+// `spatial_moving` / `temporal_smoke` / `temporal_multi` 的合成 color/depth/motion 字节（同 SHA）、
+// 320×180/640×360、固定 `frameTimeDelta = 16.6f`、jitter/reset 语义一致；temporal_smoke 跑 2 帧
+// （frame0 reset、frame1 非 reset/奇相位）dump 第 2 帧；temporal_multi 跑 7 帧（frame0 reset、
+// frame1..6 非 reset、同 jitter）dump 第 7 帧（frameIndex 6），让 prepare_reactivity 的
+// accumulation 跨帧累积 >0.9 并触发 luma_instability 内层分支。每场景独立跑 run1/run2 并
+// 逐文件比较（两跑逐字节自检）。
 //
 // ## 用法
 //
@@ -343,12 +346,15 @@ std::vector<ScenarioCfg> allScenarios()
 {
 	// 与 vendor `fsr_oracle.cpp::allScenarios()` 同源（帧数/dump 帧/reset 语义逐条同）：
 	// spatial_* 单帧（reset=frame==0）；temporal_smoke 2 帧（frame0 reset、frame1 非 reset，
-	// dump 第 2 帧 = frameIndex 1 / 奇相位 / previousFrame* 携带上帧）。
+	// dump 第 2 帧 = frameIndex 1 / 奇相位 / previousFrame* 携带上帧）；temporal_multi 7 帧
+	// （frame0 reset、frame1..6 非 reset，dump 第 7 帧 frameIndex 6；同 Temporal 输入/jitter，
+	// accumulation 跨帧累积 >0.9、luma_instability 内层分支/4 帧历史相似度实际执行）。
 	return {
 		{"contract_probe", false, OwnInputMode::ContractProbe, 0.0f, 0.0f, 1, 0},
 		{"spatial_static", false, OwnInputMode::Static, 0.25f, -0.25f, 1, 0},
 		{"spatial_moving", false, OwnInputMode::Moving, 0.25f, -0.25f, 1, 0},
 		{"temporal_smoke", true, OwnInputMode::Temporal, 0.25f, -0.25f, 2, 1},
+		{"temporal_multi", true, OwnInputMode::Temporal, 0.25f, -0.25f, 7, 6},
 	};
 }
 

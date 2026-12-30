@@ -5,11 +5,14 @@
 // `ffx_fsr3upscaler_vk` 无钩子代码/符号）；产出 = 同一份 raw（KDXRAW01 容器）+ manifest
 // （档位标签 / 资源/pass/动作/常量/设备与 permutation）。比较工具 = `imgqa fsr-oracle`。
 //
-// 四套场景（docs/FSR纳入自身_plan.md §4.2）：
+// 五套场景（docs/FSR纳入自身_plan.md §4.2/§4.3）：
 //   1) contract_probe  —— 契约探针常量输入（常量 MV/depth/jitter，逐位档）
 //   2) spatial_static  —— 纯空间固定场景（temporal=false、每帧 reset=true、静态机位）
 //   3) spatial_moving  —— 纯空间固定场景（同上，运动机位 = 确定性非零 MV 场）
 //   4) temporal_smoke  —— 时域档（2 帧，第二帧 dump；manifest 标 nonBitExact，仅 smoke/图像级）
+//   5) temporal_multi  —— 多帧时域档（7 帧，dump 第 7 帧 frameIndex=6；同 Temporal 输入与 jitter；
+//                        让 prepare_reactivity 的 accumulation 跨帧累积 >0.9（`luma_instability`
+//                        的 accumulation>0.9 内层分支/4 帧历史相似度实际执行）；nonBitExact 同上）
 //
 // 两跑逐位一致（纯空间档）由本夹具自己判：同一 device/scenario 下 run1/run2 全部落盘
 // 文件（含 manifest）逐字节比较；不一致 = 退出码 1。时域档只打印差异不判 FAIL。
@@ -558,6 +561,7 @@ std::vector<ScenarioCfg> allScenarios()
         {"spatial_static", false, 1, 0, InputMode::Static, 0.25f, -0.25f},
         {"spatial_moving", false, 1, 0, InputMode::Moving, 0.25f, -0.25f},
         {"temporal_smoke", true, 2, 1, InputMode::Temporal, 0.25f, -0.25f},
+        {"temporal_multi", true, 7, 6, InputMode::Temporal, 0.25f, -0.25f},
     };
 }
 

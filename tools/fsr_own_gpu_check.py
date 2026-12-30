@@ -6,7 +6,9 @@ SHA/反向锚断言；不重写对拍判据）：
   1. 跑 dev-only GPU 夹具 `fsr_own_oracle`：同一 GPU 上用自家 shader SPV + 自家
      `upscale_types/params/tables/actions` 按 8 pass 顺序/绑定（fp32 非 LUT）执行
      `contract_probe` / `spatial_static` / `spatial_moving` / `temporal_smoke`（两帧、dump
-     frame 1 = 非 reset 奇相位）四套场景（每场景 run1/run2）。
+     frame 1 = 非 reset 奇相位）/ `temporal_multi`（七帧、dump frame 6 = 非 reset 偶相位，
+     accumulation 跨帧累积 >0.9、luma_instability 内层 4 帧历史相似度分支实际执行）
+     五套场景（每场景 run1/run2）。
      夹具自身已做两跑逐文件比较；本脚本再独立复核 manifest SHA ↔ 落盘 raw、run1↔run2 逐字节。
   2. 对每个设备/场景，用 `imgqa fsr-oracle` 与 `build/fsr_oracle_fp32` 的同设备同场景参考表
      对拍：
@@ -17,9 +19,11 @@ SHA/反向锚断言；不重写对拍判据）：
          policy 标 A0，其余标 A1）= 逐位硬判据；
        · `accumulate_sharpen` / `rcas` 与 `final/shared.upscaling_output` 已实现内容 = A1
          逐位硬判据（全链 8 pass 真实数学，不应再有 SKIP 层）。
-       · `temporal_smoke`（ref nonBitExact=true，不改 imgqa 既有语义 = A1 差异仅 INFO）另做
-         **dev 严格逐字节诊断**：按附件名对齐比 raw 字节，已验证层必须逐字节相等（若还有
-         UNVERIFIED 占位则单列不计入），并落 strict JSON。
+       · `temporal_smoke` / `temporal_multi`（ref nonBitExact=true，不改 imgqa 既有语义 =
+         A1 差异仅 INFO）另做 **dev 严格逐字节诊断**：按附件名对齐比 raw 字节，已验证层必须
+         逐字节相等（若还有 UNVERIFIED 占位则单列不计入），并落 strict JSON；
+       · `temporal_multi` 参考读数反假绿：assert accumulation >0.9 像素存在、luma_instability
+         的 IntermediateFp16x1 非零、LumaHistory 四槽全非零（内层分支真被覆盖）。
   3. 反向锚（副本上做）：
        · A1 附件（prepare_inputs 与 luma_pyramid FarthestDepthMip1）改 1 字节 → FAIL [A1]；
        · A0 clear-state 改 1 字节 → FAIL [A0]；
@@ -30,7 +34,9 @@ SHA/反向锚断言；不重写对拍判据）：
        · shading_change / prepare_reactivity / luma_instability / accumulate_sharpen / rcas /
          final.upscaling_output 的 A1 内容层各改 1 字节 → FAIL [A1]；
        · temporal_smoke 严格诊断改 1 字节（shading_change / accumulate_sharpen）→ 严格诊断报
-         差异（且 imgqa 保持 nonBitExact INFO rc=0，证明未改既有语义）。
+         差异（且 imgqa 保持 nonBitExact INFO rc=0，证明未改既有语义）；
+       · temporal_multi 严格诊断改 1 字节（luma_instability IntermediateFp16x1 /
+         LumaHistory2、prepare_reactivity Accumulation2）→ 严格诊断报差异（imgqa 同样 INFO）。
 
 退出码 = 0 仅当全部设备/场景对拍 PASS、两跑逐字节一致、SHA 自洽、temporal 严格诊断已验
 证层逐字节相等且全部反向锚成立。
@@ -52,7 +58,9 @@ IMGQA = ROOT / "build" / "tools" / "imgqa" / "imgqa"
 OUT = ROOT / "build" / "fsr_oracle_own_gpu"
 REF = ROOT / "build" / "fsr_oracle_fp32"
 AUX = ROOT / "build" / "fsr_oracle_own_gpu_aux"
-SCENARIOS = ("contract_probe", "spatial_static", "spatial_moving", "temporal_smoke")
+SCENARIOS = ("contract_probe", "spatial_static", "spatial_moving", "temporal_smoke",
+             "temporal_multi")
+TEMPORAL_STRICT_SCENARIOS = ("temporal_smoke", "temporal_multi")
 
 
 def run(cmd: list[str], expect: int | None = None) -> tuple[int, str]:
@@ -204,6 +212,67 @@ def compare_temporal_strict(own_dir: Path, ref_dir: Path) -> dict:
     return {"matched": matched, "total": verified, "unverified": unverified, "diffs": diffs}
 
 
+def check_temporal_multi_coverage(ref_dir: Path) -> dict:
+    """temporal_multi 参考的**内层分支覆盖读数**（反假绿：只有 reference 真的走到
+    `accumulation > 0.9` 内层分支，逐位对拍才有意义）。
+
+    断言（不满足直接 FAIL）：
+      · manifest frameIndex=6、reset=false、resetAccumulation=false（非 reset 多帧）；
+      · `prepare_reactivity/DilatedReactiveMasks` alpha 通道（rgba8 unorm）存在 a/255 > 0.9
+        的像素（alpha >= 230），即 `luma_instability` 的 `accumulation > 0.9` 门真被跨过；
+      · `luma_instability/IntermediateFp16x1`（r16_sfloat）非零元素 > 0（权重/不稳定因子
+        分支产物非零 ⟹ `fLumaInstability=1` 与 4 槽历史门实际执行）；
+      · `luma_instability/LumaHistory2`（rgba16_sfloat）四槽各自非零元素均 > 0
+        （4 帧历史移位/存盘实际执行）。
+    返回读数 dict（供 summary/log 复核）。
+    """
+    m = json.loads((ref_dir / "manifest.json").read_text())
+    if int(m.get("frameIndex", -1)) != 6 or m.get("reset") is not False \
+            or m.get("resetAccumulation") is not False:
+        raise SystemExit(f"temporal_multi 参考不是 frameIndex=6 非 reset 帧：{ref_dir} "
+                         f"frameIndex={m.get('frameIndex')} reset={m.get('reset')} "
+                         f"resetAccumulation={m.get('resetAccumulation')}")
+    by_name = {a["name"]: a for a in m["attachments"]}
+
+    def payload(att: dict) -> bytes:
+        return (ref_dir / att["file"]).read_bytes()[64:]
+
+    masks = by_name.get("prepare_reactivity/FSR3UPSCALER_DilatedReactiveMasks")
+    fp16 = by_name.get("luma_instability/FSR3UPSCALER_IntermediateFp16x1")
+    hist = by_name.get("luma_instability/FSR3UPSCALER_LumaHistory2")
+    if masks is None or fp16 is None or hist is None:
+        raise SystemExit(f"temporal_multi 参考缺内层分支附件：{ref_dir}")
+    mb = payload(masks)
+    alpha = mb[3::4]
+    accum_gt90 = sum(1 for a in alpha if a >= 230)
+    fb = payload(fp16)
+    fp16_nonzero = sum(1 for i in range(0, len(fb), 2) if fb[i] or fb[i + 1])
+    hb = payload(hist)
+    hist_slots = []
+    for slot in range(4):
+        n = 0
+        for i in range(slot * 2, len(hb), 8):
+            if hb[i] or hb[i + 1]:
+                n += 1
+        hist_slots.append(n)
+    if accum_gt90 <= 0:
+        raise SystemExit(f"temporal_multi 参考没有 accumulation > 0.9 像素（内层分支未覆盖）："
+                         f"{ref_dir}")
+    if fp16_nonzero <= 0:
+        raise SystemExit(f"temporal_multi 参考 luma_instability/IntermediateFp16x1 全零"
+                         f"（内层分支产物未覆盖）：{ref_dir}")
+    if not all(n > 0 for n in hist_slots):
+        raise SystemExit(f"temporal_multi 参考 LumaHistory2 有槽全零 {hist_slots}"
+                         f"（4 帧历史未覆盖）：{ref_dir}")
+    return {
+        "accumulationGt0_9Pixels": accum_gt90,
+        "totalPixels": len(alpha),
+        "lumaInstabilityIntermediateNonzero": fp16_nonzero,
+        "lumaHistoryNonzeroPerSlot": hist_slots,
+        "lumaHistoryTotalElementsPerSlot": len(hb) // 8,
+    }
+
+
 def mutate_attachment(run_dir: Path, pick, mutate_files: bool = True) -> str:
     mp = run_dir / "manifest.json"
     m = json.loads(mp.read_text())
@@ -328,8 +397,18 @@ def main() -> int:
                 raise SystemExit(f"skippedCount={rep.get('skippedCount')} != 0：{json_path}")
             if "PASS [UNVERIFIED]" in out:
                 raise SystemExit("输出出现 PASS [UNVERIFIED]（UNVERIFIED 不得被算作 PASS）")
+            coverage_info = None
+            if scn == "temporal_multi":
+                # 反假绿：参考必须真的覆盖 accumulation>0.9 内层分支/非零历史（否则逐位对拍是空判）
+                coverage_info = check_temporal_multi_coverage(ref_run1)
+                print(f"  temporal_multi 内层分支覆盖读数：accumulation>0.9 像素="
+                      f"{coverage_info['accumulationGt0_9Pixels']}/{coverage_info['totalPixels']}"
+                      f" / luma_instability IntermediateFp16x1 非零="
+                      f"{coverage_info['lumaInstabilityIntermediateNonzero']}"
+                      f" / LumaHistory2 四槽非零={coverage_info['lumaHistoryNonzeroPerSlot']}"
+                      f"/{coverage_info['lumaHistoryTotalElementsPerSlot']}")
             strict_info = None
-            if scn == "temporal_smoke":
+            if scn in TEMPORAL_STRICT_SCENARIOS:
                 # 时域非硬门槛场景的 dev 严格逐字节诊断（不改 imgqa nonBitExact 语义）
                 strict = compare_temporal_strict(own_run1, ref_run1)
                 spath = AUX / f"{name.replace(' ', '_')}_{scn}_strict.json"
@@ -346,9 +425,9 @@ def main() -> int:
                               f"diffPixels={d['diffPixels']}/{d['totalPixels']} "
                               f"ratio={d['diffPixelRatio']:.6g}")
                     raise SystemExit(
-                        f"temporal_smoke 严格逐字节诊断发现 {len(strict['diffs'])} 枚附件差异"
+                        f"{scn} 严格逐字节诊断发现 {len(strict['diffs'])} 枚附件差异"
                         f"（详见 {spath}；imgqa nonBitExact 语义未改）")
-                print(f"  temporal_smoke 严格逐字节诊断：{strict['matched']}/{strict['total']} "
+                print(f"  {scn} 严格逐字节诊断：{strict['matched']}/{strict['total']} "
                       f"已验证层逐字节相等（UNVERIFIED 占位 {len(strict.get('unverified', []))} 枚"
                       f"不计入；dev 严格诊断；ref nonBitExact=true 未改 imgqa 语义）")
             summary.append({"device": name, "scenario": scn, "attachments": n_att,
@@ -365,6 +444,7 @@ def main() -> int:
                             "rcasA1Pass": len(rcas_rows),
                             "finalUpscalingOutputA1Pass": len(final_out_rows),
                             "temporalStrict": strict_info,
+                            "innerBranchCoverage": coverage_info,
                             "deterministic": True})
             checked += 1
             print(f"  {scn}: A1 prepare_inputs PASS=5 / luma A1={luma_a1} A0={luma_a0} / "
@@ -514,6 +594,34 @@ def main() -> int:
             raise SystemExit(f"temporal 反向锚（{label}）：imgqa nonBitExact INFO 语义被改变")
         anchors[f"temporal_strict_one_byte_{label}"] = True
         print(f"  反向锚 temporal_smoke 严格诊断改 1 字节（{label}: {name}）→ 严格诊断报差异、"
+              f"imgqa 保持 nonBitExact INFO rc=0 ✔")
+
+    # 11) temporal_multi 严格诊断反向锚（新场景：内层分支非零层 + accumulation 层改 1 字节必检出）
+    multi_src = own_root / "temporal_multi" / "run1"
+    multi_ref = ref_root_dev / "temporal_multi" / "run1"
+    for label, picker in (
+            ("luma_instability_intermediate",
+             lambda a: a["tier"] == "A1" and a["pass"] == "luma_instability"
+             and a["resource"] == "FSR3UPSCALER_IntermediateFp16x1"),
+            ("luma_instability_history",
+             lambda a: a["tier"] == "A1" and a["pass"] == "luma_instability"
+             and a["resource"] == "FSR3UPSCALER_LumaHistory2"),
+            ("prepare_reactivity_accumulation",
+             lambda a: a["tier"] == "A1" and a["pass"] == "prepare_reactivity"
+             and a["resource"] == "FSR3UPSCALER_Accumulation2")):
+        d = AUX / f"temporal_multi_strict_mut_{label}"
+        shutil.copytree(multi_src, d)
+        name = mutate_attachment(d, picker)
+        strict_mut = compare_temporal_strict(d, multi_ref)
+        if not strict_mut["diffs"] or name not in [x["name"] for x in strict_mut["diffs"]]:
+            raise SystemExit(f"temporal_multi 严格诊断反向锚（{label}）未检出 1 字节改动")
+        _, out = run([str(IMGQA), "fsr-oracle", "--ref", str(multi_ref),
+                      "--cand", str(d)], expect=0)
+        if "INFO [A1]" not in out or "nonBitExact" not in out:
+            print(out[-3000:])
+            raise SystemExit(f"temporal_multi 反向锚（{label}）：imgqa nonBitExact INFO 语义被改变")
+        anchors[f"temporal_multi_strict_one_byte_{label}"] = True
+        print(f"  反向锚 temporal_multi 严格诊断改 1 字节（{label}: {name}）→ 严格诊断报差异、"
               f"imgqa 保持 nonBitExact INFO rc=0 ✔")
 
     (AUX / "summary.json").write_text(json.dumps(

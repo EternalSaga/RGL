@@ -1,8 +1,8 @@
 # FSR 纳入自身与可替换上采样/TAA 节点计划
 
-> **状态：阶段 3 收尾中（2026-12-31；A–K 已入库：8 pass 全链 A1/A0 逐位 + 可微层 + 自家接管
-> 默认 `aa.fsr` + 契约探针迁自家口径；剩余 = fp32 vs 自家 fp16 部署对拍、luma_instability ≥4 帧
-> 内层分支、时域 B 档差异签收；vendor 树保留不删）**
+> **状态：阶段 3 收尾中（2026-12-31；A–M 已入库：8 pass 全链 A1/A0 逐位 + 可微层 + 自家接管
+> 默认 `aa.fsr` + 契约探针迁自家口径 + 7 帧多帧内层分支闭环；剩余 = fp32 vs 自家 fp16 部署对拍、
+> 时域 B 档差异签收、最终验收；vendor 树保留不删）**
 > 目标一句话：把现役 vendor FSR3.1.4 收成图内可替换的**上采样节点**（自家实现与黑盒实现共用契约），
 > 逐 pass 移植为自家 Slang，作为重启 **债-103**（FSR 内部启发式调参）的前置；并把时域解析（TAA）
 > 从"上采样实现内部细节"拆成独立可替换角色，用更好的时域实现替换效果一般的自研 TAA。
@@ -553,6 +553,18 @@
   known destroy / 0 unexpected）。三设备手跑 PASS（AMD/NVIDIA/Intel）。`gates` 六步全绿
   （2624 例/434980 断言两轮一致），`fsr-own-oracle-gpu`/`fsr-own-oracle`/`fsr-oracle`/
   `upscale-grad-check`/默认 headless（普通/temporal/sync）全部 rc=0。
+- **小步 M：7 帧 `temporal_multi` 场景（已完成，G 的 luma_instability 残留闭环）**：vendor
+  `fsr_oracle.cpp` 与自家 `fsr_own_oracle` 同源新增 `temporal_multi`（7 帧、dump frame6 偶相位、
+  非 reset、`InputMode::Temporal` 同字节输入、`nonBitExact=true`）；`just fsr-oracle-fp32` 采三
+  设备参考（旧 4 场景 manifest/raw 逐字节不变；`just fsr-oracle` 15 组 + 反向锚保持）。
+  覆盖读数：frame6 `DilatedReactiveMasks.alpha > 0.9` 像素 56567/57600（`temporal_smoke` 对照 0），
+  `luma_instability/IntermediateFp16x1` 非零 22668–22673 元素，`LumaHistory2` 四槽均非零
+  （`temporal_smoke` 全零）。`just fsr-own-oracle-gpu` 15 组（3 设备 × 5 场景）PASS；
+  `temporal_multi` 三设备严格逐字节 39/39 全匹配（含 luma_instability 非零层），反向锚 17/17。
+  变异验红（dev-only 临时重编，生产源/SPV 不变）：`accumulation > 0.9` 门改 `>2.0` →
+  `temporal_multi` 严格诊断 diffCount=5、`temporal_smoke` diffCount=0；相似度分支 `if(false)`
+  → diffCount=4、`temporal_smoke` diffCount=0，证明新参考对两处分支敏感且旧 2 帧参考确实覆盖
+  不到。`gates` 六步全绿（2624 例/434980 断言两轮一致），其余探针/grad/默认 headless 全 rc=0。
 
 ### 4.4 阶段 4：TAA 从 FSR 拆出（探索 + 裁决）
 

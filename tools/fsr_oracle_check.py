@@ -2,7 +2,8 @@
 """fsr-oracle 验收编排（阶段 2，docs/FSR纳入自身_plan.md §4.2）。
 
 只做三件事（stdlib-only；量具本体在 `fsr_oracle` 夹具与 `imgqa fsr-oracle`，本脚本不重写判据）：
-  1. 在本机**所有可用 Vulkan 设备**上跑 A1 档四套场景（夹具自己做两跑逐位比较），并逐设备/场景
+  1. 在本机**所有可用 Vulkan 设备**上跑 A1 档全部场景（五套：contract_probe / spatial_static /
+     spatial_moving / temporal_smoke / temporal_multi；夹具自己做两跑逐位比较），并逐设备/场景
      用 `imgqa fsr-oracle` 复核 run1↔run2 为 PASS；同时核对 manifest 的 sha256 与落盘字节一致，
      以及 manifest/devices 的 permutation 元数据与真实 shader 绑定一致（useLut ↔ LANCZOS_LUT）。
   2. 跑 A0 / B 两个 policy 变体（空间静态场景）：A0 两跑 PASS；B 缺预算 **必须 FAIL**。
