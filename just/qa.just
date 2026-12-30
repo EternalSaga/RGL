@@ -130,6 +130,15 @@ fsr-own-oracle-gpu:
     @cmake --build {{ BUILD }} --target fsr_own_oracle imgqa --parallel {{ NPROC }}
     @python tools/fsr_own_gpu_check.py
 
+# 阶段 3 小步 L：自家 fp16 部署排列（dev-only：同一 8 源 `-DKDX_UPSCALE_FP16` 编 8 枚 SPV 到
+# build/fsr_oracle_fp16_shaders/，不污染生产 generated_shaders/manifest；只 accumulate_sharpen
+# 的 history 重投影采样走 half，对齐 vendor `_16bit` 实际 half 点）+ 自家 fp32 vs 自家 fp16
+# 三设备/5 场景对拍（差异/ maxULP/SSIM/NaN/两跑确定性）+ 与 vendor fp16 非 LUT 对照读数。
+# 产物 build/fsr_oracle_own_gpu_fp16/ + build/fsr_oracle_own_fp16_aux/（不入库）；不进 gates。
+fsr-own-fp16-check:
+    @cmake --build {{ BUILD }} --target fsr_own_oracle imgqa --parallel {{ NPROC }}
+    @python3 tools/fsr_own_fp16_check.py
+
 # 阶段 3 小步 I（可微层 dev-only 验收，离线可跑、不进 gates）：8 pass 连续数学 `bwd_diff`
 # 反向入口编 SPIR-V（SLANG_FLAGS 从 shader_recipes.tsv #COMMON 单源读）+ CPU 解析梯度 vs
 # f64 参考中心差分对拍（tools/fsr_own_grad/）+ 坏梯度/函数篡改反锚。产物 build/fsr_own_grad/。

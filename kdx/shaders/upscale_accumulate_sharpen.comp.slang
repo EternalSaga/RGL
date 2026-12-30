@@ -215,6 +215,62 @@ float4 historySample(float2 uv, int2 textureSize)
     return colorXY;
 }
 
+#ifdef KDX_UPSCALE_FP16
+/// vendor `HistorySample16`（reproject.h + sample.h 的 Min16 路径 = `DeclareCustomTextureSampleMin16`
+/// + `FetchHistorySamples16` + `Lanczos2(FetchedBicubicSamplesMin16, FFX_MIN16_F2)`）。
+/// 与 fp32 `historySample` 的差异逐条来自 vendor Min16 宏，全部对齐：
+///   · `fPxFrac` 在 fp32 算 frac 后**窄化到 half2** 才进 half 重采样；
+///   · base 坐标上界夹到 `textureSize`（Min16 宏写 `iTextureSize.x`；fp32 宏是 `-1`）；
+///   · 4×4 历史样本读回后窄化 half4；half 权重/连加/除 + deringing min/max/clamp 全在 half；
+///   · 结果由 half4 提升回 float4（vendor `FfxFloat32x4(HistorySample16(...))`）。
+/// 该函数只服务 fp16 部署排列（`[Differentiable]` 的 fp32 训练路径不受影响）。
+float4 historySampleFp16(float2 uv, int2 textureSize)
+{
+    float2 pxSample = (uv * float2(textureSize)) - float2(0.5, 0.5);
+    const float2 pxFrac32 = frac(pxSample);
+    const float16_t2 pxFrac = float16_t2(upscaleToHalf(pxFrac32.x), upscaleToHalf(pxFrac32.y));
+    pxSample.x = max(0.0, min(float(textureSize.x), pxSample.x));
+    pxSample.y = max(0.0, min(float(textureSize.y), pxSample.y));
+    const int2 px = int2(floor(pxSample));
+
+    const float16_t4 c00 = upscaleToHalf4(loadHistory(clampCoord(px, int2(-1, -1), textureSize)));
+    const float16_t4 c10 = upscaleToHalf4(loadHistory(clampCoord(px, int2(0, -1), textureSize)));
+    const float16_t4 c20 = upscaleToHalf4(loadHistory(clampCoord(px, int2(1, -1), textureSize)));
+    const float16_t4 c30 = upscaleToHalf4(loadHistory(clampCoord(px, int2(2, -1), textureSize)));
+    const float16_t4 c01 = upscaleToHalf4(loadHistory(clampCoord(px, int2(-1, 0), textureSize)));
+    const float16_t4 c11 = upscaleToHalf4(loadHistory(clampCoord(px, int2(0, 0), textureSize)));
+    const float16_t4 c21 = upscaleToHalf4(loadHistory(clampCoord(px, int2(1, 0), textureSize)));
+    const float16_t4 c31 = upscaleToHalf4(loadHistory(clampCoord(px, int2(2, 0), textureSize)));
+    const float16_t4 c02 = upscaleToHalf4(loadHistory(clampCoord(px, int2(-1, 1), textureSize)));
+    const float16_t4 c12 = upscaleToHalf4(loadHistory(clampCoord(px, int2(0, 1), textureSize)));
+    const float16_t4 c22 = upscaleToHalf4(loadHistory(clampCoord(px, int2(1, 1), textureSize)));
+    const float16_t4 c32 = upscaleToHalf4(loadHistory(clampCoord(px, int2(2, 1), textureSize)));
+    const float16_t4 c03 = upscaleToHalf4(loadHistory(clampCoord(px, int2(-1, 2), textureSize)));
+    const float16_t4 c13 = upscaleToHalf4(loadHistory(clampCoord(px, int2(0, 2), textureSize)));
+    const float16_t4 c23 = upscaleToHalf4(loadHistory(clampCoord(px, int2(1, 2), textureSize)));
+    const float16_t4 c33 = upscaleToHalf4(loadHistory(clampCoord(px, int2(2, 2), textureSize)));
+
+    const float16_t4 colorX0 = upscaleLanczos2ResampleHalf(c00, c10, c20, c30, pxFrac.x);
+    const float16_t4 colorX1 = upscaleLanczos2ResampleHalf(c01, c11, c21, c31, pxFrac.x);
+    const float16_t4 colorX2 = upscaleLanczos2ResampleHalf(c02, c12, c22, c32, pxFrac.x);
+    const float16_t4 colorX3 = upscaleLanczos2ResampleHalf(c03, c13, c23, c33, pxFrac.x);
+    float16_t4 colorXY = upscaleLanczos2ResampleHalf(colorX0, colorX1, colorX2, colorX3, pxFrac.y);
+
+    // Deringing：4 个内点（c11/c21/c12/c22）逐分量 min/max 夹取（顺序同 vendor，half 域）。
+    const float16_t4 d0 = c11;
+    float16_t4 deringMin = d0;
+    float16_t4 deringMax = d0;
+    deringMin = min(deringMin, c21);
+    deringMax = max(deringMax, c21);
+    deringMin = min(deringMin, c12);
+    deringMax = max(deringMax, c12);
+    deringMin = min(deringMin, c22);
+    deringMax = max(deringMax, c22);
+    colorXY = clamp(colorXY, deringMin, deringMax);
+    return float4(float(colorXY.x), float(colorXY.y), float(colorXY.z), float(colorXY.w));
+}
+#endif
+
 /// vendor `ComputeUpsampledColorAndWeight`：3×3 输入采样（HDR 首样本 tonemap）→
 /// 近似 Lanczos 加权上采样 + 指数权重去振铃盒 → 归一化/deringing → 首样本盒中心分支。
 /// 可微落点：权重多项式/盒/deringing 连续（整数采样坐标、首样本分支与 `>` 折点保留前向）；
@@ -329,11 +385,24 @@ void computeUpsampledColorAndWeight(const AccumulatePassParams params,
 /// YCoCg，并带出上帧锁值。
 /// 可微落点：采样权重/乘曝光/YCoCg 连续（坐标夹取与 deringing clamp 折点保留前向）；
 /// 非可微点：历史纹理读视为常数，push 曝光/尺寸为常量参数。
+#ifdef KDX_UPSCALE_FP16
+void reprojectHistoryColor(AccumulatePassParams params, inout AccumulatePassData data)
+#else
 [Differentiable]
 void reprojectHistoryColor(AccumulatePassParams params, inout AccumulatePassData data)
+#endif
 {
+#ifdef KDX_UPSCALE_FP16
+    // vendor `ReprojectHistoryColor` 的 `FFX_HALF` 分支（reproject.h:66-69）用
+    // `HistorySample16(params.fReprojectedHrUv, UpscaleSize())`：尺寸参数是**当前**
+    // `UpscaleSize()`（fp32 分支用的是 `PreviousFrameUpscaleSize()`）。定尺寸场景两者
+    // 等值；保留与 vendor 半精度分支逐字一致的取参。
+    const float4 reprojectedHistory
+        = historySampleFp16(params.fReprojectedHrUv, push.upscaleSize);
+#else
     const float4 reprojectedHistory
         = historySample(params.fReprojectedHrUv, push.previousFrameUpscaleSize);
+#endif
     data.fHistoryColor = reprojectedHistory.rgb;
     data.fHistoryColor *= push.deltaPreExposure;
     data.fHistoryColor *= exposure();

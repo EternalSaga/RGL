@@ -95,6 +95,50 @@ float4 lanczos2Resample(float4 c0, float4 c1, float4 c2, float4 c3, float t)
     return (w0 * c0 + w1 * c1 + w2 * c2 + w3 * c3) / (w0 + w1 + w2 + w3);
 }
 
+#ifdef KDX_UPSCALE_FP16
+// ── fp16 部署排列的 half 重采样（阶段 3 小步 L；仅 `-DKDX_UPSCALE_FP16` 编译）──────
+//
+// 对账结论（vendor `_16bit` 运行期实际 half 点）：8 pass 里真正跑 half 的只有
+// accumulate_sharpen 的 `ReprojectHistoryColor` → `HistorySample16`（reproject.h:66-69
+// 在 `FFX_HALF && REPROJECT_SAMPLERS_USE_DATA_HALF` 下调用，其余 pass 的访问器忽略
+// is16bit 或按 `#if FFX_HALF` 无 half 运算）。所以 half 化点逐条对齐 vendor `sample.h`
+// 的 half 重载 `Lanczos2(FFX_MIN16_F)` / `Lanczos2(FFX_MIN16_F4…, FFX_MIN16_F)`：
+//   · light 权重的闭式仍在 fp32 里算（vendor 的 `Lanczos2NoClamp(FfxFloat32)` 接收
+//     half 实参时先提升回 fp32），结果再窄化回 half；
+//   · 四抽头乘加与权重和/除必须在 half 里逐次舍入（不是「初值转 half 再回 fp32 算」）。
+// fp32 训练路径（未定义宏时）编译期完全不变：上面所有 `[Differentiable]` 函数与表达式
+// 一个 token 都不动。
+float16_t upscaleToHalf(float value)
+{
+    return float16_t(value);
+}
+
+float16_t4 upscaleToHalf4(float4 value)
+{
+    return float16_t4(upscaleToHalf(value.x), upscaleToHalf(value.y),
+        upscaleToHalf(value.z), upscaleToHalf(value.w));
+}
+
+/// vendor `Lanczos2(FFX_MIN16_F x)`：先 half `min(abs(x), 2)`，闭式在 fp32 算后窄化 half。
+float16_t upscaleLanczos2Half(float16_t x)
+{
+    x = min(abs(x), upscaleToHalf(2.0));
+    return upscaleToHalf(upscaleLanczos2NoClamp(float(x)));
+}
+
+/// vendor `Lanczos2(FFX_MIN16_F4 c0..c3, FFX_MIN16_F t)`：四抽头 half 加权和（左结合
+/// 乘加顺序不变）除 half 权重和。
+float16_t4 upscaleLanczos2ResampleHalf(float16_t4 c0, float16_t4 c1, float16_t4 c2,
+    float16_t4 c3, float16_t t)
+{
+    const float16_t w0 = upscaleLanczos2Half(upscaleToHalf(-1.0) - t);
+    const float16_t w1 = upscaleLanczos2Half(upscaleToHalf(-0.0) - t);
+    const float16_t w2 = upscaleLanczos2Half(upscaleToHalf(1.0) - t);
+    const float16_t w3 = upscaleLanczos2Half(upscaleToHalf(2.0) - t);
+    return (w0 * c0 + w1 * c1 + w2 * c2 + w3 * c3) / (w0 + w1 + w2 + w3);
+}
+#endif
+
 /// vendor `LoadPreparedColor` 的连续部分：输入色 max(0) → 曝光 → YCoCg。
 /// 可微落点：`max(0)` 折点保留前向；乘曝光与线性 YCoCg 连续。
 [Differentiable]

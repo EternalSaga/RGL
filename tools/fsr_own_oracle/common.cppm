@@ -602,6 +602,9 @@ export struct OwnManifestParams {
 	OwnDeviceFacts device;
 	std::string scenario;
 	bool nonBitExact = false;
+	/// 阶段 3 小步 L：fp16 部署排列（`-DKDX_UPSCALE_FP16` 编出的 8 枚 SPV）manifest 元数据。
+	/// fp32 默认（false）保持原字符串逐字节不变。
+	bool fp16 = false;
 	uint32_t dumpFrame = 0;  ///< 被 dump 的帧号（同 vendor manifest `frame`）
 	bool firstExecution = false;  ///< dump 帧是否上下文首帧（动作过滤）
 	uint32_t renderW = 0, renderH = 0, upscaleW = 0, upscaleH = 0;
@@ -630,8 +633,15 @@ export bool ownWriteRunDir(const std::string& outDir, const OwnManifestParams& m
 	std::filesystem::create_directories(outDir, ec);
 	OwnWriter w;
 	w.add("{\n  \"schema\": \"fsr-oracle-v1\",\n");
-	w.add("  \"capsOverride\": \"own-fp32-nonlut\",\n");
-	w.add("  \"implementation\": \"fsr-own (fp32 analytic, non-LUT; dev-only GPU oracle fixture)\",\n");
+	if (m.fp16) {
+		w.add("  \"capsOverride\": \"own-fp16-nonlut\",\n");
+		w.add("  \"implementation\": \"fsr-own (fp16 deployment permutation: local half "
+			  "history sampling, non-LUT; dev-only GPU oracle fixture)\",\n");
+	} else {
+		w.add("  \"capsOverride\": \"own-fp32-nonlut\",\n");
+		w.add("  \"implementation\": \"fsr-own (fp32 analytic, non-LUT; dev-only GPU oracle "
+			  "fixture)\",\n");
+	}
 	w.add("  \"device\": {\"name\": "); w.add(ownJsonStr(m.device.name));
 	w.add(", \"vendorId\": "); w.add(std::to_string(m.device.vendorId));
 	w.add(", \"deviceId\": "); w.add(std::to_string(m.device.deviceId));
@@ -644,9 +654,10 @@ export bool ownWriteRunDir(const std::string& outDir, const OwnManifestParams& m
 	// waveLaneMin/Max=16/32 是该参考表的排列声明）。
 	w.add("  \"permutation\": {\"hdr\": true, \"lowResMotionVectors\": true, "
 		  "\"jitterCancellation\": false, \"depthInverted\": false, \"depthInfinite\": false, "
-		  "\"sharpen\": true, \"useLut\": false, \"fp16\": false, \"wave64\": false, "
-		  "\"canForceWave64\": false, \"rawContextFlags\": 257, \"maxShaderModel\": 0, "
-		  "\"waveLaneMin\": 16, \"waveLaneMax\": 32},\n");
+		  "\"sharpen\": true, \"useLut\": false, \"fp16\": ");
+	w.add(m.fp16 ? "true" : "false");
+	w.add(", \"wave64\": false, \"canForceWave64\": false, \"rawContextFlags\": 257, "
+		  "\"maxShaderModel\": 0, \"waveLaneMin\": 16, \"waveLaneMax\": 32},\n");
 	w.add("  \"scenario\": "); w.add(ownJsonStr(m.scenario));
 	w.add(",\n  \"policy\": \"own\",\n  \"tier\": \"MIXED\",\n");
 	w.add("  \"sectionTiers\": {\"resources\": \"A0\", \"actions\": \"A0\", \"passes\": \"A0\", "

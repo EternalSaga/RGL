@@ -1,8 +1,9 @@
 # FSR 纳入自身与可替换上采样/TAA 节点计划
 
-> **状态：阶段 3 收尾中（2026-12-31；A–M 已入库：8 pass 全链 A1/A0 逐位 + 可微层 + 自家接管
-> 默认 `aa.fsr` + 契约探针迁自家口径 + 7 帧多帧内层分支闭环；剩余 = fp32 vs 自家 fp16 部署对拍、
-> 时域 B 档差异签收、最终验收；vendor 树保留不删）**
+> **状态：阶段 3 实现完成、待签收（2026-12-31；A–M 已入库 + 小步 L fp16 部署排列对拍已测：
+> 8 pass 全链 A1/A0 逐位 + 可微层 + 自家默认 `aa.fsr` + 契约探针迁自家口径 + 7 帧多帧内层
+> 分支闭环 + 自家 fp32↔fp16 对拍；剩余 = 时域 B 档差异用户签收、fp16 生产接线/阶段 4/5 另立；
+> vendor 树保留不删）**
 > 目标一句话：把现役 vendor FSR3.1.4 收成图内可替换的**上采样节点**（自家实现与黑盒实现共用契约），
 > 逐 pass 移植为自家 Slang，作为重启 **债-103**（FSR 内部启发式调参）的前置；并把时域解析（TAA）
 > 从"上采样实现内部细节"拆成独立可替换角色，用更好的时域实现替换效果一般的自研 TAA。
@@ -259,7 +260,9 @@
   - Intel：16/32 → `useLut=false`；fp16 → `_16bit` 排列。
   共同点 = `hdr=true, lowResMotionVectors=true, jitterCancellation=false, depthInverted=false,
   depthInfinite=false, sharpen=true, rawContextFlags=257, maxShaderModel=0`。**注**：`FFX_HALF=1`
-  只把部分路径（取样缓存/插值、SPD 中间量等）降 fp16，主体 `FfxFloat32` 仍 fp32，RCAS 恒 fp32。
+  只把部分路径降 fp16，主体 `FfxFloat32` 仍 fp32，RCAS 恒 fp32。**小步 L 对账更正**：运行期
+  实际只有 `accumulate_sharpen` 的 `ReprojectHistoryColor/HistorySample16` 真用 half；SPD 的
+  half 分支在 GLSL 实例化里是空存根且访问器忽略 is16bit，`luma_instability` 同（详见小步 L）。
   阶段 3 须修 oracle caps 快照时机并重采元数据。
 - **验收读数**：`just fsr-oracle` rc=0（3 设备 × 4 场景共 12 组 run1↔run2 经 `imgqa fsr-oracle`
   全 PASS；反向锚成立：A1 改 1 字节 FAIL、A0 改 `clearValueBits` FAIL、B 缺预算 FAIL 并点名
@@ -565,6 +568,34 @@
   `temporal_multi` 严格诊断 diffCount=5、`temporal_smoke` diffCount=0；相似度分支 `if(false)`
   → diffCount=4、`temporal_smoke` diffCount=0，证明新参考对两处分支敏感且旧 2 帧参考确实覆盖
   不到。`gates` 六步全绿（2624 例/434980 断言两轮一致），其余探针/grad/默认 headless 全 rc=0。
+- **小步 L：自家 fp16 部署排列 + fp32↔fp16 对拍（已完成，dev-only 排列）**：
+  · **vendor `_16bit` 对账更正**：运行期实际只有 `accumulate_sharpen` 的
+    `ReprojectHistoryColor/HistorySample16` 走 half（half4 历史采样 + half Lanczos2/deringing）；
+    `luma_pyramid`/`shading_change_pyramid` 的 SPD half 分支在 GLSL 实例化里是空存根且访问器
+    忽略 is16bit，`luma_instability` 同、RCAS 恒 fp32；实测 vendor fp32 非 LUT vs 实际排列在
+    contract/spatial 53 附件逐字节同，仅时域 accumulate/rcas/final 3 枚不同。
+  · 自家映射：`upscale_math_accumulate.slang` + `upscale_accumulate_sharpen.comp.slang` 加
+    `#ifdef KDX_UPSCALE_FP16` 的 `HistorySample16` 等价 half 路径（权重闭式仍 fp32 算后窄化
+    half，四抽头乘加/除逐次 half 舍入；fp16 变体该函数去掉 `[Differentiable]`，fp32 训练/梯度
+    路径不变）；其余 7 枚 fp16 SPV 与 fp32 逐字节相同（SPIR-V 证据：
+    `accumulate_sharpen` 含 Float16/OpTypeFloat 16/249 half op）。
+  · 装配：dev-only 脚本 `just fsr-own-fp16-check`（`tools/fsr_own_fp16_check.py`）把 8 枚
+    `-DKDX_UPSCALE_FP16` SPV 编到 `build/fsr_oracle_fp16_shaders/`（不污染生产生成物/manifest），
+    oracle 夹具 `--precision fp16` 跑 3 设备 × 5 场景。**未接入生产 `kdx_shader` 配方/运行时
+    选择**（引擎默认仍 fp32；部署接线留后续明确项）。
+  · fp32↔fp16 对拍读数（711 附件）：frame0 的 3 场景 53 附件全逐字节相同；时域 2 场景各差
+    accumulate/rcas/final 3 枚（共 18/711）。final 输出：`temporal_smoke` maxAbs
+    0.00146–0.00171 / maxULP 9–10 / SSIM 0.99998869–0.99998909；`temporal_multi` maxAbs
+    0.00415–0.00513 / maxULP 23–24 / SSIM 0.99986718–0.99987075；nonFinite=0、半精度钳位 0、
+    无黑帧；三设备 × 5 场景 fp16 两跑逐字节一致。**建议部署替换预算**（未落阈值）：
+    SSIM ≥ 0.9998、maxAbs ≤ 0.005126953125、maxULP ≤ 24、nonFinite = 0。
+  · **附证**：自家 fp16 非 LUT 与 vendor 实际 fp16 非 LUT 参考对照，NVIDIA/Intel 5 场景
+    **0 差异逐字节一致**；AMD 仅时域 2 场景各 3 枚（LUT vs sin 闭式预期替换）。
+  · 验收：fp32 8 枚生产 SPV SHA 改前改后相同（零漂移）；`fsr-own-oracle-gpu` 15 组 + 严格
+    逐字节 + 反向锚 17/17、`fsr-own-oracle`/`fsr-oracle`/`upscale-grad-check`/`fsr-smoke`/
+    `fsr-smoke-vendor`/默认 headless 全 rc=0；`gates` 六步全绿（2624 例/434980 断言两轮一致）。
+    报告 `build/fsr_oracle_own_fp16_aux/report.md` / `summary.json` / `spirv_evidence.json`。
+  · 残留：fp16 部署排列未接生产构建/配置选择；若未来要做更激进的 SPD half，需另定排列与对拍。
 
 ### 4.4 阶段 4：TAA 从 FSR 拆出（探索 + 裁决）
 

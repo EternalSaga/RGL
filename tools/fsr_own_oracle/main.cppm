@@ -33,7 +33,7 @@ module;
 // ## 用法
 //
 //   fsr_own_oracle [--out DIR] [--device all|IDX|SUBSTR] [--scenario all|NAME]
-//                  [--render WxH] [--shader-dir DIR]
+//                  [--render WxH] [--shader-dir DIR] [--precision fp32|fp16]
 //
 // 产物：`<out>/<deviceDir>/<scenario>/run{1,2}/manifest.json` + `raw_*.bin`，
 // `<out>/devices.json`。不进 `just build`；`just fsr-own-oracle-gpu` 显式构建并运行。
@@ -975,7 +975,8 @@ void destroyFrameGpu(VkCtx& c, FrameGpu& fg)
 
 bool runScenarioOnce(VkCtx& c, const ScenarioCfg& scn, uint32_t renderW, uint32_t renderH,
 	uint32_t upscaleW, uint32_t upscaleH, const OwnDeviceFacts& devFacts,
-	const std::string& shaderDir, const std::string& outDir, const std::string& scenarioName)
+	const std::string& shaderDir, const std::string& outDir, const std::string& scenarioName,
+	bool fp16)
 {
 	const auto resources = upscaleResourceSpecs();
 	const UpscaleExtent maxRender{renderW, renderH};
@@ -1073,6 +1074,7 @@ bool runScenarioOnce(VkCtx& c, const ScenarioCfg& scn, uint32_t renderW, uint32_
 		mp.device = devFacts;
 		mp.scenario = scenarioName;
 		mp.nonBitExact = scn.nonBitExact;
+		mp.fp16 = fp16;
 		mp.dumpFrame = static_cast<uint32_t>(scn.dumpFrame);
 		mp.firstExecution = dumpFirstExecution;
 		mp.renderW = renderW;
@@ -1256,6 +1258,7 @@ struct ParsedArgs {
 	std::string devSel = "all";
 	std::string scnSel = "all";
 	std::string shaderDir = "build/kdx/generated_shaders";
+	bool fp16 = false;
 	uint32_t renderW = 320;
 	uint32_t renderH = 180;
 };
@@ -1274,6 +1277,12 @@ ParsedArgs parseArgs(int argc, char** argv)
 		else if (arg == "--device") a.devSel = next(i, arg);
 		else if (arg == "--scenario") a.scnSel = next(i, arg);
 		else if (arg == "--shader-dir") a.shaderDir = next(i, arg);
+		else if (arg == "--precision") {
+			const std::string v = next(i, arg);
+			if (v == "fp32") a.fp16 = false;
+			else if (v == "fp16") a.fp16 = true;
+			else throw std::runtime_error("--precision 只接受 fp32|fp16: " + v);
+		}
 		else if (arg == "--render") {
 			const std::string v = next(i, arg);
 			const auto x = v.find('x');
@@ -1283,7 +1292,8 @@ ParsedArgs parseArgs(int argc, char** argv)
 			a.renderH = parseU32(v.substr(x + 1).c_str());
 		} else if (arg == "--help" || arg == "-h") {
 			std::cerr << "fsr_own_oracle [--out DIR] [--device all|IDX|SUBSTR] "
-						 "[--scenario all|NAME] [--render WxH] [--shader-dir DIR]\n";
+						 "[--scenario all|NAME] [--render WxH] [--shader-dir DIR] "
+						 "[--precision fp32|fp16]\n";
 			throw std::runtime_error("__help__");
 		} else {
 			throw std::runtime_error("未知参数: " + arg);
@@ -1370,9 +1380,9 @@ int runMain(int argc, char** argv)
 			const auto& scn = scenarios[si];
 			const std::string scnRoot = deviceRoot + "/" + scn.name;
 			const bool ok1 = runScenarioOnce(c, scn, args.renderW, args.renderH, upscaleW,
-				upscaleH, devFacts, args.shaderDir, scnRoot + "/run1", scn.name);
+				upscaleH, devFacts, args.shaderDir, scnRoot + "/run1", scn.name, args.fp16);
 			const bool ok2 = runScenarioOnce(c, scn, args.renderW, args.renderH, upscaleW,
-				upscaleH, devFacts, args.shaderDir, scnRoot + "/run2", scn.name);
+				upscaleH, devFacts, args.shaderDir, scnRoot + "/run2", scn.name, args.fp16);
 			if (!ok1 || !ok2)
 				throw std::runtime_error("fsr_own_oracle: 写盘失败 " + scnRoot);
 			std::string diff;
@@ -1396,7 +1406,7 @@ int runMain(int argc, char** argv)
 		devicesJson += "  {\"device\": " + ownJsonStr(devFacts.name)
 			+ ", \"vendorId\": " + std::to_string(devFacts.vendorId)
 			+ ", \"deviceId\": " + std::to_string(devFacts.deviceId)
-			+ ", \"capsOverride\": \"own-fp32-nonlut\""
+			+ ", \"capsOverride\": \"" + (args.fp16 ? "own-fp16-nonlut" : "own-fp32-nonlut") + "\""
 			+ ", \"path\": " + ownJsonStr(deviceRoot)
 			+ ", \"validation\": " + (c.validation ? "true" : "false")
 			+ ", \"scenarios\": [" + scnRows + "]}";
