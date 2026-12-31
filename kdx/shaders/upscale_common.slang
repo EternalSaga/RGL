@@ -77,6 +77,9 @@
 //      `upscaleMinDividedByMax` 零分母分支、`upscaleLanczos2*` 的 `|x|=eps/2` 折点、
 //      自动曝光平滑的 `prevLogLuma < 1e4` 分支：保留前向控制流/原式，Slang 按所走
 //      分支求导（折点处次梯度按内置 `max/min` 定义，不另换光滑代理）。
+//  · 反向固定代理总表（8 pass 逐点：位置/前向保持/代理/参数必经）→
+//    `docs/FSR纳入自身_规范.md` §3.4。本文件的折点一律内置次梯度/所走分支，
+//    位技巧近似一律 `no_diff` stop-grad，纹理/存储量化一律 STE（前向量化、反向恒等）。
 
 /// 标量/向量公共常量（vendor ffx_fsr3upscaler_common.h 的 FSR3UPSCALER_FP16_*）。
 static const float kUpscalerFp16Min = 6.10e-05;

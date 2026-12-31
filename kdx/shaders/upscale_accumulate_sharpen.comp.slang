@@ -69,6 +69,12 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
 
+// ## 固定反向代理（docs/FSR纳入自身_规范.md §3.4）
+//   首样本/出屏/新样本/亮度门 = stop-grad；floor/整数坐标与历史夹具读 = 常数；
+//   min/max/clamp/saturate/length/normalize 折点 = 次梯度/所走分支；初始化量化门
+//   `round(acc*kAccumulationQuantizeScale)>1` = stop-grad；写入 internalUpscaledColor
+//   与 newLocks 的存储量化 = STE。
+
 import upscale_params;
 import upscale_common;
 import upscale_math_accumulate;
@@ -441,7 +447,8 @@ void initPassData(int2 pxHrPos, out AccumulatePassParams params, out AccumulateP
     params.fDisocclusion = saturate(dilatedReactiveMasks[kDisocclusionChannel]);
     params.fShadingChange = saturate(dilatedReactiveMasks[kScShadingChangeChannel]);
     params.fAccumulation = saturate(dilatedReactiveMasks[kAccumulationChannel]);
-    params.fAccumulation *= float(round(params.fAccumulation * 100.0) > 1.0);
+    // 固定梯度：量化门 no_diff 语义（门导数 0、开门时值导数保留）；表 → 规范 §3.4。
+    params.fAccumulation *= float(round(params.fAccumulation * kAccumulationQuantizeScale) > 1.0);
 
     data.clippingBox = UpscaleRectificationBox(
         float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0),

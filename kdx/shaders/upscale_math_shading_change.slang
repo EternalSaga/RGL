@@ -21,6 +21,8 @@
 //      门：离散/阈值，保留前向。
 //    - `upscaleShadingChangeSample` 的 `abs` 0 点折点保留前向。
 //    - `upscaleShadingChangeValue` 的 `if (sample > 0)` 门保留前向（选中的 mip 走 max 链）。
+//  · 固定反向代理总表（docs/FSR纳入自身_规范.md §3.4）：`no_diff(sign)` stop-grad；
+//    排序网络/双指针/阈值门 = 所走分支/stop-grad；min/max/abs 折点 = 内置次梯度。
 //
 // This file is part of the Knodax upscaler contract. Math derives from FidelityFX SDK
 // v1.1.4 (commit c6efa6b) FSR3-upscaler (`ffx_fsr3upscaler_shading_change_pyramid.h` /

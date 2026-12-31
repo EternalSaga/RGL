@@ -872,3 +872,225 @@ export __extern_cpp void upscale_probe_bad_grad(float x0, float x1, float x2,
     bwd_diff(probeRgbToLuma)(d, 1.5);
     g0 = d.d.x; g1 = d.d.y; g2 = d.d.z;
 }
+
+// ── 阶段 2：8 pass 全链 / 代表性输入上的参数级梯度体检 ─────────────────────────────
+//
+// 目的：把"孤立纯函数"检查扩到参数级：5 旋钮 + sharpness 穿过 8 pass 数学链（prepare_inputs
+// → luma_pyramid → shading_change_pyramid → shading_change → prepare_reactivity →
+// luma_instability → accumulate_sharpen → rcas），用 bwd_diff 求解析梯度，Python 侧用独立
+// f64 参考 + 中心差分对拍。这是 dev-only 探针：数据流是"代表性双像素 / 两帧累积"最小链，
+// 绑定层纹理读/写入存储量化不在链内（它们是 stop-grad，见固定梯度表）。
+//
+// 代表性像素 A/B 的意义：prepare_reactivity 的 `max(dilateReactiveMasks, computeShadingChange)`
+// 在单像素只能选一边 ⟹ A 让 reactive 赢（reactiveness_scale 有梯度）、B 让 shading change 赢
+// （shading_change_scale 有梯度），输出求和使 5 旋钮 + sharpness 的梯度都非零。
+
+[Differentiable]
+float probeChainPixel(float velocityFactor, float reactivenessScale,
+    float shadingChangeScale, float accumulationAddedPerFrame,
+    float minDisocclusionAccumulation, float sharpness, float centerReactive,
+    float shadingRaw, float3 inputColor, float exposureValue, float velocity4K,
+    float2 motionVector, float disocclusion, float finalReactive,
+    float farthestDepthInMeters, float lumaFactor)
+{
+    // 5 prepare_reactivity：dilateReactiveMasks（中心/邻域同乘 reactivenessScale）+
+    // computeShadingChange 的 saturate × shadingChangeScale + 两者 max（客户端消费前 saturate）。
+    const float dilatedReactive
+        = max(centerReactive * reactivenessScale, (centerReactive * 0.25) * reactivenessScale);
+    const float computedShading = saturate(shadingRaw * shadingChangeScale);
+    const float shadingChange = saturate(max(dilatedReactive, computedShading));
+
+    // 6 luma_instability 的权重连乘（factor 取 pass 输出）。
+    const float lumaWeight = upscaleLumaInstabilityWeightedFactor(
+        lumaFactor, motionVector, disocclusion, finalReactive, shadingChange);
+
+    // 5 UpdateAccumulation：帧 t 写 updated.y（下一帧读回），帧 t+1 得 accumulation 通道。
+    const float2 updT = upscaleUpdateAccumulationPure(0.8, shadingChange, disocclusion,
+        accumulationAddedPerFrame, minDisocclusionAccumulation);
+    const float2 upd2 = upscaleUpdateAccumulationPure(updT.y, shadingChange, disocclusion,
+        accumulationAddedPerFrame, minDisocclusionAccumulation);
+    const float accumRaw = upd2.x;
+
+    // initPassData 的量化门（no_diff(round)>1；代表性点门恒开，stop-grad 语义与生产一致）。
+    const float accumGated = accumRaw
+        * ((no_diff(round(accumRaw * 100.0)) > 1.0) ? 1.0 : 0.0);
+
+    AccumulatePassParams params;
+    params.iPxHrPos = int2(0, 0);
+    params.fHrUv = float2(0.5, 0.5);
+    params.fLrUvJittered = float2(0.5, 0.5);
+    params.fLrUv_HwSampler = float2(0.5, 0.5);
+    params.fMotionVector = motionVector;
+    params.fReprojectedHrUv = params.fHrUv + motionVector;
+    params.f4KVelocity = velocity4K;
+    params.fDisocclusion = saturate(disocclusion);
+    params.fReactiveMask = saturate(finalReactive);
+    params.fShadingChange = shadingChange;
+    params.fAccumulation = saturate(accumGated);
+    params.fLumaInstabilityFactor = lumaWeight;
+    params.fFarthestDepthInMeters = farthestDepthInMeters;
+    params.bIsExistingSample = true;
+    params.bIsNewSample = false;
+
+    AccumulatePassData data;
+    data.fHistoryColor = float3(0.0, 0.0, 0.0);
+    data.fUpsampledColor = float3(0.0, 0.0, 0.0);
+    data.fUpsampledWeight = 0.0;
+    data.fHistoryWeight = 0.0;
+    data.fLock = 0.5;
+    data.fLockContributionThisFrame = 0.0;
+
+    // 7 accumulate_sharpen 的连续数学代表：prepare_color / lanczos2 重采样 /
+    // upsample Lanczos 权重 / 去振铃盒 / 锁状态 / 基础权重 / rectify / 混合。
+    const float3 prep = upscalePrepareColor(inputColor, exposureValue);
+    const float3 p1 = prep * 0.90 + float3(0.004, 0.002, -0.001);
+    const float3 p2 = prep * 1.10 + float3(-0.003, 0.001, 0.002);
+    const float3 p3 = prep * 0.95 + float3(0.002, -0.002, 0.001);
+    const float4 lres = lanczos2Resample(float4(prep, 0.0), float4(p1, 0.0),
+        float4(p2, 0.0), float4(p3, 0.0), 0.37);
+    data.fUpsampledColor = lres.xyz;
+    const float kernelBias = computeMaxKernelWeight(0.5);
+    const float lanczosWeight
+        = upscaleGetUpsampleLanczosWeight(float2(0.1, -0.2), kernelBias);
+    data.fUpsampledWeight = lanczosWeight * 0.1;
+
+    UpscaleRectificationBox box;
+    box.aabbMin = float3(0.0, 0.0, 0.0);
+    box.aabbMax = float3(0.0, 0.0, 0.0);
+    box.boxCenter = float3(0.0, 0.0, 0.0);
+    box.boxVec = float3(0.0, 0.0, 0.0);
+    box.fBoxCenterWeight = 0.0;
+    box = upscaleRectificationBoxAddInitialSample(box, prep, 1.0);
+    box = upscaleRectificationBoxAddSample(false, box, prep + float3(0.01, 0.02, -0.01),
+        0.5);
+    data.clippingBox = upscaleRectificationBoxComputeVarianceBoxData(box);
+
+    const float3 histRgb = float3(1.5, 0.6, 0.25) * exposureValue;
+    data.fHistoryColor = upscaleRgbToYCoCg(histRgb);
+
+    updateLockStatus(params, data, 0.2, 32.0);
+    computeBaseAccumulationWeight(params, velocityFactor, data);
+    rectifyHistory(params, data);
+    accumulateColorAndWeight(params, data);
+
+    data.fHistoryColor /= exposureValue;
+    data.fHistoryColor = max(float3(0.0, 0.0, 0.0), data.fHistoryColor);
+    const float3 rcasColor = data.fHistoryColor * exposureValue;
+
+    // 8 rcas：sharpness → rcasConfig = exp2(-(-2*sharp+2))（同 CPU upscaleRcasConfig 的
+    // rcasConfig[0] 浮点值）→ 3×3 filter。
+    const float3 e = rcasColor;
+    const float3 b = e + float3(0.03, 0.01, -0.01);
+    const float3 d = e + float3(-0.02, 0.02, 0.01);
+    const float3 f = e + float3(0.01, -0.02, 0.03);
+    const float3 h = e + float3(-0.01, -0.01, 0.01);
+    const float rcasConfig = exp2(-((-2.0 * sharpness) + 2.0));
+    const float3 filtered = upscaleRcasFilterColors(b, d, e, f, h, rcasConfig);
+    return dot(kProbeSeed3, filtered);
+}
+
+[Differentiable]
+float probeFullChain(float velocityFactor, float reactivenessScale,
+    float shadingChangeScale, float accumulationAddedPerFrame,
+    float minDisocclusionAccumulation, float sharpness)
+{
+    // 1 prepare_inputs
+    const float3 inputColor = float3(0.8, 0.6, 0.4);
+    const float currentLuma = upscaleRgbToLuma(max(float3(0.0, 0.0, 0.0), inputColor));
+    const float4 dv = float4(0.05, 900.0, 0.0, 0.0);
+    const float viewDepthMeters = upscaleGetViewSpaceDepthInMeters(dv, 0.35, 1.0);
+    const float mvThreshold
+        = upscaleReconstructedDepthMvPxThreshold(min(viewDepthMeters, 65504.0));
+    const float2 motion = float2(0.00008, 0.00005);
+    const float velocity4K = upscaleGet4KVelocity(motion);
+
+    // 2 luma_pyramid（自动曝光档：平滑/闭式曝光参与后续曝光尺度；最远深度走 SPD 均值）
+    const float logLuma = upscaleLogLumaClamped(currentLuma);
+    const float smoothedLogLuma
+        = upscaleSmoothAutoExposureLogLuma(logLuma, 1e5, 0.0166);
+    const float exposureValue = upscaleAutoExposureFromLavg(smoothedLogLuma);
+    const float4 fd = upscaleSpdReduce4(float4(0.0, 0.0, 2250.0, 0.0),
+        float4(0.0, 0.0, 2255.0, 0.0), float4(0.0, 0.0, 2245.0, 0.0),
+        float4(0.0, 0.0, 2251.0, 0.0));
+    const float farthestDepthInMeters = fd.z;
+
+    // 3 shading_change_pyramid / 4 shading_change：当前/上帧恒定集合 → 最小比例差 0.35
+    UpscaleSampleSet curSet;
+    UpscaleSampleSet prevSet;
+    const float curVal = exposureValue;
+    const float prevVal = 0.65 * exposureValue;
+    curSet.samples[0] = curVal; curSet.samples[1] = curVal; curSet.samples[2] = curVal;
+    curSet.samples[3] = curVal; curSet.samples[4] = curVal;
+    prevSet.samples[0] = prevVal; prevSet.samples[1] = prevVal; prevSet.samples[2] = prevVal;
+    prevSet.samples[3] = prevVal; prevSet.samples[4] = prevVal;
+    const float rawDiff = computeMinimumDifference(curSet, prevSet);
+    const float shadingSample
+        = upscaleShadingChangeSample(float2(rawDiff, sign(rawDiff)));
+    UpscaleShadingChangeLumaInfo shadingInfo;
+    shadingInfo.samples[0] = shadingSample;
+    shadingInfo.samples[1] = shadingSample * 0.6;
+    shadingInfo.samples[2] = shadingSample * 0.3;
+    const float shadingRaw = upscaleShadingChangeValue(shadingInfo, 1.0);
+
+    // 5 prepare_reactivity 的数据面（遮挡/运动分歧/透明度）
+    const float disocclusion = saturate(
+        1.0 - upscaleDisocclusionSaturate(viewDepthMeters * 0.0003, 1.0) / 1.0);
+    const float motionDivergence
+        = upscaleMotionDivergenceFactor(1.5, 2.0, 0.05, velocity4K);
+    const float finalReactive = max(motionDivergence, 0.001);
+
+    // 6 luma_instability：历史比例 0.90/0.96（同号且更相似）→ factor = 1（分段常数）
+    const float lumaScale = currentLuma * exposureValue;
+    UpscaleLumaInstabilityData lid;
+    lid.lumaHistory = float4(0.9, 0.96, 0.54, 0.36) * lumaScale;
+    lid.lumaInstabilityFactor = 0.0;
+    lid = computeLumaInstabilityFactor(lid, lumaScale, exposureValue);
+    const float lumaFactor = lid.lumaInstabilityFactor;
+
+    const float pixelA = probeChainPixel(velocityFactor, reactivenessScale,
+        shadingChangeScale, accumulationAddedPerFrame, minDisocclusionAccumulation,
+        sharpness, 0.4, shadingRaw, inputColor, exposureValue, velocity4K, motion,
+        disocclusion, finalReactive, farthestDepthInMeters, lumaFactor);
+    const float pixelB = probeChainPixel(velocityFactor, reactivenessScale,
+        shadingChangeScale, accumulationAddedPerFrame, minDisocclusionAccumulation,
+        sharpness, 0.1, shadingRaw, inputColor, exposureValue, velocity4K, motion,
+        disocclusion, finalReactive, farthestDepthInMeters, lumaFactor);
+    return pixelA + pixelB;
+}
+
+export __extern_cpp void upscale_probe_chain(
+    float p0, float p1, float p2, float p3, float p4, float p5,
+    out float primal, out float g0, out float g1, out float g2, out float g3,
+    out float g4, out float g5)
+{
+    const float params[6] = {p0, p1, p2, p3, p4, p5};
+    primal = probeFullChain(params[0], params[1], params[2], params[3], params[4],
+        params[5]);
+    DifferentialPair<float> d0 = diffPair(p0, 0.0);
+    DifferentialPair<float> d1 = diffPair(p1, 0.0);
+    DifferentialPair<float> d2 = diffPair(p2, 0.0);
+    DifferentialPair<float> d3 = diffPair(p3, 0.0);
+    DifferentialPair<float> d4 = diffPair(p4, 0.0);
+    DifferentialPair<float> d5 = diffPair(p5, 0.0);
+    bwd_diff(probeFullChain)(d0, d1, d2, d3, d4, d5, 1.0);
+    g0 = d0.d; g1 = d1.d; g2 = d2.d; g3 = d3.d; g4 = d4.d; g5 = d5.d;
+}
+
+/// 反向锚：故意"去掉一刀梯度"（模拟 velocity_factor 这一刀的 adjoint 丢失：前向值不变、
+/// g0 置 0），正锚检具必须判 FAIL。
+export __extern_cpp void upscale_probe_chain_dropped(
+    float p0, float p1, float p2, float p3, float p4, float p5,
+    out float primal, out float g0, out float g1, out float g2, out float g3,
+    out float g4, out float g5)
+{
+    primal = probeFullChain(p0, p1, p2, p3, p4, p5);
+    DifferentialPair<float> d0 = diffPair(p0, 0.0);
+    DifferentialPair<float> d1 = diffPair(p1, 0.0);
+    DifferentialPair<float> d2 = diffPair(p2, 0.0);
+    DifferentialPair<float> d3 = diffPair(p3, 0.0);
+    DifferentialPair<float> d4 = diffPair(p4, 0.0);
+    DifferentialPair<float> d5 = diffPair(p5, 0.0);
+    bwd_diff(probeFullChain)(d0, d1, d2, d3, d4, d5, 1.0);
+    g0 = 0.0;
+    g1 = d1.d; g2 = d2.d; g3 = d3.d; g4 = d4.d; g5 = d5.d;
+}

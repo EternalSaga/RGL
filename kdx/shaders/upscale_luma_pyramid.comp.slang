@@ -34,6 +34,9 @@
 //   vendor 把 `rw_spd_mip5` / `rw_spd_global_atomic` 标 `coherent`；Slang 用
 //   `globallycoherent` 得同一 SPIR-V `OpDecorate Coherent`。跨组可见性语义与 vendor
 //   一致（`imageAtomicAdd` Device scope + coherent）。
+// ## 固定反向代理（docs/FSR纳入自身_规范.md §3.4）
+//   SPD 线程/索引/quad/barrier/原子计数与分支 = stop-grad；log/max/logLuma 折点与
+//   自动曝光分支 = 次梯度/所走分支；纹理读视为常数；写入 rg16/r16 存储量化 = STE。
 //
 // This file is part of the Knodax upscaler contract (阶段 3 自家上采样实现).
 // Binding slots/thread-group/push contract derive from FidelityFX SDK v1.1.4

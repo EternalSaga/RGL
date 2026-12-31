@@ -21,6 +21,8 @@
 //      stop-gradient（不作光滑代理；若后续要光滑化属显式后续项）。
 //    - `saturate`/`min`/`max`/`abs`/`clamp` 折点：保留前向，按内置次梯度/所走分支求导。
 //    - 峰值限幅 `1/(4*mx4)`、`1/(4*mn4-4)` 用常规除法（可微，分母 0 定义域保留前向）。
+//  · 固定反向代理总表（docs/FSR纳入自身_规范.md §3.4）：两处近似倒数 `no_diff`
+//    stop-grad；min/max/saturate/abs 折点 = 内置次梯度/所走分支；输出存储量化 = STE。
 //
 // This file is part of the Knodax upscaler contract. Math derives from FidelityFX SDK
 // v1.1.4 (commit c6efa6b) FSR3-upscaler (`ffx_fsr3upscaler_rcas.h` +

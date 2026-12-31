@@ -42,6 +42,10 @@
 // 注：vendor `PrepareReactivity` 里的 `f4KVelocity`/`fDilatedUv`/`fDepthInMeters` 与
 // `ComputeMotionDivergence` 里的 `fMaxLen` 计算后未参与任何输出表达式（编译器 DCE），本移植
 // 保留语义但不重算死局部量。
+// ## 固定反向代理（docs/FSR纳入自身_规范.md §3.4）
+//   硬谓词/阈值门（IsUvInside/IsOnScreen/细特征位掩码与门/粗细门）= stop-grad；
+//   min/max/saturate/lerp/clamp 折点 = 内置次梯度/所走分支；floor/int 坐标与纹理读
+//   = stop-grad/常数；`no_diff(round)` 量化门 stop-grad；写入 r8/rgba8 存储量化 = STE。
 //
 // This file is part of the Knodax upscaler contract (阶段 3 自家上采样实现).
 // Binding slots/thread-group/push contract derive from FidelityFX SDK v1.1.4

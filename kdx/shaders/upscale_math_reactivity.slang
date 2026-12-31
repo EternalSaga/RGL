@@ -18,6 +18,8 @@
 //    - `upscaleMotionDivergenceFactor` 的 `upscaleMinDividedByMax` 零分母分支与
 //      `saturate` 折点保留前向。
 //    - `upscaleDisocclusionSaturate` 的 `saturate` 折点与除零定义域保留前向。
+//  · 固定反向代理总表（docs/FSR纳入自身_规范.md §3.4）：`no_diff(round)` 量化门
+//    stop-grad（门函数导数 0，开门时值导数保留）；min/max/saturate 折点 = 内置次梯度。
 //
 // This file is part of the Knodax upscaler contract. Math derives from FidelityFX SDK
 // v1.1.4 (commit c6efa6b) FSR3-upscaler (`ffx_fsr3upscaler_prepare_reactivity.h`),

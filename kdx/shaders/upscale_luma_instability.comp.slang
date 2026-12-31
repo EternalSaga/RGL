@@ -32,6 +32,10 @@
 // `fFarthestDepthInMeters` 并传进 `ComputeLumaInstabilityFactor(data, luma, farthest)`，但该
 // 参数在函数体内未被任何表达式使用（编译器 DCE；vendor fp32 参考 manifest 的
 // `luma_instability` srv 亦只有本头 5 枚、无最远深度传/帧信息）⟹ 本移植不引入该死绑定。
+// ## 固定反向代理（docs/FSR纳入自身_规范.md §3.4）
+//   IsUvInside/accumulation>阈值/最老帧非零门 = stop-grad（输出因子分段常数）；
+//   相似度/权重链的 min/max/saturate 折点 = 次梯度/所走分支；纹理读 = 常数；
+//   写入 lumaHistory/lumaInstability 存储量化 = STE。
 //
 // This file is part of the Knodax upscaler contract (阶段 3 自家上采样实现).
 // Binding slots/thread-group/push contract derive from FidelityFX SDK v1.1.4

@@ -128,11 +128,86 @@
   2026.22.1+ 后可用复现脚本 `--expect-fixed` 验证再移除包装。
 - **自动微分不是硬依赖**：允许手写 adjoint Slang（graph/资源/非可导点手写；简单连续局部数学可
   继续 `bwd_diff`）；前向保持单一来源，手写反向靠全链有限差分/解析梯度体检兜底。
-- 后续（归 `docs/上采样可微训练_plan.md`）：参数注册表/全链梯度体检、反向 pass 入图+梯度附件、
-  参数/梯度缓冲与确定性归约、优化器、TBPTT 窗口与 checkpointing、GT 基础设施与首次自动调参闭环。
+- 后续（归 `docs/上采样可微训练_plan.md`）：反向 pass 入图+梯度附件、参数/梯度缓冲与确定性归约、
+  优化器、TBPTT 窗口与 checkpointing、GT 基础设施与首次自动调参闭环。
   所有可训练参数须住数据/CB/参数缓冲而非编译期字面量；参数存储分层：Lua `fsr.tunables` 表只装
   几十～几百个标量启发式参数/超参，CNN 权重/大张量走二进制权重文件 + GPU 参数/梯度缓冲，绝不
-  进 `runtime.lua`。
+  进 `runtime.lua`。**阶段 2 已落**：单一参数注册表 `kdx/base/upscale_param_registry.cppm`
+  （5 旋钮 + sharpness + enableSharpening + shader 常量/内联数值，含默认/合法域/存储/可导分类/
+  是否首期训练/源码锚；不新增配置键）+ dev-only 全链参数级梯度体检（`just upscale-grad-check`）
+  + 下方 §3.4 固定梯度表（8 pass 非可导点与反向代理）。
+
+### 3.4 固定梯度表（8 pass 非可导点与反向代理）
+
+**口径（阶段 2，用户 2026-12-31：先固定梯度）**：下列所有点**前向表达式与操作数序逐位保持**，
+不做 A1→B 降档、不换光滑代理。反向只取固定代理：折点 = 内置次梯度或所走分支；硬谓词/阈值门/
+整数索引/位技巧 = stop-grad；量化/舍入（含资源低位宽存储） = 显式 stop-grad 门或 STE
+（前向量化、反向恒等）；资源存储量化统一按 STE，保证跨 pass/跨帧参数梯度不断。`no_diff(...)`
+是显式标注点（8 处），其余为同口径的离散点。全链体检（`tools/fsr_own_grad/upscale_grad_probe.slang`
+的 `probeFullChain`，8 pass 数学链 + 像素 A/B + 两帧累积）对 5 旋钮 + sharpness 的解析梯度
+vs 独立 f64 参考中心差分全部 PASS（误差 ≤1e-8 量级，零梯度参数列表为空；`enableSharpening`
+是宿主硬门、不在可微链上，显式列在报告 `nonDifferentiableParams`）。报告落
+`build/fsr_own_grad/gradient_report.json`。
+
+「参数必经」= 首期 5 旋钮 + sharpness 的梯度是否经过该点；「否」= 非首期候选常量或数据路径。
+
+| pass | 位置（file:line / 函数） | 非可导点 | 前向保持 | 反向代理 | 理由 | 首期参数必经 |
+|---|---|---|---|---|---|---|
+| 1 prepare_inputs | `upscale_prepare_inputs.comp.slang:103 findDepthExtents` | 9 邻域 `min/max` + `nearestDepth < extents.nearest` + `upscaleIsOnScreen` 边界判定 | 保留极值与最近坐标选择 | min/max 次梯度；谓词与 argmin 所走分支/stop-grad | 离散邻域搜索/坐标选择，非连续函数 | 否（几何/坐标） |
+| 1 prepare_inputs | `upscale_prepare_inputs.comp.slang:139 reconstructPrevDepth` | `min(...,kUpscalerFp16Max)` 折点；4K 速度阈值硬门；bilinear 权重阈值门；`upscaleIsOnScreen`；`InterlockedMin(asuint(depth))` | 保留阈值判别与原子 min | 折点次梯度；门槛/谓词 stop-grad；位模式原子 min stop-grad | 阈值比较与 r32_uint 位模式原子回写都是离散操作 | 否（kReconstructedDepth* 候选） |
+| 1 prepare_inputs | `upscale_prepare_inputs.comp.slang:173 main` | `max(0,color)` 折点；越界早退 | 保留 | 次梯度 / stop-grad 分支 | 折点与边界门 | 否 |
+| 1 prepare_inputs | `upscale_prepare_inputs.comp.slang:197 g_currentLumaUav` | r16_sfloat 存储量化 | 前向按 r16 量化 | 存储量化 STE | 低位宽存储非连续，但候选常量梯度需穿过 | 候选常量经此 |
+| 1 prepare_inputs | `upscale_common.slang:158/167/182/190/200` | `lerp/saturate` 折点、`length` 0 点、除零定义域、`upscaleMinDividedByMax` 零分母分支 | 保留原式 | 次梯度/所走分支 | 标准折点与定义域 | 否（kReconstructedDepth*/kMotionVectorTo4KScale 候选） |
+| 2 luma_pyramid | `upscale_luma_pyramid.comp.slang:101 spdLoadSourceImage` | `upscaleClampLoad` 整数坐标；`upscaleLogLumaClamped` 的 `max` 折点 | 保留 | 索引 stop-grad；折点次梯度 | 整数坐标与夹取下界 | 否 |
+| 2 luma_pyramid | `upscale_luma_pyramid.comp.slang:122 spdStore` | `index` 分支；`all(pix==0)` 门；`index==spdMips-1` 分支；写 spdMip5/farthestDepthMip1/frameInfo | 保留写值与分支 | 分支/谓词 stop-grad；写 rg16/r16 存储 STE（frameInfo 为 rgba32 无量化） | 离散写路由；低位宽存储 | 否 |
+| 2 luma_pyramid | `upscale_luma_pyramid.comp.slang:159-320 SPD` | `QuadReadAcross*` 归约、groupshared、屏障、`InterlockedAdd` 全局计数与最后组判定、整数重映射 | 保留 SPD 归约树与 dispatch | wave/原子/屏障/整数索引 stop-grad；均值线性归约由 `upscaleSpdReduce4` 承载 | wave intrinsic 与同步不是逐线程可微运算 | 否 |
+| 2 luma_pyramid | `upscale_math_instability.slang` 无；见 `upscale_common.slang:238/216` | 自动曝光 `prevLogLuma < 1e4` 分支、`max(0)` 折点、exp/log2/pow 平滑 | 保留分支与原式 | 分支/次梯度（选中所走分支） | 控制流折点 | 否（kAutoExposure*/kReset* 候选） |
+| 3 shading_change_pyramid | `upscale_shading_change_pyramid.comp.slang:119/144 采样与重投影` | `floor`、`upscaleClampLoad`、`pow(pow=1)`、`max(eps)`；`upscaleIsUvInside`；`exposure()==0` 分支 | 保留 | 整数坐标/谓词/分支 stop-grad；max/pow 折点次梯度 | 采样坐标与存在性谓词离散 | 否（kShadingChangeSamplePow 候选） |
+| 3 shading_change_pyramid | `upscale_shading_change_pyramid.comp.slang:168 computeDiff` | `if previousData.isExisting` 分支 | 保留 | 所走分支/stop-grad | 采样存在性离散 | 否 |
+| 3 shading_change_pyramid | `upscale_shading_change_pyramid.comp.slang:174 spdLoadSourceImage` | `upscaleClampLoad`；`scaledAndSignedLumaDiff != 0 ? sign(...) : 0` | 保留 | 索引 stop-grad；硬符号 stop-grad | 符号与整数坐标离散 | 否 |
+| 3 shading_change_pyramid | `upscale_shading_change_pyramid.comp.slang:203-213 storePyramid` | `index` 分支写 rg16 mip0..5 | 保留 | 分支 stop-grad；存储 STE | 离散路由/存储量化 | 否 |
+| 3 shading_change_pyramid | `upscale_shading_change_pyramid.comp.slang:233-405 SPD` | 同 pass 2 的 wave/barrier/原子/整数索引 | 保留 | stop-grad；稀疏均值由 `upscaleSpdReduce4` | 同步/原子/整数 | 否 |
+| 3 shading_change_pyramid | `upscale_math_shading_change.slang:63/74 compareSwapSample/sortSet` | 9 次比较交换 `min/max` 折点；排序网络走向 | 保留 | min/max 内置次梯度；所走比较路径 | 排序网络分段线性；平局点不唯一 | 否 |
+| 3 shading_change_pyramid | `upscale_math_shading_change.slang:92 computeMinimumDifference` | `:100 maxSample` 门；`:103` 循环与 `minDiff` 门；`:106 abs(diff)>eps 门；`:108 no_diff(sign)`；`:110` 双指针 `a/b`；`:112` minDiff 选择；`:121` 末门 | 保留原式与双指针序 | `sign` 显式 `no_diff` stop-grad；阈值门/双指针/比较选择 stop-grad；abs/min/max 折点次梯度 | 双指针与阈值是离散判据；符号不可导 | 否 |
+| 4 shading_change | `upscale_shading_change.comp.slang:65 upscaleSampleSpdMipLevel` | 整数 mip `SampleLevel` + 硬件线性采样 | 保留 | 整数 mip 索引 stop-grad；纹理读常数；uv 硬件双线性按分段线性导数 | mip 选择离散；纹理是外部输入 | 否 |
+| 4 shading_change | `upscale_shading_change.comp.slang:82 computeShadingChangeLuma` | `upscaleClampUv` 折点；`upscaleShadingChangeSample` 的 `abs` 0 点 | 保留 | 次梯度 | clamp/abs 折点 | 否 |
+| 4 shading_change | `upscale_shading_change.comp.slang:99 shadingChangeKernel` | `upscaleIsOnScreen` 早退；`upscaleShadingChangeValue` 的 `if sample>0` 门与 max；`saturate`；写 r8_unorm | 保留 | 门/早退 stop-grad；min/max/saturate 次梯度；写 r8 存储 STE | 门离散；r8 量化但 `shading_change_scale` 梯度须穿过 | 是（`shading_change_scale` 经此写再被 pass 5 采样） |
+| 5 prepare_reactivity | `upscale_prepare_reactivity.comp.slang:113 loadReactiveMask` | 纹理读常数 × `push.reactivenessScale` | 保留 | 纹理读 stop-grad；乘法平滑 | 输入纹理是外部量 | 是（`reactiveness_scale`） |
+| 5 prepare_reactivity | `upscale_prepare_reactivity.comp.slang:125/134/140/146/148` | `exposure()==0` 分支；`SampleLevel` 0 级线性采样；`shadingChangeScale` 乘法 | 保留 | 分支 stop-grad；纹理读常数/存储 STE；乘法平滑 | 输入外部；r8 存储量化 | 是（`shading_change_scale`） |
+| 5 prepare_reactivity | `upscale_prepare_reactivity.comp.slang:158 computeDisocclusions` | `:170 no_diff(floor)`；`:185 weight 门`；`:190 depthDifference 门+potential 早退`；`:205 potential&&weightSum 门`；`min(...,kUpscalerFp16Max)`；重建深度 MV 阈值；4K 速度阈值门；`ClampLoad`/`IsOnScreen`；`length`/`max`/`saturate` | 保留 | `no_diff(floor)` stop-grad；所有门/谓词/早退 stop-grad；min/max/saturate/length 次梯度；纹理读常数 | 采样坐标与阈值离散；saturate 折点 | 否（kDisocclusion*/kReconstructedDepth* 候选） |
+| 5 prepare_reactivity | `upscale_prepare_reactivity.comp.slang:214 computeMotionDivergence` | `int2((uv+mv)*size)` 截断；纹理读常数；`Get4KVelocity` length 0；`GetViewSpaceDepth` 除零；`upscaleMotionDivergenceFactor` 零分母分支与 saturate 折点 | 保留 | 索引 stop-grad；纹理读常数；折点/分支次梯度/所走分支 | 最近纹素坐标离散；除零定义域 | 否（kMotionDivergence* 候选） |
+| 5 prepare_reactivity | `upscale_prepare_reactivity.comp.slang:233 dilateReactiveMasks` | 3×3 循环整数偏移；`ClampLoad`；`max` 折点 | 保留 | 索引 stop-grad；max 次梯度 | 离散邻域与折点 | 是（`reactiveness_scale` 经 loadReactiveMask 与 max） |
+| 5 prepare_reactivity | `upscale_prepare_reactivity.comp.slang:249 dilateTransparencyAndCompositionMasks` | 维度查询整数；`ClampUv` 折点；线性采样 | 保留 | 整数维/纹理读常数；clamp 次梯度 | 维度与外部采样 | 否 |
+| 5 prepare_reactivity | `upscale_prepare_reactivity.comp.slang:263 computeThinFeatureConfidence` | `ClampLoad`；`exposure()` 分支；min/max；`difference < threshold` 门；`patternMask`/`rejectionMasks` 位掩码；`isRidge` 早退；`1 - lumaMin/lumaMax` | 保留 | 索引/位掩码/门/早退 stop-grad；min/max/除法次梯度 | 细特征判定是离散位掩码 | 否（kThinFeature* 候选） |
+| 5 prepare_reactivity | `upscale_prepare_reactivity.comp.slang:315 updateAccumulation` | `IsUvInside` 门；`ClampUv` 折点；纹理读常数；`upscaleUpdateAccumulationPure` 的 `:81 no_diff(round)`、lerp/min/saturate 折点；写 accumulationUav r8_unorm | 保留 | 门/`no_diff(round)` stop-grad；折点次梯度；纹理读常数；r8 写 STE | 重投影存在性/量化门离散；累计量存 r8 需 STE 保参数梯度 | 是（`min_disocclusion_accumulation`/`accumulation_added_per_frame`） |
+| 5 prepare_reactivity | `upscale_prepare_reactivity.comp.slang:333 computeShadingChange` | `ClampUv` 折点；`saturate` | 保留 | 次梯度 | clamp/saturate 折点 | 是（`shading_change_scale`） |
+| 5 prepare_reactivity | `upscale_prepare_reactivity.comp.slang:344 prepareReactivityKernel` | `max`（shadingChange/finalReactiveness）；`lockStrength > kThinFeatureLockMinStrength` 门；`ComputeHrPosFromLrPos` floor/int；`g_newLocks[hrPos]` r8 写 | 保留 | max 次梯度；门/整数坐标 stop-grad；r8 写 STE | 门与高分辨率整数坐标离散；锁图量化 | 是（`reactiveness_scale`/`shading_change_scale` 经 max 通道） |
+| 6 luma_instability | `upscale_luma_instability.comp.slang:114 lumaInstabilityKernel` | `IsUvInside(reprojectedUv)` 门；`accumulation > kLumaInstabilityAccumulationThreshold` 门；saturate 通道；`exposure()==0` 分支；`ClampUv`；SampleLevel 纹理读 | 保留 | 门/整数 clamp/纹理读 stop-grad；saturate 次梯度；r8/r16/rgba16 读 STE | 存在性/累积阈值离散 | 否（kLumaInstability* 候选） |
+| 6 luma_instability | `upscale_math_instability.slang:62 computeLumaInstabilityFactor` | `:71 similarity0 < 1.0` 门；`:79 no_diff(sign(diffs0/diffs1))`；`:80 maxSimilarity>similarity0` 输出 0/1；`:91 lumaHistory.w != 0` 门；历史移位/除 exposure | 保留 | `no_diff(sign)` stop-grad；比较门/分段常数 stop-grad；移位按线性置换回溯；除法平滑（exposure>0） | 同号判据/不稳定因子是分段常数 | 否（kLumaInstability* 候选） |
+| 6 luma_instability | `upscale_math_instability.slang:101 upscaleLumaInstabilityWeightedFactor` | `saturate` 折点；`Get4KVelocity` length 0；乘链 | 保留 | 次梯度/所走分支 | 标准折点 | 是（`shading_change_scale`/`reactiveness_scale` 经 shadingChange/reactive 值进入乘链） |
+| 6 luma_instability | `upscale_luma_instability.comp.slang:159/160` | lumaHistory rgba16 / lumaInstability r16 写存储量化 | 保留 | 存储量化 STE | 跨帧历史与因子低位宽存储需直通保梯度 | 是（TBPTT 时历史/因子路径） |
+| 7 accumulate_sharpen | `upscale_accumulate_sharpen.comp.slang:150 getMotionVector` | `int2(fHrUv*renderSize)` 截断；texel fetch | 保留 | 整数索引/纹理读 stop-grad | 运动矢量按最近纹素采样 | 是（`velocity_factor` 下游 4K 速度来自此采样值） |
+| 7 accumulate_sharpen | `upscale_accumulate_sharpen.comp.slang:166 clampCoord / :178 historySample` | 整数夹取；16 次 texel fetch；`:185 no_diff(floor)`；frac/夹取折点；历史纹理读常数 | 保留 | 索引/纹理读/`no_diff(floor)` stop-grad；frac/clamp 折点次梯度 | 历史采样坐标离散；帧内历史读视为常数（跨帧由 TBPTT 邻接） | 是（历史色路径载参数梯度） |
+| 7 accumulate_sharpen | `upscale_accumulate_sharpen.comp.slang:233 historySampleFp16` | 仅 `-DKDX_UPSCALE_FP16` 编译的 floor/half 权重与样本窄化 | 保留（仅 fp16 部署排列） | fp32 训练路径不编此分支；若复核该排列量化按 STE/次梯度 | fp16 是部署量化，首期训练走 fp32 | 否 |
+| 7 accumulate_sharpen | `upscale_accumulate_sharpen.comp.slang:285 computeUpsampledColorAndWeight` | floor/整数偏移；flip 门；`isInitialSample=(fAccumulation==0)` 门；`ClampLoad`；max(0)；`computeMaxKernelWeight` min；kernelBias 的 max/min/saturate；`IsOnScreen` 谓词；`GetUpsampleLanczosWeight` min；RectificationBox 首样本分支与 min/max；`abs(weight)>FP32_MIN` 与 `sqrt(abs)`；`fUpsampledWeight > eps` 门；clamp | 保留 | 索引/阈值/谓词/首样本分支 stop-grad；min/max/clamp/saturate 次梯度；纹理读常数 | 采样坐标/首样本与门离散；连续盒/权重可微 | 是（`velocity_factor` 经 fHistoryWeight→kernelBiasWeight；`shading_change_scale`/`reactiveness_scale` 经 fDisocclusion/fShadingChange；`min_disocclusion_accumulation` 经 fAccumulation） |
+| 7 accumulate_sharpen | `upscale_accumulate_sharpen.comp.slang:395 reprojectHistoryColor` | historySample 采样；乘 deltaPreExposure/exposure；YCoCg；写 fLock | 保留 | 采样/纹理读 stop-grad；乘法/颜色转换平滑 | 历史读常数；曝光是输入 | 是（历史色由参数间接影响，采样位置固定） |
+| 7 accumulate_sharpen | `upscale_accumulate_sharpen.comp.slang:421 initPassData` | `ClampUv` 折点；`IsUvInside`/`bIsExistingSample`/`bIsNewSample` 门；低分辨率纹理读；saturate；`:451 round(fAccumulation*kAccumulationQuantizeScale)>1` 量化门 | 保留 | clamp/saturate 次梯度；谓词/纹理读/round 门 stop-grad | 存在性/首帧门离散；量化门分段常数 | 是（`min_disocclusion_accumulation` 经 fAccumulation→量化门；`shading_change_scale`/`reactiveness_scale` 经遮罩采样值） |
+| 7 accumulate_sharpen | `upscale_accumulate_sharpen.comp.slang:465 accumulateKernel` | `bIsExistingSample && !bIsNewSample` 分支；写 internalUpscaledColor rgba16；写 newLocks r8 | 保留 | 分支 stop-grad；存储量化 STE | 历史可用门离散；rgba16/r8 量化 | 是（全部 5 旋钮 + sharpness 下游） |
+| 7 accumulate_sharpen | `upscale_math_accumulate.slang:92 lanczos2Resample (:130-137 half)` | `upscaleLanczos2` 的 abs/min/eps 分支；权重和除法；fp16 half 排列另见上 | 保留 | 折点/所走分支次梯度；eps 分支常数；除法定义域保留 | 权重在 eps 附近折；除零定义域 | 是（历史采样色路径） |
+| 7 accumulate_sharpen | `upscale_math_accumulate.slang:148 upscalePrepareColor` | `max(0,inputColor)` 折点；乘 exposure；YCoCg | 保留 | 次梯度 | 折点 | 是（输入色路径） |
+| 7 accumulate_sharpen | `upscale_math_accumulate.slang:157 computeMaxKernelWeight` | `min(kMaxKernelWeight, ...)` 折点 | 保留 | 次梯度 | min 折点 | 否（kMaxKernelWeight 候选） |
+| 7 accumulate_sharpen | `upscale_math_accumulate.slang:166 computeBaseAccumulationWeight` | `min/lerp/saturate/max` 折点 | 保留 | 内置次梯度/所走分支 | min/lerp/saturate 折点 | 是（`velocity_factor`；`min_disocclusion_accumulation`/`accumulation_added_per_frame` 经 fAccumulation） |
+| 7 accumulate_sharpen | `upscale_math_accumulate.slang:181 updateLockStatus` | `bIsNewSample==false` 门乘；max/min/saturate 折点；`:202 no_diff(IsUvInside)` | 保留 | 门/`no_diff(IsUvInside)` stop-grad；折点次梯度 | 新样本与出屏门离散 | 是（`shading_change_scale`/`reactiveness_scale` 经 shadingChange/reactive 进寿命项；锁贡献再入 rectify） |
+| 7 accumulate_sharpen | `upscale_math_accumulate.slang:208 rectifyHistory` | saturate/max/min/pow/length/clamp；`:226 length>1.0` 分支；normalize 0 点；lerp | 保留 | 折点/所走分支次梯度；length>1 门 stop-grad；normalize 仅在 >1 分支调用 | 支路与折点；历史拉回盒只在超界时生效 | 是（`min_disocclusion_accumulation`/`accumulation_added_per_frame` 经 fAccumulation；`shading_change_scale`/`reactiveness_scale` 经 lumaFactor；`velocity_factor` 经 4K 速度权重） |
+| 7 accumulate_sharpen | `upscale_math_accumulate.slang:243 accumulateColorAndWeight` | `:245 fHistoryWeight > eps` 门乘；max 折点；tonemap/inverse tonemap 的 max 折点；`saturate(alpha)`；lerp；`/exposure` | 保留 | 门 stop-grad；折点次梯度；有理式平滑 | 权重保护门与 tonemap 折点；除 exposure 定义域 | 是（`velocity_factor` 经 fHistoryWeight；`min_disocclusion_accumulation`/`accumulation_added_per_frame` 经 fAccumulation；`shading_change_scale`/`reactiveness_scale` 经历史色修正） |
+| 8 rcas | `upscale_rcas.comp.slang:90 rcasFilter` | 3×3 整数邻域偏移；`loadRcasInput` 纹理读常数；`asfloat(push.rcasConfig.x)` 位重解释 | 保留 | 整数索引/纹理读 stop-grad；asfloat 是 float 位精确往返（sharpness 经主机 exp2 连续进入） | 位重解释只编码已算出的 float，不是近似 | 是（`sharpness`） |
+| 8 rcas | `upscale_math_rcas.slang:56/64/73` | max/min 折点；abs 0 点；saturate；`:79 no_diff(upscaleApproximateReciprocalMedium)` | 保留 | 折点次梯度；`no_diff` stop-grad | 位技巧近似倒数非连续，钉住不换光滑代理 | 是（`sharpness` 经 rcasConfig 进入 lobe/nz 后合成；不经过该倒数导数） |
+| 8 rcas | `upscale_math_rcas.slang:88 upscaleRcasRingLobe` | 环 min/max；峰值限幅除法（分母 0 域）；`max(-limit,min(max,0))`；乘 `rcasConfig` 与 `nz` | 保留 | 折点次梯度/所走分支；除法定义域保留 | 折点与限幅 | 是（`sharpness` 经 rcasConfig 乘法） |
+| 8 rcas | `upscale_math_rcas.slang:130 upscaleRcasResolve` | `:132 no_diff(upscaleApproximateReciprocalMedium)`；分子乘加平滑 | 保留 | 分子平滑；rcpL（`no_diff(upscaleApproximateReciprocalMedium(4*lobe+1))`）stop-grad | 分母用位技巧近似倒数，非连续 | 是（`sharpness` 经 lobe 进入分子；不经过 rcpL 导数） |
+| 8 rcas | `upscale_rcas.comp.slang:103 currFilter / :112 main` | 除 exposure；写 upscaledOutput rgba16；quad remap 位运算与整数铺排 | 保留 | 除法平滑/域；写存储 STE；位运算/整数铺排 stop-grad | 输出存储量化与线程重映射离散 | 是（`sharpness` 下游输出） |
+| 共用 | `upscale_common.slang:251/260/322/344/354/549/557` | `ClampLoad`、`IsOnScreen`/`IsUvInside`、`GetBilinearSamplingData` floor、`ComputeHrPosFromLrPos` floor、SPD/quad 位重映射、`ApproximateReciprocalMedium` 位技巧 | 保留 | 整数/谓词/位技巧 stop-grad；`GetBilinearSamplingData` 权重由可微 `upscaleBilinearWeightsFromFrac` 提供 | 索引/谓词/位模式不是连续运算 | 否（但 `ClampUv` 与 bilinear 权重可微路径供 pass 5 用） |
+| 共用 | `upscale_common.slang:449/458/476/518/535/432/441` | Lanczos2 clamp/abs/eps 折点；RectificationBox 首样本分支与 min/max、`abs(weight)>FP32_MIN`、`sqrt(abs)`；tonemap/inverse tonemap max | 保留 | 折点/所走分支次梯度；原式保留 | 折点与分支；有限定义域 | 是（tonemap/box 在 accumulate 历史与上采样色路径上） |
+| 共用/各 comp | `upscale_common.slang` 无；各 `*.comp.slang` 的 `exposure()`（如 `upscale_prepare_reactivity.comp.slang:125`、`upscale_luma_instability.comp.slang:86`、`upscale_accumulate_sharpen.comp.slang:98`、`upscale_rcas.comp.slang:71`） | `value == 0.0 ? 1.0 : value` 分支 | 保留 | 所走分支/stop-grad | 零曝光回落是离散分支 | 否（曝光是外部输入） |
 
 ---
 

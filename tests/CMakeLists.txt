@@ -346,6 +346,7 @@ set(KDX_TEST_SOURCES
     test_upscale_params.cppm     # 阶段 3 自家上采样常量生产 + 静态表契约（kdxbase，零设备）：vendor 标量/SPD/RCAS/dispatch/相位槽黄金位模式（阶段 2 manifest spatial_static）、首帧/第二帧/重置状态机、tunables 单一来源、23 资源/8 pass/15 动作表与别名相位解析；变异红线见文件头
     test_upscale_own_graph.cppm  # 阶段 3 小步 C（纯 CPU）：自家 8 pass 图内骨架 planUpscaleOwn（23 附件规格表/8 pass 顺序与读写边/tonemap redirect/编译零警告）+ 关键 barrier（history 帧首提档/ping-pong readwrite/accumulate→rcas/SPD 写读）+ shader binding 槽位/号/方向与 push struct ≤128B + 幂等/互斥/缺锚拒绝面 + 反向锚（readwrite 进 inputs/漏写附件/删 history 写者）
     test_upscale_actions.cppm    # 阶段 3 小步 D（纯 CPU）：自家上采样清值决策（首帧/续帧/reset/相位/去重/整数格式 uint32 路径）+ discard 清单 + 相位单源/重建重置语义 + 8 pass state↔表↔shader↔binding 一致与无悬空绑定
+    test_upscale_param_registry.cppm  # 阶段 2 参数注册表契约（纯 CPU，零设备）：条目唯一/默认对账（UpscaleTunables/FsrTuning）+ 合法域 + 可导分类/首期训练/存储归属 + shader 源码锚/公式数值对账 + 与现有 5 旋钮/常量集合完整性（不新增 fsr.tunables 键）
     test_gtao.cppm               # GTAO 接入 ao 单生产者槽（docs/ssgi_gtao_plan.md 阶段 2 批 2A）：gtao_math 闭式真值/衰减/切片方向 + planGtao 形状/幂等/拒绝 + ao 槽互斥解析 + ao_producer 配置解析
     test_ssgi.cppm               # SSGI 接入 gi 单生产者槽（docs/ssgi_gtao_plan.md 阶段 3 批 3A）：ssgi_math 归一化/厚度命中/尺度不变 + planSsgi 形状/幂等/拒绝 + planSsgi+planSsr 次序自证 + gi 槽互斥解析 + gi_producer 配置解析
     test_ssgi_temporal.cppm      # SSGI 阶段 3 批 3B：VelocityConsumer::Ssgi 接线（aa=off + gi_producer=ssgi 拉起 velocity / baked 不拉起）+ ssgi_math 时域相位/重投影权重/variance clamp/累积 + 空间 à-trous 联合双边权重

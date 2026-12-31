@@ -517,6 +517,355 @@ class ProbeLib:
             ctypes.byref(primal), *[ctypes.byref(v) for v in g])
         return primal.value, [v.value for v in g]
 
+    def chain(self, params: list[float], dropped: bool = False):
+        fa = ctypes.c_float
+        fp = ctypes.POINTER(ctypes.c_float)
+        name = "upscale_probe_chain_dropped" if dropped else "upscale_probe_chain"
+        fn = getattr(self.lib, name)
+        fn.argtypes = [fa] * 6 + [fp] * 7
+        fn.restype = None
+        xs = [ctypes.c_float(v) for v in params]
+        primal = ctypes.c_float()
+        g = [ctypes.c_float() for _ in range(6)]
+        fn(*xs, ctypes.byref(primal), *[ctypes.byref(v) for v in g])
+        return primal.value, [v.value for v in g]
+
+
+
+# ── 阶段 2 全链参数级梯度体检的独立 f64 参考（与 probeFullChain 逐步等价）──────────
+CHAIN_PARAMS = [
+    ("velocityFactor", "smooth", "accumulate_sharpen: computeBaseAccumulationWeight "
+     "saturate(max(0,4Kvelocity*vf/0.5)) interior; min=lerp branch (base>0.15)"),
+    ("reactivenessScale", "smooth", "prepare_reactivity: loadReactiveMask×scale → "
+     "dilateReactiveMasks max → shadingChange max (pixel A reactive wins) → luma "
+     "instability weight / rectifyHistory"),
+    ("shadingChangeScale", "smooth", "prepare_reactivity: sampleShadingChange×scale "
+     "→ saturate → shadingChange max (pixel B shading wins) → luma weight / rectify"),
+    ("accumulationAddedPerFrame", "smooth", "prepare_reactivity: updateAccumulation "
+     "saturate(acc+added) interior; frame t+1 accumulation >0.15 & quantize gate open"),
+    ("minDisocclusionAccumulation", "smooth", "prepare_reactivity: updateAccumulation "
+     "lerp min(minDisocc,acc) kink, min picks minDisocc; quantize gate open"),
+    ("sharpness", "smooth", "rcas: rcasConfig=exp2(2*sharp-2) multiplier on ring lobe; "
+     "no_diff approx reciprocals frozen; lobe interior (-limit<lobe<0)"),
+]
+CHAIN_BASE = [1.0, 1.0, 1.0, 1.0 / 3.0, -1.0 / 3.0, 0.2]
+
+
+def chain_max3(v):
+    return max(v[0], max(v[1], v[2]))
+
+
+def chain_clamp(x, lo, hi):
+    return max(lo, min(hi, x))
+
+
+def chain_prepare_color(rgb, exposure):
+    return rgb_to_ycocg(tuple(max(0.0, c) * exposure for c in rgb))
+
+
+def chain_rect_box(c0, c1, w0, w1):
+    center = tuple(c0[i] * w0 for i in range(3))
+    boxvec = tuple(c0[i] * (c0[i] * w0) for i in range(3))
+    aabbmin = tuple(min(c0[i], c1[i]) for i in range(3))
+    aabbmax = tuple(max(c0[i], c1[i]) for i in range(3))
+    center = tuple(center[i] + c1[i] * w1 for i in range(3))
+    boxvec = tuple(boxvec[i] + c1[i] * (c1[i] * w1) for i in range(3))
+    weight = w0 + w1
+    if abs(weight) <= FP32_MIN:
+        weight = 1.0
+    center = tuple(center[i] / weight for i in range(3))
+    boxvec = tuple(boxvec[i] / weight for i in range(3))
+    std = tuple(math.sqrt(abs(boxvec[i] - center[i] * center[i])) for i in range(3))
+    return {"boxCenter": center, "boxVec": std, "aabbMin": aabbmin,
+            "aabbMax": aabbmax, "fBoxCenterWeight": weight}
+
+
+def chain_update_lock(lock, shading, reactive, disocclusion, motion, new_lock, phase):
+    lifetime_decrease_factor = max(sat(shading), max(reactive, disocclusion))
+    lock = max(0.0, lock - lifetime_decrease_factor * 2.0)
+    lock_contrib = sat(sat(lock - 1.0) * (2.0 - 1.0))
+    attenuated = new_lock * (1.0 - max(shading * 0.0, reactive))
+    lock = max(0.0, min(lock + attenuated, 2.0))
+    lifetime_decrease = (0.1 / phase) * (1.0 - lifetime_decrease_factor)
+    lock = max(0.0, lock - lifetime_decrease)
+    # estimatedUvNextFrame = fHrUv - fMotionVector 在 [0,1]^2 内（常量 true）。
+    if not (0.0 <= 0.5 - motion[0] <= 1.0 and 0.0 <= 0.5 - motion[1] <= 1.0):
+        lock *= 0.0
+    return lock, lock_contrib
+
+
+def chain_rectify(history, box, lock_contrib, luma_factor, accum, f4k, farthest,
+                  reactive, shading, disocclusion):
+    velocity_factor4k = sat(f4k / 20.0)
+    distance_factor = sat(0.75 - farthest / 20.0)
+    accumulation_factor = 1.0 - accum
+    reactive_factor = reactive ** (1.0 / 2.0)
+    shading_factor = shading
+    box_scale_t = max(velocity_factor4k, max(distance_factor, max(accumulation_factor,
+                  max(reactive_factor, shading_factor))))
+    box_scale = lerp(3.0, 1.0, box_scale_t)
+    scaled = (box["boxVec"][0] * 1.7 * box_scale, box["boxVec"][1] * box_scale,
+              box["boxVec"][2] * box_scale)
+    clamped = tuple(max(scaled[i], 1.193e-7) for i in range(3))
+    trans = tuple((history[i] - box["boxCenter"][i]) / clamped[i] for i in range(3))
+    branch = math.sqrt(sum(x * x for x in trans)) > 1.0
+    if branch:
+        norm = math.sqrt(sum(x * x for x in trans))
+        clamped_hist = tuple(trans[i] / norm for i in range(3))
+        final = tuple(clamped_hist[i] * scaled[i] + box["boxCenter"][i] for i in range(3))
+        contrib = max(luma_factor, lock_contrib) * accum * (1.0 - disocclusion)
+        w = sat(contrib)
+        history = tuple(lerp(final[i], history[i], w) for i in range(3))
+    return history, branch
+
+
+def chain_accumulate(history, up_color, up_w, hist_w):
+    hist_w = hist_w * (1.0 if hist_w > EPS else 0.0)
+    hist_w = max(EPS, hist_w + up_w)
+    up = rgb_to_ycocg(tonemap(ycocg_to_rgb(up_color)))
+    hist = rgb_to_ycocg(tonemap(ycocg_to_rgb(history)))
+    alpha = sat(up_w / hist_w)
+    hist = tuple(lerp(hist[i], up[i], alpha) for i in range(3))
+    hist = ycocg_to_rgb(hist)
+    return inverse_tonemap(hist)
+
+
+def chain_rcas_luma2(c):
+    return c[2] * 0.5 + (c[0] * 0.5 + c[1])
+
+
+def chain_rcas_stops(b, d, e, f, h, cfg):
+    cs = [b, d, e, f, h]
+    lumas = [chain_rcas_luma2(c) for c in cs]
+    res = 0.25 * lumas[0] + 0.25 * lumas[1] + 0.25 * lumas[3] + 0.25 * lumas[4] - lumas[2]
+    recip_noise = approx_recip_medium_f32(max(lumas) - min(lumas))
+    nz = sat(abs(res) * recip_noise)
+    nz = -0.5 * nz + 1.0
+    lobe = rcas_ring_lobe_ref(b, d, f, h, cfg, nz)
+    recip_resolve = approx_recip_medium_f32(f32(f32(4.0 * f32(lobe)) + 1.0))
+    return recip_noise, recip_resolve
+
+
+def chain_rcas_filter_frozen(b, d, e, f, h, cfg, stops):
+    recip_noise, recip_resolve = stops
+    cs = [b, d, e, f, h]
+    lumas = [chain_rcas_luma2(c) for c in cs]
+    res = 0.25 * lumas[0] + 0.25 * lumas[1] + 0.25 * lumas[3] + 0.25 * lumas[4] - lumas[2]
+    nz = sat(abs(res) * recip_noise)
+    nz = -0.5 * nz + 1.0
+    lobe = rcas_ring_lobe_ref(b, d, f, h, cfg, nz)
+    return tuple((lobe * b[i] + lobe * d[i] + lobe * h[i] + lobe * f[i] + e[i])
+                 * recip_resolve for i in range(3))
+
+
+def chain_rcas_cfg(sharpness):
+    remapped = (-2.0 * sharpness) + 2.0
+    return 2.0 ** (-remapped)
+
+
+def chain_forward(params, base_stops=None):
+    """返回 (scalar, stops_used, diag)。base_stops=None 时按当前输入计算冻结值（基点/前向）。"""
+    vf, rs, scs, added, min_disocc, sharpness = params
+    input_color = (0.8, 0.6, 0.4)
+    current_luma = rgb_to_luma(tuple(max(0.0, c) for c in input_color))
+    view_depth = (900.0 / (0.35 - 0.05)) * 1.0
+    motion = (0.00008, 0.00005)
+    vel4k = get4k_velocity(*motion)
+    log_luma = max(EPS, math.log(current_luma))
+    smoothed = prev = 1e5
+    if prev < 1e4:
+        smoothed = max(0.0, prev + (log_luma - prev) * (1.0 - math.exp(-0.0166)))
+    else:
+        smoothed = log_luma
+    exposure = auto_exposure_from_lavg(smoothed)
+    farthest = chain_rcas_luma2((0.0, 2250.25 / 2.0, 0.0))  # 占位，下面覆盖
+    farthest = (2250.0 + 2255.0 + 2245.0 + 2251.0) / 4.0
+    cur_val = exposure
+    prev_val = 0.65 * exposure
+    cur_set = [cur_val] * 5
+    prev_set = [prev_val] * 5
+    raw_diff = compute_min_difference(cur_set, prev_set)
+    shading_sample = abs(raw_diff * sign(raw_diff))
+    shading_info = [shading_sample, shading_sample * 0.6, shading_sample * 0.3]
+    shading_raw = 0.0
+    for v in shading_info:
+        if v > 0.0:
+            shading_raw = max(shading_raw, v) * 1.0
+    disocclusion = sat(1.0 - sat((view_depth * 0.0003) / 1.0) / 1.0)
+    md = ((1.0 - sat(0.05 / vel4k)) * min_div_max(1.5, 2.0, 0.0)
+          * sat(vel4k / 10.0))
+    final_reactive = max(md, 0.001)
+    luma_scale = current_luma * exposure
+    hist_inst = (0.9 * luma_scale, 0.96 * luma_scale, 0.54 * luma_scale,
+                 0.36 * luma_scale)
+    luma_factor = luma_instability_factor(hist_inst, luma_scale, exposure)
+
+    base_stops_local = None if base_stops is None else list(base_stops)
+    total = 0.0
+    diag = {"exposure": exposure, "farthest": farthest, "shadingRaw": shading_raw,
+            "disocclusion": disocclusion, "motionDivergence": md,
+            "velocity4K": vel4k, "lumaFactor": luma_factor, "pixels": {}}
+    for name, center_reactive in (("A", 0.4), ("B", 0.1)):
+        dilated = max(center_reactive * rs, (center_reactive * 0.25) * rs)
+        computed_shading = sat(shading_raw * scs)
+        shading_change = sat(max(dilated, computed_shading))
+        luma_weight = luma_weighted(luma_factor, motion[0], motion[1], disocclusion,
+                                    final_reactive, shading_change)
+        upd_t = update_accumulation_pure(0.8, shading_change, disocclusion, added,
+                                         min_disocc)
+        upd2 = update_accumulation_pure(upd_t[1], shading_change, disocclusion, added,
+                                        min_disocc)
+        accum_raw = upd2[0]
+        gate = 1.0 if round(accum_raw * 100.0) > 1.0 else 0.0
+        accum_gated = sat(accum_raw * gate)
+        base = chain_base_acc_weight(accum_gated, vel4k, vf)
+        lock, lock_contrib = chain_update_lock(0.5, shading_change, final_reactive,
+                                               disocclusion, motion, 0.2, 32.0)
+        prep = chain_prepare_color(input_color, exposure)
+        p1 = tuple(prep[i] * 0.90 + (0.004, 0.002, -0.001)[i] for i in range(3))
+        p2 = tuple(prep[i] * 1.10 + (-0.003, 0.001, 0.002)[i] for i in range(3))
+        p3 = tuple(prep[i] * 0.95 + (0.002, -0.002, 0.001)[i] for i in range(3))
+        ws = [lanczos2(-1.0 - 0.37), lanczos2(-0.37), lanczos2(1.0 - 0.37),
+              lanczos2(2.0 - 0.37)]
+        wsum = sum(ws)
+        lres = tuple((ws[0] * prep[i] + ws[1] * p1[i] + ws[2] * p2[i] + ws[3] * p3[i])
+                     / wsum for i in range(3))
+        kernel_max = 1.99
+        kernel_bias = min(kernel_max, 1.0 + (1.0 / 0.5 - 1.0))
+        offx, offy = 0.1 * kernel_bias, -0.2 * kernel_bias
+        x2 = min(offx * offx + offy * offy, 4.0)
+        lanczos_w = lanczos2_approx_sq_noclamp(x2)
+        up_w = lanczos_w * 0.1
+        box = chain_rect_box(prep, tuple(prep[i] + (0.01, 0.02, -0.01)[i]
+                                         for i in range(3)), 1.0, 0.5)
+        hist_rgb = tuple(c * exposure for c in (1.5, 0.6, 0.25))
+        history = rgb_to_ycocg(hist_rgb)
+        history, rect_branch = chain_rectify(history, box, lock_contrib, luma_weight,
+                                             accum_gated, vel4k, farthest,
+                                             final_reactive, shading_change, disocclusion)
+        history = chain_accumulate(history, lres, up_w, base)
+        history = tuple(max(0.0, c / exposure) for c in history)
+        rcas_color = tuple(c * exposure for c in history)
+        e = rcas_color
+        bcol = tuple(e[i] + (0.03, 0.01, -0.01)[i] for i in range(3))
+        dcol = tuple(e[i] + (-0.02, 0.02, 0.01)[i] for i in range(3))
+        fcol = tuple(e[i] + (0.01, -0.02, 0.03)[i] for i in range(3))
+        hcol = tuple(e[i] + (-0.01, -0.01, 0.01)[i] for i in range(3))
+        cfg = chain_rcas_cfg(sharpness)
+        local_stops = chain_rcas_stops(bcol, dcol, e, fcol, hcol, cfg)
+        global_idx = 0 if name == "A" else 1
+        if base_stops is not None:
+            stops_used = base_stops_local[global_idx]
+        else:
+            stops_used = local_stops
+            if base_stops_local is None:
+                base_stops_local = []
+            base_stops_local.append(local_stops)
+        filt = chain_rcas_filter_frozen(bcol, dcol, e, fcol, hcol, cfg, stops_used)
+        total += dot3(SEED3, filt)
+        diag["pixels"][name] = {
+            "dilatedReactive": dilated, "computedShading": computed_shading,
+            "shadingChange": shading_change, "lumaWeight": luma_weight,
+            "accumRaw": accum_raw, "accumGate": gate, "accumGated": accum_gated,
+            "historyWeight": base, "lock": lock, "lockContribution": lock_contrib,
+            "rectifyBranch": rect_branch, "rcasConfig": cfg,
+            "lobe": rcas_ring_lobe_ref(bcol, dcol, fcol, hcol, cfg,
+                                       (sat(abs(0.25 * chain_rcas_luma2(bcol)
+                                                + 0.25 * chain_rcas_luma2(dcol)
+                                                + 0.25 * chain_rcas_luma2(fcol)
+                                                + 0.25 * chain_rcas_luma2(hcol)
+                                                - chain_rcas_luma2(e))
+                                           * stops_used[0]) * -0.5 + 1.0)),
+        }
+    return total, base_stops_local, diag
+
+
+def chain_base_acc_weight(accumulation, velocity, velocity_factor):
+    base = accumulation
+    t = sat(max(0.0, (velocity * velocity_factor) / 0.5))
+    return min(base, lerp(base, 0.15, t))
+
+
+def make_chain_ref(base_params):
+    _, stops, _ = chain_forward(base_params, None)
+    frozen = [tuple(s) for s in stops]
+
+    def ref(x):
+        return chain_forward(x, frozen)[0]
+    return ref, frozen
+
+
+CHAIN_PRIMAL_ATOL = 2e-5
+CHAIN_PRIMAL_RTOL = 3e-4
+CHAIN_GRAD_ATOL = 1e-5
+CHAIN_GRAD_RTOL = 1e-3
+CHAIN_NONZERO_ATOL = 1e-6
+
+
+def eval_chain(probe: ProbeLib, dropped: bool = False) -> dict:
+    """全链参数级梯度体检：bwd_diff 解析梯度 vs 独立 f64 参考中心差分。"""
+    ref, _stops = make_chain_ref(CHAIN_BASE)
+    primal_s, grads_s = probe.chain(CHAIN_BASE, dropped=dropped)
+    primal_r = ref(CHAIN_BASE)
+    _, _, diag = chain_forward(CHAIN_BASE, _stops)
+    p_abs = abs(primal_s - primal_r)
+    p_lim = CHAIN_PRIMAL_ATOL + CHAIN_PRIMAL_RTOL * max(1.0, abs(primal_r))
+    p_ok = p_abs <= p_lim
+    rows = []
+    all_ok = p_ok
+    for i, (name, cls, note) in enumerate(CHAIN_PARAMS):
+        h = max(1e-7, abs(CHAIN_BASE[i]) * 1e-5)
+        xp = list(CHAIN_BASE); xp[i] += h
+        xm = list(CHAIN_BASE); xm[i] -= h
+        fd = (ref(xp) - ref(xm)) / (2.0 * h)
+        g_abs = abs(grads_s[i] - fd)
+        g_rel = g_abs / max(1e-6, abs(fd))
+        lim = CHAIN_GRAD_ATOL + CHAIN_GRAD_RTOL * abs(fd)
+        ok = g_abs <= lim
+        nonzero = abs(grads_s[i]) > CHAIN_NONZERO_ATOL
+        all_ok = all_ok and ok
+        rows.append({
+            "name": name, "class": cls, "gates": note, "value": CHAIN_BASE[i],
+            "h": h, "analytic": grads_s[i], "fd": fd,
+            "absErr": g_abs, "relErr": g_rel, "limit": lim, "ok": ok,
+            "nonzero": nonzero, "firstPhaseTrainable": True,
+        })
+    zero_grad = [r["name"] for r in rows if not r["nonzero"]]
+    return {
+        "name": "chain_dropped" if dropped else "full_chain_8pass",
+        "coverage": [
+            "1 prepare_inputs: getViewSpaceDepthInMeters / reconstructedDepthMvPxThreshold / "
+            "get4KVelocity / rgbToLuma",
+            "2 luma_pyramid: logLumaClamped / smoothAutoExposureLogLuma / "
+            "autoExposureFromLavg / spdReduce4",
+            "3 shading_change_pyramid: sortSet / computeMinimumDifference",
+            "4 shading_change: shadingChangeSample / shadingChangeValue",
+            "5 prepare_reactivity: disocclusionSaturate / motionDivergenceFactor / "
+            "updateAccumulationPure",
+            "6 luma_instability: computeLumaInstabilityFactor / weightedFactor",
+            "7 accumulate_sharpen: prepareColor / lanczos2Resample / maxKernelWeight / "
+            "upsampleLanczosWeight / rectificationBox / updateLockStatus / "
+            "baseAccumulationWeight / rectifyHistory / accumulateColorAndWeight",
+            "8 rcas: rcasConfig(sharpness) / rcasFilterColors",
+        ],
+        "primalSlang": primal_s, "primalRef": primal_r,
+        "primalAbsErr": p_abs, "primalLimit": p_lim, "primalOk": p_ok,
+        "params": rows,
+        "allPass": all_ok,
+        "allNonzero": not zero_grad,
+        "zeroGradientParams": zero_grad,
+        "nonDifferentiableParams": [
+            {"name": "enableSharpening", "class": "hardGate",
+             "reason": "host bool：RCAS dispatch 组数 0/1，不在可微数学链上（非首期训练）"},
+            {"name": "(shader constants / binding / storage quantization / no_diff points)",
+             "class": "见固定梯度表",
+             "reason": "逐条登记在 docs/FSR纳入自身_规范.md §3.4；"
+                       "本链内显式冻结的只有 rcas 两处近似倒数（no_diff，stop-grad）"
+                       "与 updateAccumulation 的 round 量化门（no_diff）"},
+        ],
+        "diagnostics": diag,
+    }
+
 
 def build_cases():
     cases = []
@@ -697,7 +1046,8 @@ def main() -> int:
     so, p_cpp, p_slang_cpp = compile_probe(
         slangc, [KDX_SHADERS, GRAD_DIR], "", log)
     if so is None:
-        print((p_cpp.stdout or "") + (p_cpp.stderr or ""))
+        failed = p_cpp or p_slang_cpp
+        print((failed.stdout or "") + (failed.stderr or ""))
         COMPILE_LOG.write_text("\n".join(log) + "\n")
         return 1
     probe = ProbeLib(so)
@@ -752,6 +1102,58 @@ def main() -> int:
     print(f"反锚② 函数篡改(upscaleRgbToLuma×1.01): "
           f"{'DETECTED' if mutation_detected else 'MISSED'} {mut_detail}")
 
+    # 2b. 阶段 2 全链参数级梯度体检（5 旋钮 + sharpness，8 pass 数学链）
+    chain = eval_chain(probe)
+    for r in chain["params"]:
+        print(f"chain {r['name']:<28} {'PASS' if r['ok'] else 'FAIL'} "
+              f"analytic={r['analytic']:+.6e} fd={r['fd']:+.6e} "
+              f"absErr={r['absErr']:.3e} (lim {r['limit']:.1e}) "
+              f"nonzero={'yes' if r['nonzero'] else 'NO'}")
+    print(f"chain primal: slang={chain['primalSlang']:.9g} ref={chain['primalRef']:.9g} "
+          f"absErr={chain['primalAbsErr']:.3e} (lim {chain['primalLimit']:.1e}) "
+          f"-> {'PASS' if chain['primalOk'] else 'FAIL'}")
+    print(f"chain allPass={chain['allPass']} allNonzero={chain['allNonzero']} "
+          f"zeroGradientParams={chain['zeroGradientParams']}")
+
+    # 3c. 反锚③：篡改 accumulate 数学前向式（低速累积 0.15 分支的除以 0.5 → 0.6），
+    #     全链体检必须 FAIL（改前向式必红）。
+    mut_chain_dir = OUT_DIR / "mut_chain_src"
+    mut_chain_dir.mkdir(parents=True, exist_ok=True)
+    accumulate_src = (KDX_SHADERS / "upscale_math_accumulate.slang").read_text()
+    acc_needle = "(params.f4KVelocity * velocityFactor) / 0.5"
+    if acc_needle not in accumulate_src:
+        fail("反锚③ 找不到 computeBaseAccumulationWeight 注入点（源码已漂移）")
+    acc_mutated = accumulate_src.replace(acc_needle,
+                                         "(params.f4KVelocity * velocityFactor) / 0.6", 1)
+    (mut_chain_dir / "upscale_math_accumulate.slang").write_text(acc_mutated)
+    so_chain_mut, p_cmut, _ = compile_probe(
+        slangc, [mut_chain_dir, KDX_SHADERS, GRAD_DIR], "_chain_mut", log)
+    chain_mutation_detected = False
+    chain_mutation_detail = {}
+    if so_chain_mut is not None:
+        pcm = ProbeLib(so_chain_mut)
+        rcm = eval_chain(pcm)
+        failing = [r["name"] for r in rcm["params"] if not r["ok"]]
+        chain_mutation_detail = {"allPass": rcm["allPass"],
+                                 "primalAbsErr": rcm["primalAbsErr"],
+                                 "failingParams": failing}
+        chain_mutation_detected = not rcm["allPass"]
+    else:
+        chain_mutation_detail = {"compileOk": False}
+    print(f"反锚③ 全链前向篡改(accumulate 0.5→0.6): "
+          f"{'DETECTED' if chain_mutation_detected else 'MISSED'} "
+          f"{chain_mutation_detail}")
+
+    # 3d. 反锚④：模拟"去掉一刀梯度"（velocity_factor 的 adjoint 丢失, g0=0），
+    #     全链检具必须 FAIL（不能静默通过）。
+    chain_dropped = eval_chain(probe, dropped=True)
+    dropped_failing = [r["name"] for r in chain_dropped["params"] if not r["ok"]]
+    chain_dropped_detected = (not chain_dropped["allPass"]
+                              and "velocityFactor" in dropped_failing)
+    print(f"反锚④ 全链去一刀梯度(velocityFactor g=0): "
+          f"{'DETECTED' if chain_dropped_detected else 'MISSED'} "
+          f"failingParams={dropped_failing}")
+
     # 4. 常驻 bug 探针（跨模块 bwd_diff 间接链；按当前 slangc 版本断言 + 反锚）
     probe_script = ROOT / "tools" / "slang_bwd_diff_probe.py"
     p_bug = run([sys.executable, str(probe_script), "--slangc", str(slangc)], log)
@@ -778,12 +1180,19 @@ def main() -> int:
         "cases": len(results),
         "allPass": all_pass,
         "results": results,
+        "chain": chain,
         "anchors": {
             "positiveAllCasesPass": all_pass,
             "negativeBadGradDetected": bad_grad_detected,
             "badGrad": {"maxErr": bad_err, "limit": bad_lim},
             "negativeMutationDetected": mutation_detected,
             "mutation": mut_detail,
+            "positiveChainAllPass": chain["allPass"] and chain["allNonzero"],
+            "negativeChainForwardMutationDetected": chain_mutation_detected,
+            "chainMutation": chain_mutation_detail,
+            "negativeChainDroppedGradDetected": chain_dropped_detected,
+            "chainDropped": {"allPass": chain_dropped["allPass"],
+                             "failingParams": dropped_failing},
         },
         "bugProbe": {
             "ok": bug_probe_ok,
@@ -792,10 +1201,13 @@ def main() -> int:
         },
     }
     REPORT.write_text(json.dumps(report, indent=2, ensure_ascii=False))
-    ok = all_pass and bad_grad_detected and mutation_detected and bug_probe_ok
+    ok = (all_pass and bad_grad_detected and mutation_detected
+          and chain["allPass"] and chain["allNonzero"]
+          and chain_mutation_detected and chain_dropped_detected and bug_probe_ok)
     print(f"upscale_grad_check: {'PASS' if ok else 'FAIL'} "
-          f"({len(results)} cases, {sum(1 for r in results if r['pass'])} pass); "
-          f"report = {REPORT}")
+          f"({len(results)} cases, {sum(1 for r in results if r['pass'])} pass; "
+          f"chain {sum(1 for r in chain['params'] if r['ok'])}/"
+          f"{len(chain['params'])}); report = {REPORT}")
     return 0 if ok else 1
 
 

@@ -25,6 +25,10 @@
 //   · spd/ffx_spd.h：`SpdDownsample*`（与 luma_pyramid 同一驱动，回调在此实例化）
 //   · fsr3upscaler/ffx_fsr3upscaler_callbacks_glsl.h：`LoadCurrentLuma`/`LoadPreviousLuma`/
 //     `LoadDilatedMotionVector`/`Exposure`/`RWLoadPyramid`/`StorePyramid`/`SPD_*AtomicCounter`
+// ## 固定反向代理（docs/FSR纳入自身_规范.md §3.4）
+//   sortSet/computeMinimumDifference 的 min/max 折点 = 次梯度，sign 用 no_diff
+//   stop-grad，双指针/阈值门/floor/ClampLoad 整数坐标 = stop-grad；SPD 索引/quad/
+//   barrier/原子 = stop-grad；纹理读视为常数；写入 rg16/spd 存储量化 = STE。
 //
 // This file is part of the Knodax upscaler contract (阶段 3 自家上采样实现).
 // Binding slots/thread-group/push contract derive from FidelityFX SDK v1.1.4

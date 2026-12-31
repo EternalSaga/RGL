@@ -21,6 +21,10 @@
 //     `GetSPDMipDimensions`（textureSize mip0）、`StoreShadingChange`
 //   · `ffx_fsr3upscaler_common.h`：`ShadingChangeRenderSize`（`int2(RenderSize()*0.5f)`）、
 //     `ClampUv`
+// ## 固定反向代理（docs/FSR纳入自身_规范.md §3.4）
+//   SampleLevel 的整数 mip 选择 = stop-grad（硬件双线性对 uv 分段线性）；ClampUv/
+//   min/max/saturate/abs 折点 = 次梯度/所走分支；纹理读视为常数；写入 r8_unorm
+//   存储量化 = STE（前向量化、反向恒等）。
 //
 // This file is part of the Knodax upscaler contract (阶段 3 自家上采样实现).
 // Binding slots/thread-group/push contract derive from FidelityFX SDK v1.1.4

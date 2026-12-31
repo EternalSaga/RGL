@@ -18,6 +18,8 @@
 //      `lumaHistory.w != 0.0` 门是离散判据，输出 `lumaInstabilityFactor` 实际为分段常数
 //      （0/1）；连续相似度仍以连续有理式计算（`upscaleMinDividedByMax` 已可微）。
 //    - 历史移位是有限置换（线性算子，梯度沿置换回溯）；`/= exposureValue` 平滑。
+//  · 固定反向代理总表（docs/FSR纳入自身_规范.md §3.4）：`no_diff(sign)` stop-grad；
+//    分段常数判据（similarity/最老帧门）按所走分支/stop-grad；存储量化 = STE。
 //
 // This file is part of the Knodax upscaler contract. Math derives from FidelityFX SDK
 // v1.1.4 (commit c6efa6b) FSR3-upscaler (`ffx_fsr3upscaler_luma_instability.h`),

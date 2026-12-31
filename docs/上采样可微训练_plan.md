@@ -2,7 +2,8 @@
 
 > **状态：2026-12-31 立项；阶段 0 已完成；阶段 1 已完成（1A 静态参考 GT；1B 动态配对序列；
 > 1C `imgqa seq-metrics` 指标/覆盖；1D 阶段 1 收口：几何覆盖优先预设实测、完整样例数据集、
-> GT 口径/序列格式/指标收敛为 `docs/GT口径与序列格式_规范.md`）。阶段 2+ 未开工。**
+> GT 口径/序列格式/指标收敛为 `docs/GT口径与序列格式_规范.md`）。**阶段 2 已完成**（参数注册表/
+> 全链梯度体检/固定梯度表；见下方「阶段 2 落地」）。阶段 3+ 未开工。**
 > 目标一句话：让自家上采样（以及后续 frame generation）的参数**自动跑出来**——先造出可信的
 > 训练 GT 与动态序列，再把反向 pass 接进渲染图、参数/梯度缓冲与 TBPTT 接上，先打通「能训」
 > 的最小闭环，再做第一次自动调参。**第一步 = GT 基础设施，尽量复用现有捕获/参考/指标设施。**
@@ -442,6 +443,33 @@
 
 **验收**：全链梯度体检表（正反锚）；5 旋钮（及首期参数）解析 vs 差分通过；8 pass 非可导点
 表完整；默认前向/现有 oracle 逐位不变。
+- **阶段 2 落地（2026-12-31）**：
+  - **参数注册表（单源）**：`kdx/base/upscale_param_registry.cppm`（接口）+
+    `kdx/base/upscale_param_registry_impl.cppm`（表/查询，kdxbase 零设备），**77 项**：5 旋钮
+    + sharpness + enableSharpening + `upscale_common.slang` 全部具名常量 + accumulate/reactivity
+    内联数值 + 局部索引/阈值。每项含名称/组(pass)/存储(当前 push/rcasConfig/dispatch/shader 常量)/
+    可导分类(光滑/折点/硬门/量化/索引/位技巧/常量)/是否首期训练/合法域/默认值/源码锚与公式；
+    5 旋钮默认直接引用 `FsrTuning{}`/`UpscaleTunables{}`，shader 常量由单测逐条做源码锚+公式
+    数值对账。**不新增 `fsr.tunables` 键**；单测 = `tests/test_upscale_param_registry.cppm`
+    （5 用例 / 7303 断言，含域/唯一性/源码对账/完整性/正反例；变异红线见文件头）。
+  - **全链梯度体检（dev-only）**：`tools/fsr_own_grad/upscale_grad_probe.slang::probeFullChain`
+    覆盖 8 pass 数学链（代表性双像素 + 两帧累积；准备/luma/明暗/反应性/亮度不稳定/累积/RCAS
+    全部接入），`tools/upscale_grad_check.py` 编排（`just upscale-grad-check` rc=0）：6 参数
+    （5 旋钮 + sharpness）解析梯度 vs 独立 f64 参考中心差分全部 PASS，最大误差 6.93e-9
+    （vel -2.619425e-03 vs -2.619424e-03；react -4.149782e-03 vs -4.149781e-03；
+    shading -3.847606e-03 vs -3.847603e-03；added +9.440936e-03 vs +9.440932e-03；
+    minDisocc +2.622966e-03 vs +2.622967e-03；sharp -1.565974e-02 vs -1.565975e-02；
+    primal 0.0661519468 vs 0.0661519621），全部非零、`zeroGradientParams=[]`；
+    `nonDifferentiableParams` 显式列 `enableSharpening`（宿主硬门）与固定点/存储 STE 范围。
+    新增反锚：全链前向篡改（accumulate 0.5→0.6）必红、去掉 velocityFactor 一刀梯度必红；
+    原 36 例 + 坏梯度/篡改反锚 + bug 探针保持。报告落 `build/fsr_own_grad/gradient_report.json`。
+  - **固定梯度表**：`docs/FSR纳入自身_规范.md §3.4`（8 pass 非可导点逐条：位置/前向保持/
+    代理/理由/参数必经）；各 shader 头注补一段固定反向代理口径并与表一致。前向表达式与操作数序
+    逐位保持（只改注释；另把 accumulate initPassData 的内联 `100.0` 换成同值
+    `kAccumulationQuantizeScale` 清重复源）；无 A1→B 降档。`just reflect` 后仅
+    `kdx/generated/reflection_manifest.txt` 哈希更新，生成码位级不变。
+    独立前向证据：`just fsr-own-oracle-gpu` rc=0（3 设备 × 5 场景 A1/A0 全 PASS + 两跑确定性 +
+    反向锚 17/17）。
 
 ### 阶段 3：反向入图 + 参数梯度缓冲（K=1 先通）
 

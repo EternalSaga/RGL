@@ -28,6 +28,10 @@
 //   · `GetCurrentFrameLuma`（同上）：`max(0, color).rgb` 经 `RGBToLuma`
 //   · `StoreDilatedMotionVector/StoreDilatedDepth/StoreFarthestDepth/StoreCurrentLuma`
 //     （ffx_fsr3upscaler_callbacks_glsl.h）
+// ## 固定反向代理（docs/FSR纳入自身_规范.md §3.4）
+//   硬谓词/阈值门（IsOnScreen、mv 阈值、bilinear 权重门）= stop-grad；min/max/lerp
+//   折点 = 内置次梯度/所走分支；原子 min/asuint 位模式与整数坐标 = stop-grad；
+//   纹理读视为常数；写入资源存储量化 = STE。
 //
 // This file is part of the Knodax upscaler contract (阶段 3 自家上采样实现).
 // Math and pass layout derive from FidelityFX SDK v1.1.4 (commit c6efa6b) FSR3-upscaler.

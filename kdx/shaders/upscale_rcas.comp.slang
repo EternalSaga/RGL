@@ -28,6 +28,10 @@
 //   · fsr1/ffx_fsr1.h：`FsrRcasCon`（已由 upscale_params 单源）、`FsrRcasF`（fp32 版本：
 //     3×3 邻域亮度/噪声检测/峰值限幅/去噪/锐化合成）
 //   · ffx_core_gpu_common.h：`ffxApproximateReciprocalMedium`（`upscale_common.slang`）
+// ## 固定反向代理（docs/FSR纳入自身_规范.md §3.4）
+//   `asfloat(push.rcasConfig.x)` 是 float 位的精确重解释（sharpness 经主机 exp2 连续
+//   进入）；近似倒数/nz 与 min/max 折点见 `upscale_math_rcas.slang`；输出 rgba16
+//   存储量化 = STE。
 //
 // This file is part of the Knodax upscaler contract (阶段 3 自家上采样实现).
 // Binding slots/thread-group/push contract derive from FidelityFX SDK v1.1.4

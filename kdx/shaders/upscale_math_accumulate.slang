@@ -22,6 +22,9 @@
 //    - `clamp`/`min`/`max`/`pow`/`length`/`normalize` 折点与 `length > 1.0` 分支：
 //      保留前向控制流，按所走分支求导；`normalize` 在 0 点未定义（分支只在其 >1 时走）。
 //    - `RectificationBox` 的 min/max 边界与 sqrt(abs) 折点见 common 头注。
+//  · 固定反向代理总表（docs/FSR纳入自身_规范.md §3.4）：折点 = 内置次梯度/所走分支；
+//    `no_diff(upscaleIsUvInside)` = stop-grad；`historySample` 的 `floor` = stop-grad；
+//    写入内部资源（rgba16/r16/r8）的存储量化 = STE（前向量化、反向恒等）。
 //
 // This file is part of the Knodax upscaler contract. Math derives from FidelityFX SDK
 // v1.1.4 (commit c6efa6b) FSR3-upscaler (`ffx_fsr3upscaler_accumulate.h` /
