@@ -30,10 +30,20 @@
 fail-fast：缺帧 / 帧号不连续 / 相机或渲染原点变化 / 尺寸不符 / 非有限值 / 采样无差异
 （jitter 关）/ 图里有 TAA 或 FSR 附件 / 附件名不是 `scene_hdr` —— 都直接非零退出并点名。
 
+参考渲染 profile（`--rtgi-profile` + 逐键覆写；只改 staging runtime.lua，不碰交付 `configs/`）：
+  交付默认 / 现 1A 基线 = `delivery_1a`（denoise_shape=true、split_tail=true、K=1、history=8、
+  spatial=false）。控制变量实验用的 state-only / 去噪尾 / 历史 / K / spatial 各档见
+  `RTGI_PROFILES`；默认 profile 保持 `delivery_1a`（现有 1A 默认行为不动），GT 推荐档由实测
+  决定并在 manifest/readings 记下**请求值 + 引擎日志回声值 + 图形态实际值**。
+  fail-fast：K ∉ 1..8 / history ∉ 0..20 / spatial_samples ∉ 1..8 / radius ≤ 0 /
+  split_tail=true 而 denoise_shape=false（图侧 `requiresFeatures` 会拒启动）/ staging 缺键 /
+  图里出现与 profile 不符的 pass 或附件 / 引擎日志回声与请求值不一致 —— 都直接非零退出并点名。
+
 子命令：
   generate  起引擎、连拍 N 帧、算均值与收敛读数、写产物（默认）
   selftest  纯离线正反锚（identity=0、收敛下降、少样本变差、jitter 关被检出、
-            TAA/错附件被检出、缺帧/错尺寸/非有限 fail-fast）
+            TAA/错附件被检出、缺帧/错尺寸/非有限 fail-fast、profile 域/蕴含/缺键/
+            图形态误配/日志回声一致性）
 
 只读/编辑 `build/`；不碰仓库 configs 副本（staging 在 `build/kdx/.gt_ref_staging/`）。
 """
@@ -66,6 +76,180 @@ import regress  # noqa: E402  （复用 _rpc / _wait_rpc）
 
 class GtError(RuntimeError):
     """工具判据失败（fail-fast；消息必须点名是哪一条口径破了）。"""
+
+
+# ── RTGI 参考 profile（staging runtime.lua 覆写；交付默认 configs/ 逐字不动）────
+# 键名 = configs/runtime.lua 的 `rtgi` 块；写值用 lua 字面量字符串（bool 小写）。
+# 默认 profile = `delivery_1a` = 阶段 1A 工具原行为（不改交付默认，也不把默认硬切到未经
+# 证据支持的档）。控制变量实验走 `--rtgi-profile` / 逐键覆写。
+RTGI_PROFILE_KEYS = (
+    "rtgi.restir_candidates",
+    "rtgi.restir_history",
+    "rtgi.restir_spatial",
+    "rtgi.restir_spatial_samples",
+    "rtgi.restir_spatial_radius",
+    "rtgi.denoise_shape",
+    "rtgi.denoise_split_tail",
+)
+RTGI_PROFILES: dict[str, dict[str, object]] = {
+    # 交付默认 / 现 1A 基线：denoise 形状去噪尾（含 temporal）+ K=1 + history=8。
+    "delivery_1a": {
+        "rtgi.restir_candidates": 1, "rtgi.restir_history": 8,
+        "rtgi.restir_spatial": False, "rtgi.restir_spatial_samples": 2,
+        "rtgi.restir_spatial_radius": 32.0, "rtgi.denoise_shape": True,
+        "rtgi.denoise_split_tail": True,
+    },
+    # 关去噪形状尾（保留旧 à-trous 空间尾 + upsample），K=1 / history=8（隔离去噪尾）。
+    "no_denoise_k1_h8": {
+        "rtgi.restir_candidates": 1, "rtgi.restir_history": 8,
+        "rtgi.restir_spatial": False, "rtgi.restir_spatial_samples": 2,
+        "rtgi.restir_spatial_radius": 32.0, "rtgi.denoise_shape": False,
+        "rtgi.denoise_split_tail": False,
+    },
+    # state-only 基线（K=1 / history=0 / 无 spatial / 关去噪形状尾）。
+    "state_only_k1": {
+        "rtgi.restir_candidates": 1, "rtgi.restir_history": 0,
+        "rtgi.restir_spatial": False, "rtgi.restir_spatial_samples": 2,
+        "rtgi.restir_spatial_radius": 32.0, "rtgi.denoise_shape": False,
+        "rtgi.denoise_split_tail": False,
+    },
+    "state_only_k2": {
+        "rtgi.restir_candidates": 2, "rtgi.restir_history": 0,
+        "rtgi.restir_spatial": False, "rtgi.restir_spatial_samples": 2,
+        "rtgi.restir_spatial_radius": 32.0, "rtgi.denoise_shape": False,
+        "rtgi.denoise_split_tail": False,
+    },
+    "state_only_k4": {
+        "rtgi.restir_candidates": 4, "rtgi.restir_history": 0,
+        "rtgi.restir_spatial": False, "rtgi.restir_spatial_samples": 2,
+        "rtgi.restir_spatial_radius": 32.0, "rtgi.denoise_shape": False,
+        "rtgi.denoise_split_tail": False,
+    },
+    "state_only_k8": {
+        "rtgi.restir_candidates": 8, "rtgi.restir_history": 0,
+        "rtgi.restir_spatial": False, "rtgi.restir_spatial_samples": 2,
+        "rtgi.restir_spatial_radius": 32.0, "rtgi.denoise_shape": False,
+        "rtgi.denoise_split_tail": False,
+    },
+    "state_only_k8_spatial": {
+        "rtgi.restir_candidates": 8, "rtgi.restir_history": 0,
+        "rtgi.restir_spatial": True, "rtgi.restir_spatial_samples": 2,
+        "rtgi.restir_spatial_radius": 32.0, "rtgi.denoise_shape": False,
+        "rtgi.denoise_split_tail": False,
+    },
+    # ReSTIR temporal reuse 留着（history=8），关去噪形状尾；对照组。
+    "reuse_k1_h8": {
+        "rtgi.restir_candidates": 1, "rtgi.restir_history": 8,
+        "rtgi.restir_spatial": False, "rtgi.restir_spatial_samples": 2,
+        "rtgi.restir_spatial_radius": 32.0, "rtgi.denoise_shape": False,
+        "rtgi.denoise_split_tail": False,
+    },
+    "reuse_k8_h8": {
+        "rtgi.restir_candidates": 8, "rtgi.restir_history": 8,
+        "rtgi.restir_spatial": False, "rtgi.restir_spatial_samples": 2,
+        "rtgi.restir_spatial_radius": 32.0, "rtgi.denoise_shape": False,
+        "rtgi.denoise_split_tail": False,
+    },
+    "reuse_k8_h8_spatial": {
+        "rtgi.restir_candidates": 8, "rtgi.restir_history": 8,
+        "rtgi.restir_spatial": True, "rtgi.restir_spatial_samples": 2,
+        "rtgi.restir_spatial_radius": 32.0, "rtgi.denoise_shape": False,
+        "rtgi.denoise_split_tail": False,
+    },
+}
+DEFAULT_RTGI_PROFILE = "delivery_1a"
+_RTGI_BOOL_KEYS = {"rtgi.restir_spatial", "rtgi.denoise_shape", "rtgi.denoise_split_tail"}
+_RTGI_INT_KEYS = {"rtgi.restir_candidates", "rtgi.restir_history",
+                  "rtgi.restir_spatial_samples"}
+_RTGI_FLOAT_KEYS = {"rtgi.restir_spatial_radius"}
+DENOISE_PASS_NAMES = {
+    "rtgi_denoise_pack", "rtgi_denoise_temporal", "rtgi_denoise_unpack",
+    "rtgi_denoise_commit", "rtgi_denoise_commit2", "rtgi_denoise_commit_len",
+    "rtgi_denoise_commit_fast", "rtgi_denoise_commit_guides1",
+}
+DENOISE_ATTACHMENT_NAMES = {
+    "rtgi_denoise_radiance", "rtgi_denoise_diffuse", "rtgi_denoise_guides0",
+    "rtgi_denoise_guides1", "rtgi_denoise_motion", "rtgi_denoise_accum",
+    "rtgi_denoise_hist", "rtgi_denoise_accum2", "rtgi_denoise_hist2",
+    "rtgi_denoise_len", "rtgi_denoise_hist_len", "rtgi_denoise_fast",
+    "rtgi_denoise_hist_fast", "rtgi_denoise_guides1_hist", "rtgi_hitdist",
+}
+SPLIT_TAIL_ATTACHMENT_NAMES = {"rtgi_fixed_variance", "rtgi_denoise_viewz"}
+
+
+def validate_rtgi_params(params: dict[str, object]) -> None:
+    """profile 合法域 + 蕴含判据（唯一折点；非法当场点名，不夹取/不静默回落）。"""
+    missing = [k for k in RTGI_PROFILE_KEYS if k not in params]
+    if missing:
+        raise GtError(f"rtgi profile 缺键 {missing}（须七枚齐全：{list(RTGI_PROFILE_KEYS)}）")
+    k = params["rtgi.restir_candidates"]
+    if not isinstance(k, int) or isinstance(k, bool) or not (1 <= k <= 8):
+        raise GtError(f"rtgi.restir_candidates={k!r} 越界（合法域 1..8；引擎消费点拒启动）")
+    h = params["rtgi.restir_history"]
+    if not isinstance(h, int) or isinstance(h, bool) or not (0 <= h <= 20):
+        raise GtError(f"rtgi.restir_history={h!r} 越界（合法域 0..20；0=历史权重归零）")
+    for key in _RTGI_BOOL_KEYS:
+        if not isinstance(params[key], bool):
+            raise GtError(f"{key}={params[key]!r} 不是 bool")
+    ns = params["rtgi.restir_spatial_samples"]
+    if not isinstance(ns, int) or isinstance(ns, bool) or not (1 <= ns <= 8):
+        raise GtError(f"rtgi.restir_spatial_samples={ns!r} 越界（合法域 1..8）")
+    rad = params["rtgi.restir_spatial_radius"]
+    if isinstance(rad, bool) or not isinstance(rad, (int, float)) or not (rad > 0) \
+            or not math.isfinite(float(rad)):
+        raise GtError(f"rtgi.restir_spatial_radius={rad!r} 越界（合法域 > 0 且有限）")
+    if params["rtgi.denoise_split_tail"] and not params["rtgi.denoise_shape"]:
+        raise GtError(
+            "rtgi.denoise_split_tail=true 而 rtgi.denoise_shape=false：图侧 "
+            "`rtgi.denoise_split_tail` 的 requiresFeatures 含 `rtgi.denoise_shape` ⇒ 启动被拒；"
+            "关 denoise_shape 时须同时写 denoise_split_tail=false（旧 à-trous 空间尾不读它）")
+
+
+def resolve_rtgi_params(profile: str, overrides: dict[str, object] | None = None) -> dict[str, object]:
+    """`profile` 基线 + 逐键覆写 → 有效值；未知 profile / 未知键 / 非法域都 fail-fast。"""
+    if profile not in RTGI_PROFILES:
+        raise GtError(f"未知 rtgi profile {profile!r}（可用：{sorted(RTGI_PROFILES)}）")
+    params = dict(RTGI_PROFILES[profile])
+    for key, val in (overrides or {}).items():
+        if val is None:
+            continue
+        if key not in RTGI_PROFILE_KEYS:
+            raise GtError(f"未知 rtgi profile 覆写键 {key!r}（只准 {list(RTGI_PROFILE_KEYS)}）")
+        params[key] = val
+    validate_rtgi_params(params)
+    return params
+
+
+def lua_literal(value: object) -> str:
+    """profile 值 → configs/runtime.lua 字面量（bool 小写，float 保留小数点）。"""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise GtError(f"lua_literal: 非有限浮点 {value!r}")
+        return repr(value)
+    raise GtError(f"lua_literal: 不支持的值类型 {value!r}")
+
+
+def stage_rtgi_params(runtime_lua: Path, params: dict[str, object]) -> None:
+    """把七枚 rtgi 键逐枚写进 staging runtime.lua；缺键/多次命中当场 GtError 点名。"""
+    validate_rtgi_params(params)
+    for key in RTGI_PROFILE_KEYS:
+        text = runtime_lua.read_text(encoding="utf-8")
+        try:
+            hit = smoke._locate_lua_key(runtime_lua, text, key, missing_ok=True)
+        except SystemExit as exc:  # smoke.fail 用 exit(1)；转成工具判据错误
+            raise GtError(f"{runtime_lua}: 定位 {key} 失败（多次命中/格式坏）") from exc
+        if hit is None:
+            raise GtError(
+                f"{runtime_lua}: 缺键 {key}（staging runtime.lua 必须带 rtgi 块七枚键；"
+                "缺键 = 引擎静默回落默认，GT profile 不成立）")
+        try:
+            smoke.patch_lua(runtime_lua, key, lua_literal(params[key]))
+        except SystemExit as exc:
+            raise GtError(f"{runtime_lua}: 写 {key}={lua_literal(params[key])} 失败") from exc
 
 
 # ── KDXRAW01 容器（kdx/base/raw_image.cppm 的同一份头布局）──────────────────
@@ -235,6 +419,14 @@ def mean_and_readings(vals_list: list[array.array], width: int, height: int,
         if idx in prefixes:
             snaps[idx] = array.array("f", [acc[i] / idx for i in rng])
     mean_vals = array.array("f", [acc[i] / len(vals_list) for i in rng])
+    # 单帧（每帧，逐通道）对 N 帧均值的噪声底：同一 N 下跨臂可比；不含窗口平均的 1/√N 收益。
+    sf_mae: list[float] = []
+    for vals in vals_list:
+        s = 0.0
+        for i in range(0, n, 4):
+            s += abs(vals[i] - mean_vals[i]) + abs(vals[i + 1] - mean_vals[i + 1]) \
+                + abs(vals[i + 2] - mean_vals[i + 2])
+        sf_mae.append(s / (width * height * 3.0))
     pairs = []
     for a in prefixes:
         b = a * 2
@@ -258,6 +450,8 @@ def mean_and_readings(vals_list: list[array.array], width: int, height: int,
         "size": [width, height],
         "mean_abs_adjacent": (sum(adjacent_mae) / len(adjacent_mae)) if adjacent_mae else 0.0,
         "max_abs_adjacent": max(adjacent_mae) if adjacent_mae else 0.0,
+        "single_frame_vs_mean_mae": (sum(sf_mae) / len(sf_mae)) if sf_mae else 0.0,
+        "single_frame_vs_mean_mae_max": max(sf_mae) if sf_mae else 0.0,
         "pairs": pairs,
     }
     return mean_vals, readings, adjacent_mae
@@ -291,11 +485,15 @@ def validate_manifest_attachment(frame_dir: Path, manifest: dict) -> None:
             "scene_hdr，不能混 TAA/FSR 输出")
 
 
-def check_graph_not_temporal(state: dict) -> None:
+def check_graph_not_temporal(state: dict, params: dict[str, object] | None = None) -> None:
     """结构闸：aa 档必须是 off（图里不得有活跃的 TAA/FSR 时域 pass 或非 reserved 附件）。
 
     注意：`taa_out`/`taa_hist` 在 base 图里是 **reserved 占位**（S4.5，常驻但无 pass 引用），
     所以只认「非 reserved」的附件与 pass 名单，不能拿附件名存在与否当门（会误杀出厂档）。
+
+    给了 `params`（rtgi profile 有效值）时再核对图里**确实**是按该 profile 编译的：
+    ReSTIR 生产段三/四条 pass 与 spatial 开关、denoise 形状尾（含 temporal）
+    pass/附件与 denoise_shape、split_tail 两枚附件与合取 —— 任一不符当场点名。
     """
     caps = state.get("capabilities", {})
     atts = caps.get("attachments")
@@ -316,6 +514,116 @@ def check_graph_not_temporal(state: dict) -> None:
     all_names = {a.get("name") for a in atts if isinstance(a, dict)}
     if "scene_hdr" not in all_names:
         raise GtError("图里没有 scene_hdr（参考 G-buffer 图？）")
+    if params is not None:
+        check_graph_rtgi_profile(pass_names, active, params)
+
+
+def check_graph_rtgi_profile(pass_names: set[str], active: set[str],
+                             params: dict[str, object]) -> None:
+    """核对 /state 能力段的图形态与 rtgi profile 有效值逐项一致（不符 = fail-fast）。"""
+    need_core = ("restir_init", "restir_temporal", "restir_resolve")
+    missing = [n for n in need_core if n not in pass_names]
+    if missing:
+        raise GtError(f"rtgi profile 要求 ReSTIR 生产段在图里，但缺 pass {missing}（rtgi.realtime=false？）")
+    spatial = bool(params["rtgi.restir_spatial"])
+    has_spatial = "restir_spatial" in pass_names
+    if has_spatial != spatial:
+        raise GtError(
+            f"图里 restir_spatial={'在' if has_spatial else '不在'} 与 profile "
+            f"rtgi.restir_spatial={lua_literal(spatial)} 不符（staging 覆写没生效？）")
+    denoise_shape = bool(params["rtgi.denoise_shape"])
+    split_tail = bool(params["rtgi.denoise_split_tail"])
+    den_passes_present = sorted(pass_names & DENOISE_PASS_NAMES)
+    if denoise_shape:
+        must = {"rtgi_denoise_pack", "rtgi_denoise_temporal", "rtgi_denoise_unpack"}
+        if not must <= pass_names:
+            raise GtError(
+                f"profile rtgi.denoise_shape=true 但图里缺去噪尾 pass "
+                f"{sorted(must - pass_names)}")
+    else:
+        if den_passes_present:
+            raise GtError(
+                f"state-only/关尾 profile 要求图里没有去噪形状尾 pass（含时域），"
+                f"但见 {den_passes_present}")
+        den_atts = sorted(active & DENOISE_ATTACHMENT_NAMES)
+        if den_atts:
+            raise GtError(
+                f"rtgi.denoise_shape=false 但图里申报了去噪尾附件 {den_atts}"
+                "（去噪尾没关干净/旧 à-trous 尾不该申报这些）")
+    split_atts = sorted(active & SPLIT_TAIL_ATTACHMENT_NAMES)
+    if denoise_shape and split_tail and len(split_atts) != len(SPLIT_TAIL_ATTACHMENT_NAMES):
+        raise GtError(
+            f"profile denoise_shape=true + split_tail=true 但图里缺分通道附件"
+            f"（有 {split_atts}，须 {sorted(SPLIT_TAIL_ATTACHMENT_NAMES)}）")
+    if (not denoise_shape or not split_tail) and split_atts:
+        raise GtError(
+            f"profile split_tail 合取为 false（denoise_shape={lua_literal(denoise_shape)}, "
+            f"denoise_split_tail={lua_literal(split_tail)}）但图里有分通道附件 {split_atts}")
+
+
+def validate_log_profile(log: str, params: dict[str, object], log_path: Path) -> dict[str, object]:
+    """引擎启动日志的回声值核对（请求值真的落到节点体/pass），返回实际生效字典。"""
+    k_hits = re.findall(r"rtgi restir: init .*?余弦候选 K=(\d+)", log)
+    if len(k_hits) != 1:
+        raise GtError(f"{log_path}: 找不到唯一一条 `rtgi restir: init … 余弦候选 K=`（{len(k_hits)} 条）")
+    actual_k = int(k_hits[0])
+    if actual_k != int(params["rtgi.restir_candidates"]):
+        raise GtError(
+            f"ReSTIR 候选回声 K={actual_k} ≠ profile 请求 "
+            f"{params['rtgi.restir_candidates']}（键没落到节点体？）")
+    h_hits = re.findall(r"rtgi restir: temporal .*?静止档窗长 M 上限 = (\d+)", log)
+    if len(h_hits) != 1:
+        raise GtError(f"{log_path}: 找不到唯一一条 `rtgi restir: temporal … 静止档窗长 M 上限 = `"
+                      f"（{len(h_hits)} 条）")
+    actual_h = int(h_hits[0])
+    if actual_h != int(params["rtgi.restir_history"]):
+        raise GtError(
+            f"ReSTIR 时域窗长回声 M={actual_h} ≠ profile 请求 "
+            f"{params['rtgi.restir_history']}")
+    spatial_hits = re.findall(
+        r"rtgi restir: spatial .*?邻居 (\d+) 样本 / 半径 ([0-9.eE+-]+)", log)
+    expected_spatial = bool(params["rtgi.restir_spatial"])
+    if expected_spatial != (len(spatial_hits) == 1):
+        raise GtError(
+            f"rtgi restir: spatial 启动行条数 {len(spatial_hits)} 与 profile "
+            f"rtgi.restir_spatial={lua_literal(expected_spatial)} 不符")
+    actual = {
+        "restir_candidates": actual_k,
+        "restir_history": actual_h,
+        "restir_spatial": expected_spatial,
+        "restir_spatial_samples": None,
+        "restir_spatial_radius": None,
+        "denoise_shape": None,
+        "denoise_split_tail": None,
+    }
+    if spatial_hits:
+        actual["restir_spatial_samples"] = int(spatial_hits[0][0])
+        actual["restir_spatial_radius"] = float(spatial_hits[0][1])
+        if actual["restir_spatial_samples"] != int(params["rtgi.restir_spatial_samples"]):
+            raise GtError(
+                f"spatial 邻居数回声 {actual['restir_spatial_samples']} ≠ 请求 "
+                f"{params['rtgi.restir_spatial_samples']}")
+        if abs(actual["restir_spatial_radius"] - float(params["rtgi.restir_spatial_radius"])) > 1e-6:
+            raise GtError(
+                f"spatial 半径回声 {actual['restir_spatial_radius']} ≠ 请求 "
+                f"{params['rtgi.restir_spatial_radius']}")
+    den_pack = len(re.findall(r"rtgi: denoise_shape pack ", log))
+    den_temp = len(re.findall(r"rtgi: denoise_shape temporal half-res", log))
+    den_unpack = len(re.findall(r"rtgi: denoise_shape unpack ", log))
+    expected_denoise = bool(params["rtgi.denoise_shape"])
+    if expected_denoise:
+        if (den_pack, den_temp, den_unpack) != (1, 1, 1):
+            raise GtError(
+                f"profile rtgi.denoise_shape=true 但日志回声条数 pack/temporal/unpack = "
+                f"{(den_pack, den_temp, den_unpack)}（须 1/1/1）")
+    elif den_pack or den_temp or den_unpack:
+        raise GtError(
+            f"profile rtgi.denoise_shape=false 但日志里仍出现去噪形状尾 pass（pack/temporal/"
+            f"unpack = {(den_pack, den_temp, den_unpack)}）——关尾没生效")
+    actual["denoise_shape"] = expected_denoise
+    # split_tail 没有独立启动行：其合取后果由 /state 能力段附件核对（check_graph_rtgi_profile）
+    actual["denoise_split_tail"] = bool(params["rtgi.denoise_split_tail"])
+    return actual
 
 
 # ── staging / RPC ──────────────────────────────────────────────────────────
@@ -346,7 +654,8 @@ def set_jitter_only_period(scene_lua: Path, period: int) -> None:
     scene_lua.write_text(text, encoding="utf-8")
 
 
-def stage_configs(base: Path, size: tuple[int, int], aa: str, period: int, port: int) -> None:
+def stage_configs(base: Path, size: tuple[int, int], aa: str, period: int, port: int,
+                  rtgi_params: dict[str, object]) -> None:
     if not base.is_dir():
         raise GtError(f"--config-base {base} 不是目录")
     if STAGING.exists():
@@ -357,10 +666,15 @@ def stage_configs(base: Path, size: tuple[int, int], aa: str, period: int, port:
     smoke.patch_lua(runtime, "headless_size", f"{{ {size[0]}, {size[1]} }}")
     smoke.patch_lua(runtime, "render_scale", "1.0")
     smoke.patch_or_append_lua(runtime, "aa", f'"{aa}"')
+    stage_rtgi_params(runtime, rtgi_params)
     diag = STAGING / "diagnostics.lua"
     smoke.patch_or_append_lua(diag, "rpc", "true")
     smoke.patch_or_append_lua(diag, "rpc_port", str(port))
     set_jitter_only_period(STAGING / "scene.lua", period)
+
+
+def _dir_bytes(path: Path) -> int:
+    return sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
 
 
 def wait_state(port: int, proc: subprocess.Popen, timeout: float) -> dict:
@@ -401,6 +715,18 @@ def generate(args: argparse.Namespace) -> int:
     size = smoke.parse_size(args.size)
     if size is None:
         raise GtError("--size 需要 WxH")
+    def _opt_bool(v: str | None) -> bool | None:
+        if v is None:
+            return None
+        return v == "true"
+    overrides = {
+        "rtgi.restir_candidates": args.restir_candidates,
+        "rtgi.restir_history": args.restir_history,
+        "rtgi.restir_spatial": _opt_bool(args.restir_spatial),
+        "rtgi.denoise_shape": _opt_bool(args.denoise_shape),
+        "rtgi.denoise_split_tail": _opt_bool(args.denoise_split_tail),
+    }
+    rtgi_params = resolve_rtgi_params(args.rtgi_profile, overrides)
     start_frame = args.start_frame if args.start_frame is not None else (period or 64)
     if start_frame < 1:
         raise GtError("--start-frame 必须 ≥ 1")
@@ -415,22 +741,25 @@ def generate(args: argparse.Namespace) -> int:
 
     smoke.single_instance_or_die()
     port = pick_port()
-    stage_configs(Path(args.config_base).resolve(), size, args.aa, period, port)
+    stage_configs(Path(args.config_base).resolve(), size, args.aa, period, port, rtgi_params)
     exe = BUILD_KDX / EXE_NAME
     if not exe.is_file():
         raise GtError(f"找不到 {exe}（先 just build）")
     env = dict(os.environ, KDX_CONFIG_DIR=str(STAGING))
     log_path = out / "engine.log"
+    t_gen0 = time.monotonic()
     with log_path.open("w", encoding="utf-8") as logf:
         proc = subprocess.Popen([str(exe)], cwd=BUILD_KDX, env=env,
                                 stdout=logf, stderr=subprocess.STDOUT)
         rpc_alive = False
+        t_rpc = t_rb = 0.0
         try:
             regress._wait_rpc(port, proc, args.timeout, log_hint=str(log_path))
             rpc_alive = True
-            # 等一帧，拿能力快照并核对图形态（aa=off / 无 TAA/FSR 附件）
+            # 等一帧，拿能力快照并核对图形态（aa=off / 无 TAA/FSR 附件 / rtgi profile 一致）
             state = wait_state(port, proc, args.timeout)
-            check_graph_not_temporal(state)
+            t_rpc = time.monotonic()
+            check_graph_not_temporal(state, rtgi_params)
             render = state.get("render", {})
             if abs(float(render.get("scale", -1)) - 1.0) > 1e-6:
                 raise GtError(f"render_scale 生效值 {render.get('scale')} ≠ 1.0")
@@ -444,8 +773,10 @@ def generate(args: argparse.Namespace) -> int:
                 "start_frame": start_frame,
             }
             print(f"[gt] RPC 127.0.0.1:{port} ⟹ POST /readback frames={n} start_frame={start_frame} "
-                  f"size={size[0]}x{size[1]} aa={args.aa} jitter_only_period={period}")
+                  f"size={size[0]}x{size[1]} aa={args.aa} jitter_only_period={period} "
+                  f"profile={args.rtgi_profile} rtgi={rtgi_params}")
             res = regress._rpc(port, "/readback", body, timeout=max(120, args.timeout))
+            t_rb = time.monotonic()
         except Exception as exc:
             quit_err = wait_quit(proc, port, rpc_alive)
             log_tail = "\n".join(log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-20:])
@@ -454,10 +785,12 @@ def generate(args: argparse.Namespace) -> int:
         finally:
             if proc.poll() is None:
                 wait_quit(proc, port, rpc_alive)
+    t_gen1 = time.monotonic()
     log = log_path.read_text(encoding="utf-8", errors="replace")
     errors = [ln for ln in log.splitlines() if "[error]" in ln]
     if errors:
         raise GtError(f"引擎日志有 {len(errors)} 条 [error]（首条：{errors[0][:200]}）— {log_path}")
+    log_actual = validate_log_profile(log, rtgi_params, log_path)
 
     frames_json = res.get("frames")
     if frames_json is None:
@@ -499,6 +832,28 @@ def generate(args: argparse.Namespace) -> int:
         "n": n, "size": [w, h], "render_scale": 1.0, "attachment": "scene_hdr",
         "domain": "linear HDR (pre-tonemap)", "config_base": str(Path(args.config_base).resolve()),
         "min_adjacent_mae": args.min_adjacent_mae,
+        "rtgi_profile": {
+            "name": args.rtgi_profile,
+            "requested": {k: rtgi_params[k] for k in RTGI_PROFILE_KEYS},
+            "actual_from_log": log_actual,
+            "graph_checked": True,
+        },
+    }
+    scene_hdr_bytes: list[int] = []
+    for d, man in zip(frame_dirs, manifests):
+        entry = next(a for a in man["attachments"] if a.get("name") == "scene_hdr")
+        scene_hdr_bytes.append((d / entry["file"]).stat().st_size)
+    readings["timing"] = {
+        "engine_start_seconds": round(t_rpc - t_gen0, 3),
+        "readback_seconds": round(t_rb - t_rpc, 3),
+        "total_seconds": round(t_gen1 - t_gen0, 3),
+        "readback_seconds_per_frame": round((t_rb - t_rpc) / n, 4) if n else None,
+    }
+    readings["raw"] = {
+        "raw_dir": str(raw_dir),
+        "total_bytes": _dir_bytes(raw_dir),
+        "scene_hdr_bytes_per_frame": scene_hdr_bytes[0] if scene_hdr_bytes else None,
+        "scene_hdr_bytes_total": sum(scene_hdr_bytes),
     }
     readings["frames_detail"] = [
         {"frame": m.get("frame"), "stepIndex": m.get("stepIndex"), "simHash": m.get("simHash"),
@@ -518,6 +873,10 @@ def generate(args: argparse.Namespace) -> int:
     manifest = {
         "schema": "gt-static-ref-v1",
         "reference": readings["reference"],
+        "rtgi_profile_requested": {k: rtgi_params[k] for k in RTGI_PROFILE_KEYS},
+        "rtgi_profile_effective": log_actual,
+        "timing": readings["timing"],
+        "raw": readings["raw"],
         "frame_numbers": frame_nums,
         "gt": {"file": "gt_scene_hdr.bin", "format": "rgba32_sfloat",
                "width": w, "height": h, "sha256": readings["gt_sha256"]},
@@ -531,7 +890,10 @@ def generate(args: argparse.Namespace) -> int:
     (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
                                        encoding="utf-8")
     print(f"[gt] GT {gt_path} sha256={readings['gt_sha256'][:16]}… "
-          f"mean_abs_adjacent={readings['mean_abs_adjacent']:.6g}")
+          f"mean_abs_adjacent={readings['mean_abs_adjacent']:.6g} "
+          f"single_frame_vs_mean_mae={readings['single_frame_vs_mean_mae']:.6g} "
+          f"readback={readings['timing']['readback_seconds']}s "
+          f"raw={readings['raw']['total_bytes']}B")
     for pair in readings["pairs"]:
         print(f"[gt] N={pair['n']:>3} vs {pair['n2']:>3}: mae={pair['mae']:.6g} "
               f"rms={pair['rms']:.6g} max_abs={pair['max_abs']:.6g}")
@@ -637,7 +999,92 @@ def selftest() -> int:
             raise GtError("selftest 反锚: 相机变化没被拒")
         except GtError:
             pass
-    print("[gt] selftest PASS（identity/收敛/少样本/关抖动/混TAA/缺帧/错尺寸/非有限/相机变化）")
+        # ⑨ profile 正反锚：合法基线可解析；非法域 / 蕴含冲突 / 缺键被拒
+        p_ok = resolve_rtgi_params("state_only_k8")
+        if p_ok["rtgi.restir_candidates"] != 8 or p_ok["rtgi.restir_history"] != 0 \
+                or p_ok["rtgi.denoise_shape"] is not False:
+            raise GtError(f"selftest profile 正锚: state_only_k8 解析出 {p_ok}")
+        if DEFAULT_RTGI_PROFILE not in RTGI_PROFILES:
+            raise GtError(f"selftest profile 正锚: 默认 profile {DEFAULT_RTGI_PROFILE} 未登记")
+        for bad in (
+            lambda: resolve_rtgi_params("state_only_k1", {"rtgi.restir_candidates": 0}),
+            lambda: resolve_rtgi_params("state_only_k1", {"rtgi.restir_candidates": 9}),
+            lambda: resolve_rtgi_params("state_only_k1", {"rtgi.restir_history": 21}),
+            lambda: resolve_rtgi_params("state_only_k1", {"rtgi.restir_spatial_samples": 9}),
+            lambda: resolve_rtgi_params("state_only_k1", {"rtgi.restir_spatial_radius": 0.0}),
+            lambda: resolve_rtgi_params("state_only_k1", {"rtgi.denoise_shape": False,
+                                                          "rtgi.denoise_split_tail": True}),
+            lambda: resolve_rtgi_params("no_such_profile"),
+        ):
+            try:
+                bad()
+                raise GtError("selftest profile 反锚: 非法档/非法蕴含没被拒")
+            except GtError:
+                pass
+        # ⑩ staging 缺键反锚：缺 rtgi.denoise_split_tail 必须点名而不是静默回落
+        partial = d / "runtime_missing_key.lua"
+        partial.write_text(
+            "return {\n    rtgi = {\n        restir_candidates = 1,\n"
+            "        restir_history = 8,\n        restir_spatial = false,\n"
+            "        restir_spatial_samples = 2,\n        restir_spatial_radius = 32.0,\n"
+            "        denoise_shape = true,\n    },\n}\n", encoding="utf-8")
+        try:
+            stage_rtgi_params(partial, resolve_rtgi_params("delivery_1a"))
+            raise GtError("selftest 缺键反锚: staging 缺键没被拒")
+        except GtError as e:
+            if "denoise_split_tail" not in str(e):
+                raise
+        # ⑪ 图形态正反锚：state_only 图过；混入 denoise_temporal / spatial 不符 / split 附件不符被拒
+        def fake_state(passes, atts):
+            return {"capabilities": {"passes": [{"name": n} for n in passes],
+                                     "attachments": [{"name": n, "reserved": False} for n in atts]},
+                    "fsr": {"gateOpen": False}}
+        core = ["restir_init", "restir_temporal", "restir_resolve"]
+        check_graph_not_temporal(fake_state(core, ["scene_hdr"]),
+                                 resolve_rtgi_params("state_only_k1"))
+        for passes, atts, prof in (
+            (core + ["rtgi_denoise_temporal"], ["scene_hdr"], "state_only_k1"),
+            (core + ["restir_spatial"], ["scene_hdr"], "state_only_k1"),
+            (core, ["scene_hdr", "rtgi_denoise_accum"], "state_only_k1"),
+            (core + ["rtgi_denoise_pack"], ["scene_hdr"], "delivery_1a"),
+            (core + ["rtgi_denoise_pack", "rtgi_denoise_temporal", "rtgi_denoise_unpack"],
+             ["scene_hdr"], "delivery_1a"),
+        ):
+            try:
+                check_graph_not_temporal(fake_state(passes, atts), resolve_rtgi_params(prof))
+                raise GtError(f"selftest 图形态反锚没被拒: {prof} passes={passes} atts={atts}")
+            except GtError:
+                pass
+        check_graph_not_temporal(
+            fake_state(core + ["restir_spatial"], ["scene_hdr"]),
+            resolve_rtgi_params("state_only_k8_spatial"))
+        check_graph_not_temporal(
+            fake_state(core + ["rtgi_denoise_pack", "rtgi_denoise_temporal",
+                               "rtgi_denoise_unpack"],
+                       ["scene_hdr", "rtgi_fixed_variance", "rtgi_denoise_viewz"]),
+            resolve_rtgi_params("delivery_1a"))
+        # ⑫ 引擎日志回声正反锚
+        log_ok = "\n".join([
+            "rtgi restir: init half-res 320x180 / workgroup 8x8 / 余弦候选 K=8（...）",
+            "rtgi restir: temporal half-res 320x180 / workgroup 8x8 / 静止档窗长 M 上限 = 0（...）",
+        ])
+        act = validate_log_profile(log_ok, resolve_rtgi_params("state_only_k8"), d / "log_ok")
+        if act["restir_candidates"] != 8 or act["restir_history"] != 0 \
+                or act["restir_spatial"] is not False or act["denoise_shape"] is not False:
+            raise GtError(f"selftest 日志回声正锚不符：{act}")
+        for bad_log in (
+            log_ok.replace("K=8", "K=1"),
+            log_ok.replace("M 上限 = 0", "M 上限 = 8"),
+            log_ok + "\nrtgi: denoise_shape pack half-res 320x180 / workgroup 8x8",
+            log_ok + "\nrtgi restir: spatial half-res 320x180 / workgroup 8x8 / 邻居 2 样本 / 半径 32",
+        ):
+            try:
+                validate_log_profile(bad_log, resolve_rtgi_params("state_only_k8"), d / "log_bad")
+                raise GtError("selftest 日志回声反锚没被拒")
+            except GtError:
+                pass
+    print("[gt] selftest PASS（identity/收敛/少样本/关抖动/混TAA/缺帧/错尺寸/非有限/相机变化/"
+          "profile域/蕴含/缺键/图形态/日志回声）")
     return 0
 
 
@@ -653,6 +1100,19 @@ def main() -> int:
     g.add_argument("--size", default="640x360")
     g.add_argument("--aa", default="off", choices=["off", "taa", "fsr"])
     g.add_argument("--config-base", default=str(ROOT / "configs"))
+    g.add_argument("--rtgi-profile", default=DEFAULT_RTGI_PROFILE,
+                   choices=sorted(RTGI_PROFILES),
+                   help="RTGI 参考 profile（staging 覆写；默认 delivery_1a = 现 1A 行为）")
+    g.add_argument("--restir-candidates", type=int, default=None,
+                   help="覆写 rtgi.restir_candidates（合法域 1..8）")
+    g.add_argument("--restir-history", type=int, default=None,
+                   help="覆写 rtgi.restir_history（合法域 0..20；0 = 每帧 state-only）")
+    g.add_argument("--restir-spatial", type=str, choices=["true", "false"], default=None,
+                   help="覆写 rtgi.restir_spatial")
+    g.add_argument("--denoise-shape", type=str, choices=["true", "false"], default=None,
+                   help="覆写 rtgi.denoise_shape")
+    g.add_argument("--denoise-split-tail", type=str, choices=["true", "false"], default=None,
+                   help="覆写 rtgi.denoise_split_tail（须配 denoise_shape=true）")
     g.add_argument("--timeout", type=int, default=120)
     g.add_argument("--min-adjacent-mae", type=float, default=1e-3,
                    help="抖动存在性地板（相邻帧 mean|Δ| 低于它 = jitter_inactive；0 = 只查全同）")

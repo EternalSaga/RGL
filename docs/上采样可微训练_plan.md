@@ -113,9 +113,18 @@
   - **不拿 vendor/FSR 输出当质量 GT**（那是对拍参考/teacher，会蒸馏 FSR 的瑕疵）。
   - GT 的残余采样噪声：N 足够大或方差加权；GT 结果落盘 float（RGBA16F/32F）不先 tonemap。
   - 训练 loss 在线性 HDR（tonemap 前）算；感知指标在 tonemap 后另算。
-  - ⚠ 待裁决（2026-12-31 阶段 1A 实测）：交付默认 shading 的 RTGI realtime 含时域去噪尾，
-    它算「同 shading」还是参考侧必须关闭/改静态烘焙（关闭会改变 GI 近似域）？现 1A 工具沿用
-    交付默认 shading，1B 动态 GT 前须定。
+  - ✅ 已裁决（2026-12-31 阶段 1A profile 实测，用户拍板取 **A**）：参考侧**关时域去噪尾**、
+    保留同一 GI 积分域（`rtgi.denoise_shape=false` + `rtgi.denoise_split_tail=false`，旧
+    à-trous 空间尾 + upsample 仍在、逐帧 state-only），并 `rtgi.restir_history=0`（每帧只看
+    当前状态；实测 `history=8` 在本 GT jitter 口径下与 0 噪声/收敛读数几乎无差且概念上不是
+    state-only）。K 的推荐 = **K=2..4**（控制变量实测：640×360 N=32 单帧对均值噪声
+    K1 0.0380 → K2 0.0207 → K4 0.0190 → K8 0.0183；N16-32 残差 0.00594 → 0.00249 →
+    0.00211 → 0.00197；K2 已拿掉大部分噪声，K4 接近平台，K8 收益 <4%；工具 harness 里
+    readback 0.141–0.145 s/帧无显著成本分辨力）。`restir_spatial` 对噪声/收敛无可测改善
+    （0.01816 vs 0.01829），不纳入参考 profile。`tools/gt_static_ref.py` 默认先保留
+    `delivery_1a`（现有 1A 行为逐位不变），GT 参考档用 `--rtgi-profile`/逐键覆写显式指定，
+    manifest/readings 记录请求值 + 引擎日志回声 + 图形态核对。读数 →
+    `docs/近期实测数据.md §7`、`build/gt_dataset/static_ref/profile_sweep/`。
 - **动态一致性**：每帧 GT 与输入必须是**同一状态 `S(t)`**（相机/物体/动画/物理/粒子一致）；
   `dtSeconds` 固定（非墙钟）；状态可复现（确定性回放或逐帧状态快照/同状态双渲染）；状态不一致
   必须被校验工具发现（反锚）。
@@ -268,6 +277,13 @@
   收敛读数、确定性（同 seed/配置两跑逐字节或容差内）、缺帧/错尺寸 fail-fast。
 - 验收：静态场景静态机位 GT 生成；正锚（N 增大残差下降/收敛；identity 复制=0 误差）；反锚
   （少样本/关抖动/混 TAA 会被检出或读数变差）；两跑一致；不改变默认路径/回归锚。
+- RTGI 参考 profile（本刀）：工具新增 `--rtgi-profile`（`delivery_1a` / `state_only_k1/k2/k4/k8`
+  / 带 spatial / `reuse_k*_h8` 对照）与逐键覆写（`--restir-candidates/--restir-history/
+  --restir-spatial/--denoise-shape/--denoise-split-tail`），只覆写 staging `runtime.lua`
+  的 rtgi 七键；`split_tail=true ∧ denoise_shape=false` 在工具侧先拒（引擎侧 `requiresFeatures`
+  实测也会拒启动）、图里出现预期外去噪/时域 pass 或日志回声与请求不符都 fail-fast；manifest
+  记录请求值/日志回声/耗时/原始文件体积。正反锚进 `gt_static_ref.py selftest`（→ `just
+  tools-check`）。（推荐 profile 与依据已写入 §3.1。）
 
 #### 1B 动态状态与配对序列（相机/物体运动先行）
 
