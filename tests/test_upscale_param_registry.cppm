@@ -13,14 +13,22 @@ module;
  *     `valueFormula` 用注册表自身求值（支持数字/标识符/四则/float2/float3）== 默认值；
  *  5. 完整性：`upscale_common.slang` 每个 `static const ... k*` 名字都在注册表里；
  *     计划点名的候选常量（kDisocclusion*、kThinFeature* 等）逐一在册；
- *  6. 域判定函数：边界内/越界/NaN/Inf 正反例。
+ *  6. 域判定函数：边界内/越界/NaN/Inf 正反例；
+ *  7. 阶段 3B-2b-3 反向完备性声明：首期 6 项（集合恰 = 5 旋钮 + sharpness）各声明
+ *     前向消费 pass / adjoint pass / seed 链 / readout 语义字段槽 / 结构性零口径；
+ *     结构性零清单恰 = {reactiveness_scale, accumulation_added_per_frame}；
+ *     enableSharpening 不在首期/不在 dParams/无完备性声明；readout[6..8]（rcasConfigGrad[1..3]）
+ *     与 readout[9..11] padding 无首期参数映射；校验器纯函数正反锚。
  *
  * ## 变异红线声明（哪个变异让我红）
  *   M1. 删/改任一 shader 常量名或数值 → 组 4 源码锚/公式对账红；
  *   M2. 5 旋钮默认值另抄一份数字（与 FsrTuning/UpscaleTunables 不同）→ 组 3 红；
  *   M3. 新增首期训练项或把 enableSharpening 标成 true → 组 2 集合断言红；
  *   M4. 注册表漏掉 upscale_common 新增常量 → 组 5 完整性红；
- *   M5. 域判定不拒 NaN/Inf 或边界差一 → 组 6 正反例红。
+ *   M5. 域判定不拒 NaN/Inf 或边界差一 → 组 6 正反例红；
+ *   M6. 删首期完备性声明/漏 adjoint pass/重复 gradFieldIndex/漏结构性零 reason/
+ *       把非首期参数标 firstPhase/改错前向或 seed 链 → 组 7 校验器必判红（正反锚实测）；
+ *   M7. gradFieldIndex 与 readout 语义槽错位 → 组 7 distinct 标记值对账红。
  */
 #include <doctest/doctest.h>
 #include <algorithm>
@@ -224,6 +232,149 @@ double fieldOf(const UpscaleTunables& t, std::string_view name) {
 	if (name == "accumulation_added_per_frame") return t.accumulationAddedPerFrame;
 	if (name == "min_disocclusion_accumulation") return t.minDisocclusionAccumulation;
 	return std::numeric_limits<double>::quiet_NaN();
+}
+
+/** 一条反向完备性声明的独立期望（来源 = 3B-2b-3 矩阵 / 训练图事实 / readout 布局，不抄注册表）。 */
+struct ExpectedBackward {
+	std::string_view name;
+	std::string_view forwardPass;
+	std::string_view adjointPass;
+	std::array<std::string_view, 2> seedPasses{};  ///< 空串 = 未用槽
+	uint8_t gradFieldIndex;
+	UpscaleStructuralZeroKind structuralZero;
+};
+
+constexpr std::array<ExpectedBackward, 6> kExpectedBackward{{
+	{"velocity_factor", "upscale_accumulate_sharpen", "training_accum_adjoint",
+		{"training_rcas_adjoint"}, 0u, UpscaleStructuralZeroKind::none},
+	{"reactiveness_scale", "upscale_prepare_reactivity", "training_reactivity_adjoint",
+		{"training_accum_lr_adjoint", "training_instability_adjoint"}, 1u,
+		UpscaleStructuralZeroKind::defaultZeroInput},
+	{"shading_change_scale", "upscale_prepare_reactivity", "training_reactivity_adjoint",
+		{"training_accum_lr_adjoint", "training_instability_adjoint"}, 2u,
+		UpscaleStructuralZeroKind::none},
+	{"accumulation_added_per_frame", "upscale_prepare_reactivity", "training_reactivity_adjoint",
+		{"training_accum_lr_adjoint", "training_instability_adjoint"}, 3u,
+		UpscaleStructuralZeroKind::k1NextFrameOnly},
+	{"min_disocclusion_accumulation", "upscale_prepare_reactivity", "training_reactivity_adjoint",
+		{"training_accum_lr_adjoint", "training_instability_adjoint"}, 4u,
+		UpscaleStructuralZeroKind::none},
+	{"sharpness", "upscale_rcas", "training_rcas_adjoint", {"training_loss"}, 5u,
+		UpscaleStructuralZeroKind::none},
+}};
+
+/** 空串 = 未用槽；紧凑取出非空清单。 */
+template <std::size_t N>
+std::vector<std::string_view> passList(const std::array<std::string_view, N>& list) {
+	std::vector<std::string_view> out;
+	for (std::string_view n : list)
+		if (!n.empty()) out.push_back(n);
+	return out;
+}
+
+/** 槽位必须紧凑（空串之后不得再有名字；否则「未用槽」语义被破坏）。 */
+template <std::size_t N>
+bool passListContiguous(const std::array<std::string_view, N>& list) {
+	bool sawEmpty = false;
+	for (std::string_view n : list) {
+		if (n.empty()) {
+			sawEmpty = true;
+		} else if (sawEmpty) {
+			return false;
+		}
+	}
+	return true;
+}
+
+bool startsWith(std::string_view s, std::string_view prefix) {
+	return s.rfind(prefix, 0) == 0;
+}
+
+const UpscaleParamSpec* findSpecIn(std::span<const UpscaleParamSpec> specs, std::string_view name) {
+	for (const auto& s : specs)
+		if (s.name == name) return &s;
+	return nullptr;
+}
+
+const UpscaleBackwardCompletenessSpec* findBackwardIn(
+	std::span<const UpscaleBackwardCompletenessSpec> backward, std::string_view name) {
+	for (const auto& b : backward)
+		if (b.name == name) return &b;
+	return nullptr;
+}
+
+/**
+ * 反向完备性校验器（纯函数：接参数表 + 完备性声明表或其变异副本）。
+ * @return 第一条不合格原因；空串 = 合格
+ */
+std::string backwardCompletenessIssue(std::span<const UpscaleParamSpec> specs,
+	std::span<const UpscaleBackwardCompletenessSpec> backward) {
+	if (backward.empty()) return "反向完备性声明表为空";
+	// 1. 集合一致：声明表 ↔ firstPhaseTrainable（双向一一对应；非首期不得有条目）。
+	std::size_t firstPhaseCount = 0;
+	for (const auto& s : specs)
+		if (s.firstPhaseTrainable) ++firstPhaseCount;
+	if (backward.size() != firstPhaseCount)
+		return "完备性声明数 " + std::to_string(backward.size()) + " != 首期训练参数数 "
+			+ std::to_string(firstPhaseCount);
+	for (const auto& s : specs) {
+		const bool inBackward = findBackwardIn(backward, s.name) != nullptr;
+		if (s.firstPhaseTrainable && !inBackward)
+			return "首期参数缺反向完备性声明: " + std::string{s.name};
+		if (!s.firstPhaseTrainable && inBackward)
+			return "非首期参数出现在反向完备性声明表: " + std::string{s.name};
+	}
+	// 2. 逐项形状/命名域/唯一性/字段覆盖。
+	std::array<bool, 12> fieldUsed{};
+	for (std::size_t i = 0; i < backward.size(); ++i) {
+		const auto& b = backward[i];
+		if (findSpecIn(specs, b.name) == nullptr)
+			return "完备性声明引用未知参数: " + std::string{b.name};
+		for (std::size_t j = 0; j < i; ++j)
+			if (backward[j].name == b.name)
+				return "完备性声明重复参数: " + std::string{b.name};
+		if (!passListContiguous(b.forwardPasses) || !passListContiguous(b.adjointPasses)
+			|| !passListContiguous(b.adjointSeedPasses))
+			return "pass 名单槽位有洞: " + std::string{b.name};
+		const auto fwd = passList(b.forwardPasses);
+		if (fwd.empty()) return "参数缺前向消费 pass: " + std::string{b.name};
+		for (std::string_view p : fwd)
+			if (!startsWith(p, "upscale_")) return "前向 pass 名非 upscale_*: " + std::string{p};
+		const auto adj = passList(b.adjointPasses);
+		if (adj.empty()) return "参数缺 adjoint pass: " + std::string{b.name};
+		for (std::string_view p : adj)
+			if (!startsWith(p, "training_")) return "adjoint pass 名非 training_*: " + std::string{p};
+		for (std::string_view p : passList(b.adjointSeedPasses))
+			if (!startsWith(p, "training_")) return "seed 链 pass 名非 training_*: " + std::string{p};
+		if (b.gradFieldIndex == kUpscaleGradFieldUnset || b.gradFieldIndex >= fieldUsed.size())
+			return "gradFieldIndex 未声明/越界: " + std::string{b.name};
+		if (fieldUsed[b.gradFieldIndex])
+			return "gradFieldIndex 重复: " + std::to_string(b.gradFieldIndex);
+		fieldUsed[b.gradFieldIndex] = true;
+		if (b.structuralZero != UpscaleStructuralZeroKind::none && b.reason.empty())
+			return "结构性零缺 reason: " + std::string{b.name};
+	}
+	for (std::size_t i = 0; i < firstPhaseCount; ++i)
+		if (!fieldUsed[i]) return "gradFieldIndex 未覆盖槽 " + std::to_string(i);
+	// 3. 与独立期望矩阵逐项对账（前向/反向/seed 链/字段/结构性零）。
+	for (const auto& e : kExpectedBackward) {
+		const auto* b = findBackwardIn(backward, e.name);
+		if (b == nullptr) return "独立期望参数缺声明: " + std::string{e.name};
+		const auto fwd = passList(b->forwardPasses);
+		if (fwd.size() != 1u || fwd[0] != e.forwardPass)
+			return "前向消费 pass 不符: " + std::string{e.name};
+		const auto adj = passList(b->adjointPasses);
+		if (adj.size() != 1u || adj[0] != e.adjointPass)
+			return "adjoint pass 不符: " + std::string{e.name};
+		const auto seed = passList(b->adjointSeedPasses);
+		const auto wantSeed = passList(e.seedPasses);
+		if (seed != wantSeed) return "seed 链 pass 不符: " + std::string{e.name};
+		if (b->gradFieldIndex != e.gradFieldIndex)
+			return "gradFieldIndex 不符: " + std::string{e.name};
+		if (b->structuralZero != e.structuralZero)
+			return "结构性零口径不符: " + std::string{e.name};
+	}
+	return {};
 }
 
 }  // namespace
@@ -468,6 +619,160 @@ TEST_CASE("参数注册表：合法域判定正反例（边界/越界/NaN/Inf）
 	CHECK(upscaleParamInDomain(*md, 1.0));
 	CHECK_FALSE(upscaleParamInDomain(*md, -1.0 - 1e-9));
 	CHECK_FALSE(upscaleParamInDomain(*md, 1.0 + 1e-9));
+}
+
+TEST_CASE("参数注册表：阶段 3B-2b-3 反向完备性声明（首期 6 项）+ 校验器正反锚 + readout 槽位") {
+	const auto specs = upscaleParamSpecs();
+	const auto backward = upscaleBackwardCompletenessSpecs();
+	// 阳性锚：真表必须通过纯函数校验器。
+	const std::string issue = backwardCompletenessIssue(specs, backward);
+	CHECK_MESSAGE(issue.empty(), "真表不合格: " << issue);
+	REQUIRE(backward.size() == 6u);
+	// 结构性零清单恰 = {reactiveness_scale, accumulation_added_per_frame}。
+	std::vector<std::string_view> structuralZeroNames;
+	for (const auto& b : backward)
+		if (b.structuralZero != UpscaleStructuralZeroKind::none)
+			structuralZeroNames.push_back(b.name);
+	CHECK(structuralZeroNames.size() == 2u);
+	CHECK(std::find(structuralZeroNames.begin(), structuralZeroNames.end(), "reactiveness_scale")
+		!= structuralZeroNames.end());
+	CHECK(std::find(structuralZeroNames.begin(), structuralZeroNames.end(),
+		"accumulation_added_per_frame") != structuralZeroNames.end());
+	// 结构零/条件零 reason 对账（口径见 docs/上采样可微训练_plan.md 3B-2b-2c/2d 与 §3.4）。
+	const auto* react = findUpscaleBackwardCompleteness("reactiveness_scale");
+	REQUIRE(react != nullptr);
+	CHECK(react->structuralZero == UpscaleStructuralZeroKind::defaultZeroInput);
+	CHECK(react->reason.find("default_reactivity_mask") != std::string_view::npos);
+	const auto* added = findUpscaleBackwardCompleteness("accumulation_added_per_frame");
+	REQUIRE(added != nullptr);
+	CHECK(added->structuralZero == UpscaleStructuralZeroKind::k1NextFrameOnly);
+	CHECK(added->reason.find("下一帧") != std::string_view::npos);
+	const auto* minDis = findUpscaleBackwardCompleteness("min_disocclusion_accumulation");
+	REQUIRE(minDis != nullptr);
+	CHECK(minDis->structuralZero == UpscaleStructuralZeroKind::none);  // 条件零，不列恒零
+	CHECK(minDis->reason.find("disocclusion") != std::string_view::npos);
+	// enableSharpening：宿主硬门/非首期/不产生 dParams 梯度 ⟹ 无完备性声明。
+	const auto* en = findUpscaleParam("enableSharpening");
+	REQUIRE(en != nullptr);
+	CHECK_FALSE(en->firstPhaseTrainable);
+	CHECK(en->storage == UpscaleParamStorage::hostDispatch);
+	CHECK(en->diffClass == UpscaleParamDiffClass::hardGate);
+	CHECK(findUpscaleBackwardCompleteness("enableSharpening") == nullptr);
+	CHECK(findUpscaleBackwardCompleteness("kLowVelocityAccumulation") == nullptr);
+	// readout 槽位：distinct 标记值 → 每个首期参数的 gradFieldIndex 恰指向其语义字段。
+	UpscaleTrainableParamGrads g{};
+	g.velocityFactor = 1.0f;
+	g.reactivenessScale = 2.0f;
+	g.shadingChangeScale = 3.0f;
+	g.accumulationAddedPerFrame = 4.0f;
+	g.minDisocclusionAccumulation = 5.0f;
+	g.rcasConfigGrad[0] = 6.0f;
+	g.rcasConfigGrad[1] = 7.0f;
+	g.rcasConfigGrad[2] = 8.0f;
+	g.rcasConfigGrad[3] = 9.0f;
+	const std::array<float, 12> readout = upscaleTrainableParamGradsToReadout(g);
+	CHECK(readout[9] == 0.0f);   // padding 0
+	CHECK(readout[10] == 0.0f);
+	CHECK(readout[11] == 0.0f);
+	std::array<bool, 12> claimed{};
+	for (const auto& b : backward) {
+		REQUIRE(b.gradFieldIndex < 6u);  // rcasConfigGrad[1..3]（readout 6..8）不映射首期参数
+		claimed[b.gradFieldIndex] = true;
+		CHECK_MESSAGE(readout[b.gradFieldIndex] == static_cast<float>(b.gradFieldIndex + 1u),
+			"gradFieldIndex 指向的 readout 槽不是该参数语义字段: " << b.name);
+	}
+	for (uint8_t i = 0; i < 6u; ++i)
+		CHECK(claimed[i]);
+	CHECK(readout[6] == 7.0f);  // rcasConfigGrad[1..3] 有槽但恒无首期参数映射
+	CHECK(readout[7] == 8.0f);
+	CHECK(readout[8] == 9.0f);
+
+	// ── 校验器正反锚（变异副本；每条必须判红）────────────────────────────────
+	CHECK_FALSE(backwardCompletenessIssue(specs, {}).empty());
+	{
+		std::vector<UpscaleBackwardCompletenessSpec> missing(backward.begin(), backward.end());
+		missing.erase(missing.begin() + 5);  // 删 sharpness 声明
+		const std::string m = backwardCompletenessIssue(specs, missing);
+		CHECK_FALSE(m.empty());
+		CHECK(m.find("声明数") != std::string::npos);
+	}
+	{
+		std::vector<UpscaleParamSpec> missingSpec(specs.begin(), specs.end());
+		const auto it = std::find_if(missingSpec.begin(), missingSpec.end(),
+			[](const UpscaleParamSpec& s) { return s.name == "sharpness"; });
+		REQUIRE(it != missingSpec.end());
+		missingSpec.erase(it);  // 删参数本身（完备性表还在）
+		const std::string m = backwardCompletenessIssue(missingSpec, backward);
+		CHECK_FALSE(m.empty());
+		CHECK(m.find("首期") != std::string::npos);
+	}
+	{
+		std::vector<UpscaleBackwardCompletenessSpec> mutated(backward.begin(), backward.end());
+		for (auto& b : mutated)
+			if (b.name == "velocity_factor") b.adjointPasses[0] = {};
+		const std::string m = backwardCompletenessIssue(specs, mutated);
+		CHECK_FALSE(m.empty());
+		CHECK(m.find("adjoint") != std::string::npos);
+	}
+	{
+		std::vector<UpscaleBackwardCompletenessSpec> mutated(backward.begin(), backward.end());
+		for (auto& b : mutated)
+			if (b.name == "sharpness") b.gradFieldIndex = 0u;  // 与 velocity_factor 重复
+		const std::string m = backwardCompletenessIssue(specs, mutated);
+		CHECK_FALSE(m.empty());
+		CHECK(m.find("gradFieldIndex") != std::string::npos);
+	}
+	{
+		std::vector<UpscaleBackwardCompletenessSpec> mutated(backward.begin(), backward.end());
+		for (auto& b : mutated)
+			if (b.name == "reactiveness_scale") b.reason = {};  // 结构零声明缺 reason
+		const std::string m = backwardCompletenessIssue(specs, mutated);
+		CHECK_FALSE(m.empty());
+		CHECK(m.find("reason") != std::string::npos);
+	}
+	{
+		std::vector<UpscaleBackwardCompletenessSpec> mutated(backward.begin(), backward.end());
+		for (auto& b : mutated) {
+			if (b.name != "reactiveness_scale") continue;
+			b.structuralZero = UpscaleStructuralZeroKind::none;  // 把结构零抹成 none
+			b.reason = {};
+		}
+		const std::string m = backwardCompletenessIssue(specs, mutated);
+		CHECK_FALSE(m.empty());
+		CHECK(m.find("结构性零") != std::string::npos);
+	}
+	{
+		std::vector<UpscaleParamSpec> mutated(specs.begin(), specs.end());
+		for (auto& s : mutated)
+			if (s.name == "kLowVelocityAccumulation") s.firstPhaseTrainable = true;
+		const std::string m = backwardCompletenessIssue(mutated, backward);
+		CHECK_FALSE(m.empty());
+		CHECK(m.find("首期") != std::string::npos);
+	}
+	{
+		std::vector<UpscaleBackwardCompletenessSpec> mutated(backward.begin(), backward.end());
+		for (auto& b : mutated)
+			if (b.name == "velocity_factor") b.forwardPasses[0] = "upscale_rcas";
+		const std::string m = backwardCompletenessIssue(specs, mutated);
+		CHECK_FALSE(m.empty());
+		CHECK(m.find("前向消费 pass") != std::string::npos);
+	}
+	{
+		std::vector<UpscaleBackwardCompletenessSpec> mutated(backward.begin(), backward.end());
+		for (auto& b : mutated)
+			if (b.name == "sharpness") b.adjointSeedPasses[0] = "training_loss_bogus";
+		const std::string m = backwardCompletenessIssue(specs, mutated);
+		CHECK_FALSE(m.empty());
+		CHECK(m.find("seed 链") != std::string::npos);
+	}
+	{
+		std::vector<UpscaleBackwardCompletenessSpec> mutated(backward.begin(), backward.end());
+		for (auto& b : mutated)
+			if (b.name == "velocity_factor") b.forwardPasses = {std::string_view{}, "upscale_rcas"};
+		const std::string m = backwardCompletenessIssue(specs, mutated);
+		CHECK_FALSE(m.empty());
+		CHECK(m.find("槽位有洞") != std::string::npos);
+	}
 }
 
 }  // namespace Knodax

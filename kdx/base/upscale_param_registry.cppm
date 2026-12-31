@@ -17,6 +17,12 @@ module;
 //    单测 `tests/test_upscale_param_registry.cppm` 逐条校验「源码锚存在 + 数值对账」。
 //
 // 固定梯度表（8 pass 非可导点与反向代理）见 `docs/FSR纳入自身_规范.md` §3.4。
+//
+// 阶段 3B-2b-3 反向完备性声明（`UpscaleBackwardCompletenessSpec`，同模块相邻表）：
+// 首期 6 项各一条「前向消费 pass → 反向贡献 adjoint pass（+ seed 链上游）→ dParams/readout
+// 语义字段槽 → 结构性零口径」；只引用 `UpscaleParamSpec::name`，不复制默认值/合法域，
+// 非首期 71 项不在该表（不需要逐行补字段）。校验 = `tests/test_upscale_param_registry.cppm`
+// 的纯函数正反锚 + `tests/test_training_graph.cppm` 的图事实对账。
 
 export module upscale_param_registry;
 
@@ -82,6 +88,45 @@ export std::span<const UpscaleParamSpec> upscaleParamSpecs();
  * @return 命中项或 nullptr
  */
 export const UpscaleParamSpec* findUpscaleParam(std::string_view name);
+
+/** 首期参数的结构性零梯度口径（阶段 3B-2b-3 反向完备性声明）。 */
+export enum class UpscaleStructuralZeroKind : uint8_t {
+	none = 0,              ///< 无结构性零（条件零/正常路径在 reason 注明）
+	defaultZeroInput = 1,  ///< 默认输入恒零 ⟹ 解析梯度恒 0（reactivenessScale：1×1 清 0 反应性遮罩）
+	k1NextFrameOnly = 2,   ///< 只写下一帧状态 ⟹ K=1 history detach 当帧解析梯度恒 0（accumulationAddedPerFrame）
+};
+
+/** `gradFieldIndex` 未声明哨兵（合法槽位 = 0..`UpscaleTrainableParamGrads` 语义字段数-1）。 */
+export inline constexpr uint8_t kUpscaleGradFieldUnset = 0xffu;
+
+/**
+ * 一条首期可训练参数的反向完备性声明（阶段 3B-2b-3；与 `UpscaleParamSpec` 同模块相邻表）。
+ *
+ * 单一来源约定：本表只存「图/梯度通路口径」，不复制默认值/合法域（那些仍只在
+ * `UpscaleParamSpec` 与 `UpscaleTunables{}`/`FsrTuning`）。`name` 引用
+ * `UpscaleParamSpec::name`；只有 `firstPhaseTrainable == true` 的 6 项各有一条，
+ * 非首期 71 项（含 `enableSharpening`：宿主硬门/不产生 dParams 梯度）不在本表。
+ * pass 名用图 pass state 字符串（与 `pass_vocabulary` 常量逐字同源），供图事实层直接对账。
+ */
+export struct UpscaleBackwardCompletenessSpec {
+	std::string_view name;  ///< 引用 `UpscaleParamSpec::name`（首期 6 项）
+	std::array<std::string_view, 4> forwardPasses{};  ///< 前向消费该参数的 pass state 名（空串 = 未用槽）
+	std::array<std::string_view, 4> adjointPasses{};  ///< 直接写该参数梯度的 adjoint pass state 名
+	std::array<std::string_view, 4> adjointSeedPasses{};  ///< 喂给该 adjoint 的 seed 链上游 pass（不直接写该参数梯度）
+	uint8_t gradFieldIndex = kUpscaleGradFieldUnset;  ///< `training_dparams_readout` 语义字段槽（0..5；0xff = 未声明）
+	UpscaleStructuralZeroKind structuralZero = UpscaleStructuralZeroKind::none;  ///< 结构性零口径
+	std::string_view reason;  ///< 结构性零/条件零理由（`structuralZero != none` 必填）
+};
+
+/** 首期 6 参数的反向完备性声明表（顺序与 `UpscaleParamSpec` 首期顺序一致）。 */
+export std::span<const UpscaleBackwardCompletenessSpec> upscaleBackwardCompletenessSpecs();
+
+/**
+ * 按参数名查反向完备性声明；非首期/未登记返回 nullptr。
+ * @param name 注册表键（`UpscaleParamSpec::name`）
+ * @return 命中项或 nullptr
+ */
+export const UpscaleBackwardCompletenessSpec* findUpscaleBackwardCompleteness(std::string_view name);
 
 /**
  * 值是否落在该项合法域内（逐分量；NaN 一律拒）。

@@ -29,7 +29,10 @@
 > adjoint：消费 `training_accum_dluma` 种子，确定性 gather 转置产 `training_instability_dmask`
 > 并入 pass5 seed；共享 `training_math_transpose.slang`；门开/factor=1 夹具：added=1.0 帧 5
 > 正锚 dmask 141636/230400 像素、门闭/因子门负锚全 0；raw FD 两 base rel 4.34%/6.46%；
-> offline grad probe case 37 = 38/38；见下方 3B-2b-2d 落地块）。**
+> offline grad probe case 37 = 38/38；见下方 3B-2b-2d 落地块）。**3B-2b-3 已完成**（反向完备性
+> 校验：首期 6 参数声明表（前向消费/反向贡献/seed 链/readout 字段/结构性零）+ 纯函数校验
+> 正反锚 + 图事实对账（pass1–4 常数停边 / K=1 history detach / 可微输出消费路径 / dParams
+> 字段可达）；见下方 3B-2b-3 落地块）。**
 > 目标一句话：让自家上采样（以及后续 frame generation）的参数**自动跑出来**——先造出可信的
 > 训练 GT 与动态序列，再把反向 pass 接进渲染图、参数/梯度缓冲与 TBPTT 接上，先打通「能训」
 > 的最小闭环，再做第一次自动调参。**第一步 = GT 基础设施，尽量复用现有捕获/参考/指标设施。**
@@ -1134,6 +1137,74 @@ C++ 前向 plan 的生产 owner 迁到 Lua，给前向图一个单一归属。�
   - **残余/下一刀**：3B 反向完备性校验（被消费的可微输出必须有 adjoint）、K=1 优化器/
     训练步、TBPTT 窗口；raw FD 的跨帧前向历史耦合残差（4.3%/6.5%）按 K=1 history detach
     如实记账，不换光滑代理；其余 4 个前向 pass 反向与阶段 4/5 项不变。
+
+- **3B-2b-3 落地（2027-01-01，反向完备性校验：参数注册表相邻声明表 + 纯函数校验正反锚 +
+  图事实对账；不含优化器，下一刀 3B-2b-4 K=1 优化器闭环）**：
+  - **单一来源声明表**：`kdx/base/upscale_param_registry.cppm` 新增
+    `UpscaleBackwardCompletenessSpec`（结构：`name` 引用 `UpscaleParamSpec::name` /
+    `forwardPasses` / `adjointPasses` / `adjointSeedPasses`（上游 seed 链，不直接写参数梯度）/
+    `gradFieldIndex`（`training_dparams_readout` 语义字段槽 0..5）/ `structuralZero`
+    （`UpscaleStructuralZeroKind` = `none` / `defaultZeroInput` / `k1NextFrameOnly`）/ `reason`），
+    表本体 `kBackward` 6 条住 `upscale_param_registry_impl.cppm`（kdxbase 零设备；pass 名直接引用
+    `pass_vocabulary` 常量）。**只登记首期 6 项**（非首期 71 项不在表、主表 77 行不动 ⟹ 零逐行
+    补字段、无错位风险）；不复制默认值/合法域（仍引用 `UpscaleTunables{}`/`FsrTuning`）。
+    `enableSharpening` 是 hostDispatch/hardGate、不产生 dParams 梯度、无完备性声明；
+    `rcasConfigGrad[1..3]`（readout 6..8）与 readout[9..11] padding 恒 0（无首期参数映射）。
+  - **首期 6 参数反向完备性矩阵**（前向消费 / 反向贡献 adjoint / seed 链上游 / readout 槽 /
+    结构性零与既有夹具锚）：
+
+    | 首期参数 | 前向消费 pass | 反向贡献 adjoint（seed 链上游） | readout 槽 | 结构性零口径（夹具/说明） |
+    |---|---|---|---|---|
+    | `velocity_factor` | `upscale_accumulate_sharpen` | `training_accum_adjoint`（`training_rcas_adjoint`） | 0 = `velocityFactor` | none（accum 夹具 base `0.000381376` vs raw FD rel 2.59%） |
+    | `reactiveness_scale` | `upscale_prepare_reactivity` | `training_reactivity_adjoint`（`training_accum_lr_adjoint` + `training_instability_adjoint` dmask 合流） | 1 = `reactivenessScale` | `defaultZeroInput`（1×1 `upscale_default_reactivity_mask` 清 0 ⟹ 0*scale=0；raw FD 0） |
+    | `shading_change_scale` | `upscale_prepare_reactivity` | `training_reactivity_adjoint`（同上 seed 合流） | 2 = `shadingChangeScale` | none（lowres 夹具三 base rel 0.55%/0.93%/0.18%；instability 夹具 rel 4.34%/6.46%） |
+    | `accumulation_added_per_frame` | `upscale_prepare_reactivity` | `training_reactivity_adjoint`（同上 seed 合流） | 3 = `accumulationAddedPerFrame` | `k1NextFrameOnly`（只写下一帧 `accumulation.y`；K=1 detach 当帧解析梯度恒 0） |
+    | `min_disocclusion_accumulation` | `upscale_prepare_reactivity` | `training_reactivity_adjoint`（同上 seed 合流） | 4 = `minDisocclusionAccumulation` | none（条件零：仅 disocclusion>0 有梯度；lowres 夹具 h=0.1/0.2 rel 10.8%/9.6%） |
+    | `sharpness` | `upscale_rcas`（经主机 exp2→`rcasConfig[0]`） | `training_rcas_adjoint`（`training_loss` 的 `training_dloss`） | 5 = `rcasConfigGrad[0]`（语义 `dL/ds = *2*ln2*s` 在主机） | none（rcas 夹具解析 `0.000105276` vs raw FD rel 1.0%） |
+
+  - **图事实层校验（`tests/test_training_graph.cppm`）**：新增 `trainingCompletenessMismatch`
+    （与逐 pass 形状 `trainingShapeMismatch` 分开：职责边界 = 跨 pass 完备性/声明对账）。
+    判据：① 参数缓冲 `storageRead` 读者集合恰 = 前向 3 个消费 pass
+    {`upscale_prepare_reactivity`, `upscale_accumulate_sharpen`, `upscale_rcas`} ∪ 反向 3 个
+    adjoint {`training_rcas_adjoint`, `training_accum_adjoint`, `training_reactivity_adjoint`}；
+    与注册表 `forwardPasses`/`adjointPasses` 并集逐项对账；`training_instability_adjoint` /
+    `training_accum_lr_adjoint` / `training_loss*` / `training_gt_upload` / `training_dparams_reduce`
+    不读参数缓冲。② **pass1–4 常数停边**：`upscale_prepare_inputs` / `upscale_luma_pyramid` /
+    `upscale_shading_change_pyramid` / `upscale_shading_change`（+ `upscale_luma_instability`）
+    无参数缓冲边；训练反向 pass 输出 ⊆ `training_*` 附件。③ **K=1 history detach 声明**：
+    `upscale_internal_upscaled_1/2`、`upscale_luma_history_1/2`、`upscale_accumulation_1/2`、
+    `upscale_new_locks` 共 7 枚在训练图里只被前向写（阳性前提：前向写者存在）、训练 pass 只能
+    `sampleRead`（无输出写/无 `storageImageReadWrite`/无反向写者）。④ **可微输出全有消费路径**：
+    非终端训练输出必须有读者（终端 = `training_dparams` / `training_dparams_readout` /
+    `training_loss_scalar` / `training_loss_readout` 4 枚 host 读回）；显式链 =
+    `upscale_out`→`training_loss`；pass7 `internal_upscaled` 两相→`training_rcas_adjoint`(seed) +
+    `training_accum_adjoint`(replay 常数)；LR 链 `training_accum_dmask/dluma`→
+    `training_accum_lr_adjoint`→`training_instability_adjoint`→`training_reactivity_adjoint`；
+    `training_accum_dmask` + `training_instability_dmask` 双 seed 合流；三块 partial 都进
+    `training_dparams_reduce` → buffer + 3×1 readout。⑤ **dParams 字段可达**：每个首期参数声明
+    的 adjoint 必须产出一块 `training_dparams_reduce` 读的 partial；`gradFieldIndex` ∈ 0..5。
+  - **纯函数校验 + 正反锚**：`tests/test_upscale_param_registry.cppm` 新增
+    `backwardCompletenessIssue(specs, backward)`（独立期望矩阵 + 集合双向一致/命名域/槽位连续/
+    gradFieldIndex 唯一覆盖 0..5/结构零 reason/前缀检查）；阳性真表必绿（该用例 66 断言）；
+    反锚变异：删声明/删参数、漏 adjoint pass、重复 gradFieldIndex、结构零缺 reason、把结构零抹成
+    none、非首期参数标 firstPhase、前向/seed 链错名、槽位有洞均判红；另用 distinct 标记值验证
+    `gradFieldIndex` ↔ `upscaleTrainableParamGradsToReadout` 语义槽（含 readout[9..11] padding 0、
+    `rcasConfigGrad[1..3]` 无首期映射）。图反锚 11–17：纯值 desc 变异（pass1 加参数边 / 训练 pass
+    写 history / history 引用改非 sampleRead / 删 rcas adjoint / 删 pass5 instability_dmask 边）
+    与真生产 Lua 变异（前向 pass4 加参数边 / 训练 pass 加 history 写边）均判红；阳性基线必绿。
+    真注册表数据变异自检：`reactiveness_scale` 的 `structuralZero` 改 `none` → 该用例 6 断言红，
+    还原后复绿。
+  - **验证**（逐条取退出码）：`just build` rc=0（style/doc-check 0 警告）；`cmake --build build
+    --target kdx_tests` rc=0；两个过滤用例 rc=0（注册表用例 66 断言 / 图用例 409 断言）；
+    `just gates` 六步 rc=0（逐条取退出码：build / test 2662 例 / 447180 断言两轮一致 /
+    tools-check / checks --strict / rtgi-gate-on / velocity-check）；`just lua-graph-api-check`
+    rc=0（未改 Lua API/脚本）；`just checks --strict` rc=0。仅动注册表/测试/文档 ⟹ 未重跑四套
+    GPU 夹具/oracle/smoke（前向/图/shader/C++ 运行期零改动、交付默认路径不变）。
+  - **残余/下一刀**：3B-2b-4 K=1 优化器闭环（`training_dparams` 宿主读回/优化器写者同步口径、
+    训练中热重载不静默覆盖、host SGD/Adam 一步、单帧过拟合 loss 下降 + 两跑同梯度/同 loss）；
+    TBPTT 窗口、时域项/正式 loss、其余 4 个前向 pass 反向与阶段 4/5 项不变；结构性零
+    （`reactiveness_scale` / `accumulation_added_per_frame`）不硬造非零，后续若换默认输入/TBPTT
+    再接回。
 
 ### 阶段 4：TBPTT + 序列训练循环 + 首次自动调参闭环
 

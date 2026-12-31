@@ -639,7 +639,7 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_params_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = 接口瘦身 + 函数复杂度/行数红线：常量公式/状态机/SPD/RCAS 住本例）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_tables.cppm"  # 阶段 3 自家上采样静态数据表（kdxbase，零设备）：23 资源描述 + 8 pass 绑定表 + 15 条 clear/discard/reset 动作表 + 相位/别名解析（A0 结构面对拍口径）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_actions.cppm"  # 阶段 3 小步 D 自家上采样每帧清值决策纯逻辑（kdxbase，零设备）：吃 15 条动作表 + 首帧/reset/相位/深度反转换，吐 owning pass 的清命令（含整数格式 uint32 清值路径）；判据 = tests/test_upscale_actions.cppm
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_param_registry.cppm"  # 阶段 2 自家上采样参数注册表（kdxbase，零设备）：可训练 5 旋钮 + sharpness/enableSharpening 与 shader 编译期常量/内联数值的单一清单（名称/pass/默认/合法域/存储/可导分类/首期训练/源码锚）；不新增配置键、不改前向；判据 = tests/test_upscale_param_registry.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_param_registry.cppm"  # 阶段 2 自家上采样参数注册表（kdxbase，零设备）：可训练 5 旋钮 + sharpness/enableSharpening 与 shader 编译期常量/内联数值的单一清单（名称/pass/默认/合法域/存储/可导分类/首期训练/源码锚）；阶段 3B-2b-3 反向完备性声明表（首期 6 项前向/反向/seed 链/readout 槽/结构性零）；不新增配置键、不改前向；判据 = tests/test_upscale_param_registry.cppm + tests/test_training_graph.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_param_registry_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = 接口瘦身：纯值类型/声明在接口，登记表数据本体 + 查表/域判定在本例）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/velocity_field.cppm"   # 批 14.4：逐像素速度场纯函数层（kdxbase，FSR 硬前置）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/hi_z_math.cppm"  # 共享 Hi-Z 深度金字塔纯数学层（docs/ssgi_gtao_plan.md 阶段 1）：mip 尺寸 + NPOT 保守 (minDepth,maxDepth) 降采样 CPU 参考（与后续 hi_z_* compute shader 同一数学定义，零设备 ⟹ kdxbase；判据 = tests/test_hi_z.cppm）

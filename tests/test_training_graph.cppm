@@ -24,14 +24,24 @@ module;
  *  · 交付 `aa=fsr` 图（训练子系统未声明/模式关）零训练节点/附件；
  *  · 双闸拒绝：训练激活而能力缺 → capabilityMissing；训练激活而 aa != fsr → missingFeature；
  *  · 静态回退：无 Lua provider 时 `upscale.train` 返回结构化 legacyNotPlanned（不静默跳过）；
- *  · 反锚：删掉 loss pass 或 rcas adjoint pass 的插入后图不再满足形状判据。
+ *  · 阶段 3B-2b-3 反向完备性（`trainingCompletenessMismatch` 纯值校验 + 与参数注册表
+ *    `upscaleBackwardCompletenessSpecs()` 对账）：参数缓冲读者集合（前向 3 pass / 反向 3
+ *    adjoint，pass1–4 常数停边与 luma_instability/非参数反向 pass 不读）、训练反向 pass
+ *    输出 ⊆ training_* 附件、K=1 history detach（7 枚 history 只有 sampleRead、无训练写者）、
+ *    可微输出全有消费路径（非终端训练输出须有读者）+ 首期 6 参数 adjoint→partial→reduce
+ *    可达性；
+ *  · 反锚：删掉 loss pass 或 rcas adjoint pass 的插入后图不再满足形状判据；加 pass1–4
+ *    参数边、给训练 pass 加 history 写边、删 adjoint pass/漏 dmask 边均被完备性判据判红。
  *
  * ## 变异红线
  *  M1 从 catalog 删 requiresCapabilities/requiresFeatures → 双闸拒绝用例红；
  *  M2 plan 复制前向 8 pass → 顺序/计数用例红；
  *  M3 plan 不插 insertion / 删 loss pass → shape 判据红（anti-anchor 用例自证敏感）；
  *  M4 去掉 planTrainingGtBufferBarrier 注入 → buffer barrier 用例红；
- *  M5 训练激活时仍让交付图含训练节点 → 交付图零训练用例红。
+ *  M5 训练激活时仍让交付图含训练节点 → 交付图零训练用例红；
+ *  M6 前 4 pass 加参数缓冲边 / 训练 pass 写 history / 删 adjoint pass / 漏 dmask 边 →
+ *     完备性判据（`trainingCompletenessMismatch`）必红（反锚 11–15 实测）；
+ *  M7 注册表 forwardPasses/adjointPasses 并集与图事实不符 → 对账判据红。
  */
 export module test_training_graph;
 
@@ -46,6 +56,7 @@ import lua_plan_provider;
 import runtime_config;
 import shadow_config;
 import pass_vocabulary;
+import upscale_param_registry;
 
 namespace Knodax {
 namespace {
@@ -146,6 +157,46 @@ bool hasOutput(const RgPassDesc& pass, std::string_view name, RgUsage usage) {
 	return std::ranges::any_of(pass.outputs, [&](const RgPassAttachment& out) {
 		return out.attachment == name && out.usage == usage;
 	});
+}
+
+RgPassDesc* findPassMut(RgGraphDesc& desc, std::string_view name) {
+	for (auto& pass : desc.passes)
+		if (pass.name == name)
+			return &pass;
+	return nullptr;
+}
+
+/** 训练 loss+反向段 9 条 pass（顺序 = 图序契约）。 */
+const std::array<std::string_view, 9> kTrainingPassNames{kTrainingGtUploadPassName,
+	kTrainingLossPassName, kTrainingLossReducePassName, kTrainingRcasAdjointPassName,
+	kTrainingAccumAdjointPassName, kTrainingAccumLrAdjointPassName,
+	kTrainingInstabilityAdjointPassName, kTrainingReactivityAdjointPassName,
+	kTrainingDparamsReducePassName};
+
+/** K=1 history detach 的 7 枚状态/history 资源（训练反向 pass 只能 sampleRead、不得写）。 */
+const std::array<std::string_view, 7> kDetachedHistoryNames{kUpscaleInternalUpscaled1Name,
+	kUpscaleInternalUpscaled2Name, kUpscaleLumaHistory1Name, kUpscaleLumaHistory2Name,
+	kUpscaleAccumulation1Name, kUpscaleAccumulation2Name, kUpscaleNewLocksName};
+
+bool isTrainingPassName(std::string_view name) {
+	return std::ranges::find(kTrainingPassNames, name) != kTrainingPassNames.end();
+}
+
+bool readsParamBuffer(const RgPassDesc& pass) {
+	return hasInput(pass, kUpscaleParamBufferName, RgUsage::storageRead);
+}
+
+/** 去重收集（保持首次出现序）。 */
+void appendUnique(std::vector<std::string_view>& dst, std::string_view name) {
+	if (!name.empty() && std::ranges::find(dst, name) == dst.end()) dst.push_back(name);
+}
+
+/** 两个无重复名单是否同集合。 */
+bool sameNameSet(std::vector<std::string_view> a, std::vector<std::string_view> b) {
+	if (a.size() != b.size()) return false;
+	for (std::string_view x : a)
+		if (std::ranges::find(b, x) == b.end()) return false;
+	return true;
 }
 
 /** 训练 loss 段形状不变量（阳性/反锚共用；返回第一条原因，空 = 合格）。 */
@@ -297,6 +348,193 @@ std::string trainingShapeMismatch(const RgGraphDesc& desc) {
 	return {};
 }
 
+/**
+ * 阶段 3B-2b-3 反向完备性判据（纯值，接图 desc；返回第一条原因，空 = 合格）。
+ *
+ * 与 `upscale_param_registry` 的反向完备性声明表对账；与 `trainingShapeMismatch` 分函数
+ * （职责边界：前者 = 逐 pass 读写边形状，本函数 = 跨 pass 完备性/声明对账/history detach）。
+ * 反锚可传变异 `RgGraphDesc` 副本（无需重新装配）或变异 Lua plan（真生产路径）。
+ */
+std::string trainingCompletenessMismatch(const RgGraphDesc& desc) {
+	// 1) 参数缓冲读者集合：前向恰 3 个消费 pass、反向恰 3 个直接写参数梯度的 adjoint。
+	const std::array<std::string_view, 3> kForwardReaders{kUpscalePrepareReactivityState,
+		kUpscaleAccumulateSharpenState, kUpscaleRcasState};
+	const std::array<std::string_view, 3> kAdjointReaders{kTrainingRcasAdjointState,
+		kTrainingAccumAdjointState, kTrainingReactivityAdjointState};
+	for (const auto& pass : desc.passes) {
+		const std::string_view name{pass.name};
+		const bool allowed
+			= std::ranges::find(kForwardReaders, name) != kForwardReaders.end()
+			|| std::ranges::find(kAdjointReaders, name) != kAdjointReaders.end();
+		if (readsParamBuffer(pass) && !allowed)
+			return "pass 不该读 upscale_param_buffer: " + pass.name;
+	}
+	for (std::string_view name : kForwardReaders) {
+		const RgPassDesc* p = findPass(desc, name);
+		if (p == nullptr) return "缺前向参数消费 pass " + std::string{name};
+		if (!readsParamBuffer(*p))
+			return "前向参数消费 pass 缺 storageRead 边: " + std::string{name};
+	}
+	for (std::string_view name : kAdjointReaders) {
+		const RgPassDesc* p = findPass(desc, name);
+		if (p == nullptr) return "缺反向参数 adjoint pass " + std::string{name};
+		if (!readsParamBuffer(*p))
+			return "反向参数 adjoint pass 缺 storageRead 边: " + std::string{name};
+	}
+	// 2) pass1–4 常数停边 + luma_instability/6 条非参数训练 pass 不得画参数缓冲边。
+	for (std::string_view name : {kUpscalePrepareInputsState, kUpscaleLumaPyramidState,
+		     kUpscaleShadingChangePyramidState, kUpscaleShadingChangeState,
+		     kUpscaleLumaInstabilityState, kTrainingGtUploadPassName, kTrainingLossPassName,
+		     kTrainingLossReducePassName, kTrainingAccumLrAdjointPassName,
+		     kTrainingInstabilityAdjointPassName, kTrainingDparamsReducePassName}) {
+		const RgPassDesc* p = findPass(desc, name);
+		if (p == nullptr) return "缺前向/训练 pass " + std::string{name};
+		for (const auto& in : p->inputs)
+			if (in.attachment == kUpscaleParamBufferName)
+				return "常数停边被破坏（读参数缓冲）: " + std::string{name};
+		for (const auto& out : p->outputs)
+			if (out.attachment == kUpscaleParamBufferName)
+				return "参数缓冲被非预期 pass 写: " + std::string{name};
+	}
+	// 与注册表声明表对账：首期参数 forwardPasses/adjointPasses 并集 == 图读者集合。
+	{
+		std::vector<std::string_view> declForward;
+		std::vector<std::string_view> declAdjoint;
+		for (const auto& b : upscaleBackwardCompletenessSpecs()) {
+			for (std::string_view n : b.forwardPasses) appendUnique(declForward, n);
+			for (std::string_view n : b.adjointPasses) appendUnique(declAdjoint, n);
+		}
+		if (!sameNameSet(declForward,
+				{std::string_view{kUpscalePrepareReactivityState},
+					std::string_view{kUpscaleAccumulateSharpenState},
+					std::string_view{kUpscaleRcasState}}))
+			return "注册表 forwardPasses 并集 != 图前向参数消费 pass 集合";
+		if (!sameNameSet(declAdjoint,
+				{std::string_view{kTrainingRcasAdjointState},
+					std::string_view{kTrainingAccumAdjointState},
+					std::string_view{kTrainingReactivityAdjointState}}))
+			return "注册表 adjointPasses 并集 != 图反向参数 adjoint pass 集合";
+	}
+	// 3) K=1 history detach：7 枚 history/状态资源只被前向写、训练 pass 只 sampleRead
+	//    （无输出写/storageImageReadWrite），且这些资源确有前向写者（否则断言空真）。
+	for (std::string_view h : kDetachedHistoryNames) {
+		if (findAttachment(desc, h) == nullptr)
+			return "训练图缺 detach history 资源: " + std::string{h};
+		bool forwardWriter = false;
+		for (const auto& pass : desc.passes) {
+			if (isTrainingPassName(pass.name)) continue;
+			for (const auto& out : pass.outputs)
+				if (out.attachment == h) forwardWriter = true;
+		}
+		if (!forwardWriter)
+			return "detach history 资源缺前向写者（判定前提不成立）: " + std::string{h};
+		for (const auto& pass : desc.passes) {
+			if (!isTrainingPassName(pass.name)) continue;
+			for (const auto& out : pass.outputs)
+				if (out.attachment == h)
+					return "训练 pass 写 history（K=1 detach 被破坏）: " + pass.name
+						+ " -> " + std::string{h};
+			for (const auto& in : pass.inputs)
+				if (in.attachment == h && in.usage != RgUsage::sampleRead)
+					return "训练 pass 对 history 的引用不是 sampleRead: " + pass.name
+						+ " -> " + std::string{h};
+		}
+	}
+	// 4) 训练反向 pass 输出必须是 training_* 附件（不得落非训练附件）。
+	for (std::string_view name : kTrainingPassNames) {
+		const RgPassDesc* p = findPass(desc, name);
+		if (p == nullptr) return "缺训练 pass " + std::string{name};
+		for (const auto& out : p->outputs)
+			if (out.attachment.rfind("training_", 0) != 0)
+				return "训练 pass 输出写到非 training_* 附件: " + std::string{name}
+					+ " -> " + out.attachment;
+	}
+	// 4b) 可微输出全有消费路径：非终端训练输出（终端 = 4 枚 host 读回）必须有读者。
+	const std::array<std::string_view, 4> kTerminalTraining{kTrainingDparamsBufferName,
+		kTrainingDparamsReadoutName, kTrainingLossScalarBufferName, kTrainingLossReadoutName};
+	for (const auto& pass : desc.passes) {
+		if (!isTrainingPassName(pass.name)) continue;
+		for (const auto& out : pass.outputs) {
+			if (std::ranges::find(kTerminalTraining, std::string_view{out.attachment})
+				!= kTerminalTraining.end())
+				continue;
+			bool hasReader = false;
+			for (const auto& other : desc.passes)
+				for (const auto& in : other.inputs)
+					if (in.attachment == out.attachment) hasReader = true;
+			if (!hasReader)
+				return "训练输出无读者（缺 adjoint 消费路径）: " + pass.name + " -> "
+					+ out.attachment;
+		}
+	}
+	// 5) 显式链对账：upscale_out→loss；internal_upscaled→rcas seed/accum replay；
+	//    dluma→pass6 adjoint；accum+instability dmask 合流进 pass5 adjoint；
+	//    三块 partial → dparams_reduce → dParams buffer + 3×1 镜像。
+	const RgPassDesc* loss = findPass(desc, kTrainingLossPassName);
+	if (loss == nullptr || !hasInput(*loss, kUpscaleOutName, RgUsage::sampleRead))
+		return "pass8 upscale_out 缺 loss 消费边";
+	const RgPassDesc* rcasAdj = findPass(desc, kTrainingRcasAdjointState);
+	if (rcasAdj == nullptr
+		|| !hasInput(*rcasAdj, kUpscaleInternalUpscaled1Name, RgUsage::sampleRead)
+		|| !hasInput(*rcasAdj, kUpscaleInternalUpscaled2Name, RgUsage::sampleRead))
+		return "pass7 internal_upscaled 缺 rcas adjoint seed 消费边";
+	const RgPassDesc* accumAdj = findPass(desc, kTrainingAccumAdjointPassName);
+	if (accumAdj == nullptr
+		|| !hasInput(*accumAdj, kUpscaleInternalUpscaled1Name, RgUsage::sampleRead)
+		|| !hasInput(*accumAdj, kUpscaleInternalUpscaled2Name, RgUsage::sampleRead))
+		return "pass7 internal_upscaled 缺 accum adjoint replay 消费边";
+	const RgPassDesc* instAdj = findPass(desc, kTrainingInstabilityAdjointState);
+	if (instAdj == nullptr || !hasInput(*instAdj, kTrainingAccumDlumaName, RgUsage::sampleRead))
+		return "pass7 dluma 缺 pass6 adjoint 消费边";
+	const RgPassDesc* reactAdj = findPass(desc, kTrainingReactivityAdjointState);
+	if (reactAdj == nullptr || !hasInput(*reactAdj, kTrainingAccumDmaskName, RgUsage::sampleRead)
+		|| !hasInput(*reactAdj, kTrainingInstabilityDmaskName, RgUsage::sampleRead))
+		return "pass5 adjoint seed 缺 pass7/pass6 dmask 合流边";
+	const RgPassDesc* dpReduce = findPass(desc, kTrainingDparamsReducePassName);
+	if (dpReduce == nullptr
+		|| !hasInput(*dpReduce, kTrainingDparamsPartialName, RgUsage::sampleRead)
+		|| !hasInput(*dpReduce, kTrainingAccumPartialName, RgUsage::sampleRead)
+		|| !hasInput(*dpReduce, kTrainingReactivityPartialName, RgUsage::sampleRead)
+		|| !hasOutput(*dpReduce, kTrainingDparamsBufferName, RgUsage::storageWrite)
+		|| !hasOutput(*dpReduce, kTrainingDparamsReadoutName, RgUsage::storageImageWrite))
+		return "dParams 三段 partial 归约/dParams+readout 写出不完整";
+	// 6) dParams 9 字段来源可达：三块 partial 各有唯一 adjoint 生产者且都被 reduce 读
+	//    （velocity = rcas + accum；4 旋钮 = reactivity；rcasConfigGrad[0..3] = rcas）。
+	const std::array<std::string_view, 3> kPartialNames{kTrainingDparamsPartialName,
+		kTrainingAccumPartialName, kTrainingReactivityPartialName};
+	const std::array<std::string_view, 3> kPartialProducers{kTrainingRcasAdjointState,
+		kTrainingAccumAdjointPassName, kTrainingReactivityAdjointState};
+	for (std::size_t i = 0; i < kPartialNames.size(); ++i) {
+		const RgPassDesc* p = findPass(desc, kPartialProducers[i]);
+		if (p == nullptr
+			|| !hasOutput(*p, kPartialNames[i], RgUsage::storageImageWrite))
+			return "dParams partial 缺生产者: " + std::string{kPartialNames[i]};
+	}
+	// 7) 首期 6 参数 → dParams 字段可达性：每个声明 adjoint 必须产出一块被
+	//    training_dparams_reduce 读的 partial；gradFieldIndex 在 readout 语义槽 0..5。
+	for (const auto& b : upscaleBackwardCompletenessSpecs()) {
+		std::size_t adjCount = 0;
+		for (std::string_view adjName : b.adjointPasses) {
+			if (adjName.empty()) continue;
+			++adjCount;
+			const RgPassDesc* adj = findPass(desc, adjName);
+			if (adj == nullptr)
+				return "声明表 adjoint pass 不在图里: " + std::string{adjName};
+			bool feedsReduce = false;
+			for (const auto& out : adj->outputs)
+				if (hasInput(*dpReduce, out.attachment, RgUsage::sampleRead))
+					feedsReduce = true;
+			if (!feedsReduce)
+				return "首期参数 adjoint 未产出 dparams_reduce 读的 partial: "
+					+ std::string{b.name};
+		}
+		if (adjCount == 0) return "首期参数缺 adjoint pass 声明: " + std::string{b.name};
+		if (b.gradFieldIndex >= 6u)
+			return "首期参数 gradFieldIndex 越界（readout 语义槽 0..5）: " + std::string{b.name};
+	}
+	return {};
+}
+
 std::string productionPlanText() {
 	auto text = file_io::readText(planPath("upscale_train_plan.lua"));
 	REQUIRE_MESSAGE(text.has_value(), "读不到训练 plan 脚本");
@@ -361,6 +599,25 @@ TEST_CASE("阶段 3B-2a：生产 Lua plan 落图形状（只追加 loss 段、�
 	CHECK(a.trainingDecorated);
 	const std::string mismatch = trainingShapeMismatch(a.desc);
 	CHECK_MESSAGE(mismatch.empty(), mismatch);
+	// 阶段 3B-2b-3 反向完备性判据（与参数注册表声明表对账）：现图必绿。
+	const std::string incomplete = trainingCompletenessMismatch(a.desc);
+	CHECK_MESSAGE(incomplete.empty(), incomplete);
+
+	// 首期参数前向消费 pass = {prepare_reactivity, accumulate_sharpen, rcas}；pass1–4 与
+	// luma_instability 无参数缓冲读边（图事实直接钉一遍，与注册表 forwardPasses 对账）。
+	for (std::string_view name : {kUpscalePrepareInputsState, kUpscaleLumaPyramidState,
+		     kUpscaleShadingChangePyramidState, kUpscaleShadingChangeState,
+		     kUpscaleLumaInstabilityState}) {
+		const RgPassDesc* p = findPass(a.desc, name);
+		REQUIRE_MESSAGE(p != nullptr, "缺前向 pass " << name);
+		CHECK_FALSE(readsParamBuffer(*p));
+	}
+	for (std::string_view name : {kUpscalePrepareReactivityState,
+		     kUpscaleAccumulateSharpenState, kUpscaleRcasState}) {
+		const RgPassDesc* p = findPass(a.desc, name);
+		REQUIRE_MESSAGE(p != nullptr, "缺前向消费 pass " << name);
+		CHECK(readsParamBuffer(*p));
+	}
 
 	// 链头色输入来自图事实（forward edge，不硬编码 ao_applied）：pass7 adjoint 必须连到
 	// 与 graphFsrInputs 同一个色输入附件（缺则结构化拒绝）。
@@ -426,6 +683,8 @@ TEST_CASE("阶段 3B-2a：交付 aa=fsr 图（trainingActive=false）零训练�
 	CHECK_FALSE(assembled->trainingDecorated);
 	const std::string mismatch = trainingShapeMismatch(assembled->desc);
 	CHECK_FALSE(mismatch.empty());  // 形状判据必须对交付图判「不合格」（反锚）
+	// 反向完备性判据同样必须对交付图判「不合格」（缺全部训练 adjoint pass）。
+	CHECK_FALSE(trainingCompletenessMismatch(assembled->desc).empty());
 	for (const auto& pass : assembled->desc.passes) {
 		CHECK(pass.name.find("training") == std::string::npos);
 		CHECK(pass.name.find("loss") == std::string::npos);
@@ -726,6 +985,139 @@ TEST_CASE("阶段 3B-2a 反锚：训练 plan 删掉 loss pass 插入后图不再
 	const std::string mismatch10 = trainingShapeMismatch(assembled10->desc);
 	CHECK_FALSE(mismatch10.empty());
 	CHECK(mismatch10.find("training_reactivity_adjoint") != std::string::npos);
+
+	// ── 阶段 3B-2b-3 反向完备性反锚 11–17（纯值 desc 变异 + 真生产 Lua 变异）────────
+	RgGraphDesc baseDesc;
+	{
+		const auto context = makeContext(runtime, capability, provider);
+		auto assembled = assembleGraph(context, state, false, {});
+		REQUIRE_MESSAGE(assembled.has_value(), assembled.error().message);
+		const std::string baseIssue = trainingCompletenessMismatch(assembled->desc);
+		REQUIRE_MESSAGE(baseIssue.empty(), baseIssue);
+		baseDesc = assembled->desc;
+	}
+
+	// 反锚 11（纯值）：前向 pass1 加参数缓冲读边 → 常数停边/读者集合红。
+	{
+		RgGraphDesc mutated = baseDesc;
+		RgPassDesc* prep = findPassMut(mutated, kUpscalePrepareInputsState);
+		REQUIRE(prep != nullptr);
+		prep->inputs.push_back(
+			RgPassAttachment{std::string{kUpscaleParamBufferName}, RgUsage::storageRead});
+		const std::string m = trainingCompletenessMismatch(mutated);
+		CHECK_FALSE(m.empty());
+		CHECK((m.find(kUpscaleParamBufferName) != std::string::npos
+			|| m.find(kUpscalePrepareInputsState) != std::string::npos));
+	}
+
+	// 反锚 12（真生产 Lua 路径）：前向 pass4 shading_change 加参数缓冲读边 → 判据红。
+	{
+		auto forwardText = file_io::readText(planPath("upscale_own_plan.lua"));
+		REQUIRE_MESSAGE(forwardText.has_value(), "读不到前向 plan 脚本");
+		const std::string mutatedForward = replaceOnce(*forwardText,
+			"    p = new_pass(rg.state.upscale_shading_change, 8, 8, 1)\n"
+			"    uav(p, rg.name.upscale_shading_change)\n"
+			"    srv(p, rg.name.upscale_spd_mips)\n",
+			"    p = new_pass(rg.state.upscale_shading_change, 8, 8, 1)\n"
+			"    uav(p, rg.name.upscale_shading_change)\n"
+			"    srv(p, rg.name.upscale_spd_mips)\n"
+			"    p:input(rg.name.upscale_param_buffer, rg.usage.storageRead)\n");
+		TempLuaFile forwardScript{"mut_forward_param_edge", mutatedForward};
+		auto mutatedProvider = std::make_shared<LuaPlanProvider>();
+		std::string error;
+		REQUIRE_MESSAGE(mutatedProvider->load("aa.fsr", forwardScript.path(), error), error);
+		REQUIRE_MESSAGE(mutatedProvider->load("upscale.train",
+			planPath("upscale_train_plan.lua"), error), error);
+		const auto context = makeContext(runtime, capability, mutatedProvider);
+		auto assembled = assembleGraph(context, state, false, {});
+		REQUIRE_MESSAGE(assembled.has_value(), assembled.error().message);
+		const std::string m = trainingCompletenessMismatch(assembled->desc);
+		CHECK_FALSE(m.empty());
+		CHECK((m.find(kUpscaleParamBufferName) != std::string::npos
+			|| m.find(kUpscaleShadingChangeState) != std::string::npos));
+	}
+
+	// 反锚 13（纯值）：训练 pass 加 history 输出写边 → history detach 判据红。
+	{
+		RgGraphDesc mutated = baseDesc;
+		RgPassDesc* accum = findPassMut(mutated, kTrainingAccumAdjointPassName);
+		REQUIRE(accum != nullptr);
+		accum->outputs.push_back(
+			RgPassAttachment{std::string{kUpscaleNewLocksName}, RgUsage::storageImageWrite});
+		const std::string m = trainingCompletenessMismatch(mutated);
+		CHECK_FALSE(m.empty());
+		CHECK(m.find("history") != std::string::npos);
+		CHECK(m.find(kUpscaleNewLocksName) != std::string::npos);
+	}
+
+	// 反锚 14（纯值）：训练 pass 对 history 的引用改成 storageImageReadWrite → 判据红。
+	{
+		RgGraphDesc mutated = baseDesc;
+		RgPassDesc* accum = findPassMut(mutated, kTrainingAccumAdjointPassName);
+		REQUIRE(accum != nullptr);
+		bool hit = false;
+		for (auto& in : accum->inputs) {
+			if (in.attachment == kUpscaleInternalUpscaled1Name) {
+				in.usage = RgUsage::storageImageReadWrite;
+				hit = true;
+			}
+		}
+		REQUIRE(hit);
+		const std::string m = trainingCompletenessMismatch(mutated);
+		CHECK_FALSE(m.empty());
+		CHECK(m.find("sampleRead") != std::string::npos);
+	}
+
+	// 反锚 15（真生产 Lua 路径）：训练 pass 加 history 输出写边 → 判据红。
+	{
+		const std::string mutatedHist = replaceOnce(source,
+			"    g:insert_before(accumAdjoint, rg.name.tonemap)",
+			"    accumAdjoint:output(rg.name.upscale_new_locks, rg.usage.storageImageWrite,\n"
+			"        rg.load.load, rg.store.store)\n"
+			"    g:insert_before(accumAdjoint, rg.name.tonemap)");
+		TempLuaFile script11{"mut_history_write_edge", mutatedHist};
+		auto mutatedProvider = std::make_shared<LuaPlanProvider>();
+		std::string error;
+		REQUIRE_MESSAGE(mutatedProvider->load("aa.fsr", planPath("upscale_own_plan.lua"), error),
+			error);
+		REQUIRE_MESSAGE(mutatedProvider->load("upscale.train", script11.path(), error), error);
+		const auto context = makeContext(runtime, capability, mutatedProvider);
+		auto assembled = assembleGraph(context, state, false, {});
+		REQUIRE_MESSAGE(assembled.has_value(), assembled.error().message);
+		const std::string m = trainingCompletenessMismatch(assembled->desc);
+		CHECK_FALSE(m.empty());
+		CHECK(m.find("history") != std::string::npos);
+		CHECK(m.find(kUpscaleNewLocksName) != std::string::npos);
+	}
+
+	// 反锚 16（纯值）：删 training_rcas_adjoint → 完备性判据红（缺 adjoint pass）。
+	{
+		RgGraphDesc mutated = baseDesc;
+		const auto it = std::ranges::find_if(mutated.passes, [](const RgPassDesc& p) {
+			return p.name == kTrainingRcasAdjointState;
+		});
+		REQUIRE(it != mutated.passes.end());
+		mutated.passes.erase(it);
+		const std::string m = trainingCompletenessMismatch(mutated);
+		CHECK_FALSE(m.empty());
+		CHECK(m.find(kTrainingRcasAdjointState) != std::string::npos);
+	}
+
+	// 反锚 17（纯值）：删 pass5 adjoint 的 instability_dmask 输入边（seed 合流缺一半）→ 红。
+	{
+		RgGraphDesc mutated = baseDesc;
+		RgPassDesc* ra = findPassMut(mutated, kTrainingReactivityAdjointState);
+		REQUIRE(ra != nullptr);
+		const std::size_t before = ra->inputs.size();
+		std::erase_if(ra->inputs, [](const RgPassAttachment& in) {
+			return in.attachment == kTrainingInstabilityDmaskName;
+		});
+		REQUIRE(ra->inputs.size() + 1u == before);
+		const std::string m = trainingCompletenessMismatch(mutated);
+		CHECK_FALSE(m.empty());
+		CHECK((m.find("seed") != std::string::npos
+			|| m.find("training_instability_dmask") != std::string::npos));
+	}
 }
 
 }  // namespace Knodax

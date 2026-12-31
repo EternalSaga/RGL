@@ -229,6 +229,17 @@ pass7 对采样后低分辨率输入（mask/luma）作 STE（rgba8/r16 存储量
 | 共用 | `upscale_common.slang:449/458/476/518/535/432/441` | Lanczos2 clamp/abs/eps 折点；RectificationBox 首样本分支与 min/max、`abs(weight)>FP32_MIN`、`sqrt(abs)`；tonemap/inverse tonemap max | 保留 | 折点/所走分支次梯度；原式保留 | 折点与分支；有限定义域 | 是（tonemap/box 在 accumulate 历史与上采样色路径上） |
 | 共用/各 comp | `upscale_common.slang` 无；各 `*.comp.slang` 的 `exposure()`（如 `upscale_prepare_reactivity.comp.slang:130`、`upscale_luma_instability.comp.slang:86`、`upscale_accumulate_sharpen.comp.slang:100`、`upscale_rcas.comp.slang:71`） | `value == 0.0 ? 1.0 : value` 分支 | 保留 | 所走分支/stop-grad | 零曝光回落是离散分支 | 否（曝光是外部输入） |
 
+- **反向完备性声明（阶段 3B-2b-3）**：首期 6 参数（5 旋钮 + `sharpness`）的「前向消费 pass →
+  反向贡献 adjoint pass（+ seed 链上游）→ `training_dparams_readout` 语义字段槽 → 结构性零口径」
+  单一来源 = `kdx/base/upscale_param_registry.cppm` 的 `UpscaleBackwardCompletenessSpec`（不在此
+  抄表；校验器正反锚 = `tests/test_upscale_param_registry.cppm`，图事实对账（pass1–4 常数停边 /
+  K=1 history detach / 可微输出消费路径 / dParams 字段可达）= `tests/test_training_graph.cppm`）。
+  结构性零清单恰 = `reactiveness_scale`（`defaultZeroInput`：默认 1×1 清 0 反应性遮罩 ⟹ 解析
+  梯度恒 0）与 `accumulation_added_per_frame`（`k1NextFrameOnly`：只写下一帧 `accumulation.y`，
+  K=1 history detach 当帧解析梯度恒 0）；`min_disocclusion_accumulation` 是条件零（仅
+  disocclusion>0 像素有梯度），不列恒零。`enableSharpening` 是宿主硬门、不产生 dParams 梯度；
+  `rcasConfigGrad[1..3]` 与 readout[9..11] 恒 0。
+
 ---
 
 ## 4. 运行期旋钮（`fsr.tunables`）
