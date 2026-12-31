@@ -652,9 +652,11 @@
 **实施记录（2026-12-31）**
 
 - **第一步：5 旋钮接入 `fsr` 块 + `/state`（已完成）**：阶段 4 延期 ⟹ 不另造新块，沿用现有
-  `runtime.lua` `fsr = { temporal, jitter, ... }`，5 个 snake_case 键与默认/vendor 合法域：
+  `runtime.lua` `fsr = { temporal, jitter, tunables = { ... } }`：**单个可选 `tunables` 表**收 5 个
+  snake_case 字段（用户 2026-12-31 裁决：这些不是给人手配的配置项，最终参数远多于 5 个且要
+  自动调出来；Lua 表可序列化/反序列化，先用表兜住标量参数集，不再往 runtime.lua 堆平铺键）：
 
-  | 键（`fsr.*`） | `/state.fsr.tunables` 字段 | 默认 | 解析期合法域（越域拒，不钳） |
+  | 键（`fsr.tunables.*`） | `/state.fsr.tunables` 字段 | 默认 | 解析期合法域（越域拒，不钳） |
   |---|---|---|---|
   | `velocity_factor` | `velocityFactor` | `1.0` | `[0, 1]` |
   | `reactiveness_scale` | `reactivenessScale` | `1.0` | `>= 0` |
@@ -665,23 +667,23 @@
   单源：`RuntimeConfig::FsrTuning`（默认值唯一真相源）→ `UpscaleTunables` 引用其默认值；
   `FsrTunablesLive`（`registry.ctx()` 唯一 shared_ptr）每帧/热重载同步到 `UpscaleOwnRuntime`，
   再经 `upscaleBuildFrame` → `UpscaleConstants` → 8 pass push。解析在 `runtime_config_failfast`
-  严格 fail-fast（非表/未知键/坏类型/NaN/Inf/溢出/越域点名键），5 键登记 `runtime_config_keys`。
-  **热重载支持**（与 `rtgi.denoise` 六枚同走 `ConfigReloadHook` 帧边界，非法档保留旧值）。
-  `/state.fsr.tunables`（`stateFsrTunables`）恒在（含 `usable=false`），读同一 shared_ptr；
-  `rpc_schema.lua` + `generated/rpc_schema.{json,md}` 已单源更新（未改 docs/）。
-- 读数：默认 5 键与移植前逐位一致（`fsr-own-oracle-gpu` 15 组 + 严格逐字节 + 反向锚 17/17、
-  `fsr-own-oracle`/`fsr-oracle`/`upscale-grad-check`/`fsr-smoke`/`fsr-smoke-vendor`/默认
-  headless 全 rc=0）；`/state` 缺键默认 `1/1/1/0.33333334/-0.33333334` 与显式 5 键回显正确；
-  显式旋钮改值使 headless 输出 SHA 变化（生效）；运行中热改配置 `/state` 与日志回显同步变化。
-- **残留/待裁决**：① 工厂/QA `runtime.lua` 尚未写入这 5 个默认键（`tools/smoke.py --set fsr.<key>`
-  要求键在基准文件里出现；用户本地 `configs/runtime.lua`、`qa/configs/bistro_inner/runtime.lua`
-  当前有肉体验收用的未提交改动，本次未碰），是否落默认键待用户处置；② 编译期常量搬 CB 尾部
-  为下一步，候选清单（`kDisocclusionDepthSeparationKsep`、`kThinFeature*`、
-  `kAccumulationQuantizeScale`、`kMotionDivergenceVelocitySaturation`、`kLumaInstability*`、
-  `kRgbToLumaWeights`、`kReconstructedDepth*`、内联数值等）已列在回报，待裁决范围；
-  ③ 用户本地验证配置把 `aa` 改成 `fsr`/`taa`/`render_scale=0.75`，使当前工作区直接跑
-  `just gates` 命中既有配置一致性/守卫用例（test 8 例/rtgi-gate-on/velocity-check）；本次代码
-  已在 HEAD 基线配置下验证，用户验收完恢复配置后 gates 应回绿。
+  严格 fail-fast：缺表/空表/缺字段 = 默认；`fsr` 非表/未知键（含平铺旧 5 键，点名搬迁到
+  `fsr.tunables`）/`fsr.tunables` 非表/未知字段/坏类型/NaN/Inf/溢出/越域点名键拒启动；键表
+  `runtime_config_keys` 用 `fsr.tunables` + 5 条 `fsr.tunables.<key>` 两层路径表达，未知键 lint
+  可抓表内拼错与平铺旧键。**热重载支持**（与 `rtgi.denoise` 六枚同走 `ConfigReloadHook` 帧边界，
+  非法档保留旧值）。`/state.fsr.tunables`（`stateFsrTunables`）恒在（含 `usable=false`），读同一
+  shared_ptr；`rpc_schema.lua` + `generated/rpc_schema.{json,md}` 已单源更新（未改 docs/）。
+- 读数：默认（无 `tunables` 表）与移植前逐位一致（`fsr-own-oracle-gpu` 15 组 + 严格逐字节 +
+  反向锚 17/17、`fsr-own-oracle`/`fsr-oracle`/`upscale-grad-check`/`fsr-smoke`/`fsr-smoke-vendor`/
+  默认 headless 全 rc=0）；`/state` 缺表默认 `1/1/1/0.33333334/-0.33333334` 与显式表回显正确；
+  显式旋钮改值使 headless 截图 SHA 变化（生效）；热改表 `/state` 与日志回显同步变化，非法
+  热重载保留旧值。配置恢复后 `just gates` 六步全绿（2626 例 / 435155 断言两轮一致）。
+- **残留/后续**：① 工厂/QA `runtime.lua` 不写 `tunables` 表（缺表=默认）；`tools/smoke.py --set`
+  暂不支持多行嵌套表（按既有 `patch_lua` 单行值替换），需要时由训练脚本直接写配置或另接工具；
+  ② 编译期常量搬 CB 尾部：用户明确不想逐个配置这些常量，后续方向是**参数表/训练缓冲自动跑
+  出来**，不再把它们暴露成手配键（候选清单留档于回报/上一版记录）；③ CNN/大权重不进 Lua 表
+  ——几百个标量启发式参数用 table 足够，神经网络权重另走二进制权重文件 + GPU 参数/梯度缓冲
+  （见 §7 后续项）。
 
 ---
 
@@ -743,4 +745,7 @@
   目标；现有离线 `just upscale-grad-check` 与 `[Differentiable]` 标注为地基）；② fp16 部署排列接
   生产构建/运行时选择（当前 dev-only `just fsr-own-fp16-check`，建议预算 SSIM ≥ 0.9998 /
   maxAbs ≤ 0.005126953125 / maxULP ≤ 24 / nonFinite = 0）；③ 更激进 SPD half 排列（若未来要）；
-  ④ 阶段 5 运行期旋钮 + 债-103 入口；⑤ 阶段 4 TAA 拆分（无限期延期，重开条件同 §4.4）。
+  ④ 阶段 5 运行期旋钮 + 债-103 入口（5 旋钮 `fsr.tunables` 表已接；后续参数自动调出而非手配）；
+  ⑤ 阶段 4 TAA 拆分（无限期延期，重开条件同 §4.4）；⑥ **参数存储分层**（用户 2026-12-31 备忘）：
+  Lua `fsr.tunables` 表只装几十到几百个标量启发式参数/超参；CNN 权重或大规模张量走二进制
+  权重文件 + GPU 参数/梯度缓冲，绝不放 runtime.lua。

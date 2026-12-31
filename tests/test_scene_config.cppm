@@ -2033,13 +2033,16 @@ TEST_CASE("runtime_config：fsr 嵌套块（缺块 = true/true 设计点；显�
 	}
 }
 
-TEST_CASE("runtime_config：fsr 块五枚运行期旋钮（阶段 5）——缺省=vendor 基线、逐键命中、严格 fail-fast") {
+TEST_CASE("runtime_config：fsr.tunables 表五枚运行期旋钮（阶段 5）——缺表=vendor 基线、逐字段命中、严格 fail-fast") {
 	// 被测 = runtime_config_failfast.cppm::readFsrTuningBlock（+ 既有 readFsrBlock 的同块共存）。
+	// 形态（用户 2026-12-31 裁决）= 可选嵌套表 `fsr.tunables = { ... }`，不再接受平铺旧键
+	// `fsr.velocity_factor` 等（双真相源）。表结构可直接序列化/反序列化（训练输出 dump 的
+	// `return { ... }`）；字段名 snake_case ↔ `/state`/C++ camelCase 映射不变。
 	// 变异红线：
-	//   ① 任一成员默认改数 → 「成员初始化」「缺块/空块回落」红；
+	//   ① 任一成员默认改数 → 「成员初始化」「缺表/空表回落」红；
 	//   ② 解析器漏读某枚 / 键名接错 → 「逐枚命中」（五枚探针值互不相同且与默认不同）红；
-	//   ③ 去掉 unknown/bad-type/NaN/inf/float 溢出/越域任一条 → 对应 fail-fast 用例红；
-	//   ④ 键表漏登记 → 债-11 runtime 覆盖率护栏红（本用例也钉 known 含五枚）。
+	//   ③ 去掉 unknown/bad-type/非表/NaN/inf/float 溢出/越域/平铺旧键任一条 → 对应 fail-fast 用例红；
+	//   ④ 键表漏登记 → 债-11 runtime 覆盖率护栏红（本用例也钉 known 含表名 + 五枚子键）。
 	const RuntimeConfig def{};
 	const FsrTuning base = def.fsrTuning;
 	CHECK(base.velocityFactor == 1.0f);
@@ -2049,12 +2052,18 @@ TEST_CASE("runtime_config：fsr 块五枚运行期旋钮（阶段 5）——缺�
 	CHECK(base.minDisocclusionAccumulation == -1.0f / 3.0f);
 	{
 		const auto known = runtimeConfigKnownKeys();
+		for (const char* k : {"fsr.tunables", "fsr.tunables.velocity_factor",
+				"fsr.tunables.reactiveness_scale", "fsr.tunables.shading_change_scale",
+				"fsr.tunables.accumulation_added_per_frame",
+				"fsr.tunables.min_disocclusion_accumulation"})
+			CHECK(std::ranges::find(known, k) != known.end());
+		// 反向：平铺旧键不许留在键表里（否则未知键 lint 会静默放行）
 		for (const char* k : {"fsr.velocity_factor", "fsr.reactiveness_scale",
 				"fsr.shading_change_scale", "fsr.accumulation_added_per_frame",
 				"fsr.min_disocclusion_accumulation"})
-			CHECK(std::ranges::find(known, k) != known.end());
+			CHECK(std::ranges::find(known, k) == known.end());
 	}
-	{  // 缺块 / 空块 = 全默认（含 temporal/jitter 的 true/true 设计点不被带偏）
+	{  // 缺块 / 空块 / 缺 tunables 表 / 空 tunables 表 = 全默认（含 temporal/jitter 的 true/true 设计点不被带偏）
 		TempLua f("rt_fsr_tun_default", "return {}\n");
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
@@ -2065,21 +2074,32 @@ TEST_CASE("runtime_config：fsr 块五枚运行期旋钮（阶段 5）——缺�
 		CHECK(r->fsrTuning.minDisocclusionAccumulation == base.minDisocclusionAccumulation);
 		CHECK(r->fsrTemporal == true);
 		CHECK(r->fsrJitter == true);
-		TempLua g("rt_fsr_tun_emptyblock", "return { fsr = {} }\n");
-		auto r2 = loadRuntimeConfig(g.pathStr());
-		REQUIRE(r2.has_value());
-		CHECK(r2->fsrTuning.velocityFactor == base.velocityFactor);
-		CHECK(r2->fsrTuning.minDisocclusionAccumulation == base.minDisocclusionAccumulation);
-		CHECK(r2->fsrTemporal == true);
-		CHECK(r2->fsrJitter == true);
+		for (const char* src : {"return { fsr = {} }\n",
+				"return { fsr = { temporal = true, jitter = true } }\n",
+				"return { fsr = { tunables = {} } }\n",
+				"return { fsr = { tunables = { velocity_factor = nil } } }\n"}) {
+			TempLua g("rt_fsr_tun_empty", src);
+			auto r2 = loadRuntimeConfig(g.pathStr());
+			REQUIRE(r2.has_value());
+			CHECK(r2->fsrTuning.velocityFactor == base.velocityFactor);
+			CHECK(r2->fsrTuning.reactivenessScale == base.reactivenessScale);
+			CHECK(r2->fsrTuning.shadingChangeScale == base.shadingChangeScale);
+			CHECK(r2->fsrTuning.accumulationAddedPerFrame == base.accumulationAddedPerFrame);
+			CHECK(r2->fsrTuning.minDisocclusionAccumulation == base.minDisocclusionAccumulation);
+			CHECK(r2->fsrTemporal == true);
+			CHECK(r2->fsrJitter == true);
+		}
 	}
-	{  // 五枚逐键命中（探针值互不相同且都与默认不同）+ 与同块 temporal/jitter 共存
+	{  // 五枚逐字段命中（探针值互不相同且都与默认不同）+ 与同块 temporal/jitter 共存
 		TempLua f("rt_fsr_tun_hit", R"lua(return { fsr = {
 			temporal = false, jitter = false,
-			velocity_factor = 0.25, reactiveness_scale = 2.0,
-			shading_change_scale = 3.0, accumulation_added_per_frame = 0.5,
-			min_disocclusion_accumulation = -0.75 } })lua");
-		auto r = loadRuntimeConfig(f.pathStr());
+			tunables = {
+				velocity_factor = 0.25, reactiveness_scale = 2.0,
+				shading_change_scale = 3.0, accumulation_added_per_frame = 0.5,
+				min_disocclusion_accumulation = -0.75,
+			} } })lua");
+		RuntimeKeyTrace trace;
+		auto r = loadRuntimeConfig(f.pathStr(), &trace);
 		REQUIRE(r.has_value());
 		CHECK(r->fsrTuning.velocityFactor == 0.25f);
 		CHECK(r->fsrTuning.reactivenessScale == 2.0f);
@@ -2088,10 +2108,16 @@ TEST_CASE("runtime_config：fsr 块五枚运行期旋钮（阶段 5）——缺�
 		CHECK(r->fsrTuning.minDisocclusionAccumulation == -0.75f);
 		CHECK(r->fsrTemporal == false);
 		CHECK(r->fsrJitter == false);
+		// 键轨迹/未知键 lint 走嵌套表结构：present 采集会下钻到 fsr.tunables 子键
+		CHECK(std::ranges::find(trace.present, "fsr.tunables") != trace.present.end());
+		CHECK(std::ranges::find(trace.present, "fsr.tunables.velocity_factor")
+			!= trace.present.end());
+		CHECK(std::ranges::find(trace.present, "fsr.velocity_factor")
+			== trace.present.end());
 	}
-	{  // 只写一枚 = 其余保持默认（块内逐键可选，不是整块覆盖）
+	{  // 只写一枚 = 其余保持默认（表内逐字段可选，不是整表覆盖）
 		TempLua f("rt_fsr_tun_half",
-			"return { fsr = { velocity_factor = 0.5 } }\n");
+			"return { fsr = { tunables = { velocity_factor = 0.5 } } }\n");
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
 		CHECK(r->fsrTuning.velocityFactor == 0.5f);
@@ -2101,9 +2127,9 @@ TEST_CASE("runtime_config：fsr 块五枚运行期旋钮（阶段 5）——缺�
 		CHECK(r->fsrTuning.minDisocclusionAccumulation == base.minDisocclusionAccumulation);
 	}
 	{  // 合法边界（消融档）不误拒：0 / 1 / -1 都是合法档
-		TempLua f("rt_fsr_tun_edges", R"lua(return { fsr = {
+		TempLua f("rt_fsr_tun_edges", R"lua(return { fsr = { tunables = {
 			velocity_factor = 0, reactiveness_scale = 0, shading_change_scale = 0,
-			accumulation_added_per_frame = 1, min_disocclusion_accumulation = -1 } })lua");
+			accumulation_added_per_frame = 1, min_disocclusion_accumulation = -1 } } })lua");
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
 		CHECK(r->fsrTuning.velocityFactor == 0.0f);
@@ -2112,57 +2138,77 @@ TEST_CASE("runtime_config：fsr 块五枚运行期旋钮（阶段 5）——缺�
 		CHECK(r->fsrTuning.accumulationAddedPerFrame == 1.0f);
 		CHECK(r->fsrTuning.minDisocclusionAccumulation == -1.0f);
 		TempLua g("rt_fsr_tun_upper",
-			"return { fsr = { velocity_factor = 1, min_disocclusion_accumulation = 1 } }\n");
+			"return { fsr = { tunables = { velocity_factor = 1, min_disocclusion_accumulation = 1 } } }\n");
 		auto r2 = loadRuntimeConfig(g.pathStr());
 		REQUIRE(r2.has_value());
 		CHECK(r2->fsrTuning.velocityFactor == 1.0f);
 		CHECK(r2->fsrTuning.minDisocclusionAccumulation == 1.0f);
 	}
-	{  // 未知键 = 启动 fail-fast 点名（不是静默忽略）
+	{  // 表内未知字段 = 启动 fail-fast 点名（不是静默忽略）
 		TempLua f("rt_fsr_tun_unknown",
-			"return { fsr = { velocity_factro = 0.5 } }\n");
+			"return { fsr = { tunables = { velocity_factro = 0.5 } } }\n");
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE_FALSE(r.has_value());
-		CHECK(r.error().message.find("fsr.velocity_factro") != std::string::npos);
+		CHECK(r.error().message.find("fsr.tunables.velocity_factro") != std::string::npos);
 		CHECK(r.error().message.find("not a known key") != std::string::npos);
 	}
-	{  // 坏类型 / 非表 / 非有限 / 越域 → 启动 fail-fast 并点名键
+	{  // 平铺旧键 = 拒绝（避免双真相源）：点名 fsr.<旧键> 并指出搬到 tunables 表
+		for (const char* flat : {"velocity_factor", "reactiveness_scale",
+				"shading_change_scale", "accumulation_added_per_frame",
+				"min_disocclusion_accumulation"}) {
+			const std::string src = std::string{"return { fsr = { "} + flat + " = 0.5 } }\n";
+			TempLua f("rt_fsr_tun_flat", src);
+			RuntimeKeyTrace trace;
+			auto r = loadRuntimeConfig(f.pathStr(), &trace);
+			REQUIRE_FALSE(r.has_value());
+			CHECK(r.error().message.find(std::string{"fsr."} + flat) != std::string::npos);
+			CHECK(r.error().message.find("fsr.tunables") != std::string::npos);
+			// lint 采集侧也认它在 fsr 块里出现（未知键 warn / fail-fast 两侧都不放行）
+			CHECK(std::ranges::find(trace.present, std::string{"fsr."} + flat)
+				!= trace.present.end());
+		}
+	}
+	{  // 坏类型 / 非表 / 非有限 / 越域 → 启动 fail-fast 并点名 fsr.tunables.<key>
 		TempLua a("rt_fsr_tun_badtype",
-			"return { fsr = { velocity_factor = \"0.5\" } }\n");
+			"return { fsr = { tunables = { velocity_factor = \"0.5\" } } }\n");
 		auto ra = loadRuntimeConfig(a.pathStr());
 		REQUIRE_FALSE(ra.has_value());
-		CHECK(ra.error().message.find("fsr.velocity_factor") != std::string::npos);
+		CHECK(ra.error().message.find("fsr.tunables.velocity_factor") != std::string::npos);
 		CHECK(ra.error().message.find("number") != std::string::npos);
 		TempLua b("rt_fsr_tun_nontable", "return { fsr = 3 }\n");
 		auto rb = loadRuntimeConfig(b.pathStr());
 		REQUIRE_FALSE(rb.has_value());
 		CHECK(rb.error().message.find("fsr must be a table") != std::string::npos);
+		TempLua b2("rt_fsr_tun_tunablesnontable", "return { fsr = { tunables = 3 } }\n");
+		auto rb2 = loadRuntimeConfig(b2.pathStr());
+		REQUIRE_FALSE(rb2.has_value());
+		CHECK(rb2.error().message.find("fsr.tunables must be a table") != std::string::npos);
 		TempLua c("rt_fsr_tun_nan",
-			"return { fsr = { min_disocclusion_accumulation = 0/0 } }\n");
+			"return { fsr = { tunables = { min_disocclusion_accumulation = 0/0 } } }\n");
 		auto rc = loadRuntimeConfig(c.pathStr());
 		REQUIRE_FALSE(rc.has_value());
-		CHECK(rc.error().message.find("fsr.min_disocclusion_accumulation") != std::string::npos);
+		CHECK(rc.error().message.find("fsr.tunables.min_disocclusion_accumulation") != std::string::npos);
 		TempLua d("rt_fsr_tun_inf",
-			"return { fsr = { reactiveness_scale = 1e400 } }\n");
+			"return { fsr = { tunables = { reactiveness_scale = 1e400 } } }\n");
 		auto rd = loadRuntimeConfig(d.pathStr());
 		REQUIRE_FALSE(rd.has_value());
-		CHECK(rd.error().message.find("fsr.reactiveness_scale") != std::string::npos);
+		CHECK(rd.error().message.find("fsr.tunables.reactiveness_scale") != std::string::npos);
 		TempLua e("rt_fsr_tun_floatinf",
-			"return { fsr = { shading_change_scale = 1e39 } }\n");
+			"return { fsr = { tunables = { shading_change_scale = 1e39 } } }\n");
 		auto re = loadRuntimeConfig(e.pathStr());
 		REQUIRE_FALSE(re.has_value());
-		CHECK(re.error().message.find("fsr.shading_change_scale") != std::string::npos);
+		CHECK(re.error().message.find("fsr.tunables.shading_change_scale") != std::string::npos);
 		TempLua g("rt_fsr_tun_range",
-			"return { fsr = { velocity_factor = 1.5 } }\n");
+			"return { fsr = { tunables = { velocity_factor = 1.5 } } }\n");
 		auto rg = loadRuntimeConfig(g.pathStr());
 		REQUIRE_FALSE(rg.has_value());
-		CHECK(rg.error().message.find("fsr.velocity_factor") != std::string::npos);
+		CHECK(rg.error().message.find("fsr.tunables.velocity_factor") != std::string::npos);
 		TempLua h("rt_fsr_tun_range2",
-			"return { fsr = { min_disocclusion_accumulation = -1.5, "
-			"accumulation_added_per_frame = -0.1, reactiveness_scale = -2 } }\n");
+			"return { fsr = { tunables = { min_disocclusion_accumulation = -1.5, "
+			"accumulation_added_per_frame = -0.1, reactiveness_scale = -2 } } }\n");
 		auto rh = loadRuntimeConfig(h.pathStr());
 		REQUIRE_FALSE(rh.has_value());
-		CHECK(rh.error().message.find("fsr.") != std::string::npos);
+		CHECK(rh.error().message.find("fsr.tunables.") != std::string::npos);
 	}
 }
 

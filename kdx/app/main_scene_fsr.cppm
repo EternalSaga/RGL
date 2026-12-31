@@ -34,7 +34,7 @@ namespace Knodax {
  * 为什么走 `shared_ptr` 载体（同 `RtgiDenoiseLive` 先例）：这五枚是每帧写进 CB/各 pass push
  * 的调参（不改图形态），runtime.lua 热重载回调只拿得到 registry ⟹ 载体必须住 ctx；同一个
  * shared_ptr 递给 `UpscaleOwnRuntime`（每帧 build 前同步进常量块）与 `/state`（fsr.tunables
- * 申报值 = 生效值）。缺键/缺块时 `fsrTuning` 已是 `FsrTuning{}`（vendor 基线），本条不填默认数。
+ * 申报值 = 生效值）。缺 `fsr.tunables` 表/缺字段时 `fsrTuning` 已是 `FsrTuning{}`（vendor 基线），本条不填默认数。
  * @param registry   场景 registry（ctx 活值载体落点）
  * @param fsrTuning  启动期配置快照（`RuntimeConfig::fsrTuning` 原样透传）
  * @return 活值载体 shared_ptr（同一实例交给 `registerFsrBody`）

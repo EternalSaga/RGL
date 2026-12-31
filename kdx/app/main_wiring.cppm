@@ -135,7 +135,7 @@ void applyRtgiDenoiseLive(entt::registry& registry, const RtgiDenoiseTuning& rtg
 			"（帽子递推 = min(len+1, cap)，不重置历史、不触发换代）");
 }
 
-/** 阶段 5：fsr 块五枚运行期旋钮写成活值（同一条帧边界写；UpscaleOwnRuntime 下一帧 build 前现取）。 */
+/** 阶段 5：fsr.tunables 表五枚运行期旋钮写成活值（同一条帧边界写；UpscaleOwnRuntime 下一帧 build 前现取）。 */
 void applyFsrTunablesLive(entt::registry& registry, const FsrTuning& fsrTuning, KDXLogger* logger) {
 	auto* fsrLive = registry.ctx().find<std::shared_ptr<FsrTunablesLive>>();
 	if (!fsrLive || !*fsrLive) {
@@ -147,7 +147,7 @@ void applyFsrTunablesLive(entt::registry& registry, const FsrTuning& fsrTuning, 
 	(*fsrLive)->value = fsrTuning;
 	const FsrTuning& ft = (*fsrLive)->value;
 	if (logger)
-		logger->info("hot_reload: runtime.lua 已套用 fsr 五枚 **生效值** "
+		logger->info("hot_reload: runtime.lua 已套用 fsr.tunables 五枚 **生效值** "
 			"velocity_factor={} reactiveness_scale={} shading_change_scale={}"
 			" accumulation_added_per_frame={} min_disocclusion_accumulation={}",
 			ft.velocityFactor, ft.reactivenessScale, ft.shadingChangeScale,

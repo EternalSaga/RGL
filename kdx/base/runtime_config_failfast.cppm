@@ -703,30 +703,84 @@ namespace Knodax {
 }
 
 /**
- * `fsr` 块五枚运行期旋钮（阶段 5 第一步）：`velocity_factor` / `reactiveness_scale` /
- * `shading_change_scale` / `accumulation_added_per_frame` / `min_disocclusion_accumulation`。
+ * 一张固定字段表的键名校验（`readFsrTuningBlock` 的 `fsr` 块与 `fsr.tunables` 子表共用）：
+ * 非字符串键 / 不在 `allowed` 里的键 = 返回错误消息点名（调用方 fail-fast）；合法 = nullopt。
+ * 抽成函数 = 认知复杂度红线（`readFsrTuningBlock` 嵌两层循环时 19 > 15；两层表共用同一条
+ * 判据，不是把两份一模一样的内联循环抄来抄去）。
+ * @param table  待校验的表
+ * @param allowed 该层允许的键名（不含父名前缀）
+ * @param parent 错误消息里的父名（`fsr` / `fsr.tunables`）
+ * @param hint   拼在「允许：…」后面的补充说明（可空）
+ * @param path   配置文件路径（错误消息）
+ * @return nullopt = 全部已知；有值 = 首个错误消息
+ */
+[[nodiscard]] static std::optional<std::string> rejectUnknownTableKeys(const LuaTable& table,
+	std::span<const std::string_view> allowed, std::string_view parent, std::string_view hint,
+	std::string_view path) {
+	for (auto&& child : table.entries()) {
+		const std::optional<std::string> name = child.first.asString();
+		if (!name)
+			return fmt::format("runtime config ({}): {} keys must be strings (got {})",
+				path, parent, luaTypeName(child.first.get_type()));
+		if (std::ranges::find(allowed, std::string_view{*name}) == allowed.end()) {
+			std::string list;
+			for (const std::string_view k : allowed) {
+				if (!list.empty())
+					list += " / ";
+				list += k;
+			}
+			return fmt::format("runtime config ({}): {}.{} is not a known key（允许：{}）{}",
+				path, parent, *name, list, hint);
+		}
+	}
+	return std::nullopt;
+}
+
+/**
+ * `fsr` 块的 `tunables` 嵌套表（阶段 5 第一步；用户 2026-12-31 裁决改成表形态）：
+ * `velocity_factor` / `reactiveness_scale` / `shading_change_scale` /
+ * `accumulation_added_per_frame` / `min_disocclusion_accumulation` 五枚旋钮。
  *
- * 契约 = 本分区：缺块/缺键 = 成员默认（`FsrTuning{}` = vendor 基线）；块/键类型错、未知键、
- * 非有限值（含 double 有限但收窄 float 溢出）、越 vendor configure 合法域 = 返回错误消息由
- * `loadRuntimeConfig` fail-fast 点名。复核：
+ * ## 为什么是嵌套表而不是五个平铺键
+ *
+ * 用户裁决：不想手工配置这些常量，最终要自动跑出来且参数远多于这 5 个；Lua 表能
+ * 序列化/反序列化 —— `fsr.tunables = { ... }` 的形态直接对应训练输出可 dump 的
+ * `return { ... }`，将来加旋钮不必再造平铺键名。**不再接受平铺的 `fsr.<旋钮>`**
+ * （双真相源是本项目反复登记的反模式）：平铺键落在 `fsr` 块的未知键检查里，启动
+ * fail-fast 点名，同时未知键 lint 也会喊。
+ *
+ * ## 契约 = 本分区
+ *
+ * 缺 `fsr` 块 / 缺 `tunables` 表 / 空表 / 缺字段 = 成员默认（`FsrTuning{}` = vendor
+ * 基线）；块/表类型错、表内未知字段、非字符串键、坏类型、非有限值（含 double 有限但
+ * 收窄 float 溢出）、越 vendor configure 合法域 = 返回错误消息由 `loadRuntimeConfig`
+ * fail-fast 点名（旋钮一律点名 `fsr.tunables.<key>`）。复核：
  *  · 键名/默认值/合法域 → `FsrTuning` 声明处（单一真相源；本函数不写 fallback 数）；
  *  · 值域按 vendor `ffxFsr3UpscalerSetConstant` 的钳制范围收紧成**拒绝**（不静默钳——
  *    钳制 = 静默换档，申报值/生效值与请求档分家）；
  *  · 旧 `temporal` / `jitter` 仍由 `runtime_config_impl.cppm::readFsrBlock` 读（宽容侧），
- *    但它们是本块合法键，故在本函数的 allowed 表里一并放行。
+ *    但它们是本块合法键，故在本函数的 allowed 表里一并放行；`tunables` 是唯一新增的
+ *    合法子表名。
+ *
+ * ## 键 ↔ 字段名映射不变
+ *
+ * 表内仍 snake_case（`velocity_factor` 等），`/state` / C++ 仍是 camelCase
+ * （`velocityFactor` 等）；映射在两处字段声明注释里。表结构可直接序列化/反序列化。
+ *
  * @param root runtime.lua 顶层表
  * @param cfg  写入目标（只写 `cfg.fsrTuning`）
  * @param path 仅用于错误消息
- * @param trace 键轨迹（五枚无条件记 = 覆盖率护栏输入）
+ * @param trace 键轨迹（表名一条 + 五枚子键无条件记 = 覆盖率护栏输入）
  * @return nullopt = 合法；有值 = 首个错误消息
  */
 [[nodiscard]] static std::optional<std::string> readFsrTuningBlock(const LuaTable& root,
 	RuntimeConfig& cfg, std::string_view path, RuntimeKeyTrace& trace) {
-	trace.read.emplace_back("fsr.velocity_factor");
-	trace.read.emplace_back("fsr.reactiveness_scale");
-	trace.read.emplace_back("fsr.shading_change_scale");
-	trace.read.emplace_back("fsr.accumulation_added_per_frame");
-	trace.read.emplace_back("fsr.min_disocclusion_accumulation");
+	trace.read.emplace_back("fsr.tunables");
+	trace.read.emplace_back("fsr.tunables.velocity_factor");
+	trace.read.emplace_back("fsr.tunables.reactiveness_scale");
+	trace.read.emplace_back("fsr.tunables.shading_change_scale");
+	trace.read.emplace_back("fsr.tunables.accumulation_added_per_frame");
+	trace.read.emplace_back("fsr.tunables.min_disocclusion_accumulation");
 	const LuaValue raw = root["fsr"];
 	const LuaType type = raw.get_type();
 	if (type == LuaType::Nil)
@@ -735,21 +789,25 @@ namespace Knodax {
 		return fmt::format("runtime config ({}): fsr must be a table, got {}",
 			path, luaTypeName(type));
 	const LuaTable block = asTable(raw);
-	static constexpr std::array<std::string_view, 7> kAllowed{
-		"temporal", "jitter", "velocity_factor", "reactiveness_scale",
-		"shading_change_scale", "accumulation_added_per_frame",
-		"min_disocclusion_accumulation"};
-	for (auto&& child : block.entries()) {
-		const std::optional<std::string> name = child.first.asString();
-		if (!name)
-			return fmt::format("runtime config ({}): fsr keys must be strings (got {})",
-				path, luaTypeName(child.first.get_type()));
-		if (std::ranges::find(kAllowed, std::string_view{*name}) == kAllowed.end())
-			return fmt::format(
-				"runtime config ({}): fsr.{} is not a known key（允许：temporal / jitter / "
-				"velocity_factor / reactiveness_scale / shading_change_scale / "
-				"accumulation_added_per_frame / min_disocclusion_accumulation）", path, *name);
-	}
+	static constexpr std::array<std::string_view, 3> kAllowed{"temporal", "jitter",
+		"tunables"};
+	if (auto err = rejectUnknownTableKeys(block, kAllowed, "fsr",
+			"；五枚运行期旋钮住在 fsr.tunables 表内，平铺旧键不再接受", path))
+		return err;
+	const LuaValue rawTunables = block["tunables"];
+	const LuaType tunablesType = rawTunables.get_type();
+	if (tunablesType == LuaType::Nil)
+		return std::nullopt;  // 缺 tunables 表 = 全默认
+	if (tunablesType != LuaType::Table)
+		return fmt::format("runtime config ({}): fsr.tunables must be a table, got {}",
+			path, luaTypeName(tunablesType));
+	const LuaTable tunables = asTable(rawTunables);
+	static constexpr std::array<std::string_view, 5> kTunablesAllowed{
+		"velocity_factor", "reactiveness_scale", "shading_change_scale",
+		"accumulation_added_per_frame", "min_disocclusion_accumulation"};
+	if (auto err = rejectUnknownTableKeys(tunables, kTunablesAllowed, "fsr.tunables", "",
+			path))
+		return err;
 	double velocity = cfg.fsrTuning.velocityFactor;
 	double reactiveness = cfg.fsrTuning.reactivenessScale;
 	double shading = cfg.fsrTuning.shadingChangeScale;
@@ -757,24 +815,24 @@ namespace Knodax {
 	double minDis = cfg.fsrTuning.minDisocclusionAccumulation;
 	auto readOne = [&](const char* key, std::string_view dotted, std::string_view range,
 			double lower, double upper, double& dst) -> std::optional<std::string> {
-		if (auto err = readStrictDoubleKey(block, key, dotted, dst, path))
+		if (auto err = readStrictDoubleKey(tunables, key, dotted, dst, path))
 			return err;
 		return checkTuningRange(path, dotted, dst, lower, true, range, upper);
 	};
-	if (auto err = readOne("velocity_factor", "fsr.velocity_factor", "∈ [0, 1]", 0.0, 1.0,
-			velocity))
+	if (auto err = readOne("velocity_factor", "fsr.tunables.velocity_factor",
+			"∈ [0, 1]", 0.0, 1.0, velocity))
 		return err;
-	if (auto err = readOne("reactiveness_scale", "fsr.reactiveness_scale", "≥ 0", 0.0,
-			std::numeric_limits<double>::infinity(), reactiveness))
+	if (auto err = readOne("reactiveness_scale", "fsr.tunables.reactiveness_scale",
+			"≥ 0", 0.0, std::numeric_limits<double>::infinity(), reactiveness))
 		return err;
-	if (auto err = readOne("shading_change_scale", "fsr.shading_change_scale", "≥ 0", 0.0,
-			std::numeric_limits<double>::infinity(), shading))
+	if (auto err = readOne("shading_change_scale", "fsr.tunables.shading_change_scale",
+			"≥ 0", 0.0, std::numeric_limits<double>::infinity(), shading))
 		return err;
 	if (auto err = readOne("accumulation_added_per_frame",
-			"fsr.accumulation_added_per_frame", "∈ [0, 1]", 0.0, 1.0, accum))
+			"fsr.tunables.accumulation_added_per_frame", "∈ [0, 1]", 0.0, 1.0, accum))
 		return err;
 	if (auto err = readOne("min_disocclusion_accumulation",
-			"fsr.min_disocclusion_accumulation", "∈ [-1, 1]", -1.0, 1.0, minDis))
+			"fsr.tunables.min_disocclusion_accumulation", "∈ [-1, 1]", -1.0, 1.0, minDis))
 		return err;
 	cfg.fsrTuning.velocityFactor = static_cast<float>(velocity);
 	cfg.fsrTuning.reactivenessScale = static_cast<float>(reactiveness);

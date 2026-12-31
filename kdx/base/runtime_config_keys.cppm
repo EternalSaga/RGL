@@ -90,14 +90,18 @@ constexpr std::string_view kRuntimeKeys[]{
 	"tonemap.curve",
 	"fsr.temporal",
 	"fsr.jitter",
-	// 阶段 5 第一步：vendor 遗留 5 个 FSR configure key 的运行期旋钮（同住 `fsr` 块；
-	// 语义/默认值/合法域 → `FsrTuning` 声明处，解析 → `readFsrTuningBlock`）。
-	// 表形态块口径 = 表名一条 + `表.子键` 各一条；本块表名由既有 `fsr.*` 前缀覆盖。
-	"fsr.velocity_factor",
-	"fsr.reactiveness_scale",
-	"fsr.shading_change_scale",
-	"fsr.accumulation_added_per_frame",
-	"fsr.min_disocclusion_accumulation",
+	// 阶段 5 第一步：vendor 遗留 5 个 FSR configure key 的运行期旋钮，住 `fsr.tunables`
+	// **嵌套表**（用户 2026-12-31 裁决：表结构可直接序列化/反序列化，给训练输出 dump 的
+	// `return { ... }` 用；不再接受平铺的 `fsr.<旋钮>` 键）。语义/默认值/合法域 →
+	// `FsrTuning` 声明处，解析 → `readFsrTuningBlock`。
+	// 表形态块口径 = 表名一条 + `表.子键` 各一条（`rtgi.grid` / `rtgi.denoise` 同款），
+	// 否则 `fsr.tunables` 子键全在未知键 lint 射程外（`declaresNestedKeys` 只看前缀）。
+	"fsr.tunables",
+	"fsr.tunables.velocity_factor",
+	"fsr.tunables.reactiveness_scale",
+	"fsr.tunables.shading_change_scale",
+	"fsr.tunables.accumulation_added_per_frame",
+	"fsr.tunables.min_disocclusion_accumulation",
 	"ssr.enabled",
 	"ssr.max_distance_radii",
 	"ssr.thickness_px",

@@ -452,13 +452,13 @@ FSR 生效快照（rpcFsrJson 拼装，能力观测_plan 批 2）。FSR = 图外
 
 ### `stateFsrTunables`
 
-FSR 五枚运行期旋钮（舞台/字段名与 UpscaleTunables 对齐；配置键为 fsr 块下 snake_case：velocity_factor / reactiveness_scale / shading_change_scale / accumulation_added_per_frame / min_disocclusion_accumulation）。默认值唯一真相源 = FsrTuning 成员初始化（= vendor 基线 1/1/1/1/3/-1/3）
+FSR 五枚运行期旋钮（舞台/字段名与 UpscaleTunables 对齐；配置键为 fsr.tunables 表内 snake_case：velocity_factor / reactiveness_scale / shading_change_scale / accumulation_added_per_frame / min_disocclusion_accumulation（表结构可直接序列化/反序列化））。默认值唯一真相源 = FsrTuning 成员初始化（= vendor 基线 1/1/1/1/3/-1/3）
 
-- `velocityFactor`（number）——速度场权重（配置键 fsr.velocity_factor；vendor configure key FVELOCITYFACTOR，默认 1.0，合法域 [0,1]）
-- `reactivenessScale`（number）——反应性缩放（配置键 fsr.reactiveness_scale；vendor FREACTIVENESSSCALE，默认 1.0，合法域 ≥ 0）
-- `shadingChangeScale`（number）——明暗变化缩放（配置键 fsr.shading_change_scale；vendor FSHADINGCHANGESCALE，默认 1.0，合法域 ≥ 0）
-- `accumulationAddedPerFrame`（number）——每帧累积增量（配置键 fsr.accumulation_added_per_frame；vendor FACCUMULATIONADDEDPERFRAME，默认 1/3，合法域 [0,1]）
-- `minDisocclusionAccumulation`（number）——遮挡下限（配置键 fsr.min_disocclusion_accumulation；vendor FMINDISOCCLUSIONACCUMULATION，默认 -1/3，合法域 [-1,1]）
+- `velocityFactor`（number）——速度场权重（配置键 fsr.tunables.velocity_factor；vendor configure key FVELOCITYFACTOR，默认 1.0，合法域 [0,1]）
+- `reactivenessScale`（number）——反应性缩放（配置键 fsr.tunables.reactiveness_scale；vendor FREACTIVENESSSCALE，默认 1.0，合法域 ≥ 0）
+- `shadingChangeScale`（number）——明暗变化缩放（配置键 fsr.tunables.shading_change_scale；vendor FSHADINGCHANGESCALE，默认 1.0，合法域 ≥ 0）
+- `accumulationAddedPerFrame`（number）——每帧累积增量（配置键 fsr.tunables.accumulation_added_per_frame；vendor FACCUMULATIONADDEDPERFRAME，默认 1/3，合法域 [0,1]）
+- `minDisocclusionAccumulation`（number）——遮挡下限（配置键 fsr.tunables.min_disocclusion_accumulation；vendor FMINDISOCCLUSIONACCUMULATION，默认 -1/3，合法域 [-1,1]）
 
 
 ### `capabilityAttachment`
