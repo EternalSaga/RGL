@@ -70,6 +70,15 @@ std::string waterPlanPath() {
 #endif
 }
 
+/** 生产 upscale_own_plan.lua 的源树路径（aa=fsr 组合装配用例要同时装它）。 */
+std::string upscaleOwnPlanPath() {
+#ifdef KDX_MODULE_SRC_DIR
+	return std::string{KDX_MODULE_SRC_DIR} + "/data/plans/upscale_own_plan.lua";
+#else
+	return "kdx/data/plans/upscale_own_plan.lua";
+#endif
+}
+
 /** 临时 lua 配置（构造写盘、析构删除）。形态照 test_lua_graph_plan::TempLuaFile。 */
 class TempLua {
   public:
@@ -576,6 +585,8 @@ TEST_CASE("VFX 组合装配：aa=taa 时 vfx 在 TAA 之后且不碰 taa_hist；
 	auto provider = std::make_shared<LuaPlanProvider>();
 	std::string error;
 	REQUIRE_MESSAGE(provider->load("vfx", vfxPlanPath(), error), error);
+	// aa=fsr 子例：aa.fsr 生产 owner 是 Lua（阶段 3A），这里装真生产脚本（不手写假 plan）。
+	REQUIRE_MESSAGE(provider->load("aa.fsr", upscaleOwnPlanPath(), error), error);
 	const auto assemble = [&](const RuntimeConfig& runtime) {
 		const RgGraphAssemblyContext context{.baseDesc = deferredRenderGraphDesc(),
 			.catalog = builtinFeatureCatalog(), .capability = allCapabilities(),

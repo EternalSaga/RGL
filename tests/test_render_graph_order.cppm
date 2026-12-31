@@ -139,19 +139,24 @@ const OrderEnv& orderEnv(ChainEnv which) {
 	return which == ChainEnv::taa ? kTaa : which == ChainEnv::fsr ? kFsr : kDiag;
 }
 
-/** 测试用 plan provider：把 C++ `planWater` oracle 挂到 water（生产 owner 是 Lua，本文件测目录次序）。 */
-class WaterOracleProvider final : public RgPlanProvider {
+/**
+ * 测试用 plan provider：把 C++ oracle 挂到 water / aa.fsr（生产 owner 都是 Lua，
+ * 本文件测目录次序，不测脚本装载本身）。
+ */
+class OraclePlanProvider final : public RgPlanProvider {
 public:
 	RgFeaturePlanFn resolve(std::string_view featureId) const override {
 		if (featureId == "water")
 			return planWater;
+		if (featureId == "aa.fsr")
+			return planUpscaleOwn;
 		return {};
 	}
 };
 
 /** 进程内唯一实例（adopt 只借用，不持有）。 */
 const RgPlanProvider* waterOracle() {
-	static const WaterOracleProvider kProvider;
+	static const OraclePlanProvider kProvider;
 	return &kProvider;
 }
 

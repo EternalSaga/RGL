@@ -15,11 +15,15 @@ export void registerGraphPlanBindings(lua::embed::State& state) {
   state.Borrowable<AttachmentBuilder>("AttachmentBuilder");
   state.Borrowable<GraphPlan>("GraphPlan");
   state.Borrowable<PassBuilder>("PassBuilder");
+  state.Method<&AttachmentBuilder::extent>("AttachmentBuilder", "extent");
+  state.Method<&AttachmentBuilder::extent_base>("AttachmentBuilder", "extent_base");
   state.Method<&AttachmentBuilder::extent_scale>("AttachmentBuilder", "extent_scale");
   state.Method<&AttachmentBuilder::history>("AttachmentBuilder", "history");
+  state.Method<&AttachmentBuilder::mip_levels>("AttachmentBuilder", "mip_levels");
   state.Method<&AttachmentBuilder::reserved>("AttachmentBuilder", "reserved");
   state.Method<&AttachmentBuilder::resident>("AttachmentBuilder", "resident");
   state.Method<&AttachmentBuilder::storage_image>("AttachmentBuilder", "storage_image");
+  state.Method<&AttachmentBuilder::storage_mip_chain>("AttachmentBuilder", "storage_mip_chain");
   state.Method<&GraphPlan::active_feature>("GraphPlan", "active_feature");
   state.Method<&GraphPlan::append>("GraphPlan", "append");
   state.Method<&GraphPlan::append_input>("GraphPlan", "append_input");

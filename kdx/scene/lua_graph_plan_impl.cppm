@@ -133,6 +133,9 @@ std::string makeEnumPrelude() {
 	const auto store = [&](RgStoreOp e) { return "rg_store(" + v(e) + ")"; };
 	const auto refusal = [&](RgRefusalCode e) { return "rg_refusal(" + v(e) + ")"; };
 	const auto lookup = [&](PlanLookupError e) { return "rg_lookup(" + v(e) + ")"; };
+	const auto extentBase = [&](RgAttachmentExtentBase e) {
+		return "rg_extent_base(" + v(e) + ")";
+	};
 	std::string s;
 	s.reserve(2200);
 	s += "global rg = {\n";
@@ -141,6 +144,8 @@ std::string makeEnumPrelude() {
 		+ ", depthOffscreen=" + kind(RgAttachmentKind::depthOffscreen) + ", buffer="
 		+ kind(RgAttachmentKind::buffer) + ", accelerationStructure="
 		+ kind(RgAttachmentKind::accelerationStructure) + " },\n";
+	s += "  extentBase = { render=" + extentBase(RgAttachmentExtentBase::render)
+		+ ", swapchain=" + extentBase(RgAttachmentExtentBase::swapchain) + " },\n";
 	s += "  pass = { drawMesh=" + pass(RgPassKind::drawMesh) + ", blit="
 		+ pass(RgPassKind::blit) + ", drawLight=" + pass(RgPassKind::drawLight) + ", compute="
 		+ pass(RgPassKind::compute) + ", graphics=" + pass(RgPassKind::graphics) + " },\n";
@@ -210,6 +215,7 @@ void registerPlanFfi(lua::embed::State& state, PlanHostContext& context) {
 	state.Scalar<RgLoadOp>("RgLoadOp");
 	state.Scalar<RgStoreOp>("RgStoreOp");
 	state.Scalar<RgRefusalCode>("RgRefusalCode");
+	state.Scalar<RgAttachmentExtentBase>("RgAttachmentExtentBase");
 	state.Scalar<PlanLookupError>("PlanLookupError");
 
 	// Borrowable + Method 全部由 apigen 从 tools/lua_graph_plan_api.hpp 生成
@@ -224,6 +230,7 @@ void registerPlanFfi(lua::embed::State& state, PlanHostContext& context) {
 	state.Extern("rg_store", &wrapEnum<RgStoreOp>);
 	state.Extern("rg_refusal", &wrapEnum<RgRefusalCode>);
 	state.Extern("rg_lookup", &wrapEnum<PlanLookupError>);
+	state.Extern("rg_extent_base", &wrapEnum<RgAttachmentExtentBase>);
 
 	state.Extern("graph_new", context, &ffiGraphNew);
 

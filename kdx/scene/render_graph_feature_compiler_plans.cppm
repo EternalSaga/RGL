@@ -418,8 +418,9 @@ RgFeaturePlanFn computeChainPlanFunction(std::string_view featureId) {
 		return planShadowIzb;  // 下一批收口第 2 刀：create compute + mask graphics
 	if (featureId == "hi_z")
 		return planHiZ;  // 批 1C：主深度 → 多 mip (min,max) 金字塔 compute pass
-	if (featureId == "aa.fsr")
-		return planUpscaleOwn;  // 阶段 3 自家 8 pass 图内骨架（vendor planUpscale 保留对照）
+	// `aa.fsr` 前向 plan 生产 owner = Lua（阶段 3A：`kdx/data/plans/upscale_own_plan.lua`，
+	// 由 `main:graph` 的 LuaPlanProvider 装载）。C++ `planUpscaleOwn` 只留测试 oracle，
+	// 不在生产静态表里（一个特性只能有一个 plan owner）。
 	if (featureId == "gi.ssgi")
 		return planSsgi;  // docs/ssgi_gtao_plan.md 阶段 3：GI 单生产者槽的屏幕空间 SSGI
 	if (featureId == "di.raster")

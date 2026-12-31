@@ -174,18 +174,21 @@ std::string planScriptPath(std::string_view file) {
 }
 
 /**
- * 按 runtime 的 water / vfx 门装载 Lua plan provider（各自 `data/plans/<feature>_plan.lua`）。
+ * 按 runtime 的门装载 Lua plan provider（各自 `data/plans/<feature>_plan.lua`）：
+ * water / vfx（`water.enabled` / `vfx.enabled`）+ 自家上采样前向（`aa == fsr` → `aa.fsr`，
+ * 阶段 3A 起生产 owner = `upscale_own_plan.lua`）。
  *
  * 一个 provider 持多台 host（一个 feature 一台，D 批已支持）；全部门关 = 返回空
  * （不读脚本）。任一门开而装载失败 = 返回空 + error 点名 feature 与路径（调用方拒启动）。
- * @param runtime 运行配置（只读 water.enabled / vfx.enabled）
+ * @param runtime 运行配置（只读 water.enabled / vfx.enabled / aa）
  * @param error 失败消息（多枚失败时逐条累积）
  * @return provider（全部门关或任一失败时为空）
  */
 std::shared_ptr<const RgPlanProvider> loadPlanProvider(const RuntimeConfig& runtime,
 	std::string& error) {
 	error.clear();
-	if (!runtime.water.enabled && !runtime.vfx.enabled)
+	const bool upscaleOwn = runtime.aa == AaMode::fsr;
+	if (!runtime.water.enabled && !runtime.vfx.enabled && !upscaleOwn)
 		return {};
 	auto provider = std::make_shared<LuaPlanProvider>();
 	const auto loadOne = [&](std::string_view feature, std::string_view file) {
@@ -198,6 +201,8 @@ std::shared_ptr<const RgPlanProvider> loadPlanProvider(const RuntimeConfig& runt
 		return false;
 	};
 	bool ok = true;
+	if (upscaleOwn)
+		ok = loadOne("aa.fsr", "upscale_own_plan.lua") && ok;
 	if (runtime.water.enabled)
 		ok = loadOne("water", "water_plan.lua") && ok;
 	if (runtime.vfx.enabled)
@@ -213,9 +218,10 @@ std::shared_ptr<const RgPlanProvider> loadPlanProvider(const RuntimeConfig& runt
 std::shared_ptr<const RgPlanProvider> loadPlanProviderOrThrow(const RuntimeConfig& runtime) {
 	std::string error;
 	auto provider = loadPlanProvider(runtime, error);
-	if ((runtime.water.enabled || runtime.vfx.enabled) && !provider)
+	const bool upscaleOwn = runtime.aa == AaMode::fsr;
+	if ((runtime.water.enabled || runtime.vfx.enabled || upscaleOwn) && !provider)
 		throw std::runtime_error(
-			"water/vfx 特性门已开，但 Lua plan 装载失败：" + error);
+			"water/vfx/aa.fsr 特性门已开，但 Lua plan 装载失败：" + error);
 	return provider;
 }
 

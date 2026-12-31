@@ -21,6 +21,13 @@ import upscale_tables;                 // 23 资源表 / 8 pass 绑定表 / 15 �
 // 「阶段 1 黑盒接线的逐字不变」与「阶段 3 8 pass 骨架」混在同一个 diff 里（阶段 1 行为
 // 必须逐字不变、不被本刀触碰）。独立分区让下一小步（节点体/执行）只改这一处。
 //
+// ## 生产 owner（阶段 3A）
+//
+// `aa.fsr` 前向形状的生产 owner 已迁到 Lua（`kdx/data/plans/upscale_own_plan.lua`，对象
+// builder + 生成 `rg.*` 常量，由 `LuaPlanProvider` 装载）；本 C++ 实现只保留为测试 oracle
+// （`test_upscale_own_graph` / `tests/test_upscale_plan_lua.cppm` 对拍），不再进生产静态表。
+// 两边形状逐字段等价，任一侧改动 = 对拍红。
+//
 // ## 形状
 //
 //  · 幂等：图里已有 `upscale_prepare_inputs` pass = 空 ops；

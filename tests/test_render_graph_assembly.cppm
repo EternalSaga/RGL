@@ -36,12 +36,17 @@ RgCapability allCapabilities() {
 	return capability;
 }
 
-/** 测试用 plan provider：把 C++ `planWater` oracle 挂到 water（生产 owner 是 Lua provider）。 */
-class WaterOracleProvider final : public RgPlanProvider {
+/**
+ * 测试用 plan provider：把 C++ oracle 挂到 water / aa.fsr（两者生产 owner 都是 Lua
+ * provider；本文件测装配/次序，不测脚本装载本身）。
+ */
+class OraclePlanProvider final : public RgPlanProvider {
 public:
 	RgFeaturePlanFn resolve(std::string_view featureId) const override {
 		if (featureId == "water")
 			return planWater;
+		if (featureId == "aa.fsr")
+			return planUpscaleOwn;
 		return {};
 	}
 };
@@ -339,7 +344,8 @@ TEST_CASE("S5a assembly：aa=fsr 落自家 8 pass upscale 链 + ao_apply") {
 	RuntimeConfig runtime = baseRuntime();
 	runtime.aa = AaMode::fsr;
 	runtime.velocityField = true;  // aa.fsr 蕴含 velocity（测试里 deriveVelocityField 不跑）
-	const auto context = makeContext(runtime, ShadowConfig{});
+	auto provider = std::make_shared<OraclePlanProvider>();
+	const auto context = makeContext(runtime, ShadowConfig{}, false, std::move(provider));
 	auto assembled = assembleGraph(context, makeState(context), false, {});
 	REQUIRE(assembled.has_value());
 	const auto& a = *assembled;
@@ -383,7 +389,7 @@ TEST_CASE("P1-E1 assembly：水面接在 TAA/SSR 之后、tonemap 之前并读�
 	runtime.aa = AaMode::taa;
 	runtime.ssrEnabled = true;
 	runtime.water.enabled = true;
-	auto provider = std::make_shared<WaterOracleProvider>();
+	auto provider = std::make_shared<OraclePlanProvider>();
 	const auto context = makeContext(runtime, ShadowConfig{}, false, std::move(provider));
 	auto assembled = assembleGraph(context, makeState(context), false, {});
 	REQUIRE(assembled.has_value());
@@ -420,7 +426,7 @@ TEST_CASE("P1-E1 assembly：aa=fsr + 水面 = FSR 读 water_out（图外消费�
 	runtime.aa = AaMode::fsr;
 	runtime.velocityField = true;
 	runtime.water.enabled = true;
-	auto provider = std::make_shared<WaterOracleProvider>();
+	auto provider = std::make_shared<OraclePlanProvider>();
 	const auto context = makeContext(runtime, ShadowConfig{}, false, std::move(provider));
 	auto assembled = assembleGraph(context, makeState(context), false, {});
 	REQUIRE(assembled.has_value());
@@ -465,7 +471,7 @@ TEST_CASE("G1 assembly：水面上再叠 bloom，tonemap 读 bloom_out、FSR 也
 	runtime.velocityField = true;
 	runtime.water.enabled = true;
 	runtime.bloom.enabled = true;
-	auto provider = std::make_shared<WaterOracleProvider>();
+	auto provider = std::make_shared<OraclePlanProvider>();
 	const auto context = makeContext(runtime, ShadowConfig{}, false, std::move(provider));
 	auto assembled = assembleGraph(context, makeState(context), false, {});
 	REQUIRE(assembled.has_value());

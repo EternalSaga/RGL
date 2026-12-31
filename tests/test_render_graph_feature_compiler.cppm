@@ -1967,10 +1967,23 @@ TEST_CASE("阶段 1：planUpscale 形状 golden（附件/正文/读写边/redire
 	}
 }
 
+/** 测试用 plan provider：把 C++ oracle `planUpscaleOwn` 挂到 aa.fsr（阶段 3A 起生产 owner 是 Lua）。 */
+class UpscaleOraclePlanProvider final : public RgPlanProvider {
+public:
+	RgFeaturePlanFn resolve(std::string_view featureId) const override {
+		if (featureId == "aa.fsr")
+			return planUpscaleOwn;
+		return {};
+	}
+};
+
 TEST_CASE("阶段 3：aa.fsr 默认走自家 8 pass（无环境开关）；aa=off/taa 不含 upscale") {
-	// 静态 plan 表固定指向 planUpscaleOwn（不再有环境开关分支；vendor planUpscale 只作对照）。
+	// 静态 plan 表固定指向 planUpscaleOwn（不再有 KDX_FSR_OWN 分支；vendor planUpscale 只作对照）。
+	// 阶段 3A：生产静态表已移除 aa.fsr；此处用测试 provider 挂 planUpscaleOwn oracle。
+	UpscaleOraclePlanProvider provider;
+	CHECK_FALSE(featurePlanFunction("aa.fsr"));  // 静态表不再可达（一个特性只能一个 owner）
 	using PlanFnPtr = RgFeaturePlan (*)(const RgGraphDesc&, const RgPlanInput&);
-	const RgFeaturePlanFn fsrPlanFn = featurePlanFunction("aa.fsr");
+	const RgFeaturePlanFn fsrPlanFn = featurePlanFunction("aa.fsr", &provider);
 	const auto* fsrTarget = fsrPlanFn.target<PlanFnPtr>();
 	REQUIRE(fsrTarget != nullptr);
 	CHECK(*fsrTarget == &planUpscaleOwn);
@@ -1982,7 +1995,7 @@ TEST_CASE("阶段 3：aa.fsr 默认走自家 8 pass（无环境开关）；aa=of
 	runtime.aa = AaMode::fsr;
 	const auto fixture = makeFixture(runtime, ShadowConfig{});
 	const auto result = compileFeatures(baseGraph(), fixture.catalog, fixture.state,
-		fixture.capability);
+		fixture.capability, {}, {}, &provider);
 	REQUIRE_FALSE(result.refusal.refused());
 	CHECK(std::ranges::find(result.applied, std::string{"aa.fsr"}) != result.applied.end());
 	// 8 条自家 pass 全在图里，vendor 单节点 `upscale` 不在（默认不再走 vendor）。
@@ -2033,7 +2046,7 @@ TEST_CASE("阶段 3：aa.fsr 默认走自家 8 pass（无环境开关）；aa=of
 /** 合成假上采样实现 id：同角色/同 provides，但实现描述与能力位不同（换实现结构测试）。 */
 constexpr std::string_view kFakeUpscaleId = "test.upscale_owned";
 
-/** 测试用 plan provider：只把假 upscale id 接到 C++ `planUpscaleOwn`（静态表只认内置 `aa.fsr`）。 */
+/** 测试用 plan provider：只把假 upscale id 接到 C++ `planUpscaleOwn`（内置 `aa.fsr` 由 Lua provider 接管）。 */
 class FakeUpscalePlanProvider final : public RgPlanProvider {
 public:
 	RgFeaturePlanFn resolve(std::string_view featureId) const override {
@@ -2095,7 +2108,9 @@ TEST_CASE("阶段 3：同一图拓扑换 upscale 实现描述（假实现 + prov
 	const RgGraphState state = builtinIntent(runtime, ShadowConfig{});
 	const RgCapability capability = allCapabilities();
 	const RgFeatureCatalog builtin = builtinFeatureCatalog();
-	const auto built = compileFeatures(baseGraph(), builtin, state, capability);
+	UpscaleOraclePlanProvider oracleProvider;
+	const auto built = compileFeatures(baseGraph(), builtin, state, capability, {}, {},
+		&oracleProvider);
 	REQUIRE_FALSE(built.refusal.refused());
 	REQUIRE(std::ranges::find(built.applied, std::string{"aa.fsr"}) != built.applied.end());
 

@@ -175,12 +175,13 @@ set(AUDIO_ASSET_SOURCES
 kdx_copy_files(AUDIO_ASSET_OUTPUTS audio/village_play ${AUDIO_ASSET_SOURCES})
 add_custom_target(copy_audio_assets ALL DEPENDS ${AUDIO_ASSET_OUTPUTS})
 
-# ─── kdx/data/plans/*.lua → build/data/plans/（生产 Lua plan：water W2b、vfx P2）─────────
+# ─── kdx/data/plans/*.lua → build/data/plans/（生产 Lua plan：water W2b、vfx P2、aa.fsr 3A）──
 # 同一条运行期资源惯例（CWD 相对 `data/`，引擎 CWD = build/kdx/）；门关不读，门开缺档 =
 # LuaPlanProvider 装载失败 = 启动期拒图（不回落 C++ plan）。
 set(LUA_PLAN_SOURCES
     "${PROJECT_SOURCE_DIR}/kdx/data/plans/water_plan.lua"
-    "${PROJECT_SOURCE_DIR}/kdx/data/plans/vfx_plan.lua")
+    "${PROJECT_SOURCE_DIR}/kdx/data/plans/vfx_plan.lua"
+    "${PROJECT_SOURCE_DIR}/kdx/data/plans/upscale_own_plan.lua")
 kdx_copy_files(LUA_PLAN_OUTPUTS data/plans ${LUA_PLAN_SOURCES})
 add_custom_target(copy_lua_plans ALL DEPENDS ${LUA_PLAN_OUTPUTS})
 

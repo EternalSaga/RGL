@@ -68,9 +68,14 @@ bool hasSampleRead(const RgPassDesc& pass, std::string_view attachment) {
 	return false;
 }
 
-/** 把某特性的 C++ plan 落到图上（测试夹具；plan 函数来自生产静态表）。 */
+/**
+ * 把某特性的 C++ plan 落到图上（测试夹具）。
+ * `aa.fsr` 的生产 owner 是 Lua（阶段 3A）；本文件测水面与链头次序，直接用 C++ oracle
+ * `planUpscaleOwn` 落图（与生产 Lua plan 形状等价，由 test_upscale_plan_lua 钉住）。
+ */
 void adoptCppPlan(RgGraphDesc& desc, const RgPlanInput& input, std::string_view feature) {
-	const RgFeaturePlanFn fn = featurePlanFunction(feature);
+	const RgFeaturePlanFn fn =
+		feature == "aa.fsr" ? RgFeaturePlanFn{planUpscaleOwn} : featurePlanFunction(feature);
 	REQUIRE_MESSAGE(static_cast<bool>(fn), "静态表里没有 plan：" << feature);
 	const RgRefusal applied = applyFeaturePlan(desc, fn(desc, input));
 	REQUIRE_MESSAGE(!applied.refused(), applied.message);

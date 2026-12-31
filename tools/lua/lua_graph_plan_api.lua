@@ -7,6 +7,17 @@
 ---@meta
 
 ---@class AttachmentBuilder
+--- 独立固定分辨率（仅 offscreen；{0,0} = 跟随）。
+---@param width number
+---@param height number
+---@return AttachmentBuilder
+function AttachmentBuilder:extent(width, height) end
+
+--- 跟随的基准 extent（render = 渲染网格；swapchain = 上屏 extent）。
+---@param base RgAttachmentExtentBase
+---@return AttachmentBuilder
+function AttachmentBuilder:extent_base(base) end
+
 --- 跟随窗口的缩放档（0 = 关闭；仅 offscreen）。
 ---@param scale number
 ---@return AttachmentBuilder
@@ -16,6 +27,11 @@ function AttachmentBuilder:extent_scale(scale) end
 ---@param on boolean
 ---@return AttachmentBuilder
 function AttachmentBuilder:history(on) end
+
+--- 图属 RT 的 mip 层数（≥1）。
+---@param levels number
+---@return AttachmentBuilder
+function AttachmentBuilder:mip_levels(levels) end
 
 --- 预规划占位附件（reserved）。
 ---@param on boolean
@@ -31,6 +47,12 @@ function AttachmentBuilder:resident(on) end
 ---@param on boolean
 ---@return AttachmentBuilder
 function AttachmentBuilder:storage_image(on) end
+
+--- 多 mip storage 附件规格：usage = STORAGE|SAMPLED（transfer_dst=true 再加 TRANSFER_DST），
+--- 描述符链 = 每 mip STORAGE_IMAGE(General) + 末项全 mip SAMPLED_IMAGE(SRO)；mip 数取 mip_levels。
+---@param transfer_dst boolean
+---@return AttachmentBuilder
+function AttachmentBuilder:storage_mip_chain(transfer_dst) end
 
 ---@class GraphPlan
 --- activeFeatures 里有没有该 id（v0 互斥门在 Lua 侧判；id 词表 = 特性目录）。

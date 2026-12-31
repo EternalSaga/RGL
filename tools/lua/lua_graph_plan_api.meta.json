@@ -6,6 +6,38 @@
    "ownership": "borrowed",
    "methods": [
     {
+     "name": "extent",
+     "lua": "extent",
+     "returns": "Borrowed<AttachmentBuilder>",
+     "params": [
+      {
+       "name": "width",
+       "type": "std::int64_t",
+       "lua": "number",
+       "string": null
+      },
+      {
+       "name": "height",
+       "type": "std::int64_t",
+       "lua": "number",
+       "string": null
+      }
+     ]
+    },
+    {
+     "name": "extent_base",
+     "lua": "extent_base",
+     "returns": "Borrowed<AttachmentBuilder>",
+     "params": [
+      {
+       "name": "base",
+       "type": "RgAttachmentExtentBase",
+       "lua": "RgAttachmentExtentBase",
+       "string": null
+      }
+     ]
+    },
+    {
      "name": "extent_scale",
      "lua": "extent_scale",
      "returns": "Borrowed<AttachmentBuilder>",
@@ -27,6 +59,19 @@
        "name": "on",
        "type": "bool",
        "lua": "boolean",
+       "string": null
+      }
+     ]
+    },
+    {
+     "name": "mip_levels",
+     "lua": "mip_levels",
+     "returns": "Borrowed<AttachmentBuilder>",
+     "params": [
+      {
+       "name": "levels",
+       "type": "std::int64_t",
+       "lua": "number",
        "string": null
       }
      ]
@@ -64,6 +109,19 @@
      "params": [
       {
        "name": "on",
+       "type": "bool",
+       "lua": "boolean",
+       "string": null
+      }
+     ]
+    },
+    {
+     "name": "storage_mip_chain",
+     "lua": "storage_mip_chain",
+     "returns": "Borrowed<AttachmentBuilder>",
+     "params": [
+      {
+       "name": "transfer_dst",
        "type": "bool",
        "lua": "boolean",
        "string": null

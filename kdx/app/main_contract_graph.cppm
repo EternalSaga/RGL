@@ -49,9 +49,10 @@ export CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeCo
 
 
 /**
- * 按 runtime 的 water / vfx 门装载 Lua plan provider（各自 `data/plans/<feature>_plan.lua`）。
+ * 按 runtime 的门装载 Lua plan provider（各自 `data/plans/<feature>_plan.lua`）：
+ * water / vfx（water.enabled / vfx.enabled）+ 自家上采样前向（aa == fsr → `aa.fsr`）。
  * 全部门关 = 返回空（不读脚本）；任一门开但脚本装载失败 = 返回空 + error，调用方拒启动。
- * @param runtime 运行配置（只读 water.enabled / vfx.enabled）
+ * @param runtime 运行配置（只读 water.enabled / vfx.enabled / aa）
  * @param error 失败消息（多枚失败逐条累积）
  * @return provider（全部门关或任一失败时为空）
  */

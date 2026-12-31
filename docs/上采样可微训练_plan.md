@@ -3,7 +3,9 @@
 > **状态：2026-12-31 立项；阶段 0 已完成；阶段 1 已完成（1A 静态参考 GT；1B 动态配对序列；
 > 1C `imgqa seq-metrics` 指标/覆盖；1D 阶段 1 收口：几何覆盖优先预设实测、完整样例数据集、
 > GT 口径/序列格式/指标收敛为 `docs/GT口径与序列格式_规范.md`）。**阶段 2 已完成**（参数注册表/
-> 全链梯度体检/固定梯度表；见下方「阶段 2 落地」）。阶段 3+ 未开工。**
+> 全链梯度体检/固定梯度表；见下方「阶段 2 落地」）。**阶段 3 契约已确认**（Lua 图计划 +
+> C++ 可微原语）；**3A 已完成**（`aa.fsr` 前向 plan 生产 owner 迁 Lua，形状对拍/oracle/smoke
+> 锚不变；见阶段 3A 落地）。3B 未开工。**
 > 目标一句话：让自家上采样（以及后续 frame generation）的参数**自动跑出来**——先造出可信的
 > 训练 GT 与动态序列，再把反向 pass 接进渲染图、参数/梯度缓冲与 TBPTT 接上，先打通「能训」
 > 的最小闭环，再做第一次自动调参。**第一步 = GT 基础设施，尽量复用现有捕获/参考/指标设施。**
@@ -245,6 +247,47 @@
   单独文件、train/valid 分开；输入/参考/辅助特征同目录版本对应。⟹ 1B 的 manifest 里每帧
   显式记录 jitter 相位、unjittered MV、特征文件与哈希，训练/验证按场景/序列隔离。
 
+### 3.10 训练图形态：Lua 图计划 + C++ 可微原语（用户 2026-12-31 确认）
+
+**裁决**：训练子系统的图拓扑用 Lua plan 写（对象 builder，同 `water_plan.lua` 形态），
+C++/Slang 侧提供**可微原语**；前向与反向天然拆成两段/两个 plan owner；把原来自家上采样
+C++ 前向 plan 的生产 owner 迁到 Lua，给前向图一个单一归属。设计借 autodiff 框架的通用
+分层（op 契约 = forward/backward 配对、taken grads、stop-grad/detach、确定性归约；优化器
+独立于图），但不造通用自动微分框架。
+
+- **Lua 管什么**：只产图值（附件事务/边/插入/清值/store/拒绝）与训练编排形状；前向段与
+  loss+reverse 段各一个 owner。不碰 Vulkan/资源生命周期/命令/barrier，不碰张量/数学，不跑
+  跨帧循环；plan 只在装载/重建图时执行一次，不逐帧执行。
+- **C++/Slang 管什么（可微原语）**：forward/adjoint compute body + Slang 实现（前向 8 pass
+  留用；反向逐 pass 手写邻接/STE/stop-grad/参数梯度写，局部连续数学优先复用 `bwd_diff` +
+  薄包装并逐 pass 记录选择）；参数/梯度缓冲布局与反射生成物；**原语契约表**（读写资源、
+  taken grads、stop-grad/STE、确定性归约槽位、loss 标量、history detach 边界）与**反向完备性
+  校验**（被消费的可微输出必须有 adjoint，可训练参数必须落到 `dParams`）——前向/反向数学不
+  抄两份，图级连接由 Lua/原语契约单源约束。
+- **前向单源（红线）**：交付 `aa.fsr` 前向 8 pass 的生产 plan owner 迁到 Lua（C++ `planUpscaleOwn`
+  只留测试 oracle，生产静态表移除同 id）；训练特性只追加 loss+reverse 段，**不复刻一份前向**；
+  交付图结构上不含反向节点；训练未声明零挂载/零帧钩子。
+- **前向/反向分离的边界**：先做**同一帧图内两段/两个 plan owner**，不拆成两次 graph 执行
+  （跨图屏障/资源生命周期账本无先例，且“屏障/布局全由图计划发”是红线）。TBPTT 跨帧循环、
+  GT 上传、优化器/日志仍住训练子系统 C++；Lua plan 可用图状态参数拼每次执行的形状，但不做帧
+  循环。history detach：K=1 在图边/plan 层不建 history adjoint 边，前向 ping-pong 照旧。
+- **需要补的基建**：`RgAttachmentKind::buffer` 图发 buffer barrier 扩展（复用/扩
+  `RgBufferBarrierPlan`）；buffer 清零动作进 clear/reset 表；确定性归约原语（块固定槽位部分
+  和→二段固定顺序，无浮点原子加）；Lua graph API 扩面（buffer 附件、训练/原语名、前向 plan
+  迁移所需的附件属性/usage + 预留 1×1 等）并跑 `just lua-graph-api` 提交生成物；交付加载前向
+  Lua plan 的 provider（加载失败拒启动**不回落 C++**，provider 生命周期 shared_ptr 随 seed
+  保活）。
+- **参数缓冲口径**：`UpscaleTrainableParams`（首期 6 项，scalar layout 反射单源）存 GPU 实际
+  消费值；`sharpness` 保持主机 `exp2` 单源（反向走链式法则，不把 exp2 搬进 shader 以免末位
+  漂移）；`enableSharpening` 仍是宿主硬门；其余常量继续 push，不一次搬 77 项。交付由
+  `fsr.tunables` 活值写同值初始化 → 前向逐位不变；训练由优化器写，训练中热重载不静默覆盖
+  参数（显式重置才写）；候选参数另落文件，绝不自动改 `runtime.lua`/交付默认。
+- **阶段 3 优化器**：先 host 一步（小 host-visible 缓冲/fence 读回，SGD/Adam 可替换策略）；
+  GPU 优化器 pass 推迟到张量/吞吐需要时。
+- **渲染图历史文档退场（工作完成后）**：阶段 3A 落地并验证后，`docs/Lua渲染图_提议.md`、
+  `docs/Lua渲染管线_水面试点.md`、`docs/渲染图重构_长程计划.md` 定稿删除；删前把仍承重的
+  规则迁到 skill `kdx-render-feature`/现行规范/代码注释，更新 `docs/技术概念.md` 索引与仓内
+  引用（不留悬空指针）。
 ---
 
 ## 4. 阶段拆分与验收
@@ -471,28 +514,97 @@
     独立前向证据：`just fsr-own-oracle-gpu` rc=0（3 设备 × 5 场景 A1/A0 全 PASS + 两跑确定性 +
     反向锚 17/17）。
 
-### 阶段 3：反向入图 + 参数梯度缓冲（K=1 先通）
+### 阶段 3：Lua 图计划 + C++ 可微原语 + 反向入图/参数梯度缓冲（K=1 先通）
 
-> 架构级契约（梯度附件/资源、反向节点角色、调度/屏障、训练模式与交付模式边界）实施前先给
-> 用户完整上下文确认；以下为候选设计。
+> 架构级契约已由用户 2026-12-31 确认（§3.10）：Lua 图计划 + C++ 可微原语；前向/反向分段，
+> 前向 plan 迁 Lua 给单一归属。分两刀，各自可验证/commit。
 
-1. **参数缓冲**：`UpscaleTrainableParams`（GPU 参数缓冲，按 pass/参数组布局单源）替换可训练
-   参数的编译期/CB 读取；默认值 = 基线逐位；shader/绑定/schema 生成物按现有反射单源流程走；
-   参数序列化：标量组 ↔ `fsr.tunables` Lua 表可读写（复用解析器/严格校验），张量另立二进制
-   sidecar（阶段 5 预留）。
-2. **反向图**：前向 8 pass 保留；新增反向 pass（每可微 pass 的 adjoint/参数梯度；adjoint 可
-   由 `bwd_diff` 生成或手写 Slang，按 §3.4 逐个 pass 记录选择）、loss pass
-   （读输出 + GT → `dL/dout` + 标量 loss）、梯度附件/邻接资源与 `dParams` 梯度缓冲；图特性/
-   能力位在训练模式才编译/调度，交付模式结构上不含反向节点；执行顺序 = forward → loss →
-   reverse（TBPTT 时按帧反序）；屏障/布局全由图计划发（RAII/图属资源规则不破）。梯度/参数归约
-   用**确定性顺序**（块部分和 → 二段归约，避免浮点原子加非确定）；空/零梯度初始化与清零动作
-   进 clear/reset 表。
-3. **K=1 闭环**：history detach；优化器最小实现（SGD/Adam，先 host 读回或 GPU 一步）；反向
-   梯度与有限差分/CPU 探针在 GPU 夹具上对拍；单帧过拟合/一个训练步 loss 下降；默认前向逐位
-   不变；`just gates`/oracle/smoke 回归保持绿。
+#### 3A：自家上采样前向 plan 迁 Lua（交付行为不变）
 
-**验收**：反向 pass 真在图上跑（不是图外夹具）；参数梯度正反锚；K=1 单步训练可复现（两跑
-同梯度/同 loss 在容差内）；交付默认零变化。
+1. **生产 owner 迁 Lua**：`planUpscaleOwn` 的 8 pass/23 附件/tonemap redirect 形状迁到 Lua plan
+   （同 `kdx/data/plans/water_plan.lua` 形态，对象 builder + 生成 `rg.*` 常量；文件名 3A 落地时定）；catalog 仍由
+   C++ 登记 `providesPasses`/`providesAttachments`；生产静态表移除 `aa.fsr → planUpscaleOwn`，
+   C++ plan 只留测试 oracle（一个特性只能有一个 owner）。幂等/互斥/锚点拒绝面在 Lua plan 保持
+   与 C++ oracle 同码。
+2. **Lua graph API 扩面**：核对 8 pass 用到的全部附件属性/usage/预留 1×1/reserved 描述在对象
+   builder 是否已可达；缺的按 `tools/lua_graph_plan_api.hpp` + 手写 builder 补，跑
+   `just lua-graph-api` 提交生成物；`just lua-graph-api-check` 绿，数据档无裸字符串。
+3. **provider 装载**：`LuaPlanProvider` 加 upscale plan loader（或通用按 feature 装载），挂到
+   `RgGraphAssemblyContext::planProvider` 且 shared_ptr 随 seed 保活；门开但脚本装载失败 =
+   拒启动，不回落 C++（同 water 规矩）。
+4. **验收**：Lua 与 C++ oracle 落图摘要/形状逐项相同（附件 23/pass 8/边/清值/store/顺序）；
+   `aa=fsr` 默认前向逐位不变（`just fsr-own-oracle-gpu`、smoke/截图锚、`just gates` 六步）；
+   交付图不含训练/反向节点。
+5. **文档退场**（本刀落地后）：按 §3.10 把 `docs/Lua渲染图_提议.md`、
+   `docs/Lua渲染管线_水面试点.md`、`docs/渲染图重构_长程计划.md` 定稿删除；删前迁仍承重规则到
+   skill `kdx-render-feature`/现行规范/代码注释，更新 `docs/技术概念.md` 索引与全部仓内引用，
+   跑 `just checks --strict` 确认无悬空引用。
+
+- **3A 落地（2026-12-31，前向 owner 迁 Lua；文档退场留给下一刀）**：
+  - **生产 owner**：新增 `kdx/data/plans/upscale_own_plan.lua`（对象 builder + 生成 `rg.*`
+    常量，顶层只定义函数 + return，零副作用），是 `aa.fsr` 前向的唯一生产 owner；8 pass /
+    23 附件 / tonemap redirect / ping-pong readWrite / load-store / 幂等与拒绝面与 C++ oracle
+    `planUpscaleOwn` 逐字段同形。`render_graph_feature_compiler_plans.cppm` 生产静态表移除
+    `aa.fsr → planUpscaleOwn`；`planUpscaleOwn` 只保留测试 oracle（不在生产表可达）。catalog
+    `aa.fsr` 的 provides 不变。
+  - **Lua API 扩面**：`tools/lua_graph_plan_api.hpp` 给 `AttachmentBuilder` 补
+    `extent(w,h)` / `extent_base(RgAttachmentExtentBase)` / `mip_levels(n)` /
+    `storage_mip_chain(transfer_dst)`（storage|sampled[+transferDst] + per-mip storage/全 mip
+    sampled 描述符链）；新增 `RgAttachmentExtentBase` Scalar 与 prelude `rg.extentBase`。
+    `just lua-graph-api` 重生成 bindings / stub / meta（词表无漂）；手写 `state.Method` 行 0。
+    附件 builder 方法体按职责拆到 `lua_graph_plan_builder:attachment` 实现分区
+    （`kdx/scene/lua_graph_plan_builder_attachment.cppm`，主接口保留类声明 ⟹ 公开面与 import
+    闭包不涨；触发 = 3A 补属性后主接口越过 500 代码行护栏）。
+  - **provider 接线**：`main_graph.cppm::loadPlanProvider` 在 `runtime.aa == fsr` 时以
+    `aa.fsr` 装载 `data/plans/upscale_own_plan.lua`（与 water/vfx 同 provider，多 host）；
+    `assembleGraph` 经 `RgGraphAssemblyContext::planProvider`（shared_ptr 随 seed 保活）。
+    门开但脚本装载失败 = 抛启动错误，不回落 C++。`cmake/KdxRuntimeAssets.cmake` 的
+    `LUA_PLAN_SOURCES` 加该文件（拷到 `build/kdx/data/plans/`）。
+  - **测试**：新增 `tests/test_upscale_plan_lua.cppm`（真生产脚本经真 `LuaPlanProvider` 与
+    C++ oracle 在真 deferred+velocity 图上 op 逐字段/摘要/diff/编译零警告等价；23 附件规格与
+    SPD 9 枚描述符链、8 pass 顺序与读写边、ping-pong readWrite、load/store、tonemap redirect；
+    幂等/互斥/缺 tonemap/色输入/depth/velocity 同码拒绝；静态表移除 + 坏 provider 不回落；
+    catalog provides 23/8 与真装配；交付图无训练/反向节点；反锚变异 3 例：改错 usage / 改错锚 /
+    删 rcas 节点必判不等）。既有测试夹具补 oracle / 真脚本（assembly、order、vfx、water），
+    `test_render_graph_feature_compiler.cppm` 的两条旧静态表断言改成测试 provider 挂
+    `planUpscaleOwn` oracle（保留既有 WIP 注释）。
+  - **读数 / 命令**：
+    - `just lua-graph-api-check` rc=0（逐字节一致 + 注解 + 数据档 lint 0 违规）。
+    - `just fsr-own-oracle-gpu` rc=0（3 设备 × 5 场景 A1/A0 全 PASS + 两跑确定性 + 反向锚
+      17/17）。
+    - `just smoke --aa fsr` PASS errors=0 warnings=3（画面纯黑 0.075%）；截图锚（1280×720）
+      `aa_fsr_spatial` md5 `5e6e3c4b30d3c0bcb3764b328184b3ad`、`aa_fsr_spatial_075`
+      `ac3dd5f9a9abfdd581dccded2b634c7f`、`aa_fsr_ssr` `0ee7deb4d807e1a531cad48977fc36d0`
+      与改前逐位相同（`aa_fsr_temporal` 时域档不保证跨进程逐位）。
+    - `just test` rc=0（2638 例 / 445477 断言，两轮一致）；`just gates` 六步中 build /
+      test / tools-check / rtgi-gate-on / velocity-check rc=0，仅 `checks --strict` 因工作区并发
+      WIP 的 `docs/还债总账.md:304` 悬空指针红（外部残留，不在本刀文件）。
+
+#### 3B：训练子系统 + 可微原语 + K=1 闭环
+
+1. **训练子系统与图特性双闸**：新增可插拔子系统 `training`（`supportedSubsystems` +
+   `main:subsystems` 分发 + dev-only `configs/subsystems.lua` 声明；未声明零注册/零缓冲/零帧
+   钩子）；能力位 + catalog 训练特性，Lua plan 仅训练模式追加 loss+reverse 段，复用 `aa.fsr`
+   同一份前向段；交付图 golden 守住无反向节点。
+2. **参数缓冲单源**：新增 Slang 契约 `UpscaleTrainableParams`（首期 6 项；scalar layout；生成
+   C++/shader 绑定/偏移；注册表 storage 迁参数缓冲）存 GPU 实际消费值；`sharpness` 主机 `exp2`
+   单源 + 链式法则；`enableSharpening` 宿主硬门；对应 pass 改读参数缓冲，其余常量仍 push；交付
+   同值初始化 → 前向逐位不变；写者互斥（交付 `fsr.tunables` 活值写；训练优化器写，训练中热重载
+   不静默覆盖）。
+3. **可微原语与反向图**：loss pass（读前向输出 + 训练期上传的 `gt-dynamic-seq-v1` GT 附件 →
+   `dL/dout` 邻接 + loss 标量/部分和）；每可微 pass 的手写图级 adjoint（资源邻接、STE/stop-grad、
+   参数梯度写；局部连续数学优先 `bwd_diff` + 薄包装，逐 pass 记录选择）；原语契约表 + 反向
+   完备性校验。图顺序 forward → loss → reverse。
+4. **资源/屏障/确定性**：参数/`dParams`/归约缓冲走 `RgAttachmentKind::buffer` + 注册表尺寸 +
+   图发 buffer barrier（扩 `RgBufferBarrierPlan`）；邻接/梯度图像走图属 offscreen image；buffer
+   清零 action 进 clear/reset 表；确定性归约 = 块固定槽位部分和 → 二段固定顺序（无浮点原子加）。
+5. **K=1 闭环**：history detach（图边/plan 层不建 history adjoint 边，断言梯度不回传）；host
+   优化器一步（小 host-visible 缓冲/fence 读回，SGD/Adam 可替换）；反向梯度与有限差分/CPU 探针
+   在 GPU 夹具对拍；候选参数另落文件，不改 `runtime.lua`/交付默认。
+
+**验收**：反向 pass 真在图上跑（不是图外夹具）；参数梯度正反锚 + 反向完备性校验；K=1 单步
+训练可复现（两跑同梯度/同 loss 在容差内）；单帧过拟合/一个训练步 loss 下降；交付默认前向逐位
+不变；`just gates`/`upscale-grad-check`/`fsr-own-oracle-gpu`/smoke 回归绿。
 
 ### 阶段 4：TBPTT + 序列训练循环 + 首次自动调参闭环
 

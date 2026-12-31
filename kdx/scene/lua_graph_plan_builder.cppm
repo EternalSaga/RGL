@@ -7,7 +7,7 @@
  *   - `graph_new()` → `Borrowed<GraphPlan>`；
  *   - `g:new_pass("water", rg.pass.compute)` → `Borrowed<PassBuilder>`；
  *   - `pass:state("water"):input(...):output(...)` → 链式类型化 setter；
- *   - `g:new_attachment(...)` → `Borrowed<AttachmentBuilder>`；
+ *   - `g:new_attachment(...)` → `Borrowed<AttachmentBuilder>`（方法体在实现分区 :attachment）；
  *   - `g:insert_before(pass, "tonemap")` 消费 pass；
  *   - 枚举走 `Scalar<Enum>` + prelude 常量（`rg.usage.sampleRead`），不再传裸字符串。
  *
@@ -23,6 +23,8 @@ import render_graph;                   // RgGraphDesc / desc / op 类型
 import render_graph_features;          // RgRefusalCode
 import render_graph_feature_compiler;  // RgFeaturePlan / RgPlanInput
 import lua.embed;                      // Borrowed / Result
+// 附件 builder 的方法体按职责住在实现分区 `:attachment`（拆的理由 → 该文件头注释；
+// 类声明仍在本接口，公开面与 import 闭包都不变）。
 
 namespace Knodax {
 
@@ -81,13 +83,28 @@ export class PassBuilder {
 	bool consumed = false;
 };
 
-/** 一条待 append 附件的类型化 builder。 */
+/**
+ * 一条待 append 附件的类型化 builder（方法体在实现分区 `:attachment`）。
+ * 字段声明 = `RgAttachmentDesc` 的可填面（名字/种类/格式由构造给）；setter 链式可调用。
+ */
 export class AttachmentBuilder {
   public:
 	/** storageImage=true（compute 输出必须置真；仅 offscreen）。 */
 	Borrowed<AttachmentBuilder> storage_image(bool on);
 	/** 跟随窗口的缩放档（0 = 关闭；仅 offscreen）。 */
 	Borrowed<AttachmentBuilder> extent_scale(double scale);
+	/** 独立固定分辨率（仅 offscreen；{0,0} = 跟随）。 */
+	Borrowed<AttachmentBuilder> extent(int64_t width, int64_t height);
+	/** 跟随的基准 extent（render = 渲染网格；swapchain = 上屏 extent）。 */
+	Borrowed<AttachmentBuilder> extent_base(RgAttachmentExtentBase base);
+	/** 图属 RT 的 mip 层数（≥1）。 */
+	Borrowed<AttachmentBuilder> mip_levels(int64_t levels);
+	/**
+	 * 多 mip storage 附件规格：usage = STORAGE|SAMPLED（transfer_dst=true 再加 TRANSFER_DST），
+	 * 描述符链 = 每 mip STORAGE_IMAGE(General) + 末项全 mip SAMPLED_IMAGE(SRO)。mip 数取
+	 * mip_levels（take 时成型 ⟹ setter 次序无关）。
+	 */
+	Borrowed<AttachmentBuilder> storage_mip_chain(bool transfer_dst);
 	/** 跨帧历史附件（TAA 类）。 */
 	Borrowed<AttachmentBuilder> history(bool on);
 	/** 预规划占位附件（reserved）。 */
@@ -113,6 +130,8 @@ export class AttachmentBuilder {
 
   private:
 	RgAttachmentDesc desc;
+	bool storageMipChain = false;  ///< storage_mip_chain 已开
+	bool transferDst = false;      ///< 描述符链/usage 是否含 TRANSFER_DST
 	bool consumed = false;
 };
 
@@ -368,48 +387,6 @@ inline Borrowed<PassBuilder> PassBuilder::viewport(int64_t x, int64_t y, int64_t
 				static_cast<uint32_t>(w), static_cast<uint32_t>(h)};
 	}
 	return Borrowed<PassBuilder>{this};
-}
-
-inline AttachmentBuilder::AttachmentBuilder(std::string name, RgAttachmentKind kind,
-	std::string_view format) {
-	desc.name = std::move(name);
-	desc.kind = kind;
-	desc.format = std::string{format};
-}
-
-inline RgAttachmentDesc AttachmentBuilder::take() {
-	consumed = true;
-	return std::move(desc);
-}
-
-inline Borrowed<AttachmentBuilder> AttachmentBuilder::storage_image(bool on) {
-	if (!consumed)
-		desc.storageImage = on;
-	return Borrowed<AttachmentBuilder>{this};
-}
-
-inline Borrowed<AttachmentBuilder> AttachmentBuilder::extent_scale(double scale) {
-	if (!consumed)
-		desc.extentScale = static_cast<float>(scale);
-	return Borrowed<AttachmentBuilder>{this};
-}
-
-inline Borrowed<AttachmentBuilder> AttachmentBuilder::history(bool on) {
-	if (!consumed)
-		desc.history = on;
-	return Borrowed<AttachmentBuilder>{this};
-}
-
-inline Borrowed<AttachmentBuilder> AttachmentBuilder::reserved(bool on) {
-	if (!consumed)
-		desc.reserved = on;
-	return Borrowed<AttachmentBuilder>{this};
-}
-
-inline Borrowed<AttachmentBuilder> AttachmentBuilder::resident(bool on) {
-	if (!consumed)
-		desc.resident = on;
-	return Borrowed<AttachmentBuilder>{this};
 }
 
 inline GraphPlan::GraphPlan(const RgGraphDesc& baseDesc, const RgPlanInput& planInput)

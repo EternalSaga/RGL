@@ -53,6 +53,8 @@ enum class RgStoreOp : std::int32_t;
 enum class RgAttachmentKind : std::int32_t;
 /// 强类型标量：拒绝码（真实类型 `Knodax::RgRefusalCode`）。
 enum class RgRefusalCode : std::int32_t;
+/// 强类型标量：附件 extent 基准（真实类型 `Knodax::RgAttachmentExtentBase`）。
+enum class RgAttachmentExtentBase : std::int32_t;
 /// 强类型标量：`color_input` 的失败码（真实类型 `Knodax::PlanLookupError`）。
 enum class PlanLookupError : std::int32_t;
 
@@ -204,6 +206,19 @@ class AttachmentBuilder {
 	/// 跟随窗口的缩放档（0 = 关闭；仅 offscreen）。
 	/// @return AttachmentBuilder
 	Borrowed<AttachmentBuilder> extent_scale(double scale);
+	/// 独立固定分辨率（仅 offscreen；{0,0} = 跟随）。
+	/// @return AttachmentBuilder
+	Borrowed<AttachmentBuilder> extent(std::int64_t width, std::int64_t height);
+	/// 跟随的基准 extent（render = 渲染网格；swapchain = 上屏 extent）。
+	/// @return AttachmentBuilder
+	Borrowed<AttachmentBuilder> extent_base(RgAttachmentExtentBase base);
+	/// 图属 RT 的 mip 层数（≥1）。
+	/// @return AttachmentBuilder
+	Borrowed<AttachmentBuilder> mip_levels(std::int64_t levels);
+	/// 多 mip storage 附件规格：usage = STORAGE|SAMPLED（transfer_dst=true 再加 TRANSFER_DST），
+	/// 描述符链 = 每 mip STORAGE_IMAGE(General) + 末项全 mip SAMPLED_IMAGE(SRO)；mip 数取 mip_levels。
+	/// @return AttachmentBuilder
+	Borrowed<AttachmentBuilder> storage_mip_chain(bool transfer_dst);
 	/// 跨帧历史附件（TAA 类）。
 	/// @return AttachmentBuilder
 	Borrowed<AttachmentBuilder> history(bool on);
