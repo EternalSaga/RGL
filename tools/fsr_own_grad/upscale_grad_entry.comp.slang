@@ -109,6 +109,93 @@ void gdRectifyHistory(const AccumulatePassParams p, inout AccumulatePassData d)
 [Differentiable]
 void gdAccumulateColorAndWeight(const AccumulatePassParams p, inout AccumulatePassData d)
 { accumulateColorAndWeight(p, d); }
+// 3B-2b-2a：pass 7 纯算术下沉后的薄包装（入口只做本地包装，共享数学仍在
+// upscale_math_accumulate.slang；规避 pin 2026.16 imported 顶层 bwd_diff bug）。
+[Differentiable]
+float gdComputeKernelBiasWeight(const AccumulatePassParams p, const AccumulatePassData d)
+{ return computeKernelBiasWeight(p, d); }
+[Differentiable]
+float gdComputeKernelBias(float downscaleFactorX, const AccumulatePassParams p,
+    const AccumulatePassData d)
+{ return computeKernelBias(downscaleFactorX, p, d); }
+[Differentiable]
+void gdAccumulateUpsampledSample(float3 c, float2 o, float kb, float onScreen, bool init,
+    inout AccumulatePassData d)
+{ accumulateUpsampledSample(c, o, kb, onScreen, init, d); }
+[Differentiable]
+float gdComputeUpsampledBoxSampleWeight(float2 o, float onScreen)
+{ return computeUpsampledBoxSampleWeight(o, onScreen); }
+[Differentiable]
+float3 gdNormalizeInitialUpsampleSample(float3 c)
+{ return normalizeInitialUpsampleSample(c); }
+[Differentiable]
+void gdFinalizeUpsampledColorAndWeight(bool init, inout AccumulatePassData d)
+{ finalizeUpsampledColorAndWeight(init, d); }
+[Differentiable]
+void gdApplyReprojectedHistoryColor(float4 h, float delta, float expo,
+    inout AccumulatePassData d)
+{ applyReprojectedHistoryColor(h, delta, expo, d); }
+[Differentiable]
+float2 gdComputeHrUv(float2 p, float2 s) { return computeHrUv(p, s); }
+[Differentiable]
+float2 gdComputeLrUvJittered(float2 hr, float2 j, float2 rs)
+{ return computeLrUvJittered(hr, j, rs); }
+[Differentiable]
+float2 gdComputeReprojectedHrUv(float2 hr, float2 mv)
+{ return computeReprojectedHrUv(hr, mv); }
+[Differentiable]
+float gdComputeAccumulationQuantizeGate(float a)
+{ return computeAccumulationQuantizeGate(a); }
+[Differentiable]
+float3 gdUnexposeHistoryColor(float3 c, float e) { return unexposeHistoryColor(c, e); }
+
+// 3B-2b-2a 下沉链薄包装：velocityFactor → fHistoryWeight → kernelBias → Lanczos 权重 →
+// upsample 累加/finalize → accumulateColorAndWeight → 输出。
+[Differentiable]
+float gdKernelBiasChain(float velocityFactor, float accumulation, float velocity4K,
+    float disocclusion, float shadingChange, float downscaleFactorX)
+{
+    AccumulatePassParams p;
+    p.iPxHrPos = int2(0, 0);
+    p.fHrUv = float2(0.5, 0.5);
+    p.fLrUvJittered = float2(0.5, 0.5);
+    p.fLrUv_HwSampler = float2(0.5, 0.5);
+    p.fMotionVector = float2(0.0, 0.0);
+    p.fReprojectedHrUv = float2(0.5, 0.5);
+    p.f4KVelocity = velocity4K;
+    p.fDisocclusion = disocclusion;
+    p.fReactiveMask = 0.0;
+    p.fShadingChange = shadingChange;
+    p.fAccumulation = accumulation;
+    p.fLumaInstabilityFactor = 0.0;
+    p.fFarthestDepthInMeters = 0.0;
+    p.bIsExistingSample = true;
+    p.bIsNewSample = false;
+    AccumulatePassData d;
+    d.clippingBox.boxCenter = float3(0.0, 0.0, 0.0);
+    d.clippingBox.boxVec = float3(0.0, 0.0, 0.0);
+    d.clippingBox.aabbMin = float3(0.0, 0.0, 0.0);
+    d.clippingBox.aabbMax = float3(0.0, 0.0, 0.0);
+    d.clippingBox.fBoxCenterWeight = 0.0;
+    d.fUpsampledColor = float3(0.0, 0.0, 0.0);
+    d.fUpsampledWeight = 0.0;
+    d.fHistoryColor = float3(0.0, 0.0, 0.0);
+    d.fHistoryWeight = 0.0;
+    d.fLock = 0.0;
+    d.fLockContributionThisFrame = 0.0;
+
+    computeBaseAccumulationWeight(p, velocityFactor, d);
+    const float kernelBias = computeKernelBias(downscaleFactorX, p, d);
+    const float3 sampleColor = float3(0.8, 0.6, 0.4);
+    accumulateUpsampledSample(sampleColor, float2(0.1, -0.2), kernelBias, 1.0, false, d);
+    d.clippingBox = upscaleRectificationBoxAddInitialSample(d.clippingBox, sampleColor, 1.0);
+    d.clippingBox = upscaleRectificationBoxAddSample(false, d.clippingBox,
+        sampleColor + float3(0.01, 0.02, -0.01), 0.5);
+    finalizeUpsampledColorAndWeight(false, d);
+    d.fHistoryColor = upscaleRgbToYCoCg(float3(1.5, 0.6, 0.25));
+    accumulateColorAndWeight(p, d);
+    return dot(float3(0.37, -0.61, 0.83), d.fHistoryColor);
+}
 [Differentiable]
 float gdRcasLuma2(float3 c) { return upscaleRcasLuma2(c); }
 [Differentiable]
@@ -357,6 +444,19 @@ void main(uint3 tid : SV_DispatchThreadID)
         DifferentialPair<AccumulatePassData> dDataAcc = diffPair(data, seedData);
         bwd_diff(gdAccumulateColorAndWeight)(dpAcc, dDataAcc);
         sink += dDataAcc.d.fHistoryColor.x + dDataAcc.d.fUpsampledColor.y;
+    }
+
+    // 7 accumulate_sharpen（3B-2b-2a 下沉链）：velocityFactor → fHistoryWeight →
+    // kernelBias/lanczos → upsample 累加/finalize → accumulateColorAndWeight → 输出。
+    {
+        DifferentialPair<float> dVf = diffPair(0.3, 0.0);
+        DifferentialPair<float> dAcc = diffPair(0.16, 0.0);
+        DifferentialPair<float> dVel = diffPair(0.4, 0.0);
+        DifferentialPair<float> dDis = diffPair(0.1, 0.0);
+        DifferentialPair<float> dSc = diffPair(0.1, 0.0);
+        DifferentialPair<float> dDs = diffPair(0.6, 0.0);
+        bwd_diff(gdKernelBiasChain)(dVf, dAcc, dVel, dDis, dSc, dDs, 1.0);
+        sink += dVf.d + dAcc.d + dVel.d + dDis.d + dSc.d + dDs.d;
     }
 
     // 8 rcas

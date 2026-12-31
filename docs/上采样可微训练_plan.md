@@ -778,6 +778,49 @@ C++ 前向 plan 的生产 owner 迁到 Lua，给前向图一个单一归属。�
     （h=0.1）规避 rgba16 输出量化 + 曲率；3 点 ±0.05 残差 rel 19.2% 作为量化排查诊断保留在
     readings（不参与判据）。
 
+- **3B-2b-2a 落地（2026-12-31，pass 7 `upscale_accumulate_sharpen.comp.slang` 纯算术下沉
+  到可 import 的 `upscale_math_accumulate.slang`，前向逐位不变；不含 pass7 adjoint/图新节点）**：
+  - **下沉函数（全标 `[Differentiable]`，前向表达式/操作数序与操作数类型逐位保留）**：
+    `computeKernelBiasWeight`（含 `min(1-discoc*0.5, min(1-shading, saturate(fHistoryWeight*5)))`）
+    / `computeKernelBias`（`computeMaxKernelWeight` + min 边界 + lerp）、
+    `accumulateUpsampledSample`（Lanczos 权重累加色/权重）、
+    `computeUpsampledBoxSampleWeight`（`exp(kRectificationCurveBias*dot)*onScreen`）、
+    `normalizeInitialUpsampleSample`（首样本 tonemap 往返）、
+    `finalizeUpsampledColorAndWeight`（盒方差 + 权重保护门 + 归一化/平均权重/clamp + 首样本分支）、
+    `applyReprojectedHistoryColor`（deltaPreExposure/exposure + YCoCg + fLock）、
+    `computeHrUv` / `computeLrUvJittered` / `computeReprojectedHrUv`（initPassData UV 纯算术）、
+    `computeAccumulationQuantizeGate`（`no_diff(round(acc*kAccumulationQuantizeScale))>1` stop-grad）、
+    `unexposeHistoryColor`（除曝光 + `max(0)`）；既有 `lanczos2Resample` /
+    `computeMaxKernelWeight` / `computeBaseAccumulationWeight` / `updateLockStatus` /
+    `upscalePrepareColor` / `rectifyHistory` / `accumulateColorAndWeight` 保持。
+  - **仍留绑定层（stop-grad/常数，未搬）**：纹理 reading（`Load`/`SampleLevel`/`loadHistory`/
+    `loadInputColor`/`getMotionVector` 整数截断/`clampCoord`）、`historySample` 采样壳（含
+    frac/clamp/`no_diff(floor)`，fp16 `historySampleFp16` 同）、`computeUpsampledColorAndWeight`
+    的 floor/整数偏移/`flipRow`/`flipCol`/`isInitialSample` 谓词/`ClampLoad`/`IsOnScreen`、
+    `initPassData` 的 `IsUvInside`/`==0` 门、`accumulateKernel` 分支与写回 internalUpscaledColor
+    rgba16 / newLocks r8（存储量化 STE）；下一刀手写 pass7 adjoint 时这些点按 §3.4 固定代理。
+  - **可微探针**：`tools/fsr_own_grad/upscale_grad_entry.comp.slang` 加新下沉函数薄包装 +
+    `gdKernelBiasChain`（velocityFactor→fHistoryWeight→kernelBias/Lanczos→upsample 累加/finalize
+    →accumulateColorAndWeight→输出）经 `bwd_diff` 编出 SPIR-V（216964 B，sha
+    `c9021dc23f7d3326`）；`upscale_grad_probe.slang` 加 `probeKernelBiasChain` / 导出
+    `upscale_probe_36`，`tools/upscale_grad_check.py` 独立 f64 参考 + 非零/有限锚：
+    case 36 primal_err 3.804e-09 / max_grad_abs 6.594e-08，6 梯度全有限、
+    velocityFactor_grad = `-9.040784e-03`、非零 4/6（disocclusion/shadingChange 走 history
+    支路为 0 属预期）；`just upscale-grad-check` rc=0（37/37 + chain 6/6 + 反锚①-④ +
+    bug 探针 PASS）。
+  - **前向零改证据**：`just fsr-own-oracle-gpu` rc=0（3 设备 × 5 场景 15 组 A1/A0 全 PASS +
+    两跑确定性 + 反向锚 17/17；accumulate_sharpen 层 39/39 逐字节相等）；
+    `just smoke --aa fsr` PASS errors=0 warnings=3（纯黑 0.075%）；三张 1280×720 截图锚逐位不变：
+    `aa_fsr_spatial` `5e6e3c4b30d3c0bcb3764b328184b3ad`、`aa_fsr_spatial_075`
+    `ac3dd5f9a9abfdd581dccded2b634c7f`、`aa_fsr_ssr` `0ee7deb4d807e1a531cad48977fc36d0`。
+  - **契约/门禁**：参数注册表 3 条 kernelBias 内联数值源码锚迁
+    `upscale_math_accumulate.slang`（`computeKernelBias`/`computeKernelBiasWeight`）；
+    `just reflect` 更新 `reflection_manifest.txt`（哈希变、生成码不变）；`just gates` 六步 rc=0；
+    `just lua-graph-api-check` rc=0；`docs/FSR纳入自身_规范.md §3.4` pass7 行号/函数名同步。
+  - **残余/下一刀**：pass7 手写 adjoint（读取层/坐标/门 stop-grad + 上述纯数学段前向单源复用，
+    梯度写 dParams/邻接资源），其余 6 pass 反向与优化器/TBPTT 仍按 3B/阶段 4；fp16 部署分支
+    （`KDX_UPSCALE_FP16` half 重采样/historySampleFp16）不在 fp32 训练可微路径内。
+
 ### 阶段 4：TBPTT + 序列训练循环 + 首次自动调参闭环
 
 1. **TBPTT**：warmup burn-in（no-grad）+ 窗口 K=4/8；窗口边界 detach history（forward 状态

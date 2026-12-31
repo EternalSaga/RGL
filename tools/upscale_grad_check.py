@@ -832,6 +832,30 @@ def chain_base_acc_weight(accumulation, velocity, velocity_factor):
     return min(base, lerp(base, 0.15, t))
 
 
+def kernel_bias_chain_value(velocity_factor, accumulation, velocity_4k, disocclusion,
+                            shading_change, downscale_factor_x):
+    """3B-2b-2a：pass 7 下沉链独立 f64 参考（无纹理代表输入，同 probeKernelBiasChain）。"""
+    hist_w = base_acc_weight(accumulation, velocity_4k, velocity_factor)
+    kernel_bias_max = min(1.99, 1.0 + (1.0 / downscale_factor_x - 1.0))
+    kernel_bias_min = max(1.0, (1.0 + kernel_bias_max) * 0.3)
+    kernel_bias_weight = min(1.0 - disocclusion * 0.5,
+                             min(1.0 - shading_change, sat(hist_w * 5.0)))
+    kernel_bias = lerp(kernel_bias_min, kernel_bias_max, kernel_bias_weight)
+    sample_color = (0.8, 0.6, 0.4)
+    sample_weight = 1.0 * upsample_lanczos_weight(0.1, -0.2, kernel_bias)
+    up_color = tuple(sample_color[i] * sample_weight for i in range(3))
+    up_w = sample_weight
+    box = chain_rect_box(sample_color, (0.81, 0.62, 0.39), 1.0, 0.5)
+    up_w = up_w * (1.0 if up_w > EPS else 0.0)
+    if up_w > EPS:
+        up_color = tuple(c / up_w for c in up_color)
+        up_w *= 0.04625  # kAverageLanczosWeightPerFrame = 0.74 / 16
+        up_color = tuple(max(box["aabbMin"][i], min(up_color[i], box["aabbMax"][i]))
+                         for i in range(3))
+    history = rgb_to_ycocg((1.5, 0.6, 0.25))
+    return accumulate_color_value(up_color, up_w, history, hist_w)
+
+
 def make_chain_ref(base_params):
     _, stops, _ = chain_forward(base_params, None)
     frozen = [tuple(s) for s in stops]
@@ -998,6 +1022,12 @@ def build_cases():
     add(34, "rcas_resolve", res_inputs, 16, make_rcas_resolve_ref(res_inputs))
     filt_inputs = [0.5, 0.2, 0.4, 0.3, 0.6, 0.1, 0.4, 0.4, 0.4, 0.4, 0.3, 0.5, 0.2, 0.5, 0.3, 0.8]
     add(35, "rcas_filter_colors", filt_inputs, 16, make_rcas_filter_ref(filt_inputs))
+    # 3B-2b-2a：pass 7 下沉链（velocityFactor → fHistoryWeight → kernelBias → Lanczos →
+    # upsample 累加/finalize → accumulateColorAndWeight → 输出），无纹理代表输入。
+    add(36, "kernel_bias_chain",
+        [0.3, 0.16, 0.4, 0.1, 0.1, 0.6], 6,
+        lambda x: kernel_bias_chain_value(x[0], x[1], x[2], x[3], x[4], x[5]),
+        p_tol=(2e-5, 3e-4), g_tol=(2e-4, 3e-3))
     return cases
 
 
@@ -1107,6 +1137,16 @@ def main() -> int:
               f" (lim {r['primalLimit']:.1e})  max_grad_abs={r['maxGradAbsErr']:.3e}"
               f" max_grad_rel={r['maxGradRelErr']:.3e}")
     all_pass = all(r["pass"] for r in results)
+
+    # 2a. 3B-2b-2a 下沉链非零/有限锚：case 36 梯度全有限、velocityFactor 梯度非零。
+    r36 = next(r for r in results if r["id"] == 36)
+    g36 = [row["analytic"] for row in r36["grads"]]
+    kbc_finite = math.isfinite(r36["primalSlang"]) and all(math.isfinite(v) for v in g36)
+    kbc_nonzero_count = sum(1 for v in g36 if abs(v) > 1e-9)
+    kbc_ok = bool(kbc_finite and abs(g36[0]) > 1e-9 and kbc_nonzero_count >= 4)
+    print(f"3B-2b-2a kernel_bias_chain: finite={kbc_finite} "
+          f"velocityFactor_grad={g36[0]:+.6e} nonzero_grads={kbc_nonzero_count}/6 -> "
+          f"{'OK' if kbc_ok else 'FAIL'}")
 
     # 3. 反锚①：故意坏梯度必须 FAIL（同 case 0 容差）
     case0 = next(c for c in cases if c["id"] == 0)
@@ -1239,6 +1279,11 @@ def main() -> int:
             "negativeChainDroppedGradDetected": chain_dropped_detected,
             "chainDropped": {"allPass": chain_dropped["allPass"],
                              "failingParams": dropped_failing},
+            "positiveKernelBiasChainNonzeroFinite": kbc_ok,
+            "kernelBiasChain": {"finite": kbc_finite,
+                                "velocityFactorGrad": g36[0],
+                                "nonzeroGrads": kbc_nonzero_count,
+                                "grads": g36},
         },
         "bugProbe": {
             "ok": bug_probe_ok,
@@ -1249,11 +1294,13 @@ def main() -> int:
     REPORT.write_text(json.dumps(report, indent=2, ensure_ascii=False))
     ok = (all_pass and bad_grad_detected and mutation_detected
           and chain["allPass"] and chain["allNonzero"]
-          and chain_mutation_detected and chain_dropped_detected and bug_probe_ok)
+          and chain_mutation_detected and chain_dropped_detected and kbc_ok
+          and bug_probe_ok)
     print(f"upscale_grad_check: {'PASS' if ok else 'FAIL'} "
           f"({len(results)} cases, {sum(1 for r in results if r['pass'])} pass; "
           f"chain {sum(1 for r in chain['params'] if r['ok'])}/"
-          f"{len(chain['params'])}); report = {REPORT}")
+          f"{len(chain['params'])}); "
+          f"kernelBiasChain={'ok' if kbc_ok else 'FAIL'}; report = {REPORT}")
     return 0 if ok else 1
 
 

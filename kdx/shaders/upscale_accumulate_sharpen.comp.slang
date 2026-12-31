@@ -323,14 +323,10 @@ void computeUpsampledColorAndWeight(const AccumulatePassParams params,
     if (isInitialSample)
     {
         for (int i = 0; i < 9; ++i)
-            samples[i] = upscaleRgbToYCoCg(upscaleTonemap(upscaleYCoCgToRgb(samples[i])));
+            samples[i] = normalizeInitialUpsampleSample(samples[i]);
     }
 
-    const float kernelBiasMax = computeMaxKernelWeight(push.downscaleFactor.x);
-    const float kernelBiasMin = max(1.0, ((1.0 + kernelBiasMax) * 0.3));
-    const float kernelBiasWeight = min(1.0 - params.fDisocclusion * 0.5,
-        min(1.0 - params.fShadingChange, saturate(data.fHistoryWeight * 5.0)));
-    const float kernelBias = lerp(kernelBiasMin, kernelBiasMax, kernelBiasWeight);
+    const float kernelBias = computeKernelBias(push.downscaleFactor.x, params, data);
 
     sampleIndex = 0;
     [MaxIters(3)]
@@ -348,45 +344,20 @@ void computeUpsampledColorAndWeight(const AccumulatePassParams params,
             const float onScreenFactor
                 = float(upscaleIsOnScreen(srcSamplePos, push.renderSize));
 
-            if (!isInitialSample)
-            {
-                const float sampleWeight = onScreenFactor
-                    * upscaleGetUpsampleLanczosWeight(srcSampleOffset, kernelBias);
-                data.fUpsampledColor += samples[sampleIndex] * sampleWeight;
-                data.fUpsampledWeight += sampleWeight;
-            }
+            accumulateUpsampledSample(samples[sampleIndex], srcSampleOffset, kernelBias,
+                onScreenFactor, isInitialSample, data);
 
             {
-                const float srcSampleOffsetSq = dot(srcSampleOffset, srcSampleOffset);
-                const float boxSampleWeight
-                    = exp(kRectificationCurveBias * srcSampleOffsetSq) * onScreenFactor;
                 const bool initialSample = (row == 0) && (col == 0);
                 data.clippingBox = upscaleRectificationBoxAddSample(initialSample,
-                    data.clippingBox, samples[sampleIndex], boxSampleWeight);
+                    data.clippingBox, samples[sampleIndex],
+                    computeUpsampledBoxSampleWeight(srcSampleOffset, onScreenFactor));
             }
             ++sampleIndex;
         }
     }
 
-    data.clippingBox = upscaleRectificationBoxComputeVarianceBoxData(data.clippingBox);
-
-    data.fUpsampledWeight *= float(data.fUpsampledWeight > kUpscalerEpsilon);
-
-    if (data.fUpsampledWeight > kUpscalerEpsilon)
-    {
-        data.fUpsampledColor = data.fUpsampledColor / data.fUpsampledWeight;
-        data.fUpsampledWeight *= kAverageLanczosWeightPerFrame;
-        data.fUpsampledColor = clamp(data.fUpsampledColor, data.clippingBox.aabbMin,
-            data.clippingBox.aabbMax);
-    }
-
-    if (isInitialSample)
-    {
-        data.fUpsampledColor = upscaleRgbToYCoCg(
-            upscaleInverseTonemap(upscaleYCoCgToRgb(data.clippingBox.boxCenter)));
-        data.fUpsampledWeight = 1.0;
-        data.fHistoryWeight = 0.0;
-    }
+    finalizeUpsampledColorAndWeight(isInitialSample, data);
 }
 
 /// vendor `ReprojectHistoryColor`：重投影历史采样（Lanczos2 参考闭式）→ 去曝光/曝光 →
@@ -411,11 +382,7 @@ void reprojectHistoryColor(AccumulatePassParams params, inout AccumulatePassData
     const float4 reprojectedHistory
         = historySample(params.fReprojectedHrUv, push.previousFrameUpscaleSize);
 #endif
-    data.fHistoryColor = reprojectedHistory.rgb;
-    data.fHistoryColor *= push.deltaPreExposure;
-    data.fHistoryColor *= exposure();
-    data.fHistoryColor = upscaleRgbToYCoCg(data.fHistoryColor);
-    data.fLock = reprojectedHistory.w;
+    applyReprojectedHistoryColor(reprojectedHistory, push.deltaPreExposure, exposure(), data);
 }
 
 /// vendor `InitPassData`：UV/抖动/速度/重投影/历史不稳定度/最远深度/反应性掩膜初始化。
@@ -423,16 +390,17 @@ void reprojectHistoryColor(AccumulatePassParams params, inout AccumulatePassData
 void initPassData(int2 pxHrPos, out AccumulatePassParams params, out AccumulatePassData data)
 {
     params.iPxHrPos = pxHrPos;
-    const float2 hrUv = (float2(pxHrPos) + float2(0.5, 0.5)) / float2(push.upscaleSize);
+    const float2 hrUv = computeHrUv(float2(pxHrPos), float2(push.upscaleSize));
     params.fHrUv = hrUv;
-    params.fLrUvJittered = hrUv + push.jitterOffset / float2(push.renderSize);
+    params.fLrUvJittered
+        = computeLrUvJittered(hrUv, push.jitterOffset, float2(push.renderSize));
     params.fLrUv_HwSampler
         = upscaleClampUv(params.fLrUvJittered, push.renderSize, push.maxRenderSize);
 
     params.fMotionVector = getMotionVector(pxHrPos, hrUv);
     params.f4KVelocity = upscaleGet4KVelocity(params.fMotionVector);
 
-    params.fReprojectedHrUv = params.fHrUv + params.fMotionVector;
+    params.fReprojectedHrUv = computeReprojectedHrUv(params.fHrUv, params.fMotionVector);
     params.bIsExistingSample = upscaleIsUvInside(params.fReprojectedHrUv);
 
     const float2 lumaInstabilityUvHw
@@ -449,8 +417,8 @@ void initPassData(int2 pxHrPos, out AccumulatePassParams params, out AccumulateP
     params.fDisocclusion = saturate(dilatedReactiveMasks[kDisocclusionChannel]);
     params.fShadingChange = saturate(dilatedReactiveMasks[kScShadingChangeChannel]);
     params.fAccumulation = saturate(dilatedReactiveMasks[kAccumulationChannel]);
-    // 固定梯度：量化门 no_diff 语义（门导数 0、开门时值导数保留）；表 → 规范 §3.4。
-    params.fAccumulation *= float(round(params.fAccumulation * kAccumulationQuantizeScale) > 1.0);
+    // 固定梯度：量化门 no_diff 语义在 computeAccumulationQuantizeGate 内（表 → 规范 §3.4）。
+    params.fAccumulation = computeAccumulationQuantizeGate(params.fAccumulation);
 
     data.clippingBox = UpscaleRectificationBox(
         float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0),
@@ -479,8 +447,7 @@ void accumulateKernel(int2 pxHrPos)
     rectifyHistory(params, data);
     accumulateColorAndWeight(params, data);
 
-    data.fHistoryColor /= exposure();
-    data.fHistoryColor = max(data.fHistoryColor, float3(0.0, 0.0, 0.0));
+    data.fHistoryColor = unexposeHistoryColor(data.fHistoryColor, exposure());
 
     g_internalUpscaledUav[pxHrPos] = float4(data.fHistoryColor, data.fLock);
     g_newLocks[pxHrPos] = 0.0;

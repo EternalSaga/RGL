@@ -1058,6 +1058,48 @@ float probeFullChain(float velocityFactor, float reactivenessScale,
     return pixelA + pixelB;
 }
 
+// ── 3B-2b-2a：pass 7 下沉纯数学链（velocityFactor → fHistoryWeight → kernelBias →
+// Lanczos 权重 → upsample 累加/finalize → accumulateColorAndWeight → 输出）────────────
+//
+// 代表性输入（无纹理）：单像素，box 用两个样本夹住上采样色使 clamp 内点；
+// 参数取使 saturate/min/max 走连续内点分支（velocityFactor/accumulation/velocity4K/
+// downscaleFactorX 有梯度；disocclusion/shadingChange 走 history 支路为 0 属预期）。
+[Differentiable]
+float probeKernelBiasChain(float velocityFactor, float accumulation, float velocity4K,
+    float disocclusion, float shadingChange, float downscaleFactorX)
+{
+    AccumulatePassParams p;
+    p.iPxHrPos = int2(0, 0);
+    p.fHrUv = float2(0.5, 0.5);
+    p.fLrUvJittered = float2(0.5, 0.5);
+    p.fLrUv_HwSampler = float2(0.5, 0.5);
+    p.fMotionVector = float2(0.0, 0.0);
+    p.fReprojectedHrUv = float2(0.5, 0.5);
+    p.f4KVelocity = velocity4K;
+    p.fDisocclusion = disocclusion;
+    p.fReactiveMask = 0.0;
+    p.fShadingChange = shadingChange;
+    p.fAccumulation = accumulation;
+    p.fLumaInstabilityFactor = 0.0;
+    p.fFarthestDepthInMeters = 0.0;
+    p.bIsExistingSample = true;
+    p.bIsNewSample = false;
+    AccumulatePassData d;
+    zeroData(d);
+
+    computeBaseAccumulationWeight(p, velocityFactor, d);
+    const float kernelBias = computeKernelBias(downscaleFactorX, p, d);
+    const float3 sampleColor = float3(0.8, 0.6, 0.4);
+    accumulateUpsampledSample(sampleColor, float2(0.1, -0.2), kernelBias, 1.0, false, d);
+    d.clippingBox = upscaleRectificationBoxAddInitialSample(d.clippingBox, sampleColor, 1.0);
+    d.clippingBox = upscaleRectificationBoxAddSample(false, d.clippingBox,
+        sampleColor + float3(0.01, 0.02, -0.01), 0.5);
+    finalizeUpsampledColorAndWeight(false, d);
+    d.fHistoryColor = upscaleRgbToYCoCg(float3(1.5, 0.6, 0.25));
+    accumulateColorAndWeight(p, d);
+    return dot(kProbeSeed3, d.fHistoryColor);
+}
+
 export __extern_cpp void upscale_probe_chain(
     float p0, float p1, float p2, float p3, float p4, float p5,
     out float primal, out float g0, out float g1, out float g2, out float g3,
@@ -1093,4 +1135,30 @@ export __extern_cpp void upscale_probe_chain_dropped(
     bwd_diff(probeFullChain)(d0, d1, d2, d3, d4, d5, 1.0);
     g0 = 0.0;
     g1 = d1.d; g2 = d2.d; g3 = d3.d; g4 = d4.d; g5 = d5.d;
+}
+
+/// 3B-2b-2a：pass 7 下沉链的 CPU 探针导出（case 36；6 梯度 = vf/accum/vel4k/discos/
+/// shading/downscale）。
+export __extern_cpp void upscale_probe_36(float x0, float x1, float x2, float x3,
+    float x4, float x5, float x6, float x7, float x8, float x9, float x10, float x11,
+    float x12, float x13, float x14, float x15, out float primal, out float g0,
+    out float g1, out float g2, out float g3, out float g4, out float g5, out float g6,
+    out float g7, out float g8, out float g9, out float g10, out float g11, out float g12,
+    out float g13, out float g14, out float g15)
+{
+    primal = 0.0;
+    g0 = 0.0; g1 = 0.0; g2 = 0.0; g3 = 0.0;
+    g4 = 0.0; g5 = 0.0; g6 = 0.0; g7 = 0.0;
+    g8 = 0.0; g9 = 0.0; g10 = 0.0; g11 = 0.0;
+    g12 = 0.0; g13 = 0.0; g14 = 0.0; g15 = 0.0;
+
+    primal = probeKernelBiasChain(x0, x1, x2, x3, x4, x5);
+    DifferentialPair<float> d0 = diffPair(x0, 0.0);
+    DifferentialPair<float> d1 = diffPair(x1, 0.0);
+    DifferentialPair<float> d2 = diffPair(x2, 0.0);
+    DifferentialPair<float> d3 = diffPair(x3, 0.0);
+    DifferentialPair<float> d4 = diffPair(x4, 0.0);
+    DifferentialPair<float> d5 = diffPair(x5, 0.0);
+    bwd_diff(probeKernelBiasChain)(d0, d1, d2, d3, d4, d5, 1.0);
+    g0 = d0.d; g1 = d1.d; g2 = d2.d; g3 = d3.d; g4 = d4.d; g5 = d5.d;
 }

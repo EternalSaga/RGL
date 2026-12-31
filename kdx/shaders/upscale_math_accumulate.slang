@@ -11,20 +11,31 @@
 //    为了让纯函数吃显式参数，`computeMaxKernelWeight` / `computeBaseAccumulationWeight` /
 //    `updateLockStatus` 把原先的 push/纹理读提到调用点（前向表达式与操作数序不变）。
 //
-// ## 可微标注与 non-diff 口径（阶段 3 小步 I）
+// ## 可微标注与 non-diff 口径（阶段 3 小步 I；3B-2b-2a 续下沉 pass 7 纯算术段）
 //
-//  · `lanczos2Resample` / `computeMaxKernelWeight` / `computeBaseAccumulationWeight` /
-//    `updateLockStatus` / `upscalePrepareColor` / `rectifyHistory` /
+//  · `lanczos2Resample` / `computeMaxKernelWeight` / `computeKernelBiasWeight` /
+//    `computeKernelBias` / `computeBaseAccumulationWeight` / `updateLockStatus` /
+//    `upscalePrepareColor` / `accumulateUpsampledSample` /
+//    `computeUpsampledBoxSampleWeight` / `normalizeInitialUpsampleSample` /
+//    `finalizeUpsampledColorAndWeight` / `applyReprojectedHistoryColor` /
+//    `computeHrUv` / `computeLrUvJittered` / `computeReprojectedHrUv` /
+//    `computeAccumulationQuantizeGate` / `unexposeHistoryColor` / `rectifyHistory` /
 //    `accumulateColorAndWeight` 标 `[Differentiable]`；前向表达式逐位保留。
+//  · 3B-2b-2a 下沉边界：纹理读取、整数坐标/floor/clamp 邻域、分支谓词、硬件
+//    `SampleLevel`、位技巧与写入存储量化仍留在 `upscale_accumulate_sharpen.comp.slang`
+//    绑定层（`historySample` 采样壳不搬）；这里只收纯标量/向量/颜色连续算术，使下一刀
+//    pass 7 adjoint 手写时前向公式只有一份来源。
 //  · 非可微点（保留前向 ⟹ 分段常数/stop-gradient，逐处注释）：
 //    - `upscaleIsUvInside`（锁/出屏门）：非可微谓词，调用点 `no_diff(...)`。
+//    - `round(...) > 1.0`（accumulate 量化门）：`no_diff(round(...))` stop-grad。
 //    - 新样本/帧号/门布尔转 float：分段常数（导数 0）。
 //    - `clamp`/`min`/`max`/`pow`/`length`/`normalize` 折点与 `length > 1.0` 分支：
 //      保留前向控制流，按所走分支求导；`normalize` 在 0 点未定义（分支只在其 >1 时走）。
 //    - `RectificationBox` 的 min/max 边界与 sqrt(abs) 折点见 common 头注。
 //  · 固定反向代理总表（docs/FSR纳入自身_规范.md §3.4）：折点 = 内置次梯度/所走分支；
-//    `no_diff(upscaleIsUvInside)` = stop-grad；`historySample` 的 `floor` = stop-grad；
-//    写入内部资源（rgba16/r16/r8）的存储量化 = STE（前向量化、反向恒等）。
+//    `no_diff(upscaleIsUvInside)` / `no_diff(round(...))` = stop-grad；`historySample`
+//    的 `floor` = stop-grad；写入内部资源（rgba16/r16/r8）的存储量化 = STE（前向量化、
+//    反向恒等）。
 //
 // This file is part of the Knodax upscaler contract. Math derives from FidelityFX SDK
 // v1.1.4 (commit c6efa6b) FSR3-upscaler (`ffx_fsr3upscaler_accumulate.h` /
@@ -158,6 +169,147 @@ float computeMaxKernelWeight(float downscaleFactorX)
 {
     const float kernelSizeBias = 1.0 + (1.0 / downscaleFactorX - 1.0);
     return min(kMaxKernelWeight, kernelSizeBias);
+}
+
+/// vendor `ComputeUpsampledColorAndWeight` 的 kernel bias 权重段：
+/// `min(1 - disocclusion*0.5, min(1 - shadingChange, saturate(fHistoryWeight*5)))`。
+/// 可微落点：`min`/`saturate` 折点保留前向；首期 `velocity_factor` 经
+/// `computeBaseAccumulationWeight → fHistoryWeight → 本权重 → kernelBias → Lanczos 权重`。
+[Differentiable]
+float computeKernelBiasWeight(const AccumulatePassParams params, const AccumulatePassData data)
+{
+    return min(1.0 - params.fDisocclusion * 0.5,
+        min(1.0 - params.fShadingChange, saturate(data.fHistoryWeight * 5.0)));
+}
+
+/// vendor `ComputeUpsampledColorAndWeight` 的 kernel bias：最大/最小偏置 + 权重 lerp。
+/// 可微落点：`min`/`max`/`lerp` 折点保留前向；`downscaleFactorX` 由绑定层 push 读传入。
+[Differentiable]
+float computeKernelBias(float downscaleFactorX, const AccumulatePassParams params,
+    const AccumulatePassData data)
+{
+    const float kernelBiasMax = computeMaxKernelWeight(downscaleFactorX);
+    const float kernelBiasMin = max(1.0, ((1.0 + kernelBiasMax) * 0.3));
+    const float kernelBiasWeight = computeKernelBiasWeight(params, data);
+    return lerp(kernelBiasMin, kernelBiasMax, kernelBiasWeight);
+}
+
+/// vendor `ComputeUpsampledColorAndWeight` 的 3×3 上采样样本累加纯段：
+/// 近似 Lanczos 权重乘 `onScreenFactor` → 累加加权色/权重。
+/// 非可微点：`isInitialSample` 分支保留前向（首样本不累加）；`onScreenFactor` 谓词由调用点给。
+[Differentiable]
+void accumulateUpsampledSample(float3 sampleColor, float2 srcSampleOffset, float kernelBias,
+    float onScreenFactor, bool isInitialSample, inout AccumulatePassData data)
+{
+    if (!isInitialSample)
+    {
+        const float sampleWeight = onScreenFactor
+            * upscaleGetUpsampleLanczosWeight(srcSampleOffset, kernelBias);
+        data.fUpsampledColor += sampleColor * sampleWeight;
+        data.fUpsampledWeight += sampleWeight;
+    }
+}
+
+/// vendor `ComputeUpsampledColorAndWeight` 的去振铃盒样本权重：`exp(bias*dot(o,o))*onScreen`。
+/// 可微落点：`dot`/`exp`/乘连续；`onScreenFactor` 谓词由调用点给。
+[Differentiable]
+float computeUpsampledBoxSampleWeight(float2 srcSampleOffset, float onScreenFactor)
+{
+    const float srcSampleOffsetSq = dot(srcSampleOffset, srcSampleOffset);
+    return exp(kRectificationCurveBias * srcSampleOffsetSq) * onScreenFactor;
+}
+
+/// vendor `ComputeUpsampledColorAndWeight` 首样本统一 tonemap 往返（YCoCg→tonemap→YCoCg）。
+/// 可微落点：tonemap/inverse tonemap 的 `max` 折点见 common 头注。
+[Differentiable]
+float3 normalizeInitialUpsampleSample(float3 sampleColor)
+{
+    return upscaleRgbToYCoCg(upscaleTonemap(upscaleYCoCgToRgb(sampleColor)));
+}
+
+/// vendor `ComputeUpsampledColorAndWeight` 尾部纯段：盒方差 → 权重保护门 → 归一化/
+/// 每帧平均权重/clamp → 首样本分支（tonemap 往返 + 权重/历史权重固定）。
+/// 可微落点：`clamp`/除法/乘连续；`fUpsampledWeight > kUpscalerEpsilon` 门与
+/// `isInitialSample` 分支保留前向（stop-grad）。
+[Differentiable]
+void finalizeUpsampledColorAndWeight(bool isInitialSample, inout AccumulatePassData data)
+{
+    data.clippingBox = upscaleRectificationBoxComputeVarianceBoxData(data.clippingBox);
+
+    data.fUpsampledWeight *= float(data.fUpsampledWeight > kUpscalerEpsilon);
+
+    if (data.fUpsampledWeight > kUpscalerEpsilon)
+    {
+        data.fUpsampledColor = data.fUpsampledColor / data.fUpsampledWeight;
+        data.fUpsampledWeight *= kAverageLanczosWeightPerFrame;
+        data.fUpsampledColor = clamp(data.fUpsampledColor, data.clippingBox.aabbMin,
+            data.clippingBox.aabbMax);
+    }
+
+    if (isInitialSample)
+    {
+        data.fUpsampledColor = upscaleRgbToYCoCg(
+            upscaleInverseTonemap(upscaleYCoCgToRgb(data.clippingBox.boxCenter)));
+        data.fUpsampledWeight = 1.0;
+        data.fHistoryWeight = 0.0;
+    }
+}
+
+/// vendor `ReprojectHistoryColor` 的曝光/YCoCg 纯段（采样壳在绑定层，`historySample`）：
+/// 历史色 × deltaPreExposure × exposure → YCoCg；带出上帧锁值。
+/// 可微落点：两次乘与线性 YCoCg 连续；push/曝光读由调用点给。
+[Differentiable]
+void applyReprojectedHistoryColor(float4 reprojectedHistory, float deltaPreExposure,
+    float exposureValue, inout AccumulatePassData data)
+{
+    data.fHistoryColor = reprojectedHistory.rgb;
+    data.fHistoryColor *= deltaPreExposure;
+    data.fHistoryColor *= exposureValue;
+    data.fHistoryColor = upscaleRgbToYCoCg(data.fHistoryColor);
+    data.fLock = reprojectedHistory.w;
+}
+
+/// vendor `InitPassData` 的纯 UV 算术：`hrUv = (px+0.5)/upscaleSize`（整数 px 转 float 在调用点）。
+/// 可微落点：除/加连续；`upscaleSize` 为常量参数。
+[Differentiable]
+float2 computeHrUv(float2 pixelPos, float2 upscaleSize)
+{
+    return (pixelPos + float2(0.5, 0.5)) / upscaleSize;
+}
+
+/// vendor `InitPassData` 的纯 UV 算术：`lrUvJittered = hrUv + jitterOffset/renderSize`。
+/// 可微落点：除/加连续；jitter/renderSize 为常量参数。
+[Differentiable]
+float2 computeLrUvJittered(float2 hrUv, float2 jitterOffset, float2 renderSize)
+{
+    return hrUv + jitterOffset / renderSize;
+}
+
+/// vendor `InitPassData` 的纯 UV 算术：`reprojectedHrUv = hrUv + motionVector`。
+/// 可微落点：加法连续；`bIsExistingSample` 谓词留在调用点（stop-grad）。
+[Differentiable]
+float2 computeReprojectedHrUv(float2 hrUv, float2 motionVector)
+{
+    return hrUv + motionVector;
+}
+
+/// vendor `InitPassData` 的积累量化门：`saturate` 后乘 `round(acc*kScale)>1`。
+/// 固定梯度：`no_diff(round(...))` 门槛 = stop-grad（门导数 0、开门时值导数保留）；
+/// 表 → 规范 §3.4。
+[Differentiable]
+float computeAccumulationQuantizeGate(float accumulation)
+{
+    return accumulation
+        * float(no_diff(round(accumulation * kAccumulationQuantizeScale)) > 1.0);
+}
+
+/// vendor `Accumulate` 末尾的除曝光/非负夹取纯段（写回资源在绑定层）。
+/// 可微落点：除法平滑（exposure>0）、`max(0)` 折点保留前向。
+[Differentiable]
+float3 unexposeHistoryColor(float3 historyColor, float exposureValue)
+{
+    historyColor /= exposureValue;
+    return max(historyColor, float3(0.0, 0.0, 0.0));
 }
 
 /// vendor `ComputeBaseAccumulationWeight`：按 4K 速度把基础累积权重压向 0.15。
