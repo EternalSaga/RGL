@@ -378,6 +378,13 @@ std::vector<uint8_t> toRgba8Viz(const Renderer::FrameCapture& cap, RawVizStats& 
 				rawVizPixel(rgb[0], rgb[1], rgb[2], span, out.data() + i * 4, stats);
 			}
 			return out;
+		case vk::Format::eD32Sfloat:  // 主深度图（阶段 1B depth 输入面）：灰度数据观察档
+			for (size_t i = 0; i < px; ++i) {
+				float d = 0.0f;
+				std::memcpy(&d, src + i * 4, sizeof(d));
+				rawVizPixel(d, d, d, span, out.data() + i * 4, stats);
+			}
+			return out;
 		default:
 			return {};
 	}

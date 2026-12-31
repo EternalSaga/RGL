@@ -497,6 +497,10 @@ export struct FsrTuning {
 export struct FsrTunablesLive {
 	/// 当前生效的五枚 FSR 旋钮（申报值 = 生效值 = 本字段）。
 	FsrTuning value;
+	/// dev-only 固定帧间隔（ms；0 = 关 = 墙钟）。与 `value` 同住活值载体是为了让
+	/// `UpscaleOwnRuntime`（已持有本载体 shared_ptr）无需新增构造参数即可消费；`/state`
+	/// 不申报本键（dev-only 采集用，不是运行期旋钮表的一部分）。
+	float fixedFrameTimeMs = 0.0f;
 };
 
 /**
@@ -893,6 +897,11 @@ export struct RuntimeConfig {
 	/// 把亚像素 Halton 抖动接进投影矩阵并申报给 FSR（原 `fsr_jitter` 键）。
 	/// 只在 FSR 真的接起来时生效；设计意图 = 让输入落到 FSR 的设计点上（§1.16）。
 	bool fsrJitter = true;
+	/// dev-only 固定帧间隔（configs/runtime.lua `fsr.fixed_frame_time_ms`，默认 0 = 关 = 墙钟）。
+	/// FSR 的 `frameTimeDelta` 是唯一进画面的墙钟例外（docs/确定性_讨论稿.md §3.4）；阶段 1B
+	/// 动态 GT 采集要求训练输入与标量可复现 ⟹ 设 > 0 时 upscale_own 用该定值（毫秒）替换墙钟
+	/// 采样（值同时随 readback manifest 回显以便数据集记录「实际值」）。0 = 保持现行为逐位不变。
+	float fsrFixedFrameTimeMs = 0.0f;
 	/// FSR 上采样运行期五枚旋钮（configs/runtime.lua `fsr.tunables` 嵌套表的 `velocity_factor` /
 	/// `reactiveness_scale` / `shading_change_scale` / `accumulation_added_per_frame` /
 	/// `min_disocclusion_accumulation`；语义/默认值/合法域 → `FsrTuning` 声明处）。

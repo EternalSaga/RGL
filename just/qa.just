@@ -72,6 +72,13 @@ regress *ARGS="":
 gt-static-ref *ARGS="":
     @python tools/gt_static_ref.py generate {{ ARGS }}
 
+# 动态配对序列（dev-only，阶段 1B）：双进程状态对齐 + 冻结状态 N 帧 jitter GT 均值；
+# LR 输入 = ao_applied/depth/velocity + jitter/曝光/定值 frameTimeDelta；产物
+# build/gt_dataset/<name>/（不入 git）；子命令 generate / validate / selftest →
+# tools/gt_dynamic_seq.py docstring
+gt-dynamic-seq *ARGS="":
+    @python tools/gt_dynamic_seq.py {{ ARGS }}
+
 # 债-199 第二半的显式入口（等价 just regress raw，只是不用记子命令名）
 regress-raw *ARGS="":
     @python tools/regress.py raw {{ ARGS }}

@@ -363,7 +363,16 @@ std::expected<RawCaptureOutput, Error> writeRawCapture(Knodax::Renderer& rendere
 		{"camera", {{"position", {meta.cameraPosition[0], meta.cameraPosition[1],
 				meta.cameraPosition[2]}},
 			{"target", {meta.cameraTarget[0], meta.cameraTarget[1], meta.cameraTarget[2]}},
-			{"fovDegrees", meta.cameraFovDegrees}}},
+			{"fovDegrees", meta.cameraFovDegrees},
+			{"mode", meta.cameraMode},
+			{"up", {meta.cameraUp[0], meta.cameraUp[1], meta.cameraUp[2]}},
+			{"yawDegrees", meta.cameraYawDegrees},
+			{"pitchDegrees", meta.cameraPitchDegrees}}},
+		{"viewProjection", {{"near", meta.nearPlane}, {"far", meta.farPlane},
+			{"jitterPx", {meta.jitterPx[0], meta.jitterPx[1]}},
+			{"view", meta.viewMatrix}, {"projUnjittered", meta.projMatrix}}},
+		{"exposure", meta.exposure},
+		{"frameTimeDeltaMs", meta.frameTimeDeltaMs},
 		{"attachments", std::move(attachments)}};
 	if (auto wrote = writeJsonFile(manifestPath, manifest, "manifest.json"); !wrote)
 		return std::unexpected(wrote.error());

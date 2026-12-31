@@ -91,6 +91,9 @@ void wireTuningContexts(entt::registry& rg, const SceneConfig& scene,
 	// snap 到级联纹素粒度（粒度 NaN 才抛错拒跑）。
 	// 它是 **渲染这一个消费者的参数**，不是引擎级全局原点（→ scene_context 的 RenderOrigin 注释）。
 	rg.ctx().emplace<RenderOrigin>(RenderOrigin{.enabled = runtime.coordinateRebase});
+	// 阶段 1B：dev-only 固定 FSR frameTimeDelta 门（0 = 墙钟）；SceneEnv 是已 emplace 的
+	// 每帧配置 ctx，`wireFsrTunables`（main:scene_fsr）与 readback manifest 都从它读同一份值。
+	rg.ctx().get<SceneEnv>().fsrFixedFrameTimeMs = runtime.fsrFixedFrameTimeMs;
 	// 门开态的**回显行**（门关一行都不打 = 出厂日志逐字不变）。为什么必须有它：配置覆写器的写后
 	// 读回只证明「文件里是 true」，证明不了「引擎按这个值跑」；而「键没被读到」与「原点恒零」两种
 	// 失效在图像上都长得像绿（同 `shadow: mode=` / `csm.force_cascade=` 两条回显的既有纪律）。

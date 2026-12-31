@@ -1,6 +1,6 @@
 # 上采样可微训练计划（GT 基础设施 + 反向入图 + TBPTT）
 
-> **状态：2026-12-31 立项；阶段 0 已完成；阶段 1A 已完成（静态参考 GT：`taa.jitter_only_period` dev-only 抖动 + `/readback frames` 多帧 raw + `tools/gt_static_ref.py`，N/2N 收敛与正反锚实测）；阶段 1B/1C 待开工。**
+> **状态：2026-12-31 立项；阶段 0 已完成；阶段 1A 已完成；阶段 1B 已完成（动态配对序列：双进程按状态轨迹对齐＋冻结状态逐帧抓 jitter；`tools/gt_dynamic_seq.py` generate/validate/selftest；5 预设序列/正反锚/两跑一致实测）；阶段 1C 待开工。**
 > 目标一句话：让自家上采样（以及后续 frame generation）的参数**自动跑出来**——先造出可信的
 > 训练 GT 与动态序列，再把反向 pass 接进渲染图、参数/梯度缓冲与 TBPTT 接上，先打通「能训」
 > 的最小闭环，再做第一次自动调参。**第一步 = GT 基础设施，尽量复用现有捕获/参考/指标设施。**
@@ -123,7 +123,9 @@
     readback 0.141–0.145 s/帧无显著成本分辨力）。`restir_spatial` 对噪声/收敛无可测改善
     （0.01816 vs 0.01829），不纳入参考 profile。`tools/gt_static_ref.py` 默认先保留
     `delivery_1a`（现有 1A 行为逐位不变），GT 参考档用 `--rtgi-profile`/逐键覆写显式指定，
-    manifest/readings 记录请求值 + 引擎日志回声 + 图形态核对。读数 →
+    manifest/readings 记录请求值 + 引擎日志回声 + 图形态核对。**用户 2026-12-31 接受：
+    GT 参考档取 `state_only_k4`（K=4、时域去噪尾关、history=0、spatial=false）；GT 出图固定
+    在 RTX 5090 机器上跑**（GT 采集不吃实时性，K/采样可以放开）。读数 →
     `docs/近期实测数据.md §7`、`build/gt_dataset/static_ref/profile_sweep/`。
 - **动态一致性**：每帧 GT 与输入必须是**同一状态 `S(t)`**（相机/物体/动画/物理/粒子一致）；
   `dtSeconds` 固定（非墙钟）；状态可复现（确定性回放或逐帧状态快照/同状态双渲染）；状态不一致
@@ -318,6 +320,18 @@
 - 验收：至少静态 + 相机运动 + 物体运动序列（含 warmup 与多帧窗口）可生成与加载；同 seed 两跑
   状态/哈希一致（或按容差说明）；错帧/状态不一致反锚被检出；数据集生成脚本/配置入库、数据
   目录不入库；默认路径无变化。
+
+- 1B 落地（2026-12-31）：选中「双进程按状态轨迹对齐 + 冻结状态逐帧抓 jitter」——LR 进程
+  `aa=fsr` + deterministic + dev-only `fsr.fixed_frame_time_ms` 定值（默认 0 = 墙钟逐位不变），
+  `/readback frames=W+T` 连拍；GT 进程 `aa=off` + `taa.jitter_only_period` + `rtgi=state_only_k4`，
+  `/sim/control paused` 按 LR stepIndex 单步推进并冻结帧驱动相机（`cameraSystem` 3 参重载只在
+  暂停 0 步帧冻结；2 参旧路径逐位不变），每状态连拍 N 帧取线性 HDR 均值。输入面白名单扩
+  `depth`（主 D32、`d32_sfloat` 容器）与 `ao_applied`（FSR 色链头），`velocity` 用现有基空间
+  un-jittered 速度；manifest 增相机位姿/ViewProjection/exposure/fixed frameTimeDelta/逐帧 sha256。
+  工具 `tools/gt_dynamic_seq.py`（generate/validate/selftest，5 预设：static / camera yaw /
+  camera dolly / 刚体物体 / Fox 骨骼动画 + render_scale=0.75 多分辨率）；状态 hash =
+  stepIndex+simHash+相机位姿+曝光+near/far，LR/GT 逐位相等才落盘；验证覆盖缺帧/错尺寸/非有限/
+  状态不一致/错配对/关抖动/混时域/错误 profile。数据落 `build/gt_dataset/` 不入 git。
 
 #### 1C 指标与校验工具（复用 `imgqa`，不写临时 Python 指标）
 

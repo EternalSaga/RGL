@@ -259,6 +259,8 @@ RAW_FORMAT_BPP = {
     "r8_unorm": 1, "rg16_snorm": 4, "rg16_sfloat": 4, "r16_sfloat": 2,
     "r16_snorm": 2, "rgba32_sfloat": 16, "rgba16_sfloat": 8,
     "rgba8_srgb": 4, "rgba8_unorm": 4,
+    # 阶段 1B 动态序列：主深度 D32_SFLOAT（原始 4B/px；容器层只搬字节，语义由附件名 depth 钉）。
+    "d32_sfloat": 4,
 }
 
 

@@ -99,11 +99,13 @@ void readFloatKey(const LuaTable& root, const char* key, float& dst) {
 static void readFsrBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTrace& trace) {
 	trace.read.emplace_back("fsr.temporal");
 	trace.read.emplace_back("fsr.jitter");
+	trace.read.emplace_back("fsr.fixed_frame_time_ms");
 	const LuaTable fsr = root.getTable("fsr");
 	if (!fsr.valid())
 		return;
 	readBoolKey(fsr, "temporal", cfg.fsrTemporal);
 	readBoolKey(fsr, "jitter", cfg.fsrJitter);
+	readFloatKey(fsr, "fixed_frame_time_ms", cfg.fsrFixedFrameTimeMs);
 }
 
 /**

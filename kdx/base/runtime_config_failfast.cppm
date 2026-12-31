@@ -789,8 +789,8 @@ namespace Knodax {
 		return fmt::format("runtime config ({}): fsr must be a table, got {}",
 			path, luaTypeName(type));
 	const LuaTable block = asTable(raw);
-	static constexpr std::array<std::string_view, 3> kAllowed{"temporal", "jitter",
-		"tunables"};
+	static constexpr std::array<std::string_view, 4> kAllowed{"temporal", "jitter",
+		"fixed_frame_time_ms", "tunables"};
 	if (auto err = rejectUnknownTableKeys(block, kAllowed, "fsr",
 			"；五枚运行期旋钮住在 fsr.tunables 表内，平铺旧键不再接受", path))
 		return err;

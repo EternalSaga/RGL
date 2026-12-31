@@ -139,7 +139,9 @@
 ## 4. 运行期旋钮（`fsr.tunables`）
 
 - 入口：`runtime.lua` 的 `fsr = { temporal, jitter, tunables = { ... } }`；**单个可选表**，缺表/
-  空表/缺字段 = 默认。字段（snake_case 配置 ↔ camelCase `/state`）：
+  空表/缺字段 = 默认。另有 dev-only `fsr.fixed_frame_time_ms`（默认 `0` = 墙钟逐位不变；>0 时
+  自家上采样用定值替换 `frameTimeDelta`，供动态 GT 采集，不进 `/state.fsr.tunables`）。字段
+  （snake_case 配置 ↔ camelCase `/state`）：
 
   | 键（`fsr.tunables.*`） | `/state.fsr.tunables` 字段 | 默认 | 解析期合法域（越域拒，不钳） |
   |---|---|---|---|

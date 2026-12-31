@@ -80,6 +80,36 @@ export bool rpcReadbackPending(const ReadbackSession& session) {
 
 namespace {
 
+/**
+ * 阶段 1B：把产物帧 manifest 需要的**状态事实**从 registry 读进 RawCaptureMeta
+ * （相机姿态/模式/up + ViewProjection 的 view/未抖 proj/jitter/near/far + SceneEnv 的
+ * exposure/固定 frameTimeDelta）。抽成 helper 是因为直接塞进 `rpcSettleReadback` 会让
+ * 它认知复杂度顶过 15 红线（实测 27）；这里只读 ctx、不碰捕获/落盘/协议。
+ * @param registry 场景 registry（产物帧的 systems 产物）
+ * @param meta 写目标（其余字段由调用方填）
+ */
+void fillReadbackStateFacts(entt::registry& registry, RawCaptureMeta& meta) {
+	meta.cameraMode = registry.ctx().get<Camera>().mode == CameraMode::Fps ? "fps" : "trackball";
+	const auto& cam = registry.ctx().get<Camera>();
+	meta.cameraUp = {cam.up.x, cam.up.y, cam.up.z};
+	meta.cameraYawDegrees = glm::degrees(static_cast<double>(cam.yaw));
+	meta.cameraPitchDegrees = glm::degrees(static_cast<double>(cam.pitch));
+	if (const auto* vp = registry.ctx().find<ViewProjection>()) {
+		for (int c = 0; c < 4; ++c)
+			for (int r = 0; r < 4; ++r) {
+				meta.viewMatrix[static_cast<size_t>(c * 4 + r)] = vp->view[c][r];
+				meta.projMatrix[static_cast<size_t>(c * 4 + r)] = vp->projUnjittered[c][r];
+			}
+		meta.nearPlane = vp->nearPlane;
+		meta.farPlane = vp->farPlane;
+		meta.jitterPx = {vp->jitterPx.x, vp->jitterPx.y};
+	}
+	if (const auto* env = registry.ctx().find<SceneEnv>()) {
+		meta.exposure = env->exposure;
+		meta.frameTimeDeltaMs = env->fsrFixedFrameTimeMs > 0.0f ? env->fsrFixedFrameTimeMs : -1.0;
+	}
+}
+
 /** 用会话存的附件名单挂一次帧内 raw 回读（首帧 / 锚点帧 / 多帧续拍共用一份）。 */
 void requestReadbackCapture(const ReadbackSession& session, Renderer& renderer) {
 	std::vector<std::string_view> views;
@@ -305,6 +335,8 @@ export void rpcSettleReadback(ReadbackSession& session, entt::registry& registry
 	meta.cameraPosition = {cam.position.x, cam.position.y, cam.position.z};
 	meta.cameraTarget = {cam.target.x, cam.target.y, cam.target.z};
 	meta.cameraFovDegrees = glm::degrees(static_cast<double>(cam.fov));
+	// 阶段 1B 状态事实（相机姿态/ViewProjection/exposure/固定 frameTimeDelta）另起 helper。
+	fillReadbackStateFacts(registry, meta);
 	meta.frame = productFrame;  // 产物 = 上一帧 drawFrame 画的（同 /shotburst 的落帧口径）
 	// 产物帧 = 上一帧 drawFrame；本函数是**帧首钩子**结算，registry 仍是那一帧 systems 的产物
 	// （下一帧的 camera / animation 尚未跑），所以此刻读到的步号与变换/灯位正对应 manifest.frame。

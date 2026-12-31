@@ -830,6 +830,18 @@ export struct CameraControlHook {
 	std::function<void(Camera&, entt::registry&, float dt)> step;
 };
 
+namespace {
+
+/** 相机输入控制与跟随两段（`cameraSystem` 两个重载共用一份，避免两份接线各自漂）。 */
+void applyCameraOwners(entt::registry& rg, Camera& camera, float dt) {
+	if (const auto* hook = rg.ctx().find<CameraControlHook>(); hook != nullptr && hook->step)
+		hook->step(camera, rg, dt);
+	if (const auto* follow = rg.ctx().find<CameraFollowTarget>())
+		applyCameraFollow(camera, *follow, dt);
+}
+
+}  // namespace
+
 /**
  * 相机 system（每帧一次，system 链首位：camera→origin→animation→bounds→projection→renderlist）：
  * 1) 相机输入控制：查 registry ctx 的 `CameraControlHook`，有 `step` 才调用（由子系统控制器
@@ -842,12 +854,32 @@ export struct CameraControlHook {
  */
 export void cameraSystem(entt::registry& rg, float dt) {
 	auto& camera = rg.ctx().get<Camera>();
-	if (const auto* hook = rg.ctx().find<CameraControlHook>(); hook != nullptr && hook->step)
-		hook->step(camera, rg, dt);
-	if (const auto* follow = rg.ctx().find<CameraFollowTarget>())
-		applyCameraFollow(camera, *follow, dt);
-
+	applyCameraOwners(rg, camera, dt);
 	applyFrameDrivenMotion(camera);  // 门 `frame_yaw` / `frame_dolly`（默认 0 = 早退，机位逐位不变）
+}
+
+/**
+ * 带「冻结帧驱动」开关的相机 system 重载（帧循环调用；阶段 1B 冻结状态采集用）。
+ *
+ * 语义与 2 参版逐位相同，**只多一条**：`freezeFrameDriven == true` 时**不推进**帧驱动
+ * `frame_yaw` / `frame_dolly`。调用方（帧循环）在 `SimControl.paused && stepsThisFrame == 0`
+ * （暂停且本帧没消费排队单步）时置真。
+ * 为什么必须这样：GT 参考要在同一状态 `S(t)` 下连拍 N 帧子像素抖动样本，而抖动相位
+ * 跟 `frameId` 走、状态跟 `stepIndex` 走；`/sim/control` 暂停时 `stepIndex` 不动，
+ * 但旧行为里 `yawFrameIndex` 仍按渲染帧 +1 ⟹ 相机每张样本都转一格，「同状态」不成立。
+ * 暂停文档本来就承诺「相机 WASD、动画、灯全停」，本重载让帧驱动诊断门也遵守同一暂停语义。
+ * 不暂停（含 deterministic 1 步/帧）与 2 参版逐位相同；`frame_yaw = frame_dolly = 0`
+ * 的交付默认路径连本分支都不进入任何算术。
+ * @param rg registry（读 CameraControlHook / CameraFollowTarget；写 Camera）
+ * @param dt 帧间隔（秒）
+ * @param freezeFrameDriven true = 本帧不推进帧驱动相机（暂停 0 步帧；见函数头注释）
+ */
+export void cameraSystem(entt::registry& rg, float dt, bool freezeFrameDriven) {
+	auto& camera = rg.ctx().get<Camera>();
+	applyCameraOwners(rg, camera, dt);
+	if (freezeFrameDriven)
+		return;  // 暂停 0 步帧：冻结帧驱动相机（同状态多帧抖动采样；见函数头注释）
+	applyFrameDrivenMotion(camera);
 }
 
 

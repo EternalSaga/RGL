@@ -757,7 +757,9 @@ std::vector<FrameSystem> buildFrameSystems(entt::registry& rg, Knodax::Resources
 			break;
 		case FramePhase::camera:
 			systems.push_back({"camera", [](entt::registry& rg, const Knodax::FrameTime& ft) {
-				cameraSystem(rg, ft.dtSeconds);
+				const auto* ctl = rg.ctx().find<SimControl>();
+				cameraSystem(rg, ft.dtSeconds,
+					ctl != nullptr && ctl->paused && ft.stepsThisFrame == 0u);
 			}});
 			break;
 		case FramePhase::postCamera:

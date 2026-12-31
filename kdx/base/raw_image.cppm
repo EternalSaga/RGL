@@ -155,12 +155,18 @@ export inline constexpr std::array<std::string_view, 3> kRawReadbackCandidates{
 //     材质掩膜 A/B 配对差用它，而不是交付 PNG 的 8-bit 量化值）。
 // 两枚都按 `kFloatRadianceLog` 档落盘 PNG（数值判据吃 `.bin`）。存在性仍由运行期图决定
 // （`scene_hdr` 在自定义图可能没有；点名而图里没有 = 404）。
-export inline constexpr std::array<std::string_view, 17> kRawReadbackOptionalAttachments{
+export inline constexpr std::array<std::string_view, 19> kRawReadbackOptionalAttachments{
 	"rtgi_fixed", "rtgi_fixed2", "rtgi_denoise_radiance", "rtgi_denoise_accum",
 	"rtgi_diffuse", "rtgi_diffuse_full", "rtgi_hitdist",
 	"gbuffer_metalrough", "gbuffer_albedo", "rtgi_denoise_guides0",
 	"rtgi_denoise_len", "rtgi_denoise_accum2", "rtgi_fixed_variance", "velocity",
-	"gbuffer_emissive", "scene_hdr", "rtgi_di_out"};
+	"gbuffer_emissive", "scene_hdr", "rtgi_di_out",
+	// 第十八~十九枚（阶段 1B 动态配对序列）：上采样实际消费的深度与 AO 后链头色。
+	// 两枚都按 `kFloatRadianceLog` 落盘 PNG（数值判据只吃 `.bin`）：depth = 主深度图
+	// （D32_SFLOAT，4 B/px，容器格式 tag = `d32_sfloat`），ao_applied = FSR 的色输入链头
+	// （rgba16_sfloat，与 scene_hdr 同域）。存在性仍由运行期图决定（aa=fsr 时 ao_applied
+	// 才在；depth 恒在）。
+	"depth", "ao_applied"};
 
 /** 名字在 debug 白名单里吗（顺序契约与 PNG 映射档都由它决定，见上一条）。 */
 export constexpr bool isRawReadbackOptionalAttachment(std::string_view name) {
@@ -279,6 +285,10 @@ constexpr std::optional<uint32_t> rawBytesPerPixel(std::string_view tag) {
 		return 16u;
 	if (tag == "rgba16_sfloat")
 		return 8u;
+	// 主深度图（D32_SFLOAT）——阶段 1B GT 配对序列的 depth 输入面；容器只存 4 B/px 原字节，
+	// 语义由附件名 `depth` 与 `d32_sfloat` 档共同钉住（不猜 bpp）。
+	if (tag == "d32_sfloat")
+		return 4u;
 	// ⚠ 这两行**字节数相同、语义不同**（P4 驱动量预飞行读回 G-buffer 材质两通道时加）：
 	//   `rgba8_srgb` = G-buffer albedo，**显示编码**的颜色（消费方要 sRGB→线性才能和辐亮度比）；
 	//   `rgba8_unorm` = G-buffer metalrough，**线性量化数据**（`.r` = metallic、`.g` = roughness，

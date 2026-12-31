@@ -195,6 +195,9 @@ export class Resources {
 	/** @return 深度图 view const 引用（raii ImageView，eDepth aspect）；Renderer 绑定
 	 * depth 附件用。 */
 	const vk::raii::ImageView& getDepthImageView() const { return depthImageView; }
+	/** @return 深度图当前 extent（= 最近一次创建/重建时的渲染 extent）。阶段 1B `/readback`
+	 * 的 depth 附件回读取尺寸用（深度图不在 RT 缓存里，`rts.find` 找不到它）。 */
+	vk::Extent2D getDepthExtent() const { return depthExtent; }
 
 	/**
 	 * 重建深度图 + view（**渲染** extent 变化后旧深度图不可复用）：先 device waitIdle
@@ -212,6 +215,7 @@ export class Resources {
 		auto result = createDepthImage(allocator, extent);
 		if (!result) return std::unexpected(std::move(result).error());
 		depthImage = std::move(*result);
+		depthExtent = extent;
 		depthImageView = vk::raii::ImageView(vkDevice.getDevice(), buildDepthView(*depthImage));
 		if (depthSampleSlot != kNoDepthSampleSlot) {  // SSAO 槽已领（startup 早于首次 resize）
 			// 换图后必须重写同槽描述符；写失败出声（否则槽里仍指已析构的旧图 ⟹ 深度采样脏值）
@@ -1039,6 +1043,7 @@ export class Resources {
 	Knodax::Swapchain& vkSwapchain;  // 交换链层引用；构造期深度图 extent（resize 后重建经 recreateDepthImage）
 	Knodax::VmaAllocatorRAII allocator;  // VMA 分配器（BDA flag，见 impl 构造器）；全部 buffer/image/heap 经它创建
 	Knodax::VmaImage depthImage;  // 深度图（eD32Sfloat；swapchain resize 后重建，重建前 waitIdle）
+	vk::Extent2D depthExtent{};  // 深度图当前渲染 extent（阶段 1B raw depth 回读取尺寸；与 depthImage 同步重建）
 	vk::raii::ImageView depthImageView;  // 深度图 view（raii，不可拷贝——成员初始化列表构造；与 depthImage 同步重建）
 	/** SSAO 深度采样槽（Runtime 段，kNoDepthSampleSlot = 未领）；槽号终身有效，
 	 * recreateDepthImage 后经 writeDepthSampleDescriptor 重写指向新 view。 */

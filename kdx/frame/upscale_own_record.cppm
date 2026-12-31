@@ -257,12 +257,19 @@ void buildFrameIfNeeded(UpscaleOwnRuntime& rt) {
 		throw std::runtime_error(
 			"upscale_own: record 前没有 setFrameContext（执行器契约被绕过）");
 	syncTunablesFromLive(rt);  // 阶段 5：热重载/配置旋钮每帧现取（下一帧生效）
-	const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
-		std::chrono::steady_clock::now().time_since_epoch()).count();
-	const float frameMs = rt.lastDispatchNs
-		? static_cast<float>(nowNs - *rt.lastDispatchNs) / 1.0e6f
-		: 16.667f;
-	rt.lastDispatchNs = nowNs;
+	// 阶段 1B：固定 frameTimeDelta（dev-only 采集档，0 = 关）时不读墙钟；否则沿用原墙钟算法。
+	float frameMs = 16.667f;
+	const float fixedMs = rt.fsrTunablesLive ? rt.fsrTunablesLive->fixedFrameTimeMs : 0.0f;
+	if (fixedMs > 0.0f) {
+		frameMs = fixedMs;
+	} else {
+		const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+			std::chrono::steady_clock::now().time_since_epoch()).count();
+		frameMs = rt.lastDispatchNs
+			? static_cast<float>(nowNs - *rt.lastDispatchNs) / 1.0e6f
+			: 16.667f;
+		rt.lastDispatchNs = nowNs;
+	}
 	// 内容位移（不是投影注入量）：与 FsrPassBody 同源（contentShiftPx；基空间档归 0）
 	const glm::vec2 shift = contentShiftPx(
 		glm::vec2{rt.pending.jitterPx[0], rt.pending.jitterPx[1]});

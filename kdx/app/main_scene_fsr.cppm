@@ -40,7 +40,9 @@ namespace Knodax {
  * @return 活值载体 shared_ptr（同一实例交给 `registerFsrBody`）
  */
 std::shared_ptr<FsrTunablesLive> wireFsrTunables(entt::registry& registry, FsrTuning fsrTuning) {
-	auto live = std::make_shared<FsrTunablesLive>(FsrTunablesLive{.value = fsrTuning});
+	const float fixedFrameTimeMs = registry.ctx().get<SceneEnv>().fsrFixedFrameTimeMs;
+	auto live = std::make_shared<FsrTunablesLive>(
+		FsrTunablesLive{.value = fsrTuning, .fixedFrameTimeMs = fixedFrameTimeMs});
 	registry.ctx().emplace<std::shared_ptr<FsrTunablesLive>>(live);
 	return live;
 }

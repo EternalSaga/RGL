@@ -19,6 +19,7 @@ tools-check:
     @cmake --build {{ BUILD }} --target imgqa
     @{{ IMGQA_BIN }} selftest
     @python tools/gt_static_ref.py selftest
+    @python tools/gt_dynamic_seq.py selftest
     @python tools/pyscene_materials_selftest.py
     @cmake --build {{ BUILD }} --target meshlet_pack
     @just lua-stub-check

@@ -351,4 +351,36 @@ TEST_CASE("camera_frame_dolly：往返推拉门（正弦闭式、零点/周期�
 	CHECK(off.camera.yawFrameIndex == 0u);
 }
 
+TEST_CASE("camera_frame_dolly：freezeFrameDriven 重载（暂停 0 步帧冻结帧驱动相机；阶段 1B）") {
+	// 阳性锚点：3 参重载 freeze=true 时 yaw/dolly 与计数器都不动；freeze=false 与 2 参版等价。
+	// 反向：freeze 被忽略 ⟹ 冻结帧里 yawFrameIndex 仍 +1 / position 仍被推 ⟹ 本用例红。
+	DollyRig rig;
+	setupFpsOnOrigin(rig.camera, kStep);
+	rig.camera.frameYaw = 0.125f;
+	rig.camera.yawBase = 0.0f;
+	rig.camera.yaw = 0.0f;
+	cameraSystem(rig.rg, 0.016f, false);  // 首帧（先加后用）：index=1, yaw=0.125
+	CHECK(rig.camera.yawFrameIndex == 1u);
+	CHECK(rig.camera.yaw == 0.125f);
+	const glm::dvec3 pos1 = rig.camera.position;
+	const double applied1 = rig.camera.dollyApplied;
+	for (int i = 0; i < 4; ++i)
+		cameraSystem(rig.rg, 0.0f, true);  // 暂停 0 步帧 ×4：全部冻结
+	CHECK(rig.camera.yawFrameIndex == 1u);
+	CHECK(rig.camera.yaw == 0.125f);
+	CHECK(rig.camera.position == pos1);
+	CHECK(rig.camera.dollyApplied == applied1);
+	cameraSystem(rig.rg, 0.016f, false);  // 下一活动帧恢复推进
+	CHECK(rig.camera.yawFrameIndex == 2u);
+	CHECK(rig.camera.yaw == 0.25f);
+	CHECK(rig.camera.position != pos1);
+	// 2 参重载保持旧语义（全推进）——既有单测/外部调用不被新重载改变。
+	DollyRig legacy;
+	setupFpsOnOrigin(legacy.camera, kStep);
+	for (int i = 0; i < 3; ++i)
+		legacy.frame(0.0f);
+	CHECK(legacy.camera.yawFrameIndex == 3u);
+	CHECK(legacy.camera.position.z == 3.0 - 3.0 * kStep);
+}
+
 }  // namespace Knodax

@@ -66,6 +66,7 @@ Resources::Resources(Knodax::AppContext& vkInstance, Knodax::DeviceContext& vkDe
 		  // 深度图按**渲染** extent 分配（批 14.3）：它与 G-buffer / scene_hdr 同网格，
 		  // 必须与颜色附件一致，而不是与后缓冲一致。renderScale=1.0 时两者相等。
 		  depthImage(createDepthImage(allocator, vkSwapchain.getRenderExtent()).value()),
+		  depthExtent(vkSwapchain.getRenderExtent()),
 		  depthImageView(vkDevice.getDevice(), buildDepthView(*depthImage)),
 		  descriptorHeap(createDescriptorHeap().value()),
 		  samplerHeap(createSamplerHeap().value()),
@@ -106,7 +107,10 @@ std::expected<Knodax::VmaImage, Error> Resources::createDepthImage(Knodax::VmaAl
 			// 全屏 AO / 接触阴影 / 速度场以 SAMPLED_IMAGE 读深度重建世界坐标
 			//（见 Resources::ensureDepthSampleSlot）。此前无任何 shader 采深度，
 			// 故本 flag 增量为纯行为中性（不改变既有渲染结果）。
-			vk::ImageUsageFlagBits::eSampled;
+			vk::ImageUsageFlagBits::eSampled |
+			// 阶段 1B `/readback` 的 depth 附件原始回读（vkCmdCopyImageToBuffer 必须
+			// TRANSFER_SRC；只增一个 usage 位、不改格式/布局/渲染语义，交付像素中性）。
+			vk::ImageUsageFlagBits::eTransferSrc;
 
 		VmaAllocationCreateInfo depthAllocInfo{};
 		depthAllocInfo.usage = VMA_MEMORY_USAGE_AUTO;

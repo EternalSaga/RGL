@@ -48,6 +48,18 @@ export struct RawCaptureMeta {
 	std::array<double, 3> cameraPosition{};
 	std::array<double, 3> cameraTarget{};
 	double cameraFovDegrees = 0.0;
+	// ── 阶段 1B 动态配对序列：状态/采样可复核字段（只增 manifest 键，不改既有字段语义）──
+	std::string cameraMode;                ///< "fps" / "trackball"
+	std::array<double, 3> cameraUp{};      ///< 相机 up 方向量（float 值上扩到 double）
+	double cameraYawDegrees = 0.0;         ///< fps 有效朝向（度；与 /camera 同口径）
+	double cameraPitchDegrees = 0.0;
+	std::array<float, 16> viewMatrix{};    ///< 产物帧 view（列主序 c*4+r）；含渲染原点平移
+	std::array<float, 16> projMatrix{};    ///< 产物帧**未抖**投影（列主序 c*4+r）
+	double nearPlane = 0.0;                ///< 投影实际生效 near（ViewProjection）
+	double farPlane = 0.0;
+	std::array<float, 2> jitterPx{0.0f, 0.0f};  ///< 产物帧注入投影的抖动（渲染像素）
+	double exposure = 0.0;                 ///< SceneEnv.exposure（FSR preExposure 的来源）
+	double frameTimeDeltaMs = -1.0;        ///< >0 = FSR 固定帧间隔配置值（定值采集）；-1 = 墙钟
 	uint64_t frame = 0;                    ///< 实际落帧
 	uint64_t stepIndex = 0;                ///< 产物帧的模拟步号（SceneLightClock，缺 = 0）
 	std::string simHash;                   ///< 产物帧模拟状态摘要（sim_hash，16 位小写 hex）

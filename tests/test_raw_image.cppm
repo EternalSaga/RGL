@@ -65,6 +65,7 @@ TEST_CASE("raw_image: 三种 bpp 的容器 round-trip（头逐字段 + payload �
 		{"r8_unorm", 4, 3, 1},
 		{"rg16_snorm", 4, 3, 4},
 		{"rgba32_sfloat", 4, 3, 16},
+		{"d32_sfloat", 4, 3, 4},
 	};
 	for (const auto& c : cases) {
 		CAPTURE(c.tag);
@@ -218,8 +219,8 @@ TEST_CASE("raw_image 名单与引擎常量绑定（改名 = 这里红）") {
 //  - 把候选四项的拼法换成"就地重抄字面量" → 本文件上面那条既有常量绑定用例先红。
 TEST_CASE("raw_image: debug 白名单十七枚与图侧附件名常量/契约表绑定（改名 = 这里红）") {
 	// 前提守卫：对空集合断言 = 假绿。⚠ 枚数只在这里钉一份（数组本身是真相源，这条钉"别偷偷少一项"）。
-	REQUIRE(Knodax::kRawReadbackOptionalAttachments.size() == 17);
-	const std::array<std::string_view, 17> graphNames{Knodax::kRtgiFixedName,
+	REQUIRE(Knodax::kRawReadbackOptionalAttachments.size() == 19);
+	const std::array<std::string_view, 19> graphNames{Knodax::kRtgiFixedName,
 		Knodax::kRtgiFixed2Name, Knodax::kRtgiDenoiseRadianceName, Knodax::kRtgiDenoiseAccumName,
 		Knodax::kRtgiDiffuseName, Knodax::kRtgiDiffuseFullName, Knodax::kRtgiHitDistName,
 		// ── P4 驱动量预飞行（第九~十四枚）──
@@ -233,7 +234,9 @@ TEST_CASE("raw_image: debug 白名单十七枚与图侧附件名常量/契约表
 		Knodax::kVelocityName,  // D 批：速度场附件（.bin = 精确 FP16 速度读数）
 		// ── 室内场景验收批（第十六~十七枚）：G-buffer emissive + 线性 scene_hdr ──
 		Knodax::kGBufferEmissiveName, Knodax::kSceneHdrName,
-		Knodax::kRtgiDiOutName};
+		Knodax::kRtgiDiOutName,
+		// 阶段 1B：depth + AO 后链头色。
+		Knodax::kDepthName, Knodax::kAoAppliedName};
 	for (std::size_t i = 0; i < graphNames.size(); ++i)
 		CHECK(Knodax::kRawReadbackOptionalAttachments[i] == graphNames[i]);
 	// 🔴 上面两枚 G-buffer 名字常量只保证"名字同源"，**通道语义靠格式**：
@@ -278,6 +281,14 @@ TEST_CASE("raw_image: debug 白名单十七枚与图侧附件名常量/契约表
 	CHECK(Knodax::kRawReadbackOptionalAttachments[15] == "scene_hdr");
 	CHECK(Knodax::isRawReadbackOptionalAttachment("rtgi_di_out"));
 	CHECK(Knodax::kRawReadbackOptionalAttachments[16] == "rtgi_di_out");
+	// 阶段 1B 两枚：按名点名 + 格式档（depth = d32_sfloat 4B；ao_applied = rgba16_sfloat 8B）。
+	CHECK(Knodax::isRawReadbackOptionalAttachment("depth"));
+	CHECK(Knodax::isRawReadbackOptionalAttachment("ao_applied"));
+	CHECK(Knodax::kRawReadbackOptionalAttachments[17] == Knodax::kDepthName);
+	CHECK(Knodax::kRawReadbackOptionalAttachments[18] == Knodax::kAoAppliedName);
+	CHECK(Knodax::rawImageFormatBytes("d32_sfloat") == 4u);
+	CHECK(Knodax::kAoAppliedFormat == "rgba16_sfloat");
+	CHECK(Knodax::rawImageFormatBytes(Knodax::kAoAppliedFormat) == 8u);
 	CHECK_MESSAGE(Knodax::kRtgiMomentFormat == "rgba32_sfloat",
 		"矩档不再是 rgba32_sfloat（accum2 / fixed_variance 的申报格式变了，解析侧按 16B/px 解会错位）");
 	CHECK_MESSAGE(Knodax::rawImageFormatBytes(Knodax::kRtgiMomentFormat) == 16u,
@@ -349,7 +360,7 @@ TEST_CASE("raw_image: debug 附件的 PNG 映射档逐枚点名（含白名单�
 		 "rtgi_denoise_accum", "rtgi_diffuse", "rtgi_diffuse_full", "rtgi_hitdist",
 		 "rtgi_denoise_guides0", "rtgi_denoise_len",
 		 "rtgi_denoise_accum2", "rtgi_fixed_variance", "velocity",
-		 "gbuffer_emissive", "scene_hdr"})
+		 "gbuffer_emissive", "scene_hdr", "depth", "ao_applied"})
 		CHECK_MESSAGE(Knodax::rawReadbackPngMapping(name) == RawPngMapping::kFloatRadianceLog,
 			"这枚是浮点面，不该走字节直存档：" << name);
 	// 🔴 白名单**外**也是答案的一种：固定三项必须走那条从没变过的交付外观档。
@@ -364,7 +375,8 @@ TEST_CASE("raw_image: debug 附件的 PNG 映射档逐枚点名（含白名单�
 	std::size_t accounted = 0;
 	for (const auto name : Knodax::kRawReadbackOptionalAttachments)
 		accounted += (name == "gbuffer_metalrough" || name == "gbuffer_albedo"
-			|| name == "gbuffer_emissive" || name == "scene_hdr"
+			|| name == "gbuffer_emissive" || name == "scene_hdr" || name == "depth"
+			|| name == "ao_applied"
 			|| name == "velocity" || std::string_view{name}.starts_with("rtgi_")) ? 1u : 0u;
 	CHECK_MESSAGE(accounted == Knodax::kRawReadbackOptionalAttachments.size(),
 		"白名单里有附件没被显式归过 PNG 档（accounted " << accounted << " / 名单 "

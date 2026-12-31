@@ -90,6 +90,8 @@ constexpr std::string_view kRuntimeKeys[]{
 	"tonemap.curve",
 	"fsr.temporal",
 	"fsr.jitter",
+	// 阶段 1B dev-only：固定 FSR frameTimeDelta（默认 0 = 墙钟；动态 GT 采集设 >0 消除墙钟）。
+	"fsr.fixed_frame_time_ms",
 	// 阶段 5 第一步：vendor 遗留 5 个 FSR configure key 的运行期旋钮，住 `fsr.tunables`
 	// **嵌套表**（用户 2026-12-31 裁决：表结构可直接序列化/反序列化，给训练输出 dump 的
 	// `return { ... }` 用；不再接受平铺的 `fsr.<旋钮>` 键）。语义/默认值/合法域 →

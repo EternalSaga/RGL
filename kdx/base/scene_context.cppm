@@ -1045,6 +1045,11 @@ export struct SceneEnv {
 	/// 0 = 未设置，消费侧回落 kTaaJitterPeriod。字段名刻意不叫 phaseCount：与同名自由函数
 	/// 并存时 `env.fsrJitterPhaseCount(...)` 这种表达式是纯阅读陷阱。
 	uint32_t fsrJitterPeriod = 0;
+	/// 阶段 1B dev-only 固定 FSR frameTimeDelta（ms；0 = 墙钟）。由 main:tuning_contexts 从
+	/// `RuntimeConfig::fsrFixedFrameTimeMs` 写入；消费 = `wireFsrTunables` 抄进活值载体 +
+	/// `/readback` manifest 回显实际采集值（`debug_rpc_readback` 已 import 本模块，不必再拉
+	/// `runtime_config` 的 import 闭包）。
+	float fsrFixedFrameTimeMs = 0.0f;
 	// FSR **申报侧**两枚（能力观测批 2：`/state` fsr 段的 gateOpen / temporalConfig）：
 	// gateOpen = runtime.lua `aa == "fsr"` 门开没开；fsrTemporalConfig = `fsr.temporal`
 	// 键原值。装配期由 assembleBackEnd 回填（与 fsrJitter 同批同时机）。**生效侧**

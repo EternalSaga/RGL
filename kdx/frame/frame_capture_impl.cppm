@@ -58,11 +58,11 @@ uint64_t alignUp(uint64_t value, uint64_t align) {
  * 报错时，另一条看起来仍然绿。
  */
 void issueCaptureBarrier(vk::raii::CommandBuffer& cmd, VkImage image,
-	vk::ImageLayout from, vk::ImageLayout to, vk::PipelineStageFlags2 srcStage,
-	vk::AccessFlags2 srcAccess, vk::PipelineStageFlags2 dstStage,
-	vk::AccessFlags2 dstAccess) {
+	vk::ImageLayout from, vk::ImageLayout to, vk::ImageAspectFlags aspect,
+	vk::PipelineStageFlags2 srcStage, vk::AccessFlags2 srcAccess,
+	vk::PipelineStageFlags2 dstStage, vk::AccessFlags2 dstAccess) {
 	vk::ImageMemoryBarrier2 b = Knodax::createImageBarrier(image, from, to,
-		vk::ImageAspectFlagBits::eColor, srcStage, dstStage, srcAccess, dstAccess);
+		aspect, srcStage, dstStage, srcAccess, dstAccess);
 	vk::DependencyInfo dep{};
 	dep.setImageMemoryBarriers(b);
 	cmd.pipelineBarrier2(dep);
@@ -70,12 +70,13 @@ void issueCaptureBarrier(vk::raii::CommandBuffer& cmd, VkImage image,
 
 /** 录一条 image→buffer 拷贝（region 行紧凑；bufferOffset 由调用方保证 texel 对齐）。 */
 void issueCopyImageToBuffer(vk::raii::CommandBuffer& cmd, VkImage image, uint32_t w,
-	uint32_t h, VkBuffer buffer, VkDeviceSize offset) {
+	uint32_t h, VkBuffer buffer, VkDeviceSize offset,
+	vk::ImageAspectFlags aspect = vk::ImageAspectFlagBits::eColor) {
 	VkBufferImageCopy region{};
 	region.bufferOffset = offset;
 	region.bufferRowLength = w;
 	region.bufferImageHeight = h;
-	region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+	region.imageSubresource = {static_cast<VkImageAspectFlags>(aspect), 0, 0, 1};
 	region.imageExtent = {w, h, 1};
 	::vkCmdCopyImageToBuffer(*cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
 		buffer, 1, &region);
@@ -145,7 +146,9 @@ consteval bool debugWhitelistNamesBound() {
 		// 第十六~十七枚（室内场景验收批）：G-buffer emissive + tonemap 前线性场景色。
 		kGBufferEmissiveName, kSceneHdrName,
 		// 第十八枚（动态噪点排查）：ReSTIR DI 直出（rgba16_sfloat，全分辨率）。
-		kRtgiDiOutName};
+		kRtgiDiOutName,
+		// 第十八~十九枚（阶段 1B 动态配对序列）：主深度 + AO 后链头色。
+		kDepthName, kAoAppliedName};
 	for (size_t i = 0; i < graphNames.size(); ++i)
 		if (kRawReadbackOptionalAttachments[i] != graphNames[i] || graphNames[i].empty())
 			return false;
@@ -158,6 +161,15 @@ consteval bool diOutFormatBound() {
 	return kRawReadbackOptionalAttachments[16] == kRtgiDiOutName
 		&& kRtgiSignalFormat == "rgba16_sfloat"
 		&& rawImageFormatBytes(kRtgiSignalFormat) == 8u;
+}
+
+/** 第十八~十九枚（阶段 1B）：depth 走 d32_sfloat（容器 4 B/px）、ao_applied 走 rgba16_sfloat。 */
+consteval bool dynamicPairFormatsBound() {
+	return kRawReadbackOptionalAttachments[17] == kDepthName
+		&& rawImageFormatBytes("d32_sfloat") == 4u
+		&& kRawReadbackOptionalAttachments[18] == kAoAppliedName
+		&& kAoAppliedFormat == "rgba16_sfloat"
+		&& rawImageFormatBytes(kAoAppliedFormat) == 8u;
 }
 
 /**
@@ -205,7 +217,7 @@ consteval bool debugWhitelistFormatsBound() {
 	if (kRawReadbackOptionalAttachments[15] != kSceneHdrName
 		|| kSceneHdrFormat != "rgba16_sfloat" || rawImageFormatBytes("rgba16_sfloat") != 8u)
 		return false;
-	return diOutFormatBound();
+	return diOutFormatBound() && dynamicPairFormatsBound();
 }
 
 /** raw 回读名单与引擎常量/契约表的编译期绑定（改名 = 编译不过，不留静默死判据）。 */
@@ -288,7 +300,8 @@ void FrameCapturer::record(vk::raii::CommandBuffer& cmd, VkImage swapchainImage,
 	auto barrier = [&](VkImage image, vk::ImageLayout from, vk::ImageLayout to,
 		vk::PipelineStageFlags2 srcStage, vk::AccessFlags2 srcAccess,
 		vk::PipelineStageFlags2 dstStage, vk::AccessFlags2 dstAccess) {
-		issueCaptureBarrier(cmd, image, from, to, srcStage, srcAccess, dstStage, dstAccess);
+		issueCaptureBarrier(cmd, image, from, to, vk::ImageAspectFlagBits::eColor, srcStage,
+			srcAccess, dstStage, dstAccess);
 	};
 	auto copyOut = [&](VkImage image, uint32_t w, uint32_t h, vk::Format format, int channel,
 						  std::string attachmentName) {
@@ -421,7 +434,8 @@ namespace {
 struct RawAttachmentEntry {
 	std::string name;
 	RgAttachmentSlot slot;
-	RtAttachment* rt;
+	VkImage image;
+	vk::ImageAspectFlags aspect;
 	uint32_t w;
 	uint32_t h;
 	uint32_t bpp;
@@ -450,7 +464,8 @@ struct RawResolveResult {
  * @return 解析结果；`entries` 只含实际要录的项
  */
 RawResolveResult resolveRawAttachments(const Knodax::CompiledRenderGraph& graph,
-	Knodax::RenderTargetCache& rts, const std::vector<std::string>& names, uint32_t& rtMisses) {
+	Knodax::RenderTargetCache& rts, Knodax::Resources& resources,
+	const std::vector<std::string>& names, uint32_t& rtMisses) {
 	RawResolveResult res;
 	res.entries.reserve(names.size());
 	for (const auto& name : names) {
@@ -461,6 +476,16 @@ RawResolveResult resolveRawAttachments(const Knodax::CompiledRenderGraph& graph,
 			res.failure = fmt::format(
 				"raw attachment '{}' is not in the compiled render graph", name);
 			return res;
+		}
+		const auto& att = graph.attachments[*slot];
+		// 主深度图不进 RT 缓存（由 Resources 持有、随 swapchain 重建），单独取句柄/尺寸/aspect。
+		if (att.kind == RgAttachmentKind::depth) {
+			const vk::Extent2D extent = resources.getDepthExtent();
+			res.entries.push_back(RawAttachmentEntry{name, *slot,
+				static_cast<VkImage>(*resources.getDepthImage()),
+				vk::ImageAspectFlagBits::eDepth, extent.width, extent.height,
+				captureBpp(vk::Format::eD32Sfloat), vk::Format::eD32Sfloat, "d32_sfloat"});
+			continue;
 		}
 		auto* rt = rts.find(name);
 		if (rt == nullptr) {
@@ -474,9 +499,9 @@ RawResolveResult resolveRawAttachments(const Knodax::CompiledRenderGraph& graph,
 					name, rtMisses);
 			return res;
 		}
-		res.entries.push_back(RawAttachmentEntry{name, *slot, rt, rt->extent.width,
-			rt->extent.height, captureBpp(rt->format), rt->format,
-			graph.attachments[*slot].format});
+		res.entries.push_back(RawAttachmentEntry{name, *slot, rt->image.image, att.aspect,
+			rt->extent.width, rt->extent.height, captureBpp(rt->format), rt->format,
+			att.format});
 	}
 	return res;
 }
@@ -491,7 +516,8 @@ void FrameCapturer::recordRawAttachments(vk::raii::CommandBuffer& cmd,
 			logger->warn("frame capture (raw): {}", why);
 		captureFailure = CaptureFailure{.kind = kind, .message = std::move(why)};
 	};
-	auto resolved = resolveRawAttachments(graph, rts, rawRequestNames, captureRtMisses);
+	auto resolved = resolveRawAttachments(graph, rts, resources, rawRequestNames,
+		captureRtMisses);
 	if (!resolved.failure.empty())
 		return failRaw(CaptureFailureKind::unresolved, std::move(resolved.failure));
 	if (resolved.retryable)
@@ -529,13 +555,14 @@ void FrameCapturer::recordRawAttachments(vk::raii::CommandBuffer& cmd,
 			| vk::PipelineStageFlagBits2::eComputeShader;
 		constexpr auto srcAccess = vk::AccessFlagBits2::eColorAttachmentWrite
 			| vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eShaderWrite;
-		issueCaptureBarrier(cmd, e.rt->image.image, from, vk::ImageLayout::eTransferSrcOptimal,
-			srcStages, srcAccess,
+		issueCaptureBarrier(cmd, e.image, from, vk::ImageLayout::eTransferSrcOptimal,
+			e.aspect, srcStages, srcAccess,
 			vk::PipelineStageFlagBits2::eTransfer, vk::AccessFlagBits2::eTransferRead);
-		issueCopyImageToBuffer(cmd, e.rt->image.image, e.w, e.h, *captureStaging, offsets[i]);
-		issueCaptureBarrier(cmd, e.rt->image.image, vk::ImageLayout::eTransferSrcOptimal, from,
-			vk::PipelineStageFlagBits2::eTransfer, vk::AccessFlagBits2::eTransferRead,
-			srcStages, srcAccess);
+		issueCopyImageToBuffer(cmd, e.image, e.w, e.h, *captureStaging, offsets[i],
+			e.aspect);
+		issueCaptureBarrier(cmd, e.image, vk::ImageLayout::eTransferSrcOptimal, from,
+			e.aspect, vk::PipelineStageFlagBits2::eTransfer,
+			vk::AccessFlagBits2::eTransferRead, srcStages, srcAccess);
 		rawInFlight.push_back(FrameCapture{.width = e.w, .height = e.h, .format = e.format,
 			.gbufChannel = -1, .attachmentName = e.name, .formatName = e.formatName,
 			.bytes = sizes[i], .pixels = {}});
