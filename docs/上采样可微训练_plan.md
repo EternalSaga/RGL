@@ -1,0 +1,375 @@
+# 上采样可微训练计划（GT 基础设施 + 反向入图 + TBPTT）
+
+> **状态：2026-12-31 立项（计划已写；阶段 0/1 尚未开工）。**
+> 目标一句话：让自家上采样（以及后续 frame generation）的参数**自动跑出来**——先造出可信的
+> 训练 GT 与动态序列，再把反向 pass 接进渲染图、参数/梯度缓冲与 TBPTT 接上，先打通「能训」
+> 的最小闭环，再做第一次自动调参。**第一步 = GT 基础设施，尽量复用现有捕获/参考/指标设施。**
+>
+> 相关：`docs/FSR纳入自身_plan.md`（前身：自家 8 pass 移植、可微函数地基、阶段 3 验收、§7 后续项）、
+> `docs/还债总账.md` 债-102（GT/方法学）与债-103（FSR 自动调参）、`docs/架构.md` §5（渲染图=计算图）、
+> `docs/FSR输入契约.md`（上采样输入口径）、`docs/确定性_讨论稿.md`（帧时间/固定步/暂停单步）、
+> `docs/rtgi_gt_参考路径追踪.md`（离线参考先例）、`docs/denoiser_replay_plan.md`（replay 先例）、
+> `docs/骨骼动画_plan.md`、`docs/粒子特效_plan.md`、`docs/技术概念.md`。
+>
+> ⚠ 本文所有 `§N` 指**本文**；指 FSR 计划必须写全名 `docs/FSR纳入自身_plan.md §N`。
+
+---
+
+## 0. 为什么做、为什么是现在
+
+1. **FSR 阶段 1–5 基本完工**：自家 8 pass 接管默认 `aa.fsr`（阶段 3 验收通过）；阶段 4（TAA 拆分）
+   无限期延期；阶段 5 已交付 5 旋钮 `fsr.tunables = { ... }` 表 + 热重载 + `/state.fsr.tunables`。
+   `docs/FSR纳入自身_plan.md §7` 明确把「反向 pass 入图/跨帧 BPTT/参数梯度缓冲」「参数存储分层」
+   挂为后续项——本计划承接。
+2. **用户 2026-12-31 裁决**：这些常量不想手工配置，最终要**自动跑出来**，而且参数远不止这 5 个；
+   Lua table 只是先兜住标量参数集的可序列化入口（几十～几百个标量/超参），**CNN 权重/大张量走
+   二进制权重文件 + GPU 参数/梯度缓冲，不进 `runtime.lua`**。
+3. **现在的「预烘焙参考」不是训练 GT**：`build/fsr_oracle_fp32`、截图锚回答的是「移植是否像
+   vendor」的对拍参考；训练要的是**质量 GT**（同一帧状态的高质量参考渲染）。静态资产可预烘焙，
+   动起来必须有动态 GT 设施。
+4. **可微前向已有地基，但还不是训练通路**：8 个 pass 的连续数学有 `[Differentiable]`，dev-only
+   `just upscale-grad-check` 36/36 + 反向入口 SPIR-V + 正反锚；反向 pass 未入图、没有参数/梯度
+   缓冲、没有优化器、没有 TBPTT 窗口；非可导点全部 `no_diff` 固定住（先固定梯度试跑）。
+
+---
+
+## 1. 目标与非目标
+
+### 1.1 目标
+
+- **GT 基础设施（第一步）**：
+  - 定义并实现可信的训练 GT：同一渲染器/同一 shading/同一后处理、**高空间采样**、线性 HDR、
+    按输出像素足迹下采样；静态/动态统一为 `GT(t) = R_ref(S(t))`。
+  - 动态场景的状态轨迹/同状态捕获与配对序列：存 upscaler 实际消费的输入 + 每帧 GT（含 warmup
+    帧与窗口元数据），可复现、可校验、不入 git。
+  - 图像/时域指标工具（复用 `imgqa`，加子命令而非临时 Python）与数据集校验工具；正反锚。
+- **参数与固定梯度口径**：参数注册表（现有 5 旋钮 + 后续编译期常量/内联数值统一进参数缓冲，
+  不逐个暴露成手配键）；全链参数梯度体检；8 个 pass 的非可导点先按**前向逐位不变 + 固定反向
+  代理**（stop-grad / STE / 次梯度）试跑，不先换激活函数。
+- **反向入图 + 参数梯度缓冲**：梯度附件/资源契约、反向 pass 图节点与角色、前向/反向执行顺序与
+  屏障、`dParams` 梯度缓冲（确定性归约）、loss pass、参数/权重序列化（标量表 ↔ Lua table，
+  张量 → 二进制 sidecar）。
+- **TBPTT 与首个闭环**：K=1（history detach）先通 → K=4/8 截断 BPTT（burn-in、窗口边界
+  detach、gradient checkpointing）；优化器与训练循环；在 GT 序列上完成**第一次自动调参闭环**
+  （标量参数），产出候选参数表并给出留出集读数。
+- **Slang 工具链**：之后优先用系统 `slangc`（Gentoo 更新勤）；CMake 保留 FetchContent 回退；
+  系统 slang 的 `bwd_diff` bug 探针常驻。
+
+### 1.2 非目标
+
+- **不做调参结论/大扫参本身**：本计划交付「可信 GT + 能训 + 首次闭环」，不承诺某个画质目标或
+  超参最优；大规模扫描/留出集研究仍归债-103 的独立任务。
+- **不做 CNN/神经升频架构**：先打通现有 8 pass 标量参数/启发式参数；CNN 权重走独立后续计划
+  （分层已定：Lua 只装标量/超参，张量走二进制 + GPU 缓冲）。
+- **不实现 frame generation 算法**：GT/序列格式、可微图与参数缓冲按「FG 也能复用」设计，但 FG
+  训练不在本期验收内。
+- **不改交付默认**：训练只产出候选参数表/权重文件；默认 `fsr.tunables` 与交付画面**不自动改**，
+  翻默认必须单独 A/B + 用户验收（按 `docs/渲染共享底座_plan.md` 顶部验收口径）。
+- **不重开阶段 4（TAA 拆分）**：延续无限期延期；不重建全局 AA tier。
+- **不把 GT/序列/权重大文件入库**：入库的是生成脚本、场景/运动配置、种子、格式 schema、小样例
+  指纹与哈希；数据落 `build/gt_dataset/` 或外部路径。
+- **不把 Gumbel-Softmax / REINFORCE 当默认工具**：当前 FSR 是确定性网络，没有随机离散潜变量；
+  真正需要的是次梯度/STE/stop-grad/光滑代理（退火）/TBPTT。只有以后真加入可学习离散选择或
+  随机潜变量（如 FG 多峰未来帧/离散核选择）才另立题。
+
+---
+
+## 2. 现状事实基线（2026-12-31 已核）
+
+| 事实 | 位置 / 依据 |
+|---|---|
+| 自家 8 pass 默认接管，可微函数已标 `[Differentiable]`；dev-only 梯度对拍 36/36、反向入口 SPIR-V 编译过、正反锚 2/2 | `kdx/shaders/upscale_*.slang`；`tools/fsr_own_grad/`；`tools/upscale_grad_check.py`；`docs/FSR纳入自身_plan.md §4.3` |
+| 5 旋钮 `fsr.tunables` 表 + 热重载 + `/state.fsr.tunables` 已入库；默认=移植基线逐位 | commit `e5f61b49` → `3cabb7b8`；`kdx/base/runtime_config*.cppm`、`kdx/frame/debug_rpc_capabilities.cppm`、`kdx/rpc_schema.lua` |
+| 当前「预烘焙参考」是**对拍参考**（vendor fp32 非 LUT 参考表 `build/fsr_oracle_fp32`、截图锚），不是训练质量 GT；`tools/fsr_own_oracle/` 是 dev-only 合成场景 GPU 夹具（`contract_probe`/`spatial_*`/`temporal_smoke`/`temporal_multi`，`fsr-oracle-v1` + `KDXRAW01`），可做**单元级/小序列梯度与 TBPTT 测试**，不是真实场景 GT | `tools/fsr_own_oracle/main.cppm`；`tools/fsr_own_gpu_check.py`；`docs/FSR纳入自身_plan.md §4.2` |
+| 捕获面已有：`/shot` + `/shotburst`（`start_frame`）、`frame_capture` 按名解析附件并读回原始附件、`tools/smoke.py` `capture_exact_frame`、`tools/regress.py` `capture`/`capture_raw_arm`、`tools/rpc_endpoints_live.py`；`tools/qa_scenes.py` 生成 QA 场景 | `tools/smoke.py`；`tools/regress.py`；`tools/rpc_endpoints_live.py`；`kdx/**/frame_capture*` |
+| 时间/确定性：`FrameTime` 单一入口 T0 已落地；`T2a` 暂停/单步已落地（2026-11-27）；`T2b` 渲染插值、`T3` snapshot/restore/重放**未开工**；`dtSeconds` 来自 `FrameTime`，FSR `frameTimeDelta` 是唯一进画面的墙钟例外（训练/采集必须用固定 dt） | `docs/确定性_讨论稿.md` §2 T0/T2a；`kdx/base/frame_time.cppm` |
+| 债-102 已确立：静态场景参照 = **TAA 关 + 抖动开**连拍 N 帧逐像素浮点均值（抖动样本均值 = 收敛极限），已有 `temporal-motion` 的 M0 组；单帧无抖动参考 `R` 不是 GT；可微代理的最优解要拿硬版本复核 | `docs/还债总账.md` 债-102 |
+| 债-103 红线：**loss 必须带时域项**（只有单帧 GT loss 时，全局最优是锁死历史不更新 = ghosting 极端形态）；护栏 = 留出集（调参场景 ≠ 验收场景）；clip 换光滑激活在 FSR 上合法、在 TAA 上非法 | `docs/还债总账.md` 债-103 |
+| 离线参考先例：`docs/rtgi_gt_参考路径追踪.md`（GT 是离线参考、判据在辐照度域、不发明指标）；`docs/denoiser_replay_plan.md`（replay 合同） | 同左 |
+| **系统 slang 实测（本计划已做）**：`/usr/bin/slangc` = **2026.22.1**（Gentoo），仓库 CMake 目前 pin `2026.16` 走 FetchContent。**「直接 + 间接 `bwd_diff` 共用同一 imported 模块函数」bug 在 2026.22.1 仍存在**：最小复现 `upscaleRgbToLuma` 直接 `bwd_diff` 与经 `[Differentiable] outer` 间接 `bwd_diff` 同处一个顶层函数，direct 梯度 = 1.0、indirect = 0.0（2026.16 与 2026.22.1 相同）。现有「本地薄包装规避」在系统 slang 下：36/36 梯度对拍 PASS、反向入口 SPIR-V 编译过（170924 B）、反锚 2/2 DETECTED。系统 slang `-target cpp` 输出会内嵌 prelude 且 `SLANG_PRELUDE_STD` 为空，g++16 下需在 dev 工具里归一成 `#include <slang-cpp-prelude.h>`（仅探针工具问题，不进生产构建） | 本计划调研（2026-12-31 实测；阶段 0 把复现与探针入库）；`cmake/SlangFetch.cmake` |
+| 现有物理/动画/粒子现状：物理固定步/seed、骨骼动画、粒子计划各自文档；动态 GT 先做**相机运动 + 脚本化物运动**，物理/粒子后续覆盖（不阻塞第一步） | `docs/骨骼动画_plan.md`、`docs/粒子特效_plan.md`、`docs/物理模块化_plan.md` |
+
+---
+
+## 3. 关键口径与裁决（来自用户 2026-12-31 + 本计划）
+
+### 3.1 训练 GT 定义（静态/动态统一）
+
+- **目标量**：`GT(t) = R_ref(S(t))`——对**同一场景状态** `S(t)` 用同一渲染器、同一套 shading/
+  后处理/效果，只把**空间采样**拉满，在线性 HDR 里按输出像素足迹（area/box）下采样到上采样
+  输出分辨率的结果。静态预烘焙 = `S(t)` 恒定的特例。
+- **采样方式（二选一在阶段 1 实测后定，优先复用）**：
+  - **首选复用**：`aa=off` + 抖动开，在同一冻结状态 `S(t)` 下渲染 N 帧子像素抖动样本，逐像素在
+    线性 HDR 做浮点均值（债-102 已确立的「抖动样本均值 = 收敛极限」；不复用 TAA/FSR/任何时域
+    滤波/神经降噪）；N 取 16/32/64 可配，收敛判据 `N` vs `2N` 残差 ≤ 预算。
+  - 备选：`N×N` SSAA 高分辨率参考再面积下采样（等价但要多分辨率 RT；`render_scale` 是创建期量）。
+- **正确性护栏**：
+  - 参考渲染**不带实时 jitter 相位**（实时 jitter 是输入采样相位，不是目标；参考用固定/分层
+    样本覆盖整个像素足迹）；若引擎本身有运动模糊，参考用同参数带同样的运动模糊。
+  - 不引入不同渲染器/域差（不要拿 path tracer 当 raster 引擎的 GT；除非明确训练目标就是
+    path-traced 输入）。
+  - **不拿 vendor/FSR 输出当质量 GT**（那是对拍参考/teacher，会蒸馏 FSR 的瑕疵）。
+  - GT 的残余采样噪声：N 足够大或方差加权；GT 结果落盘 float（RGBA16F/32F）不先 tonemap。
+  - 训练 loss 在线性 HDR（tonemap 前）算；感知指标在 tonemap 后另算。
+- **动态一致性**：每帧 GT 与输入必须是**同一状态 `S(t)`**（相机/物体/动画/物理/粒子一致）；
+  `dtSeconds` 固定（非墙钟）；状态可复现（确定性回放或逐帧状态快照/同状态双渲染）；状态不一致
+  必须被校验工具发现（反锚）。
+
+### 3.2 损失与判据口径
+
+- 训练目标 = 逐帧 GT 偏差（L1/L2/SSIM 等）+ **时域项**（用 GT/速度场 warp 的帧间差、flicker、
+  ghosting/disocclusion 区域误差）；**时域项是红线不是可选**（债-103：单帧 loss 的全局最优 =
+  锁死历史 ghosting）。自监督 temporal consistency 只能当正则（平凡解是静止/糊），不能替代 GT。
+- **留出集**：按场景/序列划，训练场景 ≠ 验收场景；评价时同时看静态/动态/时域指标与现有
+  `just regress`/`smoke`；不拿训练帧报喜。
+- GT 数据/序列/权重不入 git；工具自检要有正反锚（identity=0 误差、已知模糊/位移必被检出、
+  错帧配对必被检出、冻结历史 ghosting 必被时域指标检出）。
+
+### 3.3 参数存储分层（用户 2026-12-31 备忘）
+
+- `fsr.tunables` Lua 表：只装**标量启发式参数/超参**（几十～几百个；可序列化回配置表，训练
+  脚本可读写）。
+- **CNN 权重/大张量**：二进制权重 sidecar + GPU 参数缓冲/梯度缓冲；不进 `runtime.lua`；加载器按
+  tensor 清单读；训练导出/加载有哈希与版本。
+- 所有可训练参数必须是数据/CB/参数缓冲而非编译期字面量（`docs/FSR纳入自身_plan.md §4.3`）；
+  但**不逐个暴露成手配键**——参数注册表是唯一清单，配置只暴露一小撮运行期旋钮。
+
+### 3.4 可微策略（用户 2026-12-31：8 个 no_diff pass 先固定梯度试试看）
+
+- **先固定梯度**：8 个 pass 的非可导点保持**前向逐位不变**，反向用固定代理：
+  - 折点（`min`/`max`/`clamp`/`saturate`/`abs`/`normalize`/所走分支/折线）→ 次梯度/所走分支；
+  - 整数索引（`floor`/`int2`/texel offsets/mip）→ stop-grad（索引不依赖参数时精确）；
+  - 硬谓词/门（`sign` 同号、`round(...)>1`、`if` 阈值、mip 选择）→ stop-grad；
+  - 量化/舍入/fp16/位技巧近似 → stop-grad/STE（当前 fp32 训练/fp16 部署已绕开大部分）。
+- **不先换激活函数/不先做光滑代理**；先做**参数级全链梯度体检**：对每个候选参数用有限差分 vs
+  `bwd_diff` 验证梯度是否非零、是否落饱和区/硬门。只有证明某参数必须穿过硬门学习时才提出光滑
+  代理 + 退火方案，且按 A1→B **显式降档**记预算与理由（不静默改前向）。
+- **Gumbel-Softmax / 蒙特卡洛梯度**：暂时不需要。只有未来加入可学习离散选择（per-pixel 核/
+  分支/mip/LUT 选择）或随机潜变量时才考虑 Gumbel-Softmax/直通 Gumbel/RELAX/REINFORCE；确定
+  性硬选择用 softmax+退火或 STE 即可。
+
+### 3.5 TBPTT 口径（主 agent 暂定；用户授权「你看着办」）
+
+- 时域历史（accumulation/low-res/luma history/lock）= 空间型 RNN hidden state；8 pass = cell；
+  参数跨帧共享。
+- **窗口**：先 K=1（history detach，只训单帧）打通反向入图；再 **TBPTT**：warmup burn-in（no-grad，
+  让历史进入推理分布）→ 窗口 K 帧（先 2–4，后 8）求梯度 → 窗口边界 **detach state**（forward
+  值照传、只断梯度）；参数梯度跨帧累加后窗口结束更新。
+- **内存**：激活太贵用 **gradient checkpointing**（每帧/每 pass 存输入，反向重算 forward）、
+  空间 crop+halo 或降训练分辨率、混合精度激活；先量再优化。
+- **稳定**：梯度裁剪、grad norm 监控、课程（短窗口→长窗口）；训练/推理状态分布一致（burn-in）；
+  暂不做隐式微分/解析无限时域（有数据依赖门时 TBPTT 是标准答案）。
+
+### 3.6 Slang 工具链（用户 2026-12-31）
+
+- **之后优先使用系统 `slangc`**：CMake 先找系统 `slangc`（版本写入 configure 日志/构建信息），
+  找不到或显式开关才回退 FetchContent pin；保留 `SLANGC_DIR` 覆盖。
+- **遇到新 bug 再考虑 cmake 回退**：回退开关/环境变量保留；系统 slang 更新导致失败时先记录
+  最小复现，再决定修还是回退。
+- **已知 bug 仍存在**（2026.22.1 实测）：保留「本地薄包装」规避（imported 模块的 `[Differentiable]`
+  函数不作为顶层 `bwd_diff` 目标，只做嵌套被调用方）；新增 dev-only bug 探针常驻，哪天修了再
+  移除包装（记重开条件），不要凭版本号假设已修。
+- 系统 slang `-target cpp` 的 prelude 兼容问题只在 dev 探针工具里归一化，不污染生产构建。
+
+### 3.7 交付与默认纪律
+
+- 采集/训练/反向通路全部 dev-only 或训练模式：默认交付路径不调度反向节点、不改变 `fsr.tunables`
+  缺省值；`just gates` 及既有 oracle/smoke/regress 约束保持绿。
+- 任何改前向语义/默认的候选，单独 A/B + 预算 + 用户验收（按「更正确不是不变」口径）。
+
+---
+
+## 4. 阶段拆分与验收
+
+> 每刀独立可验证/commit；阶段结束停下汇报。预计先做阶段 0 + 阶段 1；阶段 3 的
+> 反向图契约属架构级设计，实施前按 `kdx-decide` 给完整上下文请用户确认，不擅自拍板落地。
+
+### 阶段 0：系统 Slang 优先 + bug 探针（小刀）
+
+1. `cmake/SlangFetch.cmake`：优先 `find_program(slangc)`（PATH，记录 `slangc -version`）；支持
+   `KDX_SLANG_SYSTEM=OFF`（或等价开关）强制 FetchContent 回退；保留 `SLANGC_DIR` 覆盖；构建日志
+   打印编译器路径/版本。更新 `docs/构建.md` 的 Slang 说明。
+2. 新增 dev-only bug 探针（`tools/` + 接进 `just upscale-grad-check` 或单独工具）：
+   - 复现「直接 + 间接 `bwd_diff` 共用 imported 模块函数」的最小案例；
+   - 断言：**薄包装路径必须 PASS**（有牙：拿掉包装应 FAIL/报 bug 仍存在）；打印 bug 当前是否
+     仍存在（不把「上游修了」当失败，改记状态 + 提醒可移除包装）；
+   - 系统 slang 的 `-target cpp` prelude 归一化在探针脚本内处理。
+3. 用系统 slang 重跑：`just config`/`just build`/`just gates`；`just upscale-grad-check` 36/36 +
+   反向入口 SPIR-V + 反锚 2/2；`just fsr-own-oracle-gpu` 等不受影响（shader 数值/SPIR-V 变了吗？
+   若有生成物/指纹变化按回归口径处理并记录）。
+
+**验收**：系统 slang 下全门禁绿；grad-check 36/36；bug 探针常驻并报告实测状态；回退路径可
+显式触发。
+
+### 阶段 1：GT 基础设施（第一步，重点；尽量复用）
+
+#### 1A 静态参考 GT（复用债-102/`aa=off`+jitter/M0 与既有抓取）
+
+- 明确参考口径（§3.1）：同渲染器/同 shading/效果、输出分辨率（`render_scale=1.0` 档）、
+  `aa=off` + 抖动开、固定冻结状态连续 N 帧子像素样本 → 线性 HDR 浮点均值；N 可配（16/32/64），
+  `N` vs `2N` 收敛读数落盘。
+- 复用现有抓取：`frame_capture` raw 附件导出/`/shot`/`regress.capture_raw_arm`/`smoke.py`；
+  确认能拿到 **tonemap 前线性 HDR**（RGBA16F/32F）与所需的输出分辨率；缺的只在 dev-only 采集
+  路径补，不动交付默认。
+- 工具/脚本（stdlib-only Python 编排 + C++ `imgqa` 子命令）：参考序列生成、逐像素浮点均值、
+  收敛读数、确定性（同 seed/配置两跑逐字节或容差内）、缺帧/错尺寸 fail-fast。
+- 验收：静态场景静态机位 GT 生成；正锚（N 增大残差下降/收敛；identity 复制=0 误差）；反锚
+  （少样本/关抖动/混 TAA 会被检出或读数变差）；两跑一致；不改变默认路径/回归锚。
+
+#### 1B 动态状态与配对序列（相机/物体运动先行）
+
+- **同状态捕获方案（先实测再定，优先复用）**：
+  - 复用 T0 `FrameTime` 固定步/T2a 暂停单步；`render_scale` 是创建期量、T3 snapshot/restore
+    未开工 ⟹ 候选：① 同进程 dev 参考模式（对同一状态同时/串行渲染 LR 输入 + 高采样参考），
+    ② 双进程/双配置按记录的状态轨迹（固定步/seed/状态快照）对齐，③ 先只用冻结状态逐帧推进
+    脚本轨迹。实施前做 1 个小实验确认最小改动与状态一致性（记录状态 hash/相机/变换/Z）。
+- **动态采集**：脚本化相机运动（平移/旋转/缩放）+ 物体运动（平移/旋转/骨骼动画）先覆盖；
+  物理/粒子后补；每帧固定 `dtSeconds`（不读墙钟），jitter 相位按既有 Halton/帧号，warmup 帧
+  W（8–16）与训练窗口 T 连续录制。
+- **覆盖清单**：不同 `render_scale`（1.0/0.75/0.5）、不同速度/方向、disocclusion 新露出、
+  薄特征/高频边缘、高光/HDR 亮暗对比、透明/粒子（后续）、静止+运动混合；留出场景/序列。
+- **配对序列落盘（不入 git）**：`build/gt_dataset/<seq>/`：
+  - `manifest.json`：schema 版本、场景/运动脚本/seed、tick/dt/帧范围（warmup+window）、
+    render/upscale 分辨率、`render_scale`、jitter 序列、格式、文件 sha256、状态 hash；
+  - `frames/<idx>/inputs/`：upscaler 实际消费输入（按 `docs/FSR输入契约.md`：色链头 pre-upscale
+    线性 HDR、深度、速度场、曝光/帧时、jitter、reactive/相关中间量等，能由现有管线直接抓到的
+    都存原始浮点/raw）；
+  - `frames/<idx>/gt/`：参考 GT（线性 HDR float）；
+  - `README`/tools：加载器与 schema 校验（sha/尺寸/帧连续性/warmup 长度/状态一致性检查）。
+- 验收：至少静态 + 相机运动 + 物体运动序列（含 warmup 与多帧窗口）可生成与加载；同 seed 两跑
+  状态/哈希一致（或按容差说明）；错帧/状态不一致反锚被检出；数据集生成脚本/配置入库、数据
+  目录不入库；默认路径无变化。
+
+#### 1C 指标与校验工具（复用 `imgqa`，不写临时 Python 指标）
+
+- `imgqa` 新子命令（按 `kdx-diag`，C++ + OpenCV）：序列级指标——逐帧 MAE/PSNR/SSIM/maxAbs/
+  ULP（线性 HDR 与 tonemap 后可选，明确域）、时域项（用 GT/速度 warp 的帧间差/flicker、
+  disocclusion 区域误差、ghosting 读数）、区域热图/JSON 摘要；确定性、可重复。
+- 正反锚：identity=0；已知模糊/位移/亮度偏移必检出；冻结历史/错帧配对必被时域项检出；
+  `imgqa selftest` 补反锚；测过判据有牙。
+- 验收：指标工具与测试入库；`just gates`/`tools-check` 绿；读数格式与计划流水账对接。
+
+#### 1D 阶段 1 收口
+
+- 一份「GT 口径 + 序列格式 + 指标定义」短文（可先并入本计划，按 `kdx-doc-placement` 决定
+  是否另立文档）；样例序列指纹/小样例用于自检；一次完整静态+动态 GT 生成
+  读数（N 收敛、数据量、耗时、状态一致性、正反锚）落盘/汇报。
+- 不在本阶段做训练/反向入图；阶段 1 结束停下汇报，再进阶段 2/3。
+
+### 阶段 2：参数注册表 + 全链梯度体检 + 固定梯度落地
+
+1. **参数注册表（单源）**：现有 5 旋钮 + 候选编译期常量/内联数值（此前已列：`kDisocclusion*`、
+   `kThinFeature*`、`kAccumulationQuantizeScale`、`kMotionDivergence*`、`kLumaInstability*`、
+   `kRgbToLumaWeights`、`kReconstructedDepth*`、`kShadingChangeSamplePow`、accumulate/reactivity
+   内联数值等）统一登记：名称、分组/pass、默认值、合法域、存储位置（CB/参数缓冲）、可导分类
+   （光滑/折点/硬门/量化/索引/位技巧）、是否首期训练。**不逐个加配置键**。
+2. **全链梯度体检（dev-only）**：把 `tools/fsr_own_grad` 从「孤立纯函数代表」扩到**8 pass 全链
+   / 代表性输入**：对每个首期参数做 `bwd_diff` 解析梯度 vs 有限差分（选代表像素/帧，避开/
+   专门覆盖折点），报告每个参数是否非零、经过哪些门/饱和区、期望分类。正反锚：改前向式/去掉
+   一刀梯度必红；零梯度参数显式列出（不是静默）。
+3. **固定梯度落地与表**：8 pass 每个 `no_diff` 点逐条落表（位置、前向保持、反向代理、
+   理由、是否参数必经）；补/修 shader 标注与注释使与表一致；前向零改动；无 A1→B 降档。
+4. 若体检发现某个必要参数梯度恒 0：先尝试连续参数化/换等价的平滑路径表达（不改前向语义），
+   仍不行才提「光滑代理 + 退火 + A1→B 预算」的独立决策，不静默改前向。
+
+**验收**：全链梯度体检表（正反锚）；5 旋钮（及首期参数）解析 vs 差分通过；8 pass 非可导点
+表完整；默认前向/现有 oracle 逐位不变。
+
+### 阶段 3：反向入图 + 参数梯度缓冲（K=1 先通）
+
+> 架构级契约（梯度附件/资源、反向节点角色、调度/屏障、训练模式与交付模式边界）实施前先给
+> 用户完整上下文确认；以下为候选设计。
+
+1. **参数缓冲**：`UpscaleTrainableParams`（GPU 参数缓冲，按 pass/参数组布局单源）替换可训练
+   参数的编译期/CB 读取；默认值 = 基线逐位；shader/绑定/schema 生成物按现有反射单源流程走；
+   参数序列化：标量组 ↔ `fsr.tunables` Lua 表可读写（复用解析器/严格校验），张量另立二进制
+   sidecar（阶段 5 预留）。
+2. **反向图**：前向 8 pass 保留；新增反向 pass（每可微 pass 的 adjoint/参数梯度）、loss pass
+   （读输出 + GT → `dL/dout` + 标量 loss）、梯度附件/邻接资源与 `dParams` 梯度缓冲；图特性/
+   能力位在训练模式才编译/调度，交付模式结构上不含反向节点；执行顺序 = forward → loss →
+   reverse（TBPTT 时按帧反序）；屏障/布局全由图计划发（RAII/图属资源规则不破）。梯度/参数归约
+   用**确定性顺序**（块部分和 → 二段归约，避免浮点原子加非确定）；空/零梯度初始化与清零动作
+   进 clear/reset 表。
+3. **K=1 闭环**：history detach；优化器最小实现（SGD/Adam，先 host 读回或 GPU 一步）；反向
+   梯度与有限差分/CPU 探针在 GPU 夹具上对拍；单帧过拟合/一个训练步 loss 下降；默认前向逐位
+   不变；`just gates`/oracle/smoke 回归保持绿。
+
+**验收**：反向 pass 真在图上跑（不是图外夹具）；参数梯度正反锚；K=1 单步训练可复现（两跑
+同梯度/同 loss 在容差内）；交付默认零变化。
+
+### 阶段 4：TBPTT + 序列训练循环 + 首次自动调参闭环
+
+1. **TBPTT**：warmup burn-in（no-grad）+ 窗口 K=4/8；窗口边界 detach history（forward 状态
+   照传）；history 梯度缓冲 ping-pong（adjoint state）；gradient checkpointing（按需每帧/pass
+   重算）或先小分辨率/裁剪验证内存；参数梯度跨帧累积+窗口后优化器更新；梯度裁剪/grad norm
+   日志；短窗口梯度 vs 有限差分对拍（K=2/4）。
+2. **训练循环/数据**：读 `manifest` 序列加载器；序列窗口采样；训练/验证留出；loss = 逐帧 GT
+   偏差 + 时域项（warp/flicker/ghost 权重可配，硬红线：无时域项不跑正式训练）；空间 crop+halo
+   或整帧（先量）；种子/配置/版本入日志与 checkpoint；导出候选参数表（`fsr.tunables` 格式）。
+3. **首次自动调参闭环**：以现有 5 旋钮（或体检后确认有梯度的首期标量）为起点，在 GT 静态+动态
+   序列上训练，在留出序列 + 现有 `just regress`/`smoke` 上做 A/B；记录训练/留出读数与伪影
+   （ghosting/flicker/disocclusion）；**默认不自动改**，产出候选表供用户验收/决定是否翻默认。
+   若指标被度量骗（如时域项缺失导致 ghosting）必须能被留出/反锚抓住。
+4. 读数记录到 `docs/近期实测数据.md` 或计划流水账（按仓规）；不达标/负结果也如实记录。
+
+**验收**：TBPTT 梯度对拍通过；训练/留出 loss 下降且时域指标不退化（或给出失败归因）；候选
+参数表可回灌 `fsr.tunables` 并验证行为变化/默认不变；全门禁绿；阶段结束停下汇报。
+
+### 阶段 5：扩展（后续项，先记账不塞进本期验收）
+
+- 编译期常量/内联数值大规模搬参数缓冲（参数注册表扩展；不逐个暴露配置键）；只在体检证据
+  支持时做光滑代理（A1→B 预算显式）；fp16 生产部署接线/QAT（STE 量化）；frame generation
+  复用同一 GT/序列/反向图/参数缓冲；CNN 权重二进制 + 张量参数/梯度缓冲/加载器；系统 slang
+  bug 修复后移除薄包装；`tools/smoke.py --set` 嵌套表支持（若需要）。
+
+---
+
+## 5. 风险、红线与 scope cut
+
+- **GT 正确性风险**：域不一致（不同渲染器/去噪/后处理）、jitter/相位混入目标、tonemap 前
+  下采样、运动模糊不匹配、错状态配对、采样噪声被学成纹理。护栏：§3.1 口径 + 收敛读数 +
+  状态一致性校验 + 正反锚。
+- **度量欺骗**：单帧 loss 最优 = 冻结历史 ghosting（债-103）；自监督平凡解；只看训练场景。
+  护栏 = 时域项 + 留出场景 + 已知伪影反锚 + 用户/肉眼验收。
+- **默认/回归**：训练基础设施不得进交付默认；前向默认逐位不变；任何前向语义/默认改动走
+  单独 A/B、A1→B 预算与用户验收。
+- **图架构边界**：反向节点/梯度资源是图的一部分（不能长期图外）；屏障/布局只由图发；训练
+  模式与交付模式结构隔离；参数/梯度布局单源（反射/生成物），不抄偏移量。
+- **梯度正确性/确定性**：Slang `bwd_diff` bug 仍存在（薄包装规避 + 探针）；控制流/折点/FD
+  在折点附近误差；梯度归约确定性；K 窗口边界 detach 的实现必须可断言（测试梯度不回传出窗口）。
+- **Slang 版本漂移**：系统 slang 随 Gentoo 更新；记录版本、随时可回退 FetchContent；回归发现
+  新 bug 先最小复现再决策。
+- **数据规模/许可证**：GT/序列大文件不入 git；资产/场景用于训练数据的授权检查；生成脚本/
+  配置/种子/哈希入库；留出集隔离。
+- **性能/内存**：全分辨率多帧激活/反向可能爆显存；checkpointing/裁剪/小分辨率先行，先量后
+  优化；训练不等于交付性能。
+- **scope cut（有接回条件）**：本期不做 CNN/神经升频权重、不做 frame generation 训练、不做
+  更大规模参数扫描、不做物理/粒子全量动态覆盖（先相机/物体运动，后续按需要接回）；Gumbel-
+  Softmax/RELAX/REINFORCE 仅在出现随机离散潜变量时重开。
+
+---
+
+## 6. 工作量估算（按 2026-12 实测吞吐校准，粗估）
+
+| 阶段 | 估算 | 备注 |
+|---|---|---|
+| 阶段 0：系统 slang 优先 + bug 探针 | 0.5 天 | CMake/构建/探针/回归；系统 2026.22.1 实测已过 grad-check |
+| 阶段 1：GT 基础设施（1A 静态参考 / 1B 动态序列 / 1C 指标） | 1.5–2.5 天 | 复用 `aa=off`+jitter、frame_capture、`/shot`/regress、imgqa；动态状态配对是主要不确定性 |
+| 阶段 2：参数注册表 + 全链梯度体检 + 固定梯度 | 0.5–1 天 | 不改前向；体检工具扩展 |
+| 阶段 3：反向入图 + 参数梯度缓冲（K=1） | 1.5–2.5 天 | 图/资源/屏障/确定性归约是主要工作量；先确认架构契约 |
+| 阶段 4：TBPTT + 训练循环 + 首次自动调参闭环 | 1.5–2.5 天 | checkpointing/内存与梯度对拍是主要不确定性 |
+| **合计** | **约 5–8 天** | 先做阶段 0+1，阶段 3 前停下对齐架构 |
+
+---
+
+## 7. 完成形态与重开条件
+
+- 本计划收口后不删：收敛为 `<主题>_规范.md` 或并入对应规范（按 `kdx-doc-placement` 生命周期），
+  保留 GT 口径/序列格式/可微边界/参数分层/训练与交付隔离的现行真相源；流水账移走或删除。
+- 收口时台账必记**重开时机**：新训练目标（CNN/神经升频、frame generation、感知/perceptual
+  loss、path-traced GT）；新可学习离散选择/随机潜变量（才考虑 Gumbel-Softmax/RELAX/REINFORCE）；
+  fp16/QAT 生产部署；新的确定性回放/snapshot 能力落地（可简化动态 GT 采集）；系统 slang bug
+  修复或版本破坏；`docs/还债总账.md` 债-102 前半（「可微/解析梯度通路打通后作废」）与债-103
+  的进展指针同步更新。
+- 明确不得失踪的后续项：阶段 5 清单；GT 数据/权重版本与磁盘生命周期；`docs/FSR纳入自身_plan.md §7`
+  里尚未做的 fp16 生产接线、更激进 SPD half 等仍由原计划/后续账跟踪。
