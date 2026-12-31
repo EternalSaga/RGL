@@ -202,6 +202,29 @@
   未声明 = 零挂载/零帧钩子；交付默认不声明。阶段 3 反向图契约落地时按现有子系统清单/
   `main:subsystems`/零挂载约束接线（实施前仍按 `kdx-decide` 给完整上下文确认）。
 
+### 3.9 参考论文口径旁证（2026-12-31 读《参考资料》）
+
+- **参考 GT 必须是 state-only 的高采样参考，不带时域滤波**：DLSS2 讲座用 32spp 1080p Reference；
+  SVGF 用 2048spp 路径追踪参考；`temporal_losses_stop_accumulation_2026` 对 QRISP 用
+  supersampled 1080p 参考、对 Arm jittered Bistro 用 16spp 参考。时域累积/去噪属于被评估的
+  滤波器（SVGF/ReBLUR 自身），不放进参考 ⟹ 支持上节「RTGI realtime 时域去噪尾」取 **A**（参考
+  侧关时域去噪、保留同一 GI 积分域）；输入侧仍按推理时的 RTGI 管线抓（OIDN §5.4 教训：输入
+  特征分布要匹配推理分布，目标用干净参考）。
+- **时域 loss 的注册口径**：`temporal_losses_stop_accumulation_2026` eq.3
+  `L = Σ‖ŷ_t − y_t‖² + λ_T Σ‖Δŷ_t − Δy_t‖₁`、`Δx_t = x_t − R_t[x_{t−1}]`，输出与参考
+  **共用同一 un-jittered 运动场**；带抖动速度场会抬高 copy cost、掩盖 frozen history。本仓
+  现有 `velocity.frag` 已输出基空间（un-jittered）速度，1B 数据集须存「un-jittered MV +
+  独立 jitter 相位」，别把 jitter 混进时域 loss 的 warp；λ_T 先小（论文 λ_T=0.05，大权重
+  会冻结历史）；静态段测试须保持 jitter 活跃并同时报 accuracy + sample uptake，别只报
+  tPSNR/STD（两者都奖励冻结）。
+- **采集流程先例**：XeSS Dataset Toolkit 冻结时间戳、暂停动画/动态效果，抓 jitter 偏移、
+  低分辨率 jittered HDR 色、深度、运动向量、可选参数，处理工具重建 GT；并强调训练集要覆盖
+  挑战性视觉。⟹ 支持 1B「固定/暂停状态逐帧抓 jitter 样本」方案（候选③）有先例，且低分辨率
+  输入特征要与推理一致。
+- **数据集组织**：OIDN §5.3/§5.4 用 noisy/参考成对数据、同图可有多 spp/多 seed 版本、每特征
+  单独文件、train/valid 分开；输入/参考/辅助特征同目录版本对应。⟹ 1B 的 manifest 里每帧
+  显式记录 jitter 相位、unjittered MV、特征文件与哈希，训练/验证按场景/序列隔离。
+
 ---
 
 ## 4. 阶段拆分与验收
