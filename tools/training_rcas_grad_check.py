@@ -50,7 +50,8 @@ DIAG_EPS = 0.05
 READBACK_ATTACHMENTS = ["upscale_out", "training_gt", "training_dloss",
                         "training_loss_readout", "training_dparams_readout"]
 EXPECTED_TRAINING_PASSES = ["training_gt_upload", "training_loss", "training_loss_reduce",
-                            "training_rcas_adjoint", "training_dparams_reduce"]
+                            "training_rcas_adjoint", "training_accum_adjoint",
+                            "training_dparams_reduce"]
 TWO_LN2 = 2.0 * math.log(2.0)
 
 sys.path.insert(0, str(ROOT / "tools"))
@@ -249,8 +250,9 @@ def run_once(tag: str, dataset: Path, port: int, log_path: Path, out_dir: Path,
     att_names = [a.get("name") for a in caps.get("attachments", []) if isinstance(a, dict)]
     for want in ["training_gt", "training_dloss", "training_loss_partial",
                  "training_loss_readout", "training_rcas_dinput",
-                 "training_dparams_partial", "training_dparams_readout",
-                 "training_gt_buffer", "training_loss_scalar", "training_dparams"]:
+                 "training_dparams_partial", "training_accum_partial",
+                 "training_dparams_readout", "training_gt_buffer", "training_loss_scalar",
+                 "training_dparams"]:
         if want not in att_names:
             raise CheckError(f"{tag}: /state 能力段缺训练附件 {want}")
     return {"tag": tag, "log": str(log_path), "manifest": str(manifest_path),
@@ -309,7 +311,9 @@ def real_run() -> int:
               f"loss={reading['loss']:.9g} rcasCfg0Grad={reading['dparams'][5]:.9g} "
               f"frame={run['state_frame']}")
     base = results["base"]["reading"]
-    # 非 rcas 字段本刀必须精确 0（只有 rcas adjoint 写 partial）。
+    # 非 rcas 梯度字段必须精确 0：本夹具 `fsr_temporal=false`（pass5 accumulation 每帧清零
+    # ⟹ pass7 fAccumulation=0 ⟹ velocityFactor 局部梯度恒 0；3B-2b-2b 的 accum adjoint 写
+    # training_accum_partial=0）。只有 rcas adjoint 的 rcasConfigGrad[0] 非零。
     for tag, item in results.items():
         reading = item["reading"]
         for idx, val in enumerate(reading["knob_grads"]):

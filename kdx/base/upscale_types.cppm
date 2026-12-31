@@ -352,15 +352,21 @@ export struct UpscaleParitySlots {
 };
 
 /**
- * 阶段 3B-2b-1：当前帧上采样的 ping-pong 相位（跨模块共享的单一真相源）。
+ * 阶段 3B-2b-1/3B-2b-2b：当前帧上采样的 ping-pong 相位 + 常量快照（跨模块共享的单一真相源）。
  *
- * 写者 = 自家上采样运行时（`upscaleBuildFrame` 后有本帧 `UpscaleFrame::isOddFrame`）；
- * 读者 = 训练反向段（`training_rcas_adjoint` 必须读前向 rcas 实际输入的那一相
- * `internal_upscaled_1/2`，不能读错槽）。同一渲染线程帧内顺序录制（prepare_inputs 先于
- * 训练段），不需要锁；相位共享比在训练侧重推 `frameId & 1` / extent 重建更硬。
+ * 写者 = 自家上采样运行时（`upscaleBuildFrame` 后有本帧 `UpscaleFrame::isOddFrame` 与
+ * `UpscaleFrame::constants`）；读者 = 训练反向段：
+ *   · `training_rcas_adjoint` 必须读前向 rcas 实际输入的那一相 `internal_upscaled_1/2`；
+ *   · `training_accum_adjoint` 还要用前向 pass 7 的同一组 push 标量复算
+ *     （renderSize / upscaleSize / previousFrameUpscaleSize / maxRenderSize / jitterOffset /
+ *     downscaleFactor / deltaPreExposure / frameIndex / jitterPhaseCount）——不重推 frameId、
+ *     不抄第二份帧常量，直接取 `UpscaleFrame::constants` 快照（单源 = `upscaleBuildFrame`）。
+ * 同一渲染线程帧内顺序录制（prepare_inputs 先于训练段），不需要锁；相位/常量共享比训练侧
+ * 重推 `frameId & 1` / extent 重建更硬。
  */
 export struct UpscaleFrameParityState {
 	bool isOddFrame = false;  ///< true = 奇相位（当前帧 internalUpscaled UAV = _1）
+	UpscaleConstants constants{};  ///< 本帧前向常量快照（训练 pass7 adjoint 复算用）
 };
 
 /** 单个 pass 的 dispatch 组数。 */

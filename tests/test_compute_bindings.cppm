@@ -640,11 +640,11 @@ TEST_CASE("ssgi_spatial 的 binding 名→号：g_ssgiTemp/g_ssgiGuide/g_ssgiFil
 	CHECK_FALSE(rows[1].writable);
 }
 
-TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 59 枚 shader，逐枚非空、按号升序") {
+TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 60 枚 shader，逐枚非空、按号升序") {
 	const auto shaders = computeShaderNames();
 	// 🔴 先断非空再遍历：空集合上的 for 断言恒真（假绿）。这条同时是"管线整条没跑"的探针。
 	REQUIRE_FALSE(shaders.empty());
-	REQUIRE(shaders.size() == 59u);
+	REQUIRE(shaders.size() == 60u);
 	// 覆盖锚点：57 = 当前 compute-access 管线名单长度（cmake/KdxReflection.cmake 的
 	// kdx_reflect_compute_access 参数；**名单本身是真相源**，这里的数只是它的读数：
 	// 2026-12-08 legacy RTGI 生产段退役后从 29 减少 4 枚（rtgi_trace / rtgi_temporal /
@@ -655,7 +655,8 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 59 枚 shader，逐枚�
 	// shading_change_pyramid / shading_change / prepare_reactivity / luma_instability /
 	// accumulate_sharpen / rcas），阶段 3B-2a 加 dev-only 训练 loss 段 3 条 compute
 	// （training_gt_upload / training_loss / training_loss_reduce），阶段 3B-2b-1 再加
-	// rcas adjoint 与 dParams 归约两枚（training_rcas_adjoint / training_dparams_reduce）。
+	// rcas adjoint 与 dParams 归约两枚（training_rcas_adjoint / training_dparams_reduce），
+	// 阶段 3B-2b-2b 加 pass7 adjoint（training_accum_adjoint）。
 	// 各调用点涉及的 shader 都必须在表里：摘掉一枚 → 这里红（变异 ③）；产品侧同时抛
 	// "shader 不在接口表里"。节点体 `makeMappedCompute` 是按**文件名**查接口表的，
 	// 登记与门无关（门关时"登记了但没人调"）。
@@ -697,7 +698,8 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 59 枚 shader，逐枚�
 	         "stream_fanout.comp.slang", "meshlet_cull.comp.slang", "rtgi_probe.comp.slang",
 	         "rtgi_surface_probe.comp.slang", "rtgi_di_initial.comp.slang",
 	         "rtgi_di_temporal.comp.slang", "rtgi_di_spatial.comp.slang",
-	         "rtgi_di_final.comp.slang", "material_debug.comp.slang"})
+	         "rtgi_di_final.comp.slang", "material_debug.comp.slang",
+	         "training_accum_adjoint.comp.slang"})
 		CHECK(contains(joined, need));
 }
 

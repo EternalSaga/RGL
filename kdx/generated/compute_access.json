@@ -923,13 +923,32 @@
       ]
     },
     {
+      "shader": "training_accum_adjoint.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_inputExposure", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_dilatedReactiveMasks", "access": "read"},
+        {"binding": 2, "param": "g_dilatedMotionVectors", "access": "read"},
+        {"binding": 3, "param": "g_historyInternal", "access": "read"},
+        {"binding": 4, "param": "g_farthestDepthMip1", "access": "read"},
+        {"binding": 5, "param": "g_lumaInstability", "access": "read"},
+        {"binding": 6, "param": "g_inputColor", "access": "read"},
+        {"binding": 7, "param": "g_dseed", "access": "read"},
+        {"binding": 8, "param": "g_accumPartial", "access": "readWrite"},
+        {"binding": 9, "param": "g_linearClampSampler", "access": "none"},
+        {"binding": 10, "param": "g_trainableParams", "access": "read"}
+      ]
+    },
+    {
       "shader": "training_dparams_reduce.comp.slang",
       "entry": "main",
       "params": [
         {"binding": 0, "param": "g_dparamsPartial", "access": "read"},
         {"binding": 0, "param": "push", "access": "none"},
         {"binding": 1, "param": "g_dparams", "access": "readWrite"},
-        {"binding": 2, "param": "g_dparamsReadout", "access": "readWrite"}
+        {"binding": 2, "param": "g_dparamsReadout", "access": "readWrite"},
+        {"binding": 3, "param": "g_accumPartial", "access": "read"}
       ]
     },
     {

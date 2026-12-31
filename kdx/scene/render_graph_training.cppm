@@ -33,10 +33,10 @@ RgAttachmentDesc trainingImage(std::string_view name) {
 
 }  // namespace
 
-/** 7 枚训练图附件声明（契约见 render_graph 主接口声明处）。 */
+/** 8 枚训练图附件声明（契约见 render_graph 主接口声明处）。 */
 std::vector<RgAttachmentDesc> trainingImageAttachmentDescs() {
 	std::vector<RgAttachmentDesc> out;
-	out.reserve(7);
+	out.reserve(8);
 	out.push_back(trainingImage(kTrainingGtName));
 	out.push_back(trainingImage(kTrainingDlossName));
 	out.push_back(trainingImage(kTrainingLossPartialName));
@@ -50,6 +50,8 @@ std::vector<RgAttachmentDesc> trainingImageAttachmentDescs() {
 	dparamsReadout.extent = {3u, 1u};
 	dparamsReadout.extentBase = RgAttachmentExtentBase::render;
 	out.push_back(std::move(dparamsReadout));
+	// 阶段 3B-2b-2b：pass7 adjoint 块部分和（输出分辨率图像；每 16×16 块只写 (bx,by) 槽）。
+	out.push_back(trainingImage(kTrainingAccumPartialName));
 	return out;
 }
 

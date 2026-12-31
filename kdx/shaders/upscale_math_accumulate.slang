@@ -17,7 +17,8 @@
 //    `computeKernelBias` / `computeBaseAccumulationWeight` / `updateLockStatus` /
 //    `upscalePrepareColor` / `accumulateUpsampledSample` /
 //    `computeUpsampledBoxSampleWeight` / `normalizeInitialUpsampleSample` /
-//    `finalizeUpsampledColorAndWeight` / `applyReprojectedHistoryColor` /
+//    `finalizeUpsampledColorAndWeight` / `finalizeUpsampledColorAndWeightAfterBox` /
+//    `applyReprojectedHistoryColor` /
 //    `computeHrUv` / `computeLrUvJittered` / `computeReprojectedHrUv` /
 //    `computeAccumulationQuantizeGate` / `unexposeHistoryColor` / `rectifyHistory` /
 //    `accumulateColorAndWeight` 标 `[Differentiable]`；前向表达式逐位保留。
@@ -227,15 +228,15 @@ float3 normalizeInitialUpsampleSample(float3 sampleColor)
     return upscaleRgbToYCoCg(upscaleTonemap(upscaleYCoCgToRgb(sampleColor)));
 }
 
-/// vendor `ComputeUpsampledColorAndWeight` 尾部纯段：盒方差 → 权重保护门 → 归一化/
+/// vendor `ComputeUpsampledColorAndWeight` 尾部纯段（不含盒方差）：权重保护门 → 归一化/
 /// 每帧平均权重/clamp → 首样本分支（tonemap 往返 + 权重/历史权重固定）。
 /// 可微落点：`clamp`/除法/乘连续；`fUpsampledWeight > kUpscalerEpsilon` 门与
 /// `isInitialSample` 分支保留前向（stop-grad）。
+/// 单独拆出 = 阶段 3B-2b-2b pass7 adjoint 只需对 `velocityFactor` 相关尾段求导，盒方差
+/// （`sqrt(abs(boxVec - center²))` 在方差 0 处导数无界）是常数输入且由壳层先算好。
 [Differentiable]
-void finalizeUpsampledColorAndWeight(bool isInitialSample, inout AccumulatePassData data)
+void finalizeUpsampledColorAndWeightAfterBox(bool isInitialSample, inout AccumulatePassData data)
 {
-    data.clippingBox = upscaleRectificationBoxComputeVarianceBoxData(data.clippingBox);
-
     data.fUpsampledWeight *= float(data.fUpsampledWeight > kUpscalerEpsilon);
 
     if (data.fUpsampledWeight > kUpscalerEpsilon)
@@ -253,6 +254,17 @@ void finalizeUpsampledColorAndWeight(bool isInitialSample, inout AccumulatePassD
         data.fUpsampledWeight = 1.0;
         data.fHistoryWeight = 0.0;
     }
+}
+
+/// vendor `ComputeUpsampledColorAndWeight` 尾部纯段：盒方差 → 权重保护门 → 归一化/
+/// 每帧平均权重/clamp → 首样本分支（tonemap 往返 + 权重/历史权重固定）。
+/// 可微落点：`clamp`/除法/乘连续；`fUpsampledWeight > kUpscalerEpsilon` 门与
+/// `isInitialSample` 分支保留前向（stop-grad）。
+[Differentiable]
+void finalizeUpsampledColorAndWeight(bool isInitialSample, inout AccumulatePassData data)
+{
+    data.clippingBox = upscaleRectificationBoxComputeVarianceBoxData(data.clippingBox);
+    finalizeUpsampledColorAndWeightAfterBox(isInitialSample, data);
 }
 
 /// vendor `ReprojectHistoryColor` 的曝光/YCoCg 纯段（采样壳在绑定层，`historySample`）：

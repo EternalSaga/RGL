@@ -287,8 +287,11 @@ void buildFrameIfNeeded(UpscaleOwnRuntime& rt) {
 	const uint32_t contextFlags = static_cast<uint32_t>(UpscaleContextFlag::highDynamicRange);
 	rt.frameFirstExecution = rt.ctx.firstExecution;
 	rt.frame = upscaleBuildFrame(rt.ctx, d, contextFlags);
-	if (rt.frameParity)
+	if (rt.frameParity) {
 		rt.frameParity->isOddFrame = rt.frame.isOddFrame;
+		// 阶段 3B-2b-2b：训练 pass7 adjoint 复算同一组 push 标量（单源 = 本帧 constants）。
+		rt.frameParity->constants = rt.frame.constants;
+	}
 	rt.frameValid = true;
 	rt.frameBuilt = true;
 	rt.builtFrameId = rt.pending.frameId;

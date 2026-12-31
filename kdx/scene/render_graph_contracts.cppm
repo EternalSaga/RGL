@@ -107,12 +107,15 @@ export inline constexpr std::string_view kUpscalePassName = "upscale";
 export inline constexpr std::string_view kUpscaleParamBufferName = "upscale_param_buffer";
 
 /**
- * 阶段 3B-2a/3B-2b-1：dev-only 训练图特性（`upscale.train`）的图资源 / pass 名（单一真相源）。
+ * 阶段 3B-2a/3B-2b-1/3B-2b-2b：dev-only 训练图特性（`upscale.train`）的图资源 / pass 名
+ * （单一真相源）。
  * 图属附件：GT 镜像（`training_gt` rgba32_sfloat 输出分辨率）、dL/dout（`training_dloss`）、
  * 块部分和（`training_loss_partial`，每 workgroup 一个固定槽位）、1×1 loss 标量镜像
  * （`training_loss_readout`，供 `/readback` 观测）、全分辨率 rcas 邻接输出
- * （`training_rcas_dinput`）、dParams 块部分和（`training_dparams_partial`）、3×1 dParams
- * 镜像（`training_dparams_readout`，供 `/readback` 读取）、GT 宿主上传缓冲
+ * （`training_rcas_dinput`）、dParams 块部分和（`training_dparams_partial`，每块 3 槽）、
+ * pass7 adjoint 的 dParams 块部分和（`training_accum_partial`，每块 1 槽 `(bx,by)`，同时作
+ * `training_accum_adjoint` 的 dispatch sizeFrom 锚）、3×1 dParams 镜像
+ * （`training_dparams_readout`，供 `/readback` 读取）、GT 宿主上传缓冲
  * （`training_gt_buffer` resident buffer，raw rgba32_sfloat 字节）、确定性标量缓冲
  * （`training_loss_scalar` 16B）与 dParams 梯度缓冲（`training_dparams` 36B，非 resident；
  * `UpscaleTrainableParamGrads`；图内写者 = `training_dparams_reduce`，宿主读回在帧完成后/
@@ -120,7 +123,10 @@ export inline constexpr std::string_view kUpscaleParamBufferName = "upscale_para
  * pass：`training_gt_upload`（buffer→GT 图）→ `training_loss`（读 upscale_out + GT，写 dL
  * 与固定槽位部分和）→ `training_loss_reduce`（固定顺序二段归约 → 标量 buffer/readout）→
  * `training_rcas_adjoint`（rcas 反向：读 dL/dout + 前向 rcas 实收输入 + 参数缓冲，写全分辨率
- * 邻接与 dParams 块部分和）→ `training_dparams_reduce`（固定顺序归约 → dParams buffer/镜像）。
+ * 邻接与 dParams 块部分和）→ `training_accum_adjoint`（pass7 反向 replay：读 rcas 邻接种子
+ * + 前向 pass7 输入，只求 velocityFactor 局部梯度写 `training_accum_partial`；不写全分辨率
+ * 邻接）→ `training_dparams_reduce`（固定顺序归约两块 partial → dParams buffer/镜像）。
+ * 两枚 partial 分开（各自单写者）→ 无同图多写者歧义；reduce 固定顺序先 rcas 再 accum。
  * Lua plan owner = `kdx/data/plans/upscale_train_plan.lua`；交付 `aa=fsr` 图不含这些名字。
  */
 export inline constexpr std::string_view kTrainingGtName = "training_gt";
@@ -130,6 +136,7 @@ export inline constexpr std::string_view kTrainingLossPartialName = "training_lo
 export inline constexpr std::string_view kTrainingLossReadoutName = "training_loss_readout";
 export inline constexpr std::string_view kTrainingRcasDinputName = "training_rcas_dinput";
 export inline constexpr std::string_view kTrainingDparamsPartialName = "training_dparams_partial";
+export inline constexpr std::string_view kTrainingAccumPartialName = "training_accum_partial";
 export inline constexpr std::string_view kTrainingDparamsReadoutName = "training_dparams_readout";
 export inline constexpr std::string_view kTrainingGtBufferName = "training_gt_buffer";
 export inline constexpr std::string_view kTrainingLossScalarBufferName = "training_loss_scalar";
@@ -138,6 +145,7 @@ export inline constexpr std::string_view kTrainingGtUploadPassName = "training_g
 export inline constexpr std::string_view kTrainingLossPassName = "training_loss";
 export inline constexpr std::string_view kTrainingLossReducePassName = "training_loss_reduce";
 export inline constexpr std::string_view kTrainingRcasAdjointPassName = "training_rcas_adjoint";
+export inline constexpr std::string_view kTrainingAccumAdjointPassName = "training_accum_adjoint";
 export inline constexpr std::string_view kTrainingDparamsReducePassName = "training_dparams_reduce";
 
 /**

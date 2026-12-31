@@ -23,7 +23,10 @@
 //  · 两处近似倒数走 `upscaleApproxReciprocalDeriv`（`upscale_math_rcas.slang`）：前向逐位
 //    等于 `upscaleApproximateReciprocalMedium`；反向导数 = 对实际前向近似倒数函数的确定性
 //    中心差分（straight-through 注入，不是旧整函数 stop-grad、不是光滑 proxy）；
-//  · 输出存储 rgba16_sfloat 量化 = STE（反向 derivative 视存储为恒等；种子已来自量化后输出）。
+//  · 输出存储 rgba16_sfloat 量化 = STE（反向 derivative 视存储为恒等；种子已来自量化后输出）；
+//  · `upscaleRcasRingLobe` 峰值限幅除法在定义域奇点（环色全等/全零，如全零或全一像素）处
+//    前向由 `max` 语义给有限值、反向分母 0 产生 NaN；固定代理 = 该非有限局部导数按
+//    stop-grad 0 计（`finiteOrZero`，只对 non-finite 生效；正常像素不变，防 NaN 进下游邻接）。
 //
 // ## 输出（图资源）
 //  · `g_dAdjoint`（`training_rcas_dinput`）：全分辨率邻接图像（dL/d 前向 rcas 输入），给下一刀
@@ -89,6 +92,19 @@ float3 trainingRcasFilter(float3 b, float3 d, float3 e, float3 f, float3 h, floa
     return upscaleRcasFilterColors(b, d, e, f, h, cfg);
 }
 
+/// 非有限导数归零：rcas 环限幅的除法在定义域奇点（如环色全等/全零，`max` 语义下
+/// 前向有限但反向分母 0 产生 NaN）处无有限导数；固定梯度表口径 = 除法定义域保留前向、
+/// 该处反向按 stop-grad 0 计（不把 NaN 传进下游邻接图）。只对非有限值生效，正常像素不变。
+float finiteOrZero(float v)
+{
+    return (isnan(v) || isinf(v)) ? 0.0 : v;
+}
+
+float3 finiteOrZero(float3 v)
+{
+    return float3(finiteOrZero(v.x), finiteOrZero(v.y), finiteOrZero(v.z));
+}
+
 /// 一个输出像素位置 o 的 5 邻域梯度 + cfg 梯度（seed = dL/dout(o)）。
 struct RcasAdjointSample
 {
@@ -121,12 +137,12 @@ RcasAdjointSample evalRcasAt(int2 o, float exposure)
     DifferentialPair<float3> dh = diffPair(h, float3(0.0, 0.0, 0.0));
     DifferentialPair<float> dcfg = diffPair(cfg, 0.0);
     bwd_diff(trainingRcasFilter)(db, dd, de, df, dh, dcfg, seed);
-    r.b = db.d;
-    r.d = dd.d;
-    r.e = de.d;
-    r.f = df.d;
-    r.h = dh.d;
-    r.cfg = dcfg.d / exposure;
+    r.b = finiteOrZero(db.d);
+    r.d = finiteOrZero(dd.d);
+    r.e = finiteOrZero(de.d);
+    r.f = finiteOrZero(df.d);
+    r.h = finiteOrZero(dh.d);
+    r.cfg = finiteOrZero(dcfg.d / exposure);
     return r;
 }
 

@@ -341,7 +341,27 @@ TEST_CASE("MaterialDebugPush 布局：16B 四格零 padding（width/height/view/
 	CHECK(offsetof(MaterialDebugPush, pad) == 12);
 }
 
-TEST_CASE("数量锚点：生成物里恰好 62 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
+TEST_CASE("TrainingAccumAdjointPush 布局：pass7 标量子集 68B scalar 紧排（3B-2b-2b）") {
+	// 期望值出处 = kdx/shaders/training_accum_adjoint.comp.slang：
+	//   uint width/height（0/4）→ int2 renderSize(8) / upscaleSize(16) /
+	//   previousFrameUpscaleSize(24) / maxRenderSize(32) → float2 jitterOffset(40) /
+	//   downscaleFactor(48) → float deltaPreExposure(56) / frameIndex(60) /
+	//   jitterPhaseCount(64)，总 68B（scalar layout 所有标量/向量 4 对齐、零 padding）。
+	CHECK(sizeof(TrainingAccumAdjointPush) == 68);
+	CHECK(offsetof(TrainingAccumAdjointPush, width) == 0);
+	CHECK(offsetof(TrainingAccumAdjointPush, height) == 4);
+	CHECK(offsetof(TrainingAccumAdjointPush, renderSize) == 8);
+	CHECK(offsetof(TrainingAccumAdjointPush, upscaleSize) == 16);
+	CHECK(offsetof(TrainingAccumAdjointPush, previousFrameUpscaleSize) == 24);
+	CHECK(offsetof(TrainingAccumAdjointPush, maxRenderSize) == 32);
+	CHECK(offsetof(TrainingAccumAdjointPush, jitterOffset) == 40);
+	CHECK(offsetof(TrainingAccumAdjointPush, downscaleFactor) == 48);
+	CHECK(offsetof(TrainingAccumAdjointPush, deltaPreExposure) == 56);
+	CHECK(offsetof(TrainingAccumAdjointPush, frameIndex) == 60);
+	CHECK(offsetof(TrainingAccumAdjointPush, jitterPhaseCount) == 64);
+}
+
+TEST_CASE("数量锚点：生成物里恰好 63 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
 	// 🔴 先钉"读到了真文件"，再钉总数——空文本上的 count==8 是假绿，而"文件读不到"恰恰是
 	// 路径写错、生成物被删这类真事故的样子。
 	const std::string text = readProduct();
@@ -407,10 +427,11 @@ TEST_CASE("数量锚点：生成物里恰好 62 个 struct（漏登记一枚 sha
 	// 阶段 3B-2a 训练 loss 段新增三枚（TrainingGtUploadPush / TrainingLossPush /
 	// TrainingLossReducePush，均 8B = 2×uint）。
 	// 阶段 3B-2b-1 再增两枚：TrainingRcasAdjointPush / TrainingDparamsReducePush（同 8B）。
-	CHECK(countOccurrences(text, "export struct ") == 62);
+	// 阶段 3B-2b-2b 再增一枚：TrainingAccumAdjointPush（前向 pass7 push 标量子集 68B）。
+	CHECK(countOccurrences(text, "export struct ") == 63);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 62);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 63);
 }
 
 TEST_CASE("RtgiAtrousPush 布局：末格之后零 padding，step 在第 5 格（与 trace/temporal 的第 6 格分家）") {

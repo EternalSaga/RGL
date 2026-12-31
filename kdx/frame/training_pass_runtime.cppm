@@ -1,0 +1,417 @@
+module;
+#include <vk_mem_alloc.h>  // vmaFlushAllocation（GT 宿主上传缓冲 flush 的唯一 C 入口）
+export module training_pass:runtime;
+
+/**
+ * training_pass:runtime —— 阶段 3B-2a/3B-2b-1/3B-2b-2b dev-only 训练图特性（`upscale.train`）
+ * 的**训练运行时构造/资源装配面**（kdxframe；只在训练子系统声明且训练模式激活时构造）。
+ *
+ * ## 缝 = 生命周期阶段（构造期装配 vs 逐帧节点体录制）
+ *
+ * 本分区只做一次构造期工作：GT 帧读取后校验/分配 host-visible buffer + 描述符槽、ensure
+ * 8 枚训练图属附件并收集 sampled/storage 槽、解析前向 external 输入槽（upscale_out /
+ * default_exposure / rcas 当前相位 internal_upscaled_1/2 两相 / pass7 链头色输入 + 4 枚
+ * pass7 输入图）、领一份线性 clamp sampler、烘 8 个 shader object（loss 段 3 + rcas adjoint
+ * 双相位 2 + accum adjoint 双相位 2 + dparams reduce 1）。失效形态 = 槽缺失/规格漂移/构造期
+ * throw，与节点体录制期（push/dispatch 归属）不同轴。
+ *
+ * 拆出触发 = 3B-2b-2b 给训练段加 pass7 adjoint（第 8 枚图附件 + 双相位 shader + 采样器 +
+ * 4 枚前向输入槽）后 `training_pass_impl.cppm` 从 HEAD 457 代码行越过 500 代码行护栏；
+ * 按职责边界
+ * （构造期装配 vs 逐帧录制与登记）拆开，接口分区式样照 `upscale_own:core`：主接口不
+ * re-export `:runtime` ⟹ 公开面零增长，只有同模块的 `:impl` 兄弟分区 import。
+ *
+ * ## 门关 = 零构造
+ *
+ * 终图里没有训练 6 条 pass 时调用方首行返回，不调用本分区（不分配 buffer/槽、不 ensure
+ * RT、不建 shader object）⟹ 交付 `aa=fsr` 图零影响。
+ */
+
+import kdxstd;
+import kdxvk;
+import VmaRaii;               // VmaBuffer（三枚训练 buffer 的 RAII 持有）
+import vk_device;             // DeviceContext
+import vk_resources;          // Resources（descriptor heap / sampler heap / allocSlot）
+import render_target_cache;   // RenderTargetCache + defaultAttachmentSpec（8 枚训练图附件规格单源）
+import render_graph;          // trainingImageAttachmentDescs / resolveRgFormat / kTraining*Name / kUpscale*Name
+import shader;                // makeMappedCompute / HeapSlot / HeapSamplerSlot
+import upscale_types;         // UpscaleFrameParityState（相位 + 常量快照共享）
+import vkerror;               // Error / ErrorCode
+
+namespace Knodax {
+
+/** 一枚训练图附件的 sampled / storage 槽（无对应描述符 = nullopt）。 */
+export struct TrainingImageSlots {
+	std::optional<uint32_t> sampled;
+	std::optional<uint32_t> storage;
+};
+
+/**
+ * 训练运行时（6 条 pass 共享：三枚 buffer + 8 图槽 + 8 个 shader object + 外部输入槽）。
+ */
+export struct TrainingRuntime {
+	DeviceContext* device = nullptr;
+	Resources* resources = nullptr;
+	vk::Extent2D renderExtent{};
+	vk::Extent2D upscaleExtent{};
+	VmaBuffer gtBuffer{};
+	VmaBuffer lossScalarBuffer{};
+	VmaBuffer dparamsBuffer{};
+	uint32_t gtBufferSlot = 0;
+	uint32_t lossScalarSlot = 0;
+	uint32_t dparamsBufferSlot = 0;
+	std::array<TrainingImageSlots, 8> images{};
+	uint32_t upscaleOutSampled = 0;
+	uint32_t defaultExposureSampled = 0;
+	/// 前向 rcas / pass7 当前相位槽：[0] = 偶相位（internal_upscaled_2）、[1] = 奇相位（_1）
+	std::array<uint32_t, 2> rcasInputSlots{};
+	uint32_t paramBufferSlot = 0;
+	/// pass7 adjoint 的前向输入槽（链头色输入名由图事实解析，存在 `inputColorName`）
+	std::string inputColorName;
+	uint32_t dilatedReactiveMasksSampled = 0;
+	uint32_t dilatedMotionVectorsSampled = 0;
+	uint32_t farthestDepthMip1Sampled = 0;
+	uint32_t intermediateFp16x1Sampled = 0;
+	uint32_t inputColorSampled = 0;
+	/// pass7 adjoint 用的线性 clamp sampler（与 pass 7 同款：LINEAR/LINEAR/CLAMP_TO_EDGE）
+	uint32_t linearClampSamplerSlot = 0;
+	uint32_t samplerDescriptorSize = 0;
+	vk::SamplerCreateInfo linearClampSamplerInfo{};
+	/// 阶段 3B-2b-1/3B-2b-2b：与 upscale 运行时共享的本帧相位 + 常量快照
+	std::shared_ptr<UpscaleFrameParityState> frameParity;
+	/// 上一条 training_loss/adjoint 录到的输出分辨率（bodyOwned reduce 的 push 来源；逐帧填）
+	vk::Extent2D lastOutputExtent{};
+	std::optional<vk::raii::ShaderEXT> uploadShader;
+	std::optional<vk::raii::ShaderEXT> lossShader;
+	std::optional<vk::raii::ShaderEXT> reduceShader;
+	/// rcas adjoint 双相位 shader object：[0] = 偶相位（读 _2）、[1] = 奇相位（读 _1）
+	std::array<std::optional<vk::raii::ShaderEXT>, 2> rcasAdjointShaders;
+	/// pass7 adjoint 双相位 shader object：[p] 读**相反**相位的 internal_upscaled 历史
+	/// （p=0 偶相位当前 = _2 ⟹ 历史 _1；p=1 奇相位当前 = _1 ⟹ 历史 _2）
+	std::array<std::optional<vk::raii::ShaderEXT>, 2> accumAdjointShaders;
+	std::optional<vk::raii::ShaderEXT> dparamsReduceShader;
+
+	/**
+	 * 构造训练运行时：校验 GT 尺寸/加载附件槽、分配三枚 buffer + 描述符槽 + 8 个 shader
+	 * object（含采样器与 pass7 输入槽）。
+	 * @param dev 设备层
+	 * @param res 资源层
+	 * @param rtCache RT 缓存（8 枚训练图附件）
+	 * @param render 首建渲染网格
+	 * @param upscale 首建上屏/输出分辨率（GT 必须同尺寸）
+	 * @param gtPixels 宿主已加载的 GT 像素（`rgba32_sfloat` 行紧凑；装配层用
+	 *                 `training_dataset` 唯一入口加载后传入，本分区不背数据解析依赖）
+	 * @param gtWidth/gtHeight GT 尺寸（与输出分辨率双检）
+	 * @param parity 与 upscale 运行时共享的帧相位/常量快照（必须非空）
+	 * @param colorName 图事实解析出的链头色输入附件名（pass7 adjoint replay 用；不硬编码）
+	 */
+	TrainingRuntime(DeviceContext& dev, Resources& res, RenderTargetCache& rtCache,
+		vk::Extent2D render, vk::Extent2D upscale, std::vector<float> gtPixels,
+		uint32_t gtWidth, uint32_t gtHeight, std::shared_ptr<UpscaleFrameParityState> parity,
+		std::string colorName);
+};
+
+namespace {
+
+/** 装配失败统一出口（消息前缀点名本模块）。 */
+[[noreturn]] void refuseTraining(std::string message) {
+	throw std::runtime_error("training_pass: " + std::move(message));
+}
+
+/** 数字转字符串（不引 fmt：本分区闭包预算贴线，fmt 是外部叶 1 枚）。 */
+[[nodiscard]] std::string num(uint64_t value) {
+	return std::to_string(value);
+}
+
+/** 写一条 storage buffer 描述符到资源堆槽（读/写方向由 shader 反射表决定，描述符同档）。 */
+void writeStorageBufferDesc(Resources& resources, const vk::raii::Device& dev, uint32_t slot,
+	uint64_t address, vk::DeviceSize bytes, const char* what) {
+	const vk::DeviceAddressRangeEXT range{address, bytes};
+	vk::ResourceDescriptorInfoEXT desc{};
+	desc.type = vk::DescriptorType::eStorageBuffer;
+	desc.data.pAddressRange = &range;
+	auto slotAddr = resources.getDescriptorHeap().getSlotCpuAddress(slot);
+	if (!slotAddr)
+		refuseTraining(std::string{what} + " 描述符槽地址解析失败: "
+			+ slotAddr.error().describe());
+	dev.writeResourceDescriptorsEXT(desc,
+		vk::HostAddressRangeEXT{*slotAddr, resources.getDescriptorHeap().getDescriptorSize()});
+}
+
+/** ensure 8 枚训练图属附件并收集槽（规格 = 共享工厂 → RT 缓存）。 */
+std::array<TrainingImageSlots, 8> ensureTrainingImages(RenderTargetCache& rtCache,
+	vk::Extent2D renderExtent, vk::Extent2D upscaleExtent) {
+	const auto descs = trainingImageAttachmentDescs();
+	if (descs.size() != 8)
+		refuseTraining("trainingImageAttachmentDescs 返回 " + num(descs.size()) + " 枚 ≠ 8");
+	std::array<TrainingImageSlots, 8> slots{};
+	for (size_t i = 0; i < descs.size(); ++i) {
+		const RgAttachmentDesc& desc = descs[i];
+		// 八枚均为默认色附件规格（全 mip 采样 + storageImage 归一化），与 rtSpecFor 同源。
+		const RtAttachmentSpec spec = defaultAttachmentSpec(vk::ImageAspectFlagBits::eColor,
+			desc.mipLevels, vk::ImageUsageFlags{}, desc.storageImage);
+		const vk::Format format = resolveRgFormat(desc.format, vk::Format::eUndefined);
+		if (format == vk::Format::eUndefined)
+			refuseTraining("附件 '" + desc.name + "' 格式 '" + desc.format + "' 不在图格式词表");
+		const vk::Extent2D base = desc.extentBase == RgAttachmentExtentBase::swapchain
+			? upscaleExtent : renderExtent;
+		const vk::Extent2D extent = resolvedRtExtent(desc.extent, desc.extentScale, base);
+		auto ensured = rtCache.ensure(desc.name, extent, format, spec);
+		if (!ensured)
+			refuseTraining("附件 '" + desc.name + "' RT ensure 失败: "
+				+ ensured.error().describe());
+		const RtAttachment& att = **ensured;
+		if (const auto* sampled = att.sampleDescriptor())
+			slots[i].sampled = sampled->heapSlot;
+		if (const auto storage = rtCache.storageSlot(desc.name))
+			slots[i].storage = *storage;
+	}
+	return slots;
+}
+
+/** 构建期：分配并初始化一枚 host 可见的 BDA storage buffer + 描述符槽 + 句柄登记。 */
+VmaBuffer makeTrainingBuffer(DeviceContext& device, Resources& resources, uint32_t slot,
+	vk::DeviceSize bytes, const char* kind, const char* debugName) {
+	auto& dev = device.getDevice();
+	vk::BufferCreateInfo fi{};
+	fi.size = bytes;
+	fi.usage = vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress;
+	fi.sharingMode = vk::SharingMode::eExclusive;
+	VmaAllocationCreateInfo fa{};
+	fa.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
+	fa.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT
+		| VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+	VmaAllocationInfo fad{};
+	auto made = resources.getAllocator().createBufferWithAddress(dev, fi, fa, &fad, debugName);
+	if (!made)
+		refuseTraining(std::string{kind} + " 分配失败: " + made.error().describe());
+	VmaBuffer buffer = std::move(*made);
+	if (buffer.getMappedData() == nullptr)
+		refuseTraining(std::string{kind} + " 分配成功但映射指针为空");
+	std::memset(buffer.getMappedData(), 0, static_cast<size_t>(bytes));
+	if (vmaFlushAllocation(buffer.allocatorBlock->handle, buffer.allocation, 0, bytes)
+		!= VK_SUCCESS)
+		refuseTraining(std::string{kind} + " flush 失败");
+	writeStorageBufferDesc(resources, dev, slot, buffer.getDeviceAddress(), bytes, kind);
+	return buffer;
+}
+
+/** 按名取图属附件的 SAMPLED 槽（缺 = 装配/图漂移，点名 throw）。 */
+uint32_t requireSampledSlot(RenderTargetCache& rtCache, std::string_view name, const char* what) {
+	const auto slot = rtCache.heapSlot(std::string{name});
+	if (!slot)
+		refuseTraining(std::string{what} + "（附件 '" + std::string{name}
+			+ "'）不在 RT 缓存或没有 SAMPLED 槽");
+	return *slot;
+}
+
+/** 解析训练图 8 枚附件槽 + 前向外部输入槽（upscale_out/default_exposure/rcas 相位/pass7 输入）。 */
+void resolveTrainingSlots(TrainingRuntime& rt, RenderTargetCache& rtCache) {
+	rt.images = ensureTrainingImages(rtCache, rt.renderExtent, rt.upscaleExtent);
+	const auto& img = rt.images;
+	if (!img[0].sampled || !img[0].storage || !img[1].sampled || !img[1].storage
+		|| !img[2].sampled || !img[2].storage || !img[3].storage || !img[4].sampled
+		|| !img[4].storage || !img[5].sampled || !img[5].storage || !img[6].storage
+		|| !img[7].sampled || !img[7].storage)
+		refuseTraining("训练图附件槽不齐（gt/dloss/partial/readout/rcas_dinput/"
+			"dparams_partial/dparams_readout/accum_partial 的 sampled/storage 描述符缺失）");
+	rt.upscaleOutSampled = requireSampledSlot(rtCache, kUpscaleOutName, "upscale_out 缺 SAMPLED 槽");
+	rt.defaultExposureSampled = requireSampledSlot(rtCache, kUpscaleDefaultExposureName,
+		"upscale_default_exposure 缺 SAMPLED 槽（前向 upscale_own 必须先 ensure）");
+	// 前向 rcas / pass7 当前相位槽（单源 = upscale_tables::upscaleResolveBindingId：当前 uav
+	// 偶相位 = internalUpscaledColor2、奇相位 = internalUpscaledColor1）。
+	const auto slotEven = rtCache.heapSlot(std::string{kUpscaleInternalUpscaled2Name});
+	const auto slotOdd = rtCache.heapSlot(std::string{kUpscaleInternalUpscaled1Name});
+	if (!slotEven || !slotOdd)
+		refuseTraining("前向 internal_upscaled_1/2 相位槽缺 SAMPLED（不在 RT 缓存）");
+	rt.rcasInputSlots[0] = *slotEven;
+	rt.rcasInputSlots[1] = *slotOdd;
+	// 阶段 3B-2b-2b：pass7 adjoint 的前向输入图槽（全部已由前向 8 pass 产出）。
+	rt.dilatedReactiveMasksSampled = requireSampledSlot(rtCache,
+		kUpscaleDilatedReactiveMasksName, "pass7 adjoint 输入 dilated_reactive_masks 缺槽");
+	rt.dilatedMotionVectorsSampled = requireSampledSlot(rtCache,
+		kUpscaleDilatedMotionVectorsName, "pass7 adjoint 输入 dilated_motion_vectors 缺槽");
+	rt.farthestDepthMip1Sampled = requireSampledSlot(rtCache, kUpscaleFarthestDepthMip1Name,
+		"pass7 adjoint 输入 farthest_depth_mip1 缺槽");
+	rt.intermediateFp16x1Sampled = requireSampledSlot(rtCache, kUpscaleIntermediateFp16x1Name,
+		"pass7 adjoint 输入 intermediate_fp16x1 缺槽");
+	rt.inputColorSampled = requireSampledSlot(
+		rtCache, rt.inputColorName, "pass7 adjoint 链头色输入缺 SAMPLED 槽");
+}
+
+/** 分配四枚 runtime 描述符槽（GT / loss 标量 / dParams / 参数只读）。 */
+void allocateTrainingDescriptorSlots(TrainingRuntime& rt, Resources& res) {
+	const auto alloc = [&](const char* name, const char* what) {
+		auto slot = res.allocSlot(SlotSegment::Runtime, name);
+		if (!slot)
+			refuseTraining(std::string{what} + "描述符槽分配失败: " + slot.error().describe());
+		return *slot;
+	};
+	rt.gtBufferSlot = alloc("training.gt_buffer", "GT 缓冲");
+	rt.lossScalarSlot = alloc("training.loss_scalar", "loss 标量");
+	rt.dparamsBufferSlot = alloc("training.dparams", "dParams 缓冲");
+	rt.paramBufferSlot = alloc("training.param_read", "参数缓冲读");
+}
+
+/** 分配训练三枚 host-visible buffer（GT / loss 标量 / dParams）并登记句柄/写上界对账。 */
+void allocateTrainingBuffers(TrainingRuntime& rt, DeviceContext& dev, Resources& res,
+	std::vector<float>& gtPixels) {
+	const vk::DeviceSize gtBytes
+		= static_cast<vk::DeviceSize>(rt.upscaleExtent.width) * rt.upscaleExtent.height * 16u;
+	if (gtPixels.size() * sizeof(float) != static_cast<size_t>(gtBytes))
+		refuseTraining("GT 像素字节 " + num(gtPixels.size() * sizeof(float)) + " ≠ "
+			+ num(static_cast<uint64_t>(gtBytes)) + "（rgba32_sfloat）");
+	rt.gtBuffer = makeTrainingBuffer(dev, res, rt.gtBufferSlot, gtBytes, "training GT buffer",
+		"training/training_gt_buffer");
+	const vk::DeviceSize scalarBytes = 16u;
+	rt.lossScalarBuffer = makeTrainingBuffer(dev, res, rt.lossScalarSlot, scalarBytes,
+		"training loss scalar buffer", "training/training_loss_scalar");
+	registerBufferHandle(kTrainingGtBufferName, rt.gtBuffer.buffer);
+	registerBufferHandle(kTrainingLossScalarBufferName, rt.lossScalarBuffer.buffer);
+	if (auto bound = checkBufferWriteBound(kTrainingLossScalarBufferName, scalarBytes); !bound)
+		refuseTraining("loss 标量写上界对账失败: " + bound.error().describe());
+	const auto gradsBytesOpt = bufferAttachmentBytes(kTrainingDparamsBufferName);
+	if (!gradsBytesOpt || *gradsBytesOpt == 0)
+		refuseTraining("training_dparams 未注册字节数（registerTrainingGraphAttachments 未先调用）");
+	rt.dparamsBuffer = makeTrainingBuffer(dev, res, rt.dparamsBufferSlot, *gradsBytesOpt,
+		"training dparams buffer", "training/training_dparams");
+	registerBufferHandle(kTrainingDparamsBufferName, rt.dparamsBuffer.buffer);
+	if (auto bound = checkBufferWriteBound(kTrainingDparamsBufferName, *gradsBytesOpt); !bound)
+		refuseTraining("dParams 写上界对账失败: " + bound.error().describe());
+	// 把 GT 帧拷进 mapped buffer 并 flush（宿主一次写入；graph 每帧发 hostWrite→read 屏障）。
+	std::memcpy(rt.gtBuffer.getMappedData(), gtPixels.data(), static_cast<size_t>(gtBytes));
+	if (vmaFlushAllocation(rt.gtBuffer.allocatorBlock->handle, rt.gtBuffer.allocation, 0,
+			gtBytes) != VK_SUCCESS)
+		refuseTraining("GT 缓冲 flush 失败");
+}
+
+/** 给 upscale_param_buffer 领只读描述符槽（按名取句柄 + 查 BDA，不改其 owner）。 */
+void bindTrainingParamRead(TrainingRuntime& rt, DeviceContext& dev, Resources& res) {
+	const auto paramHandle = bufferHandle(kUpscaleParamBufferName);
+	if (!paramHandle)
+		refuseTraining("upscale_param_buffer 句柄未登记（前向 upscale_own 必须先构造）");
+	vk::BufferDeviceAddressInfo paramAddrInfo{};
+	paramAddrInfo.buffer = *paramHandle;
+	const vk::DeviceAddress paramAddr = dev.getDevice().getBufferAddress(paramAddrInfo);
+	if (paramAddr == 0)
+		refuseTraining("upscale_param_buffer 的设备地址为 0（缓冲无 BDA 或句柄无效）");
+	const auto paramBytesOpt = bufferAttachmentBytes(kUpscaleParamBufferName);
+	if (!paramBytesOpt || *paramBytesOpt == 0)
+		refuseTraining("upscale_param_buffer 未注册字节数（registerUpscaleParamBufferAttachment 未先调用）");
+	writeStorageBufferDesc(res, dev.getDevice(), rt.paramBufferSlot, paramAddr, *paramBytesOpt,
+		"参数缓冲读槽");
+}
+
+/**
+ * 领取并写入训练 pass7 adjoint 的线性 clamp sampler（= 前向 `s_LinearClamp`：
+ * LINEAR/LINEAR/LINEAR、CLAMP_TO_EDGE、maxLod=1000；create info 存 runtime 成员）。
+ */
+void setupTrainingLinearClampSampler(TrainingRuntime& rt) {
+	auto slot = rt.resources->claimSamplerSlot("sampler.trainingAccumClamp");
+	if (!slot)
+		refuseTraining("训练线性 clamp sampler 槽分配失败: " + slot.error().describe());
+	rt.linearClampSamplerSlot = *slot;
+	auto& samplerHeap = rt.resources->getSamplerHeap();
+	auto slotAddr = samplerHeap.getSlotCpuAddress(rt.linearClampSamplerSlot);
+	if (!slotAddr)
+		refuseTraining("训练线性 clamp sampler 槽地址失败: " + slotAddr.error().describe());
+	vk::SamplerCreateInfo info{};
+	info.magFilter = vk::Filter::eLinear;
+	info.minFilter = vk::Filter::eLinear;
+	info.mipmapMode = vk::SamplerMipmapMode::eLinear;
+	info.addressModeU = vk::SamplerAddressMode::eClampToEdge;
+	info.addressModeV = vk::SamplerAddressMode::eClampToEdge;
+	info.addressModeW = vk::SamplerAddressMode::eClampToEdge;
+	info.anisotropyEnable = false;
+	info.compareEnable = false;
+	info.minLod = 0.0f;
+	info.maxLod = 1000.0f;
+	info.unnormalizedCoordinates = false;
+	info.borderColor = vk::BorderColor::eIntTransparentBlack;
+	rt.linearClampSamplerInfo = info;
+	rt.samplerDescriptorSize = static_cast<uint32_t>(samplerHeap.getDescriptorSize());
+	rt.device->getDevice().writeSamplerDescriptorsEXT(rt.linearClampSamplerInfo,
+		vk::HostAddressRangeEXT{*slotAddr, samplerHeap.getDescriptorSize()});
+}
+
+/** 构造训练 6 条节点体的 shader object（rcas/accum adjoint 各双相位）。 */
+void buildTrainingShaders(TrainingRuntime& rt, DeviceContext& dev, Resources& res) {
+	const uint32_t descSize = static_cast<uint32_t>(res.getDescriptorHeap().getDescriptorSize());
+	const auto makeShader = [&](std::optional<vk::raii::ShaderEXT>& out, const char* spv,
+		std::initializer_list<std::pair<std::string_view, uint32_t>> rows) {
+		std::vector<std::pair<std::string_view, HeapSlot>> bindings;
+		bindings.reserve(rows.size());
+		for (const auto& [name, slot] : rows)
+			bindings.emplace_back(name, HeapSlot{slot});
+		out.emplace(makeMappedCompute(dev.getDevice(), spv, bindings, descSize, nullptr));
+	};
+	const auto makeSampledShader = [&](std::optional<vk::raii::ShaderEXT>& out, const char* spv,
+		std::initializer_list<std::pair<std::string_view, uint32_t>> rows, uint32_t samplerSlot) {
+		std::vector<std::pair<std::string_view, HeapSlot>> bindings;
+		bindings.reserve(rows.size());
+		for (const auto& [name, slot] : rows)
+			bindings.emplace_back(name, HeapSlot{slot});
+		const std::array<std::pair<std::string_view, HeapSamplerSlot>, 1> samplers{
+			{{"g_linearClampSampler", HeapSamplerSlot{samplerSlot}}}};
+		out.emplace(makeMappedCompute(dev.getDevice(), spv, bindings, samplers, descSize,
+			rt.samplerDescriptorSize, nullptr));
+	};
+	makeShader(rt.uploadShader, "generated_shaders/training_gt_upload.comp.spv",
+		{{"g_gtBuffer", rt.gtBufferSlot}, {"g_gtImage", *rt.images[0].storage}});
+	makeShader(rt.lossShader, "generated_shaders/training_loss.comp.spv",
+		{{"g_upscaleOut", rt.upscaleOutSampled}, {"g_gtImg", *rt.images[0].sampled},
+			{"g_dloss", *rt.images[1].storage}, {"g_lossPartial", *rt.images[2].storage}});
+	makeShader(rt.reduceShader, "generated_shaders/training_loss_reduce.comp.spv",
+		{{"g_lossPartial", *rt.images[2].sampled}, {"g_lossScalar", rt.lossScalarSlot},
+			{"g_lossReadout", *rt.images[3].storage}});
+	for (size_t p = 0; p < 2; ++p) {
+		makeShader(rt.rcasAdjointShaders[p], "generated_shaders/training_rcas_adjoint.comp.spv",
+			{{"g_inputExposure", rt.defaultExposureSampled},
+				{"g_rcasInput", rt.rcasInputSlots[p]}, {"g_dloss", *rt.images[1].sampled},
+				{"g_dAdjoint", *rt.images[4].storage},
+				{"g_dparamsPartial", *rt.images[5].storage},
+				{"g_trainableParams", rt.paramBufferSlot}});
+		// pass7 历史采样读**相反**相位（当前相位 = rcasInputSlots[p]）。
+		makeSampledShader(rt.accumAdjointShaders[p],
+			"generated_shaders/training_accum_adjoint.comp.spv",
+			{{"g_inputExposure", rt.defaultExposureSampled},
+				{"g_dilatedReactiveMasks", rt.dilatedReactiveMasksSampled},
+				{"g_dilatedMotionVectors", rt.dilatedMotionVectorsSampled},
+				{"g_historyInternal", rt.rcasInputSlots[1u - p]},
+				{"g_farthestDepthMip1", rt.farthestDepthMip1Sampled},
+				{"g_lumaInstability", rt.intermediateFp16x1Sampled},
+				{"g_inputColor", rt.inputColorSampled},
+				{"g_dseed", *rt.images[4].sampled},
+				{"g_accumPartial", *rt.images[7].storage},
+				{"g_trainableParams", rt.paramBufferSlot}},
+			rt.linearClampSamplerSlot);
+	}
+	makeShader(rt.dparamsReduceShader, "generated_shaders/training_dparams_reduce.comp.spv",
+		{{"g_dparamsPartial", *rt.images[5].sampled}, {"g_dparams", rt.dparamsBufferSlot},
+			{"g_dparamsReadout", *rt.images[6].storage},
+			{"g_accumPartial", *rt.images[7].sampled}});
+}
+
+}  // namespace
+
+TrainingRuntime::TrainingRuntime(DeviceContext& dev, Resources& res,
+	RenderTargetCache& rtCache, vk::Extent2D render, vk::Extent2D upscale,
+	std::vector<float> gtPixels, uint32_t gtWidth, uint32_t gtHeight,
+	std::shared_ptr<UpscaleFrameParityState> parity, std::string colorName)
+	: device(&dev), resources(&res), renderExtent(render), upscaleExtent(upscale),
+	  inputColorName(std::move(colorName)), frameParity(std::move(parity)) {
+	if (!frameParity)
+		refuseTraining("训练运行时缺帧相位/常量共享状态（UpscaleFrameParityState 为空）");
+	if (gtWidth != upscale.width || gtHeight != upscale.height)
+		refuseTraining("GT 尺寸 " + num(gtWidth) + "x" + num(gtHeight) + " ≠ 输出分辨率 "
+			+ num(upscale.width) + "x" + num(upscale.height)
+			+ "（GT 必须与 upscale_out/上屏同尺寸）");
+	resolveTrainingSlots(*this, rtCache);
+	allocateTrainingDescriptorSlots(*this, res);
+	allocateTrainingBuffers(*this, dev, res, gtPixels);
+	bindTrainingParamRead(*this, dev, res);
+	setupTrainingLinearClampSampler(*this);
+	buildTrainingShaders(*this, dev, res);
+}
+
+}  // namespace Knodax

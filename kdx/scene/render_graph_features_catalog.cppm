@@ -532,9 +532,10 @@ void addDiagnosticImplementations(RgFeatureCatalog& catalog) {
 }
 
 /**
- * 阶段 3B-2a：dev-only 训练图特性（`upscale.train`）——双闸之一。
- * 只追加 loss 段（GT 上传 / loss / 固定顺序归约），不复制 8 pass 前向；要求 `aa.fsr` 生效
- * 且训练能力位 `upscaleTraining`（子系统声明 ∧ 训练模式激活）在场，否则 resolver 结构化拒绝。
+ * 阶段 3B-2a/3B-2b-1/3B-2b-2b：dev-only 训练图特性（`upscale.train`）——双闸之一。
+ * 只追加 loss+反向段（GT 上传 / loss / 固定顺序归约 / rcas adjoint / pass7 adjoint replay /
+ * dParams 固定顺序归约），不复制 8 pass 前向；要求 `aa.fsr` 生效且训练能力位
+ * `upscaleTraining`（子系统声明 ∧ 训练模式激活）在场，否则 resolver 结构化拒绝。
  * 交付 `aa=fsr` 图不激活本特性 ⟹ 无任何训练节点/资源。
  */
 void addTrainingImplementation(RgFeatureCatalog& catalog) {
@@ -546,11 +547,13 @@ void addTrainingImplementation(RgFeatureCatalog& catalog) {
 		.providesPasses = {std::string{kTrainingGtUploadState},
 			std::string{kTrainingLossState}, std::string{kTrainingLossReduceState},
 			std::string{kTrainingRcasAdjointState},
+			std::string{kTrainingAccumAdjointState},
 			std::string{kTrainingDparamsReduceState}},
 		.providesAttachments = {std::string{kTrainingGtName},
 			std::string{kTrainingDlossName}, std::string{kTrainingLossPartialName},
 			std::string{kTrainingLossReadoutName}, std::string{kTrainingRcasDinputName},
 			std::string{kTrainingDparamsPartialName},
+			std::string{kTrainingAccumPartialName},
 			std::string{kTrainingDparamsReadoutName}, std::string{kTrainingGtBufferName},
 			std::string{kTrainingLossScalarBufferName},
 			std::string{kTrainingDparamsBufferName}}});

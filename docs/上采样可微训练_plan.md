@@ -15,7 +15,11 @@
 > `upscaleApproxReciprocalDeriv`：前向逐位不变、反向 = 对实际前向近似倒数函数的确定性
 > 中心差分导数；asfloat 位精确、输出存储 STE）+ `sharpness -> rcasConfig[0]` 主机
 > `2*ln2*s` 链式法则 + 真 GPU raw loss 4 阶中心差分夹具：解析 `0.000105276` vs raw FD
-> `0.000104234`（rel 1.0%，见下方落地块）。**
+> `0.000104234`（rel 1.0%，见下方落地块）。**3B-2b-2b 已完成**（pass 7 `training_accum_adjoint`
+> 图内 replay adjoint：只求 `velocityFactor` 局部梯度、K=1 history detach、16×16 块固定槽位
+> 部分和写 `training_accum_partial`（不写全分辨率邻接，低分辨率转置留下一刀）+ 扩
+> `training_dparams_reduce` 固定顺序累加两块 partial；真 GPU raw loss 4 阶中心差分：解析
+> `0.000381376` vs raw FD `0.000391503`（rel 2.59%，见下方落地块）。**
 > 目标一句话：让自家上采样（以及后续 frame generation）的参数**自动跑出来**——先造出可信的
 > 训练 GT 与动态序列，再把反向 pass 接进渲染图、参数/梯度缓冲与 TBPTT 接上，先打通「能训」
 > 的最小闭环，再做第一次自动调参。**第一步 = GT 基础设施，尽量复用现有捕获/参考/指标设施。**
@@ -820,6 +824,84 @@ C++ 前向 plan 的生产 owner 迁到 Lua，给前向图一个单一归属。�
   - **残余/下一刀**：pass7 手写 adjoint（读取层/坐标/门 stop-grad + 上述纯数学段前向单源复用，
     梯度写 dParams/邻接资源），其余 6 pass 反向与优化器/TBPTT 仍按 3B/阶段 4；fp16 部署分支
     （`KDX_UPSCALE_FP16` half 重采样/historySampleFp16）不在 fp32 训练可微路径内。
+
+- **3B-2b-2b 落地（2026-12-31，pass 7 `training_accum_adjoint` 图内 replay + `velocityFactor`
+  直接梯度；K=1 history detach；不含低分辨率输入转置/pass6/5 反向/优化器/TBPTT）**：
+  - **pass7 replay 与梯度口径**：新增 dev-only 图内 compute `training_accum_adjoint`
+    （16×16，imageExtent = `training_accum_partial`，排在 `training_rcas_adjoint` 之后、
+    `training_dparams_reduce` 之前）。每 HR 像素读 `training_rcas_dinput` 的 **RGB 种子**
+    （alpha 忽略）+ 前向 pass7 输入（`dilated_reactive_masks` / `dilated_motion_vectors` /
+    `farthest_depth_mip1` / `intermediate_fp16x1` / 链头色输入 / 上帧
+    `internal_upscaled_1/2` 相位历史 / `upscale_param_buffer`；链头色输入从图事实
+    `graphFsrInputs` 解析、Lua plan 从 `color_input(upscale_prepare_inputs)` 前向边解析，
+    **不硬编码 `ao_applied`**，缺则 Lua `missingRole` / 节点体构造期结构化拒绝）；曝光走
+    `upscale_default_exposure` 槽（同 rcas adjoint 先例）。`newLocks` 不进 replay：它只进
+    `data.fLock`（输出 alpha/下帧状态），`fLockContributionThisFrame` 在加新锁前算出、RGB
+    输出不消费（注释+形状/数值守门）。
+    绑定层（纹理读/整数坐标/floor/谓词/`historySample` 壳/存储 STE）按 §3.4 手写，连续数学
+    只调 `upscale_math_accumulate.slang`；`buildReplayInputs` 非可微壳层先算与 vf 无关的常数
+    输入（含 3×3 样本/盒、盒方差与 `rectifyHistory`——二者在 0 处导数无界，实测 NaN 来源），
+    `[Differentiable] trainingAccumReplay(px, velocityFactor)` 只把 `velocityFactor` 作唯一
+    可微输入、`bwd_diff` 薄包装（pin 2026.16 约束）以种子 `dot` 回传局部
+    `dL/dvelocityFactor`；`upscale_math_accumulate.slang` 拆出 `finalizeUpsampledColorAndWeightAfterBox`
+    （前向表达式/操作数序不变，原 `finalizeUpsampledColorAndWeight` 先算盒方差再调尾段）。
+    历史/上帧状态按 **K=1 detach**：`historySample` 不接梯度、不建 history adjoint 边（形状
+    测试 + raw FD 守门）。另发现并修 rcas adjoint 潜在 NaN：`upscaleRcasRingLobe` 峰值限幅除法
+    在环色全等/全零像素处反向分母 0 产生 NaN（前向由 `max` 语义仍有限），`training_rcas_adjoint`
+    对非有限局部导数 `finiteOrZero` 归 0（只影响 non-finite；rcas cfg 梯度读数不变）。
+  - **partial/reduce 方案**：`training_accum_adjoint` 用 16×16 组内 groupshared 固定树形归约
+    （无 float 原子）写新图属附件 `training_accum_partial`（rgba32_sfloat 输出分辨率；每块固定
+    槽位 `(bx,by)` 存 `float4(sum,0,0,0)`，同时作 dispatch sizeFrom 锚；**不写全分辨率邻接图**，
+    低分辨率输入转置留下一刀）。`training_dparams_reduce` 扩为读 `training_dparams_partial` +
+    `training_accum_partial`：固定顺序先累 rcas 块再累 accum 块、最后相加写
+    `training_dparams`（36B）+ `training_dparams_readout` 3×1 镜像；velocityFactor 来自 accum
+    partial，rcasConfigGrad[0] 来自 rcas adjoint，其它字段 0（两块 partial 分开单写者，无同图
+    多写者歧义）。图/契约单源登记：新 pass state `training_accum_adjoint`（`pass_vocabulary`
+    kComputePassStates 47→48）+ 新附件 `training_accum_partial`（catalog provides 5 pass/10
+    附件→6 pass/11 附件；8 图+3 buffer）；`upscale_train_plan.lua` 顺序
+    upload→loss→loss_reduce→rcas_adjoint→accum_adjoint→dparams_reduce；交付 `aa=fsr` 图仍零
+    训练节点/资源（`test_training_graph` 顺序/边/拒绝/反锚覆盖新 pass+删 accum adjoint 反锚+链头
+    色输入图事实边断言）；`UpscaleFrameParityState` 增 `UpscaleConstants` 常量快照（写者 =
+    前向 buildFrame，供 pass7 adjoint push 标量子集 `TrainingAccumAdjointPush` 68B 单源）。
+    结构：`training_pass` 按生命周期拆出接口分区 `training_pass:runtime`（构造期装配 vs 逐帧
+    录制；触发 = 加 pass7 adjoint 后原 impl 494→越过 500 代码行护栏），`main:fsr_node` 拆出
+    `main:fsr_node_ensure`（ensure 槽职责）并由装配层用 `training_dataset` 唯一入口加载 GT
+    （`registerTrainingBodies` 增 GT 像素入参），两者 import 闭包回 ≤60（`training_pass_impl`
+    61→60、`main_fsr_node` 60 保持）。
+  - **真 GPU 夹具/读数（raw loss 4 阶中心差分主判据）**：新增 stdlib-only
+    `tools/training_accum_grad_check.py`（`--selftest` 阳性 1 + 反锚 6：dL 符号翻/零梯度/删
+    accum adjoint/漏 `training_accum_partial`/固定顺序归约漏一块 partial/归约块逆序，rc=0）。
+    320×180 headless `aa=fsr` + training + `fsr.temporal=true` + 帧驱动相机 `frame_yaw=0.0002`
+    （4K 速度落线性区）+ `fixed_frame_time_ms` 去墙钟，`/readback start_frame=2`（帧 1 是 reset
+    帧、pass5 accumulation 清零 ⟹ 帧 1 输出与 velocityFactor 无关；帧 2 首个 vf 生效帧且历史
+    来自帧 1 ⟹ raw FD 即局部 K=1 导数），staging `runtime.lua` 直写
+    `fsr.tunables = { velocity_factor = ... }`（0.3/0.4/0.5/0.6/0.7，h=0.1）。读 GPU loss 与
+    `training_dparams_readout.velocityFactor`：base loss `0.237740755`，base
+    `velocityFactorGrad = 0.000381376`（v0/v1/v3/v4 = 0.000276996/0.000322295/0.000458234/
+    0.000526789）；**raw GPU loss 4 阶中心差分（5 点 h=0.1）** = `0.000391503`：abs diff
+    `1.01e-5`、rel `2.59%`（limit `2.06e-5`，rel_tol 5% + abs_tol 1e-6；残差来源 =
+    upscale_out rgba16 量化 + rcas 近似倒数代理 ~1% + 小信号，符号/量级一致，不硬调）；非
+    velocity 旋钮梯度/rcas 尾 3 字段全 0；base/base2 两跑全部附件 SHA256 逐位一致。读数
+    `build/training_fixture_accum_grad/readings.json`。
+  - **验证**：`just reflect` / `just lua-graph-api-check` rc=0；`just gates` 六步 rc=0
+    （build/test/tools-check/checks --strict/rtgi-gate-on/velocity-check；test 2656 例 /
+    446807 断言两轮一致；compute bindings 59→60、push structs 62→63 锚更新）；`just
+    upscale-grad-check` rc=0（37/37 + chain 6/6）；`just fsr-own-oracle-gpu` rc=0（3 设备 ×
+    5 场景 15 组 A1/A0 全 PASS + 两跑确定性 + 反向锚 17/17，证明 pass7 前向逐位不变）；
+    `just smoke --aa fsr` rc=0（errors=0 warnings=3，纯黑 0.075%）；三张 1280×720 截图锚逐位
+    不变：`aa_fsr_spatial` `5e6e3c4b30d3c0bcb3764b328184b3ad`、`aa_fsr_spatial_075`
+    `ac3dd5f9a9abfdd581dccded2b634c7f`、`aa_fsr_ssr` `0ee7deb4d807e1a531cad48977fc36d0`；
+    `python3 tools/training_rcas_grad_check.py` rc=0（rcas 解析/raw FD 读数不变：rel 0.99%）、
+    `training_loss_check.py` rc=0、`training_accum_grad_check.py --selftest` rc=0 与真跑 rc=0。
+    `docs/FSR纳入自身_规范.md §3.4` pass7 math 行号（`finalizeUpsampledColorAndWeightAfterBox`
+    拆分后 + rcas 奇点 `finiteOrZero` 口径）同步。构建期 `shader-dep-check` 仍打印两条既有
+    R8 预警（`upscale_accumulate_sharpen`/`upscale_math_accumulate` 的 `KDX_UPSCALE_FP16`
+    `#ifdef` 不在其基线；非阻断、非本刀引入，未改基线）。
+  - **残余/下一刀**：pass7 低分辨率输入转置 adjoint（把 `training_accum_partial`/dinput 沿
+    3×3 上采样与坐标反传到低分辨率输入）+ pass6/5 反向；其它 pass 反向、优化器/K=1 训练步、
+    TBPTT、反向完备性校验与 `training_dparams` 宿主读回/优化器写者同步口径仍按 3B/阶段 4。
+    `training_accum_partial` 现占输出分辨率（只写块槽位），未来压缩小图；夹具 `velocity_factor`
+    对小信号/量化残差已如实记录（2.59%），无时域项/正式 loss 仍按阶段 4。
 
 ### 阶段 4：TBPTT + 序列训练循环 + 首次自动调参闭环
 

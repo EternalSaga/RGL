@@ -676,6 +676,31 @@ namespace Knodax {
     static_assert(offsetof(StaticPointShadowBakePush, layerOffsetWords) == 24, "Field StaticPointShadowBakePush.layerOffsetWords offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(StaticPointShadowBakePush, skipInstance) == 28, "Field StaticPointShadowBakePush.skipInstance offset does not match shader reflection (scalar layout drift!)");
 
+    export struct TrainingAccumAdjointPush {
+        uint32_t width;
+        uint32_t height;
+        glm::ivec2 renderSize;
+        glm::ivec2 upscaleSize;
+        glm::ivec2 previousFrameUpscaleSize;
+        glm::ivec2 maxRenderSize;
+        glm::vec2 jitterOffset;
+        glm::vec2 downscaleFactor;
+        float deltaPreExposure;
+        float frameIndex;
+        float jitterPhaseCount;
+    };
+    static_assert(sizeof(TrainingAccumAdjointPush) == 68, "Size of C++ struct TrainingAccumAdjointPush does not match shader reflection!");
+    static_assert(offsetof(TrainingAccumAdjointPush, height) == 4, "Field TrainingAccumAdjointPush.height offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingAccumAdjointPush, renderSize) == 8, "Field TrainingAccumAdjointPush.renderSize offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingAccumAdjointPush, upscaleSize) == 16, "Field TrainingAccumAdjointPush.upscaleSize offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingAccumAdjointPush, previousFrameUpscaleSize) == 24, "Field TrainingAccumAdjointPush.previousFrameUpscaleSize offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingAccumAdjointPush, maxRenderSize) == 32, "Field TrainingAccumAdjointPush.maxRenderSize offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingAccumAdjointPush, jitterOffset) == 40, "Field TrainingAccumAdjointPush.jitterOffset offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingAccumAdjointPush, downscaleFactor) == 48, "Field TrainingAccumAdjointPush.downscaleFactor offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingAccumAdjointPush, deltaPreExposure) == 56, "Field TrainingAccumAdjointPush.deltaPreExposure offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingAccumAdjointPush, frameIndex) == 60, "Field TrainingAccumAdjointPush.frameIndex offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingAccumAdjointPush, jitterPhaseCount) == 64, "Field TrainingAccumAdjointPush.jitterPhaseCount offset does not match shader reflection (scalar layout drift!)");
+
     export struct TrainingDparamsReducePush {
         uint32_t width;
         uint32_t height;

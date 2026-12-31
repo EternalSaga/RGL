@@ -1334,18 +1334,19 @@ export std::vector<RgUpscaleOwnAttachmentDesc> upscaleOwnAttachmentDescs();
 export void registerUpscaleParamBufferAttachment();
 
 /**
- * 阶段 3B-2a/3B-2b-1：训练图（`upscale.train`）7 枚图属图像附件规格（GT `training_gt` /
- * 梯度 `training_dloss` / 块部分和 `training_loss_partial` / rcas 邻接
- * `training_rcas_dinput` / dParams 块部分和 `training_dparams_partial` 为输出分辨率
- * rgba32_sfloat；`training_loss_readout` 为 1×1、`training_dparams_readout` 为 3×1
- * rgba32_sfloat 镜像）。plan 侧由 Lua 声明；节点体构造期按本工厂 ensure（同
- * `upscaleOutAttachmentDesc` 单源规矩）。
- * @return 7 枚图像附件声明（顺序 = gt/dloss/partial/readout/rcas_dinput/dparams_partial/dparams_readout）
+ * 阶段 3B-2a/3B-2b-1/3B-2b-2b：训练图（`upscale.train`）8 枚图属图像附件规格（GT
+ * `training_gt` / 梯度 `training_dloss` / 块部分和 `training_loss_partial` / rcas 邻接
+ * `training_rcas_dinput` / dParams 块部分和 `training_dparams_partial` / pass7 adjoint
+ * 块部分和 `training_accum_partial` 为输出分辨率 rgba32_sfloat；`training_loss_readout`
+ * 为 1×1、`training_dparams_readout` 为 3×1 rgba32_sfloat 镜像）。plan 侧由 Lua 声明；
+ * 节点体构造期按本工厂 ensure（同 `upscaleOutAttachmentDesc` 单源规矩）。
+ * @return 8 枚图像附件声明（顺序 = gt/dloss/partial/readout/rcas_dinput/dparams_partial/
+ *         dparams_readout/accum_partial）
  */
 export std::vector<RgAttachmentDesc> trainingImageAttachmentDescs();
 
 /**
- * 阶段 3B-2a/3B-2b-1：登记训练图三枚 buffer 附件的字节数（`training_gt_buffer` = 输出分辨率
+ * 阶段 3B-2a/3B-2b-1/3B-2b-2b：登记训练图三枚 buffer 附件的字节数（`training_gt_buffer` = 输出分辨率
  * `rgba32_sfloat` 原始字节 = W*H*16；`training_loss_scalar` = 16B float4 标量；
  * `training_dparams` = 生成契约 `sizeof(UpscaleTrainableParamGrads)` 36B）。首编译之前
  * 调用；句柄由 training 运行时构造期 registerBufferHandle。

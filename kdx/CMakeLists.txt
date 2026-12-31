@@ -246,8 +246,10 @@ kdx_shader(upscale_rcas.comp UPSCALE_RCAS_SPV upscale_params upscale_common upsc
 kdx_shader(training_gt_upload.comp TRAINING_GT_UPLOAD_SPV training_contract)
 kdx_shader(training_loss.comp TRAINING_LOSS_SPV)
 kdx_shader(training_loss_reduce.comp TRAINING_LOSS_REDUCE_SPV training_contract)
-# 阶段 3B-2b-1：rcas adjoint（读前向 rcas 数学 + 参数缓冲契约）+ dParams 固定顺序归约。
+# 阶段 3B-2b-1/3B-2b-2b：rcas adjoint（读前向 rcas 数学 + 参数缓冲契约）+ pass7 adjoint
+# （读前向 accumulate 纯数学叶子，前向 shell 手写复用）+ dParams 固定顺序归约。
 kdx_shader(training_rcas_adjoint.comp TRAINING_RCAS_ADJOINT_SPV upscale_params upscale_common upscale_math_rcas)
+kdx_shader(training_accum_adjoint.comp TRAINING_ACCUM_ADJOINT_SPV upscale_params upscale_common upscale_math_accumulate)
 kdx_shader(training_dparams_reduce.comp TRAINING_DPARAMS_REDUCE_SPV upscale_params)
 # GTAO（docs/ssgi_gtao_plan.md 阶段 2）：半分辨率 trace（读 depth + 共享 hi_z + G-buffer 法线，
 # 写 gtao_raw）+ 全分辨率联合双边上采样（写 R8 ao 附件；数学层与 kdx/base/gtao_math.cppm 同式）
@@ -1061,8 +1063,9 @@ set(KDX_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale_own_bindings.cppm"  # 同上（实现分区 :bindings）：逻辑绑定→heap 槽解析（吃生成物接口表 + 资源表，吐 (名,槽) 纯值列表）；拆的判据 = import 闭包预算 + 输入输出类型（槽解析 vs shader 烘焙）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale_own_shaders.cppm"  # 同上（实现分区 :shaders）：16 个 ping-pong shader object 烘焙（makeMappedCompute；:bindings 列表 → HeapSlot）；:shaders 不再拉生成物/资源表闭包，降到预算内
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale_own_record.cppm"  # 同上（实现分区 :record）：逐帧状态机推进（与 vendor 同源标量/reset/相位）+ 清命令（kdxbase upscale_actions 决策、GENERAL 布局 + General→General 自屏障）+ 8 pass push/dispatch 与节点体登记
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/training_pass.cppm"  # 阶段 3B-2a dev-only 训练 loss 段节点体接口（只声明 registerTrainingBodies，装配层闭包零增长）：图里有 training_* pass 时登记 3 条节点体，门关 = 零构造
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/training_pass_impl.cppm"  # 同上（实现分区 :impl）：训练运行时（GT 帧读取/校验、两枚 host-visible buffer+描述符槽、4 图附件 ensure+槽、3 shader object）与 3 条节点体录制。拆出 = import 闭包预算（接口 53→66 会撞 main_fsr_node 60 预算）
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/training_pass.cppm"  # 阶段 3B-2a/3B-2b-1/3B-2b-2b dev-only 训练 loss+反向段节点体接口（只声明 registerTrainingBodies，装配层闭包零增长）：图里有 training_* pass 时登记 6 条节点体，门关 = 零构造
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/training_pass_runtime.cppm"  # 同上（接口分区 :runtime）：训练运行时构造期装配（GT 校验/三枚 host-visible buffer+描述符槽/8 图附件 ensure+槽/前向 4 枚 pass7 输入槽/线性 clamp sampler/8 shader object）。缝 = 生命周期阶段（构造期装配 vs 逐帧录制）；触发 = 3B-2b-2b 加 pass7 adjoint 后原 :impl 494→越过 500 代码行护栏（按职责拆出，不压行数）
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/training_pass_impl.cppm"  # 同上（实现分区 :impl）：6 条节点体录制（push/dispatch）与登记（图事实判据/链头色输入解析/相位共享）。拆出 = import 闭包预算（接口 53→66 会撞 main_fsr_node 60 预算）+ 生命周期阶段（装配已搬 :runtime）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/hi_z_body.cppm"  # 批 1D：`hi_z` 的 bodyOwned 节点体（共享 Hi-Z 深度金字塔）。缝 = dispatch/同步所有权那一半：图管 pass 位置 / 图属多 mip 金字塔附件 / depth→compute 布局链，本节点体持有 HiZBuilder 并录 mip0 init + 逐级降采样与 hi_z_chain 级间边
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/gtao_body.cppm"  # 批 2B：`gtao_trace` compute 节点体（GTAO 半分辨率 trace，ao 单生产者槽的屏幕空间实现）。缝 = dispatch 所有权那一半：图管 pass 位置 / gtao_raw 附件 / depth+hi_z+normal→gtao_raw 布局链与组数，本节点体只绑 shader object + GtaoTracePush + dispatch；与 hi_z_body 分文件因为依赖面不同（本模块还要 SceneDataService 的 sceneHeader/sceneSsr 子区，不持金字塔数据层）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/ssgi_body.cppm"  # 批 3B：`ssgi_trace` compute 节点体（SSGI 半分辨率 trace，gi 单生产者槽的屏幕空间实现）。缝 = dispatch 所有权那一半：图管 pass 位置 / ssgi_raw 附件 / scene_hdr+depth+hi_z+normal→ssgi_raw 布局链与组数，本节点体只绑 shader object + SsgiTracePush + dispatch；与 gtao_body 分文件因为依赖面不同（还要统一场 rtgiGrid0..8/rtgiEmissiveGrid0..8 + rtgiGridSampler 的 miss 回落）
@@ -1197,7 +1200,8 @@ set(KDX_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene_fsr.cppm"  # main:scene_fsr —— FSR 装配接线（生效判据 / 申报 / 抖动 / 时域互斥）。缝 = 职责边界：本分区只回答「FSR 这一路接不接」，与 main:scene 的「按依赖序装配对象」不同轴；触发 = 主接口拆片后 main_scene.cppm 涨到 503/500 代码行，按职责拆出而非压行数（2026-12-28）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene_cull.cppm"  # main:scene_cull —— GPU 剔除候选表（registry 三组件 → 表）+ GpuCull 分配 + 静态 DGC 门/条目数快照。缝 = 职责边界：本分区回答「从 ECS 抽候选表并把剔除器/DGC 快照装配好」（失效 = 抽错/漏抽），与 main:scene 的「按依赖序装配设备对象」不同轴；触发 = 阶段 1 接入 upscale 节点后 assembleBackEnd 函数体 105 > 100 且 main_scene.cppm 贴 500 文件红线，按职责整体拆出而非压行数（2026-12-30）
-    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_fsr_node.cppm"  # main:fsr_node —— 阶段 1 上采样节点的装配层接线（ensureUpscaleOutSlot：tonemap 条目先领 upscale_out sampled 槽；registerFsrBody：图事实 `upscale` pass → FsrPassBody 登记）。缝 = 职责边界（节点接入 vs main:scene_fsr 的「FSR 接不接」判断），且不被 main:scene 显式 import（声明在 contract_render_backend，照 main:hi_z 先例），守住 main_scene/main_scene_fsr 的 import 闭包预算
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_fsr_node.cppm"  # main:fsr_node —— 阶段 1 上采样节点的装配层接线（registerFsrBody：图事实 `upscale`/自家 8 pass → 节点体登记；阶段 3B-2b-2b 训练激活时装配层用 training_dataset 加载 GT 交 registerTrainingBodies）。缝 = 职责边界（节点接入 vs main:scene_fsr 的「FSR 接不接」判断），且不被 main:scene 显式 import（声明在 contract_render_backend，照 main:hi_z 先例），守住 main_scene/main_scene_fsr 的 import 闭包预算
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_fsr_node_ensure.cppm"  # main:fsr_node_ensure —— ensureUpscaleOutSlot（tonemap 条目先领 upscale_out sampled 槽）。缝 = 职责边界（启动期 ensure 槽 vs 节点体登记）；触发 = main:fsr_node 闭包 60/60，阶段 3B-2b-2b 需 import training_dataset 而 graph_rt_spec 只属 ensure 槽，按既有两条职责拆出
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_ao.cppm"  # main:ao —— AO 单生产者槽装配接线（rtao / gtao_upsample 互斥条目 + GTAOTraceBody 登记）。缝 = 职责边界：本分区只回答「AO 两条互斥实现哪条落图、条目与节点体怎么接入」，与 main:scene 的「按依赖序装配后处理链与执行器」不同轴；触发 = 批 2B 接 GTAO 后 main_scene.cppm 实测 506/500 代码行，按职责拆出而非压行数（2026-12-29）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_ssgi.cppm"  # main:ssgi —— SSGI trace 节点体登记（registerSsgiTraceBody：图事实判据 + 按名领槽）。缝 = 职责边界：本分区只回答「gi.ssgi 落图后 SsgiTraceBody 怎么登记」，与 main:scene 的「按依赖序装配后处理链与执行器」不同轴；触发 = 批 3B 接线写进 main_scene.cppm 会顶破 500 行红线（实测 483/500），按职责拆出而非压行数（2026-12-29）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_di.cppm"  # main:di —— 光栅直接光 Tiled 剔除节点体登记（registerDiTileCullBody：图事实判据 + 按名领 Hi-Z 槽 + buffer active 态核对）。缝 = 职责边界：与 main:ssgi/main:ao 同一条拆法，只回答「di.raster 落图后 DiTileCullBody 怎么登记」，守住 main_scene.cppm 500 行红线（2026-12-29）

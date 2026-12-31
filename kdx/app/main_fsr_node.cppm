@@ -2,10 +2,10 @@ module;
 
 /**
  * 入口模块 main 的分区（`main:fsr_node`）——**可替换上采样节点（阶段 1）的装配层接线**：
- *  ① `ensureUpscaleOutSlot`：tonemap 条目 binding 要先于 addTonemapEntry 拿到 `upscale_out`
- *     的 sampled 槽（规格 = 共享工厂 `upscaleOutAttachmentDesc`，extent = 上屏 extent）；
+ *  ① `ensureUpscaleOutSlot`：已拆去 `main:fsr_node_ensure`（见该分区文件头）；
  *  ② `registerFsrBody`：默认 `aa.fsr` 终图有 `upscale_prepare_inputs`（自家 8 pass）时
- *     登记自家 8 条节点体；vendor 单节点 `upscale` 分支保留作显式对照（默认 plan 不产出）。
+ *     登记自家 8 条节点体；vendor 单节点 `upscale` 分支保留作显式对照（默认 plan 不产出）；
+ *     训练激活时在装配层加载 GT（`training_dataset` 唯一入口）并交 `registerTrainingBodies`。
  *
  * ## 为什么是独立分区（判据 = 职责边界，不是行数）
  *
@@ -15,6 +15,10 @@ module;
  * `ensureLightHiZSlot` / `registerHiZBody`（声明放 `contract_render_backend`，本分区不被
  * `main:scene` 显式 import）。触发点 = 阶段 1 接入后 `main_scene_fsr` 闭包 44→63、
  * `main_scene` 191→192（按职责拆出，不压行数、不登记基线）。
+ *
+ * 阶段 3B-2b-2b：ensure 槽那一半再拆去 `main:fsr_node_ensure`（见该文件头），本分区只留
+ * `registerFsrBody` + 装配层 GT 读取（`training_dataset` 唯一入口；数据解析不进
+ * `training_pass` 闭包）。
  */
 module main:fsr_node;
 
@@ -25,43 +29,16 @@ import vk_resources;
 import vkerror;
 import render_graph;
 import render_target_cache;
-import graph_rt_spec;
 import compute_registry;
 import fsr_body;
 import upscale_own;       // 阶段 3 自家 8 pass 节点体登记（默认 `aa.fsr` 实现）
-import training_pass;     // 阶段 3B-2a dev-only 训练 loss 段节点体登记（upscale.train）
-import pass_vocabulary;
+import training_pass;     // 阶段 3B-2a/3B-2b dev-only 训练 loss+反向段节点体登记（upscale.train）
+import training_dataset;  // 阶段 3B-2b-2b：装配层 GT 帧唯一加载入口（传给 registerTrainingBodies）
+import pass_vocabulary;   // 训练图 pass state 判据（kTrainingGtUploadState）
 import runtime_config;    // FsrTunablesLive / TrainingConfig（阶段 3B-2a 训练配置）
 import upscale_types;     // 阶段 3B-2b-1：UpscaleFrameParityState（前向↔训练反向共享相位）
 
 namespace Knodax {
-
-/**
- * 启动期 ensure `upscale_out` 图属 RT 并取其 sampled 槽（阶段 1；参照 `ensureLightHiZSlot`）。
- * 规格 = 共享工厂 `upscaleOutAttachmentDesc` → `compiledAttachmentFromDesc` → `rtSpecFor`
- * （与执行器逐帧 `ensureOffscreenAttachments` 同一份转换）；extent = 上屏 extent（与图里
- * `extentBase=swapchain` 同源）。槽号必须先于 addTonemapEntry 烘进 mapping。
- * @param rtCache         RT 缓存
- * @param swapchainExtent 上屏 extent
- * @param fsrUsable       图事实：上采样节点生效（false = 不 ensure、返回 nullopt）
- * @return `upscale_out` 的 SAMPLED_IMAGE 堆槽；未生效 = nullopt
- */
-std::optional<uint32_t> ensureUpscaleOutSlot(RenderTargetCache& rtCache,
-	vk::Extent2D swapchainExtent, bool fsrUsable) {
-	if (!fsrUsable)
-		return {};
-	const RgCompiledAttachment compiled = compiledAttachmentFromDesc(upscaleOutAttachmentDesc());
-	const RtAttachmentSpec spec = rtSpecFor(compiled);
-	const vk::Format format = resolveRgFormat(std::string{kUpscaleFormat}, vk::Format::eUndefined);
-	const std::string name{kUpscaleOutName};
-	if (auto r = rtCache.ensure(name, swapchainExtent, format, spec); !r)
-		throw std::runtime_error(
-			"upscale_out RT 创建失败（tonemap 色输入提前领槽）: " + r.error().describe());
-	const auto slot = rtCache.heapSlot(name);
-	if (!slot)
-		throw std::runtime_error("upscale_out 落图但 sampled 槽不在场（规格缺采样描述符）");
-	return slot;
-}
 
 /**
  * 上采样节点体登记：默认 `aa.fsr` 图里有 `upscale_prepare_inputs`（自家 8 pass 骨架）⟹
@@ -74,6 +51,7 @@ std::optional<uint32_t> ensureUpscaleOutSlot(RenderTargetCache& rtCache,
  * @param upscaleExtent  首建上屏分辨率
  * @param temporal       时域累积开关（resolveFsrTemporal 裁决后）
  * @param fsrTunablesLive 阶段 5：fsr 块五枚运行期旋钮活值载体（自家 8 pass 消费；vendor 分支不使用）
+ * @param training       训练子系统配置（null 或 !enabled = 训练图不落/硬失败判据）
  */
 void registerFsrBody(ComputeRegistry& registry, DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, const CompiledRenderGraph& graph, vk::Extent2D renderExtent,
@@ -83,9 +61,24 @@ void registerFsrBody(ComputeRegistry& registry, DeviceContext& device, Resources
 		auto frameParity = std::make_shared<UpscaleFrameParityState>();
 		registerUpscaleOwnBodies(registry, device, resources, rtCache, graph, renderExtent,
 			upscaleExtent, temporal, std::move(fsrTunablesLive), frameParity);
-		// 阶段 3B-2a/3B-2b-1：dev-only 训练 loss+反向段（图里没有 training_* pass 时首行早退 = 零构造）。
+		// 阶段 3B-2b-2b：装配层用 `training_dataset` 唯一入口加载 GT（训练图/配置未激活 =
+		// 空传递，训练节点体首行早退）；GT 加载失败与 configure 期同样硬失败。
+		std::vector<float> gtPixels;
+		uint32_t gtWidth = 0u;
+		uint32_t gtHeight = 0u;
+		if (training != nullptr && training->enabled
+			&& graphHasPassState(graph.passes, RgPassKind::compute, kTrainingGtUploadState)) {
+			auto gt = loadTrainingGtFrame(training->dataset, training->frameIndex);
+			if (!gt)
+				throw std::runtime_error("training_pass: GT 加载失败: " + gt.error().message);
+			gtPixels = std::move(gt->pixels);
+			gtWidth = gt->width;
+			gtHeight = gt->height;
+		}
+		// 阶段 3B-2a/3B-2b：dev-only 训练 loss+反向段（图里没有 training_* pass 时首行早退 = 零构造）。
 		registerTrainingBodies(registry, device, resources, rtCache, graph, renderExtent,
-			upscaleExtent, training, std::move(frameParity));
+			upscaleExtent, training, std::move(frameParity), std::move(gtPixels), gtWidth,
+			gtHeight);
 		return;
 	}
 	if (!graphHasPassState(graph.passes, RgPassKind::compute, kUpscaleState))

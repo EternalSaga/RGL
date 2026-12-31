@@ -485,7 +485,7 @@ export void registerHiZBody(ComputeRegistry& registry, DeviceContext& device, Re
 	vk::Extent2D renderExtent);
 
 /**
- * 阶段 1：`upscale_out` 图属 RT 启动期 ensure + sampled 槽（定义住分区 main:fsr_node）。
+ * 阶段 1：`upscale_out` 图属 RT 启动期 ensure + sampled 槽（定义住分区 main:fsr_node_ensure）。
  * 槽号必须先于 addTonemapEntry 烘进 mapping；未生效 = nullopt。
  */
 export std::optional<uint32_t> ensureUpscaleOutSlot(RenderTargetCache& rtCache,

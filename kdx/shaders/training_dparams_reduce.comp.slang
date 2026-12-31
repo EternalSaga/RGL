@@ -1,23 +1,34 @@
-// training_dparams_reduce.comp.slang —— 阶段 3B-2b-1 dev-only 训练图反向段：dParams 固定
-// 顺序二段归约（与 training_loss_reduce 同款确定性口径）。
+// training_dparams_reduce.comp.slang —— 阶段 3B-2b-1/3B-2b-2b dev-only 训练图反向段：dParams
+// 固定顺序二段归约（与 training_loss_reduce 同款确定性口径）。
 //
-// ## 确定性
+// ## 确定性（固定顺序写死、无原子）
 //
-// 单线程（workgroup 1×1×1、dispatch 1×1×1，由节点体 bodyOwned 发）按固定遍历顺序
-// `for by=0..ceil(H/16)-1 { for bx=0..ceil(W/16)-1 }` 读 `training_dparams_partial` 的
-// 固定槽位（每块 3 像素），依次累加 9 个字段。**没有 float 原子**、无无序并行归约 ⟹ 同输入
-// 两跑逐位相同。无 clear：每个块槽位每帧被 `training_rcas_adjoint` 全量覆写，本 pass 全量
-// 覆写 `training_dparams` 与 `training_dparams_readout`。
+// 单线程（workgroup 1×1×1、dispatch 1×1×1，由节点体 bodyOwned 发）：
+//   1. 按固定遍历顺序 `for by=0..ceil(H/16)-1 { for bx=0..ceil(W/16)-1 }` 读
+//      `training_dparams_partial`（`training_rcas_adjoint` 写）的固定槽位（每块 3 像素），
+//      依次累加字段；
+//   2. 再按同一固定遍历顺序读 `training_accum_partial`（`training_accum_adjoint` 写）的
+//      每块 1 槽位（.x = pass7 velocityFactor 块部分和）累加；
+//   3. `velocityFactor = rcas 部分和 + accum 部分和`（先后顺序写死）。
+// **没有 float 原子**、无无序并行归约 ⟹ 同输入两跑逐位相同。无 clear：两个 partial 的
+// 块槽位每帧被各自生产者全量覆写，本 pass 全量覆写 `training_dparams` 与
+// `training_dparams_readout`。
 //
 // ## 输出
 //
 //   training_dparams[0] = UpscaleTrainableParamGrads（GPU 消费值梯度；5 旋钮 + rcasConfigGrad[4]）
+//     · velocityFactor 来自 rcas partial（当前写 0）+ accum partial（pass7 局部梯度）
+//     · rcasConfigGrad[0] 来自 rcas adjoint；其余字段当前为 0
 //   training_dparams_readout = 3×1 镜像（rgba32_sfloat；字段布局与主机 helper 单源）
 //
 // 绑定面：
 //   0 = g_dparamsPartial（Texture2D<float4>，training_dparams_partial，sampleRead）
 //   1 = g_dparams（RWStructuredBuffer<UpscaleTrainableParamGrads>，training_dparams，storageWrite）
 //   2 = g_dparamsReadout（RWTexture2D<float4>，training_dparams_readout，storageImageWrite）
+//   3 = g_accumPartial（Texture2D<float4>，training_accum_partial，sampleRead）
+//
+// 固定顺序说明：两块 partial 合到 velocityFactor 时先累 rcas 全块再累 accum 全块最后相加；
+// 不并入同一循环（合循环会改加法结合序 = 两跑仍确定但换顺序即变值，固定口径见上）。
 
 import upscale_params;
 
@@ -32,6 +43,7 @@ struct TrainingDparamsReducePush
 [[vk::binding(0, 0)]] Texture2D<float4> g_dparamsPartial;
 [[vk::binding(1, 0)]] RWStructuredBuffer<UpscaleTrainableParamGrads> g_dparams;
 [[vk::binding(2, 0)]] RWTexture2D<float4> g_dparamsReadout;
+[[vk::binding(3, 0)]] Texture2D<float4> g_accumPartial;
 
 [shader("compute")]
 [numthreads(1, 1, 1)]
@@ -43,6 +55,7 @@ void main()
     float added = 0.0;
     float minDis = 0.0;
     float cfgGrad[4] = { 0.0, 0.0, 0.0, 0.0 };
+    // 1) training_rcas_adjoint 的块部分和（固定顺序）。
     for (uint by = 0u; by < blocksY; ++by)
     {
         for (uint bx = 0u; bx < blocksX; ++bx)
@@ -59,8 +72,16 @@ void main()
             cfgGrad[3] += p2.x;
         }
     }
+    // 2) training_accum_adjoint 的 velocityFactor 块部分和（同一固定遍历顺序）。
+    float accumVelocity = 0.0;
+    for (uint by = 0u; by < blocksY; ++by)
+    {
+        for (uint bx = 0u; bx < blocksX; ++bx)
+            accumVelocity += g_accumPartial.Load(int3(int2(bx, by), 0)).x;
+    }
     UpscaleTrainableParamGrads grads;
-    grads.velocityFactor = gAcc.x;
+    // 3) 固定顺序相加：rcas 部分和 + accum 部分和。
+    grads.velocityFactor = gAcc.x + accumVelocity;
     grads.reactivenessScale = gAcc.y;
     grads.shadingChangeScale = gAcc.z;
     grads.accumulationAddedPerFrame = added;
