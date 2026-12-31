@@ -2957,6 +2957,29 @@ GT 天空项（刀 6-C）的**独立可见性**：吃 GT 落盘的采样表（�
     },
   },
   {
+    name = "seq-metrics-report-only",
+    family = "foundation",
+    why = [[
+**report-only 读数定义，不是画质判据**：`imgqa seq-metrics` 只负责把动态配对序列的空间/时域误差与
+天空覆盖率算清楚并落 JSON，**不设通过/不通过阈值**（退出码 0 只表示算完；缺帧/错尺寸/非有限仍
+fail-fast rc=3）。口径（docs/上采样可微训练_plan.md §3.2/阶段 1C）：线性 HDR tonemap 前 RGB 域，
+MAE/L1/L2/maxAbs + 同格式才定义的 ULP；时域项用**当前帧 un-jittered 基空间速度**（velocity
+`.xy = prev−cur`，`.z` 有效位）warp 上一帧，ΔX = X_t − warp(X_{t−1})：`warpL1` = 时域 loss 项，
+`updateRatio` 与 `frozenGhostShare`（|Δpred|<0.25|Δgt| 的 GT 变化能量占比）把「冻结历史」
+（updateRatio≈0、frozen→1）与「错帧/ghosting」（warpL1 大而 frozen≈0）分开；`flickerExcessL1` =
+预测比 GT 多出来的变化；disocclusion 只用速度无效/源点出界，不用亮度阈值。天空覆盖主依据 =
+已入库 `depth`（d32_sfloat），引擎约定 `depth >= 0.9999` = 天空（velocity.frag.slang 用
+`depth < 0.9999` 判非天空；contact_shadow_ss.frag.slang 说明 0.9999 而非 ==1.0），仅报告
+skyPixels/geometryPixels/skyFraction 与 flaggedFrames；默认 `--max-sky-fraction 1.0` 只点名全天空
+帧，合理天空背景不误伤，过滤策略（覆盖不足剔帧/剔序列；loss mask 排除天空留阶段 2/4）见阶段 1C。
+PSNR/SSIM 刻意不作为通过/交付判据（同 judge.cpp 的 `ssim`/`psnr` 反模式）。]],
+    guards = {
+      "tools/imgqa/selftest_seq.cpp：identity=0 + 模糊/位移/亮度偏移必检出与单调 + ULP 1 差/异号/格式不可定义 + 冻结历史 vs 错帧 ghosting + 速度 warp 方向与 disocclusion + 天空覆盖率与点名阈值 + 仪器层缺文件/错尺寸/非有限/预测缺失 fail-fast",
+      "tools/imgqa/cli_table_seq.cpp：命令形状/域/分母/阈值口径唯一出处（`--sky-threshold 0.9999` 对应引擎 far-depth 约定）",
+      "kdx/shaders/velocity.frag.slang（`.xy prev−cur`、`.z` 有效位、`depth < 0.9999` 非天空）+ tools/gt_dynamic_seq.py（gt-dynamic-seq-v1 manifest / depth 输入面）",
+    },
+  },
+  {
     name = "rawdiff-cross-arm",
     family = "attachment",
     why = [[

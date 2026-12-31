@@ -79,6 +79,15 @@ add_executable(imgqa
     # `regions` 的 spec 段（按材质分割的标签图 + 区域清单；同各段的拆法：主表贴着 500 行，
     # 缝按仪器切）。
     cli_table_regions.cpp
+    # `seq-metrics`（阶段 1C 动态配对序列指标，dev-only report-only）：spec 段 + 纯度量层 +
+    # 容器/清单 IO 层 + 仪器层 + 自检 TU。缝按职责切：metric 不碰磁盘/manifest/JSON，
+    # io 只做 gt-dynamic-seq-v1 读盘与 fail-fast，cmd 做聚合/出表；selftest 先喂合成数组
+    # 直打度量层，再用临时小样例测仪器层缺帧/错尺寸/非有限。
+    cli_table_seq.cpp
+    seq_metrics.cpp
+    seq_metrics_io.cpp
+    seq_metrics_cmd.cpp
+    selftest_seq.cpp
     cli_table_ssim.cpp  # 2026-11-17 门关逐位锚 → 相似度：`ssim` 段的 spec 正文（主表贴着 500 代码
     cli_table_luma.cpp  # P1-F1：`luma-stats` 段的 spec 正文（同上，缝按仪器切）
     cli_table_firefly.cpp  # 火点指标 `firefly` 段的 spec 正文（同上，缝按仪器切）

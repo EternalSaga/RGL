@@ -1,6 +1,6 @@
 #pragma once
 //
-// selftest.h —— `imgqa selftest` 的**跨 TU 共享层**（Checker + 两个共享断言辅助 + 132 条
+// selftest.h —— `imgqa selftest` 的**跨 TU 共享层**（Checker + 两个共享断言辅助 + 133 条
 // testXxx 声明）。
 //
 //   为什么拆：`selftest.cpp` 到 1927 代码行（工具侧上限 500）被文件护栏逼出刀。缝按**被测
@@ -79,7 +79,7 @@
 //   ⚠ 断言条数 = 本文件的机械护栏：**口径必须连命令一起写死**，否则两个人数出两个数（实测踩过：
 //   旧注释只写"grep -cE 数 chk 调用点"，改前用 `c\.chk\(` 数 .cpp 得 338、用 `\bchk\b` 连 .h 与
 //   注释一起数得 343，护栏当场不可证伪）。**唯一口径**：
-//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1866
+//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1909
 //   （只数 .cpp 里的调用点，**不含** selftest.h 的成员函数定义、不含注释。）
 //   2026-11-18 读回通路批：1650 → 1705（+55）。**每族**都上过变异（不是逐条：拼名 / 空表
 //   那类平凡断言靠同族的夹具一起被覆盖，没单独买变异），可红的实测出处 =
@@ -266,7 +266,7 @@ std::string captureStdout(F fn)
 #endif
 }
 
-// ── 132 条测试的声明（定义按仪器族分散在 `selftest*.cpp` 多个 TU——TU 条数不抄进注释，
+// ── 133 条测试的声明（定义按仪器族分散在 `selftest*.cpp` 多个 TU——TU 条数不抄进注释，
 //    glob 到谁是真相源；调用顺序只写在 `cmdSelftest`）──
 void testAttachmentStats(Checker& c);  // D 批：速度附件掩膜内中位/分位（selftest_velocity.cpp）
 void testMaterialMask(Checker& c);     // `material-check`：材质/隐藏组掩膜 + G-buffer 通道读数（selftest_material_mask.cpp）
@@ -402,6 +402,12 @@ void testSsimAlignSurface(Checker& c);
 
 // luma-stats 口径层（P1-F1）：最近秩分位与逐像素亮度统计（不读图、不启引擎）。
 void testLumaStats(Checker& c);
+
+// `seq-metrics`（阶段 1C 动态配对序列指标，dev-only report-only）：纯度量层的正反锚
+// （identity=0 / 模糊·位移·亮度偏移必检出 / 冻结历史 vs 错帧 ghosting 可区分 / ULP 同格式才给）
+// + depth 天空覆盖率与点名阈值 + 仪器层缺帧/错尺寸/非有限/预测缺失 fail-fast。定义住
+// `selftest_seq.cpp`；缝按被测仪器切（同 luma/selftest 段）。
+void testSeqMetrics(Checker& c);
 
 // 火点指标口径层：G-buffer 材质分格 + 局部孤立对比（不读图、不启引擎）。
 void testFireflyMetric(Checker& c);

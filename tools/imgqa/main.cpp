@@ -189,6 +189,9 @@ int dispatchFlagCmd(const std::string& cmd, const Args& P)
         // 唯一「一句转发」之外还要**整枚 Args** 的命令：它 10 枚 flag，逐枚转参数只会让这里
         // 变成第二份默认值现场（注册表才是默认值的唯一真相源）。实现 → `regions.cpp`。
         { "regions", cmdRegions },
+        // 同上：`seq-metrics` 吃 7 枚 flag（阶段 1C 动态配对序列指标，dev-only report-only）。
+        // 实现 → `seq_metrics_cmd.cpp`。
+        { "seq-metrics", cmdSeqMetrics },
         { "aa-coverage", +[](const Args& a) {
              return cmdAaCoverage(a.integer("--warm"), a.number("--feedback"),
                  a.has("--base-space"), a.number("--kernel"));

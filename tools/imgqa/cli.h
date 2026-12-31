@@ -173,6 +173,10 @@ const SubcommandSpec* findSubcommand(const std::string& name);
 /// allSpecs() 注）。
 [[nodiscard]] std::vector<SubcommandSpec> regionSpecs();
 
+/// `seq-metrics` 段的正文在 `cli_table_seq.cpp`（阶段 1C 动态配对序列指标，dev-only
+/// report-only；同各段的拆法：主表贴着 500 行护栏，缝按仪器切）。-h 位置 = 表尾。
+[[nodiscard]] std::vector<SubcommandSpec> seqMetricsSpecs();
+
 /// `ssim` 段的正文在 `cli_table_ssim.cpp`（2026-11-17「门关逐位锚 → 相似度」那一批；同各段的
 /// 拆法：主表贴着「单文件 < 500 代码行」，缝按仪器切）。-h 位置 = 表尾（理由见 `cli_table.cpp`
 /// 的 allSpecs() 注）。它与 `diffblock` 是同族（两台都「场景无关、吃磁盘两图、PASS/FAIL 进

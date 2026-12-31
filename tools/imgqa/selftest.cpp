@@ -306,7 +306,7 @@ void testJudgmentFamilies(Checker& c)
     // 分类器 + 自校准地板取代固定容差；正文在 tools/imgqa/data/judgments.lua）。
     // 165 → 164：`rtgi-grid-gate-off-zero` 随 RT-off 退化档退役（RT 恒前置，`rtgi.enabled`
     // 键已删，门关臂不再有被测对象）。
-    c.chk("判据总数 == 164（族拆分最容易掉条目；M1a 加 rtgi-grid-uv；债-181 加 transparent-gi 三条；readback 加四条；ao-gt 加两条；gi-gt 加八条 = proc 2 + bistro 2 + 同探针臂 2 + 表面臂 2；gi-ab 加两条；temporal-tail --denoise 加地板/激励两条；ssim 相似度加一条；rawdiff 跨臂对拍加一条；rtgi-grid 门关臂退役减一条）", all.size() == 164,
+    c.chk("判据总数 == 165（族拆分最容易掉条目；M1a 加 rtgi-grid-uv；债-181 加 transparent-gi 三条；readback 加四条；ao-gt 加两条；gi-gt 加八条 = proc 2 + bistro 2 + 同探针臂 2 + 表面臂 2；gi-ab 加两条；temporal-tail --denoise 加地板/激励两条；ssim 相似度加一条；rawdiff 跨臂对拍加一条；rtgi-grid 门关臂退役减一条；seq-metrics report-only 定义加一条）", all.size() == 165,
         std::to_string(all.size()));
     size_t n[4] = {0, 0, 0, 0};
     for (const auto& j : all) {
@@ -598,6 +598,8 @@ void runCoreChecks(Checker& c)
     testFireflyMetric(c);
     // `motion-noise`：同相位回访摆幅 × G-buffer 材质分格的口径层（纯函数、合成数据）。
     testMotionNoiseMetric(c);
+    // `seq-metrics`（阶段 1C）：动态配对序列指标纯度量层 + 仪器层 fail-fast/覆盖率点名。
+    testSeqMetrics(c);
 }  // （runCoreChecks 前半到此）
 
 /// 自检路由的**后半**：从 CLI 注册表开始的一切 —— 工具的**对外接口与数据表**：CLI 注册表与

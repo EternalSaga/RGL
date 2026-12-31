@@ -549,6 +549,9 @@ std::vector<SubcommandSpec> allSpecs()
     // 不插进既有条目之间。它紧挨 rawdiff 是顺带的：两台都是「不启引擎、吃落盘 raw 容器」的判据，
     // 区别是一个比两臂 raw 逐位、一个按 A0/A1/B 档位分派（后者要显式预算）。
     append(oracleDiffSpecs());
+    // `seq-metrics` 追加在表尾（正文住 `cli_table_seq.cpp`）：阶段 1C 动态配对序列指标
+    // （dev-only report-only）；同各段的理由——-h 顺序只是打印序，不插进既有条目之间。
+    append(seqMetricsSpecs());
     return table;
 }
 

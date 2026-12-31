@@ -79,6 +79,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BUILD_KDX = ROOT / "build" / "kdx"
 EXE_NAME = "kdx"
+IMGQA_BIN = ROOT / "build" / "tools" / "imgqa" / "imgqa"
 STAGING_ROOT = BUILD_KDX / ".gt_dyn_staging"
 sys.path.insert(0, str(ROOT / "tools"))
 import smoke  # noqa: E402
@@ -1166,7 +1167,39 @@ def _check_raw_file(path: Path, rec: dict, expected_size: tuple[int, int],
     return payload
 
 
-def validate_seq(seq: Path) -> dict:
+def seq_coverage_via_imgqa(seq: Path, max_sky: float | None = None) -> dict:
+    """可选覆盖率读数/筛选用：调 imgqa seq-metrics（唯一量具，不在这里写第二套图像逻辑）。
+
+    `max_sky=None` → 用默认口径（只点名全天空帧，报告用）；给阈值 → 按 `skyFraction >= 阈值`
+    点名。返回 summary coverage + 逐帧 skyFraction + flagged 帧下标（不在此判画质）。
+    """
+    exe = IMGQA_BIN
+    if not exe.is_file():
+        raise GtError(f"找不到 {exe}（先 cmake --build build --target imgqa，或 just tools-check）")
+    threshold = 1.0 if max_sky is None else float(max_sky)
+    if not math.isfinite(threshold):
+        raise GtError(f"--max-sky-fraction 非法：{threshold!r}")
+    with tempfile.TemporaryDirectory(prefix="gt_dyn_cov_") as td:
+        out = Path(td) / "seq_metrics.json"
+        cmd = [str(exe), "seq-metrics", "--seq", str(seq),
+               "--max-sky-fraction", f"{threshold:.9g}", "--json", str(out)]
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout).strip()[:400]
+            raise GtError(f"imgqa seq-metrics 失败 rc={proc.returncode}: {detail}")
+        try:
+            data = json.loads(out.read_text(encoding="utf-8"))
+        except Exception as exc:
+            raise GtError(f"imgqa seq-metrics JSON 读不出：{exc}") from exc
+    summary = data.get("summary", {}).get("all", {}).get("coverage", {})
+    frames = {int(fr["idx"]): float(fr["coverage"]["skyFraction"])
+              for fr in data.get("frames", [])}
+    return {"threshold": threshold, "summary": summary, "frames": frames,
+            "flagged": [int(v) for v in summary.get("flaggedFrames", [])]}
+
+
+def validate_seq(seq: Path, *, max_sky_fraction: float | None = None,
+                 coverage: bool = False) -> dict:
     seq = Path(seq)
     mpath = seq / "manifest.json"
     if not mpath.is_file():
@@ -1319,7 +1352,7 @@ def validate_seq(seq: Path) -> dict:
             if sst.get("simHash") != fr["simHash"]:
                 raise GtError(f"帧 {i}: GT 样本 {k} simHash 不一致（状态不一致）")
     # 汇总
-    return {
+    info = {
         "schema": man.get("schema"),
         "name": man.get("name"),
         "frames": len(frames),
@@ -1333,6 +1366,16 @@ def validate_seq(seq: Path) -> dict:
         "first_step": frames[0]["stepIndex"],
         "last_step": frames[-1]["stepIndex"],
     }
+    # 可选覆盖率校验（默认不跑 = 原有校验逐字不变、不依赖 imgqa 可执行文件）
+    if coverage or max_sky_fraction is not None:
+        cov = seq_coverage_via_imgqa(seq, max_sky_fraction)
+        info["coverage"] = cov["summary"]
+        if max_sky_fraction is not None and cov["flagged"]:
+            details = ", ".join(
+                f"#{i} sky={cov['frames'].get(i, float('nan')):.4f}" for i in cov["flagged"])
+            raise GtError(f"覆盖率不足：{len(cov['flagged'])} 帧超过 "
+                          f"--max-sky-fraction {max_sky_fraction}（{details}）")
+    return info
 
 
 # ── selftest（离线正反锚）─────────────────────────────────────────────────────
@@ -1632,13 +1675,19 @@ def main() -> int:
     v = sub.add_parser("validate", help="校验已落盘序列（fail-fast）")
     v.add_argument("seq")
     v.add_argument("--json", action="store_true", help="打印 JSON 摘要")
+    v.add_argument("--coverage", action="store_true",
+                   help="附加 depth 天空占比/有效几何覆盖率读数（调 imgqa seq-metrics；默认不跑）")
+    v.add_argument("--max-sky-fraction", type=float, default=None,
+                   help="可选覆盖率筛选：任一帧 skyFraction >= 此值即 fail-fast（如 0.95；"
+                        "默认不启用 = 不误伤合理天空背景）")
     sub.add_parser("selftest", help="离线正反锚")
     args = ap.parse_args()
     try:
         if args.cmd == "selftest":
             return selftest()
         if args.cmd == "validate":
-            info = validate_seq(Path(args.seq))
+            info = validate_seq(Path(args.seq), max_sky_fraction=args.max_sky_fraction,
+                                coverage=args.coverage)
             if args.json:
                 print(json.dumps(info, ensure_ascii=False, indent=2))
             else:
@@ -1646,6 +1695,12 @@ def main() -> int:
                       f"(warmup={info['warmup']} window={info['window']}) n_gt={info['n_gt']} "
                       f"render={info['render']} output={info['output']} "
                       f"profile={info['rtgi_profile']} steps={info['first_step']}..{info['last_step']}")
+                cov = info.get("coverage")
+                if cov is not None:
+                    print(f"[gt-dyn]   coverage: meanSky={cov.get('meanSkyFraction', 0.0):.4f} "
+                          f"maxSky={cov.get('maxSkyFraction', 0.0):.4f} "
+                          f"minGeometry={cov.get('minGeometryFraction', 0.0):.4f} "
+                          f"flagged={cov.get('flaggedFrames', [])}")
             return 0
         if args.cmd in (None, "generate"):
             if args.cmd is None:

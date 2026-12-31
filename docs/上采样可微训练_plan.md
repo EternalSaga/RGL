@@ -1,6 +1,6 @@
 # 上采样可微训练计划（GT 基础设施 + 反向入图 + TBPTT）
 
-> **状态：2026-12-31 立项；阶段 0 已完成；阶段 1A 已完成；阶段 1B 已完成（动态配对序列：双进程按状态轨迹对齐＋冻结状态逐帧抓 jitter；`tools/gt_dynamic_seq.py` generate/validate/selftest；5 预设序列/正反锚/两跑一致实测）；阶段 1C 待开工。**
+> **状态：2026-12-31 立项；阶段 0 已完成；阶段 1A 已完成；阶段 1B 已完成（动态配对序列：双进程按状态轨迹对齐＋冻结状态逐帧抓 jitter；`tools/gt_dynamic_seq.py` generate/validate/selftest；5 预设序列/正反锚/两跑一致实测）；阶段 1C 已完成（`imgqa seq-metrics`：线性 HDR 空间/时域指标 + depth 天空几何覆盖率，report-only；正反锚 selftest + 真实序列读数）。**
 > 目标一句话：让自家上采样（以及后续 frame generation）的参数**自动跑出来**——先造出可信的
 > 训练 GT 与动态序列，再把反向 pass 接进渲染图、参数/梯度缓冲与 TBPTT 接上，先打通「能训」
 > 的最小闭环，再做第一次自动调参。**第一步 = GT 基础设施，尽量复用现有捕获/参考/指标设施。**
@@ -345,6 +345,47 @@
   `imgqa selftest` 补反锚；测过判据有牙。
 - 验收：指标工具与测试入库；`just gates`/`tools-check` 绿（`just tools-check` 含 `imgqa
   selftest`）；读数格式与计划流水账对接。
+
+- **1C 落地（2026-12-31）**：
+  - 子命令 `imgqa seq-metrics --seq DIR [--pred DIR] [--mask DIR] [--json PATH] [--per-frame]
+    [--sky-threshold 0.9999] [--max-sky-fraction 1.0]`（CLI 契约 `tools/imgqa/cli_table_seq.cpp`；
+    纯度量层 `tools/imgqa/seq_metrics.h/.cpp`，manifest/容器 IO 与 fail-fast
+    `tools/imgqa/seq_metrics_io.h/.cpp`，仪器/JSON `tools/imgqa/seq_metrics_cmd.cpp`，
+    自检 `tools/imgqa/selftest_seq.cpp`）。**dev-only report-only**：只出读数、不判交付画质
+    （PSNR/SSIM 不作判据，定义登记 `tools/imgqa/data/judgments.lua` 的
+    `seq-metrics-report-only`）。
+  - 输入 = `gt-dynamic-seq-v1` 数据集；`--pred DIR` 接阶段 2/3 训练输出帧目录
+    （`frame_<idx:04d>.bin` 或 `<idx:04d>.bin`，KDXRAW01 rgba16/rgba32，尺寸 = 输出分辨率）；
+    省略 `--pred` = identity 自洽模式（pred = GT，空间误差恰 0、仍出时域/覆盖读数）。
+    `--mask DIR` 可选逐帧 r8_unorm 掩膜（非零 = 有效）。
+  - 口径（明确域/分母）：全部误差在**线性 HDR（tonemap 前）RGB 域**，alpha 不计，分母 =
+    有效像素 × 3 通道；空间读数 `mae` = mean|Δ|、`l1PerPixel` = mean(Σ_c|Δ|)（= 3·mae）、
+    `l2` = sqrt(mean Δ²)、`maxAbs` = max|Δ|、`ulpMax` 只在 pred/GT 同标量浮点格式时定义
+    （异号/±0 另计 `ulpSignMismatch`，否则 JSON 为 null）。时域项（参考论文 eq.3）用**当前帧
+    un-jittered 基空间速度**（velocity `.xy = prev−cur`、`.z` 有效位；render 分辨率自动缩放到
+    输出网格）把上一帧双线性 warp 到当前帧：`warpL1` = mean|Δpred−Δgt|（时域 loss 项），
+    `updateRatio` = predChange/gtChange（冻结历史≈0、正确更新≈1），`frozenGhostShare` =
+    |Δpred|<0.25|Δgt| 像素的 GT 变化能量占比（冻结历史→1），`flickerExcessL1` =
+    mean max(0,|Δpred|−|Δgt|)（过更新/闪烁）；`disoccShare`/`disoccMae` = 速度无效或 warp 源点
+    出帧区域（只用几何/速度有效性，不用亮度阈值）。JSON schema = `imgqa-seq-metrics-v1`，
+    逐帧 + `summary.all` + `summary.window`；同输入两跑 JSON 逐位相同。
+  - 天空/几何覆盖（report-only，主依据 = 已入库输入 `depth` d32_sfloat，不新增抓取面）：
+    按引擎 far-depth 约定 `depth >= 0.9999` = 天空（`kdx/shaders/velocity.frag.slang` 用
+    `depth < 0.9999` 判非天空，多枚 shader 的 `kFarDepth = 0.9999` 同源；`contact_shadow_ss`
+    注明 0.9999 而非 ==1.0），逐帧出 `skyPixels/geometryPixels/skyFraction/geometryFraction`，
+    汇总出 mean/max/minGeometry 与 `flaggedFrames`；阈值 `--sky-threshold` 可传。
+    **筛选策略**：默认 `--max-sky-fraction 1.0` 只点名全天空帧（合理天空背景不误伤，实测
+    bistro_static 65.7% 天空不被点名）；盲移动机位覆盖不足的序列用
+    `python3 tools/gt_dynamic_seq.py validate <seq> --max-sky-fraction 0.95`（可选，
+    默认校验不变、不误报）或 `imgqa seq-metrics --max-sky-fraction 0.95 --json ...` 标出并按帧/
+    按序列剔除；覆盖不足时 loss mask 排除天空像素留阶段 2/4（1C 只报告）。
+  - 正反锚：`imgqa selftest` 增 `testSeqMetrics`（43 条）：identity 空间误差/ULP 恰 0；
+    ±0.1 亮度偏移闭式 0.1；模糊 r=2 > r=1、1px 位移必检出；+0 vs −0 与格式不同 ULP 口径；
+    冻结历史（updateRatio=0/frozenGhostShare=1）vs 错帧 ghosting（warpL1>0 而 frozen=0）可区分；
+    速度 prev−cur 方向正确时运动条带 warpL1=0；disocclusion 速度无效/出界；全天空帧必被点名、
+    65% 天空不误伤、阈值可传；仪器层缺 depth/GT/预测帧、错尺寸、非有限 fail-fast。
+    真实序列读数落盘 `build/gt_dataset/seq_metrics_report/`，汇总 →
+    `docs/近期实测数据.md` §8。
 
 #### 1D 阶段 1 收口
 

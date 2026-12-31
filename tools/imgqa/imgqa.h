@@ -2006,6 +2006,11 @@ int cmdSsim(const std::string& aPath, const std::string& bPath, double minSsim,
 // `Args` 自己抛。
 int cmdRegions(const Args& P);
 
+/// `seq-metrics`（阶段 1C 动态配对序列指标，dev-only report-only）：直接吃 `Args`（7 枚
+/// flag；逐枚转参数只会让 dispatch 变成第二份默认值现场）。契约 → `cli_table_seq.cpp` /
+/// `seq_metrics.h`。`Args` 自己抛。
+int cmdSeqMetrics(const Args& P);
+
 }  // namespace Knodax::imgqa
 
 #endif
