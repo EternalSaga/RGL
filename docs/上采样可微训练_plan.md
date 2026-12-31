@@ -1,6 +1,8 @@
 # 上采样可微训练计划（GT 基础设施 + 反向入图 + TBPTT）
 
-> **状态：2026-12-31 立项；阶段 0 已完成；阶段 1A 已完成；阶段 1B 已完成（动态配对序列：双进程按状态轨迹对齐＋冻结状态逐帧抓 jitter；`tools/gt_dynamic_seq.py` generate/validate/selftest；5 预设序列/正反锚/两跑一致实测）；阶段 1C 已完成（`imgqa seq-metrics`：线性 HDR 空间/时域指标 + depth 天空几何覆盖率，report-only；正反锚 selftest + 真实序列读数）。**
+> **状态：2026-12-31 立项；阶段 0 已完成；阶段 1 已完成（1A 静态参考 GT；1B 动态配对序列；
+> 1C `imgqa seq-metrics` 指标/覆盖；1D 阶段 1 收口：几何覆盖优先预设实测、完整样例数据集、
+> GT 口径/序列格式/指标收敛为 `docs/GT口径与序列格式_规范.md`）。阶段 2+ 未开工。**
 > 目标一句话：让自家上采样（以及后续 frame generation）的参数**自动跑出来**——先造出可信的
 > 训练 GT 与动态序列，再把反向 pass 接进渲染图、参数/梯度缓冲与 TBPTT 接上，先打通「能训」
 > 的最小闭环，再做第一次自动调参。**第一步 = GT 基础设施，尽量复用现有捕获/参考/指标设施。**
@@ -57,6 +59,11 @@
 
 ### 1.2 非目标
 
+- **不做跨游戏/跨引擎泛化模型**（用户 2026-12-31 定调）：我们要的是**一套或几套小参数/
+  小模型，适配 Knodax 产出的单个游戏**（训练/验证以该游戏自己的 bistro 两场景与机位为主，
+  留出少量机位/运动防过拟合）——不像 DLSS/XeSS/FSR4 要服务不能预设的通用引擎与海量游戏。
+  因此不做通用训练平台/大规模场景覆盖体系；目标是在目标游戏上 loss 能收敛、画质与时域
+  稳定性变好，产出候选参数表/小权重供该游戏验收。
 - **不做调参结论/大扫参本身**：本计划交付「可信 GT + 能训 + 首次闭环」，不承诺某个画质目标或
   超参最优；大规模扫描/留出集研究仍归债-103 的独立任务。
 - **不做 CNN/神经升频架构**：先打通现有 8 pass 标量参数/启发式参数；CNN 权重走独立后续计划
@@ -393,6 +400,28 @@
   是否另立文档）；样例序列指纹/小样例用于自检；一次完整静态+动态 GT 生成
   读数（N 收敛、数据量、耗时、状态一致性、正反锚）落盘/汇报。
 - 不在本阶段做训练/反向入图；阶段 1 结束停下汇报，再进阶段 2/3。
+
+- **1D 落地（2026-12-31，阶段 1 收口）**：
+  - **口径/格式/指标独立规范**：`docs/GT口径与序列格式_规范.md`（GT 定义/参考 profile
+    `state_only_k4`、静态参考与动态配对采集、`gt-dynamic-seq-v1` 目录/KDXRAW01/字段/
+    stateHash/固定帧锚、校验与 depth 覆盖筛选、`imgqa seq-metrics` 指标定义、1D 样例数据集
+    指纹与重开条件）；`docs/技术概念.md` 已加索引。本计划 1A–1C 流水账保留作批次记录，
+    现行口径以规范为准。
+  - **几何覆盖（不扩场景/预设）**：`tools/gt_dynamic_seq.py` 的既有 5 预设/测试不动；按用户
+    澄清（正式训练用 bistro 两场景、避免过度工程），只用 `--scene-profile` 覆写既有
+    `bistro_camera` 实测既有几何近景场景：`bistro_exterior_wetground`（画面基线一）天空
+    0.0%、`bistro_interior`（画面基线二）2.5%（minGeom 97.4%），对照原 `bistro_exterior`
+    宽景 65.7–68.2%；物体/骨骼运动沿用既有 `fox_skeletal`（45.1% 天空可接受，不另造低机位）。
+  - **样例数据集**（`build/gt_dataset/`，不入 git；摘要 `build/gt_dataset/1d_summary.json`）：
+    静态参考复用 1A `static_ref/profile_sweep/state_only_k4_n32_640`（GT sha
+    `af0e6934f333dd4d…`，N16-32 残差 0.002114）；动态样例 W8/T4 N=16 320×180（各
+    30,416,640 B / 约 31M）：`bistro_wetground_camera` 78.9 s、
+    `bistro_interior_camera` 60.2 s、`fox_skeletal`（1B 既有，1D 复跑逐位同）30.5 s；
+    `validate --coverage --max-sky-fraction 0.30`（bistro 两条）与 `0.50`（fox）rc=0、
+    反锚 `bistro_camera --max-sky-fraction 0.30` rc=1、`imgqa seq-metrics` identity 全 rc=0
+    且两跑 JSON `cmp` 逐位同；既有 `fox_skeletal`/`fox_object` 两跑逐位一致。读数 →
+    `docs/近期实测数据.md §9`。
+  - 验证：`just gates` 六步绿、`just tools-check` 绿、`just checks --strict` 绿。
 
 ### 阶段 2：参数注册表 + 全链梯度体检 + 固定梯度落地
 
