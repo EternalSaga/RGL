@@ -87,7 +87,7 @@
 | 债-102 已确立：静态场景参照 = **TAA 关 + 抖动开**连拍 N 帧逐像素浮点均值（抖动样本均值 = 收敛极限），已有 `temporal-motion` 的 M0 组；单帧无抖动参考 `R` 不是 GT；可微代理的最优解要拿硬版本复核 | `docs/还债总账.md` 债-102 |
 | 债-103 红线：**loss 必须带时域项**（只有单帧 GT loss 时，全局最优是锁死历史不更新 = ghosting 极端形态）；护栏 = 留出集（调参场景 ≠ 验收场景）；clip 换光滑激活在 FSR 上合法、在 TAA 上非法 | `docs/还债总账.md` 债-103 |
 | 离线参考先例：`docs/rtgi_gt_参考路径追踪.md`（GT 是离线参考、判据在辐照度域、不发明指标）；`docs/denoiser_replay_plan.md`（replay 合同） | 同左 |
-| **系统 slang 实测（本计划已做）**：`/usr/bin/slangc` = **2026.22.1**（Gentoo），仓库 CMake 目前 pin `2026.16` 走 FetchContent。**「直接 + 间接 `bwd_diff` 共用同一 imported 模块函数」bug 在 2026.22.1 仍存在**：最小复现 `upscaleRgbToLuma` 直接 `bwd_diff` 与经 `[Differentiable] outer` 间接 `bwd_diff` 同处一个顶层函数，direct 梯度 = 1.0、indirect = 0.0（2026.16 与 2026.22.1 相同）。现有「本地薄包装规避」在系统 slang 下：36/36 梯度对拍 PASS、反向入口 SPIR-V 编译过（170924 B）、反锚 2/2 DETECTED。系统 slang `-target cpp` 输出会内嵌 prelude 且 `SLANG_PRELUDE_STD` 为空，g++16 下需在 dev 工具里归一成 `#include <slang-cpp-prelude.h>`（仅探针工具问题，不进生产构建） | 本计划调研（2026-12-31 实测；阶段 0 把复现与探针入库）；`cmake/SlangFetch.cmake` |
+| **系统 slang 实测（2026-12-31 复核）**：`/usr/bin/slangc` = **2026.22.1**（Gentoo），仓库 CMake 目前 pin `2026.16` 走 FetchContent。三模块最小复现（`tools/upstream/slang_bwd_diff_repro/`）：**2026.16 复现**（direct=4 / indirect=0），**2026.22.1 已不复现**（direct=indirect=4）；最小条件 = inner 在模块 A、outer 在模块 B 调 inner、入口 C 同时直接/间接 `bwd_diff`，且直接调用在前（单文件/两模块外层或间接在前均不复现）。现有「本地薄包装规避」两版均 36/36 梯度对拍 PASS、反向入口 SPIR-V 编译过（170924 B）、反锚 2/2 DETECTED。详情与英文 issue 草稿见 `docs/上游投递_Slang_bwd_diff.md`。系统 slang `-target cpp` 输出会内嵌 prelude 且 `SLANG_PRELUDE_STD` 为空，g++16 下需在 dev 工具里归一成 `#include <slang-cpp-prelude.h>`（仅探针工具问题，不进生产构建） | `docs/上游投递_Slang_bwd_diff.md`；`tools/upstream/slang_bwd_diff_repro/`；`cmake/SlangFetch.cmake` |
 | 已有可训练参数唯一入口 `UpscaleTunables`（`sharpness` + 5 旋钮 + `enableSharpening`，默认钉 vendor 基线；头注已写「未来训练/微调唯一入口」）；**无任何梯度缓冲/反向 pass/优化器/训练循环**（`kdx` 侧 grep 零命中；只有 dev-only `tools/fsr_own_grad/`） | `kdx/base/upscale_types.cppm`；`kdx/base/upscale_params.cppm`；`docs/FSR纳入自身_plan.md §4.3` |
 | 现有动态能力：骨骼动画（Fox.glb 蒙皮已接，`animation.frame_driven` 可复现）、粒子 P0–P3 已验收（`KDX_VFX_PROBE`、`VfxSpawnCommand.seed`）、物理固定步 `stepFixed`（无 seed）；动态 GT 先做**相机运动 + 脚本化物运动/骨骼动画**，物理/粒子后续覆盖（不阻塞第一步） | `docs/骨骼动画_plan.md`、`docs/粒子特效_plan.md`、`docs/物理模块化_plan.md`、`kdx/scene/physics_scene_impl.cppm` |
 
@@ -175,9 +175,11 @@
   找不到或显式开关才回退 FetchContent pin；保留 `SLANGC_DIR` 覆盖。
 - **遇到新 bug 再考虑 cmake 回退**：回退开关/环境变量保留；系统 slang 更新导致失败时先记录
   最小复现，再决定修还是回退。
-- **已知 bug 仍存在**（2026.22.1 实测）：保留「本地薄包装」规避（imported 模块的 `[Differentiable]`
-  函数不作为顶层 `bwd_diff` 目标，只做嵌套被调用方）；新增 dev-only bug 探针常驻，哪天修了再
-  移除包装（记重开条件），不要凭版本号假设已修。
+- **已知 bug 版本口径**（2026-12-31 复核）：2026.16 复现，2026.22.1 已不复现（三模块最小
+  复现 `tools/upstream/slang_bwd_diff_repro/`）；仓库 pin 仍是 2026.16，所以保留「本地薄包装」
+  规避（imported 模块的 `[Differentiable]` 函数不作为顶层 `bwd_diff` 目标，只做嵌套被调用方）；
+  切换 pin 后按复现脚本与 `just upscale-grad-check` 去掉包装验证再移除（重开/移除条件见
+  `docs/上游投递_Slang_bwd_diff.md`），不要凭版本号假设已修。
 - 系统 slang `-target cpp` 的 prelude 兼容问题只在 dev 探针工具里归一化，不污染生产构建。
 
 ### 3.7 交付与默认纪律
@@ -203,6 +205,8 @@
    - 断言：**薄包装路径必须 PASS**（有牙：拿掉包装应 FAIL/报 bug 仍存在）；打印 bug 当前是否
      仍存在（不把「上游修了」当失败，改记状态 + 提醒可移除包装）；
    - 系统 slang 的 `-target cpp` prelude 归一化在探针脚本内处理。
+   - 已入库版本：`tools/upstream/slang_bwd_diff_repro/`（三模块最小样例 + 薄包装阳性对照
+     + `--expect-bug` / `--expect-fixed` 驱动）；投递草案见 `docs/上游投递_Slang_bwd_diff.md`。
 3. 用系统 slang 重跑：`just config`/`just build`/`just gates`；`just upscale-grad-check` 36/36 +
    反向入口 SPIR-V + 反锚 2/2；`just fsr-own-oracle-gpu` 等不受影响（shader 数值/SPIR-V 变了吗？
    若有生成物/指纹变化按回归口径处理并记录）。
@@ -243,6 +247,11 @@
   seed；VFX 有 seed）；每帧固定 `dtSeconds`（**不能读墙钟**；FSR `frameTimeDelta` 是唯一进画面
   墙钟例外，采集模式必须固定 dt 或修它），jitter 相位按既有 Halton/帧号，warmup 帧 W（8–16）
   与训练窗口 T 连续录制；单进程连续多帧 raw 浮点捕获需补 dev-only 通路（见 1A 缺口）。
+- **机位来源（不要求用户人工采集）**：先复用仓库已有 bistro/场景机位与画面锚
+  （`configs/scenes/*.lua`、`qa/configs/`、`docs/画面基线.md` 的既有机位/锚点）作种子，再在
+  种子上用帧号纯函数做程序化运动（yaw/orbit/dolly/推拉）；随机轨迹固定 seed；用户以前采集过
+  的 bistro 点位可作种子/验收集，不重复人工采点；人工只在自动轨迹未覆盖的特定失败类型上
+  定向补点。
 - **覆盖清单**：不同 `render_scale`（1.0/0.75/0.5）、不同速度/方向、disocclusion 新露出、
   薄特征/高频边缘、高光/HDR 亮暗对比、透明/粒子（后续）、静止+运动混合；留出场景/序列。
 - **配对序列落盘（不入 git）**：`build/gt_dataset/<seq>/`：
