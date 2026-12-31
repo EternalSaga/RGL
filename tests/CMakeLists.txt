@@ -347,6 +347,7 @@ set(KDX_TEST_SOURCES
     test_evssm_math.cppm         # EVSSM 消费端公式数学契约（快路/零矩/far 矩恒等/单调/LBR，11.6d bug 回归）
     test_hi_z.cppm               # 共享 Hi-Z 深度金字塔纯数学层（mip 尺寸 / NPOT 保守降采样 / 非保守反向对照）+ RgBarrierPlan::levelCount 多-mip barrier 回归（docs/ssgi_gtao_plan.md 阶段 1 批 1A）
     test_upscale_params.cppm     # 阶段 3 自家上采样常量生产 + 静态表契约（kdxbase，零设备）：vendor 标量/SPD/RCAS/dispatch/相位槽黄金位模式（阶段 2 manifest spatial_static）、首帧/第二帧/重置状态机、tunables 单一来源、23 资源/8 pass/15 动作表与别名相位解析；变异红线见文件头
+    test_upscale_optimizer.cppm  # 阶段 3B-2b-4 dev-only host 优化器纯逻辑契约（kdxbase，零设备）：SGD/Adam 一步与硬编码位对拍、注册表域 clamp、结构零梯度不动、非有限守卫、steps 上限、确定性、候选参数文本 6 键；变异红线见文件头
     test_upscale_own_graph.cppm  # 阶段 3 小步 C（纯 CPU）：自家 8 pass 图内骨架 planUpscaleOwn（23 附件规格表/8 pass 顺序与读写边/tonemap redirect/编译零警告）+ 关键 barrier（history 帧首提档/ping-pong readwrite/accumulate→rcas/SPD 写读）+ shader binding 槽位/号/方向与 push struct ≤128B + 幂等/互斥/缺锚拒绝面 + 反向锚（readwrite 进 inputs/漏写附件/删 history 写者）
     test_upscale_plan_lua.cppm   # 阶段 3A（纯 CPU，零设备）：aa.fsr 前向生产 owner 迁 Lua——生产 upscale_own_plan.lua 经真 LuaPlanProvider 与 C++ oracle planUpscaleOwn 落图逐项等价（32 ops/23 附件规格/8 pass 顺序与读写边/load-store 清值/tonemap redirect/编译零警告）+ 幂等/互斥/缺 tonemap/色输入/depth/velocity 同码拒绝 + 静态表移除（无 provider 解析为空、坏 provider 不回落）+ catalog provides/真装配不回归 + 交付图无训练/反向节点 + 反锚变异（错 usage/错锚/删节点必判不等）
     test_upscale_actions.cppm    # 阶段 3 小步 D（纯 CPU）：自家上采样清值决策（首帧/续帧/reset/相位/去重/整数格式 uint32 路径）+ discard 清单 + 相位单源/重建重置语义 + 8 pass state↔表↔shader↔binding 一致与无悬空绑定

@@ -278,11 +278,13 @@ UpscaleOwnRuntime::UpscaleOwnRuntime(DeviceContext& device, Resources& resources
 	RenderTargetCache& rtCache, vk::Extent2D renderExtent, vk::Extent2D upscaleExtent,
 	std::string colorName, std::string velocityName, bool colorBaseSpace, bool temporal,
 	std::shared_ptr<FsrTunablesLive> fsrLive,
-	std::shared_ptr<UpscaleFrameParityState> frameParityIn)
+	std::shared_ptr<UpscaleFrameParityState> frameParityIn,
+	std::shared_ptr<UpscaleOptimizerState> optimizerIn)
 	: device(&device), resources(&resources), rtCache(&rtCache), temporal(temporal),
 	  colorBaseSpace(colorBaseSpace), renderExtent(renderExtent), upscaleExtent(upscaleExtent),
 	  tunables(upscaleTunablesFromFsrTuning(fsrLive ? fsrLive->value : FsrTuning{})),
-	  fsrTunablesLive(std::move(fsrLive)), frameParity(std::move(frameParityIn)) {
+	  fsrTunablesLive(std::move(fsrLive)), frameParity(std::move(frameParityIn)),
+	  optimizer(std::move(optimizerIn)) {
 	bindingToIndex.fill(-1);
 	ensureAttachments(*this);
 	resolveExternalSlots(*this, colorName, velocityName);
@@ -290,6 +292,10 @@ UpscaleOwnRuntime::UpscaleOwnRuntime(DeviceContext& device, Resources& resources
 		UpscaleExtent{upscaleExtent.width, upscaleExtent.height}, tunables);
 	setupLinearClampSampler(*this);
 	setupTrainableParamsBuffer(*this);
+	if (optimizer) {
+		optimizer->paramsMapped = trainableParamsBuffer.getMappedData();
+		optimizer->paramsBytes = upscaleTrainableParamsBytes();
+	}
 	buildAllShaders(*this);
 	clearDefaultResources(*this);
 	syncTrainableParams(tunables);
@@ -299,9 +305,33 @@ UpscaleOwnRuntime::UpscaleOwnRuntime(DeviceContext& device, Resources& resources
 			renderExtent.height, upscaleExtent.width, upscaleExtent.height);
 }
 
+/** 阶段 3B-2b-4：读上一帧梯度并换算成语义梯度（契约见 :core 声明）。 */
+bool upscaleOwnReadSemanticGrads(UpscaleOwnRuntime& rt, UpscaleOptimizerParamValues& out) {
+	if (!upscaleOwnOptimizerOwnsParams(rt))
+		return false;
+	const UpscaleOptimizerState& state = *rt.optimizer;
+	if (state.dparamsMapped == nullptr || state.dparamsBytes < upscaleTrainableParamGradsBytes()
+		|| state.invalidateDparams == nullptr || state.paramsMapped == nullptr
+		|| state.paramsBytes != upscaleTrainableParamsBytes())
+		return false;
+	if (!state.invalidateDparams(state.invalidateContext))
+		return false;
+	UpscaleTrainableParamGrads grads{};
+	std::memcpy(&grads, state.dparamsMapped, upscaleTrainableParamGradsBytes());
+	UpscaleTrainableParams params{};
+	std::memcpy(&params, state.paramsMapped, upscaleTrainableParamsBytes());
+	const UpscaleTrainableParamSemanticGrads semantic
+		= upscaleTrainableParamSemanticGrads(grads, params);
+	out = {semantic.velocityFactor, semantic.reactivenessScale, semantic.shadingChangeScale,
+		semantic.accumulationAddedPerFrame, semantic.minDisocclusionAccumulation,
+		semantic.sharpness};
+	return true;
+}
+
 /**
- * 阶段 3B-1：交付/配置写者把参数组同值写入 GPU 参数缓冲（契约见 :core 声明）。
- * 训练优化器写者下一刀接入；训练模式热重载不静默覆盖训练参数（显式重置才写）。
+ * 阶段 3B-1/3B-2b-4：把参数组同值写入 GPU 参数缓冲（契约见 :core 声明）。
+ * 写者互斥：`upscaleOwnOptimizerOwnsParams` 为真时写者 = host 优化器（`fsr.tunables` 活值
+ * 不再覆盖 `tunables`，但缓冲写入仍走本函数单源）；为假时写者 = 交付/配置热重载逐位不变。
  */
 void UpscaleOwnRuntime::syncTrainableParams(const UpscaleTunables& tunables) {
 	if (trainableParamsBuffer.buffer == VK_NULL_HANDLE

@@ -1937,7 +1937,31 @@ export [[nodiscard]] std::expected<RuntimeConfig, Error> loadRuntimeConfig(
 	std::string_view path, RuntimeKeyTrace* trace = nullptr);
 
 /**
- * dev-only 训练子系统的独立配置文件 `training.lua`（阶段 3B-2a）。
+ * dev-only 训练子系统 host 优化器策略（阶段 3B-2b-4；`training.lua` 的 `optimizer` 键）。
+ * `none` = 关（交付/默认零改动）；`sgd` / `adam` = host 一步策略（GPU 优化器 pass 未做）。
+ */
+export enum class TrainingOptimizerKind : uint8_t {
+	none = 0,  ///< 关闭（默认；参数写者仍是 `fsr.tunables` 活值同步）
+	sgd = 1,   ///< host SGD：θ ← clamp(θ − lr·g)
+	adam = 2,  ///< host Adam：m/v/β1=0.9/β2=0.999/ε=1e-8 + step 计数（确定性）
+};
+
+/**
+ * `TrainingOptimizerKind` → `training.lua` 策略名（日志/候选文件注释单源）。
+ * @param kind 优化器策略
+ * @return "none" / "sgd" / "adam"
+ */
+export inline constexpr std::string_view trainingOptimizerKindName(TrainingOptimizerKind kind) {
+	switch (kind) {
+		case TrainingOptimizerKind::none: return "none";
+		case TrainingOptimizerKind::sgd: return "sgd";
+		case TrainingOptimizerKind::adam: return "adam";
+	}
+	return "none";
+}
+
+/**
+ * dev-only 训练子系统的独立配置文件 `training.lua`（阶段 3B-2a / 3B-2b-4）。
  *
  * 只在 `subsystems.lua` 声明 `training` 时才由启动期装载；出厂 `subsystems.lua` 不声明
  * ⟹ 零注册/零缓冲/零帧钩子/零特性。训练子系统本身不新增 `fsr.tunables` 键（`sharpness` 是
@@ -1948,12 +1972,25 @@ export [[nodiscard]] std::expected<RuntimeConfig, Error> loadRuntimeConfig(
  *  - `frame_index`（int，默认 0）：取 manifest `frames[...]` 的 GT 帧。
  *  - `loss`（string，默认 "l2"）：占位 loss 口径，当前只支持线性 HDR RGB L2
  *    （与后续正式 loss 设计隔离；见 `kdx/shaders/training_loss.comp.slang` 头注释）。
+ *  - `optimizer`（string，默认 "none"）：host 优化器策略，合法 `none` / `sgd` / `adam`；
+ *    非 none 时要求 `enabled=true` 且参数写者被优化器接管（训练中 `fsr.tunables` 热重载
+ *    不静默覆盖，见 `upscale_own` 写者互斥口径）。
+ *  - `learning_rate`（number）：SGD/Adam 学习率；合法域 `[0, 1e6]` 且必须有限，optimizer
+ *    非 none 时必填且必须 `> 0`（缺省仅允许在 optimizer=none 下 = 0）。
+ *  - `steps`（int，默认 0）：优化器总步数上限；`0` = 不限（每完成一帧可步进一次），正数 =
+ *    达上限后停止更新（参数保持、不再改缓冲/不再写候选文件）。
+ *  - `candidate_path`（string）：候选参数文本文件输出路径；optimizer 非 none 时必填非空，
+ *    且文件名不得为 `runtime.lua`（绝不自动改配置/交付默认）。
  */
 export struct TrainingConfig {
 	bool enabled = false;      ///< 训练模式激活开关（声明子系统不等于激活）
 	std::string dataset;       ///< gt-dynamic-seq-v1 目录路径
 	uint32_t frameIndex = 0;   ///< 取哪一帧的 GT
 	std::string loss = "l2";   ///< 占位 loss 口径（当前仅 "l2"）
+	TrainingOptimizerKind optimizer = TrainingOptimizerKind::none;  ///< host 优化器策略（默认关）
+	float learningRate = 0.0f; ///< 学习率（optimizer 非 none 时必填且 > 0）
+	uint32_t optimizerSteps = 0;  ///< 总步数上限（0 = 不限）
+	std::string candidatePath;    ///< 候选参数文件输出路径（optimizer 非 none 时必填）
 };
 
 /**

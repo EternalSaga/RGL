@@ -59,12 +59,14 @@ namespace Knodax {
  * @param fsrTunablesLive 阶段 5：fsr 块运行期旋钮活值载体（每帧 build 前同步进 tunables；
  *                        热重载即时生效；`/state fsr.tunables` 读同一份）
  * @param frameParity     阶段 3B-2b-1：本帧相位共享（训练反向段读同一份；nullptr = 不发布）
+ * @param optimizer       阶段 3B-2b-4：host 优化器共享上下文（nullptr = 优化器关 = 交付写者）
  * @throw std::runtime_error 图事实输入不齐 / 缺槽 / makeMappedCompute 构造期抛
  */
 export void registerUpscaleOwnBodies(ComputeRegistry& registry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, const CompiledRenderGraph& graph,
 	vk::Extent2D renderExtent, vk::Extent2D upscaleExtent, bool temporal,
 	std::shared_ptr<FsrTunablesLive> fsrTunablesLive,
-	std::shared_ptr<UpscaleFrameParityState> frameParity = nullptr);
+	std::shared_ptr<UpscaleFrameParityState> frameParity = nullptr,
+	std::shared_ptr<UpscaleOptimizerState> optimizer = nullptr);
 
 }  // namespace Knodax

@@ -59,8 +59,20 @@ void registerFsrBody(ComputeRegistry& registry, DeviceContext& device, Resources
 	std::shared_ptr<FsrTunablesLive> fsrTunablesLive, const TrainingConfig* training) {
 	if (graphHasPassState(graph.passes, RgPassKind::compute, kUpscalePrepareInputsState)) {
 		auto frameParity = std::make_shared<UpscaleFrameParityState>();
+		// 阶段 3B-2b-4：dev-only host 优化器共享上下文（默认关 = nullptr，交付路径零影响）。
+		// 同一 shared_ptr 交给自家上采样运行时（帧边界步进/写参数缓冲/写候选文件）与训练运行时
+		// （构造期挂 training_dparams 映射源），形态同 UpscaleFrameParityState 单源模式。
+		std::shared_ptr<UpscaleOptimizerState> optimizer;
+		if (training != nullptr && training->enabled
+			&& training->optimizer != TrainingOptimizerKind::none) {
+			optimizer = std::make_shared<UpscaleOptimizerState>();
+			optimizer->kind = training->optimizer;
+			optimizer->learningRate = training->learningRate;
+			optimizer->maxSteps = training->optimizerSteps;
+			optimizer->candidatePath = training->candidatePath;
+		}
 		registerUpscaleOwnBodies(registry, device, resources, rtCache, graph, renderExtent,
-			upscaleExtent, temporal, std::move(fsrTunablesLive), frameParity);
+			upscaleExtent, temporal, std::move(fsrTunablesLive), frameParity, optimizer);
 		// 阶段 3B-2b-2b：装配层用 `training_dataset` 唯一入口加载 GT（训练图/配置未激活 =
 		// 空传递，训练节点体首行早退）；GT 加载失败与 configure 期同样硬失败。
 		std::vector<float> gtPixels;
@@ -77,8 +89,8 @@ void registerFsrBody(ComputeRegistry& registry, DeviceContext& device, Resources
 		}
 		// 阶段 3B-2a/3B-2b：dev-only 训练 loss+反向段（图里没有 training_* pass 时首行早退 = 零构造）。
 		registerTrainingBodies(registry, device, resources, rtCache, graph, renderExtent,
-			upscaleExtent, training, std::move(frameParity), std::move(gtPixels), gtWidth,
-			gtHeight);
+			upscaleExtent, training, std::move(optimizer), std::move(frameParity),
+			std::move(gtPixels), gtWidth, gtHeight);
 		return;
 	}
 	if (!graphHasPassState(graph.passes, RgPassKind::compute, kUpscaleState))

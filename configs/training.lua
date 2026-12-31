@@ -1,5 +1,5 @@
 --!role config engine
--- configs/training.lua — dev-only 训练子系统配置模板（阶段 3B-2a）。
+-- configs/training.lua — dev-only 训练子系统配置模板（阶段 3B-2a / 3B-2b-4）。
 -- 出厂 configs/subsystems.lua **不声明** training ⟹ 本文件即使在场也零挂载；
 -- 只有 dev 配置目录在 subsystems.lua 里显式加
 --   { name = "training", config = "training.lua" }
@@ -15,4 +15,16 @@ return {
     frame_index = 0,
     -- 占位 loss 口径（当前只支持线性 HDR RGB L2；正式 loss 后续替换）。
     loss = "l2",
+    -- 阶段 3B-2b-4 dev-only host 优化器（GPU 优化器 pass 未做；默认关闭零影响）。
+    -- optimizer = "none" | "sgd" | "adam"（缺省 none；非 none 时要求 enabled=true，
+    -- 且参数写者被优化器接管：训练中 fsr.tunables 热重载不静默覆盖，需显式重置/重启）。
+    optimizer = "none",
+    -- 学习率：有限且 ∈ [0, 1e6]；optimizer 非 none 时必填且 > 0（缺省 0 仅 none 合法）。
+    -- learning_rate = 0.0,
+    -- 优化器总步数上限：0 / 缺省 = 不限（每完成一帧可步进一次）；正数 = 达上限后停止
+    -- 更新（参数保持、不再改参数缓冲/不再写候选文件）。夹具用 1。
+    steps = 0,
+    -- 候选参数文本文件输出路径：optimizer 非 none 时必填非空，文件名不得为 runtime.lua；
+    -- 候选参数另落文件，绝不自动改 runtime.lua / 交付默认。
+    -- candidate_path = "build/training_candidate.lua",
 }

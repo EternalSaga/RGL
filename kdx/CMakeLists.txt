@@ -635,6 +635,7 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/taa_jitter.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_types.cppm"  # 阶段 3 自家上采样（upscale.fsr_own）纯值类型层（kdxbase，零设备）：资源角色/pass/动作枚举 + 常量/SPD/RCAS/表条目契约；可训练参数组 = UpscaleTunables（与离散常量分组，接缝留切片 4 反向 pass）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_trainable_params.cppm"  # 阶段 3B-1 自家上采样可训练参数缓冲主机面（kdxbase，零设备）：吃反射生成契约 UpscaleTrainableParams，吐 GPU 实际消费值的打包/字节数/逐位比较（与运行期唯一写者、oracle 夹具共用；拆的判据 = 输入输出类型 = 主机映射 vs 常量生产/纯值类型）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_optimizer.cppm"  # 阶段 3B-2b-4 dev-only host 优化器纯逻辑层（kdxbase，零设备）：语义梯度+语义参数→SGD/Adam 一步（Adam m/v/β^t 递推、域 clamp 现取 upscale_param_registry 单源、非有限守卫）+ 确定性候选参数文本；不碰 GPU/帧边界/文件（编排住 kdxframe 的 upscale_own:optimizer）；拆的判据 = 输入输出类型（纯值→纯值）+ 可测性（just test 零设备对拍）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_params.cppm"  # 阶段 3 自家上采样常量生产单源（kdxbase，零设备）：vendor 标量/SPD/RCAS/LUT/dispatch/相位槽公式移植 + 状态机；黄金值 = 阶段 2 vendor manifest（判据 = tests/test_upscale_params.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_params_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = 接口瘦身 + 函数复杂度/行数红线：常量公式/状态机/SPD/RCAS 住本例）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_tables.cppm"  # 阶段 3 自家上采样静态数据表（kdxbase，零设备）：23 资源描述 + 8 pass 绑定表 + 15 条 clear/discard/reset 动作表 + 相位/别名解析（A0 结构面对拍口径）
@@ -1067,6 +1068,7 @@ set(KDX_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale_own_bindings.cppm"  # 同上（实现分区 :bindings）：逻辑绑定→heap 槽解析（吃生成物接口表 + 资源表，吐 (名,槽) 纯值列表）；拆的判据 = import 闭包预算 + 输入输出类型（槽解析 vs shader 烘焙）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale_own_shaders.cppm"  # 同上（实现分区 :shaders）：16 个 ping-pong shader object 烘焙（makeMappedCompute；:bindings 列表 → HeapSlot）；:shaders 不再拉生成物/资源表闭包，降到预算内
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale_own_record.cppm"  # 同上（实现分区 :record）：逐帧状态机推进（与 vendor 同源标量/reset/相位）+ 清命令（kdxbase upscale_actions 决策、GENERAL 布局 + General→General 自屏障）+ 8 pass push/dispatch 与节点体登记
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale_own_optimizer.cppm"  # 同上（实现分区 :optimizer）：阶段 3B-2b-4 dev-only host 优化器帧边界编排（waitIdle → invalidate training_dparams 映射 → 读 36B 梯度 + 当前参数缓冲 → 语义梯度 → upscale_optimizer 步进 → 原子写候选参数文件）；拆的判据 = 职责边界（host 读回/落盘链路 vs :record 的逐帧常量/清值/dispatch），纯数学步进住 kdxbase upscale_optimizer，缓冲写入复用 syncTrainableParams 单源
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/training_pass.cppm"  # 阶段 3B-2a/3B-2b-1/3B-2b-2b dev-only 训练 loss+反向段节点体接口（只声明 registerTrainingBodies，装配层闭包零增长）：图里有 training_* pass 时登记 6 条节点体，门关 = 零构造
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/training_pass_runtime.cppm"  # 同上（接口分区 :runtime）：训练运行时构造期装配（GT 校验/三枚 host-visible buffer+描述符槽/8 图附件 ensure+槽/前向 4 枚 pass7 输入槽/线性 clamp sampler/8 shader object）。缝 = 生命周期阶段（构造期装配 vs 逐帧录制）；触发 = 3B-2b-2b 加 pass7 adjoint 后原 :impl 494→越过 500 代码行护栏（按职责拆出，不压行数）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/training_pass_impl.cppm"  # 同上（实现分区 :impl）：6 条节点体录制（push/dispatch）与登记（图事实判据/链头色输入解析/相位共享）。拆出 = import 闭包预算（接口 53→66 会撞 main_fsr_node 60 预算）+ 生命周期阶段（装配已搬 :runtime）

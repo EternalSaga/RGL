@@ -2,10 +2,11 @@ module;
 /***
  * runtime_config:training —— `training.lua`（dev-only 训练子系统配置）的严格解析分区。
  *
- * 职责 = 只解析训练子系统的配置表（enabled / dataset / frame_index / loss），与 runtime.lua
- * 的键表/装配解耦；失效形态不同轴（config shape vs runtime config mapping）。核心启动流经
- * `runtime_config` 主接口调用 `loadTrainingConfig`（声明在主接口、定义在此分区），不产生
- * 新的模块 import 闭包。
+ * 职责 = 只解析训练子系统的配置表（enabled / dataset / frame_index / loss + 阶段 3B-2b-4
+ * 的 dev-only host 优化器键 optimizer / learning_rate / steps / candidate_path），与
+ * runtime.lua 的键表/装配解耦；失效形态不同轴（config shape vs runtime config mapping）。
+ * 核心启动流经 `runtime_config` 主接口调用 `loadTrainingConfig`（声明在主接口、定义在
+ * 此分区），不产生新的模块 import 闭包。**不新增 `fsr.tunables` 键**。
  */
 module runtime_config:training;
 import kdxfmt;
@@ -19,6 +20,9 @@ import lua_roles_generated;
 namespace Knodax {
 namespace {
 
+/** 学习率合法域上界（SGD 面对归一化 loss 的梯度 ~1e-4 量级时仍能走一档；非有限/越界拒）。 */
+constexpr double kMaxLearningRate = 1.0e6;
+
 /** ConfigLoadFailed 值通道构造。 */
 [[nodiscard]] std::unexpected<Error> bad(std::string message) {
 	return std::unexpected(Error{ErrorCode::ConfigLoadFailed, std::move(message)});
@@ -26,7 +30,8 @@ namespace {
 
 /** 根表键白名单（未知键/非字符串键都拒）。 */
 [[nodiscard]] std::optional<Error> lintRootKeys(const LuaTable& root) {
-	constexpr std::string_view kAllowed[]{"enabled", "dataset", "frame_index", "loss"};
+	constexpr std::string_view kAllowed[]{"enabled", "dataset", "frame_index", "loss",
+		"optimizer", "learning_rate", "steps", "candidate_path"};
 	for (const auto& [key, value] : root.entries()) {
 		(void)value;
 		const auto name = key.asString();
@@ -104,6 +109,106 @@ namespace {
 	return *parsed;
 }
 
+/** 可选优化器策略键（缺键 = none；非字符串/非法策略名 = 拒）。 */
+[[nodiscard]] std::expected<TrainingOptimizerKind, Error> readOptimizer(const LuaTable& root) {
+	const LuaValue value = root["optimizer"];
+	if (!value.valid())
+		return TrainingOptimizerKind::none;
+	const auto parsed = value.asString();
+	if (!parsed)
+		return bad(fmt::format("training config: key 'optimizer' must be a string, got {}",
+			luaTypeName(value.get_type())));
+	if (*parsed == "none")
+		return TrainingOptimizerKind::none;
+	if (*parsed == "sgd")
+		return TrainingOptimizerKind::sgd;
+	if (*parsed == "adam")
+		return TrainingOptimizerKind::adam;
+	return bad(fmt::format(
+		"training config: key 'optimizer' = '{}' 不受支持（合法：none / sgd / adam）", *parsed));
+}
+
+/** 可选学习率键的解析产物（present = 键在场；缺键 = 0 且 present=false）。 */
+struct LearningRateReading {
+	float value = 0.0f;  ///< 收窄到 float 后的值
+	bool present = false;  ///< 键是否在场（optimizer 非 none 时必填判据）
+};
+
+/** 可选 number 键：必须有限、落 [0, 1e6] 且收窄到 float 后仍有限（否则拒）。 */
+[[nodiscard]] std::expected<LearningRateReading, Error> readLearningRate(const LuaTable& root) {
+	const LuaValue value = root["learning_rate"];
+	if (!value.valid())
+		return LearningRateReading{};
+	const auto parsed = value.asDouble();
+	if (!parsed)
+		return bad(fmt::format("training config: key 'learning_rate' must be a number, got {}",
+			luaTypeName(value.get_type())));
+	if (!std::isfinite(*parsed))
+		return bad("training config: key 'learning_rate' must be finite");
+	if (*parsed < 0.0 || *parsed > kMaxLearningRate)
+		return bad(fmt::format(
+			"training config: key 'learning_rate' must be in [0, 1e6], got {}",
+			fmt::format("{}", *parsed)));
+	const float narrowed = static_cast<float>(*parsed);
+	if (!std::isfinite(narrowed))
+		return bad("training config: key 'learning_rate' 收窄到 float 后非有限");
+	return LearningRateReading{narrowed, true};
+}
+
+/** 可选步数上限键（缺键 = 0 = 不限；非整数/负数 = 拒）。 */
+[[nodiscard]] std::expected<uint32_t, Error> readSteps(const LuaTable& root) {
+	const LuaValue value = root["steps"];
+	if (!value.valid())
+		return 0u;
+	const auto parsed = value.asInt();
+	if (!parsed)
+		return bad(fmt::format("training config: key 'steps' must be an integer, got {}",
+			luaTypeName(value.get_type())));
+	if (*parsed < 0)
+		return bad(fmt::format("training config: key 'steps' must be >= 0, got {}", *parsed));
+	return static_cast<uint32_t>(*parsed);
+}
+
+/** 可选候选参数路径键（存在但非字符串/空串/指向 runtime.lua = 拒；缺键 = 空串）。 */
+[[nodiscard]] std::expected<std::string, Error> readCandidatePath(const LuaTable& root) {
+	const LuaValue value = root["candidate_path"];
+	if (!value.valid())
+		return std::string{};
+	const auto parsed = value.asString();
+	if (!parsed)
+		return bad(fmt::format("training config: key 'candidate_path' must be a string, got {}",
+			luaTypeName(value.get_type())));
+	if (parsed->empty())
+		return bad("training config: key 'candidate_path' must be a non-empty string");
+	if (std::filesystem::path(*parsed).filename() == "runtime.lua")
+		return bad("training config: key 'candidate_path' must not point at runtime.lua"
+			"（候选参数另落文件，绝不自动改配置/交付默认）");
+	return *parsed;
+}
+
+/** optimizer 非 none 时的跨键约束（enabled/lr/candidate_path）。 */
+[[nodiscard]] std::optional<Error> checkOptimizerRequirements(const TrainingConfig& config,
+	const LearningRateReading& rate, std::string_view path) {
+	if (config.optimizer == TrainingOptimizerKind::none)
+		return std::nullopt;
+	if (!config.enabled)
+		return Error{ErrorCode::ConfigLoadFailed,
+			fmt::format("training config ({}): key 'optimizer' requires enabled=true", path)};
+	if (!rate.present)
+		return Error{ErrorCode::ConfigLoadFailed,
+			fmt::format("training config ({}): key 'learning_rate' is required when optimizer "
+				"!= 'none'", path)};
+	if (!(rate.value > 0.0f))
+		return Error{ErrorCode::ConfigLoadFailed,
+			fmt::format("training config ({}): key 'learning_rate' must be > 0 when optimizer "
+				"!= 'none'", path)};
+	if (config.candidatePath.empty())
+		return Error{ErrorCode::ConfigLoadFailed,
+			fmt::format("training config ({}): key 'candidate_path' is required and non-empty "
+				"when optimizer != 'none'", path)};
+	return std::nullopt;
+}
+
 }  // namespace
 
 /** 读取并严格解析 `training.lua`（契约见 runtime_config 主接口声明处）。 */
@@ -132,11 +237,29 @@ std::expected<TrainingConfig, Error> loadTrainingConfig(std::string_view path) {
 	auto loss = readLoss(root);
 	if (!loss)
 		return std::unexpected(std::move(loss.error()));
+	auto optimizer = readOptimizer(root);
+	if (!optimizer)
+		return std::unexpected(std::move(optimizer.error()));
+	auto rate = readLearningRate(root);
+	if (!rate)
+		return std::unexpected(std::move(rate.error()));
+	auto steps = readSteps(root);
+	if (!steps)
+		return std::unexpected(std::move(steps.error()));
+	auto candidate = readCandidatePath(root);
+	if (!candidate)
+		return std::unexpected(std::move(candidate.error()));
 	TrainingConfig config;
 	config.enabled = *enabled;
 	config.dataset = std::move(*dataset);
 	config.frameIndex = *frameIndex;
 	config.loss = std::move(*loss);
+	config.optimizer = *optimizer;
+	config.learningRate = rate->value;
+	config.optimizerSteps = *steps;
+	config.candidatePath = std::move(*candidate);
+	if (auto error = checkOptimizerRequirements(config, *rate, path))
+		return std::unexpected(std::move(*error));
 	return config;
 }
 

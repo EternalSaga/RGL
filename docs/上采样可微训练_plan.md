@@ -32,7 +32,7 @@
 > offline grad probe case 37 = 38/38；见下方 3B-2b-2d 落地块）。**3B-2b-3 已完成**（反向完备性
 > 校验：首期 6 参数声明表（前向消费/反向贡献/seed 链/readout 字段/结构性零）+ 纯函数校验
 > 正反锚 + 图事实对账（pass1–4 常数停边 / K=1 history detach / 可微输出消费路径 / dParams
-> 字段可达）；见下方 3B-2b-3 落地块）。**
+> 字段可达）；见下方 3B-2b-3 落地块）。**3B-2b-4 已完成**（K=1 host 优化器闭环：dev-only `training.lua` optimizer/learning_rate/steps/candidate_path 键 + 帧边界等待/invalidate 读回 `training_dparams` → 语义梯度（sharpness 链式）→ host SGD/Adam 一步 → 作用域 clamp（注册表单源）→ 写 `upscale_param_buffer`/运行期 tunables/候选参数文件 + 写者互斥（训练中热重载不静默覆盖）+ 单步 loss 下降/候选对拍/两跑确定性/热重载真 GPU 夹具；**3B 的 K=1 闭环收口**，下一阶段 4 = TBPTT + 正式时域 loss + 首次自动调参；见下方 3B-2b-4 落地块）。**
 > 目标一句话：让自家上采样（以及后续 frame generation）的参数**自动跑出来**——先造出可信的
 > 训练 GT 与动态序列，再把反向 pass 接进渲染图、参数/梯度缓冲与 TBPTT 接上，先打通「能训」
 > 的最小闭环，再做第一次自动调参。**第一步 = GT 基础设施，尽量复用现有捕获/参考/指标设施。**
@@ -1205,6 +1205,76 @@ C++ 前向 plan 的生产 owner 迁到 Lua，给前向图一个单一归属。�
     TBPTT 窗口、时域项/正式 loss、其余 4 个前向 pass 反向与阶段 4/5 项不变；结构性零
     （`reactiveness_scale` / `accumulation_added_per_frame`）不硬造非零，后续若换默认输入/TBPTT
     再接回。
+
+- **3B-2b-4 落地（2027-01-01，K=1 host 优化器闭环：dev-only 优化器配置 + 帧边界读回/步进/写候选文件 +
+  写者互斥热重载不覆盖 + 单步 loss 下降真 GPU 夹具；GPU 优化器 pass 未做；3B K=1 闭环收口）**：
+  - **配置键/解析（dev-only，默认关闭零影响）**：`TrainingConfig` 新增 `optimizer`（`none|sgd|adam`，
+    缺省 `none`）、`learning_rate`（有限且 ∈ `[0,1e6]`；optimizer 非 none 时必填且 `> 0`）、
+    `steps`（uint 缺省 `0` = 不限；正数 = 总步数上限，达上限后停止更新/不再改缓冲/不再写候选文件）、
+    `candidate_path`（optimizer 非 none 时必填非空，且文件名不得为 `runtime.lua`；绝不自动改配置/交付
+    默认）。optimizer 非 none 还要求 `enabled=true` 且存在训练 loss/反向段（缺 upscale.train 图特性 =
+    装配期拒绝）。严格 fail-fast 点名键（`runtime_config_training.cppm`；未知键白名单扩 4 键）；不新增
+    `fsr.tunables` 键、不扩 `/state`/RPC schema/readback 白名单。模板 `configs/training.lua` 给注释
+    示例与默认（`optimizer = "none"`, `steps = 0`）。
+  - **写者接管/同步（单源）**：`main:fsr_node` 装配期按 `TrainingConfig` 创建共享
+    `UpscaleOptimizerState`（形态同 `UpscaleFrameParityState`：同一 shared_ptr 交给自家上采样运行时与
+    训练运行时；训练运行时构造期挂 `training_dparams` 映射指针 + `VmaBuffer::invalidate` 回调；自家
+    上采样运行时装参数缓冲映射指针/字节数）。`upscaleOwnOptimizerOwnsParams` 判据**同时门控**
+    `syncTunablesFromLive` 与 `preFrame` 的 `FsrTunablesLive`→`tunables` 覆盖（训练中改 `runtime.lua`
+    `fsr.tunables` 不静默覆盖优化器参数；需显式重置/关优化器重启；`/state fsr.tunables` 仍申报活值，
+    不等价于优化器缓冲参数，候选文件才是优化器输出）；`optimizer=none` 时走原路径逐位不变。步骤顺序 =
+    构造期 `fsr.tunables`/默认值初始化 tunables → 交优化器接管；帧边界在 `buildFrameIfNeeded`（每帧一次，
+    本帧常量生产前）调用 `upscaleOwnOptimizerStep`：首帧只置 pending（无前序 GPU 梯度，不步进）→
+    后续帧 `waitIdle` → invalidate `training_dparams` 映射 → 读 36B 梯度 + 当前参数缓冲 36B →
+    `upscaleTrainableParamSemanticGrads`（sharpness 链式因子取缓冲真实消费位）→ 策略步进 → 写
+    `rt.tunables` → 随后的 `syncTunablesFromLive` 经既有 `syncTrainableParams`（唯一写入公式：memcmp 脏判
+    → waitIdle → memcpy → flush）写 GPU 参数缓冲并同步 `ctx.tunables` → `file_io::writeTextAtomic` 原子
+    写候选参数文件（6 个语义参数 snake_case + 策略/步数/学习率注释头）；`steps` 达上限后零等待/零写入/
+    零文件 IO。
+  - **策略/域/确定性（纯逻辑层 `kdx/base/upscale_optimizer.cppm`，零设备可单测）**：SGD `θ'=clamp(θ−lr·g)`；
+    Adam（可替换策略）host m/v + β1=0.9/β2=0.999/ε=1e-8 + step 计数，β^t 用递推（避免 libm pow 跨语言
+    末位歧义）；更新算式在 double 域分句写（避免 `-ffp-contract` FMA 影响跨语言逐位复算）、收窄 float 后
+    按 `UpscaleParamSpec::domainMin/domainMax`（注册表唯一来源，不手抄）clamp；非有限梯度按 0 计、clamp
+    后仍非有限保留旧值；结构性零梯度（静态 `temporal=false` 配置下 5 旋钮解析梯度恒 0）不动对应参数位。
+  - **代码结构（按职责拆，不压行数）**：新 `kdx/base/upscale_optimizer.cppm`（纯策略步进 + 候选文本单源，
+    import 闭包 7）；新 `kdx/frame/upscale_own_optimizer.cppm`（`upscale_own:optimizer` 分区：设备等待/
+    invalidate/落盘编排，import 闭包 60/60）；语义梯度读回 `upscaleOwnReadSemanticGrads` 定义在 `upscale_own:setup`
+    （复用其已 import 的 `upscale_trainable_params`，`upload`/`training_pass` 闭包不涨）；`upscale_types`
+    增共享状态；`training_pass:impl` 的 pass 计数抽 `countTrainingPasses` 保认知复杂度 ≤15；
+    `tests/test_upscale_optimizer.cppm`（6 用例 / 207 断言，SGD/Adam 硬编码位对拍/域 clamp/结构零/非有限/
+    steps/候选文本；M1–M8 变异红线）+ `tests/test_training_config.cppm` 扩合法基线/默认值与 M6–M12 变异
+    （optimizer 枚举/lr 必填>0/有限域/steps/candidate_path 空或 runtime.lua/optimizer 需 enabled）。
+  - **真 GPU 夹具/读数（`tools/training_optimizer_check.py`，stdlib-only）**：`--selftest` rc=0（阳性 5 +
+    反锚 7：梯度符号翻/漏 sharpness 链式/域不 clamp/坏候选文件/写者接管失效/两跑不确定/loss 不降）；
+    真跑 rc=0：320×180 `aa=fsr` + training + `temporal=false`/`jitter=false` + `sim.mode=deterministic` +
+    `rtgi.realtime=false`/`denoise_shape=false`/`denoise_split_tail=false`（后者只为让帧内容逐帧逐位相同：
+    实测默认 RTGI 收敛下 frame1 loss 0.2455 vs frame7 0.2312；关后 6 帧 loss/读回 sha 全同）。base
+    （optimizer=none）loss `0.21052062511444092`、`rcasConfigGrad[0]=0.0006374885560944676`（语义
+    sharpness 梯度 `0.000291527715`；5 旋钮梯度全 0 → 结构零不动）；**SGD** lr=500 steps=1：loss
+    `0.21049359440803528`（降 `2.703070640563965e-05`），候选 `sharpness=0.054236143827438354` 与「base
+    读回语义梯度 + 默认参数」按 SGD 公式 f32 位模式逐项一致（5 旋钮不变），候选 sha `bf0bce39d7e6db4f…`，
+    运行中热改 `runtime.lua fsr.tunables.sharpness=0.9` 后 loss/候选字节/mtime/`upscale_out` 全逐位不变、
+    `/state sharpness=0.899999976`（live 已改但优化器接管）；`sgd_dup` 两跑候选逐字节一致 + 3 枚回读附件
+    SHA256 逐位一致；**Adam** lr=0.1 steps=1：loss `0.21050114929676056`（降 `1.9475817680358887e-05`），
+    候选 `sharpness=0.1000034287571907` 位对拍一致、sha `d90bff7c1c6a1856…`（与 SGD 不同 = 策略可替换）、
+    `runtime.lua` 前/后 SHA256 相同（引擎不改配置）；**门关热重载对照**：optimizer=none 热改 0.9 后 loss
+    `0.21202896535396576` == 启动即 0.9 参考 `0.21202896535396576` 且异于 base。读数/日志落
+    `build/training_fixture_optimizer/`（不入 git）。
+  - **验证**（逐条取退出码）：`just reflect` rc=0（无生成物 diff）；`just lua-graph-api-check` rc=0；
+    `just gates` 六步 rc=0（build / test 2668 例 / 447435 断言两轮一致 / tools-check / checks --strict /
+    rtgi-gate-on / velocity-check）；`just fsr-own-oracle-gpu` rc=0（15 组 A1/A0 全 PASS + 两跑确定性 +
+    反向锚 17/17）；`just upscale-grad-check` rc=0（38/38 + chain 6/6 + 反锚①-④ + bug 探针）；`just smoke
+    --aa fsr` rc=0（errors=0 warnings=3，纯黑 0.075%）；三张 1280×720 截图锚逐位不变：`aa_fsr_spatial`
+    `5e6e3c4b30d3c0bcb3764b328184b3ad`、`aa_fsr_spatial_075` `ac3dd5f9a9abfdd581dccded2b634c7f`、
+    `aa_fsr_ssr` `0ee7deb4d807e1a531cad48977fc36d0`；既有五夹具 `--selftest` 全 rc=0；真跑
+    `training_loss_check.py` rc=0（loss `0.231164783` 不变）、`training_rcas_grad_check.py` rc=0（解析
+    `0.000105275767` vs rawFD `0.000104233623` rel 1.0% 不变）、`training_accum_grad_check.py` rc=0（base
+    `0.237740755`、velocity 解析 `0.000381375547` vs rawFD `0.000391503175` rel 2.59% 不变）；
+    `just checks --strict` rc=0（style/doc 0 警告；新单元 import 闭包 ≤60）。
+  - **残余/下一刀**：阶段 4 TBPTT（K=4/8、窗口边界 detach、history 梯度缓冲/checkpointing）、正式 loss
+    的时域项（红线）、训练循环/数据加载与留出集、首次自动调参闭环；GPU 优化器 pass 仍推迟；候选参数
+    暂不提供自动回灌/加载器（按用户验收后手工/脚本回灌 `fsr.tunables`）；`/state` 不申报优化器缓冲参数
+    （优化器输出 = 候选文件 + 画面 loss 读数）。
 
 ### 阶段 4：TBPTT + 序列训练循环 + 首次自动调参闭环
 

@@ -11,8 +11,10 @@ module;
  * ## 被测
  *
  * `loadTrainingConfig(path)`（声明在 runtime_config 主接口、实现在 `runtime_config:training`
- * 分区）：角色校验（`--!role config engine`）、根键白名单（enabled/dataset/frame_index/loss）、
- * 类型错与值域错 fail-fast 点名、`enabled=true` 时 `dataset` 必填非空。
+ * 分区）：角色校验（`--!role config engine`）、根键白名单（enabled/dataset/frame_index/loss +
+ * 阶段 3B-2b-4 dev-only 优化器键 optimizer/learning_rate/steps/candidate_path）、类型错与值域错
+ * fail-fast 点名、`enabled=true` 时 `dataset` 必填非空、optimizer 非 none 的跨键约束
+ * （enabled/lr>0/candidate_path 非空且不得指向 runtime.lua）。
  *
  * ## 期望值出处（独立于被测实现）
  *
@@ -23,7 +25,14 @@ module;
  *  M2 把 enabled 类型检查删掉 → 「enabled 非 bool」红；
  *  M3 把 dataset 空串检查删掉 → 「enabled=true 缺 dataset」红；
  *  M4 frame_index 负值不拒 → 「frame_index 负数」红；
- *  M5 loss 白名单删掉（接受任意串）→ 「不支持的 loss」红。
+ *  M5 loss 白名单删掉（接受任意串）→ 「不支持的 loss」红；
+ *  M6 删 optimizer 策略白名单（接受任意串）→ 「optimizer 非法策略」红；
+ *  M7 删 optimizer 非 none 的 learning_rate 必填/>0 检查 → 「lr 缺失/0」红；
+ *  M8 删 learning_rate 有限/域检查 → 「lr 负数/NaN/超上界」红；
+ *  M9 删 steps 负值/整数检查 → 「steps 负数/浮点」红；
+ *  M10 删 candidate_path 空串检查 → 「candidate_path 空」红；
+ *  M11 删 candidate_path 不得指向 runtime.lua 检查 → 「candidate_path=runtime.lua」红；
+ *  M12 删 optimizer 需要 enabled=true 检查 → 「optimizer 而 enabled=false」红。
  */
 export module test_training_config;
 
@@ -85,6 +94,10 @@ return {
 	CHECK(parsed->dataset == "build/gt_dataset/seq_a");
 	CHECK(parsed->frameIndex == 3u);
 	CHECK(parsed->loss == "l2");
+	CHECK(parsed->optimizer == TrainingOptimizerKind::none);
+	CHECK(parsed->learningRate == 0.0f);
+	CHECK(parsed->optimizerSteps == 0u);
+	CHECK(parsed->candidatePath.empty());
 
 	auto defaults = parse("defaults", R"(--!role config engine
 return {}
@@ -94,6 +107,39 @@ return {}
 	CHECK(defaults->dataset.empty());
 	CHECK(defaults->frameIndex == 0u);
 	CHECK(defaults->loss == "l2");
+	CHECK(defaults->optimizer == TrainingOptimizerKind::none);
+	CHECK(defaults->learningRate == 0.0f);
+	CHECK(defaults->optimizerSteps == 0u);
+	CHECK(defaults->candidatePath.empty());
+
+	// 阶段 3B-2b-4：optimizer 合法基线（sgd/adam + lr + steps + candidate_path）。
+	auto sgd = parse("opt_sgd", R"(--!role config engine
+return {
+    enabled = true,
+    dataset = "build/gt_dataset/seq_a",
+    optimizer = "sgd",
+    learning_rate = 500,
+    steps = 1,
+    candidate_path = "build/candidate.lua",
+}
+)");
+	REQUIRE(sgd.has_value());
+	CHECK(sgd->optimizer == TrainingOptimizerKind::sgd);
+	CHECK(sgd->learningRate == 500.0f);
+	CHECK(sgd->optimizerSteps == 1u);
+	CHECK(sgd->candidatePath == "build/candidate.lua");
+	auto adam = parse("opt_adam", R"(--!role config engine
+return {
+    enabled = true,
+    dataset = "build/gt_dataset/seq_a",
+    optimizer = "adam",
+    learning_rate = 0.1,
+    candidate_path = "build/candidate.lua",
+}
+)");
+	REQUIRE(adam.has_value());
+	CHECK(adam->optimizer == TrainingOptimizerKind::adam);
+	CHECK(adam->optimizerSteps == 0u);
 }
 
 TEST_CASE("training_config：未知键拒绝 + 类型错逐项点名") {
@@ -129,6 +175,94 @@ return { loss = "mae" }
 )"), {"loss", "mae", "l2"});
 	// 角色声明错（文件缺 --!role 头）：loadLuaConfigFile 角色校验拒绝。
 	expectError(parse("no_role", R"(return { enabled = false })"), {});
+}
+
+TEST_CASE("training_config：阶段 3B-2b-4 optimizer/lr/steps/candidate_path 非法逐项点名") {
+	const std::string base = R"(--!role config engine
+return {
+    enabled = true,
+    dataset = "x",
+    optimizer = "sgd",
+    learning_rate = 500,
+    steps = 1,
+    candidate_path = "build/candidate.lua",
+}
+)";
+	// M6 optimizer 类型/非法策略名。
+	expectError(parse("opt_type", R"(--!role config engine
+return { enabled = true, dataset = "x", optimizer = 1 }
+)"), {"optimizer", "string"});
+	expectError(parse("opt_bad", R"(--!role config engine
+return { enabled = true, dataset = "x", optimizer = "rmsprop",
+         learning_rate = 1, candidate_path = "c.lua" }
+)"), {"optimizer", "rmsprop", "不受支持"});
+	// M12 optimizer 非 none 要求 enabled=true。
+	expectError(parse("opt_disabled", R"(--!role config engine
+return { enabled = false, optimizer = "sgd", learning_rate = 1,
+         candidate_path = "c.lua" }
+)"), {"optimizer", "enabled=true"});
+	// M7 optimizer 非 none 缺 learning_rate / 0 / 负 / 超上界。
+	expectError(parse("lr_missing", R"(--!role config engine
+return { enabled = true, dataset = "x", optimizer = "sgd", candidate_path = "c.lua" }
+)"), {"learning_rate", "required"});
+	expectError(parse("lr_zero", R"(--!role config engine
+return { enabled = true, dataset = "x", optimizer = "sgd", learning_rate = 0,
+         candidate_path = "c.lua" }
+)"), {"learning_rate", "> 0"});
+	// M8 类型/负值/NaN/超上界。
+	expectError(parse("lr_type", R"(--!role config engine
+return { enabled = true, dataset = "x", optimizer = "sgd", learning_rate = "fast",
+         candidate_path = "c.lua" }
+)"), {"learning_rate", "number"});
+	expectError(parse("lr_neg", R"(--!role config engine
+return { enabled = true, dataset = "x", optimizer = "sgd", learning_rate = -1,
+         candidate_path = "c.lua" }
+)"), {"learning_rate", "[0, 1e6]"});
+	expectError(parse("lr_big", R"(--!role config engine
+return { enabled = true, dataset = "x", optimizer = "sgd", learning_rate = 2e6,
+         candidate_path = "c.lua" }
+)"), {"learning_rate", "[0, 1e6]"});
+	expectError(parse("lr_nan", R"(--!role config engine
+return { enabled = true, dataset = "x", optimizer = "sgd", learning_rate = 0/0,
+         candidate_path = "c.lua" }
+)"), {"learning_rate", "finite"});
+	expectError(parse("lr_inf", R"(--!role config engine
+return { enabled = true, dataset = "x", optimizer = "sgd", learning_rate = 1/0,
+         candidate_path = "c.lua" }
+)"), {"learning_rate", "finite"});
+	// M9 steps 类型/负值。
+	expectError(parse("steps_type", R"(--!role config engine
+return { enabled = true, dataset = "x", optimizer = "sgd", learning_rate = 1,
+         steps = 1.5, candidate_path = "c.lua" }
+)"), {"steps", "integer"});
+	expectError(parse("steps_neg", R"(--!role config engine
+return { enabled = true, dataset = "x", optimizer = "sgd", learning_rate = 1,
+         steps = -1, candidate_path = "c.lua" }
+)"), {"steps", ">= 0"});
+	// M10/M11 candidate_path 缺失/空/类型错/指向 runtime.lua。
+	expectError(parse("cand_missing", R"(--!role config engine
+return { enabled = true, dataset = "x", optimizer = "sgd", learning_rate = 1 }
+)"), {"candidate_path", "required"});
+	expectError(parse("cand_empty", R"(--!role config engine
+return { enabled = true, dataset = "x", optimizer = "sgd", learning_rate = 1,
+         candidate_path = "" }
+)"), {"candidate_path", "non-empty"});
+	expectError(parse("cand_type", R"(--!role config engine
+return { enabled = true, dataset = "x", optimizer = "sgd", learning_rate = 1,
+         candidate_path = 42 }
+)"), {"candidate_path", "string"});
+	expectError(parse("cand_runtime", R"(--!role config engine
+return { enabled = true, dataset = "x", optimizer = "sgd", learning_rate = 1,
+         candidate_path = "configs/runtime.lua" }
+)"), {"candidate_path", "runtime.lua"});
+	// optimizer=none 时 lr=0/缺 candidate_path 合法（默认零改动）。
+	auto off = parse("opt_off_with_lr", R"(--!role config engine
+return { enabled = true, dataset = "x", optimizer = "none", learning_rate = 0 }
+)");
+	REQUIRE(off.has_value());
+	CHECK(off->optimizer == TrainingOptimizerKind::none);
+	// 基线本身必须是合法的（防反例被无关错误顶成红）。
+	REQUIRE(parse("opt_base_ok", base).has_value());
 }
 
 }  // namespace Knodax

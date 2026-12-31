@@ -37,7 +37,7 @@ import vk_resources;          // Resources（descriptor heap / sampler heap / al
 import render_target_cache;   // RenderTargetCache + defaultAttachmentSpec（13 枚训练图附件规格单源）
 import render_graph;          // trainingImageAttachmentDescs / resolveRgFormat / kTraining*Name / kUpscale*Name
 import shader;                // makeMappedCompute / HeapSlot / HeapSamplerSlot
-import upscale_types;         // UpscaleFrameParityState（相位 + 常量快照共享）
+import upscale_types;         // UpscaleFrameParityState / UpscaleOptimizerState（共享状态）
 import vkerror;               // Error / ErrorCode
 
 namespace Knodax {
@@ -127,11 +127,13 @@ export struct TrainingRuntime {
 	 * @param gtWidth/gtHeight GT 尺寸（与输出分辨率双检）
 	 * @param parity 与 upscale 运行时共享的帧相位/常量快照（必须非空）
 	 * @param colorName 图事实解析出的链头色输入附件名（pass7 adjoint replay 用；不硬编码）
+	 * @param optimizer 阶段 3B-2b-4：host 优化器共享上下文（非空时构造期挂 dparams 映射源；
+	 *                  nullptr = 优化器关）
 	 */
 	TrainingRuntime(DeviceContext& dev, Resources& res, RenderTargetCache& rtCache,
 		vk::Extent2D render, vk::Extent2D upscale, std::vector<float> gtPixels,
 		uint32_t gtWidth, uint32_t gtHeight, std::shared_ptr<UpscaleFrameParityState> parity,
-		std::string colorName);
+		std::string colorName, std::shared_ptr<UpscaleOptimizerState> optimizer);
 };
 
 namespace {
@@ -341,6 +343,33 @@ void allocateTrainingBuffers(TrainingRuntime& rt, DeviceContext& dev, Resources&
 		refuseTraining("GT 缓冲 flush 失败");
 }
 
+/**
+ * 梯度映射失效转发（`VmaBuffer::invalidate`；上下文 = 训练运行时的 dparams VmaBuffer*）。
+ * @param context VmaBuffer 指针
+ * @return true = 失效成功（一致内存由 VMA 短路）
+ */
+bool invalidateDparamsTrampoline(void* context) {
+	return static_cast<VmaBuffer*>(context)->invalidate();
+}
+
+/**
+ * 阶段 3B-2b-4：训练运行时把 `training_dparams` 映射源挂到 host 优化器共享上下文。
+ * @param rt        训练运行时（dparams 缓冲已分配）
+ * @param optimizer 优化器共享上下文（nullptr = 优化器关，直接返回）
+ */
+void attachOptimizerGradientSource(TrainingRuntime& rt,
+	const std::shared_ptr<UpscaleOptimizerState>& optimizer) {
+	if (!optimizer)
+		return;
+	const auto bytesOpt = bufferAttachmentBytes(kTrainingDparamsBufferName);
+	if (!bytesOpt || *bytesOpt == 0)
+		refuseTraining("优化器挂接 training_dparams 时字节数未登记");
+	optimizer->dparamsMapped = rt.dparamsBuffer.getMappedData();
+	optimizer->dparamsBytes = *bytesOpt;
+	optimizer->invalidateDparams = &invalidateDparamsTrampoline;
+	optimizer->invalidateContext = &rt.dparamsBuffer;
+}
+
 /** 给 upscale_param_buffer 领只读描述符槽（按名取句柄 + 查 BDA，不改其 owner）。 */
 void bindTrainingParamRead(TrainingRuntime& rt, DeviceContext& dev, Resources& res) {
 	const auto paramHandle = bufferHandle(kUpscaleParamBufferName);
@@ -483,7 +512,8 @@ void buildTrainingShaders(TrainingRuntime& rt, DeviceContext& dev, Resources& re
 TrainingRuntime::TrainingRuntime(DeviceContext& dev, Resources& res,
 	RenderTargetCache& rtCache, vk::Extent2D render, vk::Extent2D upscale,
 	std::vector<float> gtPixels, uint32_t gtWidth, uint32_t gtHeight,
-	std::shared_ptr<UpscaleFrameParityState> parity, std::string colorName)
+	std::shared_ptr<UpscaleFrameParityState> parity, std::string colorName,
+	std::shared_ptr<UpscaleOptimizerState> optimizer)
 	: device(&dev), resources(&res), renderExtent(render), upscaleExtent(upscale),
 	  inputColorName(std::move(colorName)), frameParity(std::move(parity)) {
 	if (!frameParity)
@@ -495,6 +525,7 @@ TrainingRuntime::TrainingRuntime(DeviceContext& dev, Resources& res,
 	resolveTrainingSlots(*this, rtCache);
 	allocateTrainingDescriptorSlots(*this, res);
 	allocateTrainingBuffers(*this, dev, res, gtPixels);
+	attachOptimizerGradientSource(*this, optimizer);
 	bindTrainingParamRead(*this, dev, res);
 	setupTrainingLinearClampSampler(*this);
 	buildTrainingShaders(*this, dev, res);

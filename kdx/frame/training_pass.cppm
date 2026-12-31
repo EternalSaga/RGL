@@ -42,6 +42,8 @@ namespace Knodax {
  * @param renderExtent   首建渲染网格
  * @param upscaleExtent  首建上屏/输出分辨率（GT 必须与它同尺寸）
  * @param config         训练子系统配置（null 或 !enabled 而图里有训练 pass = 硬失败）
+ * @param optimizer      阶段 3B-2b-4：host 优化器共享上下文（非空时构造期挂 gradient 源；
+ *                       `config->optimizer != none` 而实际缺训练 pass = 硬失败）
  * @param frameParity    阶段 3B-2b-1/3B-2b-2b：前向 ping-pong 相位 + 常量快照共享
  * @param gtPixels       宿主已按训练配置加载的 GT 像素（`rgba32_sfloat` 行紧凑；由装配层
  *                       用 `training_dataset` 唯一入口加载，训练图/配置未激活时为空）
@@ -51,6 +53,7 @@ namespace Knodax {
 export void registerTrainingBodies(ComputeRegistry& registry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, const CompiledRenderGraph& graph,
 	vk::Extent2D renderExtent, vk::Extent2D upscaleExtent, const TrainingConfig* config,
+	std::shared_ptr<UpscaleOptimizerState> optimizer,
 	std::shared_ptr<UpscaleFrameParityState> frameParity, std::vector<float> gtPixels,
 	uint32_t gtWidth, uint32_t gtHeight);
 

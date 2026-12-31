@@ -369,6 +369,64 @@ export struct UpscaleFrameParityState {
 	UpscaleConstants constants{};  ///< 本帧前向常量快照（训练 pass7 adjoint 复算用）
 };
 
+/** host 优化器覆盖的语义参数数量（首期 6：5 旋钮 + sharpness）。 */
+export inline constexpr uint32_t kUpscaleOptimizerParamCount = 6u;
+
+/** 语义参数/梯度的固定顺序（与 `upscale_param_registry` 首期 6 项顺序一致）。 */
+export enum class UpscaleOptimizerParamIndex : uint32_t {
+	velocityFactor = 0,
+	reactivenessScale = 1,
+	shadingChangeScale = 2,
+	accumulationAddedPerFrame = 3,
+	minDisocclusionAccumulation = 4,
+	sharpness = 5,
+};
+
+/** 6 个语义参数的注册表键名（配置 snake_case；与 `UpscaleTunables` 字段顺序一致）。 */
+export inline constexpr std::array<std::string_view, kUpscaleOptimizerParamCount>
+	kUpscaleOptimizerParamNames{"velocity_factor", "reactiveness_scale",
+		"shading_change_scale", "accumulation_added_per_frame",
+		"min_disocclusion_accumulation", "sharpness"};
+
+/** 6 个语义标量的固定序数组（下标 = `UpscaleOptimizerParamIndex`）。 */
+export using UpscaleOptimizerParamValues = std::array<float, kUpscaleOptimizerParamCount>;
+
+/**
+ * 阶段 3B-2b-4：host 优化器对 `training_dparams` 读回的缓存失效回调签名（训练运行时
+ * 构造期挂上，`VmaBuffer::invalidate` 的薄转发；kdxbase 不 import Vulkan/VMA）。
+ * @param context 调用方私有上下文（训练运行时传 `VmaBuffer*`）
+ * @return true = 失效成功（一致内存由 VMA 短路）
+ */
+export using UpscaleOptimizerInvalidateFn = bool (*)(void*);
+
+/**
+ * 阶段 3B-2b-4：K=1 host 优化器共享上下文（dev-only；`main:fsr_node` 装配期创建，同一
+ * shared_ptr 交给自家上采样运行时（帧边界读梯度→步进→写参数缓冲/候选文件）与训练运行时
+ * （构造期挂 `training_dparams` 映射指针 + invalidate 回调））。
+ *
+ * 形态同 `UpscaleFrameParityState`（跨 forward/reverse 住的共享状态）；`none`/nullptr =
+ * 优化器关（交付路径零等待/零分配/零文件 IO）。纯数学步进住 `upscale_optimizer`（kdxbase，
+ * 零设备可单测），本结构只持值与绑定点，不写 GPU 调用。
+ */
+export struct UpscaleOptimizerState {
+	TrainingOptimizerKind kind = TrainingOptimizerKind::none;  ///< 策略（none/sgd/adam）
+	float learningRate = 0.0f;  ///< 学习率（配置解析期已验有限且合法域）
+	uint32_t maxSteps = 0u;     ///< 总步数上限（0 = 不限）
+	uint32_t stepCount = 0u;    ///< 已执行步数（Adam 的 t = stepCount，1 起）
+	std::array<double, 6> adamM{};  ///< Adam 一阶矩（6 参数固定序：velocity..sharpness）
+	std::array<double, 6> adamV{};  ///< Adam 二阶矩（同上）
+	double adamBeta1Pow = 1.0;   ///< β1^t 递推（避免 libm pow 跨语言末位歧义）
+	double adamBeta2Pow = 1.0;   ///< β2^t 递推（同上）
+	bool havePendingGradient = false;  ///< false = 尚无前序完成帧（首帧不前进一步）
+	void* dparamsMapped = nullptr;  ///< `training_dparams` 映射指针（训练运行时挂上）
+	uint64_t dparamsBytes = 0u;     ///< 梯度缓冲字节数（训练运行时挂上）
+	UpscaleOptimizerInvalidateFn invalidateDparams = nullptr;  ///< host 读前失效回调
+	void* invalidateContext = nullptr;  ///< 回调上下文（`VmaBuffer*`）
+	void* paramsMapped = nullptr;  ///< 当前 GPU 参数缓冲映射指针（自家上采样运行时装填）
+	uint64_t paramsBytes = 0u;     ///< 参数缓冲字节数（自家上采样运行时装填）
+	std::string candidatePath;  ///< 候选参数文本文件输出路径
+};
+
 /** 单个 pass 的 dispatch 组数。 */
 export struct UpscalePassDispatch {
 	uint32_t x = 0u;  ///< 组数 x

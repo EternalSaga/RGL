@@ -83,6 +83,10 @@ struct UpscaleOwnRuntime {
 	std::shared_ptr<FsrTunablesLive> fsrTunablesLive;
 	/// 阶段 3B-2b-1：本帧 ping-pong 相位共享（与训练反向段同一份；nullptr = 门关/测试缺省）
 	std::shared_ptr<UpscaleFrameParityState> frameParity;
+	/// 阶段 3B-2b-4：dev-only host 优化器共享上下文（nullptr = 优化器关 = 写者仍是
+	/// `fsr.tunables` 活值同步，交付路径逐位不变；非空 = 优化器接管参数写者，训练中
+	/// `fsr.tunables` 热重载不静默覆盖）
+	std::shared_ptr<UpscaleOptimizerState> optimizer;
 	UpscaleContext ctx{};        ///< 常量/相位状态机（upscale_params）
 	UpscaleFrame frame{};        ///< 当前帧常量/相位/组数快照
 	bool frameValid = false;     ///< frame 是否已有本帧快照
@@ -119,12 +123,14 @@ struct UpscaleOwnRuntime {
 	 * @param fsrTunablesLive 阶段 5：fsr 块六枚运行期旋钮活值载体（构造初值 + 每帧同步源；
 	 *                        nullptr = 回落 `FsrTuning{}` 默认）
 	 * @param frameParity     阶段 3B-2b-1：本帧相位共享（训练反向段读同一份）
+	 * @param optimizer       阶段 3B-2b-4：host 优化器共享上下文（nullptr = 优化器关）
 	 */
 	UpscaleOwnRuntime(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		vk::Extent2D renderExtent, vk::Extent2D upscaleExtent, std::string colorName,
 		std::string velocityName, bool colorBaseSpace, bool temporal,
 		std::shared_ptr<FsrTunablesLive> fsrTunablesLive = nullptr,
-		std::shared_ptr<UpscaleFrameParityState> frameParity = nullptr);
+		std::shared_ptr<UpscaleFrameParityState> frameParity = nullptr,
+		std::shared_ptr<UpscaleOptimizerState> optimizer = nullptr);
 
 	/**
 	 * 注入本帧标量（8 条 pass 各自调一次；同帧值相同，拷贝幂等）。
@@ -160,6 +166,44 @@ struct UpscaleOwnRuntime {
 	 */
 	void recordPass(UpscalePass pass, vk::raii::CommandBuffer& cmd, vk::Extent2D renderExtent);
 };
+
+/**
+ * 阶段 3B-2b-4：优化器是否接管参数写者（`rt.optimizer` 存在且策略非 none）。
+ * 判据单源：`syncTunablesFromLive` / `preFrame` 的 live apply 门与 `buildFrameIfNeeded`
+ * 的步进门都吃这一条。
+ * @param rt 自家上采样运行时
+ * @return true = 优化器接管（跳过 `FsrTunablesLive` → `tunables` 覆盖，步进由优化器写）
+ */
+export inline bool upscaleOwnOptimizerOwnsParams(const UpscaleOwnRuntime& rt) {
+	return rt.optimizer != nullptr && rt.optimizer->kind != TrainingOptimizerKind::none;
+}
+
+/**
+ * 阶段 3B-2b-4：读上一帧 `training_dparams` 并换算成语义梯度（定义在 `:setup` 分区）。
+ *
+ * 调用方先 `waitIdle`；本函数 invalidate 梯度映射 → 36B 读回 + 当前参数缓冲 36B →
+ * `upscaleTrainableParamSemanticGrads`（sharpness 链式因子取缓冲真实消费位）→ 6 语义
+ * 梯度固定序数组。`upscaleTrainableParamSemanticGrads` 住 `upscale_trainable_params`
+ * 已由 `:setup` import（不在 `:optimizer` 重新拉依赖，守 import 闭包预算）。
+ * @param rt  自家上采样运行时（`optimizer` 已挂梯度源 + 参数缓冲映射）
+ * @param out 出参：6 个语义梯度
+ * @return true = 失效/读回/语义换算成功；false = 梯度源未挂接或失效失败
+ */
+export bool upscaleOwnReadSemanticGrads(UpscaleOwnRuntime& rt,
+	UpscaleOptimizerParamValues& out);
+
+/**
+ * 阶段 3B-2b-4：帧边界 host 优化器一步（定义在 `:optimizer` 分区）。
+ *
+ * 由 `buildFrameIfNeeded` 在 `syncTunablesFromLive` 之前调用（每帧一次；首帧无前序 GPU
+ * 梯度 ⟹ 只置 pending 标记不步进）：等 GPU idle → invalidate `training_dparams` 映射 →
+ * 读 36B 梯度 + 当前参数缓冲 → `upscaleTrainableParamSemanticGrads` → 策略步进 + 域 clamp
+ * → 更新 `rt.tunables` → 原子写候选参数文件；参数缓冲写入由随后的 `syncTrainableParams`
+ * 单源完成（`steps` 达上限后整段早退：零等待/零写入/零文件 IO）。
+ * @param rt 自家上采样运行时（`optimizer` 非空且已挂梯度源）
+ * @throw std::runtime_error 优化器启用但梯度源未挂接/失效失败/候选文件写失败
+ */
+export void upscaleOwnOptimizerStep(UpscaleOwnRuntime& rt);
 
 /**
  * 绑定 id → 23 附件槽表下标（越界/未登记 = -1）。

@@ -223,17 +223,20 @@ void pushAndDispatch(vk::raii::CommandBuffer& cmd, const Push& push,
 }
 
 /**
- * 阶段 5：把活值载体（热重组可写）的五枚 FSR 旋钮同步进本 runtime 的 `tunables` / `ctx.tunables`。
+ * 阶段 5/3B-2b-4：把活值载体（热重组可写）的五枚 FSR 旋钮同步进本 runtime 的
+ * `tunables` / `ctx.tunables`；优化器接管参数写者时**跳过** live 覆盖（训练中改
+ * `runtime.lua` 不静默覆盖优化器参数——需显式重置/改配置重启，写者互斥口径）。
  *
  * 每帧 build 前调一次 + extent 重建前调一次：`upscaleBuildFrame` 从 `ctx.tunables` 拷进
  * `UpscaleConstants` 再进各 pass push；热重组在两帧之间赋值 ⟹ 下一帧即生效。默认缺键时
  * 载体里就是 `FsrTuning{}`（与 `UpscaleTunables{}` 逐位相等）⟹ 不改默认不产生任何变化。
  */
 void syncTunablesFromLive(UpscaleOwnRuntime& rt) {
-	if (rt.fsrTunablesLive)
+	if (!upscaleOwnOptimizerOwnsParams(rt) && rt.fsrTunablesLive)
 		applyFsrTuningToUpscaleTunables(rt.tunables, rt.fsrTunablesLive->value);
 	rt.ctx.tunables = rt.tunables;
 	// 阶段 3B-1：同值写入 GPU 参数缓冲（值未变 = 零操作；写者语义 = 交付/配置热重载）。
+	// 阶段 3B-2b-4：优化器步进后也经这一行写缓冲（不造第二份写入公式）。
 	rt.syncTrainableParams(rt.tunables);
 }
 
@@ -248,6 +251,9 @@ void buildFrameIfNeeded(UpscaleOwnRuntime& rt) {
 	if (!rt.pending.valid)
 		throw std::runtime_error(
 			"upscale_own: record 前没有 setFrameContext（执行器契约被绕过）");
+	// 阶段 3B-2b-4：优化器启用时在本帧常量生产前读上帧梯度并步进（写者接管；门关不调用）。
+	if (upscaleOwnOptimizerOwnsParams(rt))
+		upscaleOwnOptimizerStep(rt);
 	syncTunablesFromLive(rt);  // 阶段 5：热重载/配置旋钮每帧现取（下一帧生效）
 	// 阶段 1B：固定 frameTimeDelta（dev-only 采集档，0 = 关）时不读墙钟；否则沿用原墙钟算法。
 	float frameMs = 16.667f;
@@ -382,7 +388,8 @@ void UpscaleOwnRuntime::setFrameContext(const FrameDrawList& list) {
 /** 帧首 extent 变化重建（`preFrame` 契约见 :core；等价 vendor 重建 context）。 */
 void UpscaleOwnRuntime::preFrame(vk::Extent2D render, vk::Extent2D upscale) {
 	// 阶段 3B-1：热重载/配置活值在帧边界同步进参数组与 GPU 参数缓冲（extent 未变也要做）。
-	if (fsrTunablesLive)
+	// 阶段 3B-2b-4：优化器接管参数写者时跳过 live 覆盖（训练中热重载不静默覆盖）。
+	if (!upscaleOwnOptimizerOwnsParams(*this) && fsrTunablesLive)
 		applyFsrTuningToUpscaleTunables(tunables, fsrTunablesLive->value);
 	syncTrainableParams(tunables);
 	if (render == renderExtent && upscale == upscaleExtent)
@@ -417,7 +424,8 @@ void registerUpscaleOwnBodies(ComputeRegistry& registry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, const CompiledRenderGraph& graph,
 	vk::Extent2D renderExtent, vk::Extent2D upscaleExtent, bool temporal,
 	std::shared_ptr<FsrTunablesLive> fsrTunablesLive,
-	std::shared_ptr<UpscaleFrameParityState> frameParity) {
+	std::shared_ptr<UpscaleFrameParityState> frameParity,
+	std::shared_ptr<UpscaleOptimizerState> optimizer) {
 	if (!graphHasPassState(graph.passes, RgPassKind::compute, kUpscalePrepareInputsState))
 		return;
 	const RgFsrInputs inputs = graphFsrInputs(graph.attachments);
@@ -430,7 +438,7 @@ void registerUpscaleOwnBodies(ComputeRegistry& registry, DeviceContext& device,
 		= graph.attachments[static_cast<size_t>(*inputs.velocity)].name;
 	auto runtime = std::make_shared<UpscaleOwnRuntime>(device, resources, rtCache, renderExtent,
 		upscaleExtent, colorName, velocityName, inputs.color->baseSpace, temporal,
-		std::move(fsrTunablesLive), std::move(frameParity));
+		std::move(fsrTunablesLive), std::move(frameParity), std::move(optimizer));
 	const auto specs = upscalePassSpecs();
 	for (size_t p = 0; p < kUpscalePassCount; ++p) {
 		const UpscalePassSpec& ps = specs[p];

@@ -276,6 +276,18 @@ pass7 对采样后低分辨率输入（mask/luma）作 STE（rgba8/r16 存储量
 - 编译期常量**不逐个暴露成手配键**（2026-12-31 用户裁决）：后续走参数注册表/参数缓冲 + 训练
   自动调出，归 `docs/上采样可微训练_plan.md`。
 
+- **阶段 3B-2b-4 dev-only host 优化器（`training.lua`，不新增 `fsr.tunables` 键）**：`optimizer =
+  "none" | "sgd" | "adam"`（缺省 `none` = 交付零影响）、`learning_rate`（有限 ∈ `[0,1e6]`；非 none 必填
+  且 `> 0`）、`steps`（uint 缺省 `0` = 不限；达上限后停止更新/改缓冲/写候选文件）、`candidate_path`
+  （非 none 必填非空且文件名不得为 `runtime.lua`）；非 none 要求 `enabled=true` 且训练 loss/反向段在
+  图里，严格 fail-fast 点名键。写者互斥：优化器启用时参数写者 = host 优化器（帧边界 `waitIdle` +
+  invalidate 读 `training_dparams` → 语义梯度 → 策略一步 → 注册表域 clamp → 经既有 `syncTrainableParams`
+  单源写 `upscale_param_buffer`），`FsrTunablesLive` 热重载**不静默覆盖**（`/state fsr.tunables` 仍申报
+  活值，不等价于优化器缓冲参数；显式重置/关优化器重启才回到活值写者）；优化器关闭时原活值热重载路径
+  逐位不变。候选参数只经 `file_io::writeTextAtomic` 另落文件（6 个 snake_case 语义参数 + 注释头，绝不
+  自动改 `runtime.lua`/交付默认/`/state`/readback 白名单）。（验收/读数 → `docs/上采样可微训练_plan.md`
+  3B-2b-4 落地块。）
+
 ---
 
 ## 5. oracle 与验收判据

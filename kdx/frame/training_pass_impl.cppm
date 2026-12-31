@@ -58,6 +58,18 @@ namespace {
 	throw std::runtime_error("training_pass: " + std::move(message));
 }
 
+/** 图里落地的训练 loss/反向段 pass 数量（0..9；用于「全会聚/缺一即拒」判据）。 */
+[[nodiscard]] uint32_t countTrainingPasses(const CompiledRenderGraph& graph) {
+	const auto has = [&](std::string_view name) {
+		return graphHasPassState(graph.passes, RgPassKind::compute, name) ? 1u : 0u;
+	};
+	return has(kTrainingGtUploadPassName) + has(kTrainingLossPassName)
+		+ has(kTrainingLossReducePassName) + has(kTrainingRcasAdjointPassName)
+		+ has(kTrainingAccumAdjointPassName) + has(kTrainingAccumLrAdjointPassName)
+		+ has(kTrainingInstabilityAdjointPassName) + has(kTrainingReactivityAdjointPassName)
+		+ has(kTrainingDparamsReducePassName);
+}
+
 }  // namespace
 
 /** 9 条训练段节点体共用一个类，按 stage 选 shader / push / dispatch。 */
@@ -286,6 +298,7 @@ private:
  * @param renderExtent   首建渲染网格
  * @param upscaleExtent  首建上屏/输出分辨率（GT 必须与它同尺寸）
  * @param config         训练子系统配置（null 或 !enabled 而图里有训练 pass = 硬失败）
+ * @param optimizer      阶段 3B-2b-4：host 优化器共享上下文（透传 TrainingRuntime 挂梯度源）
  * @param frameParity    前向 ping-pong 相位 + 常量快照共享（rcas/accum/accumLr/reactivity adjoint 用）
  * @param gtPixels       装配层用 `training_dataset` 唯一入口加载好的 GT 像素（未激活时为空）
  * @param gtWidth/gtHeight GT 尺寸
@@ -294,32 +307,22 @@ private:
 void registerTrainingBodies(ComputeRegistry& registry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, const CompiledRenderGraph& graph,
 	vk::Extent2D renderExtent, vk::Extent2D upscaleExtent, const TrainingConfig* config,
+	std::shared_ptr<UpscaleOptimizerState> optimizer,
 	std::shared_ptr<UpscaleFrameParityState> frameParity, std::vector<float> gtPixels,
 	uint32_t gtWidth, uint32_t gtHeight) {
-	const bool hasUpload
-		= graphHasPassState(graph.passes, RgPassKind::compute, kTrainingGtUploadPassName);
-	const bool hasLoss = graphHasPassState(graph.passes, RgPassKind::compute, kTrainingLossPassName);
-	const bool hasReduce
-		= graphHasPassState(graph.passes, RgPassKind::compute, kTrainingLossReducePassName);
-	const bool hasAdjoint
-		= graphHasPassState(graph.passes, RgPassKind::compute, kTrainingRcasAdjointPassName);
 	const bool hasAccumAdjoint
 		= graphHasPassState(graph.passes, RgPassKind::compute, kTrainingAccumAdjointPassName);
-	const bool hasAccumLrAdjoint
-		= graphHasPassState(graph.passes, RgPassKind::compute, kTrainingAccumLrAdjointPassName);
-	const bool hasInstabilityAdjoint = graphHasPassState(graph.passes, RgPassKind::compute,
-		kTrainingInstabilityAdjointPassName);
-	const bool hasReactivityAdjoint = graphHasPassState(graph.passes, RgPassKind::compute,
-		kTrainingReactivityAdjointPassName);
-	const bool hasDparamsReduce
-		= graphHasPassState(graph.passes, RgPassKind::compute, kTrainingDparamsReducePassName);
-	if (!hasUpload && !hasLoss && !hasReduce && !hasAdjoint && !hasAccumAdjoint
-		&& !hasAccumLrAdjoint && !hasInstabilityAdjoint && !hasReactivityAdjoint
-		&& !hasDparamsReduce)
+	const uint32_t passCount = countTrainingPasses(graph);
+	if (passCount == 0u) {
+		// 阶段 3B-2b-4：配置声明了优化器但图里没有训练反向段 ⟹ 梯度源永远不存在，响亮拒绝
+		// （不静默退化成"训练模式开着但优化器空跑"）。
+		if (config != nullptr && config->enabled
+			&& config->optimizer != TrainingOptimizerKind::none)
+			refuseTraining(
+				"TrainingConfig 启用 optimizer 但终图里没有训练 loss/反向段（缺 upscale.train 图特性）");
 		return;  // 门关：交付图无训练 pass ⟹ 零分配零构造
-	if (!hasUpload || !hasLoss || !hasReduce || !hasAdjoint || !hasAccumAdjoint
-		|| !hasAccumLrAdjoint || !hasInstabilityAdjoint || !hasReactivityAdjoint
-		|| !hasDparamsReduce)
+	}
+	if (passCount != 9u)
 		refuseTraining("训练图 loss/反向段不完整（training_gt_upload / training_loss / "
 			"training_loss_reduce / training_rcas_adjoint / training_accum_adjoint / "
 			"training_accum_lr_adjoint / training_instability_adjoint / "
@@ -337,9 +340,11 @@ void registerTrainingBodies(ComputeRegistry& registry, DeviceContext& device,
 			refuseTraining("training_accum_adjoint 落图但图事实缺链头色输入（graphFsrInputs.color 空）");
 		colorName = graph.attachments[static_cast<size_t>(inputs.color->slot)].name;
 	}
+	if (config->optimizer != TrainingOptimizerKind::none && optimizer == nullptr)
+		refuseTraining("TrainingConfig 启用 optimizer 但未传 UpscaleOptimizerState（装配漂移）");
 	auto runtime = std::make_shared<TrainingRuntime>(device, resources, rtCache, renderExtent,
 		upscaleExtent, std::move(gtPixels), gtWidth, gtHeight, std::move(frameParity),
-		std::move(colorName));
+		std::move(colorName), std::move(optimizer));
 	registry.add(std::make_unique<TrainingPassBody>(runtime, TrainingPassBody::Stage::upload),
 		std::string{kTrainingGtUploadPassName});
 	registry.add(std::make_unique<TrainingPassBody>(runtime, TrainingPassBody::Stage::loss),
