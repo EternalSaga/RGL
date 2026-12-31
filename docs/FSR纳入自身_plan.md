@@ -509,9 +509,10 @@
   · Slang 限制与等价写法：`[Differentiable]` 循环须 `[MaxIters(N)]`；`floor/round/asfloat/asuint`
     不可导 ⟹ 留在绑定层或 `no_diff`；`int/bool` 不满足 `IDifferentiable` ⟹ 结构体合成
     Differential 过滤；全局资源/push 读不可导 ⟹ 纯函数改显式标量入参；
-    **Slang 2026.16 bug（实测）**：同模块内函数既作直接 `bwd_diff` 目标又经另一
-    `bwd_diff(outer)` 间接链调用时，间接链导数丢失为 0 ⟹ dev 探针用本地薄包装 + 每 case 独立
-    导出函数规避；后续反向入图接线需再验或立债。
+    **Slang 2026.16 bug（实测）**：跨 imported 模块链（inner 在模块 A、outer 在 B 调 inner、
+    入口 C 同模块先直接 `bwd_diff(inner)` 再经 `bwd_diff(outer)` 间接链到它）时，间接链导数
+    丢失为 0（2026.22.1 已不复现；最小复现 `tools/upstream/slang_bwd_diff_repro/`）⟹ dev 探针
+    用本地薄包装 + 每 case 独立导出函数规避；后续反向入图接线需再验或立债。
   · dev-only 反向入口编译门：`just upscale-grad-check` 用本仓 `SLANG_FLAGS` 单源把
     `tools/fsr_own_grad/upscale_grad_entry.comp.slang`（8 pass 代表函数 `bwd_diff` 链）编译为
     `build/fsr_own_grad/upscale_grad_entry.comp.spv`（rc=0）；36 个 per-case `__extern_cpp` 探针
