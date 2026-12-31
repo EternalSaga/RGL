@@ -1179,27 +1179,39 @@ TEST_CASE("少映射不咬：只烘本枚 SPV 声明的一个子集必须正常�
 TEST_CASE("B′ 产物面：两枚 SPV 的声明集与除法数关系（读 just build 的产物，无设备）") {
 	// 🔴 缺产物 = FAIL，不 SKIP（本文件其余用例不需要产物，所以这里必须自己说清楚前置）。
 	const std::string dir = KDX_ENGINE_SHADER_DIR;
-	// 第三列 = 门关臂产物的字节指纹（Linux：slangc 2026.16 实测；Windows：Vulkan SDK
-	// 1.4.357.0 自带 slangc 2026.13.1 实测）。**字节指纹绑编译器版本**、跨版本不可比，
-	// 所以两平台各钉一份；重录口径见 `fnv1a64Bytes` 的注释。**换值的前提**：先证明新产物
-	// 与上一版的**指令流逐条相同**（2026-11-22 那次换泛型特化：体差只有两处
-	// `gl_GlobalInvocationID` 的 load 被 CSE 掉，算术一条没动），再复核两枚逐位截图锚。
+	// 第三/四列 = 门关臂产物的已核字节指纹（Linux 同时接受两版已核编译器：slangc 2026.16
+	// 与 2026.22.1；Windows：Vulkan SDK 1.4.357.0 自带 slangc 2026.13.1 实测，第四列 0 表示
+	// 无第二已知值）。**字节指纹绑编译器版本**、跨版本不可比；任何第三值都 FAIL。重录口径
+	// 见 `fnv1a64Bytes` 的注释。**加/换值的前提**：先证明新产物与上一版的**指令流逐条相同**
+	// （2026-11-22 那次换泛型特化：体差只有两处 `gl_GlobalInvocationID` 的 load 被 CSE 掉，
+	// 算术一条没动），再复核两枚逐位截图锚。
+	//
+	// 2026-12-31 系统 slang 2026.22.1（Linux 默认系统优先后）与 2026.16 FetchContent 回退
+	// 两版并存的读数：
+	//   2026.16 FNV：atrous 0x4404eec140d9a202 / upsample 0xc93db4aead953fc3；
+	//   2026.22.1 FNV：atrous 0x662914e161c9f57b / upsample 0x7b40034b4239c165。
+	//   `spirv-dis` 操作码直方图对账：两枚的算术/类型/控制流 opcode 计数**逐项相同**
+	//   （OpFDiv 3 / 5、OpSelectionMerge 11 / 15 等），唯一差异是 2026.22.1 把部分
+	//   函数局部量提升为 SSA：OpVariable/OpStore/OpLoad 减少并多出 OpPhi
+	//   （atrous 18→11 var / 18→4 store / 41→28 load / +9 phi；upsample 17→8 / 22→4 /
+	//   42→24 / +11 phi）。无前向数值改动；`just gates` 的 rtgi-gate-on 画面基线复核通过。
 	struct PassRow {
 		std::string_view stem;
 		uint32_t extraBinding;  // 交付态多声明的 binding = g_metalrough
 		uint32_t extraFDiv;     // 交付态比 OFF 多几次 OpFDiv（atrous: σ_eff 1 + 相对深度 3；upsample: σ_eff 1）
-		uint64_t offBytesFnv;   // 门关臂那枚 SPV 的字节指纹
+		uint64_t offBytesFnv;     // 门关臂那枚 SPV 的字节指纹（版本 A）
+		uint64_t offBytesFnvAlt;  // 第二版已核指纹（Linux 2026.22.1；0 = 无第二版）
 	};
 #if defined(_WIN32)
 	const PassRow passes[] = {
-		{"rtgi_atrous", 7u, 4u, 0x8a2a8e51d4c46581ull},
-		{"rtgi_upsample", 4u, 1u, 0x6c60a84deede096full}};
+		{"rtgi_atrous", 7u, 4u, 0x8a2a8e51d4c46581ull, 0ull},
+		{"rtgi_upsample", 4u, 1u, 0x6c60a84deede096full, 0ull}};
 #else
 	const PassRow passes[] = {
-		{"rtgi_atrous", 7u, 4u, 0x4404eec140d9a202ull},
-		{"rtgi_upsample", 4u, 1u, 0xc93db4aead953fc3ull}};
+		{"rtgi_atrous", 7u, 4u, 0x4404eec140d9a202ull, 0x662914e161c9f57bull},
+		{"rtgi_upsample", 4u, 1u, 0xc93db4aead953fc3ull, 0x7b40034b4239c165ull}};
 #endif
-	for (const auto& [stem, extraBinding, extraFDiv, offBytesFnv] : passes) {
+	for (const auto& [stem, extraBinding, extraFDiv, offBytesFnv, offBytesFnvAlt] : passes) {
 		const std::string delivery = dir + "/" + std::string{stem} + ".comp.spv";
 		const std::string offArm = dir + "/" + std::string{stem}
 			+ ".comp_KDX_NORMAL_ROUGH_OFF.spv";
@@ -1208,11 +1220,15 @@ TEST_CASE("B′ 产物面：两枚 SPV 的声明集与除法数关系（读 just
 		REQUIRE_MESSAGE(!onSpv.empty(), "读不到交付态产物 " << delivery << "（先 just build）");
 		REQUIRE_MESSAGE(!offSpv.empty(), "读不到 OFF 态产物 " << offArm
 			<< "（先 just build；这枚是门关 / legacy 两枚逐位锚吃的那份，没了它们就没有逐位保证）");
-		// ── ⓪ 门关臂产物的字节指纹：逐位那一档的产物字节必须钉死 ──
+		// ── ⓪ 门关臂产物的字节指纹：逐位那一档的产物字节必须钉死（只接受两版已核值）──
 		//    显式记录前提：换泛型特化那次实测"指令流逐条相同"，字节变的是接口与 load 顺序。
-		CHECK_MESSAGE(fnv1a64Bytes(offSpv) == offBytesFnv, stem
-			<< " 的门关臂产物字节变了（实际 0x" << std::hex << fnv1a64Bytes(offSpv) << std::dec
-			<< "，期望 0x" << std::hex << offBytesFnv << std::dec
+		const uint64_t actualFnv = fnv1a64Bytes(offSpv);
+		const bool fnvMatches = actualFnv == offBytesFnv
+			|| (offBytesFnvAlt != 0ull && actualFnv == offBytesFnvAlt);
+		CHECK_MESSAGE(fnvMatches, stem
+			<< " 的门关臂产物字节变了（实际 0x" << std::hex << actualFnv << std::dec
+			<< "，期望已核指纹 0x" << std::hex << offBytesFnv
+			<< "（第二已核指纹 0x" << offBytesFnvAlt << "）" << std::dec
 			<< "）。这一枚是门关 / legacy 两枚逐位截图锚吃的产物，动一个字节那两枚锚就红；"
 			   "先查是不是有人往 `EdgeStopBaseline` 的那两个实现体里改了东西（数值也算）");
 		// ── ① 交付臂必须声明那条粗糙度图；OFF 臂**允许**没有它（Slang 对未使用的全局资源做 DCE）──

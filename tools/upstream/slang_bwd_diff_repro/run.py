@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -41,12 +42,27 @@ def find_slangc(arg: str | None) -> Path:
         if q:
             return Path(q).resolve()
         raise SystemExit(f"找不到 slangc: {arg}")
+    env_dir = os.environ.get("SLANGC_DIR")
+    if env_dir:
+        q = Path(env_dir) / "slangc"
+        if q.is_file():
+            return q.resolve()
+    info_path = ROOT / "build" / "slang_build_info.txt"
+    if info_path.is_file():
+        for line in info_path.read_text(encoding="utf-8").splitlines():
+            if line.startswith("slangc="):
+                p = Path(line.split("=", 1)[1].strip())
+                if p.is_file():
+                    return p.resolve()
+    system_on = os.environ.get("KDX_SLANG_SYSTEM", "ON").strip().upper() not in (
+        "OFF", "0", "FALSE", "NO")
+    if system_on:
+        q = shutil.which("slangc")
+        if q:
+            return Path(q).resolve()
     prebuilt = ROOT / "build" / "_deps" / "slang-prebuilt-src" / "bin" / "slangc"
     if prebuilt.is_file():
-        return prebuilt
-    q = shutil.which("slangc")
-    if q:
-        return Path(q)
+        return prebuilt.resolve()
     raise SystemExit("找不到 slangc；用 --slangc 指定")
 
 
@@ -62,7 +78,7 @@ def run_logged(cmd: list[str], log: list[str], cwd: Path | None = None) -> subpr
 
 
 def slang_version(slangc: Path) -> str:
-    p = subprocess.run([str(slangc), "-v"], text=True, capture_output=True)
+    p = subprocess.run([str(slangc), "-version"], text=True, capture_output=True)
     text = (p.stdout or p.stderr).strip().splitlines()
     return text[0].strip() if text else "unknown"
 
@@ -97,7 +113,8 @@ def normalize_prelude(generated: str, slangc: Path) -> tuple[str, Path]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Slang bwd_diff cross-module minimal repro")
-    ap.add_argument("--slangc", default=None, help="slangc 路径（默认仓内预构建，否则 PATH）")
+    ap.add_argument("--slangc", default=None,
+                    help="slangc 路径（默认 SLANGC_DIR → build 配置 info → 系统 PATH → 仓内预构建）")
     ap.add_argument("--case", choices=["repro", "control_wrapper"], default="repro")
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--expect-bug", action="store_true", help="要求观测到 direct=4 / indirect=0")

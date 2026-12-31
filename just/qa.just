@@ -141,6 +141,15 @@ fsr-own-fp16-check:
 
 # 阶段 3 小步 I（可微层 dev-only 验收，离线可跑、不进 gates）：8 pass 连续数学 `bwd_diff`
 # 反向入口编 SPIR-V（SLANG_FLAGS 从 shader_recipes.tsv #COMMON 单源读）+ CPU 解析梯度 vs
-# f64 参考中心差分对拍（tools/fsr_own_grad/）+ 坏梯度/函数篡改反锚。产物 build/fsr_own_grad/。
+# f64 参考中心差分对拍（tools/fsr_own_grad/）+ 坏梯度/函数篡改反锚 + 常驻 Slang 跨模块
+# bwd_diff bug 探针（按当前 slangc 版本断言；亦可单独跑 slang-bwd-diff-probe）。
+# 产物 build/fsr_own_grad/。
 upscale-grad-check:
     @python tools/upscale_grad_check.py
+
+# Slang 跨模块 `bwd_diff` bug 探针（dev-only，stdlib-only，不进 gates）：复用
+# tools/upstream/slang_bwd_diff_repro/ 三模块最小复现 + 薄包装阳性对照；
+# 2026.16 期望 BUG_PRESENT（裸 repro 不报 bug 即红）、2026.22.1+ 期望 FIXED 并提醒可移除薄包装。
+# 产物 build/upstream_slang_bwd_diff/<version>_<case>/ + probe_summary.json。
+slang-bwd-diff-probe *ARGS="":
+    @python3 tools/slang_bwd_diff_probe.py {{ ARGS }}

@@ -98,19 +98,15 @@ def run(cmd: list[str], expect: int = 0, log: list[str] | None = None) -> tuple[
 
 
 def find_slangc() -> Path:
-    cand = ROOT / "build" / "_deps" / "slang-prebuilt-src" / "bin" / "slangc"
-    if cand.exists():
-        return cand
-    import os
-    if os.environ.get("SLANGC_DIR"):
-        q = Path(os.environ["SLANGC_DIR"]) / "slangc"
-        if q.exists():
-            return q
-    w = shutil.which("slangc")
-    if w:
-        return Path(w)
-    fail(f"找不到 slangc（期望 {cand}；先 just config）")
-    raise AssertionError
+    """与 cmake/SlangFetch.cmake 同优先级（见 tools/slang_locator.py）。"""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import slang_locator  # noqa: E402
+
+    try:
+        return slang_locator.find_slangc(ROOT)
+    except FileNotFoundError as exc:
+        fail(str(exc))
+        raise AssertionError
 
 
 def read_slang_flags() -> list[str]:

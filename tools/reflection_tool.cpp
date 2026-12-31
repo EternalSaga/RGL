@@ -432,8 +432,10 @@ int main(int argc, char* argv[]) {
 			return 0;
 #else
 			// 债-25：configure 未找到 Slang C API 库时的可归因出口（编译面已剔除 slang_reflect）
-			logger->error("'slang' 子命令不可用：本构建未链接 Slang C API（SLANG_PREBUILT_DIR "
-				"缺失或不完整）。Linux 先 just config 触发 FetchContent 再 just reflect（债-25）");
+			logger->error("'slang' 子命令不可用：本构建未链接 Slang C API（configure 时未找到 "
+				"slang.h + libslang-compiler.so/libslang.so，见 tools/CMakeLists.txt 的 WARNING）。"
+				"装系统 slang dev 包、删去 SLANGC_DIR 覆盖回退 FetchContent，或 "
+				"-DKDX_SLANG_SYSTEM=OFF 后重新 just config，再 just reflect（债-25）");
 			return 1;
 #endif
 		}
@@ -609,9 +611,10 @@ int main(int argc, char* argv[]) {
 #else
 			// 与 'slang' 子命令同一个可归因出口：静默产出空产物 = 规则侧拿一份**看起来正常**
 			// 的方向表去对账，比直接失败危险得多（假绿的入口往往是"看起来成功"的工具）。
-			logger->error("'compute-access' 子命令不可用：本构建未链接 Slang C API（"
-				"SLANG_PREBUILT_DIR 缺失或不完整）。Linux 先 just config 触发 FetchContent "
-				"再 just reflect（债-25）");
+			logger->error("'compute-access' 子命令不可用：本构建未链接 Slang C API（configure "
+				"时未找到 slang.h + libslang-compiler.so/libslang.so，见 tools/CMakeLists.txt 的 "
+				"WARNING）。装系统 slang dev 包或 -DKDX_SLANG_SYSTEM=OFF 后重新 just config 再 "
+				"just reflect（债-25）");
 			return 1;
 #endif
 		}
@@ -740,9 +743,10 @@ int main(int argc, char* argv[]) {
 #else
 			// 与 slang / compute-access 同一个可归因出口：静默产出空产物 = 消费者按一份
 			// "看起来正常"的布局发字段（假绿）。
-			logger->error("'compute-push' 子命令不可用：本构建未链接 Slang C API（"
-				"SLANG_PREBUILT_DIR 缺失或不完整）。Linux 先 just config 触发 FetchContent "
-				"再 just reflect（债-25）");
+			logger->error("'compute-push' 子命令不可用：本构建未链接 Slang C API（configure "
+				"时未找到 slang.h + libslang-compiler.so/libslang.so，见 tools/CMakeLists.txt 的 "
+				"WARNING）。装系统 slang dev 包或 -DKDX_SLANG_SYSTEM=OFF 后重新 just config 再 "
+				"just reflect（债-25）");
 			return 1;
 #endif
 		}

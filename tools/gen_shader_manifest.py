@@ -76,11 +76,12 @@ def infer_stage(source_rel: str) -> str:
     return "unknown"
 
 
-def parse_recipes(text: str) -> tuple[str | None, list[dict], list[str]]:
-    """解析基础配方 TSV → (COMMON flags, 配方条目, 错误列表)。"""
+def parse_recipes(text: str) -> tuple[str | None, list[dict], list[str], list[str]]:
+    """解析基础配方 TSV → (COMMON flags, 配方条目, 错误列表, 编译器信息注释行)。"""
     common: str | None = None
     recipes: list[dict] = []
     errors: list[str] = []
+    compiler_lines: list[str] = []
     seen_stems: dict[str, int] = {}
     for lineno, line in enumerate(text.splitlines(), 1):
         if not line.strip():
@@ -98,6 +99,8 @@ def parse_recipes(text: str) -> tuple[str | None, list[dict], list[str]]:
             elif line.startswith("#COMMON"):
                 errors.append(f"配方文件第 {lineno} 行：#COMMON 行缺制表符（应为 "
                               f"`#COMMON<TAB><SLANG_FLAGS_STR>`）")
+            elif line.startswith(("#SLANGC", "#SLANG_VERSION", "#SLANG_SOURCE")):
+                compiler_lines.append(line)
             continue
         fields = line.split("\t")
         if len(fields) != 3:
@@ -127,7 +130,7 @@ def parse_recipes(text: str) -> tuple[str | None, list[dict], list[str]]:
             "out_stem": out_stem,
             "extra_flags": extra,
         })
-    return common, recipes, errors
+    return common, recipes, errors, compiler_lines
 
 
 def shader_rel(path: Path, shaders_dir: Path) -> str:
@@ -157,12 +160,18 @@ def collect_closure(main: Path, shaders_dir: Path) -> tuple[list[str], list[str]
     return sorted(rels), errors
 
 
-def write_manifest(output: Path, rows: list[dict]) -> None:
+def write_manifest(output: Path, rows: list[dict], compiler_lines: list[str] | None = None) -> None:
     """写带注释头的 5 列 tab 清单（先写临时文件再原子替换）。"""
     header = [
         "# shader_manifest —— 构建期由 tools/gen_shader_manifest.py 生成，勿手改。",
         "# 生成来源：CMake kdx_shader* 配方登记（generated_shaders/shader_recipes.tsv）"
         " + SLANG_FLAGS（#COMMON）+ kdx/shaders import 闭包。",
+    ]
+    if compiler_lines:
+        header.append("# 编译器信息（来自基础配方注释行）：")
+        for line in compiler_lines:
+            header.append(f"# {line}")
+    header += [
         "# 列（5 列 tab 分隔）：output_rel<TAB>source_rel<TAB>stage<TAB>flags<TAB>deps_comma",
         "#   output_rel : 相对构建 CWD（build/kdx）的输出 SPV 路径",
         "#   source_rel : 相对 shaders 目录的主源路径",
@@ -240,7 +249,7 @@ def main(argv: list[str] | None = None) -> int:
         recipes_text = recipes_path.read_text(encoding="utf-8")
     except OSError as exc:
         return fail([f"基础配方文件读不出: {recipes_path}（{exc}）"])
-    common, recipes, parse_errors = parse_recipes(recipes_text)
+    common, recipes, parse_errors, compiler_lines = parse_recipes(recipes_text)
     errors.extend(parse_errors)
     if common is None:
         errors.append(f"基础配方缺少 `#COMMON<TAB><SLANG_FLAGS_STR>` 行（{recipes_path}）——"
@@ -263,7 +272,7 @@ def main(argv: list[str] | None = None) -> int:
 
     output = Path(args.output)
     try:
-        write_manifest(output, rows)
+        write_manifest(output, rows, compiler_lines)
     except (OSError, ValueError) as exc:
         return fail([f"写 manifest 失败: {output}（{exc}）"])
 

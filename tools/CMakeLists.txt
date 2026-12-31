@@ -3,25 +3,41 @@ find_package(Boost REQUIRED COMPONENTS program_options)
 find_package(glm CONFIG REQUIRED)
 find_package(inja CONFIG REQUIRED)
 
-# Slang C API（slang 子命令）：链接预构建包 libslang.so + include/slang.h。
-# SLANG_PREBUILT_DIR 由根 CMake 的 kdx_fetch_slang() 设置（Linux FetchContent 解压根，
-# 恒含 include/slang.h + lib/libslang.so = Linux 主路径）。Windows（Vulkan SDK slangc）
-# 与 SLANGC_DIR 覆盖两条路径把该值置空；Windows 官方预构建包的库文件形态**未在 Windows
-# 机器核实**（债-25），此处不猜 lib 命名/路径。
-# 债-25（2026-10-14）：此前找不到库直接 configure FATAL——与同段注释"子命令不可用、
-# 主路径不受影响"互相打脸。现改为：找到库 → 照旧链接（Linux 行为不变）；找不到 →
-# WARNING（可归因）+ 把 slang 子命令从编译面剔除（slang_reflect.cppm 不登记，
-# KDX_TOOLS_WITH_SLANG 未定义时 reflection_tool.cpp 对该子命令报可归因错误）。
-if(SLANG_PREBUILT_DIR AND EXISTS "${SLANG_PREBUILT_DIR}/include/slang.h"
-        AND EXISTS "${SLANG_PREBUILT_DIR}/lib/libslang.so")
-    set(KDX_TOOLS_SLANG_DIR "${SLANG_PREBUILT_DIR}")
-    message(STATUS "reflection_tool: Slang C API 链接 ${SLANG_PREBUILT_DIR}")
+# Slang C API（slang 子命令）：链接 Slang C API 共享库 + include/slang.h。
+# 路径由根 CMake 的 kdx_fetch_slang()（cmake/SlangFetch.cmake）解析并设置：
+#   · 系统 slang：SLANG_CAPI_INCLUDE_DIR（常为 /usr/include/shader-slang）+
+#     SLANG_CAPI_LIBRARY（libslang-compiler.so，避免误链 S-Lang 的 libslang.so）；
+#   · FetchContent 预构建：include/slang.h + lib/libslang-compiler.so（或 libslang.so）。
+# 另保留对旧变量 SLANG_PREBUILT_DIR 的回退识别，兼容外部只设该变量的调用。
+# 债-25（2026-10-14）：找不到 C API 时不再静默成功，也不直接 configure FATAL：给出可归因
+# WARNING + 把 slang 子命令从编译面剔除（slang_reflect.cppm 不登记，KDX_TOOLS_WITH_SLANG
+# 未定义时 reflection_tool.cpp 对该子命令报可归因错误）。系统 slang 缺 C API dev 包时
+# SlangFetch.cmake 已先尝试明确告警并回退 FetchContent，不会静默打残 reflection_tool。
+set(KDX_TOOLS_SLANG_INCLUDE_DIR "${SLANG_CAPI_INCLUDE_DIR}")
+set(KDX_TOOLS_SLANG_LIBRARY "${SLANG_CAPI_LIBRARY}")
+if((NOT KDX_TOOLS_SLANG_INCLUDE_DIR OR NOT KDX_TOOLS_SLANG_LIBRARY)
+        AND SLANG_PREBUILT_DIR AND EXISTS "${SLANG_PREBUILT_DIR}/include/slang.h")
+    if(EXISTS "${SLANG_PREBUILT_DIR}/lib/libslang-compiler.so")
+        set(KDX_TOOLS_SLANG_INCLUDE_DIR "${SLANG_PREBUILT_DIR}/include")
+        set(KDX_TOOLS_SLANG_LIBRARY "${SLANG_PREBUILT_DIR}/lib/libslang-compiler.so")
+    elseif(EXISTS "${SLANG_PREBUILT_DIR}/lib/libslang.so")
+        set(KDX_TOOLS_SLANG_INCLUDE_DIR "${SLANG_PREBUILT_DIR}/include")
+        set(KDX_TOOLS_SLANG_LIBRARY "${SLANG_PREBUILT_DIR}/lib/libslang.so")
+    endif()
+endif()
+if(KDX_TOOLS_SLANG_INCLUDE_DIR AND KDX_TOOLS_SLANG_LIBRARY
+        AND EXISTS "${KDX_TOOLS_SLANG_INCLUDE_DIR}/slang.h"
+        AND EXISTS "${KDX_TOOLS_SLANG_LIBRARY}")
+    message(STATUS "reflection_tool: Slang C API 链接 ${KDX_TOOLS_SLANG_INCLUDE_DIR} + ${KDX_TOOLS_SLANG_LIBRARY}")
 else()
-    set(KDX_TOOLS_SLANG_DIR "")
-    message(WARNING "Slang C API 库缺失（SLANG_PREBUILT_DIR='${SLANG_PREBUILT_DIR}'，需 "
-        "include/slang.h + lib/libslang.so）：reflection_tool 的 'slang' 子命令与反射管线"
-        "（just reflect）在此配置下不可用。Linux 先 just config 触发 FetchContent 填充该"
-        "路径；Windows（Vulkan SDK slangc）形态未验证（债-25）。")
+    set(KDX_TOOLS_SLANG_INCLUDE_DIR "")
+    set(KDX_TOOLS_SLANG_LIBRARY "")
+    message(WARNING "Slang C API 库/头缺失（include='${SLANG_CAPI_INCLUDE_DIR}' "
+        "library='${SLANG_CAPI_LIBRARY}'，旧变量 SLANG_PREBUILT_DIR='${SLANG_PREBUILT_DIR}'；"
+        "需 slang.h + libslang-compiler.so 或 libslang.so）：reflection_tool 的 'slang' 子命令"
+        "与反射管线（just reflect）在此配置下不可用。Linux 装发行版 slang-compiler dev 包或"
+        "删去 SLANGC_DIR 覆盖让 SlangFetch 回退 FetchContent（KDX_SLANG_SYSTEM=OFF）；"
+        "Windows（Vulkan SDK slangc）形态未验证（债-25）。")
 endif()
 
 add_executable(reflection_tool reflection_tool.cpp)
@@ -29,7 +45,7 @@ add_executable(reflection_tool reflection_tool.cpp)
 # slang_reflect.cppm 需 slang.h——仅在找到库时登记（generator.cppm / reflection_tool.cpp
 # 的 import 与 slang 子命令同在 KDX_TOOLS_WITH_SLANG 条件编译面内）
 set(KDX_TOOLS_MODULE_FILES schema_loader.cppm validator.cppm generator.cppm)
-if(KDX_TOOLS_SLANG_DIR)
+if(KDX_TOOLS_SLANG_LIBRARY)
     list(APPEND KDX_TOOLS_MODULE_FILES slang_reflect.cppm)
 endif()
 
@@ -58,10 +74,11 @@ target_link_libraries(reflection_tool
 
 # Slang C API：include + 链接 + 运行期 rpath（预构建包 lib/ 含 libslang-llvm.so 等依赖）
 # + 条件编译宏（slang 子命令的编译面开关，见文件头债-25 注释）
-if(KDX_TOOLS_SLANG_DIR)
-    target_include_directories(reflection_tool PRIVATE "${KDX_TOOLS_SLANG_DIR}/include")
-    target_link_libraries(reflection_tool PRIVATE "${KDX_TOOLS_SLANG_DIR}/lib/libslang.so")
-    set_target_properties(reflection_tool PROPERTIES BUILD_RPATH "${KDX_TOOLS_SLANG_DIR}/lib")
+if(KDX_TOOLS_SLANG_LIBRARY)
+    get_filename_component(KDX_TOOLS_SLANG_LIBDIR "${KDX_TOOLS_SLANG_LIBRARY}" DIRECTORY)
+    target_include_directories(reflection_tool PRIVATE "${KDX_TOOLS_SLANG_INCLUDE_DIR}")
+    target_link_libraries(reflection_tool PRIVATE "${KDX_TOOLS_SLANG_LIBRARY}")
+    set_target_properties(reflection_tool PROPERTIES BUILD_RPATH "${KDX_TOOLS_SLANG_LIBDIR}")
     target_compile_definitions(reflection_tool PRIVATE KDX_TOOLS_WITH_SLANG=1)
 endif()
 

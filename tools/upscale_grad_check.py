@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """upscale_grad_check —— 阶段 3 小步 I（可微层）的 dev-only 验收编排（stdlib-only）。
 
-三件事（全部离线可跑；不进 `just gates`）：
+四件事（全部离线可跑；不进 `just gates`）：
   1. **反向入口编译门**：用本仓 SLANG_FLAGS（从 `build/kdx/generated_shaders/shader_recipes.tsv`
      的 `#COMMON` 行读取 —— 与 `cmake/KdxSlang.cmake` 的 SLANG_FLAGS 同源，不在此抄第二份）编译
      `tools/fsr_own_grad/upscale_grad_entry.comp.slang`（8 pass 连续数学 `bwd_diff` 链）到
@@ -16,8 +16,11 @@
      · 反锚① = 故意放大 seed 1.5× 的 `upscale_probe_bad_grad` 必须被同一检具判 FAIL；
      · 反锚② = 临时副本篡改 `upscale_common.slang` 的 `upscaleRgbToLuma` 前向式后重编探针，
        case 0 必须 FAIL（证明检具抓得住函数/梯度破坏）。
+  4. **cross-module bwd_diff bug 探针**（`tools/slang_bwd_diff_probe.py`，stdlib-only）：
+     按当前 slangc 版本断言 2026.16 BUG_PRESENT / 2026.22.1+ FIXED（不把修复当失败），
+     薄包装 control_wrapper 恒 FIXED，2026.16 裸 repro 不报 bug 即红（反锚）。
 
-退出码 = 0 仅当编译门 rc=0、全部正锚 PASS、两个反锚按预期 FAIL。报告落盘 JSON。
+退出码 = 0 仅当编译门 rc=0、全部正锚 PASS、两个反锚按预期 FAIL、bug 探针通过。报告落盘 JSON。
 """
 from __future__ import annotations
 
@@ -25,6 +28,7 @@ import ctypes
 import hashlib
 import json
 import math
+import re
 import shutil
 import struct
 import subprocess
@@ -32,6 +36,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import slang_locator  # noqa: E402
+
 GRAD_DIR = ROOT / "tools" / "fsr_own_grad"
 OUT_DIR = ROOT / "build" / "fsr_own_grad"
 RECIPES = ROOT / "build" / "kdx" / "generated_shaders" / "shader_recipes.tsv"
@@ -71,18 +78,42 @@ def run(cmd: list[str], log: list[str]) -> subprocess.CompletedProcess:
 
 
 def find_slangc() -> Path:
-    env_dir = Path("/usr/local/bin")
-    cand = ROOT / "build" / "_deps" / "slang-prebuilt-src" / "bin" / "slangc"
-    if cand.exists():
-        return cand
-    import os
-    if os.environ.get("SLANGC_DIR"):
-        q = Path(os.environ["SLANGC_DIR"]) / "slangc"
-        if q.exists():
-            return q
-    if shutil.which("slangc"):
-        return Path(shutil.which("slangc"))
-    raise SystemExit(f"找不到 slangc（期望 {cand}；先 just config）")
+    """与 cmake/SlangFetch.cmake 同优先级：SLANGC_DIR → build info → 系统 PATH → 预构建。"""
+    try:
+        return slang_locator.find_slangc(ROOT)
+    except FileNotFoundError as exc:
+        raise SystemExit(str(exc)) from exc
+
+
+PRELUDE_MARKER = (
+    "#ifdef SLANG_PRELUDE_NAMESPACE\n"
+    "using namespace SLANG_PRELUDE_NAMESPACE;\n"
+    "#endif"
+)
+
+
+def normalize_prelude(generated: str, slangc: Path) -> tuple[str, Path]:
+    """系统 slang `-target cpp` 会内嵌 prelude（SLANG_PRELUDE_STD 为空，g++16 下编不过）；
+    归一成 `#include <slang-cpp-prelude.h>`（仅 dev 探针工具兼容，不进生产构建）。
+    若生成物已自带可用的 prelude include 则原样返回。"""
+    m = re.search(r'#include\s+"([^"]*slang-cpp-prelude\.h)"', generated)
+    if m:
+        p = Path(m.group(1))
+        if p.is_file():
+            return generated, p.parent
+    header = slang_locator.find_prelude_header(slangc, ROOT)
+    if header is None:
+        candidates = [
+            Path("/usr/include/shader-slang/slang-cpp-prelude.h"),
+            Path("/usr/local/include/shader-slang/slang-cpp-prelude.h"),
+            ROOT / "build" / "_deps" / "slang-prebuilt-src" / "include" / "slang-cpp-prelude.h",
+        ]
+        raise RuntimeError(f"找不到 slang-cpp-prelude.h（候选：{candidates}）")
+    idx = generated.find(PRELUDE_MARKER)
+    if idx < 0:
+        raise RuntimeError("生成 C++ 里找不到 prelude 边界（既无 include 也无 SLANG_PRELUDE_NAMESPACE 标记）")
+    body = generated[idx + len(PRELUDE_MARKER):]
+    return f'#include "{header}"\n{body}', header.parent
 
 
 def read_slang_flags() -> list[str]:
@@ -616,20 +647,26 @@ def eval_case(probe: ProbeLib, c: dict) -> dict:
 
 def compile_probe(slangc: Path, include_dirs: list[Path], suffix: str, log: list[str]):
     cpp = OUT_DIR / f"upscale_grad_probe{suffix}.cpp"
+    raw_cpp = OUT_DIR / f"upscale_grad_probe{suffix}.raw.cpp"
     so = OUT_DIR / f"libupscale_grad_probe{suffix}.so"
     cmd = [str(slangc), str(PROBE_SRC), "-target", "cpp"]
     for d in include_dirs:
         cmd += ["-I", str(d)]
-    cmd += ["-o", str(cpp)]
+    cmd += ["-o", str(raw_cpp)]
     p = run(cmd, log)
     if p.returncode != 0:
         return None, None, p
-    prebuilt = ROOT / "build" / "_deps" / "slang-prebuilt-src" / "include"
+    try:
+        text, prelude_dir = normalize_prelude(raw_cpp.read_text(encoding="utf-8"), slangc)
+    except Exception as exc:  # noqa: BLE001 - 明确报错归因到 prelude 归一化
+        log.append(f"normalize_prelude ERROR: {exc}")
+        fail(f"prelude 归一化失败：{exc}")
+    cpp.write_text(text, encoding="utf-8")
     cxx = shutil.which("g++") or shutil.which("c++") or shutil.which("clang++")
     if not cxx:
         fail("找不到 C++ 编译器（g++/c++/clang++）")
     cmd2 = [cxx, "-std=c++17", "-O2", "-fPIC", "-shared",
-            "-I", str(prebuilt), str(cpp), "-o", str(so)]
+            "-I", str(prelude_dir), str(cpp), "-o", str(so)]
     p2 = run(cmd2, log)
     return so, p2, p
 
@@ -638,6 +675,9 @@ def main() -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     log: list[str] = []
     slangc = find_slangc()
+    ver = subprocess.run([str(slangc), "-version"], text=True, capture_output=True)
+    ver_line = (ver.stdout or ver.stderr or "").strip().splitlines()
+    print(f"slangc: {slangc}（version {(ver_line[0].strip() if ver_line else 'unknown')}）")
     flags = read_slang_flags()
 
     # 1. 反向入口编译门（SPIR-V，本仓 SLANG_FLAGS）
@@ -712,6 +752,22 @@ def main() -> int:
     print(f"反锚② 函数篡改(upscaleRgbToLuma×1.01): "
           f"{'DETECTED' if mutation_detected else 'MISSED'} {mut_detail}")
 
+    # 4. 常驻 bug 探针（跨模块 bwd_diff 间接链；按当前 slangc 版本断言 + 反锚）
+    probe_script = ROOT / "tools" / "slang_bwd_diff_probe.py"
+    p_bug = run([sys.executable, str(probe_script), "--slangc", str(slangc)], log)
+    if p_bug.stdout:
+        print(p_bug.stdout.rstrip())
+    if p_bug.stderr:
+        print(p_bug.stderr.rstrip(), file=sys.stderr)
+    bug_probe_ok = p_bug.returncode == 0
+    bug_summary_path = ROOT / "build" / "upstream_slang_bwd_diff" / "probe_summary.json"
+    bug_summary = {}
+    if bug_summary_path.is_file():
+        try:
+            bug_summary = json.loads(bug_summary_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            bug_summary = {}
+
     COMPILE_LOG.write_text("\n".join(log) + "\n")
     report = {
         "slangFlags": flags,
@@ -729,9 +785,14 @@ def main() -> int:
             "negativeMutationDetected": mutation_detected,
             "mutation": mut_detail,
         },
+        "bugProbe": {
+            "ok": bug_probe_ok,
+            "rc": p_bug.returncode,
+            "summary": bug_summary,
+        },
     }
     REPORT.write_text(json.dumps(report, indent=2, ensure_ascii=False))
-    ok = all_pass and bad_grad_detected and mutation_detected
+    ok = all_pass and bad_grad_detected and mutation_detected and bug_probe_ok
     print(f"upscale_grad_check: {'PASS' if ok else 'FAIL'} "
           f"({len(results)} cases, {sum(1 for r in results if r['pass'])} pass); "
           f"report = {REPORT}")
