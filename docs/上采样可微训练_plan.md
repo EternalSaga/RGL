@@ -81,13 +81,15 @@
 | 自家 8 pass 默认接管，可微函数已标 `[Differentiable]`；dev-only 梯度对拍 36/36、反向入口 SPIR-V 编译过、正反锚 2/2 | `kdx/shaders/upscale_*.slang`；`tools/fsr_own_grad/`；`tools/upscale_grad_check.py`；`docs/FSR纳入自身_plan.md §4.3` |
 | 5 旋钮 `fsr.tunables` 表 + 热重载 + `/state.fsr.tunables` 已入库；默认=移植基线逐位 | commit `e5f61b49` → `3cabb7b8`；`kdx/base/runtime_config*.cppm`、`kdx/frame/debug_rpc_capabilities.cppm`、`kdx/rpc_schema.lua` |
 | 当前「预烘焙参考」是**对拍参考**（vendor fp32 非 LUT 参考表 `build/fsr_oracle_fp32`、截图锚），不是训练质量 GT；`tools/fsr_own_oracle/` 是 dev-only 合成场景 GPU 夹具（`contract_probe`/`spatial_*`/`temporal_smoke`/`temporal_multi`，`fsr-oracle-v1` + `KDXRAW01`），可做**单元级/小序列梯度与 TBPTT 测试**，不是真实场景 GT | `tools/fsr_own_oracle/main.cppm`；`tools/fsr_own_gpu_check.py`；`docs/FSR纳入自身_plan.md §4.2` |
-| 捕获面已有：`/shot` + `/shotburst`（`start_frame`）、`frame_capture` 按名解析附件并读回原始附件、`tools/smoke.py` `capture_exact_frame`、`tools/regress.py` `capture`/`capture_raw_arm`、`tools/rpc_endpoints_live.py`；`tools/qa_scenes.py` 生成 QA 场景 | `tools/smoke.py`；`tools/regress.py`；`tools/rpc_endpoints_live.py`；`kdx/**/frame_capture*` |
-| 时间/确定性：`FrameTime` 单一入口 T0 已落地；`T2a` 暂停/单步已落地（2026-11-27）；`T2b` 渲染插值、`T3` snapshot/restore/重放**未开工**；`dtSeconds` 来自 `FrameTime`，FSR `frameTimeDelta` 是唯一进画面的墙钟例外（训练/采集必须用固定 dt） | `docs/确定性_讨论稿.md` §2 T0/T2a；`kdx/base/frame_time.cppm` |
+| 捕获面已有：`/readback`（同帧多附件 raw + manifest，`KDXRAW01` 格式，白名单 `kRawReadbackOptionalAttachments` 已含 `velocity`/`scene_hdr`（rgba16_sfloat 线性 HDR）等 17 枚）、`/shot`（任意附件名但只出 8-bit PNG）、`/shotburst`（帧序列连拍 1..1024，只出 PNG）、`frame_capture` `requestRawAttachments`/`raw_image.cppm`（`KDXRAW01` 头 64B）、`tools/smoke.py` `capture_exact_frame`、`tools/regress.py` `capture`/`capture_raw_arm`（每臂多进程各一帧）、`tools/rpc_endpoints_live.py`；`tools/qa_scenes.py` 程序化 QA 场景 | `kdx/base/raw_image.cppm`；`kdx/frame/frame_capture.cppm`；`kdx/rpc_schema.lua`；`tools/smoke.py`；`tools/regress.py` |
+| 捕获面缺口：`/readback` 白名单**不含**上采样关键输入 `depth`、色链头 `ao_applied`/`ssr_applied` 与自家 23 枚 history 附件；无**单进程连续 N 帧 raw 浮点序列**（`/readback` 单帧锚，`/shotburst` 只 PNG）；扩白名单要同步 `raw_image.cppm` + `rawReadbackPngMapping` + `frame_capture_impl` static_assert 三处；FSR 实际输入解析 = `graphFsrInputs`（color 链头 + velocity + depth）+ `upscaleOwnAttachmentDescs()` 23 枚 | `kdx/base/raw_image.cppm`；`kdx/scene/render_graph_facts.cppm`；`kdx/scene/render_graph_upscale_own.cppm`；`kdx/frame/frame_capture_impl.cppm` |
+| 时间/确定性：`FrameTime` 单一入口 T0、固定步+固定调度 T1/T1a、`sim_clock` 暂停/单步 T1b、`sim_hash`、`sim_schedule` 与 `/sim/control` 已落地；`T2b` 渲染插值、`T3` snapshot/restore/重放**未开工**；`dtSeconds` 来自 `FrameTime`，FSR `frameTimeDelta` 是唯一进画面的墙钟例外（训练/采集必须用固定 dt）；`sim_hash` 不含相机位姿（相机/动画用帧驱动纯函数：`animation.frame_driven`、`frame_yaw`/`frame_dolly`/`frame_dolly_amplitude`/`period`，同帧号同姿态）；物理有 `stepFixed` 但**无 seed 参数**；VFX 有 `VfxSpawnCommand.seed` | `docs/确定性_讨论稿.md` §2 T0–T2a；`kdx/base/frame_time.cppm`、`sim_clock.cppm`、`sim_hash.cppm`、`sim_schedule.cppm`；`configs/runtime.lua`、`configs/camera.lua` |
 | 债-102 已确立：静态场景参照 = **TAA 关 + 抖动开**连拍 N 帧逐像素浮点均值（抖动样本均值 = 收敛极限），已有 `temporal-motion` 的 M0 组；单帧无抖动参考 `R` 不是 GT；可微代理的最优解要拿硬版本复核 | `docs/还债总账.md` 债-102 |
 | 债-103 红线：**loss 必须带时域项**（只有单帧 GT loss 时，全局最优是锁死历史不更新 = ghosting 极端形态）；护栏 = 留出集（调参场景 ≠ 验收场景）；clip 换光滑激活在 FSR 上合法、在 TAA 上非法 | `docs/还债总账.md` 债-103 |
 | 离线参考先例：`docs/rtgi_gt_参考路径追踪.md`（GT 是离线参考、判据在辐照度域、不发明指标）；`docs/denoiser_replay_plan.md`（replay 合同） | 同左 |
 | **系统 slang 实测（本计划已做）**：`/usr/bin/slangc` = **2026.22.1**（Gentoo），仓库 CMake 目前 pin `2026.16` 走 FetchContent。**「直接 + 间接 `bwd_diff` 共用同一 imported 模块函数」bug 在 2026.22.1 仍存在**：最小复现 `upscaleRgbToLuma` 直接 `bwd_diff` 与经 `[Differentiable] outer` 间接 `bwd_diff` 同处一个顶层函数，direct 梯度 = 1.0、indirect = 0.0（2026.16 与 2026.22.1 相同）。现有「本地薄包装规避」在系统 slang 下：36/36 梯度对拍 PASS、反向入口 SPIR-V 编译过（170924 B）、反锚 2/2 DETECTED。系统 slang `-target cpp` 输出会内嵌 prelude 且 `SLANG_PRELUDE_STD` 为空，g++16 下需在 dev 工具里归一成 `#include <slang-cpp-prelude.h>`（仅探针工具问题，不进生产构建） | 本计划调研（2026-12-31 实测；阶段 0 把复现与探针入库）；`cmake/SlangFetch.cmake` |
-| 现有物理/动画/粒子现状：物理固定步/seed、骨骼动画、粒子计划各自文档；动态 GT 先做**相机运动 + 脚本化物运动**，物理/粒子后续覆盖（不阻塞第一步） | `docs/骨骼动画_plan.md`、`docs/粒子特效_plan.md`、`docs/物理模块化_plan.md` |
+| 已有可训练参数唯一入口 `UpscaleTunables`（`sharpness` + 5 旋钮 + `enableSharpening`，默认钉 vendor 基线；头注已写「未来训练/微调唯一入口」）；**无任何梯度缓冲/反向 pass/优化器/训练循环**（`kdx` 侧 grep 零命中；只有 dev-only `tools/fsr_own_grad/`） | `kdx/base/upscale_types.cppm`；`kdx/base/upscale_params.cppm`；`docs/FSR纳入自身_plan.md §4.3` |
+| 现有动态能力：骨骼动画（Fox.glb 蒙皮已接，`animation.frame_driven` 可复现）、粒子 P0–P3 已验收（`KDX_VFX_PROBE`、`VfxSpawnCommand.seed`）、物理固定步 `stepFixed`（无 seed）；动态 GT 先做**相机运动 + 脚本化物运动/骨骼动画**，物理/粒子后续覆盖（不阻塞第一步） | `docs/骨骼动画_plan.md`、`docs/粒子特效_plan.md`、`docs/物理模块化_plan.md`、`kdx/scene/physics_scene_impl.cppm` |
 
 ---
 
@@ -215,9 +217,12 @@
 - 明确参考口径（§3.1）：同渲染器/同 shading/效果、输出分辨率（`render_scale=1.0` 档）、
   `aa=off` + 抖动开、固定冻结状态连续 N 帧子像素样本 → 线性 HDR 浮点均值；N 可配（16/32/64），
   `N` vs `2N` 收敛读数落盘。
-- 复用现有抓取：`frame_capture` raw 附件导出/`/shot`/`regress.capture_raw_arm`/`smoke.py`；
-  确认能拿到 **tonemap 前线性 HDR**（RGBA16F/32F）与所需的输出分辨率；缺的只在 dev-only 采集
-  路径补，不动交付默认。
+- 复用现有抓取：`/readback` 同帧多附件 raw（`KDXRAW01`；`scene_hdr` = rgba16_sfloat 线性
+  HDR；`/shot` 只 8-bit PNG 不可用）；`frame_capture` `requestRawAttachments`；
+  `tools/smoke.py`/`tools/regress.py` 的锚/回包自证；确认能拿到 **tonemap 前线性 HDR** 与输出
+  分辨率。已知缺口：`/readback` 白名单没有 depth/色链头/upscale 历史，且无单进程连续多帧
+  raw（`/shotburst` 只 PNG）⟹ 在 dev-only 采集路径补（扩白名单需三处同步；或只读专用 raw
+  通路），不动交付默认。
 - 工具/脚本（stdlib-only Python 编排 + C++ `imgqa` 子命令）：参考序列生成、逐像素浮点均值、
   收敛读数、确定性（同 seed/配置两跑逐字节或容差内）、缺帧/错尺寸 fail-fast。
 - 验收：静态场景静态机位 GT 生成；正锚（N 增大残差下降/收敛；identity 复制=0 误差）；反锚
@@ -226,13 +231,18 @@
 #### 1B 动态状态与配对序列（相机/物体运动先行）
 
 - **同状态捕获方案（先实测再定，优先复用）**：
-  - 复用 T0 `FrameTime` 固定步/T2a 暂停单步；`render_scale` 是创建期量、T3 snapshot/restore
-    未开工 ⟹ 候选：① 同进程 dev 参考模式（对同一状态同时/串行渲染 LR 输入 + 高采样参考），
-    ② 双进程/双配置按记录的状态轨迹（固定步/seed/状态快照）对齐，③ 先只用冻结状态逐帧推进
-    脚本轨迹。实施前做 1 个小实验确认最小改动与状态一致性（记录状态 hash/相机/变换/Z）。
-- **动态采集**：脚本化相机运动（平移/旋转/缩放）+ 物体运动（平移/旋转/骨骼动画）先覆盖；
-  物理/粒子后补；每帧固定 `dtSeconds`（不读墙钟），jitter 相位按既有 Halton/帧号，warmup 帧
-  W（8–16）与训练窗口 T 连续录制。
+  - 复用 T1 固定步 + T1b `/sim/control` 暂停/单步 + `sim_hash` + 帧驱动纯函数运动源
+    （`animation.frame_driven`、`frame_yaw`/`frame_dolly`/`frame_dolly_amplitude`/`period`，
+    同帧号同姿态，天然跨进程可复现）；`render_scale` 是创建期量、T3 snapshot/restore 未开工
+    ⟹ 候选：① 同进程 dev 参考模式（对同一状态同时/串行渲染 LR 输入 + 高采样参考），
+    ② 双进程/双配置按记录的状态轨迹（同帧号/固定步/状态哈希；相机位姿不进 `sim_hash` 需
+    一并记）对齐，③ 先只用冻结状态逐帧推进脚本轨迹。实施前做 1 个小实验确认最小改动与状态
+    一致性（记录 `sim_hash` + 相机位姿/变换/Z）。
+- **动态采集**：脚本化相机运动（平移/旋转/缩放，先复用 `camera.lua` 帧号纯函数）+ 物体运动
+  （平移/旋转/骨骼动画 `animation.frame_driven`）先覆盖；物理/粒子后补（物理 `stepFixed` 无
+  seed；VFX 有 seed）；每帧固定 `dtSeconds`（**不能读墙钟**；FSR `frameTimeDelta` 是唯一进画面
+  墙钟例外，采集模式必须固定 dt 或修它），jitter 相位按既有 Halton/帧号，warmup 帧 W（8–16）
+  与训练窗口 T 连续录制；单进程连续多帧 raw 浮点捕获需补 dev-only 通路（见 1A 缺口）。
 - **覆盖清单**：不同 `render_scale`（1.0/0.75/0.5）、不同速度/方向、disocclusion 新露出、
   薄特征/高频边缘、高光/HDR 亮暗对比、透明/粒子（后续）、静止+运动混合；留出场景/序列。
 - **配对序列落盘（不入 git）**：`build/gt_dataset/<seq>/`：
@@ -249,12 +259,16 @@
 
 #### 1C 指标与校验工具（复用 `imgqa`，不写临时 Python 指标）
 
-- `imgqa` 新子命令（按 `kdx-diag`，C++ + OpenCV）：序列级指标——逐帧 MAE/PSNR/SSIM/maxAbs/
-  ULP（线性 HDR 与 tonemap 后可选，明确域）、时域项（用 GT/速度 warp 的帧间差/flicker、
-  disocclusion 区域误差、ghosting 读数）、区域热图/JSON 摘要；确定性、可重复。
+- `imgqa` 新子命令（按 `kdx-diag`，C++ + OpenCV；注册走 `cli_table_*.cpp` + `cli.h`/`cli.cpp`，
+  判据登记 `tools/imgqa/data/judgments.lua`）：序列级**读数（report-only）**——逐帧 MAE/L1/
+  L2/maxAbs/ULP（线性 HDR 与 tonemap 后可选，明确域）、时域项（用 GT/速度 warp 的帧间差/
+  flicker、disocclusion 区域误差、ghosting 读数）、区域热图/JSON 摘要；确定性、可重复。
+  ⚠ 沿用 `imgqa` 反模式口径：PSNR/SSIM 不作为交付画质判据（`tools/imgqa/judge.cpp` 已登记），
+  训练/验证读数与交付判据分开写。
 - 正反锚：identity=0；已知模糊/位移/亮度偏移必检出；冻结历史/错帧配对必被时域项检出；
   `imgqa selftest` 补反锚；测过判据有牙。
-- 验收：指标工具与测试入库；`just gates`/`tools-check` 绿；读数格式与计划流水账对接。
+- 验收：指标工具与测试入库；`just gates`/`tools-check` 绿（`just tools-check` 含 `imgqa
+  selftest`）；读数格式与计划流水账对接。
 
 #### 1D 阶段 1 收口
 
