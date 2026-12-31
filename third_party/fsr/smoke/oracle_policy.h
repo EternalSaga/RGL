@@ -10,7 +10,7 @@
 //     `(pass × 资源 × 判据)` 的档位标签，`capturesRaw()` 给采集范围。
 //     落盘/raw 容器/比较**只写一份**（在 fsr_oracle.cpp / imgqa 侧），policy 只回答档位与范围。
 //
-// 分档判据（口径 → docs/FSR纳入自身_plan.md §4.2 / 用户裁决）：
+// 分档判据（口径 → docs/FSR纳入自身_规范.md §5 / 用户裁决）：
 //   A0 = 结构/离散逐位：资源 manifest、dispatch 维度与顺序、clear/discard/reset 值与语义、
 //        frameIndex/resourceFrameIndex 相位、1×1 原子/frame info、LUT/默认常量等精确量。
 //   A1 = 同表达式浮点逐位：同设备/同 permutation/同输入/同运算顺序下 raw 逐字节相等；

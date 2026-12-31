@@ -5,13 +5,13 @@
 > 训练 GT 与动态序列，再把反向 pass 接进渲染图、参数/梯度缓冲与 TBPTT 接上，先打通「能训」
 > 的最小闭环，再做第一次自动调参。**第一步 = GT 基础设施，尽量复用现有捕获/参考/指标设施。**
 >
-> 相关：`docs/FSR纳入自身_plan.md`（前身：自家 8 pass 移植、可微函数地基、阶段 3 验收、§7 后续项）、
+> 相关：`docs/FSR纳入自身_规范.md`（前身已结案收敛：自家 8 pass 实现、可微函数地基、oracle 判据、§8 移交项）、
 > `docs/还债总账.md` 债-102（GT/方法学）与债-103（FSR 自动调参）、`docs/架构.md` §5（渲染图=计算图）、
 > `docs/FSR输入契约.md`（上采样输入口径）、`docs/确定性_讨论稿.md`（帧时间/固定步/暂停单步）、
 > `docs/rtgi_gt_参考路径追踪.md`（离线参考先例）、`docs/denoiser_replay_plan.md`（replay 先例）、
 > `docs/骨骼动画_plan.md`、`docs/粒子特效_plan.md`、`docs/技术概念.md`。
 >
-> ⚠ 本文所有 `§N` 指**本文**；指 FSR 计划必须写全名 `docs/FSR纳入自身_plan.md §N`。
+> ⚠ 本文所有 `§N` 指**本文**；指 FSR 规范必须写全名 `docs/FSR纳入自身_规范.md §N`。
 
 ---
 
@@ -19,7 +19,7 @@
 
 1. **FSR 阶段 1–5 基本完工**：自家 8 pass 接管默认 `aa.fsr`（阶段 3 验收通过）；阶段 4（TAA 拆分）
    无限期延期；阶段 5 已交付 5 旋钮 `fsr.tunables = { ... }` 表 + 热重载 + `/state.fsr.tunables`。
-   `docs/FSR纳入自身_plan.md §7` 明确把「反向 pass 入图/跨帧 BPTT/参数梯度缓冲」「参数存储分层」
+   `docs/FSR纳入自身_规范.md §8` 明确把「反向 pass 入图/跨帧 BPTT/参数梯度缓冲」「参数存储分层」
    挂为后续项——本计划承接。
 2. **用户 2026-12-31 裁决**：这些常量不想手工配置，最终要**自动跑出来**，而且参数远不止这 5 个；
    Lua table 只是先兜住标量参数集的可序列化入口（几十～几百个标量/超参），**CNN 权重/大张量走
@@ -78,9 +78,9 @@
 
 | 事实 | 位置 / 依据 |
 |---|---|
-| 自家 8 pass 默认接管，可微函数已标 `[Differentiable]`；dev-only 梯度对拍 36/36、反向入口 SPIR-V 编译过、正反锚 2/2 | `kdx/shaders/upscale_*.slang`；`tools/fsr_own_grad/`；`tools/upscale_grad_check.py`；`docs/FSR纳入自身_plan.md §4.3` |
+| 自家 8 pass 默认接管，可微函数已标 `[Differentiable]`；dev-only 梯度对拍 36/36、反向入口 SPIR-V 编译过、正反锚 2/2 | `kdx/shaders/upscale_*.slang`；`tools/fsr_own_grad/`；`tools/upscale_grad_check.py`；`docs/FSR纳入自身_规范.md §3.3` |
 | 5 旋钮 `fsr.tunables` 表 + 热重载 + `/state.fsr.tunables` 已入库；默认=移植基线逐位 | commit `e5f61b49` → `3cabb7b8`；`kdx/base/runtime_config*.cppm`、`kdx/frame/debug_rpc_capabilities.cppm`、`kdx/rpc_schema.lua` |
-| 当前「预烘焙参考」是**对拍参考**（vendor fp32 非 LUT 参考表 `build/fsr_oracle_fp32`、截图锚），不是训练质量 GT；`tools/fsr_own_oracle/` 是 dev-only 合成场景 GPU 夹具（`contract_probe`/`spatial_*`/`temporal_smoke`/`temporal_multi`，`fsr-oracle-v1` + `KDXRAW01`），可做**单元级/小序列梯度与 TBPTT 测试**，不是真实场景 GT | `tools/fsr_own_oracle/main.cppm`；`tools/fsr_own_gpu_check.py`；`docs/FSR纳入自身_plan.md §4.2` |
+| 当前「预烘焙参考」是**对拍参考**（vendor fp32 非 LUT 参考表 `build/fsr_oracle_fp32`、截图锚），不是训练质量 GT；`tools/fsr_own_oracle/` 是 dev-only 合成场景 GPU 夹具（`contract_probe`/`spatial_*`/`temporal_smoke`/`temporal_multi`，`fsr-oracle-v1` + `KDXRAW01`），可做**单元级/小序列梯度与 TBPTT 测试**，不是真实场景 GT | `tools/fsr_own_oracle/main.cppm`；`tools/fsr_own_gpu_check.py`；`docs/FSR纳入自身_规范.md §5` |
 | 捕获面已有：`/readback`（同帧多附件 raw + manifest，`KDXRAW01` 格式，白名单 `kRawReadbackOptionalAttachments` 已含 `velocity`/`scene_hdr`（rgba16_sfloat 线性 HDR）等 17 枚）、`/shot`（任意附件名但只出 8-bit PNG）、`/shotburst`（帧序列连拍 1..1024，只出 PNG）、`frame_capture` `requestRawAttachments`/`raw_image.cppm`（`KDXRAW01` 头 64B）、`tools/smoke.py` `capture_exact_frame`、`tools/regress.py` `capture`/`capture_raw_arm`（每臂多进程各一帧）、`tools/rpc_endpoints_live.py`；`tools/qa_scenes.py` 程序化 QA 场景 | `kdx/base/raw_image.cppm`；`kdx/frame/frame_capture.cppm`；`kdx/rpc_schema.lua`；`tools/smoke.py`；`tools/regress.py` |
 | 捕获面缺口：`/readback` 白名单**不含**上采样关键输入 `depth`、色链头 `ao_applied`/`ssr_applied` 与自家 23 枚 history 附件；无**单进程连续 N 帧 raw 浮点序列**（`/readback` 单帧锚，`/shotburst` 只 PNG）；扩白名单要同步 `raw_image.cppm` + `rawReadbackPngMapping` + `frame_capture_impl` static_assert 三处；FSR 实际输入解析 = `graphFsrInputs`（color 链头 + velocity + depth）+ `upscaleOwnAttachmentDescs()` 23 枚 | `kdx/base/raw_image.cppm`；`kdx/scene/render_graph_facts.cppm`；`kdx/scene/render_graph_upscale_own.cppm`；`kdx/frame/frame_capture_impl.cppm` |
 | 时间/确定性：`FrameTime` 单一入口 T0、固定步+固定调度 T1/T1a、`sim_clock` 暂停/单步 T1b、`sim_hash`、`sim_schedule` 与 `/sim/control` 已落地；`T2b` 渲染插值、`T3` snapshot/restore/重放**未开工**；`dtSeconds` 来自 `FrameTime`，FSR `frameTimeDelta` 是唯一进画面的墙钟例外（训练/采集必须用固定 dt）；`sim_hash` 不含相机位姿（相机/动画用帧驱动纯函数：`animation.frame_driven`、`frame_yaw`/`frame_dolly`/`frame_dolly_amplitude`/`period`，同帧号同姿态）；物理有 `stepFixed` 但**无 seed 参数**；VFX 有 `VfxSpawnCommand.seed` | `docs/确定性_讨论稿.md` §2 T0–T2a；`kdx/base/frame_time.cppm`、`sim_clock.cppm`、`sim_hash.cppm`、`sim_schedule.cppm`；`configs/runtime.lua`、`configs/camera.lua` |
@@ -88,7 +88,7 @@
 | 债-103 红线：**loss 必须带时域项**（只有单帧 GT loss 时，全局最优是锁死历史不更新 = ghosting 极端形态）；护栏 = 留出集（调参场景 ≠ 验收场景）；clip 换光滑激活在 FSR 上合法、在 TAA 上非法 | `docs/还债总账.md` 债-103 |
 | 离线参考先例：`docs/rtgi_gt_参考路径追踪.md`（GT 是离线参考、判据在辐照度域、不发明指标）；`docs/denoiser_replay_plan.md`（replay 合同） | 同左 |
 | **系统 slang 实测（2026-12-31 复核）**：`/usr/bin/slangc` = **2026.22.1**（Gentoo），仓库 CMake 目前 pin `2026.16` 走 FetchContent。三模块最小复现（`tools/upstream/slang_bwd_diff_repro/`）：**2026.16 复现**（direct=4 / indirect=0），**2026.22.1 已不复现**（direct=indirect=4）；最小条件 = inner 在模块 A、outer 在模块 B 调 inner、入口 C 同时直接/间接 `bwd_diff`，且直接调用在前（单文件/两模块外层或间接在前均不复现）。现有「本地薄包装规避」两版均 36/36 梯度对拍 PASS、反向入口 SPIR-V 编译过（170924 B）、反锚 2/2 DETECTED。详情与英文 issue 草稿见 `docs/上游投递_Slang_bwd_diff.md`。系统 slang `-target cpp` 输出会内嵌 prelude 且 `SLANG_PRELUDE_STD` 为空，g++16 下需在 dev 工具里归一成 `#include <slang-cpp-prelude.h>`（仅探针工具问题，不进生产构建） | `docs/上游投递_Slang_bwd_diff.md`；`tools/upstream/slang_bwd_diff_repro/`；`cmake/SlangFetch.cmake` |
-| 已有可训练参数唯一入口 `UpscaleTunables`（`sharpness` + 5 旋钮 + `enableSharpening`，默认钉 vendor 基线；头注已写「未来训练/微调唯一入口」）；**无任何梯度缓冲/反向 pass/优化器/训练循环**（`kdx` 侧 grep 零命中；只有 dev-only `tools/fsr_own_grad/`） | `kdx/base/upscale_types.cppm`；`kdx/base/upscale_params.cppm`；`docs/FSR纳入自身_plan.md §4.3` |
+| 已有可训练参数唯一入口 `UpscaleTunables`（`sharpness` + 5 旋钮 + `enableSharpening`，默认钉 vendor 基线；头注已写「未来训练/微调唯一入口」）；**无任何梯度缓冲/反向 pass/优化器/训练循环**（`kdx` 侧 grep 零命中；只有 dev-only `tools/fsr_own_grad/`） | `kdx/base/upscale_types.cppm`；`kdx/base/upscale_params.cppm`；`docs/FSR纳入自身_规范.md §3.3` |
 | 现有动态能力：骨骼动画（Fox.glb 蒙皮已接，`animation.frame_driven` 可复现）、粒子 P0–P3 已验收（`KDX_VFX_PROBE`、`VfxSpawnCommand.seed`）、物理固定步 `stepFixed`（无 seed）；动态 GT 先做**相机运动 + 脚本化物运动/骨骼动画**，物理/粒子后续覆盖（不阻塞第一步） | `docs/骨骼动画_plan.md`、`docs/粒子特效_plan.md`、`docs/物理模块化_plan.md`、`kdx/scene/physics_scene_impl.cppm` |
 
 ---
@@ -133,7 +133,7 @@
   脚本可读写）。
 - **CNN 权重/大张量**：二进制权重 sidecar + GPU 参数缓冲/梯度缓冲；不进 `runtime.lua`；加载器按
   tensor 清单读；训练导出/加载有哈希与版本。
-- 所有可训练参数必须是数据/CB/参数缓冲而非编译期字面量（`docs/FSR纳入自身_plan.md §4.3`）；
+- 所有可训练参数必须是数据/CB/参数缓冲而非编译期字面量（`docs/FSR纳入自身_规范.md §3.3`）；
   但**不逐个暴露成手配键**——参数注册表是唯一清单，配置只暴露一小撮运行期旋钮。
 
 ### 3.4 可微策略（用户 2026-12-31：8 个 no_diff pass 先固定梯度试试看）
@@ -405,5 +405,5 @@
   fp16/QAT 生产部署；新的确定性回放/snapshot 能力落地（可简化动态 GT 采集）；系统 slang bug
   修复或版本破坏；`docs/还债总账.md` 债-102 前半（「可微/解析梯度通路打通后作废」）与债-103
   的进展指针同步更新。
-- 明确不得失踪的后续项：阶段 5 清单；GT 数据/权重版本与磁盘生命周期；`docs/FSR纳入自身_plan.md §7`
+- 明确不得失踪的后续项：阶段 5 清单；GT 数据/权重版本与磁盘生命周期；`docs/FSR纳入自身_规范.md §8`
   里尚未做的 fp16 生产接线、更激进 SPD half 等仍由原计划/后续账跟踪。

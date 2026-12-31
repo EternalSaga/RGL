@@ -1,6 +1,6 @@
 // oracle_diff_metric.cpp —— `imgqa fsr-oracle` 的**纯判据层**（不碰磁盘/引擎/OpenCV）。
 //
-// 档位分派与预算纪律（口径 → oracle_diff.h 头注与 docs/FSR纳入自身_plan.md §4.2）：
+// 档位分派与预算纪律（口径 → oracle_diff.h 头注与 docs/FSR纳入自身_规范.md §5）：
 //   A0/A1 = raw 逐字节相等（A1 在 nonBitExact 时降级为 INFO，不判 FAIL）；
 //   B     = maxAbs / maxUlp / diffPixelRatio 三项必须显式预算（+ 可选 energyRatio /
 //           centroidPx）。预算缺失 = FAIL（绝不静默给默认宽容差）。

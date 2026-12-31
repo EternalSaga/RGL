@@ -2,7 +2,7 @@
 #define KDX_IMGQA_ORACLE_DIFF_H
 // oracle_diff.h —— `imgqa fsr-oracle` 的**跨 TU 面**（类型 + 纯判据函数声明）。
 //
-// ## 这台量具防的是什么（阶段 2：docs/FSR纳入自身_plan.md §4.2）
+// ## 这台量具防的是什么（阶段 2：docs/FSR纳入自身_规范.md §5）
 // 自家 Slang 逐 pass 移植要用 vendor 的逐 pass dump 当 oracle。dump 的每一条
 // `(pass × 资源 × 判据)` 在 manifest 里带档位标签：
 //   · **A0 结构/离散逐位**：资源 manifest、dispatch 维度与顺序、clear/discard/reset 值、

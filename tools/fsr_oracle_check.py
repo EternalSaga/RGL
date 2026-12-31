@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fsr-oracle 验收编排（阶段 2，docs/FSR纳入自身_plan.md §4.2）。
+"""fsr-oracle 验收编排（阶段 2，docs/FSR纳入自身_规范.md §5）。
 
 只做三件事（stdlib-only；量具本体在 `fsr_oracle` 夹具与 `imgqa fsr-oracle`，本脚本不重写判据）：
   1. 在本机**所有可用 Vulkan 设备**上跑 A1 档全部场景（五套：contract_probe / spatial_static /

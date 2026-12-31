@@ -5,7 +5,7 @@
 // `ffx_fsr3upscaler_vk` 无钩子代码/符号）；产出 = 同一份 raw（KDXRAW01 容器）+ manifest
 // （档位标签 / 资源/pass/动作/常量/设备与 permutation）。比较工具 = `imgqa fsr-oracle`。
 //
-// 五套场景（docs/FSR纳入自身_plan.md §4.2/§4.3）：
+// 五套场景（docs/FSR纳入自身_规范.md §5）：
 //   1) contract_probe  —— 契约探针常量输入（常量 MV/depth/jitter，逐位档）
 //   2) spatial_static  —— 纯空间固定场景（temporal=false、每帧 reset=true、静态机位）
 //   3) spatial_moving  —— 纯空间固定场景（同上，运动机位 = 确定性非零 MV 场）
