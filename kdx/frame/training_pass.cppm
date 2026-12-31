@@ -2,21 +2,22 @@ module;
 export module training_pass;
 
 /**
- * training_pass —— 阶段 3B-2a/3B-2b-1/3B-2b-2b dev-only 训练图特性（`upscale.train`）的
+ * training_pass —— 阶段 3B-2a/3B-2b-1/3B-2b-2b/3B-2b-2c/3B-2b-2d dev-only 训练图特性（`upscale.train`）的
  * **图内 loss+反向段节点体**接口（kdxframe；实现住实现分区 `training_pass:impl`，构造期
  * 装配住接口分区 `training_pass:runtime`）。
  *
- * 缝 = 接口瘦身：装配层（main:fsr_node）只需按图事实登记 8 条节点体，不应背训练运行时/
+ * 缝 = 接口瘦身：装配层（main:fsr_node）只需按图事实登记 9 条节点体，不应背训练运行时/
  * GT 读取/`shader` 工厂的整条 import 闭包（实测直接 import 实现会把 main_fsr_node 闭包
  * 53→66 撞 60 预算）。接口分区仍属同一模块，callers 只 import 本接口声明。
  *
  * 契约（完整见实现分区文件头）：图里有 `training_gt_upload` / `training_loss` /
  * `training_loss_reduce` / `training_rcas_adjoint` / `training_accum_adjoint` /
- * `training_accum_lr_adjoint` / `training_reactivity_adjoint` /
- * `training_dparams_reduce` 八条 compute pass 时登记 loss+反向段节点体（GT 上传 → 占位线性
- * HDR RGB L2 + dL/dout → 固定顺序二段归约 → rcas adjoint → pass7 adjoint replay（velocity
- * 局部梯度 + HR 局部梯度）→ LR gather 转置 → pass5 4 旋钮重放 → dParams 固定顺序三段归约）；
- * 八条都不在 = 门关零构造；只有部分 = 硬失败。
+ * `training_accum_lr_adjoint` / `training_instability_adjoint` /
+ * `training_reactivity_adjoint` / `training_dparams_reduce` 九条 compute pass 时登记
+ * loss+反向段节点体（GT 上传 → 占位线性 HDR RGB L2 + dL/dout → 固定顺序二段归约 →
+ * rcas adjoint → pass7 adjoint replay（velocity 局部梯度 + HR 局部梯度）→ LR gather 转置
+ * → pass6 图内 adjoint（mask 邻接贡献）→ pass5 4 旋钮重放 → dParams 固定顺序三段归约）；
+ * 九条都不在 = 门关零构造；只有部分 = 硬失败。
  */
 
 import kdxstd;
@@ -32,11 +33,11 @@ import upscale_types;        // 阶段 3B-2b-1/3B-2b-2b：UpscaleFrameParityStat
 namespace Knodax {
 
 /**
- * 登记训练 loss+反向段的 8 条图内 compute 节点体（契约见实现分区 `training_pass:impl`）。
+ * 登记训练 loss+反向段的 9 条图内 compute 节点体（契约见实现分区 `training_pass:impl`）。
  * @param registry       compute 条注册表（条目名 = kTraining*State）
  * @param device         设备层
  * @param resources      资源层
- * @param rtCache        RT 缓存（13 枚训练图附件托管）
+ * @param rtCache        RT 缓存（14 枚训练图附件托管）
  * @param graph          终图编译产物（图事实判据 + 链头色输入解析）
  * @param renderExtent   首建渲染网格
  * @param upscaleExtent  首建上屏/输出分辨率（GT 必须与它同尺寸）

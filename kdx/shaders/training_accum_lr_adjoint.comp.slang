@@ -59,6 +59,7 @@
 
 import upscale_common;
 import upscale_math_accumulate;
+import training_math_transpose;
 
 struct TrainingAccumLrAdjointPush
 {
@@ -77,60 +78,8 @@ struct TrainingAccumLrAdjointPush
 [[vk::binding(2, 0)]] RWTexture2D<float4> g_dmask;
 [[vk::binding(3, 0)]] RWTexture2D<float> g_dluma;
 
-/// 单轴 p 的保守窗口（推导见文件头）。
-void axisWindow(float q, float shift, float render, float upscale, float maxRender,
-    out int lo, out int hi)
-{
-    const float clampedLo = (q - 0.5) * (maxRender / render);
-    const float clampedHi = (q + 1.5) * (maxRender / render);
-    if (clampedLo > render - 0.5 || clampedHi < 0.5)
-    {
-        lo = 1;
-        hi = 0;
-        return;
-    }
-    const float scale = render / upscale;
-    const float maxP = upscale - 1.0;
-    float pLo = -1.0;
-    float pHi = maxP + 1.0;
-    if (clampedLo > 0.5)
-        pLo = (clampedLo - shift) / scale - 0.5;
-    if (clampedHi < render - 0.5)
-        pHi = (clampedHi - shift) / scale - 0.5;
-    pLo = clamp(pLo, -2.0, maxP + 2.0);
-    pHi = clamp(pHi, -2.0, maxP + 2.0);
-    const int maxPi = int(upscale) - 1;
-    lo = max(0, min(int(floor(pLo)) - 1, maxPi));
-    hi = max(0, min(int(ceil(pHi)) + 1, maxPi));
-    if (lo > hi)
-    {
-        lo = 1;
-        hi = 0;
-    }
-}
-
-/// 单张 LR 纹素 q 从前向 2×2 双线性 footprint 收到的总权重（clamp-to-edge 合并）。
-float bilinearWeightToTexel(float2 uv, int2 texSize, int2 q)
-{
-    const float2 pxSample = (uv * float2(texSize)) - float2(0.5, 0.5);
-    const float2 pxFrac = frac(pxSample);
-    const int2 base = int2(floor(pxSample));
-    const float4 weight = upscaleBilinearWeightsFromFrac(pxFrac);
-    const int2 offsets[4] = {int2(0, 0), int2(1, 0), int2(0, 1), int2(1, 1)};
-    const float ws[4] = {weight.x, weight.y, weight.z, weight.w};
-    float sum = 0.0;
-    [MaxIters(4)]
-    for (int i = 0; i < 4; ++i)
-    {
-        if (ws[i] != 0.0)
-        {
-            const int2 corner = upscaleClampLoad(base, offsets[i], texSize);
-            if (corner.x == q.x && corner.y == q.y)
-                sum += ws[i];
-        }
-    }
-    return sum;
-}
+// `axisWindow` / `bilinearWeightToTexel` 住共享叶子 `training_math_transpose.slang`
+// （与 `training_instability_adjoint` 同一份窗口/权重实现，不抄第二份）。
 
 /// mask 采样 UV（同 pass 7 `fLrUv_HwSampler` 单源公式）。
 float2 maskUvForHrPixel(int2 p)

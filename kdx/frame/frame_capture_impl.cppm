@@ -152,7 +152,9 @@ consteval bool debugWhitelistNamesBound() {
 		// 第二十~二十三枚（阶段 3B-2a 训练 loss 段）：上采样输出 + GT + dL/dout + 1×1 loss 镜像。
 		kUpscaleOutName, kTrainingGtName, kTrainingDlossName, kTrainingLossReadoutName,
 		// 第二十四枚（阶段 3B-2b-1）：3×1 dParams 梯度镜像。
-		kTrainingDparamsReadoutName};
+		kTrainingDparamsReadoutName,
+		// 第二十五枚（阶段 3B-2b-2d）：pass6 adjoint 的 mask 邻接贡献（render 网格）。
+		kTrainingInstabilityDmaskName};
 	for (size_t i = 0; i < graphNames.size(); ++i)
 		if (kRawReadbackOptionalAttachments[i] != graphNames[i] || graphNames[i].empty())
 			return false;
@@ -176,7 +178,7 @@ consteval bool dynamicPairFormatsBound() {
 		&& rawImageFormatBytes(kAoAppliedFormat) == 8u;
 }
 
-/** 第二十~二十三枚（阶段 3B-2a）：upscale_out 走 rgba16_sfloat；训练三枚走 rgba32_sfloat（16 B/px）。 */
+/** 第二十~二十五枚（阶段 3B-2a/2d）：upscale_out 走 rgba16_sfloat；训练五枚走 rgba32_sfloat（16 B/px）。 */
 consteval bool trainingFormatsBound() {
 	return kRawReadbackOptionalAttachments[19] == kUpscaleOutName
 		&& kUpscaleFormat == "rgba16_sfloat" && rawImageFormatBytes(kUpscaleFormat) == 8u
@@ -184,6 +186,7 @@ consteval bool trainingFormatsBound() {
 		&& kRawReadbackOptionalAttachments[21] == kTrainingDlossName
 		&& kRawReadbackOptionalAttachments[22] == kTrainingLossReadoutName
 		&& kRawReadbackOptionalAttachments[23] == kTrainingDparamsReadoutName
+		&& kRawReadbackOptionalAttachments[24] == kTrainingInstabilityDmaskName
 		&& kTrainingGtFormat == "rgba32_sfloat"
 		&& rawImageFormatBytes(kTrainingGtFormat) == 16u;
 }

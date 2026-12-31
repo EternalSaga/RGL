@@ -412,6 +412,12 @@ def luma_weighted(factor, mvx, mvy, disoc, reactive, shading):
     return factor * w
 
 
+def instability_adjoint_chain(factor, mvx, mvy, mr, mg, mb, ma):
+    """3B-2b-2d：raw 采样 mask → saturate → 加权因子（mask.a 不参与）。"""
+    del ma
+    return luma_weighted(factor, mvx, mvy, sat(mg), sat(mr), sat(mb))
+
+
 def rcas_luma2(c):
     return c[2] * 0.5 + (c[0] * 0.5 + c[1])
 
@@ -1028,6 +1034,10 @@ def build_cases():
         [0.3, 0.16, 0.4, 0.1, 0.1, 0.6], 6,
         lambda x: kernel_bias_chain_value(x[0], x[1], x[2], x[3], x[4], x[5]),
         p_tol=(2e-5, 3e-4), g_tol=(2e-4, 3e-3))
+    # 3B-2b-2d：pass6 adjoint 的 mask 通道链（raw mask.rgba → saturate → 加权因子）。
+    add(37, "instability_adjoint_chain",
+        [0.7, 0.004, 0.002, 0.2, 0.1, 0.3, 0.5], 7,
+        lambda x: instability_adjoint_chain(x[0], x[1], x[2], x[3], x[4], x[5], x[6]))
     return cases
 
 
@@ -1147,6 +1157,17 @@ def main() -> int:
     print(f"3B-2b-2a kernel_bias_chain: finite={kbc_finite} "
           f"velocityFactor_grad={g36[0]:+.6e} nonzero_grads={kbc_nonzero_count}/6 -> "
           f"{'OK' if kbc_ok else 'FAIL'}")
+
+    # 2b. 3B-2b-2d pass6 mask 邻接链锚：mask.r/g/b 梯度非零、mask.a 梯度恒 0（不参与）。
+    r37 = next(r for r in results if r["id"] == 37)
+    g37 = [row["analytic"] for row in r37["grads"]]
+    iac_finite = math.isfinite(r37["primalSlang"]) and all(math.isfinite(v) for v in g37)
+    iac_mask_nonzero = all(abs(g37[i]) > 1e-9 for i in (3, 4, 5))
+    iac_mask_a_zero = g37[6] == 0.0
+    iac_ok = bool(iac_finite and iac_mask_nonzero and iac_mask_a_zero)
+    print(f"3B-2b-2d instability_adjoint_chain: finite={iac_finite} "
+          f"mask_grads=({g37[3]:+.6e},{g37[4]:+.6e},{g37[5]:+.6e}) "
+          f"mask_a_grad={g37[6]:+.1e} -> {'OK' if iac_ok else 'FAIL'}")
 
     # 3. 反锚①：故意坏梯度必须 FAIL（同 case 0 容差）
     case0 = next(c for c in cases if c["id"] == 0)
@@ -1284,6 +1305,10 @@ def main() -> int:
                                 "velocityFactorGrad": g36[0],
                                 "nonzeroGrads": kbc_nonzero_count,
                                 "grads": g36},
+            "positiveInstabilityAdjointChainMaskGrads": iac_ok,
+            "instabilityAdjointChain": {"finite": iac_finite,
+                                        "maskGrads": g37[3:7],
+                                        "grads": g37},
         },
         "bugProbe": {
             "ok": bug_probe_ok,
@@ -1294,13 +1319,14 @@ def main() -> int:
     REPORT.write_text(json.dumps(report, indent=2, ensure_ascii=False))
     ok = (all_pass and bad_grad_detected and mutation_detected
           and chain["allPass"] and chain["allNonzero"]
-          and chain_mutation_detected and chain_dropped_detected and kbc_ok
+          and chain_mutation_detected and chain_dropped_detected and kbc_ok and iac_ok
           and bug_probe_ok)
     print(f"upscale_grad_check: {'PASS' if ok else 'FAIL'} "
           f"({len(results)} cases, {sum(1 for r in results if r['pass'])} pass; "
           f"chain {sum(1 for r in chain['params'] if r['ok'])}/"
           f"{len(chain['params'])}); "
-          f"kernelBiasChain={'ok' if kbc_ok else 'FAIL'}; report = {REPORT}")
+          f"kernelBiasChain={'ok' if kbc_ok else 'FAIL'}; "
+          f"instabilityAdjointChain={'ok' if iac_ok else 'FAIL'}; report = {REPORT}")
     return 0 if ok else 1
 
 

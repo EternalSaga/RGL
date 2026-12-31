@@ -299,6 +299,7 @@ kdx_reflect_compute_access(compute_access.json compute_bindings_generated
     shaders/training_rcas_adjoint.comp.slang
     shaders/training_accum_adjoint.comp.slang
     shaders/training_accum_lr_adjoint.comp.slang
+    shaders/training_instability_adjoint.comp.slang
     shaders/training_reactivity_adjoint.comp.slang
     shaders/training_dparams_reduce.comp.slang)
 
@@ -451,6 +452,7 @@ kdx_reflect_compute_push(compute_push_types_generated
     shaders/training_rcas_adjoint.comp.slang
     shaders/training_accum_adjoint.comp.slang
     shaders/training_accum_lr_adjoint.comp.slang
+    shaders/training_instability_adjoint.comp.slang
     shaders/training_reactivity_adjoint.comp.slang
     shaders/training_dparams_reduce.comp.slang)
 

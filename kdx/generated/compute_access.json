@@ -975,6 +975,21 @@
       ]
     },
     {
+      "shader": "training_instability_adjoint.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_inputExposure", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_dilatedReactiveMasks", "access": "read"},
+        {"binding": 2, "param": "g_dilatedMotionVectors", "access": "read"},
+        {"binding": 3, "param": "g_lumaHistorySrv", "access": "read"},
+        {"binding": 4, "param": "g_currentLuma", "access": "read"},
+        {"binding": 5, "param": "g_dseed", "access": "read"},
+        {"binding": 6, "param": "g_dmask", "access": "readWrite"},
+        {"binding": 7, "param": "g_linearClampSampler", "access": "none"}
+      ]
+    },
+    {
       "shader": "training_loss.comp.slang",
       "entry": "main",
       "params": [
@@ -1022,7 +1037,8 @@
         {"binding": 6, "param": "g_accumulationSrv", "access": "read"},
         {"binding": 7, "param": "g_reactivityPartial", "access": "readWrite"},
         {"binding": 8, "param": "g_linearClampSampler", "access": "none"},
-        {"binding": 9, "param": "g_trainableParams", "access": "read"}
+        {"binding": 9, "param": "g_trainableParams", "access": "read"},
+        {"binding": 10, "param": "g_instabilityDmask", "access": "read"}
       ]
     },
     {

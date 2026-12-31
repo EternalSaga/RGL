@@ -11,8 +11,8 @@
      （base + 4 阶 5 点：0.3/0.4/0.5/0.6/0.7，h=0.1；避开默认 1.0 边界；不使用不支持的
      嵌套 `--set`）；
   3. `/readback` 取同帧 `upscale_out` / `training_gt` / `training_dloss` /
-     `training_loss_readout` / `training_dparams_readout`，`/state` 确认图里有 8 条训练
-     pass 与 16 枚训练附件（删 accum adjoint / 归约 = 这里点名失败）；
+     `training_loss_readout` / `training_dparams_readout`，`/state` 确认图里有 9 条训练
+     pass 与 17 枚训练附件（删 accum adjoint / 归约 = 这里点名失败）；
   4. GPU 解析梯度 = `training_dparams_readout.velocityFactor`（`dL/d(velocityFactor)`；
      `training_accum_adjoint` 写块部分和 → `training_dparams_reduce` 固定顺序归约）；
   5. **主判据 = raw GPU forward loss 4 阶中心差分**：dL/dvelocityFactor（解析）vs
@@ -63,14 +63,15 @@ READBACK_ATTACHMENTS = ["upscale_out", "training_gt", "training_dloss",
                         "training_loss_readout", "training_dparams_readout"]
 EXPECTED_TRAINING_PASSES = ["training_gt_upload", "training_loss", "training_loss_reduce",
                             "training_rcas_adjoint", "training_accum_adjoint",
-                            "training_accum_lr_adjoint", "training_reactivity_adjoint",
-                            "training_dparams_reduce"]
+                            "training_accum_lr_adjoint", "training_instability_adjoint",
+                            "training_reactivity_adjoint", "training_dparams_reduce"]
 EXPECTED_TRAINING_ATTACHMENTS = [
     "training_gt", "training_dloss", "training_loss_partial", "training_loss_readout",
     "training_rcas_dinput", "training_dparams_partial", "training_accum_partial",
     "training_accum_dmask_local", "training_accum_dluma_local", "training_accum_dmask",
-    "training_accum_dluma", "training_reactivity_partial", "training_dparams_readout",
-    "training_gt_buffer", "training_loss_scalar", "training_dparams",
+    "training_accum_dluma", "training_reactivity_partial", "training_instability_dmask",
+    "training_dparams_readout", "training_gt_buffer", "training_loss_scalar",
+    "training_dparams",
 ]
 # 实测判据：4 阶 5 点消曲率 + 大 h 压 rgba16 量化噪声；实测相对残差 ~2.6%
 # （abs ~1.01e-5，来源 = upscale_out rgba16 量化 + rcas 近似倒数代理 ~1% + 小信号），

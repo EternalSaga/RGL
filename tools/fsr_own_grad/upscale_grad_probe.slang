@@ -1162,3 +1162,43 @@ export __extern_cpp void upscale_probe_36(float x0, float x1, float x2, float x3
     bwd_diff(probeKernelBiasChain)(d0, d1, d2, d3, d4, d5, 1.0);
     g0 = d0.d; g1 = d1.d; g2 = d2.d; g3 = d3.d; g4 = d4.d; g5 = d5.d;
 }
+
+/// 3B-2b-2d：pass6 adjoint 的 mask 通道链（raw 采样 mask 4 通道 → saturate →
+/// upscaleLumaInstabilityWeightedFactor）。可微输入 = factor / mv.xy / mask.rgba；
+/// 与 GPU `trainingInstabilityWeightedReplay` 同式（mask.a 不参与，梯度恒 0）。
+[Differentiable]
+float probeInstabilityAdjointChain(float factor, float2 motionVector, float4 maskSample)
+{
+    const float reactiveMask = saturate(maskSample[0]);
+    const float disocclusion = saturate(maskSample[1]);
+    const float shadingChange = saturate(maskSample[2]);
+    return upscaleLumaInstabilityWeightedFactor(factor, motionVector, disocclusion,
+        reactiveMask, shadingChange);
+}
+
+/// 3B-2b-2d：pass6 加权因子/邻接链的 CPU 探针导出（case 37；7 梯度 = factor/mv.x/mv.y/
+/// mask.r/mask.g/mask.b/mask.a；mask.a 梯度恒 0 作通道锚）。
+export __extern_cpp void upscale_probe_37(float x0, float x1, float x2, float x3,
+    float x4, float x5, float x6, float x7, float x8, float x9, float x10, float x11,
+    float x12, float x13, float x14, float x15, out float primal, out float g0,
+    out float g1, out float g2, out float g3, out float g4, out float g5, out float g6,
+    out float g7, out float g8, out float g9, out float g10, out float g11, out float g12,
+    out float g13, out float g14, out float g15)
+{
+    primal = 0.0;
+    g0 = 0.0; g1 = 0.0; g2 = 0.0; g3 = 0.0;
+    g4 = 0.0; g5 = 0.0; g6 = 0.0; g7 = 0.0;
+    g8 = 0.0; g9 = 0.0; g10 = 0.0; g11 = 0.0;
+    g12 = 0.0; g13 = 0.0; g14 = 0.0; g15 = 0.0;
+
+    primal = probeInstabilityAdjointChain(x0, float2(x1, x2),
+        float4(x3, x4, x5, x6));
+    DifferentialPair<float> d0 = diffPair(x0, 0.0);
+    DifferentialPair<float2> dMv = diffPair(float2(x1, x2), float2(0.0, 0.0));
+    DifferentialPair<float4> dMask
+        = diffPair(float4(x3, x4, x5, x6), float4(0.0, 0.0, 0.0, 0.0));
+    bwd_diff(probeInstabilityAdjointChain)(d0, dMv, dMask, 1.0);
+    g0 = d0.d;
+    g1 = dMv.d.x; g2 = dMv.d.y;
+    g3 = dMask.d.x; g4 = dMask.d.y; g5 = dMask.d.z; g6 = dMask.d.w;
+}

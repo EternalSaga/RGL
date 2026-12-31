@@ -155,7 +155,7 @@ export inline constexpr std::array<std::string_view, 3> kRawReadbackCandidates{
 //     材质掩膜 A/B 配对差用它，而不是交付 PNG 的 8-bit 量化值）。
 // 两枚都按 `kFloatRadianceLog` 档落盘 PNG（数值判据吃 `.bin`）。存在性仍由运行期图决定
 // （`scene_hdr` 在自定义图可能没有；点名而图里没有 = 404）。
-export inline constexpr std::array<std::string_view, 24> kRawReadbackOptionalAttachments{
+export inline constexpr std::array<std::string_view, 25> kRawReadbackOptionalAttachments{
 	"rtgi_fixed", "rtgi_fixed2", "rtgi_denoise_radiance", "rtgi_denoise_accum",
 	"rtgi_diffuse", "rtgi_diffuse_full", "rtgi_hitdist",
 	"gbuffer_metalrough", "gbuffer_albedo", "rtgi_denoise_guides0",
@@ -175,7 +175,11 @@ export inline constexpr std::array<std::string_view, 24> kRawReadbackOptionalAtt
 	"upscale_out", "training_gt", "training_dloss", "training_loss_readout",
 	// 第二十四枚（阶段 3B-2b-1）：`training_dparams_readout`（3×1 dParams 梯度镜像，
 	// rgba32_sfloat；5 旋钮梯度 + rcasConfigGrad[4]）。存在性由运行期图决定。
-	"training_dparams_readout"};
+	"training_dparams_readout",
+	// 第二十五枚（阶段 3B-2b-2d）：`training_instability_dmask`（pass6 adjoint 的 mask 邻接
+	// 贡献，render 网格 rgba32_sfloat；按 `kFloatRadianceLog` 落盘 PNG，数值判据只吃
+	// `.bin`）。夹具用它读「门开 ∧ factor=1」像素是否存在；存在性由运行期图决定。
+	"training_instability_dmask"};
 
 /** 名字在 debug 白名单里吗（顺序契约与 PNG 映射档都由它决定，见上一条）。 */
 export constexpr bool isRawReadbackOptionalAttachment(std::string_view name) {

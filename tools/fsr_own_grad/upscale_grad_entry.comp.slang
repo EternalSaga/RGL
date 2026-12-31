@@ -81,6 +81,17 @@ UpscaleLumaInstabilityData gdComputeLumaInstabilityFactor(UpscaleLumaInstability
 [Differentiable]
 float gdLumaInstabilityWeightedFactor(float f, float2 mv, float d, float r, float s)
 { return upscaleLumaInstabilityWeightedFactor(f, mv, d, r, s); }
+
+// 阶段 3B-2b-2d：pass6 adjoint 的 mask 通道链（raw 采样 mask → saturate → 加权因子）。
+[Differentiable]
+float gdInstabilityAdjointChain(float factor, float2 motionVector, float4 maskSample)
+{
+    const float reactiveMask = saturate(maskSample[0]);
+    const float disocclusion = saturate(maskSample[1]);
+    const float shadingChange = saturate(maskSample[2]);
+    return upscaleLumaInstabilityWeightedFactor(factor, motionVector, disocclusion,
+        reactiveMask, shadingChange);
+}
 [Differentiable]
 float4 gdLanczos2Resample(float4 c0, float4 c1, float4 c2, float4 c3, float t)
 { return lanczos2Resample(c0, c1, c2, c3, t); }
@@ -347,6 +358,14 @@ void main(uint3 tid : SV_DispatchThreadID)
         DifferentialPair<float> dShading = diffPair(0.3, 0.0);
         bwd_diff(gdLumaInstabilityWeightedFactor)(dFactor, dMv, dDisoc, dReactive, dShading, 1.0);
         sink += dFactor.d + dMv.d.x + dMv.d.y + dDisoc.d + dReactive.d + dShading.d;
+
+        DifferentialPair<float> dFactor2 = diffPair(0.7, 0.0);
+        DifferentialPair<float2> dMv2 = diffPair(float2(0.004, 0.002), float2(0.0, 0.0));
+        DifferentialPair<float4> dMask = diffPair(float4(0.2, 0.1, 0.3, 0.5),
+            float4(0.0, 0.0, 0.0, 0.0));
+        bwd_diff(gdInstabilityAdjointChain)(dFactor2, dMv2, dMask, 1.0);
+        sink += dFactor2.d + dMv2.d.x + dMv2.d.y + dMask.d.x + dMask.d.y + dMask.d.z
+            + dMask.d.w;
     }
 
     // 7 accumulate_sharpen

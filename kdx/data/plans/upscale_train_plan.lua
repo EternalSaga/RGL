@@ -17,22 +17,27 @@
 --  · 顺序 = forward → loss → reverse：
 --      `training_gt_upload` → `training_loss` → `training_loss_reduce`
 --      → `training_rcas_adjoint` → `training_accum_adjoint` → `training_accum_lr_adjoint`
---      → `training_reactivity_adjoint` → `training_dparams_reduce`。
+--      → `training_instability_adjoint` → `training_reactivity_adjoint`
+--      → `training_dparams_reduce`。
 --    `training_loss_reduce` 是 loss 段收口（标量/readout），与反向段无数据依赖；让 adjoint
 --    紧随 loss 段（loss_reduce 先跑完、再读 dloss 进反向）保持「loss 段全完 → reverse」口径。
 --    `training_accum_adjoint` 读 `training_rcas_dinput` 种子并写 HR 局部梯度（dmask_local /
 --    dluma_local）+ velocity 块部分和；`training_accum_lr_adjoint` 把它们确定性 gather 转置
---    成 LR 邻接（training_accum_dmask/dluma）；`training_reactivity_adjoint` 读
---    training_accum_dmask 与前向 pass5 输入重放 4 旋钮梯度 → training_reactivity_partial。
---  · 附件 = 13 枚图属 image（`training_gt` / `training_dloss` / `training_loss_partial` /
+--    成 LR 邻接（training_accum_dmask/dluma）；`training_instability_adjoint` 消费
+--    training_accum_dluma 种子（pass6 图内 adjoint）确定性 gather 转置写
+--    training_instability_dmask；`training_reactivity_adjoint` 读
+--    training_accum_dmask + training_instability_dmask（固定顺序相加）与前向 pass5 输入
+--    重放 4 旋钮梯度 → training_reactivity_partial。
+--  · 附件 = 14 枚图属 image（`training_gt` / `training_dloss` / `training_loss_partial` /
 --    `training_rcas_dinput` / `training_dparams_partial` / `training_accum_partial` /
 --    `training_accum_dmask_local` 输出分辨率 rgba32_sfloat，`training_accum_dluma_local`
---    输出分辨率 r32_sfloat；`training_accum_dmask` / `training_reactivity_partial` render
---    网格 rgba32_sfloat、`training_accum_dluma` render 网格 r32_sfloat；`training_loss_readout`
---    1×1、`training_dparams_readout` 3×1 标量镜像；规格与
---    `trainingImageAttachmentDescs()` 一致）+ 3 枚 buffer（`training_gt_buffer` resident
---    hostWrite 上传、`training_loss_scalar` 16B 图内写、`training_dparams` 36B 图内写）；
---  · pass = 8 条图内 compute：
+--    输出分辨率 r32_sfloat；`training_accum_dmask` / `training_reactivity_partial` /
+--    `training_instability_dmask` render 网格 rgba32_sfloat、`training_accum_dluma` render
+--    网格 r32_sfloat；`training_loss_readout` 1×1、`training_dparams_readout` 3×1 标量镜像；
+--    规格与 `trainingImageAttachmentDescs()` 一致）+ 3 枚 buffer（`training_gt_buffer`
+--    resident hostWrite 上传、`training_loss_scalar` 16B 图内写、`training_dparams` 36B
+--    图内写）；
+--  · pass = 9 条图内 compute：
 --      1. `training_gt_upload`（8×8，imageExtent = training_gt）：GT buffer → GT 图；
 --      2. `training_loss`（16×16，imageExtent = training_dloss）：读 upscale_out + GT，
 --         写 dL/dout 与固定槽位块部分和（training_loss_partial[gx,gy]）；
@@ -51,12 +56,17 @@
 --      6. `training_accum_lr_adjoint`（8×8，imageExtent = training_accum_dmask）：读 HR 局部
 --         梯度两图，确定性 gather 转置（前向同款 UV/双线性权重）写 render 网格的
 --         training_accum_dmask / training_accum_dluma；
---      7. `training_reactivity_adjoint`（16×16，imageExtent = training_reactivity_partial）：
---         读 training_accum_dmask + 前向 pass5 输入（reconstructed_prev_nearest_depth /
+--      7. `training_instability_adjoint`（8×8，imageExtent = training_instability_dmask）：
+--         读 training_accum_dluma + 前向 pass6 输入（dilated_reactive_masks /
+--         dilated_motion_vectors / luma_1+2 两相边 / luma_history_1+2 两相边；exposure 为
+--         external 槽不画边；不画参数缓冲边），gather 转置写 render 网格的
+--         training_instability_dmask；
+--      8. `training_reactivity_adjoint`（16×16，imageExtent = training_reactivity_partial）：
+--         读 training_accum_dmask + training_instability_dmask（固定顺序相加）+ 前向 pass5 输入（reconstructed_prev_nearest_depth /
 --         dilated_motion_vectors / dilated_depth / shading_change / accumulation_1+2 两相边 /
 --         upscale_param_buffer；默认反应性遮罩为 external 槽），重放参数依赖段并写 16×16 块
 --         固定槽位部分和 training_reactivity_partial；
---      8. `training_dparams_reduce`（1×1 bodyOwned）：固定顺序归约
+--      9. `training_dparams_reduce`（1×1 bodyOwned）：固定顺序归约
 --         training_dparams_partial → training_accum_partial → training_reactivity_partial
 --         → training_dparams buffer + training_dparams_readout 3×1 镜像。
 --
@@ -80,6 +90,7 @@ local function plan()
         rg.state.training_rcas_adjoint,
         rg.state.training_accum_adjoint,
         rg.state.training_accum_lr_adjoint,
+        rg.state.training_instability_adjoint,
         rg.state.training_reactivity_adjoint,
         rg.state.training_dparams_reduce,
     }
@@ -92,7 +103,7 @@ local function plan()
     end
     if present > 0 then
         g:refuse(rg.refusal.orderConflict,
-            "训练 loss/反向段图里只有部分 pass（8 条必须同批落图），不能叠加第二份")
+            "训练 loss/反向段图里只有部分 pass（9 条必须同批落图），不能叠加第二份")
         return
     end
 
@@ -141,6 +152,7 @@ local function plan()
         rg.name.training_accum_dmask,
         rg.name.training_accum_dluma,
         rg.name.training_reactivity_partial,
+        rg.name.training_instability_dmask,
         rg.name.training_dparams_readout,
         rg.name.training_gt_buffer,
         rg.name.training_loss_scalar,
@@ -181,6 +193,7 @@ local function plan()
     add_image(rg.name.training_accum_dluma,
         {renderBase = true, format = rg.format.r32_sfloat})
     add_image(rg.name.training_reactivity_partial, {renderBase = true})
+    add_image(rg.name.training_instability_dmask, {renderBase = true})
 
     -- ── 3 枚 buffer 附件（GT 宿主上传 resident；loss 标量/dParams 梯度图内写）─────
     local gtBuffer = g:new_attachment(rg.name.training_gt_buffer, rg.kind.buffer,
@@ -194,8 +207,8 @@ local function plan()
         rg.format.inherit)
     g:append(dparams)
 
-    -- ── 6 条图内 compute pass（固定顺序，依次插在 tonemap 之前）────────────────────
-    -- 1/6 training_gt_upload（8×8，imageExtent = training_gt）
+    -- ── 9 条图内 compute pass（固定顺序，依次插在 tonemap 之前）────────────────────
+    -- 1/9 training_gt_upload（8×8，imageExtent = training_gt）
     local upload = g:new_pass(rg.state.training_gt_upload, rg.pass.compute)
     upload:state(rg.state.training_gt_upload):workgroup(8, 8, 1)
     upload:size_from(rg.name.training_gt)
@@ -277,11 +290,32 @@ local function plan()
         rg.load.load, rg.store.store)
     g:insert_before(accumLr, rg.name.tonemap)
 
-    -- 7/8 training_reactivity_adjoint（16×16，imageExtent = training_reactivity_partial）
+    -- 7/9 training_instability_adjoint（8×8，imageExtent = training_instability_dmask；
+    -- pass6 adjoint：消费 training_accum_dluma 种子，确定性 gather 转置写 mask 邻接贡献）
+    local instabilityAdjoint = g:new_pass(rg.state.training_instability_adjoint,
+        rg.pass.compute)
+    instabilityAdjoint:state(rg.state.training_instability_adjoint):workgroup(8, 8, 1)
+    instabilityAdjoint:size_from(rg.name.training_instability_dmask)
+    instabilityAdjoint:input(rg.name.training_accum_dluma, rg.usage.sampleRead)
+    instabilityAdjoint:input(rg.name.upscale_dilated_reactive_masks, rg.usage.sampleRead)
+    instabilityAdjoint:input(rg.name.upscale_dilated_motion_vectors, rg.usage.sampleRead)
+    -- 前向 pass6 读 currentLuma 与 lumaHistory 的 ping-pong 相位（偶 _1 / 奇 _2）；静态图
+    -- 两相都画边，节点体按共享相位状态选实际绑定槽（exposure 为 external 槽不画边；
+    -- 本 pass 不消费可训练参数，不画参数缓冲边）。
+    instabilityAdjoint:input(rg.name.upscale_luma_history_1, rg.usage.sampleRead)
+    instabilityAdjoint:input(rg.name.upscale_luma_history_2, rg.usage.sampleRead)
+    instabilityAdjoint:input(rg.name.upscale_luma_1, rg.usage.sampleRead)
+    instabilityAdjoint:input(rg.name.upscale_luma_2, rg.usage.sampleRead)
+    instabilityAdjoint:output(rg.name.training_instability_dmask,
+        rg.usage.storageImageWrite, rg.load.load, rg.store.store)
+    g:insert_before(instabilityAdjoint, rg.name.tonemap)
+
+    -- 8/9 training_reactivity_adjoint（16×16，imageExtent = training_reactivity_partial）
     local reactivityAdjoint = g:new_pass(rg.state.training_reactivity_adjoint, rg.pass.compute)
     reactivityAdjoint:state(rg.state.training_reactivity_adjoint):workgroup(16, 16, 1)
     reactivityAdjoint:size_from(rg.name.training_reactivity_partial)
     reactivityAdjoint:input(rg.name.training_accum_dmask, rg.usage.sampleRead)
+    reactivityAdjoint:input(rg.name.training_instability_dmask, rg.usage.sampleRead)
     reactivityAdjoint:input(rg.name.upscale_reconstructed_prev_nearest_depth,
         rg.usage.sampleRead)
     reactivityAdjoint:input(rg.name.upscale_dilated_motion_vectors, rg.usage.sampleRead)
@@ -296,7 +330,7 @@ local function plan()
         rg.load.load, rg.store.store)
     g:insert_before(reactivityAdjoint, rg.name.tonemap)
 
-    -- 8/8 training_dparams_reduce（1×1 bodyOwned，固定顺序归约三块 partial → buffer + 3×1 镜像）
+    -- 9/9 training_dparams_reduce（1×1 bodyOwned，固定顺序归约三块 partial → buffer + 3×1 镜像）
     local dparamsReduce = g:new_pass(rg.state.training_dparams_reduce, rg.pass.compute)
     dparamsReduce:state(rg.state.training_dparams_reduce):workgroup(1, 1, 1):body_owned()
     dparamsReduce:input(rg.name.training_dparams_partial, rg.usage.sampleRead)

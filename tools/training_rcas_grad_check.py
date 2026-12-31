@@ -7,8 +7,8 @@
      `training.lua enabled=true`），并在 staging `runtime.lua` 的 `fsr.tunables` 表里
      **直写** `sharpness`（默认 / +ε / −ε 三档；不使用不支持的嵌套 `--set`）；
   3. `/readback` 取同帧 `upscale_out` / `training_gt` / `training_dloss` /
-     `training_loss_readout` / `training_dparams_readout`，`/state` 确认图里有 8 条训练
-     pass 与 16 枚训练附件（删掉 adjoint / 归约 = 这里点名失败）；
+     `training_loss_readout` / `training_dparams_readout`，`/state` 确认图里有 9 条训练
+     pass 与 17 枚训练附件（删掉 adjoint / 归约 = 这里点名失败）；
   4. GPU 解析梯度 = `training_dparams_readout` 的 `rcasConfigGrad[0]`（`dL/d(asfloat(rcasConfig[0]))`）；
      主机链式法则 `dL/dsharpness = dL/drcasConfig[0] * (2*ln2*s)`（`s = exp2(2*sharpness-2)`，
      与主机 `upscaleRcasConfig` 同式）；
@@ -51,14 +51,15 @@ READBACK_ATTACHMENTS = ["upscale_out", "training_gt", "training_dloss",
                         "training_loss_readout", "training_dparams_readout"]
 EXPECTED_TRAINING_PASSES = ["training_gt_upload", "training_loss", "training_loss_reduce",
                             "training_rcas_adjoint", "training_accum_adjoint",
-                            "training_accum_lr_adjoint", "training_reactivity_adjoint",
-                            "training_dparams_reduce"]
+                            "training_accum_lr_adjoint", "training_instability_adjoint",
+                            "training_reactivity_adjoint", "training_dparams_reduce"]
 EXPECTED_TRAINING_ATTACHMENTS = [
     "training_gt", "training_dloss", "training_loss_partial", "training_loss_readout",
     "training_rcas_dinput", "training_dparams_partial", "training_accum_partial",
     "training_accum_dmask_local", "training_accum_dluma_local", "training_accum_dmask",
-    "training_accum_dluma", "training_reactivity_partial", "training_dparams_readout",
-    "training_gt_buffer", "training_loss_scalar", "training_dparams",
+    "training_accum_dluma", "training_reactivity_partial", "training_instability_dmask",
+    "training_dparams_readout", "training_gt_buffer", "training_loss_scalar",
+    "training_dparams",
 ]
 TWO_LN2 = 2.0 * math.log(2.0)
 

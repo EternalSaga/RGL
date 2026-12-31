@@ -14,8 +14,9 @@
 //              shadingChange, disocclusion, accumulationAddedPerFrame,
 //              minDisocclusionAccumulation).x（复用共享 `[Differentiable]` 函数）。
 //
-// 反向 seed = `training_accum_dmask[q]`（= dL/d 存储 mask 各通道；pass7 低分辨率转置的
-// 输出，存储 rgba8 量化按 STE 视同恒等）。本 pass 把 4 个旋钮作 `bwd_diff` 可微输入、seed =
+// 反向 seed = `training_accum_dmask[q] + training_instability_dmask[q]`（**固定顺序相加**：
+// pass7 低分辨率转置 + pass6 图内 adjoint 两条 mask 邻接贡献；= dL/d 存储 mask 各通道，
+// 存储 rgba8 量化按 STE 视同恒等）。本 pass 把 4 个旋钮作 `bwd_diff` 可微输入、seed =
 // dmask[q]，薄包装 `trainingReactivityReplay` 返回 mask 输出向量
 // `(0, disocclusion, shadingChange, accumulation)`（r/g 为参数无关常数，seed 落其上
 // 贡献 0；r 明确写 0 并注明，避免读错相位/假梯度）⟹ 一次 bwd 得 4 个局部参数梯度。
@@ -67,6 +68,8 @@
 //   7 = g_reactivityPartial（RWTexture2D<float4>，training_reactivity_partial）
 //   8 = g_linearClampSampler（SamplerState，与 pass5 同款线性 clamp）
 //   9 = g_trainableParams（StructuredBuffer<UpscaleTrainableParams>，upscale_param_buffer）
+//  10 = g_instabilityDmask（Texture2D<float4>，training_instability_dmask，sampleRead；
+//       pass6 adjoint 的 mask 邻接贡献，与 g_accumDmask 固定顺序相加作 seed）
 // 线程组 16×16×1；dispatch = imageExtent（training_reactivity_partial 的 render 网格）。
 
 import upscale_params;
@@ -97,6 +100,7 @@ struct TrainingReactivityAdjointPush
 [[vk::binding(7, 0)]] RWTexture2D<float4> g_reactivityPartial;
 [[vk::binding(8, 0)]] SamplerState g_linearClampSampler;
 [[vk::binding(9, 0)]] StructuredBuffer<UpscaleTrainableParams> g_trainableParams;
+[[vk::binding(10, 0)]] Texture2D<float4> g_instabilityDmask;
 
 float finiteOrZero(float v)
 {
@@ -201,7 +205,8 @@ void main(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID, uint3 dtid : SV_
         DifferentialPair<float> dShading = diffPair(params.shadingChangeScale, 0.0);
         DifferentialPair<float> dAdded = diffPair(params.accumulationAddedPerFrame, 0.0);
         DifferentialPair<float> dMinDisoc = diffPair(params.minDisocclusionAccumulation, 0.0);
-        const float4 seed = g_accumDmask.Load(int3(q, 0));
+        // seed = pass7 mask 邻接 + pass6 mask 邻接（固定顺序相加，不交换操作数）。
+        const float4 seed = g_accumDmask.Load(int3(q, 0)) + g_instabilityDmask.Load(int3(q, 0));
         bwd_diff(trainingReactivityReplay)(q, dReact, dShading, dAdded, dMinDisoc, seed);
         grad = float4(finiteOrZero(dReact.d), finiteOrZero(dShading.d),
             finiteOrZero(dAdded.d), finiteOrZero(dMinDisoc.d));

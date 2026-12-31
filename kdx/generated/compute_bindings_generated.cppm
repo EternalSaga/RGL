@@ -871,6 +871,18 @@ namespace Knodax {
 		{"g_gtImage", 1, true, true},
 	}};
 
+	// training_instability_adjoint.comp.slang（8 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 8> kComputeBindings_training_instability_adjoint_comp_slang{{
+		{"g_inputExposure", 0, false, true},
+		{"g_dilatedReactiveMasks", 1, false, true},
+		{"g_dilatedMotionVectors", 2, false, true},
+		{"g_lumaHistorySrv", 3, false, true},
+		{"g_currentLuma", 4, false, true},
+		{"g_dseed", 5, false, true},
+		{"g_dmask", 6, true, true},
+		{"g_linearClampSampler", 7, false, false},
+	}};
+
 	// training_loss.comp.slang（4 个 descriptor-table-slot 参数）
 	inline constexpr std::array<RgComputeBinding, 4> kComputeBindings_training_loss_comp_slang{{
 		{"g_upscaleOut", 0, false, true},
@@ -896,8 +908,8 @@ namespace Knodax {
 		{"g_trainableParams", 5, false, true},
 	}};
 
-	// training_reactivity_adjoint.comp.slang（10 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 10> kComputeBindings_training_reactivity_adjoint_comp_slang{{
+	// training_reactivity_adjoint.comp.slang（11 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 11> kComputeBindings_training_reactivity_adjoint_comp_slang{{
 		{"g_accumDmask", 0, false, true},
 		{"g_inputReactiveMask", 1, false, true},
 		{"g_reconstructedPrevNearestDepth", 2, false, true},
@@ -908,6 +920,7 @@ namespace Knodax {
 		{"g_reactivityPartial", 7, true, true},
 		{"g_linearClampSampler", 8, false, false},
 		{"g_trainableParams", 9, false, true},
+		{"g_instabilityDmask", 10, false, true},
 	}};
 
 	// transmission_copy.comp.slang（2 个 descriptor-table-slot 参数）
@@ -1069,7 +1082,7 @@ namespace Knodax {
 
 	// 全部 compute 的接口表，按 shader 名升序（确定性排序：产物是已提交文件，
 	// 假 diff 教人跳过 diff，护栏就废了）。
-	inline constexpr std::array<RgComputeShaderBindings, 62> kComputeBindingTables{{
+	inline constexpr std::array<RgComputeShaderBindings, 63> kComputeBindingTables{{
 		{"bloom_apply.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_apply_comp_slang)},
 		{"bloom_blur.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_blur_comp_slang)},
 		{"bloom_prefilter.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_prefilter_comp_slang)},
@@ -1116,6 +1129,7 @@ namespace Knodax {
 		{"training_accum_lr_adjoint.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_training_accum_lr_adjoint_comp_slang)},
 		{"training_dparams_reduce.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_training_dparams_reduce_comp_slang)},
 		{"training_gt_upload.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_training_gt_upload_comp_slang)},
+		{"training_instability_adjoint.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_training_instability_adjoint_comp_slang)},
 		{"training_loss.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_training_loss_comp_slang)},
 		{"training_loss_reduce.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_training_loss_reduce_comp_slang)},
 		{"training_rcas_adjoint.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_training_rcas_adjoint_comp_slang)},

@@ -13,11 +13,12 @@ module;
  *
  * ## 被测
  *  · catalog 双闸：`upscale.train` requiresFeatures={aa.fsr}、
- *    requiresCapabilities={fsrUpscaler, upscaleTraining}、after={aa.fsr}、provides 8 pass/16 附件；
+ *    requiresCapabilities={fsrUpscaler, upscaleTraining}、after={aa.fsr}、provides 9 pass/17 附件；
  *  · 生产 Lua plan（`upscale_train_plan.lua`）形状：只追加 loss+反向段、不复制前向 8 pass；
  *    顺序 = upscale_rcas → training_gt_upload → training_loss → training_loss_reduce →
  *    training_rcas_adjoint → training_accum_adjoint → training_accum_lr_adjoint →
- *    training_reactivity_adjoint → training_dparams_reduce → tonemap；
+ *    training_instability_adjoint → training_reactivity_adjoint →
+ *    training_dparams_reduce → tonemap；
  *  · pass7 adjoint 的链头色输入从图事实（forward edge）解析（不硬编码 ao_applied）；
  *  · 图发 GT 宿主上传 buffer 的 hostWrite→computeRead 屏障（锚点 training_gt_upload）；
  *  · 交付 `aa=fsr` 图（训练子系统未声明/模式关）零训练节点/附件；
@@ -152,7 +153,8 @@ std::string trainingShapeMismatch(const RgGraphDesc& desc) {
 	for (std::string_view name : {kTrainingGtUploadPassName, kTrainingLossPassName,
 		     kTrainingLossReducePassName, kTrainingRcasAdjointPassName,
 		     kTrainingAccumAdjointPassName, kTrainingAccumLrAdjointPassName,
-		     kTrainingReactivityAdjointPassName, kTrainingDparamsReducePassName}) {
+		     kTrainingInstabilityAdjointPassName, kTrainingReactivityAdjointPassName,
+		     kTrainingDparamsReducePassName}) {
 		if (findPass(desc, name) == nullptr)
 			return "缺 pass " + std::string{name};
 	}
@@ -163,20 +165,24 @@ std::string trainingShapeMismatch(const RgGraphDesc& desc) {
 	const size_t adjoint = passIndex(desc, kTrainingRcasAdjointPassName);
 	const size_t accumAdjoint = passIndex(desc, kTrainingAccumAdjointPassName);
 	const size_t accumLr = passIndex(desc, kTrainingAccumLrAdjointPassName);
+	const size_t instability = passIndex(desc, kTrainingInstabilityAdjointPassName);
 	const size_t reactivity = passIndex(desc, kTrainingReactivityAdjointPassName);
 	const size_t dparamsReduce = passIndex(desc, kTrainingDparamsReducePassName);
 	const size_t tonemap = passIndex(desc, kTonemapState);
 	if (!(rcas < upload && upload < loss && loss < reduce && reduce < adjoint
-			&& adjoint < accumAdjoint && accumAdjoint < accumLr && accumLr < reactivity
-			&& reactivity < dparamsReduce && dparamsReduce < tonemap))
-		return "训练 8 pass 必须按 upload→loss→reduce→rcasAdjoint→accumAdjoint→"
-			"accumLrAdjoint→reactivityAdjoint→dparamsReduce 紧跟 upscale_rcas、排在 tonemap 之前";
+			&& adjoint < accumAdjoint && accumAdjoint < accumLr && accumLr < instability
+			&& instability < reactivity && reactivity < dparamsReduce
+			&& dparamsReduce < tonemap))
+		return "训练 9 pass 必须按 upload→loss→reduce→rcasAdjoint→accumAdjoint→"
+			"accumLrAdjoint→instabilityAdjoint→reactivityAdjoint→dparamsReduce 紧跟 "
+			"upscale_rcas、排在 tonemap 之前";
 	for (std::string_view name : {kTrainingGtName, kTrainingDlossName,
 		     kTrainingLossPartialName, kTrainingLossReadoutName, kTrainingRcasDinputName,
 		     kTrainingDparamsPartialName, kTrainingAccumPartialName,
 		     kTrainingAccumDmaskLocalName, kTrainingAccumDlumaLocalName,
 		     kTrainingAccumDmaskName, kTrainingAccumDlumaName,
-		     kTrainingReactivityPartialName, kTrainingDparamsReadoutName,
+		     kTrainingReactivityPartialName, kTrainingInstabilityDmaskName,
+		     kTrainingDparamsReadoutName,
 		     kTrainingGtBufferName, kTrainingLossScalarBufferName,
 		     kTrainingDparamsBufferName})
 		if (findAttachment(desc, name) == nullptr)
@@ -236,9 +242,26 @@ std::string trainingShapeMismatch(const RgGraphDesc& desc) {
 	if (lr.compute.dispatch != RgComputeDispatch::imageExtent
 		|| lr.compute.sizeFrom != std::string{kTrainingAccumDmaskName})
 		return "training_accum_lr_adjoint 必须以 training_accum_dmask 为 sizeFrom 锚";
-	// 阶段 3B-2b-2c：pass5 4 旋钮梯度重放。
+	// 阶段 3B-2b-2d：pass6 图内 adjoint（消费 training_accum_dluma，产 mask 邻接贡献）。
+	const RgPassDesc& inst = *findPass(desc, kTrainingInstabilityAdjointPassName);
+	if (!hasInput(inst, kTrainingAccumDlumaName, RgUsage::sampleRead)
+		|| !hasInput(inst, kUpscaleDilatedReactiveMasksName, RgUsage::sampleRead)
+		|| !hasInput(inst, kUpscaleDilatedMotionVectorsName, RgUsage::sampleRead)
+		|| !hasInput(inst, kUpscaleLumaHistory1Name, RgUsage::sampleRead)
+		|| !hasInput(inst, kUpscaleLumaHistory2Name, RgUsage::sampleRead)
+		|| !hasInput(inst, kUpscaleLuma1Name, RgUsage::sampleRead)
+		|| !hasInput(inst, kUpscaleLuma2Name, RgUsage::sampleRead)
+		|| !hasOutput(inst, kTrainingInstabilityDmaskName, RgUsage::storageImageWrite))
+		return "training_instability_adjoint 读写边与契约不符";
+	if (hasInput(inst, kUpscaleParamBufferName, RgUsage::storageRead))
+		return "training_instability_adjoint 不消费可训练参数，不应画参数缓冲边";
+	if (inst.compute.dispatch != RgComputeDispatch::imageExtent
+		|| inst.compute.sizeFrom != std::string{kTrainingInstabilityDmaskName})
+		return "training_instability_adjoint 必须以 training_instability_dmask 为 sizeFrom 锚";
+	// 阶段 3B-2b-2c/2d：pass5 4 旋钮梯度重放（seed = pass7 + pass6 mask 邻接贡献）。
 	const RgPassDesc& ra = *findPass(desc, kTrainingReactivityAdjointPassName);
 	if (!hasInput(ra, kTrainingAccumDmaskName, RgUsage::sampleRead)
+		|| !hasInput(ra, kTrainingInstabilityDmaskName, RgUsage::sampleRead)
 		|| !hasInput(ra, kUpscaleReconstructedPrevNearestDepthName, RgUsage::sampleRead)
 		|| !hasInput(ra, kUpscaleDilatedMotionVectorsName, RgUsage::sampleRead)
 		|| !hasInput(ra, kUpscaleDilatedDepthName, RgUsage::sampleRead)
@@ -301,12 +324,13 @@ TEST_CASE("阶段 3B-2a：catalog 双闸 + provides + 静态回退不静默跳�
 	CHECK(std::ranges::find(impl->requiresCapabilities, RgCapabilityKey::upscaleTraining)
 		!= impl->requiresCapabilities.end());
 	CHECK(std::ranges::find(impl->after, std::string{"aa.fsr"}) != impl->after.end());
-	CHECK(impl->providesPasses.size() == 8u);
-	CHECK(impl->providesAttachments.size() == 16u);
+	CHECK(impl->providesPasses.size() == 9u);
+	CHECK(impl->providesAttachments.size() == 17u);
 	for (std::string_view pass : {kTrainingGtUploadPassName, kTrainingLossPassName,
 		     kTrainingLossReducePassName, kTrainingRcasAdjointPassName,
 		     kTrainingAccumAdjointPassName, kTrainingAccumLrAdjointPassName,
-		     kTrainingReactivityAdjointPassName, kTrainingDparamsReducePassName})
+		     kTrainingInstabilityAdjointPassName, kTrainingReactivityAdjointPassName,
+		     kTrainingDparamsReducePassName})
 		CHECK(std::ranges::find(impl->providesPasses, std::string{pass})
 			!= impl->providesPasses.end());
 
@@ -350,7 +374,7 @@ TEST_CASE("阶段 3B-2a：生产 Lua plan 落图形状（只追加 loss 段、�
 
 	// 图属附件规格逐字段与共享工厂一致（plan 与节点体 ensure 同一个单源）。
 	const auto wantImages = trainingImageAttachmentDescs();
-	REQUIRE(wantImages.size() == 13u);
+	REQUIRE(wantImages.size() == 14u);
 	for (const RgAttachmentDesc& want : wantImages) {
 		const RgAttachmentDesc* got = findAttachment(a.desc, want.name);
 		REQUIRE_MESSAGE(got != nullptr, "缺训练图像附件 " << want.name);
@@ -566,7 +590,11 @@ TEST_CASE("阶段 3B-2a 反锚：训练 plan 删掉 loss pass 插入后图不再
 		CHECK(mismatch4.find("training_accum_lr_adjoint") != std::string::npos);
 	} else {
 		CHECK(assembled4.error().code == RgRefusalCode::compileFailed);
-		CHECK(assembled4.error().message.find("training_accum_dmask") != std::string::npos);
+		const std::string& msg4 = assembled4.error().message;
+		// 删 accum LR 转置同时断了 training_accum_dmask（reactivity 读）与
+		// training_accum_dluma（instability adjoint 读）；图编译按读先于写报出其中之一。
+		CHECK((msg4.find("training_accum_dmask") != std::string::npos
+			|| msg4.find("training_accum_dluma") != std::string::npos));
 	}
 
 	// 反锚 5：删掉 training_reactivity_adjoint 的插入（reactivity partial 写者断了）→
@@ -632,6 +660,72 @@ TEST_CASE("阶段 3B-2a 反锚：训练 plan 删掉 loss pass 插入后图不再
 	REQUIRE_FALSE(assembled7.has_value());
 	CHECK(assembled7.error().code == RgRefusalCode::missingRole);
 	CHECK(assembled7.error().message.find("链头色输入") != std::string::npos);
+
+	// 反锚 8：删掉 training_instability_adjoint 的插入（pass6 mask 邻接贡献写者断了）→
+	// 形状/编译必须红。
+	const std::string mutatedInst = replaceOnce(source,
+		"    g:insert_before(instabilityAdjoint, rg.name.tonemap)\n\n", "\n");
+	TempLuaFile script8{"mut_delete_instability_adjoint", mutatedInst};
+	auto mutatedProvider8 = std::make_shared<LuaPlanProvider>();
+	std::string error8;
+	REQUIRE_MESSAGE(mutatedProvider8->load("aa.fsr", planPath("upscale_own_plan.lua"), error8),
+		error8);
+	REQUIRE_MESSAGE(mutatedProvider8->load("upscale.train", script8.path(), error8), error8);
+	const auto context8 = makeContext(runtime, capability, mutatedProvider8);
+	auto assembled8 = assembleGraph(context8, state, false, {});
+	if (assembled8.has_value()) {
+		const std::string mismatch8 = trainingShapeMismatch(assembled8->desc);
+		CHECK_FALSE(mismatch8.empty());
+		CHECK(mismatch8.find("training_instability_adjoint") != std::string::npos);
+	} else {
+		CHECK(assembled8.error().code == RgRefusalCode::compileFailed);
+		CHECK(assembled8.error().message.find("training_instability_dmask")
+			!= std::string::npos);
+	}
+
+	// 反锚 9：漏 training_instability_dmask 附件（plan 不建图属附件）→ 形状/编译红。
+	const std::string mutatedNoInstDmask = replaceOnce(source,
+		"    add_image(rg.name.training_instability_dmask, {renderBase = true})\n", "");
+	TempLuaFile script9{"mut_missing_instability_dmask", mutatedNoInstDmask};
+	auto mutatedProvider9 = std::make_shared<LuaPlanProvider>();
+	std::string error9;
+	REQUIRE_MESSAGE(mutatedProvider9->load("aa.fsr", planPath("upscale_own_plan.lua"), error9),
+		error9);
+	REQUIRE_MESSAGE(mutatedProvider9->load("upscale.train", script9.path(), error9), error9);
+	const auto context9 = makeContext(runtime, capability, mutatedProvider9);
+	auto assembled9 = assembleGraph(context9, state, false, {});
+	if (assembled9.has_value()) {
+		const std::string mismatch9 = trainingShapeMismatch(assembled9->desc);
+		CHECK_FALSE(mismatch9.empty());
+		CHECK(mismatch9.find("training_instability_dmask") != std::string::npos);
+	} else {
+		const RgRefusalCode code9 = assembled9.error().code;
+		CHECK_MESSAGE((code9 == RgRefusalCode::compileFailed
+						  || code9 == RgRefusalCode::invalidEdit),
+			"code=" << refusalCodeName(code9) << " msg=" << assembled9.error().message);
+		CHECK_MESSAGE(assembled9.error().message.find("training_instability_dmask")
+				!= std::string::npos,
+			assembled9.error().message);
+	}
+
+	// 反锚 10：删掉 training_reactivity_adjoint 对 training_instability_dmask 的输入边
+	// （pass6 mask 邻接贡献不进 pass5 seed）→ 形状判据必须红。
+	const std::string mutatedNoInstEdge = replaceOnce(source,
+		"    reactivityAdjoint:input(rg.name.training_instability_dmask, rg.usage.sampleRead)\n",
+		"");
+	TempLuaFile script10{"mut_missing_instability_edge", mutatedNoInstEdge};
+	auto mutatedProvider10 = std::make_shared<LuaPlanProvider>();
+	std::string error10;
+	REQUIRE_MESSAGE(mutatedProvider10->load("aa.fsr", planPath("upscale_own_plan.lua"), error10),
+		error10);
+	REQUIRE_MESSAGE(mutatedProvider10->load("upscale.train", script10.path(), error10),
+		error10);
+	const auto context10 = makeContext(runtime, capability, mutatedProvider10);
+	auto assembled10 = assembleGraph(context10, state, false, {});
+	REQUIRE(assembled10.has_value());
+	const std::string mismatch10 = trainingShapeMismatch(assembled10->desc);
+	CHECK_FALSE(mismatch10.empty());
+	CHECK(mismatch10.find("training_reactivity_adjoint") != std::string::npos);
 }
 
 }  // namespace Knodax

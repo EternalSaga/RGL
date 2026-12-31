@@ -34,10 +34,10 @@ RgAttachmentDesc trainingImage(std::string_view name, std::string_view format,
 
 }  // namespace
 
-/** 13 枚训练图附件声明（契约见 render_graph 主接口声明处）。 */
+/** 14 枚训练图附件声明（契约见 render_graph 主接口声明处）。 */
 std::vector<RgAttachmentDesc> trainingImageAttachmentDescs() {
 	std::vector<RgAttachmentDesc> out;
-	out.reserve(13);
+	out.reserve(14);
 	out.push_back(trainingImage(kTrainingGtName, kTrainingGtFormat,
 		RgAttachmentExtentBase::swapchain));
 	out.push_back(trainingImage(kTrainingDlossName, kTrainingGtFormat,
@@ -70,6 +70,10 @@ std::vector<RgAttachmentDesc> trainingImageAttachmentDescs() {
 	out.push_back(trainingImage(kTrainingAccumDlumaName, "r32_sfloat",
 		RgAttachmentExtentBase::render));
 	out.push_back(trainingImage(kTrainingReactivityPartialName, kTrainingGtFormat,
+		RgAttachmentExtentBase::render));
+	// 阶段 3B-2b-2d：pass6 adjoint 的 mask 邻接贡献（render 网格 rgba32_sfloat；
+	// 追加在末尾 index 13，不移动既有 0..12 位置）。
+	out.push_back(trainingImage(kTrainingInstabilityDmaskName, kTrainingGtFormat,
 		RgAttachmentExtentBase::render));
 	return out;
 }

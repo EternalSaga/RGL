@@ -156,7 +156,15 @@ vs 独立 f64 参考中心差分全部 PASS（误差 ≤1e-8 量级，零梯度�
 `rectifyReactiveFactor`（前向值不变；0 折点 stop-grad 0、x>0 自然导数，防 NaN）；训练反向侧
 pass7 对采样后低分辨率输入（mask/luma）作 STE（rgba8/r16 存储量化反向恒等），其 LR 邻接由
 `training_accum_lr_adjoint` 按硬件双线性权重确定性 gather 转置；pass5 4 旋钮重放调用同一份
-共享数学（`upscaleUpdateAccumulationPure` 的 `no_diff(round)` 门 stop-grad 保持）。
+共享数学（`upscaleUpdateAccumulationPure` 的 `no_diff(round)` 门 stop-grad 保持）。**3B-2b-2d
+同步**：pass 6 图内 adjoint `training_instability_adjoint` 的局部导数 = 采样后 mask 4 通道经
+薄包装 `trainingInstabilityWeightedReplay`（`saturate` 在包装内）调共享 `[Differentiable]`
+`upscaleLumaInstabilityWeightedFactor`；`factor`（离散 0/1，`computeLumaInstabilityFactor` 重放）、
+`velocityWeight`、`accumulation > 0.9` 门均为 stop-grad 常数（`mask.a` 只进该门 ⟹
+∂out/∂accum ≡ 0）；`mask` 采样（render→render 双线性）的转置与 pass7 的 LR 转置共用
+`training_math_transpose.slang`（`axisWindow` + `bilinearWeightToTexel`，每 render 纹素 q 独立、
+固定 y→x 顺序、无原子）；`training_reactivity_adjoint` 的 seed = pass7 `training_accum_dmask`
++ pass6 `training_instability_dmask`（固定顺序相加）。
 
 「参数必经」= 首期 5 旋钮 + sharpness 的梯度是否经过该点；「否」= 非首期候选常量或数据路径。
 

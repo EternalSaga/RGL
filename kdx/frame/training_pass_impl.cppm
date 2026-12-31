@@ -8,15 +8,15 @@ module training_pass:impl;
  *
  * ## 缝 = 生命周期阶段（已拆出 `:runtime`）
  *
- * 构造期装配（GT 读取校验/三枚 buffer + 槽/13 图附件 ensure/采样器/11 个 shader object）住
+ * 构造期装配（GT 读取校验/三枚 buffer + 槽/14 图附件 ensure/采样器/13 个 shader object）住
  * `training_pass_runtime.cppm`（`training_pass:runtime` 接口分区，主接口不 re-export ⟹ 公开面
- * 零增长）；本分区只留逐帧录制（8 条 `ComputePassBody`：按 stage 选 shader / 填 push / 发
+ * 零增长）；本分区只留逐帧录制（9 条 `ComputePassBody`：按 stage 选 shader / 填 push / 发
  * dispatch）与 `registerTrainingBodies` 的图事实判据/登记。拆出触发 = 3B-2b-2b 加 pass7
  * adjoint 后原单文件 494→越过 500 代码行护栏。
  *
  * ## 门关 = 零构造
  *
- * 终图里没有训练 8 条 pass 时本模块首行返回，不分配 buffer/槽、不 ensure RT、不建 shader
+ * 终图里没有训练 9 条 pass 时本模块首行返回，不分配 buffer/槽、不 ensure RT、不建 shader
  * object（交付 `aa=fsr` 图零影响）。
  *
  * ## 布局/同步纪律
@@ -25,12 +25,14 @@ module training_pass:impl;
  *    → `training_gt_upload` 读的 hostWrite→computeRead 屏障由图计划派生（`planTrainingGtBufferBarrier`），
  *    节点体不私下发训练 buffer 屏障；
  *  · 无 clear 动作：`training_loss` / `training_rcas_adjoint` / `training_accum_adjoint` /
- *    `training_accum_lr_adjoint` / `training_reactivity_adjoint` 每帧全量覆写各自被归约的
- *    块槽位与像素，`training_loss_reduce` / `training_dparams_reduce` 每帧全量覆写标量槽位
+ *    `training_accum_lr_adjoint` / `training_instability_adjoint` /
+ *    `training_reactivity_adjoint` 每帧全量覆写各自被归约的块槽位与像素，
+ *    `training_loss_reduce` / `training_dparams_reduce` 每帧全量覆写标量槽位
  *    （无 float 原子、无残留）。
  *  · 相位/常量共享：`training_rcas_adjoint` / `training_accum_adjoint` /
- *    `training_accum_lr_adjoint` / `training_reactivity_adjoint` 读同一份
- *    `UpscaleFrameParityState`（写者 = 前向 `buildFrameIfNeeded`；不重推 frameId）。
+ *    `training_accum_lr_adjoint` / `training_instability_adjoint` /
+ *    `training_reactivity_adjoint` 读同一份 `UpscaleFrameParityState`
+ *    （写者 = 前向 `buildFrameIfNeeded`；不重推 frameId）。
  */
 
 import training_pass;  // 分区实现单元必须显式 import 主接口
@@ -58,10 +60,10 @@ namespace {
 
 }  // namespace
 
-/** 8 条训练段节点体共用一个类，按 stage 选 shader / push / dispatch。 */
+/** 9 条训练段节点体共用一个类，按 stage 选 shader / push / dispatch。 */
 class TrainingPassBody final : public ComputePassBody {
 public:
-	/** 8 条训练段节点体的角色（决定 shader / push / dispatch 归属）。 */
+	/** 9 条训练段节点体的角色（决定 shader / push / dispatch 归属）。 */
 	enum class Stage : uint8_t {
 		upload = 0,
 		loss,
@@ -69,13 +71,14 @@ public:
 		rcasAdjoint,
 		accumAdjoint,
 		accumLrAdjoint,
+		instabilityAdjoint,
 		reactivityAdjoint,
 		dparamsReduce
 	};
 
 	/**
 	 * 构造一条训练段节点体。
-	 * @param runtime 8 条节点体共享的运行时
+	 * @param runtime 9 条节点体共享的运行时
 	 * @param stage 本节点体负责哪一步
 	 */
 	TrainingPassBody(std::shared_ptr<TrainingRuntime> runtime, Stage stage)
@@ -104,6 +107,9 @@ public:
 			case Stage::rcasAdjoint: recordRcasAdjoint(cmd, groups, sizeExtent); break;
 			case Stage::accumAdjoint: recordAccumAdjoint(cmd, groups, sizeExtent); break;
 			case Stage::accumLrAdjoint: recordAccumLrAdjoint(cmd, groups, sizeExtent); break;
+			case Stage::instabilityAdjoint:
+				recordInstabilityAdjoint(cmd, groups, sizeExtent);
+				break;
 			case Stage::reactivityAdjoint:
 				recordReactivityAdjoint(cmd, groups, sizeExtent);
 				break;
@@ -206,6 +212,29 @@ private:
 		bindPushDispatch(cmd, *shader, push, groups[0], groups[1], groups[2]);
 	}
 
+	/** 录 training_instability_adjoint（pass6 图内 adjoint；相位选 luma/luma_history srv）。 */
+	void recordInstabilityAdjoint(vk::raii::CommandBuffer& cmd,
+		const std::array<uint32_t, 3>& groups, vk::Extent2D sizeExtent) {
+		if (!runtime->frameParity)
+			refuseTraining("training_instability_adjoint 缺共享帧常量（UpscaleFrameParityState 为空）");
+		const bool odd = runtime->frameParity->isOddFrame;
+		const auto& shader = runtime->instabilityAdjointShaders[odd ? 1u : 0u];
+		if (!shader)
+			refuseTraining("training_instability_adjoint 缺相位 shader object（构造期半态）");
+		const auto& c = runtime->frameParity->constants;
+		const TrainingInstabilityAdjointPush push{
+			.width = sizeExtent.width, .height = sizeExtent.height,
+			.renderSize = {c.renderSize[0], c.renderSize[1]},
+			.previousFrameRenderSize
+			= {c.previousFrameRenderSize[0], c.previousFrameRenderSize[1]},
+			.maxRenderSize = {c.maxRenderSize[0], c.maxRenderSize[1]},
+			.jitterOffset = {c.jitterOffset[0], c.jitterOffset[1]},
+			.previousFrameJitterOffset
+			= {c.previousFrameJitterOffset[0], c.previousFrameJitterOffset[1]},
+			.deltaPreExposure = c.deltaPreExposure};
+		bindPushDispatch(cmd, *shader, push, groups[0], groups[1], groups[2]);
+	}
+
 	/** 录 training_reactivity_adjoint（pass5 4 旋钮重放；相位选 accumulation srv）。 */
 	void recordReactivityAdjoint(vk::raii::CommandBuffer& cmd,
 		const std::array<uint32_t, 3>& groups, vk::Extent2D sizeExtent) {
@@ -248,11 +277,11 @@ private:
 };
 
 /**
- * 登记训练 loss+反向段的 8 条图内 compute 节点体（契约见文件头）。
+ * 登记训练 loss+反向段的 9 条图内 compute 节点体（契约见文件头）。
  * @param registry       compute 条注册表（条目名 = kTraining*State）
  * @param device         设备层
  * @param resources      资源层
- * @param rtCache        RT 缓存（13 枚训练图附件托管）
+ * @param rtCache        RT 缓存（14 枚训练图附件托管）
  * @param graph          终图编译产物（图事实判据 + 链头色输入解析）
  * @param renderExtent   首建渲染网格
  * @param upscaleExtent  首建上屏/输出分辨率（GT 必须与它同尺寸）
@@ -278,19 +307,23 @@ void registerTrainingBodies(ComputeRegistry& registry, DeviceContext& device,
 		= graphHasPassState(graph.passes, RgPassKind::compute, kTrainingAccumAdjointPassName);
 	const bool hasAccumLrAdjoint
 		= graphHasPassState(graph.passes, RgPassKind::compute, kTrainingAccumLrAdjointPassName);
+	const bool hasInstabilityAdjoint = graphHasPassState(graph.passes, RgPassKind::compute,
+		kTrainingInstabilityAdjointPassName);
 	const bool hasReactivityAdjoint = graphHasPassState(graph.passes, RgPassKind::compute,
 		kTrainingReactivityAdjointPassName);
 	const bool hasDparamsReduce
 		= graphHasPassState(graph.passes, RgPassKind::compute, kTrainingDparamsReducePassName);
 	if (!hasUpload && !hasLoss && !hasReduce && !hasAdjoint && !hasAccumAdjoint
-		&& !hasAccumLrAdjoint && !hasReactivityAdjoint && !hasDparamsReduce)
+		&& !hasAccumLrAdjoint && !hasInstabilityAdjoint && !hasReactivityAdjoint
+		&& !hasDparamsReduce)
 		return;  // 门关：交付图无训练 pass ⟹ 零分配零构造
 	if (!hasUpload || !hasLoss || !hasReduce || !hasAdjoint || !hasAccumAdjoint
-		|| !hasAccumLrAdjoint || !hasReactivityAdjoint || !hasDparamsReduce)
+		|| !hasAccumLrAdjoint || !hasInstabilityAdjoint || !hasReactivityAdjoint
+		|| !hasDparamsReduce)
 		refuseTraining("训练图 loss/反向段不完整（training_gt_upload / training_loss / "
 			"training_loss_reduce / training_rcas_adjoint / training_accum_adjoint / "
-			"training_accum_lr_adjoint / training_reactivity_adjoint / "
-			"training_dparams_reduce 必须同时落图）");
+			"training_accum_lr_adjoint / training_instability_adjoint / "
+			"training_reactivity_adjoint / training_dparams_reduce 必须同时落图）");
 	if (config == nullptr || !config->enabled)
 		refuseTraining("图里有训练 loss/反向段但训练子系统未激活（TrainingConfig 缺失或 enabled=false）");
 	// 阶段 3B-2b-2b：pass7 adjoint 的链头色输入从图事实单源解析（不硬编码 ao_applied）；
@@ -322,6 +355,9 @@ void registerTrainingBodies(ComputeRegistry& registry, DeviceContext& device,
 	registry.add(
 		std::make_unique<TrainingPassBody>(runtime, TrainingPassBody::Stage::accumLrAdjoint),
 		std::string{kTrainingAccumLrAdjointPassName});
+	registry.add(std::make_unique<TrainingPassBody>(
+					runtime, TrainingPassBody::Stage::instabilityAdjoint),
+		std::string{kTrainingInstabilityAdjointPassName});
 	registry.add(std::make_unique<TrainingPassBody>(
 					runtime, TrainingPassBody::Stage::reactivityAdjoint),
 		std::string{kTrainingReactivityAdjointPassName});

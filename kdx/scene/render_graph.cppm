@@ -1334,18 +1334,19 @@ export std::vector<RgUpscaleOwnAttachmentDesc> upscaleOwnAttachmentDescs();
 export void registerUpscaleParamBufferAttachment();
 
 /**
- * 阶段 3B-2a/3B-2b-1/3B-2b-2b/3B-2b-2c：训练图（`upscale.train`）13 枚图属图像附件规格
+ * 阶段 3B-2a/3B-2b-1/3B-2b-2b/3B-2b-2c/3B-2b-2d：训练图（`upscale.train`）14 枚图属图像附件规格
  * （GT `training_gt` / 梯度 `training_dloss` / 块部分和 `training_loss_partial` / rcas 邻接
  * `training_rcas_dinput` / dParams 块部分和 `training_dparams_partial` / pass7 adjoint
  * 块部分和 `training_accum_partial` / pass7 HR 局部梯度 `training_accum_dmask_local` +
  * `training_accum_dluma_local` / LR 邻接 `training_accum_dmask` + `training_accum_dluma` /
- * pass5 4 旋钮块部分和 `training_reactivity_partial`；除后三者 render 网格与 r32_sfloat
- * dluma 两枚外均为输出分辨率 rgba32_sfloat；`training_loss_readout` 为 1×1、
- * `training_dparams_readout` 为 3×1 镜像）。plan 侧由 Lua 声明；节点体构造期按本工厂 ensure
+ * pass6 mask 邻接贡献 `training_instability_dmask` / pass5 4 旋钮块部分和
+ * `training_reactivity_partial`；除 render 网格那几枚与 r32_sfloat dluma 两枚外均为输出
+ * 分辨率 rgba32_sfloat；`training_loss_readout` 为 1×1、`training_dparams_readout` 为
+ * 3×1 镜像）。plan 侧由 Lua 声明；节点体构造期按本工厂 ensure
  * （同 `upscaleOutAttachmentDesc` 单源规矩）。
- * @return 13 枚图像附件声明（顺序 = gt/dloss/loss_partial/loss_readout/rcas_dinput/
+ * @return 14 枚图像附件声明（顺序 = gt/dloss/loss_partial/loss_readout/rcas_dinput/
  *         dparams_partial/dparams_readout/accum_partial/dmask_local/dluma_local/dmask/
- *         dluma/reactivity_partial）
+ *         dluma/reactivity_partial/instability_dmask）
  */
 export std::vector<RgAttachmentDesc> trainingImageAttachmentDescs();
 

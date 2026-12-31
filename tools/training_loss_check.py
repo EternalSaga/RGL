@@ -7,7 +7,7 @@
      `training.lua enabled=true`），起 headless 引擎；
   3. `POST /readback` 取同帧 `upscale_out` / `training_gt` / `training_dloss` /
      `training_loss_readout` 四枚附件（另加固定三项），`GET /state` 确认图里有
-     8 条训练 pass 与 16 枚训练附件（删掉 loss 节点 = 这里点名失败）；
+     9 条训练 pass 与 17 枚训练附件（删掉 loss 节点 = 这里点名失败）；
   4. CPU 参考算占位线性 HDR RGB L2 与 dL/dout（`L = Σ(out-gt)²/(3WH)`、
      `dL/dout = 2·(out-gt)/(3WH)`），与 GPU 读回逐项对拍（相对/绝对容差）；
   5. 同配置独立进程再跑一遍，核对 loss/dL 两次一致（确定性）；读数与日志落盘到
@@ -44,14 +44,15 @@ READBACK_ATTACHMENTS = ["upscale_out", "training_gt", "training_dloss",
                         "training_loss_readout"]
 EXPECTED_TRAINING_PASSES = ["training_gt_upload", "training_loss", "training_loss_reduce",
                             "training_rcas_adjoint", "training_accum_adjoint",
-                            "training_accum_lr_adjoint", "training_reactivity_adjoint",
-                            "training_dparams_reduce"]
+                            "training_accum_lr_adjoint", "training_instability_adjoint",
+                            "training_reactivity_adjoint", "training_dparams_reduce"]
 EXPECTED_TRAINING_ATTACHMENTS = [
     "training_gt", "training_dloss", "training_loss_partial", "training_loss_readout",
     "training_rcas_dinput", "training_dparams_partial", "training_accum_partial",
     "training_accum_dmask_local", "training_accum_dluma_local", "training_accum_dmask",
-    "training_accum_dluma", "training_reactivity_partial", "training_dparams_readout",
-    "training_gt_buffer", "training_loss_scalar", "training_dparams",
+    "training_accum_dluma", "training_reactivity_partial", "training_instability_dmask",
+    "training_dparams_readout", "training_gt_buffer", "training_loss_scalar",
+    "training_dparams",
 ]
 
 sys.path.insert(0, str(ROOT / "tools"))

@@ -173,6 +173,9 @@ export inline constexpr std::string_view kTrainingAccumLrAdjointState = "trainin
 /** @see kTrainingGtUploadState（3B-2b-2c 反向段：pass5 4 旋钮参数梯度重放） */
 export inline constexpr std::string_view kTrainingReactivityAdjointState
 	= "training_reactivity_adjoint";
+/** @see kTrainingGtUploadState（3B-2b-2d 反向段：pass6 图内 adjoint，写 mask 邻接贡献） */
+export inline constexpr std::string_view kTrainingInstabilityAdjointState
+	= "training_instability_adjoint";
 /** @see kTrainingGtUploadState（3B-2b-1/2b-2b/2c 反向段：固定顺序归约三块 partial → 梯度缓冲/镜像） */
 export inline constexpr std::string_view kTrainingDparamsReduceState = "training_dparams_reduce";
 
@@ -575,7 +578,7 @@ export constexpr bool isGraphicsPassState(std::string_view name) {
 // 阶段 3 小步 C 加 `upscale_*` 八条 = 自家上采样（`upscale.fsr_own`）的 8 个图内 pass。
 // 与黑盒 `upscale` 分名并存（两实现互斥，各自单测；不并成一条名 = 上面按名核对的同一理由）；
 // 8 条逐条登记（bloom 四枚 / à-trous 三条同一条判据）。
-export inline constexpr std::array<std::string_view, 50> kComputePassStates{{
+export inline constexpr std::array<std::string_view, 51> kComputePassStates{{
 	"rtgi_atrous0", "rtgi_atrous1", "rtgi_atrous2", "rtgi_upsample",
 	"restir_init", "restir_temporal", "restir_spatial", "restir_resolve",
 	"rtgi_denoise_pack", "rtgi_denoise_temporal", "rtgi_denoise_unpack",
@@ -590,7 +593,8 @@ export inline constexpr std::array<std::string_view, 50> kComputePassStates{{
 	"upscale_accumulate_sharpen", "upscale_rcas",
 	"training_gt_upload", "training_loss", "training_loss_reduce",
 	"training_rcas_adjoint", "training_accum_adjoint", "training_accum_lr_adjoint",
-	"training_reactivity_adjoint", "training_dparams_reduce"}};
+	"training_instability_adjoint", "training_reactivity_adjoint",
+	"training_dparams_reduce"}};
 
 /**
  * compute pass 的 state 合法性判据（scope = compute 档成员；与 mesh/fullscreen 两档**分表**，

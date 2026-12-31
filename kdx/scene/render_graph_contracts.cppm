@@ -107,9 +107,9 @@ export inline constexpr std::string_view kUpscalePassName = "upscale";
 export inline constexpr std::string_view kUpscaleParamBufferName = "upscale_param_buffer";
 
 /**
- * 阶段 3B-2a/3B-2b-1/3B-2b-2b/3B-2b-2c：dev-only 训练图特性（`upscale.train`）的图资源 / pass 名
+ * 阶段 3B-2a/3B-2b-1/3B-2b-2b/3B-2b-2c/3B-2b-2d：dev-only 训练图特性（`upscale.train`）的图资源 / pass 名
  * （单一真相源）。
- * 图属附件（13 图 + 3 buffer）：GT 镜像（`training_gt` rgba32_sfloat 输出分辨率）、
+ * 图属附件（14 图 + 3 buffer）：GT 镜像（`training_gt` rgba32_sfloat 输出分辨率）、
  * dL/dout（`training_dloss`）、块部分和（`training_loss_partial`，每 workgroup 一个固定
  * 槽位）、1×1 loss 标量镜像（`training_loss_readout`，供 `/readback` 观测）、全分辨率
  * rcas 邻接输出（`training_rcas_dinput`）、dParams 块部分和（`training_dparams_partial`，
@@ -117,8 +117,9 @@ export inline constexpr std::string_view kUpscaleParamBufferName = "upscale_para
  * `(bx,by)`，同时作 `training_accum_adjoint` 的 dispatch sizeFrom 锚）、pass7 HR 局部梯度
  * （`training_accum_dmask_local` 输出分辨率 rgba32_sfloat / `training_accum_dluma_local`
  * 输出分辨率 r32_sfloat）、LR 邻接（`training_accum_dmask` render 网格 rgba32_sfloat /
- * `training_accum_dluma` render 网格 r32_sfloat）、pass5 旋钮块部分和
- * （`training_reactivity_partial` render 网格 rgba32_sfloat）、3×1 dParams 镜像
+ * `training_accum_dluma` render 网格 r32_sfloat）、pass6 mask 邻接贡献
+ * （`training_instability_dmask` render 网格 rgba32_sfloat，append 在末尾）、pass5 旋钮
+ * 块部分和（`training_reactivity_partial` render 网格 rgba32_sfloat）、3×1 dParams 镜像
  * （`training_dparams_readout`，供 `/readback` 读取）、GT 宿主上传缓冲
  * （`training_gt_buffer` resident buffer，raw rgba32_sfloat 字节）、确定性标量缓冲
  * （`training_loss_scalar` 16B）与 dParams 梯度缓冲（`training_dparams` 36B，非 resident；
@@ -131,7 +132,10 @@ export inline constexpr std::string_view kUpscaleParamBufferName = "upscale_para
  * + 前向 pass7 输入，求 velocityFactor 局部梯度 + 采样后 mask/luma 局部导数，写
  * `training_accum_partial` 与 HR 局部梯度两图）→ `training_accum_lr_adjoint`（确定性 gather
  * 转置 HR 局部梯度 → LR `training_accum_dmask`/`training_accum_dluma`）→
- * `training_reactivity_adjoint`（pass5 4 旋钮梯度重放，写 `training_reactivity_partial`）→
+ * `training_instability_adjoint`（pass6 反向：消费 `training_accum_dluma` 种子并确定性
+ * gather 转置写 `training_instability_dmask`）→
+ * `training_reactivity_adjoint`（pass5 4 旋钮梯度重放，seed = `training_accum_dmask` +
+ * `training_instability_dmask` 固定顺序相加，写 `training_reactivity_partial`）→
  * `training_dparams_reduce`（固定顺序归约 rcas → accum → reactivity 三块 partial → dParams
  * buffer/镜像）。三枚 partial 分开（各自单写者）→ 无同图多写者歧义。
  * Lua plan owner = `kdx/data/plans/upscale_train_plan.lua`；交付 `aa=fsr` 图不含这些名字。
@@ -155,6 +159,10 @@ export inline constexpr std::string_view kTrainingAccumDmaskName = "training_acc
 export inline constexpr std::string_view kTrainingAccumDlumaName = "training_accum_dluma";
 export inline constexpr std::string_view kTrainingReactivityPartialName
 	= "training_reactivity_partial";
+// 阶段 3B-2b-2d：pass6 adjoint 的 mask 邻接贡献（render 网格 rgba32_sfloat，追加在
+// `trainingImageAttachmentDescs()` 末尾 index 13，不移动既有 0..12 位置）。
+export inline constexpr std::string_view kTrainingInstabilityDmaskName
+	= "training_instability_dmask";
 export inline constexpr std::string_view kTrainingGtBufferName = "training_gt_buffer";
 export inline constexpr std::string_view kTrainingLossScalarBufferName = "training_loss_scalar";
 export inline constexpr std::string_view kTrainingDparamsBufferName = "training_dparams";
@@ -167,6 +175,8 @@ export inline constexpr std::string_view kTrainingAccumLrAdjointPassName
 	= "training_accum_lr_adjoint";
 export inline constexpr std::string_view kTrainingReactivityAdjointPassName
 	= "training_reactivity_adjoint";
+export inline constexpr std::string_view kTrainingInstabilityAdjointPassName
+	= "training_instability_adjoint";
 export inline constexpr std::string_view kTrainingDparamsReducePassName = "training_dparams_reduce";
 
 /**

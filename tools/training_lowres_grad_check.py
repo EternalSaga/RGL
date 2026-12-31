@@ -10,8 +10,8 @@
      帧 2 的上一帧 accumulation=1/3 < 0.9 ⟹ pass6 gate 关、intermediate_fp16x1 恒 0 ⟹ 反向
      可由「pass5 adjoint + pass7 mask 邻接转置」完整解释，pass6 adjoint 留下刀）；
   3. `/readback` 取 `upscale_out` / `training_gt` / `training_dloss` /
-     `training_loss_readout` / `training_dparams_readout`；`/state` 确认 8 条训练 pass +
-     16 枚训练附件；
+     `training_loss_readout` / `training_dparams_readout`；`/state` 确认 9 条训练 pass +
+     17 枚训练附件；
   4. 主判据 = `training_dparams_readout.shadingChangeScale`（解析，pass5 重放 + pass7 LR
      转置）vs raw GPU forward loss 4 阶中心差分，**三独立 base + 同 base 两档 h** 证据：
        · base=1.0（h=0.5，点 0/0.5/1/1.5/2）；
@@ -80,14 +80,15 @@ READBACK_ATTACHMENTS = ["upscale_out", "training_gt", "training_dloss",
                         "training_loss_readout", "training_dparams_readout"]
 EXPECTED_TRAINING_PASSES = ["training_gt_upload", "training_loss", "training_loss_reduce",
                             "training_rcas_adjoint", "training_accum_adjoint",
-                            "training_accum_lr_adjoint", "training_reactivity_adjoint",
-                            "training_dparams_reduce"]
+                            "training_accum_lr_adjoint", "training_instability_adjoint",
+                            "training_reactivity_adjoint", "training_dparams_reduce"]
 EXPECTED_TRAINING_ATTACHMENTS = [
     "training_gt", "training_dloss", "training_loss_partial", "training_loss_readout",
     "training_rcas_dinput", "training_dparams_partial", "training_accum_partial",
     "training_accum_dmask_local", "training_accum_dluma_local", "training_accum_dmask",
-    "training_accum_dluma", "training_reactivity_partial", "training_dparams_readout",
-    "training_gt_buffer", "training_loss_scalar", "training_dparams",
+    "training_accum_dluma", "training_reactivity_partial", "training_instability_dmask",
+    "training_dparams_readout", "training_gt_buffer", "training_loss_scalar",
+    "training_dparams",
 ]
 # 实测容差（落盘 readings 里写清理由）：三个独立 base 的稳定 stencil 实测 rel
 # 0.55%/0.93%/0.18%（信号 ~2.5–3.4e-6；残差来源 = upscale_out rgba16 量化 + pass5 mask
