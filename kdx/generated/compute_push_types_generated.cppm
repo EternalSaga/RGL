@@ -676,6 +676,13 @@ namespace Knodax {
     static_assert(offsetof(StaticPointShadowBakePush, layerOffsetWords) == 24, "Field StaticPointShadowBakePush.layerOffsetWords offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(StaticPointShadowBakePush, skipInstance) == 28, "Field StaticPointShadowBakePush.skipInstance offset does not match shader reflection (scalar layout drift!)");
 
+    export struct TrainingDparamsReducePush {
+        uint32_t width;
+        uint32_t height;
+    };
+    static_assert(sizeof(TrainingDparamsReducePush) == 8, "Size of C++ struct TrainingDparamsReducePush does not match shader reflection!");
+    static_assert(offsetof(TrainingDparamsReducePush, height) == 4, "Field TrainingDparamsReducePush.height offset does not match shader reflection (scalar layout drift!)");
+
     export struct TrainingGtUploadPush {
         uint32_t width;
         uint32_t height;
@@ -696,6 +703,13 @@ namespace Knodax {
     };
     static_assert(sizeof(TrainingLossReducePush) == 8, "Size of C++ struct TrainingLossReducePush does not match shader reflection!");
     static_assert(offsetof(TrainingLossReducePush, height) == 4, "Field TrainingLossReducePush.height offset does not match shader reflection (scalar layout drift!)");
+
+    export struct TrainingRcasAdjointPush {
+        uint32_t width;
+        uint32_t height;
+    };
+    static_assert(sizeof(TrainingRcasAdjointPush) == 8, "Size of C++ struct TrainingRcasAdjointPush does not match shader reflection!");
+    static_assert(offsetof(TrainingRcasAdjointPush, height) == 4, "Field TrainingRcasAdjointPush.height offset does not match shader reflection (scalar layout drift!)");
 
     export struct TransmissionCopyPush {
         uint32_t width;

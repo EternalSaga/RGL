@@ -65,6 +65,26 @@ struct UpscaleTrainableParams
     uint rcasConfig[4];
 };
 
+/// 阶段 3B-2b-1：首期 6 项参数的**梯度**契约（scalar layout，36B；与
+/// `UpscaleTrainableParams` 逐字段对齐：5 旋钮 + `rcasConfigGrad[4]`）。
+///
+/// 口径（GPU 消费值梯度 vs 语义参数梯度）：
+///  · 本结构存 **GPU 实际消费值** 的梯度：`rcasConfigGrad[i]` 是 `dL/d(asfloat(rcasConfig[i]))`
+///    （`rcasConfig[0]` 为 sharpness 经主机 `exp2` 单源后的 float 位；`[1..3]` 当前不消费恒 0）。
+///  · `sharpness` 的语义梯度不住这里：`dL/dsharpness = dL/d(rcasConfig[0]) * (2*ln2*s)`，
+///    链式因子由主机按真实消费值 `s` 算（不把 exp2 导数搬进 shader，避免末位漂移）。
+///  · 写者 = 图内 `training_dparams_reduce`（固定顺序归约 `training_dparams_partial`）；
+///    镜像 `training_dparams_readout`（3×1）供 `/readback` 读取。
+struct UpscaleTrainableParamGrads
+{
+    float velocityFactor;
+    float reactivenessScale;
+    float shadingChangeScale;
+    float accumulationAddedPerFrame;
+    float minDisocclusionAccumulation;
+    float rcasConfigGrad[4];
+};
+
 /// prepare_inputs：深度/速度场膨胀 + 重建前期深度 + luma 准备（36B）。
 struct UpscalePrepareInputsPush
 {

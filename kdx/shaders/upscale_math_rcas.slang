@@ -16,13 +16,16 @@
 //    `upscaleRcasRingLobe` / `upscaleRcasResolve` / `upscaleRcasFilterColors` 标
 //    `[Differentiable]`；前向表达式逐位保留。
 //  · 非可微点（保留前向 ⟹ stop-gradient / 分段常数，逐处注释）：
-//    - `upscaleApproximateReciprocalMedium`（位技巧近似倒数）：非连续，两处调用
-//      （噪声归一 `lumaMax-lumaMin`、合成分母 `4*lobe+1`）一律 `no_diff(...)`
-//      stop-gradient（不作光滑代理；若后续要光滑化属显式后续项）。
+//    - 近似倒数 `upscaleApproxReciprocalDeriv`：前向逐位等于
+//      `upscaleApproximateReciprocalMedium`（噪声归一 `lumaMax-lumaMin`、合成分母
+//      `4*lobe+1` 两处）；反向走**实际前向近似倒数函数的确定性中心差分导数**
+//      `h = |v|*1e-4`（v=0 时取 1e-6，避免跨零/除零），用 straight-through
+//      `approx + (value - no_diff(value)) * no_diff(d)` 注入（forward 值逐位 = approx）。
 //    - `saturate`/`min`/`max`/`abs`/`clamp` 折点：保留前向，按内置次梯度/所走分支求导。
 //    - 峰值限幅 `1/(4*mx4)`、`1/(4*mn4-4)` 用常规除法（可微，分母 0 定义域保留前向）。
-//  · 固定反向代理总表（docs/FSR纳入自身_规范.md §3.4）：两处近似倒数 `no_diff`
-//    stop-grad；min/max/saturate/abs 折点 = 内置次梯度/所走分支；输出存储量化 = STE。
+//  · 固定反向代理总表（docs/FSR纳入自身_规范.md §3.4）：两处近似倒数 = 对实际前向近似
+//    倒数函数取确定性中心差分导数（不是旧整函数 stop-grad，也不是光滑 proxy）；min/max/
+//    saturate/abs 折点 = 内置次梯度/所走分支；输出存储量化 = STE。
 //
 // This file is part of the Knodax upscaler contract. Math derives from FidelityFX SDK
 // v1.1.4 (commit c6efa6b) FSR3-upscaler (`ffx_fsr3upscaler_rcas.h` +
@@ -50,6 +53,24 @@
 
 import upscale_common;
 
+/// 近似倒数的可微载体：前向值逐位等于 `upscaleApproximateReciprocalMedium(value)`；
+/// 反向导数 = 对实际前向近似倒数函数的确定性中心差分（相对步长 `|v|*1e-4`，v=0 取 1e-6；
+/// 不跨零/不除零/避免 NaN/Inf）。用 straight-through 表达式注入导数，forward 加 0 项保持
+/// 逐位不变；两处 rcas 调用（噪声归一与合成分母）共用同一载体，使反向与 raw GPU loss
+/// 有限差分对拍。
+[Differentiable]
+float upscaleApproxReciprocalDeriv(float value)
+{
+    // no_diff 只允许包调用/下标：v 经 asuint/asfloat 位往返再包 no_diff（值逐位仍 = value）。
+    const float v = asfloat(no_diff(asuint(value)));
+    const float av = abs(v);
+    const float h = av > 0.0 ? av * 1e-4 : 1e-6;
+    const float d = (no_diff(upscaleApproximateReciprocalMedium(v + h))
+        - no_diff(upscaleApproximateReciprocalMedium(v - h))) / (2.0 * h);
+    const float approx = no_diff(upscaleApproximateReciprocalMedium(value));
+    return approx + (value - v) * d;
+}
+
 /// vendor `FsrRcasF` 的 "Luma times 2"（表达式操作数序不变）。
 /// 可微落点：线性式，直接 `[Differentiable]`。
 [Differentiable]
@@ -67,16 +88,15 @@ float upscaleRcasNoiseResidual(float bL, float dL, float eL, float fL, float hL)
 }
 
 /// vendor `FsrRcasF` 噪声检测（残差 → lumaMin/Max → 近似倒数归一 → `-0.5*nz+1`）。
-/// 可微落点：`abs`/saturate/线性式连续；非可微点：`upscaleApproximateReciprocalMedium`
-/// 包 `no_diff`（stop-gradient，保留前向位技巧近似）。
+/// 可微落点：`abs`/saturate/线性式连续；近似倒数走 `upscaleApproxReciprocalDeriv`
+/// （实际近似倒数函数的中心差分导数载体）。
 [Differentiable]
 float upscaleRcasNoiseFactor(float bL, float dL, float eL, float fL, float hL)
 {
     float nz = upscaleRcasNoiseResidual(bL, dL, eL, fL, hL);
     const float lumaMax = max(max(bL, max(dL, eL)), max(fL, hL));
     const float lumaMin = min(min(bL, min(dL, eL)), min(fL, hL));
-    nz = saturate(abs(nz)
-        * no_diff(upscaleApproximateReciprocalMedium(lumaMax - lumaMin)));
+    nz = saturate(abs(nz) * upscaleApproxReciprocalDeriv(lumaMax - lumaMin));
     nz = -0.5 * nz + 1.0;
     return nz;
 }
@@ -124,12 +144,12 @@ float upscaleRcasRingLobe(float3 b, float3 d, float3 f, float3 h, float rcasConf
 }
 
 /// vendor `FsrRcasF` 最终合成（`(lobe*b + lobe*d + lobe*h + lobe*f + e) * rcpL`）。
-/// 可微落点：分子乘加连续；非可微点：分母 `upscaleApproximateReciprocalMedium(4*lobe+1)`
-/// 包 `no_diff`（stop-gradient，保留前向位技巧近似）。
+/// 可微落点：分子乘加连续；分母走 `upscaleApproxReciprocalDeriv(4*lobe+1)`
+/// （实际近似倒数函数的中心差分导数载体）。
 [Differentiable]
 float3 upscaleRcasResolve(float3 b, float3 d, float3 e, float3 f, float3 h, float lobe)
 {
-    const float rcpL = no_diff(upscaleApproximateReciprocalMedium(4.0 * lobe + 1.0));
+    const float rcpL = upscaleApproxReciprocalDeriv(4.0 * lobe + 1.0);
     return float3(
         (lobe * b.r + lobe * d.r + lobe * h.r + lobe * f.r + e.r) * rcpL,
         (lobe * b.g + lobe * d.g + lobe * h.g + lobe * f.g + e.g) * rcpL,

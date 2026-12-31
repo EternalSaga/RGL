@@ -831,6 +831,13 @@ namespace Knodax {
 		{"streams", 2, true, true},
 	}};
 
+	// training_dparams_reduce.comp.slang（3 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 3> kComputeBindings_training_dparams_reduce_comp_slang{{
+		{"g_dparamsPartial", 0, false, true},
+		{"g_dparams", 1, true, true},
+		{"g_dparamsReadout", 2, true, true},
+	}};
+
 	// training_gt_upload.comp.slang（2 个 descriptor-table-slot 参数）
 	inline constexpr std::array<RgComputeBinding, 2> kComputeBindings_training_gt_upload_comp_slang{{
 		{"g_gtBuffer", 0, false, true},
@@ -850,6 +857,16 @@ namespace Knodax {
 		{"g_lossPartial", 0, false, true},
 		{"g_lossScalar", 1, true, true},
 		{"g_lossReadout", 2, true, true},
+	}};
+
+	// training_rcas_adjoint.comp.slang（6 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 6> kComputeBindings_training_rcas_adjoint_comp_slang{{
+		{"g_inputExposure", 0, false, true},
+		{"g_rcasInput", 1, false, true},
+		{"g_dloss", 2, false, true},
+		{"g_dAdjoint", 3, true, true},
+		{"g_dparamsPartial", 4, true, true},
+		{"g_trainableParams", 5, false, true},
 	}};
 
 	// transmission_copy.comp.slang（2 个 descriptor-table-slot 参数）
@@ -1011,7 +1028,7 @@ namespace Knodax {
 
 	// 全部 compute 的接口表，按 shader 名升序（确定性排序：产物是已提交文件，
 	// 假 diff 教人跳过 diff，护栏就废了）。
-	inline constexpr std::array<RgComputeShaderBindings, 57> kComputeBindingTables{{
+	inline constexpr std::array<RgComputeShaderBindings, 59> kComputeBindingTables{{
 		{"bloom_apply.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_apply_comp_slang)},
 		{"bloom_blur.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_blur_comp_slang)},
 		{"bloom_prefilter.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_bloom_prefilter_comp_slang)},
@@ -1054,9 +1071,11 @@ namespace Knodax {
 		{"ssgi_trace.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_ssgi_trace_comp_slang)},
 		{"static_point_shadow_bake.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_static_point_shadow_bake_comp_slang)},
 		{"stream_fanout.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_stream_fanout_comp_slang)},
+		{"training_dparams_reduce.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_training_dparams_reduce_comp_slang)},
 		{"training_gt_upload.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_training_gt_upload_comp_slang)},
 		{"training_loss.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_training_loss_comp_slang)},
 		{"training_loss_reduce.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_training_loss_reduce_comp_slang)},
+		{"training_rcas_adjoint.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_training_rcas_adjoint_comp_slang)},
 		{"transmission_copy.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_transmission_copy_comp_slang)},
 		{"upscale_accumulate_sharpen.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_upscale_accumulate_sharpen_comp_slang)},
 		{"upscale_luma_instability.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_upscale_luma_instability_comp_slang)},

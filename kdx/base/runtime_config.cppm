@@ -439,40 +439,45 @@ export struct RtgiDenoiseLive {
 };
 
 /**
- * FSR 上采样运行期旋钮（configs/runtime.lua `fsr.tunables` 嵌套表五枚 snake_case 字段；阶段 5 第一步）。
+ * FSR 上采样运行期旋钮（configs/runtime.lua `fsr.tunables` 嵌套表六枚 snake_case 字段：
+ * `sharpness`（3B-2b-1 加入，默认 0.2 不变）+ 阶段 5 五枚 vendor configure key）。
  *
  * ## 表结构与键 ↔ 字段（解析 = `runtime_config_failfast.cppm::readFsrTuningBlock`）
  *
  * 配置形态 = 可选嵌套表 `fsr = { tunables = { ... } }`（用户 2026-12-31 裁决：Lua 表可
  * 序列化/反序列化，直接对应训练输出可 dump 的 `return { ... }`；平铺旧键不再接受）；
  * 缺 `tunables` 表 / 空表 / 缺字段 = 默认。
- * 字段名 `velocity_factor` → `velocityFactor`、`reactiveness_scale` → `reactivenessScale`、
+ * 字段名 `sharpness` → `sharpness`、`velocity_factor` → `velocityFactor`、`reactiveness_scale` → `reactivenessScale`、
  * `shading_change_scale` → `shadingChangeScale`、`accumulation_added_per_frame` →
  * `accumulationAddedPerFrame`、`min_disocclusion_accumulation` → `minDisocclusionAccumulation`。
- * 它们是 vendor `ffxFsr3UpscalerSetConstant` 遗留五个 configure key 的同语义落点，最终住
- * 自家 `UpscaleTunables`（`upscale_types.cppm`）并经每帧常量/各 pass push 进 shader。
+ * 后五枚是 vendor `ffxFsr3UpscalerSetConstant` 遗留 configure key 的同语义落点，`sharpness`
+ * 是 AMD 样例默认 0.2；最终住自家 `UpscaleTunables`（`upscale_types.cppm`）并经每帧常量/
+ * 参数缓冲/各 pass push 进 shader。
  *
- * ## 🔴 本结构体成员初始化值 = 这五个默认值的**全项目唯一真相源**
+ * ## 🔴 本结构体成员初始化值 = 这六个默认值的**全项目唯一真相源**
  *
- * `UpscaleTunables` 的对应五枚成员初始化直接引用 `FsrTuning{}`（`upscale_types.cppm`），
+ * `UpscaleTunables` 的对应六枚成员初始化直接引用 `FsrTuning{}`（`upscale_types.cppm`），
  * 所以 `RuntimeConfig{}` 与 `UpscaleTunables{}` 缺省逐位相等，不存在第二份数字。默认值 =
- * vendor 基线（`ffx_fsr3upscaler.cpp:624-628`：1 / 1 / 1 / 1/3 / -1/3），不是本机调参结论。
+ * vendor 基线（`ffx_fsr3upscaler.cpp:624-628`：1 / 1 / 1 / 1/3 / -1/3）+ sharpness 0.2。
  *
  * ## 合法域（解析期判，见 `readFsrTuningBlock`）
  *
- * 五枚都必须有限且收窄到 float 后仍有限；值域按 vendor configure key 的钳制范围收紧成
+ * 六枚都必须有限且收窄到 float 后仍有限；值域按 vendor configure key 的钳制范围收紧成
  * **拒绝**（不静默钳）：`velocityFactor` / `accumulationAddedPerFrame` ∈ [0,1]、
  * `reactivenessScale` / `shadingChangeScale` ≥ 0、`minDisocclusionAccumulation` ∈ [-1,1]。
  * 0 / 1 / -1 都是合法档（消融用），只有越界/非有限才拒。
  *
  * ## 热重载
  *
- * 这五枚是**每帧写入 CB/push 的调参**（不改图形态：不增删 pass/附件）⟹ 走与
+ * 这六枚是**每帧写入 CB/push/参数缓冲的调参**（不改图形态：不增删 pass/附件）⟹ 走与
  * `rtgi.denoise` 同一条 `diagnostics.config_reload` 帧边界通路：活值载体
  * `FsrTunablesLive` 住 registry ctx，runtime.lua 回调写它，`UpscaleOwnRuntime` 每帧
  * 现取；`/state fsr.tunables` 读同一份活值 = 申报值 = 生效值。
  */
 export struct FsrTuning {
+	/// `fsr.tunables.sharpness`：RCAS 锐度（AMD 样例默认 0.2；合法域 [0,1]；与
+	/// `UpscaleTunables::sharpness` 同一来源，交付/缺键不改变默认前向）。
+	float sharpness = 0.2f;
 	/// `fsr.tunables.velocity_factor`：速度场权重（vendor 默认 1.0；合法域 [0,1]）。
 	float velocityFactor = 1.0f;
 	/// `fsr.tunables.reactiveness_scale`：反应性缩放（vendor 默认 1.0；合法域 ≥ 0）。
@@ -492,7 +497,8 @@ export struct FsrTuning {
  * 同一个 shared_ptr 交给 `UpscaleOwnRuntime`；写侧 = `main:wiring` 的 runtime.lua 回调
  * （帧边界 `ConfigReloadHook::poll`，与 record 同线程同帧串行 ⟹ 不需要锁）；读侧 =
  * `UpscaleOwnRuntime` 每帧 build 前同步进 `ctx.tunables`，以及 `/state` 的 `fsr.tunables`
- * 段。`sharpness` / `enableSharpening` 不在这五枚旋钮内，仍走 `UpscaleTunables` 默认值。
+ * 段。`enableSharpening` 是宿主硬门不进参数组；`sharpness` 自阶段 3B-2b-1 起进入本表
+ * （默认仍 = `UpscaleTunables{}.sharpness` = 0.2，交付画面逐位不变）。
  */
 export struct FsrTunablesLive {
 	/// 当前生效的五枚 FSR 旋钮（申报值 = 生效值 = 本字段）。
@@ -1934,7 +1940,8 @@ export [[nodiscard]] std::expected<RuntimeConfig, Error> loadRuntimeConfig(
  * dev-only 训练子系统的独立配置文件 `training.lua`（阶段 3B-2a）。
  *
  * 只在 `subsystems.lua` 声明 `training` 时才由启动期装载；出厂 `subsystems.lua` 不声明
- * ⟹ 零注册/零缓冲/零帧钩子/零特性。不新增 `fsr.tunables` 键（交付参数表仍是那五枚）。
+ * ⟹ 零注册/零缓冲/零帧钩子/零特性。训练子系统本身不新增 `fsr.tunables` 键（`sharpness` 是
+ * 3B-2b-1 rcas 链式法则夹具所需的运行期旋钮，默认 0.2 不变）。
  * 字段：
  *  - `enabled`（bool，默认 false）：训练模式激活门；false = 声明了也不增强化/能力位。
  *  - `dataset`（string）：`gt-dynamic-seq-v1` 数据集目录（enabled=true 时必填非空）。

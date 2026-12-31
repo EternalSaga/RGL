@@ -132,13 +132,39 @@ def f32(x: float) -> float:
     return struct.unpack("<f", struct.pack("<f", float(x)))[0]
 
 
-def approx_recip_medium_f32(value: float) -> float:
-    """vendor ffxApproximateReciprocalMedium 的 fp32 位技巧（按 f32 逐步舍入）。"""
+def approx_recip_medium_b_f32(value: float) -> float:
+    """位技巧初值 b = asfloat(0x7ef19fff - asuint(value))。"""
     bits = struct.unpack("<I", struct.pack("<f", f32(value)))[0]
     b_bits = (0x7EF19FFF - bits) & 0xFFFFFFFF
-    b = struct.unpack("<f", struct.pack("<I", b_bits))[0]
+    return struct.unpack("<f", struct.pack("<I", b_bits))[0]
+
+
+def approx_recip_medium_f32(value: float) -> float:
+    """vendor ffxApproximateReciprocalMedium 的 fp32 位技巧（按 f32 逐步舍入）。"""
+    b = approx_recip_medium_b_f32(value)
     t = f32(f32(-f32(b) * f32(value)) + 2.0)
     return f32(f32(b) * t)
+
+
+def approx_recip_deriv_f32(value: float) -> float:
+    """与实际前向近似倒数函数同式的确定性中心差分导数（f32，h = |v|*1e-4 或 v=0→1e-6）。"""
+    v = f32(value)
+    av = f32(abs(v))
+    h = f32(f32(av * f32(1e-4)) if av > 0.0 else f32(1e-6))
+    ap = approx_recip_medium_f32(f32(v + h))
+    am = approx_recip_medium_f32(f32(v - h))
+    return f32(f32(f32(ap - am)) / f32(f32(2.0) * h))
+
+
+def recip_lin_base(value: float):
+    """中心点线性化 (v0, approx(v0), deriv(v0))：恒值匹配+导数匹配 Slang 导数载体。"""
+    v0 = f32(value)
+    return (v0, approx_recip_medium_f32(v0), approx_recip_deriv_f32(v0))
+
+
+def recip_lin_eval(lin, value: float) -> float:
+    v0, a0, d0 = lin
+    return a0 + d0 * (value - v0)
 
 
 def sat(x: float) -> float:
@@ -399,9 +425,13 @@ def rcas_noise_factor_ref(base_inputs):
     b32, d32, e32, f32_, h32 = [f32(v) for v in base_inputs]
     lmax = max(max(b32, max(d32, e32)), max(f32_, h32))
     lmin = min(min(b32, min(d32, e32)), min(f32_, h32))
-    recip = approx_recip_medium_f32(f32(lmax - lmin))
+    lin = recip_lin_base(f32(lmax - lmin))
 
     def f(x):
+        xs = [f32(v) for v in x]
+        lmax_x = max(max(xs[0], max(xs[1], xs[2])), max(xs[3], xs[4]))
+        lmin_x = min(min(xs[0], min(xs[1], xs[2])), min(xs[3], xs[4]))
+        recip = recip_lin_eval(lin, lmax_x - lmin_x)
         res = rcas_noise_residual(x[0], x[1], x[2], x[3], x[4])
         nz = sat(abs(res) * recip)
         return -0.5 * nz + 1.0
@@ -424,7 +454,8 @@ def rcas_ring_lobe_ref(b, d, f, h, cfg, nz):
 
 def rcas_resolve_ref(base_lobe, b, d, e, f, h):
     denom = f32(f32(4.0 * f32(base_lobe)) + 1.0)
-    rcp = approx_recip_medium_f32(denom)
+    lin = recip_lin_base(denom)
+    rcp = recip_lin_eval(lin, denom)
     lobe = base_lobe
     out = (
         (lobe * b[0] + lobe * d[0] + lobe * h[0] + lobe * f[0] + e[0]) * rcp,
@@ -437,11 +468,12 @@ def rcas_resolve_ref(base_lobe, b, d, e, f, h):
 def make_rcas_resolve_ref(inputs):
     b = inputs[0:3]; d = inputs[3:6]; e = inputs[6:9]
     f = inputs[9:12]; h = inputs[12:15]; lobe = inputs[15]
-    rcp = approx_recip_medium_f32(f32(f32(4.0 * f32(lobe)) + 1.0))
+    lin = recip_lin_base(f32(f32(4.0 * f32(lobe)) + 1.0))
 
     def ref(x):
         xb = x[0:3]; xd = x[3:6]; xe = x[6:9]
         xf = x[9:12]; xh = x[12:15]; xl = x[15]
+        rcp = recip_lin_eval(lin, 4.0 * xl + 1.0)
         out = (
             (xl * xb[0] + xl * xd[0] + xl * xh[0] + xl * xf[0] + xe[0]) * rcp,
             (xl * xb[1] + xl * xd[1] + xl * xh[1] + xl * xf[1] + xe[1]) * rcp,
@@ -454,25 +486,32 @@ def make_rcas_resolve_ref(inputs):
 def make_rcas_filter_ref(inputs):
     b = inputs[0:3]; d = inputs[3:6]; e = inputs[6:9]
     f = inputs[9:12]; h = inputs[12:15]; cfg = inputs[15]
-    # 基点冻结两处 approx reciprocal（对应 Slang 的 no_diff stop-gradient）
+    # 基点线性化两处近似倒数（值/导数都与 Slang 的 `upscaleApproxReciprocalDeriv` 同式）
     bL = [rcas_luma2(c) for c in (b, d, e, f, h)]
     b32, d32, e32, f32_, h32 = [f32(v) for v in bL]
     lmax = max(max(b32, max(d32, e32)), max(f32_, h32))
     lmin = min(min(b32, min(d32, e32)), min(f32_, h32))
-    recip_noise = approx_recip_medium_f32(f32(lmax - lmin))
+    lin_noise = recip_lin_base(f32(lmax - lmin))
+    recip_noise_base = recip_lin_eval(lin_noise, f32(lmax - lmin))
     res = rcas_noise_residual(*bL)
-    nz_base = sat(abs(res) * recip_noise)
+    nz_base = sat(abs(res) * recip_noise_base)
     nz_base = -0.5 * nz_base + 1.0
     lobe_base = rcas_ring_lobe_ref(b, d, f, h, cfg, nz_base)
-    recip_resolve = approx_recip_medium_f32(f32(f32(4.0 * f32(lobe_base)) + 1.0))
+    lin_resolve = recip_lin_base(f32(f32(4.0 * f32(lobe_base)) + 1.0))
 
     def ref(x):
         cs = [x[0:3], x[3:6], x[6:9], x[9:12], x[12:15]]
         lumas = [rcas_luma2(c) for c in cs]
+        lmax_x = max(max(lumas[0], max(lumas[1], lumas[2])),
+                     max(lumas[3], lumas[4]))
+        lmin_x = min(min(lumas[0], min(lumas[1], lumas[2])),
+                     min(lumas[3], lumas[4]))
+        recip_noise = recip_lin_eval(lin_noise, lmax_x - lmin_x)
         res = rcas_noise_residual(*lumas)
         nz = sat(abs(res) * recip_noise)
         nz = -0.5 * nz + 1.0
         lobe = rcas_ring_lobe_ref(cs[0], cs[1], cs[3], cs[4], x[15], nz)
+        recip_resolve = recip_lin_eval(lin_resolve, 4.0 * lobe + 1.0)
         xb, xd, xe, xf, xh = cs
         out = (
             (lobe * xb[0] + lobe * xd[0] + lobe * xh[0] + lobe * xf[0] + xe[0]) * recip_resolve,
@@ -638,22 +677,27 @@ def chain_rcas_stops(b, d, e, f, h, cfg):
     cs = [b, d, e, f, h]
     lumas = [chain_rcas_luma2(c) for c in cs]
     res = 0.25 * lumas[0] + 0.25 * lumas[1] + 0.25 * lumas[3] + 0.25 * lumas[4] - lumas[2]
-    recip_noise = approx_recip_medium_f32(max(lumas) - min(lumas))
+    lin_noise = recip_lin_base(max(lumas) - min(lumas))
+    recip_noise = recip_lin_eval(lin_noise, max(lumas) - min(lumas))
     nz = sat(abs(res) * recip_noise)
     nz = -0.5 * nz + 1.0
     lobe = rcas_ring_lobe_ref(b, d, f, h, cfg, nz)
-    recip_resolve = approx_recip_medium_f32(f32(f32(4.0 * f32(lobe)) + 1.0))
-    return recip_noise, recip_resolve
+    lin_resolve = recip_lin_base(f32(f32(4.0 * f32(lobe)) + 1.0))
+    return lin_noise, lin_resolve
 
 
 def chain_rcas_filter_frozen(b, d, e, f, h, cfg, stops):
-    recip_noise, recip_resolve = stops
+    lin_noise, lin_resolve = stops
     cs = [b, d, e, f, h]
     lumas = [chain_rcas_luma2(c) for c in cs]
+    lmax = max(lumas)
+    lmin = min(lumas)
     res = 0.25 * lumas[0] + 0.25 * lumas[1] + 0.25 * lumas[3] + 0.25 * lumas[4] - lumas[2]
+    recip_noise = recip_lin_eval(lin_noise, lmax - lmin)
     nz = sat(abs(res) * recip_noise)
     nz = -0.5 * nz + 1.0
     lobe = rcas_ring_lobe_ref(b, d, f, h, cfg, nz)
+    recip_resolve = recip_lin_eval(lin_resolve, 4.0 * lobe + 1.0)
     return tuple((lobe * b[i] + lobe * d[i] + lobe * h[i] + lobe * f[i] + e[i])
                  * recip_resolve for i in range(3))
 
@@ -763,6 +807,8 @@ def chain_forward(params, base_stops=None):
             base_stops_local.append(local_stops)
         filt = chain_rcas_filter_frozen(bcol, dcol, e, fcol, hcol, cfg, stops_used)
         total += dot3(SEED3, filt)
+        lumas_diag = [chain_rcas_luma2(c) for c in (bcol, dcol, e, fcol, hcol)]
+        recip_noise_diag = recip_lin_eval(stops_used[0], max(lumas_diag) - min(lumas_diag))
         diag["pixels"][name] = {
             "dilatedReactive": dilated, "computedShading": computed_shading,
             "shadingChange": shading_change, "lumaWeight": luma_weight,
@@ -770,12 +816,12 @@ def chain_forward(params, base_stops=None):
             "historyWeight": base, "lock": lock, "lockContribution": lock_contrib,
             "rectifyBranch": rect_branch, "rcasConfig": cfg,
             "lobe": rcas_ring_lobe_ref(bcol, dcol, fcol, hcol, cfg,
-                                       (sat(abs(0.25 * chain_rcas_luma2(bcol)
-                                                + 0.25 * chain_rcas_luma2(dcol)
-                                                + 0.25 * chain_rcas_luma2(fcol)
-                                                + 0.25 * chain_rcas_luma2(hcol)
-                                                - chain_rcas_luma2(e))
-                                           * stops_used[0]) * -0.5 + 1.0)),
+                                       (sat(abs(0.25 * lumas_diag[0]
+                                                + 0.25 * lumas_diag[1]
+                                                + 0.25 * lumas_diag[3]
+                                                + 0.25 * lumas_diag[4]
+                                                - lumas_diag[2])
+                                           * recip_noise_diag) * -0.5 + 1.0)),
         }
     return total, base_stops_local, diag
 

@@ -293,7 +293,10 @@ kdx_reflect_compute_access(compute_access.json compute_bindings_generated
     # 读写方向（节点体按名烘 mapping 查的就是它）。
     shaders/training_gt_upload.comp.slang
     shaders/training_loss.comp.slang
-    shaders/training_loss_reduce.comp.slang)
+    shaders/training_loss_reduce.comp.slang
+    # 阶段 3B-2b-1 dev-only 训练反向段：rcas adjoint + dParams 顺序归约（binding 名→号）。
+    shaders/training_rcas_adjoint.comp.slang
+    shaders/training_dparams_reduce.comp.slang)
 
 # GT 参考路径追踪刀 6-A：RT pipeline 的 raygen 入口 binding 表（`STAGE=raygeneration`）。
 #
@@ -438,7 +441,10 @@ kdx_reflect_compute_push(compute_push_types_generated
     # TrainingLossPush / TrainingLossReducePush，均为 width/height 8B）。
     shaders/training_gt_upload.comp.slang
     shaders/training_loss.comp.slang
-    shaders/training_loss_reduce.comp.slang)
+    shaders/training_loss_reduce.comp.slang
+    # 阶段 3B-2b-1 dev-only 训练反向段：rcas adjoint + dParams 顺序归约（binding 名→号）。
+    shaders/training_rcas_adjoint.comp.slang
+    shaders/training_dparams_reduce.comp.slang)
 
 # 阶段 3B-1：可训练参数缓冲契约（`UpscaleTrainableParams`，scalar layout 36B；5 旋钮 +
 # rcasConfig）。字段偏移/C++ struct 由 C API 实查生成，shader 侧与主机打包共用同一 struct；

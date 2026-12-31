@@ -201,9 +201,9 @@ vs 独立 f64 参考中心差分全部 PASS（误差 ≤1e-8 量级，零梯度�
 | 7 accumulate_sharpen | `upscale_math_accumulate.slang:208 rectifyHistory` | saturate/max/min/pow/length/clamp；`:226 length>1.0` 分支；normalize 0 点；lerp | 保留 | 折点/所走分支次梯度；length>1 门 stop-grad；normalize 仅在 >1 分支调用 | 支路与折点；历史拉回盒只在超界时生效 | 是（`min_disocclusion_accumulation`/`accumulation_added_per_frame` 经 fAccumulation；`shading_change_scale`/`reactiveness_scale` 经 lumaFactor；`velocity_factor` 经 4K 速度权重） |
 | 7 accumulate_sharpen | `upscale_math_accumulate.slang:243 accumulateColorAndWeight` | `:245 fHistoryWeight > eps` 门乘；max 折点；tonemap/inverse tonemap 的 max 折点；`saturate(alpha)`；lerp；`/exposure` | 保留 | 门 stop-grad；折点次梯度；有理式平滑 | 权重保护门与 tonemap 折点；除 exposure 定义域 | 是（`velocity_factor` 经 fHistoryWeight；`min_disocclusion_accumulation`/`accumulation_added_per_frame` 经 fAccumulation；`shading_change_scale`/`reactiveness_scale` 经历史色修正） |
 | 8 rcas | `upscale_rcas.comp.slang:92 rcasFilter` | 3×3 整数邻域偏移；`loadRcasInput` 纹理读常数；`asfloat(g_trainableParams[0].rcasConfig[0])` 位重解释 | 保留 | 整数索引/纹理读 stop-grad；asfloat 是 float 位精确往返（sharpness 经主机 exp2 连续进入） | 位重解释只编码已算出的 float，不是近似 | 是（`sharpness`） |
-| 8 rcas | `upscale_math_rcas.slang:56/64/73` | max/min 折点；abs 0 点；saturate；`:79 no_diff(upscaleApproximateReciprocalMedium)` | 保留 | 折点次梯度；`no_diff` stop-grad | 位技巧近似倒数非连续，钉住不换光滑代理 | 是（`sharpness` 经 rcasConfig 进入 lobe/nz 后合成；不经过该倒数导数） |
-| 8 rcas | `upscale_math_rcas.slang:88 upscaleRcasRingLobe` | 环 min/max；峰值限幅除法（分母 0 域）；`max(-limit,min(max,0))`；乘 `rcasConfig` 与 `nz` | 保留 | 折点次梯度/所走分支；除法定义域保留 | 折点与限幅 | 是（`sharpness` 经 rcasConfig 乘法） |
-| 8 rcas | `upscale_math_rcas.slang:130 upscaleRcasResolve` | `:132 no_diff(upscaleApproximateReciprocalMedium)`；分子乘加平滑 | 保留 | 分子平滑；rcpL（`no_diff(upscaleApproximateReciprocalMedium(4*lobe+1))`）stop-grad | 分母用位技巧近似倒数，非连续 | 是（`sharpness` 经 lobe 进入分子；不经过 rcpL 导数） |
+| 8 rcas | `upscale_math_rcas.slang:62/94 upscaleApproxReciprocalDeriv / upscaleRcasNoiseFactor` | max/min 折点；abs 0 点；saturate；近似倒数走可微辅助 `upscaleApproxReciprocalDeriv`（前向逐位 = `upscaleApproximateReciprocalMedium`） | 保留（表达式/操作数序与 `upscaleApproximateReciprocalMedium` 逐位同值，straight-through 只加 0 项） | 折点次梯度；**对实际前向近似倒数函数取确定性中心差分导数**（`h=abs(v)*1e-4`，v=0 取 1e-6，不跨零/不除零；不是旧整函数 stop-grad，也不是光滑 proxy） | 实际近似倒数函数含位技巧+Newton，取其中心差分导数与 raw GPU loss 有限差分对拍 | 否（nz 只依赖颜色输入；`sharpness` 经 rcasConfig 进 lobe） |
+| 8 rcas | `upscale_math_rcas.slang:108 upscaleRcasRingLobe` | 环 min/max；峰值限幅除法（分母 0 域）；`max(-limit,min(max,0))`；乘 `rcasConfig` 与 `nz` | 保留 | 折点次梯度/所走分支；除法定义域保留 | 折点与限幅 | 是（`sharpness` 经 rcasConfig 乘法） |
+| 8 rcas | `upscale_math_rcas.slang:150 upscaleRcasResolve` | `:151 upscaleApproxReciprocalDeriv(4*lobe+1)`（可微辅助）；分子乘加平滑 | 保留（表达式/操作数序与前向逐位同值，straight-through 只加 0 项） | 分子平滑；rcpL 对**实际前向近似倒数函数**取确定性中心差分导数（`h=abs(v)*1e-4`，v=0 取 1e-6；非旧 stop-grad、非光滑 proxy） | 实际近似倒数函数的中心差分导数与 raw GPU loss 有限差分对拍 | 是（`sharpness` 经 lobe 进入分子与 rcpL 导数） |
 | 8 rcas | `upscale_rcas.comp.slang:105 currFilter / :114 main` | 除 exposure；写 upscaledOutput rgba16；quad remap 位运算与整数铺排 | 保留 | 除法平滑/域；写存储 STE；位运算/整数铺排 stop-grad | 输出存储量化与线程重映射离散 | 是（`sharpness` 下游输出） |
 | 共用 | `upscale_common.slang:251/260/322/344/354/549/557` | `ClampLoad`、`IsOnScreen`/`IsUvInside`、`GetBilinearSamplingData` floor、`ComputeHrPosFromLrPos` floor、SPD/quad 位重映射、`ApproximateReciprocalMedium` 位技巧 | 保留 | 整数/谓词/位技巧 stop-grad；`GetBilinearSamplingData` 权重由可微 `upscaleBilinearWeightsFromFrac` 提供 | 索引/谓词/位模式不是连续运算 | 否（但 `ClampUv` 与 bilinear 权重可微路径供 pass 5 用） |
 | 共用 | `upscale_common.slang:449/458/476/518/535/432/441` | Lanczos2 clamp/abs/eps 折点；RectificationBox 首样本分支与 min/max、`abs(weight)>FP32_MIN`、`sqrt(abs)`；tonemap/inverse tonemap max | 保留 | 折点/所走分支次梯度；原式保留 | 折点与分支；有限定义域 | 是（tonemap/box 在 accumulate 历史与上采样色路径上） |
@@ -220,19 +220,23 @@ vs 独立 f64 参考中心差分全部 PASS（误差 ≤1e-8 量级，零梯度�
 
   | 键（`fsr.tunables.*`） | `/state.fsr.tunables` 字段 | 默认 | 解析期合法域（越域拒，不钳） |
   |---|---|---|---|
+  | `sharpness` | `sharpness` | `0.2` | `[0, 1]` |
   | `velocity_factor` | `velocityFactor` | `1.0` | `[0, 1]` |
   | `reactiveness_scale` | `reactivenessScale` | `1.0` | `>= 0` |
   | `shading_change_scale` | `shadingChangeScale` | `1.0` | `>= 0` |
   | `accumulation_added_per_frame` | `accumulationAddedPerFrame` | `1/3` | `[0, 1]` |
   | `min_disocclusion_accumulation` | `minDisocclusionAccumulation` | `-1/3` | `[-1, 1]` |
 
+- `sharpness`（阶段 3B-2b-1 加入 `fsr.tunables`，默认仍 = `UpscaleTunables{}.sharpness` = 0.2，
+  交付前向逐位不变；供 rcas adjoint 有限差分夹具直写 staging `runtime.lua`）；
 - 单源：`RuntimeConfig::FsrTuning`（默认唯一真相源）→ `UpscaleTunables` 引用默认 →
   `upscaleTunablesFromFsrTuning` 映射 → `applyTunablesToConstants` → `UpscaleConstants` → 8 pass
   push；共享活值 `FsrTunablesLive`（`registry.ctx()` 唯一 shared_ptr）在帧边界/热重载同步到
   `UpscaleOwnRuntime`。
 - 严格 fail-fast（`runtime_config_failfast`）：`fsr` 非表/未知键（含平铺旧 5 键，点名搬迁到
   `fsr.tunables`）/`fsr.tunables` 非表/未知字段/坏类型/NaN/Inf/float 溢出/越域，均点名键拒绝启动；
-  5 键登记在 `runtime_config_keys`（两层路径 `fsr.tunables` + `fsr.tunables.<key>`）。
+  6 键（`sharpness` + 五旋钮）登记在 `runtime_config_keys`（两层路径 `fsr.tunables` +
+  `fsr.tunables.<key>`）。
 - **热重载支持**（与 `rtgi.denoise` 同走 `ConfigReloadHook` 帧边界；非法档保留旧值）。
   `/state.fsr.tunables`（`stateFsrTunables`）恒在（含 `usable=false`），读同一活值（申报=生效）；
   `kdx/rpc_schema.lua` 与 `generated/rpc_schema.{json,md}` 单源更新。

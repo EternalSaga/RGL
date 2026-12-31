@@ -3,7 +3,8 @@
 -- 出厂 configs/subsystems.lua **不声明** training ⟹ 本文件即使在场也零挂载；
 -- 只有 dev 配置目录在 subsystems.lua 里显式加
 --   { name = "training", config = "training.lua" }
--- 才会装载。不新增 fsr.tunables 键；交付默认画面/参数不受影响。
+-- 才会装载。训练子系统本身不新增 fsr.tunables 键（sharpness 键为 3B-2b-1 夹具加入，
+-- 默认 0.2 不变）；交付默认画面/参数不受影响。
 return {
     -- 训练模式激活门（false = 声明了也不增强化/能力位/图特性）。
     enabled = false,

@@ -9,7 +9,13 @@
 > pass 前向改读缓冲 + 图参数缓冲资源/外部 hostWrite→computeRead barrier）。**3B-2a 已完成**
 > （可插拔 `training` 子系统（dev-only 声明，默认零挂载）+ `upscale.train` 双闸图特性 +
 > Lua loss 段 plan + 占位线性 HDR RGB L2 loss/dL/dout + GT 上传/固定槽位部分和/固定顺序
-> 二段归约 + 真 GPU 夹具数值/确定性对拍；反向 adjoint/dParams/优化器/K=1 闭环下一刀）。**
+> 二段归约 + 真 GPU 夹具数值/确定性对拍；反向 adjoint/dParams/优化器/K=1 闭环下一刀）。
+> **3B-2b-1 已完成**（dParams 梯度契约/缓冲/3×1 镜像读出 + `training_rcas_adjoint`/
+> `training_dparams_reduce` 两图内 compute + rcas adjoint（近似倒数用可微辅助
+> `upscaleApproxReciprocalDeriv`：前向逐位不变、反向 = 对实际前向近似倒数函数的确定性
+> 中心差分导数；asfloat 位精确、输出存储 STE）+ `sharpness -> rcasConfig[0]` 主机
+> `2*ln2*s` 链式法则 + 真 GPU raw loss 4 阶中心差分夹具：解析 `0.000105276` vs raw FD
+> `0.000104234`（rel 1.0%，见下方落地块）。**
 > 目标一句话：让自家上采样（以及后续 frame generation）的参数**自动跑出来**——先造出可信的
 > 训练 GT 与动态序列，再把反向 pass 接进渲染图、参数/梯度缓冲与 TBPTT 接上，先打通「能训」
 > 的最小闭环，再做第一次自动调参。**第一步 = GT 基础设施，尽量复用现有捕获/参考/指标设施。**
@@ -712,6 +718,65 @@ C++ 前向 plan 的生产 owner 迁到 Lua，给前向图一个单一归属。�
     缓冲现为映射 host-visible（每帧图发 hostWrite→read 屏障），正式训练优化器写者接入时再按
     训练步同步口径收紧；`training_loss_partial` 当前占输出分辨率（固定槽位未压缩，4K 下未来
     可改 ceil(W/16)×ceil(H/16) 小图）。
+
+- **3B-2b-1 落地（2026-12-31，dParams 契约/缓冲/镜像 + rcas adjoint 原语 + raw FD 夹具；
+  非 rcas 7 pass 反向 / 优化器 / TBPTT / 完备性校验下一刀；raw FD 4 阶中心差分对拍已通过）**：
+  - **梯度契约/缓冲单源**：`upscale_params.slang` 新增 `UpscaleTrainableParamGrads`（scalar
+    layout 36B：5 旋钮梯度 + `rcasConfigGrad[4]`；与 `UpscaleTrainableParams` 逐字段对齐），
+    `upscale_trainable_params_schema.lua` → `just reflect` 生成 C++ struct + 逐字段 offsetof
+    static_assert（不手抄）。`kdx/base/upscale_trainable_params.cppm` 增 bytes / 逐位比较
+    （覆盖全部 9 字段含 `rcasConfigGrad[3]`）/ 3×1 读出往返 / GPU 消费值→语义梯度换算
+    （`sharpness = rcasConfigGrad[0] * 2*ln2*s`，`s` 取参数缓冲真实消费位）；`test_upscale_params`
+    增单测（含 9 字段逐项变异）。
+  - **训练图资源/形状**：新增图属 image `training_rcas_dinput`（全分辨率邻接）、
+    `training_dparams_partial`（块固定槽位）、`training_dparams_readout`（3×1 镜像）；buffer
+    `training_dparams`（36B，非 resident；写者 `training_dparams_reduce`，图内无读者，宿主
+    读回在帧完成后/夹具读 3×1 镜像，不发图 buffer barrier）；两个新 compute pass 进
+    catalog/pass_vocabulary/lua plan/catalog provides（provides = 5 pass/10 附件）。
+    `upscale_train_plan.lua` 在 loss 段后依次追加：`training_gt_upload` → `training_loss` →
+    `training_loss_reduce` → `training_rcas_adjoint`（16×16，sizeFrom=`training_rcas_dinput`）→
+    `training_dparams_reduce`（1×1 bodyOwned）→ `tonemap`；交付 `aa=fsr` 图仍零训练节点/资源。
+  - **rcas adjoint（图内 compute）**：`upscale_math_rcas.slang` 新增 `[Differentiable]`
+    `upscaleApproxReciprocalDeriv`：前向逐位等于 `upscaleApproximateReciprocalMedium`（表达式/
+    操作数序相同，straight-through 只加 `(value-v)*d=0` 项）；反向 = **对实际前向近似倒数函数
+    的确定性中心差分导数** `d=(approx(v+h)-approx(v-h))/(2h)`（`h=abs(v)*1e-4`，v=0 取 1e-6，
+    不跨零/不除零/避免 NaN/Inf），替换 `upscaleRcasNoiseFactor` / `upscaleRcasResolve` 两处
+    `no_diff`；`docs/FSR纳入自身_规范.md §3.4` 两行同步。`training_rcas_adjoint.comp.slang`
+    用薄包装 `trainingRcasFilter` + `bwd_diff`（本机 slang 2026.22.1；保留薄包装规避 pin
+    2026.16 bug），从 `training_dloss` 种子按输入像素 gather 5 个输出位置（无 float 原子），
+    cfg 梯度中心位置累加一次；16×16 块固定树归约写 partial 3 槽位。前向 rcas 输入按
+    `UpscaleOwnRuntime` 与训练段共享的 `UpscaleFrameParityState` 选 `internal_upscaled_1/2`
+    相位槽（双相位各烘一 shader object）；读 `upscale_default_exposure` 与
+    `upscale_param_buffer`；`training_dparams_reduce.comp.slang` 固定顺序归约 → buffer + 3×1
+    镜像。`/readback` 白名单只追加 `training_dparams_readout`（23→24，三处同步 + 测试）；不读
+    `internal_upscaled_1/2`。`fsr.tunables` 增 `sharpness`（默认 0.2 不变；`FsrTuning`/解析/
+    键表/`/state`/rpc schema 同步），前向逐位不变。`tools/upscale_grad_check.py` 独立参考同步改
+    为实际近似倒数函数的中心差分导数（基点线性化），`just upscale-grad-check` 仍全过。
+  - **真 GPU 夹具/读数（raw GPU loss 4 阶中心差分为主判据）**：
+    `tools/training_rcas_grad_check.py`（stdlib-only；`--selftest` 阳性 1 + 反锚 4：dL 符号翻/
+    零梯度/删 adjoint pass/链式因子错，rc=0）。320×180 headless `aa=fsr` + training；sharpness
+    0.0/0.1/0.15/0.2/0.25/0.3/0.4（staging `runtime.lua` 直写 `fsr.tunables.sharpness`）；读
+    GPU loss 与 `training_dparams_readout`：base loss `0.2311647832`、s0 `0.2311627418`、
+    s1 `0.2311641276`、s3 `0.2311969399`、s4 `0.2313001603`；base
+    `rcasConfigGrad[0] = 0.0002302083`；主机链式 `dL/dsharpness = 0.0001052758` vs **raw GPU
+    loss 4 阶中心差分（5 点 h=0.1）** `0.0001042336`：abs diff `1.04e-6`、rel `0.99%`
+    （limit `2.21e-6`，rel_tol 2% + abs_tol 1e-7）→ PASS；`diagnostic3pt±0.05` =
+    `0.0001302361`（diff `2.50e-5` / rel 19.2%，量化+曲率残差，如实记录不参与主判据，解释了
+    升 4 阶+大 h 的量化排查）。非 rcas 字段全 0；base/base2 两跑全部附件 SHA256 逐位一致。
+    读数 `build/training_fixture_rcas_grad/readings.json`（`rawFDCheck.pass=true`）。
+  - **验证**：`just reflect` / `just lua-graph-api-check` rc=0；`just gates` 六步 rc=0（test
+    2655 例 / 446697 断言两轮一致）；`just fsr-own-oracle-gpu` rc=0（15 组 A1/A0 全 PASS +
+    两跑确定性 + 反向锚 17/17，证明 `upscaleApproxReciprocalDeriv` 前向逐位不变）；
+    `just upscale-grad-check` rc=0（36/36 + chain 6/6：Python 参考同步为实际近似倒数函数中心
+    差分导数）；`just smoke --aa fsr` rc=0（errors=0 warnings=3，纯黑 0.075%）；三张 1280×720
+    截图锚逐位不变：`aa_fsr_spatial` `5e6e3c4b30d3c0bcb3764b328184b3ad`、`aa_fsr_spatial_075`
+    `ac3dd5f9a9abfdd581dccded2b634c7f`、`aa_fsr_ssr` `0ee7deb4d807e1a531cad48977fc36d0`；
+    `python3 tools/training_loss_check.py` rc=0；`training_rcas_grad_check.py --selftest` rc=0；
+    真跑 rc=0。
+  - **残余/下一刀**：其余 7 pass 反向 + 消费 `training_rcas_dinput`、K=1 优化器/TBPTT、反向
+    完备性校验、`training_dparams` 宿主读回/优化器写者同步口径。夹具主判据用 4 阶 5 点
+    （h=0.1）规避 rgba16 输出量化 + 曲率；3 点 ±0.05 残差 rel 19.2% 作为量化排查诊断保留在
+    readings（不参与判据）。
 
 ### 阶段 4：TBPTT + 序列训练循环 + 首次自动调参闭环
 

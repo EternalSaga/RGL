@@ -236,16 +236,18 @@ TEST_CASE("tunables 单一来源：改参数组即改常量块/RCAS/动作口径
 TEST_CASE("阶段 5 fsr 旋钮：RuntimeConfig 默认 == UpscaleTunables 默认（单一来源）+ 转换落常量块") {
 	// 变异红线：① FsrTuning 任一默认值改数 → 与 UpscaleTunables{} 的等值断言红（同一来源）；
 	// ② upscaleTunablesFromFsrTuning 漏接某枚 → 显式五枚的常量块断言红；
-	// ③ applyFsrTuningToUpscaleTunables 覆盖 sharpness/enableSharpening → 保留断言红。
+	// ③ applyFsrTuningToUpscaleTunables 覆盖 sharpness + 五枚 → 保留断言红；enableSharpening 保留。
 	const RuntimeConfig def{};
 	const FsrTuning dt = def.fsrTuning;
+	const UpscaleTunables defaults{};
 	CHECK(bits(dt.velocityFactor) == 0x3f800000u);
+	CHECK(bits(dt.sharpness) == bits(defaults.sharpness));
 	CHECK(bits(dt.reactivenessScale) == 0x3f800000u);
 	CHECK(bits(dt.shadingChangeScale) == 0x3f800000u);
 	CHECK(bits(dt.accumulationAddedPerFrame) == 0x3eaaaaabu);
 	CHECK(bits(dt.minDisocclusionAccumulation) == 0xbeaaaaabu);
-	const UpscaleTunables defaults{};
 	const UpscaleTunables fromDef = upscaleTunablesFromFsrTuning(dt);
+	CHECK(bits(fromDef.sharpness) == bits(defaults.sharpness));
 	CHECK(bits(fromDef.velocityFactor) == bits(defaults.velocityFactor));
 	CHECK(bits(fromDef.reactivenessScale) == bits(defaults.reactivenessScale));
 	CHECK(bits(fromDef.shadingChangeScale) == bits(defaults.shadingChangeScale));
@@ -271,7 +273,7 @@ TEST_CASE("阶段 5 fsr 旋钮：RuntimeConfig 默认 == UpscaleTunables 默认�
 	CHECK(bits(f.constants.minDisocclusionAccumulation) == bits(-0.75f));
 	CHECK(bits(f.tunables.velocityFactor) == bits(0.25f));
 	CHECK(f.tunables.sharpness == 0.4f);
-	// 热重载同步函数只动五枚、保留其余字段
+	// 热重载同步函数写 sharpness + 五枚、保留 enableSharpening（宿主硬门）
 	UpscaleTunables onlyFive{};
 	onlyFive.sharpness = 0.7f;
 	onlyFive.enableSharpening = false;
@@ -281,7 +283,7 @@ TEST_CASE("阶段 5 fsr 旋钮：RuntimeConfig 默认 == UpscaleTunables 默认�
 	CHECK(bits(onlyFive.shadingChangeScale) == bits(3.0f));
 	CHECK(bits(onlyFive.accumulationAddedPerFrame) == bits(0.5f));
 	CHECK(bits(onlyFive.minDisocclusionAccumulation) == bits(-0.75f));
-	CHECK(onlyFive.sharpness == 0.7f);
+	CHECK(onlyFive.sharpness == t.sharpness);
 	CHECK(onlyFive.enableSharpening == false);
 }
 
@@ -331,13 +333,13 @@ TEST_CASE("阶段 3B-1：参数缓冲映射（UpscaleTunables/fsr.tunables 活�
 
 	// ③ 热重载活值：FsrTuning 五枚写入 UpscaleTunables（sharpness 保留）→ 新帧 → 缓冲字段
 	// 逐位跟随（与旧值不同 = 写者判脏为真）；RcasConfig 仍由 sharpness 主机 exp2 单源算。
-	const FsrTuning live{.velocityFactor = 0.25f, .reactivenessScale = 2.0f,
-		.shadingChangeScale = 3.0f, .accumulationAddedPerFrame = 0.5f,
-		.minDisocclusionAccumulation = -0.75f};
+	const FsrTuning live{.sharpness = 0.4f, .velocityFactor = 0.25f,
+		.reactivenessScale = 2.0f, .shadingChangeScale = 3.0f,
+		.accumulationAddedPerFrame = 0.5f, .minDisocclusionAccumulation = -0.75f};
 	UpscaleTunables t{};
-	t.sharpness = 0.4f;
+	t.sharpness = 0.1f;
 	applyFsrTuningToUpscaleTunables(t, live);
-	CHECK(t.sharpness == 0.4f);  // 活值只动五枚，不放宽到 sharpness
+	CHECK(t.sharpness == 0.4f);  // 3B-2b-1 起 sharpness 也走活值（默认不变）
 	UpscaleContext hctx = upscaleCreateContext(UpscaleExtent{320u, 180u},
 		UpscaleExtent{640u, 360u}, t);
 	const UpscaleFrame hf = upscaleBuildFrame(hctx, spatialStaticDispatch(), kProbeContextFlags);
@@ -575,6 +577,93 @@ TEST_CASE("jitter cancellation / depth inverted / infinite 分支：与常量块
 	CHECK(bits(finvInf.constants.deviceToViewDepth[0])
 		== bits((-1.0f) * (0.0f + eps)));
 	CHECK(bits(finvInf.constants.deviceToViewDepth[1]) == bits(0.1f));
+}
+
+TEST_CASE("阶段 3B-2b-1：参数梯度契约（GPU 消费值 vs 语义参数）+ 读出镜像/比较单源") {
+	// ① 布局：生成契约 sizeof = 36B；与参数缓冲逐字段对齐（不手抄 offset）。
+	CHECK(upscaleTrainableParamGradsBytes() == 36u);
+	CHECK(sizeof(UpscaleTrainableParamGrads) == sizeof(UpscaleTrainableParams));
+	UpscaleTrainableParamGrads g{};
+	g.velocityFactor = 0.125f;
+	g.reactivenessScale = -0.25f;
+	g.shadingChangeScale = 0.5f;
+	g.accumulationAddedPerFrame = -0.75f;
+	g.minDisocclusionAccumulation = 1.25f;
+	g.rcasConfigGrad[0] = 0.375f;
+	g.rcasConfigGrad[1] = 0.0f;
+	g.rcasConfigGrad[2] = -0.5f;
+	g.rcasConfigGrad[3] = 2.0f;
+	// ② 读出辅助：3×1 镜像 12 float 往返逐位一致（字段顺序/占位 0 同源）。
+	const auto readout = upscaleTrainableParamGradsToReadout(g);
+	CHECK(readout[0] == g.velocityFactor);
+	CHECK(readout[1] == g.reactivenessScale);
+	CHECK(readout[2] == g.shadingChangeScale);
+	CHECK(readout[3] == g.accumulationAddedPerFrame);
+	CHECK(readout[4] == g.minDisocclusionAccumulation);
+	CHECK(readout[5] == g.rcasConfigGrad[0]);
+	CHECK(readout[6] == g.rcasConfigGrad[1]);
+	CHECK(readout[7] == g.rcasConfigGrad[2]);
+	CHECK(readout[8] == g.rcasConfigGrad[3]);
+	CHECK(readout[9] == 0.0f);
+	CHECK(readout[10] == 0.0f);
+	CHECK(readout[11] == 0.0f);
+	const auto round = upscaleTrainableParamGradsFromReadout(readout);
+	CHECK(upscaleTrainableParamGradsEqual(round, g));
+	CHECK(round.rcasConfigGrad[0] == g.rcasConfigGrad[0]);
+	CHECK(round.rcasConfigGrad[1] == g.rcasConfigGrad[1]);
+	CHECK(round.rcasConfigGrad[2] == g.rcasConfigGrad[2]);
+	CHECK(round.rcasConfigGrad[3] == g.rcasConfigGrad[3]);
+	// ③a 逐位比较覆盖全部 9 字段（含 rcasConfigGrad[3]）：逐项变异都必须判不等。
+	{
+		auto mut = g;
+		mut.velocityFactor += 1.0f;
+		CHECK_FALSE(upscaleTrainableParamGradsEqual(mut, g));
+		mut = g;
+		mut.reactivenessScale += 1.0f;
+		CHECK_FALSE(upscaleTrainableParamGradsEqual(mut, g));
+		mut = g;
+		mut.shadingChangeScale += 1.0f;
+		CHECK_FALSE(upscaleTrainableParamGradsEqual(mut, g));
+		mut = g;
+		mut.accumulationAddedPerFrame += 1.0f;
+		CHECK_FALSE(upscaleTrainableParamGradsEqual(mut, g));
+		mut = g;
+		mut.minDisocclusionAccumulation += 1.0f;
+		CHECK_FALSE(upscaleTrainableParamGradsEqual(mut, g));
+		for (size_t i = 0; i < 4u; ++i) {
+			mut = g;
+			mut.rcasConfigGrad[i] += 1.0f;
+			CHECK_FALSE(upscaleTrainableParamGradsEqual(mut, g));
+		}
+	}
+	// ③b 逐位比较：-0/+0 不等（位模式变了就判脏）。
+	UpscaleTrainableParamGrads gz = g;
+	gz.velocityFactor = 0.0f;
+	UpscaleTrainableParamGrads gnz = g;
+	gnz.velocityFactor = -0.0f;
+	CHECK_FALSE(upscaleTrainableParamGradsEqual(gz, gnz));
+	// ④ GPU 消费值梯度 → 语义参数梯度：sharpness 链式法则 2*ln2*s（s = rcasConfig[0] 真实消费位）。
+	UpscaleTunables t{};
+	t.sharpness = 0.2f;
+	const UpscaleTrainableParams params = upscaleTrainableParamsFromTunables(t);
+	const float sConsumed = std::bit_cast<float>(params.rcasConfig[0]);
+	CHECK(sConsumed == std::exp2(2.0f * 0.2f - 2.0f));
+	const float factor = upscaleSharpnessChainFactor(params);
+	CHECK(factor == (2.0f * std::log(2.0f)) * sConsumed);
+	g.rcasConfigGrad[0] = -0.1338f;
+	const UpscaleTrainableParamSemanticGrads sem
+		= upscaleTrainableParamSemanticGrads(g, params);
+	CHECK(sem.velocityFactor == g.velocityFactor);
+	CHECK(sem.reactivenessScale == g.reactivenessScale);
+	CHECK(sem.shadingChangeScale == g.shadingChangeScale);
+	CHECK(sem.accumulationAddedPerFrame == g.accumulationAddedPerFrame);
+	CHECK(sem.minDisocclusionAccumulation == g.minDisocclusionAccumulation);
+	CHECK(sem.sharpness == g.rcasConfigGrad[0] * factor);
+	// 反向锚：链式因子随 sharpness 变（不是常数）；s=rcasConfig[0] 位随 sharpness 变。
+	t.sharpness = 0.5f;
+	const UpscaleTrainableParams p2 = upscaleTrainableParamsFromTunables(t);
+	CHECK(upscaleSharpnessChainFactor(p2) != factor);
+	CHECK(p2.rcasConfig[0] != params.rcasConfig[0]);
 }
 
 }  // namespace Knodax

@@ -219,8 +219,8 @@ TEST_CASE("raw_image 名单与引擎常量绑定（改名 = 这里红）") {
 //  - 把候选四项的拼法换成"就地重抄字面量" → 本文件上面那条既有常量绑定用例先红。
 TEST_CASE("raw_image: debug 白名单十七枚与图侧附件名常量/契约表绑定（改名 = 这里红）") {
 	// 前提守卫：对空集合断言 = 假绿。⚠ 枚数只在这里钉一份（数组本身是真相源，这条钉"别偷偷少一项"）。
-	REQUIRE(Knodax::kRawReadbackOptionalAttachments.size() == 23);
-	const std::array<std::string_view, 23> graphNames{Knodax::kRtgiFixedName,
+	REQUIRE(Knodax::kRawReadbackOptionalAttachments.size() == 24);
+	const std::array<std::string_view, 24> graphNames{Knodax::kRtgiFixedName,
 		Knodax::kRtgiFixed2Name, Knodax::kRtgiDenoiseRadianceName, Knodax::kRtgiDenoiseAccumName,
 		Knodax::kRtgiDiffuseName, Knodax::kRtgiDiffuseFullName, Knodax::kRtgiHitDistName,
 		// ── P4 驱动量预飞行（第九~十四枚）──
@@ -239,7 +239,7 @@ TEST_CASE("raw_image: debug 白名单十七枚与图侧附件名常量/契约表
 		Knodax::kDepthName, Knodax::kAoAppliedName,
 		// 阶段 3B-2a：上采样输出 + 训练 GT/dL/loss 镜像。
 		Knodax::kUpscaleOutName, Knodax::kTrainingGtName, Knodax::kTrainingDlossName,
-		Knodax::kTrainingLossReadoutName};
+		Knodax::kTrainingLossReadoutName, Knodax::kTrainingDparamsReadoutName};
 	for (std::size_t i = 0; i < graphNames.size(); ++i)
 		CHECK(Knodax::kRawReadbackOptionalAttachments[i] == graphNames[i]);
 	// 🔴 上面两枚 G-buffer 名字常量只保证"名字同源"，**通道语义靠格式**：
@@ -377,7 +377,8 @@ TEST_CASE("raw_image: debug 附件的 PNG 映射档逐枚点名（含白名单�
 		 "rtgi_denoise_guides0", "rtgi_denoise_len",
 		 "rtgi_denoise_accum2", "rtgi_fixed_variance", "velocity",
 		 "gbuffer_emissive", "scene_hdr", "depth", "ao_applied",
-		 "upscale_out", "training_gt", "training_dloss", "training_loss_readout"})
+		 "upscale_out", "training_gt", "training_dloss", "training_loss_readout",
+		 "training_dparams_readout"})
 		CHECK_MESSAGE(Knodax::rawReadbackPngMapping(name) == RawPngMapping::kFloatRadianceLog,
 			"这枚是浮点面，不该走字节直存档：" << name);
 	// 🔴 白名单**外**也是答案的一种：固定三项必须走那条从没变过的交付外观档。
@@ -395,6 +396,7 @@ TEST_CASE("raw_image: debug 附件的 PNG 映射档逐枚点名（含白名单�
 			|| name == "gbuffer_emissive" || name == "scene_hdr" || name == "depth"
 			|| name == "ao_applied" || name == "upscale_out" || name == "training_gt"
 			|| name == "training_dloss" || name == "training_loss_readout"
+			|| name == "training_dparams_readout"
 			|| name == "velocity" || std::string_view{name}.starts_with("rtgi_")) ? 1u : 0u;
 	CHECK_MESSAGE(accounted == Knodax::kRawReadbackOptionalAttachments.size(),
 		"白名单里有附件没被显式归过 PNG 档（accounted " << accounted << " / 名单 "

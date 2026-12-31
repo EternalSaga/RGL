@@ -163,6 +163,10 @@ export inline constexpr std::string_view kTrainingGtUploadState = "training_gt_u
 export inline constexpr std::string_view kTrainingLossState = "training_loss";
 /** @see kTrainingGtUploadState（loss 段：固定顺序二段归约 → 标量/readout） */
 export inline constexpr std::string_view kTrainingLossReduceState = "training_loss_reduce";
+/** @see kTrainingGtUploadState（3B-2b-1 反向段：rcas adjoint，写全分辨率邻接与 dParams 块部分和） */
+export inline constexpr std::string_view kTrainingRcasAdjointState = "training_rcas_adjoint";
+/** @see kTrainingGtUploadState（3B-2b-1 反向段：固定顺序归约 dParams 块部分和 → 梯度缓冲/镜像） */
+export inline constexpr std::string_view kTrainingDparamsReduceState = "training_dparams_reduce";
 
 /**
  * 自家上采样实现（阶段 3 `upscale.fsr_own`）8 个图内 compute pass 的 state 名
@@ -563,7 +567,7 @@ export constexpr bool isGraphicsPassState(std::string_view name) {
 // 阶段 3 小步 C 加 `upscale_*` 八条 = 自家上采样（`upscale.fsr_own`）的 8 个图内 pass。
 // 与黑盒 `upscale` 分名并存（两实现互斥，各自单测；不并成一条名 = 上面按名核对的同一理由）；
 // 8 条逐条登记（bloom 四枚 / à-trous 三条同一条判据）。
-export inline constexpr std::array<std::string_view, 45> kComputePassStates{{
+export inline constexpr std::array<std::string_view, 47> kComputePassStates{{
 	"rtgi_atrous0", "rtgi_atrous1", "rtgi_atrous2", "rtgi_upsample",
 	"restir_init", "restir_temporal", "restir_spatial", "restir_resolve",
 	"rtgi_denoise_pack", "rtgi_denoise_temporal", "rtgi_denoise_unpack",
@@ -576,7 +580,8 @@ export inline constexpr std::array<std::string_view, 45> kComputePassStates{{
 	"upscale_prepare_inputs", "upscale_luma_pyramid", "upscale_shading_change_pyramid",
 	"upscale_shading_change", "upscale_prepare_reactivity", "upscale_luma_instability",
 	"upscale_accumulate_sharpen", "upscale_rcas",
-	"training_gt_upload", "training_loss", "training_loss_reduce"}};
+	"training_gt_upload", "training_loss", "training_loss_reduce",
+	"training_rcas_adjoint", "training_dparams_reduce"}};
 
 /**
  * compute pass 的 state 合法性判据（scope = compute 档成员；与 mesh/fullscreen 两档**分表**，
@@ -663,8 +668,10 @@ static_assert(isKnownStateName(kVfxDrawState) && isGraphicsPassState(kVfxDrawSta
 	"kVfxDrawState 必须是 kAllPassStates 里的 graphicsPass 档状态名（动态状态仍走 StateKit）");
 static_assert(isComputePassState(kTrainingGtUploadState)
 		&& isComputePassState(kTrainingLossState)
-		&& isComputePassState(kTrainingLossReduceState),
-	"阶段 3B-2a 训练 loss 段 3 条 state 必须在 kComputePassStates 里（compute 档 state = "
+		&& isComputePassState(kTrainingLossReduceState)
+		&& isComputePassState(kTrainingRcasAdjointState)
+		&& isComputePassState(kTrainingDparamsReduceState),
+	"阶段 3B-2a/3B-2b-1 训练 5 条 state 必须在 kComputePassStates 里（compute 档 state = "
 	"ComputeRegistry 条目名）");
 
 // 同名同数校验（StateKit 用它做 static_assert）。三个函数各管一段，合成一条判据；

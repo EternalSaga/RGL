@@ -12,6 +12,7 @@ import kdxvk;
 
 import render_graph;  // 分区实现单元必须显式 import 主接口
 import kdxstd;
+import upscale_trainable_params;  // 3B-2b-1：UpscaleTrainableParamGrads 的 sizeof 单源
 
 namespace Knodax {
 
@@ -32,10 +33,10 @@ RgAttachmentDesc trainingImage(std::string_view name) {
 
 }  // namespace
 
-/** 4 枚训练图附件声明（契约见 render_graph 主接口声明处）。 */
+/** 7 枚训练图附件声明（契约见 render_graph 主接口声明处）。 */
 std::vector<RgAttachmentDesc> trainingImageAttachmentDescs() {
 	std::vector<RgAttachmentDesc> out;
-	out.reserve(4);
+	out.reserve(7);
 	out.push_back(trainingImage(kTrainingGtName));
 	out.push_back(trainingImage(kTrainingDlossName));
 	out.push_back(trainingImage(kTrainingLossPartialName));
@@ -43,16 +44,25 @@ std::vector<RgAttachmentDesc> trainingImageAttachmentDescs() {
 	readout.extent = {1u, 1u};
 	readout.extentBase = RgAttachmentExtentBase::render;
 	out.push_back(std::move(readout));
+	out.push_back(trainingImage(kTrainingRcasDinputName));
+	out.push_back(trainingImage(kTrainingDparamsPartialName));
+	RgAttachmentDesc dparamsReadout = trainingImage(kTrainingDparamsReadoutName);
+	dparamsReadout.extent = {3u, 1u};
+	dparamsReadout.extentBase = RgAttachmentExtentBase::render;
+	out.push_back(std::move(dparamsReadout));
 	return out;
 }
 
-/** 登记训练两枚 buffer 附件字节数（契约见 render_graph 主接口声明处）。 */
+/** 登记训练三枚 buffer 附件字节数（契约见 render_graph 主接口声明处）。 */
 void registerTrainingGraphAttachments(vk::Extent2D outputExtent) {
 	const uint64_t gtBytes = static_cast<uint64_t>(outputExtent.width) * outputExtent.height * 16u;
 	registerBufferAttachment(kTrainingGtBufferName,
 		[gtBytes] { return static_cast<vk::DeviceSize>(gtBytes); });
 	registerBufferAttachment(
 		kTrainingLossScalarBufferName, [] { return static_cast<vk::DeviceSize>(16u); });
+	constexpr uint64_t gradsBytes = upscaleTrainableParamGradsBytes();
+	registerBufferAttachment(kTrainingDparamsBufferName,
+		[] { return static_cast<vk::DeviceSize>(gradsBytes); });
 }
 
 }  // namespace Knodax

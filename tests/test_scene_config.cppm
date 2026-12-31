@@ -2045,6 +2045,7 @@ TEST_CASE("runtime_config：fsr.tunables 表五枚运行期旋钮（阶段 5）�
 	//   ④ 键表漏登记 → 债-11 runtime 覆盖率护栏红（本用例也钉 known 含表名 + 五枚子键）。
 	const RuntimeConfig def{};
 	const FsrTuning base = def.fsrTuning;
+	CHECK(base.sharpness == 0.2f);
 	CHECK(base.velocityFactor == 1.0f);
 	CHECK(base.reactivenessScale == 1.0f);
 	CHECK(base.shadingChangeScale == 1.0f);
@@ -2052,7 +2053,8 @@ TEST_CASE("runtime_config：fsr.tunables 表五枚运行期旋钮（阶段 5）�
 	CHECK(base.minDisocclusionAccumulation == -1.0f / 3.0f);
 	{
 		const auto known = runtimeConfigKnownKeys();
-		for (const char* k : {"fsr.tunables", "fsr.tunables.velocity_factor",
+		for (const char* k : {"fsr.tunables", "fsr.tunables.sharpness",
+				"fsr.tunables.velocity_factor",
 				"fsr.tunables.reactiveness_scale", "fsr.tunables.shading_change_scale",
 				"fsr.tunables.accumulation_added_per_frame",
 				"fsr.tunables.min_disocclusion_accumulation"})
@@ -2067,6 +2069,7 @@ TEST_CASE("runtime_config：fsr.tunables 表五枚运行期旋钮（阶段 5）�
 		TempLua f("rt_fsr_tun_default", "return {}\n");
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
+		CHECK(r->fsrTuning.sharpness == base.sharpness);
 		CHECK(r->fsrTuning.velocityFactor == base.velocityFactor);
 		CHECK(r->fsrTuning.reactivenessScale == base.reactivenessScale);
 		CHECK(r->fsrTuning.shadingChangeScale == base.shadingChangeScale);
@@ -2081,6 +2084,7 @@ TEST_CASE("runtime_config：fsr.tunables 表五枚运行期旋钮（阶段 5）�
 			TempLua g("rt_fsr_tun_empty", src);
 			auto r2 = loadRuntimeConfig(g.pathStr());
 			REQUIRE(r2.has_value());
+			CHECK(r2->fsrTuning.sharpness == base.sharpness);
 			CHECK(r2->fsrTuning.velocityFactor == base.velocityFactor);
 			CHECK(r2->fsrTuning.reactivenessScale == base.reactivenessScale);
 			CHECK(r2->fsrTuning.shadingChangeScale == base.shadingChangeScale);
@@ -2094,13 +2098,14 @@ TEST_CASE("runtime_config：fsr.tunables 表五枚运行期旋钮（阶段 5）�
 		TempLua f("rt_fsr_tun_hit", R"lua(return { fsr = {
 			temporal = false, jitter = false,
 			tunables = {
-				velocity_factor = 0.25, reactiveness_scale = 2.0,
+				sharpness = 0.4, velocity_factor = 0.25, reactiveness_scale = 2.0,
 				shading_change_scale = 3.0, accumulation_added_per_frame = 0.5,
 				min_disocclusion_accumulation = -0.75,
 			} } })lua");
 		RuntimeKeyTrace trace;
 		auto r = loadRuntimeConfig(f.pathStr(), &trace);
 		REQUIRE(r.has_value());
+		CHECK(r->fsrTuning.sharpness == 0.4f);
 		CHECK(r->fsrTuning.velocityFactor == 0.25f);
 		CHECK(r->fsrTuning.reactivenessScale == 2.0f);
 		CHECK(r->fsrTuning.shadingChangeScale == 3.0f);
@@ -2121,6 +2126,7 @@ TEST_CASE("runtime_config：fsr.tunables 表五枚运行期旋钮（阶段 5）�
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
 		CHECK(r->fsrTuning.velocityFactor == 0.5f);
+		CHECK(r->fsrTuning.sharpness == base.sharpness);
 		CHECK(r->fsrTuning.reactivenessScale == base.reactivenessScale);
 		CHECK(r->fsrTuning.shadingChangeScale == base.shadingChangeScale);
 		CHECK(r->fsrTuning.accumulationAddedPerFrame == base.accumulationAddedPerFrame);

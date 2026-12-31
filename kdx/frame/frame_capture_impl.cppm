@@ -150,7 +150,9 @@ consteval bool debugWhitelistNamesBound() {
 		// 第十八~十九枚（阶段 1B 动态配对序列）：主深度 + AO 后链头色。
 		kDepthName, kAoAppliedName,
 		// 第二十~二十三枚（阶段 3B-2a 训练 loss 段）：上采样输出 + GT + dL/dout + 1×1 loss 镜像。
-		kUpscaleOutName, kTrainingGtName, kTrainingDlossName, kTrainingLossReadoutName};
+		kUpscaleOutName, kTrainingGtName, kTrainingDlossName, kTrainingLossReadoutName,
+		// 第二十四枚（阶段 3B-2b-1）：3×1 dParams 梯度镜像。
+		kTrainingDparamsReadoutName};
 	for (size_t i = 0; i < graphNames.size(); ++i)
 		if (kRawReadbackOptionalAttachments[i] != graphNames[i] || graphNames[i].empty())
 			return false;
@@ -181,6 +183,7 @@ consteval bool trainingFormatsBound() {
 		&& kRawReadbackOptionalAttachments[20] == kTrainingGtName
 		&& kRawReadbackOptionalAttachments[21] == kTrainingDlossName
 		&& kRawReadbackOptionalAttachments[22] == kTrainingLossReadoutName
+		&& kRawReadbackOptionalAttachments[23] == kTrainingDparamsReadoutName
 		&& kTrainingGtFormat == "rgba32_sfloat"
 		&& rawImageFormatBytes(kTrainingGtFormat) == 16u;
 }

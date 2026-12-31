@@ -467,9 +467,9 @@ TEST_CASE("fsr 段：usable = true 全键回显（逐键取不同值，换序必
 		.temporalConfig = true,
 		.jitterWired = true,
 		.jitterPhase = 14,
-		.tunables = FsrTuning{.velocityFactor = 0.25f, .reactivenessScale = 2.0f,
-			.shadingChangeScale = 3.0f, .accumulationAddedPerFrame = 0.5f,
-			.minDisocclusionAccumulation = -0.75f},
+		.tunables = FsrTuning{.sharpness = 0.4f, .velocityFactor = 0.25f,
+			.reactivenessScale = 2.0f, .shadingChangeScale = 3.0f,
+			.accumulationAddedPerFrame = 0.5f, .minDisocclusionAccumulation = -0.75f},
 	});
 	CHECK(fsr["gateOpen"] == true);
 	CHECK(fsr["usable"] == true);
@@ -483,7 +483,8 @@ TEST_CASE("fsr 段：usable = true 全键回显（逐键取不同值，换序必
 	CHECK(fsr["jitterPhase"] == 14);           // 变异「恒 0」红在这里
 	// 阶段 5：五枚旋钮逐键回显（探针值互不相同且与默认不同 ⟹ 接错字段/恒默认当场红）
 	CHECK(fsr["tunables"].is_object());
-	CHECK(fsr["tunables"].size() == 5);
+	CHECK(fsr["tunables"].size() == 6);
+	CHECK(fsr["tunables"]["sharpness"] == doctest::Approx(0.4));
 	CHECK(fsr["tunables"]["velocityFactor"] == doctest::Approx(0.25));
 	CHECK(fsr["tunables"]["reactivenessScale"] == doctest::Approx(2.0));
 	CHECK(fsr["tunables"]["shadingChangeScale"] == doctest::Approx(3.0));
@@ -523,6 +524,7 @@ TEST_CASE("fsr 段：usable = false 时尺寸四键缺席而不是报 0（反向
 	CHECK(off["jitterWired"] == false);
 	CHECK(off["jitterPhase"] == 0);
 	// 阶段 5：缺键 = FsrTuning{} 默认（vendor 基线）逐键回显
+	CHECK(off["tunables"]["sharpness"] == doctest::Approx(0.2));
 	CHECK(off["tunables"]["velocityFactor"] == doctest::Approx(1.0));
 	CHECK(off["tunables"]["reactivenessScale"] == doctest::Approx(1.0));
 	CHECK(off["tunables"]["shadingChangeScale"] == doctest::Approx(1.0));

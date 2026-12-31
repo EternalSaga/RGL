@@ -99,6 +99,7 @@ constexpr std::string_view kRuntimeKeys[]{
 	// 表形态块口径 = 表名一条 + `表.子键` 各一条（`rtgi.grid` / `rtgi.denoise` 同款），
 	// 否则 `fsr.tunables` 子键全在未知键 lint 射程外（`declaresNestedKeys` 只看前缀）。
 	"fsr.tunables",
+	"fsr.tunables.sharpness",
 	"fsr.tunables.velocity_factor",
 	"fsr.tunables.reactiveness_scale",
 	"fsr.tunables.shading_change_scale",

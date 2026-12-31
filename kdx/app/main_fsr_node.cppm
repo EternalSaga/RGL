@@ -32,6 +32,7 @@ import upscale_own;       // 阶段 3 自家 8 pass 节点体登记（默认 `aa
 import training_pass;     // 阶段 3B-2a dev-only 训练 loss 段节点体登记（upscale.train）
 import pass_vocabulary;
 import runtime_config;    // FsrTunablesLive / TrainingConfig（阶段 3B-2a 训练配置）
+import upscale_types;     // 阶段 3B-2b-1：UpscaleFrameParityState（前向↔训练反向共享相位）
 
 namespace Knodax {
 
@@ -79,11 +80,12 @@ void registerFsrBody(ComputeRegistry& registry, DeviceContext& device, Resources
 	vk::Extent2D upscaleExtent, bool temporal,
 	std::shared_ptr<FsrTunablesLive> fsrTunablesLive, const TrainingConfig* training) {
 	if (graphHasPassState(graph.passes, RgPassKind::compute, kUpscalePrepareInputsState)) {
+		auto frameParity = std::make_shared<UpscaleFrameParityState>();
 		registerUpscaleOwnBodies(registry, device, resources, rtCache, graph, renderExtent,
-			upscaleExtent, temporal, std::move(fsrTunablesLive));
-		// 阶段 3B-2a：dev-only 训练 loss 段（图里没有 training_* pass 时首行早退 = 零构造）。
+			upscaleExtent, temporal, std::move(fsrTunablesLive), frameParity);
+		// 阶段 3B-2a/3B-2b-1：dev-only 训练 loss+反向段（图里没有 training_* pass 时首行早退 = 零构造）。
 		registerTrainingBodies(registry, device, resources, rtCache, graph, renderExtent,
-			upscaleExtent, training);
+			upscaleExtent, training, std::move(frameParity));
 		return;
 	}
 	if (!graphHasPassState(graph.passes, RgPassKind::compute, kUpscaleState))

@@ -23,6 +23,21 @@ namespace Knodax {
     static_assert(offsetof(UpscaleTrainableParams, minDisocclusionAccumulation) == 16, "Field UpscaleTrainableParams.minDisocclusionAccumulation offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(UpscaleTrainableParams, rcasConfig) == 20, "Field UpscaleTrainableParams.rcasConfig offset does not match shader reflection (scalar layout drift!)");
 
+    export struct UpscaleTrainableParamGrads {
+        float velocityFactor;
+        float reactivenessScale;
+        float shadingChangeScale;
+        float accumulationAddedPerFrame;
+        float minDisocclusionAccumulation;
+        std::array<float, 4> rcasConfigGrad;
+    };
+    static_assert(sizeof(UpscaleTrainableParamGrads) == 36, "Size of C++ struct UpscaleTrainableParamGrads does not match shader reflection!");
+    static_assert(offsetof(UpscaleTrainableParamGrads, reactivenessScale) == 4, "Field UpscaleTrainableParamGrads.reactivenessScale offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(UpscaleTrainableParamGrads, shadingChangeScale) == 8, "Field UpscaleTrainableParamGrads.shadingChangeScale offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(UpscaleTrainableParamGrads, accumulationAddedPerFrame) == 12, "Field UpscaleTrainableParamGrads.accumulationAddedPerFrame offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(UpscaleTrainableParamGrads, minDisocclusionAccumulation) == 16, "Field UpscaleTrainableParamGrads.minDisocclusionAccumulation offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(UpscaleTrainableParamGrads, rcasConfigGrad) == 20, "Field UpscaleTrainableParamGrads.rcasConfigGrad offset does not match shader reflection (scalar layout drift!)");
+
 
 
 

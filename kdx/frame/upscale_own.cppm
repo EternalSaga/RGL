@@ -39,7 +39,8 @@ import vk_resources;        // Resources
 import render_target_cache; // RenderTargetCache
 import render_graph;        // CompiledRenderGraph（登记判据/图事实输入）
 import compute_registry;    // ComputeRegistry
-import runtime_config;      // FsrTunablesLive（阶段 5：fsr 块五枚运行期旋钮活值载体）
+import runtime_config;      // FsrTunablesLive（阶段 5：fsr 块运行期旋钮活值载体）
+import upscale_types;       // 阶段 3B-2b-1：UpscaleFrameParityState（跨模块相位共享）
 
 namespace Knodax {
 
@@ -55,13 +56,15 @@ namespace Knodax {
  * @param renderExtent   首建渲染分辨率
  * @param upscaleExtent  首建上屏分辨率
  * @param temporal       时域累积开关（resolveFsrTemporal 裁决后）
- * @param fsrTunablesLive 阶段 5：fsr 块五枚运行期旋钮活值载体（每帧 build 前同步进 tunables；
+ * @param fsrTunablesLive 阶段 5：fsr 块运行期旋钮活值载体（每帧 build 前同步进 tunables；
  *                        热重载即时生效；`/state fsr.tunables` 读同一份）
+ * @param frameParity     阶段 3B-2b-1：本帧相位共享（训练反向段读同一份；nullptr = 不发布）
  * @throw std::runtime_error 图事实输入不齐 / 缺槽 / makeMappedCompute 构造期抛
  */
 export void registerUpscaleOwnBodies(ComputeRegistry& registry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, const CompiledRenderGraph& graph,
 	vk::Extent2D renderExtent, vk::Extent2D upscaleExtent, bool temporal,
-	std::shared_ptr<FsrTunablesLive> fsrTunablesLive);
+	std::shared_ptr<FsrTunablesLive> fsrTunablesLive,
+	std::shared_ptr<UpscaleFrameParityState> frameParity = nullptr);
 
 }  // namespace Knodax

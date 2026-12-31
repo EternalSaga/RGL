@@ -246,6 +246,9 @@ kdx_shader(upscale_rcas.comp UPSCALE_RCAS_SPV upscale_params upscale_common upsc
 kdx_shader(training_gt_upload.comp TRAINING_GT_UPLOAD_SPV training_contract)
 kdx_shader(training_loss.comp TRAINING_LOSS_SPV)
 kdx_shader(training_loss_reduce.comp TRAINING_LOSS_REDUCE_SPV training_contract)
+# 阶段 3B-2b-1：rcas adjoint（读前向 rcas 数学 + 参数缓冲契约）+ dParams 固定顺序归约。
+kdx_shader(training_rcas_adjoint.comp TRAINING_RCAS_ADJOINT_SPV upscale_params upscale_common upscale_math_rcas)
+kdx_shader(training_dparams_reduce.comp TRAINING_DPARAMS_REDUCE_SPV upscale_params)
 # GTAO（docs/ssgi_gtao_plan.md 阶段 2）：半分辨率 trace（读 depth + 共享 hi_z + G-buffer 法线，
 # 写 gtao_raw）+ 全分辨率联合双边上采样（写 R8 ao 附件；数学层与 kdx/base/gtao_math.cppm 同式）
 kdx_shader(gtao_trace.comp GTAO_TRACE_SPV scene material_class)

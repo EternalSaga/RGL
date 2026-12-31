@@ -5,7 +5,7 @@ export module upscale_own:core;
 import kdxstd;
 import kdxvk;
 import VmaRaii;               // VmaBuffer（阶段 3B-1：参数缓冲 RAII 持有）
-import upscale_types;         // UpscaleBinding / UpscalePass / UpscaleParitySlots
+import upscale_types;         // UpscaleBinding / UpscalePass / UpscaleParitySlots / UpscaleFrameParityState
 import upscale_params;        // UpscaleContext / UpscaleFrame / UpscaleTunables
 import compute_registry;      // ComputePassBody（8 条节点体基类）
 import render_graph;          // kUpscaleOwnSpdMipLevels / RgPassPlan
@@ -81,6 +81,8 @@ struct UpscaleOwnRuntime {
 	/// 阶段 5：fsr 块五枚运行期旋钮活值载体（与 registry.ctx 同一 shared_ptr）。每帧 build
 	/// 前同步进 `tunables`/`ctx.tunables` ⟹ 热重载改它下一帧即生效；与 `/state` 同一份。
 	std::shared_ptr<FsrTunablesLive> fsrTunablesLive;
+	/// 阶段 3B-2b-1：本帧 ping-pong 相位共享（与训练反向段同一份；nullptr = 门关/测试缺省）
+	std::shared_ptr<UpscaleFrameParityState> frameParity;
 	UpscaleContext ctx{};        ///< 常量/相位状态机（upscale_params）
 	UpscaleFrame frame{};        ///< 当前帧常量/相位/组数快照
 	bool frameValid = false;     ///< frame 是否已有本帧快照
@@ -114,13 +116,15 @@ struct UpscaleOwnRuntime {
 	 * @param velocityName  图里速度场附件名
 	 * @param colorBaseSpace 色输入是否已在基空间（内容位移申报 0）
 	 * @param temporal      时域累积开关（false = 每帧 reset 的纯空间）
-	 * @param fsrTunablesLive 阶段 5：fsr 块五枚运行期旋钮活值载体（构造初值 + 每帧同步源；
+	 * @param fsrTunablesLive 阶段 5：fsr 块六枚运行期旋钮活值载体（构造初值 + 每帧同步源；
 	 *                        nullptr = 回落 `FsrTuning{}` 默认）
+	 * @param frameParity     阶段 3B-2b-1：本帧相位共享（训练反向段读同一份）
 	 */
 	UpscaleOwnRuntime(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		vk::Extent2D renderExtent, vk::Extent2D upscaleExtent, std::string colorName,
 		std::string velocityName, bool colorBaseSpace, bool temporal,
-		std::shared_ptr<FsrTunablesLive> fsrTunablesLive = nullptr);
+		std::shared_ptr<FsrTunablesLive> fsrTunablesLive = nullptr,
+		std::shared_ptr<UpscaleFrameParityState> frameParity = nullptr);
 
 	/**
 	 * 注入本帧标量（8 条 pass 各自调一次；同帧值相同，拷贝幂等）。

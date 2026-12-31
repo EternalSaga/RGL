@@ -71,8 +71,9 @@
 //      `[Differentiable] upscaleBilinearWeightsFromFrac` 提供（同一公式单源）。
 //    - `upscaleSpdReduceQuad` / `upscaleSpdWorkgroupBarrier`：wave intrinsic / 同步，
 //      无梯度（SPD 归约的均值运算由 `upscaleSpdReduce4` 承载）。
-//    - `upscaleApproximateReciprocalMedium`：位技巧近似倒数，非连续；保留前向，
-//      在可微函数中调用点一律 `no_diff(...)`（stop-gradient，不作光滑代理）。
+//    - `upscaleApproximateReciprocalMedium`：位技巧近似倒数，非连续；保留前向。可微链上
+//      的 rcas 两处改用 `upscale_math_rcas.slang::upscaleApproxReciprocalDeriv`（前向逐位
+//      同值；反向 = 实际近似倒数函数的中心差分导数载体）；其它非可微调用点包 `no_diff(...)`。
 //    - `upscaleGet4KVelocity` 的 `length` 0 点、各 `max/min/clamp/saturate` 折点、
 //      `upscaleMinDividedByMax` 零分母分支、`upscaleLanczos2*` 的 `|x|=eps/2` 折点、
 //      自动曝光平滑的 `prevLogLuma < 1e4` 分支：保留前向控制流/原式，Slang 按所走

@@ -923,6 +923,16 @@
       ]
     },
     {
+      "shader": "training_dparams_reduce.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_dparamsPartial", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_dparams", "access": "readWrite"},
+        {"binding": 2, "param": "g_dparamsReadout", "access": "readWrite"}
+      ]
+    },
+    {
       "shader": "training_gt_upload.comp.slang",
       "entry": "main",
       "params": [
@@ -950,6 +960,19 @@
         {"binding": 0, "param": "push", "access": "none"},
         {"binding": 1, "param": "g_lossScalar", "access": "readWrite"},
         {"binding": 2, "param": "g_lossReadout", "access": "readWrite"}
+      ]
+    },
+    {
+      "shader": "training_rcas_adjoint.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_inputExposure", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_rcasInput", "access": "read"},
+        {"binding": 2, "param": "g_dloss", "access": "read"},
+        {"binding": 3, "param": "g_dAdjoint", "access": "readWrite"},
+        {"binding": 4, "param": "g_dparamsPartial", "access": "readWrite"},
+        {"binding": 5, "param": "g_trainableParams", "access": "read"}
       ]
     },
     {

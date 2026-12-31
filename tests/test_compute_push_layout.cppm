@@ -341,7 +341,7 @@ TEST_CASE("MaterialDebugPush 布局：16B 四格零 padding（width/height/view/
 	CHECK(offsetof(MaterialDebugPush, pad) == 12);
 }
 
-TEST_CASE("数量锚点：生成物里恰好 58 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
+TEST_CASE("数量锚点：生成物里恰好 62 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
 	// 🔴 先钉"读到了真文件"，再钉总数——空文本上的 count==8 是假绿，而"文件读不到"恰恰是
 	// 路径写错、生成物被删这类真事故的样子。
 	const std::string text = readProduct();
@@ -406,10 +406,11 @@ TEST_CASE("数量锚点：生成物里恰好 58 个 struct（漏登记一枚 sha
 	// （static_point_shadow_bake.comp.slang）。
 	// 阶段 3B-2a 训练 loss 段新增三枚（TrainingGtUploadPush / TrainingLossPush /
 	// TrainingLossReducePush，均 8B = 2×uint）。
-	CHECK(countOccurrences(text, "export struct ") == 60);
+	// 阶段 3B-2b-1 再增两枚：TrainingRcasAdjointPush / TrainingDparamsReducePush（同 8B）。
+	CHECK(countOccurrences(text, "export struct ") == 62);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 60);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 62);
 }
 
 TEST_CASE("RtgiAtrousPush 布局：末格之后零 padding，step 在第 5 格（与 trace/temporal 的第 6 格分家）") {

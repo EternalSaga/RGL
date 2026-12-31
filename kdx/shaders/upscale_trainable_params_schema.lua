@@ -26,5 +26,19 @@ return {
                 { name = "rcasConfig",                 type = "uint[4]", offset = 20 },
             },
         },
+        -- 阶段 3B-2b-1：GPU 消费值梯度契约（5 旋钮梯度 + rcasConfig[4] 梯度，float[4]）。
+        -- sharpness 的语义梯度由主机链式法则换算（2*ln2*s），不进本结构。
+        {
+            name = "UpscaleTrainableParamGrads",
+            stride = 36,
+            attributes = {
+                { name = "velocityFactor",             type = "float",    offset = 0 },
+                { name = "reactivenessScale",          type = "float",    offset = 4 },
+                { name = "shadingChangeScale",         type = "float",    offset = 8 },
+                { name = "accumulationAddedPerFrame",  type = "float",    offset = 12 },
+                { name = "minDisocclusionAccumulation",type = "float",    offset = 16 },
+                { name = "rcasConfigGrad",             type = "float[4]", offset = 20 },
+            },
+        },
     },
 }

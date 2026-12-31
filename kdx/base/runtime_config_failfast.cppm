@@ -776,6 +776,7 @@ namespace Knodax {
 [[nodiscard]] static std::optional<std::string> readFsrTuningBlock(const LuaTable& root,
 	RuntimeConfig& cfg, std::string_view path, RuntimeKeyTrace& trace) {
 	trace.read.emplace_back("fsr.tunables");
+	trace.read.emplace_back("fsr.tunables.sharpness");
 	trace.read.emplace_back("fsr.tunables.velocity_factor");
 	trace.read.emplace_back("fsr.tunables.reactiveness_scale");
 	trace.read.emplace_back("fsr.tunables.shading_change_scale");
@@ -802,12 +803,13 @@ namespace Knodax {
 		return fmt::format("runtime config ({}): fsr.tunables must be a table, got {}",
 			path, luaTypeName(tunablesType));
 	const LuaTable tunables = asTable(rawTunables);
-	static constexpr std::array<std::string_view, 5> kTunablesAllowed{
-		"velocity_factor", "reactiveness_scale", "shading_change_scale",
+	static constexpr std::array<std::string_view, 6> kTunablesAllowed{
+		"sharpness", "velocity_factor", "reactiveness_scale", "shading_change_scale",
 		"accumulation_added_per_frame", "min_disocclusion_accumulation"};
 	if (auto err = rejectUnknownTableKeys(tunables, kTunablesAllowed, "fsr.tunables", "",
 			path))
 		return err;
+	double sharpness = cfg.fsrTuning.sharpness;
 	double velocity = cfg.fsrTuning.velocityFactor;
 	double reactiveness = cfg.fsrTuning.reactivenessScale;
 	double shading = cfg.fsrTuning.shadingChangeScale;
@@ -819,6 +821,9 @@ namespace Knodax {
 			return err;
 		return checkTuningRange(path, dotted, dst, lower, true, range, upper);
 	};
+	if (auto err = readOne("sharpness", "fsr.tunables.sharpness", "∈ [0, 1]", 0.0, 1.0,
+			sharpness))
+		return err;
 	if (auto err = readOne("velocity_factor", "fsr.tunables.velocity_factor",
 			"∈ [0, 1]", 0.0, 1.0, velocity))
 		return err;
@@ -834,6 +839,7 @@ namespace Knodax {
 	if (auto err = readOne("min_disocclusion_accumulation",
 			"fsr.tunables.min_disocclusion_accumulation", "∈ [-1, 1]", -1.0, 1.0, minDis))
 		return err;
+	cfg.fsrTuning.sharpness = static_cast<float>(sharpness);
 	cfg.fsrTuning.velocityFactor = static_cast<float>(velocity);
 	cfg.fsrTuning.reactivenessScale = static_cast<float>(reactiveness);
 	cfg.fsrTuning.shadingChangeScale = static_cast<float>(shading);

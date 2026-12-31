@@ -27,7 +27,7 @@ module;
 export module upscale_types;
 
 import kdxstd;
-import runtime_config;  // FsrTuning：五枚运行期旋钮的默认值唯一真相源（UpscaleTunables 引用它）
+import runtime_config;  // FsrTuning：sharpness + 五枚运行期旋钮的默认值唯一真相源（UpscaleTunables 引用它）
 
 // upscale_types —— 自家上采样（阶段 3 `upscale.fsr_own`）的**纯值类型层**（kdxbase，零设备）。
 //
@@ -219,7 +219,7 @@ export struct UpscaleExtent {
  * 或同族命名参数 buffer；shader 侧不写数值字面量，只读参数 buffer / push 的同源生成物。
  */
 export struct UpscaleTunables {
-	float sharpness = 0.2f;  ///< RCAS 锐度（AMD 样例默认 0.2，非本机调参值）
+	float sharpness = FsrTuning{}.sharpness;  ///< RCAS 锐度（默认单一来源 = FsrTuning）
 	/// 下方五枚的默认值引用 `FsrTuning{}`（`runtime_config.cppm`）= 单一真相源；
 	/// 改一处两边同时变，不会出现配置默认与引擎默认两个数。
 	float velocityFactor = FsrTuning{}.velocityFactor;  ///< 速度场权重（vendor 默认 1.0）
@@ -231,13 +231,14 @@ export struct UpscaleTunables {
 };
 
 /**
- * 把 `RuntimeConfig` 的 `FsrTuning` 落到 `UpscaleTunables`（五枚运行期旋钮；其余字段保持默认）。
+ * 把 `RuntimeConfig` 的 `FsrTuning` 落到 `UpscaleTunables`（`sharpness` + 五枚运行期旋钮；其余字段保持默认）。
  * 单一映射点：装配期初值与热重载每帧同步都走它，调用点不再散写五个字段赋值。
  * @param t 配置/活值侧的五枚旋钮
- * @return 以 `UpscaleTunables{}` 为底的参数组（sharpness/enableSharpening 保持默认）
+ * @return 以 `UpscaleTunables{}` 为底的参数组（enableSharpening 保持默认）
  */
 export inline UpscaleTunables upscaleTunablesFromFsrTuning(const FsrTuning& t) {
 	UpscaleTunables out{};
+	out.sharpness = t.sharpness;
 	out.velocityFactor = t.velocityFactor;
 	out.reactivenessScale = t.reactivenessScale;
 	out.shadingChangeScale = t.shadingChangeScale;
@@ -247,11 +248,12 @@ export inline UpscaleTunables upscaleTunablesFromFsrTuning(const FsrTuning& t) {
 }
 
 /**
- * 热重载每帧同步：把 `FsrTuning` 五枚写进已有 `UpscaleTunables`（只动这五枚，保留其余字段）。
+ * 热重载每帧同步：把 `FsrTuning` 的 `sharpness` + 五枚写进已有 `UpscaleTunables`（保留其余字段）。
  * @param out 目标参数组（`UpscaleOwnRuntime::tunables` / `ctx.tunables`）
  * @param t   活值载体里的当前档
  */
 export inline void applyFsrTuningToUpscaleTunables(UpscaleTunables& out, const FsrTuning& t) {
+	out.sharpness = t.sharpness;
 	out.velocityFactor = t.velocityFactor;
 	out.reactivenessScale = t.reactivenessScale;
 	out.shadingChangeScale = t.shadingChangeScale;
@@ -347,6 +349,18 @@ export struct UpscaleParitySlots {
 	int32_t previousLumaUav = -1;
 	int32_t intermediateFp16x1Srv = 0;
 	int32_t intermediateFp16x1Uav = 0;
+};
+
+/**
+ * 阶段 3B-2b-1：当前帧上采样的 ping-pong 相位（跨模块共享的单一真相源）。
+ *
+ * 写者 = 自家上采样运行时（`upscaleBuildFrame` 后有本帧 `UpscaleFrame::isOddFrame`）；
+ * 读者 = 训练反向段（`training_rcas_adjoint` 必须读前向 rcas 实际输入的那一相
+ * `internal_upscaled_1/2`，不能读错槽）。同一渲染线程帧内顺序录制（prepare_inputs 先于
+ * 训练段），不需要锁；相位共享比在训练侧重推 `frameId & 1` / extent 重建更硬。
+ */
+export struct UpscaleFrameParityState {
+	bool isOddFrame = false;  ///< true = 奇相位（当前帧 internalUpscaled UAV = _1）
 };
 
 /** 单个 pass 的 dispatch 组数。 */

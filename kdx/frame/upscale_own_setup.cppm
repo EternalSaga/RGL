@@ -277,11 +277,12 @@ void clearDefaultResources(UpscaleOwnRuntime& rt) {
 UpscaleOwnRuntime::UpscaleOwnRuntime(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, vk::Extent2D renderExtent, vk::Extent2D upscaleExtent,
 	std::string colorName, std::string velocityName, bool colorBaseSpace, bool temporal,
-	std::shared_ptr<FsrTunablesLive> fsrLive)
+	std::shared_ptr<FsrTunablesLive> fsrLive,
+	std::shared_ptr<UpscaleFrameParityState> frameParityIn)
 	: device(&device), resources(&resources), rtCache(&rtCache), temporal(temporal),
 	  colorBaseSpace(colorBaseSpace), renderExtent(renderExtent), upscaleExtent(upscaleExtent),
 	  tunables(upscaleTunablesFromFsrTuning(fsrLive ? fsrLive->value : FsrTuning{})),
-	  fsrTunablesLive(std::move(fsrLive)) {
+	  fsrTunablesLive(std::move(fsrLive)), frameParity(std::move(frameParityIn)) {
 	bindingToIndex.fill(-1);
 	ensureAttachments(*this);
 	resolveExternalSlots(*this, colorName, velocityName);

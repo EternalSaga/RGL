@@ -287,6 +287,8 @@ void buildFrameIfNeeded(UpscaleOwnRuntime& rt) {
 	const uint32_t contextFlags = static_cast<uint32_t>(UpscaleContextFlag::highDynamicRange);
 	rt.frameFirstExecution = rt.ctx.firstExecution;
 	rt.frame = upscaleBuildFrame(rt.ctx, d, contextFlags);
+	if (rt.frameParity)
+		rt.frameParity->isOddFrame = rt.frame.isOddFrame;
 	rt.frameValid = true;
 	rt.frameBuilt = true;
 	rt.builtFrameId = rt.pending.frameId;
@@ -411,7 +413,8 @@ void UpscaleOwnRuntime::recordPass(UpscalePass pass, vk::raii::CommandBuffer& cm
 void registerUpscaleOwnBodies(ComputeRegistry& registry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, const CompiledRenderGraph& graph,
 	vk::Extent2D renderExtent, vk::Extent2D upscaleExtent, bool temporal,
-	std::shared_ptr<FsrTunablesLive> fsrTunablesLive) {
+	std::shared_ptr<FsrTunablesLive> fsrTunablesLive,
+	std::shared_ptr<UpscaleFrameParityState> frameParity) {
 	if (!graphHasPassState(graph.passes, RgPassKind::compute, kUpscalePrepareInputsState))
 		return;
 	const RgFsrInputs inputs = graphFsrInputs(graph.attachments);
@@ -424,7 +427,7 @@ void registerUpscaleOwnBodies(ComputeRegistry& registry, DeviceContext& device,
 		= graph.attachments[static_cast<size_t>(*inputs.velocity)].name;
 	auto runtime = std::make_shared<UpscaleOwnRuntime>(device, resources, rtCache, renderExtent,
 		upscaleExtent, colorName, velocityName, inputs.color->baseSpace, temporal,
-		std::move(fsrTunablesLive));
+		std::move(fsrTunablesLive), std::move(frameParity));
 	const auto specs = upscalePassSpecs();
 	for (size_t p = 0; p < kUpscalePassCount; ++p) {
 		const UpscalePassSpec& ps = specs[p];

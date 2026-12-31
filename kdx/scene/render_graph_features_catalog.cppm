@@ -544,11 +544,16 @@ void addTrainingImplementation(RgFeatureCatalog& catalog) {
 			RgCapabilityKey::upscaleTraining},
 		.requiresFeatures = {"aa.fsr"}, .after = {"aa.fsr"},
 		.providesPasses = {std::string{kTrainingGtUploadState},
-			std::string{kTrainingLossState}, std::string{kTrainingLossReduceState}},
+			std::string{kTrainingLossState}, std::string{kTrainingLossReduceState},
+			std::string{kTrainingRcasAdjointState},
+			std::string{kTrainingDparamsReduceState}},
 		.providesAttachments = {std::string{kTrainingGtName},
 			std::string{kTrainingDlossName}, std::string{kTrainingLossPartialName},
-			std::string{kTrainingLossReadoutName}, std::string{kTrainingGtBufferName},
-			std::string{kTrainingLossScalarBufferName}}});
+			std::string{kTrainingLossReadoutName}, std::string{kTrainingRcasDinputName},
+			std::string{kTrainingDparamsPartialName},
+			std::string{kTrainingDparamsReadoutName}, std::string{kTrainingGtBufferName},
+			std::string{kTrainingLossScalarBufferName},
+			std::string{kTrainingDparamsBufferName}}});
 }
 
 /**

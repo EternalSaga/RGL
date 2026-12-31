@@ -194,6 +194,7 @@ export uint16_t rpcStatusForCaptureFailure(CaptureFailureKind kind) {
  */
 export nlohmann::json rpcFsrJson(const RgFsrFacts& f) {
 	nlohmann::json tunables = nlohmann::json::object();
+	tunables["sharpness"] = f.tunables.sharpness;
 	tunables["velocityFactor"] = f.tunables.velocityFactor;
 	tunables["reactivenessScale"] = f.tunables.reactivenessScale;
 	tunables["shadingChangeScale"] = f.tunables.shadingChangeScale;
