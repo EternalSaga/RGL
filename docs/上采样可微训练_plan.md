@@ -1278,6 +1278,48 @@ C++ 前向 plan 的生产 owner 迁到 Lua，给前向图一个单一归属。�
 
 ### 阶段 4：TBPTT + 序列训练循环 + 首次自动调参闭环
 
+> **阶段 4 前置调研（2027-01-01；架构决策待拍板，尚未开工）**：
+> - **已核实事实**：
+>   - `gt-dynamic-seq-v1` 每帧实测已存低分辨率输入（`inputs/{color,scene_hdr,depth,velocity}.bin`，
+>     velocity 为基空间 un-jittered MV）+ `gt/gt_scene_hdr.bin`；manifest 有 `jitterPhase/stateHash`，
+>     但没有上一帧 upscale 输出、没有独立全分辨率 MV、没有训练/验证 split 字段；
+>     `training_dataset` 目前只加载单帧 GT（`frame_index`）。
+>   - 图执行模型 = 单帧静态图、每帧录制一次（`Renderer::drawFrame`）；
+>     Lua plan 只产静态图不做帧循环；无跨帧 barrier/资源生命周期账本先例；
+>     内核无 rewind/snapshot（`/sim/control` 只 forward 步进，T3 snapshot/restore 未开工）；
+>     离线多帧先例 = `tools/fsr_own_oracle/main.cppm`（直接 dispatch、合成输入、不走图）。
+>   - 现有历史态是 ping-pong 图像（`internal_upscaled_1/2`、`luma_history_1/2`、`accumulation_1/2`），
+>     图执行器不交换图像，相位由节点体按 `isOddFrame` 选；单帧同图只能做 K=1 history detach；
+>     TBPTT 的 loss_t 对 t−1 历史/参数的梯度必须**窗口末延迟反序传播**（forward-time 单遍只能
+>     K=1 或 RTRL/前向模式，不是计划的 reverse-mode TBPTT）。
+>   - 正式时域 loss 现状：`training_loss.comp.slang` 仍为线性 HDR RGB L2 占位（头注留挂点）；
+>     时域项论文 eq.3 需要当前/上一帧输出与 GT、共用 un-jittered MV warp；`imgqa seq-metrics`
+>     已有 warpL1/flicker/frozenGhost 纯函数可复用为口径/独立对照；训练图当前无 prev-out history
+>     附件、无 prev GT、无 velocity/depth 训练槽。
+>   - 现有 host 优化器每帧一步（`upscale_own:optimizer`）、无窗口梯度累加/grad norm 日志/
+>     训练循环/checkpoint；候选参数只落文本文件不自动回灌。
+> - **候选执行架构（含淘汰依据）**：
+>   1) **同图多帧展开**（K 份 8 pass + K 份输入/历史附件）：附件/pass 词表/每帧 push 常量与
+>      训练相位状态都要 K 份；复制前向违背「前向 8 pass 单一 owner/不复制」；资源与图编译随 K
+>      线性涨；RenderGraph 无跨帧语义 ⟹ **不建议首刀**。
+>   2) **窗口末延迟反向/第二段反向执行**（逐帧前向存 checkpoint，窗口末重放/反序反向）：
+>      数学正确且符合 TBPTT 口径，但需要跨帧执行/屏障/资源生命周期与训练图两段式契约（现红线
+>      「不拆两次图执行」要重谈），改动面在 render graph/渲染器主路径 ⟹ **架构级拍板项**。
+>   3) **推荐最小路径（先证据后架构）**：
+>      - 先做 low-risk 切片：**数据窗口/序列加载器**（读已有 `frames[t..t+K]` inputs/gt）+
+>        **正式 loss 的 K=1 时域项**（prev-out history 附件/prev GT/velocity/depth 训练槽，
+>        λ_T 默认 0.05、K=1 下 prev-out detach；identity/冻结历史/错帧反锚 + raw FD）；
+>      - TBPTT 数学先落 **dev-only 离线执行器/夹具**（`fsr_own_oracle` 形态：用数据集
+>        color/depth/velocity/GT 驱动，K=2/4，验证 burn-in no-grad、窗口边界 detach、dParams
+>        跨帧累加、短窗口梯度 vs FD、量内存/checkpoint 需求），不先动生产渲染图；
+>      - 待离线证据回来后，再按 kdx-decide 拍板生产 TBPTT 拓扑（延迟反向第二段 vs 多帧展开 vs
+>        保持 dev-only 离线训练器）+ 留出集 schema/列表 + 序列训练循环。
+> - **待用户确认的架构/口径项**：① TBPTT 生产执行架构（推荐先离线夹具再选型）；
+>   ② 是否允许训练图拆两段/跨帧反向执行（当前 §3.10 红线需放宽或明确 dev-only 例外）；
+>   ③ 正式 loss 口径（空间 L2 + 时域 L1 warp 项、λ_T 初值 0.05、天空 mask/crop+halo 是否首期）；
+>   ④ 留出集定义与数据格式变更（manifest 增字段还是外置 split 列表）；⑤ 候选参数回灌仍手工/
+>   脚本（默认不变）。
+
 1. **TBPTT**：warmup burn-in（no-grad）+ 窗口 K=4/8；窗口边界 detach history（forward 状态
    照传）；history 梯度缓冲 ping-pong（adjoint state）；gradient checkpointing（按需每帧/pass
    重算）或先小分辨率/裁剪验证内存；参数梯度跨帧累积+窗口后优化器更新；梯度裁剪/grad norm
