@@ -13,10 +13,11 @@ module;
  *
  * ## 被测
  *  · catalog 双闸：`upscale.train` requiresFeatures={aa.fsr}、
- *    requiresCapabilities={fsrUpscaler, upscaleTraining}、after={aa.fsr}、provides 6 pass/11 附件；
+ *    requiresCapabilities={fsrUpscaler, upscaleTraining}、after={aa.fsr}、provides 8 pass/16 附件；
  *  · 生产 Lua plan（`upscale_train_plan.lua`）形状：只追加 loss+反向段、不复制前向 8 pass；
  *    顺序 = upscale_rcas → training_gt_upload → training_loss → training_loss_reduce →
- *    training_rcas_adjoint → training_accum_adjoint → training_dparams_reduce → tonemap；
+ *    training_rcas_adjoint → training_accum_adjoint → training_accum_lr_adjoint →
+ *    training_reactivity_adjoint → training_dparams_reduce → tonemap；
  *  · pass7 adjoint 的链头色输入从图事实（forward edge）解析（不硬编码 ao_applied）；
  *  · 图发 GT 宿主上传 buffer 的 hostWrite→computeRead 屏障（锚点 training_gt_upload）；
  *  · 交付 `aa=fsr` 图（训练子系统未声明/模式关）零训练节点/附件；
@@ -150,7 +151,8 @@ bool hasOutput(const RgPassDesc& pass, std::string_view name, RgUsage usage) {
 std::string trainingShapeMismatch(const RgGraphDesc& desc) {
 	for (std::string_view name : {kTrainingGtUploadPassName, kTrainingLossPassName,
 		     kTrainingLossReducePassName, kTrainingRcasAdjointPassName,
-		     kTrainingAccumAdjointPassName, kTrainingDparamsReducePassName}) {
+		     kTrainingAccumAdjointPassName, kTrainingAccumLrAdjointPassName,
+		     kTrainingReactivityAdjointPassName, kTrainingDparamsReducePassName}) {
 		if (findPass(desc, name) == nullptr)
 			return "缺 pass " + std::string{name};
 	}
@@ -160,18 +162,23 @@ std::string trainingShapeMismatch(const RgGraphDesc& desc) {
 	const size_t reduce = passIndex(desc, kTrainingLossReducePassName);
 	const size_t adjoint = passIndex(desc, kTrainingRcasAdjointPassName);
 	const size_t accumAdjoint = passIndex(desc, kTrainingAccumAdjointPassName);
+	const size_t accumLr = passIndex(desc, kTrainingAccumLrAdjointPassName);
+	const size_t reactivity = passIndex(desc, kTrainingReactivityAdjointPassName);
 	const size_t dparamsReduce = passIndex(desc, kTrainingDparamsReducePassName);
 	const size_t tonemap = passIndex(desc, kTonemapState);
 	if (!(rcas < upload && upload < loss && loss < reduce && reduce < adjoint
-			&& adjoint < accumAdjoint && accumAdjoint < dparamsReduce
-			&& dparamsReduce < tonemap))
-		return "训练 6 pass 必须按 upload→loss→reduce→rcasAdjoint→accumAdjoint→"
-			"dparamsReduce 紧跟 upscale_rcas、排在 tonemap 之前";
+			&& adjoint < accumAdjoint && accumAdjoint < accumLr && accumLr < reactivity
+			&& reactivity < dparamsReduce && dparamsReduce < tonemap))
+		return "训练 8 pass 必须按 upload→loss→reduce→rcasAdjoint→accumAdjoint→"
+			"accumLrAdjoint→reactivityAdjoint→dparamsReduce 紧跟 upscale_rcas、排在 tonemap 之前";
 	for (std::string_view name : {kTrainingGtName, kTrainingDlossName,
 		     kTrainingLossPartialName, kTrainingLossReadoutName, kTrainingRcasDinputName,
 		     kTrainingDparamsPartialName, kTrainingAccumPartialName,
-		     kTrainingDparamsReadoutName, kTrainingGtBufferName,
-		     kTrainingLossScalarBufferName, kTrainingDparamsBufferName})
+		     kTrainingAccumDmaskLocalName, kTrainingAccumDlumaLocalName,
+		     kTrainingAccumDmaskName, kTrainingAccumDlumaName,
+		     kTrainingReactivityPartialName, kTrainingDparamsReadoutName,
+		     kTrainingGtBufferName, kTrainingLossScalarBufferName,
+		     kTrainingDparamsBufferName})
 		if (findAttachment(desc, name) == nullptr)
 			return "缺附件 " + std::string{name};
 	const RgPassDesc& u = *findPass(desc, kTrainingGtUploadPassName);
@@ -212,14 +219,42 @@ std::string trainingShapeMismatch(const RgGraphDesc& desc) {
 		|| !hasInput(aj, kUpscaleInternalUpscaled1Name, RgUsage::sampleRead)
 		|| !hasInput(aj, kUpscaleInternalUpscaled2Name, RgUsage::sampleRead)
 		|| !hasInput(aj, kUpscaleParamBufferName, RgUsage::storageRead)
-		|| !hasOutput(aj, kTrainingAccumPartialName, RgUsage::storageImageWrite))
+		|| !hasOutput(aj, kTrainingAccumPartialName, RgUsage::storageImageWrite)
+		|| !hasOutput(aj, kTrainingAccumDmaskLocalName, RgUsage::storageImageWrite)
+		|| !hasOutput(aj, kTrainingAccumDlumaLocalName, RgUsage::storageImageWrite))
 		return "training_accum_adjoint 读写边与契约不符";
 	if (aj.compute.dispatch != RgComputeDispatch::imageExtent
 		|| aj.compute.sizeFrom != std::string{kTrainingAccumPartialName})
 		return "training_accum_adjoint 必须以 training_accum_partial 为 sizeFrom 锚";
+	// 阶段 3B-2b-2c：HR 局部梯度 → LR gather 转置。
+	const RgPassDesc& lr = *findPass(desc, kTrainingAccumLrAdjointPassName);
+	if (!hasInput(lr, kTrainingAccumDmaskLocalName, RgUsage::sampleRead)
+		|| !hasInput(lr, kTrainingAccumDlumaLocalName, RgUsage::sampleRead)
+		|| !hasOutput(lr, kTrainingAccumDmaskName, RgUsage::storageImageWrite)
+		|| !hasOutput(lr, kTrainingAccumDlumaName, RgUsage::storageImageWrite))
+		return "training_accum_lr_adjoint 读写边与契约不符";
+	if (lr.compute.dispatch != RgComputeDispatch::imageExtent
+		|| lr.compute.sizeFrom != std::string{kTrainingAccumDmaskName})
+		return "training_accum_lr_adjoint 必须以 training_accum_dmask 为 sizeFrom 锚";
+	// 阶段 3B-2b-2c：pass5 4 旋钮梯度重放。
+	const RgPassDesc& ra = *findPass(desc, kTrainingReactivityAdjointPassName);
+	if (!hasInput(ra, kTrainingAccumDmaskName, RgUsage::sampleRead)
+		|| !hasInput(ra, kUpscaleReconstructedPrevNearestDepthName, RgUsage::sampleRead)
+		|| !hasInput(ra, kUpscaleDilatedMotionVectorsName, RgUsage::sampleRead)
+		|| !hasInput(ra, kUpscaleDilatedDepthName, RgUsage::sampleRead)
+		|| !hasInput(ra, kUpscaleShadingChangeName, RgUsage::sampleRead)
+		|| !hasInput(ra, kUpscaleAccumulation1Name, RgUsage::sampleRead)
+		|| !hasInput(ra, kUpscaleAccumulation2Name, RgUsage::sampleRead)
+		|| !hasInput(ra, kUpscaleParamBufferName, RgUsage::storageRead)
+		|| !hasOutput(ra, kTrainingReactivityPartialName, RgUsage::storageImageWrite))
+		return "training_reactivity_adjoint 读写边与契约不符";
+	if (ra.compute.dispatch != RgComputeDispatch::imageExtent
+		|| ra.compute.sizeFrom != std::string{kTrainingReactivityPartialName})
+		return "training_reactivity_adjoint 必须以 training_reactivity_partial 为 sizeFrom 锚";
 	const RgPassDesc& dp = *findPass(desc, kTrainingDparamsReducePassName);
 	if (!hasInput(dp, kTrainingDparamsPartialName, RgUsage::sampleRead)
 		|| !hasInput(dp, kTrainingAccumPartialName, RgUsage::sampleRead)
+		|| !hasInput(dp, kTrainingReactivityPartialName, RgUsage::sampleRead)
 		|| !hasOutput(dp, kTrainingDparamsReadoutName, RgUsage::storageImageWrite)
 		|| !hasOutput(dp, kTrainingDparamsBufferName, RgUsage::storageWrite))
 		return "training_dparams_reduce 读写边与契约不符";
@@ -266,11 +301,12 @@ TEST_CASE("阶段 3B-2a：catalog 双闸 + provides + 静态回退不静默跳�
 	CHECK(std::ranges::find(impl->requiresCapabilities, RgCapabilityKey::upscaleTraining)
 		!= impl->requiresCapabilities.end());
 	CHECK(std::ranges::find(impl->after, std::string{"aa.fsr"}) != impl->after.end());
-	CHECK(impl->providesPasses.size() == 6u);
-	CHECK(impl->providesAttachments.size() == 11u);
+	CHECK(impl->providesPasses.size() == 8u);
+	CHECK(impl->providesAttachments.size() == 16u);
 	for (std::string_view pass : {kTrainingGtUploadPassName, kTrainingLossPassName,
 		     kTrainingLossReducePassName, kTrainingRcasAdjointPassName,
-		     kTrainingAccumAdjointPassName, kTrainingDparamsReducePassName})
+		     kTrainingAccumAdjointPassName, kTrainingAccumLrAdjointPassName,
+		     kTrainingReactivityAdjointPassName, kTrainingDparamsReducePassName})
 		CHECK(std::ranges::find(impl->providesPasses, std::string{pass})
 			!= impl->providesPasses.end());
 
@@ -314,7 +350,7 @@ TEST_CASE("阶段 3B-2a：生产 Lua plan 落图形状（只追加 loss 段、�
 
 	// 图属附件规格逐字段与共享工厂一致（plan 与节点体 ensure 同一个单源）。
 	const auto wantImages = trainingImageAttachmentDescs();
-	REQUIRE(wantImages.size() == 8u);
+	REQUIRE(wantImages.size() == 13u);
 	for (const RgAttachmentDesc& want : wantImages) {
 		const RgAttachmentDesc* got = findAttachment(a.desc, want.name);
 		REQUIRE_MESSAGE(got != nullptr, "缺训练图像附件 " << want.name);
@@ -508,9 +544,94 @@ TEST_CASE("阶段 3B-2a 反锚：训练 plan 删掉 loss pass 插入后图不再
 		CHECK(mismatch3.find("training_accum_adjoint") != std::string::npos);
 	} else {
 		CHECK(assembled3.error().code == RgRefusalCode::compileFailed);
-		CHECK(assembled3.error().message.find("training_accum_partial")
+		const std::string& msg3 = assembled3.error().message;
+		CHECK((msg3.find("training_accum_partial") != std::string::npos
+			|| msg3.find("training_accum_dmask_local") != std::string::npos));
+	}
+
+	// 反锚 4：删掉 training_accum_lr_adjoint 的插入（dmask 写者断了）→ 形状/编译红。
+	const std::string mutatedLr = replaceOnce(source,
+		"    g:insert_before(accumLr, rg.name.tonemap)\n\n", "\n");
+	TempLuaFile script4{"mut_delete_accum_lr", mutatedLr};
+	auto mutatedProvider4 = std::make_shared<LuaPlanProvider>();
+	std::string error4;
+	REQUIRE_MESSAGE(mutatedProvider4->load("aa.fsr", planPath("upscale_own_plan.lua"), error4),
+		error4);
+	REQUIRE_MESSAGE(mutatedProvider4->load("upscale.train", script4.path(), error4), error4);
+	const auto context4 = makeContext(runtime, capability, mutatedProvider4);
+	auto assembled4 = assembleGraph(context4, state, false, {});
+	if (assembled4.has_value()) {
+		const std::string mismatch4 = trainingShapeMismatch(assembled4->desc);
+		CHECK_FALSE(mismatch4.empty());
+		CHECK(mismatch4.find("training_accum_lr_adjoint") != std::string::npos);
+	} else {
+		CHECK(assembled4.error().code == RgRefusalCode::compileFailed);
+		CHECK(assembled4.error().message.find("training_accum_dmask") != std::string::npos);
+	}
+
+	// 反锚 5：删掉 training_reactivity_adjoint 的插入（reactivity partial 写者断了）→
+	// 形状/编译红。
+	const std::string mutatedReact = replaceOnce(source,
+		"    g:insert_before(reactivityAdjoint, rg.name.tonemap)\n\n", "\n");
+	TempLuaFile script5{"mut_delete_reactivity_adjoint", mutatedReact};
+	auto mutatedProvider5 = std::make_shared<LuaPlanProvider>();
+	std::string error5;
+	REQUIRE_MESSAGE(mutatedProvider5->load("aa.fsr", planPath("upscale_own_plan.lua"), error5),
+		error5);
+	REQUIRE_MESSAGE(mutatedProvider5->load("upscale.train", script5.path(), error5), error5);
+	const auto context5 = makeContext(runtime, capability, mutatedProvider5);
+	auto assembled5 = assembleGraph(context5, state, false, {});
+	if (assembled5.has_value()) {
+		const std::string mismatch5 = trainingShapeMismatch(assembled5->desc);
+		CHECK_FALSE(mismatch5.empty());
+		CHECK(mismatch5.find("training_reactivity_adjoint") != std::string::npos);
+	} else {
+		CHECK(assembled5.error().code == RgRefusalCode::compileFailed);
+		CHECK(assembled5.error().message.find("training_reactivity_partial")
 			!= std::string::npos);
 	}
+
+	// 反锚 6：漏 training_reactivity_partial 附件（plan 不建图属附件）→ 形状/编译红。
+	const std::string mutatedNoPartial = replaceOnce(source,
+		"    add_image(rg.name.training_reactivity_partial, {renderBase = true})\n", "");
+	TempLuaFile script6{"mut_missing_reactivity_partial", mutatedNoPartial};
+	auto mutatedProvider6 = std::make_shared<LuaPlanProvider>();
+	std::string error6;
+	REQUIRE_MESSAGE(mutatedProvider6->load("aa.fsr", planPath("upscale_own_plan.lua"), error6),
+		error6);
+	REQUIRE_MESSAGE(mutatedProvider6->load("upscale.train", script6.path(), error6), error6);
+	const auto context6 = makeContext(runtime, capability, mutatedProvider6);
+	auto assembled6 = assembleGraph(context6, state, false, {});
+	if (assembled6.has_value()) {
+		const std::string mismatch6 = trainingShapeMismatch(assembled6->desc);
+		CHECK_FALSE(mismatch6.empty());
+		CHECK(mismatch6.find("training_reactivity_partial") != std::string::npos);
+	} else {
+		const RgRefusalCode code6 = assembled6.error().code;
+		CHECK_MESSAGE((code6 == RgRefusalCode::compileFailed
+						  || code6 == RgRefusalCode::invalidEdit),
+			"code=" << refusalCodeName(code6) << " msg=" << assembled6.error().message);
+		CHECK_MESSAGE(assembled6.error().message.find("training_reactivity_partial")
+				!= std::string::npos,
+			assembled6.error().message);
+	}
+
+	// 反锚 7：前向链头色输入缺失（nil）→ 结构化 missingRole 拒绝（pass7 adjoint 要 replay
+	// 链头色采样；不硬编码 ao_applied 的同一道门）。
+	const std::string mutatedNoColor = replaceOnce(source,
+		"local colorInput = g:color_input(rg.state.upscale_prepare_inputs)",
+		"local colorInput = nil");
+	TempLuaFile script7{"mut_missing_color_input", mutatedNoColor};
+	auto mutatedProvider7 = std::make_shared<LuaPlanProvider>();
+	std::string error7;
+	REQUIRE_MESSAGE(mutatedProvider7->load("aa.fsr", planPath("upscale_own_plan.lua"), error7),
+		error7);
+	REQUIRE_MESSAGE(mutatedProvider7->load("upscale.train", script7.path(), error7), error7);
+	const auto context7 = makeContext(runtime, capability, mutatedProvider7);
+	auto assembled7 = assembleGraph(context7, state, false, {});
+	REQUIRE_FALSE(assembled7.has_value());
+	CHECK(assembled7.error().code == RgRefusalCode::missingRole);
+	CHECK(assembled7.error().message.find("链头色输入") != std::string::npos);
 }
 
 }  // namespace Knodax

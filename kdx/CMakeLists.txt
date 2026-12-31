@@ -250,6 +250,9 @@ kdx_shader(training_loss_reduce.comp TRAINING_LOSS_REDUCE_SPV training_contract)
 # （读前向 accumulate 纯数学叶子，前向 shell 手写复用）+ dParams 固定顺序归约。
 kdx_shader(training_rcas_adjoint.comp TRAINING_RCAS_ADJOINT_SPV upscale_params upscale_common upscale_math_rcas)
 kdx_shader(training_accum_adjoint.comp TRAINING_ACCUM_ADJOINT_SPV upscale_params upscale_common upscale_math_accumulate)
+# 阶段 3B-2b-2c：pass7 低分辨率输入转置（HR 局部梯度 → LR 纹素）+ pass5 4 旋钮参数梯度。
+kdx_shader(training_accum_lr_adjoint.comp TRAINING_ACCUM_LR_ADJOINT_SPV upscale_common upscale_math_accumulate)
+kdx_shader(training_reactivity_adjoint.comp TRAINING_REACTIVITY_ADJOINT_SPV upscale_params upscale_common upscale_math_reactivity)
 kdx_shader(training_dparams_reduce.comp TRAINING_DPARAMS_REDUCE_SPV upscale_params)
 # GTAO（docs/ssgi_gtao_plan.md 阶段 2）：半分辨率 trace（读 depth + 共享 hi_z + G-buffer 法线，
 # 写 gtao_raw）+ 全分辨率联合双边上采样（写 R8 ao 附件；数学层与 kdx/base/gtao_math.cppm 同式）

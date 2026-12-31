@@ -11,8 +11,8 @@
      （base + 4 阶 5 点：0.3/0.4/0.5/0.6/0.7，h=0.1；避开默认 1.0 边界；不使用不支持的
      嵌套 `--set`）；
   3. `/readback` 取同帧 `upscale_out` / `training_gt` / `training_dloss` /
-     `training_loss_readout` / `training_dparams_readout`，`/state` 确认图里有 6 条训练
-     pass 与 8 枚训练图附件（删 accum adjoint / 归约 = 这里点名失败）；
+     `training_loss_readout` / `training_dparams_readout`，`/state` 确认图里有 8 条训练
+     pass 与 16 枚训练附件（删 accum adjoint / 归约 = 这里点名失败）；
   4. GPU 解析梯度 = `training_dparams_readout.velocityFactor`（`dL/d(velocityFactor)`；
      `training_accum_adjoint` 写块部分和 → `training_dparams_reduce` 固定顺序归约）；
   5. **主判据 = raw GPU forward loss 4 阶中心差分**：dL/dvelocityFactor（解析）vs
@@ -20,9 +20,11 @@
      容差按实测定（与 rcas 夹具同口径）；符号/量级不符直接 FAIL 报数，不硬调容差；
   6. base 档独立进程再跑一遍，核对全部附件逐位一致：读数与日志落盘
      `build/training_fixture_accum_grad/`。
-  7. 其他字段检查：reactivenessScale / shadingChangeScale / accumulationAddedPerFrame /
-     minDisocclusionAccumulation = 0；rcasConfigGrad[1..3] = 0（rcasConfigGrad[0] 由 rcas
-     adjoint 正常给出，本夹具不重复其判据）；两跑逐位确定性。
+  7. 其他字段检查：结构性零 = reactivenessScale（默认 0 反应性遮罩）/
+     accumulationAddedPerFrame（K=1 仅进下帧 updated.y）；shadingChangeScale /
+     minDisocclusionAccumulation 允许非零但必须有限（新 pass5 adjoint 已接入，不设脆弱零假设）；
+     rcasConfigGrad[1..3] = 0（rcasConfigGrad[0] 由 rcas adjoint 正常给出，本夹具不重复其
+     判据）；两跑逐位确定性。
 
 `--selftest`：纯 CPU 反锚自检（dL 符号翻 / 零梯度 / 状态删 accum adjoint / 状态漏
 training_accum_partial / 固定顺序归约漏一块 partial / 归约顺序错 必判红；阳性判绿），
@@ -61,12 +63,14 @@ READBACK_ATTACHMENTS = ["upscale_out", "training_gt", "training_dloss",
                         "training_loss_readout", "training_dparams_readout"]
 EXPECTED_TRAINING_PASSES = ["training_gt_upload", "training_loss", "training_loss_reduce",
                             "training_rcas_adjoint", "training_accum_adjoint",
+                            "training_accum_lr_adjoint", "training_reactivity_adjoint",
                             "training_dparams_reduce"]
 EXPECTED_TRAINING_ATTACHMENTS = [
     "training_gt", "training_dloss", "training_loss_partial", "training_loss_readout",
     "training_rcas_dinput", "training_dparams_partial", "training_accum_partial",
-    "training_dparams_readout", "training_gt_buffer", "training_loss_scalar",
-    "training_dparams",
+    "training_accum_dmask_local", "training_accum_dluma_local", "training_accum_dmask",
+    "training_accum_dluma", "training_reactivity_partial", "training_dparams_readout",
+    "training_gt_buffer", "training_loss_scalar", "training_dparams",
 ]
 # 实测判据：4 阶 5 点消曲率 + 大 h 压 rgba16 量化噪声；实测相对残差 ~2.6%
 # （abs ~1.01e-5，来源 = upscale_out rgba16 量化 + rcas 近似倒数代理 ~1% + 小信号），
@@ -373,13 +377,19 @@ def real_run() -> int:
               f"loss={reading['loss']:.9g} dV={reading['velocity_grad']:.9g} "
               f"rcasCfg0Grad={reading['rcas_cfg0_grad']:.9g} frame={run['state_frame']}")
     base = results["base"]["reading"]
-    # 非 velocity 的梯度字段：5 旋钮其余 4 项必须精确 0，rcasConfigGrad[1..3] 必须精确 0。
+    # 结构性零字段（3B-2b-2c 已接入 pass5 adjoint）：reactivenessScale（默认 0 反应性遮罩）
+    # 与 accumulationAddedPerFrame（K=1 下当帧 mask.a 不含 +added）必须精确 0；
+    # shadingChangeScale / minDisocclusionAccumulation 允许非零但必须有限（不设脆弱零假设）。
     for tag, item in results.items():
         reading = item["reading"]
-        for idx, val in enumerate(reading["non_velocity_knobs"]):
-            if val != 0.0:
-                raise CheckError(f"{tag}: 非 velocity 旋钮梯度[{idx + 1}]={val} 非 0（本刀只交付 "
-                                 "rcas + pass7 velocity）")
+        dp = reading["dparams"]
+        if dp[1] != 0.0:
+            raise CheckError(f"{tag}: reactivenessScale 梯度={dp[1]} 非 0（默认遮罩 0）")
+        if dp[3] != 0.0:
+            raise CheckError(f"{tag}: accumulationAddedPerFrame 梯度={dp[3]} 非 0（K=1 仅下帧）")
+        for idx in (2, 4):
+            if not math.isfinite(dp[idx]):
+                raise CheckError(f"{tag}: 旋钮梯度[{idx}]={dp[idx]} 非有限")
         for idx, val in enumerate(reading["rcas_tail_zero"]):
             if val != 0.0:
                 raise CheckError(f"{tag}: rcasConfigGrad[{idx + 1}]={val} 非 0")
@@ -451,6 +461,10 @@ def selftest() -> int:
     if not verify_state_attachments([a for a in EXPECTED_TRAINING_ATTACHMENTS
                                      if a != "training_accum_partial"]):
         raise CheckError("selftest 反锚失败：漏 training_accum_partial 没被判红")
+    # 反锚 3c：状态里删掉 training_accum_lr_adjoint / training_reactivity_adjoint → 必须红。
+    for missing in ("training_accum_lr_adjoint", "training_reactivity_adjoint"):
+        if not verify_state_passes([p for p in EXPECTED_TRAINING_PASSES if p != missing]):
+            raise CheckError(f"selftest 反锚失败：删 {missing} pass 没被判红")
     if verify_state_passes(EXPECTED_TRAINING_PASSES) or verify_state_attachments(
             EXPECTED_TRAINING_ATTACHMENTS):
         raise CheckError("selftest 阳性状态被判红")

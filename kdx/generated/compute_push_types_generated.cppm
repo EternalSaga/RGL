@@ -701,12 +701,31 @@ namespace Knodax {
     static_assert(offsetof(TrainingAccumAdjointPush, frameIndex) == 60, "Field TrainingAccumAdjointPush.frameIndex offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(TrainingAccumAdjointPush, jitterPhaseCount) == 64, "Field TrainingAccumAdjointPush.jitterPhaseCount offset does not match shader reflection (scalar layout drift!)");
 
+    export struct TrainingAccumLrAdjointPush {
+        uint32_t width;
+        uint32_t height;
+        glm::ivec2 renderSize;
+        glm::ivec2 upscaleSize;
+        glm::ivec2 maxRenderSize;
+        glm::vec2 jitterOffset;
+    };
+    static_assert(sizeof(TrainingAccumLrAdjointPush) == 40, "Size of C++ struct TrainingAccumLrAdjointPush does not match shader reflection!");
+    static_assert(offsetof(TrainingAccumLrAdjointPush, height) == 4, "Field TrainingAccumLrAdjointPush.height offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingAccumLrAdjointPush, renderSize) == 8, "Field TrainingAccumLrAdjointPush.renderSize offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingAccumLrAdjointPush, upscaleSize) == 16, "Field TrainingAccumLrAdjointPush.upscaleSize offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingAccumLrAdjointPush, maxRenderSize) == 24, "Field TrainingAccumLrAdjointPush.maxRenderSize offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingAccumLrAdjointPush, jitterOffset) == 32, "Field TrainingAccumLrAdjointPush.jitterOffset offset does not match shader reflection (scalar layout drift!)");
+
     export struct TrainingDparamsReducePush {
         uint32_t width;
         uint32_t height;
+        uint32_t renderWidth;
+        uint32_t renderHeight;
     };
-    static_assert(sizeof(TrainingDparamsReducePush) == 8, "Size of C++ struct TrainingDparamsReducePush does not match shader reflection!");
+    static_assert(sizeof(TrainingDparamsReducePush) == 16, "Size of C++ struct TrainingDparamsReducePush does not match shader reflection!");
     static_assert(offsetof(TrainingDparamsReducePush, height) == 4, "Field TrainingDparamsReducePush.height offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingDparamsReducePush, renderWidth) == 8, "Field TrainingDparamsReducePush.renderWidth offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingDparamsReducePush, renderHeight) == 12, "Field TrainingDparamsReducePush.renderHeight offset does not match shader reflection (scalar layout drift!)");
 
     export struct TrainingGtUploadPush {
         uint32_t width;
@@ -735,6 +754,25 @@ namespace Knodax {
     };
     static_assert(sizeof(TrainingRcasAdjointPush) == 8, "Size of C++ struct TrainingRcasAdjointPush does not match shader reflection!");
     static_assert(offsetof(TrainingRcasAdjointPush, height) == 4, "Field TrainingRcasAdjointPush.height offset does not match shader reflection (scalar layout drift!)");
+
+    export struct TrainingReactivityAdjointPush {
+        uint32_t width;
+        uint32_t height;
+        glm::ivec2 renderSize;
+        glm::ivec2 previousFrameRenderSize;
+        glm::ivec2 maxRenderSize;
+        glm::vec4 deviceToViewDepth;
+        glm::vec2 jitterOffset;
+        float viewSpaceToMetersFactor;
+    };
+    static_assert(sizeof(TrainingReactivityAdjointPush) == 60, "Size of C++ struct TrainingReactivityAdjointPush does not match shader reflection!");
+    static_assert(offsetof(TrainingReactivityAdjointPush, height) == 4, "Field TrainingReactivityAdjointPush.height offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingReactivityAdjointPush, renderSize) == 8, "Field TrainingReactivityAdjointPush.renderSize offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingReactivityAdjointPush, previousFrameRenderSize) == 16, "Field TrainingReactivityAdjointPush.previousFrameRenderSize offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingReactivityAdjointPush, maxRenderSize) == 24, "Field TrainingReactivityAdjointPush.maxRenderSize offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingReactivityAdjointPush, deviceToViewDepth) == 32, "Field TrainingReactivityAdjointPush.deviceToViewDepth offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingReactivityAdjointPush, jitterOffset) == 48, "Field TrainingReactivityAdjointPush.jitterOffset offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingReactivityAdjointPush, viewSpaceToMetersFactor) == 56, "Field TrainingReactivityAdjointPush.viewSpaceToMetersFactor offset does not match shader reflection (scalar layout drift!)");
 
     export struct TransmissionCopyPush {
         uint32_t width;

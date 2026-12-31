@@ -3,17 +3,18 @@ module;
 export module training_pass:runtime;
 
 /**
- * training_pass:runtime —— 阶段 3B-2a/3B-2b-1/3B-2b-2b dev-only 训练图特性（`upscale.train`）
+ * training_pass:runtime —— 阶段 3B-2a/3B-2b-1/3B-2b-2b/3B-2b-2c dev-only 训练图特性（`upscale.train`）
  * 的**训练运行时构造/资源装配面**（kdxframe；只在训练子系统声明且训练模式激活时构造）。
  *
  * ## 缝 = 生命周期阶段（构造期装配 vs 逐帧节点体录制）
  *
  * 本分区只做一次构造期工作：GT 帧读取后校验/分配 host-visible buffer + 描述符槽、ensure
- * 8 枚训练图属附件并收集 sampled/storage 槽、解析前向 external 输入槽（upscale_out /
- * default_exposure / rcas 当前相位 internal_upscaled_1/2 两相 / pass7 链头色输入 + 4 枚
- * pass7 输入图）、领一份线性 clamp sampler、烘 8 个 shader object（loss 段 3 + rcas adjoint
- * 双相位 2 + accum adjoint 双相位 2 + dparams reduce 1）。失效形态 = 槽缺失/规格漂移/构造期
- * throw，与节点体录制期（push/dispatch 归属）不同轴。
+ * 13 枚训练图属附件并收集 sampled/storage 槽、解析前向 external 输入槽（upscale_out /
+ * default_exposure / default_reactivity_mask / rcas 当前相位 internal_upscaled_1/2 /
+ * accumulation 相位 2 / pass7 链头色输入与 pass5/7 输入图）、领一份线性 clamp sampler、
+ * 烘 11 个 shader object（loss 段 3 + rcas adjoint 双相位 2 + accum adjoint 双相位 2 +
+ * accum LR 转置 1 + reactivity adjoint 双相位 2 + dparams reduce 1）。失效形态 = 槽缺失/
+ * 规格漂移/构造期 throw，与节点体录制期（push/dispatch 归属）不同轴。
  *
  * 拆出触发 = 3B-2b-2b 给训练段加 pass7 adjoint（第 8 枚图附件 + 双相位 shader + 采样器 +
  * 4 枚前向输入槽）后 `training_pass_impl.cppm` 从 HEAD 457 代码行越过 500 代码行护栏；
@@ -23,7 +24,7 @@ export module training_pass:runtime;
  *
  * ## 门关 = 零构造
  *
- * 终图里没有训练 6 条 pass 时调用方首行返回，不调用本分区（不分配 buffer/槽、不 ensure
+ * 终图里没有训练 8 条 pass 时调用方首行返回，不调用本分区（不分配 buffer/槽、不 ensure
  * RT、不建 shader object）⟹ 交付 `aa=fsr` 图零影响。
  */
 
@@ -32,7 +33,7 @@ import kdxvk;
 import VmaRaii;               // VmaBuffer（三枚训练 buffer 的 RAII 持有）
 import vk_device;             // DeviceContext
 import vk_resources;          // Resources（descriptor heap / sampler heap / allocSlot）
-import render_target_cache;   // RenderTargetCache + defaultAttachmentSpec（8 枚训练图附件规格单源）
+import render_target_cache;   // RenderTargetCache + defaultAttachmentSpec（13 枚训练图附件规格单源）
 import render_graph;          // trainingImageAttachmentDescs / resolveRgFormat / kTraining*Name / kUpscale*Name
 import shader;                // makeMappedCompute / HeapSlot / HeapSamplerSlot
 import upscale_types;         // UpscaleFrameParityState（相位 + 常量快照共享）
@@ -47,7 +48,7 @@ export struct TrainingImageSlots {
 };
 
 /**
- * 训练运行时（6 条 pass 共享：三枚 buffer + 8 图槽 + 8 个 shader object + 外部输入槽）。
+ * 训练运行时（8 条 pass 共享：三枚 buffer + 13 图槽 + 11 个 shader object + 外部输入槽）。
  */
 export struct TrainingRuntime {
 	DeviceContext* device = nullptr;
@@ -60,11 +61,15 @@ export struct TrainingRuntime {
 	uint32_t gtBufferSlot = 0;
 	uint32_t lossScalarSlot = 0;
 	uint32_t dparamsBufferSlot = 0;
-	std::array<TrainingImageSlots, 8> images{};
+	std::array<TrainingImageSlots, 13> images{};
 	uint32_t upscaleOutSampled = 0;
 	uint32_t defaultExposureSampled = 0;
+	uint32_t defaultReactivityMaskSampled = 0;
 	/// 前向 rcas / pass7 当前相位槽：[0] = 偶相位（internal_upscaled_2）、[1] = 奇相位（_1）
 	std::array<uint32_t, 2> rcasInputSlots{};
+	/// 前向 pass5 的 accumulation srv 相位槽：[0] = 偶相位（accumulation_1）、
+	/// [1] = 奇相位（accumulation_2）
+	std::array<uint32_t, 2> accumulationInputSlots{};
 	uint32_t paramBufferSlot = 0;
 	/// pass7 adjoint 的前向输入槽（链头色输入名由图事实解析，存在 `inputColorName`）
 	std::string inputColorName;
@@ -73,14 +78,20 @@ export struct TrainingRuntime {
 	uint32_t farthestDepthMip1Sampled = 0;
 	uint32_t intermediateFp16x1Sampled = 0;
 	uint32_t inputColorSampled = 0;
-	/// pass7 adjoint 用的线性 clamp sampler（与 pass 7 同款：LINEAR/LINEAR/CLAMP_TO_EDGE）
+	/// 阶段 3B-2b-2c：pass5 adjoint 重放的输入图槽
+	uint32_t reconstructedPrevNearestDepthSampled = 0;
+	uint32_t dilatedDepthSampled = 0;
+	uint32_t shadingChangeSampled = 0;
+	/// 线性 clamp sampler（与 pass 5/7 同款：LINEAR/LINEAR/CLAMP_TO_EDGE）
 	uint32_t linearClampSamplerSlot = 0;
 	uint32_t samplerDescriptorSize = 0;
 	vk::SamplerCreateInfo linearClampSamplerInfo{};
 	/// 阶段 3B-2b-1/3B-2b-2b：与 upscale 运行时共享的本帧相位 + 常量快照
 	std::shared_ptr<UpscaleFrameParityState> frameParity;
-	/// 上一条 training_loss/adjoint 录到的输出分辨率（bodyOwned reduce 的 push 来源；逐帧填）
+	/// 上一条 training_loss/rcas/accum 录到的输出分辨率（bodyOwned reduce 的 push 来源；逐帧填）
 	vk::Extent2D lastOutputExtent{};
+	/// 上一条 LR pass（accum LR / reactivity）录到的 render 分辨率（reduce 的 render 块数来源）
+	vk::Extent2D lastRenderExtent{};
 	std::optional<vk::raii::ShaderEXT> uploadShader;
 	std::optional<vk::raii::ShaderEXT> lossShader;
 	std::optional<vk::raii::ShaderEXT> reduceShader;
@@ -89,6 +100,10 @@ export struct TrainingRuntime {
 	/// pass7 adjoint 双相位 shader object：[p] 读**相反**相位的 internal_upscaled 历史
 	/// （p=0 偶相位当前 = _2 ⟹ 历史 _1；p=1 奇相位当前 = _1 ⟹ 历史 _2）
 	std::array<std::optional<vk::raii::ShaderEXT>, 2> accumAdjointShaders;
+	std::optional<vk::raii::ShaderEXT> accumLrAdjointShader;
+	/// pass5 4 旋钮 adjoint 双相位 shader object：[p] 读前向 pass5 的 accumulation srv 相位
+	/// （p=0 偶 → _1；p=1 奇 → _2）
+	std::array<std::optional<vk::raii::ShaderEXT>, 2> reactivityAdjointShaders;
 	std::optional<vk::raii::ShaderEXT> dparamsReduceShader;
 
 	/**
@@ -96,7 +111,7 @@ export struct TrainingRuntime {
 	 * object（含采样器与 pass7 输入槽）。
 	 * @param dev 设备层
 	 * @param res 资源层
-	 * @param rtCache RT 缓存（8 枚训练图附件）
+	 * @param rtCache RT 缓存（13 枚训练图附件）
 	 * @param render 首建渲染网格
 	 * @param upscale 首建上屏/输出分辨率（GT 必须同尺寸）
 	 * @param gtPixels 宿主已加载的 GT 像素（`rgba32_sfloat` 行紧凑；装配层用
@@ -138,16 +153,16 @@ void writeStorageBufferDesc(Resources& resources, const vk::raii::Device& dev, u
 		vk::HostAddressRangeEXT{*slotAddr, resources.getDescriptorHeap().getDescriptorSize()});
 }
 
-/** ensure 8 枚训练图属附件并收集槽（规格 = 共享工厂 → RT 缓存）。 */
-std::array<TrainingImageSlots, 8> ensureTrainingImages(RenderTargetCache& rtCache,
+/** ensure 13 枚训练图属附件并收集槽（规格 = 共享工厂 → RT 缓存）。 */
+std::array<TrainingImageSlots, 13> ensureTrainingImages(RenderTargetCache& rtCache,
 	vk::Extent2D renderExtent, vk::Extent2D upscaleExtent) {
 	const auto descs = trainingImageAttachmentDescs();
-	if (descs.size() != 8)
-		refuseTraining("trainingImageAttachmentDescs 返回 " + num(descs.size()) + " 枚 ≠ 8");
-	std::array<TrainingImageSlots, 8> slots{};
+	if (descs.size() != 13)
+		refuseTraining("trainingImageAttachmentDescs 返回 " + num(descs.size()) + " 枚 ≠ 13");
+	std::array<TrainingImageSlots, 13> slots{};
 	for (size_t i = 0; i < descs.size(); ++i) {
 		const RgAttachmentDesc& desc = descs[i];
-		// 八枚均为默认色附件规格（全 mip 采样 + storageImage 归一化），与 rtSpecFor 同源。
+		// 十三枚均为默认色附件规格（全 mip 采样 + storageImage 归一化），与 rtSpecFor 同源。
 		const RtAttachmentSpec spec = defaultAttachmentSpec(vk::ImageAspectFlagBits::eColor,
 			desc.mipLevels, vk::ImageUsageFlags{}, desc.storageImage);
 		const vk::Format format = resolveRgFormat(desc.format, vk::Format::eUndefined);
@@ -205,19 +220,24 @@ uint32_t requireSampledSlot(RenderTargetCache& rtCache, std::string_view name, c
 	return *slot;
 }
 
-/** 解析训练图 8 枚附件槽 + 前向外部输入槽（upscale_out/default_exposure/rcas 相位/pass7 输入）。 */
+/** 解析训练图 13 枚附件槽 + 前向外部输入槽（upscale_out / 缺省槽 / 相位槽 / pass5·7 输入）。 */
 void resolveTrainingSlots(TrainingRuntime& rt, RenderTargetCache& rtCache) {
 	rt.images = ensureTrainingImages(rtCache, rt.renderExtent, rt.upscaleExtent);
 	const auto& img = rt.images;
-	if (!img[0].sampled || !img[0].storage || !img[1].sampled || !img[1].storage
-		|| !img[2].sampled || !img[2].storage || !img[3].storage || !img[4].sampled
-		|| !img[4].storage || !img[5].sampled || !img[5].storage || !img[6].storage
-		|| !img[7].sampled || !img[7].storage)
-		refuseTraining("训练图附件槽不齐（gt/dloss/partial/readout/rcas_dinput/"
-			"dparams_partial/dparams_readout/accum_partial 的 sampled/storage 描述符缺失）");
+	for (size_t i = 0; i < img.size(); ++i) {
+		if (!img[i].sampled || !img[i].storage)
+			refuseTraining("训练图附件槽不齐（第 " + num(i)
+				+ " 枚缺 sampled/storage 描述符——"
+				   "gt/dloss/loss_partial/loss_readout/rcas_dinput/dparams_partial/"
+				   "dparams_readout/accum_partial/dmask_local/dluma_local/dmask/dluma/"
+				   "reactivity_partial）");
+	}
 	rt.upscaleOutSampled = requireSampledSlot(rtCache, kUpscaleOutName, "upscale_out 缺 SAMPLED 槽");
 	rt.defaultExposureSampled = requireSampledSlot(rtCache, kUpscaleDefaultExposureName,
 		"upscale_default_exposure 缺 SAMPLED 槽（前向 upscale_own 必须先 ensure）");
+	rt.defaultReactivityMaskSampled = requireSampledSlot(rtCache,
+		kUpscaleDefaultReactivityMaskName,
+		"upscale_default_reactivity_mask 缺 SAMPLED 槽（pass5 adjoint external 输入）");
 	// 前向 rcas / pass7 当前相位槽（单源 = upscale_tables::upscaleResolveBindingId：当前 uav
 	// 偶相位 = internalUpscaledColor2、奇相位 = internalUpscaledColor1）。
 	const auto slotEven = rtCache.heapSlot(std::string{kUpscaleInternalUpscaled2Name});
@@ -226,17 +246,31 @@ void resolveTrainingSlots(TrainingRuntime& rt, RenderTargetCache& rtCache) {
 		refuseTraining("前向 internal_upscaled_1/2 相位槽缺 SAMPLED（不在 RT 缓存）");
 	rt.rcasInputSlots[0] = *slotEven;
 	rt.rcasInputSlots[1] = *slotOdd;
-	// 阶段 3B-2b-2b：pass7 adjoint 的前向输入图槽（全部已由前向 8 pass 产出）。
+	// 前向 pass5 的 accumulation srv 相位槽（偶 → _1、奇 → _2，同 upscaleParitySlots）。
+	const auto accumEven = rtCache.heapSlot(std::string{kUpscaleAccumulation1Name});
+	const auto accumOdd = rtCache.heapSlot(std::string{kUpscaleAccumulation2Name});
+	if (!accumEven || !accumOdd)
+		refuseTraining("前向 accumulation_1/2 相位槽缺 SAMPLED（不在 RT 缓存）");
+	rt.accumulationInputSlots[0] = *accumEven;
+	rt.accumulationInputSlots[1] = *accumOdd;
+	// 阶段 3B-2b-2b/2c：pass7/pass5 adjoint 的前向输入图槽（全部已由前向 8 pass 产出）。
 	rt.dilatedReactiveMasksSampled = requireSampledSlot(rtCache,
 		kUpscaleDilatedReactiveMasksName, "pass7 adjoint 输入 dilated_reactive_masks 缺槽");
 	rt.dilatedMotionVectorsSampled = requireSampledSlot(rtCache,
-		kUpscaleDilatedMotionVectorsName, "pass7 adjoint 输入 dilated_motion_vectors 缺槽");
+		kUpscaleDilatedMotionVectorsName, "pass7/pass5 adjoint 输入 dilated_motion_vectors 缺槽");
 	rt.farthestDepthMip1Sampled = requireSampledSlot(rtCache, kUpscaleFarthestDepthMip1Name,
 		"pass7 adjoint 输入 farthest_depth_mip1 缺槽");
 	rt.intermediateFp16x1Sampled = requireSampledSlot(rtCache, kUpscaleIntermediateFp16x1Name,
 		"pass7 adjoint 输入 intermediate_fp16x1 缺槽");
 	rt.inputColorSampled = requireSampledSlot(
 		rtCache, rt.inputColorName, "pass7 adjoint 链头色输入缺 SAMPLED 槽");
+	rt.reconstructedPrevNearestDepthSampled = requireSampledSlot(rtCache,
+		kUpscaleReconstructedPrevNearestDepthName,
+		"pass5 adjoint 输入 reconstructed_prev_nearest_depth 缺槽");
+	rt.dilatedDepthSampled = requireSampledSlot(rtCache, kUpscaleDilatedDepthName,
+		"pass5 adjoint 输入 dilated_depth 缺槽");
+	rt.shadingChangeSampled = requireSampledSlot(rtCache, kUpscaleShadingChangeName,
+		"pass5 adjoint 输入 shading_change 缺槽");
 }
 
 /** 分配四枚 runtime 描述符槽（GT / loss 标量 / dParams / 参数只读）。 */
@@ -334,7 +368,7 @@ void setupTrainingLinearClampSampler(TrainingRuntime& rt) {
 		vk::HostAddressRangeEXT{*slotAddr, samplerHeap.getDescriptorSize()});
 }
 
-/** 构造训练 6 条节点体的 shader object（rcas/accum adjoint 各双相位）。 */
+/** 构造训练 8 条节点体的 shader object（rcas/accum/reactivity adjoint 各双相位）。 */
 void buildTrainingShaders(TrainingRuntime& rt, DeviceContext& dev, Resources& res) {
 	const uint32_t descSize = static_cast<uint32_t>(res.getDescriptorHeap().getDescriptorSize());
 	const auto makeShader = [&](std::optional<vk::raii::ShaderEXT>& out, const char* spv,
@@ -383,13 +417,32 @@ void buildTrainingShaders(TrainingRuntime& rt, DeviceContext& dev, Resources& re
 				{"g_inputColor", rt.inputColorSampled},
 				{"g_dseed", *rt.images[4].sampled},
 				{"g_accumPartial", *rt.images[7].storage},
+				{"g_trainableParams", rt.paramBufferSlot},
+				{"g_dmaskLocal", *rt.images[8].storage},
+				{"g_dlumaLocal", *rt.images[9].storage}},
+			rt.linearClampSamplerSlot);
+		makeSampledShader(rt.reactivityAdjointShaders[p],
+			"generated_shaders/training_reactivity_adjoint.comp.spv",
+			{{"g_accumDmask", *rt.images[10].sampled},
+				{"g_inputReactiveMask", rt.defaultReactivityMaskSampled},
+				{"g_reconstructedPrevNearestDepth", rt.reconstructedPrevNearestDepthSampled},
+				{"g_dilatedMotionVectors", rt.dilatedMotionVectorsSampled},
+				{"g_dilatedDepth", rt.dilatedDepthSampled},
+				{"g_shadingChange", rt.shadingChangeSampled},
+				{"g_accumulationSrv", rt.accumulationInputSlots[p]},
+				{"g_reactivityPartial", *rt.images[12].storage},
 				{"g_trainableParams", rt.paramBufferSlot}},
 			rt.linearClampSamplerSlot);
 	}
+	makeShader(rt.accumLrAdjointShader, "generated_shaders/training_accum_lr_adjoint.comp.spv",
+		{{"g_dmaskLocal", *rt.images[8].sampled},
+			{"g_dlumaLocal", *rt.images[9].sampled},
+			{"g_dmask", *rt.images[10].storage}, {"g_dluma", *rt.images[11].storage}});
 	makeShader(rt.dparamsReduceShader, "generated_shaders/training_dparams_reduce.comp.spv",
 		{{"g_dparamsPartial", *rt.images[5].sampled}, {"g_dparams", rt.dparamsBufferSlot},
 			{"g_dparamsReadout", *rt.images[6].storage},
-			{"g_accumPartial", *rt.images[7].sampled}});
+			{"g_accumPartial", *rt.images[7].sampled},
+			{"g_reactivityPartial", *rt.images[12].sampled}});
 }
 
 }  // namespace

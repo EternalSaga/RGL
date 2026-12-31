@@ -1,6 +1,6 @@
 module;
 /**
- * render_graph:training —— 阶段 3B-2a 训练图（`upscale.train`）的图属附件规格工厂与
+ * render_graph:training —— 阶段 3B-2a/3B-2b 训练图（`upscale.train`）的图属附件规格工厂与
  * buffer 注册分区（实现分区，声明在主接口 `render_graph.cppm`）。
  *
  * 缝 = 输入输出类型：本分区只吃输出分辨率/契约常量、吐 `RgAttachmentDesc` 或登记 buffer
@@ -18,40 +18,59 @@ namespace Knodax {
 
 namespace {
 
-/** 一枚训练期全输出分辨率 rgba32_sfloat storage image 附件声明。 */
-RgAttachmentDesc trainingImage(std::string_view name) {
+/** 一枚训练期 storage image 附件声明（format/extentBase 显式；extent {0,0} = 跟随基准）。 */
+RgAttachmentDesc trainingImage(std::string_view name, std::string_view format,
+	RgAttachmentExtentBase base) {
 	RgAttachmentDesc desc;
 	desc.name = std::string{name};
 	desc.kind = RgAttachmentKind::offscreen;
-	desc.format = std::string{kTrainingGtFormat};
+	desc.format = std::string{format};
 	desc.extent = {0u, 0u};
 	desc.extentScale = 0.0f;
-	desc.extentBase = RgAttachmentExtentBase::swapchain;
+	desc.extentBase = base;
 	desc.storageImage = true;
 	return desc;
 }
 
 }  // namespace
 
-/** 8 枚训练图附件声明（契约见 render_graph 主接口声明处）。 */
+/** 13 枚训练图附件声明（契约见 render_graph 主接口声明处）。 */
 std::vector<RgAttachmentDesc> trainingImageAttachmentDescs() {
 	std::vector<RgAttachmentDesc> out;
-	out.reserve(8);
-	out.push_back(trainingImage(kTrainingGtName));
-	out.push_back(trainingImage(kTrainingDlossName));
-	out.push_back(trainingImage(kTrainingLossPartialName));
-	RgAttachmentDesc readout = trainingImage(kTrainingLossReadoutName);
+	out.reserve(13);
+	out.push_back(trainingImage(kTrainingGtName, kTrainingGtFormat,
+		RgAttachmentExtentBase::swapchain));
+	out.push_back(trainingImage(kTrainingDlossName, kTrainingGtFormat,
+		RgAttachmentExtentBase::swapchain));
+	out.push_back(trainingImage(kTrainingLossPartialName, kTrainingGtFormat,
+		RgAttachmentExtentBase::swapchain));
+	RgAttachmentDesc readout = trainingImage(kTrainingLossReadoutName, kTrainingGtFormat,
+		RgAttachmentExtentBase::render);
 	readout.extent = {1u, 1u};
-	readout.extentBase = RgAttachmentExtentBase::render;
 	out.push_back(std::move(readout));
-	out.push_back(trainingImage(kTrainingRcasDinputName));
-	out.push_back(trainingImage(kTrainingDparamsPartialName));
-	RgAttachmentDesc dparamsReadout = trainingImage(kTrainingDparamsReadoutName);
+	out.push_back(trainingImage(kTrainingRcasDinputName, kTrainingGtFormat,
+		RgAttachmentExtentBase::swapchain));
+	out.push_back(trainingImage(kTrainingDparamsPartialName, kTrainingGtFormat,
+		RgAttachmentExtentBase::swapchain));
+	RgAttachmentDesc dparamsReadout = trainingImage(kTrainingDparamsReadoutName,
+		kTrainingGtFormat, RgAttachmentExtentBase::render);
 	dparamsReadout.extent = {3u, 1u};
-	dparamsReadout.extentBase = RgAttachmentExtentBase::render;
 	out.push_back(std::move(dparamsReadout));
 	// 阶段 3B-2b-2b：pass7 adjoint 块部分和（输出分辨率图像；每 16×16 块只写 (bx,by) 槽）。
-	out.push_back(trainingImage(kTrainingAccumPartialName));
+	out.push_back(trainingImage(kTrainingAccumPartialName, kTrainingGtFormat,
+		RgAttachmentExtentBase::swapchain));
+	// 阶段 3B-2b-2c：pass7 低分辨率输入邻接（HR 局部梯度输出分辨率 + LR 转置 render 网格）
+	// 与 pass5 4 旋钮参数梯度块部分和（render 网格）。
+	out.push_back(trainingImage(kTrainingAccumDmaskLocalName, kTrainingGtFormat,
+		RgAttachmentExtentBase::swapchain));
+	out.push_back(trainingImage(kTrainingAccumDlumaLocalName, "r32_sfloat",
+		RgAttachmentExtentBase::swapchain));
+	out.push_back(trainingImage(kTrainingAccumDmaskName, kTrainingGtFormat,
+		RgAttachmentExtentBase::render));
+	out.push_back(trainingImage(kTrainingAccumDlumaName, "r32_sfloat",
+		RgAttachmentExtentBase::render));
+	out.push_back(trainingImage(kTrainingReactivityPartialName, kTrainingGtFormat,
+		RgAttachmentExtentBase::render));
 	return out;
 }
 

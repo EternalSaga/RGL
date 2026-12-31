@@ -2,7 +2,8 @@
 //
 // 阶段 3 小步 G：把 vendor `PrepareReactivity`（ffx_fsr3upscaler_prepare_reactivity.h 及其
 // 回调，非 LUT / fp32 解析路径）逐函数移植过来；共享常量/纯函数在 `upscale_common.slang`。
-// 反应性专属纯数学在可 import 的 `upscale_math_reactivity.slang`（已标 `[Differentiable]`）；
+// 反应性专属纯数学在可 import 的 `upscale_math_reactivity.slang`（参数依赖段
+// `upscaleReactiveShadingChange` 与 disocclusion 纯算术两段为共享单源，前向逐位不变）；
 // `computeDisocclusions` / `computeMotionDivergence` 亦标 `[Differentiable]`，非可微点
 // 口径见各函数注释与 common 头注。
 //
@@ -111,10 +112,12 @@ float loadDilatedDepth(int2 pxPos)
     return g_dilatedDepth.Load(int3(pxPos, 0));
 }
 
-/// vendor `LoadReactiveMask`：texelFetch .r × reactivenessScale。
+/// vendor `LoadReactiveMask`：texelFetch .r（未缩放的原始值）。
+/// 阶段 3B-2b-2c：`reactivenessScale` 乘法与 3×3 max 可交换（scale≥0，IEEE 单调舍入逐位
+/// 相等），max 提到壳层后由共享 `upscaleReactiveShadingChange` 统一乘 scale（训练重放同式）。
 float loadReactiveMask(int2 pxPos)
 {
-    return g_inputReactiveMask.Load(int3(pxPos, 0)) * g_trainableParams[0].reactivenessScale;
+    return g_inputReactiveMask.Load(int3(pxPos, 0));
 }
 
 /// vendor `LoadCurrentLuma`（texelFetch .r）。
@@ -138,11 +141,11 @@ float sampleAccumulation(float2 uv)
     return g_accumulationSrv.SampleLevel(g_linearClampSampler, uv, 0.0);
 }
 
-/// vendor `SampleShadingChange`：`textureLod(...).x × shadingChangeScale`。
-float sampleShadingChange(float2 uv)
+/// vendor `SampleShadingChange` 的 raw 采样（`textureLod(...).x`，未乘 shadingChangeScale；
+/// 缩放 + saturate 在共享 `upscaleReactiveShadingChange` 内，训练重放同式）。
+float sampleShadingChangeRaw(float2 uv)
 {
-    return g_shadingChange.SampleLevel(g_linearClampSampler, uv, 0.0)
-        * g_trainableParams[0].shadingChangeScale;
+    return g_shadingChange.SampleLevel(g_linearClampSampler, uv, 0.0);
 }
 
 /// vendor `SampleTransparencyAndCompositionMask`：`textureLod(...).x`。
@@ -160,54 +163,20 @@ float sampleTransparencyAndCompositionMask(float2 uv)
 [Differentiable]
 float computeDisocclusions(float2 uv, float2 motionVector, float currentDepthViewSpace)
 {
-    const float nearestDepthInMeters
-        = min(currentDepthViewSpace * push.viewSpaceToMetersFactor, kUpscalerFp16Max);
-    const float reconstructedDepthMvThreshold
-        = upscaleReconstructedDepthMvPxThreshold(nearestDepthInMeters);
-    motionVector
-        *= (upscaleGet4KVelocity(motionVector) > reconstructedDepthMvThreshold) ? 1.0 : 0.0;
-
-    const float2 reprojectedUv = uv + motionVector;
-    const float2 pxSample
-        = (reprojectedUv * float2(push.renderSize)) - float2(0.5, 0.5);
-    const int2 basePos = int2(no_diff(floor(pxSample)));
-    const float4 weights = upscaleBilinearWeights(reprojectedUv, push.renderSize);
-    const int2 offsets[4] = {int2(0, 0), int2(1, 0), int2(0, 1), int2(1, 1)};
-
-    float disocclusion = 0.0;
-    float weightSum = 0.0;
-    bool potential = true;
+    // 阶段 3B-2b-2c：纯算术抽到 `upscale_math_reactivity.slang` 的共享
+    // `upscaleDisocclusionNeighborhood` + `upscaleDisocclusionAccumulate`（前向逐位不变，
+    // 训练反向重放调用同一对函数）；4 邻域深度读取留本壳层。
+    const UpscaleDisocclusionNeighborhood nb = no_diff(upscaleDisocclusionNeighborhood(
+        uv, motionVector, currentDepthViewSpace, push.renderSize,
+        push.viewSpaceToMetersFactor));
+    float prevDepthRaw[4];
     [MaxIters(4)]
-    for (int i = 0; i < 4 && potential; ++i)
-    {
-        const int2 offset = offsets[i];
-        const int2 samplePos = upscaleClampLoad(basePos, offset, push.renderSize);
-        if (upscaleIsOnScreen(samplePos, push.renderSize))
-        {
-            const float weight = weights[i];
-            if (weight > kReconstructedDepthBilinearWeightThreshold)
-            {
-                const float prevNearestDepthViewSpace = upscaleGetViewSpaceDepth(
-                    push.deviceToViewDepth, loadReconstructedPrevDepth(samplePos));
-                const float depthDifference = currentDepthViewSpace - prevNearestDepthViewSpace;
-                potential = potential && (depthDifference > kUpscalerFp32Min);
-                if (potential)
-                {
-                    const float halfViewportWidth = length(float2(push.renderSize) * 0.5);
-                    const float depthThreshold
-                        = max(currentDepthViewSpace, prevNearestDepthViewSpace);
-                    const float requiredDepthSeparation
-                        = kDisocclusionDepthSeparationKsep * halfViewportWidth * depthThreshold;
-                    disocclusion += upscaleDisocclusionSaturate(
-                        requiredDepthSeparation, depthDifference) * weight;
-                    weightSum += weight;
-                }
-            }
-        }
-    }
-    disocclusion = (potential && weightSum > 0.0)
-        ? saturate(1.0 - disocclusion / weightSum) : 0.0;
-    return disocclusion;
+    for (int i = 0; i < 4; ++i)
+        prevDepthRaw[i] = loadReconstructedPrevDepth(nb.samplePos[i]);
+    // disocclusion 对可训练参数无关（固定梯度表：参数不经过它）⟹ 纯算术续段显式 stop-grad。
+    return no_diff(upscaleDisocclusionAccumulate(nb,
+        float4(prevDepthRaw[0], prevDepthRaw[1], prevDepthRaw[2], prevDepthRaw[3]),
+        currentDepthViewSpace, push.deviceToViewDepth, push.renderSize));
 }
 
 /// vendor `ComputeMotionDivergence`：重投影点处的 dilation 深度/速度场与当前点做置信度比。
@@ -232,8 +201,9 @@ float computeMotionDivergence(float2 uv, float2 motionVector, float currentDepth
         nucleusDepthInMeters, currentDepthInMeters, reprojectedVelocity, velocity4K);
 }
 
-/// vendor `DilateReactiveMasks`：3×3 邻域反应性掩膜取 max（顺序 = 行优先 y,x）。
-float dilateReactiveMasks(int2 pxPos)
+/// vendor `DilateReactiveMasks`：3×3 邻域**原始**反应性掩膜取 max（顺序 = 行优先 y,x；
+/// scale 乘法在共享 `upscaleReactiveShadingChange` 里，与 max 可交换且逐位等价）。
+float dilateReactiveMasksRaw(int2 pxPos)
 {
     float dilatedReactiveMasks = 0.0;
     for (int y = -1; y <= 1; ++y)
@@ -333,14 +303,15 @@ float updateAccumulation(int2 pxPos, float2 uv, float2 motionVector, float disoc
     return updated.x;
 }
 
-/// vendor `ComputeShadingChange`：去抖动后 ClampUv 到半分辨率明暗变化图并线性采样缩放。
-float computeShadingChange(float2 uv)
+/// vendor `ComputeShadingChange` 的 UV/采样壳：去抖动后 ClampUv 到半分辨率明暗变化图并
+/// 线性采样（返回**未缩放** raw；scale+saturate 在共享 `upscaleReactiveShadingChange`）。
+float sampleShadingChangeRawAtUv(float2 uv)
 {
     const float2 shadingChangeUv = upscaleClampUv(
         uv - push.jitterOffset / float2(push.renderSize),
         upscaleShadingChangeRenderSize(push.renderSize),
         upscaleShadingChangeMaxRenderSize(push.maxRenderSize));
-    return saturate(sampleShadingChange(shadingChangeUv));
+    return sampleShadingChangeRaw(shadingChangeUv);
 }
 
 /// vendor `PrepareReactivity`：4 通道输出（REACTIVE/DISOCCLUSION/SHADING_CHANGE/ACCUMULAION）
@@ -353,7 +324,9 @@ void prepareReactivityKernel(int2 pxPos)
 
     const float disocclusion = computeDisocclusions(
         uv, motionVector, upscaleGetViewSpaceDepth(push.deviceToViewDepth, dilatedDepth));
-    const float shadingChange = max(dilateReactiveMasks(pxPos), computeShadingChange(uv));
+    const float shadingChange = upscaleReactiveShadingChange(dilateReactiveMasksRaw(pxPos),
+        sampleShadingChangeRawAtUv(uv), g_trainableParams[0].reactivenessScale,
+        g_trainableParams[0].shadingChangeScale);
     const float motionDivergence = computeMotionDivergence(uv, motionVector, dilatedDepth);
     const float dilatedTransparency = dilateTransparencyAndCompositionMasks(uv);
     const float finalReactiveness = max(motionDivergence, dilatedTransparency);

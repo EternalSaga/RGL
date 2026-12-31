@@ -19,7 +19,13 @@
 > 图内 replay adjoint：只求 `velocityFactor` 局部梯度、K=1 history detach、16×16 块固定槽位
 > 部分和写 `training_accum_partial`（不写全分辨率邻接，低分辨率转置留下一刀）+ 扩
 > `training_dparams_reduce` 固定顺序累加两块 partial；真 GPU raw loss 4 阶中心差分：解析
-> `0.000381376` vs raw FD `0.000391503`（rel 2.59%，见下方落地块）。**
+> `0.000381376` vs raw FD `0.000391503`（rel 2.59%，见下方落地块）。**3B-2b-2c 已完成**
+> （pass 7 低分辨率输入邻接：采样后 `mask.rgba`/`luma` 局部导数 + LR 确定性 gather 转置
+> `training_accum_lr_adjoint`；pass 5 `training_reactivity_adjoint` 4 旋钮参数梯度重放；
+> `training_dparams_reduce` 扩三段固定顺序归约；真 GPU raw FD 对拍 shadingChangeScale
+> 三独立 base（rel 0.55%/0.93%/0.18%，均 <1.5%）+ 同 base 两档 h 诊断、minDisocclusion
+> h=0.1/h=0.2 两档（rel 10.8%/9.6%，量化门/rgba8 残差如实记录），结构性零梯度如实记录；
+> pass 6 adjoint 留下一刀 2d）。**
 > 目标一句话：让自家上采样（以及后续 frame generation）的参数**自动跑出来**——先造出可信的
 > 训练 GT 与动态序列，再把反向 pass 接进渲染图、参数/梯度缓冲与 TBPTT 接上，先打通「能训」
 > 的最小闭环，再做第一次自动调参。**第一步 = GT 基础设施，尽量复用现有捕获/参考/指标设施。**
@@ -902,6 +908,133 @@ C++ 前向 plan 的生产 owner 迁到 Lua，给前向图一个单一归属。�
     TBPTT、反向完备性校验与 `training_dparams` 宿主读回/优化器写者同步口径仍按 3B/阶段 4。
     `training_accum_partial` 现占输出分辨率（只写块槽位），未来压缩小图；夹具 `velocity_factor`
     对小信号/量化残差已如实记录（2.59%），无时域项/正式 loss 仍按阶段 4。
+
+- **3B-2b-2c 落地（2026-12-31，pass7 低分辨率输入邻接（HR 局部梯度 + LR 确定性 gather 转置）
+  + pass5 4 旋钮参数梯度重放 + 三段固定顺序归约；不含 pass6 adjoint（下一刀 2d））**：
+  - **pass7 adjoint 扩面（`training_accum_adjoint`）**：`trainingAccumReplay` 可微输入扩为
+    `velocityFactor` + 采样后的 `mask.rgba`（4 通道）+ `luma`（float）；壳层按前向同 UV/纹理
+    `SampleLevel` 采样（UV 单源 `computePass7Uvs`，mask 用 `fLrUv_HwSampler`、luma 用未抖动
+    `lumaInstabilityUvHw`）。`rectifyHistory` 与 `updateLockStatus` 移进可微链（二者依赖
+    mask/luma）；`pow(reactiveMask,0.5)` 走共享 `rectifyReactiveFactor`：前向值逐位
+    = `pow(x,0.5)`，反向固定代理 = x=0 折点 stop-grad 0、x>0 自然导数 `0.5/sqrt(x)`（无 NaN）；
+    `isInitialSample`（`mask.a` 量化后 ==0）仍壳层常数 stop-grad、`fAccumulation` 仍走共享
+    `computeAccumulationQuantizeGate`（`no_diff(round)` 门 stop-grad）；盒方差仍留壳层
+    （与 mask/luma 无关）；K=1 history detach 不变；局部梯度出口 `finiteOrZero`。新增图属附件
+    `training_accum_dmask_local`（rgba32_sfloat 输出分辨率，4 通道 dL/d sampled mask）与
+    `training_accum_dluma_local`（r32_sfloat 输出分辨率，dL/d sampled luma）；原
+    `training_accum_partial` velocity 部分和槽位口径/数值不变（既有 accum 夹具 velocity 读数
+    逐位保持）。
+  - **LR gather 转置（新 `training_accum_lr_adjoint`，8×8，sizeFrom=`training_accum_dmask`）**：
+    每 LR 纹素 q 独立、**固定遍历顺序**（p 按 y 后 x 升序）枚举可能把 q 纳入前向硬件双线性
+    footprint 的 HR 像素 p。窗口边界推导：令 r=renderSize、M=maxRenderSize、U=upscaleSize、
+    s=r/U、shift=jitterOffset（mask）或 0（luma），前向采样坐标是 p 的单调仿射
+    `t(p)=clamp((p+0.5)*s+shift,0.5,r-0.5)*(r/M)-0.5`；q 落入 footprint ⟺ t∈[q-1,q+1]；
+    解 `clampedLo=(q-0.5)*M/r`、`clampedHi=(q+1.5)*M/r`：clampedLo≤0.5 则无下界、
+    clampedLo>r-0.5 空窗、否则 p≥(clampedLo-shift)/s-0.5；上界对偶；左右各 1 HR 像素保守
+    margin 再钳到 `[0,U-1]`，取 mask/luma 两窗并集；多余 p 权重为 0（不累加）。权重用共享
+    `computeHrUv` / `computeLrUvJittered` / `upscaleClampUv` /
+    `upscaleBilinearWeightsFromFrac`（与 pass5/7 同式）算 2×2 权重，corner 用
+    `upscaleClampLoad` clamp-to-edge 后合并命中 q 的非零权重；无浮点原子、两跑逐位确定。
+    `--selftest` 用 CPU 模型暴力验证窗口覆盖（含 maxRender 偏移/jitter/非整数比）+ 伴随恒等
+    `<g_hr, B x_lr> = <T g_hr, x_lr>`，以及「窗口缩小必漏像素」反锚。输出
+    `training_accum_dmask`（render 网格 rgba32_sfloat，供 pass5 adjoint seed）与
+    `training_accum_dluma`（render 网格 r32_sfloat，本刀无消费者，2d pass6 用）；push 从
+    `UpscaleFrameParityState::constants` 单源（40B）。
+  - **pass5 参数梯度重放（新 `training_reactivity_adjoint`，16×16，sizeFrom=
+    `training_reactivity_partial`）**：数学单源抽取：`upscaleReactiveShadingChange`
+    （`max(dilateRaw*reactivenessScale, saturate(rawShadingChange*shadingChangeScale))`；
+    `reactivenessScale>=0` 时 `max_i(raw_i*s)==max_i(raw_i)*s` 逐位相等，前向 pass5 改调；
+    oracle 验证）+ `upscaleDisocclusionNeighborhood` / `upscaleDisocclusionAccumulate`
+    （pass5 `computeDisocclusions` 改调；4 邻域深度读取留壳层，前向表达式/操作数序不变，
+    disocclusion 参数无关、训练侧作常数消费）；`upscaleUpdateAccumulationPure` 复用。seed =
+    `training_accum_dmask[q]`（4 通道：mask.r/g/b/a；存储 rgba8 量化 STE），薄包装
+    `bwd_diff` 一次得 4 个参数局部梯度；输出向量 `(0, disocclusion, shadingChange,
+    accumulation)`（r/g 参数无关常数已注明）。disocclusion 用前向**未量化值**（不读量化后
+    mask.b）经共享两段重放；rawShadingChange 用共享 UV + 未乘 scale 采样；rawReactive 为
+    3×3 raw max；prevAccumSample 用前向 pass5 同相位 accumulation srv（偶 `_1`/奇 `_2`，
+    双相位 shader object）+ `IsUvInside` 门 stop-grad + saturate；`g_inputReactiveMask` 绑
+    external `upscale_default_reactivity_mask` 槽（1×1 清 0，不画图边）。块内 groupshared
+    固定树归约（无原子）写 `training_reactivity_partial[(bx,by)] = float4(reactivenessScale,
+    shadingChangeScale, accumulationAddedPerFrame, minDisocclusionAccumulation)` 块部分和
+    （render 网格 rgba32_sfloat）。
+  - **三段固定顺序归约（`training_dparams_reduce` 扩）**：push 增 `renderWidth/renderHeight`
+    （16B）；固定顺序 rcas 全块 → accum 全块 → reactivity 全块；`velocityFactor = rcas 部分和
+    + accum 部分和`（既有顺序/值不变）；`reactivenessScale/shadingChangeScale/
+    accumulationAddedPerFrame/minDisocclusionAccumulation` 来自 reactivity 部分和；
+    `rcasConfigGrad` 来自 rcas；无 float 原子、两跑逐位确定。图/单源登记：新 state 2 条
+    （`kComputePassStates` 48→50）；合同 `render_graph_contracts` / `render_graph_training`
+    新增 2 pass 名 + 5 附件（13 图像 + 3 buffer = 16）、catalog provides 6 pass/11 附件→
+    8 pass/16 附件；Lua plan 顺序 upload→loss→loss_reduce→rcas_adjoint→accum_adjoint→
+    accum_lr_adjoint→reactivity_adjoint→dparams_reduce；训练运行时 ensure 13 图、11 个 shader
+    object（新增 accum LR 1 + reactivity 双相位 2）与新前向槽（default reactivity、pass5
+    输入、accumulation 相位）；`training_pass_impl` 的 `record` 按 stage 拆私有 helper
+    （保 120 行/复杂度 15 护栏）；`KdxReflection` 名单 + `just reflect` 生成物（compute
+    bindings 60→62、push structs 63→65）。Pushes：`TrainingAccumLrAdjointPush` 40B /
+    `TrainingReactivityAdjointPush` 60B / `TrainingDparamsReducePush` 16B（`test_compute_push_layout`
+    逐偏移钉住）。
+  - **结构性零梯度（如实记录/断言，不硬造非零）**：
+    · `reactivenessScale`：`g_inputReactiveMask` 是 `upscale_default_reactivity_mask`（1×1
+      r8_unorm 清 0）⟹ `0*scale=0`，解析梯度恒 0；raw loss 两档（0.5/1.5）逐位相等、raw FD=0。
+    · `accumulationAddedPerFrame`：只进 `upscaleUpdateAccumulationPure(...).y`（写回
+      `accumulationUav` 下一帧状态），mask.a 是 `.x`（不含 +added）⟹ K=1 history detach 下
+      当帧解析梯度恒 0（夹具全部 run 解析梯度均为 0）。**重要前提**：raw forward loss 在帧 2
+      经帧 1 存下的 `updated.y` 有跨帧历史依赖（2 点 h=0.1 实测帧 2 raw FD `-4.9397e-5` 非 0）；
+      帧 1（首帧 reset、accumulation 清零）两档 loss 逐位相等、raw FD 精确 0。readings 同时
+      记录两者，区分「反向 detach」与「前向历史」（K>1/TBPTT 才会把 added 的跨帧贡献接回）。
+    · `minDisocclusionAccumulation`：只经 `lerp(A1, min(minDisOcc,A1), disocclusion)`，仅
+      disocclusion>0 的像素有梯度；本夹具运动激发 disocclusion>0：解析 `-7.0009e-5`；
+      h=0.1 FD `-7.8504e-5`（abs `8.50e-6`、rel `10.8%`）与 h=0.2 FD `-7.7430e-5`
+      （abs `7.42e-6`、rel `9.6%`）两档同号同量级，容差收紧到 12%（旧 15%）；h=0.05 诊断
+      FD `-9.0574e-5`、rel `22.7%` 更差（记录为量化噪声证据，不参与判据）。残差来源 =
+      `updateAccumulation` 量化门 stop-grad + mask.a rgba8 截断/量化令 loss 分段常数
+      （局部 loss 斜率呈 kink；图输出 rgba16 与 mask rgba8 量化误差共同限制 raw FD 精度）。
+    · `shadingChangeScale`（本刀主非零目标）：**三独立 base + 同 base 两档 h** 的 4 阶
+      中心差分对拍（320×180、render_scale=0.5、frame_yaw=0.005）：base=1 h=0.5 解析
+      `-2.7319445e-6` vs FD `-2.7169784e-6`（rel `0.55%`）；base=2 h=1.0 解析
+      `-2.5003151e-6` vs FD `-2.4773180e-6`（rel `0.93%`）；base=3 h=0.5 解析
+      `-3.4433672e-6` vs FD `-3.450e-6`（rel `0.18%`）；主判据容差收紧到 **1.5%**
+      （旧 5%）。同 base=2 的 h=0.5 诊断档 FD `-2.4264057e-6`、rel `3.05%`（同号同量级，
+      容差 5%；量化噪声误差随 1/h 放大，故小 h 档仅作诊断）。残差来源 = upscale_out rgba16
+      量化 + pass5 mask rgba8 量化（readings 另存输出 rgba16 逐像素差统计作量化证据：
+      shade2→shade3 有 8118/57600 像素变动、均值 6.20e-4、最大 6.15e-2；minDis base→+0.1
+      有 490/57600 像素变动、均值 2.49e-3、最大 1.29e-1）。
+      `frame_yaw=0.005`（0.002–0.003 时 shading 信号贴近量化底噪、FD 不确定；0.005 单调且
+      未饱和；分辨率提高不改善 FD 残差，已实测 640×360 噪声同量级）。
+  - **真 GPU 夹具/读数**：新增 stdlib-only `tools/training_lowres_grad_check.py`（`--selftest`
+    阳性 4 + 反锚 8：差分符号翻/零梯度/删 `training_accum_lr_adjoint` 或
+    `training_reactivity_adjoint`/漏 `training_reactivity_partial`/三段固定顺序归约漏块或
+    逆序/seed 通道错位/LR 窗口缩小反锚）。真跑：输出 320×180 + `render_scale=0.5`（render
+    160×90 真 2x）+ `aa=fsr` + `training` + `temporal=true` + `jitter=true` +
+    `fixed_frame_time_ms` + 帧驱动 `frame_yaw=0.005`；`/readback start_frame=2`；`/state`
+    8 训练 pass + 16 训练附件；`shade_1`/`shade_1_dup` 全部回读附件 SHA256 逐位一致；
+    读数（含各 stencil、minDis 两档/诊断、输出 rgba16 量化证据）落盘
+    `build/training_fixture_lowres_grad/readings.json`。既有夹具
+    `training_accum_grad_check.py` / `training_rcas_grad_check.py` / `training_loss_check.py`
+    的 pass/附件期望更新到 8/16，其他字段断言改为结构性零（reactivenessScale/
+    accumulationAddedPerFrame 精确 0；shading/minDis 允许非零但有限），主判据读数保持。
+  - **验证**：`just reflect` / `just lua-graph-api-check` rc=0；`just gates` 六步 rc=0
+    （build / test / tools-check / checks --strict / rtgi-gate-on / velocity-check）；
+    `just upscale-grad-check` rc=0（37/37 + chain 6/6 + 反锚①-④，kernelBiasChain ok）；
+    `just fsr-own-oracle-gpu` rc=0（3 设备 × 5 场景 15 组 A1/A0 全 PASS + 两跑确定性 +
+    反向锚 17/17；accumulate_sharpen 层 39/39 逐字节相等 ⟹ 前向逐位不变）；
+    `just smoke --aa fsr` rc=0（errors=0 warnings=3，纯黑 0.075%）；三张 1280×720 截图锚
+    逐位不变：`aa_fsr_spatial` `5e6e3c4b30d3c0bcb3764b328184b3ad`、`aa_fsr_spatial_075`
+    `ac3dd5f9a9abfdd581dccded2b634c7f`、`aa_fsr_ssr` `0ee7deb4d807e1a531cad48977fc36d0`；
+    `training_lowres_grad_check.py --selftest` rc=0 与真跑 rc=0（三独立 base 的
+    shadingChangeScale 4 阶 stencil 均 ≤1.5%：base1 h0.5 rel0.55%、base2 h1.0 rel0.93%、
+    base3 h0.5 rel0.18%；base2 h0.5 诊断档 rel3.05%（≤5%）；minDisocclusion h0.1/h0.2
+    rel10.8%/9.6%（≤12%，同号同量级；h0.05 诊断 rel22.7% 记录为量化噪声证据）；结构性零/
+    两跑 `shade_1`/`shade_1_dup` 全附件 SHA256 逐位一致；读数含各 stencil/minDis/输出
+    rgba16 量化证据）→ `build/training_fixture_lowres_grad/readings.json`；既有夹具
+    `training_loss_check.py` rc=0（loss `0.231164783` 不变）、`training_accum_grad_check.py`
+    rc=0（base loss `0.237740755`、velocity 解析 `0.000381375547` vs raw FD `0.000391503175`
+    rel `2.59%`，与旧读数逐位一致）、`training_rcas_grad_check.py` rc=0（base loss
+    `0.231164783`、rcasConfigGrad[0] `0.000230208287`、sharpness 解析 `0.000105275767` vs
+    raw FD `0.000104233623` rel `1.0%`，与旧读数逐位一致）。
+  - **残余/下一刀**：pass 6 adjoint（消费 `training_accum_dluma` 并接回 pass5/6 luma 链）以及
+    pass6 gate 开（accumulation>0.9，需 K>1/TBPTT）夹具；其余 4 个前向 pass 反向、优化器/
+    K=1 训练步、TBPTT、反向完备性校验与 `training_dparams` 宿主读回/优化器写者同步口径仍按
+    3B/阶段 4。非光滑量化门对 minDisocclusion raw FD 的残差已如实记账，不换光滑代理。
 
 ### 阶段 4：TBPTT + 序列训练循环 + 首次自动调参闭环
 

@@ -1,6 +1,7 @@
-// training_accum_adjoint.comp.slang —— 阶段 3B-2b-2b dev-only 训练图反向段：pass 7
-// `upscale_accumulate_sharpen` 的图内 adjoint（K=1；只求 `velocityFactor` 的直接梯度，
-// 不做低分辨率输入转置、不建任何 history 邻接边）。
+// training_accum_adjoint.comp.slang —— 阶段 3B-2b-2b/3B-2b-2c dev-only 训练图反向段：pass 7
+// `upscale_accumulate_sharpen` 的图内 adjoint（K=1；求 `velocityFactor` 直接梯度 +
+// 每个 HR 像素对**采样后低分辨率输入** `maskSample`(4 通道) / `lumaSample` 的局部导数，
+// 写全分辨率局部梯度图供 `training_accum_lr_adjoint` 做确定性和转置；不建 history 邻接边）。
 //
 // ## 数学口径（与前向 pass 7 同一份表达式，纯数学复用 upscale_math_accumulate.slang）
 //
@@ -16,13 +17,16 @@
 //
 // 反向（dL/dpass7out = `training_rcas_dinput` 的 RGB 种子 S_p）：
 //   dL/d(velocityFactor) = Σ_p S_p · ∂O_p/∂(velocityFactor)
+//   dL/d(sampled mask.rgba)_p = S_p · ∂O_p/∂(maskSample_p)   （每 HR 像素，写 dmask_local）
+//   dL/d(sampled luma)_p     = S_p · ∂O_p/∂(lumaSample_p)    （每 HR 像素，写 dluma_local）
 // pass 7 逐 HR 像素独立（无空间耦合），且 K=1 detach 把历史色/上帧锁/上帧状态当常数：
 //   · 历史 `historySample` 取自 `internal_upscaled` 上帧相位（与当前相位相反），读常数；
-//   · 不建 history adjoint 边，也不把 dL 回传到 pass 6/5/4 或低分辨率输入（下一刀）。
+//   · 不建 history adjoint 边；低分辨率输入邻接由本 pass 写局部图、下一 pass
+//     `training_accum_lr_adjoint` 做确定性 gather 转置（本刀不做 pass6 adjoint，dluma 留 2d）。
 // 本 shader 逐 HR 像素重放前向链（shell 手写、纯数学调 `upscale_math_accumulate.slang` 的
-// `[Differentiable]` 函数），把 `velocityFactor` 作成 `bwd_diff` 的唯一可微输入、seed = S_p：
-// `dL/d(velocityFactor)` 局部贡献直接由 `bwd_diff` 回传（薄包装 `trainingAccumReplay` 规避
-// pin 2026.16 imported 顶层 bwd_diff bug；本处只对本地函数做 bwd_diff）。
+// `[Differentiable]` 函数），把 `velocityFactor` + 采样后的 `maskSample`(float4) +
+// `lumaSample`(float) 作为 `bwd_diff` 的可微输入、seed = S_p（薄包装 `trainingAccumReplay`
+// 规避 pin 2026.16 imported 顶层 bwd_diff bug；本处只对本地函数做 bwd_diff）。
 //
 // ## 与前向的逐点对齐（固定梯度表 docs/FSR纳入自身_规范.md §3.4 pass 7 行）
 //
@@ -39,20 +43,27 @@
 //    传 0（与 pass 7 清零后的图资源一致；见 `updateLockStatus` 内顺序）。若未来 loss 消费
 //    alpha 或做多帧 TBPTT，再把 newLocks 快照补成图输入。
 //  · 历史/上帧状态按 K=1 detach：`historySample` 不接梯度（形状测试 + raw FD 守门）；
-//  · 盒方差（其 `sqrt(abs(...))` 在方差 0 导数无界）与 `rectifyHistory`（`pow(mask,0.5)` 在
-//    0 导数无界）由非可微壳层先算，均与 `velocityFactor` 无关（前向值等价）；
-//  · 种子来自 rcas adjoint（其除法定义域奇点处已 `finiteOrZero` 归零，seed 有限）。
+//  · 盒方差（其 `sqrt(abs(...))` 在方差 0 导数无界）留在非可微壳层（与 mask/luma 无关）；
+//    `rectifyHistory` **移进可微链**（它依赖 luma/reactive/disocclusion/shadingChange/
+//    accumulation），其 `pow(reactiveMask,0.5)` 由 `rectifyReactiveFactor` 的安全导数代理覆盖
+//    （前向值不变；0 折点 stop-grad 0，x>0 取自然导数，无 NaN）；
+//  · `isInitialSample`（mask.a 量化后 ==0 的离散谓词）为壳层常数 stop-grad；`fAccumulation`
+//    用共享 `computeAccumulationQuantizeGate(saturate(mask.a))` 保持量化门 stop-grad；
+//  · 种子来自 rcas adjoint（其除法定义域奇点处已 `finiteOrZero` 归零，seed 有限）；
+//    本 pass 的局部导数出口也过 `finiteOrZero`（只对非有限生效）。
 //
 // ## 输出（图资源）
 //
 //  · `g_accumPartial`（`training_accum_partial`）：每 16×16 块一个固定槽位
 //    `(gid.x, gid.y)` = 本块 `dL/d(velocityFactor)` 部分和（float4.x；其余写 0）。
-//    组内固定树形归约（256→128→…→1），**无浮点原子**；thread 0 写槽位。**不写全分辨率
-//    邻接图**：低分辨率输入转置留下一刀（本刀不做 pass6/5 反向）。同时作本 pass 的
-//    dispatch sizeFrom 锚（图属附件 = 输出分辨率；每块槽位全量覆写、无 clear）。
-//  · 结果由 `training_dparams_reduce` 固定顺序累加
-//    `training_dparams_partial`（rcas adjoint）与 `training_accum_partial`（本 pass）→
-//    `training_dparams` buffer + 3×1 镜像（velocityFactor 字段来自本 pass）。
+//    组内固定树形归约（256→128→…→1），**无浮点原子**；thread 0 写槽位。同时作本 pass 的
+//    dispatch sizeFrom 锚（图属附件 = 输出分辨率；每块槽位全量覆写、无 clear）。新增局部图
+//    输出不改此槽位的数值（velocity 判据逐位保持）。
+//  · `g_dmaskLocal`（`training_accum_dmask_local`，rgba32_sfloat，输出分辨率）：
+//    每 HR 像素 `dL/d(sampled mask.rgba)` 4 通道。
+//  · `g_dlumaLocal`（`training_accum_dluma_local`，r32_sfloat，输出分辨率）：
+//    每 HR 像素 `dL/d(sampled luma)`。
+//  · 结果由 `training_dparams_reduce` 固定顺序归约 rcas / accum / reactivity 三块 partial。
 //
 // ## 绑定面
 //
@@ -67,6 +78,8 @@
 //   8 = g_accumPartial（RWTexture2D<float4>，training_accum_partial，storageImageWrite）
 //   9 = g_linearClampSampler（SamplerState，与 pass7 同款线性 clamp）
 //  10 = g_trainableParams（StructuredBuffer<UpscaleTrainableParams>，upscale_param_buffer）
+//  11 = g_dmaskLocal（RWTexture2D<float4>，training_accum_dmask_local，storageImageWrite）
+//  12 = g_dlumaLocal（RWTexture2D<float>，training_accum_dluma_local，storageImageWrite）
 // 线程组 16×16×1；dispatch = imageExtent（training_accum_partial 输出分辨率）。
 //
 // This file is part of the Knodax upscaler contract (阶段 3 自家上采样实现).
@@ -128,6 +141,20 @@ struct TrainingAccumAdjointPush
 [[vk::binding(8, 0)]] RWTexture2D<float4> g_accumPartial;
 [[vk::binding(9, 0)]] SamplerState g_linearClampSampler;
 [[vk::binding(10, 0)]] StructuredBuffer<UpscaleTrainableParams> g_trainableParams;
+[[vk::binding(11, 0)]] RWTexture2D<float4> g_dmaskLocal;
+[[vk::binding(12, 0)]] RWTexture2D<float> g_dlumaLocal;
+
+/// 非有限局部导数归零（只对 non-finite 生效；正常像素不变，防 NaN 进低分辨率邻接图）。
+float finiteOrZero(float v)
+{
+    return (isnan(v) || isinf(v)) ? 0.0 : v;
+}
+
+float4 finiteOrZero(float4 v)
+{
+    return float4(finiteOrZero(v.x), finiteOrZero(v.y), finiteOrZero(v.z),
+        finiteOrZero(v.w));
+}
 
 // ── 绑定层 shell（逐表达式照前向 pass 7 的同类函数；无 vf 依赖）────────────────────────
 
@@ -253,16 +280,27 @@ void reprojectHistoryColor(AccumulatePassParams params, inout AccumulatePassData
     applyReprojectedHistoryColor(reprojectedHistory, push.deltaPreExposure, exposure(), data);
 }
 
-/// 与前向 `InitPassData` 同式（UV/速度/重投影/亮度不稳定/最远深度/反应性掩膜 + 量化门）。
+/// 与前向 `InitPassData` 同式的 UV 计算（单源：mask 用抖动后 ClampUv，luma 用未抖动
+/// ClampUv；壳层采样与可微 tail 的 params UV 都吃这一份，防两套坐标漂移）。
+void computePass7Uvs(int2 pxHrPos, out float2 hrUv, out float2 lrUvJittered,
+    out float2 maskUv, out float2 lumaUv)
+{
+    hrUv = computeHrUv(float2(pxHrPos), float2(push.upscaleSize));
+    lrUvJittered = computeLrUvJittered(hrUv, push.jitterOffset, float2(push.renderSize));
+    maskUv = upscaleClampUv(lrUvJittered, push.renderSize, push.maxRenderSize);
+    lumaUv = upscaleClampUv(hrUv, push.renderSize, push.maxRenderSize);
+}
+
+/// 与前向 `InitPassData` 同式的**常数侧**（UV/速度/重投影/最远深度）；mask/luma 依赖字段
+/// 由可微尾从采样值派生（本壳层置 0 常数，不在这里采样）。
 void initPassData(int2 pxHrPos, out AccumulatePassParams params, out AccumulatePassData data)
 {
     params.iPxHrPos = pxHrPos;
-    const float2 hrUv = computeHrUv(float2(pxHrPos), float2(push.upscaleSize));
+    float2 hrUv, lrUvJittered, maskUv, lumaUv;
+    computePass7Uvs(pxHrPos, hrUv, lrUvJittered, maskUv, lumaUv);
     params.fHrUv = hrUv;
-    params.fLrUvJittered
-        = computeLrUvJittered(hrUv, push.jitterOffset, float2(push.renderSize));
-    params.fLrUv_HwSampler
-        = upscaleClampUv(params.fLrUvJittered, push.renderSize, push.maxRenderSize);
+    params.fLrUvJittered = lrUvJittered;
+    params.fLrUv_HwSampler = maskUv;
 
     params.fMotionVector = getMotionVector(pxHrPos, hrUv);
     params.f4KVelocity = upscaleGet4KVelocity(params.fMotionVector);
@@ -270,21 +308,17 @@ void initPassData(int2 pxHrPos, out AccumulatePassParams params, out AccumulateP
     params.fReprojectedHrUv = computeReprojectedHrUv(params.fHrUv, params.fMotionVector);
     params.bIsExistingSample = upscaleIsUvInside(params.fReprojectedHrUv);
 
-    const float2 lumaInstabilityUvHw
-        = upscaleClampUv(hrUv, push.renderSize, push.maxRenderSize);
-    params.fLumaInstabilityFactor = sampleLumaInstability(lumaInstabilityUvHw);
-
     const float2 farthestDepthUv = upscaleClampUv(params.fLrUvJittered,
         push.renderSize / 2, push.maxRenderSize / 2);
     params.fFarthestDepthInMeters = sampleFarthestDepthMip1(farthestDepthUv);
     params.bIsNewSample = (params.bIsExistingSample == false || 0.0 == push.frameIndex);
 
-    const float4 dilatedReactiveMasks = sampleDilatedReactiveMasks(params.fLrUv_HwSampler);
-    params.fReactiveMask = saturate(dilatedReactiveMasks[kReactiveChannel]);
-    params.fDisocclusion = saturate(dilatedReactiveMasks[kDisocclusionChannel]);
-    params.fShadingChange = saturate(dilatedReactiveMasks[kScShadingChangeChannel]);
-    params.fAccumulation = saturate(dilatedReactiveMasks[kAccumulationChannel]);
-    params.fAccumulation = computeAccumulationQuantizeGate(params.fAccumulation);
+    // mask.rgba / luma 由 `trainingAccumReplay` 从可微输入派生（前向值来自同 UV 的采样壳）。
+    params.fReactiveMask = 0.0;
+    params.fDisocclusion = 0.0;
+    params.fShadingChange = 0.0;
+    params.fAccumulation = 0.0;
+    params.fLumaInstabilityFactor = 0.0;
 
     data.clippingBox = UpscaleRectificationBox(
         float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0),
@@ -311,16 +345,13 @@ struct TrainingAccumReplayInputs
 
 /// 重建前向 pass 7 至 `computeBaseAccumulationWeight` 之前的全部常数输入（含 3×3 上采样
 /// 样本、盒与历史/锁贡献），逐表达式照 `computeUpsampledColorAndWeight` 的 shell。
-TrainingAccumReplayInputs buildReplayInputs(int2 pxHrPos)
+TrainingAccumReplayInputs buildReplayInputs(int2 pxHrPos, bool isInitialSample)
 {
     TrainingAccumReplayInputs r;
     initPassData(pxHrPos, r.params, r.data);
 
     if (r.params.bIsExistingSample && !r.params.bIsNewSample)
         reprojectHistoryColor(r.params, r.data);
-
-    // 新锁强度不影响 RGB / fLockContributionThisFrame（见文件头固定梯度表说明）。
-    updateLockStatus(r.params, r.data, 0.0, push.jitterPhaseCount);
 
     const float2 dstOutputPos = float2(r.params.iPxHrPos) + float2(0.5, 0.5);
     const float2 srcOutputPos = dstOutputPos * push.downscaleFactor;
@@ -336,7 +367,6 @@ TrainingAccumReplayInputs buildReplayInputs(int2 pxHrPos)
     const bool flipRow = srcUnjitteredPos.y > srcOutputPos.y;
     const bool flipCol = srcUnjitteredPos.x > srcOutputPos.x;
     const float2 offsetTLf = float2(offsetTL);
-    const bool isInitialSample = (r.params.fAccumulation == 0.0);
     r.isInitialSample = isInitialSample;
 
     float3 samples[9];
@@ -391,21 +421,23 @@ TrainingAccumReplayInputs buildReplayInputs(int2 pxHrPos)
             ++sampleIndex;
         }
     }
-    // 常数侧收尾（与 velocityFactor 无关）：盒方差（方差 0 处 sqrt 导数无界 → 留在
-    // 非可微壳层）+ rectifyHistory（`pow(reactiveMask, 0.5)` 在 0 处导数无界）。前向里它们
-    // 虽在 accumulate/finalize 之后，但只依赖样本/盒/历史/params（都由本壳层给）⟹ 值等价。
+    // 常数侧收尾（与 mask/luma 无关）：盒方差（方差 0 处 sqrt 导数无界 → 留在非可微壳层）。
+    // rectifyHistory 移进可微链（它依赖 mask/luma）；updateLockStatus 同样依赖 mask，移进可微链。
     r.data.clippingBox = upscaleRectificationBoxComputeVarianceBoxData(r.data.clippingBox);
-    rectifyHistory(r.params, r.data);
     return r;
 }
 
 /// 前向链的 `[Differentiable]` 薄包装（pin 2026.16 约束：bwd_diff 目标住本入口单元，
-/// 共享数学只经间接调用）。`velocityFactor` 是唯一可微输入；其余常数由非可微 shell 给，
-/// 输出 = pass 7 写回的 `unexposeHistoryColor(data.fHistoryColor)`（RGB；与存储 STE 同义）。
+/// 共享数学只经间接调用）。可微输入 = `velocityFactor` + 采样后的 `maskSample`(4 通道) +
+/// `lumaSample`；`isInitialSampleFlag`（mask.a 量化后 ==0 的离散谓词）与其余常数由壳层给
+/// （stop-grad）。输出 = pass 7 写回的 `unexposeHistoryColor(data.fHistoryColor)`（RGB；
+/// 与存储 STE 同义）。
 [Differentiable]
-float3 trainingAccumReplay(int2 pxHrPos, float velocityFactor)
+float3 trainingAccumReplay(int2 pxHrPos, int isInitialSampleFlag, float velocityFactor,
+    float4 maskSample, float lumaSample)
 {
-    TrainingAccumReplayInputs r = buildReplayInputs(pxHrPos);
+    const bool isInitialSample = (isInitialSampleFlag != 0);
+    TrainingAccumReplayInputs r = buildReplayInputs(pxHrPos, isInitialSample);
     // 逐字段构造可微局部变量（不从非可微 `r` 整体拷贝结构体：实测整体拷贝让
     // bwd_diff 的 Differential 未初始化 ⟹ 梯度 NaN；逐字段常量赋值 = 零导数初值）。
     AccumulatePassParams params;
@@ -416,11 +448,12 @@ float3 trainingAccumReplay(int2 pxHrPos, float velocityFactor)
     params.fMotionVector = r.params.fMotionVector;
     params.fReprojectedHrUv = r.params.fReprojectedHrUv;
     params.f4KVelocity = r.params.f4KVelocity;
-    params.fDisocclusion = r.params.fDisocclusion;
-    params.fReactiveMask = r.params.fReactiveMask;
-    params.fShadingChange = r.params.fShadingChange;
-    params.fAccumulation = r.params.fAccumulation;
-    params.fLumaInstabilityFactor = r.params.fLumaInstabilityFactor;
+    params.fDisocclusion = saturate(maskSample[kDisocclusionChannel]);
+    params.fReactiveMask = saturate(maskSample[kReactiveChannel]);
+    params.fShadingChange = saturate(maskSample[kScShadingChangeChannel]);
+    params.fAccumulation
+        = computeAccumulationQuantizeGate(saturate(maskSample[kAccumulationChannel]));
+    params.fLumaInstabilityFactor = lumaSample;
     params.fFarthestDepthInMeters = r.params.fFarthestDepthInMeters;
     params.bIsExistingSample = r.params.bIsExistingSample;
     params.bIsNewSample = r.params.bIsNewSample;
@@ -438,6 +471,8 @@ float3 trainingAccumReplay(int2 pxHrPos, float velocityFactor)
     data.fLock = r.data.fLock;
     data.fLockContributionThisFrame = r.data.fLockContributionThisFrame;
 
+    // 新锁强度不影响 RGB / fLockContributionThisFrame（见文件头固定梯度表说明）。
+    updateLockStatus(params, data, 0.0, push.jitterPhaseCount);
     computeBaseAccumulationWeight(params, velocityFactor, data);
     const float kernelBias = computeKernelBias(push.downscaleFactor.x, params, data);
 
@@ -445,10 +480,11 @@ float3 trainingAccumReplay(int2 pxHrPos, float velocityFactor)
     for (int i = 0; i < 9; ++i)
     {
         accumulateUpsampledSample(r.sampleColors[i], r.sampleOffsets[i], kernelBias,
-            r.sampleOnScreen[i], r.isInitialSample, data);
+            r.sampleOnScreen[i], isInitialSample, data);
     }
 
-    finalizeUpsampledColorAndWeightAfterBox(r.isInitialSample, data);
+    finalizeUpsampledColorAndWeightAfterBox(isInitialSample, data);
+    rectifyHistory(params, data);
     accumulateColorAndWeight(params, data);
     return unexposeHistoryColor(data.fHistoryColor, exposure());
 }
@@ -465,11 +501,24 @@ void main(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID, uint3 dtid : SV_
     {
         const int2 q = int2(dtid.xy);
         const float velocityFactor = g_trainableParams[0].velocityFactor;
+        // 壳层按前向同 UV/纹理采样 mask.rgba 与 luma（值送进可微输入；UV 单源 computePass7Uvs）。
+        float2 hrUv, lrUvJittered, maskUv, lumaUv;
+        computePass7Uvs(q, hrUv, lrUvJittered, maskUv, lumaUv);
+        const float4 maskSample = sampleDilatedReactiveMasks(maskUv);
+        const float lumaSample = sampleLumaInstability(lumaUv);
+        // isInitialSample = 量化门后的 mask.a == 0（离散谓词，壳层常数 stop-grad）。
+        const float gatedAccum = computeAccumulationQuantizeGate(saturate(maskSample.w));
+        const bool isInitialSample = (gatedAccum == 0.0);
         // 种子只读 RGB（与 rcas adjoint 输出口径一致；alpha 无消费者）。
         const float3 seed = g_dseed.Load(int3(q, 0)).rgb;
         DifferentialPair<float> dVf = diffPair(velocityFactor, 0.0);
-        bwd_diff(trainingAccumReplay)(q, dVf, seed);
-        grad = dVf.d;
+        DifferentialPair<float4> dMask
+            = diffPair(maskSample, float4(0.0, 0.0, 0.0, 0.0));
+        DifferentialPair<float> dLuma = diffPair(lumaSample, 0.0);
+        bwd_diff(trainingAccumReplay)(q, isInitialSample ? 1 : 0, dVf, dMask, dLuma, seed);
+        grad = finiteOrZero(dVf.d);
+        g_dmaskLocal[q] = finiteOrZero(dMask.d);
+        g_dlumaLocal[q] = finiteOrZero(dLuma.d);
     }
     // 16×16 块固定槽位部分和（groupshared 固定树形归约；无浮点原子）。
     s_accumGrad[groupIndex] = grad;

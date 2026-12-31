@@ -7,8 +7,8 @@
      `training.lua enabled=true`），并在 staging `runtime.lua` 的 `fsr.tunables` 表里
      **直写** `sharpness`（默认 / +ε / −ε 三档；不使用不支持的嵌套 `--set`）；
   3. `/readback` 取同帧 `upscale_out` / `training_gt` / `training_dloss` /
-     `training_loss_readout` / `training_dparams_readout`，`/state` 确认图里有 5 条训练
-     pass（删掉 adjoint / 归约 = 这里点名失败）；
+     `training_loss_readout` / `training_dparams_readout`，`/state` 确认图里有 8 条训练
+     pass 与 16 枚训练附件（删掉 adjoint / 归约 = 这里点名失败）；
   4. GPU 解析梯度 = `training_dparams_readout` 的 `rcasConfigGrad[0]`（`dL/d(asfloat(rcasConfig[0]))`）；
      主机链式法则 `dL/dsharpness = dL/drcasConfig[0] * (2*ln2*s)`（`s = exp2(2*sharpness-2)`，
      与主机 `upscaleRcasConfig` 同式）；
@@ -51,7 +51,15 @@ READBACK_ATTACHMENTS = ["upscale_out", "training_gt", "training_dloss",
                         "training_loss_readout", "training_dparams_readout"]
 EXPECTED_TRAINING_PASSES = ["training_gt_upload", "training_loss", "training_loss_reduce",
                             "training_rcas_adjoint", "training_accum_adjoint",
+                            "training_accum_lr_adjoint", "training_reactivity_adjoint",
                             "training_dparams_reduce"]
+EXPECTED_TRAINING_ATTACHMENTS = [
+    "training_gt", "training_dloss", "training_loss_partial", "training_loss_readout",
+    "training_rcas_dinput", "training_dparams_partial", "training_accum_partial",
+    "training_accum_dmask_local", "training_accum_dluma_local", "training_accum_dmask",
+    "training_accum_dluma", "training_reactivity_partial", "training_dparams_readout",
+    "training_gt_buffer", "training_loss_scalar", "training_dparams",
+]
 TWO_LN2 = 2.0 * math.log(2.0)
 
 sys.path.insert(0, str(ROOT / "tools"))
@@ -248,11 +256,7 @@ def run_once(tag: str, dataset: Path, port: int, log_path: Path, out_dir: Path,
     caps = state.get("capabilities", {})
     pass_names = [p.get("name") for p in caps.get("passes", []) if isinstance(p, dict)]
     att_names = [a.get("name") for a in caps.get("attachments", []) if isinstance(a, dict)]
-    for want in ["training_gt", "training_dloss", "training_loss_partial",
-                 "training_loss_readout", "training_rcas_dinput",
-                 "training_dparams_partial", "training_accum_partial",
-                 "training_dparams_readout", "training_gt_buffer", "training_loss_scalar",
-                 "training_dparams"]:
+    for want in EXPECTED_TRAINING_ATTACHMENTS:
         if want not in att_names:
             raise CheckError(f"{tag}: /state 能力段缺训练附件 {want}")
     return {"tag": tag, "log": str(log_path), "manifest": str(manifest_path),
@@ -311,14 +315,20 @@ def real_run() -> int:
               f"loss={reading['loss']:.9g} rcasCfg0Grad={reading['dparams'][5]:.9g} "
               f"frame={run['state_frame']}")
     base = results["base"]["reading"]
-    # 非 rcas 梯度字段必须精确 0：本夹具 `fsr_temporal=false`（pass5 accumulation 每帧清零
-    # ⟹ pass7 fAccumulation=0 ⟹ velocityFactor 局部梯度恒 0；3B-2b-2b 的 accum adjoint 写
-    # training_accum_partial=0）。只有 rcas adjoint 的 rcasConfigGrad[0] 非零。
+    # 结构性零字段（3B-2b-2c 已接入 pass5 adjoint）：reactivenessScale（默认 0 遮罩）/
+    # accumulationAddedPerFrame（K=1 仅下帧 updated.y）必须精确 0；shadingChangeScale /
+    # minDisocclusionAccumulation 允许非零但必须有限（不设脆弱零假设）；rcasConfigGrad[1..3]
+    # 必须精确 0（本夹具主判据 = rcasConfigGrad[0]）。
     for tag, item in results.items():
         reading = item["reading"]
-        for idx, val in enumerate(reading["knob_grads"]):
-            if val != 0.0:
-                raise CheckError(f"{tag}: 5 旋钮梯度[{idx}]={val} 非 0（本刀只交付 rcas 链）")
+        knobs = reading["knob_grads"]
+        if knobs[1] != 0.0:
+            raise CheckError(f"{tag}: reactivenessScale 梯度={knobs[1]} 非 0（默认遮罩 0）")
+        if knobs[3] != 0.0:
+            raise CheckError(f"{tag}: accumulationAddedPerFrame 梯度={knobs[3]} 非 0（K=1 仅下帧）")
+        for idx in (0, 2, 4):
+            if not math.isfinite(knobs[idx]):
+                raise CheckError(f"{tag}: 旋钮梯度[{idx}]={knobs[idx]} 非有限")
         for idx, val in enumerate(reading["rcas_gt_zero"]):
             if val != 0.0:
                 raise CheckError(f"{tag}: rcasConfigGrad[{idx + 1}]={val} 非 0")

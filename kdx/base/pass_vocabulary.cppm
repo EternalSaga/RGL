@@ -166,9 +166,14 @@ export inline constexpr std::string_view kTrainingLossState = "training_loss";
 export inline constexpr std::string_view kTrainingLossReduceState = "training_loss_reduce";
 /** @see kTrainingGtUploadState（3B-2b-1 反向段：rcas adjoint，写全分辨率邻接与 dParams 块部分和） */
 export inline constexpr std::string_view kTrainingRcasAdjointState = "training_rcas_adjoint";
-/** @see kTrainingGtUploadState（3B-2b-2b 反向段：pass7 adjoint replay，只写 velocity 块部分和） */
+/** @see kTrainingGtUploadState（3B-2b-2b/2c 反向段：pass7 adjoint replay，写 velocity 块部分和 + 低分辨率局部梯度） */
 export inline constexpr std::string_view kTrainingAccumAdjointState = "training_accum_adjoint";
-/** @see kTrainingGtUploadState（3B-2b-1/2b-2b 反向段：固定顺序归约两块 partial → 梯度缓冲/镜像） */
+/** @see kTrainingGtUploadState（3B-2b-2c 反向段：pass7 低分辨率输入确定性 gather 转置） */
+export inline constexpr std::string_view kTrainingAccumLrAdjointState = "training_accum_lr_adjoint";
+/** @see kTrainingGtUploadState（3B-2b-2c 反向段：pass5 4 旋钮参数梯度重放） */
+export inline constexpr std::string_view kTrainingReactivityAdjointState
+	= "training_reactivity_adjoint";
+/** @see kTrainingGtUploadState（3B-2b-1/2b-2b/2c 反向段：固定顺序归约三块 partial → 梯度缓冲/镜像） */
 export inline constexpr std::string_view kTrainingDparamsReduceState = "training_dparams_reduce";
 
 /**
@@ -570,7 +575,7 @@ export constexpr bool isGraphicsPassState(std::string_view name) {
 // 阶段 3 小步 C 加 `upscale_*` 八条 = 自家上采样（`upscale.fsr_own`）的 8 个图内 pass。
 // 与黑盒 `upscale` 分名并存（两实现互斥，各自单测；不并成一条名 = 上面按名核对的同一理由）；
 // 8 条逐条登记（bloom 四枚 / à-trous 三条同一条判据）。
-export inline constexpr std::array<std::string_view, 48> kComputePassStates{{
+export inline constexpr std::array<std::string_view, 50> kComputePassStates{{
 	"rtgi_atrous0", "rtgi_atrous1", "rtgi_atrous2", "rtgi_upsample",
 	"restir_init", "restir_temporal", "restir_spatial", "restir_resolve",
 	"rtgi_denoise_pack", "rtgi_denoise_temporal", "rtgi_denoise_unpack",
@@ -584,7 +589,8 @@ export inline constexpr std::array<std::string_view, 48> kComputePassStates{{
 	"upscale_shading_change", "upscale_prepare_reactivity", "upscale_luma_instability",
 	"upscale_accumulate_sharpen", "upscale_rcas",
 	"training_gt_upload", "training_loss", "training_loss_reduce",
-	"training_rcas_adjoint", "training_accum_adjoint", "training_dparams_reduce"}};
+	"training_rcas_adjoint", "training_accum_adjoint", "training_accum_lr_adjoint",
+	"training_reactivity_adjoint", "training_dparams_reduce"}};
 
 /**
  * compute pass 的 state 合法性判据（scope = compute 档成员；与 mesh/fullscreen 两档**分表**，
@@ -674,8 +680,10 @@ static_assert(isComputePassState(kTrainingGtUploadState)
 		&& isComputePassState(kTrainingLossReduceState)
 		&& isComputePassState(kTrainingRcasAdjointState)
 		&& isComputePassState(kTrainingAccumAdjointState)
+		&& isComputePassState(kTrainingAccumLrAdjointState)
+		&& isComputePassState(kTrainingReactivityAdjointState)
 		&& isComputePassState(kTrainingDparamsReduceState),
-	"阶段 3B-2a/3B-2b-1/3B-2b-2b 训练 6 条 state 必须在 kComputePassStates 里（compute 档 "
+	"阶段 3B-2a/3B-2b-1/3B-2b-2b/3B-2b-2c 训练 8 条 state 必须在 kComputePassStates 里（compute 档 "
 	"state = ComputeRegistry 条目名）");
 
 // 同名同数校验（StateKit 用它做 static_assert）。三个函数各管一段，合成一条判据；

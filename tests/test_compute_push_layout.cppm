@@ -361,7 +361,47 @@ TEST_CASE("TrainingAccumAdjointPush 布局：pass7 标量子集 68B scalar 紧�
 	CHECK(offsetof(TrainingAccumAdjointPush, jitterPhaseCount) == 64);
 }
 
-TEST_CASE("数量锚点：生成物里恰好 63 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
+TEST_CASE("TrainingAccumLrAdjointPush 布局：pass7 LR 转置 40B scalar 紧排（3B-2b-2c）") {
+	// 期望值出处 = kdx/shaders/training_accum_lr_adjoint.comp.slang：
+	//   uint width/height（0/4）→ int2 renderSize(8)/upscaleSize(16)/maxRenderSize(24) →
+	//   float2 jitterOffset(32)，总 40B。
+	CHECK(sizeof(TrainingAccumLrAdjointPush) == 40);
+	CHECK(offsetof(TrainingAccumLrAdjointPush, width) == 0);
+	CHECK(offsetof(TrainingAccumLrAdjointPush, height) == 4);
+	CHECK(offsetof(TrainingAccumLrAdjointPush, renderSize) == 8);
+	CHECK(offsetof(TrainingAccumLrAdjointPush, upscaleSize) == 16);
+	CHECK(offsetof(TrainingAccumLrAdjointPush, maxRenderSize) == 24);
+	CHECK(offsetof(TrainingAccumLrAdjointPush, jitterOffset) == 32);
+}
+
+TEST_CASE("TrainingReactivityAdjointPush 布局：pass5 重放 60B scalar 紧排（3B-2b-2c）") {
+	// 期望值出处 = kdx/shaders/training_reactivity_adjoint.comp.slang：
+	//   uint width/height（0/4）→ int2 renderSize(8)/previousFrameRenderSize(16)/
+	//   maxRenderSize(24) → float4 deviceToViewDepth(32) → float2 jitterOffset(48) →
+	//   float viewSpaceToMetersFactor(56)，总 60B。
+	CHECK(sizeof(TrainingReactivityAdjointPush) == 60);
+	CHECK(offsetof(TrainingReactivityAdjointPush, width) == 0);
+	CHECK(offsetof(TrainingReactivityAdjointPush, height) == 4);
+	CHECK(offsetof(TrainingReactivityAdjointPush, renderSize) == 8);
+	CHECK(offsetof(TrainingReactivityAdjointPush, previousFrameRenderSize) == 16);
+	CHECK(offsetof(TrainingReactivityAdjointPush, maxRenderSize) == 24);
+	CHECK(offsetof(TrainingReactivityAdjointPush, deviceToViewDepth) == 32);
+	CHECK(offsetof(TrainingReactivityAdjointPush, jitterOffset) == 48);
+	CHECK(offsetof(TrainingReactivityAdjointPush, viewSpaceToMetersFactor) == 56);
+}
+
+TEST_CASE("TrainingDparamsReducePush 布局：16B 四格（width/height/renderWidth/renderHeight）") {
+	// 期望值出处 = kdx/shaders/training_dparams_reduce.comp.slang：
+	//   uint width/height（0/4 = 输出分辨率块网格）→ uint renderWidth/renderHeight（8/12 =
+	//   reactivity 块网格，3B-2b-2c 追加）。16B。
+	CHECK(sizeof(TrainingDparamsReducePush) == 16);
+	CHECK(offsetof(TrainingDparamsReducePush, width) == 0);
+	CHECK(offsetof(TrainingDparamsReducePush, height) == 4);
+	CHECK(offsetof(TrainingDparamsReducePush, renderWidth) == 8);
+	CHECK(offsetof(TrainingDparamsReducePush, renderHeight) == 12);
+}
+
+TEST_CASE("数量锚点：生成物里恰好 65 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
 	// 🔴 先钉"读到了真文件"，再钉总数——空文本上的 count==8 是假绿，而"文件读不到"恰恰是
 	// 路径写错、生成物被删这类真事故的样子。
 	const std::string text = readProduct();
@@ -428,10 +468,12 @@ TEST_CASE("数量锚点：生成物里恰好 63 个 struct（漏登记一枚 sha
 	// TrainingLossReducePush，均 8B = 2×uint）。
 	// 阶段 3B-2b-1 再增两枚：TrainingRcasAdjointPush / TrainingDparamsReducePush（同 8B）。
 	// 阶段 3B-2b-2b 再增一枚：TrainingAccumAdjointPush（前向 pass7 push 标量子集 68B）。
-	CHECK(countOccurrences(text, "export struct ") == 63);
+	// 阶段 3B-2b-2c 再增两枚：TrainingAccumLrAdjointPush（40B）/
+	// TrainingReactivityAdjointPush（60B）；TrainingDparamsReducePush 扩到 16B。
+	CHECK(countOccurrences(text, "export struct ") == 65);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 63);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 65);
 }
 
 TEST_CASE("RtgiAtrousPush 布局：末格之后零 padding，step 在第 5 格（与 trace/temporal 的第 6 格分家）") {

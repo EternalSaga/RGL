@@ -20,8 +20,8 @@
 //    `finalizeUpsampledColorAndWeight` / `finalizeUpsampledColorAndWeightAfterBox` /
 //    `applyReprojectedHistoryColor` /
 //    `computeHrUv` / `computeLrUvJittered` / `computeReprojectedHrUv` /
-//    `computeAccumulationQuantizeGate` / `unexposeHistoryColor` / `rectifyHistory` /
-//    `accumulateColorAndWeight` 标 `[Differentiable]`；前向表达式逐位保留。
+//    `computeAccumulationQuantizeGate` / `unexposeHistoryColor` / `rectifyReactiveFactor` /
+//    `rectifyHistory` / `accumulateColorAndWeight` 标 `[Differentiable]`；前向表达式逐位保留。
 //  · 3B-2b-2a 下沉边界：纹理读取、整数坐标/floor/clamp 邻域、分支谓词、硬件
 //    `SampleLevel`、位技巧与写入存储量化仍留在 `upscale_accumulate_sharpen.comp.slang`
 //    绑定层（`historySample` 采样壳不搬）；这里只收纯标量/向量/颜色连续算术，使下一刀
@@ -366,15 +366,33 @@ void updateLockStatus(const AccumulatePassParams params, inout AccumulatePassDat
     data.fLock *= float(no_diff(upscaleIsUvInside(estimatedUvNextFrame)) == true);
 }
 
+/// vendor `RectifyHistory` 的响应因子 `pow(reactiveMask, 1/2)` 的可微载体（阶段 3B-2b-2c）。
+/// 前向值逐位 = `pow(reactiveMask, 1/2)`（`reactiveMask ∈ [0,1]` 由 saturate 给出）；
+/// 反向固定代理（固定梯度表 §3.4 定义域/折点）：`x=0` 折点处 `pow` 导数无界，按
+/// stop-grad 0 计；`x>0` 取自然导数 `0.5/sqrt(x)`（下限 1e-30 只防 0/极小处溢出，不参与
+/// 前向值）。straight-through 注入：`(x - no_diff(x)) * deriv` 前向恒为 0、反向贡献 deriv。
+[Differentiable]
+float rectifyReactiveFactor(float reactiveMask)
+{
+    // no_diff 只允许包调用/下标：x 经 asuint/asfloat 位往返再包 no_diff（值逐位仍 = mask）。
+    const float x = asfloat(no_diff(asuint(reactiveMask)));
+    const float value = no_diff(pow(x, 1.0 / 2.0));
+    float deriv = 0.0;
+    if (x > 0.0)
+        deriv = 0.5 / sqrt(max(x, 1.0e-30));
+    return value + (reactiveMask - x) * deriv;
+}
+
 /// vendor `RectifyHistory`：按速度/最远深度/累积/反应性/明暗变化把历史色拉回去振铃盒。
-/// 可微落点：盒缩放/归一化/`lerp` 连续（`length > 1` 门与 `pow` 2 次根折点保留前向）。
+/// 可微落点：盒缩放/归一化/`lerp` 连续（`length > 1` 门与 `pow` 2 次根折点保留前向）；
+/// `pow` 因子走 `rectifyReactiveFactor`（0 折点安全导数代理）。
 [Differentiable]
 void rectifyHistory(const AccumulatePassParams params, inout AccumulatePassData data)
 {
     const float velocityFactor4K = saturate(params.f4KVelocity / 20.0);
     const float distanceFactor = saturate(0.75 - params.fFarthestDepthInMeters / 20.0);
     const float accumulationFactor = 1.0 - params.fAccumulation;
-    const float reactiveFactor = pow(params.fReactiveMask, 1.0 / 2.0);
+    const float reactiveFactor = rectifyReactiveFactor(params.fReactiveMask);
     const float shadingChangeFactor = params.fShadingChange;
     const float boxScaleT = max(velocityFactor4K, max(distanceFactor,
         max(accumulationFactor, max(reactiveFactor, shadingChangeFactor))));
