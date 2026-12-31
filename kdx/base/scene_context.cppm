@@ -1011,6 +1011,9 @@ export struct SceneEnv {
 	bool taaEnabled = false;
 	float taaFeedback = 0.01f;   ///< 本帧权重（0.01 ⇒ 等效累积窗 ≈100 帧，扫档依据 → scene_config.cppm 同名字段）
 	float taaJitterScale = 1.0f;  ///< 抖动幅度倍率（1 = ±0.5px）
+	/// dev-only GT 参考采样（scene.lua `taa.jitter_only_period`，0 = 关 = 逐位今天）：
+	/// >0 且 TAA/FSR 都不提供抖动时，投影按 Halton(2,3) 注入 ±0.5px 亚像素抖动（周期 = 本值）。
+	uint32_t taaJitterOnlyPeriod = 0;
 	bool taaMotionCompensation = true;  ///< 是否用 prevSpin 补偿全场景旋转
 	// 批 13.5 基空间累积（`taa.base_space`，语义于批 13.5 改义 → scene_config.cppm 同名字段
 	// 注释）：true ⟹ 每帧把「本帧内容位移 c_t」写进 scene data @723584.zw、把「上一帧内容

@@ -139,6 +139,7 @@ export namespace rpc_field::readback {
     inline constexpr std::string_view prefix{"prefix"};
     inline constexpr std::string_view attachments{"attachments"};
     inline constexpr std::string_view start_frame{"start_frame"};
+    inline constexpr std::string_view frames{"frames"};
 }  // namespace rpc_field::readback
 
 /** `/shotburst` 的请求字段名常量（改 schema 里的 name = 引用处编译不过）。 */
@@ -275,11 +276,12 @@ inline constexpr std::array<RpcFieldDef, 3> kRequestFields_shot{
 };
 
 /** `/readback` 的请求字段表（顺序 = schema 书写顺序 = 检查顺序；空表 = 一个字段都不收）。 */
-inline constexpr std::array<RpcFieldDef, 4> kRequestFields_readback{
+inline constexpr std::array<RpcFieldDef, 5> kRequestFields_readback{
     RpcFieldDef{.name = rpc_field::readback::dir, .kind = RpcFieldKind::string, .required = true, .nonEmpty = true, .error = "'dir' must be a non-empty path", },
     RpcFieldDef{.name = rpc_field::readback::prefix, .kind = RpcFieldKind::string, .error = "'prefix' must be a string", },
     RpcFieldDef{.name = rpc_field::readback::attachments, },
     RpcFieldDef{.name = rpc_field::readback::start_frame, .kind = RpcFieldKind::integer, .minValue = 1, .maxValue = 4294967295, .error = "'start_frame' must be an integer in [1, 2^32)", },
+    RpcFieldDef{.name = rpc_field::readback::frames, .kind = RpcFieldKind::integer, .minValue = 1, .maxValue = 1024, .error = "'frames' must be an integer in [1, 1024]", },
 };
 
 /** `/gt-direct` 的请求字段表（顺序 = schema 书写顺序 = 检查顺序；空表 = 一个字段都不收）。 */
@@ -383,7 +385,7 @@ export inline constexpr std::array<RpcRouteDef, 21> kRpcRoutes{
     RpcRouteDef{RpcRouteId::camera, RpcRouteMethod::POST, "POST", "/camera", "写相机姿态（任意子集，缺字段不改；角度一律度）", 2000u, false, kRequestFields_camera},
     RpcRouteDef{RpcRouteId::param, RpcRouteMethod::POST, "POST", "/param", "按 label 写一个面板参数（page/material 可选寻址）", 2000u, false, kRequestFields_param},
     RpcRouteDef{RpcRouteId::shot, RpcRouteMethod::POST, "POST", "/shot", "帧捕获写盘（帧首收单、本帧回读、下帧结算，故给 10s）", 10000u, false, kRequestFields_shot},
-    RpcRouteDef{RpcRouteId::readback, RpcRouteMethod::POST, "POST", "/readback", "同帧原始回读（固定三项 ao / gbuffer_position / gbuffer_normal，给了 attachments 再按点名顺序追加 debug 附件；免 8-bit 转换，供逐像素 AO/GI 对拍与带符号量读数）", 30000u, false, kRequestFields_readback},
+    RpcRouteDef{RpcRouteId::readback, RpcRouteMethod::POST, "POST", "/readback", "同帧原始回读（固定三项 ao / gbuffer_position / gbuffer_normal，给了 attachments 再按点名顺序追加 debug 附件；免 8-bit 转换，供逐像素 AO/GI 对拍与带符号量读数；dev-only frames>1 连拍 N 帧，故超时给 120s）", 120000u, false, kRequestFields_readback},
     RpcRouteDef{RpcRouteId::gtDirect, RpcRouteMethod::POST, "POST", "/gt-direct", "从上一次 /readback 的像素几何跑 GT 逐像素直接辐照度（帧边界同步执行，故给 120s）", 120000u, false, kRequestFields_gtDirect},
     RpcRouteDef{RpcRouteId::shotburst, RpcRouteMethod::POST, "POST", "/shotburst", "连续 N 帧采集（整批交齐才应答，N 上限 1024 帧 + 逐张写盘，故给 120s）", 120000u, false, kRequestFields_shotburst},
     RpcRouteDef{RpcRouteId::resize, RpcRouteMethod::POST, "POST", "/resize", "headless 改交换链尺寸（冒烟用；窗口模式出声拒）", 2000u, false, kRequestFields_resize},

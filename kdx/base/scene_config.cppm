@@ -320,6 +320,11 @@ export struct SceneConfig {
 	// 三档梯度比全在 [0.85,1.02] 带内 ⟹ 带内取残差最低者（判据 = imgqa temporal-residual）。
 	float taaFeedback = kSceneTaaFeedback;          ///< 本帧权重（0.01 ⇒ 等效累积窗 ≈100 帧）
 	float taaJitterScale = kSceneTaaJitterScale;    ///< 抖动幅度倍率（1 = ±0.5 像素）
+	// dev-only **GT 参考采样**（`taa.jitter_only_period`，默认 0 = 关 = 逐位今天）：
+	// >0 且 TAA/FSR 都不提供抖动时，投影仍按 Halton(2,3) 注入 ±0.5px 亚像素抖动，
+	// 序列周期 = 本值（覆盖 N 帧不重复子像素样本）。消费方 = `tools/gt_static_ref.py`
+	// （aa=off + 连续 N 帧样本 → 线性 HDR 浮点均值）；不申报给任何时域滤波器。
+	uint32_t taaJitterOnlyPeriod = 0;
 	bool taaMotionCompensation = true;  ///< prevSpin 刚体补偿（关 = 纯相机重投影）
 	// 批 13.5 **基空间累积**（`taa.base_space`，**语义于批 13.5 改义**，旧名沿用）：
 	// 旧义（批 13.2）：在 tonemap 加 `+c_t` 采样偏移，把 TAA **输出**从抖动空间搬回基网格。

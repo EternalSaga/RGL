@@ -103,20 +103,22 @@
 
 ### `POST /readback`
 
-同帧原始回读（固定三项 ao / gbuffer_position / gbuffer_normal，给了 attachments 再按点名顺序追加 debug 附件；免 8-bit 转换，供逐像素 AO/GI 对拍与带符号量读数）
+同帧原始回读（固定三项 ao / gbuffer_position / gbuffer_normal，给了 attachments 再按点名顺序追加 debug 附件；免 8-bit 转换，供逐像素 AO/GI 对拍与带符号量读数；dev-only frames>1 连拍 N 帧，故超时给 120s）
 
-- 超时：30000 ms
+- 超时：120000 ms
 - 请求字段（未声明的键 → 400）：
   - `dir`（string），必填，非空 —— 违反文案：`'dir' must be a non-empty path`
   - `prefix`（string） —— 违反文案：`'prefix' must be a string`
   - `attachments`
   - `start_frame`（integer），≥ 1，≤ 4294967295 —— 违反文案：`'start_frame' must be an integer in [1, 2^32)`
+  - `frames`（integer），≥ 1，≤ 1024 —— 违反文案：`'frames' must be an integer in [1, 1024]`
 - 成功回包字段：
   - `ok`（boolean）恒 true
-  - `frame`（uint32）实际落帧（回显自证；带 start_frame 时恒等于锚点，客户端核对它等于请求值）
+  - `frame`（uint32）实际落帧（回显自证；带 start_frame 时恒等于锚点，客户端核对它等于请求值；多帧时 = 最后一帧）
   - `files`（string[]）各附件 .bin 的绝对路径，顺序 = 固定三项 ao / gbuffer_position / gbuffer_normal →（请求给了 attachments 时）按点名顺序的 debug 附件；长度 3..9，**前三项下标恒定**
   - `pngs`（string[]）同帧 8-bit PNG 的绝对路径，同序。⚠ HDR 附件经 convRgba16Half 的 clamp(0,1) ⟹ 负值/大于 1 的量级/NaN 全不可见，符号判据只准读 .bin。⚠ 白名单内的 debug 附件走另一条**声明了尺度**的 log 拉伸档（不自动曝光、不逐张各自归一），映射参数与裁顶底/NaN 计数在同一份 manifest 里 —— 两张图的规则不同，别拿 PNG 的字节当读数
-  - `manifest`（string）manifest.json 绝对路径（渲染原点 / 相机 / 帧号 / 每附件元数据）；attachments 只列**实际捕获**的那几项、与 files 同序；debug 附件多带一个 pngViz 段（可视化映射档的参数与计数）
+  - `manifest`（string）manifest.json 绝对路径（渲染原点 / 相机 / 帧号 / 每附件元数据）；attachments 只列**实际捕获**的那几项、与 files 同序；debug 附件多带一个 pngViz 段（可视化映射档的参数与计数）；多帧时 = 最后一帧
+  - `frames`（json，**条件性**）——什么时候没有：请求未给 frames 或 frames = 1（单帧回包字段逐字不变）。多帧模式（frames>1）的逐帧产物数组：每项 {frame, files, pngs, manifest}，顺序 = 帧序；顶层 frame/files/pngs/manifest 同义指向最后一帧
 
 ### `POST /gt-direct`
 

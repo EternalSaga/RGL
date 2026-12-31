@@ -289,6 +289,13 @@
             "max": 4294967295,
             "min": 1,
             "name": "start_frame"
+          },
+          {
+            "error": "'frames' must be an integer in [1, 1024]",
+            "kind": "integer",
+            "max": 1024,
+            "min": 1,
+            "name": "frames"
           }
         ]
       },
@@ -302,7 +309,7 @@
           {
             "kind": "uint32",
             "name": "frame",
-            "note": "实际落帧（回显自证；带 start_frame 时恒等于锚点，客户端核对它等于请求值）"
+            "note": "实际落帧（回显自证；带 start_frame 时恒等于锚点，客户端核对它等于请求值；多帧时 = 最后一帧）"
           },
           {
             "kind": "string[]",
@@ -317,12 +324,19 @@
           {
             "kind": "string",
             "name": "manifest",
-            "note": "manifest.json 绝对路径（渲染原点 / 相机 / 帧号 / 每附件元数据）；attachments 只列**实际捕获**的那几项、与 files 同序；debug 附件多带一个 pngViz 段（可视化映射档的参数与计数）"
+            "note": "manifest.json 绝对路径（渲染原点 / 相机 / 帧号 / 每附件元数据）；attachments 只列**实际捕获**的那几项、与 files 同序；debug 附件多带一个 pngViz 段（可视化映射档的参数与计数）；多帧时 = 最后一帧"
+          },
+          {
+            "absentWhen": "请求未给 frames 或 frames = 1（单帧回包字段逐字不变）",
+            "kind": "json",
+            "name": "frames",
+            "note": "多帧模式（frames>1）的逐帧产物数组：每项 {frame, files, pngs, manifest}，顺序 = 帧序；顶层 frame/files/pngs/manifest 同义指向最后一帧",
+            "optional": true
           }
         ]
       },
-      "summary": "同帧原始回读（固定三项 ao / gbuffer_position / gbuffer_normal，给了 attachments 再按点名顺序追加 debug 附件；免 8-bit 转换，供逐像素 AO/GI 对拍与带符号量读数）",
-      "timeout_ms": 30000
+      "summary": "同帧原始回读（固定三项 ao / gbuffer_position / gbuffer_normal，给了 attachments 再按点名顺序追加 debug 附件；免 8-bit 转换，供逐像素 AO/GI 对拍与带符号量读数；dev-only frames>1 连拍 N 帧，故超时给 120s）",
+      "timeout_ms": 120000
     },
     {
       "id": "gtDirect",

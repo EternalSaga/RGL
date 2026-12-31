@@ -177,6 +177,7 @@ void wireSceneEnvContexts(entt::registry& rg, const SceneConfig& scene, bool taa
 	env.taaEnabled = taaEnabled;
 	env.taaFeedback = scene.taaFeedback;
 	env.taaJitterScale = scene.taaJitterScale;
+	env.taaJitterOnlyPeriod = scene.taaJitterOnlyPeriod;
 	env.taaMotionCompensation = scene.taaMotionCompensation;
 	env.taaBaseSpace = scene.taaBaseSpace;  // 批 13.5 基空间累积（唯一消费者 = taa.frag）
 	// 重投影消融 + 历史拒收诊断（均默认 = 逐位今天；语义 → SceneEnv 字段注释）

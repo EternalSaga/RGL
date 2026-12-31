@@ -215,6 +215,9 @@ return {
         --                             -- boost 的静止地板现在是**唯一档位**（boost 机制已删）。
         --                             -- 扫档依据 → kdx/scene_config.cppm `taaFeedback` 注释。
         -- jitter_scale = 1.0,     -- 抖动幅度倍率，1 = ±0.5px
+        jitter_only_period = 0,   -- dev-only GT 参考采样（tools/gt_static_ref.py）：>0 且 aa=off
+                                  -- （TAA/FSR 都不提供抖动）时按 Halton(2,3) 注入 ±0.5px 亚像素抖动，
+                                  -- 周期 = 本值（≥ N 才不重复样本）。0 = 关（默认，交付逐位不变）
         -- motion_compensation = true,  -- prevSpin 刚体重投影（关 = 纯相机重投影）
         -- reprojection = true,      -- 重投影消融门（诊断，默认开 = 逐位今天）：关 = 历史按
         --                             -- 「同基位置」采样（prevViewProj := 本帧矩阵 + 位移清零

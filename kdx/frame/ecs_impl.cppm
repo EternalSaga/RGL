@@ -282,6 +282,32 @@ void projectionSystem(entt::registry& rg) {
 	viewProj.view = cameraView(camera, origin.position);
 }
 
+/** 本帧投影抖动的来源与数值（TAA / FSR / dev-only GT 参考采样 / 关）。 */
+struct FrameJitter {
+	glm::vec2 px{0.0f};
+	bool active = false;
+};
+
+/**
+ * 按优先级选本帧子像素抖动来源（拆出 = `taaSystem` 的认知复杂度余量，且把「谁提供抖动」
+ * 这条判据收在一处）：TAA 在 = 原路径（周期 16 / `taa.jitter_scale`）；否则 FSR 要抖动 =
+ * vendor 周期 + 满幅；否则 `taa.jitter_only_period > 0` = dev-only GT 参考采样（同满幅、
+ * 周期 = 该值）；都没开 = 不抖（`active=false`，调用方连 `applyProjectionJitter` 都不调）。
+ * @param env 本帧 SceneEnv（读 taaEnabled / fsrJitter / fsrJitterPeriod / taaJitterOnlyPeriod / taaJitterScale）
+ * @param frameIndex 渲染帧号（`ft.frameId`；相位跟渲染帧）
+ * @return 抖动像素量 + 是否启用
+ */
+FrameJitter frameJitterFor(const SceneEnv& env, uint32_t frameIndex) {
+	if (env.taaEnabled)
+		return {taaJitterPixels(frameIndex, env.taaJitterScale), true};
+	if (env.fsrJitter)
+		return {taaJitterPixels(frameIndex, 1.0f,
+			env.fsrJitterPeriod ? env.fsrJitterPeriod : kTaaJitterPeriod), true};
+	if (env.taaJitterOnlyPeriod > 0u)
+		return {taaJitterPixels(frameIndex, 1.0f, env.taaJitterOnlyPeriod), true};
+	return {};
+}
+
 /** 4×4 矩阵逐元素相等（un-jittered camera 静止判据；NaN 也按不等处理）。 */
 bool sameMat4(const glm::mat4& a, const glm::mat4& b) {
 	for (int c = 0; c < 4; ++c)
@@ -355,14 +381,9 @@ void taaSystem(entt::registry& rg, const Knodax::FrameTime& ft) {
 	// ⟹ TAA 档逐位不变（本文件头那条门红线的加强版：不只是关的时候不变，开着也不能被我改坏）。
 	// 只有「TAA 不在而 FSR 要抖动」才用 vendor 的相位数与**满幅**（±0.5px = 设计点，
 	// 不是 taa_jitter_scale——那个是 TAA 的调参旋钮，拿它当 FSR 的实验变量等于两个旋钮互相决定）。
-	const bool fsrJitterOnly = !env.taaEnabled && env.fsrJitter;
-	viewProj.jitterPx = env.taaEnabled
-		? taaJitterPixels(taa.frameIndex, env.taaJitterScale)
-		: (fsrJitterOnly
-			? taaJitterPixels(taa.frameIndex, 1.0f,
-				env.fsrJitterPeriod ? env.fsrJitterPeriod : kTaaJitterPeriod)
-			: glm::vec2{0.0f});
-	if (env.taaEnabled || fsrJitterOnly)
+	const auto jitter = frameJitterFor(env, taa.frameIndex);
+	viewProj.jitterPx = jitter.px;
+	if (jitter.active)
 		viewProj.proj = applyProjectionJitter(viewProj.proj, viewProj.jitterPx,
 			{static_cast<float>(extent.width), static_cast<float>(extent.height)});
 

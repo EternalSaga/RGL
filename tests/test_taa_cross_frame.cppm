@@ -49,6 +49,7 @@ import test_support;    // testing::expectNear
 import scene_context;   // SceneEnv / SceneSpin / TaaState / RenderOrigin / ViewProjection / SceneBounds
 import ecs;             // taaSystem / RenderExtent
 import camera;         // Camera
+import taa_jitter;     // taaJitterPixels / applyProjectionJitter（GT 抖动参考采样判据）
 
 namespace Knodax {
 namespace {
@@ -363,6 +364,64 @@ TEST_CASE("denoiseHistoryValid：首帧 / resize / 相机跳切换历史，静�
 	extent.width = 640;
 	taaSystem(rg, frames.nextFrame());
 	CHECK(taa.denoiseHistoryValid == false);
+}
+
+TEST_CASE("GT 参考采样抖动键 taa.jitter_only_period：aa=off 注入 Halton 抖动、0 = 逐位不变、FSR 优先") {
+	// 被测 = `taaSystem` 的抖动来源选择（dev-only GT 参考口径：aa=off + jitter_only_period）。
+	// 期望值出处 = 独立纯函数 `taaJitterPixels` / `applyProjectionJitter`（不抄 taaSystem 的
+	// 三元式）；三条各钉一个失效面：0 没关干净（破坏出厂逐位不变）/ 周期没传下去 /
+	// 与 FSR 抖动抢源（fsr 在场必须以 fsr 为准，GT 键不能改变 FSR 档画面）。
+	struct Case {
+		uint32_t period = 0;
+		bool fsrJitter = false;
+		uint32_t fsrPeriod = 0;
+		uint32_t frame = 16;
+	};
+	auto run = [](const Case& c) {
+		struct Out {
+			glm::mat4 proj{1.0f};
+			glm::mat4 projUnjittered{1.0f};
+			glm::vec2 jitterPx{0.0f};
+			glm::mat4 base{1.0f};
+		};
+		entt::registry rg;
+		rg.ctx().emplace<ViewProjection>();
+		rg.ctx().emplace<SceneEnv>();
+		rg.ctx().emplace<RenderExtent>(1280u, 720u);
+		rg.ctx().emplace<TaaState>();
+		rg.ctx().emplace<SceneSpin>();
+		rg.ctx().emplace<Camera>();
+		rg.ctx().emplace<SceneBounds>();
+		rg.ctx().emplace<RenderOrigin>();
+		auto& vp = rg.ctx().get<ViewProjection>();
+		vp.proj = glm::perspective(0.8f, 16.0f / 9.0f, 0.1f, 100.0f);
+		auto& env = rg.ctx().get<SceneEnv>();
+		env.taaJitterOnlyPeriod = c.period;
+		env.fsrJitter = c.fsrJitter;
+		env.fsrJitterPeriod = c.fsrPeriod;
+		Out out;
+		out.base = vp.proj;
+		taaSystem(rg, FrameTime{.frameId = c.frame});
+		out.proj = vp.proj;
+		out.projUnjittered = vp.projUnjittered;
+		out.jitterPx = vp.jitterPx;
+		return out;
+	};
+	// ① 缺省/0：逐位今天（proj 不被碰，jitterPx 恒 0）
+	const auto zero = run(Case{});
+	CHECK(zero.jitterPx == glm::vec2{0.0f});
+	checkBitwise(zero.proj, zero.base);
+	// ② 周期 32：aa=off 且 fsrJitter=false 也按 Halton(2,3) 注入；帧 16 上周期 32 与 16 的
+	//    相位不同（阳性锚点：周期真的被传下去了，不是走默认 16）
+	const auto gt = run(Case{.period = 32u});
+	const glm::vec2 expectJitter = taaJitterPixels(16u, 1.0f, 32u);
+	CHECK(gt.jitterPx == expectJitter);
+	CHECK(expectJitter != taaJitterPixels(16u));  // 周期 32 在帧 16 不等于默认周期 16
+	checkBitwise(gt.projUnjittered, gt.base);
+	checkBitwise(gt.proj, applyProjectionJitter(gt.base, expectJitter, {1280.0f, 720.0f}));
+	// ③ FSR 抖动在场时 GT 键不抢源（fsrJitterPeriod = 8，画面与无 GT 键逐位同）
+	const auto fsr = run(Case{.period = 32u, .fsrJitter = true, .fsrPeriod = 8u});
+	CHECK(fsr.jitterPx == taaJitterPixels(16u, 1.0f, 8u));
 }
 
 }  // namespace Knodax

@@ -126,6 +126,7 @@ constexpr std::string_view kSceneKeys[]{
 	"ao.strength",
 	"taa.feedback",
 	"taa.jitter_scale",
+	"taa.jitter_only_period",
 	"taa.motion_compensation",
 	"taa.base_space",
 	"taa.reprojection",
@@ -598,6 +599,7 @@ void applyProfileOverride(SceneConfig& cfg, std::string_view profileOverride) {
 		// 「TAA 在不在图里」由 runtime.lua 的 aa 三态推导（RuntimeConfig::aaWantsTaa）。
 		trace->read.emplace_back("taa.feedback");
 		trace->read.emplace_back("taa.jitter_scale");
+		trace->read.emplace_back("taa.jitter_only_period");
 		trace->read.emplace_back("taa.motion_compensation");
 		trace->read.emplace_back("taa.base_space");
 		trace->read.emplace_back("taa.reprojection");
@@ -608,6 +610,7 @@ void applyProfileOverride(SceneConfig& cfg, std::string_view profileOverride) {
 		if (const LuaTable taa = root.getTable("taa"); taa.valid()) {
 			readFloat(taa, "feedback", cfg.taaFeedback);
 			readFloat(taa, "jitter_scale", cfg.taaJitterScale);
+			readUint(taa, "jitter_only_period", cfg.taaJitterOnlyPeriod);
 			readBool(taa, "motion_compensation", cfg.taaMotionCompensation);
 			// 批 13.2 基空间输出（键名对齐引擎侧 lua 惯例：snake_case）
 			readBool(taa, "base_space", cfg.taaBaseSpace);

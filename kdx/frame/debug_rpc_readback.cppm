@@ -58,6 +58,11 @@ export struct ReadbackSession {
 	uint32_t anchor = 0;                  ///< 请求的绝对帧号（回包自证：manifest.frame 必须等于它）
 	uint32_t armedAnchor = 0;             ///< >0 = 帧首钩子继续等，到这一帧才登记回读
 	std::vector<std::string> captureNames;  ///< 延后登记用的附件名单（string_view 不能跨调用存）
+	// ── dev-only 连续多帧原始回读（`frames`，缺省 1 = 单帧现行为逐字不变）──
+	uint32_t framesTotal = 1;              ///< 本批总帧数
+	uint32_t framesRemaining = 0;          ///< 还差几帧（0 = 本批已收完/未在途）
+	uint32_t framesDone = 0;               ///< 已落盘帧数（锚点自证只在首帧查）
+	nlohmann::json framesOutput = nlohmann::json::array();  ///< frames>1 时逐帧条目
 
 	// ── `/gt-direct` 的输入缓存（最近一次成功 /readback 的产物）──
 	std::vector<uint8_t> positionPayload;  ///< gbuffer_position payload（去 64B 容器头）
@@ -72,6 +77,27 @@ export struct ReadbackSession {
 export bool rpcReadbackPending(const ReadbackSession& session) {
 	return session.pending.has_value();
 }
+
+namespace {
+
+/** 用会话存的附件名单挂一次帧内 raw 回读（首帧 / 锚点帧 / 多帧续拍共用一份）。 */
+void requestReadbackCapture(const ReadbackSession& session, Renderer& renderer) {
+	std::vector<std::string_view> views;
+	views.reserve(session.captureNames.size());
+	for (const auto& name : session.captureNames)
+		views.push_back(name);
+	renderer.requestRawFrameCapture(views);
+}
+
+/** 清掉多帧批次状态（成功收口 / 任一失败出口都走它，防止残留状态毒化下一次请求）。 */
+void resetReadbackBatch(ReadbackSession& session) {
+	session.framesTotal = 1u;
+	session.framesRemaining = 0u;
+	session.framesDone = 0u;
+	session.framesOutput = nlohmann::json::array();
+}
+
+}  // namespace
 
 /**
  * 供 /shot、/shotburst 的互斥检查调用：在途则 409 并返回 true。
@@ -162,6 +188,9 @@ export void rpcHandleReadback(ReadbackSession& session, bool shotPending,
 	const uint32_t startFrame = body.contains(rpc_field::readback::start_frame)
 		? static_cast<uint32_t>(body.at(rpc_field::readback::start_frame).get<int64_t>())
 		: 0u;
+	const uint32_t frames = body.contains(rpc_field::readback::frames)
+		? static_cast<uint32_t>(body.at(rpc_field::readback::frames).get<int64_t>())
+		: 1u;
 	uint32_t armed = 0;
 	if (auto err = resolveFrameAnchor(frameNow, startFrame, armed, "readback"); !err.empty()) {
 		rpcReject(responder, 409, std::move(err));
@@ -170,19 +199,15 @@ export void rpcHandleReadback(ReadbackSession& session, bool shotPending,
 	session.anchor = startFrame;
 	session.armedAnchor = armed;
 	session.captureNames = std::move(names);
-	// ⚠ `views` 只借 `session.captureNames` 的字节（requestRawFrameCapture 内部拷成
-	//   std::string），所以名单必须活到登记那一刻；锚点未到时登记发生在后续帧的帧首钩子里
-	//   （rpcSettleReadback），存进会话正是为了那时还能拿到同样的名字（生命周期红线里
-	//   "CreateInfo 的 pNext 必须是类成员"同一类，只是这里跨了几帧）。
-	std::vector<std::string_view> views;
-	views.reserve(session.captureNames.size());
-	for (const auto& name : session.captureNames)
-		views.push_back(name);
+	session.framesTotal = frames;
+	session.framesRemaining = frames;
+	session.framesDone = 0u;
+	session.framesOutput = nlohmann::json::array();
 	// 交**候选**全量（固定三项 + 点名的 debug 附件）。点名的 debug 附件**不放宽**：图里没有
 	// = unresolved ⟹ 404 点名。
 	// armedAnchor > 0 = 锚未到：这里**不登记**，帧首钩子等到锚点帧才登记（与 /shotburst 同拍）。
 	if (armed == 0)
-		renderer.requestRawFrameCapture(views);
+		requestReadbackCapture(session, renderer);
 	session.dir = body.at(rpc_field::readback::dir).get<std::string>();
 	session.prefix = "raw_";
 	if (body.contains(rpc_field::readback::prefix))
@@ -211,11 +236,7 @@ AnchorGate settleReadbackAnchor(ReadbackSession& session, Renderer& renderer,
 		// 于是下个边界的产物帧号恰等于锚点（回包/manifest 的 `frame` = 锚，客户端可自证）。
 		if (productFrame < session.armedAnchor) {
 			if (frameCounter == session.armedAnchor) {
-				std::vector<std::string_view> views;
-				views.reserve(session.captureNames.size());
-				for (const auto& name : session.captureNames)
-					views.push_back(name);
-				renderer.requestRawFrameCapture(views);
+				requestReadbackCapture(session, renderer);
 				session.armedAnchor = 0;
 			}
 			return AnchorGate::hold;
@@ -228,7 +249,7 @@ AnchorGate settleReadbackAnchor(ReadbackSession& session, Renderer& renderer,
 			+ ") — readback 锚点是绝对帧号：不会静默改交下一帧的产物");
 		return AnchorGate::hold;
 	}
-	if (session.anchor != 0 && productFrame != session.anchor) {
+	if (session.anchor != 0 && session.framesDone == 0u && productFrame != session.anchor) {
 		// 二次自证：登记在锚帧、产物却不是锚帧（锚帧 acquire 跳帧后抓到了下一帧）⟹ 宁可
 		// 500，也不交一份"frame 与请求不符"的 manifest 让 rawdiff 拿它当同落帧证据。
 		auto responder = std::move(*session.pending);
@@ -266,18 +287,19 @@ export void rpcSettleReadback(ReadbackSession& session, entt::registry& registry
 		const auto why = renderer.takeFrameCaptureFailure();
 		auto responder = std::move(*session.pending);
 		session.pending.reset();
+		resetReadbackBatch(session);
 		rpcReject(responder, why ? rpcStatusForCaptureFailure(why->kind) : 500,
 		          why ? std::move(why->message) : std::string("frame capture source unavailable"));
 		return;
 	}
 	if (!renderer.hasRawFrameCapture())
 		return;  // acquire 跳帧：请求保持 pending，下个帧边界重试
-	auto responder = std::move(*session.pending);
-	session.pending.reset();
 	const auto& origin = registry.ctx().get<RenderOrigin>();
 	const auto& cam = registry.ctx().get<Camera>();
 	RawCaptureMeta meta;
 	meta.dir = session.dir;
+	if (session.framesTotal > 1u)
+		meta.dir += "/f" + std::to_string(productFrame);  // 多帧逐帧一个子目录（manifest 不互覆盖）
 	meta.prefix = session.prefix;
 	meta.renderOrigin = {origin.position.value.x, origin.position.value.y, origin.position.value.z};
 	meta.cameraPosition = {cam.position.x, cam.position.y, cam.position.z};
@@ -292,6 +314,9 @@ export void rpcSettleReadback(ReadbackSession& session, entt::registry& registry
 	meta.simHash = simStateHash(registry, meta.stepIndex);
 	auto out = writeRawCapture(renderer, meta);
 	if (!out) {
+		auto responder = std::move(*session.pending);
+		session.pending.reset();
+		resetReadbackBatch(session);
 		rpcReject(responder, 500, out.error().message);
 		return;
 	}
@@ -304,9 +329,26 @@ export void rpcSettleReadback(ReadbackSession& session, entt::registry& registry
 	session.renderOrigin = meta.renderOrigin;
 	session.cached = !session.positionPayload.empty() && !session.normalPayload.empty() &&
 		session.width > 0u && session.height > 0u;
-	responder.resolve(200, rpcOk({{"ok", true},
+	if (session.framesTotal > 1u) {
+		session.framesOutput.push_back({{"frame", static_cast<uint32_t>(meta.frame)},
+			{"files", out->files}, {"pngs", out->pngs}, {"manifest", out->manifest}});
+	}
+	++session.framesDone;
+	--session.framesRemaining;
+	if (session.framesRemaining > 0u) {
+		// 本钩子先于 drawFrame ⟹ 立刻登记下一帧回读，产物落在紧邻的下一帧（连续，不跨 HTTP）。
+		requestReadbackCapture(session, renderer);
+		return;
+	}
+	auto responder = std::move(*session.pending);
+	session.pending.reset();
+	auto body = rpcOk({{"ok", true},
 		{"frame", static_cast<uint32_t>(meta.frame)},
-		{"files", out->files}, {"pngs", out->pngs}, {"manifest", out->manifest}}).body.dump());
+		{"files", out->files}, {"pngs", out->pngs}, {"manifest", out->manifest}});
+	if (session.framesTotal > 1u)
+		body.body["frames"] = session.framesOutput;
+	resetReadbackBatch(session);
+	responder.resolve(200, body.body.dump());
 }
 
 }  // namespace Knodax
