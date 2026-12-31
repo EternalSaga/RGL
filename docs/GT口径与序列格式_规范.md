@@ -141,7 +141,8 @@ pitchDegrees,fovDegrees}, exposure, near, far}))`（键排序、分隔符 `,`/`:
 ### 2.5 预设与几何覆盖（`tools/gt_dynamic_seq.py::PRESETS`）
 
 - **既有 5 预设保持不动**：`bistro_static` / `bistro_camera` / `bistro_camera_dolly` /
-  `fox_object` / `fox_skeletal`（后续正式训练也以 bistro 两场景为主；一维覆盖体系不做复杂化）。
+  `fox_object` / `fox_skeletal`（**bistro 只是证明路线可行的样例，不是正式训练目标**；
+  正式训练数据来自 Knodax 产出的目标游戏自己的场景/机位，覆盖体系不做复杂化）。
 - 几何覆盖更好的 bistro 既有场景**直接用 `--scene-profile` 覆写既有预设**，不新增场景档/预设：
   - 外景近景：`--preset bistro_camera --scene-profile bistro_exterior_wetground`
     （画面基线一 `wetground` 机位 + `frame_yaw=0.00349066`）；
