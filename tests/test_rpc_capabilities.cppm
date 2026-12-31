@@ -66,6 +66,7 @@ import render_graph_features;           // RgRefusal（ssr 门开半边落图要
 import render_graph_feature_compiler;   // featurePlanFunction / applyFeaturePlan（P2-c 起 ssr 走 plan）
 import dynamic_render_graph;
 import frame_capture;            // CaptureFailureKind（批 3：类别 → 状态码的入参）
+import runtime_config;           // FsrTuning（阶段 5：/state fsr.tunables 五枚旋钮）
 import debug_rpc_capabilities;
 
 namespace Knodax {
@@ -466,6 +467,9 @@ TEST_CASE("fsr 段：usable = true 全键回显（逐键取不同值，换序必
 		.temporalConfig = true,
 		.jitterWired = true,
 		.jitterPhase = 14,
+		.tunables = FsrTuning{.velocityFactor = 0.25f, .reactivenessScale = 2.0f,
+			.shadingChangeScale = 3.0f, .accumulationAddedPerFrame = 0.5f,
+			.minDisocclusionAccumulation = -0.75f},
 	});
 	CHECK(fsr["gateOpen"] == true);
 	CHECK(fsr["usable"] == true);
@@ -477,7 +481,15 @@ TEST_CASE("fsr 段：usable = true 全键回显（逐键取不同值，换序必
 	CHECK(fsr["temporalConfig"] == true);
 	CHECK(fsr["jitterWired"] == true);
 	CHECK(fsr["jitterPhase"] == 14);           // 变异「恒 0」红在这里
-	CHECK(fsr.size() == 10);                   // 键数钉死：多键 = 悄悄扩契约
+	// 阶段 5：五枚旋钮逐键回显（探针值互不相同且与默认不同 ⟹ 接错字段/恒默认当场红）
+	CHECK(fsr["tunables"].is_object());
+	CHECK(fsr["tunables"].size() == 5);
+	CHECK(fsr["tunables"]["velocityFactor"] == doctest::Approx(0.25));
+	CHECK(fsr["tunables"]["reactivenessScale"] == doctest::Approx(2.0));
+	CHECK(fsr["tunables"]["shadingChangeScale"] == doctest::Approx(3.0));
+	CHECK(fsr["tunables"]["accumulationAddedPerFrame"] == doctest::Approx(0.5));
+	CHECK(fsr["tunables"]["minDisocclusionAccumulation"] == doctest::Approx(-0.75));
+	CHECK(fsr.size() == 11);                   // 键数钉死：多键 = 悄悄扩契约
 }
 
 TEST_CASE("fsr 段：usable = false 时尺寸四键缺席而不是报 0（反向半边）") {
@@ -500,7 +512,8 @@ TEST_CASE("fsr 段：usable = false 时尺寸四键缺席而不是报 0（反向
 	CHECK(fsr.contains("temporalConfig"));
 	CHECK(fsr.contains("jitterWired"));
 	CHECK(fsr.contains("jitterPhase"));
-	CHECK(fsr.size() == 6);
+	CHECK(fsr.contains("tunables"));  // 阶段 5：门关/未构造也恒在（配置/活值事实）
+	CHECK(fsr.size() == 7);
 	// 默认入参（全 false）的 false 半边：变异「某布尔恒 true」红在这里
 	const auto off = rpcFsrJson(RgFsrFacts {});
 	CHECK(off["gateOpen"] == false);
@@ -509,7 +522,13 @@ TEST_CASE("fsr 段：usable = false 时尺寸四键缺席而不是报 0（反向
 	CHECK(off["temporalConfig"] == false);
 	CHECK(off["jitterWired"] == false);
 	CHECK(off["jitterPhase"] == 0);
-	CHECK(off.size() == 6);
+	// 阶段 5：缺键 = FsrTuning{} 默认（vendor 基线）逐键回显
+	CHECK(off["tunables"]["velocityFactor"] == doctest::Approx(1.0));
+	CHECK(off["tunables"]["reactivenessScale"] == doctest::Approx(1.0));
+	CHECK(off["tunables"]["shadingChangeScale"] == doctest::Approx(1.0));
+	CHECK(off["tunables"]["accumulationAddedPerFrame"] == doctest::Approx(1.0 / 3.0));
+	CHECK(off["tunables"]["minDisocclusionAccumulation"] == doctest::Approx(-1.0 / 3.0));
+	CHECK(off.size() == 7);
 }
 
 TEST_CASE("捕获失败类别 → 状态码：两半边各钉一格，404 与 400 不许塌成一个") {

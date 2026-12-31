@@ -91,6 +91,9 @@ void readFloatKey(const LuaTable& root, const char* key, float& dst) {
  * 缺块 / 缺键 = 保持结构体默认（true/true = FSR 设计点，理由 → RuntimeConfig 字段注释）。
  * 键的归属就是本函数——**没有**扁平键的兼容双读：两个真相源是本项目反复登记的反模式。
  * 键轨迹在块入口**无条件**记全两枚调参键（覆盖率护栏输入，同 shadow applyTuningBlock 口径）。
+ * ⚠ 阶段 5 新增的五枚运行期旋钮（`velocity_factor` 等）在同一 `fsr` 块里，但走**严格**
+ *   契约（类型错/非有限/越域/未知键 = 启动 fail-fast）⟹ 解析在
+ *   `runtime_config_failfast.cppm::readFsrTuningBlock`；本函数只读宽容的两枚布尔。
  */
 static void readFsrBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTrace& trace) {
 	trace.read.emplace_back("fsr.temporal");

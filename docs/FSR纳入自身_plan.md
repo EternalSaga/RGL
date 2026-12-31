@@ -2,8 +2,9 @@
 
 > **状态：阶段 3 验收通过（2026-12-31 用户肉眼签收：自家 FSR 画面与印象中的 FSR 一致；时域 B
 > 档差异随验收签收）。阶段 4 无限期延期（用户 2026-12-31：自家 TAA 与 FSR 对比无区别——一样糊、
-> 一样远处微小闪烁；自家 TAA 是很好的尺子，保留兜底不删）。阶段 5 待做。A–M 已入库 + 小步 L
-> fp16 部署排列对拍已测；vendor 树保留不删；fp16 生产接线/反向入图等明确后续项见 §4.3/§7。**
+> 一样远处微小闪烁；自家 TAA 是很好的尺子，保留兜底不删）。阶段 5 进行中：5 旋钮 + 热重载 +
+> `/state.fsr.tunables` 已完成（第一步）；下一步 = 编译期常量搬 CB 尾部的候选裁决。A–M 已入库 +
+> 小步 L fp16 部署排列对拍已测；vendor 树保留不删；fp16 生产接线/反向入图等明确后续项见 §4.3/§7。**
 > 目标一句话：把现役 vendor FSR3.1.4 收成图内可替换的**上采样节点**（自家实现与黑盒实现共用契约），
 > 逐 pass 移植为自家 Slang，作为重启 **债-103**（FSR 内部启发式调参）的前置；并把时域解析（TAA）
 > 从"上采样实现内部细节"拆成独立可替换角色，用更好的时域实现替换效果一般的自研 TAA。
@@ -647,6 +648,40 @@
 
 - `/state` 能读出 5 个旋钮的申报值 = 生效值；缺键/默认与移植前逐位一致；`just gates` 全绿；
   债-103 行里补"前置①已就绪"指针。
+
+**实施记录（2026-12-31）**
+
+- **第一步：5 旋钮接入 `fsr` 块 + `/state`（已完成）**：阶段 4 延期 ⟹ 不另造新块，沿用现有
+  `runtime.lua` `fsr = { temporal, jitter, ... }`，5 个 snake_case 键与默认/vendor 合法域：
+
+  | 键（`fsr.*`） | `/state.fsr.tunables` 字段 | 默认 | 解析期合法域（越域拒，不钳） |
+  |---|---|---|---|
+  | `velocity_factor` | `velocityFactor` | `1.0` | `[0, 1]` |
+  | `reactiveness_scale` | `reactivenessScale` | `1.0` | `>= 0` |
+  | `shading_change_scale` | `shadingChangeScale` | `1.0` | `>= 0` |
+  | `accumulation_added_per_frame` | `accumulationAddedPerFrame` | `1/3` | `[0, 1]` |
+  | `min_disocclusion_accumulation` | `minDisocclusionAccumulation` | `-1/3` | `[-1, 1]` |
+
+  单源：`RuntimeConfig::FsrTuning`（默认值唯一真相源）→ `UpscaleTunables` 引用其默认值；
+  `FsrTunablesLive`（`registry.ctx()` 唯一 shared_ptr）每帧/热重载同步到 `UpscaleOwnRuntime`，
+  再经 `upscaleBuildFrame` → `UpscaleConstants` → 8 pass push。解析在 `runtime_config_failfast`
+  严格 fail-fast（非表/未知键/坏类型/NaN/Inf/溢出/越域点名键），5 键登记 `runtime_config_keys`。
+  **热重载支持**（与 `rtgi.denoise` 六枚同走 `ConfigReloadHook` 帧边界，非法档保留旧值）。
+  `/state.fsr.tunables`（`stateFsrTunables`）恒在（含 `usable=false`），读同一 shared_ptr；
+  `rpc_schema.lua` + `generated/rpc_schema.{json,md}` 已单源更新（未改 docs/）。
+- 读数：默认 5 键与移植前逐位一致（`fsr-own-oracle-gpu` 15 组 + 严格逐字节 + 反向锚 17/17、
+  `fsr-own-oracle`/`fsr-oracle`/`upscale-grad-check`/`fsr-smoke`/`fsr-smoke-vendor`/默认
+  headless 全 rc=0）；`/state` 缺键默认 `1/1/1/0.33333334/-0.33333334` 与显式 5 键回显正确；
+  显式旋钮改值使 headless 输出 SHA 变化（生效）；运行中热改配置 `/state` 与日志回显同步变化。
+- **残留/待裁决**：① 工厂/QA `runtime.lua` 尚未写入这 5 个默认键（`tools/smoke.py --set fsr.<key>`
+  要求键在基准文件里出现；用户本地 `configs/runtime.lua`、`qa/configs/bistro_inner/runtime.lua`
+  当前有肉体验收用的未提交改动，本次未碰），是否落默认键待用户处置；② 编译期常量搬 CB 尾部
+  为下一步，候选清单（`kDisocclusionDepthSeparationKsep`、`kThinFeature*`、
+  `kAccumulationQuantizeScale`、`kMotionDivergenceVelocitySaturation`、`kLumaInstability*`、
+  `kRgbToLumaWeights`、`kReconstructedDepth*`、内联数值等）已列在回报，待裁决范围；
+  ③ 用户本地验证配置把 `aa` 改成 `fsr`/`taa`/`render_scale=0.75`，使当前工作区直接跑
+  `just gates` 命中既有配置一致性/守卫用例（test 8 例/rtgi-gate-on/velocity-check）；本次代码
+  已在 HEAD 基线配置下验证，用户验收完恢复配置后 gates 应回绿。
 
 ---
 

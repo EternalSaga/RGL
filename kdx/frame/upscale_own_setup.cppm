@@ -14,8 +14,9 @@ import vk_resources;
 import render_target_cache;   // RtAttachment / RenderTargetCache::ensure
 import render_graph;         // upscaleOwnAttachmentDescs / 图侧格式与 extent 解析
 import graph_rt_spec;        // rtSpecFor（图附件 → RT 缓存规格唯一转换点）
-import upscale_types;        // UpscaleBinding / UpscalePass
+import upscale_types;        // UpscaleBinding / UpscalePass / upscaleTunablesFromFsrTuning
 import upscale_params;       // upscaleCreateContext
+import runtime_config;       // FsrTunablesLive / FsrTuning（阶段 5 活值载体）
 import vulkan_utils;         // submitCmdBufferAndWait（1×1 缺省资源一次性清值）
 
 // upscale_own:setup —— 自家上采样运行时的**构造/装配面**（kdxframe）。
@@ -218,10 +219,12 @@ void clearDefaultResources(UpscaleOwnRuntime& rt) {
 /** 构造：ensure 23 附件 + 建 16 个 shader object + 初始化 1×1 缺省资源（契约见 :core）。 */
 UpscaleOwnRuntime::UpscaleOwnRuntime(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, vk::Extent2D renderExtent, vk::Extent2D upscaleExtent,
-	std::string colorName, std::string velocityName, bool colorBaseSpace, bool temporal)
+	std::string colorName, std::string velocityName, bool colorBaseSpace, bool temporal,
+	std::shared_ptr<FsrTunablesLive> fsrLive)
 	: device(&device), resources(&resources), rtCache(&rtCache), temporal(temporal),
 	  colorBaseSpace(colorBaseSpace), renderExtent(renderExtent), upscaleExtent(upscaleExtent),
-	  tunables(UpscaleTunables{}) {
+	  tunables(upscaleTunablesFromFsrTuning(fsrLive ? fsrLive->value : FsrTuning{})),
+	  fsrTunablesLive(std::move(fsrLive)) {
 	bindingToIndex.fill(-1);
 	ensureAttachments(*this);
 	resolveExternalSlots(*this, colorName, velocityName);

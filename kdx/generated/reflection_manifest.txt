@@ -1109,9 +1109,9 @@ fe2a991d2461c24b5d32f610cdf3d4eedaedaf88  kdx/shaders/water_params.slang
 0e2ea2cf7e6493618413fd59cf178610a7b5f220  tools/templates/features_cppm.inja
 10b5c8bf1a8a948818c9c4e9d5cb8b5af573764f  kdx/param_semantics.json
 9bc4f4dacbe3b33d16c760925b87abcff3187450  tools/templates/param_semantics_cppm.inja
-f4e727bf744aa0bc158bec8789017ce182479abd  kdx/rpc_schema.lua
+612e1d3dbb26b6f3643c8f97d124d5237e715850  kdx/rpc_schema.lua
 a33b1c04abd8587166ba669db0caacd45665e336  tools/templates/rpc_schema_cppm.inja
-f4e727bf744aa0bc158bec8789017ce182479abd  kdx/rpc_schema.lua
+612e1d3dbb26b6f3643c8f97d124d5237e715850  kdx/rpc_schema.lua
 a33b1c04abd8587166ba669db0caacd45665e336  tools/templates/rpc_schema_cppm.inja
-f4e727bf744aa0bc158bec8789017ce182479abd  kdx/rpc_schema.lua
+612e1d3dbb26b6f3643c8f97d124d5237e715850  kdx/rpc_schema.lua
 496e5dafd06d5269c53cd49dedb92d0b52450b52  tools/templates/rpc_schema_md.inja

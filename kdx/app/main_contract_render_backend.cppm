@@ -279,7 +279,11 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
 								 // `enabled` 只是配置意图；图里到底有没有那四条 pass 由
 								 // graphResult.bloomDecorated 带出（取实际图形态的纪律）。
 								 // 节点体构造持有这份值，不设全局单例。
-								 BloomTuning bloomTuning = {});
+								 BloomTuning bloomTuning = {},
+								 // 阶段 5：fsr 块五枚运行期旋钮（RuntimeConfig::fsrTuning 原样透传）。
+								 // 本函数把它装进 FsrTunablesLive 活值载体（emplace 进 registry.ctx），
+								 // 同一 shared_ptr 交给自家上采样 runtime 与 /state（申报值=生效值）。
+								 FsrTuning fsrTuning = {});
 
 
 /**
@@ -293,9 +297,10 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
  *   · camera.lua → Camera 调参字段（fov/near/far/fpsSpeed/各灵敏度/键位）；
  *     **姿态与模式不套**（运行中相机已漂移，position/target 覆盖 = 瞬移；mode 切换
  *     涉及 basis 状态语义，重启生效）
- *   · runtime.lua → **只有 `rtgi.denoise` 那九枚**（2026-11-17 加，扫参不重启）。写的是
- *     `registry.ctx()` 里那个 `shared_ptr<RtgiDenoiseLive>` 的 `value`，消费者每帧现取。
- *     🔴 **只此九枚**：runtime.lua 的其余全部键（各道图门、`denoise_shape`、轮数、
+ *   · runtime.lua → **只有两族调参**：`rtgi.denoise` 六枚（2026-11-17 加）与 `fsr` 五枚
+ *     运行期旋钮（阶段 5，2026-12-31 加）。分别写进 `registry.ctx()` 里那个
+ *     `shared_ptr<RtgiDenoiseLive>` / `shared_ptr<FsrTunablesLive>` 的 `value`，消费者每帧现取。
+ *     🔴 **只此两族**：runtime.lua 的其余全部键（各道图门、`denoise_shape`、轮数、
  *     `aa`…）改的都是**图形态**，热套 = 描述符与 barrier 按两张不同的图走，只有重启才成立；
  *     日志的措辞因此必须点名"其余键不热载"，否则"runtime.lua 已热载"会被读成整份都生效了。
  *     值域判点仍在解析期（本回调先 `loadRuntimeConfig` 再搬）⟹ 非法档 = 解析失败 = warn +
@@ -492,6 +497,7 @@ export std::optional<uint32_t> ensureUpscaleOutSlot(RenderTargetCache& rtCache,
  */
 export void registerFsrBody(ComputeRegistry& registry, DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, const CompiledRenderGraph& graph, vk::Extent2D renderExtent,
-	vk::Extent2D upscaleExtent, bool temporal);
+	vk::Extent2D upscaleExtent, bool temporal,
+	std::shared_ptr<FsrTunablesLive> fsrTunablesLive);
 
 }  // namespace Knodax

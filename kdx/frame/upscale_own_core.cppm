@@ -12,6 +12,7 @@ import frame_draw_list;       // FrameDrawList（setFrameContext 形参；不 im
 import vk_device;             // DeviceContext
 import vk_resources;          // Resources
 import render_target_cache;   // RenderTargetCache
+import runtime_config;        // FsrTunablesLive（阶段 5：fsr 块五枚运行期旋钮活值载体）
 
 // upscale_own 的内部共享面（接口分区；主接口不 re-export ⟹ 公开面零增长，形态照
 // `rtgi_realtime:detail`）。
@@ -69,6 +70,9 @@ struct UpscaleOwnRuntime {
 	std::array<std::array<std::optional<vk::raii::ShaderEXT>, 2>, kUpscalePassCount> shaders{};
 
 	UpscaleTunables tunables{};  ///< 可训练参数组（默认 = vendor 基线；每帧随常量块 snapshot）
+	/// 阶段 5：fsr 块五枚运行期旋钮活值载体（与 registry.ctx 同一 shared_ptr）。每帧 build
+	/// 前同步进 `tunables`/`ctx.tunables` ⟹ 热重载改它下一帧即生效；与 `/state` 同一份。
+	std::shared_ptr<FsrTunablesLive> fsrTunablesLive;
 	UpscaleContext ctx{};        ///< 常量/相位状态机（upscale_params）
 	UpscaleFrame frame{};        ///< 当前帧常量/相位/组数快照
 	bool frameValid = false;     ///< frame 是否已有本帧快照
@@ -102,10 +106,13 @@ struct UpscaleOwnRuntime {
 	 * @param velocityName  图里速度场附件名
 	 * @param colorBaseSpace 色输入是否已在基空间（内容位移申报 0）
 	 * @param temporal      时域累积开关（false = 每帧 reset 的纯空间）
+	 * @param fsrTunablesLive 阶段 5：fsr 块五枚运行期旋钮活值载体（构造初值 + 每帧同步源；
+	 *                        nullptr = 回落 `FsrTuning{}` 默认）
 	 */
 	UpscaleOwnRuntime(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		vk::Extent2D renderExtent, vk::Extent2D upscaleExtent, std::string colorName,
-		std::string velocityName, bool colorBaseSpace, bool temporal);
+		std::string velocityName, bool colorBaseSpace, bool temporal,
+		std::shared_ptr<FsrTunablesLive> fsrTunablesLive = nullptr);
 
 	/**
 	 * 注入本帧标量（8 条 pass 各自调一次；同帧值相同，拷贝幂等）。

@@ -30,6 +30,7 @@ import compute_registry;
 import fsr_body;
 import upscale_own;       // 阶段 3 自家 8 pass 节点体登记（默认 `aa.fsr` 实现）
 import pass_vocabulary;
+import runtime_config;    // FsrTunablesLive（阶段 5：fsr 块五枚运行期旋钮活值载体）
 
 namespace Knodax {
 
@@ -70,13 +71,15 @@ std::optional<uint32_t> ensureUpscaleOutSlot(RenderTargetCache& rtCache,
  * @param renderExtent   首建渲染分辨率
  * @param upscaleExtent  首建上屏分辨率
  * @param temporal       时域累积开关（resolveFsrTemporal 裁决后）
+ * @param fsrTunablesLive 阶段 5：fsr 块五枚运行期旋钮活值载体（自家 8 pass 消费；vendor 分支不使用）
  */
 void registerFsrBody(ComputeRegistry& registry, DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, const CompiledRenderGraph& graph, vk::Extent2D renderExtent,
-	vk::Extent2D upscaleExtent, bool temporal) {
+	vk::Extent2D upscaleExtent, bool temporal,
+	std::shared_ptr<FsrTunablesLive> fsrTunablesLive) {
 	if (graphHasPassState(graph.passes, RgPassKind::compute, kUpscalePrepareInputsState)) {
 		registerUpscaleOwnBodies(registry, device, resources, rtCache, graph, renderExtent,
-			upscaleExtent, temporal);
+			upscaleExtent, temporal, std::move(fsrTunablesLive));
 		return;
 	}
 	if (!graphHasPassState(graph.passes, RgPassKind::compute, kUpscaleState))

@@ -5372,25 +5372,30 @@ TEST_CASE("降噪尾九枚热载接线源树契约：一份活值 / 节点体只
 			f.first << " 里还有读**拷值副本**的写法（`denoise.X` 而非 `denoise->value.X`）");
 	}
 
-	// ④ **回调只搬这一族**：把 `applyRtgiDenoiseHotReload` 的函数体单独截出来数 `cfg->` ——
-	//    必须恰 **1** 次（那次唯一成员读）。多一次 = 又搬了别的 runtime 键（那种键改的是图形态，
-	//    热套不成立：描述符指一张图而 barrier 按另一张转）；0 次 = 根本没接。
+	// ④ **回调只搬调参族**：把 `applyRuntimeTuningHotReload` 的函数体单独截出来数 `cfg->` ——
+	//    必须恰 **2** 次（`cfg->rtgiDenoise` 六枚 + 阶段 5 新增 `cfg->fsrTuning` 五枚；两者都是
+	//    每帧算式吃的数、不改图形态）。多一次 = 又搬了别的 runtime 键（图门，热套不成立：描述符
+	//    指一张图而 barrier 按另一张转）；少一次 = 漏接。
 	//    ⚠ 数的是函数体而不是整份文件：scene/camera 两条回调本来就各有若干 `cfg->`，整份文件
 	//      那个数没有含义（"数错分母"正是本仓抓过的假绿形态）。
-	const auto fnBegin = wiring.find("void applyRtgiDenoiseHotReload");
+	const auto fnBegin = wiring.find("void applyRuntimeTuningHotReload");
 	const auto fnEnd = wiring.find("void wireHotReload");
 	CHECK(fnBegin != std::string::npos);
 	CHECK(fnEnd != std::string::npos);
 	const std::string applyBody = fnBegin < fnEnd
 		? wiring.substr(fnBegin, fnEnd - fnBegin) : std::string{};
-	CHECK_MESSAGE(!applyBody.empty(), "截不到 applyRtgiDenoiseHotReload 的函数体（判据会恒真）");
-	CHECK_MESSAGE(countAll(applyBody, "cfg->") == 1,
+	CHECK_MESSAGE(!applyBody.empty(), "截不到 applyRuntimeTuningHotReload 的函数体（判据会恒真）");
+	CHECK_MESSAGE(countAll(applyBody, "cfg->") == 2,
 		"热载回调里有 " << countAll(applyBody, "cfg->")
-		<< " 处成员读（须恰 1 = `cfg->rtgiDenoise`；多一处就是热套了图形态的键）");
+		<< " 处成员读（须恰 2 = `cfg->rtgiDenoise` + `cfg->fsrTuning`；多一处就是热套了图形态的键）");
 	CHECK_MESSAGE(countAll(wiring, "cfg->rtgiDenoise") == 1,
-		"那次唯一成员读不是 `cfg->rtgiDenoise`：" << countAll(wiring, "cfg->rtgiDenoise"));
-	CHECK_MESSAGE(countAll(wiring, "->value = cfg->rtgiDenoise") == 1,
-		"活值赋值那一行不在场或不止一处（生效值必须是回调搬进去的那份）");
+		"`cfg->rtgiDenoise` 读取不是恰一处：" << countAll(wiring, "cfg->rtgiDenoise"));
+	CHECK_MESSAGE(countAll(wiring, "cfg->fsrTuning") == 1,
+		"`cfg->fsrTuning` 读取不是恰一处：" << countAll(wiring, "cfg->fsrTuning"));
+	CHECK_MESSAGE(countAll(wiring, "->value = rtgiDenoise") == 1,
+		"rtgi 活值赋值那一行不在场或不止一处（生效值必须是回调搬进去的那份）");
+	CHECK_MESSAGE(countAll(wiring, "->value = fsrTuning") == 1,
+		"fsr 活值赋值那一行不在场或不止一处（生效值必须是回调搬进去的那份）");
 	CHECK_MESSAGE(countAll(wiring, "loadRuntimeConfig") == 1,
 		"runtime.lua 的解析入口不是恰一处（多处 = 同一个文件两个解析点）");
 	// 门 = `diagnostics.config_reload`（出厂 false ⟹ 零行为变化，是三枚门关锚不动的根据）。

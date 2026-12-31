@@ -30,6 +30,7 @@ module;
 export module test_upscale_params;
 
 import kdxstd;
+import runtime_config;  // 阶段 5：FsrTuning（五枚运行期旋钮的默认值单一来源）
 import upscale_types;
 import upscale_params;
 import upscale_tables;
@@ -229,6 +230,58 @@ TEST_CASE("tunables 单一来源：改参数组即改常量块/RCAS/动作口径
 	// enableSharpening=false 时 RCAS 不派发（组数 0）
 	CHECK(f.dispatch[7].x == 0u);
 	CHECK(f.dispatch[7].y == 0u);
+}
+
+TEST_CASE("阶段 5 fsr 旋钮：RuntimeConfig 默认 == UpscaleTunables 默认（单一来源）+ 转换落常量块") {
+	// 变异红线：① FsrTuning 任一默认值改数 → 与 UpscaleTunables{} 的等值断言红（同一来源）；
+	// ② upscaleTunablesFromFsrTuning 漏接某枚 → 显式五枚的常量块断言红；
+	// ③ applyFsrTuningToUpscaleTunables 覆盖 sharpness/enableSharpening → 保留断言红。
+	const RuntimeConfig def{};
+	const FsrTuning dt = def.fsrTuning;
+	CHECK(bits(dt.velocityFactor) == 0x3f800000u);
+	CHECK(bits(dt.reactivenessScale) == 0x3f800000u);
+	CHECK(bits(dt.shadingChangeScale) == 0x3f800000u);
+	CHECK(bits(dt.accumulationAddedPerFrame) == 0x3eaaaaabu);
+	CHECK(bits(dt.minDisocclusionAccumulation) == 0xbeaaaaabu);
+	const UpscaleTunables defaults{};
+	const UpscaleTunables fromDef = upscaleTunablesFromFsrTuning(dt);
+	CHECK(bits(fromDef.velocityFactor) == bits(defaults.velocityFactor));
+	CHECK(bits(fromDef.reactivenessScale) == bits(defaults.reactivenessScale));
+	CHECK(bits(fromDef.shadingChangeScale) == bits(defaults.shadingChangeScale));
+	CHECK(bits(fromDef.accumulationAddedPerFrame) == bits(defaults.accumulationAddedPerFrame));
+	CHECK(bits(fromDef.minDisocclusionAccumulation)
+		== bits(defaults.minDisocclusionAccumulation));
+	CHECK(fromDef.sharpness == defaults.sharpness);
+	CHECK(fromDef.enableSharpening == defaults.enableSharpening);
+	// 显式五枚 → 常量块（每帧 build 的常量快照）
+	const FsrTuning t{.velocityFactor = 0.25f, .reactivenessScale = 2.0f,
+		.shadingChangeScale = 3.0f, .accumulationAddedPerFrame = 0.5f,
+		.minDisocclusionAccumulation = -0.75f};
+	UpscaleTunables ut = upscaleTunablesFromFsrTuning(t);
+	ut.sharpness = 0.4f;
+	ut.enableSharpening = false;
+	UpscaleContext ctx
+		= upscaleCreateContext(UpscaleExtent{320u, 180u}, UpscaleExtent{640u, 360u}, ut);
+	const UpscaleFrame f = upscaleBuildFrame(ctx, spatialStaticDispatch(), kProbeContextFlags);
+	CHECK(bits(f.constants.velocityFactor) == bits(0.25f));
+	CHECK(bits(f.constants.reactivenessScale) == bits(2.0f));
+	CHECK(bits(f.constants.shadingChangeScale) == bits(3.0f));
+	CHECK(bits(f.constants.accumulationAddedPerFrame) == bits(0.5f));
+	CHECK(bits(f.constants.minDisocclusionAccumulation) == bits(-0.75f));
+	CHECK(bits(f.tunables.velocityFactor) == bits(0.25f));
+	CHECK(f.tunables.sharpness == 0.4f);
+	// 热重载同步函数只动五枚、保留其余字段
+	UpscaleTunables onlyFive{};
+	onlyFive.sharpness = 0.7f;
+	onlyFive.enableSharpening = false;
+	applyFsrTuningToUpscaleTunables(onlyFive, t);
+	CHECK(bits(onlyFive.velocityFactor) == bits(0.25f));
+	CHECK(bits(onlyFive.reactivenessScale) == bits(2.0f));
+	CHECK(bits(onlyFive.shadingChangeScale) == bits(3.0f));
+	CHECK(bits(onlyFive.accumulationAddedPerFrame) == bits(0.5f));
+	CHECK(bits(onlyFive.minDisocclusionAccumulation) == bits(-0.75f));
+	CHECK(onlyFive.sharpness == 0.7f);
+	CHECK(onlyFive.enableSharpening == false);
 }
 
 TEST_CASE("SPD/RCAS/LUT 公式边界与属性") {

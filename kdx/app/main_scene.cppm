@@ -736,7 +736,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 							  const PostBakeTlasSlots& postBakeSlots,
 							  RtgiDenoiseTuning rtgiDenoise, bool rtgiDenoiseSplitTail,
 							  MeshletCullService* meshletCullService,
-							  BloomTuning bloomTuning) {
+							  BloomTuning bloomTuning, FsrTuning fsrTuning) {
 	const bool deferredMode = graphResult.deferredMode;
 	const bool taaDecorated = graphResult.taaDecorated;
 	const bool velocityDecorated = graphResult.velocityDecorated;
@@ -809,6 +809,8 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// 申报侧两枚 + 抖动同一处接线（wireFsrAssembly）。
 	const bool fsrUsable = wireFsrAssembly(device, swapchain, registry, graphResult.graph,
 		fsrEnabled, fsrTemporal, fsrJitter, velocityDecorated);
+	// 阶段 5：fsr 块五枚运行期旋钮的活值载体（唯一实例进 ctx；同一 shared_ptr 给 runtime 与 /state）
+	const auto fsrTunablesLive = wireFsrTunables(registry, fsrTuning);
 	HdrChainSlots hdrSlots = assembleHdrAoChain(swapchain, resources, samplers, rtCache,
 		pipelines, taaDecorated, velocityDecorated, fsrUsable, aoApplyDecorated, ssrDecorated,
 		graphResult.waterDecorated, graphResult.bloomDecorated, graphResult.vfxDecorated,
@@ -905,7 +907,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	const bool temporal = resolveFsrTemporal(fsrUsable, fsrTemporal, taaDecorated);
 	// 上采样节点体登记（判据 = 图里有自家 8 pass 或对照 vendor `upscale`；门关不构造）。
 	registerFsrBody(*computeRegistryRaw, device, resources, rtCache, graphResult.graph,
-		swapchain.getRenderExtent(), swapchain.getExtent(), temporal);
+		swapchain.getRenderExtent(), swapchain.getExtent(), temporal, fsrTunablesLive);
 	return RenderBackEnd{std::move(cullAssembly.cull), std::move(dgc), std::move(dgcStatic),
 		std::move(sync), std::move(vfx.runtime), std::move(vfx.pool),
 		std::move(computeRegistry),

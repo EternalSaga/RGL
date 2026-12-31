@@ -18,7 +18,7 @@ import debug_rpc_claim;   // 认领阶段（方法词表 + 查表 + 形状闸）
 import camera_rpc;  // 相机姿态编码（rpcCameraPoseJson）+ 中性 CameraRpcService 服务契约（/camera 语义归 shader_playground）
 import debug_rpc_payload;  // B2-5：应答形状闸 + 参数页↔JSON 编解码（拆出去顶的是文件行数红线）
 import debug_rpc_capabilities;  // 能力观测批 1：capabilities 段拼装 + 批 3 失败类别→状态码（纯函数，判据在 tests/）
-                           //   + 批 2：fsr 段拼装（申报侧 × 生效侧八枚事实，同一纯函数模块）
+                           //   + 批 2：fsr 段拼装（申报侧 × 生效侧事实 + 阶段 5 五枚旋钮，同一纯函数模块）
 import debug_rpc_decorate;     // 能力观测批 4：/decorate 探针（词表 + 分类 + 会话 + 结算全在这一家）
 import debug_rpc_graph;         // /graph 只读面的 JSON 投影 + 写操作结果正文（纯逻辑，零设备）
 import debug_rpc_graph_rest;    // S5b-4：REST 写请求收单 + 在途表 + 状态码结算（纯逻辑，零设备）
@@ -132,6 +132,18 @@ RpcOutcome rpcHandleCameraRoute(RpcWiring& w, const nlohmann::json& body) {
 	return service->apply(w.frame, body);
 }
 
+/**
+ * 阶段 5：`/state fsr.tunables` 的生效值来源 = registry ctx 的 `FsrTunablesLive` 活值载体
+ * （装配层唯一实例；`UpscaleOwnRuntime` 每帧现取同一份）。ctx 缺失 = 装配漂移，回落
+ * `FsrTuning{}` 默认（不崩、不读第二份配置副本）。
+ * @param registry 场景 registry（活值载体 ctx 落点）
+ * @return 当前生效五枚旋钮
+ */
+FsrTuning fsrTunablesLiveValue(entt::registry& registry) {
+	const auto* live = registry.ctx().find<std::shared_ptr<FsrTunablesLive>>();
+	return (live && *live) ? (*live)->value : FsrTuning{};
+}
+
 /** GET /state：相机姿态 + 全部参数页（label 发现面，/param 按 label 寻址）。 */
 RpcOutcome rpcHandleState(RpcWiring& w) {
 	auto pages = buildDebugParamPages(w.registry, w.assets);
@@ -212,6 +224,8 @@ RpcOutcome rpcHandleState(RpcWiring& w) {
 			.temporalConfig = w.registry.ctx().get<SceneEnv>().fsrTemporalConfig,
 			.jitterWired = w.registry.ctx().get<SceneEnv>().fsrJitter,
 			.jitterPhase = w.registry.ctx().get<SceneEnv>().fsrJitterPeriod,
+			// 阶段 5：五枚运行期旋钮生效值 = ctx 活值载体（与 UpscaleOwnRuntime 每帧消费同一份）
+			.tunables = fsrTunablesLiveValue(w.registry),
 		})}});
 }
 

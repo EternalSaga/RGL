@@ -8,6 +8,7 @@ import kdxvk;                 // vk::Extent2D（渲染网格入参；纯值，�
 import frame_capture;       // CaptureFailureKind（rpcStatusForCaptureFailure 的入参）
 import render_graph;         // CompiledRenderGraph / RgGraphDesc / kindName / resolvedRtExtent
 import dynamic_render_graph; // DynamicRenderGraph（脏位读数 + desc 声明侧）
+import runtime_config;       // FsrTuning（/state fsr.tunables：生效值五枚，默认值单一真相源）
 
 namespace Knodax {
 
@@ -20,8 +21,8 @@ namespace Knodax {
  * 文案（批 2 之前外部只能抓这个）。本函数把前者变成一个 JSON 段；批 2 已把消费者
  * （smoke.py 的 RT / render-scale 判据 + cpu_baseline.py）迁到读这里——日志行保留给人读，
  * 不再是判据契约。FSR 节点阶段 1 起在图里（`upscale` / `upscale_out` 进能力段），但 context
- * 构造、时域裁决、抖动接线仍是节点体/装配事实 ⟹ 申报侧×生效侧八枚事实吃**兄弟段** `fsr`
- * （本文件的 rpcFsrJson）。
+ * 构造、时域裁决、抖动接线仍是节点体/装配事实 ⟹ 申报侧×生效侧事实 + 阶段 5 五枚运行期
+ * 旋钮吃**兄弟段** `fsr`（本文件的 rpcFsrJson）。
  *
  * ## 🔴 内容一律从编译产物现算，本函数没有第二个内容来源
  *
@@ -125,7 +126,7 @@ export nlohmann::json rpcCapabilitiesJson(const DynamicRenderGraph& graph,
 }
 
 /**
- * `/state` 的 `fsr` 段入参：FSR 的**申报侧 + 生效侧**八枚事实（能力观测批 2）。
+ * `/state` 的 `fsr` 段入参：FSR 的**申报侧 + 生效侧**事实 + 阶段 5 五枚运行期旋钮（能力观测批 2）。
  *
  * 为什么这一段是 `capabilities` 的**兄弟段**而不是塞进能力段：能力段的内容一律从
  * 编译产物现算（§3.1），而 FSR 的 context 构造、时域裁决、抖动接线不在编译图声明里
@@ -148,6 +149,9 @@ export struct RgFsrFacts {
 	bool temporalConfig = false;   ///< `fsr.temporal` 键原值（申报侧）
 	bool jitterWired = false;      ///< Halton 抖动接进了投影（= usable && 配置 fsr.jitter）
 	uint32_t jitterPhase = 0;      ///< 抖动序列周期（0 = 未接）
+	/// 阶段 5：五枚运行期旋钮的**生效值**（来源 = registry ctx 的 FsrTunablesLive，与
+	/// UpscaleOwnRuntime 每帧消费同一份 shared_ptr；缺键 = FsrTuning{} 默认）。
+	FsrTuning tunables{};
 };
 
 /**
@@ -182,12 +186,19 @@ export uint16_t rpcStatusForCaptureFailure(CaptureFailureKind kind) {
  *
  * 尺寸四键**只在 usable = true 时出现**（未构造就没有「实收尺寸」这个事实可报——
  * 报 0 会把「没构造」与「构造在 0×0 上」塌成同一个值，正是批 2 要消灭的那类塌陷）。
- * 其余六键恒在：消费者侧**缺键必须是错**（计划 §5 硬规则 1），所以这里一个默认值都不给。
+ * 其余七键恒在（六枚标量 + `tunables`）：消费者侧**缺键必须是错**（计划 §5 硬规则 1），
+ * 所以这里一个默认值都不给。
  *
- * @param f 八枚事实（来源分工见 RgFsrFacts 注释）
+ * @param f 申报/生效/旋钮事实（来源分工见 RgFsrFacts 注释）
  * @return fsr 段的 JSON 对象
  */
 export nlohmann::json rpcFsrJson(const RgFsrFacts& f) {
+	nlohmann::json tunables = nlohmann::json::object();
+	tunables["velocityFactor"] = f.tunables.velocityFactor;
+	tunables["reactivenessScale"] = f.tunables.reactivenessScale;
+	tunables["shadingChangeScale"] = f.tunables.shadingChangeScale;
+	tunables["accumulationAddedPerFrame"] = f.tunables.accumulationAddedPerFrame;
+	tunables["minDisocclusionAccumulation"] = f.tunables.minDisocclusionAccumulation;
 	nlohmann::json out {
 		{"gateOpen", f.gateOpen},
 		{"usable", f.usable},
@@ -195,6 +206,7 @@ export nlohmann::json rpcFsrJson(const RgFsrFacts& f) {
 		{"temporalConfig", f.temporalConfig},
 		{"jitterWired", f.jitterWired},
 		{"jitterPhase", f.jitterPhase},
+		{"tunables", std::move(tunables)},
 	};
 	if (f.usable) {
 		out["renderWidth"] = f.renderWidth;

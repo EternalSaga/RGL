@@ -32,11 +32,11 @@ import scene_config;  // loadSceneConfig（scene.lua 热套用）
 import scene_sidecar_defaults;  // applySceneDefaults + SceneSidecarDefaults ctx（热载后重放 sidecar 默认）
 import scene_context;  // SceneSpin / SceneEnv（热套字段所在 ctx）
 import camera_config;  // loadCameraConfig（hot_reload camera.lua 套用，Phase 10 批 10.3）
-import runtime_config;  // loadRuntimeConfig + RtgiDenoiseLive / RtgiDenoiseTuning / SsrTuning
+import runtime_config;  // loadRuntimeConfig + RtgiDenoiseLive / FsrTunablesLive / SsrTuning
 import param_value;  // RgParamValue（applyHotParam 的实参）
 import scene_param_mirror;  // applyHotParam（scene.lua 热重载与 service 共用同一 hot 写入口）
-                        //（hot_reload runtime.lua 只套 `rtgi.denoise` 那九枚，2026-11-17 起四枚 → P1.5 五枚 →
-//  六枚热载值都住 `rtgi.denoise`；结构键（图形态）不在这条链上）
+                        //（hot_reload runtime.lua 只套 `rtgi.denoise` 六枚 + `fsr` 五枚运行期旋钮；
+                        //  图形态键不在这条链上）
 import camera;  // Camera / CameraFollowTarget ctx 类型（hot_reload 调参 + 跟随槽）
 import input_map;       // InputMap / loadInputMap（input.lua 启动 + 热重载）
 import input_types;     // InputSnapshot / InputActions（每帧输入 ctx）
@@ -77,7 +77,8 @@ void wireInputContexts(entt::registry& registry, StartupConfigs& configs, bool h
 }
 
 /**
- * runtime.lua 的热套用 = **只**把解析结果里的 `rtgi.denoise` 那九枚搬进 ctx 那份活值。
+ * runtime.lua 的热套用 = **只**把解析结果里的 `rtgi.denoise` 六枚与 `fsr` 五枚运行期旋钮
+ * 搬进 ctx 里那两份活值（`RtgiDenoiseLive` / `FsrTunablesLive`）。
  *
  * ## 为什么这是一条缝（不是"wireHotReload 太长所以挪一段"）
  *
@@ -92,9 +93,10 @@ void wireInputContexts(entt::registry& registry, StartupConfigs& configs, bool h
  *  1. **只准写 `live->value`**。runtime.lua 其余键改的是图形态（门 / 轮数 / step 序列 / ao 通道 /
  *     aa 选路），热套的后果是"描述符指一张图而 barrier 按另一张转"——那种事实只有重启才成立。
  *     日志因此必须逐枚点名 + 明说"其余键不热载"，否则 `runtime.lua 已套用` 会被读成整份生效。
- *  2. **值域不在这里判**：判点 = 解析期（`readRtgiDenoiseBlock`），本函数只在 `loadRuntimeConfig`
- *     **成功**之后搬 ⟹ 解析期就是这条新写入路径的收口处（层数没变）。非法档 = 解析失败 =
- *     warn + 旧值原样留着，与 scene/camera 两条回调同一条纪律（不崩、不重试、不夹取）。
+ *  2. **值域不在这里判**：判点 = 解析期（`readRtgiDenoiseBlock` / `readFsrTuningBlock`），
+ *     本函数只在 `loadRuntimeConfig` **成功**之后搬 ⟹ 解析期就是这条新写入路径的收口处
+ *     （层数没变）。非法档 = 解析失败 = warn + 旧值原样留着，与 scene/camera 两条回调同一条
+ *     纪律（不崩、不重试、不夹取）。
  *  3. **换值发生在两帧之间**（本函数由 `ConfigReloadHook::poll` 在帧边界调用）⟹ 不需要锁，
  *     而消费侧要看到"过渡帧"这件事必须**主动说出来**：帽子递推是 `min(len+1, cap)`，改小下一帧
  *     自校正、改大逐帧爬坡，所以第 1–2 帧不是稳态，扫参读数从第 3 帧起算。
@@ -102,15 +104,8 @@ void wireInputContexts(entt::registry& registry, StartupConfigs& configs, bool h
  * @param registry 场景 registry（活值载体由 `assembleBackEnd` emplace 在此；取不到 = 装配漂了）
  * @param path     变更的 runtime.lua 路径（HotReloader 传进来的绝对路径）
  */
-void applyRtgiDenoiseHotReload(entt::registry& registry, const std::string& path) {
-	auto cfg = loadRuntimeConfig(path);
-	auto* logger = KDXLogger::getInstance();
-	if (!cfg) {
-		if (logger)
-			logger->warn("hot_reload: runtime.lua 解析失败（rtgi.denoise 那九枚调参保留旧值）: {}",
-				cfg.error().message);
-		return;
-	}
+void applyRtgiDenoiseLive(entt::registry& registry, const RtgiDenoiseTuning& rtgiDenoise,
+	KDXLogger* logger) {
 	// find 而不是 get：取不到说明装配接线漂了（assembleBackEnd 没跑 / emplace 的类型换了）。
 	// 那时**如实喊**且不静默——"配置改了、跑的还是那个数"正是本条链要消灭的病，不能由它自己
 	// 复现一次（静默 return = 与 2026-11-17 之前"常量在 shader 里"同一种失效形态）。
@@ -118,12 +113,12 @@ void applyRtgiDenoiseHotReload(entt::registry& registry, const std::string& path
 	if (!live || !*live) {
 		if (logger)
 			logger->warn("hot_reload: runtime.lua 改了但降噪活值载体不在 registry.ctx() 里"
-				"（九枚未套用，本进程仍跑旧档）——查 assembleBackEnd 的 RtgiDenoiseLive emplace");
+				"（rtgi.denoise 六枚未套用，本进程仍跑旧档）——查 assembleBackEnd 的 RtgiDenoiseLive emplace");
 		return;
 	}
 	// 只搬这一族：整份 RuntimeConfig 的其余成员一律不碰（写多了 = 把图门当调参热套）。
 	// 赋值本身不需要锁的理由 → `RtgiDenoiseLive` 声明处（帧边界单线程）。
-	(*live)->value = cfg->rtgiDenoise;
+	(*live)->value = rtgiDenoise;
 	const RtgiDenoiseTuning& t = (*live)->value;
 	if (logger)
 		logger->info("hot_reload: runtime.lua 已套用 rtgi.denoise 六枚 **生效值** "
@@ -138,6 +133,49 @@ void applyRtgiDenoiseHotReload(entt::registry& registry, const std::string& path
 		// 稳态口径单独一行：量的人多半只 grep 生效值那行，过渡帧这条会在读图时被漏掉。
 		logger->info("hot_reload: 改值后前 1–2 帧历史长度在自校正，扫参读数从第 3 帧起算"
 			"（帽子递推 = min(len+1, cap)，不重置历史、不触发换代）");
+}
+
+/** 阶段 5：fsr 块五枚运行期旋钮写成活值（同一条帧边界写；UpscaleOwnRuntime 下一帧 build 前现取）。 */
+void applyFsrTunablesLive(entt::registry& registry, const FsrTuning& fsrTuning, KDXLogger* logger) {
+	auto* fsrLive = registry.ctx().find<std::shared_ptr<FsrTunablesLive>>();
+	if (!fsrLive || !*fsrLive) {
+		if (logger)
+			logger->warn("hot_reload: runtime.lua 改了但 FSR 旋钮活值载体不在 registry.ctx() 里"
+				"（fsr 五枚未套用，本进程仍跑旧档）——查 main:scene_fsr 的 wireFsrTunables");
+		return;
+	}
+	(*fsrLive)->value = fsrTuning;
+	const FsrTuning& ft = (*fsrLive)->value;
+	if (logger)
+		logger->info("hot_reload: runtime.lua 已套用 fsr 五枚 **生效值** "
+			"velocity_factor={} reactiveness_scale={} shading_change_scale={}"
+			" accumulation_added_per_frame={} min_disocclusion_accumulation={}",
+			ft.velocityFactor, ft.reactivenessScale, ft.shadingChangeScale,
+			ft.accumulationAddedPerFrame, ft.minDisocclusionAccumulation);
+}
+
+/**
+ * runtime.lua 热重载入口（单次解析 + 分派两族调参活值）。
+ *
+ * 解析失败 = warn + 保留旧值（两族都不动）；解析成功 = 只搬 `rtgi.denoise` 六枚与 `fsr` 五枚
+ * 运行期旋钮（`applyRtgiDenoiseLive` / `applyFsrTunablesLive`）。其余 runtime 键改的是图形态，
+ * 一律不热载（描述符与 barrier 按两张不同的图走，只有重启才成立）。
+ * @param registry 场景 registry（两族活值载体 ctx 落点）
+ * @param path     变更的 runtime.lua 绝对路径
+ */
+void applyRuntimeTuningHotReload(entt::registry& registry, const std::string& path) {
+	auto cfg = loadRuntimeConfig(path);
+	auto* logger = KDXLogger::getInstance();
+	if (!cfg) {
+		if (logger)
+			logger->warn("hot_reload: runtime.lua 解析失败（rtgi.denoise 与 fsr 调参保留旧值）: {}",
+				cfg.error().message);
+		return;
+	}
+	// 只搬这两族调参：整份 RuntimeConfig 的其余成员一律不碰（写多了 = 把图门当调参热套）。
+	// 值域判点在解析期（loadRuntimeConfig 成功才走到这里）⟹ 非法档 = 解析失败 = 保留旧值。
+	applyRtgiDenoiseLive(registry, cfg->rtgiDenoise, logger);
+	applyFsrTunablesLive(registry, cfg->fsrTuning, logger);
 }
 
 /**
@@ -208,7 +246,7 @@ void wireInputHotReload(HotReloader& reloader, entt::registry& registry,
  * HotReloader::poll 触发；回调只碰 ctx 值字段（不触碰 GPU 资源/资产表/registry 结构），
  * 解析失败 warn + 保留旧值。reloader 所有权在 hook 闭包内（ctx 活多久它活多久）。
  * 🔴 runtime.lua 那条链**只搬 `rtgi.denoise` 那九枚**（写 ctx 里的活值载体，2026-11-17 起），
- *    裁决与口径在 `applyRtgiDenoiseHotReload`（本函数只登记它，不在这里判哪些键准进）。
+ *    裁决与口径在 `applyRuntimeTuningHotReload`（本函数只登记它，不在这里判哪些键准进）。
  */
 void wireHotReload(entt::registry& registry) {
 	// 子系统帧边界挂点（如文档通道）不在这里接：它们由 wireFrameBoundaryServices 在
@@ -314,12 +352,12 @@ void wireHotReload(entt::registry& registry) {
 	reloader->watch(sourceDir / "log_level.json", [](const std::string& path) {
 		KDXLogger::reloadLevels(path);
 	});
-	// ── runtime.lua：**只有** `rtgi.denoise` 那九枚走这条路（2026-11-17 起，扫参不重启）──────
+	// ── runtime.lua：**只有** `rtgi.denoise` 六枚 + `fsr` 五枚走这条路（2026-11-17 起 / 2026-12-31）──
 	// 为什么值得热载（判据 = 一次实验的成本）：那几枚都是同一条算式吃的数（不新增 pass、不动附件
 	// 与槽号 ⟹ 不是图门），而扫参要跑几十档；不热载 ⟹ 每档付一次重启（实测 ~6 s）。
-	// 🔴 "哪些键准进活值"这条裁决不在这里，在 `applyRtgiDenoiseHotReload`（本函数只登记监视链）。
+	// 🔴 "哪些键准进活值"这条裁决不在这里，在 `applyRuntimeTuningHotReload`（本函数只登记监视链）。
 	reloader->watch(sourceDir / "runtime.lua", [&registry](const std::string& path) {
-		applyRtgiDenoiseHotReload(registry, path);
+		applyRuntimeTuningHotReload(registry, path);
 	});
 
 	// 物理脚本：改一版看一版，不重启（2026-11-18）。语义 → PhysicsScript::reload。
@@ -328,7 +366,7 @@ void wireHotReload(entt::registry& registry) {
 	appendConfigReloadHook(registry, [r = std::move(reloader)] { r->poll(); });
 	if (auto* logger = KDXLogger::getInstance())
 		logger->info("hot_reload: 已启动，监视源树 {}"
-			"（scene.lua / camera.lua / input.lua / log_level.json / runtime.lua 的 rtgi.denoise 那九枚 /"
+			"（scene.lua / camera.lua / input.lua / log_level.json / runtime.lua 的 rtgi.denoise 六枚 + fsr 五枚 /"
 			" 物理脚本源文件）",
 			sourceDir.string());
 }

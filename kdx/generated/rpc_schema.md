@@ -447,6 +447,18 @@ FSR 生效快照（rpcFsrJson 拼装，能力观测_plan 批 2）。FSR = 图外
 - `temporalConfig`（boolean）——配置键 fsr.temporal 原值（申报侧；与 temporalEffective 的差 = 「静默换臂」的窗口，判据读生效侧）
 - `jitterWired`（boolean）——Halton 亚像素抖动接进了投影并申报给 FSR（= usable ∧ 配置 fsr.jitter，wireFsrJitter 的裁决结果）
 - `jitterPhase`（uint32）——抖动序列周期（相位计数；0 = 未接。口径 = fsrJitterPhaseCount(渲染宽, 上屏宽)，与 vendor 内部自算的 JitterSequenceLength 必须同值）
+- `tunables`（object，见共享结构 `stateFsrTunables`）——阶段 5：五枚运行期旋钮的**生效值**（来源 = registry ctx 的 FsrTunablesLive 活值载体，与自家上采样 runtime 每帧消费同一份 shared_ptr；缺键 = FsrTuning{} 默认 = vendor 基线）。申报值 = 生效值；usable=false 也恒在（配置/活值事实与 FSR 有没有接起来无关）
+
+
+### `stateFsrTunables`
+
+FSR 五枚运行期旋钮（舞台/字段名与 UpscaleTunables 对齐；配置键为 fsr 块下 snake_case：velocity_factor / reactiveness_scale / shading_change_scale / accumulation_added_per_frame / min_disocclusion_accumulation）。默认值唯一真相源 = FsrTuning 成员初始化（= vendor 基线 1/1/1/1/3/-1/3）
+
+- `velocityFactor`（number）——速度场权重（配置键 fsr.velocity_factor；vendor configure key FVELOCITYFACTOR，默认 1.0，合法域 [0,1]）
+- `reactivenessScale`（number）——反应性缩放（配置键 fsr.reactiveness_scale；vendor FREACTIVENESSSCALE，默认 1.0，合法域 ≥ 0）
+- `shadingChangeScale`（number）——明暗变化缩放（配置键 fsr.shading_change_scale；vendor FSHADINGCHANGESCALE，默认 1.0，合法域 ≥ 0）
+- `accumulationAddedPerFrame`（number）——每帧累积增量（配置键 fsr.accumulation_added_per_frame；vendor FACCUMULATIONADDEDPERFRAME，默认 1/3，合法域 [0,1]）
+- `minDisocclusionAccumulation`（number）——遮挡下限（配置键 fsr.min_disocclusion_accumulation；vendor FMINDISOCCLUSIONACCUMULATION，默认 -1/3，合法域 [-1,1]）
 
 
 ### `capabilityAttachment`

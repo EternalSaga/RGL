@@ -670,7 +670,7 @@ namespace Knodax {
  * ## 与热重载的边界
  *
  * 本块的**热载那六枚**（①–⑥）都在 `diagnostics.config_reload` 的白名单里（2026-11-17 起，写侧收口 =
- * `main_wiring.cppm::applyRtgiDenoiseHotReload`）⟹ 它走的仍是**本函数**这条判点：热载那条
+ * `main_wiring.cppm::applyRuntimeTuningHotReload`）⟹ 它走的仍是**本函数**这条判点：热载那条
  * 写入路径收口处重跑一次 `loadRuntimeConfig`，非法档 = 解析失败 = 保留旧值并 warn。
  * 键轨迹在块入口**无条件**记全（表名一条 + 六枚子键 = 覆盖率护栏输入；表名一条的口径由
  * `rtgi.grid` 确立：表形态块 = 表名一条 + `表.子键` 各一条）。
@@ -703,6 +703,88 @@ namespace Knodax {
 }
 
 /**
+ * `fsr` 块五枚运行期旋钮（阶段 5 第一步）：`velocity_factor` / `reactiveness_scale` /
+ * `shading_change_scale` / `accumulation_added_per_frame` / `min_disocclusion_accumulation`。
+ *
+ * 契约 = 本分区：缺块/缺键 = 成员默认（`FsrTuning{}` = vendor 基线）；块/键类型错、未知键、
+ * 非有限值（含 double 有限但收窄 float 溢出）、越 vendor configure 合法域 = 返回错误消息由
+ * `loadRuntimeConfig` fail-fast 点名。复核：
+ *  · 键名/默认值/合法域 → `FsrTuning` 声明处（单一真相源；本函数不写 fallback 数）；
+ *  · 值域按 vendor `ffxFsr3UpscalerSetConstant` 的钳制范围收紧成**拒绝**（不静默钳——
+ *    钳制 = 静默换档，申报值/生效值与请求档分家）；
+ *  · 旧 `temporal` / `jitter` 仍由 `runtime_config_impl.cppm::readFsrBlock` 读（宽容侧），
+ *    但它们是本块合法键，故在本函数的 allowed 表里一并放行。
+ * @param root runtime.lua 顶层表
+ * @param cfg  写入目标（只写 `cfg.fsrTuning`）
+ * @param path 仅用于错误消息
+ * @param trace 键轨迹（五枚无条件记 = 覆盖率护栏输入）
+ * @return nullopt = 合法；有值 = 首个错误消息
+ */
+[[nodiscard]] static std::optional<std::string> readFsrTuningBlock(const LuaTable& root,
+	RuntimeConfig& cfg, std::string_view path, RuntimeKeyTrace& trace) {
+	trace.read.emplace_back("fsr.velocity_factor");
+	trace.read.emplace_back("fsr.reactiveness_scale");
+	trace.read.emplace_back("fsr.shading_change_scale");
+	trace.read.emplace_back("fsr.accumulation_added_per_frame");
+	trace.read.emplace_back("fsr.min_disocclusion_accumulation");
+	const LuaValue raw = root["fsr"];
+	const LuaType type = raw.get_type();
+	if (type == LuaType::Nil)
+		return std::nullopt;  // 缺块 = 全默认（出厂 configs/runtime.lua 当前只写 temporal/jitter）
+	if (type != LuaType::Table)
+		return fmt::format("runtime config ({}): fsr must be a table, got {}",
+			path, luaTypeName(type));
+	const LuaTable block = asTable(raw);
+	static constexpr std::array<std::string_view, 7> kAllowed{
+		"temporal", "jitter", "velocity_factor", "reactiveness_scale",
+		"shading_change_scale", "accumulation_added_per_frame",
+		"min_disocclusion_accumulation"};
+	for (auto&& child : block.entries()) {
+		const std::optional<std::string> name = child.first.asString();
+		if (!name)
+			return fmt::format("runtime config ({}): fsr keys must be strings (got {})",
+				path, luaTypeName(child.first.get_type()));
+		if (std::ranges::find(kAllowed, std::string_view{*name}) == kAllowed.end())
+			return fmt::format(
+				"runtime config ({}): fsr.{} is not a known key（允许：temporal / jitter / "
+				"velocity_factor / reactiveness_scale / shading_change_scale / "
+				"accumulation_added_per_frame / min_disocclusion_accumulation）", path, *name);
+	}
+	double velocity = cfg.fsrTuning.velocityFactor;
+	double reactiveness = cfg.fsrTuning.reactivenessScale;
+	double shading = cfg.fsrTuning.shadingChangeScale;
+	double accum = cfg.fsrTuning.accumulationAddedPerFrame;
+	double minDis = cfg.fsrTuning.minDisocclusionAccumulation;
+	auto readOne = [&](const char* key, std::string_view dotted, std::string_view range,
+			double lower, double upper, double& dst) -> std::optional<std::string> {
+		if (auto err = readStrictDoubleKey(block, key, dotted, dst, path))
+			return err;
+		return checkTuningRange(path, dotted, dst, lower, true, range, upper);
+	};
+	if (auto err = readOne("velocity_factor", "fsr.velocity_factor", "∈ [0, 1]", 0.0, 1.0,
+			velocity))
+		return err;
+	if (auto err = readOne("reactiveness_scale", "fsr.reactiveness_scale", "≥ 0", 0.0,
+			std::numeric_limits<double>::infinity(), reactiveness))
+		return err;
+	if (auto err = readOne("shading_change_scale", "fsr.shading_change_scale", "≥ 0", 0.0,
+			std::numeric_limits<double>::infinity(), shading))
+		return err;
+	if (auto err = readOne("accumulation_added_per_frame",
+			"fsr.accumulation_added_per_frame", "∈ [0, 1]", 0.0, 1.0, accum))
+		return err;
+	if (auto err = readOne("min_disocclusion_accumulation",
+			"fsr.min_disocclusion_accumulation", "∈ [-1, 1]", -1.0, 1.0, minDis))
+		return err;
+	cfg.fsrTuning.velocityFactor = static_cast<float>(velocity);
+	cfg.fsrTuning.reactivenessScale = static_cast<float>(reactiveness);
+	cfg.fsrTuning.shadingChangeScale = static_cast<float>(shading);
+	cfg.fsrTuning.accumulationAddedPerFrame = static_cast<float>(accum);
+	cfg.fsrTuning.minDisocclusionAccumulation = static_cast<float>(minDis);
+	return std::nullopt;
+}
+
+/**
  * fail-fast 键链（★0.5-b2，认知复杂度预算）：把「解析失败返回错误消息」的键串成一条，
  * `loadRuntimeConfig` 只留一个 if+return（两处各一个曾把认知复杂度顶到 16>15）。
  * 新增 fail-fast 键 = 在此加一行，不再往 loadRuntimeConfig 里添 if。
@@ -729,6 +811,9 @@ export [[nodiscard]] std::optional<std::string> applyFailFastKeys(const LuaTable
 		return err;
 	// tonemap 曲线档（P1-F1，两态选路位；与 aa 同一条 fail-fast 契约）
 	if (auto err = applyTonemapCurveKey(root, cfg, path, trace))
+		return err;
+	// 阶段 5：`fsr` 块五枚运行期旋钮（unknown/bad type/non-finite/越域 = 启动 fail-fast）
+	if (auto err = readFsrTuningBlock(root, cfg, path, trace))
 		return err;
 	// 降噪尾那一族调参（`rtgi.denoise` 块，2026-11-17 起）。它与其它 rtgi 选路位同属 rtgi
 	// 块、同一条"笔误不静默回落"契约，所以也住本分区；`readRtgiBlock`（`:impl`）读的是同块里

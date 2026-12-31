@@ -439,6 +439,64 @@ export struct RtgiDenoiseLive {
 };
 
 /**
+ * FSR 上采样运行期旋钮（configs/runtime.lua `fsr` 块五枚 snake_case 键；阶段 5 第一步）。
+ *
+ * ## 键 ↔ 字段（解析 = `runtime_config_failfast.cppm::readFsrTuningBlock`）
+ *
+ * `velocity_factor` → `velocityFactor`、`reactiveness_scale` → `reactivenessScale`、
+ * `shading_change_scale` → `shadingChangeScale`、`accumulation_added_per_frame` →
+ * `accumulationAddedPerFrame`、`min_disocclusion_accumulation` → `minDisocclusionAccumulation`。
+ * 它们是 vendor `ffxFsr3UpscalerSetConstant` 遗留五个 configure key 的同语义落点，最终住
+ * 自家 `UpscaleTunables`（`upscale_types.cppm`）并经每帧常量/各 pass push 进 shader。
+ *
+ * ## 🔴 本结构体成员初始化值 = 这五个默认值的**全项目唯一真相源**
+ *
+ * `UpscaleTunables` 的对应五枚成员初始化直接引用 `FsrTuning{}`（`upscale_types.cppm`），
+ * 所以 `RuntimeConfig{}` 与 `UpscaleTunables{}` 缺省逐位相等，不存在第二份数字。默认值 =
+ * vendor 基线（`ffx_fsr3upscaler.cpp:624-628`：1 / 1 / 1 / 1/3 / -1/3），不是本机调参结论。
+ *
+ * ## 合法域（解析期判，见 `readFsrTuningBlock`）
+ *
+ * 五枚都必须有限且收窄到 float 后仍有限；值域按 vendor configure key 的钳制范围收紧成
+ * **拒绝**（不静默钳）：`velocityFactor` / `accumulationAddedPerFrame` ∈ [0,1]、
+ * `reactivenessScale` / `shadingChangeScale` ≥ 0、`minDisocclusionAccumulation` ∈ [-1,1]。
+ * 0 / 1 / -1 都是合法档（消融用），只有越界/非有限才拒。
+ *
+ * ## 热重载
+ *
+ * 这五枚是**每帧写入 CB/push 的调参**（不改图形态：不增删 pass/附件）⟹ 走与
+ * `rtgi.denoise` 同一条 `diagnostics.config_reload` 帧边界通路：活值载体
+ * `FsrTunablesLive` 住 registry ctx，runtime.lua 回调写它，`UpscaleOwnRuntime` 每帧
+ * 现取；`/state fsr.tunables` 读同一份活值 = 申报值 = 生效值。
+ */
+export struct FsrTuning {
+	/// `fsr.velocity_factor`：速度场权重（vendor 默认 1.0；合法域 [0,1]）。
+	float velocityFactor = 1.0f;
+	/// `fsr.reactiveness_scale`：反应性缩放（vendor 默认 1.0；合法域 ≥ 0）。
+	float reactivenessScale = 1.0f;
+	/// `fsr.shading_change_scale`：明暗变化缩放（vendor 默认 1.0；合法域 ≥ 0）。
+	float shadingChangeScale = 1.0f;
+	/// `fsr.accumulation_added_per_frame`：每帧累积增量（vendor 默认 1/3；合法域 [0,1]）。
+	float accumulationAddedPerFrame = 1.0f / 3.0f;
+	/// `fsr.min_disocclusion_accumulation`：遮挡下限（vendor 默认 -1/3；合法域 [-1,1]）。
+	float minDisocclusionAccumulation = -1.0f / 3.0f;
+};
+
+/**
+ * `FsrTuning` 的**活值载体**（热重载通路，同 `RtgiDenoiseLive` 先例）。
+ *
+ * 唯一实例由装配层创建并 emplace 进 `registry.ctx()`（`main:scene_fsr::wireFsrTunables`），
+ * 同一个 shared_ptr 交给 `UpscaleOwnRuntime`；写侧 = `main:wiring` 的 runtime.lua 回调
+ * （帧边界 `ConfigReloadHook::poll`，与 record 同线程同帧串行 ⟹ 不需要锁）；读侧 =
+ * `UpscaleOwnRuntime` 每帧 build 前同步进 `ctx.tunables`，以及 `/state` 的 `fsr.tunables`
+ * 段。`sharpness` / `enableSharpening` 不在这五枚旋钮内，仍走 `UpscaleTunables` 默认值。
+ */
+export struct FsrTunablesLive {
+	/// 当前生效的五枚 FSR 旋钮（申报值 = 生效值 = 本字段）。
+	FsrTuning value;
+};
+
+/**
  * 窗口 present 模式偏好（configs/runtime.lua 的 present_mode 键，2026-09-27 批 9.3
  * 用户追加需求：FIFO/eImmediate 双模式对比测量）。仅**窗口路径**生效；headless
  * surface 无 eImmediate、present 为 no-op，恒走 eFifo 回落（忽略此偏好）。
@@ -832,6 +890,13 @@ export struct RuntimeConfig {
 	/// 把亚像素 Halton 抖动接进投影矩阵并申报给 FSR（原 `fsr_jitter` 键）。
 	/// 只在 FSR 真的接起来时生效；设计意图 = 让输入落到 FSR 的设计点上（§1.16）。
 	bool fsrJitter = true;
+	/// FSR 上采样运行期五枚旋钮（configs/runtime.lua `fsr` 块 `velocity_factor` /
+	/// `reactiveness_scale` / `shading_change_scale` / `accumulation_added_per_frame` /
+	/// `min_disocclusion_accumulation`；语义/默认值/合法域 → `FsrTuning` 声明处）。
+	/// 与 `fsrTemporal` / `fsrJitter` 同住 `fsr` 块；缺块/缺键 = `FsrTuning{}`（vendor 基线）。
+	/// 每帧量 + 可热重载（`FsrTunablesLive`，见声明处）；消费链 = 本字段 → 活值载体 →
+	/// `UpscaleTunables` → `UpscaleConstants`/8 pass push 与 `/state fsr.tunables`。
+	FsrTuning fsrTuning{};
 	/**
 	 * Phase 15 批 15.1：SSR（屏幕空间反射）总开关（configs/runtime.lua 嵌套块
 	 * `ssr = { enabled = … }`）。**创建期**量——它决定渲染图里**有没有** ssr pass。

@@ -20,6 +20,7 @@ import upscale_types;      // UpscaleBinding / UpscalePass / UpscaleClearOp 字�
 import upscale_params;     // upscaleBuildFrame / upscaleParitySlots
 import upscale_tables;     // upscalePassSpecs
 import upscale_actions;    // upscaleClearOpsForPass（清值决策纯逻辑）
+import runtime_config;     // FsrTunablesLive（阶段 5：fsr 块五枚运行期旋钮活值载体）
 import compute_push_types_generated;  // Upscale*Push（反射产物，布局有出处）
 import taa_jitter;         // contentShiftPx / invalidatesTemporalHistory
 
@@ -232,6 +233,19 @@ void pushAndDispatch(vk::raii::CommandBuffer& cmd, const Push& push,
 }
 
 /**
+ * 阶段 5：把活值载体（热重组可写）的五枚 FSR 旋钮同步进本 runtime 的 `tunables` / `ctx.tunables`。
+ *
+ * 每帧 build 前调一次 + extent 重建前调一次：`upscaleBuildFrame` 从 `ctx.tunables` 拷进
+ * `UpscaleConstants` 再进各 pass push；热重组在两帧之间赋值 ⟹ 下一帧即生效。默认缺键时
+ * 载体里就是 `FsrTuning{}`（与 `UpscaleTunables{}` 逐位相等）⟹ 不改默认不产生任何变化。
+ */
+void syncTunablesFromLive(UpscaleOwnRuntime& rt) {
+	if (rt.fsrTunablesLive)
+		applyFsrTuningToUpscaleTunables(rt.tunables, rt.fsrTunablesLive->value);
+	rt.ctx.tunables = rt.tunables;
+}
+
+/**
  * 每帧推进一次状态机（引擎帧号判据 + preFrame 的 extent 复位）：把 `FrameDrawList` 标量
  * 喂成 `UpscaleDispatchDesc`（口径逐条同 vendor：内容位移 / 墙钟帧间隔钳 [1,1000]ms /
  * preExposure 下限 / motionVectorScale (1,1) / viewSpaceToMetersFactor 0 / reset 判据）。
@@ -242,6 +256,7 @@ void buildFrameIfNeeded(UpscaleOwnRuntime& rt) {
 	if (!rt.pending.valid)
 		throw std::runtime_error(
 			"upscale_own: record 前没有 setFrameContext（执行器契约被绕过）");
+	syncTunablesFromLive(rt);  // 阶段 5：热重载/配置旋钮每帧现取（下一帧生效）
 	const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
 		std::chrono::steady_clock::now().time_since_epoch()).count();
 	const float frameMs = rt.lastDispatchNs
@@ -366,6 +381,8 @@ void UpscaleOwnRuntime::preFrame(vk::Extent2D render, vk::Extent2D upscale) {
 		return;
 	renderExtent = render;
 	upscaleExtent = upscale;
+	if (fsrTunablesLive)
+		applyFsrTuningToUpscaleTunables(tunables, fsrTunablesLive->value);
 	ctx = upscaleCreateContext(UpscaleExtent{render.width, render.height},
 		UpscaleExtent{upscale.width, upscale.height}, tunables);
 	dispatchedOnce = false;
@@ -392,7 +409,8 @@ void UpscaleOwnRuntime::recordPass(UpscalePass pass, vk::raii::CommandBuffer& cm
 /** 自家上采样 8 条节点体登记（契约见 `upscale_own` 主接口声明）。 */
 void registerUpscaleOwnBodies(ComputeRegistry& registry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, const CompiledRenderGraph& graph,
-	vk::Extent2D renderExtent, vk::Extent2D upscaleExtent, bool temporal) {
+	vk::Extent2D renderExtent, vk::Extent2D upscaleExtent, bool temporal,
+	std::shared_ptr<FsrTunablesLive> fsrTunablesLive) {
 	if (!graphHasPassState(graph.passes, RgPassKind::compute, kUpscalePrepareInputsState))
 		return;
 	const RgFsrInputs inputs = graphFsrInputs(graph.attachments);
@@ -404,7 +422,8 @@ void registerUpscaleOwnBodies(ComputeRegistry& registry, DeviceContext& device,
 	const std::string velocityName
 		= graph.attachments[static_cast<size_t>(*inputs.velocity)].name;
 	auto runtime = std::make_shared<UpscaleOwnRuntime>(device, resources, rtCache, renderExtent,
-		upscaleExtent, colorName, velocityName, inputs.color->baseSpace, temporal);
+		upscaleExtent, colorName, velocityName, inputs.color->baseSpace, temporal,
+		std::move(fsrTunablesLive));
 	const auto specs = upscalePassSpecs();
 	for (size_t p = 0; p < kUpscalePassCount; ++p) {
 		const UpscalePassSpec& ps = specs[p];

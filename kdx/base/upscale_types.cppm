@@ -27,6 +27,7 @@ module;
 export module upscale_types;
 
 import kdxstd;
+import runtime_config;  // FsrTuning：五枚运行期旋钮的默认值唯一真相源（UpscaleTunables 引用它）
 
 // upscale_types —— 自家上采样（阶段 3 `upscale.fsr_own`）的**纯值类型层**（kdxbase，零设备）。
 //
@@ -192,13 +193,44 @@ export struct UpscaleExtent {
  */
 export struct UpscaleTunables {
 	float sharpness = 0.2f;  ///< RCAS 锐度（AMD 样例默认 0.2，非本机调参值）
-	float velocityFactor = 1.0f;  ///< 速度场权重（vendor 默认 1.0）
-	float reactivenessScale = 1.0f;  ///< 反应性缩放（vendor 默认 1.0）
-	float shadingChangeScale = 1.0f;  ///< 明暗变化缩放（vendor 默认 1.0）
-	float accumulationAddedPerFrame = 1.0f / 3.0f;  ///< 每帧累积增量（vendor 默认 1/3）
-	float minDisocclusionAccumulation = -1.0f / 3.0f;  ///< 遮挡下限（vendor 默认 -1/3）
+	/// 下方五枚的默认值引用 `FsrTuning{}`（`runtime_config.cppm`）= 单一真相源；
+	/// 改一处两边同时变，不会出现配置默认与引擎默认两个数。
+	float velocityFactor = FsrTuning{}.velocityFactor;  ///< 速度场权重（vendor 默认 1.0）
+	float reactivenessScale = FsrTuning{}.reactivenessScale;  ///< 反应性缩放（vendor 默认 1.0）
+	float shadingChangeScale = FsrTuning{}.shadingChangeScale;  ///< 明暗变化缩放（vendor 默认 1.0）
+	float accumulationAddedPerFrame = FsrTuning{}.accumulationAddedPerFrame;  ///< 每帧累积增量（vendor 默认 1/3）
+	float minDisocclusionAccumulation = FsrTuning{}.minDisocclusionAccumulation;  ///< 遮挡下限（vendor 默认 -1/3）
 	bool enableSharpening = true;  ///< 是否跑 accumulate_sharpen + RCAS（vendor 默认 true）
 };
+
+/**
+ * 把 `RuntimeConfig` 的 `FsrTuning` 落到 `UpscaleTunables`（五枚运行期旋钮；其余字段保持默认）。
+ * 单一映射点：装配期初值与热重载每帧同步都走它，调用点不再散写五个字段赋值。
+ * @param t 配置/活值侧的五枚旋钮
+ * @return 以 `UpscaleTunables{}` 为底的参数组（sharpness/enableSharpening 保持默认）
+ */
+export inline UpscaleTunables upscaleTunablesFromFsrTuning(const FsrTuning& t) {
+	UpscaleTunables out{};
+	out.velocityFactor = t.velocityFactor;
+	out.reactivenessScale = t.reactivenessScale;
+	out.shadingChangeScale = t.shadingChangeScale;
+	out.accumulationAddedPerFrame = t.accumulationAddedPerFrame;
+	out.minDisocclusionAccumulation = t.minDisocclusionAccumulation;
+	return out;
+}
+
+/**
+ * 热重载每帧同步：把 `FsrTuning` 五枚写进已有 `UpscaleTunables`（只动这五枚，保留其余字段）。
+ * @param out 目标参数组（`UpscaleOwnRuntime::tunables` / `ctx.tunables`）
+ * @param t   活值载体里的当前档
+ */
+export inline void applyFsrTuningToUpscaleTunables(UpscaleTunables& out, const FsrTuning& t) {
+	out.velocityFactor = t.velocityFactor;
+	out.reactivenessScale = t.reactivenessScale;
+	out.shadingChangeScale = t.shadingChangeScale;
+	out.accumulationAddedPerFrame = t.accumulationAddedPerFrame;
+	out.minDisocclusionAccumulation = t.minDisocclusionAccumulation;
+}
 
 /**
  * 一帧 dispatch 的标量输入（字段 = manifest `dispatchBits` 的 18 项）。

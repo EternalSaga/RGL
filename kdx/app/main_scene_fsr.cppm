@@ -3,7 +3,8 @@ module;
 /**
  * 入口模块 main 的分区（`main:scene_fsr`）——**FSR 装配接线**这一族：生效判据
  * （`computeFsrUsable`）、装配侧申报与抖动（`wireFsrAssembly` / `wireFsrJitter`）、
- * TAA 与 FSR 时域互斥（`resolveFsrTemporal`）。
+ * TAA 与 FSR 时域互斥（`resolveFsrTemporal`）、阶段 5 五枚运行期旋钮活值载体
+ * （`wireFsrTunables`）。
  *
  * ## 这条缝按什么切（判据 = 职责，不是行数）
  * 本单元回答「FSR 这一路接不接、申报什么、时域要不要关」，输入是设备能力 + 图事实 + 配置，
@@ -23,8 +24,26 @@ import vk_swapchain;
 import scene_context;
 import taa_jitter;
 import render_graph;
+import runtime_config;  // FsrTuning / FsrTunablesLive（阶段 5：fsr 块五枚运行期旋钮活值载体）
 
 namespace Knodax {
+
+/**
+ * 阶段 5 第一步：FSR 五枚运行期旋钮的**活值载体**（唯一实例，emplace 进 registry.ctx()）。
+ *
+ * 为什么走 `shared_ptr` 载体（同 `RtgiDenoiseLive` 先例）：这五枚是每帧写进 CB/各 pass push
+ * 的调参（不改图形态），runtime.lua 热重载回调只拿得到 registry ⟹ 载体必须住 ctx；同一个
+ * shared_ptr 递给 `UpscaleOwnRuntime`（每帧 build 前同步进常量块）与 `/state`（fsr.tunables
+ * 申报值 = 生效值）。缺键/缺块时 `fsrTuning` 已是 `FsrTuning{}`（vendor 基线），本条不填默认数。
+ * @param registry   场景 registry（ctx 活值载体落点）
+ * @param fsrTuning  启动期配置快照（`RuntimeConfig::fsrTuning` 原样透传）
+ * @return 活值载体 shared_ptr（同一实例交给 `registerFsrBody`）
+ */
+std::shared_ptr<FsrTunablesLive> wireFsrTunables(entt::registry& registry, FsrTuning fsrTuning) {
+	auto live = std::make_shared<FsrTunablesLive>(FsrTunablesLive{.value = fsrTuning});
+	registry.ctx().emplace<std::shared_ptr<FsrTunablesLive>>(live);
+	return live;
+}
 
 /**
  * 批 14.5 第四批：把「抖动要不要开、序列周期是多少」写进 SceneEnv（抽函数控复杂度）。

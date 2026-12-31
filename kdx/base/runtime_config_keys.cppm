@@ -90,6 +90,14 @@ constexpr std::string_view kRuntimeKeys[]{
 	"tonemap.curve",
 	"fsr.temporal",
 	"fsr.jitter",
+	// 阶段 5 第一步：vendor 遗留 5 个 FSR configure key 的运行期旋钮（同住 `fsr` 块；
+	// 语义/默认值/合法域 → `FsrTuning` 声明处，解析 → `readFsrTuningBlock`）。
+	// 表形态块口径 = 表名一条 + `表.子键` 各一条；本块表名由既有 `fsr.*` 前缀覆盖。
+	"fsr.velocity_factor",
+	"fsr.reactiveness_scale",
+	"fsr.shading_change_scale",
+	"fsr.accumulation_added_per_frame",
+	"fsr.min_disocclusion_accumulation",
 	"ssr.enabled",
 	"ssr.max_distance_radii",
 	"ssr.thickness_px",

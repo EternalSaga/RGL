@@ -1084,7 +1084,7 @@ int runSceneWorld(SceneWorldIo& io) {
 		meshletAssembly.cullService.get(),
 		// G1：HDR bloom 的调参与创建期门（configs.runtime.bloom）。图里到底有没有那四条
 		// pass 由 graphResult.bloomDecorated 带出，本参数只给节点体持有值。
-		configs.runtime.bloom);
+		configs.runtime.bloom, configs.runtime.fsrTuning);
 
 	// 后端装配后挂阶段（Renderer / ShaderRegistry 就绪、帧循环之前一次）：簇化轴三连 →
 	// RTGI 逐帧 refit TLAS → 通用子系统阶段挂点（shader_playground 在此装配相机命令服务）。
