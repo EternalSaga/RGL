@@ -14,7 +14,7 @@ import shadow_config;          // 点光 EVSSM 策略默认值（RgPlanInput 默
 // （`rtgi.dynamic_tlas` / `rtgi.bake`）、关档与行为档（`aa.off` /
 // `gi.baked` / `contact_shadow.off` / `point_shadows.off`）、RTGI trace 的五枚分支门（只进
 // `RgPlanInput::activeFeatures`，改图的是 `planRtgiTrace`）、基础图构造（`shadow.none/csm/pcss`
-// 三档，见 docs/渲染图重构_长程计划.md §3「无条件 base 图」）。有人 adopt 它们时
+// 三档，见 skill `kdx-render-feature` §0.4 不变量 2）。有人 adopt 它们时
 // `adoptFeature` 返回 `legacyNotPlanned` 出声，不静默跳过。⚠ 码名里的 "legacy" 是历史口径：
 // 今天"表外"不等于"还没迁"（改码名要连 RPC 与测试一起，本任务不动）。
 // ⚠ shadow.evssm 自下一批收口第 1 刀起、shadow.izb 自第 2 刀起**有 plan**

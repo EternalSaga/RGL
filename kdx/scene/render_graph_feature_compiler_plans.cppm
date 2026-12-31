@@ -150,7 +150,7 @@ RgFeaturePlan planContactShadowSs(const RgGraphDesc& desc, const RgPlanInput&) {
 		return plan;
 	const auto prior = priorDepthWriter(desc, *lightIdx);
 	if (!prior) {
-		// 🔴 长程计划 §2 不变量 5：不支持 = 结构化拒绝，**没有**「少发那条 depth 输入 + 少发那条
+		// 🔴 skill `kdx-render-feature` §0.4 不变量 5：不支持 = 结构化拒绝，**没有**「少发那条 depth 输入 + 少发那条
 		// store 补丁、其余照插」这一档。ss 档那条 SPV 采 depthTex，图上少了这条 sampleRead 就没有
 		// ColorAttachmentOptimal → ShaderReadOnly 的布局转换，而 compile 看不见这件事：它只校验
 		// 「声明了的引用」，SPV 声明了而图没声明 = 它眼里这张图完全合法 ⟹ 不拒就是把「这张图接不了

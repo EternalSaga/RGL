@@ -110,7 +110,7 @@ void appendCanonicalValue(std::string& canonical, const T& value) {
  * 一条 pass 附件引用喂进摘要的字段（读/写两侧同尺）。字段清单 = 主接口 `:model` 的
  * `visitPassAttachmentFields`，本文件不再手抄。
  *
- * 🔴 **`clear.*` 现状不进摘要**（长程计划 §4 P3 第 3 条的待裁决不对称：输入边的
+ * 🔴 **`clear.*` 现状不进摘要**（债-238 的待裁决不对称：输入边的
  *    load/store/clear 无语义、输出边的 clear 没进 hash）。裁决前口径不许顺手改，所以这里
  *    **显式忽略**这几格，而不是从访问器清单里删掉它们——桥与两份测试 helper 都要比 `clear`。
  * ⚠ 摘要是单侧计算：访问器只有成对协议，同一对象传两次、只吃 b 值。

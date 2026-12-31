@@ -2,7 +2,7 @@ module;
 #include <doctest/doctest.h>
 /**
  * test_lua_graph_plan —— S1 spike：Lua 显式 typed builder 产出的 `RgFeaturePlan`
- * 与手写 C++ plan 逐位等价（docs/Lua渲染图_提议.md §7 S1）。
+ * 与手写 C++ plan 逐位等价（`git:docs/Lua渲染图_提议 §7 S1`）。
  *
  * ## 被测
  *

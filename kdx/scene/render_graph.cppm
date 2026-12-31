@@ -618,7 +618,7 @@ export const RgGraphDesc& deferredRenderGraphDesc();
  *
  * 🔴 **这是 base 图的构造，不是特性编辑**：永远没有 plan，也不进 `compileFeatures`。调用点 =
  * 装配层构造 base 图的无条件段（`finalizeBaseGraph`，与 reserved 附件同一段）；catalog 的
- * base 名字表与 builtin selfCheck 吃它当形状源（长程计划 §3「无条件 base 图」行）。
+ * base 名字表与 builtin selfCheck 吃它当形状源（skill `kdx-render-feature` §0.4 不变量 2）。
  *
  * 阴影段（`drawSource="shadow"`）现在真的有 draw：载体 = `FrameDrawList::shadowCalls`
  * （逐 cascade 分段，边界数组 `shadowBoundaries`、取段 `shadowSegment(c)`；源几何与主视野

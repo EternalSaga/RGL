@@ -1012,7 +1012,7 @@ void visitAttachmentFields(const RgAttachmentDesc& a, const RgAttachmentDesc& b,
  * clear.depth`（前四格 = 摘要 `appendPassAttachment` 的现状顺序）。
  *
  * 🔴 摘要侧**现状不吃 `clear.*`**（输入边的 load/store/clear 无意义、输出边的 clear 没进 hash：
- * 这条不对称是长程计划 §4 P3 第 3 条要裁决的对象，裁决前摘要口径不许顺手改）。忽略动作必须写
+ * 这条不对称是债-238 待裁决的对象，裁决前摘要口径不许顺手改）。忽略动作必须写
  * 在消费方，不许从清单里删格 —— 桥与测试都要比它。
  * @param a     左侧引用
  * @param b     右侧引用

@@ -530,6 +530,17 @@ RETIRED_DOC_NAMES = {
                    "`git log --all --first-parent -- <该文件>`）；教训就近写**当前任务文档**"
                    "（可改写：被实测推翻的旧教训直接删，只留正确做法），能落成测试/护栏的必须落成；"
                    "引用历史条目写 `git:调试历史 <日期>`",
+    "Lua渲染图_提议.md": "2026-12-31 随阶段 3A 文档退场定稿删除（原文 `git:docs/Lua渲染图_提议`）；"
+                         "现行操作姿势/对象 builder → skill `kdx-render-feature` §0.1/§1.6；"
+                         "shader 单一真相源与四层边界 → 同 skill §1.6；"
+                         "开放项（内置图 source、错误行号、热重载）→ `docs/还债总账.md` 债-240/241；",
+    "Lua渲染管线_水面试点.md": "2026-12-31 随阶段 3A 文档退场定稿删除（原文 "
+                               "`git:docs/Lua渲染管线_水面试点`）；水面 v0 现行实现/参数/编辑器 → "
+                               "代码（`kdx/data/plans/water_plan.lua`、water 着色器契约、"
+                               "`kdx/frame/param_pages_impl.cppm`）与 skill `kdx-render-feature`；",
+    "渲染图重构_长程计划.md": "2026-12-31 随阶段 3A 文档退场定稿删除（原文 "
+                             "`git:docs/渲染图重构_长程计划`）；图不变量 → skill `kdx-render-feature` §0.4；"
+                             "开放项（loadOp/storeOp 不对称、P4b 别名暂停）→ `docs/还债总账.md` 债-238/239；",
 }
 
 # ─── 已退役配置键的「可执行配方」对账（rules_text.retired_config_key_checks，§1.10）─────

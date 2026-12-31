@@ -6,7 +6,7 @@ import render_graph_features;          // RgRefusal / RgRefusalCode
 import render_graph_feature_compiler;  // RgFeaturePlan / RgEditOp / RgPlanInput
 
 // lua_graph_plan —— **S1 spike**：证明 Lua 能用「显式 typed builder」产出一份与 C++ plan
-// 逐位等价的 `RgFeaturePlan`（docs/Lua渲染图_提议.md §7 S1；判据 = 与手写 C++ plan 落图后
+// 逐位等价的 `RgFeaturePlan`（`git:docs/Lua渲染图_提议 §7 S1`；判据 = 与手写 C++ plan 落图后
 // 的图摘要/附件表摘要相同、diff 三段为空）。
 //
 // ## 边界（硬约束，别再试别的方向）

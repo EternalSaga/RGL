@@ -53,7 +53,7 @@ Knodax 现在是**三层**，不要混：
 - **裸字符串默认 = error**（`Freeform/Path/ExternalId/Identifier` 四类显式注解放行，
   合法字符串仍打读数）；已知 pass/附件/state/format/feature/draw 名必须用
   `rg.name/state/format/feature/draw` 生成常量，枚举必须 `Scalar<Enum>`。
-  完整提议/实验阶梯与对象模型后续用途 → `docs/Lua渲染图_提议.md` §4。
+  完整设计边界/实验阶梯与对象模型后续用途（历史凭据）→ `git:docs/Lua渲染图_提议 §4/§7`。
 
 ### 0.2 “一股脑加 C++”的边界
 
@@ -76,6 +76,17 @@ Knodax 现在是**三层**，不要混：
 | **启动期/离线** | RTGI bake/probe、资产上传 | 启动期模块，不进帧图 | 不进 `drawFrame` 命令流 |
 
 不确定时先问 owner。不要为了“看起来统一”新造 pass kind / 第二套 descriptor 绑定 / 第二条改图入口。
+
+### 0.4 渲染图不变量（重构收敛，改图前先对）
+
+1. **拓扑与 image 附件状态只走一条来路**：`RgGraphDesc` → plan/ops → `compileFeatures` → `compileRenderGraph` → `CompiledRenderGraph`；特性编辑不直接改 desc。
+2. **基础图构造不是特性编辑**：内建图 / Lua 基础图 / 无条件 shadow 由 base desc + base finalize 构造；不进 `compileFeatures`，也不得伪装成“可开关特性”。
+3. **图拥有资源声明与生命周期意图，池负责分配，模块拥有节点体**：buffer / AS 的 kind、读写边、`resident`/`transient`、期望 barrier 由图声明承载；实际分配归池；compute 节点体 / readback 归模块；barrier 终态 = 图产计划、执行器发。
+4. **稳定逻辑槽位是硬约束**：`RenderTargetCache` 槽号、已烘焙 binding、history、图外消费者不参与别名；别名只换底层物理资源（`VK_IMAGE_CREATE_ALIAS_BIT`），image 先于 buffer/AS。
+5. **不支持 = 结构化拒绝**：`RgRefusal` 是唯一“这张图接不了”的表达；不许 warn + 继续跑。
+6. **生产型 `decorate*Pass` 零入口终态**（`production_decorator_checks`）：不要新造装饰器或第二编辑路径；真实 desc 只由 `applyFeaturePlan` 改。
+7. **图外工作必须显式**：每项图外工作有 `RgOffGraphWorkDecl` + `OffGraphSync` 边/应发次数；不许把同步藏进某个装饰器或模块的副作用里。
+8. **不做 big-bang**：每步都能独立过 `just gates`、都能回滚到上一步。
 
 ## 1. 加一个 image-only 特性（最短路径）
 
@@ -193,6 +204,18 @@ return { plan = plan }
    门开/关截图；`just lua-graph-api-check` 绿。
 7. 生成/修改 API 头或词表后必须跑 `just lua-graph-api` 并提交生成物；手写
    `state.Method` 行 = 0，否则 `lua-graph-api-check` 红。
+
+**Shader 单一真相源（硬约束）**：Lua/编辑器**不产 shader**——不生成 shader 文本、entry point、
+binding 布局或 pipeline permutation；唯一真相源 = `shaders/*.slang` + schema + `just reflect`
+生成物。可自动生成的只有反射 manifest 派生的 Lua 参数 schema/typed setter（字段/偏移仍只有反射
+一份，Lua 不手抄 offset）；节点图若未来存在，只能是 build-time 生成器、产物入库，运行时不得再
+生成第二套。
+四层边界（2026-12-12 拍板）：① 选已注册条目（`rg.entry.*`）做；② 传参数（反射 → typed setter）做；
+③ 构建期注册一份带 schema 的 kernel = 边界，暂不扩（组合在算子层、扩展在注册层，不是运行期 JIT）；
+④ 运行期交 SPV / shader 源码 = **否决**（图编译器安全链建立在「SPV 声明的 binding ↔ 图声明的边」
+机器对账上：`check_shader_deps.py` R1/R5/R6/R7、`bakeBindingMappings`；运行期 SPV 让 barrier 推导、
+描述符布局、entry point、DEP 闭包全无出处，还会造第二套真相源）。开放判据 = 变化只影响**风格/场景
+观感**还是**引擎语义**；后者（light / geometry / tonemap）不开放，基础光照 operation 仍关闭。
 
 ## 2. 复杂链 plan（ReSTIR GI trace / ReSTIR DI 显式 ops）
 

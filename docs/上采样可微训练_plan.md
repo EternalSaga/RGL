@@ -284,10 +284,11 @@ C++ 前向 plan 的生产 owner 迁到 Lua，给前向图一个单一归属。�
   参数（显式重置才写）；候选参数另落文件，绝不自动改 `runtime.lua`/交付默认。
 - **阶段 3 优化器**：先 host 一步（小 host-visible 缓冲/fence 读回，SGD/Adam 可替换策略）；
   GPU 优化器 pass 推迟到张量/吞吐需要时。
-- **渲染图历史文档退场（工作完成后）**：阶段 3A 落地并验证后，`docs/Lua渲染图_提议.md`、
-  `docs/Lua渲染管线_水面试点.md`、`docs/渲染图重构_长程计划.md` 定稿删除；删前把仍承重的
-  规则迁到 skill `kdx-render-feature`/现行规范/代码注释，更新 `docs/技术概念.md` 索引与仓内
-  引用（不留悬空指针）。
+- **渲染图历史文档退场（已完成，2026-12-31）**：三份历史文档已定稿删除（原文留 git：
+  `git:docs/Lua渲染图_提议`、`git:docs/Lua渲染管线_水面试点`、`git:docs/渲染图重构_长程计划`）；
+  承重规则已迁 skill `kdx-render-feature` §0.4（不变量）/§1.6（Lua plan、shader 单一真相源与
+  四层边界）与 `docs/还债总账.md`（债-238/239/240/241），`docs/技术概念.md` 索引与全仓引用已
+  更新，`tools/checks/config.py` 的 `RETIRED_DOC_NAMES` 已登记退役名。
 ---
 
 ## 4. 阶段拆分与验收
@@ -535,12 +536,12 @@ C++ 前向 plan 的生产 owner 迁到 Lua，给前向图一个单一归属。�
 4. **验收**：Lua 与 C++ oracle 落图摘要/形状逐项相同（附件 23/pass 8/边/清值/store/顺序）；
    `aa=fsr` 默认前向逐位不变（`just fsr-own-oracle-gpu`、smoke/截图锚、`just gates` 六步）；
    交付图不含训练/反向节点。
-5. **文档退场**（本刀落地后）：按 §3.10 把 `docs/Lua渲染图_提议.md`、
-   `docs/Lua渲染管线_水面试点.md`、`docs/渲染图重构_长程计划.md` 定稿删除；删前迁仍承重规则到
-   skill `kdx-render-feature`/现行规范/代码注释，更新 `docs/技术概念.md` 索引与全部仓内引用，
-   跑 `just checks --strict` 确认无悬空引用。
+5. **文档退场（✅ 已完成，2026-12-31 后续刀）**：按 §3.10 三份历史文档已定稿删除——
+   `git:docs/Lua渲染图_提议`、`git:docs/Lua渲染管线_水面试点`、`git:docs/渲染图重构_长程计划`；
+   承重规则已迁 skill `kdx-render-feature` §0.4/§1.6 与 `docs/还债总账.md` 债-238–241；
+   `docs/技术概念.md` 索引与全部仓内引用已更新，`just checks --strict` 绿。
 
-- **3A 落地（2026-12-31，前向 owner 迁 Lua；文档退场留给下一刀）**：
+- **3A 落地（2026-12-31，前向 owner 迁 Lua；文档退场随后续刀已完成）**：
   - **生产 owner**：新增 `kdx/data/plans/upscale_own_plan.lua`（对象 builder + 生成 `rg.*`
     常量，顶层只定义函数 + return，零副作用），是 `aa.fsr` 前向的唯一生产 owner；8 pass /
     23 附件 / tonemap redirect / ping-pong readWrite / load-store / 幂等与拒绝面与 C++ oracle
@@ -577,8 +578,12 @@ C++ 前向 plan 的生产 owner 迁到 Lua，给前向图一个单一归属。�
       `ac3dd5f9a9abfdd581dccded2b634c7f`、`aa_fsr_ssr` `0ee7deb4d807e1a531cad48977fc36d0`
       与改前逐位相同（`aa_fsr_temporal` 时域档不保证跨进程逐位）。
     - `just test` rc=0（2638 例 / 445477 断言，两轮一致）；`just gates` 六步中 build /
-      test / tools-check / rtgi-gate-on / velocity-check rc=0，仅 `checks --strict` 因工作区并发
-      WIP 的 `docs/还债总账.md:304` 悬空指针红（外部残留，不在本刀文件）。
+      test / tools-check / rtgi-gate-on / velocity-check rc=0（`checks --strict` 当时因并发 WIP
+      的 `docs/还债总账.md` 反引号指针红；已改为普通文本并复跑 rc=0）。
+  - **文档退场（2026-12-31 后续刀，已完成）**：三份历史文档已定稿删除（原文
+    `git:docs/Lua渲染图_提议` / `git:docs/Lua渲染管线_水面试点` / `git:docs/渲染图重构_长程计划`）；
+    承重规则 → skill `kdx-render-feature` §0.4/§1.6 与 `docs/还债总账.md` 债-238–241；
+    退役名已登记 `tools/checks/config.py` 的 `RETIRED_DOC_NAMES`。
 
 #### 3B：训练子系统 + 可微原语 + K=1 闭环
 
