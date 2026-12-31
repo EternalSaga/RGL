@@ -29,8 +29,9 @@ import graph_rt_spec;
 import compute_registry;
 import fsr_body;
 import upscale_own;       // 阶段 3 自家 8 pass 节点体登记（默认 `aa.fsr` 实现）
+import training_pass;     // 阶段 3B-2a dev-only 训练 loss 段节点体登记（upscale.train）
 import pass_vocabulary;
-import runtime_config;    // FsrTunablesLive（阶段 5：fsr 块五枚运行期旋钮活值载体）
+import runtime_config;    // FsrTunablesLive / TrainingConfig（阶段 3B-2a 训练配置）
 
 namespace Knodax {
 
@@ -76,10 +77,13 @@ std::optional<uint32_t> ensureUpscaleOutSlot(RenderTargetCache& rtCache,
 void registerFsrBody(ComputeRegistry& registry, DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, const CompiledRenderGraph& graph, vk::Extent2D renderExtent,
 	vk::Extent2D upscaleExtent, bool temporal,
-	std::shared_ptr<FsrTunablesLive> fsrTunablesLive) {
+	std::shared_ptr<FsrTunablesLive> fsrTunablesLive, const TrainingConfig* training) {
 	if (graphHasPassState(graph.passes, RgPassKind::compute, kUpscalePrepareInputsState)) {
 		registerUpscaleOwnBodies(registry, device, resources, rtCache, graph, renderExtent,
 			upscaleExtent, temporal, std::move(fsrTunablesLive));
+		// 阶段 3B-2a：dev-only 训练 loss 段（图里没有 training_* pass 时首行早退 = 零构造）。
+		registerTrainingBodies(registry, device, resources, rtCache, graph, renderExtent,
+			upscaleExtent, training);
 		return;
 	}
 	if (!graphHasPassState(graph.passes, RgPassKind::compute, kUpscaleState))

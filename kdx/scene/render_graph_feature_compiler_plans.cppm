@@ -428,6 +428,19 @@ RgFeaturePlanFn computeChainPlanFunction(std::string_view featureId) {
 	return nullptr;
 }
 
+/**
+ * 阶段 3B-2a：`upscale.train` 只有 Lua plan owner（`upscale_train_plan.lua`）；静态表里
+ * 不留 C++ 前向/训练 plan 副本，但保留这条**结构化拒绝**兜底——特性生效而 provider 没装载时
+ * 必须响亮拒绝（`legacyNotPlanned`），不能静默跳过变成「看起来开了训练其实没落图」。
+ */
+RgFeaturePlan planUpscaleTrainProviderRequired(const RgGraphDesc&, const RgPlanInput&) {
+	RgFeaturePlan plan;
+	plan.refusal = featureRefusal(RgRefusalCode::legacyNotPlanned, "upscale.train", "plan",
+		"训练图特性 'upscale.train' 的 plan owner 是 Lua 脚本 upscale_train_plan.lua；"
+		"当前没有挂载其 LuaPlanProvider（训练子系统未声明/未装载，或 provider 装载失败）");
+	return plan;
+}
+
 /** 诊断特性的 plan 查表（picking / highlight / material_debug；拆出守认知复杂度阈值）。 */
 RgFeaturePlanFn diagnosticFeaturePlanFunction(std::string_view featureId) {
 	if (featureId == "diagnostics.picking")
@@ -436,6 +449,8 @@ RgFeaturePlanFn diagnosticFeaturePlanFunction(std::string_view featureId) {
 		return planDiagnosticsHighlight;  // T9b：同门，次序由目录 after/before 承担
 	if (featureId == "diagnostics.material_debug")
 		return planMaterialDebug;  // A3d-1：材质标定 debug 视图（light 前独立 compute pass）
+	if (featureId == "upscale.train")
+		return planUpscaleTrainProviderRequired;  // 阶段 3B-2a：Lua provider 未装载 = 结构化拒绝
 	return nullptr;
 }
 

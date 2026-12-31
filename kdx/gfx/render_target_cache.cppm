@@ -87,6 +87,34 @@ export struct RtAttachmentSpec {
 };
 
 /**
+ * 默认单描述符图附件规格（`graph_rt_spec::rtSpecFor` 的空 descriptor 档与训练图附件
+ * ensure 共用同一份公式；避免调用点手拼第二个真相）。范围 = 全 mip 采样项
+ * `{aspect, 0, mipLevels, 0, 1}`（`storageImage=true` 时 STORAGE 项仍由 `ensure` 归一化追加）。
+ * @param aspect 附件 aspect
+ * @param mipLevels mip 数
+ * @param usage 完整 usage（空 = 缓存默认档）
+ * @param storageImage 是否带 compute storage 描述符
+ * @param preIssuedSampleSlot 采样项预发槽号（nullopt = 首建领号）
+ * @return RT 缓存规格
+ */
+export RtAttachmentSpec defaultAttachmentSpec(vk::ImageAspectFlags aspect, uint32_t mipLevels,
+	vk::ImageUsageFlags usage, bool storageImage,
+	std::optional<uint32_t> preIssuedSampleSlot = std::nullopt) {
+	RtAttachmentSpec spec{};
+	spec.aspect = aspect;
+	spec.mipLevels = mipLevels;
+	spec.usage = usage;
+	spec.storageImage = storageImage;
+	spec.descriptors.push_back(RtDescriptorSpec{
+		.range = vk::ImageSubresourceRange{aspect, 0, mipLevels, 0, 1},
+		.type = vk::DescriptorType::eSampledImage,
+		.layout = vk::ImageLayout::eShaderReadOnlyOptimal,
+		.heapSlot = preIssuedSampleSlot,
+	});
+	return spec;
+}
+
+/**
  * offscreen RT 缓存条目（Phase 6 批次 4；架构债务续账步骤 2 随 RenderTargetCache 拆出，
  * 原 Resources::RtAttachment）。key = attachment 名，幂等创建 / extent 失配重建（随
  * swapchain resize，重建前 waitIdle——双帧在飞下旧 RT 可能仍被另一帧命令引用，同

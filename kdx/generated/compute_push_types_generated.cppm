@@ -676,6 +676,27 @@ namespace Knodax {
     static_assert(offsetof(StaticPointShadowBakePush, layerOffsetWords) == 24, "Field StaticPointShadowBakePush.layerOffsetWords offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(StaticPointShadowBakePush, skipInstance) == 28, "Field StaticPointShadowBakePush.skipInstance offset does not match shader reflection (scalar layout drift!)");
 
+    export struct TrainingGtUploadPush {
+        uint32_t width;
+        uint32_t height;
+    };
+    static_assert(sizeof(TrainingGtUploadPush) == 8, "Size of C++ struct TrainingGtUploadPush does not match shader reflection!");
+    static_assert(offsetof(TrainingGtUploadPush, height) == 4, "Field TrainingGtUploadPush.height offset does not match shader reflection (scalar layout drift!)");
+
+    export struct TrainingLossPush {
+        uint32_t width;
+        uint32_t height;
+    };
+    static_assert(sizeof(TrainingLossPush) == 8, "Size of C++ struct TrainingLossPush does not match shader reflection!");
+    static_assert(offsetof(TrainingLossPush, height) == 4, "Field TrainingLossPush.height offset does not match shader reflection (scalar layout drift!)");
+
+    export struct TrainingLossReducePush {
+        uint32_t width;
+        uint32_t height;
+    };
+    static_assert(sizeof(TrainingLossReducePush) == 8, "Size of C++ struct TrainingLossReducePush does not match shader reflection!");
+    static_assert(offsetof(TrainingLossReducePush, height) == 4, "Field TrainingLossReducePush.height offset does not match shader reflection (scalar layout drift!)");
+
     export struct TransmissionCopyPush {
         uint32_t width;
         uint32_t height;

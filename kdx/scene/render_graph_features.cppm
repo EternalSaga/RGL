@@ -100,6 +100,9 @@ export enum class RgCapabilityKey : uint8_t {
 	accelerationStructure,   ///< TLAS/BLAS 已在场
 	rtgiBake,                ///< SH9 探针场烘焙产物在场
 	fsrUpscaler,             ///< FSR 3.1 上采样模块可用
+	/// 阶段 3B-2a：dev-only 训练子系统已声明且训练模式激活（main:subsystems 的
+	/// `subsystemTrainingActive` 唯一判据；未声明/关档 = 缺它 = 训练图特性结构化拒绝）。
+	upscaleTraining,
 	// S3d：evssmShadow 已删——EVSSM 是 shader 变体，全仓没有该能力生产者；留着会让
 	// shadow.quality=very_soft 恒 unavailable（幽灵键）。加新键必须同时有装配层生产者。
 	count,                   ///< 哨兵（数组长度；不是能力）
@@ -542,7 +545,7 @@ export [[nodiscard]] std::vector<RgOffGraphWorkDecl> offGraphWorkDecls(
  */
 export RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& shadow,
 	bool diagnosticsPicking = false, bool sceneHasTransmission = false,
-	bool diagnosticsMaterialDebug = false);
+	bool diagnosticsMaterialDebug = false, bool trainingActive = false);
 
 /**
  * 纯函数解析：语义档 + 能力 + 会话 override → 每个实现组选一个实现。

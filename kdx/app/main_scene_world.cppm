@@ -24,6 +24,7 @@ import :contract_rtgi;
 import :contract_subsystems;
 import :contract_meshlet;
 import :contract_render_backend;
+import :scene_capability;  // 启动期图编译能力快照（纯值构造；职责拆出）
 
 import :animation;  // 启动期动画预检（容量 + clip 存在性；本文件顶到 500 行代码上限后拆出）
 import :rtgi;  // RTGI 装配数据准备分区（实例颜色/几何表；2026-11-01 M1 拆出）
@@ -338,26 +339,6 @@ PreBakeConsumerSlots wirePreBakeConsumerSlots(RenderTargetCache& rtCache,
 }
 
 /**
- * 图编译的**能力快照**（装配事实 → 值类型；resolver 不读设备）。
- * S1 只填今天有消费者的四项：RT 门、加速结构、GI 烘焙在场位、FSR 请求。
- * @param device 设备上下文（rtgiEnabled = 设备 RT 能力；RT 是硬前置，能力不齐启动就失败）
- * @param runtime runtime.lua 产物（aa 三态）
- * @return 只读能力快照
- */
-RgCapability graphCapabilityOf(const DeviceContext& device, const RuntimeConfig& runtime) {
-	RgCapability capability;
-	capability.set(RgCapabilityKey::rayTracing, device.rtgiEnabled());
-	capability.set(RgCapabilityKey::accelerationStructure, device.rtgiEnabled());
-	// RTGI 是硬前置：设备建成 ⟹ 烘焙能力在位（旧 rtgi.enabled 配置门已删）。
-	capability.set(RgCapabilityKey::rtgiBake, device.rtgiEnabled());
-	// 上采样节点已纳图（默认自家 8 个 `upscale_*` pass 节点体；对照 vendor `upscale` +
-	// FsrPassBody）——设备缺 shaderFloat16/Int16 时
-	// 节点体无法构造，把设备事实并进能力键，让 resolver/compileFeatures 结构化拒绝（不静默降级）。
-	capability.set(RgCapabilityKey::fsrUpscaler, runtime.aaWantsFsr() && device.shader16Supported());
-	return capability;
-}
-
-/**
  * 启动基线两行（批 9.5 观测面；调用点 = 全部 GPU 资源装配完、进帧循环前）。
  *
  * 立这两行的动机：① 全仓此前**没有任何显存总量读数**（vmaBuildStatsString /
@@ -435,6 +416,10 @@ void wireStartupContexts(entt::registry& registry, StartupConfigs& configs,
 	registry.ctx().emplace<Camera>(std::move(configs.camera.camera));
 	// 本次启动声明的子系统名（通用挂点按名分发；清单子集校验已在 loadAllConfigs 完成）。
 	registry.ctx().emplace<ActiveSubsystems>(ActiveSubsystems{.names = configs.subsystems});
+	// dev-only 训练子系统配置 ctx（仅 subsystems.lua 声明 training 且 training.lua 解析成功时
+	// 非空；未声明 = 不入 ctx ⟹ subsystemTrainingActive 恒 false ⟹ 零注册/零特性）。
+	if (configs.training)
+		registry.ctx().emplace<TrainingConfig>(std::move(*configs.training));
 	// 本次启动 profile 状态（中性查询/挂点：相机 owner 与 shader 热重载结构性约束读它）。
 	registry.ctx().emplace<StartupProfileState>(StartupProfileState{
 		.profileName = configs.startupProfile, .anchor = configs.anchorProfile});
@@ -491,6 +476,17 @@ void wireStartupContexts(entt::registry& registry, StartupConfigs& configs,
  * 不同轴（UI 不出现但引擎照跑 vs 起不来）——拆的判据写在 main_imgui_wiring.cppm 文件头。
  * 调用点仍在本文件 runEngine 里，声明序契约不变（imguiLayer 是本文件栈上的 RAII 对象）。
  */
+
+/**
+ * 启动期图能力快照 + 阴影装配事实（纯值 + 一次解析回写；`runSceneWorld` 体 100 行红线内
+ * 收成一行调用）。能力快照本身住 `main:scene_capability`，这里只串「训练能力位判据 →
+ * 快照 → `setResolvedShadowModeFromAssembly`」这一条启动期求值序。
+ */
+RgCapability prepareSceneGraphCapability(entt::registry& registry, const DeviceContext& device, const RuntimeConfig& runtime) {
+	RgCapability capability = graphCapabilityOf(device, runtime, subsystemTrainingActive(registry));
+	setResolvedShadowModeFromAssembly(capability, runtime);
+	return capability;
+}
 
 /**
  * DIAG 可见窗 fault 排查的每帧回调工厂 = `main()` 的**调试面阶段之二**。
@@ -867,8 +863,8 @@ int runSceneWorld(SceneWorldIo& io) {
 	// S3d：shadow 是行为性实现（没有 plan，图拓扑不变），它的效果住在 ShadowFormPlan。
 	// ShaderRegistry 构造期就会读这张表，所以必须在它之前把解析结果变成装配事实
 	// （具体判据/日志在 :shadow_resolve）；同一份能力快照也给下面的 compileGraphOrThrow。
-	const RgCapability graphCapability = graphCapabilityOf(vkDevice, configs.runtime);
-	setResolvedShadowModeFromAssembly(graphCapability, configs.runtime);
+	const RgCapability graphCapability
+		= prepareSceneGraphCapability(registry, vkDevice, configs.runtime);
 	// 管线表（Phase 4 批次 2：ShaderRegistry，零 entt）：规格来自 configs/scene.lua；
 	// 条目全按需建（画不画 = entity 有无，数据驱动）——模型 / proc_* 预设条目 C1 期
 	// addModelEntry、天空盒/光源条目各自前提满足时建。
@@ -898,9 +894,9 @@ int runSceneWorld(SceneWorldIo& io) {
 	// P2-I I1：灯存储容量 = 场景灯数（运行期容量；无编译期 8/16 槽上限）；vfx 门开时
 	// 追加 kVfxMaxFlashLights 余量供 light_flash 点光（门关不预留）。
 	const uint32_t lightCapacity = ensureForwardLightStorage(vkResources, configs.scene, configs.runtime.vfx.enabled);
-	// 早图（含资源名注册 / water plan / 门组合自检，定义在 main:graph）。
+	// 早图（含资源名注册 / 训练图 buffer 附件登记 / water plan / 门组合自检，定义在 main:graph）。
 	auto graphResult = compileEarlyGraph(configs.runtime, graphCapability, vkDevice, assets,
-		lightCapacity, vkSwapchain.getRenderExtent());
+		lightCapacity, vkSwapchain.getRenderExtent(), vkSwapchain.getExtent(), subsystemTrainingActive(registry));
 	// 点光可见度（binding 63）按渲染网格 × 灯容量分配；di_tile_lights（binding 81）同阶段领槽。
 	ensurePointVisibilityStorage(vkResources, vkSwapchain, lightCapacity, configs.scene, configs.runtime.vfx.enabled,
 		graphResult.rtgiDiDecorated, graphResult.pointShadowDecorated, graphResult.diRasterDecorated);
@@ -986,7 +982,7 @@ int runSceneWorld(SceneWorldIo& io) {
 	// S4b-3b 两段编译收口：items 已上传、buffer 已登记、取代生效事实已在 registry ctx；
 	// 此时才重编含图首 cull pass 的终图并核对早图图像 slot（门关 = 原地不动）。
 	finalizeMeshletCullGraph(configs.runtime, graphCapability, registry,
-		meshletAssembly.cullService.get(), graphResult);
+		meshletAssembly.cullService.get(), graphResult, subsystemTrainingActive(registry));
 
 	// 子系统首版数据必须在下面这串 RT 启动 pass **之前**就地应用。
 	// 为什么是这里（而不是更早/更晚）：更早会波及与 RT 无关的启动消费者（物理刚体、阴影

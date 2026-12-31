@@ -149,14 +149,19 @@ void runGateLint(const RuntimeConfig& runtime, const DeviceContext& device,
  */
 CompiledGraphResult compileEarlyGraph(const RuntimeConfig& runtime,
 	const RgCapability& capability, DeviceContext& device, const UploadedAssets& assets,
-	uint32_t lightCapacity, vk::Extent2D renderExtent) {
+	uint32_t lightCapacity, vk::Extent2D renderExtent, vk::Extent2D outputExtent,
+	bool trainingActive) {
 	registerGraphResourceNames(lightCapacity, renderExtent);
+	// 阶段 3B-2a：训练图的两枚 buffer 附件字节数在首编译之前登记（门关 = 不登记）；
+	// 输出分辨率 = 上屏 extent（GT 帧／loss/dL 全与它同尺寸）。
+	if (trainingActive)
+		registerTrainingGraphAttachments(outputExtent);
 	// 生产 plan 走 Lua。全部门关 = provider 为空（不读脚本）；任一门开但脚本装载失败 =
 	// 拒启动，不回落 C++（一个特性只能有一个 plan owner）。
-	auto planProvider = loadPlanProviderOrThrow(runtime);
+	auto planProvider = loadPlanProviderOrThrow(runtime, trainingActive);
 	auto graphResult = compileGraphOrThrow(configPath("render_graph.lua").c_str(), runtime,
 		capability, /*includeMeshletCull=*/false, std::move(planProvider),
-		sceneNeedsTransmission(assets));
+		sceneNeedsTransmission(assets), trainingActive);
 	runGateLint(runtime, device, graphResult);
 	return graphResult;
 }
@@ -187,10 +192,13 @@ std::string planScriptPath(std::string_view file) {
  * @return provider（全部门关或任一失败时为空）
  */
 std::shared_ptr<const RgPlanProvider> loadPlanProvider(const RuntimeConfig& runtime,
-	std::string& error) {
+	std::string& error, bool trainingActive) {
 	error.clear();
 	const bool upscaleOwn = runtime.aa == AaMode::fsr;
-	if (!runtime.water.enabled && !runtime.vfx.enabled && !upscaleOwn)
+	// 阶段 3B-2a：训练图特性只在训练子系统声明且训练模式激活、且 `aa.fsr` 生效时装载
+	// 它的 Lua plan owner（`upscale_train_plan.lua`）；门关 = 不读脚本。
+	const bool trainingPlan = upscaleOwn && trainingActive;
+	if (!runtime.water.enabled && !runtime.vfx.enabled && !upscaleOwn && !trainingPlan)
 		return {};
 	auto provider = std::make_shared<LuaPlanProvider>();
 	const auto loadOne = [&](std::string_view feature, std::string_view file) {
@@ -205,6 +213,8 @@ std::shared_ptr<const RgPlanProvider> loadPlanProvider(const RuntimeConfig& runt
 	bool ok = true;
 	if (upscaleOwn)
 		ok = loadOne("aa.fsr", "upscale_own_plan.lua") && ok;
+	if (trainingPlan)
+		ok = loadOne("upscale.train", "upscale_train_plan.lua") && ok;
 	if (runtime.water.enabled)
 		ok = loadOne("water", "water_plan.lua") && ok;
 	if (runtime.vfx.enabled)
@@ -217,13 +227,15 @@ std::shared_ptr<const RgPlanProvider> loadPlanProvider(const RuntimeConfig& runt
  * @param runtime 运行配置
  * @return provider（全部门关时为空）
  */
-std::shared_ptr<const RgPlanProvider> loadPlanProviderOrThrow(const RuntimeConfig& runtime) {
+std::shared_ptr<const RgPlanProvider> loadPlanProviderOrThrow(const RuntimeConfig& runtime,
+	bool trainingActive) {
 	std::string error;
-	auto provider = loadPlanProvider(runtime, error);
+	auto provider = loadPlanProvider(runtime, error, trainingActive);
 	const bool upscaleOwn = runtime.aa == AaMode::fsr;
-	if ((runtime.water.enabled || runtime.vfx.enabled || upscaleOwn) && !provider)
+	const bool trainingPlan = upscaleOwn && trainingActive;
+	if ((runtime.water.enabled || runtime.vfx.enabled || upscaleOwn || trainingPlan) && !provider)
 		throw std::runtime_error(
-			"water/vfx/aa.fsr 特性门已开，但 Lua plan 装载失败：" + error);
+			"water/vfx/aa.fsr/upscale.train 特性门已开，但 Lua plan 装载失败：" + error);
 	return provider;
 }
 
@@ -239,7 +251,8 @@ std::shared_ptr<const RgPlanProvider> loadPlanProviderOrThrow(const RuntimeConfi
  */
 CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& runtime,
 	const RgCapability& capability, bool includeMeshletCull,
-	std::shared_ptr<const RgPlanProvider> planProvider, bool sceneHasTransmission) {
+	std::shared_ptr<const RgPlanProvider> planProvider, bool sceneHasTransmission,
+	bool trainingActive) {
 	auto graphConfig = loadRenderGraphConfig(path);
 	if (!graphConfig)
 		throw std::runtime_error(graphConfig.error().describe());
@@ -255,7 +268,7 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 	context.planProvider = std::move(planProvider);
 	const RgGraphState featureState =
 		builtinIntent(runtime, context.shadow, context.diagnosticsPicking,
-			sceneHasTransmission, context.diagnosticsMaterialDebug);
+			sceneHasTransmission, context.diagnosticsMaterialDebug, trainingActive);
 	auto assembled = assembleGraph(context, featureState, includeMeshletCull, {});
 	if (!assembled) {
 		const RgRefusal& refusal = assembled.error();
@@ -287,7 +300,7 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 	return CompiledGraphResult{std::move(a.graph), std::move(a.desc), a.deferredMode,
 		a.taaDecorated, a.velocityDecorated, a.aoApplyDecorated, a.ssrDecorated,
 		a.waterDecorated, a.bloomDecorated, vfxDecorated, a.transmissionDecorated,
-		a.materialDebugDecorated,
+		a.materialDebugDecorated, a.trainingDecorated,
 		a.rtgiTraceDecorated,
 		a.rtgiDiDecorated,
 		a.diRasterDecorated,

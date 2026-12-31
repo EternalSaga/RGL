@@ -107,6 +107,27 @@ export inline constexpr std::string_view kUpscalePassName = "upscale";
 export inline constexpr std::string_view kUpscaleParamBufferName = "upscale_param_buffer";
 
 /**
+ * 阶段 3B-2a：dev-only 训练图特性（`upscale.train`）的图资源 / pass 名（单一真相源）。
+ * 图属附件：GT 镜像（`training_gt` rgba32_sfloat 输出分辨率）、dL/dout（`training_dloss`）、
+ * 块部分和（`training_loss_partial`，每 workgroup 一个固定槽位）、1×1 loss 标量镜像
+ * （`training_loss_readout`，供 `/readback` 观测）、GT 宿主上传缓冲（`training_gt_buffer`
+ * resident buffer，raw rgba32_sfloat 字节）与确定性标量缓冲（`training_loss_scalar` 16B）。
+ * pass：`training_gt_upload`（buffer→GT 图）→ `training_loss`（读 upscale_out + GT，写 dL
+ * 与固定槽位部分和）→ `training_loss_reduce`（固定顺序二段归约 → 标量 buffer/readout）。
+ * Lua plan owner = `kdx/data/plans/upscale_train_plan.lua`；交付 `aa=fsr` 图不含这些名字。
+ */
+export inline constexpr std::string_view kTrainingGtName = "training_gt";
+export inline constexpr std::string_view kTrainingGtFormat = "rgba32_sfloat";
+export inline constexpr std::string_view kTrainingDlossName = "training_dloss";
+export inline constexpr std::string_view kTrainingLossPartialName = "training_loss_partial";
+export inline constexpr std::string_view kTrainingLossReadoutName = "training_loss_readout";
+export inline constexpr std::string_view kTrainingGtBufferName = "training_gt_buffer";
+export inline constexpr std::string_view kTrainingLossScalarBufferName = "training_loss_scalar";
+export inline constexpr std::string_view kTrainingGtUploadPassName = "training_gt_upload";
+export inline constexpr std::string_view kTrainingLossPassName = "training_loss";
+export inline constexpr std::string_view kTrainingLossReducePassName = "training_loss_reduce";
+
+/**
  * 阶段 3 自家上采样实现（`upscale.fsr_own`）的 23 项图属附件契约（单一真相源）。
  *
  * 名字与 `kdx/base/upscale_tables.cppm` 的 23 资源表（19 内部 + 3 中间共享 + 输出

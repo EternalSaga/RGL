@@ -116,6 +116,7 @@ std::string_view capabilityKeyName(RgCapabilityKey key) {
 		case RgCapabilityKey::accelerationStructure: return "accelerationStructure";
 		case RgCapabilityKey::rtgiBake: return "rtgiBake";
 		case RgCapabilityKey::fsrUpscaler: return "fsrUpscaler";
+		case RgCapabilityKey::upscaleTraining: return "upscaleTraining";
 		case RgCapabilityKey::count: return "count";
 	}
 	return "?";

@@ -404,10 +404,12 @@ TEST_CASE("数量锚点：生成物里恰好 58 个 struct（漏登记一枚 sha
 	// 批 1B-1 光栅直接光 Tiled 剔除新增一枚：`DiTileCullPush`（di_tile_cull.comp.slang）。
 	// 阶段 2 批 2A 静态点光八面体阴影烘焙新增一枚：`StaticPointShadowBakePush`
 	// （static_point_shadow_bake.comp.slang）。
-	CHECK(countOccurrences(text, "export struct ") == 57);
+	// 阶段 3B-2a 训练 loss 段新增三枚（TrainingGtUploadPush / TrainingLossPush /
+	// TrainingLossReducePush，均 8B = 2×uint）。
+	CHECK(countOccurrences(text, "export struct ") == 60);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 57);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 60);
 }
 
 TEST_CASE("RtgiAtrousPush 布局：末格之后零 padding，step 在第 5 格（与 trace/temporal 的第 6 格分家）") {

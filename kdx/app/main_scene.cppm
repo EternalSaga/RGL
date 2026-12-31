@@ -906,8 +906,10 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// 批 14.5 第七批：TAA 与 FSR 时域互斥（判据与理由见 `resolveFsrTemporal`）。
 	const bool temporal = resolveFsrTemporal(fsrUsable, fsrTemporal, taaDecorated);
 	// 上采样节点体登记（判据 = 图里有自家 8 pass 或对照 vendor `upscale`；门关不构造）。
+	// 阶段 3B-2a：训练子系统配置 ctx（未声明 = 空指针；图里有训练 pass 而配置缺失 = 硬失败）。
 	registerFsrBody(*computeRegistryRaw, device, resources, rtCache, graphResult.graph,
-		swapchain.getRenderExtent(), swapchain.getExtent(), temporal, fsrTunablesLive);
+		swapchain.getRenderExtent(), swapchain.getExtent(), temporal, fsrTunablesLive,
+		registry.ctx().find<TrainingConfig>());
 	return RenderBackEnd{std::move(cullAssembly.cull), std::move(dgc), std::move(dgcStatic),
 		std::move(sync), std::move(vfx.runtime), std::move(vfx.pool),
 		std::move(computeRegistry),

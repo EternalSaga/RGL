@@ -1930,4 +1930,31 @@ export void refreshRuntimeDerivedFields(RuntimeConfig& cfg);
 export [[nodiscard]] std::expected<RuntimeConfig, Error> loadRuntimeConfig(
 	std::string_view path, RuntimeKeyTrace* trace = nullptr);
 
+/**
+ * dev-only 训练子系统的独立配置文件 `training.lua`（阶段 3B-2a）。
+ *
+ * 只在 `subsystems.lua` 声明 `training` 时才由启动期装载；出厂 `subsystems.lua` 不声明
+ * ⟹ 零注册/零缓冲/零帧钩子/零特性。不新增 `fsr.tunables` 键（交付参数表仍是那五枚）。
+ * 字段：
+ *  - `enabled`（bool，默认 false）：训练模式激活门；false = 声明了也不增强化/能力位。
+ *  - `dataset`（string）：`gt-dynamic-seq-v1` 数据集目录（enabled=true 时必填非空）。
+ *  - `frame_index`（int，默认 0）：取 manifest `frames[...]` 的 GT 帧。
+ *  - `loss`（string，默认 "l2"）：占位 loss 口径，当前只支持线性 HDR RGB L2
+ *    （与后续正式 loss 设计隔离；见 `kdx/shaders/training_loss.comp.slang` 头注释）。
+ */
+export struct TrainingConfig {
+	bool enabled = false;      ///< 训练模式激活开关（声明子系统不等于激活）
+	std::string dataset;       ///< gt-dynamic-seq-v1 目录路径
+	uint32_t frameIndex = 0;   ///< 取哪一帧的 GT
+	std::string loss = "l2";   ///< 占位 loss 口径（当前仅 "l2"）
+};
+
+/**
+ * 读取并严格解析 `training.lua`（未知键/类型错/引用错 = ConfigLoadFailed，点名键）。
+ * @param path 配置文件路径
+ * @return 解析产物；失败 = ConfigLoadFailed
+ */
+export [[nodiscard]] std::expected<TrainingConfig, Error> loadTrainingConfig(
+	std::string_view path);
+
 }  // namespace Knodax

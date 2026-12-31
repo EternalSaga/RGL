@@ -24,6 +24,15 @@ export inline constexpr std::string_view kRgNameVocabulary[] = {
 	kUpscaleOutName,
 	kUpscalePassName,
 	kUpscaleParamBufferName,
+	kTrainingGtName,
+	kTrainingDlossName,
+	kTrainingLossPartialName,
+	kTrainingLossReadoutName,
+	kTrainingGtBufferName,
+	kTrainingLossScalarBufferName,
+	kTrainingGtUploadPassName,
+	kTrainingLossPassName,
+	kTrainingLossReducePassName,
 	kUpscaleNewLocksName,
 	kUpscaleLanczosLutName,
 	kUpscaleSpdAtomicName,
@@ -263,6 +272,7 @@ export inline constexpr std::string_view kRgFeatureVocabulary[] = {
 	"diagnostics.picking",
 	"diagnostics.highlight",
 	"diagnostics.material_debug",
+	"upscale.train",
 	"meshlet_cull",
 };
 

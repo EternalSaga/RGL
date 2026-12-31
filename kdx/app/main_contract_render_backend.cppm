@@ -498,6 +498,6 @@ export std::optional<uint32_t> ensureUpscaleOutSlot(RenderTargetCache& rtCache,
 export void registerFsrBody(ComputeRegistry& registry, DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, const CompiledRenderGraph& graph, vk::Extent2D renderExtent,
 	vk::Extent2D upscaleExtent, bool temporal,
-	std::shared_ptr<FsrTunablesLive> fsrTunablesLive);
+	std::shared_ptr<FsrTunablesLive> fsrTunablesLive, const TrainingConfig* training = nullptr);
 
 }  // namespace Knodax

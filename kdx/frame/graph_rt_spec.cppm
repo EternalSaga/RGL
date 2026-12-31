@@ -39,20 +39,14 @@ namespace Knodax {
  */
 export RtAttachmentSpec rtSpecFor(const RgCompiledAttachment& att,
 	std::optional<uint32_t> preIssuedSampleSlot = std::nullopt) {
+	if (att.descriptors.empty())
+		return defaultAttachmentSpec(att.aspect, att.mipLevels, att.usage, att.storageImage,
+			preIssuedSampleSlot);
 	RtAttachmentSpec spec{};
 	spec.aspect = att.aspect;
 	spec.mipLevels = att.mipLevels;
 	spec.usage = att.usage;  // 非空 = 图声明的完整 usage（校验已在图侧做，不在此补位）
 	spec.storageImage = att.storageImage;
-	if (att.descriptors.empty()) {
-		spec.descriptors.push_back(RtDescriptorSpec{
-			.range = vk::ImageSubresourceRange{att.aspect, 0, att.mipLevels, 0, 1},
-			.type = vk::DescriptorType::eSampledImage,
-			.layout = vk::ImageLayout::eShaderReadOnlyOptimal,
-			.heapSlot = preIssuedSampleSlot,
-		});
-		return spec;
-	}
 	spec.descriptors.reserve(att.descriptors.size());
 	for (const RgAttachmentDescriptorDesc& d : att.descriptors) {
 		spec.descriptors.push_back(RtDescriptorSpec{

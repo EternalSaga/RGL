@@ -1,0 +1,406 @@
+module;
+#include <doctest/doctest.h>
+#include <array>
+#include <cstddef>
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <vector>
+
+/**
+ * test_training_graph —— 阶段 3B-2a dev-only 训练图特性（`upscale.train`）的验收
+ * （纯 CPU，零设备：真 LuaPlanProvider + 真 assembleGraph/compileRenderGraph）。
+ *
+ * ## 被测
+ *  · catalog 双闸：`upscale.train` requiresFeatures={aa.fsr}、
+ *    requiresCapabilities={fsrUpscaler, upscaleTraining}、after={aa.fsr}、provides 3 pass/6 附件；
+ *  · 生产 Lua plan（`upscale_train_plan.lua`）形状：只追加 loss 段、不复制前向 8 pass；
+ *    顺序 = upscale_rcas → training_gt_upload → training_loss → training_loss_reduce → tonemap；
+ *  · 图发 GT 宿主上传 buffer 的 hostWrite→computeRead 屏障（锚点 training_gt_upload）；
+ *  · 交付 `aa=fsr` 图（训练子系统未声明/模式关）零训练节点/附件；
+ *  · 双闸拒绝：训练激活而能力缺 → capabilityMissing；训练激活而 aa != fsr → missingFeature；
+ *  · 静态回退：无 Lua provider 时 `upscale.train` 返回结构化 legacyNotPlanned（不静默跳过）；
+ *  · 反锚：删掉 loss pass 的插入（或改错其输出）后图不再满足形状判据。
+ *
+ * ## 变异红线
+ *  M1 从 catalog 删 requiresCapabilities/requiresFeatures → 双闸拒绝用例红；
+ *  M2 plan 复制前向 8 pass → 顺序/计数用例红；
+ *  M3 plan 不插 insertion / 删 loss pass → shape 判据红（anti-anchor 用例自证敏感）；
+ *  M4 去掉 planTrainingGtBufferBarrier 注入 → buffer barrier 用例红；
+ *  M5 训练激活时仍让交付图含训练节点 → 交付图零训练用例红。
+ */
+export module test_training_graph;
+
+import kdxstd;
+import file_io;
+import kdxvk;
+import render_graph;
+import render_graph_features;
+import render_graph_feature_compiler;
+import render_graph_assembly;
+import lua_plan_provider;
+import runtime_config;
+import shadow_config;
+import pass_vocabulary;
+
+namespace Knodax {
+namespace {
+
+std::string planPath(std::string_view file) {
+#ifdef KDX_MODULE_SRC_DIR
+	return std::string{KDX_MODULE_SRC_DIR} + "/data/plans/" + std::string{file};
+#else
+	return "kdx/data/plans/" + std::string{file};
+#endif
+}
+
+/** 临时 Lua 脚本（析构删除）。 */
+class TempLuaFile {
+  public:
+	TempLuaFile(std::string_view tag, std::string_view body)
+		: path_(std::filesystem::temp_directory_path()
+			/ ("kdx_training_graph_" + std::string{tag} + ".lua")) {
+		REQUIRE_MESSAGE(file_io::writeText(path_, body), "写临时训练 plan 失败");
+	}
+	TempLuaFile(const TempLuaFile&) = delete;
+	TempLuaFile& operator=(const TempLuaFile&) = delete;
+	~TempLuaFile() {
+		std::error_code ec;
+		std::filesystem::remove(path_, ec);
+	}
+	std::string path() const { return path_.string(); }
+
+  private:
+	std::filesystem::path path_;
+};
+
+RgCapability allCapabilities() {
+	RgCapability capability;
+	for (uint8_t i = 0; i < static_cast<uint8_t>(RgCapabilityKey::count); ++i)
+		capability.set(static_cast<RgCapabilityKey>(i), true);
+	return capability;
+}
+
+RuntimeConfig legalBaseRuntime() {
+	RuntimeConfig runtime;
+	runtime.rtgiRestirSpatial = false;
+	runtime.rtgiDenoiseShape = false;
+	runtime.rtgiDenoiseSplitTail = false;
+	return runtime;
+}
+
+std::shared_ptr<LuaPlanProvider> loadTrainingProvider() {
+	auto provider = std::make_shared<LuaPlanProvider>();
+	std::string error;
+	REQUIRE_MESSAGE(provider->load("aa.fsr", planPath("upscale_own_plan.lua"), error), error);
+	REQUIRE_MESSAGE(provider->load("upscale.train", planPath("upscale_train_plan.lua"), error),
+		error);
+	return provider;
+}
+
+RgGraphAssemblyContext makeContext(const RuntimeConfig& runtime, const RgCapability& capability,
+	std::shared_ptr<const RgPlanProvider> provider) {
+	return RgGraphAssemblyContext{.baseDesc = deferredRenderGraphDesc(),
+		.catalog = builtinFeatureCatalog(), .capability = capability, .runtime = runtime,
+		.shadow = ShadowConfig{}, .diagnosticsPicking = false,
+		.diagnosticsMaterialDebug = false, .planProvider = std::move(provider)};
+}
+
+const RgPassDesc* findPass(const RgGraphDesc& desc, std::string_view name) {
+	for (const auto& pass : desc.passes)
+		if (pass.name == name)
+			return &pass;
+	return nullptr;
+}
+
+const RgAttachmentDesc* findAttachment(const RgGraphDesc& desc, std::string_view name) {
+	for (const auto& att : desc.attachments)
+		if (att.name == name)
+			return &att;
+	return nullptr;
+}
+
+size_t passIndex(const RgGraphDesc& desc, std::string_view name) {
+	for (size_t i = 0; i < desc.passes.size(); ++i)
+		if (desc.passes[i].name == name)
+			return i;
+	return desc.passes.size();
+}
+
+bool contains(const std::vector<std::string>& values, std::string_view needle) {
+	return std::ranges::any_of(values,
+		[&](const std::string& s) { return s == needle; });
+}
+
+bool hasInput(const RgPassDesc& pass, std::string_view name, RgUsage usage) {
+	return std::ranges::any_of(pass.inputs, [&](const RgPassAttachment& in) {
+		return in.attachment == name && in.usage == usage;
+	});
+}
+
+bool hasOutput(const RgPassDesc& pass, std::string_view name, RgUsage usage) {
+	return std::ranges::any_of(pass.outputs, [&](const RgPassAttachment& out) {
+		return out.attachment == name && out.usage == usage;
+	});
+}
+
+/** 训练 loss 段形状不变量（阳性/反锚共用；返回第一条原因，空 = 合格）。 */
+std::string trainingShapeMismatch(const RgGraphDesc& desc) {
+	for (std::string_view name : {kTrainingGtUploadPassName, kTrainingLossPassName,
+		     kTrainingLossReducePassName}) {
+		if (findPass(desc, name) == nullptr)
+			return "缺 pass " + std::string{name};
+	}
+	const size_t rcas = passIndex(desc, kUpscaleRcasState);
+	const size_t upload = passIndex(desc, kTrainingGtUploadPassName);
+	const size_t loss = passIndex(desc, kTrainingLossPassName);
+	const size_t reduce = passIndex(desc, kTrainingLossReducePassName);
+	const size_t tonemap = passIndex(desc, kTonemapState);
+	if (!(rcas < upload && upload < loss && loss < reduce && reduce < tonemap))
+		return "训练 3 pass 必须按 upload→loss→reduce 紧跟 upscale_rcas、排在 tonemap 之前";
+	for (std::string_view name : {kTrainingGtName, kTrainingDlossName,
+		     kTrainingLossPartialName, kTrainingLossReadoutName, kTrainingGtBufferName,
+		     kTrainingLossScalarBufferName})
+		if (findAttachment(desc, name) == nullptr)
+			return "缺附件 " + std::string{name};
+	const RgPassDesc& u = *findPass(desc, kTrainingGtUploadPassName);
+	if (!hasInput(u, kTrainingGtBufferName, RgUsage::storageRead)
+		|| !hasOutput(u, kTrainingGtName, RgUsage::storageImageWrite))
+		return "training_gt_upload 读写边与契约不符";
+	const RgPassDesc& l = *findPass(desc, kTrainingLossPassName);
+	if (!hasInput(l, kUpscaleOutName, RgUsage::sampleRead)
+		|| !hasInput(l, kTrainingGtName, RgUsage::sampleRead)
+		|| !hasOutput(l, kTrainingDlossName, RgUsage::storageImageWrite)
+		|| !hasOutput(l, kTrainingLossPartialName, RgUsage::storageImageWrite))
+		return "training_loss 读写边与契约不符";
+	const RgPassDesc& r = *findPass(desc, kTrainingLossReducePassName);
+	if (!hasInput(r, kTrainingLossPartialName, RgUsage::sampleRead)
+		|| !hasOutput(r, kTrainingLossReadoutName, RgUsage::storageImageWrite)
+		|| !hasOutput(r, kTrainingLossScalarBufferName, RgUsage::storageWrite))
+		return "training_loss_reduce 读写边与契约不符";
+	if (r.compute.dispatch != RgComputeDispatch::bodyOwned)
+		return "training_loss_reduce 必须是 bodyOwned（1×1 固定顺序二段归约）";
+	// 不复制前向：8 pass 每个只出现一次。
+	for (std::string_view state : {"upscale_prepare_inputs", "upscale_luma_pyramid",
+		     "upscale_shading_change_pyramid", "upscale_shading_change",
+		     "upscale_prepare_reactivity", "upscale_luma_instability",
+		     "upscale_accumulate_sharpen", "upscale_rcas"}) {
+		size_t count = 0;
+		for (const auto& p : desc.passes)
+			count += p.name == state ? 1u : 0u;
+		if (count != 1u)
+			return "前向 pass " + std::string{state} + " 出现了 " + std::to_string(count) + " 次";
+	}
+	return {};
+}
+
+std::string productionPlanText() {
+	auto text = file_io::readText(planPath("upscale_train_plan.lua"));
+	REQUIRE_MESSAGE(text.has_value(), "读不到训练 plan 脚本");
+	return *text;
+}
+
+std::string replaceOnce(std::string text, std::string_view old, std::string_view replacement) {
+	const size_t at = text.find(old);
+	REQUIRE_MESSAGE(at != std::string::npos,
+		"变异锚点不在训练 plan 里：" << std::string{old});
+	text.replace(at, old.size(), replacement);
+	return text;
+}
+
+}  // namespace
+
+TEST_CASE("阶段 3B-2a：catalog 双闸 + provides + 静态回退不静默跳过") {
+	const RgFeatureCatalog catalog = builtinFeatureCatalog();
+	const RgImplementationDesc* impl = catalog.implementation("upscale.train");
+	REQUIRE(impl != nullptr);
+	CHECK(std::ranges::find(impl->requiresFeatures, std::string{"aa.fsr"})
+		!= impl->requiresFeatures.end());
+	CHECK(std::ranges::find(impl->requiresCapabilities, RgCapabilityKey::fsrUpscaler)
+		!= impl->requiresCapabilities.end());
+	CHECK(std::ranges::find(impl->requiresCapabilities, RgCapabilityKey::upscaleTraining)
+		!= impl->requiresCapabilities.end());
+	CHECK(std::ranges::find(impl->after, std::string{"aa.fsr"}) != impl->after.end());
+	CHECK(impl->providesPasses.size() == 3u);
+	CHECK(impl->providesAttachments.size() == 6u);
+	for (std::string_view pass : {kTrainingGtUploadPassName, kTrainingLossPassName,
+		     kTrainingLossReducePassName})
+		CHECK(std::ranges::find(impl->providesPasses, std::string{pass})
+			!= impl->providesPasses.end());
+
+	// 无 Lua provider 时静态表给出**结构化拒绝**（legacyNotPlanned），不是空指针静默跳过。
+	const RgFeaturePlanFn fallback = featurePlanFunction("upscale.train");
+	REQUIRE(static_cast<bool>(fallback));
+	const RgFeaturePlan plan = fallback(deferredRenderGraphDesc(), RgPlanInput{});
+	CHECK(plan.refusal.code == RgRefusalCode::legacyNotPlanned);
+	CHECK(plan.ops.empty());
+}
+
+TEST_CASE("阶段 3B-2a：生产 Lua plan 落图形状（只追加 loss 段、顺序/边/屏障/附件规格）") {
+	// 图编译校验 buffer 附件名已注册（尺寸来源 = 输出分辨率）。
+	registerTrainingGraphAttachments(vk::Extent2D{320u, 180u});
+	auto provider = loadTrainingProvider();
+	RuntimeConfig runtime = legalBaseRuntime();
+	runtime.aa = AaMode::fsr;
+	runtime.velocityField = true;
+	const RgCapability capability = allCapabilities();
+	const RgGraphAssemblyContext context = makeContext(runtime, capability, provider);
+	const RgGraphState state
+		= builtinIntent(runtime, ShadowConfig{}, false, false, false, /*trainingActive=*/true);
+	auto assembled = assembleGraph(context, state, false, {});
+	REQUIRE_MESSAGE(assembled.has_value(), assembled.error().message);
+	const RgGraphAssemblyResult& a = *assembled;
+	CHECK(contains(a.applied, "aa.fsr"));
+	CHECK(contains(a.applied, "upscale.train"));
+	CHECK(a.trainingDecorated);
+	const std::string mismatch = trainingShapeMismatch(a.desc);
+	CHECK_MESSAGE(mismatch.empty(), mismatch);
+
+	// 图属附件规格逐字段与共享工厂一致（plan 与节点体 ensure 同一个单源）。
+	const auto wantImages = trainingImageAttachmentDescs();
+	REQUIRE(wantImages.size() == 4u);
+	for (const RgAttachmentDesc& want : wantImages) {
+		const RgAttachmentDesc* got = findAttachment(a.desc, want.name);
+		REQUIRE_MESSAGE(got != nullptr, "缺训练图像附件 " << want.name);
+		CHECK(got->kind == want.kind);
+		CHECK(got->format == want.format);
+		CHECK(got->extent == want.extent);
+		CHECK(got->extentScale == want.extentScale);
+		CHECK(got->extentBase == want.extentBase);
+		CHECK(got->storageImage == want.storageImage);
+	}
+	const RgAttachmentDesc* gtBuffer = findAttachment(a.desc, kTrainingGtBufferName);
+	REQUIRE(gtBuffer != nullptr);
+	CHECK(gtBuffer->kind == RgAttachmentKind::buffer);
+	CHECK(gtBuffer->resident);
+	const RgAttachmentDesc* scalar = findAttachment(a.desc, kTrainingLossScalarBufferName);
+	REQUIRE(scalar != nullptr);
+	CHECK(scalar->kind == RgAttachmentKind::buffer);
+	CHECK_FALSE(scalar->resident);
+
+	// 图发 hostWrite→computeRead buffer 屏障，锚点 = training_gt_upload。
+	const RgPassPlan* uploadPlan = nullptr;
+	for (const auto& p : a.graph.passes)
+		if (p.name == std::string{kTrainingGtUploadPassName})
+			uploadPlan = &p;
+	REQUIRE(uploadPlan != nullptr);
+	REQUIRE(uploadPlan->bufferBarriers.size() == 1u);
+	CHECK(uploadPlan->bufferBarriers[0].buffer == std::string{kTrainingGtBufferName});
+	CHECK(a.graph.warnings.empty());
+}
+
+TEST_CASE("阶段 3B-2a：交付 aa=fsr 图（trainingActive=false）零训练节点/资源") {
+	registerTrainingGraphAttachments(vk::Extent2D{320u, 180u});
+	auto provider = loadTrainingProvider();
+	RuntimeConfig runtime = legalBaseRuntime();
+	runtime.aa = AaMode::fsr;
+	runtime.velocityField = true;
+	const RgCapability capability = allCapabilities();
+	const RgGraphAssemblyContext context = makeContext(runtime, capability, provider);
+	// 训练子系统未声明/模式关 ⟹ builtinIntent 默认 trainingActive=false（即使能力位被置真）。
+	const RgGraphState state = builtinIntent(runtime, ShadowConfig{});
+	auto assembled = assembleGraph(context, state, false, {});
+	REQUIRE_MESSAGE(assembled.has_value(), assembled.error().message);
+	CHECK(contains(assembled->applied, "aa.fsr"));
+	CHECK_FALSE(contains(assembled->applied, "upscale.train"));
+	CHECK_FALSE(assembled->trainingDecorated);
+	const std::string mismatch = trainingShapeMismatch(assembled->desc);
+	CHECK_FALSE(mismatch.empty());  // 形状判据必须对交付图判「不合格」（反锚）
+	for (const auto& pass : assembled->desc.passes) {
+		CHECK(pass.name.find("training") == std::string::npos);
+		CHECK(pass.name.find("loss") == std::string::npos);
+	}
+	for (const auto& att : assembled->desc.attachments) {
+		CHECK(att.name.find("training") == std::string::npos);
+		CHECK(att.name.find("loss") == std::string::npos);
+	}
+}
+
+TEST_CASE("阶段 3B-2a 双闸：训练能力缺 → capabilityMissing；aa != fsr → missingFeature") {
+	registerTrainingGraphAttachments(vk::Extent2D{320u, 180u});
+	auto provider = loadTrainingProvider();
+	RuntimeConfig runtime = legalBaseRuntime();
+	runtime.aa = AaMode::fsr;
+	runtime.velocityField = true;
+	const RgGraphState state
+		= builtinIntent(runtime, ShadowConfig{}, false, false, false, /*trainingActive=*/true);
+
+	// 闸 1：训练模式激活但没有 upscaleTraining 能力（子系统未声明/未激活）→ 结构化拒绝。
+	{
+		RgCapability capability = allCapabilities();
+		capability.set(RgCapabilityKey::upscaleTraining, false);
+		const RgGraphAssemblyContext context = makeContext(runtime, capability, provider);
+		auto assembled = assembleGraph(context, state, false, {});
+		REQUIRE_FALSE(assembled.has_value());
+		CHECK(assembled.error().code == RgRefusalCode::capabilityMissing);
+		CHECK(assembled.error().feature == "upscale.train");
+	}
+	// 闸 2：能力在场但 aa != fsr（前向前置不满足）→ missingFeature 拒绝。
+	{
+		RuntimeConfig noFsr = runtime;
+		noFsr.aa = AaMode::off;
+		noFsr.velocityField = false;
+		const RgGraphAssemblyContext context
+			= makeContext(noFsr, allCapabilities(), provider);
+		const RgGraphState badState
+			= builtinIntent(noFsr, ShadowConfig{}, false, false, false, true);
+		auto assembled = assembleGraph(context, badState, false, {});
+		REQUIRE_FALSE(assembled.has_value());
+		CHECK_MESSAGE(assembled.error().code == RgRefusalCode::missingFeature,
+			"code=" << refusalCodeName(assembled.error().code)
+				<< " msg=" << assembled.error().message);
+		CHECK(assembled.error().feature == "upscale.train");
+	}
+}
+
+TEST_CASE("阶段 3B-2a 反锚：训练 plan 删掉 loss pass 插入后图不再满足形状判据") {
+	registerTrainingGraphAttachments(vk::Extent2D{320u, 180u});
+	auto provider = loadTrainingProvider();
+	RuntimeConfig runtime = legalBaseRuntime();
+	runtime.aa = AaMode::fsr;
+	runtime.velocityField = true;
+	const RgCapability capability = allCapabilities();
+	const RgGraphState state
+		= builtinIntent(runtime, ShadowConfig{}, false, false, false, true);
+
+	// 阳性锚：未变异脚本必须满足形状判据（否则下面反锚红得没有意义）。
+	{
+		const auto context = makeContext(runtime, capability, provider);
+		auto assembled = assembleGraph(context, state, false, {});
+		REQUIRE_MESSAGE(assembled.has_value(), assembled.error().message);
+		CHECK(trainingShapeMismatch(assembled->desc).empty());
+	}
+
+	const std::string source = productionPlanText();
+	const std::string mutated = replaceOnce(source,
+		"    loss:output(rg.name.training_dloss, rg.usage.storageImageWrite,\n"
+		"        rg.load.load, rg.store.store)\n"
+		"    loss:output(rg.name.training_loss_partial, rg.usage.storageImageWrite,\n"
+		"        rg.load.load, rg.store.store)\n"
+		"    g:insert_before(loss, rg.name.tonemap)",
+		"    loss:output(rg.name.training_dloss, rg.usage.storageImageWrite,\n"
+		"        rg.load.load, rg.store.store)\n"
+		"    loss:output(rg.name.training_loss_partial, rg.usage.storageImageWrite,\n"
+		"        rg.load.load, rg.store.store)");
+	TempLuaFile script{"mut_delete_loss", mutated};
+	auto mutatedProvider = std::make_shared<LuaPlanProvider>();
+	std::string error;
+	REQUIRE_MESSAGE(mutatedProvider->load("aa.fsr", planPath("upscale_own_plan.lua"), error),
+		error);
+	REQUIRE_MESSAGE(mutatedProvider->load("upscale.train", script.path(), error), error);
+	const auto context = makeContext(runtime, capability, mutatedProvider);
+	auto assembled = assembleGraph(context, state, false, {});
+	// 删掉 loss 节点后 reduce 的输入没有写者 ⟹ 图编译在装配层就响亮拒绝（读先于写）。
+	// 反向锚：哪怕后续把编译放宽，形状判据也仍要求 training_loss 在场。
+	if (assembled.has_value()) {
+		const std::string mismatch = trainingShapeMismatch(assembled->desc);
+		CHECK_FALSE(mismatch.empty());
+		CHECK(mismatch.find("training_loss") != std::string::npos);
+	} else {
+		CHECK(assembled.error().code == RgRefusalCode::compileFailed);
+		CHECK(assembled.error().message.find("training_loss_partial")
+			!= std::string::npos);
+	}
+}
+
+}  // namespace Knodax

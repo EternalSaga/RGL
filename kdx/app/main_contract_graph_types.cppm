@@ -61,6 +61,9 @@ export struct CompiledGraphResult {
 	/// A3d-1：材质标定 debug 视图是否落图（`diagnostics.material_debug != "off"` 且
 	/// planMaterialDebug 未拒绝）。装配层据此领 material_debug RT + 构造 MaterialDebugPass。
 	bool materialDebugDecorated = false;
+	/// 阶段 3B-2a：dev-only 训练图特性（`upscale.train`）是否落图。装配层据此登记 loss 段
+	/// 节点体/GT 缓冲；false = 交付图无训练节点/资源。
+	bool trainingDecorated = false;
 	/// 动态 GI 生产段是否落图（门 `rtgi.realtime` 开 **且**图里有 deferred 光照 pass +
 	/// 完整 G-buffer 契约）。装配层据此决定 ReSTIR 生产段与共享去噪尾的节点体是否构造并
 	/// 登记进 `ComputeRegistry`。

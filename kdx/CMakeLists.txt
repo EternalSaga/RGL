@@ -240,6 +240,12 @@ kdx_shader(upscale_prepare_reactivity.comp UPSCALE_PREPARE_REACTIVITY_SPV upscal
 kdx_shader(upscale_luma_instability.comp UPSCALE_LUMA_INSTABILITY_SPV upscale_params upscale_common upscale_math_instability)
 kdx_shader(upscale_accumulate_sharpen.comp UPSCALE_ACCUMULATE_SHARPEN_SPV upscale_params upscale_common upscale_math_accumulate)
 kdx_shader(upscale_rcas.comp UPSCALE_RCAS_SPV upscale_params upscale_common upscale_math_rcas)
+# 阶段 3B-2a dev-only 训练 loss 段（`upscale.train`，只在训练子系统声明且训练模式激活时落图）：
+# GT 上传（buffer→GT 图）/ 占位线性 HDR RGB L2 loss（写 dL 与固定槽位块部分和）/ 固定顺序
+# 二段归约（→ 标量 buffer + 1×1 readout 镜像）。全部图内 compute、无外部依赖模块。
+kdx_shader(training_gt_upload.comp TRAINING_GT_UPLOAD_SPV training_contract)
+kdx_shader(training_loss.comp TRAINING_LOSS_SPV)
+kdx_shader(training_loss_reduce.comp TRAINING_LOSS_REDUCE_SPV training_contract)
 # GTAO（docs/ssgi_gtao_plan.md 阶段 2）：半分辨率 trace（读 depth + 共享 hi_z + G-buffer 法线，
 # 写 gtao_raw）+ 全分辨率联合双边上采样（写 R8 ao 附件；数学层与 kdx/base/gtao_math.cppm 同式）
 kdx_shader(gtao_trace.comp GTAO_TRACE_SPV scene material_class)
@@ -609,6 +615,8 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/vkerror.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/gbuffer_contract.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/raw_image.cppm"  # 原始回读容器契约（纯 stdlib，引擎写 / tools/imgqa 读的同一份头格式）：头布局 + encode/parse + 唯一附件名单。拆的判据 = 消费方跨进程（工具侧也要 import 同一份），不能住 kdxframe 的 frame_capture 里
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/training_dataset.cppm"  # dev-only 训练 GT 帧加载接口（gt-dynamic-seq-v1 manifest + KDXRAW01 rgba32_sfloat 校验；kdxbase 零设备）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/training_dataset_impl.cppm"  # 同上实现分区（manifest JSON/容器读取与非有限 fail-fast）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/slot_ledger.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/pending_evictions.cppm"  # B2-4③′ 债-124：frames-in-flight 逐出台账（纯逻辑，kdxgfx/kdxscene 两侧共用）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/compute_access_log.cppm"  # B2-2：compute 访问日志 + hazard 派生（纯值 + 一次查表，零设备 ⟹ kdxbase；裁决在 kdxgfx 的 offgraph_sync）
@@ -678,6 +686,7 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/rtgi_grid_bounds.cppm"  # RTGI 探针网格 AABB 自动推导（资产 sidecar aabb × 实体 rootTransformOf 并集 + padding；显式覆盖 > 推导 > runtime 默认）：引擎与 imgqa 共用的唯一公式，kdxbase 纯函数。
     "${CMAKE_CURRENT_SOURCE_DIR}/base/runtime_config.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/runtime_config_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/runtime_config_training.cppm"  # dev-only training.lua 严格解析分区（训练子系统配置：enabled/dataset/frame_index/loss；声明在主接口、定义在此分区，消费者零新增 import）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/runtime_config_keys.cppm"  # 键名真相源 + 未知键 lint 分区（kRuntimeKeys / collectPresentKeys / lintUnknownRuntimeKeys / runtimeConfigKnownKeys），自 runtime_config_impl 拆出（拆前 481/500 代码行；判据 = 输入输出类型 + 消费方：本分区进出全是键名（std::string_view / RuntimeKeyTrace），**没有一处写 RuntimeConfig 字段**，且它同时是 tests 覆盖率断言与 gate_lint 读的对外名单——"改一个字段"与"改一份对外承诺的名单"不该落在同一个 diff 里；留下的装配函数恰好相反，存在理由就是"键 → 字段"）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/runtime_config_failfast.cppm"  # 「配置笔误不静默回落」那一族的键装配分区（aa / present_mode / meshlet 块 + readStrictBoolKey / readStrictIntKey），自 runtime_config_impl 拆出（同款 500 行红线；判据 = 错误处理契约，且这条缝是源码里已经写好的——applyFailFastKeys 头注本来就写着「新增 fail-fast 键 = 在此加一行」，本刀把那条注释指向一个文件；与留在 :impl 的宽容装配是**相反**契约（那边 ssr/wet 明写"原样透传，一条 warn 都不发"），两种刻意相反的契约混在一处最容易发生"顺手给 ssr 也补一句 clamp"）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/diagnostics.cppm"
@@ -754,6 +763,7 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/static_point_shadow_types_generated.cppm"  # 静态点光八面体阴影图集契约 StaticPointShadowEntry（16B scalar layout；static_point_shadow.slang 经反射生成，CPU StaticPointShadowMetaCpu 与之逐字段一致；判据 = tests/test_static_point_shadow.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/compute_push_types_generated.cppm"  # compute push 契约（无 schema；替换 evssm/izb 手写镜像 struct）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/upscale_trainable_params_types_generated.cppm"  # 阶段 3B-1 可训练参数缓冲契约 UpscaleTrainableParams（36B scalar layout；upscale_params.slang 经反射生成，CPU 打包与 GPU StructuredBuffer 共用；纯值零设备 ⟹ kdxbase）
+    "${CMAKE_CURRENT_SOURCE_DIR}/generated/training_contract_types_generated.cppm"  # 阶段 3B-2a dev-only 训练 loss 段 buffer 元素契约（TrainingPixel/TrainingScalar，16B scalar layout；training_contract.slang 经反射生成，GPU StructuredBuffer 共用；纯值零设备 ⟹ kdxbase）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/compute_bindings_generated.cppm"    # compute binding 名 → 号 接口表（makeMappedCompute 的查表对象；纯查表无设备 ⟹ kdxbase）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/fragment_bindings_generated.cppm"   # 债-185：fragment 入口的 binding 名 → 号 表（STAGE=fragment；addRtaoEntry 经 resolveFragmentBinding 按名查 4/5/6/7，不再手抄）。名字带 Fragment 前缀 ⟹ 与 compute 表同 TU 共存不二义；纯查表无设备 ⟹ kdxbase
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/rt_gt_bindings_generated.cppm"      # GT 刀 6-A：RT raygen 入口的 binding 名 → 号 表（**单独一条 compute-access 管线**，STAGE=raygeneration；与 compute 那份互不 ODR——模块附着名不同）。GT 的**经典**描述符集布局由它填，号不手抄
@@ -885,6 +895,7 @@ set(KDX_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_facts.cppm"  # 债-129 S1a：图事实查询面（:facts 分区，解 impl 的 500 代码行红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_moments.cppm"  # 批 1C 图属多 mip 附件规格工厂（:moments）：evssm/point_evssm/hi_z 的附件描述（每 mip storage + 全 mip sampled 描述符链）。缝 = 输入输出类型：本分区吃常量/布局吐 RgAttachmentDesc（规格错 = barrier/槽/布局链错），与 :facts 的「编译图查询谓词」（谓词错 = 选错输入/次序判错）不同轴；触发点 = 批 1C 给 hiZAttachmentDesc 加 import hi_z_math 后 :facts import 闭包 51→52 撞预算红线，按职责整体搬出（纯搬移 + 新增 hiZ 工厂，不登记基线）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_upscale_own.cppm"  # 阶段 3 小步 D 自家上采样 23 枚图属附件规格工厂（:upscale_own）：吃 upscale_tables 资源表吐 RgAttachmentDesc（含 spdMips 的 eTransferDst 位与 8-mip 描述符链）。缝 = 职责边界（自家上采样附件规格 vs :moments 的矩图/金字塔与 :facts 的查询面）；从 :moments 拆出的触发 = 加 upscale import 会把 :moments 闭包 51→54 撞基线，按职责搬出不登记新基线
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_training.cppm"  # 阶段 3B-2a 训练图附件规格工厂 + 两枚 buffer 附件字节数登记（:training 分区；声明在主接口，plan Lua/节点体共用同一份规格）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_formats.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_usage.cppm"  # B2-3：usage 推导表 + 四个 kind 谓词（解 impl 的 500 代码行红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_compute.cppm"  # compute pass 档第一刀：compute 预检 + storage 三方匹配（:compute 接口分区；拆的判据 = 职责边界「compute 申报合法性」vs「布局链推导主循环」，触发点 = 加 storageImage 两档后 :impl 实测 462/500 贴线再 +55 破线；先例 = :usage/:decorate/:rtslot 三次同款）
@@ -1047,6 +1058,8 @@ set(KDX_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale_own_bindings.cppm"  # 同上（实现分区 :bindings）：逻辑绑定→heap 槽解析（吃生成物接口表 + 资源表，吐 (名,槽) 纯值列表）；拆的判据 = import 闭包预算 + 输入输出类型（槽解析 vs shader 烘焙）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale_own_shaders.cppm"  # 同上（实现分区 :shaders）：16 个 ping-pong shader object 烘焙（makeMappedCompute；:bindings 列表 → HeapSlot）；:shaders 不再拉生成物/资源表闭包，降到预算内
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale_own_record.cppm"  # 同上（实现分区 :record）：逐帧状态机推进（与 vendor 同源标量/reset/相位）+ 清命令（kdxbase upscale_actions 决策、GENERAL 布局 + General→General 自屏障）+ 8 pass push/dispatch 与节点体登记
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/training_pass.cppm"  # 阶段 3B-2a dev-only 训练 loss 段节点体接口（只声明 registerTrainingBodies，装配层闭包零增长）：图里有 training_* pass 时登记 3 条节点体，门关 = 零构造
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/training_pass_impl.cppm"  # 同上（实现分区 :impl）：训练运行时（GT 帧读取/校验、两枚 host-visible buffer+描述符槽、4 图附件 ensure+槽、3 shader object）与 3 条节点体录制。拆出 = import 闭包预算（接口 53→66 会撞 main_fsr_node 60 预算）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/hi_z_body.cppm"  # 批 1D：`hi_z` 的 bodyOwned 节点体（共享 Hi-Z 深度金字塔）。缝 = dispatch/同步所有权那一半：图管 pass 位置 / 图属多 mip 金字塔附件 / depth→compute 布局链，本节点体持有 HiZBuilder 并录 mip0 init + 逐级降采样与 hi_z_chain 级间边
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/gtao_body.cppm"  # 批 2B：`gtao_trace` compute 节点体（GTAO 半分辨率 trace，ao 单生产者槽的屏幕空间实现）。缝 = dispatch 所有权那一半：图管 pass 位置 / gtao_raw 附件 / depth+hi_z+normal→gtao_raw 布局链与组数，本节点体只绑 shader object + GtaoTracePush + dispatch；与 hi_z_body 分文件因为依赖面不同（本模块还要 SceneDataService 的 sceneHeader/sceneSsr 子区，不持金字塔数据层）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/ssgi_body.cppm"  # 批 3B：`ssgi_trace` compute 节点体（SSGI 半分辨率 trace，gi 单生产者槽的屏幕空间实现）。缝 = dispatch 所有权那一半：图管 pass 位置 / ssgi_raw 附件 / scene_hdr+depth+hi_z+normal→ssgi_raw 布局链与组数，本节点体只绑 shader object + SsgiTracePush + dispatch；与 gtao_body 分文件因为依赖面不同（还要统一场 rtgiGrid0..8/rtgiEmissiveGrid0..8 + rtgiGridSampler 的 miss 回落）
@@ -1163,6 +1176,7 @@ set(KDX_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_contract_render_backend.cppm"  # main 接口分片 main:contract_render_backend（按用途拆分主接口；各分区按需 import，降低 import 闭包）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_impl.cppm"  # 进程层（module main:impl）：持久层（实例/设备/交换链/Resources/GPU profiler）+ runEngine 外层循环；单个场景世界住 main:scene_world
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene_world.cppm"  # 单个场景世界的一次装配 + 帧循环（module main:scene_world）：从原 main:impl 的 runEngine try 块按「进程活得久 vs 场景重建」这条生命周期缝整体搬出（声明序 = 析构序契约逐字保留）；返回即世界析构，换场/卸载的下一个动作才安全
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene_capability.cppm"  # 启动期图编译能力快照纯值构造分区（graphCapabilityOf；阶段 3B-2a 加 upscaleTraining 后 main:scene_world 508/500、runSceneWorld 104/100，按职责拆出：只吃设备/配置/训练位吐 RgCapability，零设备调用零 GPU 资源）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_tuning_contexts.cppm"  # 方案 A 拆分（main:scene_world 实测 500/500 贴线、加一行即 501）：配置 → registry 每帧调参 ctx 映射分区（wireTuningContexts）。缝 = 职责边界（值类型配置映射 vs 世界装配/帧循环；零 GPU 对象），函数体逐字搬移、消费同一纯函数 shouldExportEmissiveFixtureLights；先例 = main:rtgi_emissive 从 rtgi_boot 拆出守 500
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene_host.cppm"  # 运行期场景宿主（module main:scene_host）：单槽 latest-wins 意图来源（编辑器协议 / KDX_SCENE_PROBE）、换场前 CPU 校验（场景档/机位/模型存在性/CellMap 可解析）、来源期望对账（scene.stale_source）、空场景等待循环；状态机本体在 kdxbase 的 runtime_scene
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_entry.cppm"  # 进程入口分派（--wx vs 普通引擎），自 main:impl 拆出（wx 分支把 main_impl 推到 503/500、runEngine 134/120）

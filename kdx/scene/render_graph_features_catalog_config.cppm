@@ -189,7 +189,8 @@ void addProducerIntentSlots(RgGraphState& state, const RuntimeConfig& runtime) {
 
 /** 配置枚举 → 语义档的映射（声明与契约见主接口）。 */
 RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& shadow,
-	bool diagnosticsPicking, bool sceneHasTransmission, bool diagnosticsMaterialDebug) {
+	bool diagnosticsPicking, bool sceneHasTransmission, bool diagnosticsMaterialDebug,
+	bool trainingActive) {
 	RgGraphState state;
 	state.preset = "builtin.deferred";
 	auto intent = [&](std::string slot, std::string choice) {
@@ -243,6 +244,10 @@ RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& sha
 	// 特性门（用户 2026-12-17 拍板：不做特性关/开 A/B 配对臂）。false = 图里不插 transmission_copy、
 	// 不领 transmission_color、透明段条目绑白纹理槽 ⟹ 默认场景逐位不变。
 	feature("material.transmission", sceneHasTransmission);
+	// 阶段 3B-2a：dev-only 训练图特性（`upscale.train`）只在训练子系统声明且训练模式激活
+	// 时进入意图；requiresFeatures=aa.fsr + requiresCapabilities=upscaleTraining 由
+	// computeFeatureActivation/resolver 双重裁决（子系统未声明/能力缺 = 结构化拒绝）。
+	feature("upscale.train", trainingActive);
 	// 速度场：显式 gi_producer="ssgi" 时自动拉起（V16：aa=off 下 SSGI 时域累积要 MV；
 	// 与上面 hi_z 按需拉起同一条）——否则 gi.ssgi 的 requiresFeatures="velocity" 会在
 	// 手动构造的 RuntimeConfig（测试/探针不跑 deriveVelocityField）上直接 missingFeature。

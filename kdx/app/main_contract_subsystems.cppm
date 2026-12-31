@@ -104,4 +104,14 @@ export std::optional<std::string> precheckSubsystemsScene(const SceneConfig& sce
  */
 export std::string subsystemEffectiveEnvSource(entt::registry& registry);
 
+/**
+ * 训练子系统能力位（装配期查询，唯一定义在 main:subsystems）：本次启动声明了 `training`
+ * 且 `training.lua` 的 enabled=true 才为真（声明子系统 ≠ 训练模式激活）。图能力快照
+ * `RgCapabilityKey::upscaleTraining` 与训练图特性双闸共用这一条判据；未声明 = false
+ * ⟹ 零注册/零缓冲/零帧钩子/零特性。
+ * @param registry 场景 registry（读 ActiveSubsystems 与 TrainingConfig ctx）
+ * @return true = 训练子系统已声明且训练模式激活
+ */
+export bool subsystemTrainingActive(entt::registry& registry);
+
 }  // namespace Knodax

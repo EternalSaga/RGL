@@ -181,7 +181,8 @@ add_custom_target(copy_audio_assets ALL DEPENDS ${AUDIO_ASSET_OUTPUTS})
 set(LUA_PLAN_SOURCES
     "${PROJECT_SOURCE_DIR}/kdx/data/plans/water_plan.lua"
     "${PROJECT_SOURCE_DIR}/kdx/data/plans/vfx_plan.lua"
-    "${PROJECT_SOURCE_DIR}/kdx/data/plans/upscale_own_plan.lua")
+    "${PROJECT_SOURCE_DIR}/kdx/data/plans/upscale_own_plan.lua"
+    "${PROJECT_SOURCE_DIR}/kdx/data/plans/upscale_train_plan.lua")
 kdx_copy_files(LUA_PLAN_OUTPUTS data/plans ${LUA_PLAN_SOURCES})
 add_custom_target(copy_lua_plans ALL DEPENDS ${LUA_PLAN_OUTPUTS})
 

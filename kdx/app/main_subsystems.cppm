@@ -30,6 +30,8 @@ import subsystem_manifest;  // SubsystemSelection（启动期场景档挂点入�
 import vkerror;             // Error / ErrorCode（启动期场景档挂点返回值）
 import vk_renderer;         // Renderer（后端阶段挂点形参类型）
 import shader_registry;     // ShaderRegistry（同上）
+import runtime_config;      // TrainingConfig（dev-only 训练子系统配置 ctx）
+import kdxlogger;           // 训练子系统装配期回显
 import :cell_map;           // wireCellMapStartup / wireCellMapDrain / precheckCellMapDoc
 import :playground;         // resolvePlaygroundProfile / wirePlaygroundSubsystem（playground 子系统实现）
 import :cell_style;         // captureCellStyleBaseline / installCellStyleVisibilityProjection 等
@@ -55,6 +57,9 @@ namespace {
 }
 
 }  // namespace
+
+/** 训练子系统装配期回显（定义在本文件末尾；前置声明供挂点转发）。 */
+void wireTrainingSubsystem(entt::registry& registry);
 
 /** 启动期 profile 选择挂点（契约见 main.cppm 声明处；唯一知道 shader_playground 名字的地方）。 */
 std::expected<std::optional<StartupProfileSelection>, Error> resolveSubsystemStartupProfile(
@@ -104,8 +109,10 @@ void wireSubsystemsAfterRtgiBake(entt::registry& registry, bool rtgiSkyFrozen) {
 }
 
 /** 渲染后端装配之后、帧循环之前的通用子系统阶段挂点（契约见 main.cppm 声明处）。
- *  按 ActiveSubsystems 声明顺序分发；本批只有 shader_playground 在此阶段装配 /camera
- *  相机命令服务（Renderer / ShaderRegistry 参数留给后续热重载挂点，暂不消费）。 */
+ *  按 ActiveSubsystems 声明顺序分发：shader_playground 装配 /camera 相机命令服务；
+ *  training 只回显训练模式（训练节点体/GT 缓冲由 upscale_own 装配期按图事实登记，
+ *  未声明 training = 本分支不进 = 零挂载）。Renderer / ShaderRegistry 参数留给后续热重载
+ *  挂点，暂不消费。 */
 void wireSubsystemsAfterRenderer(entt::registry& registry, Renderer&, ShaderRegistry&) {
 	const auto* active = registry.ctx().find<ActiveSubsystems>();
 	if (active == nullptr)
@@ -113,6 +120,8 @@ void wireSubsystemsAfterRenderer(entt::registry& registry, Renderer&, ShaderRegi
 	for (const std::string& name : active->names) {
 		if (name == "shader_playground")
 			wirePlaygroundSubsystem(registry);
+		else if (name == "training")
+			wireTrainingSubsystem(registry);
 	}
 }
 
@@ -141,6 +150,24 @@ std::string subsystemEffectiveEnvSource(entt::registry& registry) {
 bool subsystemShaderHotReloadAllowed(entt::registry& registry) {
 	const auto* profile = registry.ctx().find<StartupProfileState>();
 	return profile == nullptr || !profile->anchor;
+}
+
+/** 训练子系统能力位（契约见 contract_subsystems.cppm 声明处）：声明 ∧ enabled。 */
+bool subsystemTrainingActive(entt::registry& registry) {
+	if (!subsystemActive(registry, "training"))
+		return false;
+	const auto* config = registry.ctx().find<TrainingConfig>();
+	return config != nullptr && config->enabled;
+}
+
+/** 训练子系统装配期回显（声明且 enabled 时一次；未声明/关档 = 零动作）。 */
+void wireTrainingSubsystem(entt::registry& registry) {
+	if (!subsystemTrainingActive(registry))
+		return;
+	const auto& config = registry.ctx().get<TrainingConfig>();
+	if (auto* logger = KDXLogger::getInstance())
+		logger->info("training: 已装配（dataset='{}' frame_index={} loss={}；loss 段在渲染图内，"
+			"capability upscaleTraining=on）", config.dataset, config.frameIndex, config.loss);
 }
 
 }  // namespace Knodax

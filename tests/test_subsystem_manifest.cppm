@@ -133,6 +133,22 @@ return {
 	CHECK(result->find("audio") == nullptr);
 }
 
+TEST_CASE("subsystem_manifest：合法单条（生产清单 training 必带 config）") {
+	auto result = parseSource(R"(
+return {
+    { name = "training", config = "training.lua" },
+}
+)",
+		supportedSubsystems());
+	REQUIRE(result.has_value());
+	REQUIRE(result->entries.size() == 1u);
+	CHECK(result->entries[0].name == "training");
+	REQUIRE(result->entries[0].config.has_value());
+	CHECK(*result->entries[0].config == "training.lua");
+	CHECK(result->contains("training"));
+	CHECK(result->find("training") != nullptr);
+}
+
 TEST_CASE("subsystem_manifest：合法多条保序 + config 可选 + 嵌套相对路径") {
 	auto result = parseSource(R"(
 return {
@@ -261,6 +277,12 @@ return { { name = "shader_playground" } }
 )",
 		supportedSubsystems());
 	expectConfigError(playgroundMissing, {"shader_playground", "requires key 'config'"});
+
+	auto trainingMissing = parseSource(R"(
+return { { name = "training" } }
+)",
+		supportedSubsystems());
+	expectConfigError(trainingMissing, {"training", "requires key 'config'"});
 }
 
 TEST_CASE("subsystem_manifest：config 类型错与空串拒绝") {
@@ -317,10 +339,11 @@ return {
 TEST_CASE("subsystem_manifest：受支持子系统清单不重不漏（阳性锚点）") {
 	const auto catalog = supportedSubsystems();
 	// 期望值 = 当前真正实现并接线的子系统集合；新加子系统必须同时改清单与这里。
-	REQUIRE(catalog.size() == 3u);
+	REQUIRE(catalog.size() == 4u);
 	const SubsystemDesc* audio = nullptr;
 	const SubsystemDesc* cellmap = nullptr;
 	const SubsystemDesc* playground = nullptr;
+	const SubsystemDesc* training = nullptr;
 	for (const SubsystemDesc& desc : catalog) {
 		if (desc.name == "audio")
 			audio = &desc;
@@ -328,6 +351,8 @@ TEST_CASE("subsystem_manifest：受支持子系统清单不重不漏（阳性锚
 			cellmap = &desc;
 		else if (desc.name == "shader_playground")
 			playground = &desc;
+		else if (desc.name == "training")
+			training = &desc;
 	}
 	REQUIRE(audio != nullptr);
 	CHECK(audio->requiresConfig == true);
@@ -338,6 +363,10 @@ TEST_CASE("subsystem_manifest：受支持子系统清单不重不漏（阳性锚
 	REQUIRE(playground != nullptr);
 	CHECK(playground->requiresConfig == true);
 	CHECK(playground->dependencies.empty());
+	// 阶段 3B-2a dev-only 训练子系统：requiresConfig=true（training.lua 独立配置档），无依赖。
+	REQUIRE(training != nullptr);
+	CHECK(training->requiresConfig == true);
+	CHECK(training->dependencies.empty());
 	// 不重/不漏：名字非空且互不相同；每个依赖都能在清单里找到。
 	for (size_t i = 0; i < catalog.size(); ++i) {
 		CHECK_FALSE(catalog[i].name.empty());

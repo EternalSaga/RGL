@@ -148,7 +148,9 @@ consteval bool debugWhitelistNamesBound() {
 		// 第十八枚（动态噪点排查）：ReSTIR DI 直出（rgba16_sfloat，全分辨率）。
 		kRtgiDiOutName,
 		// 第十八~十九枚（阶段 1B 动态配对序列）：主深度 + AO 后链头色。
-		kDepthName, kAoAppliedName};
+		kDepthName, kAoAppliedName,
+		// 第二十~二十三枚（阶段 3B-2a 训练 loss 段）：上采样输出 + GT + dL/dout + 1×1 loss 镜像。
+		kUpscaleOutName, kTrainingGtName, kTrainingDlossName, kTrainingLossReadoutName};
 	for (size_t i = 0; i < graphNames.size(); ++i)
 		if (kRawReadbackOptionalAttachments[i] != graphNames[i] || graphNames[i].empty())
 			return false;
@@ -170,6 +172,17 @@ consteval bool dynamicPairFormatsBound() {
 		&& kRawReadbackOptionalAttachments[18] == kAoAppliedName
 		&& kAoAppliedFormat == "rgba16_sfloat"
 		&& rawImageFormatBytes(kAoAppliedFormat) == 8u;
+}
+
+/** 第二十~二十三枚（阶段 3B-2a）：upscale_out 走 rgba16_sfloat；训练三枚走 rgba32_sfloat（16 B/px）。 */
+consteval bool trainingFormatsBound() {
+	return kRawReadbackOptionalAttachments[19] == kUpscaleOutName
+		&& kUpscaleFormat == "rgba16_sfloat" && rawImageFormatBytes(kUpscaleFormat) == 8u
+		&& kRawReadbackOptionalAttachments[20] == kTrainingGtName
+		&& kRawReadbackOptionalAttachments[21] == kTrainingDlossName
+		&& kRawReadbackOptionalAttachments[22] == kTrainingLossReadoutName
+		&& kTrainingGtFormat == "rgba32_sfloat"
+		&& rawImageFormatBytes(kTrainingGtFormat) == 16u;
 }
 
 /**
@@ -217,7 +230,7 @@ consteval bool debugWhitelistFormatsBound() {
 	if (kRawReadbackOptionalAttachments[15] != kSceneHdrName
 		|| kSceneHdrFormat != "rgba16_sfloat" || rawImageFormatBytes("rgba16_sfloat") != 8u)
 		return false;
-	return diOutFormatBound() && dynamicPairFormatsBound();
+	return diOutFormatBound() && dynamicPairFormatsBound() && trainingFormatsBound();
 }
 
 /** raw 回读名单与引擎常量/契约表的编译期绑定（改名 = 编译不过，不留静默死判据）。 */

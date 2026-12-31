@@ -79,8 +79,10 @@ export struct SubsystemSelection {
  *
  * 🔴 当前登记真正已实现并接线的 `audio`（requiresConfig=true，无依赖）、`cellmap`
  * （requiresConfig=false，无依赖；文档路径来自场景档 `SceneConfig::cellMapPath`，不写死在
- * 清单配置里）与 `shader_playground`（requiresConfig=true，无依赖；配置入口 `playground.lua`，
- * 默认运行 profile 的选择归它，核心只保留中性的配置装载/投影）。新增子系统时必须同时登记
+ * 清单配置里）、`shader_playground`（requiresConfig=true，无依赖；配置入口 `playground.lua`，
+ * 默认运行 profile 的选择归它，核心只保留中性的配置装载/投影）与 `training`（dev-only 训练
+ * 子系统：requiresConfig=true，配置入口 `training.lua`；出厂 `configs/subsystems.lua` 不声明
+ * ⟹ 零注册/零缓冲/零帧钩子/零特性）。新增子系统时必须同时登记
  * 实现与这份清单——tests/test_subsystem_manifest.cppm 的阳性断言钉住不重不漏。
  * @return 静态清单视图（元素顺序 = 默认挂载顺序）
  */
@@ -272,6 +274,8 @@ std::span<const SubsystemDesc> supportedSubsystems() {
 		{.name = "audio", .requiresConfig = true},
 		{.name = "cellmap", .requiresConfig = false},
 		{.name = "shader_playground", .requiresConfig = true},
+		// dev-only：训练子系统（图特性 + GT 驻留/节点体）；出厂 subsystems.lua 不声明。
+		{.name = "training", .requiresConfig = true},
 	};
 	return kSupported;
 }

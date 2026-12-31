@@ -155,6 +155,16 @@ export inline constexpr std::string_view kWaterState = "water";
 export inline constexpr std::string_view kUpscaleState = "upscale";
 
 /**
+ * 阶段 3B-2a dev-only 训练图特性的 3 条图内 compute state 名（= ComputeRegistry 条目名
+ * = pass.state = `training_*.comp.slang` stem）；只在 `upscale.train` 生效时在图里。
+ */
+export inline constexpr std::string_view kTrainingGtUploadState = "training_gt_upload";
+/** @see kTrainingGtUploadState（loss 段：读 upscale_out + GT，写 dL 与块部分和） */
+export inline constexpr std::string_view kTrainingLossState = "training_loss";
+/** @see kTrainingGtUploadState（loss 段：固定顺序二段归约 → 标量/readout） */
+export inline constexpr std::string_view kTrainingLossReduceState = "training_loss_reduce";
+
+/**
  * 自家上采样实现（阶段 3 `upscale.fsr_own`）8 个图内 compute pass 的 state 名
  * （= ComputeRegistry 条目名 = 图里 pass.state = 对应 `upscale_*.comp.slang` 的 stem）。
  *
@@ -553,7 +563,7 @@ export constexpr bool isGraphicsPassState(std::string_view name) {
 // 阶段 3 小步 C 加 `upscale_*` 八条 = 自家上采样（`upscale.fsr_own`）的 8 个图内 pass。
 // 与黑盒 `upscale` 分名并存（两实现互斥，各自单测；不并成一条名 = 上面按名核对的同一理由）；
 // 8 条逐条登记（bloom 四枚 / à-trous 三条同一条判据）。
-export inline constexpr std::array<std::string_view, 42> kComputePassStates{{
+export inline constexpr std::array<std::string_view, 45> kComputePassStates{{
 	"rtgi_atrous0", "rtgi_atrous1", "rtgi_atrous2", "rtgi_upsample",
 	"restir_init", "restir_temporal", "restir_spatial", "restir_resolve",
 	"rtgi_denoise_pack", "rtgi_denoise_temporal", "rtgi_denoise_unpack",
@@ -565,7 +575,8 @@ export inline constexpr std::array<std::string_view, 42> kComputePassStates{{
 	"di_tile_cull", "ssgi_temporal", "ssgi_spatial", "upscale",
 	"upscale_prepare_inputs", "upscale_luma_pyramid", "upscale_shading_change_pyramid",
 	"upscale_shading_change", "upscale_prepare_reactivity", "upscale_luma_instability",
-	"upscale_accumulate_sharpen", "upscale_rcas"}};
+	"upscale_accumulate_sharpen", "upscale_rcas",
+	"training_gt_upload", "training_loss", "training_loss_reduce"}};
 
 /**
  * compute pass 的 state 合法性判据（scope = compute 档成员；与 mesh/fullscreen 两档**分表**，
@@ -650,6 +661,11 @@ static_assert(isComputePassState(kUpscalePrepareInputsState)
 	"ComputeRegistry 条目名；条目名与 upscale_*.comp.slang stem 同源）");
 static_assert(isKnownStateName(kVfxDrawState) && isGraphicsPassState(kVfxDrawState),
 	"kVfxDrawState 必须是 kAllPassStates 里的 graphicsPass 档状态名（动态状态仍走 StateKit）");
+static_assert(isComputePassState(kTrainingGtUploadState)
+		&& isComputePassState(kTrainingLossState)
+		&& isComputePassState(kTrainingLossReduceState),
+	"阶段 3B-2a 训练 loss 段 3 条 state 必须在 kComputePassStates 里（compute 档 state = "
+	"ComputeRegistry 条目名）");
 
 // 同名同数校验（StateKit 用它做 static_assert）。三个函数各管一段，合成一条判据；
 // 用 `export { }` 包一块是因为 doc 检查的"可跳过 template 引入行"只认行首

@@ -1,0 +1,58 @@
+module;
+/**
+ * render_graph:training —— 阶段 3B-2a 训练图（`upscale.train`）的图属附件规格工厂与
+ * buffer 注册分区（实现分区，声明在主接口 `render_graph.cppm`）。
+ *
+ * 缝 = 输入输出类型：本分区只吃输出分辨率/契约常量、吐 `RgAttachmentDesc` 或登记 buffer
+ * 字节数（零查询、不碰编译产物）；与 `:facts` 的图事实查询、`:upscale_own` 的 23 枚自家
+ * 上采样附件工厂不同轴。plan（Lua）与节点体 ensure 共用同一份规格。
+ */
+module render_graph:training;
+import kdxvk;
+
+import render_graph;  // 分区实现单元必须显式 import 主接口
+import kdxstd;
+
+namespace Knodax {
+
+namespace {
+
+/** 一枚训练期全输出分辨率 rgba32_sfloat storage image 附件声明。 */
+RgAttachmentDesc trainingImage(std::string_view name) {
+	RgAttachmentDesc desc;
+	desc.name = std::string{name};
+	desc.kind = RgAttachmentKind::offscreen;
+	desc.format = std::string{kTrainingGtFormat};
+	desc.extent = {0u, 0u};
+	desc.extentScale = 0.0f;
+	desc.extentBase = RgAttachmentExtentBase::swapchain;
+	desc.storageImage = true;
+	return desc;
+}
+
+}  // namespace
+
+/** 4 枚训练图附件声明（契约见 render_graph 主接口声明处）。 */
+std::vector<RgAttachmentDesc> trainingImageAttachmentDescs() {
+	std::vector<RgAttachmentDesc> out;
+	out.reserve(4);
+	out.push_back(trainingImage(kTrainingGtName));
+	out.push_back(trainingImage(kTrainingDlossName));
+	out.push_back(trainingImage(kTrainingLossPartialName));
+	RgAttachmentDesc readout = trainingImage(kTrainingLossReadoutName);
+	readout.extent = {1u, 1u};
+	readout.extentBase = RgAttachmentExtentBase::render;
+	out.push_back(std::move(readout));
+	return out;
+}
+
+/** 登记训练两枚 buffer 附件字节数（契约见 render_graph 主接口声明处）。 */
+void registerTrainingGraphAttachments(vk::Extent2D outputExtent) {
+	const uint64_t gtBytes = static_cast<uint64_t>(outputExtent.width) * outputExtent.height * 16u;
+	registerBufferAttachment(kTrainingGtBufferName,
+		[gtBytes] { return static_cast<vk::DeviceSize>(gtBytes); });
+	registerBufferAttachment(
+		kTrainingLossScalarBufferName, [] { return static_cast<vk::DeviceSize>(16u); });
+}
+
+}  // namespace Knodax

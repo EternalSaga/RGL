@@ -315,6 +315,31 @@ std::optional<std::optional<AudioConfig>> loadAudioConfigForSelection(
 }
 
 /**
+ * 只有 selection 含 training 才按其 entry.config 路径读取并解析 training.lua；未声明
+ * training 时不读该文件（即使存在也零挂载，`StartupConfigs.training` 保持 nullopt）。
+ * @return 空外层 = 启动失败（错误已日志）；有值 = 内层 optional（nullopt = 未声明）
+ */
+std::optional<std::optional<TrainingConfig>> loadTrainingConfigForSelection(
+	const SubsystemSelection& selection) {
+	using Result = std::optional<std::optional<TrainingConfig>>;
+	const SubsystemEntry* entry = selection.find("training");
+	if (entry == nullptr)
+		return Result{std::optional<TrainingConfig>{}};
+	if (!entry->config.has_value()) {
+		logStartupError("training config: training subsystem declared without config path");
+		return std::nullopt;
+	}
+	const std::string path = configPath(entry->config->c_str());
+	auto config = loadConfigChecked(loadTrainingConfig(path));
+	if (!config)
+		return std::nullopt;
+	if (auto* logger = KDXLogger::getInstance())
+		logger->info("training: mode={} dataset='{}' frame_index={} loss={}", config->enabled
+			? "on" : "off", config->dataset, config->frameIndex, config->loss);
+	return Result{std::optional<TrainingConfig>{std::move(*config)}};
+}
+
+/**
  * 场景档机位的应用（启动期一次；plan §3.5）。抽成独立函数的理由 = 职责缝：
  * `loadAllConfigs` 只管「按顺序读七份配置（camera/input/scene/runtime/diagnostics/shadow/sim）」，本函数只管「场景档机位与 camera.lua 能不能共存、
  * 怎么落到 Camera」——两者的失效形态不同轴（前者漏读一份配置，后者把机位悄悄套错）。
@@ -338,6 +363,25 @@ std::optional<std::string> applySceneCameraPose(CameraConfig& cameraCfg,
 	if (auto r = applyCameraPose(cameraCfg.camera, mode, pose.position, pose.target); !r)
 		return r.error().message;
 	return {};
+}
+
+/** 可选子系统配置（声明才读；未声明 = 两份内层 optional 均空）。 */
+struct OptionalSubsystemConfigs {
+	std::optional<AudioConfig> audio;
+	std::optional<TrainingConfig> training;
+};
+
+/** 读 audio + training 两份可选子系统配置；任一解析失败 = 启动失败（空外层）。 */
+std::optional<OptionalSubsystemConfigs> loadOptionalSubsystemConfigs(
+	const SubsystemSelection& selection) {
+	auto audioResult = loadAudioConfigForSelection(selection);
+	if (!audioResult)
+		return std::nullopt;
+	auto trainingResult = loadTrainingConfigForSelection(selection);
+	if (!trainingResult)
+		return std::nullopt;
+	return OptionalSubsystemConfigs{.audio = std::move(*audioResult),
+		.training = std::move(*trainingResult)};
 }
 
 /** 启动配置加载（错误日志在内）+ setDiagnostics（先于一切 GPU 对象构造）。 */
@@ -366,9 +410,9 @@ std::optional<StartupConfigs> loadAllConfigs(bool editorInput) {
 	auto inputResult = loadConfigChecked(loadInputMap(configPath(inputName.c_str())));
 	if (!inputResult)
 		return std::nullopt;
-	// 音频配置：只有 subsystems.lua 声明 audio 才按其配置路径读取；未声明 = 零挂载。
-	auto audioResult = loadAudioConfigForSelection(*subsystemResult);
-	if (!audioResult)
+	// audio + dev-only training：只有 subsystems.lua 声明才按配置路径读取；未声明 = 零挂载。
+	auto optionalConfigs = loadOptionalSubsystemConfigs(*subsystemResult);
+	if (!optionalConfigs)
 		return std::nullopt;
 	// 场景档机位（docs/场景档_plan.md §3.5）：机位是启动期量，loadSceneConfig 已经把场景档
 	// 的 camera 合并进 sceneCamera；这里在相机加载之后统一作用，并重算 yaw/pitch/up。
@@ -410,7 +454,8 @@ std::optional<StartupConfigs> loadAllConfigs(bool editorInput) {
 	StartupConfigs configs{.camera = std::move(*cameraResult),
 		.input = std::move(*inputResult), .scene = std::move(*sceneResult),
 		.runtime = std::move(*runtimeResult), .sim = std::move(*simResult),
-		.audio = std::move(*audioResult),
+		.audio = std::move(optionalConfigs->audio),
+		.training = std::move(optionalConfigs->training),
 		.subsystems = selectedSubsystemNames(*subsystemResult),
 		.startupProfile = startupProfile ? startupProfile->profileName : std::string{},
 		.anchorProfile = startupProfile.has_value() && startupProfile->anchor};

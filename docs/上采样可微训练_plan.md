@@ -6,8 +6,10 @@
 > 全链梯度体检/固定梯度表；见下方「阶段 2 落地」）。**阶段 3 契约已确认**（Lua 图计划 +
 > C++ 可微原语）；**3A 已完成**（`aa.fsr` 前向 plan 生产 owner 迁 Lua，形状对拍/oracle/smoke
 > 锚不变；见阶段 3A 落地）。**3B-1 已完成**（`UpscaleTrainableParams` GPU 参数缓冲单源 + 3 个
-> pass 前向改读缓冲 + 图参数缓冲资源/外部 hostWrite→computeRead barrier；loss/反向/训练子系统
-> 生命周期下一刀）。**
+> pass 前向改读缓冲 + 图参数缓冲资源/外部 hostWrite→computeRead barrier）。**3B-2a 已完成**
+> （可插拔 `training` 子系统（dev-only 声明，默认零挂载）+ `upscale.train` 双闸图特性 +
+> Lua loss 段 plan + 占位线性 HDR RGB L2 loss/dL/dout + GT 上传/固定槽位部分和/固定顺序
+> 二段归约 + 真 GPU 夹具数值/确定性对拍；反向 adjoint/dParams/优化器/K=1 闭环下一刀）。**
 > 目标一句话：让自家上采样（以及后续 frame generation）的参数**自动跑出来**——先造出可信的
 > 训练 GT 与动态序列，再把反向 pass 接进渲染图、参数/梯度缓冲与 TBPTT 接上，先打通「能训」
 > 的最小闭环，再做第一次自动调参。**第一步 = GT 基础设施，尽量复用现有捕获/参考/指标设施。**
@@ -644,6 +646,72 @@ C++ 前向 plan 的生产 owner 迁到 Lua，给前向图一个单一归属。�
     `aa_fsr_spatial_075` `ac3dd5f9a9abfdd581dccded2b634c7f`、`aa_fsr_ssr`
     `0ee7deb4d807e1a531cad48977fc36d0` 逐位不变；单测更新参数注册表/映射/热重载/绑定/边/
     barrier 正反锚（含参数缓冲无 storageRead 读者拒绝对照）。
+
+- **3B-2a 落地（2026-12-31，可插拔训练子系统 + `upscale.train` 双闸 + 占位 loss/dL/Gt/归约
+  最小原语；不含反向 adjoint/dParams/优化器/K=1 训练步）**：
+  - **训练子系统（dev-only，默认零挂载）**：`subsystem_manifest` 登记 `training`
+    （requiresConfig=true，配置入口 `training.lua`）；出厂 `configs/subsystems.lua` **不声明**
+    ⟹ 零注册/零缓冲/零帧钩子/零特性。`configs/training.lua` 模板 `enabled=false`；
+    `runtime_config:training` 分区严格解析 `{enabled, dataset, frame_index, loss}`（未知键/
+    类型错/`enabled=true` 缺 dataset/非 l2 = `ConfigLoadFailed`，不新增 `fsr.tunables` 键）。
+    `subsystemTrainingActive` = 声明 ∧ enabled；`main:scene_world` 把 ctx 放进 registry、
+    能力键 `RgCapabilityKey::upscaleTraining` 与 `builtinIntent(..., trainingActive)` 共用这条判据；
+    `wireSubsystemsAfterRenderer` 仅在激活时回显一次。
+  - **双闸图特性 `upscale.train`**：catalog 申报 `after/requiresFeatures={aa.fsr}` +
+    `requiresCapabilities={fsrUpscaler, upscaleTraining}` + provides 3 pass（`training_gt_upload`
+    / `training_loss` / `training_loss_reduce`）/6 附件（4 图：`training_gt`、`training_dloss`、
+    `training_loss_partial` 输出分辨率 rgba32_sfloat，`training_loss_readout` 1×1 镜像；
+    2 buffer：`training_gt_buffer` resident、`training_loss_scalar` 16B）。交付 `aa=fsr` 图
+    （训练未激活）不含任何训练节点/资源；训练激活而能力缺 = `capabilityMissing`，aa != fsr =
+    `missingFeature`（结构化拒绝）。无 Lua provider 时静态表返回 `legacyNotPlanned` 响亮拒绝。
+  - **Lua plan owner**：`kdx/data/plans/upscale_train_plan.lua`（对象 builder；幂等、不复制前向
+    8 pass、缺前向/`upscale_out`/tonemap 结构化拒绝）；三条 pass 依次插在 `tonemap` 前 =
+    前向 `upscale_rcas` 之后：`training_gt_upload`（8×8，imageExtent = `training_gt`，buffer→GT）
+    → `training_loss`（16×16，imageExtent = `training_dloss`，读 `upscale_out`+GT，写 dL 与
+    `training_loss_partial[gx,gy]` 固定槽位）→ `training_loss_reduce`（1×1 bodyOwned，固定顺序
+    二段归约写 `training_loss_scalar` buffer + `training_loss_readout` 1×1 镜像）。
+    GT 宿主上传 `training_gt_buffer` 的 hostWrite→computeRead 屏障由图计划派生
+    （`planTrainingGtBufferBarrier`，锚点 = `training_gt_upload`），不由节点体私下发。
+  - **占位 loss（可替换原语，与正式 loss 隔离）**：线性 HDR **RGB** L2（alpha 忽略）：
+    `L = Σ_{p,RGB}(out−gt)² / (3WH)`、`dL/dout = 2(out−gt)/(3WH)`（alpha=0）；块部分和/标量
+    无 float 原子、固定树形/固定顺序两段归约；无 clear（每帧全量覆写被归约槽位）。shader 头
+    注释保留天空掩膜/时域项/正式 loss 替换挂点。GT 由 `training_dataset`（kdxbase，manifest +
+    KDXRAW01 `rgba32_sfloat`）读取，尺寸/格式/非有限 fail-fast；节点体
+    `registerTrainingBodies`（`training_pass` 接口 + `:impl` 实现分区）在声明与激活下才
+    分配 GT 缓冲/scalar 缓冲/4 图槽/3 shader object。
+  - **readback/观测**：raw `/readback` 白名单追加 `upscale_out`/`training_gt`/`training_dloss`/
+    `training_loss_readout`（19→23，`kFloatRadianceLog` 档；`frame_capture_impl` 编译期名/格式
+    对账）；`training_dataset` 单测 + `test_training_config/graph` 正反锚。
+  - **配置/命令与读数（实测）**：
+    - 配置：dev 目录在 `subsystems.lua` 显式加 `{ name = "training", config = "training.lua" }`
+      且 `training.lua` 写 `enabled = true, dataset = "<gt-dynamic-seq-v1 目录>", frame_index = 0,
+      loss = "l2"`；出厂 `configs/subsystems.lua` 保持不声明。
+    - 命令：`just config` rc=0 → `just reflect` rc=0（含 `training_contract_types_generated` 与
+      3 枚 push 结构）→ `just lua-graph-api` / `--check` rc=0 → `just build` rc=0 → `just test`
+      rc=0（2654 例 / 446561 断言，两轮一致；含 `test_training_config`、`test_training_dataset`、
+      `test_training_graph`、`test_raw_image`、`test_subsystem_manifest` 及
+      `test_compute_bindings`/`test_compute_push_layout` 更新后的 57 shader / 60 push 锚）。
+    - GPU 夹具：`python3 tools/training_loss_check.py --selftest` rc=0（阳性 2 + 反锚 3：
+      错 GT/dL 符号翻转/状态缺 loss pass）；`python3 tools/training_loss_check.py` rc=0（headless
+      320×180，`aa=fsr`，帧 9）：GPU loss `0.231164783239...` vs CPU `0.231164793947...`
+      （abs diff `1.07e-8`，sumSq diff `2.96e-3` / relative ~7.4e-8）；dL/dout 全分量
+      max abs diff `1.61e-12`、0 超容差分量；两跑 `training_loss_readout`/`training_dloss`/
+      `training_gt`/`upscale_out` SHA256 逐字节一致（`dloss_max_abs_diff=0`），
+      `training_gt` 与合成 GT 逐位一致；`/state` 能力段确认 3 条训练 pass + 6 训练附件。
+      落盘读数 `build/training_fixture/readings.json`、`engine_run1.log`/`engine_run2.log`、
+      逐帧 `run{1,2}/manifest.json` + `tr_*.bin`（不入 git）。
+    - 回归锚（实测）：`just gates` 六步全绿 rc=0（build / test / tools-check /
+      checks --strict / rtgi-gate-on / velocity-check）；`just smoke --aa fsr` PASS
+      errors=0 warnings=3；`aa_fsr_spatial` md5 `5e6e3c4b30d3c0bcb3764b328184b3ad`、
+      `aa_fsr_spatial_075` `ac3dd5f9a9abfdd581dccded2b634c7f`、`aa_fsr_ssr`
+      `0ee7deb4d807e1a531cad48977fc36d0` 与 3B-1 逐位相同；`just fsr-own-oracle-gpu` rc=0
+      （3 设备 × 5 场景 A1/A0 全 PASS + 两跑确定性 + 反向锚 17/17）。出厂
+      `configs/subsystems.lua` 未声明 `training`（`git diff` 空、文件内无该条目）。
+  - **残余/下一刀**：反向 adjoint pass / 邻接与 `dParams` 梯度缓冲 / 参数缓冲清零 reset 表 /
+    优化器与 K=1 训练步 / TBPTT 窗口；本刀只交付 loss 段与可替换占位 L2/dL/dout 原语；GT 缓存
+    缓冲现为映射 host-visible（每帧图发 hostWrite→read 屏障），正式训练优化器写者接入时再按
+    训练步同步口径收紧；`training_loss_partial` 当前占输出分辨率（固定槽位未压缩，4K 下未来
+    可改 ceil(W/16)×ceil(H/16) 小图）。
 
 ### 阶段 4：TBPTT + 序列训练循环 + 首次自动调参闭环
 

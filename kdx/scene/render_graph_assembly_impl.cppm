@@ -304,6 +304,7 @@ struct GraphFlags {
 	bool taa = false, aoApply = false, water = false, transmission = false;
 	bool bloom = false;
 	bool materialDebug = false;
+	bool training = false;
 };
 
 /**
@@ -326,7 +327,8 @@ GraphFlags flagsFromApplied(const std::vector<std::string>& applied) {
 		.ssr = has("ssr"), .velocity = has("velocity"),
 		.taa = has("aa.taa"), .aoApply = has("ao_apply"), .water = has("water"),
 		.transmission = has("material.transmission"), .bloom = has("bloom"),
-		.materialDebug = has("diagnostics.material_debug")};
+		.materialDebug = has("diagnostics.material_debug"),
+		.training = has("upscale.train")};
 }
 
 // ── P3a2c2：启动期 image / buffer / AS 期望账本 ────────────────────────────────────────────
@@ -457,6 +459,27 @@ void deriveLedgerSummary(RgBarrierLedger& ledger) {
 
 }  // namespace
 
+/**
+ * 三组图外 buffer 屏障（DI 灯 copy→read / 上采样参数 hostWrite→read / 训练 GT 宿主上传
+ * hostWrite→read）的**派生与合并**（拆出 = assembleGraph 认知复杂度红线；三组同属
+ * 「图编译之前派生、随图编译进 pass 计划」同一时机，失效形态都是屏障无锚点 → RgRefusal）。
+ */
+std::expected<std::vector<RgExternalBufferBarrier>, RgRefusal> planAllExternalBufferBarriers(
+	const RgGraphDesc& desc, std::span<const std::string> activeFeatures) {
+	auto barriers = planDiLightBufferBarrier(desc, activeFeatures);
+	if (!barriers)
+		return std::unexpected(std::move(barriers.error()));
+	auto upscale = planUpscaleParamBufferBarrier(desc, activeFeatures);
+	if (!upscale)
+		return std::unexpected(std::move(upscale.error()));
+	barriers->insert(barriers->end(), upscale->begin(), upscale->end());
+	auto training = planTrainingGtBufferBarrier(desc, activeFeatures);
+	if (!training)
+		return std::unexpected(std::move(training.error()));
+	barriers->insert(barriers->end(), training->begin(), training->end());
+	return barriers;
+}
+
 std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 	const RgGraphAssemblyContext& context, const RgGraphState& state, bool includeMeshletCull,
 	std::span<const RgResolutionOverride> overrides) {
@@ -487,20 +510,11 @@ std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 		featureCompile.resolution.activeFeatures);
 	if (!externalMemoryBarriers)
 		return std::unexpected(std::move(externalMemoryBarriers.error()));
-	// P3b-BUF 第一刀：DI 灯 buffer 的 copy→shader read 屏障（锚点 = 首个 storageRead 读者）。
-	// 与上面同一条时机（编译图之前派生、随图编译进 pass 计划）；门关 = 零条。
-	auto externalBufferBarriers = planDiLightBufferBarrier(desc,
-		featureCompile.resolution.activeFeatures);
+	// P3b-BUF：DI 灯 / 上采样参数 / 训练 GT 三组外部 buffer 屏障（同一时机派生，门关 = 零条）。
+	auto externalBufferBarriers = planAllExternalBufferBarriers(
+		desc, featureCompile.resolution.activeFeatures);
 	if (!externalBufferBarriers)
 		return std::unexpected(std::move(externalBufferBarriers.error()));
-	// 阶段 3B-1：自家上采样可训练参数缓冲的 hostWrite→computeRead 屏障（锚点 = 首个
-	// storageRead 读者）；与 DI 同一条外部 buffer 屏障注入路径，节点体不私下发。
-	auto upscaleBufferBarriers = planUpscaleParamBufferBarrier(desc,
-		featureCompile.resolution.activeFeatures);
-	if (!upscaleBufferBarriers)
-		return std::unexpected(std::move(upscaleBufferBarriers.error()));
-	externalBufferBarriers->insert(externalBufferBarriers->end(),
-		upscaleBufferBarriers->begin(), upscaleBufferBarriers->end());
 
 	const GraphFlags flags = flagsFromApplied(featureCompile.applied);
 	auto compiledGraph = compileRenderGraph(desc, *externalMemoryBarriers,
@@ -563,6 +577,7 @@ std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 	out.bloomDecorated = flags.bloom;
 	out.transmissionDecorated = flags.transmission;
 	out.materialDebugDecorated = flags.materialDebug;
+	out.trainingDecorated = flags.training;
 	return out;
 }
 

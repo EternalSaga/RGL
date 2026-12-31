@@ -45,7 +45,7 @@ export bool checkRenderGraphSelfCheck();
 export CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& runtime,
 	const RgCapability& capability, bool includeMeshletCull = false,
 	std::shared_ptr<const RgPlanProvider> planProvider = nullptr,
-	bool sceneHasTransmission = false);
+	bool sceneHasTransmission = false, bool trainingActive = false);
 
 
 /**
@@ -57,7 +57,7 @@ export CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeCo
  * @return provider（全部门关或任一失败时为空）
  */
 export std::shared_ptr<const RgPlanProvider> loadPlanProvider(const RuntimeConfig& runtime,
-	std::string& error);
+	std::string& error, bool trainingActive = false);
 
 
 /**
@@ -67,7 +67,7 @@ export std::shared_ptr<const RgPlanProvider> loadPlanProvider(const RuntimeConfi
  * @return provider（全部门关时为空）
  */
 export std::shared_ptr<const RgPlanProvider> loadPlanProviderOrThrow(
-	const RuntimeConfig& runtime);
+	const RuntimeConfig& runtime, bool trainingActive = false);
 
 
 /**
@@ -96,7 +96,8 @@ export void registerGraphResourceNames(uint32_t lightCapacity, vk::Extent2D rend
  */
 export void finalizeMeshletCullGraph(const RuntimeConfig& runtime,
 	const RgCapability& capability, entt::registry& registry,
-	const MeshletCullService* cullService, CompiledGraphResult& graphResult);
+	const MeshletCullService* cullService, CompiledGraphResult& graphResult,
+	bool trainingActive = false);
 
 
 /**
@@ -123,6 +124,7 @@ export void setResolvedShadowModeFromAssembly(const RgCapability& capability,
  */
 export CompiledGraphResult compileEarlyGraph(const RuntimeConfig& runtime,
 	const RgCapability& capability, DeviceContext& device, const UploadedAssets& assets,
-	uint32_t lightCapacity, vk::Extent2D renderExtent);
+	uint32_t lightCapacity, vk::Extent2D renderExtent, vk::Extent2D outputExtent,
+	bool trainingActive = false);
 
 }  // namespace Knodax

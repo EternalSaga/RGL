@@ -105,6 +105,9 @@ export struct RgGraphAssemblyResult {
 	/// A3d-1 材质标定 debug 视图是否落图（diagnostics.lua `material_debug != "off"` 且
 	/// planMaterialDebug 未拒绝）。装配层据此领 material_debug RT + 构造 MaterialDebugPass。
 	bool materialDebugDecorated = false;
+	/// 阶段 3B-2a：dev-only 训练图特性是否落图（applied 含 `upscale.train`）。装配层据此在
+	/// 注册表校验后构造训练 loss 段节点体；false = 交付图无训练节点/资源。
+	bool trainingDecorated = false;
 };
 
 /**
@@ -257,6 +260,19 @@ export std::expected<std::vector<RgExternalBufferBarrier>, RgRefusal> planDiLigh
  */
 export std::expected<std::vector<RgExternalBufferBarrier>, RgRefusal>
 planUpscaleParamBufferBarrier(const RgGraphDesc& desc,
+	std::span<const std::string> activeFeatures);
+
+/**
+ * 阶段 3B-2a：训练 GT 宿主上传缓冲（`training_gt_buffer`）的 **hostWrite→computeRead** 外部
+ * buffer 屏障派生（实现住 `:buffers`）。门关（`upscale.train` 未生效）或附件不在图里 = 零条；
+ * 有附件无 `storageRead` 读者 = 结构化拒绝（屏障无锚点）。锚点 = 首个 storageRead 读者
+ * （`training_gt_upload`）。
+ * @param desc           终图声明（featureCompile 之后、compileRenderGraph 之前）
+ * @param activeFeatures 本次解析的生效特性 id
+ * @return 外部 buffer 屏障；失败 = 结构化拒绝
+ */
+export std::expected<std::vector<RgExternalBufferBarrier>, RgRefusal>
+planTrainingGtBufferBarrier(const RgGraphDesc& desc,
 	std::span<const std::string> activeFeatures);
 
 /**

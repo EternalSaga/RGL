@@ -923,6 +923,36 @@
       ]
     },
     {
+      "shader": "training_gt_upload.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_gtBuffer", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_gtImage", "access": "readWrite"}
+      ]
+    },
+    {
+      "shader": "training_loss.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_upscaleOut", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_gtImg", "access": "read"},
+        {"binding": 2, "param": "g_dloss", "access": "readWrite"},
+        {"binding": 3, "param": "g_lossPartial", "access": "readWrite"}
+      ]
+    },
+    {
+      "shader": "training_loss_reduce.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_lossPartial", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_lossScalar", "access": "readWrite"},
+        {"binding": 2, "param": "g_lossReadout", "access": "readWrite"}
+      ]
+    },
+    {
       "shader": "transmission_copy.comp.slang",
       "entry": "main",
       "params": [

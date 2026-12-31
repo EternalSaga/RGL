@@ -532,6 +532,26 @@ void addDiagnosticImplementations(RgFeatureCatalog& catalog) {
 }
 
 /**
+ * 阶段 3B-2a：dev-only 训练图特性（`upscale.train`）——双闸之一。
+ * 只追加 loss 段（GT 上传 / loss / 固定顺序归约），不复制 8 pass 前向；要求 `aa.fsr` 生效
+ * 且训练能力位 `upscaleTraining`（子系统声明 ∧ 训练模式激活）在场，否则 resolver 结构化拒绝。
+ * 交付 `aa=fsr` 图不激活本特性 ⟹ 无任何训练节点/资源。
+ */
+void addTrainingImplementation(RgFeatureCatalog& catalog) {
+	catalog.implementations.push_back(RgImplementationDesc{.id = "upscale.train",
+		.switchCost = RgSwitchCost::graph,
+		.requiresCapabilities = {RgCapabilityKey::fsrUpscaler,
+			RgCapabilityKey::upscaleTraining},
+		.requiresFeatures = {"aa.fsr"}, .after = {"aa.fsr"},
+		.providesPasses = {std::string{kTrainingGtUploadState},
+			std::string{kTrainingLossState}, std::string{kTrainingLossReduceState}},
+		.providesAttachments = {std::string{kTrainingGtName},
+			std::string{kTrainingDlossName}, std::string{kTrainingLossPartialName},
+			std::string{kTrainingLossReadoutName}, std::string{kTrainingGtBufferName},
+			std::string{kTrainingLossScalarBufferName}}});
+}
+
+/**
  * S4b-3b：逐簇视锥剔除的正交特性。它与五个图外申报项**不同轴**——本特性拥有的是**图内**
  * 图首 buffer-only compute pass（dispatch=bodyOwned，组数由节点体按 nItems 定），所以没有
  * `offGraphWork`；两张 buffer 的名字直接吃 `pass_vocabulary` 的单一真相源（不抄字面量）。
@@ -563,6 +583,7 @@ RgFeatureCatalog builtinFeatureCatalog() {
 	addDiImplementations(catalog);
 	addDiagnosticImplementations(catalog);
 	addMeshletCullImplementation(catalog);
+	addTrainingImplementation(catalog);
 	addNodeParamSchemas(catalog);
 	return catalog;
 }

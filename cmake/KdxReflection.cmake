@@ -288,7 +288,12 @@ kdx_reflect_compute_access(compute_access.json compute_bindings_generated
     shaders/upscale_prepare_reactivity.comp.slang
     shaders/upscale_luma_instability.comp.slang
     shaders/upscale_accumulate_sharpen.comp.slang
-    shaders/upscale_rcas.comp.slang)
+    shaders/upscale_rcas.comp.slang
+    # 阶段 3B-2a dev-only 训练 loss 段（`upscale.train`）：3 条 compute 的 binding 名→号 +
+    # 读写方向（节点体按名烘 mapping 查的就是它）。
+    shaders/training_gt_upload.comp.slang
+    shaders/training_loss.comp.slang
+    shaders/training_loss_reduce.comp.slang)
 
 # GT 参考路径追踪刀 6-A：RT pipeline 的 raygen 入口 binding 表（`STAGE=raygeneration`）。
 #
@@ -428,12 +433,20 @@ kdx_reflect_compute_push(compute_push_types_generated
     shaders/upscale_shading_change.comp.slang
     shaders/upscale_prepare_reactivity.comp.slang
     shaders/upscale_luma_instability.comp.slang
-    shaders/upscale_accumulate_sharpen.comp.slang)
+    shaders/upscale_accumulate_sharpen.comp.slang
+    # 阶段 3B-2a dev-only 训练 loss 段：3 条 compute push（TrainingGtUploadPush /
+    # TrainingLossPush / TrainingLossReducePush，均为 width/height 8B）。
+    shaders/training_gt_upload.comp.slang
+    shaders/training_loss.comp.slang
+    shaders/training_loss_reduce.comp.slang)
 
 # 阶段 3B-1：可训练参数缓冲契约（`UpscaleTrainableParams`，scalar layout 36B；5 旋钮 +
 # rcasConfig）。字段偏移/C++ struct 由 C API 实查生成，shader 侧与主机打包共用同一 struct；
 # 不手抄 offset。位置在 compute-push 名单之后，不改变既有生成物内容。
 kdx_reflect_slang(shaders/upscale_params.slang shaders/upscale_trainable_params_schema.lua upscale_trainable_params_types_generated)
+# 阶段 3B-2a dev-only 训练 loss 段：buffer 元素契约（TrainingPixel / TrainingScalar，16B）。
+# R3/R4 要求 StructuredBuffer/RWStructuredBuffer 的元素类型住可 import 契约单元 + 两侧吃生成物。
+kdx_reflect_slang(shaders/training_contract.slang shaders/training_contract_schema.lua training_contract_types_generated)
 
 # features 管线（config JSON → 模板渲染，无 slangc 步骤）
 set(FEATURES_CPPM "${GEN_SRC_DIR}/features_generated.cppm")
