@@ -1856,7 +1856,7 @@ TEST_CASE("阶段 1：aa.fsr / aa.taa 的节点角色与能力元数据") {
 			"upscale_shading_change", "upscale_prepare_reactivity",
 			"upscale_luma_instability", "upscale_accumulate_sharpen", "upscale_rcas"}));
 	CHECK(sameNameSet(fsr->providesAttachments,
-		{"upscale_out", "upscale_new_locks", "upscale_lanczos_lut", "upscale_spd_atomic",
+		{"upscale_out", "upscale_param_buffer", "upscale_new_locks", "upscale_lanczos_lut", "upscale_spd_atomic",
 			"upscale_accumulation_1", "upscale_accumulation_2",
 			"upscale_internal_upscaled_1", "upscale_internal_upscaled_2",
 			"upscale_default_reactivity_mask", "upscale_dilated_reactive_masks",

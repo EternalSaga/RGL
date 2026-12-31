@@ -837,8 +837,8 @@ namespace Knodax {
 		{"g_transmissionColor", 1, true, true},
 	}};
 
-	// upscale_accumulate_sharpen.comp.slang（10 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 10> kComputeBindings_upscale_accumulate_sharpen_comp_slang{{
+	// upscale_accumulate_sharpen.comp.slang（11 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 11> kComputeBindings_upscale_accumulate_sharpen_comp_slang{{
 		{"g_inputExposure", 0, false, true},
 		{"g_dilatedReactiveMasks", 1, false, true},
 		{"g_dilatedMotionVectors", 2, false, true},
@@ -849,6 +849,7 @@ namespace Knodax {
 		{"g_internalUpscaledUav", 7, true, true},
 		{"g_newLocks", 8, true, true},
 		{"g_linearClampSampler", 9, false, false},
+		{"g_trainableParams", 10, false, true},
 	}};
 
 	// upscale_luma_instability.comp.slang（8 个 descriptor-table-slot 参数）
@@ -885,8 +886,8 @@ namespace Knodax {
 		{"g_currentLumaUav", 7, true, true},
 	}};
 
-	// upscale_prepare_reactivity.comp.slang（13 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 13> kComputeBindings_upscale_prepare_reactivity_comp_slang{{
+	// upscale_prepare_reactivity.comp.slang（14 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 14> kComputeBindings_upscale_prepare_reactivity_comp_slang{{
 		{"g_reconstructedPrevNearestDepth", 0, false, true},
 		{"g_dilatedMotionVectors", 1, false, true},
 		{"g_dilatedDepth", 2, false, true},
@@ -900,13 +901,15 @@ namespace Knodax {
 		{"g_newLocks", 10, true, true},
 		{"g_accumulationUav", 11, true, true},
 		{"g_linearClampSampler", 12, false, false},
+		{"g_trainableParams", 13, false, true},
 	}};
 
-	// upscale_rcas.comp.slang（3 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 3> kComputeBindings_upscale_rcas_comp_slang{{
+	// upscale_rcas.comp.slang（4 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 4> kComputeBindings_upscale_rcas_comp_slang{{
 		{"g_inputExposure", 0, false, true},
 		{"g_rcasInput", 1, false, true},
 		{"g_upscaledOutput", 2, true, true},
+		{"g_trainableParams", 3, false, true},
 	}};
 
 	// upscale_shading_change.comp.slang（3 个 descriptor-table-slot 参数）

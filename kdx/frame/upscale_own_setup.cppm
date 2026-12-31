@@ -1,5 +1,6 @@
 module;
-// GMF 归属判据：本分区只用 fmt::format 拼可归因的装配/缺槽消息，不另 include 头。
+// GMF 归属判据：本分区在装配/写参数缓冲处需要 VMA 分配参数与 vmaFlushAllocation C API。
+#include <vk_mem_alloc.h>
 module upscale_own:setup;
 import kdxfmt;
 
@@ -16,6 +17,7 @@ import render_graph;         // upscaleOwnAttachmentDescs / 图侧格式与 exte
 import graph_rt_spec;        // rtSpecFor（图附件 → RT 缓存规格唯一转换点）
 import upscale_types;        // UpscaleBinding / UpscalePass / upscaleTunablesFromFsrTuning
 import upscale_params;       // upscaleCreateContext
+import upscale_trainable_params;  // 阶段 3B-1：UpscaleTrainableParams 打包/字节数（生成契约）
 import runtime_config;       // FsrTunablesLive / FsrTuning（阶段 5 活值载体）
 import vulkan_utils;         // submitCmdBufferAndWait（1×1 缺省资源一次性清值）
 
@@ -200,6 +202,61 @@ void setupLinearClampSampler(UpscaleOwnRuntime& rt) {
 		vk::HostAddressRangeEXT{*slotAddr, samplerHeap.getDescriptorSize()});
 }
 
+/** 阶段 3B-1：往 descriptor heap 写参数缓冲的 storage-buffer 描述符。 */
+std::expected<void, Error> writeTrainableParamsDesc(Resources& resources,
+	const vk::raii::Device& dev, uint32_t slot, uint64_t addr, vk::DeviceSize bytes) {
+	const vk::DeviceAddressRangeEXT range{addr, bytes};
+	vk::ResourceDescriptorInfoEXT desc{};
+	desc.type = vk::DescriptorType::eStorageBuffer;
+	desc.data.pAddressRange = &range;
+	auto slotAddr = resources.getDescriptorHeap().getSlotCpuAddress(slot);
+	if (!slotAddr)
+		return std::unexpected(std::move(slotAddr).error());
+	dev.writeResourceDescriptorsEXT(desc,
+		vk::HostAddressRangeEXT{*slotAddr, resources.getDescriptorHeap().getDescriptorSize()});
+	return {};
+}
+
+/**
+ * 阶段 3B-1：分配并初始化可训练参数缓冲（host-visible 映射 + 持久/场景槽 + 描述符 + 句柄注册）。
+ * 缓冲 = `UpscaleTrainableParams`（唯一布局源 = 反射生成物 `sizeof`）；写者语义 = 本模块
+ * 交付/配置热重载（`syncTrainableParams`），训练优化器写者下一刀。
+ */
+void setupTrainableParamsBuffer(UpscaleOwnRuntime& rt) {
+	const vk::DeviceSize bytes = static_cast<vk::DeviceSize>(upscaleTrainableParamsBytes());
+	auto slot = rt.resources->allocSlot(SlotSegment::Runtime, "upscale.trainable_params");
+	if (!slot)
+		throw std::runtime_error(fmt::format(
+			"upscale_own: 参数缓冲描述符槽分配失败: {}", slot.error().describe()));
+	rt.trainableParamsSlot = *slot;
+	auto& dev = rt.device->getDevice();
+	vk::BufferCreateInfo fi{};
+	fi.size = bytes;
+	fi.usage = vk::BufferUsageFlagBits::eStorageBuffer
+		| vk::BufferUsageFlagBits::eShaderDeviceAddress;
+	fi.sharingMode = vk::SharingMode::eExclusive;
+	VmaAllocationCreateInfo fa{};
+	fa.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
+	fa.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT
+		| VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+	VmaAllocationInfo fad{};
+	auto made = rt.resources->getAllocator().createBufferWithAddress(dev, fi, fa, &fad,
+		"resources/upscale_trainable_params");
+	if (!made)
+		throw std::runtime_error(fmt::format(
+			"upscale_own: 参数缓冲分配失败: {}", made.error().describe()));
+	rt.trainableParamsBuffer = std::move(*made);
+	if (rt.trainableParamsBuffer.getMappedData() == nullptr)
+		throw std::runtime_error("upscale_own: 参数缓冲分配成功但映射指针为空");
+	std::memset(rt.trainableParamsBuffer.getMappedData(), 0, static_cast<size_t>(bytes));
+	if (auto w = writeTrainableParamsDesc(*rt.resources, dev, rt.trainableParamsSlot,
+			rt.trainableParamsBuffer.getDeviceAddress(), bytes);
+		!w)
+		throw std::runtime_error(fmt::format(
+			"upscale_own: 参数缓冲描述符写入失败: {}", w.error().describe()));
+	registerBufferHandle(kUpscaleParamBufferName, rt.trainableParamsBuffer.buffer);
+}
+
 /** 把 1×1 缺省 exposure/reactivity 附件清成 vendor 默认契约（exposure {0,0} / reactivity 0）。 */
 void clearDefaultResources(UpscaleOwnRuntime& rt) {
 	const int16_t expIdx
@@ -231,11 +288,35 @@ UpscaleOwnRuntime::UpscaleOwnRuntime(DeviceContext& device, Resources& resources
 	ctx = upscaleCreateContext(UpscaleExtent{renderExtent.width, renderExtent.height},
 		UpscaleExtent{upscaleExtent.width, upscaleExtent.height}, tunables);
 	setupLinearClampSampler(*this);
+	setupTrainableParamsBuffer(*this);
 	buildAllShaders(*this);
 	clearDefaultResources(*this);
+	syncTrainableParams(tunables);
 	if (auto* logger = KDXLogger::getInstance())
-		logger->info("upscale_own: 23 附件 ensure 完成（16 shader object）render={}x{} upscale={}x{}",
-			renderExtent.width, renderExtent.height, upscaleExtent.width, upscaleExtent.height);
+		logger->info("upscale_own: 23 附件 ensure 完成（16 shader object + 参数缓冲槽 {}）"
+			"render={}x{} upscale={}x{}", trainableParamsSlot, renderExtent.width,
+			renderExtent.height, upscaleExtent.width, upscaleExtent.height);
+}
+
+/**
+ * 阶段 3B-1：交付/配置写者把参数组同值写入 GPU 参数缓冲（契约见 :core 声明）。
+ * 训练优化器写者下一刀接入；训练模式热重载不静默覆盖训练参数（显式重置才写）。
+ */
+void UpscaleOwnRuntime::syncTrainableParams(const UpscaleTunables& tunables) {
+	if (trainableParamsBuffer.buffer == VK_NULL_HANDLE
+		|| trainableParamsBuffer.getMappedData() == nullptr)
+		throw std::runtime_error("upscale_own: syncTrainableParams 在参数缓冲未建时被调用");
+	const size_t bytes = static_cast<size_t>(upscaleTrainableParamsBytes());
+	const UpscaleTrainableParams params = upscaleTrainableParamsFromTunables(tunables);
+	if (std::memcmp(trainableParamsBuffer.getMappedData(), &params, bytes) == 0)
+		return;  // 值未变 = 零操作（热重载非法档保留旧值也走这里）
+	// frames-in-flight 下单份 host 映射缓冲被覆写前必须等旧读者结束；本刀热重载/配置
+	// 变更稀疏，等 idle 可接受。训练优化器写者下一刀改帧槽/双缓冲。
+	device->getDevice().waitIdle();
+	std::memcpy(trainableParamsBuffer.getMappedData(), &params, bytes);
+	if (vmaFlushAllocation(trainableParamsBuffer.allocatorBlock->handle,
+			trainableParamsBuffer.allocation, 0, bytes) != VK_SUCCESS)
+		throw std::runtime_error("upscale_own: 参数缓冲 flush 失败");
 }
 
 }  // namespace Knodax

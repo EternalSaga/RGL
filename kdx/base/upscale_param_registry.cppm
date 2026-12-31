@@ -38,12 +38,11 @@ export enum class UpscaleParamGroup : uint8_t {
 	host = 9,
 };
 
-/** 当前存储位置（不是未来目标位置）：CB/push、RCAS 常量、宿主调度、shader 编译期常量。 */
+/** 当前存储位置（阶段 3B-1 起首期可训练 6 项 = GPU 参数缓冲；其余仍 push/编译期常量）。 */
 export enum class UpscaleParamStorage : uint8_t {
-	pushConstant = 0,    ///< 已在各 pass push/CB（从 UpscaleTunables 来）
-	rcasConfigPush = 1,  ///< 经主机 upscaleRcasConfig → UpscaleRcasPush
-	hostDispatch = 2,    ///< 宿主调度/装配期门，不进 shader CB
-	shaderConstant = 3,  ///< 当前是 shader static const / 内联数值（未来候选参数缓冲）
+	trainableParamBuffer = 0,  ///< `UpscaleTrainableParams` GPU 参数缓冲（5 旋钮 + rcasConfig）
+	hostDispatch = 1,          ///< 宿主调度/装配期门，不进 shader
+	shaderConstant = 2,        ///< 当前是 shader static const / 内联数值（未来候选参数缓冲）
 };
 
 /** 作为可训练参数时的可导分类（计划 §3.4 的七类）。 */

@@ -732,6 +732,67 @@ TEST_CASE("P3b assembly：dynamic_tlas 不生效（静态 resident AS）→ 不�
 	CHECK(memoryBarrierTotal(assembled->graph) == 0);
 }
 
+// ── 阶段 3B-1：自家上采样可训练参数缓冲（resident buffer）的 hostWrite→computeRead 屏障 ──
+
+/** 反锚用 provider：aa.fsr 用 C++ oracle，但删掉 3 个消费 pass 的参数缓冲 storageRead 边。 */
+class UpscaleNoParamEdgeProvider final : public RgPlanProvider {
+public:
+	RgFeaturePlanFn resolve(std::string_view featureId) const override {
+		if (featureId != "aa.fsr")
+			return {};
+		return [](const RgGraphDesc& desc, const RgPlanInput& input) {
+			RgFeaturePlan plan = planUpscaleOwn(desc, input);
+			const std::string paramName{kUpscaleParamBufferName};
+			for (RgEditOp& op : plan.ops)
+				if (op.kind == RgEditOpKind::insertPassBefore)
+					std::erase_if(op.pass.inputs, [&](const RgPassAttachment& in) {
+						return in.attachment == paramName;
+					});
+			return plan;
+		};
+	}
+};
+
+TEST_CASE("3B-1 assembly：aa.fsr 参数缓冲 → 首个 storageRead 读者前恰一条 hostWrite→computeRead buffer 屏障") {
+	RuntimeConfig runtime = baseRuntime();
+	runtime.aa = AaMode::fsr;
+	runtime.velocityField = true;
+	auto provider = std::make_shared<OraclePlanProvider>();
+	const auto context = makeContext(runtime, ShadowConfig{}, false, std::move(provider));
+	auto assembled = assembleGraph(context, makeState(context), false, {});
+	REQUIRE(assembled.has_value());
+
+	CHECK(hasAttachment(assembled->desc, kUpscaleParamBufferName));
+	const std::string_view reader =
+		firstStorageReadPass(assembled->desc, kUpscaleParamBufferName);
+	REQUIRE(reader == kUpscalePrepareReactivityState);
+	const RgBufferBarrierPlan* plan = bufferBarrierOf(assembled->graph, reader);
+	REQUIRE(plan != nullptr);  // 落在首个读者上（插错 pass = 红）
+	CHECK(bufferBarrierTotal(assembled->graph) == 1);  // 只此一条，没有多发
+	CHECK(plan->buffer == std::string{kUpscaleParamBufferName});
+
+	const RgSyncMasks hostWrite = syncUsageMasks(RgSyncUsage::hostWrite);
+	const RgSyncMasks csRead = syncUsageMasks(RgSyncUsage::computeRead);
+	CHECK(plan->srcStage == hostWrite.stage);
+	CHECK(plan->srcAccess == hostWrite.access);
+	CHECK(plan->dstStage == csRead.stage);
+	CHECK(plan->dstAccess == csRead.access);
+	CHECK_FALSE(plan->reason.empty());
+}
+
+TEST_CASE("3B-1 assembly 反锚：参数缓冲在图里但没有 storageRead 读者 → 结构化拒绝（漏屏障/漏边必红）") {
+	RuntimeConfig runtime = baseRuntime();
+	runtime.aa = AaMode::fsr;
+	runtime.velocityField = true;
+	auto provider = std::make_shared<UpscaleNoParamEdgeProvider>();
+	const auto context = makeContext(runtime, ShadowConfig{}, false, std::move(provider));
+	auto assembled = assembleGraph(context, makeState(context), false, {});
+	REQUIRE_FALSE(assembled.has_value());
+	CHECK(assembled.error().code == RgRefusalCode::missingRole);
+	CHECK(assembled.error().anchor == kUpscaleParamBufferName);
+	CHECK(assembled.error().message.find("storageRead") != std::string::npos);
+}
+
 // ── P3b-BUF 第一刀：DI 灯 buffer 的 copy→首个读者 barrier 发射权切给图/执行器 ──
 // 判据 = 「rtgi.di 生效 ⟹ 首个 storageRead 读者 pass 上恰有一条 copy→shader read buffer
 // 屏障，掩码与 OffGraphSync 词表逐位相同」∧「不生效 = 一条都不加」∧「插错 pass = 红」。

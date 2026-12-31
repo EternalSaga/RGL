@@ -23,6 +23,7 @@ export inline constexpr std::string_view kRgNameVocabulary[] = {
 	kWaterOutName,
 	kUpscaleOutName,
 	kUpscalePassName,
+	kUpscaleParamBufferName,
 	kUpscaleNewLocksName,
 	kUpscaleLanczosLutName,
 	kUpscaleSpdAtomicName,

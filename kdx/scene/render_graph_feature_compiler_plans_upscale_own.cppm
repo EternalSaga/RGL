@@ -111,6 +111,14 @@ RgPassAttachment readWriteOut(std::string_view name) {
 }
 
 /**
+ * 一条 buffer storageRead 输入边（阶段 3B-1：可训练参数缓冲；load/store 占位同读边约定）。
+ */
+RgPassAttachment storageReadIn(std::string_view name) {
+	return RgPassAttachment{.attachment = std::string{name}, .usage = RgUsage::storageRead,
+		.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store};
+}
+
+/**
  * 一条 appendAttachment op。
  */
 RgEditOp appendAttachmentOp(RgAttachmentDesc desc) {
@@ -159,6 +167,10 @@ const RgPassDesc* findTonemapPass(const RgGraphDesc& desc) {
 std::optional<std::string> appendOwnAttachments(RgFeaturePlan& plan) {
 	for (const auto& attachment : upscaleOwnAttachmentDescs())
 		plan.ops.push_back(appendAttachmentOp(attachment.desc));
+	// 阶段 3B-1：可训练参数缓冲（buffer 档 resident；尺寸由 owner 经生成契约 sizeof 登记）。
+	plan.ops.push_back(appendAttachmentOp(RgAttachmentDesc{
+		.name = std::string{kUpscaleParamBufferName}, .kind = RgAttachmentKind::buffer,
+		.format = "inherit", .resident = true}));
 	return std::nullopt;
 }
 
@@ -199,7 +211,8 @@ void appendOwnPasses(RgFeaturePlan& plan, std::string_view anchor, std::string_v
 			{sampleIn(kUpscaleReconstructedPrevNearestDepthName),
 				sampleIn(kUpscaleDilatedMotionVectorsName),
 				sampleIn(kUpscaleDilatedDepthName), sampleIn(kUpscaleShadingChangeName),
-				sampleIn(kUpscaleLuma1Name), sampleIn(kUpscaleLuma2Name)}),
+				sampleIn(kUpscaleLuma1Name), sampleIn(kUpscaleLuma2Name),
+				storageReadIn(kUpscaleParamBufferName)}),
 		anchor));
 	plan.ops.push_back(insertPassOp(
 		makeOwnPass(UpscalePass::lumaInstability,
@@ -216,12 +229,14 @@ void appendOwnPasses(RgFeaturePlan& plan, std::string_view anchor, std::string_v
 			{sampleIn(kUpscaleDilatedReactiveMasksName),
 				sampleIn(kUpscaleDilatedMotionVectorsName),
 				sampleIn(kUpscaleFarthestDepthMip1Name),
-				sampleIn(kUpscaleIntermediateFp16x1Name), sampleIn(colorInput)}),
+				sampleIn(kUpscaleIntermediateFp16x1Name), sampleIn(colorInput),
+				storageReadIn(kUpscaleParamBufferName)}),
 		anchor));
 	plan.ops.push_back(insertPassOp(
 		makeOwnPass(UpscalePass::rcas, {writeOut(kUpscaleOutName)},
 			{sampleIn(kUpscaleInternalUpscaled1Name),
-				sampleIn(kUpscaleInternalUpscaled2Name)}),
+				sampleIn(kUpscaleInternalUpscaled2Name),
+				storageReadIn(kUpscaleParamBufferName)}),
 		anchor));
 }
 

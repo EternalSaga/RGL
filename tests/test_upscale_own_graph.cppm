@@ -254,14 +254,22 @@ constexpr std::array<std::string_view, 8> kSamplerNames{{
 	"", "", "", "g_linearClampSampler", "g_linearClampSampler", "g_linearClampSampler",
 	"g_linearClampSampler", ""}};
 
+/// 某 pass 是否以 storageRead 读参数缓冲（阶段 3B-1：仅 3 个消费 pass 有该边）。
+bool hasStorageRead(const RgPassDesc& p, std::string_view attachment) {
+	return std::ranges::any_of(p.inputs, [&](const RgPassAttachment& in) {
+		return in.attachment == attachment && in.usage == RgUsage::storageRead;
+	});
+}
+
 }  // namespace
 
-TEST_CASE("自家 upscale plan：附件表 23 项规格逐项 + 8 pass 顺序/边 + 编译零警告") {
+TEST_CASE("自家 upscale plan：附件表 23 图 + 参数缓冲 1 buffer 规格逐项 + 8 pass 顺序/边 + 编译零警告") {
 	RgGraphDesc d = baseWithVelocity();
+	const size_t baseAttachmentCount = d.attachments.size();
 	const RgFeaturePlan plan = planUpscaleOwn(d, RgPlanInput{});
 	REQUIRE_FALSE(plan.refusal.refused());
-	// 23 appendAttachment + 8 insertPassBefore + 1 redirectInput = 32 ops。
-	REQUIRE(plan.ops.size() == 32u);
+	// 23 图附件 + 1 参数缓冲 appendAttachment + 8 insertPassBefore + 1 redirectInput = 33 ops。
+	REQUIRE(plan.ops.size() == 33u);
 	REQUIRE_FALSE(applyFeaturePlan(d, plan).refused());
 
 	// 8 pass 紧贴 tonemap 之前、顺序 = vendor 调度序、kind/state/workgroup 逐项。
@@ -283,8 +291,8 @@ TEST_CASE("自家 upscale plan：附件表 23 项规格逐项 + 8 pass 顺序/�
 		CHECK(p.inputs.size() + p.outputs.size() > 0u);
 	}
 
-	// 23 附件：逐项对比落图 desc 字段与期望表。
-	REQUIRE(d.attachments.size() >= 23u);
+	// 23 图附件 + 1 参数缓冲：逐项对比落图 desc 字段与期望表（base 图本身也带附件）。
+	REQUIRE(d.attachments.size() == baseAttachmentCount + 24u);
 	for (const auto& want : kAttExpects) {
 		const auto* a = findAttDesc(d, want.name);
 		REQUIRE_MESSAGE(a != nullptr, "缺附件：" << want.name);
@@ -299,6 +307,17 @@ TEST_CASE("自家 upscale plan：附件表 23 项规格逐项 + 8 pass 顺序/�
 		CHECK(a->storageImage == want.storageImage);
 		CHECK(a->reserved == want.reserved);
 		CHECK(a->descriptors.size() == want.descriptorCount);
+	}
+	// 阶段 3B-1：参数缓冲 = buffer 档 resident（尺寸由 owner 注册表供给，不在附件规格里）。
+	{
+		const auto* params = findAttDesc(d, kUpscaleParamBufferName);
+		REQUIRE(params != nullptr);
+		CHECK(params->kind == RgAttachmentKind::buffer);
+		CHECK(params->format == "inherit");
+		CHECK(params->resident);
+		CHECK_FALSE(params->storageImage);
+		CHECK(params->descriptors.empty());
+		CHECK(d.attachments.back().name == kUpscaleParamBufferName);
 	}
 	// SPD_MIPS 描述符链：8 枚 per-mip STORAGE(General) + 1 枚全 mip SAMPLED(SRO)。
 	{
@@ -364,9 +383,21 @@ TEST_CASE("自家 upscale plan：附件表 23 项规格逐项 + 8 pass 顺序/�
 		"accumulate_sharpen.outputs");
 	const auto& p7 = *findPassDesc(d, kUpscaleRcasState);
 	checkEdges(p7.inputs,
-		std::array<EdgeExpect, 2>{{{kUpscaleInternalUpscaled1Name, RgUsage::sampleRead},
-			{kUpscaleInternalUpscaled2Name, RgUsage::sampleRead}}},
+		std::array<EdgeExpect, 3>{{{kUpscaleInternalUpscaled1Name, RgUsage::sampleRead},
+			{kUpscaleInternalUpscaled2Name, RgUsage::sampleRead},
+			{kUpscaleParamBufferName, RgUsage::storageRead}}},
 		"rcas.inputs");
+	// 阶段 3B-1：参数缓冲 storageRead 边只在 3 个消费 pass（prepare_reactivity /
+	// accumulate_sharpen / rcas），其余 pass 不得挂边（绑定面/图边同源）。
+	CHECK(hasStorageRead(p4, kUpscaleParamBufferName));
+	CHECK(hasStorageRead(p6, kUpscaleParamBufferName));
+	CHECK(hasStorageRead(p7, kUpscaleParamBufferName));
+	for (size_t i = 0; i < 8u; ++i) {
+		if (i == 4u || i == 6u || i == 7u)
+			continue;
+		const auto& p = *findPassDesc(d, kPassNames[i]);
+		CHECK_FALSE(hasStorageRead(p, kUpscaleParamBufferName));
+	}
 	checkEdges(p7.outputs,
 		std::array<EdgeExpect, 1>{{{kUpscaleOutName, RgUsage::storageImageWrite}}},
 		"rcas.outputs");
@@ -396,6 +427,11 @@ TEST_CASE("自家 upscale plan：附件表 23 项规格逐项 + 8 pass 顺序/�
 		CHECK(ca->reserved == (want.reserved && findAttDesc(d, want.name)->reserved));
 		CHECK(ca->storageImage == want.storageImage);
 	}
+	const auto* compiledParams = findAtt(*compiled, kUpscaleParamBufferName);
+	REQUIRE(compiledParams != nullptr);
+	CHECK(compiledParams->kind == RgAttachmentKind::buffer);
+	CHECK(compiledParams->format == "inherit");
+	CHECK(compiledParams->resident);
 }
 
 TEST_CASE("编译产物 barrier：history 帧首提档 / ping-pong readwrite / accumulate→rcas / SPD 写读") {
@@ -501,7 +537,7 @@ TEST_CASE("编译产物 barrier：history 帧首提档 / ping-pong readwrite / a
 	}
 }
 
-TEST_CASE("shader 契约：8 枚 shader 的 binding 槽位/号/方向 + 8 枚 push struct 尺寸 ≤128B") {
+TEST_CASE("shader 契约：8 枚 shader 的 binding 槽位/号/方向 + 7 枚 push struct 尺寸 ≤128B + 参数缓冲 binding") {
 	const auto passSpecs = upscalePassSpecs();
 	REQUIRE(passSpecs.size() == 8u);
 	for (size_t i = 0; i < 8u; ++i) {
@@ -512,9 +548,11 @@ TEST_CASE("shader 契约：8 枚 shader 的 binding 槽位/号/方向 + 8 枚 pu
 		const size_t uavCount = passSpecs[i].uav.size();
 		const size_t resourceCount = srvCount + uavCount;
 		const bool hasSampler = !kSamplerNames[i].empty();
-		REQUIRE_MESSAGE(rows.size() == resourceCount + (hasSampler ? 1u : 0u),
-			"binding 表条数 got=" << rows.size() << " want=" << resourceCount
-				+ (hasSampler ? 1u : 0u));
+		const bool usesParams
+			= upscalePassReadsTrainableParams(passSpecs[i].pass);
+		const size_t extra = (hasSampler ? 1u : 0u) + (usesParams ? 1u : 0u);
+		REQUIRE_MESSAGE(rows.size() == resourceCount + extra,
+			"binding 表条数 got=" << rows.size() << " want=" << resourceCount + extra);
 		for (size_t j = 0; j < resourceCount; ++j) {
 			INFO("binding[" << j << "] = " << rows[j].name << " @ " << rows[j].binding);
 			CHECK(rows[j].name == names[j]);
@@ -526,25 +564,34 @@ TEST_CASE("shader 契约：8 枚 shader 的 binding 槽位/号/方向 + 8 枚 pu
 				CHECK(rows[j].writable);  // RWTexture2D
 			}
 		}
+		size_t tail = resourceCount;
 		if (hasSampler) {
-			const auto& s = rows[resourceCount];
+			const auto& s = rows[tail++];
 			INFO("sampler binding = " << s.name << " @ " << s.binding);
 			CHECK(s.name == kSamplerNames[i]);
 			CHECK(s.binding == static_cast<uint32_t>(resourceCount));
 			CHECK_FALSE(s.readable);
 			CHECK_FALSE(s.writable);
 		}
+		if (usesParams) {
+			const auto& p = rows[tail++];
+			INFO("param buffer binding = " << p.name << " @ " << p.binding);
+			CHECK(p.name == kUpscaleTrainableParamsBindingName);
+			CHECK(p.binding == static_cast<uint32_t>(resourceCount + (hasSampler ? 1u : 0u)));
+			CHECK(p.readable);
+			CHECK_FALSE(p.writable);
+		}
+		CHECK(tail == rows.size());
 	}
-	// 8 个 push struct 尺寸 = 契约值（生成物自带 offsetof/sizeof static_assert；本测试再把
-	// 128B 最小 push constant 保证写成编译期与运行期判据）。
+	// 7 个 push struct 尺寸 = 契约值（阶段 3B-1：rcas 无 push；生成物自带 offsetof/sizeof
+	// static_assert；本测试再把 128B 最小 push constant 保证写成编译期与运行期判据）。
 	static_assert(sizeof(UpscalePrepareInputsPush) == 36u);
 	static_assert(sizeof(UpscaleLumaPyramidPush) == 36u);
 	static_assert(sizeof(UpscaleShadingChangePyramidPush) == 60u);
 	static_assert(sizeof(UpscaleShadingChangePush) == 16u);
-	static_assert(sizeof(UpscalePrepareReactivityPush) == 76u);
+	static_assert(sizeof(UpscalePrepareReactivityPush) == 60u);
 	static_assert(sizeof(UpscaleLumaInstabilityPush) == 64u);
-	static_assert(sizeof(UpscaleAccumulateSharpenPush) == 104u);
-	static_assert(sizeof(UpscaleRcasPush) == 16u);
+	static_assert(sizeof(UpscaleAccumulateSharpenPush) == 96u);
 	static_assert(sizeof(UpscalePrepareInputsPush) <= 128u);
 	static_assert(sizeof(UpscaleLumaPyramidPush) <= 128u);
 	static_assert(sizeof(UpscaleShadingChangePyramidPush) <= 128u);
@@ -552,13 +599,13 @@ TEST_CASE("shader 契约：8 枚 shader 的 binding 槽位/号/方向 + 8 枚 pu
 	static_assert(sizeof(UpscalePrepareReactivityPush) <= 128u);
 	static_assert(sizeof(UpscaleLumaInstabilityPush) <= 128u);
 	static_assert(sizeof(UpscaleAccumulateSharpenPush) <= 128u);
-	static_assert(sizeof(UpscaleRcasPush) <= 128u);
-	CHECK(sizeof(UpscaleAccumulateSharpenPush) == 104u);
+	CHECK(sizeof(UpscaleAccumulateSharpenPush) == 96u);
 	CHECK(offsetof(UpscaleAccumulateSharpenPush, renderSize) == 0u);
 	CHECK(offsetof(UpscaleAccumulateSharpenPush, jitterOffset) == 56u);
+	CHECK(offsetof(UpscaleAccumulateSharpenPush, frameIndex) == 88u);
+	CHECK(offsetof(UpscaleAccumulateSharpenPush, jitterPhaseCount) == 92u);
 	CHECK(offsetof(UpscalePrepareReactivityPush, upscaleSize) == 16u);
-	CHECK(offsetof(UpscalePrepareReactivityPush, minDisocclusionAccumulation) == 72u);
-	CHECK(offsetof(UpscaleRcasPush, rcasConfig) == 0u);
+	CHECK(offsetof(UpscalePrepareReactivityPush, viewSpaceToMetersFactor) == 56u);
 }
 
 TEST_CASE("幂等 + 互斥/缺锚拒绝面 + 反向锚（readwrite 进 inputs / 漏写附件 / 删 history 写者）") {

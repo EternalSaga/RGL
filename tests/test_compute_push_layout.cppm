@@ -65,6 +65,8 @@ namespace {
 
 // 读生成物文本。失败返回空串——调用方**必须**先 REQUIRE 它非空再判内容：把"读不到"与"内容里没有"
 // 混成同一个结果，反向用例就恒真（假绿）。
+// 阶段 3B-1：`upscale_rcas.comp.slang` 迁参数缓冲后无 push constant，从 compute-push 名单移除
+// （57 枚）。
 std::string readProduct() {
 	return Knodax::file_io::readText(KDX_COMPUTE_PUSH_CPPM).value_or("");
 }
@@ -402,10 +404,10 @@ TEST_CASE("数量锚点：生成物里恰好 58 个 struct（漏登记一枚 sha
 	// 批 1B-1 光栅直接光 Tiled 剔除新增一枚：`DiTileCullPush`（di_tile_cull.comp.slang）。
 	// 阶段 2 批 2A 静态点光八面体阴影烘焙新增一枚：`StaticPointShadowBakePush`
 	// （static_point_shadow_bake.comp.slang）。
-	CHECK(countOccurrences(text, "export struct ") == 58);
+	CHECK(countOccurrences(text, "export struct ") == 57);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 58);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 57);
 }
 
 TEST_CASE("RtgiAtrousPush 布局：末格之后零 padding，step 在第 5 格（与 trace/temporal 的第 6 格分家）") {

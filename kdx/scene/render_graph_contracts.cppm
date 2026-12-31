@@ -97,6 +97,16 @@ export inline constexpr std::string_view kUpscaleFormat = kSceneHdrFormat;
 export inline constexpr std::string_view kUpscalePassName = "upscale";
 
 /**
+ * 阶段 3B-1：自家上采样**可训练参数缓冲**的图资源名（`RgAttachmentKind::buffer`，resident）。
+ * 存首期 6 项 GPU 实际消费值（`UpscaleTrainableParams`：5 旋钮 + rcasConfig）；owner =
+ * `upscale_own` 运行时（尺寸 = 生成契约 `sizeof`，经 `registerBufferAttachment` 登记；句柄经
+ * `registerBufferHandle` 登记），交付由 `fsr.tunables` 活值同值写入（训练优化器写者下一刀）。
+ * 消费者 = `upscale_prepare_reactivity` / `upscale_accumulate_sharpen` / `upscale_rcas`
+ *（storageRead 边），图在首个读者前发 hostWrite→computeRead 的 `RgBufferBarrierPlan`。
+ */
+export inline constexpr std::string_view kUpscaleParamBufferName = "upscale_param_buffer";
+
+/**
  * 阶段 3 自家上采样实现（`upscale.fsr_own`）的 23 项图属附件契约（单一真相源）。
  *
  * 名字与 `kdx/base/upscale_tables.cppm` 的 23 资源表（19 内部 + 3 中间共享 + 输出

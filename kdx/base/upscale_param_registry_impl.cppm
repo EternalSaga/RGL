@@ -47,40 +47,51 @@ constexpr std::string_view kShadPyr = "kdx/shaders/upscale_shading_change_pyrami
 constexpr std::string_view kPrepReact = "kdx/shaders/upscale_prepare_reactivity.comp.slang";
 constexpr std::string_view kAccumComp = "kdx/shaders/upscale_accumulate_sharpen.comp.slang";
 constexpr std::string_view kTypes = "kdx/base/upscale_types.cppm";
+constexpr std::string_view kParams = "kdx/shaders/upscale_params.slang";
 
 constexpr UpscaleTunables kDef{};
 
 // 5 旋钮 + sharpness + enableSharpening（首期训练 = 5 旋钮 + sharpness）。
+// 阶段 3B-1：首期 6 项已迁 GPU 参数缓冲（`UpscaleTrainableParams`，字段/偏移由反射生成）；
+// 默认值仍引用 `UpscaleTunables`/`FsrTuning`（不另抄数）；`enableSharpening` 仍是宿主硬门。
 constexpr std::array<UpscaleParamSpec, 7> kTunables{{
-	p1("velocity_factor", G::accumulateSharpen, S::pushConstant, D::smooth, true,
-		static_cast<double>(kDef.velocityFactor), 0.0, 1.0, kTypes,
-		"float velocityFactor = FsrTuning{}.velocityFactor;", "",
-		"FsrTuning.velocityFactor → UpscaleConstants → UpscaleAccumulateSharpenPush"),
-	p1("reactiveness_scale", G::prepareReactivity, S::pushConstant, D::smooth, true,
+	p1("velocity_factor", G::accumulateSharpen, S::trainableParamBuffer, D::smooth, true,
+		static_cast<double>(kDef.velocityFactor), 0.0, 1.0, kParams,
+		"float velocityFactor;", "",
+		"FsrTuning.velocityFactor → UpscaleTrainableParams.velocityFactor（GPU 参数缓冲；"
+		"accumulate_sharpen 读 g_trainableParams[0]）"),
+	p1("reactiveness_scale", G::prepareReactivity, S::trainableParamBuffer, D::smooth, true,
 		static_cast<double>(kDef.reactivenessScale), 0.0,
-		std::numeric_limits<double>::infinity(), kTypes,
-		"float reactivenessScale = FsrTuning{}.reactivenessScale;", "",
-		"FsrTuning.reactivenessScale → UpscalePrepareReactivityPush"),
-	p1("shading_change_scale", G::prepareReactivity, S::pushConstant, D::smooth, true,
+		std::numeric_limits<double>::infinity(), kParams,
+		"float reactivenessScale;", "",
+		"FsrTuning.reactivenessScale → UpscaleTrainableParams.reactivenessScale"
+		"（GPU 参数缓冲；prepare_reactivity 读）"),
+	p1("shading_change_scale", G::prepareReactivity, S::trainableParamBuffer, D::smooth, true,
 		static_cast<double>(kDef.shadingChangeScale), 0.0,
-		std::numeric_limits<double>::infinity(), kTypes,
-		"float shadingChangeScale = FsrTuning{}.shadingChangeScale;", "",
-		"FsrTuning.shadingChangeScale → PrepareReactivityPush / AccumulateSharpenPush"),
-	p1("accumulation_added_per_frame", G::prepareReactivity, S::pushConstant, D::smooth,
-		true, static_cast<double>(kDef.accumulationAddedPerFrame), 0.0, 1.0, kTypes,
-		"float accumulationAddedPerFrame = FsrTuning{}.accumulationAddedPerFrame;", "",
-		"FsrTuning.accumulationAddedPerFrame → UpscalePrepareReactivityPush"),
-	p1("min_disocclusion_accumulation", G::prepareReactivity, S::pushConstant, D::smooth,
-		true, static_cast<double>(kDef.minDisocclusionAccumulation), -1.0, 1.0, kTypes,
-		"float minDisocclusionAccumulation = FsrTuning{}.minDisocclusionAccumulation;", "",
-		"FsrTuning.minDisocclusionAccumulation → UpscalePrepareReactivityPush"),
-	p1("sharpness", G::rcas, S::rcasConfigPush, D::smooth, true,
-		static_cast<double>(kDef.sharpness), 0.0, 1.0, kTypes, "float sharpness = 0.2f;", "",
-		"UpscaleTunables.sharpness → upscaleRcasConfig → UpscaleRcasPush.rcasConfig[0]"),
+		std::numeric_limits<double>::infinity(), kParams,
+		"float shadingChangeScale;", "",
+		"FsrTuning.shadingChangeScale → UpscaleTrainableParams.shadingChangeScale"
+		"（GPU 参数缓冲；prepare_reactivity 读）"),
+	p1("accumulation_added_per_frame", G::prepareReactivity, S::trainableParamBuffer,
+		D::smooth, true, static_cast<double>(kDef.accumulationAddedPerFrame), 0.0, 1.0,
+		kParams, "float accumulationAddedPerFrame;", "",
+		"FsrTuning.accumulationAddedPerFrame → UpscaleTrainableParams."
+		"accumulationAddedPerFrame（GPU 参数缓冲；prepare_reactivity 读）"),
+	p1("min_disocclusion_accumulation", G::prepareReactivity, S::trainableParamBuffer,
+		D::smooth, true, static_cast<double>(kDef.minDisocclusionAccumulation), -1.0, 1.0,
+		kParams, "float minDisocclusionAccumulation;", "",
+		"FsrTuning.minDisocclusionAccumulation → UpscaleTrainableParams."
+		"minDisocclusionAccumulation（GPU 参数缓冲；prepare_reactivity 读）"),
+	p1("sharpness", G::rcas, S::trainableParamBuffer, D::smooth, true,
+		static_cast<double>(kDef.sharpness), 0.0, 1.0, kParams, "uint rcasConfig[4];", "",
+		"UpscaleTunables.sharpness → 主机 upscaleRcasConfig（exp2 单源）→ "
+		"UpscaleTrainableParams.rcasConfig[0..3]（GPU 参数缓冲；rcas 读 rcasConfig[0]）；"
+		"反向走链式法则 d(rcasConfig)/d(sharpness) 留在主机，不把 exp2 搬进 shader"),
 	p1("enableSharpening", G::rcas, S::hostDispatch, D::hardGate, false,
 		kDef.enableSharpening ? 1.0 : 0.0, 0.0, 1.0, kTypes,
 		"bool enableSharpening = true;", "",
-		"UpscaleTunables.enableSharpening → buildPassDispatches（RCAS 组数 0/1）"),
+		"UpscaleTunables.enableSharpening → buildPassDispatches（RCAS 组数 0/1；宿主硬门，"
+		"不进参数缓冲）"),
 }};
 
 // 共享编译期常量（shader static const；未来候选参数缓冲）。

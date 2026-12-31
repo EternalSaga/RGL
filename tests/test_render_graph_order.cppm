@@ -471,8 +471,8 @@ TEST_CASE("目录次序矩阵 1：链上 after / before / requires / provides �
 			"upscale_shading_change", "upscale_prepare_reactivity",
 			"upscale_luma_instability", "upscale_accumulate_sharpen", "upscale_rcas"}));
 	CHECK(sameAsSet(implOf(catalog, "aa.fsr").providesAttachments,
-		{"upscale_out", "upscale_new_locks", "upscale_lanczos_lut", "upscale_spd_atomic",
-			"upscale_accumulation_1", "upscale_accumulation_2",
+		{"upscale_out", "upscale_param_buffer", "upscale_new_locks", "upscale_lanczos_lut",
+			"upscale_spd_atomic", "upscale_accumulation_1", "upscale_accumulation_2",
 			"upscale_internal_upscaled_1", "upscale_internal_upscaled_2",
 			"upscale_default_reactivity_mask", "upscale_dilated_reactive_masks",
 			"upscale_spd_mips", "upscale_default_exposure", "upscale_frame_info",

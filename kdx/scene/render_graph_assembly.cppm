@@ -237,6 +237,29 @@ export struct RgGraphServiceSeed {
 };
 
 /**
+ * DI 灯 buffer 的 copy→shader read 外部 buffer 屏障派生（P3b-BUF 第一刀；实现住
+ * `:buffers` 分区）。门关 `di.restir` 或附件不在图里 = 零条；有附件无 storageRead 读者 =
+ * 结构化拒绝（屏障无锚点）。
+ * @param desc           终图声明（featureCompile 之后、compileRenderGraph 之前）
+ * @param activeFeatures 本次解析的生效特性 id
+ * @return 外部 buffer 屏障；失败 = 结构化拒绝
+ */
+export std::expected<std::vector<RgExternalBufferBarrier>, RgRefusal> planDiLightBufferBarrier(
+	const RgGraphDesc& desc, std::span<const std::string> activeFeatures);
+
+/**
+ * 阶段 3B-1：自家上采样可训练参数缓冲的 hostWrite→computeRead 外部 buffer 屏障派生（实现
+ * 住 `:buffers` 分区）。门关 `aa.fsr` 或附件不在图里 = 零条；有附件无 storageRead 读者 =
+ * 结构化拒绝（屏障无锚点）。
+ * @param desc           终图声明（featureCompile 之后、compileRenderGraph 之前）
+ * @param activeFeatures 本次解析的生效特性 id
+ * @return 外部 buffer 屏障；失败 = 结构化拒绝
+ */
+export std::expected<std::vector<RgExternalBufferBarrier>, RgRefusal>
+planUpscaleParamBufferBarrier(const RgGraphDesc& desc,
+	std::span<const std::string> activeFeatures);
+
+/**
  * 纯图组装（启动与 S5 trial 共用）。`state` 是已由 builtinIntent 算出的意图；
  * `includeMeshletCull=false` 时本函数自己关掉早图里的 meshlet_cull（等价
  * suppressMeshletCullForEarlyGraph），终图传 true。

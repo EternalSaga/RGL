@@ -206,7 +206,8 @@ void addAaImplementations(RgFeatureCatalog& catalog) {
 			std::string{kUpscalePrepareReactivityState},
 			std::string{kUpscaleLumaInstabilityState},
 			std::string{kUpscaleAccumulateSharpenState}, std::string{kUpscaleRcasState}},
-		.providesAttachments = {std::string{kUpscaleOutName}},
+		.providesAttachments = {std::string{kUpscaleOutName},
+			std::string{kUpscaleParamBufferName}},
 		.requiresResidency = {RgResidencyKey::fsrModule, RgResidencyKey::velocity},
 	});
 	for (const auto& att : upscaleOwnAttachmentDescs())

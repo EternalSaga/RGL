@@ -70,6 +70,7 @@ import upscale_types;
 import upscale_params;
 import upscale_tables;
 import upscale_actions;
+import upscale_trainable_params;  // 阶段 3B-1：UpscaleTrainableParams 打包/字节数（生成契约）
 import compute_push_types_generated;
 import compute_bindings_generated;
 import fsr_own_oracle_common;
@@ -405,10 +406,7 @@ UpscalePrepareReactivityPush pushPrepareReactivity(const UpscaleFrame& f)
 		.deviceToViewDepth = {c.deviceToViewDepth[0], c.deviceToViewDepth[1],
 			c.deviceToViewDepth[2], c.deviceToViewDepth[3]},
 		.jitterOffset = {c.jitterOffset[0], c.jitterOffset[1]},
-		.viewSpaceToMetersFactor = c.viewSpaceToMetersFactor,
-		.reactivenessScale = c.reactivenessScale, .shadingChangeScale = c.shadingChangeScale,
-		.accumulationAddedPerFrame = c.accumulationAddedPerFrame,
-		.minDisocclusionAccumulation = c.minDisocclusionAccumulation};
+		.viewSpaceToMetersFactor = c.viewSpaceToMetersFactor};
 }
 UpscaleLumaInstabilityPush pushLumaInstability(const UpscaleFrame& f)
 {
@@ -441,13 +439,7 @@ UpscaleAccumulateSharpenPush pushAccumulateSharpen(const UpscaleFrame& f)
 		.downscaleFactor = {c.downscaleFactor[0], c.downscaleFactor[1]},
 		.deltaPreExposure = c.deltaPreExposure,
 		.viewSpaceToMetersFactor = c.viewSpaceToMetersFactor, .frameIndex = c.frameIndex,
-		.velocityFactor = c.velocityFactor, .shadingChangeScale = c.shadingChangeScale,
 		.jitterPhaseCount = c.jitterPhaseCount};
-}
-UpscaleRcasPush pushRcas(const UpscaleFrame& f)
-{
-	return {.rcasConfig = {f.rcas.rcasConfig[0], f.rcas.rcasConfig[1], f.rcas.rcasConfig[2],
-		f.rcas.rcasConfig[3]}};
 }
 
 uint32_t pushSizeFor(UpscalePass p)
@@ -467,7 +459,7 @@ uint32_t pushSizeFor(UpscalePass p)
 		return static_cast<uint32_t>(sizeof(UpscaleLumaInstabilityPush));
 	case UpscalePass::accumulateSharpen:
 		return static_cast<uint32_t>(sizeof(UpscaleAccumulateSharpenPush));
-	case UpscalePass::rcas: return static_cast<uint32_t>(sizeof(UpscaleRcasPush));
+	case UpscalePass::rcas: return 0u;  // 阶段 3B-1：rcas 无 push constant
 	}
 	return 0;
 }
@@ -488,6 +480,7 @@ struct RunState {
 	std::array<Image, 64> images{};
 	Image colorImg, depthImg, motionImg;
 	VkSampler linearSampler = VK_NULL_HANDLE;  ///< vendor s_LinearClamp 同参 sampler
+	HostBuffer trainableParams;                ///< 阶段 3B-1：参数缓冲（host coherent）
 };
 
 Image* resolveFixtureImage(RunState& s, UpscaleBinding logical, bool isSrv,
@@ -578,11 +571,23 @@ void buildPassGpu(RunState& s, PassGpu& pg, size_t passIndex, const UpscaleFrame
 	// 绑定表 → descriptor set layout（srv 槽在前、uav 槽在后，平铺 binding 号）
 	const size_t srvCount = ps.srv.size();
 	const size_t uavCount = ps.uav.size();
+	const auto bindingRows = computeBindings(ps.shaderFile);
+	if (bindingRows.size() < srvCount + uavCount)
+		throw std::runtime_error(std::string("fsr_own_oracle: shader binding 表比 srv+uav 少: ")
+			+ std::string(ps.shaderFile));
+	size_t samplerCount = 0;
+	size_t paramBufferCount = 0;
+	for (const auto& row : bindingRows) {
+		if (row.name == kUpscaleTrainableParamsBindingName)
+			++paramBufferCount;
+		else if (!row.readable && !row.writable)
+			++samplerCount;
+	}
 	std::vector<VkDescriptorSetLayoutBinding> layoutBindings;
 	std::vector<VkDescriptorImageInfo> infos;
 	std::vector<VkWriteDescriptorSet> writes;
-	layoutBindings.reserve(srvCount + uavCount);
-	infos.reserve(srvCount + uavCount);
+	layoutBindings.reserve(srvCount + uavCount + samplerCount + paramBufferCount);
+	infos.reserve(srvCount + uavCount + samplerCount);
 	for (size_t j = 0; j < srvCount + uavCount; ++j) {
 		const bool isSrv = j < srvCount;
 		const UpscaleBinding logical = isSrv ? ps.srv[j] : ps.uav[j - srvCount];
@@ -603,12 +608,7 @@ void buildPassGpu(RunState& s, PassGpu& pg, size_t passIndex, const UpscaleFrame
 		ii.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
 		infos.push_back(ii);
 	}
-	// 采样器绑定（排在 srv+uav 之后，平铺 binding 号）：3 个线性采样 pass 各 1 枚
-	const auto bindingRows = computeBindings(ps.shaderFile);
-	if (bindingRows.size() < srvCount + uavCount)
-		throw std::runtime_error(std::string("fsr_own_oracle: shader binding 表比 srv+uav 少: ")
-			+ std::string(ps.shaderFile));
-	const size_t samplerCount = bindingRows.size() - (srvCount + uavCount);
+	// 采样器绑定（排在 srv+uav 之后，平铺 binding 号）：线性采样 pass 各 1 枚
 	for (size_t k = 0; k < samplerCount; ++k) {
 		const size_t j = srvCount + uavCount + k;
 		VkDescriptorSetLayoutBinding b{};
@@ -620,6 +620,20 @@ void buildPassGpu(RunState& s, PassGpu& pg, size_t passIndex, const UpscaleFrame
 		VkDescriptorImageInfo ii{};
 		ii.sampler = s.linearSampler;
 		infos.push_back(ii);
+	}
+	// 阶段 3B-1：参数缓冲绑定（排在 sampler 之后；3 个消费 pass 各 1 枚）
+	VkDescriptorBufferInfo paramsInfo{};
+	paramsInfo.buffer = s.trainableParams.buf;
+	paramsInfo.offset = 0;
+	paramsInfo.range = static_cast<VkDeviceSize>(upscaleTrainableParamsBytes());
+	for (size_t k = 0; k < paramBufferCount; ++k) {
+		const size_t j = srvCount + uavCount + samplerCount + k;
+		VkDescriptorSetLayoutBinding b{};
+		b.binding = static_cast<uint32_t>(j);
+		b.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+		b.descriptorCount = 1;
+		b.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+		layoutBindings.push_back(b);
 	}
 	VkDescriptorSetLayoutCreateInfo dslci{};
 	dslci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
@@ -636,8 +650,8 @@ void buildPassGpu(RunState& s, PassGpu& pg, size_t passIndex, const UpscaleFrame
 	plci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
 	plci.setLayoutCount = 1;
 	plci.pSetLayouts = &pg.setLayout;
-	plci.pushConstantRangeCount = 1;
-	plci.pPushConstantRanges = &pcRange;
+	plci.pushConstantRangeCount = pg.pushSize > 0u ? 1u : 0u;
+	plci.pPushConstantRanges = pg.pushSize > 0u ? &pcRange : nullptr;
 	checkVk(vkCreatePipelineLayout(c.device, &plci, nullptr, &pg.pipeLayout),
 		"vkCreatePipelineLayout");
 
@@ -665,7 +679,10 @@ void buildPassGpu(RunState& s, PassGpu& pg, size_t passIndex, const UpscaleFrame
 		w.dstBinding = static_cast<uint32_t>(j);
 		w.descriptorCount = 1;
 		w.descriptorType = layoutBindings[j].descriptorType;
-		w.pImageInfo = &infos[j];
+		if (layoutBindings[j].descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
+			w.pBufferInfo = &paramsInfo;
+		else
+			w.pImageInfo = &infos[j];
 		writes.push_back(w);
 	}
 	vkUpdateDescriptorSets(c.device, static_cast<uint32_t>(writes.size()), writes.data(), 0,
@@ -809,8 +826,8 @@ void dispatchOnePass(RunState& s, const PassGpu& pg, UpscalePass pass, const Ups
 			break;
 		}
 		case UpscalePass::rcas: {
-			const auto p = pushRcas(frame);
-			pushAndDispatch(cb, pg, p, groups);
+			if (groups.x != 0u && groups.y != 0u)
+				vkCmdDispatch(cb, groups.x, groups.y, groups.z);
 			break;
 		}
 		}
@@ -941,14 +958,15 @@ struct FrameGpu {
 FrameGpu buildFrameGpu(RunState& s, const UpscaleFrame& frame, const std::string& shaderDir)
 {
 	VkCtx& c = *s.c;
-	VkDescriptorPoolSize sizes[3] = {
+	VkDescriptorPoolSize sizes[4] = {
 		{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 64u},
 		{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 64u},
-		{VK_DESCRIPTOR_TYPE_SAMPLER, 8u}};
+		{VK_DESCRIPTOR_TYPE_SAMPLER, 8u},
+		{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 8u}};
 	VkDescriptorPoolCreateInfo dpci{};
 	dpci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
 	dpci.maxSets = 16u;
-	dpci.poolSizeCount = 3u;
+	dpci.poolSizeCount = 4u;
 	dpci.pPoolSizes = sizes;
 	FrameGpu out;
 	out.passes.resize(kUpscalePassCount);
@@ -992,6 +1010,7 @@ bool runScenarioOnce(VkCtx& c, const ScenarioCfg& scn, uint32_t renderW, uint32_
 		if (s.linearSampler != VK_NULL_HANDLE)
 			vkDestroySampler(c.device, s.linearSampler, nullptr);
 		s.linearSampler = VK_NULL_HANDLE;
+		destroyHostBuffer(c, s.trainableParams);
 	};
 	try {
 		// 23 枚自家资源（格式/extent/mip 唯一来源 = upscale_tables）
@@ -1024,6 +1043,9 @@ bool runScenarioOnce(VkCtx& c, const ScenarioCfg& scn, uint32_t renderW, uint32_
 		uploadImage(c, s.motionImg, motionBytes);
 		clearAllResources(s);
 		s.linearSampler = createVendorLinearClampSampler(c);
+		s.trainableParams = createHostBuffer(c,
+			static_cast<VkDeviceSize>(upscaleTrainableParamsBytes()),
+			VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
 
 		// 常量/相位/组数生产 = 自家 upscale_params 单源（与引擎 buildFrameIfNeeded 同输入）
 		const uint32_t contextFlags = static_cast<uint32_t>(UpscaleContextFlag::highDynamicRange)
@@ -1053,6 +1075,10 @@ bool runScenarioOnce(VkCtx& c, const ScenarioCfg& scn, uint32_t renderW, uint32_
 				dumpFirstExecution = firstExecution;
 				haveDump = true;
 			}
+			// 阶段 3B-1：把本帧 GPU 实际消费值同值写进参数缓冲（与引擎唯一写者同源）。
+			const UpscaleTrainableParams params = upscaleTrainableParamsFromFrame(frame);
+			std::memcpy(s.trainableParams.mapped, &params,
+				static_cast<size_t>(upscaleTrainableParamsBytes()));
 			FrameGpu fg = buildFrameGpu(s, frame, shaderDir);
 			try {
 				runPassesForFrame(s, frame, firstExecution, isDump, metas, snapshots, fg.passes);

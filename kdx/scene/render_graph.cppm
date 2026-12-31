@@ -1327,6 +1327,13 @@ export struct RgUpscaleOwnAttachmentDesc {
 export std::vector<RgUpscaleOwnAttachmentDesc> upscaleOwnAttachmentDescs();
 
 /**
+ * 阶段 3B-1：登记自家上采样可训练参数缓冲（`kUpscaleParamBufferName`，`RgAttachmentKind::buffer`）
+ * 的字节数到图侧 buffer 注册表（首编译之前调用；尺寸单一来源 = 生成契约
+ * `UpscaleTrainableParams` 的 sizeof）。句柄不在此处：owner 运行时构造时 registerBufferHandle。
+ */
+export void registerUpscaleParamBufferAttachment();
+
+/**
  * 点光 EVSSM 深度图集的图属 RT 附件规格工厂（`point_evssm_depth`、depthOffscreen、
  * d32_sfloat、atlasSize²；单 mip，默认 sampled 描述符 = SRO）。atlasSize =
  * `pointEvssmAtlasLayout(min(maxLights, kPointShadowEvssmMaxLights), faceResolution).atlasSize`。

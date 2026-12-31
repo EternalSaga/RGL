@@ -24,6 +24,7 @@
 //   7 = g_internalUpscaledUav（internalUpscaledColor 相位 uav，rgba16_sfloat）
 //   8 = g_newLocks（RW，r8_unorm）
 //   9 = g_linearClampSampler（vendor static s_LinearClamp）
+//  10 = g_trainableParams（`StructuredBuffer<UpscaleTrainableParams>`；阶段 3B-1 参数缓冲）
 //
 // ## 线程组
 //   [numthreads(8, 8, 1)]（= 表 accumulate_sharpen 8×8×1；dispatch 按上屏分辨率/8）
@@ -91,6 +92,7 @@ import upscale_math_accumulate;
 [[vk::binding(7, 0)]] RWTexture2D<float4> g_internalUpscaledUav;
 [[vk::binding(8, 0)]] RWTexture2D<float> g_newLocks;
 [[vk::binding(9, 0)]] SamplerState g_linearClampSampler;
+[[vk::binding(10, 0)]] StructuredBuffer<UpscaleTrainableParams> g_trainableParams;
 
 // ── vendor callbacks（binding 层，非纯函数）────────────────────────────────────────
 
@@ -472,7 +474,7 @@ void accumulateKernel(int2 pxHrPos)
         reprojectHistoryColor(params, data);
 
     updateLockStatus(params, data, loadRwNewLocks(params.iPxHrPos), push.jitterPhaseCount);
-    computeBaseAccumulationWeight(params, push.velocityFactor, data);
+    computeBaseAccumulationWeight(params, g_trainableParams[0].velocityFactor, data);
     computeUpsampledColorAndWeight(params, data);
     rectifyHistory(params, data);
     accumulateColorAndWeight(params, data);

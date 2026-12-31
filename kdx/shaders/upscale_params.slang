@@ -41,6 +41,29 @@
 // 后续切片把每个 pass 的连续数学写成 `[Differentiable]` 函数并保留前向表达式；可训练参数
 // 从 `UpscaleTunables`（数据模块 → 常量/参数缓冲）来，而不是编译期字面量。本文件现在是
 // 参数契约的唯一声明点，后续只加数学函数，不改这里的绑定/常量骨架。
+//
+// ## 阶段 3B-1：可训练参数缓冲契约（`UpscaleTrainableParams`，scalar layout，36B）
+//
+// 首期 6 项可训练参数的 **GPU 实际消费值** 住结构化参数缓冲（`StructuredBuffer<
+// UpscaleTrainableParams>`，binding 名 `g_trainableParams`，图资源 `upscale_param_buffer`）：
+// 5 旋钮 + `rcasConfig`（sharpness 经主机 `upscaleRcasConfig`/exp2 单源后的 4 个 uint32）。
+// `enableSharpening` 是宿主硬门（dispatch 组数 0/1），**不进缓冲**；其余 71 项常量继续
+// push/编译期常量，不一次搬完。
+// `sharpness` 本身不搬进 shader：`exp2` 保持主机单源（避免 shader 与主机末位漂移）；反向
+// 走链式法则 `dL/dsharp = Σ_i (dL/drcasConfig_i) * (drcasConfig_i/dsharp)`，主机侧算。
+// 写者互斥口径：本刀仅交付/配置写者（`fsr.tunables` 活值同值写 + 热重载帧边界更新，非法档
+// 解析期被拒→旧值保留）；训练优化器写者下一刀，训练中热重载不静默覆盖参数（显式重置才写）。
+// 本 struct 是 C++（`upscale_trainable_params_types_generated`）与 shader 的唯一布局源，
+// 字段偏移由 `just reflect` 生成物逐字段 static_assert 钉住，不手抄 offset。
+struct UpscaleTrainableParams
+{
+    float velocityFactor;
+    float reactivenessScale;
+    float shadingChangeScale;
+    float accumulationAddedPerFrame;
+    float minDisocclusionAccumulation;
+    uint rcasConfig[4];
+};
 
 /// prepare_inputs：深度/速度场膨胀 + 重建前期深度 + luma 准备（36B）。
 struct UpscalePrepareInputsPush
@@ -83,7 +106,8 @@ struct UpscaleShadingChangePush
     float2 jitterOffset;
 };
 
-/// prepare_reactivity：遮挡/反应性/新锁累积量（76B；`upscaleSize` 供新锁高分辨率坐标换算）。
+/// prepare_reactivity：遮挡/反应性/新锁累积量（60B；`upscaleSize` 供新锁高分辨率坐标换算）。
+/// 4 枚可训练参数已迁 `StructuredBuffer<UpscaleTrainableParams>`（阶段 3B-1），不再进 push。
 struct UpscalePrepareReactivityPush
 {
     int2 renderSize;
@@ -93,10 +117,6 @@ struct UpscalePrepareReactivityPush
     float4 deviceToViewDepth;
     float2 jitterOffset;
     float viewSpaceToMetersFactor;
-    float reactivenessScale;
-    float shadingChangeScale;
-    float accumulationAddedPerFrame;
-    float minDisocclusionAccumulation;
 };
 
 /// luma_instability：亮度不稳定判据（64B）。
@@ -112,7 +132,8 @@ struct UpscaleLumaInstabilityPush
     float viewSpaceToMetersFactor;
 };
 
-/// accumulate_sharpen：重投影/时域累积/锐化时域项（104B ≤ 128B）。
+/// accumulate_sharpen：重投影/时域累积/锐化时域项（96B ≤ 128B）。
+/// `velocityFactor` / `shadingChangeScale` 已迁参数缓冲（阶段 3B-1），其余 push 字段保留。
 struct UpscaleAccumulateSharpenPush
 {
     int2 renderSize;
@@ -127,13 +148,7 @@ struct UpscaleAccumulateSharpenPush
     float deltaPreExposure;
     float viewSpaceToMetersFactor;
     float frameIndex;
-    float velocityFactor;
-    float shadingChangeScale;
     float jitterPhaseCount;
 };
 
-/// rcas：锐度常量（`rcasConfig[0]=exp2(-(-2*sharp+2))` 的 float 位等；16B）。
-struct UpscaleRcasPush
-{
-    uint4 rcasConfig;
-};
+// rcas 没有 push constant：唯一参数 `rcasConfig` 已迁参数缓冲（阶段 3B-1）。

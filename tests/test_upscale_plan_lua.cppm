@@ -294,7 +294,7 @@ bool hasSampleRead(const RgPassDesc& pass, std::string_view attachment) {
 // 组 1：Lua plan 与 C++ oracle 在真 deferred 图上逐项等价
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("阶段 3A：upscale_own_plan.lua 与 planUpscaleOwn 落图逐项等价（23 附件/8 pass/边/redirect）") {
+TEST_CASE("阶段 3A/3B-1：upscale_own_plan.lua 与 planUpscaleOwn 落图逐项等价（23 图 + 1 buffer/8 pass/边/redirect）") {
 	auto provider = loadProductionProvider();
 	const RgFeaturePlanFn luaFn = resolveOwn(*provider);
 	const RgGraphDesc base = baseWithVelocity();
@@ -303,9 +303,9 @@ TEST_CASE("阶段 3A：upscale_own_plan.lua 与 planUpscaleOwn 落图逐项等�
 	const RgFeaturePlan cppPlan = planUpscaleOwn(base, input);
 	REQUIRE_MESSAGE(!luaPlan.refusal.refused(), luaPlan.refusal.message);
 	REQUIRE_MESSAGE(!cppPlan.refusal.refused(), cppPlan.refusal.message);
-	// 23 appendAttachment + 8 insertPassBefore + 1 redirectInput = 32 ops，逐字段相同。
-	REQUIRE(luaPlan.ops.size() == 32u);
-	REQUIRE(cppPlan.ops.size() == 32u);
+	// 24 appendAttachment（23 图 + 1 参数缓冲）+ 8 insertPassBefore + 1 redirectInput = 33 ops。
+	REQUIRE(luaPlan.ops.size() == 33u);
+	REQUIRE(cppPlan.ops.size() == 33u);
 	for (size_t i = 0; i < luaPlan.ops.size(); ++i)
 		checkSameOp(luaPlan.ops[i], cppPlan.ops[i], i);
 
@@ -371,6 +371,31 @@ TEST_CASE("阶段 3A：upscale_own_plan.lua 与 planUpscaleOwn 落图逐项等�
 		}
 	}
 	CHECK(ownAttachmentCount == 23u);
+	// 阶段 3B-1：第 24 枚 = 参数缓冲（buffer 档 resident，format=inherit），两侧同形。
+	{
+		const auto* luaAtt = findAttachmentByName(luaGraph, kUpscaleParamBufferName);
+		const auto* cppAtt = findAttachmentByName(cppGraph, kUpscaleParamBufferName);
+		REQUIRE(luaAtt != nullptr);
+		REQUIRE(cppAtt != nullptr);
+		CHECK(luaAtt->kind == RgAttachmentKind::buffer);
+		CHECK(cppAtt->kind == RgAttachmentKind::buffer);
+		CHECK(luaAtt->format == "inherit");
+		CHECK(cppAtt->format == "inherit");
+		CHECK(luaAtt->resident);
+		CHECK(cppAtt->resident);
+		CHECK(luaAtt->descriptors.empty());
+		CHECK(cppAtt->descriptors.empty());
+		// 参数缓冲 storageRead 边只在 3 个消费 pass。
+		for (std::string_view state : {kUpscalePrepareReactivityState,
+			     kUpscaleAccumulateSharpenState, kUpscaleRcasState}) {
+			const auto& p = *findPassByName(luaGraph, state);
+			const bool has = std::ranges::any_of(p.inputs, [&](const RgPassAttachment& in) {
+				return in.attachment == kUpscaleParamBufferName
+					&& in.usage == RgUsage::storageRead;
+			});
+			CHECK_MESSAGE(has, "pass " << state << " 缺参数缓冲 storageRead 边");
+		}
+	}
 
 	// ping-pong union：3 组各两枚槽在 outputs 侧 = storageImageReadWrite。
 	for (std::string_view rwName : {kUpscaleAccumulation1Name, kUpscaleAccumulation2Name,
@@ -513,9 +538,11 @@ TEST_CASE("阶段 3A：catalog provides 不回归且真装配走 Lua provider；
 	REQUIRE(impl->providesPasses.size() == 8u);
 	for (size_t i = 0; i < 8u; ++i)
 		CHECK(impl->providesPasses[i] == std::string{kOwnPassStates[i]});
-	// providesAttachments = 23 枚（与 upscaleOwnAttachmentDescs 同集；含 upscale_out）。
-	CHECK(impl->providesAttachments.size() == 23u);
+	// providesAttachments = 24 枚（23 图与 upscaleOwnAttachmentDescs 同集 + 参数缓冲）。
+	CHECK(impl->providesAttachments.size() == 24u);
 	CHECK(std::ranges::find(impl->providesAttachments, std::string{kUpscaleOutName})
+		!= impl->providesAttachments.end());
+	CHECK(std::ranges::find(impl->providesAttachments, std::string{kUpscaleParamBufferName})
 		!= impl->providesAttachments.end());
 	for (const auto& want : upscaleOwnAttachmentDescs())
 		CHECK(std::ranges::find(impl->providesAttachments, want.desc.name)
@@ -534,7 +561,7 @@ TEST_CASE("阶段 3A：catalog provides 不回归且真装配走 Lua provider；
 	REQUIRE_MESSAGE(assembled.has_value(), assembled.error().message);
 	const RgGraphDesc& desc = assembled->desc;
 	CHECK(std::ranges::find(assembled->applied, std::string{"aa.fsr"}) != assembled->applied.end());
-	// 8 条 pass + 23 枚附件都在（按名查）。
+	// 8 条 pass + 23 图附件 + 参数缓冲都在（按名查）。
 	for (std::string_view state : kOwnPassStates) {
 		const auto* pass = findPassByName(desc, state);
 		REQUIRE_MESSAGE(pass != nullptr, "装配图缺 pass " << state);
@@ -543,6 +570,29 @@ TEST_CASE("阶段 3A：catalog provides 不回归且真装配走 Lua provider；
 	for (const auto& want : upscaleOwnAttachmentDescs())
 		REQUIRE_MESSAGE(findAttachmentByName(desc, want.desc.name) != nullptr,
 			"装配图缺附件 " << want.desc.name);
+	const auto* paramsAtt = findAttachmentByName(desc, kUpscaleParamBufferName);
+	REQUIRE_MESSAGE(paramsAtt != nullptr, "装配图缺参数缓冲");
+	CHECK(paramsAtt->kind == RgAttachmentKind::buffer);
+	// 图发 buffer 屏障：首个 storageRead 读者（prepare_reactivity）前一条 hostWrite→computeRead。
+	{
+		const std::string_view reader = [&] {
+			for (const auto& p : desc.passes)
+				for (const auto& in : p.inputs)
+					if (in.attachment == std::string{kUpscaleParamBufferName}
+						&& in.usage == RgUsage::storageRead)
+						return std::string_view{p.name};
+			return std::string_view{};
+		}();
+		REQUIRE(reader == kUpscalePrepareReactivityState);
+		for (const auto& p : assembled->graph.passes) {
+			if (p.name == reader) {
+				REQUIRE(p.bufferBarriers.size() == 1u);
+				CHECK(p.bufferBarriers[0].buffer == std::string{kUpscaleParamBufferName});
+			} else {
+				CHECK(p.bufferBarriers.empty());
+			}
+		}
+	}
 	// 交付图结构上不含训练/反向节点（阶段 3A 红线：前向图只有前向 8 pass）。
 	for (const auto& pass : desc.passes) {
 		INFO("pass " << pass.name << " / state " << pass.state);
@@ -610,8 +660,10 @@ TEST_CASE("阶段 3A 反锚：生产脚本变异后与 C++ oracle 判不等") {
 	{
 		const std::string mutated = replaceOnce(source,
 			"srv(p, rg.name.upscale_internal_upscaled_2)\n"
+			"    p:input(rg.name.upscale_param_buffer, rg.usage.storageRead)\n"
 			"    g:insert_before(p, rg.name.tonemap)",
 			"srv(p, rg.name.upscale_internal_upscaled_2)\n"
+			"    p:input(rg.name.upscale_param_buffer, rg.usage.storageRead)\n"
 			"    g:insert_before(p, rg.name.light)");
 		const RgFeaturePlan luaPlan = luaPlanFrom("mut_anchor", mutated);
 		CHECK_FALSE(luaPlan.refusal.refused());
@@ -622,8 +674,10 @@ TEST_CASE("阶段 3A 反锚：生产脚本变异后与 C++ oracle 判不等") {
 	{
 		const std::string mutated = replaceOnce(source,
 			"srv(p, rg.name.upscale_internal_upscaled_2)\n"
+			"    p:input(rg.name.upscale_param_buffer, rg.usage.storageRead)\n"
 			"    g:insert_before(p, rg.name.tonemap)",
-			"srv(p, rg.name.upscale_internal_upscaled_2)");
+			"srv(p, rg.name.upscale_internal_upscaled_2)\n"
+			"    p:input(rg.name.upscale_param_buffer, rg.usage.storageRead)");
 		const RgFeaturePlan luaPlan = luaPlanFrom("mut_delete", mutated);
 		CHECK_FALSE(luaPlan.refusal.refused());
 		CHECK_FALSE(plansEquivalent(base, luaPlan, cppPlan));

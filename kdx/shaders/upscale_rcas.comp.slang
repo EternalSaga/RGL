@@ -11,10 +11,12 @@
 //   输出 = upscale_out（shared.upscaling_output）。
 //   `rcasConfig` = `upscale_params::upscaleRcasConfig(sharpness)` 单源（sharpness 0.2）。
 //
-// ## 绑定面（= upscale_tables 的 rcas：srv 2 + uav 1）
+// ## 绑定面（= upscale_tables 的 rcas：srv 2 + uav 1 + 参数缓冲 1）
 //   0 = g_inputExposure（外部曝光输入；1×1，0 回落 1.0）
 //   1 = g_rcasInput（internalUpscaledColor uav 相位别名，rgba16_sfloat SRV）
 //   2 = g_upscaledOutput（RW，upscale_out，rgba16_sfloat）
+//   3 = g_trainableParams（`StructuredBuffer<UpscaleTrainableParams>`；阶段 3B-1 参数缓冲；
+//       无 push constant —— 唯一参数 rcasConfig 已迁缓冲）
 //
 // ## 线程组
 //   [numthreads(64, 1, 1)]（= vendor rcas_pass / 表 64×1×1；dispatch 组数按 16 像素网格算，
@@ -29,9 +31,10 @@
 //     3×3 邻域亮度/噪声检测/峰值限幅/去噪/锐化合成）
 //   · ffx_core_gpu_common.h：`ffxApproximateReciprocalMedium`（`upscale_common.slang`）
 // ## 固定反向代理（docs/FSR纳入自身_规范.md §3.4）
-//   `asfloat(push.rcasConfig.x)` 是 float 位的精确重解释（sharpness 经主机 exp2 连续
-//   进入）；近似倒数/nz 与 min/max 折点见 `upscale_math_rcas.slang`；输出 rgba16
-//   存储量化 = STE。
+//   `asfloat(g_trainableParams[0].rcasConfig[0])` 是 float 位的精确重解释（sharpness 经
+//   主机 exp2 连续进入；`sharpness -> rcasConfig` 的链式法则留在主机侧，不把 exp2 搬进
+//   shader 以免末位漂移）；近似倒数/nz 与 min/max 折点见 `upscale_math_rcas.slang`；
+//   输出 rgba16 存储量化 = STE。
 //
 // This file is part of the Knodax upscaler contract (阶段 3 自家上采样实现).
 // Binding slots/thread-group/push contract derive from FidelityFX SDK v1.1.4
@@ -61,11 +64,10 @@ import upscale_params;
 import upscale_common;
 import upscale_math_rcas;
 
-[[vk::push_constant]] UpscaleRcasPush push;
-
 [[vk::binding(0, 0)]] Texture2D<float> g_inputExposure;
 [[vk::binding(1, 0)]] Texture2D<float4> g_rcasInput;
 [[vk::binding(2, 0)]] RWTexture2D<float4> g_upscaledOutput;
+[[vk::binding(3, 0)]] StructuredBuffer<UpscaleTrainableParams> g_trainableParams;
 
 /// vendor `Exposure`：1×1 曝光纹理读 .x，0 回落 1.0。
 float exposure()
@@ -85,7 +87,7 @@ float3 loadRcasInput(int2 p)
 }
 
 /// vendor `FsrRcasF` 的 fp32 3×3 RCAS 滤波器（FSR_RCAS_DENOISE=1）：绑定层只做
-/// 3×3 邻域读取与 `asfloat(rcasConfig.x)` 位模式提取；连续数学在可微纯函数
+/// 3×3 邻域读取与 `asfloat(rcasConfig[0])` 位模式提取；连续数学在可微纯函数
 /// `upscaleRcasFilterColors`（`upscale_math_rcas.slang`）。
 float3 rcasFilter(int2 ip)
 {
@@ -96,7 +98,7 @@ float3 rcasFilter(int2 ip)
     const float3 e = loadRcasInput(sp);
     const float3 f = loadRcasInput(sp + int2(1, 0));
     const float3 h = loadRcasInput(sp + int2(0, 1));
-    return upscaleRcasFilterColors(b, d, e, f, h, asfloat(push.rcasConfig.x));
+    return upscaleRcasFilterColors(b, d, e, f, h, asfloat(g_trainableParams[0].rcasConfig[0]));
 }
 
 /// vendor `CurrFilter`：RCAS 滤波 → 除曝光 → 写 upscaled output（alpha = 1）。

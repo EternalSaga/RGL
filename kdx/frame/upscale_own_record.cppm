@@ -166,7 +166,7 @@ UpscaleShadingChangePush pushShadingChange(const UpscaleFrame& f) {
 		.jitterOffset = {c.jitterOffset[0], c.jitterOffset[1]}};
 }
 
-/** prepare_reactivity：遮挡/反应性/新锁累积量（含 `UpscaleTunables` 三枚参数）。 */
+/** prepare_reactivity：遮挡/反应性/新锁累积量（可训练参数已迁参数缓冲）。 */
 UpscalePrepareReactivityPush pushPrepareReactivity(const UpscaleFrame& f) {
 	const auto& c = f.constants;
 	return {.renderSize = {c.renderSize[0], c.renderSize[1]},
@@ -176,10 +176,7 @@ UpscalePrepareReactivityPush pushPrepareReactivity(const UpscaleFrame& f) {
 		.deviceToViewDepth = {c.deviceToViewDepth[0], c.deviceToViewDepth[1],
 			c.deviceToViewDepth[2], c.deviceToViewDepth[3]},
 		.jitterOffset = {c.jitterOffset[0], c.jitterOffset[1]},
-		.viewSpaceToMetersFactor = c.viewSpaceToMetersFactor,
-		.reactivenessScale = c.reactivenessScale, .shadingChangeScale = c.shadingChangeScale,
-		.accumulationAddedPerFrame = c.accumulationAddedPerFrame,
-		.minDisocclusionAccumulation = c.minDisocclusionAccumulation};
+		.viewSpaceToMetersFactor = c.viewSpaceToMetersFactor};
 }
 
 /** luma_instability：亮度不稳定判据（含 previousFrameJitterOffset/deltaPreExposure）。 */
@@ -197,7 +194,7 @@ UpscaleLumaInstabilityPush pushLumaInstability(const UpscaleFrame& f) {
 		.viewSpaceToMetersFactor = c.viewSpaceToMetersFactor};
 }
 
-/** accumulate_sharpen：重投影/时域累积/锐化时域项（含 tunables/frameIndex/jitterPhaseCount）。 */
+/** accumulate_sharpen：重投影/时域累积/锐化时域项（velocityFactor 已迁参数缓冲）。 */
 UpscaleAccumulateSharpenPush pushAccumulateSharpen(const UpscaleFrame& f) {
 	const auto& c = f.constants;
 	return {.renderSize = {c.renderSize[0], c.renderSize[1]},
@@ -214,14 +211,7 @@ UpscaleAccumulateSharpenPush pushAccumulateSharpen(const UpscaleFrame& f) {
 		.downscaleFactor = {c.downscaleFactor[0], c.downscaleFactor[1]},
 		.deltaPreExposure = c.deltaPreExposure,
 		.viewSpaceToMetersFactor = c.viewSpaceToMetersFactor, .frameIndex = c.frameIndex,
-		.velocityFactor = c.velocityFactor, .shadingChangeScale = c.shadingChangeScale,
 		.jitterPhaseCount = c.jitterPhaseCount};
-}
-
-/** rcas：锐度常量（`upscaleRcasConfig` 的 4 个 uint32）。 */
-UpscaleRcasPush pushRcas(const UpscaleFrame& f) {
-	return {.rcasConfig = {f.rcas.rcasConfig[0], f.rcas.rcasConfig[1], f.rcas.rcasConfig[2],
-		f.rcas.rcasConfig[3]}};
 }
 
 /** 一条 push + dispatch（bodyOwned 组数来自 `UpscaleFrame::dispatch`）。 */
@@ -243,6 +233,8 @@ void syncTunablesFromLive(UpscaleOwnRuntime& rt) {
 	if (rt.fsrTunablesLive)
 		applyFsrTuningToUpscaleTunables(rt.tunables, rt.fsrTunablesLive->value);
 	rt.ctx.tunables = rt.tunables;
+	// 阶段 3B-1：同值写入 GPU 参数缓冲（值未变 = 零操作；写者语义 = 交付/配置热重载）。
+	rt.syncTrainableParams(rt.tunables);
 }
 
 /**
@@ -360,8 +352,8 @@ void dispatchPass(const UpscaleOwnRuntime& rt, UpscalePass pass, const UpscaleFr
 			break;
 		}
 		case UpscalePass::rcas: {
-			const auto push = pushRcas(f);
-			pushAndDispatch(cmd, push, groups);
+			// 阶段 3B-1：rcas 无 push constant（rcasConfig 迁参数缓冲），只发 dispatch。
+			cmd.dispatch(groups.x, groups.y, groups.z);
 			break;
 		}
 	}
@@ -384,12 +376,14 @@ void UpscaleOwnRuntime::setFrameContext(const FrameDrawList& list) {
 
 /** 帧首 extent 变化重建（`preFrame` 契约见 :core；等价 vendor 重建 context）。 */
 void UpscaleOwnRuntime::preFrame(vk::Extent2D render, vk::Extent2D upscale) {
+	// 阶段 3B-1：热重载/配置活值在帧边界同步进参数组与 GPU 参数缓冲（extent 未变也要做）。
+	if (fsrTunablesLive)
+		applyFsrTuningToUpscaleTunables(tunables, fsrTunablesLive->value);
+	syncTrainableParams(tunables);
 	if (render == renderExtent && upscale == upscaleExtent)
 		return;
 	renderExtent = render;
 	upscaleExtent = upscale;
-	if (fsrTunablesLive)
-		applyFsrTuningToUpscaleTunables(tunables, fsrTunablesLive->value);
 	ctx = upscaleCreateContext(UpscaleExtent{render.width, render.height},
 		UpscaleExtent{upscale.width, upscale.height}, tunables);
 	dispatchedOnce = false;

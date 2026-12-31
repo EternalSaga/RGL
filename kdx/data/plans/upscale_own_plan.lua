@@ -11,8 +11,10 @@
 --  · 与 vendor 黑盒互斥：图里已有 `upscale` pass 或 `upscale_out` 附件 = `orderConflict`；
 --  · 锚点：tonemap 缺 = `missingAnchor`；tonemap 当前色输入 / depth / velocity 任一缺 =
 --    `missingRole`；
---  · 附件 = 23 枚（22 枚表驱动 + `upscale_out`），字段与 `upscaleOwnAttachmentDescs()` 一致：
---    格式/extent 规则/mip/history/reserved/storageImage/SPD 多 mip 描述符链；
+--  · 附件 = 23 枚图属 image（22 枚表驱动 + `upscale_out`，字段与
+--    `upscaleOwnAttachmentDescs()` 一致：格式/extent 规则/mip/history/reserved/
+--    storageImage/SPD 多 mip 描述符链）+ 1 枚参数缓冲 `upscale_param_buffer`
+--    （`RgAttachmentKind::buffer` resident，阶段 3B-1）；
 --  · pass = 8 条 bodyOwned compute（按 vendor 调度序，依次插在 tonemap 之前），
 --    3 组 ping-pong 用 `storageImageReadWrite`（outputs 侧 union 覆盖相位），
 --  · 末尾把 tonemap 旧色输入 redirect 到 `upscale_out`（sampleRead）。
@@ -122,6 +124,13 @@ local function plan()
     add_att(rg.name.upscale_out, rg.format.rgba16_sfloat,
         {swapchain = true, storage = true})
 
+    -- 阶段 3B-1：可训练参数缓冲（buffer 档 resident；尺寸由 owner 经生成契约 sizeof 登记）。
+    -- GPU 实际消费值 = 5 旋钮 + rcasConfig（sharpness 主机 exp2 单源）；enableSharpening 不进缓冲。
+    local params = g:new_attachment(rg.name.upscale_param_buffer, rg.kind.buffer,
+        rg.format.inherit)
+    params:resident(true)
+    g:append(params)
+
     -- ── 8 条 bodyOwned compute pass（vendor 调度序；依次插在 tonemap 之前）────────────
     local function new_pass(state, wgx, wgy, wgz)
         local p = g:new_pass(state, rg.pass.compute)
@@ -192,6 +201,7 @@ local function plan()
     srv(p, rg.name.upscale_shading_change)
     srv(p, rg.name.upscale_luma_1)
     srv(p, rg.name.upscale_luma_2)
+    p:input(rg.name.upscale_param_buffer, rg.usage.storageRead)
     g:insert_before(p, rg.name.tonemap)
 
     -- 6/8 luma_instability
@@ -215,6 +225,7 @@ local function plan()
     srv(p, rg.name.upscale_farthest_depth_mip1)
     srv(p, rg.name.upscale_intermediate_fp16x1)
     srv(p, old)
+    p:input(rg.name.upscale_param_buffer, rg.usage.storageRead)
     g:insert_before(p, rg.name.tonemap)
 
     -- 8/8 rcas
@@ -222,6 +233,7 @@ local function plan()
     uav(p, rg.name.upscale_out)
     srv(p, rg.name.upscale_internal_upscaled_1)
     srv(p, rg.name.upscale_internal_upscaled_2)
+    p:input(rg.name.upscale_param_buffer, rg.usage.storageRead)
     g:insert_before(p, rg.name.tonemap)
 
     -- tonemap 旧色输入 → upscale_out（sampleRead）。

@@ -4,6 +4,7 @@ export module upscale_own:core;
 
 import kdxstd;
 import kdxvk;
+import VmaRaii;               // VmaBuffer（阶段 3B-1：参数缓冲 RAII 持有）
 import upscale_types;         // UpscaleBinding / UpscalePass / UpscaleParitySlots
 import upscale_params;        // UpscaleContext / UpscaleFrame / UpscaleTunables
 import compute_registry;      // ComputePassBody（8 条节点体基类）
@@ -63,6 +64,13 @@ struct UpscaleOwnRuntime {
 	uint32_t defaultReactivitySlot = 0; ///< 1×1 缺省反应性/透明度 SAMPLED 槽（r8_unorm 0）
 	uint32_t linearClampSamplerSlot = 0;  ///< sampler heap 槽：线性 + clamp（vendor s_LinearClamp）
 	uint32_t samplerDescriptorSize = 0;   ///< sampler heap 描述符尺寸（字节；:shaders 用）
+
+	/// 阶段 3B-1：可训练参数缓冲（`UpscaleTrainableParams`，host-visible 映射 + STORAGE 描述符）。
+	/// 本刀唯一写者 = 交付/配置热重载同步（`syncTrainableParams`，`fsr.tunables` 活值同值写）；
+	/// 训练优化器写者下一刀。训练中热重载不得静默覆盖训练参数（需显式重置才写，写者互斥口径）；
+	/// 非法热重载档在解析期被拒 → 活值不变 → 这里逐位比较相等即零操作（保留旧值）。
+	VmaBuffer trainableParamsBuffer{};
+	uint32_t trainableParamsSlot = 0;     ///< resource heap 槽（3 个消费 pass 烘焙绑定用）
 	/// sampler create info 存成员（spec 允许驱动延迟解释，生命周期必须覆盖运行期）
 	vk::SamplerCreateInfo linearClampSamplerInfo{};
 
@@ -126,6 +134,19 @@ struct UpscaleOwnRuntime {
 	 * @param upscale 本帧上屏 extent
 	 */
 	void preFrame(vk::Extent2D render, vk::Extent2D upscale);
+
+	/**
+	 * 阶段 3B-1：把 `UpscaleTunables` 同值写入 GPU 参数缓冲（交付/配置热重载写者）。
+	 *
+	 * 映射 = `upscaleTrainableParamsFromTunables`（5 旋钮 + 主机 `upscaleRcasConfig` 的
+	 * `rcasConfig`；与 `upscaleBuildFrame` 逐位恒等）。逐位未变 = 零操作（不 wait/flush）；
+	 * 变更时先 `waitIdle` 再覆写并 flush（frames-in-flight 下单份缓冲安全；训练优化器写者
+	 * 下一刀再换帧槽/双缓冲）。写者互斥：训练优化器写者下一刀接入，训练中本热重载写者
+	 * 不静默覆盖参数（仅显式重置可写）；本刀只交付/配置写者。
+	 * 本方法定义在 `:setup`，调用方不需要额外 import。
+	 * @param tunables 本帧可训练参数组
+	 */
+	void syncTrainableParams(const UpscaleTunables& tunables);
 
 	/**
 	 * 录一条 pass（`:record` 定义）：清值 + 自屏障 + push + dispatch。

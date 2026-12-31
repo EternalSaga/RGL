@@ -17,6 +17,7 @@ export module test_main;
 
 import test_support;
 import di_tile_math;
+import upscale_trainable_params;  // 阶段 3B-1：参数缓冲字节数（生成契约 sizeof）
 import render_graph;
 
 namespace Knodax {
@@ -32,6 +33,9 @@ struct DiTileRegistryBootstrap {
 		registerBufferAttachment(kDiTileBufferResourceName, [] {
 			return diTileBufferWordCount(1920u, 1080u) * 4u;
 		});
+		// 阶段 3B-1：自家上采样参数缓冲（尺寸 = 生成契约 sizeof 单源；生产由 main:graph 登记）。
+		registerBufferAttachment(kUpscaleParamBufferName,
+			[] { return upscaleTrainableParamsBytes(); });
 	}
 };
 const DiTileRegistryBootstrap kDiTileRegistryBootstrap{};

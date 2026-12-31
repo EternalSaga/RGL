@@ -5,7 +5,9 @@
 > GT 口径/序列格式/指标收敛为 `docs/GT口径与序列格式_规范.md`）。**阶段 2 已完成**（参数注册表/
 > 全链梯度体检/固定梯度表；见下方「阶段 2 落地」）。**阶段 3 契约已确认**（Lua 图计划 +
 > C++ 可微原语）；**3A 已完成**（`aa.fsr` 前向 plan 生产 owner 迁 Lua，形状对拍/oracle/smoke
-> 锚不变；见阶段 3A 落地）。3B 未开工。**
+> 锚不变；见阶段 3A 落地）。**3B-1 已完成**（`UpscaleTrainableParams` GPU 参数缓冲单源 + 3 个
+> pass 前向改读缓冲 + 图参数缓冲资源/外部 hostWrite→computeRead barrier；loss/反向/训练子系统
+> 生命周期下一刀）。**
 > 目标一句话：让自家上采样（以及后续 frame generation）的参数**自动跑出来**——先造出可信的
 > 训练 GT 与动态序列，再把反向 pass 接进渲染图、参数/梯度缓冲与 TBPTT 接上，先打通「能训」
 > 的最小闭环，再做第一次自动调参。**第一步 = GT 基础设施，尽量复用现有捕获/参考/指标设施。**
@@ -610,6 +612,38 @@ C++ 前向 plan 的生产 owner 迁到 Lua，给前向图一个单一归属。�
 **验收**：反向 pass 真在图上跑（不是图外夹具）；参数梯度正反锚 + 反向完备性校验；K=1 单步
 训练可复现（两跑同梯度/同 loss 在容差内）；单帧过拟合/一个训练步 loss 下降；交付默认前向逐位
 不变；`just gates`/`upscale-grad-check`/`fsr-own-oracle-gpu`/smoke 回归绿。
+
+- **3B-1 落地（2026-12-31，参数缓冲单源 + 前向读迁移 + 图 buffer 屏障基础；不含 loss/反向/
+  训练子系统生命周期）**：
+  - **契约/生成物**：`kdx/shaders/upscale_params.slang` 新增 `UpscaleTrainableParams`（scalar
+    layout 36B = 5×float + `uint rcasConfig[4]`）；`upscale_trainable_params_schema.lua` 经
+    `just reflect` 生成 `upscale_trainable_params_types_generated.cppm`（逐字段 `offsetof`
+    static_assert，不手抄 offset）。GPU 缓冲存实际消费值：5 旋钮 + 主机 `upscaleRcasConfig`
+    的 rcasConfig（`sharpness` 保持主机 exp2 单源，反向走链式法则）；`enableSharpening` 仍宿主
+    硬门不进缓冲；其余 71 项常量不动。`upscale_param_registry` storage 迁
+    `trainableParamBuffer`、源码锚迁新契约（首期 6 项/域不变、不新增 `fsr.tunables` 键）。
+  - **前向读取替换**：`prepare_reactivity` / `accumulate_sharpen` / `rcas` 三个 pass 经
+    `[[vk::binding(N)]] StructuredBuffer<UpscaleTrainableParams> g_trainableParams` 从参数缓冲
+    读 5 旋钮/rcasConfig；对应 push 字段移除（`UpscalePrepareReactivityPush` 76→60B、
+    `UpscaleAccumulateSharpenPush` 104→96B；`rcas` 无 push constant，从 compute-push 名单
+    移出，生成物 57 枚）；其余 push 字段保留。`kdx/base/upscale_trainable_params.cppm` 提供
+    主机打包/字节数/逐位比较（`UpscaleTunables`/`UpscaleFrame` 同源单测）。
+  - **资源/屏障**：参数缓冲 `RgAttachmentKind::buffer`（图资源 `upscale_param_buffer`，
+    resident；owner 运行时经 `registerBufferAttachment` 供给生成契约 `sizeof`，host-visible +
+    STORAGE 槽 + `registerBufferHandle`）；Lua 前向 plan / C++ oracle / catalog provides 同步
+    24 附件 + 3 条 storageRead 边；图在首个读者（`prepare_reactivity`）前产一条
+    `RgBufferBarrierPlan`（hostWrite→computeRead，经现有外部 buffer 屏障注入），节点体不私下
+    发屏障。装配层 barrier 派生拆到 `render_graph_assembly_buffers.cppm`（`:buffers` 分区）。
+  - **写者口径**：本刀唯一写者 = `UpscaleOwnRuntime::syncTrainableParams`（帧边界 `fsr.tunables`
+    活值同值写，逐位未变零操作；非法热重载档解析期被拒 → 旧值保留）；训练优化器写者下一刀，
+    训练中热重载不静默覆盖先落注释/契约。
+  - **验证**：`just reflect` 生成物入库；`just lua-graph-api-check` rc=0；`just fsr-own-oracle-gpu`
+    rc=0（3 设备 × 5 场景 A1/A0 全 PASS + 两跑确定性 + 反向锚 17/17）；`just upscale-grad-check`
+    rc=0（36/36 + chain 6/6）；`just smoke --aa fsr` PASS（errors=0 warnings=3，纯黑 0.075%）；
+    截图锚（1280×720）`aa_fsr_spatial` md5 `5e6e3c4b30d3c0bcb3764b328184b3ad`、
+    `aa_fsr_spatial_075` `ac3dd5f9a9abfdd581dccded2b634c7f`、`aa_fsr_ssr`
+    `0ee7deb4d807e1a531cad48977fc36d0` 逐位不变；单测更新参数注册表/映射/热重载/绑定/边/
+    barrier 正反锚（含参数缓冲无 storageRead 读者拒绝对照）。
 
 ### 阶段 4：TBPTT + 序列训练循环 + 首次自动调参闭环
 

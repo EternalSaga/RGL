@@ -119,6 +119,33 @@ export enum class UpscalePass : uint8_t {
 /// 自家上采样的 8 个 pass 数量（dispatch 表/表循环的长度锚）。
 export inline constexpr uint32_t kUpscalePassCount = 8u;
 
+/**
+ * 阶段 3B-1：可训练参数缓冲在 shader 侧的 binding 变量名（`StructuredBuffer<
+ * UpscaleTrainableParams>`，单源；shader 的 `[[vk::binding(N)]]` 与本常量同名）。
+ */
+export inline constexpr std::string_view kUpscaleTrainableParamsBindingName = "g_trainableParams";
+
+/**
+ * 某 pass 是否消费可训练参数缓冲（阶段 3B-1：3 个消费 pass = prepare_reactivity /
+ * accumulate_sharpen / rcas；其余 5 pass 不声明该 binding，也不画 storageRead 边）。
+ * 穷尽 switch 无 default：新增 pass 或改绑定面时编译期逼着回答。
+ * @param pass 8 pass 之一
+ * @return true = 该 pass 的 shader 读 `g_trainableParams` 且图里声明 storageRead 边
+ */
+export constexpr bool upscalePassReadsTrainableParams(UpscalePass pass) {
+	switch (pass) {
+		case UpscalePass::prepareInputs:
+		case UpscalePass::lumaPyramid:
+		case UpscalePass::shadingChangePyramid:
+		case UpscalePass::shadingChange:
+		case UpscalePass::lumaInstability: return false;
+		case UpscalePass::prepareReactivity:
+		case UpscalePass::accumulateSharpen:
+		case UpscalePass::rcas: return true;
+	}
+	return false;  // 不可达（穷尽），消 -Wreturn-type
+}
+
 /** 六类 clear/discard/reset 动作（枚举值 = manifest `class` 数值）。 */
 export enum class UpscaleActionClass : int32_t {
 	firstExecutionClear = 0,

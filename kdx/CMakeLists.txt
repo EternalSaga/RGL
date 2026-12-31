@@ -617,6 +617,7 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/history_events.cppm"  # 渲染共享底座 B2：时域历史的**事件词表 + 失效策略 + generation 世代快照**（纯值零设备 ⟹ kdxbase）。拆的判据 = 职责边界：这里是「哪些事件算历史失效」的唯一策略点与世代精确比较，事件的**探测**（相机连续性阈值）仍住 taa_jitter 的 cameraJumps 唯一实现；scene_context（TaaState）与 rtgi 消费者都 import 本模块而不是各自手抄一份判据
     "${CMAKE_CURRENT_SOURCE_DIR}/base/taa_jitter.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_types.cppm"  # 阶段 3 自家上采样（upscale.fsr_own）纯值类型层（kdxbase，零设备）：资源角色/pass/动作枚举 + 常量/SPD/RCAS/表条目契约；可训练参数组 = UpscaleTunables（与离散常量分组，接缝留切片 4 反向 pass）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_trainable_params.cppm"  # 阶段 3B-1 自家上采样可训练参数缓冲主机面（kdxbase，零设备）：吃反射生成契约 UpscaleTrainableParams，吐 GPU 实际消费值的打包/字节数/逐位比较（与运行期唯一写者、oracle 夹具共用；拆的判据 = 输入输出类型 = 主机映射 vs 常量生产/纯值类型）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_params.cppm"  # 阶段 3 自家上采样常量生产单源（kdxbase，零设备）：vendor 标量/SPD/RCAS/LUT/dispatch/相位槽公式移植 + 状态机；黄金值 = 阶段 2 vendor manifest（判据 = tests/test_upscale_params.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_params_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = 接口瘦身 + 函数复杂度/行数红线：常量公式/状态机/SPD/RCAS 住本例）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_tables.cppm"  # 阶段 3 自家上采样静态数据表（kdxbase，零设备）：23 资源描述 + 8 pass 绑定表 + 15 条 clear/discard/reset 动作表 + 相位/别名解析（A0 结构面对拍口径）
@@ -752,6 +753,7 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/rtgi_surface_probe_types_generated.cppm"  # RTGI 表面探针（阶段 1）：播种 pass 命中记录契约 RtgiSurfaceProbeHit（rtgi_surface_probe 的 GPU 写侧 + CPU 读回共用；纯值零设备 ⟹ kdxbase）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/static_point_shadow_types_generated.cppm"  # 静态点光八面体阴影图集契约 StaticPointShadowEntry（16B scalar layout；static_point_shadow.slang 经反射生成，CPU StaticPointShadowMetaCpu 与之逐字段一致；判据 = tests/test_static_point_shadow.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/compute_push_types_generated.cppm"  # compute push 契约（无 schema；替换 evssm/izb 手写镜像 struct）
+    "${CMAKE_CURRENT_SOURCE_DIR}/generated/upscale_trainable_params_types_generated.cppm"  # 阶段 3B-1 可训练参数缓冲契约 UpscaleTrainableParams（36B scalar layout；upscale_params.slang 经反射生成，CPU 打包与 GPU StructuredBuffer 共用；纯值零设备 ⟹ kdxbase）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/compute_bindings_generated.cppm"    # compute binding 名 → 号 接口表（makeMappedCompute 的查表对象；纯查表无设备 ⟹ kdxbase）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/fragment_bindings_generated.cppm"   # 债-185：fragment 入口的 binding 名 → 号 表（STAGE=fragment；addRtaoEntry 经 resolveFragmentBinding 按名查 4/5/6/7，不再手抄）。名字带 Fragment 前缀 ⟹ 与 compute 表同 TU 共存不二义；纯查表无设备 ⟹ kdxbase
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/rt_gt_bindings_generated.cppm"      # GT 刀 6-A：RT raygen 入口的 binding 名 → 号 表（**单独一条 compute-access 管线**，STAGE=raygeneration；与 compute 那份互不 ODR——模块附着名不同）。GT 的**经典**描述符集布局由它填，号不手抄
@@ -906,6 +908,7 @@ set(KDX_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_runtime_plan_impl.cppm"  # 同上（实现分区单元）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_assembly.cppm"  # S5a 第一刀：启动期图组装的可复用纯函数入口（base + 意图 + 能力 → 编译图 + 随图报告）。缝 = 生命周期阶段：只吃值快照、不碰 registry/设备/窗口；main:graph 变薄包装，S5 service trial 直接吃 RgRefusal
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_assembly_impl.cppm"  # 同上（实现分区单元；纯搬移 + 失败折成结构化拒绝）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_assembly_buffers.cppm"  # 阶段 3B-1 装配层图外 buffer 屏障派生分区 `:buffers`（DI 灯 copy→read + 上采样参数 hostWrite→computeRead）。缝 = 输入输出类型 + 生命周期阶段：吃 (RgGraphDesc, activeFeatures) 吐 (RgExternalBufferBarrier | RgRefusal)，不改图/不碰设备；触发 = 加参数缓冲屏障后 :impl 去注释 520>500 红线，按职责拆出不压行数（同族两种外部写者共住，掩码唯一来源 = offgraph_sync::syncUsageMasks）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_editor_service.cppm"  # S5a 第二刀：图编辑服务只读面 + 线程安全队列 + trial 的值类型/接口。缝 = 单写者安全点消费：submit/poll 跨线程，drain 只在渲染线程/测试跑，committed 状态与基线不被 trial 改
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_editor_service_diff.cppm"  # S5b-3 从 :impl 按职责拆出（:diff 实现分区）：图摘要 + 按序 diff 的纯值计算。缝 = 输入输出类型：只吃 (desc, hash 字符串)、只吐 diff/hash，没有队列/ticket/committed；失效形态 = 回包自相矛盾，与 :impl 的「换错版本/丢 ticket」不同轴。触发点 = :impl 实测 492/500 代码行，新增读命令与整份状态提交只属于生命周期侧，按缝拆不压行数
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_editor_service_impl.cppm"  # 同上（实现分区单元；队列/单写者事务/快照/停机收口，零设备零 RPC）

@@ -100,6 +100,8 @@ void registerGraphResourceNames(uint32_t lightCapacity, vk::Extent2D renderExten
 		[renderExtent] { return diTileLightBufferBytesFor(renderExtent); });
 	registerIzbGraphAttachments(renderExtent, shadowConfig().izbGrid);
 	registerVfxGraphResources();
+	// 阶段 3B-1：自家上采样可训练参数缓冲（buffer 档；尺寸 = 生成契约 sizeof，owner = upscale_own）。
+	registerUpscaleParamBufferAttachment();
 }
 
 /**

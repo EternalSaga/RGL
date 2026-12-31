@@ -42,6 +42,8 @@ import kdxstd;
 import runtime_config;
 import file_io;
 import upscale_types;
+import upscale_params;
+import upscale_trainable_params;  // 阶段 3B-1：UpscaleTrainableParams（反射生成契约）
 import upscale_param_registry;
 
 namespace Knodax {
@@ -258,21 +260,81 @@ TEST_CASE("参数注册表：形状/唯一性/域/首期训练集合与存储归
 			CHECK(s.diffClass == UpscaleParamDiffClass::hardGate);
 		}
 	}
-	// 存储归属：5 旋钮 = pushConstant，sharpness = rcasConfigPush，其余 = shaderConstant。
+	// 存储归属（阶段 3B-1）：首期 6 项 = GPU 参数缓冲（UpscaleTrainableParams），其余 = shaderConstant。
 	for (std::string_view n : {"velocity_factor", "reactiveness_scale", "shading_change_scale",
 			 "accumulation_added_per_frame", "min_disocclusion_accumulation"}) {
 		const auto* s = findUpscaleParam(n);
 		REQUIRE(s != nullptr);
-		CHECK(s->storage == UpscaleParamStorage::pushConstant);
+		CHECK(s->storage == UpscaleParamStorage::trainableParamBuffer);
 		CHECK(s->diffClass == UpscaleParamDiffClass::smooth);
 	}
 	{
 		const auto* s = findUpscaleParam("sharpness");
 		REQUIRE(s != nullptr);
-		CHECK(s->storage == UpscaleParamStorage::rcasConfigPush);
+		CHECK(s->storage == UpscaleParamStorage::trainableParamBuffer);
 		CHECK(s->diffClass == UpscaleParamDiffClass::smooth);
+		// sharpness 的默认值/域不变；存储位置说明里点明主机 exp2 单源 + 链式法则。
+		CHECK(s->sourceFile == "kdx/shaders/upscale_params.slang");
+		CHECK(s->storageDetail.find("链式法则") != std::string_view::npos);
 	}
 	CHECK(findUpscaleParam("no_such_param") == nullptr);
+}
+
+TEST_CASE("参数注册表：参数缓冲契约单源（UpscaleTrainableParams 字段偏移/默认值/首期集合）") {
+	// 独立期望值：shader 字段声明序 + scalar layout 手算（不抄生成物）：
+	// 5×float @0/4/8/12/16 + uint[4] rcasConfig @20，总 36B。
+	static_assert(sizeof(UpscaleTrainableParams) == 36u);
+	static_assert(offsetof(UpscaleTrainableParams, velocityFactor) == 0u);
+	static_assert(offsetof(UpscaleTrainableParams, reactivenessScale) == 4u);
+	static_assert(offsetof(UpscaleTrainableParams, shadingChangeScale) == 8u);
+	static_assert(offsetof(UpscaleTrainableParams, accumulationAddedPerFrame) == 12u);
+	static_assert(offsetof(UpscaleTrainableParams, minDisocclusionAccumulation) == 16u);
+	static_assert(offsetof(UpscaleTrainableParams, rcasConfig) == 20u);
+	CHECK(sizeof(UpscaleTrainableParams) == 36u);
+	CHECK(upscaleTrainableParamsBytes() == 36u);
+
+	// 首期 6 项逐一映射到参数缓冲字段：默认值 == UpscaleTunables == FsrTuning（单一来源）。
+	const UpscaleTrainableParams p = upscaleTrainableParamsFromTunables(UpscaleTunables{});
+	const UpscaleTunables t{};
+	const FsrTuning ft{};
+	CHECK(p.velocityFactor == t.velocityFactor);
+	CHECK(p.velocityFactor == ft.velocityFactor);
+	CHECK(p.reactivenessScale == t.reactivenessScale);
+	CHECK(p.reactivenessScale == ft.reactivenessScale);
+	CHECK(p.shadingChangeScale == t.shadingChangeScale);
+	CHECK(p.shadingChangeScale == ft.shadingChangeScale);
+	CHECK(p.accumulationAddedPerFrame == t.accumulationAddedPerFrame);
+	CHECK(p.accumulationAddedPerFrame == ft.accumulationAddedPerFrame);
+	CHECK(p.minDisocclusionAccumulation == t.minDisocclusionAccumulation);
+	CHECK(p.minDisocclusionAccumulation == ft.minDisocclusionAccumulation);
+	// sharpness 路径 = 主机 upscaleRcasConfig（exp2 单源）的 4 个 uint32，不另算一份。
+	const UpscaleRcasConstants rcas = upscaleRcasConfig(t.sharpness);
+	for (size_t i = 0; i < 4u; ++i)
+		CHECK(p.rcasConfig[i] == rcas.rcasConfig[i]);
+
+	// 注册表首期 6 项与参数缓冲字段一一对应（存储/源码锚迁移；enableSharpening 不在缓冲）。
+	std::array<std::string_view, 6> kFirstBufferNames{
+		"velocity_factor", "reactiveness_scale", "shading_change_scale",
+		"accumulation_added_per_frame", "min_disocclusion_accumulation", "sharpness"};
+	for (std::string_view n : kFirstBufferNames) {
+		const auto* s = findUpscaleParam(n);
+		REQUIRE(s != nullptr);
+		CHECK(s->firstPhaseTrainable);
+		CHECK(s->storage == UpscaleParamStorage::trainableParamBuffer);
+		CHECK(s->sourceFile == "kdx/shaders/upscale_params.slang");
+	}
+	const auto* en = findUpscaleParam("enableSharpening");
+	REQUIRE(en != nullptr);
+	CHECK(en->storage == UpscaleParamStorage::hostDispatch);
+	// 契约文本里不得出现 enableSharpening（宿主硬门不进缓冲）。
+	std::string paramsSrc;
+	REQUIRE(readFile("kdx/shaders/upscale_params.slang", paramsSrc));
+	const size_t structStart = paramsSrc.find("struct UpscaleTrainableParams");
+	REQUIRE(structStart != std::string::npos);
+	const size_t structEnd = paramsSrc.find("};", structStart);
+	REQUIRE(structEnd != std::string::npos);
+	CHECK(paramsSrc.substr(structStart, structEnd - structStart).find("enableSharpening")
+		== std::string::npos);
 }
 
 TEST_CASE("参数注册表：5 旋钮 + sharpness 默认/域对账 UpscaleTunables 与 FsrTuning") {

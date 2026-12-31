@@ -700,11 +700,9 @@ namespace Knodax {
         float deltaPreExposure;
         float viewSpaceToMetersFactor;
         float frameIndex;
-        float velocityFactor;
-        float shadingChangeScale;
         float jitterPhaseCount;
     };
-    static_assert(sizeof(UpscaleAccumulateSharpenPush) == 104, "Size of C++ struct UpscaleAccumulateSharpenPush does not match shader reflection!");
+    static_assert(sizeof(UpscaleAccumulateSharpenPush) == 96, "Size of C++ struct UpscaleAccumulateSharpenPush does not match shader reflection!");
     static_assert(offsetof(UpscaleAccumulateSharpenPush, previousFrameRenderSize) == 8, "Field UpscaleAccumulateSharpenPush.previousFrameRenderSize offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(UpscaleAccumulateSharpenPush, upscaleSize) == 16, "Field UpscaleAccumulateSharpenPush.upscaleSize offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(UpscaleAccumulateSharpenPush, previousFrameUpscaleSize) == 24, "Field UpscaleAccumulateSharpenPush.previousFrameUpscaleSize offset does not match shader reflection (scalar layout drift!)");
@@ -716,9 +714,7 @@ namespace Knodax {
     static_assert(offsetof(UpscaleAccumulateSharpenPush, deltaPreExposure) == 80, "Field UpscaleAccumulateSharpenPush.deltaPreExposure offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(UpscaleAccumulateSharpenPush, viewSpaceToMetersFactor) == 84, "Field UpscaleAccumulateSharpenPush.viewSpaceToMetersFactor offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(UpscaleAccumulateSharpenPush, frameIndex) == 88, "Field UpscaleAccumulateSharpenPush.frameIndex offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(UpscaleAccumulateSharpenPush, velocityFactor) == 92, "Field UpscaleAccumulateSharpenPush.velocityFactor offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(UpscaleAccumulateSharpenPush, shadingChangeScale) == 96, "Field UpscaleAccumulateSharpenPush.shadingChangeScale offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(UpscaleAccumulateSharpenPush, jitterPhaseCount) == 100, "Field UpscaleAccumulateSharpenPush.jitterPhaseCount offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(UpscaleAccumulateSharpenPush, jitterPhaseCount) == 92, "Field UpscaleAccumulateSharpenPush.jitterPhaseCount offset does not match shader reflection (scalar layout drift!)");
 
     export struct UpscaleLumaInstabilityPush {
         glm::ivec2 renderSize;
@@ -773,27 +769,14 @@ namespace Knodax {
         glm::vec4 deviceToViewDepth;
         glm::vec2 jitterOffset;
         float viewSpaceToMetersFactor;
-        float reactivenessScale;
-        float shadingChangeScale;
-        float accumulationAddedPerFrame;
-        float minDisocclusionAccumulation;
     };
-    static_assert(sizeof(UpscalePrepareReactivityPush) == 76, "Size of C++ struct UpscalePrepareReactivityPush does not match shader reflection!");
+    static_assert(sizeof(UpscalePrepareReactivityPush) == 60, "Size of C++ struct UpscalePrepareReactivityPush does not match shader reflection!");
     static_assert(offsetof(UpscalePrepareReactivityPush, previousFrameRenderSize) == 8, "Field UpscalePrepareReactivityPush.previousFrameRenderSize offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(UpscalePrepareReactivityPush, upscaleSize) == 16, "Field UpscalePrepareReactivityPush.upscaleSize offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(UpscalePrepareReactivityPush, maxRenderSize) == 24, "Field UpscalePrepareReactivityPush.maxRenderSize offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(UpscalePrepareReactivityPush, deviceToViewDepth) == 32, "Field UpscalePrepareReactivityPush.deviceToViewDepth offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(UpscalePrepareReactivityPush, jitterOffset) == 48, "Field UpscalePrepareReactivityPush.jitterOffset offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(UpscalePrepareReactivityPush, viewSpaceToMetersFactor) == 56, "Field UpscalePrepareReactivityPush.viewSpaceToMetersFactor offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(UpscalePrepareReactivityPush, reactivenessScale) == 60, "Field UpscalePrepareReactivityPush.reactivenessScale offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(UpscalePrepareReactivityPush, shadingChangeScale) == 64, "Field UpscalePrepareReactivityPush.shadingChangeScale offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(UpscalePrepareReactivityPush, accumulationAddedPerFrame) == 68, "Field UpscalePrepareReactivityPush.accumulationAddedPerFrame offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(UpscalePrepareReactivityPush, minDisocclusionAccumulation) == 72, "Field UpscalePrepareReactivityPush.minDisocclusionAccumulation offset does not match shader reflection (scalar layout drift!)");
-
-    export struct UpscaleRcasPush {
-        glm::uvec4 rcasConfig;
-    };
-    static_assert(sizeof(UpscaleRcasPush) == 16, "Size of C++ struct UpscaleRcasPush does not match shader reflection!");
 
     export struct UpscaleShadingChangePush {
         glm::ivec2 renderSize;

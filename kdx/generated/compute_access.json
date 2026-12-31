@@ -945,7 +945,8 @@
         {"binding": 6, "param": "g_inputColor", "access": "read"},
         {"binding": 7, "param": "g_internalUpscaledUav", "access": "readWrite"},
         {"binding": 8, "param": "g_newLocks", "access": "readWrite"},
-        {"binding": 9, "param": "g_linearClampSampler", "access": "none"}
+        {"binding": 9, "param": "g_linearClampSampler", "access": "none"},
+        {"binding": 10, "param": "g_trainableParams", "access": "read"}
       ]
     },
     {
@@ -1008,7 +1009,8 @@
         {"binding": 9, "param": "g_dilatedReactiveMasks", "access": "readWrite"},
         {"binding": 10, "param": "g_newLocks", "access": "readWrite"},
         {"binding": 11, "param": "g_accumulationUav", "access": "readWrite"},
-        {"binding": 12, "param": "g_linearClampSampler", "access": "none"}
+        {"binding": 12, "param": "g_linearClampSampler", "access": "none"},
+        {"binding": 13, "param": "g_trainableParams", "access": "read"}
       ]
     },
     {
@@ -1016,9 +1018,9 @@
       "entry": "main",
       "params": [
         {"binding": 0, "param": "g_inputExposure", "access": "read"},
-        {"binding": 0, "param": "push", "access": "none"},
         {"binding": 1, "param": "g_rcasInput", "access": "read"},
-        {"binding": 2, "param": "g_upscaledOutput", "access": "readWrite"}
+        {"binding": 2, "param": "g_upscaledOutput", "access": "readWrite"},
+        {"binding": 3, "param": "g_trainableParams", "access": "read"}
       ]
     },
     {

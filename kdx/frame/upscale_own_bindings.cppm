@@ -91,6 +91,57 @@ void appendResourceBindingEntry(const UpscaleOwnRuntime& rt, const UpscalePassSp
 	out.push_back(UpscaleBindingEntry{.name = row.name, .slot = *slot});
 }
 
+/** 阶段 3B-1：参数缓冲 binding 行（`g_trainableParams`）→ 固定 runtime 槽。 */
+void appendParamBufferBindingEntry(const UpscaleOwnRuntime& rt, const UpscalePassSpec& ps,
+	const RgComputeBinding& row, size_t expectedBinding, const std::string& state,
+	std::vector<UpscaleBindingEntry>& out) {
+	if (!upscalePassReadsTrainableParams(ps.pass))
+		throw std::runtime_error(fmt::format(
+			"upscale_own: pass '{}' shader '{}' 声明了参数缓冲 binding '{}'，但该 pass "
+			"不在参数缓冲消费者集合（prepare_reactivity/accumulate_sharpen/rcas）",
+			state, ps.shaderFile, row.name));
+	if (row.binding != static_cast<uint32_t>(expectedBinding))
+		throw std::runtime_error(fmt::format(
+			"upscale_own: shader '{}' 参数缓冲 '{}' binding 号 {} ≠ 期望 {}（接口表顺序漂移）",
+			ps.shaderFile, row.name, row.binding, expectedBinding));
+	out.push_back(UpscaleBindingEntry{.name = row.name, .slot = rt.trainableParamsSlot});
+}
+
+/** 单条 binding 行的分派（参数缓冲 vs srv/uav 资源；imageCount/paramCount 就地推进）。 */
+void appendBindingRow(const UpscaleOwnRuntime& rt, const UpscalePassSpec& ps,
+	const UpscaleParitySlots& parity, const RgComputeBinding& row, size_t expectedImages,
+	size_t samplerCount, size_t& imageCount, size_t& paramCount, const std::string& state,
+	std::vector<UpscaleBindingEntry>& out) {
+	if (row.name == kUpscaleTrainableParamsBindingName) {
+		if (paramCount != 0)
+			throw std::runtime_error(fmt::format(
+				"upscale_own: shader '{}'（{}）重复声明参数缓冲 binding '{}'",
+				ps.shaderFile, state, row.name));
+		appendParamBufferBindingEntry(rt, ps, row, expectedImages + samplerCount, state, out);
+		++paramCount;
+		return;
+	}
+	if (imageCount >= expectedImages)
+		throw std::runtime_error(fmt::format(
+			"upscale_own: shader '{}'（{}）资源 binding 数超出表 srv+uav {}",
+			ps.shaderFile, state, expectedImages));
+	appendResourceBindingEntry(rt, ps, parity, row, imageCount, state, out);
+	++imageCount;
+}
+
+/** 校验计数后返回已解析 binding 槽（image + 可选参数缓冲）。 */
+void checkBindingCounts(const UpscalePassSpec& ps, size_t expectedImages, size_t imageCount,
+	size_t paramCount, bool usesParams, const std::string& state) {
+	if (imageCount != expectedImages)
+		throw std::runtime_error(fmt::format(
+			"upscale_own: shader '{}'（{}）资源 binding 数 {} ≠ 表 srv+uav {}+{}",
+			ps.shaderFile, state, imageCount, ps.srv.size(), ps.uav.size()));
+	if (paramCount != (usesParams ? 1u : 0u))
+		throw std::runtime_error(fmt::format(
+			"upscale_own: shader '{}'（{}）参数缓冲 binding 数 {} ≠ 期望 {}（绑定表/申报漂移）",
+			ps.shaderFile, state, paramCount, usesParams ? 1u : 0u));
+}
+
 }  // namespace
 
 /** 解析一条 pass / 一个相位下的全部 binding 槽（契约见 :core 声明）。 */
@@ -103,24 +154,22 @@ std::vector<UpscaleBindingEntry> buildBindingEntries(const UpscaleOwnRuntime& rt
 	const UpscalePassSpec& ps = specs[passIndex];
 	const std::string state{ps.stateName};
 	const auto rows = computeBindings(ps.shaderFile);
-	const size_t expected = ps.srv.size() + ps.uav.size();
+	const size_t expectedImages = ps.srv.size() + ps.uav.size();
+	const size_t samplerCount = static_cast<size_t>(
+		std::ranges::count_if(rows, isSamplerBindingRow));
+	const bool usesParams = upscalePassReadsTrainableParams(ps.pass);
 	const UpscaleParitySlots parity = upscaleParitySlots(oddFrame);
 	std::vector<UpscaleBindingEntry> out;
 	out.reserve(rows.size());
+	size_t imageCount = 0;
+	size_t paramCount = 0;
 	for (const auto& row : rows) {
 		if (isSamplerBindingRow(row))
 			continue;  // sampler 行归 buildSamplerEntries（不在 srv+uav 表内）
-		const size_t j = out.size();
-		if (j >= expected)
-			throw std::runtime_error(fmt::format(
-				"upscale_own: shader '{}'（{}）资源 binding 数超出表 srv+uav {}",
-				ps.shaderFile, state, expected));
-		appendResourceBindingEntry(rt, ps, parity, row, j, state, out);
+		appendBindingRow(rt, ps, parity, row, expectedImages, samplerCount, imageCount,
+			paramCount, state, out);
 	}
-	if (out.size() != expected)
-		throw std::runtime_error(fmt::format(
-			"upscale_own: shader '{}'（{}）资源 binding 数 {} ≠ 表 srv+uav {}+{}",
-			ps.shaderFile, state, out.size(), ps.srv.size(), ps.uav.size()));
+	checkBindingCounts(ps, expectedImages, imageCount, paramCount, usesParams, state);
 	return out;
 }
 

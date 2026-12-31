@@ -419,14 +419,21 @@ kdx_reflect_compute_push(compute_push_types_generated
     shaders/vfx_simulate.comp.slang
     # 阶段 3 自家上采样（`upscale.fsr_own`）8 个 pass 的 push 契约（每 pass 一个 ≤128B 结构，
     # 字段是 vendor Fsr3UpscalerConstants/Spd/Rcas 的子集；见 shaders/upscale_params.slang）。
+    # 阶段 3B-1：`upscale_rcas.comp.slang` 的唯一参数 `rcasConfig` 已迁参数缓冲
+    # （`UpscaleTrainableParams`），该 pass 无 push constant，故**不在本条名单**（compute-push
+    # 要求每枚 shader 恰好 1 个 push）。
     shaders/upscale_prepare_inputs.comp.slang
     shaders/upscale_luma_pyramid.comp.slang
     shaders/upscale_shading_change_pyramid.comp.slang
     shaders/upscale_shading_change.comp.slang
     shaders/upscale_prepare_reactivity.comp.slang
     shaders/upscale_luma_instability.comp.slang
-    shaders/upscale_accumulate_sharpen.comp.slang
-    shaders/upscale_rcas.comp.slang)
+    shaders/upscale_accumulate_sharpen.comp.slang)
+
+# 阶段 3B-1：可训练参数缓冲契约（`UpscaleTrainableParams`，scalar layout 36B；5 旋钮 +
+# rcasConfig）。字段偏移/C++ struct 由 C API 实查生成，shader 侧与主机打包共用同一 struct；
+# 不手抄 offset。位置在 compute-push 名单之后，不改变既有生成物内容。
+kdx_reflect_slang(shaders/upscale_params.slang shaders/upscale_trainable_params_schema.lua upscale_trainable_params_types_generated)
 
 # features 管线（config JSON → 模板渲染，无 slangc 步骤）
 set(FEATURES_CPPM "${GEN_SRC_DIR}/features_generated.cppm")

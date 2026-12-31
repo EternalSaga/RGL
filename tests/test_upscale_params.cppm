@@ -34,6 +34,7 @@ import runtime_config;  // 阶段 5：FsrTuning（五枚运行期旋钮的默认
 import upscale_types;
 import upscale_params;
 import upscale_tables;
+import upscale_trainable_params;  // 阶段 3B-1：参数缓冲映射/比较（生成契约）
 
 namespace Knodax {
 namespace {
@@ -282,6 +283,78 @@ TEST_CASE("阶段 5 fsr 旋钮：RuntimeConfig 默认 == UpscaleTunables 默认�
 	CHECK(bits(onlyFive.minDisocclusionAccumulation) == bits(-0.75f));
 	CHECK(onlyFive.sharpness == 0.7f);
 	CHECK(onlyFive.enableSharpening == false);
+}
+
+TEST_CASE("阶段 3B-1：参数缓冲映射（UpscaleTunables/fsr.tunables 活值 → GPU 消费值）与热重载") {
+	// ① 默认打包：FromFrame 取 GPU 实际消费值（constants 5 枚 + rcas）与 FromTunables 逐位相同。
+	UpscaleContext ctx = spatialStaticContext();
+	const UpscaleFrame f = upscaleBuildFrame(ctx, spatialStaticDispatch(), kProbeContextFlags);
+	const UpscaleTrainableParams fromFrame = upscaleTrainableParamsFromFrame(f);
+	const UpscaleTrainableParams fromTunables = upscaleTrainableParamsFromTunables(f.tunables);
+	CHECK(upscaleTrainableParamsEqual(fromFrame, fromTunables));
+	CHECK(bits(fromFrame.velocityFactor) == bits(f.constants.velocityFactor));
+	CHECK(bits(fromFrame.reactivenessScale) == bits(f.constants.reactivenessScale));
+	CHECK(bits(fromFrame.shadingChangeScale) == bits(f.constants.shadingChangeScale));
+	CHECK(bits(fromFrame.accumulationAddedPerFrame)
+		== bits(f.constants.accumulationAddedPerFrame));
+	CHECK(bits(fromFrame.minDisocclusionAccumulation)
+		== bits(f.constants.minDisocclusionAccumulation));
+	for (size_t i = 0; i < 4u; ++i)
+		CHECK(fromFrame.rcasConfig[i] == f.rcas.rcasConfig[i]);
+	// 默认值锚：5 旋钮 == UpscaleTunables/FsrTuning 默认，sharpness 0.2 → rcasConfig[0] 黄金位。
+	CHECK(bits(fromFrame.velocityFactor) == 0x3f800000u);
+	CHECK(bits(fromFrame.reactivenessScale) == 0x3f800000u);
+	CHECK(bits(fromFrame.shadingChangeScale) == 0x3f800000u);
+	CHECK(bits(fromFrame.accumulationAddedPerFrame) == 0x3eaaaaabu);
+	CHECK(bits(fromFrame.minDisocclusionAccumulation) == 0xbeaaaaabu);
+	CHECK(fromFrame.rcasConfig[0] == 0x3ea8e5a2u);
+
+	// ② 反锚（错字段）：给每个字段互不相同的哨兵值，FromFrame 必须逐字段原样取自 frame
+	// （字段串位 / 读成常量默认 / 漏读 rcasConfig 必红）。
+	UpscaleFrame sentinel = f;
+	sentinel.constants.velocityFactor = 0.125f;
+	sentinel.constants.reactivenessScale = 2.5f;
+	sentinel.constants.shadingChangeScale = 3.5f;
+	sentinel.constants.accumulationAddedPerFrame = 0.625f;
+	sentinel.constants.minDisocclusionAccumulation = -0.875f;
+	for (size_t i = 0; i < 4u; ++i)
+		sentinel.rcas.rcasConfig[i] = 0x10000000u + static_cast<uint32_t>(i);
+	const UpscaleTrainableParams packed = upscaleTrainableParamsFromFrame(sentinel);
+	CHECK(bits(packed.velocityFactor) == bits(0.125f));
+	CHECK(bits(packed.reactivenessScale) == bits(2.5f));
+	CHECK(bits(packed.shadingChangeScale) == bits(3.5f));
+	CHECK(bits(packed.accumulationAddedPerFrame) == bits(0.625f));
+	CHECK(bits(packed.minDisocclusionAccumulation) == bits(-0.875f));
+	for (size_t i = 0; i < 4u; ++i)
+		CHECK(packed.rcasConfig[i] == 0x10000000u + static_cast<uint32_t>(i));
+	CHECK_FALSE(upscaleTrainableParamsEqual(packed, fromFrame));
+
+	// ③ 热重载活值：FsrTuning 五枚写入 UpscaleTunables（sharpness 保留）→ 新帧 → 缓冲字段
+	// 逐位跟随（与旧值不同 = 写者判脏为真）；RcasConfig 仍由 sharpness 主机 exp2 单源算。
+	const FsrTuning live{.velocityFactor = 0.25f, .reactivenessScale = 2.0f,
+		.shadingChangeScale = 3.0f, .accumulationAddedPerFrame = 0.5f,
+		.minDisocclusionAccumulation = -0.75f};
+	UpscaleTunables t{};
+	t.sharpness = 0.4f;
+	applyFsrTuningToUpscaleTunables(t, live);
+	CHECK(t.sharpness == 0.4f);  // 活值只动五枚，不放宽到 sharpness
+	UpscaleContext hctx = upscaleCreateContext(UpscaleExtent{320u, 180u},
+		UpscaleExtent{640u, 360u}, t);
+	const UpscaleFrame hf = upscaleBuildFrame(hctx, spatialStaticDispatch(), kProbeContextFlags);
+	const UpscaleTrainableParams reloaded = upscaleTrainableParamsFromFrame(hf);
+	CHECK(bits(reloaded.velocityFactor) == bits(0.25f));
+	CHECK(bits(reloaded.reactivenessScale) == bits(2.0f));
+	CHECK(bits(reloaded.shadingChangeScale) == bits(3.0f));
+	CHECK(bits(reloaded.accumulationAddedPerFrame) == bits(0.5f));
+	CHECK(bits(reloaded.minDisocclusionAccumulation) == bits(-0.75f));
+	const UpscaleRcasConstants rcas04 = upscaleRcasConfig(0.4f);
+	for (size_t i = 0; i < 4u; ++i)
+		CHECK(reloaded.rcasConfig[i] == rcas04.rcasConfig[i]);
+	CHECK(reloaded.rcasConfig[0] != fromFrame.rcasConfig[0]);
+	CHECK(upscaleTrainableParamsEqual(reloaded, upscaleTrainableParamsFromTunables(t)));
+	CHECK_FALSE(upscaleTrainableParamsEqual(reloaded, fromFrame));
+	// ④ 值未变（含热重载非法档被解析期拒绝后 live 保留旧值）→ 比较为真 = 写者零操作。
+	CHECK(upscaleTrainableParamsEqual(reloaded, upscaleTrainableParamsFromTunables(t)));
 }
 
 TEST_CASE("SPD/RCAS/LUT 公式边界与属性") {

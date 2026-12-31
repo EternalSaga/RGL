@@ -6,6 +6,7 @@ import kdxvk;
 import pass_vocabulary;    // kUpscaleOwnSpdMipLevels 以外的图侧名不在此；借 kUpscale* 常量名
 import upscale_types;      // UpscaleBinding / UpscaleExtentRule / UpscaleResourceSpec
 import upscale_tables;     // 23 资源表（自家上采样附件规格唯一数据源）
+import upscale_trainable_params;  // 阶段 3B-1：upscaleTrainableParamsBytes()（生成契约 sizeof 单源）
 
 // 自家上采样（`upscale.fsr_own`）图属附件规格工厂分区（`render_graph:upscale_own`）。
 //
@@ -111,6 +112,16 @@ std::expected<RgAttachmentDesc, const char*> makeOwnAttachment(const UpscaleReso
 }
 
 }  // namespace
+
+/**
+ * 阶段 3B-1：登记可训练参数缓冲附件字节数（契约见主接口声明；唯一 owner 供给口径 =
+ * 生成契约 `UpscaleTrainableParams` 的 sizeof，经 `upscaleTrainableParamsBytes`）。
+ */
+void registerUpscaleParamBufferAttachment() {
+	registerBufferAttachment(kUpscaleParamBufferName, [] {
+		return static_cast<vk::DeviceSize>(upscaleTrainableParamsBytes());
+	});
+}
 
 /** 自家上采样 23 枚图属附件规格（契约见主接口声明）。 */
 std::vector<RgUpscaleOwnAttachmentDesc> upscaleOwnAttachmentDescs() {

@@ -232,16 +232,26 @@ TEST_CASE("8 pass 元数据：state↔表↔shader↔binding 表一致且无悬�
 		const auto rows = computeBindings(ps.shaderFile);
 		REQUIRE_MESSAGE(!rows.empty(), "shader 不在 compute_bindings_generated: " << ps.shaderFile);
 		const size_t resourceCount = ps.srv.size() + ps.uav.size();
-		size_t resourceRows = 0;
-		for (const auto& row : rows)
-			if (row.readable || row.writable)
-				++resourceRows;
-		REQUIRE(resourceRows == resourceCount);
+		// 阶段 3B-1：sampler 行（readable/writable 均 false）之后是参数缓冲行（可读不可写），
+		// 且只在 3 个消费 pass 出现（与 upscalePassReadsTrainableParams 集合一致）。
+		const bool usesParams = upscalePassReadsTrainableParams(ps.pass);
+		size_t cursor = resourceCount;
 		REQUIRE(rows.size() >= resourceCount);
-		for (size_t k = resourceCount; k < rows.size(); ++k) {
-			CHECK(rows[k].binding == static_cast<uint32_t>(k));
-			CHECK_FALSE(rows[k].readable);
-			CHECK_FALSE(rows[k].writable);
+		while (cursor < rows.size() && rows[cursor].name != kUpscaleTrainableParamsBindingName) {
+			CHECK(rows[cursor].binding == static_cast<uint32_t>(cursor));
+			CHECK_FALSE(rows[cursor].readable);
+			CHECK_FALSE(rows[cursor].writable);
+			++cursor;
+		}
+		if (usesParams) {
+			REQUIRE(cursor + 1u == rows.size());
+			const auto& paramRow = rows[cursor];
+			CHECK(paramRow.name == kUpscaleTrainableParamsBindingName);
+			CHECK(paramRow.binding == static_cast<uint32_t>(cursor));
+			CHECK(paramRow.readable);
+			CHECK_FALSE(paramRow.writable);
+		} else {
+			CHECK(cursor == rows.size());
 		}
 		for (size_t j = 0; j < resourceCount; ++j) {
 			CHECK(rows[j].binding == static_cast<uint32_t>(j));

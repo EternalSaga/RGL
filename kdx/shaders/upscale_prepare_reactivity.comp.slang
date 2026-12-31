@@ -20,6 +20,7 @@
 //  10 = g_newLocks（RW，r8_unorm）
 //  11 = g_accumulationUav（accumulation 相位 uav，r8_unorm）
 //  12 = g_linearClampSampler（vendor static s_LinearClamp）
+//  13 = g_trainableParams（`StructuredBuffer<UpscaleTrainableParams>`；阶段 3B-1 参数缓冲）
 //
 // ## 线程组
 //   [numthreads(8, 8, 1)]（= 表 prepare_reactivity 8×8×1）
@@ -90,6 +91,7 @@ import upscale_math_reactivity;
 [[vk::binding(10, 0)]] RWTexture2D<float> g_newLocks;
 [[vk::binding(11, 0)]] RWTexture2D<float> g_accumulationUav;
 [[vk::binding(12, 0)]] SamplerState g_linearClampSampler;
+[[vk::binding(13, 0)]] StructuredBuffer<UpscaleTrainableParams> g_trainableParams;
 
 /// vendor `LoadReconstructedPrevDepth`：uint 位模式 → float。
 float loadReconstructedPrevDepth(int2 pxPos)
@@ -112,7 +114,7 @@ float loadDilatedDepth(int2 pxPos)
 /// vendor `LoadReactiveMask`：texelFetch .r × reactivenessScale。
 float loadReactiveMask(int2 pxPos)
 {
-    return g_inputReactiveMask.Load(int3(pxPos, 0)) * push.reactivenessScale;
+    return g_inputReactiveMask.Load(int3(pxPos, 0)) * g_trainableParams[0].reactivenessScale;
 }
 
 /// vendor `LoadCurrentLuma`（texelFetch .r）。
@@ -139,7 +141,8 @@ float sampleAccumulation(float2 uv)
 /// vendor `SampleShadingChange`：`textureLod(...).x × shadingChangeScale`。
 float sampleShadingChange(float2 uv)
 {
-    return g_shadingChange.SampleLevel(g_linearClampSampler, uv, 0.0) * push.shadingChangeScale;
+    return g_shadingChange.SampleLevel(g_linearClampSampler, uv, 0.0)
+        * g_trainableParams[0].shadingChangeScale;
 }
 
 /// vendor `SampleTransparencyAndCompositionMask`：`textureLod(...).x`。
@@ -324,7 +327,8 @@ float updateAccumulation(int2 pxPos, float2 uv, float2 motionVector, float disoc
         accumulation = saturate(sampleAccumulation(reprojectedUvHw));
     }
     const float2 updated = upscaleUpdateAccumulationPure(accumulation, shadingChange,
-        disocclusion, push.accumulationAddedPerFrame, push.minDisocclusionAccumulation);
+        disocclusion, g_trainableParams[0].accumulationAddedPerFrame,
+        g_trainableParams[0].minDisocclusionAccumulation);
     g_accumulationUav[pxPos] = updated.y;
     return updated.x;
 }
