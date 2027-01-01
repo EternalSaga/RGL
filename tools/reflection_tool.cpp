@@ -299,6 +299,13 @@ static bool validateMathOpsSchema(const Knodax::Schema& schema)
 		require(op.entry, "entry");
 		require(op.sourceAnchor, "sourceAnchor");
 		require(op.returnType, "returnType");
+		// CPU 镜像锚必须成对：只填一半 = 声明自相矛盾（有镜像文件却无锚 / 有锚却不知镜像谁）。
+		if (op.mirrorModule.empty() != op.mirrorAnchor.empty()) {
+			logger->error("[FAIL] {}: mirrorModule/mirrorAnchor 必须成对（要么都空、要么都非空）"
+				"——当前 mirrorModule='{}' mirrorAnchor='{}'", where, op.mirrorModule,
+				op.mirrorAnchor);
+			ok = false;
+		}
 		if (op.diff != "autoBwd" && op.diff != "manualAdjoint" && op.diff != "nonDiff"
 			&& op.diff != "autoBwdThinWrapper") {
 			logger->error("[FAIL] {}: diff='{}' 非法（合法值：autoBwd / manualAdjoint / "
@@ -390,6 +397,11 @@ static std::string mathOpsProductText(const std::vector<MathOpResolvedRow>& rows
 		t += "      \"diff\": \"" + jsonString(op.diff) + "\",\n";
 		t += "      \"adjointEntry\": \"" + jsonString(op.adjointEntry) + "\",\n";
 		t += "      \"sourceAnchor\": \"" + jsonString(op.sourceAnchor) + "\",\n";
+		// 镜像锚只在非空时落地（成对约束已在上游校验）：既有 27 条无镜像 op 的 JSON 形态逐字节不变。
+		if (!op.mirrorModule.empty()) {
+			t += "      \"mirrorModule\": \"" + jsonString(op.mirrorModule) + "\",\n";
+			t += "      \"mirrorAnchor\": \"" + jsonString(op.mirrorAnchor) + "\",\n";
+		}
 		t += "      \"returnType\": \"" + jsonString(fn.returnCppType) + "\",\n";
 		t += std::string("      \"differentiable\": ") + (fn.differentiable ? "true" : "false")
 			+ ",\n";

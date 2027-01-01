@@ -17,15 +17,22 @@
 
 1. **schema ↔ JSON 逐字段**：同一组 ops 且顺序一致；逐条比
    `name / passState / sourceModule / entry / diff / adjointEntry / sourceAnchor /
-   returnType`、`params`（逐参数 name/type/顺序 + JSON 侧 `out/inOut` 必须 false）、
-   `boundaryOpIds`（数组逐项一致）；JSON 侧 `differentiable/noDiff` 必须存在且是 bool
-   （值不参与 schema 对账——它们来自 Slang 反射修饰符，不是 schema 声明）。
+   mirrorModule / mirrorAnchor / returnType`、`params`（逐参数 name/type/顺序 + JSON 侧
+   `out/inOut` 必须 false）、`boundaryOpIds`（数组逐项一致）；JSON 侧 `differentiable/noDiff`
+   必须存在且是 bool（值不参与 schema 对账——它们来自 Slang 反射修饰符，不是 schema 声明）。
+   mirror 字段口径 = 可选（无镜像的 op 两边都不写 ⟹ 归一为空串后逐字段相等；既有 27 条 JSON
+   形态不变）；schema 里若只填一半 = schema 自身约束 error。
 2. **源码锚**：每条 op 的 `sourceModule` 文件可读；`sourceAnchor` 非空且在文件**原始文本**里
    恰好出现 1 次（0 次 = 锚漂，>1 次 = 锚不唯一）。按原文计数（不剥注释）——把签名抄进注释
    同样造成「锚不唯一」，那正是要求消歧的形态。
-3. **schema 自身约束**（与 `tools/reflection_tool.cpp::validateMathOpsSchema` 同口径）：
+3. **镜像锚（CPU 镜像，可选）**：成对的 `mirrorModule` / `mirrorAnchor` 都非空时，
+   `mirrorModule` 文件必须可读（读不到 = error 规则失效）；`mirrorAnchor` 在该文件**原始文本**
+   里恰好出现 1 次（0 次 = 锚漂、>1 次 = 锚不唯一，均 warning）。只填一半 = error（与
+   `reflection_tool.cpp::validateMathOpsSchema` 成对约束同口径）。
+4. **schema 自身约束**（与 `tools/reflection_tool.cpp::validateMathOpsSchema` 同口径）：
    必填字段非空、`diff` 在合法词表内（含 `autoBwdThinWrapper`）、
    `diff ∈ {manualAdjoint, autoBwdThinWrapper} ⇔ adjointEntry 非空`、
+   `mirrorModule/mirrorAnchor` 成对（要么都空、要么都非空）、
    参数 name/type 非空、op `name` 不得重复。
 
 **不覆盖面（明写）**：不重新跑 Slang 反射（`just reflect` 才是反射对账面，本规则是纯文本；
@@ -34,10 +41,10 @@ schema↔JSON 两侧可以一起陈旧）；不比 shader 里函数体数学表�
 
 ## severity 口径（照 rules_reflection / rules_rpc 的两档）
 
-- **对账不一致 = warning**：schema↔JSON 字段/顺序/参数/数组不一致、源码锚漂移或不唯一。
+- **对账不一致 = warning**：schema↔JSON 字段/顺序/参数/数组不一致、源码锚/镜像锚漂移或不唯一。
 - **规则自身失效 = error**：schema/JSON 读不到、Lua/JSON 解析失败、`mathOps`/`ops` 非数组
-  或扫出 0 条、`sourceModule` 读不到（该 op 的源码锚面空跑）、schema 自身约束违规
-  （C++ 生成器会拒绝这份 schema，reflection_tool 已判 FAIL）、自检锚点失效。
+  或扫出 0 条、`sourceModule`/`mirrorModule` 读不到（该 op 的锚面空跑）、schema 自身约束违规
+  （mirror 只填一半等；C++ 生成器会拒绝这份 schema，reflection_tool 已判 FAIL）、自检锚点失效。
   失效不出声时，「零警告」会被读成「清单与源码一致」。
 两者都**不阻断构建**——只有 `--strict` 才随其它警告 exit 1。
 
@@ -52,8 +59,8 @@ sourceModule 读不到 —— 必须报出对应问题且 severity 对得上。�
 
 ## 读数
 
-模块级 `SCAN` 记 `{"ops", "源码锚", "字段对账"}`；`main.py` 每次构建打印
-`[style-check] mathOps 清单: <N> 条 / 源码锚 <N> / 字段对账 <N>`。读数函数名
+模块级 `SCAN` 记 `{"ops", "源码锚", "镜像锚", "字段对账"}`；`main.py` 每次构建打印
+`[style-check] mathOps 清单: <N> 条 / 源码锚 <N> / 镜像锚 <N> / 字段对账 <N>`。读数函数名
 `math_ops_readout` 刻意不与既有 readout 重名（同名会被 main.py 后一条 import 静默顶掉，
 实测踩过，见 `coverage_layers.py` 同名坑的注释）。扫描面 0 条时读数显式报「扫描面为空」，
 不印成空白或 0/0。
@@ -119,6 +126,8 @@ _FAIL_PFX = "数学视图 mathOps 对账失效："
 # schema 侧逐字段对账面（JSON 侧同名键必须逐字相等）
 _SCHEMA_FIELDS = ("name", "passState", "sourceModule", "entry", "diff", "adjointEntry",
                   "sourceAnchor", "returnType")
+# 可选成对镜像字段（两端缺省归一为空串；只在非空时由生成物落地）
+_MIRROR_FIELDS = ("mirrorModule", "mirrorAnchor")
 # 必填非空字段（validateMathOpsSchema 的 require 清单；diff 另按合法词表判）
 _SCHEMA_REQUIRED = ("name", "passState", "sourceModule", "entry", "sourceAnchor",
                     "returnType")
@@ -187,6 +196,22 @@ def _schema_constraint_issues(ws: list[Warning], schema_rel: str, schema_ops: li
             ws.append(_fail(schema_rel, line,
                             f"{where}: diff='{diff}' 但 adjointEntry='{adj}' 非空"
                             "（只有 manualAdjoint / autoBwdThinWrapper 可填）"))
+        mirror_vals: dict[str, str] = {}
+        for mf in _MIRROR_FIELDS:
+            mv = op.get(mf)
+            if mv is None:
+                mirror_vals[mf] = ""
+            elif not isinstance(mv, str):
+                ws.append(_fail(schema_rel, line,
+                                f"{where}: '{mf}' 不是字符串（实际 {_type_name(mv)}）"))
+                mirror_vals[mf] = ""
+            else:
+                mirror_vals[mf] = mv
+        if bool(mirror_vals["mirrorModule"]) != bool(mirror_vals["mirrorAnchor"]):
+            ws.append(_fail(schema_rel, line,
+                            f"{where}: mirrorModule/mirrorAnchor 必须成对（要么都空、要么"
+                            f"都非空）——mirrorModule={mirror_vals['mirrorModule']!r} "
+                            f"mirrorAnchor={mirror_vals['mirrorAnchor']!r}"))
         params = op.get("params")
         if params is not None and not isinstance(params, list):
             ws.append(_fail(schema_rel, line,
@@ -328,6 +353,23 @@ def _compare_ops(ws: list[Warning], schema_ops: list, json_ops: list,
             ws.append(Warning(json_rel, jline,
                               _PFX + f"op '{name}' 的 boundaryOpIds 不一致："
                               f"schema {sb!r}，JSON {jb!r}", "warning"))
+        # 可选镜像字段：缺省 = 空串（无镜像 op 两边都不写，既有 JSON 形态不变）
+        for mf in _MIRROR_FIELDS:
+            counts["字段对账"] += 1
+            smv = op.get(mf)
+            smv = smv if isinstance(smv, str) else ""
+            if mf in jop and not isinstance(jop.get(mf), str):
+                ws.append(Warning(json_rel, jline,
+                                  _PFX + f"op '{name}' 的字段 '{mf}' 不是字符串"
+                                  f"（实际 {_type_name(jop.get(mf))}）", "warning"))
+                continue
+            jmv = jop.get(mf, "")
+            if smv != jmv:
+                ws.append(Warning(json_rel, jline,
+                                  _PFX + f"op '{name}' 的字段 '{mf}' 不一致："
+                                  f"schema {schema_rel}:{sline} 是 {smv!r}，JSON 是 {jmv!r}"
+                                  "（生成物是产物：改 schema 后 just reflect，别手改）",
+                                  "warning"))
 
 
 # ─── 面 2：源码锚（sourceModule 可读 + sourceAnchor 恰好出现 1 次）─────────────────
@@ -365,6 +407,41 @@ def _anchor_issues(ws: list[Warning], schema_ops: list,
                               "warning"))
 
 
+# ─── 面 2b：镜像锚（mirrorModule 可读 + mirrorAnchor 恰好出现 1 次）─────────────────
+
+def _mirror_anchor_issues(ws: list[Warning], schema_ops: list,
+                          load_source: Callable[[str], str | None],
+                          counts: dict[str, int]) -> None:
+    for op in schema_ops:
+        if not isinstance(op, dict):
+            continue
+        name = op.get("name") if isinstance(op.get("name"), str) else ""
+        module = op.get("mirrorModule") if isinstance(op.get("mirrorModule"), str) else ""
+        anchor = op.get("mirrorAnchor") if isinstance(op.get("mirrorAnchor"), str) else ""
+        if not module or not anchor:
+            continue  # 空值/只填一半已由 schema 约束报 error，不重复报一次误导性锚漂
+        src = load_source(module)
+        if src is None:
+            ws.append(_fail(module, 0,
+                            f"op '{name}' 的 mirrorModule '{module}' 读不到（不存在/改名/"
+                            "搬走？）——这条 op 的镜像锚面空跑"))
+            continue
+        n = src.count(anchor)
+        if n == 1:
+            counts["镜像锚"] += 1
+        elif n == 0:
+            ws.append(Warning(module, 0,
+                              _PFX + f"op '{name}' 的 mirrorAnchor 在 {module} 里出现 0 次"
+                              f"（锚漂：CPU 函数签名改了/文件搬了？锚必须逐字存在）："
+                              f"{anchor!r}", "warning"))
+        else:
+            line = _line_of(src, anchor)
+            ws.append(Warning(module, line,
+                              _PFX + f"op '{name}' 的 mirrorAnchor 在 {module} 里出现 {n} 次"
+                              f"（锚必须唯一，不唯一 = 对账无判别力）：{anchor!r}",
+                              "warning"))
+
+
 # ─── 核心对账（纯函数：文本进、Warning 出；可被合成输入注入）───────────────────────
 
 def _reconcile(schema_text: str | None, json_text: str | None,
@@ -377,7 +454,7 @@ def _reconcile(schema_text: str | None, json_text: str | None,
     自检锚点传合成 dict（不碰磁盘）。
     """
     ws: list[Warning] = []
-    counts = {"ops": 0, "源码锚": 0, "字段对账": 0}
+    counts = {"ops": 0, "源码锚": 0, "镜像锚": 0, "字段对账": 0}
 
     # ── schema 侧：读不到 / 解析失败 / 段形态不符 / 0 条 一律 error 并早退 ──
     if schema_text is None:
@@ -452,6 +529,7 @@ def _reconcile(schema_text: str | None, json_text: str | None,
         _compare_ops(ws, schema_ops, json_ops, schema_lines, schema_rel, json_rel,
                      json_text or "", counts)
     _anchor_issues(ws, schema_ops, load_source, counts)
+    _mirror_anchor_issues(ws, schema_ops, load_source, counts)
     return ws, counts
 
 
@@ -581,6 +659,35 @@ _ANCHOR_SCHEMA_AUTOBWD_ENTRY = _ANCHOR_SCHEMA.replace(
 _SOURCES_OK = {_ANCHOR_MODULE: _ANCHOR_SOURCE}
 _SOURCE_DOUBLED = _ANCHOR_SOURCE + "\n" + _ANCHOR_SOURCE
 
+# 镜像锚合成夹具（CPU 镜像模块 + 成对 mirror 字段；probeAdd 的 CPU 定义签名片段）
+_ANCHOR_MIRROR_MODULE = "kdx/base/probe_math_mirror.cppm"
+_ANCHOR_MIRROR_ANCHOR = "float probeAdd(float a, float b) {"
+_ANCHOR_MIRROR_SOURCE = (
+    "export " + _ANCHOR_MIRROR_ANCHOR + "\n"
+    "    return a + b;\n"
+    "}\n"
+)
+_SOURCES_MIRROR = {**_SOURCES_OK, _ANCHOR_MIRROR_MODULE: _ANCHOR_MIRROR_SOURCE}
+_SOURCES_MIRROR_DOUBLED = {
+    **_SOURCES_OK,
+    _ANCHOR_MIRROR_MODULE: _ANCHOR_MIRROR_SOURCE + "\n" + _ANCHOR_MIRROR_SOURCE,
+}
+_ANCHOR_SCHEMA_MIRROR = _ANCHOR_SCHEMA.replace(
+    '            sourceAnchor = "float probeAdd(float a, float b)",\n',
+    '            sourceAnchor = "float probeAdd(float a, float b)",\n'
+    f'            mirrorModule = "{_ANCHOR_MIRROR_MODULE}",\n'
+    f'            mirrorAnchor = "{_ANCHOR_MIRROR_ANCHOR}",\n',
+    1)
+_ANCHOR_SCHEMA_MIRROR_HALF = _ANCHOR_SCHEMA.replace(
+    '            sourceAnchor = "float probeAdd(float a, float b)",\n',
+    '            sourceAnchor = "float probeAdd(float a, float b)",\n'
+    f'            mirrorModule = "{_ANCHOR_MIRROR_MODULE}",\n',
+    1)
+_ANCHOR_SCHEMA_MIRROR_DRIFT = _ANCHOR_SCHEMA_MIRROR.replace(
+    _ANCHOR_MIRROR_ANCHOR, "float probeAdd(float a, float b, float c) {", 1)
+_MUT_MIRROR = _ops(lambda o: o[0].update(
+    {"mirrorModule": _ANCHOR_MIRROR_MODULE, "mirrorAnchor": _ANCHOR_MIRROR_ANCHOR}))
+
 # 每条 = (名字, schema 文本, JSON 文本（None = 读不到）, 源码映射, 期望 [(消息子串, severity)])。
 # 期望为空 = 阳性对照（必须 0 条）。🔴 第一条必须是阳性对照：它不过 = 锚点把正常输入也判错，
 # 后面那些「报出来了」的断言就没有意义（同 md_table_checks / rules_text 的 RT 豁免锚）。
@@ -653,6 +760,26 @@ _MATH_OPS_ANCHORS: tuple[tuple[str, str | None, str | None, dict[str, str | None
     ("schema/JSON diff 不一致（thin vs autoBwd）→ 报字段 diff 不一致 warning",
      _ANCHOR_SCHEMA_THIN, _jtext(_ops()), _SOURCES_OK,
      (("字段 'diff' 不一致", "warning"),)),
+    ("阳性变体：成对 mirror 字段 + 镜像锚唯一 → 0 条",
+     _ANCHOR_SCHEMA_MIRROR, _jtext(_MUT_MIRROR), _SOURCES_MIRROR, ()),
+    ("mirrorAnchor 在 mirrorModule 里出现 0 次 → 报镜像锚漂（warning）",
+     _ANCHOR_SCHEMA_MIRROR_DRIFT, _jtext(_ops(lambda o: o[0].update(
+         {"mirrorModule": _ANCHOR_MIRROR_MODULE,
+          "mirrorAnchor": "float probeAdd(float a, float b, float c) {"}))),
+     _SOURCES_MIRROR,
+     (("mirrorAnchor", "warning"), ("出现 0 次", "warning"))),
+    ("mirrorAnchor 在 mirrorModule 里出现 2 次 → 报镜像锚不唯一（warning）",
+     _ANCHOR_SCHEMA_MIRROR, _jtext(_MUT_MIRROR), _SOURCES_MIRROR_DOUBLED,
+     (("出现 2 次", "warning"), ("锚必须唯一", "warning"))),
+    ("mirrorModule 读不到 → 报失效（error，该 op 镜像锚面空跑）",
+     _ANCHOR_SCHEMA_MIRROR, _jtext(_MUT_MIRROR), _SOURCES_OK,
+     (("mirrorModule", "error"), ("读不到", "error"))),
+    ("mirror 只填一半（仅 mirrorModule）→ schema 约束 error",
+     _ANCHOR_SCHEMA_MIRROR_HALF, _jtext(_ops()), _SOURCES_MIRROR,
+     (("mirrorModule/mirrorAnchor 必须成对", "error"),)),
+    ("schema 有 mirror 而 JSON 缺 mirror 字段 → 报字段 mirrorModule 不一致 warning",
+     _ANCHOR_SCHEMA_MIRROR, _jtext(_ops()), _SOURCES_MIRROR,
+     (("字段 'mirrorModule' 不一致", "warning"),)),
 )
 
 
@@ -679,6 +806,15 @@ def _math_ops_anchor_self_check() -> list[Warning]:
                 detail = ("；".join(f"[{w.severity}] {w.msg}" for w in found) or "0 条")
                 out.append(_anchor_fail(name,
                     f"期望报出 {sev} 级且含 {sub!r} 的条目，实得：{detail}"))
+    # 阳性镜像锚必须真的被计数（否则「0 条警告」可能只是镜像锚面根本没跑）
+    _found, counts = _reconcile(_ANCHOR_SCHEMA_MIRROR, _jtext(_MUT_MIRROR),
+                                _SOURCES_MIRROR.get,
+                                schema_rel=_ANCHOR_SCHEMA_REL,
+                                json_rel=_ANCHOR_JSON_REL)
+    if counts.get("镜像锚") != 1 or counts.get("源码锚") != 2:
+        out.append(_anchor_fail("阳性镜像锚读数",
+            f"期望 源码锚=2 / 镜像锚=1，实得 源码锚={counts.get('源码锚')} / "
+            f"镜像锚={counts.get('镜像锚')}"))
     return out
 
 
@@ -714,6 +850,7 @@ def math_ops_readout() -> str:
     if SCAN.get("ops", 0) == 0:
         return "**扫描面为空**（schema 0 条 ops，见上面的 ERROR）"
     return (f"{SCAN.get('ops', 0)} 条 / 源码锚 {SCAN.get('源码锚', 0)}"
+            f" / 镜像锚 {SCAN.get('镜像锚', 0)}"
             f" / 字段对账 {SCAN.get('字段对账', 0)}")
 
 
@@ -2786,6 +2923,11 @@ _ANCHOR_RECIPE_MATH_OPS_ORPHAN = _probe_recipe_ops_json([
     _ANCHOR_RECIPE_OP_BASE,
     {**_THIN_OP, "name": "probeOrphan", "entry": "probeOrphan"},
 ])
+_ANCHOR_RECIPE_MATH_OPS_NONDIFF_UNUSED = _probe_recipe_ops_json([
+    _ANCHOR_RECIPE_OP_BASE,
+    {**_ANCHOR_RECIPE_OP_BASE, "name": "probeNonDiff", "entry": "probeNonDiff",
+     "diff": "nonDiff", "boundaryOpIds": []},
+])
 
 _ANCHOR_RECIPE_MANIFEST = """\
 return {
@@ -3153,6 +3295,8 @@ _PROBE_DUP_ID_DECLS_ARRAY = (
 _RECIPE_ANCHORS: tuple[tuple[str, dict, tuple[tuple[str, str], ...]], ...] = (
     ("阳性对照：合法新式 recipe 目录 + 元数据 + bindings + 规范上下文 → 0 条",
      {}, ()),
+    ("math_ops.json 里未进 recipe 的 nonDiff op（无 adjointEntry）→ 不误报孤儿（阳性变体，0 条）",
+     {"ops": _ANCHOR_RECIPE_MATH_OPS_NONDIFF_UNUSED}, ()),
     ("引用的 mathOp 不存在 → 报 op 不在 math_ops.json（warning）",
      {"catalog": _probe_recipe_catalog(
          ops=_probe_ops(op_name="probeMissing"))},

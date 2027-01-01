@@ -486,6 +486,45 @@
         {"name": "reactiveMask", "type": "float", "out": false, "inOut": false}
       ],
       "boundaryOpIds": []
+    },
+    {
+      "name": "gtaoIntegrateArc",
+      "passState": "gtao_trace",
+      "sourceModule": "kdx/shaders/gtao_trace.comp.slang",
+      "entry": "gtaoIntegrateArc",
+      "diff": "nonDiff",
+      "adjointEntry": "",
+      "sourceAnchor": "float gtaoIntegrateArc(float h1, float h2, float n)",
+      "mirrorModule": "kdx/base/gtao_math.cppm",
+      "mirrorAnchor": "float gtaoIntegrateArc(float h1, float h2, float n) {",
+      "returnType": "float",
+      "differentiable": false,
+      "noDiff": false,
+      "params": [
+        {"name": "h1", "type": "float", "out": false, "inOut": false},
+        {"name": "h2", "type": "float", "out": false, "inOut": false},
+        {"name": "n", "type": "float", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
+    },
+    {
+      "name": "gtaoFalloff",
+      "passState": "gtao_trace",
+      "sourceModule": "kdx/shaders/gtao_trace.comp.slang",
+      "entry": "gtaoFalloff",
+      "diff": "nonDiff",
+      "adjointEntry": "",
+      "sourceAnchor": "float gtaoFalloff(float dist, float radius)",
+      "mirrorModule": "kdx/base/gtao_math.cppm",
+      "mirrorAnchor": "float gtaoFalloff(float dist, float radius) {",
+      "returnType": "float",
+      "differentiable": false,
+      "noDiff": false,
+      "params": [
+        {"name": "dist", "type": "float", "out": false, "inOut": false},
+        {"name": "radius", "type": "float", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
     }
   ]
 }

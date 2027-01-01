@@ -7,22 +7,31 @@
 -- 首期 4 个函数验证「Slang 自由函数反射 → reflection_tool mathops →
 -- kdx/generated/math_ops.json」端到端接线；P2 扩到 rcas 试点 pass（upscale_rcas）的
 -- 7 个纯数学叶子（共 11 条）；P4-A 扩到 pass5/6/7 的 [Differentiable] 纯数学叶子：
--- reactivity 4 / instability 2 / accumulate_sharpen 新增 10 ⇒ 共 27 条。只收被
--- MathRecipe 引用的 op（`kdx/scene/math_recipe_catalog_*`），不预写未来条数。
+-- reactivity 4 / instability 2 / accumulate_sharpen 新增 10 ⇒ 共 27 条；P5-1 扩到 GTAO
+-- trace 的 2 条 nonDiff 纯数学双源叶子（`gtaoIntegrateArc` / `gtaoFalloff`，CPU 镜像 =
+-- `kdx/base/gtao_math.cppm`）⇒ 共 29 条。可微 op 只收被 MathRecipe 引用的 op
+-- （`kdx/scene/math_recipe_catalog_*`），nonDiff 双源 op 只收 CPU↔shader 真两份同式的
+-- 纯数学（不硬凑 CPU-only：`gtaoSliceDirection` 是 CPU-only，shader 内联切片角公式、
+-- 无同名函数，故不登记，残留记在 docs/数学视图_plan.md 阶段 5 / 实测数据 §20）。
 --
 -- ## 双源纪律
 -- 真相源 = 编译指定 shader 的 import 闭包里的 Slang 反射到自由函数签名；本表是
 -- 「提取清单 + 交叉校验期望值」：
 --   · params/returnType 与反射结果逐字比对（重载按签名选唯一），写错只会拒绝生成；
 --   · sourceAnchor 必须逐字存在于 sourceModule 文本（唯一片段，含函数签名）；
---   · passState 用 kdx/base/pass_vocabulary.cppm 的实际 pass state 名。
+--   · passState 用 kdx/base/pass_vocabulary.cppm 的实际 pass state 名；
+--   · mirrorModule / mirrorAnchor（可选、成对：要么都空、要么都非空）标记 CPU 镜像
+--     锚——`mirrorModule` 是 CPU 镜像模块（仓库相对路径），`mirrorAnchor` 必须逐字存在
+--     于 mirrorModule 文本且唯一（与 sourceAnchor 同口径）；无镜像的 op 不写这两个字段
+--     （JSON 产物同样只在非空时落地，既有 27 条形态不变）。
 --
 -- 编译 shader 名单（cmake/KdxReflection.cmake::kdx_reflect_mathops，工具端逐 shader 一台
 -- SlangContext 跨上下文查名）：
 --   · upscale_accumulate_sharpen.comp.slang → upscale_common + upscale_math_accumulate（pass 7）；
 --   · upscale_rcas.comp.slang → upscale_common + upscale_math_rcas（pass 8）；
 --   · upscale_prepare_reactivity.comp.slang → upscale_math_reactivity（pass 5）；
---   · upscale_luma_instability.comp.slang → upscale_math_instability（pass 6）。
+--   · upscale_luma_instability.comp.slang → upscale_math_instability（pass 6）；
+--   · gtao_trace.comp.slang → GTAO trace 纯数学自由函数（pass `gtao_trace`，nonDiff）。
 --
 -- ## diff / adjointEntry / boundaryOpIds 口径（按 upscale_grad_manifest.lua）
 -- 求导方式四档（与 `kdx/base/math_view.cppm` DiffMode 同词表）：
@@ -477,6 +486,41 @@ return {
             returnType = "float",
             params = {
                 { name = "reactiveMask", type = "float" },
+            },
+            boundaryOpIds = {},
+        },
+        {
+            name = "gtaoIntegrateArc",
+            passState = "gtao_trace",
+            sourceModule = "kdx/shaders/gtao_trace.comp.slang",
+            entry = "gtaoIntegrateArc",
+            diff = "nonDiff",
+            adjointEntry = "",
+            sourceAnchor = "float gtaoIntegrateArc(float h1, float h2, float n)",
+            mirrorModule = "kdx/base/gtao_math.cppm",
+            mirrorAnchor = "float gtaoIntegrateArc(float h1, float h2, float n) {",
+            returnType = "float",
+            params = {
+                { name = "h1", type = "float" },
+                { name = "h2", type = "float" },
+                { name = "n",  type = "float" },
+            },
+            boundaryOpIds = {},
+        },
+        {
+            name = "gtaoFalloff",
+            passState = "gtao_trace",
+            sourceModule = "kdx/shaders/gtao_trace.comp.slang",
+            entry = "gtaoFalloff",
+            diff = "nonDiff",
+            adjointEntry = "",
+            sourceAnchor = "float gtaoFalloff(float dist, float radius)",
+            mirrorModule = "kdx/base/gtao_math.cppm",
+            mirrorAnchor = "float gtaoFalloff(float dist, float radius) {",
+            returnType = "float",
+            params = {
+                { name = "dist",   type = "float" },
+                { name = "radius", type = "float" },
             },
             boundaryOpIds = {},
         },

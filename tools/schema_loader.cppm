@@ -79,6 +79,11 @@ export struct SchemaMathOp {
 	std::string diff;           // autoBwd / manualAdjoint / nonDiff / autoBwdThinWrapper
 	std::string adjointEntry;   // diff == manualAdjoint / autoBwdThinWrapper 时必填，其余必须空
 	std::string sourceAnchor;   // 逐字存在于 sourceModule 文本的唯一片段
+	// 非可导纯数学 CPU 镜像锚（成对：要么都空、要么都非空；不改变既有 27 条形态）：
+	//   mirrorModule = CPU 镜像模块（仓库相对路径，如 kdx/base/gtao_math.cppm）
+	//   mirrorAnchor = 逐字存在于 mirrorModule 文本的唯一 CPU 函数定义签名片段
+	std::string mirrorModule;
+	std::string mirrorAnchor;
 	std::string returnType;     // C++/glm 返回类型
 	std::vector<SchemaMathOpParam> params;
 	std::vector<std::string> boundaryOpIds;  // 可缺省 = 空
@@ -520,6 +525,10 @@ export Schema loadSchema(const std::filesystem::path& luaPath) {
 				mo.adjointEntry = *v;
 			if (const auto v = moItem->get("sourceAnchor").as_string())
 				mo.sourceAnchor = *v;
+			if (const auto v = moItem->get("mirrorModule").as_string())
+				mo.mirrorModule = *v;
+			if (const auto v = moItem->get("mirrorAnchor").as_string())
+				mo.mirrorAnchor = *v;
 			if (const auto v = moItem->get("returnType").as_string())
 				mo.returnType = *v;
 			const lua::embed::LuaValue paramsValue = moItem->get("params");

@@ -31,6 +31,9 @@ module;
  *   5. catalog 的 ao 意图槽挪掉 gtao 档 / alternatives 漏 ao.gtao / builtinIntent 不按
  *      aoProducer 映射或不拉起 hi_z → 互斥解析用例红。
  *   6. RuntimeConfig 把非法值静默回落 ray → 非法值报错用例红；getter/键名接错 → 解析值红。
+ *   7. 双源锚：改任一函数签名/闭式表达式（shader 或 gtao_math）→ 双源锚用例红；
+ *      math_ops.json 的 GTAO 条目丢 nonDiff/adjointEntry 空/mirror 字段或误登
+ *      gtaoSliceDirection → 生成物结构断言红（不替代 checker 的文本对账）。
  */
 #include <doctest/doctest.h>
 #include <initializer_list>
@@ -124,6 +127,27 @@ bool containsId(const std::vector<std::string>& ids, std::string_view id) {
 	return std::ranges::any_of(ids, [&](const std::string& s) { return s == id; });
 }
 
+/** 读仓库相对路径文本（机制同 test_math_view_catalog::readFile）。 */
+bool readRepoFile(const std::string& rel, std::string& out) {
+	const std::filesystem::path root
+		= std::filesystem::path(KDX_SHADER_SRC_DIR).parent_path().parent_path();
+	if (auto text = file_io::readText(root / rel)) {
+		out = std::move(*text);
+		return true;
+	}
+	return false;
+}
+
+/** math_ops.json 里某个 op 对象的文本片段（从 `"name": "<name>"` 到下一个 name 前）。 */
+std::string mathOpEntrySlice(const std::string& json, const std::string& name) {
+	const std::string needle = "\"name\": \"" + name + "\"";
+	const size_t at = json.find(needle);
+	if (at == std::string::npos)
+		return {};
+	const size_t next = json.find("\"name\": \"", at + needle.size());
+	return json.substr(at, next == std::string::npos ? std::string::npos : next - at);
+}
+
 }  // namespace
 
 TEST_CASE("gtao: gtaoIntegrateArc 闭式真值阳性锚点（平坦=1 / 全遮蔽=0 / 半遮蔽=0.5）") {
@@ -197,6 +221,49 @@ TEST_CASE("gtao: gtaoFalloff 边界（0→1、>=radius→0、单调递减）与�
 	const auto degenerate = gtaoSliceDirection(0u, 0u, 0.3f);
 	CHECK(degenerate[0] == 1.0f);
 	CHECK(degenerate[1] == 0.0f);
+}
+
+TEST_CASE("gtao: CPU↔shader 双源纯数学锚 + math_ops.json nonDiff 结构（语义侧锚，不替代 checker）") {
+	std::string shaderSrc;
+	std::string cpuSrc;
+	REQUIRE_MESSAGE(readRepoFile("kdx/shaders/gtao_trace.comp.slang", shaderSrc),
+		"读不到 gtao_trace.comp.slang");
+	REQUIRE_MESSAGE(readRepoFile("kdx/base/gtao_math.cppm", cpuSrc),
+		"读不到 gtao_math.cppm");
+	// 双份同式：每条纯数学函数在 shader 与 CPU 镜像各恰好出现一次（signature 锚）。
+	const auto onceIn = [](const std::string& text, const std::string& needle) {
+		size_t count = 0;
+		for (size_t pos = text.find(needle); pos != std::string::npos;
+			pos = text.find(needle, pos + 1))
+			++count;
+		return count;
+	};
+	const std::string kArcSig = "float gtaoIntegrateArc(float h1, float h2, float n)";
+	const std::string kFallSig = "float gtaoFalloff(float dist, float radius)";
+	CHECK(onceIn(shaderSrc, kArcSig) == 1u);
+	CHECK(onceIn(shaderSrc, kFallSig) == 1u);
+	CHECK(onceIn(cpuSrc, kArcSig + " {") == 1u);
+	CHECK(onceIn(cpuSrc, kFallSig + " {") == 1u);
+
+	// 生成物结构：两条 nonDiff 双源 op，带成对 mirror 字段（CPU 镜像 kdx/base/gtao_math.cppm）；
+	// CPU-only 的 gtaoSliceDirection 不登记。
+	std::string json;
+	REQUIRE_MESSAGE(readRepoFile("kdx/generated/math_ops.json", json),
+		"读不到 kdx/generated/math_ops.json");
+	for (const std::string& opName : {std::string{"gtaoIntegrateArc"}, std::string{"gtaoFalloff"}}) {
+		const std::string slice = mathOpEntrySlice(json, opName);
+		INFO("op=" << opName);
+		REQUIRE_FALSE(slice.empty());
+		CHECK(slice.find("\"passState\": \"gtao_trace\"") != std::string::npos);
+		CHECK(slice.find("\"diff\": \"nonDiff\"") != std::string::npos);
+		CHECK(slice.find("\"adjointEntry\": \"\"") != std::string::npos);
+		CHECK(slice.find("\"mirrorModule\": \"kdx/base/gtao_math.cppm\"") != std::string::npos);
+		CHECK(slice.find("\"differentiable\": false") != std::string::npos);
+	}
+	CHECK(mathOpEntrySlice(json, "gtaoSliceDirection").empty());
+	// 双源锚在源码侧必须真有同式函数体（不只是签名）：镜像与 shader 两侧都含同一闭式表达式。
+	CHECK(shaderSrc.find("-cos(2.0 * h1 - n) + cos(n)") != std::string::npos);
+	CHECK(cpuSrc.find("-std::cos(2.0f * h1 - n) + std::cos(n)") != std::string::npos);
 }
 
 TEST_CASE("planGtao 形状：先 planHiZ 再 planGtao → gtao_raw 半分辨率附件 + 顺序 geometry→hi_z→gtao_trace→gtao_upsample→light") {

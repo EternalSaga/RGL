@@ -18,8 +18,10 @@
 > 反射 push 写入 + Lua 收回/删旧手写路径，5 条 recipe 反向 pass 唯一生产路径，GPU 梯度夹具
 > `bitwise=True`；见阶段 4「P4-B2 落地结果」）；**P4-C1 已落地**（op 级 `adjointEntry`
 > 登记 + `historyDetach` 显式边策略 + loss/reduction 声明保留；零 shader/运行期变化，见阶段 4
-> 「P4-C1 落地结果」）；**阶段 4 声明/编译器/运行期/检查器链路收口，下一 = 阶段 5 复用边界
-> （候选消费者逐 pass 迁，按收益推进）**。
+> 「P4-C1 落地结果」）；**阶段 4 声明/编译器/运行期/检查器链路收口**；**阶段 5 P5-1 已落地**
+> （GTAO 2 条 nonDiff 纯数学 dual-source `mirrorModule`/`mirrorAnchor` 镜像锚入 mathOps 声明/
+> 反射/checker，见阶段 5「P5-1 落地结果」）；**下一 = 阶段 5 后续消费者按收益逐 pass 迁 +
+> 收口规范文档**。
 > 主线是 C++ 声明层数据类型单一来源（`ImageViewSpec`/`BufferViewSpec`/`BoundaryOpSpec`/
 > `MathOpSpec`/固定梯度 manifest）→ 生成/对账规范与反向后端，减少手抄表/字符串的维护漂移。
 >
@@ -1137,6 +1139,31 @@ public:
 - 小 tensor/CNN 扩展只通过 op 注册表 + 边界适配器接入，不另造存储/张量层。
 - 收口时按 kdx-doc-placement 把规范落成独立的数学视图规范文档（或并入现有规范），保留
   可微用途/固定梯度/边界口径；计划文档退场/转规范照生命周期规则执行。
+
+### P5-1 落地结果（2027-01-02）
+
+- **范围**：GTAO trace 非可导纯数学接入 math_view 声明/反射/checker + CPU↔shader 双源锚；
+  零 shader 源改动、零运行期/图/Lua 改动、默认画面与图哈希不变。
+- **mirror 双源锚字段**：`math_ops_schema.lua` 可选成对 `mirrorModule`/`mirrorAnchor`
+  （要么都空、要么都非空；只填一半 = 反射工具/checker 双向 FAIL）；`mirrorModule` 仓库
+  相对路径，`mirrorAnchor` 必须逐字唯一存在于 mirror 源（与 `sourceAnchor` 同口径）。
+  JSON 产物只在非空时落地两键（既有 27 条逐字节不变）；非可导 op 复用 `diff="nonDiff"`、
+  `adjointEntry=""`，不新增 DiffMode。
+- **GTAO 登记**（27→29 条）：`gtaoIntegrateArc` / `gtaoFalloff`（passState `gtao_trace`，
+  sourceModule `kdx/shaders/gtao_trace.comp.slang`，mirrorModule `kdx/base/gtao_math.cppm`；
+  反射签名/源锚/镜像锚唯一）；`gtaoSliceDirection` 是 CPU-only（shader 内联 slice 角公式），
+  不登记。
+
+- **checker / 测试**：`rules_math_view.py` 增 mirror 成对约束/归一空串对账/镜像锚读不到
+  =error、0 次或多次=warning、读数加「镜像锚」；`_MATH_OPS_ANCHORS` 22→28、`_RECIPE_ANCHORS`
+  56→57（nonDiff 未进 recipe 不误报孤儿）；`tests/test_gtao.cppm` 增语义侧双源锚用例。
+  读数 `mathOps 清单: 29 条 / 源码锚 29 / 镜像锚 2 / 字段对账 492`；`MathRecipe 对账` 不变。
+- **验证**：`just reflect` 三次幂等（既有 27 条零改动，仅追加 2 条）；`just test` 两轮 2726 例 /
+  455370 断言；`just checks --strict` rc=0；`just gates` 六步全绿；`lua-graph-api-check` /
+  `lua-roles-check` rc=0；`just smoke --aa fsr` PASS；`just upscale-grad-check` 38/38 + chain 6/6；
+  `just fsr-own-oracle-gpu` 15 组 + 反向锚 17/17。详见 `docs/近期实测数据.md §20`。
+- **未决**：`gtaoSliceDirection` CPU-only 残留（shader 将来抽同名函数再登记）；GTAO 暂无
+  MathRecipe；阶段 5 后续消费者（SSGI/PCSS/EVSSM/水/VFX）按收益逐 pass 迁；规范文档收口待定。
 
 ## 跨阶段红线与风险
 

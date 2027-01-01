@@ -174,7 +174,9 @@ endfunction()
 #   · `shaders/upscale_accumulate_sharpen.comp.slang` → upscale_common + upscale_math_accumulate（pass 7）；
 #   · `shaders/upscale_rcas.comp.slang` → upscale_common + upscale_math_rcas（pass 8）；
 #   · `shaders/upscale_prepare_reactivity.comp.slang` → upscale_math_reactivity（pass 5）；
-#   · `shaders/upscale_luma_instability.comp.slang` → upscale_math_instability（pass 6）。
+#   · `shaders/upscale_luma_instability.comp.slang` → upscale_math_instability（pass 6）；
+#   · `shaders/gtao_trace.comp.slang` → GTAO trace 的纯数学自由函数（阶段 5 P5-1，nonDiff
+#     双源镜像锚；函数本体内联在入口单元，无独立 import 数学模块）。
 # 护栏输入 = schema + 全部 shader + glob（import 闭包变化也要更新 SHA1，理由同 compute-access）。
 function(kdx_reflect_mathops schema_rel output_rel)
     set(schema "${CMAKE_CURRENT_SOURCE_DIR}/${schema_rel}")
@@ -185,7 +187,8 @@ function(kdx_reflect_mathops schema_rel output_rel)
             shaders/upscale_accumulate_sharpen.comp.slang
             shaders/upscale_rcas.comp.slang
             shaders/upscale_prepare_reactivity.comp.slang
-            shaders/upscale_luma_instability.comp.slang)
+            shaders/upscale_luma_instability.comp.slang
+            shaders/gtao_trace.comp.slang)
         set(shader "${CMAKE_CURRENT_SOURCE_DIR}/${shader_rel}")
         list(APPEND shader_args --shader "${shader}")
         list(APPEND pair_ins "${shader}")
