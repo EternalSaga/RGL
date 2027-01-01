@@ -602,8 +602,10 @@ EXPORT_NAMESPACE_EXEMPT = {"kdx/gfx/kdxvk.cppm"}
 # 对账面、与 reflection_check SHA1 护栏的分工、不覆盖面 → **rules_reflection.py 模块
 # docstring**（本文档不抄判据，抄一次漂一次）。本节只放参数。
 
-# 管线配对清单的**唯一真相源**：`kdx_reflect_slang(<slang> <schema> <module>)` 六条。
-# 刻意不在本文件抄「哪条管线配哪个 schema」——抄名单反模式（AGENTS 明文），改名即静默漏检。
+# 管线配对清单的**唯一真相源**：`cmake/KdxReflection.cmake` 里的
+# `kdx_reflect_slang(<slang> <schema> <module>)` 调用（条数与构成以该文件为准，这里不抄数字
+# ——曾写死「六条」而管线早长到十几条，抄一次漂一次）。刻意不在本文件抄「哪条管线配哪个
+# schema」——抄名单反模式（AGENTS 明文），改名即静默漏检。
 REFLECTION_PIPELINE_CMAKE = "cmake/KdxReflection.cmake"
 
 # scalar block layout 的字段字节表（**slang 侧类型名**为键）。口径与
@@ -645,6 +647,23 @@ REFLECTION_SHAPE_TO_SLANG_TYPES = {
 # 两条**关系**对账（3×kTaskTris ≤ kMeshletMaxOutputVertices、numthreads ≤ 设备下限）。
 # 同一处漂移报两遍只会训练人忽略警告 ⟹ 本面对它整份让位，不是漏了它。
 REFLECTION_CONSTANTS_SHADER_EXEMPT = ("kdx/shaders/meshlet_cull_schema.lua",)
+
+# ─── 数学视图 mathOps 清单对账（阶段 1 第 5 小步，docs/数学视图_plan.md；规则 =
+# rules_math_view.math_ops_manifest_checks，判据全景 → docs/风格检查规则.md §28）─────
+# 两侧唯一来源：schema = 提取清单 + 交叉校验期望值（`just reflect` 的 mathops 子命令吃它），
+# JSON = 入库生成物（SHA1 护栏只哈希输入、看不见产物被手改 ⟹ 逐字段对账由本规则做）。
+MATH_OPS_SCHEMA = "kdx/shaders/math_ops_schema.lua"
+MATH_OPS_JSON = "kdx/generated/math_ops.json"
+
+# ─── 固定梯度表 manifest（docs/FSR纳入自身_规范.md §3.4；规则 =
+# rules_math_view.upscale_grad_manifest_checks，判据全景 → docs/风格检查规则.md §29）──
+# 单一真相源 = kdx/upscale_grad_manifest.lua（role schema shader；`just reflect` 的 render --lua
+# 吃它渲染生成视图 md，同时把 shader 锚点输入进 SHA1 护栏）。规范文档 §3.4 只保留口径与指针，
+# 不得再手抄表格；生成 md 被手改 / manifest 锚漂 / 文档回抄表都由本规则抓。
+UPSCALE_GRAD_MANIFEST = "kdx/upscale_grad_manifest.lua"
+UPSCALE_GRAD_MANIFEST_MD = "kdx/generated/upscale_grad_manifest.md"
+UPSCALE_GRAD_TEMPLATE = "tools/templates/upscale_grad_manifest_md.inja"
+FSR_SPEC_MD = "docs/FSR纳入自身_规范.md"
 
 # ─── ECS 规范护栏（债-14；规则 = rules_ecs.ecs_*_checks，判据全景 → docs/风格检查规则.md §9）──
 # 五条规范里静态可判的片段与**不可判**的裁决全部写在 rules_ecs.py 模块 docstring

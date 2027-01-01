@@ -1,0 +1,74 @@
+{
+  "note": "mathOps 自由函数签名；真相源 = Slang 反射 + schema，schema 输入 = kdx/shaders/math_ops_schema.lua；产物勿手改（生成物，入库，SHA1 护栏）",
+  "ops": [
+    {
+      "name": "lanczos2Resample",
+      "passState": "upscale_accumulate_sharpen",
+      "sourceModule": "kdx/shaders/upscale_math_accumulate.slang",
+      "entry": "lanczos2Resample",
+      "diff": "autoBwd",
+      "adjointEntry": "",
+      "sourceAnchor": "float4 lanczos2Resample(float4 c0, float4 c1, float4 c2, float4 c3, float t)",
+      "returnType": "glm::vec4",
+      "differentiable": true,
+      "noDiff": false,
+      "params": [
+        {"name": "c0", "type": "glm::vec4", "out": false, "inOut": false},
+        {"name": "c1", "type": "glm::vec4", "out": false, "inOut": false},
+        {"name": "c2", "type": "glm::vec4", "out": false, "inOut": false},
+        {"name": "c3", "type": "glm::vec4", "out": false, "inOut": false},
+        {"name": "t", "type": "float", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
+    },
+    {
+      "name": "upscalePrepareColor",
+      "passState": "upscale_accumulate_sharpen",
+      "sourceModule": "kdx/shaders/upscale_math_accumulate.slang",
+      "entry": "upscalePrepareColor",
+      "diff": "autoBwd",
+      "adjointEntry": "",
+      "sourceAnchor": "float3 upscalePrepareColor(float3 inputColor, float exposureValue)",
+      "returnType": "glm::vec3",
+      "differentiable": true,
+      "noDiff": false,
+      "params": [
+        {"name": "inputColor", "type": "glm::vec3", "out": false, "inOut": false},
+        {"name": "exposureValue", "type": "float", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
+    },
+    {
+      "name": "computeMaxKernelWeight",
+      "passState": "upscale_accumulate_sharpen",
+      "sourceModule": "kdx/shaders/upscale_math_accumulate.slang",
+      "entry": "computeMaxKernelWeight",
+      "diff": "autoBwd",
+      "adjointEntry": "",
+      "sourceAnchor": "float computeMaxKernelWeight(float downscaleFactorX)",
+      "returnType": "float",
+      "differentiable": true,
+      "noDiff": false,
+      "params": [
+        {"name": "downscaleFactorX", "type": "float", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
+    },
+    {
+      "name": "upscaleRgbToLuma",
+      "passState": "upscale_prepare_inputs",
+      "sourceModule": "kdx/shaders/upscale_common.slang",
+      "entry": "upscaleRgbToLuma",
+      "diff": "autoBwd",
+      "adjointEntry": "",
+      "sourceAnchor": "float upscaleRgbToLuma(float3 linearRgb)",
+      "returnType": "float",
+      "differentiable": true,
+      "noDiff": false,
+      "params": [
+        {"name": "linearRgb", "type": "glm::vec3", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
+    }
+  ]
+}

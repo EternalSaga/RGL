@@ -64,12 +64,33 @@ export struct SchemaEnum {
 	std::vector<std::pair<std::string, uint32_t>> cases;
 };
 
+// mathOps（阶段 1 第 4 小步，docs/数学视图_plan.md）：Slang 自由函数签名的提取清单 +
+// 交叉校验期望值（真相源 = Slang 反射；本表只声明期望签名与归属，写错只会拒绝生成）。
+export struct SchemaMathOpParam {
+	std::string name;
+	std::string type;  // C++/glm 类型名，与 slang_reflect::typeToCppType 输出逐字相同
+};
+
+export struct SchemaMathOp {
+	std::string name;
+	std::string passState;      // 归属 pass 的 state 名（pass_vocabulary 的实际名字）
+	std::string sourceModule;   // 函数定义所在的 .slang（仓库相对路径）
+	std::string entry;          // findFunctionByName 的查找名（命名空间函数用 ns::fn）
+	std::string diff;           // autoBwd / manualAdjoint / nonDiff
+	std::string adjointEntry;   // 仅 diff == manualAdjoint 时可非空
+	std::string sourceAnchor;   // 逐字存在于 sourceModule 文本的唯一片段
+	std::string returnType;     // C++/glm 返回类型
+	std::vector<SchemaMathOpParam> params;
+	std::vector<std::string> boundaryOpIds;  // 可缺省 = 空
+};
+
 export struct Schema {
 	std::vector<SchemaPushConst> pushConstants;
 	std::vector<SchemaDescSlot> descriptorSlots;
 	std::vector<SchemaVertexLayout> vertexLayouts;
 	std::vector<SchemaConstant> constants;
 	std::vector<SchemaEnum> enums;
+	std::vector<SchemaMathOp> mathOps;
 };
 
 // 定长数组形态 "T[N]" 的拆解（★1-a2-i：cullPush.planes 在 schema 里写 "vec4[6]"）。
@@ -471,6 +492,68 @@ export Schema loadSchema(const std::filesystem::path& luaPath) {
 				}
 			}
 			schema.enums.push_back(std::move(se));
+		}
+	}
+
+	// mathOps（阶段 1 第 4 小步）：自由函数签名校验清单。缺省 = 空（不影响既有 16 份 schema）；
+	// 形态不合法一律抛（带 schema 路径 + 下标），不静默产出一份看起来正常的清单。
+	const lua::embed::LuaValue mathOpsValue = rootTable.get("mathOps");
+	if (!mathOpsValue.is_nil() && !mathOpsValue.is_table())
+		throw std::runtime_error(fmt::format("{}: mathOps 不是数组（不是表）", path));
+	if (const auto moArray = mathOpsValue.as_table()) {
+		for (std::size_t i = 0; i < moArray->length(); ++i) {
+			const auto moItem = moArray->get(static_cast<std::int64_t>(i)).as_table();
+			if (!moItem)
+				throw std::runtime_error(fmt::format("{}: mathOps[{}] 不是表", path, i));
+			SchemaMathOp mo;
+			if (const auto nm = moItem->get("name").as_string())
+				mo.name = *nm;
+			if (const auto v = moItem->get("passState").as_string())
+				mo.passState = *v;
+			if (const auto v = moItem->get("sourceModule").as_string())
+				mo.sourceModule = *v;
+			if (const auto v = moItem->get("entry").as_string())
+				mo.entry = *v;
+			if (const auto v = moItem->get("diff").as_string())
+				mo.diff = *v;
+			if (const auto v = moItem->get("adjointEntry").as_string())
+				mo.adjointEntry = *v;
+			if (const auto v = moItem->get("sourceAnchor").as_string())
+				mo.sourceAnchor = *v;
+			if (const auto v = moItem->get("returnType").as_string())
+				mo.returnType = *v;
+			const lua::embed::LuaValue paramsValue = moItem->get("params");
+			if (!paramsValue.is_nil() && !paramsValue.is_table())
+				throw std::runtime_error(fmt::format(
+					"{}: mathOps[{}].params 不是数组（不是表）", path, i));
+			if (const auto pa = paramsValue.as_table()) {
+				for (std::size_t pi = 0; pi < pa->length(); ++pi) {
+					const auto pObj = pa->get(static_cast<std::int64_t>(pi)).as_table();
+					if (!pObj)
+						throw std::runtime_error(fmt::format(
+							"{}: mathOps[{}].params[{}] 不是表", path, i, pi));
+					SchemaMathOpParam p;
+					if (const auto pn = pObj->get("name").as_string())
+						p.name = *pn;
+					if (const auto pt = pObj->get("type").as_string())
+						p.type = *pt;
+					mo.params.push_back(std::move(p));
+				}
+			}
+			const lua::embed::LuaValue boValue = moItem->get("boundaryOpIds");
+			if (!boValue.is_nil() && !boValue.is_table())
+				throw std::runtime_error(fmt::format(
+					"{}: mathOps[{}].boundaryOpIds 不是数组（不是表）", path, i));
+			if (const auto bo = boValue.as_table()) {
+				for (std::size_t bi = 0; bi < bo->length(); ++bi) {
+					const auto bStr = bo->get(static_cast<std::int64_t>(bi)).as_string();
+					if (!bStr)
+						throw std::runtime_error(fmt::format(
+							"{}: mathOps[{}].boundaryOpIds[{}] 不是字符串", path, i, bi));
+					mo.boundaryOpIds.push_back(*bStr);
+				}
+			}
+			schema.mathOps.push_back(std::move(mo));
 		}
 	}
 

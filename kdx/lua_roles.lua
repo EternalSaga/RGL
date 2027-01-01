@@ -84,10 +84,10 @@ return {
         },
         {
             form = "schema", domain = "shader",
-            paths = { "kdx/shaders/*_schema.lua" },
+            paths = { "kdx/shaders/*_schema.lua", "kdx/upscale_grad_manifest.lua" },
             excludes = {},
-            loader = "tools/schema_loader.cppm / cmake/KdxReflection.cmake",
-            note = "shader 反射契约 schema",
+            loader = "tools/schema_loader.cppm / cmake/KdxReflection.cmake / tools/checks/rules_math_view.py",
+            note = "shader 反射契约 schema（含 §3.4 固定梯度 manifest）",
         },
         {
             form = "schema", domain = "rpc",

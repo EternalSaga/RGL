@@ -1,8 +1,10 @@
 # 数学视图与反向生成计划（先遣方案 · 开工中）
 
 > **状态**：2027-01-01 更新——`docs/上采样可微训练_plan.md` 阶段 4 已收口（TBPTT 离线验证/
-> 序列训练器/首次自动调参/候选回灌），本计划为**下一优先项**，可从阶段 0 基线冻结直接开工。
-> **只落文档，不改代码**；主线是 C++ 声明层数据类型单一来源（`MathValueSpec`/`BoundaryOpSpec`/
+> 序列训练器/首次自动调参/候选回灌）；**阶段 1（Math View 声明层）已落地**（见阶段 1
+> 「落地结果」，`just reflect` + `just checks --strict` + `just gates` 六步绿）；下一优先 =
+> 阶段 2 敏感度 / 归因报告。
+> 主线是 C++ 声明层数据类型单一来源（`ImageViewSpec`/`BufferViewSpec`/`BoundaryOpSpec`/
 > `MathOpSpec`/固定梯度 manifest）→ 生成/对账规范与反向后端，减少手抄表/字符串的维护漂移。
 >
 > 相关：`docs/上采样可微训练_plan.md`（训练图/反向/固定梯度代理/夹具）、
@@ -46,6 +48,241 @@
 
 ---
 
+## 0.5 核心设计定调（Vulkan 第一性 × 计算图形态，2027-01-01 拍板）
+
+**总原则**：底层守 **Vulkan 第一性**（Image 归 Image，Buffer 归 Buffer，不造伪统一 Strided Tensor 存储层），上层落**计算图形态**（Op 边、不可微通道隔离、边界导数、伴随升精度与敏感度归因统一在声明层表达）。
+
+### 1. Image / Buffer 物理分立（为什么不做大一统）
+
+- **Image**：2D/3D 空间网格，硬件不透明 tiling（无线性 stride）、物理固定 HWC（`1/2/4` 通道）、有 format 编码（`unorm`/`snorm`/`srgb`/`fp16`/`fp32`）、mip、sampler、跨帧 `history` 与 Vulkan layout/barrier 链；且大量存在带宽导向的异质 Channel Packing（如 `gbuffer_position.xyz` = 位置、`.w` = `objectIndex`；`gbuffer_normal` = `rg16_snorm` 八面体 3D 法向；`upscale_dilated_reactive_masks` 四合一）。
+- **Buffer**：只分两类——① 参数/梯度 struct（`upscale_param_buffer`、`training_dparams`、`training_loss_scalar`），单一真相源已是 `just reflect` 反射 struct，不应硬套通道排布；② 偶发 2D 展平中转/定点累加缓冲（`training_gt_buffer`、`training_prev_out_dgrad_accum`），只在 pass 边界经显式 `BoundaryOp` 与 Image 互转。
+- **收益**：省掉 `Image|Buffer` 联合类型的分支和转换开销；与 `RenderGraph` 物理边界 1:1 对齐；Lua FFI 侧甚至能靠 `ImageId` / `BufferId` 分立在签名层直接拦住 Image/Buffer 混用。
+
+### 2. C++ 声明层类型草案（`kdx/base/math_view.cppm`，纯值、零设备、无 Vulkan/Slang 依赖）
+
+> 分层说明：`ExtentSpec` 与 `math_view` 类型层仍住 `kdxbase`，`kdxscene` 的 `render_graph` / `lua_graph_plan_builder` 向下消费它，不反向依赖 `kdxscene`。具体图附件声明目录（catalog）住 `kdx/scene/math_view_catalog.cppm`（消费 kdxscene 的附件名契约，避免在 `kdxbase` 复制名字或反向 import）；`math_view` 类型仍住 `kdxbase`。
+
+```cpp
+export module math_view;
+import kdxstd;
+
+namespace Knodax {
+
+/** 逻辑空间尺寸（16B 平凡可复制；同时作为 lua_cpp FFI Aggregate 值类型）。 */
+export enum class ExtentKind : uint8_t { render = 0, swapchain = 1, fixed = 2 };
+
+export struct ExtentSpec {
+	uint32_t width = 0;       ///< fixed 档有效；render/swapchain 档为 0
+	uint32_t height = 0;
+	float scale = 1.0f;       ///< render/swapchain 档缩放系数（如 0.5f）
+	ExtentKind kind = ExtentKind::render;
+	uint8_t padding[3]{};
+};
+static_assert(sizeof(ExtentSpec) == 16 && std::is_trivially_copyable_v<ExtentSpec>);
+
+/** 物理标量编码（直接决定硬件量化/编解码 BoundaryOp，并单源推导 vk::Format）。 */
+export enum class StorageEncoding : uint8_t {
+	f32, f16, unorm8, snorm16, unorm16, srgb8, u32, d32f, d16unorm,
+	s32,  ///< 有符号 int32（Buffer scalar/linearGrid 档，如 TrainingAccumCell；非图像格式）
+};
+
+/** 逻辑通道语义（区分连续可微向量/流形与强制不可微通道）。 */
+export enum class ChannelSemantic : uint8_t {
+	radianceRgb,   ///< 线性 HDR 辐射度（连续可微）
+	albedo,        ///< [0,1] 反射率（sRGB 存时带编解码导数）
+	position3d,    ///< 空间坐标（连续可微）
+	normalOct2d,   ///< 2 通道八面体编码的 3D 单位法向（流形约束）
+	velocity2d,    ///< 屏幕/UV 运动矢量（参与 warp 采样坐标导数）
+	depth,         ///< 深度标量
+	scalarUnit,    ///< [0,1] 遮罩/权重/粗糙度/金属度/luma（写回带 clamp STE）
+	auxiliary,     ///< 帧信息/LUT/曝光/loss 读数等控制/常量辅助数据（强制 nonDiff）
+	discreteId,    ///< objectIndex / bitmask / reservoir（强制 nonDiff）
+	unused,        ///< 硬件对齐空槽（如 rgba16f 的 .a；强制 nonDiff）
+};
+
+/** 伴随（梯度）视图派生策略（解决 primal=fp16/unorm8 而 grad=fp32/定点缓冲的不对称）。 */
+export enum class AdjointPolicy : uint8_t {
+	nonDiff = 0,          ///< 不派生梯度视图（含不可微或已是梯度/读数终端）
+	same,                 ///< 与 primal 同精度同形态（可用于 Image 或 Buffer）
+	promoteF32,           ///< 升格为同逻辑域 f32 Image（如 upscale_out -> dloss）
+	fixedPointBuffer,     ///< 确定性 scatter 累加缓冲（如 prev_out_dgrad_accum -> finalize）
+};
+
+/** HWC 物理容器内的一段连续通道切片（如 position 的 .xyz 与 .w 分槽声明）。 */
+export struct ChannelSlice {
+	uint8_t laneOffset = 0;  ///< 起始分量 0..3
+	uint8_t laneCount = 0;   ///< 0 = 未用槽；1..4
+	ChannelSemantic semantic = ChannelSemantic::unused;
+	bool differentiable = false;  ///< 默认 false（避免默认构造出非法可微空槽）；仅连续可微语义可为 true，auxiliary / discreteId / unused 恒 false（单测校验）
+};
+
+/** Image 视图声明（只服务 Image；不复制运行期 VkImage / 描述符槽）。 */
+export struct ImageViewSpec {
+	std::string_view name;              ///< 与图附件名同源
+	ExtentSpec extent{};                ///< 符号尺寸
+	uint8_t mipLevels = 1;
+	bool history = false;               ///< 跨帧历史（对接 TBPTT 边）
+	StorageEncoding encoding = StorageEncoding::f16;
+	uint8_t physicalChannels = 4;       ///< 1 / 2 / 4（HWC；与 encoding 单源推导格式）
+	std::array<ChannelSlice, 4> slices{};
+	AdjointPolicy adjoint = AdjointPolicy::promoteF32;
+};
+
+/** Buffer 视图声明（只服务 Buffer；不硬套 ChannelSlice）。 */
+export enum class BufferViewKind : uint8_t {
+	reflectStruct = 0,  ///< `just reflect` 反射结构体（如 UpscaleTrainableParams）
+	scalar = 1,         ///< 单标量（如 training_loss_scalar）
+	linearGrid = 2,     ///< 2D 展平中转/定点累加（仅经 BoundaryOp 与 Image 桥接）
+};
+
+/** 定点累加尺度来源（静态 double 装不下每帧动态尺度 S=2^30·B/n）。 */
+export enum class FixedPointMode : uint8_t {
+	none = 0,              ///< 非定点累加器
+	staticScale = 1,       ///< 固定尺度：fixedPointScale>0 有限，anchor 空
+	perFrameDynamic = 2,   ///< 每帧动态尺度：fixedPointScale==0，anchor 指向 shader 公式/源码锚
+};
+
+export struct BufferViewSpec {
+	std::string_view name;
+	BufferViewKind kind = BufferViewKind::reflectStruct;
+	std::string_view reflectSchema;  ///< reflectStruct 必填；linearGrid 逐单元为 struct 时也填（如 TrainingPixel/TrainingAccumCell）；标量档可填 schema 名
+	StorageEncoding elementEncoding = StorageEncoding::f32;  ///< scalar/linearGrid 档
+	ExtentSpec gridExtent{};         ///< linearGrid 档逻辑尺寸
+	FixedPointMode fixedPoint = FixedPointMode::none;  ///< 定点尺度来源
+	double fixedPointScale = 0.0;    ///< staticScale 档 >0 且有限；其余档恒 0
+	std::string_view fixedPointAnchor;  ///< perFrameDynamic 档必填（shader 公式/源码锚）
+	bool resident = false;
+	AdjointPolicy adjoint = AdjointPolicy::same;
+};
+
+/** 计算图边引用：在 Op 级别统一连 Image / Buffer / Param，不合并底层存储结构。 */
+export enum class MathResourceKind : uint8_t { image, buffer, param };
+export struct MathEdgeRef {
+	MathResourceKind kind = MathResourceKind::image;
+	std::string_view viewName;       ///< 指向 ImageViewSpec / BufferViewSpec / UpscaleParamSpec
+	uint8_t sliceMask = 0x0fu;       ///< image 档消费的子通道掩码（默认全切片）
+};
+
+/** 非可导点 / 硬件边界 / Buffer↔Image 桥接声明（唯一允许放 STE/stop-grad 的位置）。 */
+export enum class BoundaryOpKind : uint8_t {
+	imageSampleBilinear, imageStoreQuant, bufferToImageUnpack,
+	fixedPointScatterAccum, historyDetach, steClamp, roundFloor, bitCast,
+};
+export struct BoundaryOpSpec {
+	std::string_view id;
+	BoundaryOpKind kind = BoundaryOpKind::imageSampleBilinear;
+	std::string_view forwardBehavior;
+	std::string_view backwardProxy;  ///< stopGrad / STE / bilinearTranspose / custom
+	std::string_view sourceFile;
+	std::string_view sourceAnchor;
+};
+
+export enum class DiffMode : uint8_t { autoBwd, manualAdjoint, nonDiff };
+export struct MathOpSpec {
+	std::string_view name;
+	std::string_view passState;      ///< 归属 pass（保持 per-pass 一个 dispatch）
+	std::string_view sourceModule;
+	std::string_view entry;
+	std::span<const MathEdgeRef> inputs;
+	std::span<const MathEdgeRef> outputs;
+	DiffMode diff = DiffMode::autoBwd;
+	std::string_view adjointEntry;   ///< manualAdjoint 档必填
+	std::span<const std::string_view> boundaryOpIds;
+	std::string_view sourceAnchor;
+};
+
+// 校验器（实现住 math_view_impl.cppm）：扩展名/枚举越界脏值、空槽、
+// 切片有序无重叠无空洞完整覆盖（differentiable 与 adjoint 两条轴独立，不强制等价）、
+// 定点尺度规则、manualAdjoint ⇔ adjointEntry。
+export bool isValidExtentSpec(const ExtentSpec& spec);
+export bool isValidChannelSlice(const ChannelSlice& slice, uint8_t physicalChannels);
+export bool isValidImageViewSpec(const ImageViewSpec& spec);
+export bool isValidBufferViewSpec(const BufferViewSpec& spec);
+export bool isValidBoundaryOpSpec(const BoundaryOpSpec& spec);
+export bool isValidMathOpSpec(const MathOpSpec& spec);
+export std::string_view formatNameFor(StorageEncoding encoding, uint8_t physicalChannels);
+
+}  // namespace Knodax
+```
+
+### 3. Lua FFI 强类型收敛草案（`kdx/scene/lua_graph_plan_builder.cppm` + `tools/lua_graph_plan_api.hpp`）
+
+参考 `third_party/lua_cpp` 的所有权 FFI 语义（`ADR-0015` / `FFI-方言手册.md`），并结合对 `apigen.py` / `sig_dump` / `lua_graph_api.py` / `lua_graph_plan_impl.cppm` 的实测核对：
+- **`Scalar<T>`**（`enum class`，内联 ≤16B）：可按值传、可 `==`、**可做 Lua table 键**、跨类型混传即报错、无悬空；
+  - `ImageId` / `BufferId` / `PassId` 定位为 **EnTT `Entity` 式的会话内运行期句柄**（不是编译期闭合词表），由 `GraphPlan` 槽位表签发——既兼容现有数据档/测试里的动态自定义名字，又能在连边/查询期消灭字符串与 `scratchName` 悬空兜底；
+  - `ImageFormat` / `DepthFormat` / `ViewSpecId` 为编译期闭合枚举（颜色/深度分立，Buffer 彻底消灭 `"inherit"`）。
+- **`Aggregate<T>`**（≤16B 平凡可复制）：用于 `ExtentSpec`。**实测约束**：`lua_cpp` 的 `TypeBuilder::Field` 目前只支持 `int64_t/double/float/bool` 与非零大小 extern 类型（`uint32_t` / 定长数组注册期 abort，enum 字段读出全零）⟹ **`ExtentSpec` 在 Lua 侧注册为不透明 16B `Aggregate`（不暴露 `.Field`），只经工厂函数（`rg.extent.render()` / `swapchain()` / `scaled(base, s)` / `fixed(w, h)`）构造并按值传递**，无需改 `lua_cpp` 内核。
+- **`Borrowed<T>`**：仅用于构建期链式 builder（`GraphPlan` / `PassBuilder`）；不用于已落图句柄（`Borrowed` 不能做 table 键且空借用 `if b then` 恒真）。
+- **`Result<T, E>`**：`lua_cpp` 原生支持 `Result<Enum, Enum>`；所有查找返回 `(handle)` 或 `(nil, code)`，彻底删除 `GraphPlan::scratchName`。
+- **明确保留 `std::string_view` 的边界**：新名字声明入口（`new_pass` / `add_image` / `add_buffer`）、`refuse(code, message)` 文案、`param_number/bool/text` 的外部参数名与文本返回值、`entry_state`（运行期动态派生表 + 空串哨兵）。
+
+新增 6 个 C++ FFI 类型：
+
+| C++ 类型 | FFI 形态 | 语义定位与取代的 Lua 字符串 / 样板 |
+|---|---|---|
+| `ImageId` (`enum class : uint32_t`) | `Scalar`（会话句柄） | 取代 `input`/`output`/`size_from`/`color_input` 的图像附件名字符串；支持任意自定义名 |
+| `BufferId` (`enum class : uint32_t`) | `Scalar`（会话句柄） | 取代 buffer 附件名字符串；与 `ImageId` 隔离，传错类型 FFI 当场拒 |
+| `PassId` (`enum class : uint32_t`) | `Scalar`（会话句柄） | 取代 `insert_before`/`has_pass`/`redirect_input` 的 pass 名字符串 |
+| `ImageFormat` / `DepthFormat` (`enum class : uint16_t`) | `Scalar`（闭合枚举） | 取代 `rg.format.*` 字符串表；移出实现分区成可 import 单源，颜色/深度分立，消灭 `"inherit"` |
+| `ExtentSpec` (16B，复用 `kdxbase/math_view`) | 不透明 `Aggregate` | 取代 `{fixed=, scale=, swapchain=}` 临时 table，工厂构造 + 按值传递（不暴露 `.Field`） |
+| `ViewSpecId` (`enum class : uint32_t`) | `Scalar`（闭合枚举） | 指向 `ImageViewSpec` / `BufferViewSpec` 单源表，支持 `materialize` 一行落图并返回句柄 |
+
+目标签名轮廓（`tools/lua_graph_plan_api.hpp` 草案）：
+
+```cpp
+// @ffi ownership borrowed
+class PassBuilder {
+public:
+	Borrowed<PassBuilder> state(std::string_view name);           // 或后续收敛为 PassStateId
+	Borrowed<PassBuilder> entry_state(std::string_view name);     // 保留：运行期动态词表 + 空串哨兵
+	Borrowed<PassBuilder> workgroup(int64_t x, int64_t y, int64_t z);
+	Borrowed<PassBuilder> size_from(ImageId img);                 // 只收 ImageId
+	Borrowed<PassBuilder> body_owned();
+	Borrowed<PassBuilder> sample_read(ImageId img);               // 只收 ImageId
+	Borrowed<PassBuilder> storage_image_write(ImageId img, RgLoadOp load, RgStoreOp store);
+	Borrowed<PassBuilder> storage_image_rw(ImageId img, RgLoadOp load, RgStoreOp store);
+	Borrowed<PassBuilder> storage_read(BufferId buf);             // 只收 BufferId
+	Borrowed<PassBuilder> storage_write(BufferId buf);            // 只收 BufferId
+};
+
+// @ffi ownership borrowed
+class GraphPlan {
+public:
+	// 从 MathView 单源直接落图并返回会话句柄
+	ImageId  materialize_image(ViewSpecId spec);
+	ImageId  materialize_adjoint_image(ViewSpecId primalSpec);
+	BufferId materialize_buffer(ViewSpecId spec);
+
+	// 显式构建（支持动态自定义名，立刻签发强类型句柄，后续连边不再传字符串）
+	Borrowed<PassBuilder> new_pass(std::string_view name, RgPassKind kind);
+	ImageId  add_image(std::string_view name, ImageFormat fmt, ExtentSpec extent, bool storage, bool history);
+	ImageId  add_depth(std::string_view name, DepthFormat fmt, ExtentSpec extent);
+	BufferId add_buffer(std::string_view name, bool resident);
+
+	// 查找返回 Result<Handle, PlanLookupError>（无 scratchName 悬空问题）
+	lua::ffi::Result<PassId, PlanLookupError>   find_pass(std::string_view name);
+	lua::ffi::Result<ImageId, PlanLookupError>  find_image(std::string_view name);
+	lua::ffi::Result<BufferId, PlanLookupError> find_buffer(std::string_view name);
+	lua::ffi::Result<ImageId, PlanLookupError>  color_input(PassId pass);
+
+	// 消费 builder 并返回 PassId
+	PassId insert_before(Borrowed<PassBuilder> pass, PassId anchor);
+	PassId insert_after(Borrowed<PassBuilder> pass, PassId anchor);
+	void   redirect_input(PassId target, ImageId from, ImageId to, RgUsage usage);
+	void   refuse(RgRefusalCode code, std::string_view message);  // 保留自由文本
+};
+```
+
+> **落地节奏与已核实改造点**：
+> - **阶段 1**：先落 `kdx/base/math_view.cppm`（覆盖 `upscale` / `training` + 5 张 `kGBufferAttachments` 验证异质 packing），零行为变化；
+> - **阶段 3 前（连同债-240）**：增量升级 `lua_graph_plan_builder`，已核实需同步改四处——
+>   1. `third_party/lua_cpp/tools/ffi/apigen.py`：`bind` 路径补 types 段（复用 `gen_fields` 的拓扑排序，过滤与 `classes` 重名项），并删掉 `lua_graph_plan_impl.cppm:212-219` 的 8 行手工 `Scalar` 防重名 abort；
+>   2. `kdx/scene/render_graph_formats.cppm`：抽出可 import 的 `ImageFormat` / `DepthFormat` 枚举单源，并在 `lua_graph_plan_impl.cppm::makeEnumPrelude()` 中用 `wrapEnum` 注入替代纯字符串表；
+>   3. `tools/lua_graph_api.py`：颜色/深度格式分表解析，并为枚举化后的表补「枚举表键存在性」静态检查（防止去掉字符串注解后静态 lint 变薄）；
+>   4. 现有 `kdx/data/plans/*.lua` 按新句柄 API 迁移。
+
+---
+
 ## 阶段 0：基线冻结（等阶段 4 训练收口）
 
 - 时点：`docs/上采样可微训练_plan.md` 阶段 4 已收口（2027-01-01）；开工即冻结基线。
@@ -60,15 +297,22 @@
 
 ## 阶段 1：Math View 声明层（零行为变化）
 
-- 在 `kdxbase`（纯值、零设备、无 Slang 依赖）新增声明模块（建议新模块 math_view，文件
-  math_view.cppm，尚未创建；形制照 `kdx/base/upscale_param_registry*.cppm`）：
-  - `MathValueSpec { semantic, scalarType, components, extentExpr, quantPolicy }`；
-  - `BoundaryOpSpec`（load/store/sample/bilinear/quantize/round/isOnScreen/historyDetach/
-    historySample-floor 等）——**所有非可导点、STE、stop-grad 只在这里声明**；
-  - `MathOpSpec { name, sourceModule, entry, inputs, outputs, diff(auto/manual/none),
-    adjointEntry, nonDiff[], sourceAnchor }`；
+- 在 `kdxbase`（纯值、零设备、无 Slang 依赖）新增声明模块（模块 `math_view`，文件
+  `kdx/base/math_view.cppm` 已创建，类型层 + 校验器落地；形制照 `kdx/base/upscale_param_registry*.cppm`，完整类型定调见 §0.5）：
+  - `ExtentSpec`（16B 平凡可复制符号尺寸，`kdxscene` / Lua FFI 共用）；
+  - `ImageViewSpec` + `ChannelSlice`（只服务 Image；物理 HWC 容器 + 逻辑通道语义切片 + `StorageEncoding` 单源推导格式 + `AdjointPolicy`；首期覆盖 `upscale` / `training` + 5 张 `kGBufferAttachments`）；
+  - `BufferViewSpec`（只服务 Buffer；挂 `just reflect` 反射 struct 或 `scalar`/`linearGrid` 定点累加，不硬套 `ChannelSlice`）；
+  - `BoundaryOpSpec`（imageSampleBilinear / imageStoreQuant / bufferToImageUnpack / fixedPointScatterAccum / historyDetach / steClamp / roundFloor / bitCast 等）——**所有非可导点、STE、stop-grad 与 Buffer↔Image 桥接只在这里声明**；
+  - `MathOpSpec`（`name, passState, sourceModule, entry, inputs, outputs, diff(autoBwd/manualAdjoint/nonDiff), adjointEntry, boundaryOpIds[], sourceAnchor`；边引用用 `MathEdgeRef` 显式区分 `image/buffer/param`）；
   - `UpscaleParamSpec` 增加/派生「消费 op」关联（不复制默认值/域，继续引用
     `UpscaleTunables{}` 与现有注册表单源）。
+  - 具体图附件声明目录（catalog）分步落地：`kdx/scene/math_view_catalog.cppm` 已覆
+    G-buffer 5 张 + upscale 23 物理附件（25 个逻辑视图）+ `upscale_param_buffer` +
+    training 19 张 Image（基础 14 + temporal 5）/ 6 个 Buffer（基础 3 + temporal 3），
+    对账 `kGBufferAttachments` / `upscaleOwnAttachmentDescs()` /
+    `trainingImageAttachmentDescs()`。（`spd_mips` 与 `intermediate_fp16x1` 采用同一物理
+    附件的多逻辑视图表达：per-mip 双语义 / 帧内双角色；training 表住实现分区
+    `math_view_catalog_training.cppm`。）
 - **Spike（先做）**：`reflection_tool slang` 能否从 Slang C API 取自由函数签名/参数名？
   - 能：schema 增 mathOps 段，`just reflect` 生成校验产物（生成物入库，进 SHA1 护栏）。
   - 不能：退回「C++ 声明表 + sourceAnchor 对账 + `tools/upscale_grad_check.py` 编译/梯度门」，
@@ -85,6 +329,33 @@
 - 退出：`just reflect` + `just checks --strict` + `just gates` 六步绿；正反锚自检绿；
   固定梯度表由生成物/检查对账。
 - 估计：0.5–1 天。
+- **落地结果（2027-01-01）**：
+  - 类型层：`kdx/base/math_view.cppm` + `math_view_impl.cppm`（`ExtentSpec` 16B 平凡可复制、
+    `ImageViewSpec`/`ChannelSlice`/`BufferViewSpec`/`FixedPointMode`/`BoundaryOpSpec`/
+    `MathOpSpec`、六个校验器与 `formatNameFor`；`StorageEncoding` 补 `s32`；`ChannelSemantic`
+    补 `auxiliary`；`differentiable` 与 `AdjointPolicy` 两轴独立），判据 =
+    `tests/test_math_view.cppm`。
+  - 图附件目录：`kdx/scene/math_view_catalog.cppm` + `_impl` + `_training`（G-buffer 5、
+    upscale 23 物理附件 / 25 逻辑视图、training 19 图 / 6 buffer、`upscale_param_buffer`；
+    名字全部引用 `render_graph` 契约常量，`viewName` 全局唯一），与
+    `kGBufferAttachments` / `upscaleOwnAttachmentDescs()` / `trainingImageAttachmentDescs()`
+    逐字段对账，判据 = `tests/test_math_view_catalog.cppm`。
+  - Slang 自由函数反射：`slang_reflect::queryFunctions` + `schema_loader` 的 `mathOps` 段 +
+    `reflection_tool mathops` + `kdx/shaders/math_ops_schema.lua` → `kdx/generated/math_ops.json`
+    （进 `REFLECTION_PAIRS` SHA1 护栏；首期 4 个真实函数验证端到端，后续阶段按
+    MathOp/recipe 需要扩充）；检查面 = `tools/checks/rules_math_view.py` 的 mathOps 对账
+    （schema ↔ JSON ↔ 源码唯一锚 + 18 条正反锚自检，规则失效出声）。
+  - 固定梯度 manifest：`kdx/upscale_grad_manifest.lua`（58 行 / 96 源码锚，单一真相源）→
+    `reflection_tool render --lua` 生成 `kdx/generated/upscale_grad_manifest.md`；
+    `docs/FSR纳入自身_规范.md §3.4` 手工表已移除，保留口径与反向完备性声明并指向生成视图；
+    检查面 = `rules_math_view.py` 的 `upscale_grad_manifest_checks`（manifest 自洽 / 源码锚 /
+    生成视图逐格对账 / §3.4 不得留手工表 + 19 条正反锚自检，读数
+    `58 行 / 源码锚 96 / 视图 58 行`）。
+  - `UpscaleParamSpec` 的「消费 op」关联不新增冗余字段：消费 pass 由既有
+    `UpscaleParamGroup` + `UpscaleBackwardCompletenessSpec::forwardPasses` 单一来源派生，
+    MathOp/MathEdgeRef 的边关联在阶段 2/3 接入时消费该来源。
+  - 门禁：`just reflect`、`just checks --strict`、`just gates` 六步全绿（`just test`
+    2699 例 / 451727 断言两轮一致；`tools-check` 含 `lua-roles-check`）。
 
 ## 阶段 2：敏感度 / 归因报告（数学视图的第一个消费者，dev-only）
 

@@ -17,7 +17,8 @@ namespace Knodax {
 // Slang C API 反射封装（替代 slangc CLI → JSON 中间层）。
 // 调研结论见 git:docs/archive/slang_api_reflection_research.md。核心能力：查非资源 struct 的
 // 编译器**实际**布局（size/align/字段偏移/字段类型，含跨模块）+ push constant 元素
-// struct + 全局资源 binding。flags 与 kdx/CMakeLists.txt SLANG_FLAGS 逐字一致
+// struct + 全局资源 binding + 自由函数签名（mathOps，阶段 1 第 4 小步：参数名/类型、
+// 返回类型、out/inOut、Differentiable/NoDiff、泛型判据）。flags 与 kdx/CMakeLists.txt SLANG_FLAGS 逐字一致
 //（-fvk-use-scalar-layout 是布局关键，经 processCommandLineArguments 原样传入）。
 
 // 单字段：name + C++ 类型 + 编译器实际偏移/尺寸
@@ -52,6 +53,29 @@ export struct SlangGlobalParam {
 	// 的参数才需要 descriptor heap 映射条目；push constant 由 vkCmdPushDataEXT 自动供给，
 	// 给它建映射条目是无意义的（shader.cppm 的 makeMappedCompute 头注释同口径）。
 	bool descriptorTableSlot = false;
+};
+
+// 自由函数参数（mathOps 反射面）：参数名 + C++ 类型 + out/inOut 修饰符。
+// out/inOut 是 Slang `Out`/`InOut` 修饰符的原样转述（见 functionFromReflection）：
+// mathOps 只收纯值参数，消费者（reflection_tool mathops）对 out/inOut 直接拒绝。
+export struct SlangFunctionParam {
+	std::string name;
+	std::string cppType;
+	bool out = false;
+	bool inOut = false;
+};
+
+// 自由函数签名（mathOps 反射面）。`returnCppType`/参数的 `cppType` 不可映射时给**空串**
+// （复用 typeToCppType 的既有失败口径）——调用方必须失败，不许兜底成别的类型。
+export struct SlangFunction {
+	std::string name;  // = 调用方传入的查找名（命名空间函数 `ns::fn` 的 getName() 只回短名）
+	std::string returnCppType;
+	std::vector<SlangFunctionParam> params;
+	bool noDiff = false;
+	bool differentiable = false;
+	// 泛型候选（参数/返回类型是未特化的类型参数，或不可映射且非已知 struct/enum）。
+	// 生成期须显式拒绝：泛型函数没有唯一签名，签名对账不能靠猜特化。
+	bool generic = false;
 };
 
 // SlangResourceAccess → 产物里的人读字符串（口径 → git:docs/compute_调研.md §7.11 的八种声明
@@ -196,6 +220,32 @@ static std::string accessToString(SlangResourceAccess a)
 		return out;
 	}
 
+	// 按名查自由函数（mathOps 反射面）；未找到 / 未编译 = nullopt。
+	// 重载：遍历 getOverloadCount() 的 getOverload(i)（下标不保证声明序，调用方按签名匹配）；
+	// 非重载：用 base `FunctionReflection*` 本身——实测 `getOverload(0)` 在非重载时返回 null
+	//（git:docs/数学视图_plan.md 阶段 1 spike 日志），拿它会把每个普通函数误判成"没签名"。
+	std::optional<std::vector<SlangFunction>> queryFunctions(const std::string& name) const
+	{
+		if (!reflection)
+			return std::nullopt;
+		slang::FunctionReflection* fn = reflection->findFunctionByName(name.c_str());
+		if (!fn)
+			return std::nullopt;
+		std::vector<SlangFunction> out;
+		if (fn->isOverloaded()) {
+			for (unsigned i = 0; i < fn->getOverloadCount(); i++) {
+				slang::FunctionReflection* ov = fn->getOverload(i);
+				if (ov)
+					out.push_back(functionFromReflection(ov, name));
+			}
+		} else {
+			out.push_back(functionFromReflection(fn, name));
+		}
+		if (out.empty())
+			return std::nullopt;
+		return out;
+	}
+
 	// 全局资源参数（binding/space，用于 descriptorSlots 交叉校验）
 	std::vector<SlangGlobalParam> queryGlobalParams() const
 	{
@@ -229,6 +279,60 @@ static std::string accessToString(SlangResourceAccess a)
 	}
 
 private:
+	// 一个函数声音 → SlangFunction（唯一编码点：out/inOut 与 Differentiable/NoDiff 修饰符
+	// 的读取只住这里，不导出第二套判据；未知修饰符不存在，绝不猜值）。
+	static SlangFunction functionFromReflection(slang::FunctionReflection* fn,
+		const std::string& lookupName)
+	{
+		SlangFunction f;
+		f.name = lookupName;
+		f.noDiff = fn->findModifier(slang::Modifier::ID::NoDiff) != nullptr;
+		f.differentiable = fn->findModifier(slang::Modifier::ID::Differentiable) != nullptr;
+		slang::TypeReflection* ret = fn->getReturnType();
+		f.returnCppType = ret ? typeToCppType(ret) : std::string{};
+		if (isGenericType(ret))
+			f.generic = true;
+		for (unsigned i = 0; i < fn->getParameterCount(); i++) {
+			slang::VariableReflection* p = fn->getParameterByIndex(i);
+			SlangFunctionParam param;
+			if (!p) {
+				// 反射拿不到参数 = 不可对账（空名/空类型让签名匹配必失败，不静默跳过）
+				f.generic = true;
+				f.params.push_back(std::move(param));
+				continue;
+			}
+			param.name = p->getName() ? p->getName() : "";
+			param.out = p->findModifier(slang::Modifier::ID::Out) != nullptr;
+			param.inOut = p->findModifier(slang::Modifier::ID::InOut) != nullptr;
+			slang::TypeReflection* pt = p->getType();
+			param.cppType = pt ? typeToCppType(pt) : std::string{};
+			if (isGenericType(pt))
+				f.generic = true;
+			f.params.push_back(std::move(param));
+		}
+		return f;
+	}
+
+	// 泛型/不可映射判据（唯一编码点）：
+	//  · 未特化泛型参数实测 Kind==None（spike：`T x` → kind=0 name=T；None=0）；
+	//  · Kind::GenericTypeParameter 是 C++ 枚举里同名档（两值都认，防版本漂移）；
+	//  · 可映射类型之外的类型（typeToCppType 空且非 struct/enum 名）按泛型拒收——
+	//    空类型进不了签名对账，归类为"不能收"比让它掉到"签名不匹配"更可归因。
+	static bool isGenericType(slang::TypeReflection* t)
+	{
+		if (!t)
+			return true;
+		const auto kind = t->getKind();
+		if (kind == slang::TypeReflection::Kind::None
+			|| kind == slang::TypeReflection::Kind::GenericTypeParameter)
+			return true;
+		if (typeToCppType(t).empty()
+			&& kind != slang::TypeReflection::Kind::Struct
+			&& kind != slang::TypeReflection::Kind::Enum)
+			return true;
+		return false;
+	}
+
 	static std::optional<SlangStruct> structFromLayout(slang::TypeLayoutReflection* layout)
 	{
 		slang::TypeReflection* t = layout->getType();
@@ -263,6 +367,12 @@ private:
 		switch (t->getKind()) {
 		case slang::TypeReflection::Kind::Scalar: {
 			switch (t->getScalarType()) {
+			// `void` 返回类型（阶段 1 第 5 小步）：Slang 把它报成 Kind::Scalar +
+			// ScalarType::Void（spike 实测：`void f(float)` →
+			// Scalar(scalarType=1, name=void)）。不认它会落 default 返回空串 ⟹
+			// isGenericType 把 void 函数误判成泛型（"不可映射且非 struct/enum"）。void 不可能
+			// 是 struct 字段类型（Slang 编译器禁止），所以字段/vertexLayout 路径不受影响。
+			case slang::TypeReflection::ScalarType::Void: return "void";
 			case slang::TypeReflection::ScalarType::Float32: return "float";
 			case slang::TypeReflection::ScalarType::Int32: return "int32_t";
 			case slang::TypeReflection::ScalarType::UInt32: return "uint32_t";

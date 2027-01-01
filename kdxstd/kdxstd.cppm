@@ -215,6 +215,7 @@ using std::is_arithmetic_v;
 using std::is_assignable_v;
 using std::is_convertible_v;
 using std::is_default_constructible_v;
+using std::is_trivially_copyable_v;  // 2027-01-01 补：math_view::ExtentSpec 16B 平凡可复制 static_assert
 using std::isdigit;
 using std::isinf;
 using std::isnan;

@@ -155,6 +155,30 @@ function(kdx_reflect_compute_push module_name)
     set(REFLECTION_PAIRS "${_pair_list}" PARENT_SCOPE)
 endfunction()
 
+# 调用：kdx_reflect_mathops(<schema 相对 kdx/> <JSON 产物名 相对 generated/>)
+# mathOps 自由函数签名校验产物（阶段 1 第 4 小步，docs/数学视图_plan.md）。产物是 **JSON**
+# （不是 C++ 生成物 ⟹ 不进 KDX_GENERATED_CPPM），消费者 = 后续 Python 检查器 / MathOp 表。
+# 编译 shader 固定 = `shaders/upscale_accumulate_sharpen.comp.slang`：首期 4 个函数的
+# import 闭包（upscale_common + upscale_math_accumulate）由它带入反射。
+# 护栏输入 = schema + shader + glob（import 闭包变化也要更新 SHA1，理由同 compute-access）。
+function(kdx_reflect_mathops schema_rel output_rel)
+    set(schema "${CMAKE_CURRENT_SOURCE_DIR}/${schema_rel}")
+    set(json "${GEN_SRC_DIR}/${output_rel}")
+    set(shader "${CMAKE_CURRENT_SOURCE_DIR}/shaders/upscale_accumulate_sharpen.comp.slang")
+    add_custom_command(TARGET reflect PRE_BUILD
+        COMMAND reflection_tool mathops
+                --shader ${shader}
+                --schema ${schema}
+                --output ${json}
+                --flags "${SLANG_FLAGS_STR} -no-codegen"
+                --include "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+        VERBATIM)
+    # glob 串不能含 `,`（PAIRS 的输入分隔符）或 `|`（产物/输入分隔符）——本仓路径不含。
+    set(_pair_list ${REFLECTION_PAIRS}
+        "${json}|${shader},${schema},glob:${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.slang")
+    set(REFLECTION_PAIRS "${_pair_list}" PARENT_SCOPE)
+endfunction()
+
 # reflect：显式重建全部反射产物（工具由 add_dependencies 先建；管线无条件重跑）。
 add_custom_target(reflect
     COMMENT "重跑反射管线（条数与构成不在这里抄：本文件下方的 kdx_reflect_slang / _compute_access / _compute_push 调用就是清单，加一条不必回来改这句话）")
@@ -478,6 +502,11 @@ kdx_reflect_slang(shaders/upscale_params.slang shaders/upscale_trainable_params_
 # R3/R4 要求 StructuredBuffer/RWStructuredBuffer 的元素类型住可 import 契约单元 + 两侧吃生成物。
 kdx_reflect_slang(shaders/training_contract.slang shaders/training_contract_schema.lua training_contract_types_generated)
 
+# 阶段 1 第 4 小步（docs/数学视图_plan.md）：mathOps 自由函数签名校验产物（JSON，进 SHA1
+# 护栏；不是 C++ 生成物故不进 KDX_GENERATED_CPPM）。schema = math_ops_schema.lua，首期 4 个
+# 函数来自 upscale_accumulate_sharpen.comp.slang 的 import 闭包。
+kdx_reflect_mathops(shaders/math_ops_schema.lua math_ops.json)
+
 # features 管线（config JSON → 模板渲染，无 slangc 步骤）
 set(FEATURES_CPPM "${GEN_SRC_DIR}/features_generated.cppm")
 add_custom_command(TARGET reflect PRE_BUILD
@@ -533,6 +562,23 @@ list(APPEND REFLECTION_PAIRS
     "${RPC_SCHEMA_CPPM}|${RPC_SCHEMA_LUA},${RPC_SCHEMA_TEMPLATE}"
     "${RPC_SCHEMA_JSON}|${RPC_SCHEMA_LUA},${RPC_SCHEMA_TEMPLATE}"
     "${RPC_SCHEMA_MD}|${RPC_SCHEMA_LUA},${RPC_SCHEMA_MD_TEMPLATE}")
+
+# 固定梯度 manifest 管线（docs/FSR纳入自身_规范.md §3.4）：Lua 单一真相源
+# kdx/upscale_grad_manifest.lua（role = schema shader）→ Markdown 生成视图
+# kdx/generated/upscale_grad_manifest.md（模板 upscale_grad_manifest_md.inja）。
+# md 不是 C++ 生成物 ⟹ 不进 KDX_GENERATED_CPPM；shader 是每行 sourceAnchors 的输入 ⟹
+# 进 SHA1 护栏（glob 闭包，改任一 shader 未重跑 reflect 即被守卫拦）。
+# manifest ↔ 视图 ↔ §3.4 文档三处的一致性由 rules_math_view.upscale_grad_manifest_checks 兜。
+set(UPSCALE_GRAD_MANIFEST_LUA "${CMAKE_CURRENT_SOURCE_DIR}/upscale_grad_manifest.lua")
+set(UPSCALE_GRAD_MANIFEST_MD_TEMPLATE
+    "${CMAKE_SOURCE_DIR}/tools/templates/upscale_grad_manifest_md.inja")
+set(UPSCALE_GRAD_MANIFEST_MD "${GEN_SRC_DIR}/upscale_grad_manifest.md")
+add_custom_command(TARGET reflect PRE_BUILD
+    COMMAND reflection_tool render --lua ${UPSCALE_GRAD_MANIFEST_LUA}
+            --output ${UPSCALE_GRAD_MANIFEST_MD} --template ${UPSCALE_GRAD_MANIFEST_MD_TEMPLATE}
+    VERBATIM)
+list(APPEND REFLECTION_PAIRS
+    "${UPSCALE_GRAD_MANIFEST_MD}|${UPSCALE_GRAD_MANIFEST_LUA},${UPSCALE_GRAD_MANIFEST_MD_TEMPLATE},glob:${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.slang")
 
 # 收尾：写输入哈希清单（check 守卫的比对基准；与产物一起提交）
 add_custom_command(TARGET reflect PRE_BUILD

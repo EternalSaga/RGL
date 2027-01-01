@@ -6,6 +6,7 @@
 #include <string_view>
 
 import kdxstd;
+import kdxfmt;
 import kdxlogger;
 import schema_loader;
 import validator;
@@ -267,6 +268,148 @@ static std::string generateBindingsCppm(const BindingsFamily& family, const std:
 		"namespace Knodax {\n" + bindingsTableBody(family, byShader) + "\n}  // namespace Knodax\n";
 }
 
+// ── mathops 子命令（阶段 1 第 4 小步，docs/数学视图_plan.md）：Slang 自由函数签名产物 ──
+//
+// 三段各自独立职责（schema 字段规则 / 反射候选对账 / 确定性 JSON 序列化），拆成静态
+// helper 而不是塞进 main 的 if 分支：每段都能单独读、单独改，main 里只剩流程顺序。
+struct MathOpResolvedRow {
+	const Knodax::SchemaMathOp* op = nullptr;
+	Knodax::SlangFunction fn;
+};
+
+// schema 字段校验（确定性：按 mathOps 顺序逐条点名第 i 条，失败项全列后再返回）。
+// 判据口径 → docs/数学视图_plan.md §阶段 1 MathOpSpec。
+static bool validateMathOpsSchema(const Knodax::Schema& schema)
+{
+	auto* logger = Knodax::KDXLogger::getInstance();
+	bool ok = true;
+	std::set<std::string> names;
+	for (std::size_t i = 0; i < schema.mathOps.size(); ++i) {
+		const Knodax::SchemaMathOp& op = schema.mathOps[i];
+		const std::string where = "mathOps[" + std::to_string(i) + "] '" + op.name + "'";
+		const auto require = [&](const std::string& value, const char* field) {
+			if (!value.empty())
+				return;
+			logger->error("[FAIL] {}: {} 为空", where, field);
+			ok = false;
+		};
+		require(op.name, "name");
+		require(op.passState, "passState");
+		require(op.sourceModule, "sourceModule");
+		require(op.entry, "entry");
+		require(op.sourceAnchor, "sourceAnchor");
+		require(op.returnType, "returnType");
+		if (op.diff != "autoBwd" && op.diff != "manualAdjoint" && op.diff != "nonDiff") {
+			logger->error("[FAIL] {}: diff='{}' 非法（合法值：autoBwd / manualAdjoint / nonDiff）",
+				where, op.diff);
+			ok = false;
+		}
+		// diff == manualAdjoint ⇔ adjointEntry 非空（两个方向都要拦：漏填 adjointEntry =
+		// 阶段 3 找不到反向入口；非 manualAdjoint 填了 = 反向入口成无主孤儿）。
+		if (op.diff == "manualAdjoint" && op.adjointEntry.empty()) {
+			logger->error("[FAIL] {}: diff=manualAdjoint 但 adjointEntry 为空", where);
+			ok = false;
+		}
+		if (op.diff != "manualAdjoint" && !op.adjointEntry.empty()) {
+			logger->error("[FAIL] {}: diff='{}' 但 adjointEntry='{}' 非空（只有 manualAdjoint 可填）",
+				where, op.diff, op.adjointEntry);
+			ok = false;
+		}
+		for (std::size_t pi = 0; pi < op.params.size(); ++pi) {
+			const Knodax::SchemaMathOpParam& p = op.params[pi];
+			const std::string pwhere = where + " params[" + std::to_string(pi) + "]";
+			if (p.name.empty()) {
+				logger->error("[FAIL] {}: name 为空", pwhere);
+				ok = false;
+			}
+			if (p.type.empty()) {
+				logger->error("[FAIL] {}: type 为空", pwhere);
+				ok = false;
+			}
+		}
+		if (!op.name.empty() && !names.insert(op.name).second) {
+			logger->error("[FAIL] {}: name 重复（schema 内必须唯一）", where);
+			ok = false;
+		}
+	}
+	return ok;
+}
+
+// 反射候选的参数清单文本：`(p:type, ...)`（诊断与 [PASS] 共用一份格式）。
+static std::string mathOpParamListText(const Knodax::SlangFunction& fn)
+{
+	std::string s = "(";
+	for (std::size_t i = 0; i < fn.params.size(); ++i) {
+		if (i > 0)
+			s += ", ";
+		s += fn.params[i].name + ": "
+			+ (fn.params[i].cppType.empty() ? std::string("<unmappable>") : fn.params[i].cppType);
+	}
+	s += ")";
+	return s;
+}
+
+// 一条反射候选的诊断签名文本：`name(p:type, ...) -> ret`（匹配失败时打印给归因用）。
+static std::string mathOpSignatureText(const Knodax::SlangFunction& fn)
+{
+	return fn.name + mathOpParamListText(fn) + " -> "
+		+ (fn.returnCppType.empty() ? std::string("<unmappable>") : fn.returnCppType);
+}
+
+// schema 期望签名 ↔ 反射候选匹配（返回类型 + 参数数量 + 逐项 name/type 全等）。
+// 重载靠它选唯一；非重载不符也必须失败（不静默放行）。
+static bool mathOpMatches(const Knodax::SchemaMathOp& op, const Knodax::SlangFunction& fn)
+{
+	if (fn.returnCppType != op.returnType || fn.params.size() != op.params.size())
+		return false;
+	for (std::size_t i = 0; i < op.params.size(); ++i)
+		if (fn.params[i].name != op.params[i].name || fn.params[i].cppType != op.params[i].type)
+			return false;
+	return true;
+}
+
+// 确定性 JSON 文本（手写不走 inja/dump：产物入库 + 进 SHA1 护栏，键序/缩进/换行自己钉死；
+// schema 顺序、参数顺序、boundaryOpIds 顺序原样沿用，无时间戳/无绝对路径）。
+static std::string mathOpsProductText(const std::vector<MathOpResolvedRow>& rows)
+{
+	std::string t = "{\n"
+		"  \"note\": \"mathOps 自由函数签名；真相源 = Slang 反射 + schema，schema 输入 = "
+		"kdx/shaders/math_ops_schema.lua；产物勿手改（生成物，入库，SHA1 护栏）\",\n"
+		"  \"ops\": [\n";
+	for (std::size_t i = 0; i < rows.size(); ++i) {
+		const Knodax::SchemaMathOp& op = *rows[i].op;
+		const Knodax::SlangFunction& fn = rows[i].fn;
+		t += "    {\n";
+		t += "      \"name\": \"" + jsonString(op.name) + "\",\n";
+		t += "      \"passState\": \"" + jsonString(op.passState) + "\",\n";
+		t += "      \"sourceModule\": \"" + jsonString(op.sourceModule) + "\",\n";
+		t += "      \"entry\": \"" + jsonString(op.entry) + "\",\n";
+		t += "      \"diff\": \"" + jsonString(op.diff) + "\",\n";
+		t += "      \"adjointEntry\": \"" + jsonString(op.adjointEntry) + "\",\n";
+		t += "      \"sourceAnchor\": \"" + jsonString(op.sourceAnchor) + "\",\n";
+		t += "      \"returnType\": \"" + jsonString(fn.returnCppType) + "\",\n";
+		t += std::string("      \"differentiable\": ") + (fn.differentiable ? "true" : "false")
+			+ ",\n";
+		t += std::string("      \"noDiff\": ") + (fn.noDiff ? "true" : "false") + ",\n";
+		t += "      \"params\": [";
+		for (std::size_t pi = 0; pi < fn.params.size(); ++pi) {
+			const Knodax::SlangFunctionParam& p = fn.params[pi];
+			t += (pi ? ",\n" : "\n") + std::string("        {\"name\": \"")
+				+ jsonString(p.name) + "\", \"type\": \"" + jsonString(p.cppType)
+				+ "\", \"out\": " + (p.out ? "true" : "false")
+				+ ", \"inOut\": " + (p.inOut ? "true" : "false") + "}";
+		}
+		t += fn.params.empty() ? "],\n" : "\n      ],\n";
+		t += "      \"boundaryOpIds\": [";
+		for (std::size_t bi = 0; bi < op.boundaryOpIds.size(); ++bi)
+			t += (bi ? ", \"" : "\"") + jsonString(op.boundaryOpIds[bi]) + "\"";
+		t += "]\n";
+		t += i + 1 == rows.size() ? "    }\n" : "    },\n";
+	}
+	t += "  ]\n}\n";
+	return t;
+}
+
 #endif
 
 static void printUsage() {
@@ -278,6 +421,7 @@ static void printUsage() {
 	logger->info("  reflection_tool slang      --shader <path> [--shader <path>...] --schema <path> --output <path> --module-name <name> --template <path> [--flags <a b c ...>]");
 	logger->info("  reflection_tool compute-access --shader <path> [--shader <path>...] --output <path> [--output-cppm <path> --module-name <name>] [--flags <a b c ...>] [--include <path>]");
 	logger->info("  reflection_tool compute-push --shader <path> [--shader <path>...] --output <path> --module-name <name> --template <path> [--flags <a b c ...>] [--include <path>]");
+	logger->info("  reflection_tool mathops    --shader <path> --schema <path> --output <path> [--flags <a b c ...>] [--include <path>]");
 }
 
 int main(int argc, char* argv[]) {
@@ -747,6 +891,131 @@ int main(int argc, char* argv[]) {
 				"时未找到 slang.h + libslang-compiler.so/libslang.so，见 tools/CMakeLists.txt 的 "
 				"WARNING）。装系统 slang dev 包或 -DKDX_SLANG_SYSTEM=OFF 后重新 just config 再 "
 				"just reflect（债-25）");
+			return 1;
+#endif
+		}
+
+		// mathops 子命令（阶段 1 第 4 小步，docs/数学视图_plan.md）：Slang 自由函数签名
+		// 校验产物（JSON；入库 + 进 SHA1 护栏）。schema.mathOps 段 = 提取清单 + 交叉
+		// 校验期望值，真相源 = 指定 shader 的 import 闭包在 Slang 反射里的自由函数签名。
+		// 🔴 不静默产空：schema.mathOps 为空 = exit 1（空产物会让下游拿一份"看起来正常"
+		// 的清单去对账——假绿的入口往往是"看起来成功"的工具）。
+		if (command == "mathops") {
+#ifdef KDX_TOOLS_WITH_SLANG
+			if (shaderPaths.size() != 1) {
+				logger->error("[FAIL] mathops 需要恰好 1 个 --shader（实际 {} 个）——"
+					"产物只反射单个 shader 的 import 闭包", shaderPaths.size());
+				return 1;
+			}
+			if (schemaPath.empty()) {
+				logger->error("--schema is required for 'mathops'");
+				return 1;
+			}
+			if (outputPath.empty()) {
+				logger->error("--output is required for 'mathops'");
+				return 1;
+			}
+			Knodax::Schema schema = Knodax::loadSchema(schemaPath);
+			if (schema.mathOps.empty()) {
+				logger->error("[FAIL] schema.mathOps 为空，拒绝生成空产物（schema: {}）",
+					schemaPath);
+				return 1;
+			}
+			if (!validateMathOpsSchema(schema)) {
+				logger->error("[FAIL] mathOps schema 校验失败（{} 条 mathOp）",
+					schema.mathOps.size());
+				return 1;
+			}
+			// flags：--flags 单串 split（缺省 = kDefaultSlangFlags，含 -no-codegen）；-I 追加
+			std::vector<std::string> flags;
+			if (slangFlagsStr.empty()) {
+				flags = kDefaultSlangFlags;
+			} else {
+				std::string remaining = slangFlagsStr;
+				size_t pos;
+				while ((pos = remaining.find(' ')) != std::string::npos) {
+					flags.push_back(remaining.substr(0, pos));
+					remaining.erase(0, pos + 1);
+				}
+				if (!remaining.empty())
+					flags.push_back(remaining);
+			}
+			for (const auto& inc : includePaths) {
+				flags.push_back("-I");
+				flags.push_back(inc);
+			}
+			Knodax::SlangContext ctx;
+			std::string diag;
+			if (!ctx.compile(shaderPaths, flags, diag)) {
+				logger->error("[FAIL] mathops 编译 {} 失败：{}", shaderPaths[0], diag);
+				return 1;
+			}
+			// 全部 op 校验通过才落笔（半途失败留下半份产物 = 下一轮拿它当真相）。
+			std::vector<MathOpResolvedRow> rows;
+			for (const auto& op : schema.mathOps) {
+				auto funcs = ctx.queryFunctions(op.entry);
+				if (!funcs) {
+					logger->error("[FAIL] mathOp '{}' function '{}' not found in compiled "
+						"reflection", op.name, op.entry);
+					return 1;
+				}
+				// 候选级拒绝：泛型函数 / out·inout 参数（mathOps 只收纯值非泛型函数）。
+				for (const auto& cand : *funcs) {
+					if (cand.generic) {
+						logger->error("[FAIL] mathOp '{}' entry '{}': 泛型函数不支持（候选：{}）",
+							op.name, op.entry, mathOpSignatureText(cand));
+						return 1;
+					}
+					for (const auto& p : cand.params) {
+						if (!p.out && !p.inOut)
+							continue;
+						logger->error("[FAIL] mathOp '{}' entry '{}': 含 out/inout 参数"
+							"（mathOps 只收纯值参数）（候选：{}）",
+							op.name, op.entry, mathOpSignatureText(cand));
+						return 1;
+					}
+				}
+				const Knodax::SlangFunction* matched = nullptr;
+				size_t matchCount = 0;
+				for (const auto& cand : *funcs)
+					if (mathOpMatches(op, cand)) {
+						matched = &cand;
+						matchCount++;
+					}
+				if (matchCount == 0) {
+					std::string seen;
+					for (const auto& cand : *funcs) {
+						if (!seen.empty())
+							seen += "; ";
+						seen += mathOpSignatureText(cand);
+					}
+					logger->error("[FAIL] mathOp '{}' entry '{}' 签名不匹配：schema 期望 "
+						"({} params) -> {}；反射到：{}", op.name, op.entry, op.params.size(),
+						op.returnType, seen);
+					return 1;
+				}
+				if (matchCount > 1) {
+					logger->error("[FAIL] mathOp '{}' entry '{}' 歧义：{} 个候选与 schema 签名"
+						"完全一致", op.name, op.entry, matchCount);
+					return 1;
+				}
+				logger->info("[PASS] mathOp '{}' entry '{}' {} -> {}", op.name, op.entry,
+					mathOpParamListText(*matched), matched->returnCppType);
+				rows.push_back(MathOpResolvedRow{ &op, *matched });
+			}
+			std::ofstream out(outputPath);
+			if (!out.is_open()) {
+				logger->error("Cannot open output file: {}", outputPath);
+				return 1;
+			}
+			out << mathOpsProductText(rows);
+			logger->info("[OK] Generated {} ({} 条 mathOp 签名)", outputPath, rows.size());
+			return 0;
+#else
+			logger->error("'mathops' 子命令不可用：本构建未链接 Slang C API（configure 时未找到 "
+				"slang.h + libslang-compiler.so/libslang.so，见 tools/CMakeLists.txt 的 WARNING）。"
+				"装系统 slang dev 包或 -DKDX_SLANG_SYSTEM=OFF 后重新 just config 再 just reflect"
+				"（债-25）");
 			return 1;
 #endif
 		}

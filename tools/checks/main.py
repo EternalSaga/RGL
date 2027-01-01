@@ -85,6 +85,8 @@ from rules_layers import (IMPORT_CLOSURE_LAST_COUNTS, audio_closure_checks,
                           render_closure_checks, render_closure_readout,
                           subsystem_boundary_checks, subsystem_boundary_readout,
                           write_import_closure_baseline)
+from rules_math_view import (math_ops_manifest_checks, math_ops_readout,
+                             upscale_grad_manifest_checks, upscale_grad_readout)
 from rules_reflection import reflection_contract_checks, scan_readout
 from rules_rpc import rpc_schema_checks, rpc_schema_readout
 from rules_lua import (lua_closure_checks, lua_closure_readout, lua_readout,
@@ -709,6 +711,12 @@ def main() -> None:
         # 子系统边界（主路径只经 main:subsystems 通用挂点，不直连 CellMap 实现/类型）
         text_warnings.extend(subsystem_boundary_checks())
         text_warnings.extend(reflection_contract_checks())
+        # 数学视图 mathOps 清单对账（阶段 1 第 5 小步，docs/数学视图_plan.md；§28）：
+        # schema ↔ JSON 逐字段 + 源码锚唯一性，规则自检锚点在函数开头跑
+        text_warnings.extend(math_ops_manifest_checks())
+        # 固定梯度 manifest 对账（docs/FSR纳入自身_规范.md §3.4；§29）：
+        # manifest ↔ 生成 md ↔ 规范 §3.4 指针/无手工表 + shader 源码锚
+        text_warnings.extend(upscale_grad_manifest_checks())
         # ECS 规范护栏（债-14）：规范 2 调度器禁令 + 规范 5 组件纯度/定义位 + 规范 3 全局可变状态
         text_warnings.extend(ecs_scheduler_ban_checks())
         text_warnings.extend(ecs_component_purity_checks())
@@ -873,6 +881,15 @@ def main() -> None:
         readout = scan_readout()
         print("[style-check] 反射三方对账: "
               + (readout if readout else "**本次未执行**（规则没跑到）"))
+        # 数学视图 mathOps 清单的读数（§28）：台账条数 / 源码锚命中 / 字段对账条数一起印
+        # ——「清单一致」与「根本没扫到 ops」必须一眼可分（同上一行的读数纪律）。
+        math_readout = math_ops_readout()
+        print("[style-check] mathOps 清单: "
+              + (math_readout if math_readout else "**本次未执行**（规则没跑到）"))
+        # 固定梯度 manifest 的读数（§29）：行数 / 源码锚命中 / 视图行数一起印
+        grad_readout = upscale_grad_readout()
+        print("[style-check] 固定梯度 manifest: "
+              + (grad_readout if grad_readout else "**本次未执行**（规则没跑到）"))
         bp_readout = doc_pointer_readout()
         print("[style-check] 反引号指针对账: "
               + (bp_readout if bp_readout else "**本次未执行**（规则没跑到）"))
