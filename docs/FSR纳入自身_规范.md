@@ -129,9 +129,16 @@
 - **自动微分不是硬依赖**：允许手写 adjoint Slang（graph/资源/非可导点手写；简单连续局部数学可
   继续 `bwd_diff`）；前向保持单一来源，手写反向靠全链有限差分/解析梯度体检兜底。
 - 后续（归 `docs/上采样可微训练_plan.md`）：反向 pass 入图+梯度附件、参数/梯度缓冲与确定性归约、
-  优化器、TBPTT 窗口与 checkpointing、GT 基础设施与首次自动调参闭环。**TBPTT 离线合同**
-  （K 槽历史状态快照/输出槽/重放恢复语义、窗口边界 detach、离线执行器）现行写在
-  `docs/上采样可微训练_plan.md` 阶段 4 切片 3b；读数见 `docs/近期实测数据.md §11`。
+  优化器、TBPTT 窗口与 checkpointing、GT 基础设施与首次自动调参闭环。**阶段 4 已收口**
+  （2027-01-01；离线 TBPTT 候选 1 + 首次自动调参；未做项 → `docs/上采样可微训练_plan.md §8`）。
+  **dev-only 离线训练状态缓存合同**（现行，生产图按需状态缓存尚未接）：每帧保存 9 枚 history
+  状态 `internal_upscaled_1/2`、`luma_history_1/2`、`accumulation_1/2`、`luma_1/2`、`new_locks`
+  + 1 枚 `upscale_out` 输出槽（承担 `training_prev_out` 历史语义），窗口 K 槽（K=2/4，burn-in
+  可 no-grad）；反向处理帧 i 前恢复 slot i 的 history 状态并重放该帧 8 pass 取激活（重放结果
+  与原输出逐字节相等），窗口边界 detach（窗口首帧不向窗口前反传）；跨帧唯一已接梯度边 =
+  temporal loss 的 prev_out warp（`training_prev_out_dgrad` 转置种子）；离线执行器
+  `fsr_own_oracle --tbptt/--train` 为 dev-only 夹具，不参与交付路径。读数见
+  `docs/近期实测数据.md §11–13`。
   所有可训练参数须住数据/CB/参数缓冲而非编译期字面量；参数存储分层：Lua `fsr.tunables` 表只装
   几十～几百个标量启发式参数/超参，CNN 权重/大张量走二进制权重文件 + GPU 参数/梯度缓冲，绝不
   进 `runtime.lua`。**阶段 2 已落**：单一参数注册表 `kdx/base/upscale_param_registry.cppm`
@@ -411,6 +418,9 @@ pass7 对采样后低分辨率输入（mask/luma）作 STE（rgba8/r16 存储量
   序列/指标）；② 参数注册表 + 全链梯度体检 + 固定梯度策略；③ 反向 pass 入图/参数梯度缓冲/跨帧
   TBPTT；④ 首次自动调参闭环；⑤ 参数存储分层（Lua 标量表 + CNN 权重二进制）；⑥ 系统 slang
   优先与 bug 探针/薄包装移除；⑦ 阶段 4 TAA 拆分（无限期延期，重开条件同 §6）。
+  阶段 0–4 已完成；**未做事项现行清单（含历史 adjoint 候选 2/3、生产图状态缓存 + host 窗口
+  循环、训练/推断分离、目标游戏真实序列、fp16 部署/QAT、CNN/权重、数学视图下一优先）→
+  `docs/上采样可微训练_plan.md §8`**。
 - **仍在本规范口径内、未闭环的小项（不阻塞，按需另起）**：fp16 部署排列接生产构建/运行时
   选择（当前 dev-only `just fsr-own-fp16-check`，预算见 §3.2）；更激进 SPD half 排列；
   `tools/smoke.py --set` 多行嵌套表支持；工厂/QA `runtime.lua` 是否写入 `tunables` 默认键（缺表

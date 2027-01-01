@@ -1,38 +1,19 @@
 # 上采样可微训练计划（GT 基础设施 + 反向入图 + TBPTT）
 
-> **状态：2026-12-31 立项；阶段 0 已完成；阶段 1 已完成（1A 静态参考 GT；1B 动态配对序列；
-> 1C `imgqa seq-metrics` 指标/覆盖；1D 阶段 1 收口：几何覆盖优先预设实测、完整样例数据集、
-> GT 口径/序列格式/指标收敛为 `docs/GT口径与序列格式_规范.md`）。**阶段 2 已完成**（参数注册表/
-> 全链梯度体检/固定梯度表；见下方「阶段 2 落地」）。**阶段 3 契约已确认**（Lua 图计划 +
-> C++ 可微原语）；**3A 已完成**（`aa.fsr` 前向 plan 生产 owner 迁 Lua，形状对拍/oracle/smoke
-> 锚不变；见阶段 3A 落地）。**3B-1 已完成**（`UpscaleTrainableParams` GPU 参数缓冲单源 + 3 个
-> pass 前向改读缓冲 + 图参数缓冲资源/外部 hostWrite→computeRead barrier）。**3B-2a 已完成**
-> （可插拔 `training` 子系统（dev-only 声明，默认零挂载）+ `upscale.train` 双闸图特性 +
-> Lua loss 段 plan + 占位线性 HDR RGB L2 loss/dL/dout + GT 上传/固定槽位部分和/固定顺序
-> 二段归约 + 真 GPU 夹具数值/确定性对拍；反向 adjoint/dParams/优化器/K=1 闭环下一刀）。
-> **3B-2b-1 已完成**（dParams 梯度契约/缓冲/3×1 镜像读出 + `training_rcas_adjoint`/
-> `training_dparams_reduce` 两图内 compute + rcas adjoint（近似倒数用可微辅助
-> `upscaleApproxReciprocalDeriv`：前向逐位不变、反向 = 对实际前向近似倒数函数的确定性
-> 中心差分导数；asfloat 位精确、输出存储 STE）+ `sharpness -> rcasConfig[0]` 主机
-> `2*ln2*s` 链式法则 + 真 GPU raw loss 4 阶中心差分夹具：解析 `0.000105276` vs raw FD
-> `0.000104234`（rel 1.0%，见下方落地块）。**3B-2b-2b 已完成**（pass 7 `training_accum_adjoint`
-> 图内 replay adjoint：只求 `velocityFactor` 局部梯度、K=1 history detach、16×16 块固定槽位
-> 部分和写 `training_accum_partial`（不写全分辨率邻接，低分辨率转置留下一刀）+ 扩
-> `training_dparams_reduce` 固定顺序累加两块 partial；真 GPU raw loss 4 阶中心差分：解析
-> `0.000381376` vs raw FD `0.000391503`（rel 2.59%，见下方落地块）。**3B-2b-2c 已完成**
-> （pass 7 低分辨率输入邻接：采样后 `mask.rgba`/`luma` 局部导数 + LR 确定性 gather 转置
-> `training_accum_lr_adjoint`；pass 5 `training_reactivity_adjoint` 4 旋钮参数梯度重放；
-> `training_dparams_reduce` 扩三段固定顺序归约；真 GPU raw FD 对拍 shadingChangeScale
-> 三独立 base（rel 0.55%/0.93%/0.18%，均 <1.5%）+ 同 base 两档 h 诊断、minDisocclusion
-> h=0.1/h=0.2 两档（rel 10.8%/9.6%，量化门/rgba8 残差如实记录），结构性零梯度如实记录；
-> pass 6 adjoint 留下一刀 2d）。**3B-2b-2d 已完成**（pass 6 `upscale_luma_instability` 图内
-> adjoint：消费 `training_accum_dluma` 种子，确定性 gather 转置产 `training_instability_dmask`
-> 并入 pass5 seed；共享 `training_math_transpose.slang`；门开/factor=1 夹具：added=1.0 帧 5
-> 正锚 dmask 141636/230400 像素、门闭/因子门负锚全 0；raw FD 两 base rel 4.34%/6.46%；
-> offline grad probe case 37 = 38/38；见下方 3B-2b-2d 落地块）。**3B-2b-3 已完成**（反向完备性
-> 校验：首期 6 参数声明表（前向消费/反向贡献/seed 链/readout 字段/结构性零）+ 纯函数校验
-> 正反锚 + 图事实对账（pass1–4 常数停边 / K=1 history detach / 可微输出消费路径 / dParams
-> 字段可达）；见下方 3B-2b-3 落地块）。**3B-2b-4 已完成**（K=1 host 优化器闭环：dev-only `training.lua` optimizer/learning_rate/steps/candidate_path 键 + 帧边界等待/invalidate 读回 `training_dparams` → 语义梯度（sharpness 链式）→ host SGD/Adam 一步 → 作用域 clamp（注册表单源）→ 写 `upscale_param_buffer`/运行期 tunables/候选参数文件 + 写者互斥（训练中热重载不静默覆盖）+ 单步 loss 下降/候选对拍/两跑确定性/热重载真 GPU 夹具；**3B 的 K=1 闭环收口**，下一阶段 4 = TBPTT + 正式时域 loss + 首次自动调参；见下方 3B-2b-4 落地块）。**
+> **状态（2027-01-01）：阶段 0–4 已收口；阶段 5 未开工。**
+> - 已完成：阶段 0 系统 slang/探针；阶段 1 GT 基础设施（GT 口径/序列格式/指标已收敛到
+>   `docs/GT口径与序列格式_规范.md`）；阶段 2 参数注册表 + 全链梯度体检 + 固定梯度表；
+>   阶段 3A 前向 plan 迁 Lua、3B K=1 反向入图 + dParams + host 优化器闭环；阶段 4 多帧
+>   窗口 loader/split、K=1 正式时域 loss、时间维 warp 转置 adjoint、离线 TBPTT K=2/K=4 +
+>   状态缓存合同、离线序列训练器与首次自动调参闭环、候选回灌/留出 seq-metrics A/B/默认
+>   不变审计（逐项落地与读数见下文各落地块及 `docs/近期实测数据.md §10–13`；候选表
+>   `build/training_fixture_candidate/runs/train_main.lua` 只供验收，交付默认未改）。
+> - **下一优先项 = `docs/数学视图_plan.md`**（Math View 声明层/C++ 数据类型/固定梯度 manifest/
+>   敏感度报告/recipe 反向生成）。
+> - **未做事项、规范去向与重开条件 → 本文 §8**（历史 adjoint 候选 2/3、生产图按需状态缓存 +
+>   host 窗口循环、训练/推断分离、目标游戏真实场景闭环、fp16 部署/QAT、C++ 数据类型与维护性、
+>   帧内迭代细化、阶段 5/CNN/权重扩展等）。
+>
 > 目标一句话：让自家上采样（以及后续 frame generation）的参数**自动跑出来**——先造出可信的
 > 训练 GT 与动态序列，再把反向 pass 接进渲染图、参数/梯度缓冲与 TBPTT 接上，先打通「能训」
 > 的最小闭环，再做第一次自动调参。**第一步 = GT 基础设施，尽量复用现有捕获/参考/指标设施。**
@@ -1614,3 +1595,74 @@ C++ 前向 plan 的生产 owner 迁到 Lua，给前向图一个单一归属。�
   的进展指针同步更新。
 - 明确不得失踪的后续项：阶段 5 清单；GT 数据/权重版本与磁盘生命周期；`docs/FSR纳入自身_规范.md §8`
   里尚未做的 fp16 生产接线、更激进 SPD half 等仍由原计划/后续账跟踪。
+
+---
+
+## 8. 收尾：已完成 → 规范去向、未做事项（按优先级）
+
+> 2027-01-01 记录；本计划仍保留作阶段 5/后续重开参考，**下一活跃计划 = `docs/数学视图_plan.md`**。
+
+### 8.1 已完成并沉淀为规范/真相源
+
+| 已完成事项 | 规范/真相源 |
+|---|---|
+| GT 口径 `GT(t)=R_ref(S(t))`、线性 HDR、输出像素足迹、`gt-dynamic-seq-v1`、stateHash/jitter/覆盖、`imgqa seq-metrics` | `docs/GT口径与序列格式_规范.md` |
+| 训练数据窗口/输入帧加载器（`training_dataset`）、外置 `gt-split-v1` 留出列表与归一化/隔离规则、离线导出 pred 目录约定 | `docs/GT口径与序列格式_规范.md §2.6/§3` |
+| 自家上采样 8 pass/可替换节点契约、参数存储分层（`fsr.tunables` 标量 vs 权重 sidecar）、固定梯度表、dev-only host 优化器、`loss="l2" / "l2_temporal"` 与 λ_T、时间维 warp 转置 adjoint、K 槽状态缓存合同 | `docs/FSR纳入自身_规范.md §3.3/§3.4/§4` |
+| 可微渲染器用途（归因/性价比/死路审计/时间信用拆账/帧内迭代细化观察/时间 adjoint 跨子系统迁移） | `docs/可微渲染器用途_先遣调研.md` |
+| 训练/验证/反锚读数与日志（阶段 4） | `docs/近期实测数据.md §10–13`；夹具读数 `build/training_fixture_*/readings.json`（不入 git） |
+| dev-only 离线夹具入口（不参与交付） | `just upscale-grad-check`、`just fsr-own-oracle-gpu`、`tools/training_{loss,rcas_grad,accum_grad,lowres_grad,instability_grad,optimizer,temporal_loss,temporal_warp_adjoint,tbptt,sequence,candidate}_check.py` |
+
+### 8.2 未做事项（按优先级；每条都要可验收，不静默降级）
+
+1. **P0 — 数学视图（下一项，最优先；`docs/数学视图_plan.md`）**：阶段 0 基线冻结 → 阶段 1
+   Math View 声明层（C++ 数据类型单一来源 `MathValueSpec`/`BoundaryOpSpec`/`MathOpSpec`，
+   固定梯度 manifest + 源码锚对账，Slang 自由函数反射先 spike、失败退回 C++ 声明表 +
+   sourceAnchor + 编译门）→ 阶段 2 敏感度报告 MVP（先吃现有 `training_*` 梯度产物）→ 阶段 3/4
+   recipe 反向生成试点。**C++ 提供数据类型/声明是这条线的维护性主线**：让参数、边界、梯度
+   代理、结构性零都从 C++ 声明/生成物消费，少抄表/少手写字符串。
+2. **P1 — TBPTT 完整时间 adjoint（候选 2/3 + pass1–4）**：当前只接 temporal loss 的 prev_out
+   warp 边（候选 1）；未接 `accumulation`（p5 prevAccumSample，解锁
+   `accumulationAddedPerFrame`）、`internal_upscaled`（p7 4×4 Lanczos2+重投影，速度因子主路径）、
+   `luma_history`（p6 置换/相似度）、pass1–4 的常数停边与反投；未做前
+   `velocity_factor`/`reactiveness_scale`/`accumulation_added_per_frame` 结构性零梯度。
+   随做随更新反向完备性声明/图事实对账/反锚，并修定点计数 `n=round(readout.w)` 在 >2^24
+   像素时的计数通道限制。
+3. **P1 — 生产图按需状态缓存 + host 窗口循环**：离线合同已定（9 枚 history 状态/帧 +
+   1 枚 out 槽、K 槽快照/恢复/重放、窗口边界 detach、burn-in no-grad），但尚未搬进生产训练图/
+   训练子系统；需把 K 槽缓存（按需启用、交付零挂载）、host 多步执行/窗口末延迟反向/窗口末
+   优化器步进接上，并保持「图单帧静态 + 无跨帧屏障账本」的既有边界。现网训练图仍 K=1 单帧。
+4. **P1 — 训练/推断分离与部署边界**：目前训练能力在 `training` 子系统声明/`aa.fsr` 双闸/
+   `tools` 离线执行器中 dev-only；仍需一次显式审计/固化：交付运行时/交付图不挂训练 pass、
+   梯度缓冲、状态缓存、数据 loader 或优化器；训练侧导出格式（标量 `fsr.tunables` Lua 表 +
+   将来张量二进制 sidecar + 版本/哈希/加载器）与推理侧加载路径分开；训练/推断共享的只有
+   参数缓冲与数学原语，不把训练调度/序列窗口/checkpoint 带进交付包。
+5. **P1 — 目标游戏真实场景首次自动调参**：目前只用合成/样例序列（320×180）验证通路，
+   收益很小（3/6 旋钮有梯度、sharpness `+0.0043`、留出 `mae −0.10%`），候选表**不翻默认**；
+   下一步用目标游戏自己的场景/机位采集 `gt-dynamic-seq-v1` 序列与留出机位/运动，跑完整
+   训练/留出 `seq-metrics` + `just regress`/smoke A/B + 伪影观察，再由用户验收是否翻默认。
+6. **P2 — fp16 部署接线 / 量化（QAT/STE）**：当前 fp16 仅 dev-only kernel/对拍
+   （`just fsr-own-fp16-check`），未接生产构建/运行时选择；训练仍是 fp32 master，未做 STE/QAT、
+   per-channel/per-tile scale、权重导出/加载与设备能力/shape 选路（DNN/INT8/FP8/cooperative
+   matrix 路线见 `docs/DNN加速与量化_调研.md`，只调研未改代码）；部署精度预算与 A1→B 降档
+   须单独立账。
+7. **P2 — GPU 优化器 / 帧内迭代细化**：host 优化器（waitIdle+读回+CPU 步进）只够 dev 单步验证；
+   GPU 优化器 pass 推迟；「帧内 4–6 次梯度细化提升单帧画质」是 `可微渲染器用途` 记录候选方向，
+   需 GPU-resident 更新、无 GT 目标的空间保真/反冻结先验与帧预算/画质门禁，现阶段不立项。
+8. **P2 — 阶段 5 扩展清单（保留）**：编译期常量/内联数值大规模搬参数缓冲（参数注册表扩展，
+   不逐个暴露配置键）；有体检证据才做光滑代理（A1→B 预算显式）；frame generation 复用
+   GT/序列/反向图/参数缓冲；CNN 权重二进制 sidecar + 张量参数/梯度缓冲/加载器；系统 slang
+   修复后移除薄包装；`tools/smoke.py --set` 嵌套表支持。
+9. **P2 — 小项技术债**：`/readback` 白名单随训练附件增至 29 枚（训练夹具调试用）；离线执行器
+   逐窗构建 descriptor/pipeline 的耗时成本（`resetPool` 已修池耗尽）；验证指标只报合成留出
+   序列（未接感知/回归画质判据）；K=4 仍为可选读数；`tools/check_shader_deps.py` R8
+   既有 upscale shader `#ifdef` 基线陈旧（非阻断）。
+
+### 8.3 重开时机
+
+- 动工 `docs/数学视图_plan.md`（已在队列首位）；候选 2/3/历史 adjoint 或生产状态缓存/host 窗口
+  接线立项；目标游戏真实场景序列采集与训练；fp16/QAT/DNN 部署；CNN 权重/张量参数缓冲；
+  frame generation 训练复用；感知/perceptual loss 或 path-traced GT；新的确定性回放/snapshot
+  能力落地（简化动态 GT 采集）；系统 slang bug 修复或版本破坏（薄包装移除）。
+- 本计划收口后的常态：阶段 0–4 结论/契约已进对应规范与本文 §8.1；新增计划/任务文档只在
+  8.2 清单内推进并按 `kdx-doc-placement` 把稳定契约收敛进规范。
