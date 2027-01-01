@@ -26,12 +26,27 @@
 export module lua_plan_provider;
 
 import kdxstd;
-import render_graph;
-import render_graph_features;
-import render_graph_feature_compiler;  // RgPlanProvider / RgFeaturePlanFn
+import render_graph;                   // RgGraphDesc
+import render_graph_features;          // RgPlanProvider / RgBasePlanProvider / RgFeaturePlanFn
 import lua_graph_plan;                 // LuaGraphPlanHost
+import lua_roles_generated;            // kLuaRolePlanRender / kLuaRolePlanBase / kLuaRolePlanStylized
 
 namespace Knodax {
+
+/**
+ * 生产 Lua plan 脚本路径：开发态走 `KDX_SOURCE_ROOT/data/plans/<relative>`（kdxscene 也带该
+ * 编译定义），打包态 = CWD 相对 `data/plans/<relative>`（引擎 CWD = build/kdx，由
+ * KdxRuntimeAssets 拷贝）。与 main:graph 旧 `planScriptPath` 是同一规则，搬来共享一份。
+ * @param relativeFile 相对 `data/plans/` 的路径（例：`water_plan.lua` / `base/builtin_deferred.lua`）
+ * @return 可交给 file_io 的路径字符串
+ */
+export std::string luaPlanScriptPath(std::string_view relativeFile) {
+#ifdef KDX_SOURCE_ROOT
+	return std::string{KDX_SOURCE_ROOT} + "/data/plans/" + std::string{relativeFile};
+#else
+	return "data/plans/" + std::string{relativeFile};
+#endif
+}
 
 /**
  * `RgPlanProvider` 的 Lua 实现：按 feature id 持有多台 `LuaGraphPlanHost` 并各自接管 plan。
@@ -78,10 +93,55 @@ export class LuaPlanProvider final : public RgPlanProvider {
 	std::map<std::string, std::shared_ptr<LuaGraphPlanHost>> hosts;
 };
 
+/**
+ * `RgBasePlanProvider` 的 Lua 实现：按选路 key 持有/按需装载 `plan base` /
+ * `plan stylized` 宿主（`data/plans/base/<preset>.lua` 与 `data/plans/stylized/<name>.lua`）。
+ *
+ * 每次 `resolve` 返回的 plan 函数在**每次 assembleGraph** 都被重新调用（不缓存求值结果），
+ * 只缓存已装载的宿主（脚本 AST/State）；选路切换时按需装载另一份宿主。装载失败不缓存失败
+ * ——返回一个带结构化拒绝的 plan 函数（消息点名选路、路径、角色），装配层不回落 C++ 图。
+ */
+export class LuaBasePlanProvider final : public RgBasePlanProvider {
+  public:
+	/**
+	 * @param planRoot 可选 plan 根目录覆盖（含 `base/` / `stylized/`；空 = 默认
+	 *        `luaPlanDir()`：源树 `KDX_SOURCE_ROOT/data/plans` 或 CWD 相对 `data/plans`）
+	 */
+	explicit LuaBasePlanProvider(std::string planRoot = {});
+	/** 销毁所有内部 Lua State。 */
+	~LuaBasePlanProvider() override = default;
+	/** 移动构造（map 节点随所有权转移，host 对象地址不变）。 */
+	LuaBasePlanProvider(LuaBasePlanProvider&& other) noexcept = default;
+	/** 移动赋值（同上）。 */
+	LuaBasePlanProvider& operator=(LuaBasePlanProvider&& other) noexcept = default;
+	/** 禁拷贝：独占 Lua State。 */
+	LuaBasePlanProvider(const LuaBasePlanProvider&) = delete;
+	/** 禁拷贝赋值（同上）。 */
+	LuaBasePlanProvider& operator=(const LuaBasePlanProvider&) = delete;
+
+	/**
+	 * @param selection 选路 key：`builtin_deferred`（plan base）或 `stylized/<name>`
+	 *        （plan stylized）
+	 * @return 该选路的 plan 函数；非法选路/装载失败 = 返回带 `invalidEdit` 拒绝的 plan 函数
+	 */
+	[[nodiscard]] RgFeaturePlanFn resolve(std::string_view selection) const override;
+
+  private:
+	/**
+	 * 默认 plan 根目录（`KDX_SOURCE_ROOT/data/plans` 或 `data/plans`）。
+	 * @return plan 根目录字符串（不含尾斜杠）
+	 */
+	static std::string defaultPlanRoot();
+	std::string planRootDir;
+	/// 选路 key → 独立 Lua State（缓存宿主，不复用求值结果）。
+	mutable std::map<std::string, std::shared_ptr<LuaGraphPlanHost>> hosts;
+};
+
 inline bool LuaPlanProvider::load(std::string_view id, std::string_view path,
 	std::string& error) {
 	auto candidate = std::make_shared<LuaGraphPlanHost>();
-	if (!candidate->load(path, error))
+	// feature plan 的期望角色固定为 `plan render`（base / stylized 各有自己的加载口）。
+	if (!candidate->load(path, kLuaRolePlanRender, error))
 		return false;  // 旧 entry（若有）与其它 feature 原样保留
 	hosts.insert_or_assign(std::string{id}, std::move(candidate));
 	return true;
@@ -94,6 +154,94 @@ inline RgFeaturePlanFn LuaPlanProvider::resolve(std::string_view id) const {
 	return [planHost = it->second](const RgGraphDesc& desc, const RgPlanInput& input) {
 		std::string error;
 		return planHost->evaluate(desc, input, error);
+	};
+}
+
+namespace detail {
+
+/** 选路名段是否安全（只允许 [A-Za-z0-9_-]，拒绝路径分隔符与 `..`）。 */
+inline bool validBasePlanName(std::string_view name) {
+	if (name.empty())
+		return false;
+	for (const char c : name)
+		if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+				|| c == '_' || c == '-'))
+			return false;
+	return true;
+}
+
+/** 失败的结构化拒绝 plan：装配期带出拒绝，不静默回落。 */
+inline RgFeaturePlan basePlanRefusal(std::string message) {
+	RgFeaturePlan plan;
+	plan.refusal.code = RgRefusalCode::invalidEdit;
+	plan.refusal.feature = "base_plan";
+	plan.refusal.anchor = "selection";
+	plan.refusal.message = std::move(message);
+	return plan;
+}
+
+}  // namespace detail
+
+inline std::string LuaBasePlanProvider::defaultPlanRoot() {
+#ifdef KDX_SOURCE_ROOT
+	return std::string{KDX_SOURCE_ROOT} + "/data/plans";
+#else
+	return "data/plans";
+#endif
+}
+
+inline LuaBasePlanProvider::LuaBasePlanProvider(std::string planRoot)
+	: planRootDir(planRoot.empty() ? defaultPlanRoot() : std::move(planRoot)) {
+	while (planRootDir.size() > 1 && planRootDir.back() == '/')
+		planRootDir.pop_back();
+}
+
+inline RgFeaturePlanFn LuaBasePlanProvider::resolve(std::string_view selection) const {
+	const auto fail = [&](std::string message) -> RgFeaturePlanFn {
+		return [message = std::move(message)](const RgGraphDesc&, const RgPlanInput&) {
+			return detail::basePlanRefusal(message);
+		};
+	};
+	if (selection.empty())
+		return fail("render graph base selection 为空：需要 preset (plan base) 或 "
+			"graph = \"stylized/<name>\" (plan stylized)");
+	std::string relativePath;
+	const LuaRole* role = &kLuaRolePlanBase;
+	std::string name;
+	constexpr std::string_view kStylizedPrefix = "stylized/";
+	if (selection.starts_with(kStylizedPrefix)) {
+		name = std::string{selection.substr(kStylizedPrefix.size())};
+		if (!detail::validBasePlanName(name))
+			return fail("render graph stylized 选路 '" + std::string{selection}
+				+ "' 非法：期望 stylized/<name>（name ∈ [A-Za-z0-9_-]）");
+		relativePath = "stylized/" + name + ".lua";
+		role = &kLuaRolePlanStylized;
+	} else {
+		name = std::string{selection};
+		if (!detail::validBasePlanName(name))
+			return fail("render graph preset 选路 '" + name
+				+ "' 非法：期望 <preset>（[A-Za-z0-9_-]）");
+		relativePath = "base/" + name + ".lua";
+	}
+	const auto cached = hosts.find(std::string{selection});
+	if (cached != hosts.end())
+		return [planHost = cached->second](const RgGraphDesc& desc, const RgPlanInput& input) {
+			std::string error;
+			return planHost->evaluate(desc, input, error);
+		};
+
+	const std::string path = planRootDir + "/" + relativePath;
+	auto candidate = std::make_shared<LuaGraphPlanHost>();
+	std::string error;
+	if (!candidate->load(path, *role, error))
+		return fail("render graph base plan 装载失败（选路 '" + std::string{selection}
+			+ "'，路径 '" + path + "'，期望角色 "
+			+ (role == &kLuaRolePlanStylized ? "plan stylized" : "plan base")
+			+ "）：" + error);
+	hosts.insert_or_assign(std::string{selection}, candidate);
+	return [planHost = std::move(candidate)](const RgGraphDesc& desc, const RgPlanInput& input) {
+		std::string evalError;
+		return planHost->evaluate(desc, input, evalError);
 	};
 }
 

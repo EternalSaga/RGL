@@ -60,7 +60,7 @@ DATA_DIR = "kdx/data"
 VOCAB_MODULE = "lua_graph_vocabulary"
 BINDINGS_MODULE = "lua_graph_plan_bindings"
 BINDINGS_FUNCTION = "registerGraphPlanBindings"
-BINDINGS_IMPORT = "lua_graph_plan_builder"
+BINDINGS_IMPORT = "lua_graph_plan_builder,math_view,render_graph,render_graph_features"
 
 
 class ApiError(Exception):
@@ -70,7 +70,10 @@ class ApiError(Exception):
 # ---------------------------------------------------------------- C++ 来源解析
 _CONST_RE = re.compile(
     r'export\s+inline\s+constexpr\s+std::string_view\s+(k\w+)\s*=\s*"([^"]*)"\s*;')
-_FORMAT_PAIR_RE = re.compile(r'std::pair\{"([^"]+)",\s*vk::Format')
+_IMAGE_FORMAT_RE = re.compile(
+    r'\{ImageFormat::(\w+),\s*"([^"]+)",\s*vk::Format::\w+\}')
+_DEPTH_FORMAT_RE = re.compile(
+    r'\{DepthFormat::(\w+),\s*"([^"]+)",\s*vk::Format::\w+\}')
 _ALL_STATE_RE = re.compile(r'\{\s*"([^"]+)",\s*RgStateScope::')
 _COMPUTE_BLOCK_RE = re.compile(r"kComputePassStates\{\{(.*?)\}\};", re.S)
 _IMPL_ID_RE = re.compile(r'RgImplementationDesc\{\.id = "([^"]+)"')
@@ -116,7 +119,10 @@ def parse_vocabulary():
     state_values = _dedupe(all_states + compute_states)
 
     formats_src = _read(FORMATS)
-    format_values = _dedupe(_FORMAT_PAIR_RE.findall(formats_src) + ["inherit"])
+    image_formats = _dedupe(_IMAGE_FORMAT_RE.findall(formats_src))
+    depth_formats = _dedupe(_DEPTH_FORMAT_RE.findall(formats_src))
+    if not image_formats or not depth_formats:
+        raise ApiError(f"{FORMATS}: 解析不到 ImageFormat/DepthFormat 表项（表格式变了？）")
 
     # 特性 id：只认 RgImplementationDesc 的 `.id`（RgImplementationSlot / 特性描述里也有
     # `.id`，按 `RgImplementationDesc{` 前缀排除）。draw source：kAllDrawSources 表项。
@@ -140,8 +146,12 @@ def parse_vocabulary():
     for anchor in ("tonemap", "water"):
         if anchor not in state_values:
             raise ApiError(f"{STATES}: 锚点 {anchor!r} 不在状态词表里（解析器失效？）")
-    if "rgba16_sfloat" not in format_values:
-        raise ApiError(f"{FORMATS}: 锚点 'rgba16_sfloat' 不在格式词表里（解析器失效？）")
+    if ("rgba16Sfloat", "rgba16_sfloat") not in image_formats:
+        raise ApiError(f"{FORMATS}: 锚点 ('rgba16Sfloat', 'rgba16_sfloat') 不在 ImageFormat 表里"
+                       "（解析器失效？）")
+    if ("d32Sfloat", "d32_sfloat") not in depth_formats:
+        raise ApiError(f"{FORMATS}: 锚点 ('d32Sfloat', 'd32_sfloat') 不在 DepthFormat 表里"
+                       "（解析器失效？）")
     for anchor in ("aa.taa", "ssr", "ao_apply"):
         if anchor not in feature_values:
             raise ApiError(f"{CATALOG}: 锚点 {anchor!r} 不在实现 id 里（解析器失效？）")
@@ -155,7 +165,10 @@ def parse_vocabulary():
         "name_consts": name_consts,
         "name_values": name_values,
         "state_values": state_values,
-        "format_values": format_values,
+        "image_formats": image_formats,
+        "depth_formats": depth_formats,
+        "image_format_values": [name for _member, name in image_formats],
+        "depth_format_values": [name for _member, name in depth_formats],
         "feature_values": feature_values,
         "draw_values": draw_values,
     }
@@ -188,11 +201,19 @@ def gen_vocabulary(vocab):
     lines += [
         "};",
         "",
-        "/** 附件格式词表（`rgFormatTable` + `rgDepthFormatTable` + inherit 的派生副本）。 */",
-        "export inline constexpr std::string_view kRgFormatVocabulary[] = {",
+        "/** 颜色附件格式词表（`kImageFormatTable` 的派生副本；prelude 用它建 rg.image_format）。 */",
+        "export inline constexpr std::pair<std::string_view, ImageFormat> kRgImageFormatVocabulary[] = {",
     ]
-    for value in vocab["format_values"]:
-        lines.append(f'\t"{value}",')
+    for member, value in vocab["image_formats"]:
+        lines.append(f'\t{{"{value}", ImageFormat::{member}}},')
+    lines += [
+        "};",
+        "",
+        "/** 深度附件格式词表（`kDepthFormatTable` 的派生副本；prelude 用它建 rg.depth_format）。 */",
+        "export inline constexpr std::pair<std::string_view, DepthFormat> kRgDepthFormatVocabulary[] = {",
+    ]
+    for member, value in vocab["depth_formats"]:
+        lines.append(f'\t{{"{value}", DepthFormat::{member}}},')
     lines += [
         "};",
         "",
@@ -274,7 +295,7 @@ _ANN_RE = re.compile(r"@ffi string:(\S+)(?:\s+(.*))?")
 _STRING_CATEGORIES = ("freeform", "path", "external-id", "identifier")
 # entry = 运行期词表：条目名由 variantStateName 从 builtinRuntimeResourcePlan 派生，
 # Python 侧不重算命名规则（那会变成第二份真相源）；成员存在性由 C++ 测试对账。
-_KNOWN_TABLES = ("name", "state", "entry", "format", "feature", "draw")
+_KNOWN_TABLES = ("name", "state", "entry", "feature", "draw")
 DYNAMIC_TABLE = object()
 
 
@@ -461,8 +482,6 @@ def _allowed_set(detail, vocab):
         return set(vocab["state_values"])
     if detail == "rg.entry":
         return DYNAMIC_TABLE
-    if detail == "rg.format":
-        return set(vocab["format_values"])
     if detail == "rg.feature":
         return set(vocab["feature_values"])
     if detail == "rg.draw":
@@ -472,6 +491,67 @@ def _allowed_set(detail, vocab):
     if detail in vocab["state_consts"]:
         return {vocab["state_consts"][detail]}
     return None
+
+
+def _strip_lua_trivia(src):
+    """去掉注释与字符串内容（保留换行与代码骨架），供词表引用扫描不与注释里的例子误报。"""
+    out = []
+    i, n = 0, len(src)
+    while i < n:
+        ch = src[i]
+        if src.startswith("--", i):
+            end = _skip_long_bracket(src, i + 2)
+            if end is None:
+                j = src.find("\n", i)
+                end = n if j < 0 else j
+            out.append("\n" * src.count("\n", i, end))
+            i = end
+            continue
+        if ch in "\"'":
+            end = _skip_string(src, i)
+            out.append("\n" * src.count("\n", i, end))
+            i = end
+            continue
+        if ch == "[":
+            end = _skip_long_bracket(src, i)
+            if end is not None:
+                out.append("\n" * src.count("\n", i, end))
+                i = end
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+_ENUM_REF_RE = re.compile(
+    r"rg\.(image_format|depth_format)(?:\.([A-Za-z_]\w*)"
+    r"|\s*\[\s*[\"']([^\"']+)[\"']\s*\])")
+
+
+def lint_enum_refs(src, vocab, label="<lua>"):
+    """枚举化后的表键存在性静态检查 + 旧 `rg.format` 字符串表禁用。
+
+    字符串注解去掉后，`rg.image_format.<key>` / `rg.depth_format.<key>` 是普通表访问，
+    数据档 lint 的 `string:identifier` 面看不见它们 ⟹ 需要这一层键存在性对账。
+    """
+    errors, readings = [], []
+    clean = _strip_lua_trivia(src)
+    for m in _ENUM_REF_RE.finditer(clean):
+        table = m.group(1)
+        key = m.group(2) if m.group(2) is not None else m.group(3)
+        line = clean.count("\n", 0, m.start()) + 1
+        allowed = set(vocab["image_format_values" if table == "image_format"
+                             else "depth_format_values"])
+        pos = f"{label}:{line}"
+        if key in allowed:
+            readings.append(f"{pos}: rg.{table}.{key}")
+        else:
+            errors.append(f"{pos}: 枚举表 rg.{table} 的键 {key!r} 不在生成词表里")
+    for m in re.finditer(r"rg\.format\b", clean):
+        line = clean.count("\n", 0, m.start()) + 1
+        errors.append(f"{label}:{line}: rg.format 字符串表已移除（用 rg.image_format / "
+                      "rg.depth_format 强类型枚举）")
+    return errors, readings
 
 
 def lint_source(methods, src, vocab, label="<lua>"):
@@ -521,13 +601,22 @@ def lint_source(methods, src, vocab, label="<lua>"):
 def lint_data_files(meta_text, vocab):
     methods, ambiguous = parse_meta(json.loads(meta_text))
     errors, readings = [], []
-    for path in sorted((ROOT / DATA_DIR).glob("*.lua")):
+    # 顶层 kdx/data/*.lua + 全部图 plan（kdx/data/plans/**，含 base/）。脚本/预设不是
+    # 图 plan，不进 builder 调用面 lint（字符串字面量语义不同）。
+    paths = set((ROOT / DATA_DIR).glob("*.lua"))
+    plans_dir = ROOT / DATA_DIR / "plans"
+    if plans_dir.is_dir():
+        paths |= set(plans_dir.rglob("*.lua"))
+    for path in sorted(paths):
         rel = str(path.relative_to(ROOT))
         src = path.read_text(encoding="utf-8")
         for name, _, line in scan_calls(src):
             if name in ambiguous:
                 errors.append(f"{rel}:{line}: 方法 {name} 在多个类上同名且参数不同，lint 无法判定")
         e, r = lint_source(methods, src, vocab, label=rel)
+        errors += e
+        readings += r
+        e, r = lint_enum_refs(src, vocab, label=rel)
         errors += e
         readings += r
     return errors, readings
@@ -671,10 +760,19 @@ def negctl():
     drift["feature_values"] = vocab["feature_values"] + ["zz.new"]
     cell("N10 词表漂移 = 生成物漂移", gen_vocabulary(drift) != gen_vocabulary(vocab))
 
+    # N11 枚举表键存在性：未知 key ⇒ 必须报；合法 key ⇒ 不报
+    errs, _ = lint_enum_refs("local f = rg.image_format.not_a_format\n", vocab)
+    cell("N11 枚举表未知 key 必须报", bool(errs))
+    errs, _ = lint_enum_refs("local f = rg.image_format.rgba16_sfloat\n", vocab)
+    cell("N12 枚举表合法 key 放行", not errs)
+    # N13 旧 rg.format 字符串表引用 ⇒ 必须报（迁移漏网不许静默）
+    errs, _ = lint_enum_refs("local f = rg.format.rgba16_sfloat\n", vocab)
+    cell("N13 旧 rg.format 引用必须报", bool(errs))
+
     if fails:
         print(f"== lua_graph_api 负对照：{len(fails)} 格不符 ==")
         return 1
-    print("== lua_graph_api 负对照：10/10 判定正确 ==")
+    print("== lua_graph_api 负对照：13/13 判定正确 ==")
     return 0
 
 

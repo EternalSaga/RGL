@@ -158,24 +158,35 @@ endfunction()
 # 调用：kdx_reflect_mathops(<schema 相对 kdx/> <JSON 产物名 相对 generated/>)
 # mathOps 自由函数签名校验产物（阶段 1 第 4 小步，docs/数学视图_plan.md）。产物是 **JSON**
 # （不是 C++ 生成物 ⟹ 不进 KDX_GENERATED_CPPM），消费者 = 后续 Python 检查器 / MathOp 表。
-# 编译 shader 固定 = `shaders/upscale_accumulate_sharpen.comp.slang`：首期 4 个函数的
-# import 闭包（upscale_common + upscale_math_accumulate）由它带入反射。
-# 护栏输入 = schema + shader + glob（import 闭包变化也要更新 SHA1，理由同 compute-access）。
+# 编译 shader 名单 = 覆盖 mathOps 表涉及的每一条 import 闭包（工具端逐 shader 一台
+# SlangContext，按 op 跨上下文查名）：
+#   · `shaders/upscale_accumulate_sharpen.comp.slang` → upscale_common + upscale_math_accumulate；
+#   · `shaders/upscale_rcas.comp.slang` → upscale_common + upscale_math_rcas。
+# 护栏输入 = schema + 全部 shader + glob（import 闭包变化也要更新 SHA1，理由同 compute-access）。
 function(kdx_reflect_mathops schema_rel output_rel)
     set(schema "${CMAKE_CURRENT_SOURCE_DIR}/${schema_rel}")
     set(json "${GEN_SRC_DIR}/${output_rel}")
-    set(shader "${CMAKE_CURRENT_SOURCE_DIR}/shaders/upscale_accumulate_sharpen.comp.slang")
+    set(shader_args "")
+    set(pair_ins "")
+    foreach(shader_rel
+            shaders/upscale_accumulate_sharpen.comp.slang
+            shaders/upscale_rcas.comp.slang)
+        set(shader "${CMAKE_CURRENT_SOURCE_DIR}/${shader_rel}")
+        list(APPEND shader_args --shader "${shader}")
+        list(APPEND pair_ins "${shader}")
+    endforeach()
     add_custom_command(TARGET reflect PRE_BUILD
         COMMAND reflection_tool mathops
-                --shader ${shader}
+                ${shader_args}
                 --schema ${schema}
                 --output ${json}
                 --flags "${SLANG_FLAGS_STR} -no-codegen"
                 --include "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
         VERBATIM)
     # glob 串不能含 `,`（PAIRS 的输入分隔符）或 `|`（产物/输入分隔符）——本仓路径不含。
-    set(_pair_list ${REFLECTION_PAIRS}
-        "${json}|${shader},${schema},glob:${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.slang")
+    list(APPEND pair_ins "${schema}" "glob:${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.slang")
+    string(REPLACE ";" "," pair_ins "${pair_ins}")
+    set(_pair_list ${REFLECTION_PAIRS} "${json}|${pair_ins}")
     set(REFLECTION_PAIRS "${_pair_list}" PARENT_SCOPE)
 endfunction()
 

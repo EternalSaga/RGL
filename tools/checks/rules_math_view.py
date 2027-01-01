@@ -99,8 +99,10 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
-from config import (FSR_SPEC_MD, MATH_OPS_JSON, MATH_OPS_SCHEMA, ROOT,
-                    UPSCALE_GRAD_MANIFEST, UPSCALE_GRAD_MANIFEST_MD)
+from config import (FSR_SPEC_MD, MATH_OPS_JSON, MATH_OPS_SCHEMA, MATH_RECIPE_CATALOG,
+                    MATH_RECIPE_CONSTANT_FILES, MATH_RECIPE_VIEW_CATALOGS, ROOT,
+                    UPSCALE_GRAD_MANIFEST, UPSCALE_GRAD_MANIFEST_MD,
+                    UPSCALE_PARAM_REGISTRY_IMPL)
 from fs import read_text
 from models import Warning
 from rules_rpc import LuaParseError, parse_lua_table
@@ -1168,3 +1170,1101 @@ def upscale_grad_readout() -> str:
         return "**扫描面为空**（见上面的 ERROR）"
     return (f"{GRAD_SCAN.get('rows', 0)} 行 / 源码锚 {GRAD_SCAN.get('源码锚', 0)}"
             f" / 视图 {GRAD_SCAN.get('视图行', 0)} 行")
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# MathRecipe 对账（阶段 3 P3；docs/数学视图_plan.md 阶段 3；docs/风格检查规则.md §30）
+# ═══════════════════════════════════════════════════════════════════════════════
+
+# 最近一次执行的覆盖面读数（与 mathOps / grad 的 SCAN 分开，避免互相覆盖）
+RECIPE_SCAN: dict[str, int] = {}
+
+_RECIPE_PFX = "MathRecipe 对账："
+_RECIPE_FAIL_PFX = "MathRecipe 对账失效："
+
+_BOUNDARY_KINDS = ("imageSampleBilinear", "imageStoreQuant", "bufferToImageUnpack",
+                   "fixedPointScatterAccum", "historyDetach", "steClamp", "roundFloor",
+                   "bitCast", "branchFallback", "singularityGuard",
+                   "fixedOrderReduction")
+
+_CONST_RX = re.compile(
+    r'export\s+inline\s+constexpr\s+std::string_view\s+(k\w+)\s*=\s*"((?:[^"\\]|\\.)*)"\s*;')
+_VIEW_NAME_RX = re.compile(
+    r'viewName\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([A-Za-z_]\w*))')
+_CPP_ARRAY_DECL_RX = re.compile(
+    r'std\s*::\s*array\s*<[^<>]+>\s+(k\w+)\s*(?:=\s*)?\{')
+
+
+def _recipe_fail(rel: str, line: int, msg: str) -> Warning:
+    """规则自身失效（读不到/解析失败/扫描面为空/自检锚失效）= error。"""
+    return Warning(rel, line, _RECIPE_FAIL_PFX + msg, "error")
+
+
+def _strip_cpp_comments(text: str) -> str:
+    """剥 // 与 /* */ 注释（保留字符串字面量与换行；不改变列结构太多，够解析用）。"""
+    out: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            out.append(text[i:j])
+            i = j
+            continue
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            if j < 0:
+                break
+            i = j
+            continue
+        if text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            end = n if j < 0 else j + 2
+            out.append("\n" * text.count("\n", i, end))
+            i = end
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+class _CppInitError(ValueError):
+    pass
+
+
+class _CppInitParser:
+    """极简 C++ 初始化列表解析器（只服务 recipe 目录表的固定数据形态）。"""
+
+    def __init__(self, text: str, pos: int = 0):
+        self.s = text
+        self.i = pos
+        self.n = len(text)
+
+    def parse(self):
+        value = self.value()
+        self.skip()
+        if self.i != self.n:
+            raise _CppInitError(f"尾部多余字符 at {self.i}: {self.s[self.i:self.i + 20]!r}")
+        return value
+
+    def skip(self) -> None:
+        while self.i < self.n and self.s[self.i].isspace():
+            self.i += 1
+
+    def value(self):
+        self.skip()
+        if self.i >= self.n:
+            raise _CppInitError("空表达式")
+        ch = self.s[self.i]
+        if ch == "{":
+            return self.braced()
+        if ch == '"':
+            parts = [self.string()]
+            while True:
+                self.skip()
+                if self.i < self.n and self.s[self.i] == '"':
+                    parts.append(self.string())
+                else:
+                    break
+            return "".join(parts)
+        if ch.isdigit() or (ch in "+-" and self.i + 1 < self.n
+                            and self.s[self.i + 1].isdigit()):
+            return self.number()
+        if ch.isalpha() or ch == "_":
+            return self.ident()
+        raise _CppInitError(f"意外字符 {ch!r} at {self.i}")
+
+    def braced(self):
+        self.i += 1
+        items: list = []
+        fields: dict = {}
+        designated = False
+        while True:
+            self.skip()
+            if self.i >= self.n:
+                raise _CppInitError("未闭合的 {")
+            if self.s[self.i] == "}":
+                self.i += 1
+                break
+            if self.s[self.i] == ".":
+                self.i += 1
+                name = self.ident_text()
+                self.skip()
+                if self.i >= self.n or self.s[self.i] != "=":
+                    raise _CppInitError(f"指示初始化缺 '=' at {self.i}")
+                self.i += 1
+                fields[name] = self.value()
+                designated = True
+            else:
+                items.append(self.value())
+            self.skip()
+            if self.i < self.n and self.s[self.i] == ",":
+                self.i += 1
+                continue
+            self.skip()
+            if self.i < self.n and self.s[self.i] == "}":
+                self.i += 1
+                break
+            raise _CppInitError(f"期望 ',' 或 '}}' at {self.i}")
+        return fields if designated else items
+
+    def string(self) -> str:
+        self.i += 1
+        out: list[str] = []
+        while self.i < self.n:
+            ch = self.s[self.i]
+            self.i += 1
+            if ch == '"':
+                return "".join(out)
+            if ch == "\\":
+                if self.i >= self.n:
+                    raise _CppInitError("转义截断")
+                esc = self.s[self.i]
+                self.i += 1
+                out.append({"n": "\n", "t": "\t", "r": "\r", '"': '"',
+                            "\\": "\\"}.get(esc, esc))
+            else:
+                out.append(ch)
+        raise _CppInitError("未闭合字符串")
+
+    def number(self):
+        start = self.i
+        if self.s[self.i] in "+-":
+            self.i += 1
+        while self.i < self.n:
+            ch = self.s[self.i]
+            if ch.isdigit() or ch == ".":
+                self.i += 1
+            elif ch in "eE" and self.i + 1 < self.n and self.s[self.i + 1] in "+-0123456789":
+                self.i += 1
+            else:
+                break
+        raw = self.s[start:self.i]
+        while self.i < self.n and self.s[self.i] in "uUlLfF":
+            self.i += 1
+        while raw and raw[-1] in "uUlLfF":
+            raw = raw[:-1]
+        try:
+            return float(raw) if any(c in raw for c in ".eE") else int(raw)
+        except ValueError as exc:
+            raise _CppInitError(f"数字非法 {raw!r}") from exc
+
+    def ident_text(self) -> str:
+        start = self.i
+        while self.i < self.n and (self.s[self.i].isalnum() or self.s[self.i] in "_:"):
+            self.i += 1
+        return self.s[start:self.i]
+
+    def ident(self):
+        ident = self.ident_text()
+        if ident == "true":
+            return True
+        if ident == "false":
+            return False
+        self.skip()
+        if self.i < self.n and self.s[self.i] == "{":
+            inner = self.braced()
+            if isinstance(inner, list) and len(inner) == 1:
+                return inner[0]
+            return inner
+        return ident
+
+
+def _find_matching_brace(text: str, open_at: int) -> int:
+    """从 `{` 起找配对 `}`（字符串/转义感知）；找不到 = -1。"""
+    depth = 0
+    i = open_at
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '"':
+            i += 1
+            while i < n:
+                if text[i] == "\\":
+                    i += 2
+                    continue
+                if text[i] == '"':
+                    i += 1
+                    break
+                i += 1
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def _resolve_env(value, env: dict):
+    """把解析出的初始化树里「指向同文件常量表名」的标识符替换成对应值（递归）。"""
+    if isinstance(value, str):
+        return env.get(value, value)
+    if isinstance(value, list):
+        return [_resolve_env(v, env) for v in value]
+    if isinstance(value, dict):
+        return {k: _resolve_env(v, env) for k, v in value.items()}
+    return value
+
+
+def _parse_cpp_array_decls(region_text: str) -> tuple[dict, str | None]:
+    """解析一段 C++ 源里的 `std::array<...> kName{{...}}` 常量表声明。"""
+    code = _strip_cpp_comments(region_text)
+    pos = 0
+    raw: dict = {}
+    while True:
+        m = _CPP_ARRAY_DECL_RX.search(code, pos)
+        if not m:
+            break
+        name = m.group(1)
+        open_at = m.end() - 1
+        close_at = _find_matching_brace(code, open_at)
+        if close_at < 0:
+            return {}, f"常量表 {name} 的初始化列表未闭合"
+        try:
+            value = _CppInitParser(code[open_at:close_at + 1]).parse()
+        except _CppInitError as exc:
+            return {}, f"常量表 {name} 解析失败：{exc}"
+        if isinstance(value, list) and len(value) == 1 and isinstance(value[0], list):
+            value = value[0]
+        elif isinstance(value, list) and len(value) == 1 and isinstance(value[0], dict):
+            value = value[0]
+        raw[name] = value
+        pos = close_at + 1
+    env = {k: _resolve_env(v, raw) for k, v in raw.items()}
+    return env, None
+
+
+def _cpp_region(text: str, tag: str) -> str | None:
+    begin = f"// @recipe-data.begin {tag}"
+    end = f"// @recipe-data.end {tag}"
+    b = text.find(begin)
+    e = text.find(end)
+    if b < 0 or e < 0 or e <= b:
+        return None
+    return text[b + len(begin):e]
+
+
+def _parse_constants(constants_text: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for m in _CONST_RX.finditer(constants_text):
+        out[m.group(1)] = m.group(2).replace('\\"', '"').replace("\\\\", "\\")
+    return out
+
+
+def _parse_view_catalog(view_text: str, constants: dict[str, str]) -> tuple[set[str], list[str]]:
+    """解析 math_view_catalog 的 viewName 集合（符号取契约常量；未解析 = 失效原因）。"""
+    code = _strip_cpp_comments(view_text)
+    views: set[str] = set()
+    errors: list[str] = []
+    for m in _VIEW_NAME_RX.finditer(code):
+        literal, sym = m.group(1), m.group(2)
+        if literal is not None:
+            views.add(literal)
+            continue
+        if sym in ("viewName",):
+            continue
+        resolved = constants.get(sym)
+        if resolved is None:
+            errors.append(f"视图目录里的 viewName 符号 {sym} 无法解析成契约常量")
+            continue
+        views.add(resolved)
+    return views, errors
+
+
+def _recipe_symbol(value) -> str:
+    """取枚举/限定标识符的尾段（`MathResourceKind::image` → `image`）。"""
+    return value.split("::")[-1] if isinstance(value, str) else ""
+
+
+def _parse_manifest_ids(text: str) -> tuple[set[str], str | None]:
+    try:
+        root = parse_lua_table(text)
+    except LuaParseError as exc:
+        return set(), f"upscale_grad_manifest Lua 解析失败：{exc}"
+    except Exception as exc:  # noqa: BLE001
+        return set(), f"upscale_grad_manifest Lua 解析异常（{type(exc).__name__}: {exc}）"
+    if not isinstance(root, dict) or not isinstance(root.get("rows"), list):
+        return set(), "upscale_grad_manifest 缺 rows 数组"
+    if not root["rows"]:
+        return set(), "upscale_grad_manifest rows 为空（扫描面为空）"
+    ids: set[str] = set()
+    for row in root["rows"]:
+        if isinstance(row, dict) and isinstance(row.get("id"), str):
+            ids.add(row["id"])
+    if not ids:
+        return set(), "upscale_grad_manifest 解析不到 row id"
+    return ids, None
+
+
+def _parse_math_ops(text: str) -> tuple[dict[str, dict], str | None]:
+    try:
+        root = json.loads(text)
+    except ValueError as exc:
+        return {}, f"math_ops.json JSON 解析失败：{exc}"
+    if not isinstance(root, dict) or not isinstance(root.get("ops"), list):
+        return {}, "math_ops.json 缺 ops 数组"
+    if not root["ops"]:
+        return {}, "math_ops.json ops 为空（扫描面为空）"
+    ops: dict[str, dict] = {}
+    for op in root["ops"]:
+        if isinstance(op, dict) and isinstance(op.get("name"), str):
+            ops[op["name"]] = op
+    if not ops:
+        return {}, "math_ops.json 解析不到 op name"
+    return ops, None
+
+
+def _check_boundary_registry(ws: list[Warning], env: dict, catalog_rel: str,
+                             constants: dict[str, str], load_source,
+                             counts: dict[str, int]) -> set[str]:
+    raw = env.get("kBoundaryOps")
+    if not isinstance(raw, list) or not raw:
+        ws.append(_recipe_fail(catalog_rel, 0,
+                               "解析不到 kBoundaryOps 表或表为空（标记块被删/数据格式变了？）"))
+        return set()
+    ids: set[str] = set()
+    for i, spec in enumerate(raw):
+        if not isinstance(spec, dict):
+            ws.append(_recipe_fail(catalog_rel, 0, f"kBoundaryOps[{i}] 不是表"))
+            continue
+        bid = spec.get("id")
+        if not isinstance(bid, str) or not bid:
+            ws.append(_recipe_fail(catalog_rel, 0, f"kBoundaryOps[{i}] 缺 id"))
+            continue
+        if bid in ids:
+            ws.append(_recipe_fail(catalog_rel, 0, f"kBoundaryOps id 重复：{bid}"))
+            continue
+        ids.add(bid)
+        for field in ("forwardBehavior", "backwardProxy", "sourceFile", "sourceAnchor"):
+            val = spec.get(field)
+            if not isinstance(val, str) or not val:
+                ws.append(_recipe_fail(catalog_rel, 0,
+                                       f"BoundaryOpSpec '{bid}' 的 {field} 为空/非字符串"))
+        kind = _recipe_symbol(spec.get("kind"))
+        if kind not in _BOUNDARY_KINDS:
+            ws.append(_recipe_fail(catalog_rel, 0,
+                                   f"BoundaryOpSpec '{bid}' 的 kind={kind!r} 不在合法词表"))
+        src_file = spec.get("sourceFile") if isinstance(spec.get("sourceFile"), str) else ""
+        anchor = spec.get("sourceAnchor") if isinstance(spec.get("sourceAnchor"), str) else ""
+        if src_file and anchor:
+            src = load_source(src_file)
+            if src is None:
+                ws.append(_recipe_fail(src_file, 0,
+                                       f"BoundaryOpSpec '{bid}' 的 sourceFile 读不到（锚面空跑）"))
+            elif src.count(anchor) == 0:
+                ws.append(Warning(src_file, 0,
+                                  _RECIPE_PFX + f"BoundaryOpSpec '{bid}' 的 sourceAnchor 出现 0 次"
+                                  f"（锚漂）：{anchor!r}", "warning"))
+            else:
+                counts["边界锚"] += 1
+    return ids
+
+
+def _check_binding(ws: list[Warning], catalog_rel: str, recipe_id: str, binding,
+                   constants: dict[str, str], views: set[str],
+                   counts: dict[str, int]) -> tuple[str, str]:
+    """检查一条绑定（视图存在性 + 符号解析）；返回 (phase_raw, direction_raw)。"""
+    if not isinstance(binding, dict):
+        ws.append(Warning(catalog_rel, 0,
+                          _RECIPE_PFX + f"recipe '{recipe_id}' 的 binding 不是表", "warning"))
+        return "", ""
+    edge = binding.get("edge")
+    if not isinstance(edge, dict):
+        ws.append(Warning(catalog_rel, 0,
+                          _RECIPE_PFX + f"recipe '{recipe_id}' 的 binding 缺 edge", "warning"))
+        return "", ""
+    raw_view = edge.get("viewName")
+    if not isinstance(raw_view, str) or not raw_view:
+        ws.append(Warning(catalog_rel, 0,
+                          _RECIPE_PFX + f"recipe '{recipe_id}' 的 binding viewName 为空",
+                          "warning"))
+        return "", ""
+    view = constants.get(raw_view, raw_view)
+    if view not in views:
+        ws.append(Warning(catalog_rel, 0,
+                          _RECIPE_PFX + f"recipe '{recipe_id}' 引用的视图 '{view}' 不在 "
+                          "math_view_catalog 里", "warning"))
+    else:
+        counts["视图"] += 1
+    phase = _recipe_symbol(binding.get("phase")) or "single"
+    direction = _recipe_symbol(binding.get("direction")) or "input"
+    return phase, direction
+
+
+def _check_recipe(ws: list[Warning], catalog_rel: str, decl, constants: dict[str, str],
+                  views: set[str], ops: dict[str, dict], boundary_ids: set[str],
+                  manifest_ids: set[str], param_registry_text: str, param_names: set[str],
+                  load_source, seen_ids: set[str], counts: dict[str, int]) -> str | None:
+    """检查单条 recipe；返回 recipe id（解析不出 = None）。"""
+    if not isinstance(decl, dict) or not isinstance(decl.get("recipe"), dict):
+        ws.append(_recipe_fail(catalog_rel, 0, "kRecipeDecls 项缺 recipe 表"))
+        return None
+    recipe = decl["recipe"]
+    rid = recipe.get("id")
+    if not isinstance(rid, str) or not rid:
+        ws.append(_recipe_fail(catalog_rel, 0, "recipe 缺 id"))
+        return None
+    if rid in seen_ids:
+        ws.append(_recipe_fail(catalog_rel, 0, f"recipe id 重复：{rid}"))
+    seen_ids.add(rid)
+    counts["recipes"] += 1
+
+    raw_states = {}
+    for field in ("forwardPassState", "adjointPassState", "adjointSizeFrom",
+                  "adjointAnchorPass"):
+        val = recipe.get(field)
+        if not isinstance(val, str) or not val:
+            ws.append(Warning(catalog_rel, 0,
+                              _RECIPE_PFX + f"recipe '{rid}' 缺 {field}", "warning"))
+            raw_states[field] = ""
+            continue
+        raw_states[field] = val
+        if val not in constants and val not in views:
+            ws.append(_recipe_fail(catalog_rel, 0,
+                                   f"recipe '{rid}' 的 {field}={val!r} 无法解析成契约常量"))
+    fwd_state = constants.get(raw_states["forwardPassState"],
+                              raw_states["forwardPassState"])
+    adj_state = constants.get(raw_states["adjointPassState"], raw_states["adjointPassState"])
+    wg = recipe.get("workgroup")
+    if not (isinstance(wg, list) and len(wg) == 3
+            and all(isinstance(x, int) and x >= 1 for x in wg)):
+        ws.append(Warning(catalog_rel, 0,
+                          _RECIPE_PFX + f"recipe '{rid}' 的 workgroup 非法（需三轴 >=1）",
+                          "warning"))
+
+    # 绑定：视图在 catalog + 相位成对
+    bindings = recipe.get("bindings")
+    phases: list[str] = []
+    if not isinstance(bindings, list) or not bindings:
+        ws.append(Warning(catalog_rel, 0,
+                          _RECIPE_PFX + f"recipe '{rid}' 的 bindings 为空", "warning"))
+    else:
+        for binding in bindings:
+            phase, _direction = _check_binding(ws, catalog_rel, rid, binding, constants,
+                                               views, counts)
+            phases.append(phase)
+        if phases.count("phaseA") != phases.count("phaseB"):
+            ws.append(Warning(catalog_rel, 0,
+                              _RECIPE_PFX + f"recipe '{rid}' 相位别名双边不成对"
+                              f"（phaseA={phases.count('phaseA')} / "
+                              f"phaseB={phases.count('phaseB')}；不能只画单相）", "warning"))
+
+    # mathOps 引用：存在 + 源码锚未漂 + passState 一致 + op 边界 id 在注册表
+    op_list = recipe.get("mathOps")
+    if not isinstance(op_list, list) or not op_list:
+        ws.append(Warning(catalog_rel, 0,
+                          _RECIPE_PFX + f"recipe '{rid}' 的 mathOps 为空", "warning"))
+        op_list = []
+    seen_ops: set[str] = set()
+    for op_name in op_list:
+        if not isinstance(op_name, str) or not op_name:
+            ws.append(_recipe_fail(catalog_rel, 0, f"recipe '{rid}' 的 mathOps 含空项"))
+            continue
+        if op_name in seen_ops:
+            ws.append(Warning(catalog_rel, 0,
+                              _RECIPE_PFX + f"recipe '{rid}' 重复引用 mathOp '{op_name}'",
+                              "warning"))
+        seen_ops.add(op_name)
+        counts["ops"] += 1
+        op = ops.get(op_name)
+        if op is None:
+            ws.append(Warning(catalog_rel, 0,
+                              _RECIPE_PFX + f"recipe '{rid}' 引用的 mathOp '{op_name}' "
+                              "不在 math_ops.json 里", "warning"))
+            continue
+        if op.get("passState") != fwd_state:
+            ws.append(Warning(catalog_rel, 0,
+                              _RECIPE_PFX + f"recipe '{rid}' 的 forwardPassState '{fwd_state}' "
+                              f"与 mathOp '{op_name}' 的 passState "
+                              f"'{op.get('passState')}' 不一致", "warning"))
+        module = op.get("sourceModule") if isinstance(op.get("sourceModule"), str) else ""
+        anchor = op.get("sourceAnchor") if isinstance(op.get("sourceAnchor"), str) else ""
+        if module and anchor:
+            src = load_source(module)
+            if src is None:
+                ws.append(_recipe_fail(module, 0,
+                                       f"recipe '{rid}' 引用的 mathOp '{op_name}' 的 "
+                                       "sourceModule 读不到（锚面空跑）"))
+            elif src.count(anchor) == 0:
+                ws.append(Warning(module, 0,
+                                  _RECIPE_PFX + f"recipe '{rid}' 引用的 mathOp '{op_name}' "
+                                  f"sourceAnchor 出现 0 次（签名/锚漂）：{anchor!r}",
+                                  "warning"))
+        for ob in op.get("boundaryOpIds", []) if isinstance(op.get("boundaryOpIds"), list) else []:
+            if ob not in boundary_ids:
+                ws.append(Warning(catalog_rel, 0,
+                                  _RECIPE_PFX + f"mathOp '{op_name}' 的 boundaryOpId '{ob}' "
+                                  "不在 BoundaryOpSpec 注册表里", "warning"))
+
+    # 边界 / 固定梯度行 / 参数引用
+    for field, valid, label, count_key, src_name in (
+            ("boundaryOpIds", boundary_ids, "BoundaryOpSpec 注册表", "边界",
+             "boundaryOpIds"),
+            ("gradManifestIds", manifest_ids, "upscale_grad_manifest 行", "梯度行",
+             "gradManifestIds"),
+            ("paramRefs", param_names, "参数注册表", "参数", "paramRefs")):
+        refs = recipe.get(field)
+        if not isinstance(refs, list) or not refs:
+            ws.append(Warning(catalog_rel, 0,
+                              _RECIPE_PFX + f"recipe '{rid}' 的 {src_name} 为空", "warning"))
+            continue
+        seen_refs: set[str] = set()
+        for ref in refs:
+            if not isinstance(ref, str) or not ref:
+                ws.append(_recipe_fail(catalog_rel, 0,
+                                       f"recipe '{rid}' 的 {src_name} 含空项"))
+                continue
+            if ref in seen_refs:
+                ws.append(Warning(catalog_rel, 0,
+                                  _RECIPE_PFX + f"recipe '{rid}' 的 {src_name} 重复 '{ref}'",
+                                  "warning"))
+            seen_refs.add(ref)
+            if ref not in valid:
+                ws.append(Warning(catalog_rel, 0,
+                                  _RECIPE_PFX + f"recipe '{rid}' 的 {src_name} 引用 '{ref}' "
+                                  f"不在 {label} 里", "warning"))
+            else:
+                counts[count_key] += 1
+
+    # 参数/反向完备性引用（kBackward 里该参数的 forward/adjoint 符号与 recipe 一致）
+    for ref in recipe.get("paramRefs") if isinstance(recipe.get("paramRefs"), list) else []:
+        if not isinstance(ref, str) or ref not in param_names:
+            continue
+        pat = re.compile(r'\{\s*"' + re.escape(ref)
+                         + r'"\s*,\s*\{([^}]*)\}\s*,\s*\{([^}]*)\}')
+        hit = pat.search(param_registry_text)
+        if hit is None:
+            ws.append(Warning(catalog_rel, 0,
+                              _RECIPE_PFX + f"recipe '{rid}' 的参数 '{ref}' 在 "
+                              "upscale_param_registry 的反向完备性表里找不到", "warning"))
+            continue
+        fwd_group = {tok.strip() for tok in hit.group(1).split(",") if tok.strip()}
+        adj_group = {tok.strip() for tok in hit.group(2).split(",") if tok.strip()}
+        if raw_states["forwardPassState"] not in fwd_group:
+            ws.append(Warning(catalog_rel, 0,
+                              _RECIPE_PFX + f"参数 '{ref}' 的 forwardPasses 不含 recipe "
+                              f"forwardPassState {raw_states['forwardPassState']}", "warning"))
+        if raw_states["adjointPassState"] not in adj_group:
+            ws.append(Warning(catalog_rel, 0,
+                              _RECIPE_PFX + f"参数 '{ref}' 的 adjointPasses 不含 recipe "
+                              f"adjointPassState {raw_states['adjointPassState']}", "warning"))
+
+    # adjoint 政策/入口声明
+    adj = recipe.get("adjoint")
+    if not isinstance(adj, dict):
+        ws.append(_recipe_fail(catalog_rel, 0, f"recipe '{rid}' 缺 adjoint 声明"))
+    else:
+        kind = _recipe_symbol(adj.get("kind"))
+        entry = adj.get("entry", "")
+        wrapper = adj.get("wrapperEntry", "")
+        module = adj.get("sourceModule", "")
+        note = adj.get("note", "")
+        if kind not in ("autoBwdThinWrapper", "manualEntry", "nonDiff"):
+            ws.append(_recipe_fail(catalog_rel, 0,
+                                   f"recipe '{rid}' 的 adjoint kind={kind!r} 非法"))
+        if not isinstance(module, str) or not module:
+            ws.append(Warning(catalog_rel, 0,
+                              _RECIPE_PFX + f"recipe '{rid}' 的 adjoint.sourceModule 为空",
+                              "warning"))
+        if not isinstance(note, str) or not note:
+            ws.append(Warning(catalog_rel, 0,
+                              _RECIPE_PFX + f"recipe '{rid}' 的 adjoint.note 为空",
+                              "warning"))
+        ok_entry = isinstance(entry, str) and bool(entry)
+        ok_wrapper = isinstance(wrapper, str) and bool(wrapper)
+        if kind == "manualEntry" and (not ok_entry or ok_wrapper):
+            ws.append(Warning(catalog_rel, 0,
+                              _RECIPE_PFX + f"recipe '{rid}' manualEntry 要求 entry 非空且 "
+                              "wrapperEntry 为空", "warning"))
+        elif kind == "autoBwdThinWrapper" and (ok_entry or not ok_wrapper):
+            ws.append(Warning(catalog_rel, 0,
+                              _RECIPE_PFX + f"recipe '{rid}' autoBwdThinWrapper 要求 "
+                              "wrapperEntry 非空且 entry 为空", "warning"))
+        elif kind == "nonDiff" and (ok_entry or ok_wrapper):
+            ws.append(Warning(catalog_rel, 0,
+                              _RECIPE_PFX + f"recipe '{rid}' nonDiff 档 entry/wrapperEntry "
+                              "必须为空", "warning"))
+        symbol = entry if kind == "manualEntry" else (wrapper if kind == "autoBwdThinWrapper" else "")
+        if isinstance(module, str) and module:
+            src = load_source(module)
+            if src is None:
+                ws.append(_recipe_fail(module, 0,
+                                       f"recipe '{rid}' 的 adjoint.sourceModule 读不到"))
+            elif isinstance(symbol, str) and symbol and src.count(symbol) == 0:
+                ws.append(Warning(module, 0,
+                                  _RECIPE_PFX + f"recipe '{rid}' 的伴随入口 '{symbol}' 在 "
+                                  f"{module} 里出现 0 次（入口漂移？）", "warning"))
+    return rid
+
+
+def _reconcile_recipes(
+        catalog_text: str | None, math_ops_text: str | None, manifest_text: str | None,
+        view_catalog_text: str | None, constants_text: str | None,
+        param_registry_text: str | None,
+        load_source: Callable[[str], str | None],
+        catalog_rel: str = "kdx/scene/math_recipe_catalog_impl.cppm",
+        math_ops_rel: str = MATH_OPS_JSON,
+        manifest_rel: str = UPSCALE_GRAD_MANIFEST,
+        view_catalog_rel: str = "kdx/scene/math_view_catalog_impl.cppm",
+        constants_rel: str = "kdx/scene/render_graph_contracts.cppm",
+        param_registry_rel: str = "kdx/base/upscale_param_registry_impl.cppm",
+) -> tuple[list[Warning], dict[str, int]]:
+    """recipe 目录对账（纯函数：文本进、Warning 出；可被合成输入注入）。"""
+    ws: list[Warning] = []
+    counts = {"recipes": 0, "ops": 0, "视图": 0, "边界": 0, "边界锚": 0,
+              "梯度行": 0, "参数": 0}
+
+    # ── 规则自身失效面（读不到/解析失败/扫描面空）= error ──
+    if catalog_text is None:
+        return [_recipe_fail(catalog_rel, 0,
+                             f"读不到 recipe 目录（{catalog_rel}）——本次未做任何对账")], counts
+    if constants_text is None:
+        return [_recipe_fail(constants_rel, 0,
+                             f"读不到契约常量文件（{constants_rel}）——本次未做任何对账")], counts
+    constants = _parse_constants(constants_text)
+    if not constants:
+        return [_recipe_fail(constants_rel, 0,
+                             "契约常量解析出 0 条（解析器失效）——本次未做任何对账")], counts
+    if view_catalog_text is None:
+        return [_recipe_fail(view_catalog_rel, 0,
+                             f"读不到视图目录（{view_catalog_rel}）——本次未做任何对账")], counts
+    views, view_errors = _parse_view_catalog(view_catalog_text, constants)
+    for err in view_errors:
+        ws.append(_recipe_fail(view_catalog_rel, 0, err))
+    if not views:
+        return [_recipe_fail(view_catalog_rel, 0,
+                             "视图目录解析出 0 个 viewName（扫描面为空）"
+                             "——本次未做任何对账")], counts
+
+    if math_ops_text is None:
+        ws.append(_recipe_fail(math_ops_rel, 0,
+                               f"读不到 math_ops.json（{math_ops_rel}）——op 对账面空跑"))
+        ops: dict[str, dict] = {}
+    else:
+        ops, op_err = _parse_math_ops(math_ops_text)
+        if op_err:
+            ws.append(_recipe_fail(math_ops_rel, 0, op_err + "——op 对账面空跑"))
+    if manifest_text is None:
+        ws.append(_recipe_fail(manifest_rel, 0,
+                               f"读不到固定梯度 manifest（{manifest_rel}）——行对账面空跑"))
+        manifest_ids: set[str] = set()
+    else:
+        manifest_ids, man_err = _parse_manifest_ids(manifest_text)
+        if man_err:
+            ws.append(_recipe_fail(manifest_rel, 0, man_err + "——行对账面空跑"))
+    if param_registry_text is None:
+        ws.append(_recipe_fail(param_registry_rel, 0,
+                               f"读不到参数注册表（{param_registry_rel}）——参数对账面空跑"))
+        param_names: set[str] = set()
+    else:
+        param_names = set(re.findall(r'\bp[123]\(\s*"([^"]+)"', param_registry_text))
+        if not param_names:
+            ws.append(_recipe_fail(param_registry_rel, 0,
+                                   "参数注册表解析出 0 个参数名（扫描面为空）"
+                                   "——参数对账面空跑"))
+
+    # ── 解析两段标记数据表 ──
+    boundary_region = _cpp_region(catalog_text, "boundaryOps")
+    recipe_region = _cpp_region(catalog_text, "recipes")
+    boundary_ids: set[str] = set()
+    if boundary_region is None:
+        ws.append(_recipe_fail(catalog_rel, 0,
+                               "找不到 // @recipe-data.begin/end boundaryOps 区段（标记被删？）"))
+    else:
+        b_env, b_err = _parse_cpp_array_decls(boundary_region)
+        if b_err:
+            ws.append(_recipe_fail(catalog_rel, 0, b_err))
+        else:
+            boundary_ids = _check_boundary_registry(ws, b_env, catalog_rel, constants,
+                                                    load_source, counts)
+            if not boundary_ids:
+                ws.append(_recipe_fail(catalog_rel, 0,
+                                       "BoundaryOpSpec 注册表解析出 0 条（扫描面为空）"))
+
+    if recipe_region is None:
+        ws.append(_recipe_fail(catalog_rel, 0,
+                               "找不到 // @recipe-data.begin/end recipes 区段（标记被删？）"))
+        return ws, counts
+    r_env, r_err = _parse_cpp_array_decls(recipe_region)
+    if r_err:
+        ws.append(_recipe_fail(catalog_rel, 0, r_err))
+        return ws, counts
+    decls = r_env.get("kRecipeDecls")
+    if not isinstance(decls, list) or not decls:
+        ws.append(_recipe_fail(catalog_rel, 0,
+                               "解析不到 kRecipeDecls 表或表为空（扫描面为空）"))
+        return ws, counts
+
+    seen_ids: set[str] = set()
+    used_boundary_refs: set[str] = set()
+    for decl in decls:
+        rid = _check_recipe(ws, catalog_rel, decl, constants, views, ops, boundary_ids,
+                            manifest_ids, param_registry_text or "", param_names,
+                            load_source, seen_ids, counts)
+        if rid is not None and isinstance(decl, dict):
+            recipe = decl.get("recipe")
+            if isinstance(recipe, dict) and isinstance(recipe.get("boundaryOpIds"), list):
+                used_boundary_refs.update(x for x in recipe["boundaryOpIds"]
+                                          if isinstance(x, str))
+    for bid in sorted(boundary_ids - used_boundary_refs):
+        ws.append(Warning(catalog_rel, 0,
+                          _RECIPE_PFX + f"BoundaryOpSpec '{bid}' 未被任何 recipe 引用"
+                          "（孤儿边界声明）", "warning"))
+    return ws, counts
+
+
+# ─── recipe 正反锚自检（第一条必须是阳性对照；合成输入直接喂 `_reconcile_recipes` 本体）────
+
+_ANCHOR_RECIPE_CATALOG_REL = "kdx/scene/probe_recipe_catalog.cppm"
+_ANCHOR_RECIPE_OPS_REL = "kdx/generated/probe_math_ops.json"
+_ANCHOR_RECIPE_MANIFEST_REL = "kdx/probe_grad_manifest.lua"
+_ANCHOR_RECIPE_VIEW_REL = "kdx/scene/probe_view_catalog.cppm"
+_ANCHOR_RECIPE_CONST_REL = "kdx/scene/probe_contracts.cppm"
+_ANCHOR_RECIPE_PARAM_REL = "kdx/base/probe_param_registry_impl.cppm"
+
+_ANCHOR_RECIPE_CONSTANTS = """\
+export inline constexpr std::string_view kProbeFwdState = "probe_fwd";
+export inline constexpr std::string_view kProbeAdjState = "probe_adj";
+export inline constexpr std::string_view kProbeAnchorState = "probe_tonemap";
+export inline constexpr std::string_view kProbeInName = "probe_in";
+export inline constexpr std::string_view kProbeOutName = "probe_out";
+export inline constexpr std::string_view kProbeParamName = "probe_param_buffer";
+export inline constexpr std::string_view kProbeExposureName = "probe_exposure";
+"""
+
+_ANCHOR_RECIPE_VIEW_CATALOG = """\
+constexpr std::array<ImageViewDecl, 2> kProbeImageDecls{{
+    {.viewName = kProbeInName, .spec = {}},
+    {.viewName = kProbeOutName, .spec = {}},
+}};
+constexpr std::array<ImageViewDecl, 1> kProbeExposureDecls{{
+    {.viewName = kProbeExposureName, .spec = {}},
+}};
+constexpr std::array<BufferViewDecl, 1> kProbeBufferDecls{{
+    {.viewName = kProbeParamName, .spec = {}},
+}};
+"""
+
+_ANCHOR_RECIPE_MATH_OPS_JSON = json.dumps({
+    "note": "synthetic",
+    "ops": [{
+        "name": "probeOp",
+        "passState": "probe_fwd",
+        "sourceModule": "kdx/shaders/probe.slang",
+        "entry": "probeOp",
+        "diff": "autoBwd",
+        "adjointEntry": "",
+        "sourceAnchor": "float probeOp(float x)",
+        "returnType": "float",
+        "differentiable": True,
+        "noDiff": False,
+        "params": [{"name": "x", "type": "float", "out": False, "inOut": False}],
+        "boundaryOpIds": ["probe.store_ste"],
+    }],
+}, ensure_ascii=False, indent=2)
+
+_ANCHOR_RECIPE_MANIFEST = """\
+return {
+    rows = {
+        {
+            id = "grad_probe_1",
+            pass = "probe",
+            location = "probe",
+            nonDiff = "x",
+            forwardPreserved = "保留",
+            backwardProxy = "STE",
+            reason = "probe",
+            paramRequired = "否",
+        },
+    },
+}
+"""
+
+_ANCHOR_RECIPE_PARAM_REGISTRY = """\
+constexpr std::array<UpscaleParamSpec, 1> kTunables{{
+    p1("probe_param", G::rcas, S::trainableParamBuffer, D::smooth, true,
+        0.5, 0.0, 1.0, kParams, "float probeParam;", "", "probe"),
+}};
+constexpr std::array<UpscaleBackwardCompletenessSpec, 1> kBackward{{
+    {"probe_param", {kProbeFwdState}, {kProbeAdjState}, {kProbeFwdState}, 0u,
+        UpscaleStructuralZeroKind::none, ""},
+}};
+"""
+
+_PROBE_BINDINGS = """\
+const std::array<MathRecipeBinding, 4> kProbeBindings{{
+    {.edge = MathEdgeRef{.kind = MathResourceKind::image, .viewName = kProbeExposureName},
+        .usage = RecipeEdgeUsage::sampleRead, .direction = RecipeEdgeDirection::input,
+        .external = true},
+    {.edge = MathEdgeRef{.kind = MathResourceKind::image, .viewName = kProbeInName},
+        .usage = RecipeEdgeUsage::sampleRead, .direction = RecipeEdgeDirection::input,
+        .phase = RecipeEdgePhase::phaseA},
+    {.edge = MathEdgeRef{.kind = MathResourceKind::image, .viewName = kProbeOutName},
+        .usage = RecipeEdgeUsage::sampleRead, .direction = RecipeEdgeDirection::input,
+        .phase = RecipeEdgePhase::phaseB},
+    {.edge = MathEdgeRef{.kind = MathResourceKind::image, .viewName = kProbeOutName},
+        .usage = RecipeEdgeUsage::storageImageWrite,
+        .direction = RecipeEdgeDirection::output},
+}};
+"""
+
+_PROBE_RECIPE_DECL = """\
+    {.id = RecipeId{1},
+     .recipe = MathRecipe{
+        .id = "probe",
+        .forwardPassState = kProbeFwdState,
+        .adjointPassState = kProbeAdjState,
+        .workgroup = {8u, 8u, 1u},
+        .adjointSizeFrom = kProbeOutName,
+        .adjointAnchorPass = kProbeAnchorState,
+        .bindings = kProbeBindings,
+        .mathOps = kProbeOps,
+        .boundaryOpIds = kProbeBoundary,
+        .gradManifestIds = kProbeGrads,
+        .paramRefs = kProbeParams,
+        .adjoint = MathRecipeAdjoint{
+            .kind = RecipeAdjointKind::autoBwdThinWrapper,
+            .wrapperEntry = "probeWrapper",
+            .sourceModule = "kdx/shaders/probe_adj.slang",
+            .note = "static wrapper",
+        },
+    }},
+"""
+
+
+def _probe_recipe_catalog(bindings: str | None = None, ops: str | None = None,
+                          boundary_refs: str | None = None, grads: str | None = None,
+                          params: str | None = None, decls: str | None = None,
+                          boundary_ops: str | None = None) -> str:
+    bindings = bindings if bindings is not None else _PROBE_BINDINGS
+    ops = ops if ops is not None else 'const std::array<std::string_view, 1> kProbeOps{{ "probeOp" }};\n'
+    boundary_refs = boundary_refs if boundary_refs is not None else (
+        'const std::array<std::string_view, 2> kProbeBoundary'
+        '{{ "probe.store_ste", "probe.finite" }};\n')
+    grads = grads if grads is not None else (
+        'const std::array<std::string_view, 1> kProbeGrads{{ "grad_probe_1" }};\n')
+    params = params if params is not None else (
+        'const std::array<std::string_view, 1> kProbeParams{{ "probe_param" }};\n')
+    decls = decls if decls is not None else _PROBE_RECIPE_DECL
+    boundary_ops = boundary_ops if boundary_ops is not None else """\
+const std::array<BoundaryOpSpec, 2> kBoundaryOps{{
+    {.id = "probe.store_ste", .kind = BoundaryOpKind::imageStoreQuant,
+        .forwardBehavior = "store", .backwardProxy = "STE",
+        .sourceFile = "kdx/shaders/probe.slang", .sourceAnchor = "probeStore"},
+    {.id = "probe.finite", .kind = BoundaryOpKind::singularityGuard,
+        .forwardBehavior = "finite", .backwardProxy = "0",
+        .sourceFile = "kdx/shaders/probe.slang", .sourceAnchor = "probeFinite"},
+}};
+"""
+    return (
+        "// @recipe-data.begin boundaryOps\n" + boundary_ops
+        + "// @recipe-data.end boundaryOps\n"
+        + "// @recipe-data.begin recipes\n" + bindings + ops + boundary_refs + grads
+        + params + "const std::array<MathRecipeDecl, 1> kRecipeDecls{{\n"
+        + decls + "}};\n// @recipe-data.end recipes\n"
+    )
+
+
+_ANCHOR_RECIPE_SOURCES = {
+    "kdx/shaders/probe.slang": "float probeOp(float x)\nprobeStore\nprobeFinite\n",
+    "kdx/shaders/probe_adj.slang": "float probeWrapper(float x) { return x; }\n",
+}
+
+
+def _recipe_anchor_run(**overrides):
+    values = {
+        "catalog": _probe_recipe_catalog(),
+        "ops": _ANCHOR_RECIPE_MATH_OPS_JSON,
+        "manifest": _ANCHOR_RECIPE_MANIFEST,
+        "views": _ANCHOR_RECIPE_VIEW_CATALOG,
+        "constants": _ANCHOR_RECIPE_CONSTANTS,
+        "params": _ANCHOR_RECIPE_PARAM_REGISTRY,
+        "sources": _ANCHOR_RECIPE_SOURCES,
+    }
+    values.update(overrides)
+    return _reconcile_recipes(
+        values["catalog"], values["ops"], values["manifest"], values["views"],
+        values["constants"], values["params"], values["sources"].get,
+        catalog_rel=_ANCHOR_RECIPE_CATALOG_REL,
+        math_ops_rel=_ANCHOR_RECIPE_OPS_REL,
+        manifest_rel=_ANCHOR_RECIPE_MANIFEST_REL,
+        view_catalog_rel=_ANCHOR_RECIPE_VIEW_REL,
+        constants_rel=_ANCHOR_RECIPE_CONST_REL,
+        param_registry_rel=_ANCHOR_RECIPE_PARAM_REL)
+
+
+# 每条 = (名字, kwargs_覆盖 dict, 期望 [(消息子串, severity)])
+# 🔴 第一条必须是阳性对照：它不过 = 锚点把正常输入也判错，后面那些断言就没有意义。
+_RECIPE_ANCHORS: tuple[tuple[str, dict, tuple[tuple[str, str], ...]], ...] = (
+    ("阳性对照：合法 recipe 目录 + math_ops + manifest + 视图目录 + 参数注册表 → 0 条",
+     {}, ()),
+    ("引用的 mathOp 不存在 → 报 op 不在 math_ops.json（warning）",
+     {"catalog": _probe_recipe_catalog(
+         ops='const std::array<std::string_view, 1> kProbeOps{{ "probeMissing" }};\n')},
+     (("mathOp 'probeMissing'", "warning"),)),
+    ("引用的视图不在 catalog → 报不在 math_view_catalog（warning）",
+     {"catalog": _probe_recipe_catalog(
+         bindings=_PROBE_BINDINGS.replace(".viewName = kProbeOutName},", '.viewName = "probe_missing"},', 1))},
+     (("视图 'probe_missing'", "warning"),)),
+    ("引用的边界 id 不在注册表 → 报 BoundaryOpSpec（warning）",
+     {"catalog": _probe_recipe_catalog(
+         boundary_refs='const std::array<std::string_view, 2> kProbeBoundary'
+                       '{{ "probe.store_ste", "probe.missing" }};\n')},
+     (("'probe.missing'", "warning"),)),
+    ("引用的固定梯度行不存在 → 报 manifest 行（warning）",
+     {"catalog": _probe_recipe_catalog(
+         grads='const std::array<std::string_view, 1> kProbeGrads{{ "grad_missing" }};\n')},
+     (("'grad_missing'", "warning"),)),
+    ("引用的参数不存在 → 报参数注册表（warning）",
+     {"catalog": _probe_recipe_catalog(
+         params='const std::array<std::string_view, 1> kProbeParams{{ "probe_missing" }};\n')},
+     (("'probe_missing'", "warning"),)),
+    ("重复引用同一 mathOp → 报重复引用（warning）",
+     {"catalog": _probe_recipe_catalog(
+         ops='const std::array<std::string_view, 2> kProbeOps{{ "probeOp", "probeOp" }};\n')},
+     (("重复引用 mathOp", "warning"),)),
+    ("相位别名只画单相（phaseA 无 phaseB）→ 报双边不成对（warning）",
+     {"catalog": _probe_recipe_catalog(
+         bindings=_PROBE_BINDINGS.replace(
+             "        .phase = RecipeEdgePhase::phaseB},", "        },"))},
+     (("相位别名双边不成对", "warning"),)),
+    ("manualEntry 却无 entry / 仍带 wrapperEntry → 报 adjoint 政策（warning）",
+     {"catalog": _probe_recipe_catalog(
+         decls=_PROBE_RECIPE_DECL.replace(
+             ".kind = RecipeAdjointKind::autoBwdThinWrapper",
+             ".kind = RecipeAdjointKind::manualEntry"))},
+     (("manualEntry 要求 entry 非空", "warning"),)),
+    ("BoundaryOpSpec 锚漂（anchor 出现 0 次）→ 报锚漂（warning）",
+     {"sources": {"kdx/shaders/probe.slang": "float probeOp(float x)\nprobeFinite\n",
+                  "kdx/shaders/probe_adj.slang": "float probeWrapper(float x) { return x; }\n"}},
+     (("BoundaryOpSpec 'probe.store_ste' 的 sourceAnchor 出现 0 次", "warning"),)),
+    ("BoundaryOpSpec 源文件读不到 → 报失效（error）",
+     {"sources": {"kdx/shaders/probe_adj.slang": "float probeWrapper(float x) { return x; }\n"}},
+     (("BoundaryOpSpec 'probe.store_ste' 的 sourceFile 读不到", "error"),)),
+    ("mathOp 源码锚漂 → 报 sourceAnchor 出现 0 次（warning）",
+     {"sources": {"kdx/shaders/probe.slang": "probeStore\nprobeFinite\n",
+                  "kdx/shaders/probe_adj.slang": "float probeWrapper(float x) { return x; }\n"}},
+     (("sourceAnchor 出现 0 次", "warning"),)),
+    ("伴随入口符号在 sourceModule 里找不到 → 报入口漂移（warning）",
+     {"sources": {"kdx/shaders/probe.slang": "float probeOp(float x)\nprobeStore\nprobeFinite\n",
+                  "kdx/shaders/probe_adj.slang": "float other(float x) { return x; }\n"}},
+     (("伴随入口 'probeWrapper'", "warning"),)),
+    ("参数反向完备性表 adjoint 符号不符 → 报 adjointPasses（warning）",
+     {"params": _ANCHOR_RECIPE_PARAM_REGISTRY.replace(
+         "{kProbeFwdState}, {kProbeAdjState}", "{kProbeFwdState}, {kProbeFwdState}")},
+     (("adjointPasses 不含 recipe adjointPassState", "warning"),)),
+    ("缺少 boundaryOps 标记区段 → 报失效（error）",
+     {"catalog": _probe_recipe_catalog().replace(
+         "// @recipe-data.begin boundaryOps", "// removed")},
+     (("boundaryOps 区段", "error"),)),
+    ("缺少 recipes 标记区段 → 报失效（error）",
+     {"catalog": _probe_recipe_catalog().replace(
+         "// @recipe-data.begin recipes", "// removed")},
+     (("recipes 区段", "error"),)),
+    ("catalog 读不到 → 报失效（error）",
+     {"catalog": None},
+     (("读不到 recipe 目录", "error"),)),
+    ("BoundaryOpSpec 注册表导出 0 条 → 报失效（error）",
+     {"catalog": _probe_recipe_catalog(
+         boundary_ops="const std::array<BoundaryOpSpec, 0> kBoundaryOps{{}};\n")},
+     (("BoundaryOpSpec 注册表解析出 0 条", "error"),)),
+    ("kRecipeDecls 为空 → 报扫描面为空（error）",
+     {"catalog": _probe_recipe_catalog().replace(
+         "const std::array<MathRecipeDecl, 1> kRecipeDecls{{\n" + _PROBE_RECIPE_DECL + "}};",
+         "const std::array<MathRecipeDecl, 0> kRecipeDecls{{}};")},
+     (("kRecipeDecls 表或表为空", "error"),)),
+    ("math_ops.json 读不到 → 报失效（error）",
+     {"ops": None},
+     (("读不到 math_ops.json", "error"),)),
+    ("math_ops.json 解析失败 → 报失效（error）",
+     {"ops": "{ not json"},
+     (("math_ops.json JSON 解析失败", "error"),)),
+    ("upscale_grad_manifest 解析失败 → 报失效（error）",
+     {"manifest": "rows = { }"},
+     (("upscale_grad_manifest Lua 解析失败", "error"),)),
+    ("视图目录解析出 0 个 viewName → 报失效（error）",
+     {"views": "// empty\n"},
+     (("视图目录解析出 0 个 viewName", "error"),)),
+    ("参数注册表解析出 0 个参数名 → 报失效（error）",
+     {"params": "// empty\n"},
+     (("参数注册表解析出 0 个参数名", "error"),)),
+    ("契约常量解析出 0 条 → 报失效（error）",
+     {"constants": "// empty\n"},
+     (("契约常量解析出 0 条", "error"),)),
+)
+
+
+def _recipe_anchor_fail(name: str, why: str) -> Warning:
+    return Warning("tools/checks/rules_math_view.py", 0,
+                   f"MathRecipe 规则自检失效：「{name}」{why}", "error")
+
+
+def _recipe_anchor_self_check() -> list[Warning]:
+    """正反锚自检（在规则开头跑）：合成输入喂 `_reconcile_recipes` 本体。"""
+    out: list[Warning] = []
+    for name, overrides, want in _RECIPE_ANCHORS:
+        found, _counts = _recipe_anchor_run(**overrides)
+        if not want:
+            if found:
+                detail = "；".join(f"[{w.severity}] {w.msg}" for w in found[:3])
+                out.append(_recipe_anchor_fail(
+                    name, f"是阳性对照，期望 0 条，实得 {len(found)} 条：{detail}"))
+            continue
+        for sub, sev in want:
+            if not any(sub in w.msg and w.severity == sev for w in found):
+                detail = ("；".join(f"[{w.severity}] {w.msg}" for w in found) or "0 条")
+                out.append(_recipe_anchor_fail(
+                    name, f"期望报出 {sev} 级且含 {sub!r} 的条目，实得：{detail}"))
+    return out
+
+
+# ─── 主规则与读数 ────────────────────────────────────────────────────────────
+
+def math_recipe_checks() -> list[Warning]:
+    """MathRecipe 目录对账（recipe ↔ math_ops ↔ manifest ↔ 视图目录 ↔ 参数注册表）。"""
+    ws = _recipe_anchor_self_check()
+    RECIPE_SCAN.clear()
+    cache: dict[str, str | None] = {}
+
+    def load_source(rel: str) -> str | None:
+        if rel not in cache:
+            cache[rel] = read_text(Path(ROOT) / rel)
+        return cache[rel]
+
+    constants_text = "\n".join(
+        read_text(Path(ROOT) / rel) or "" for rel in MATH_RECIPE_CONSTANT_FILES)
+    view_text = "\n".join(
+        read_text(Path(ROOT) / rel) or "" for rel in MATH_RECIPE_VIEW_CATALOGS)
+    found, counts = _reconcile_recipes(
+        read_text(Path(ROOT) / MATH_RECIPE_CATALOG),
+        read_text(Path(ROOT) / MATH_OPS_JSON),
+        read_text(Path(ROOT) / UPSCALE_GRAD_MANIFEST),
+        view_text, constants_text,
+        read_text(Path(ROOT) / UPSCALE_PARAM_REGISTRY_IMPL),
+        load_source)
+    RECIPE_SCAN.update(counts)
+    ws.extend(found)
+    return ws
+
+
+def math_recipe_readout() -> str:
+    """最近一次执行的覆盖面读数；空串 = 规则没跑到（main.py 据此报「本次未执行」）。"""
+    if not RECIPE_SCAN:
+        return ""
+    if RECIPE_SCAN.get("recipes", 0) == 0:
+        return "**扫描面为空**（见上面的 ERROR）"
+    return (f"{RECIPE_SCAN.get('recipes', 0)} 条 recipe / op 引用 {RECIPE_SCAN.get('ops', 0)}"
+            f" / 视图 {RECIPE_SCAN.get('视图', 0)} / 边界 {RECIPE_SCAN.get('边界', 0)}"
+            f"（锚 {RECIPE_SCAN.get('边界锚', 0)}） / 梯度行 {RECIPE_SCAN.get('梯度行', 0)}"
+            f" / 参数 {RECIPE_SCAN.get('参数', 0)}")

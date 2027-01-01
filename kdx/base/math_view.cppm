@@ -51,6 +51,21 @@ export struct ExtentSpec {
 static_assert(sizeof(ExtentSpec) == 16 && std::is_trivially_copyable_v<ExtentSpec>,
 	"ExtentSpec 必须是 16B 平凡可复制（lua_cpp Aggregate 值类型契约）");
 
+/**
+ * 数学视图逻辑视图的强类型句柄（阶段 3 P2；`Scalar<ViewSpecId>`）。
+ * 数值 = `math_view_catalog` 单源表的门牌（Image 与 Buffer 两段不重叠；非法值由
+ * materializer 拒绝），不在这里重复视图名字符串（词表由 catalog 现取派生到 Lua prelude）。
+ */
+export enum class ViewSpecId : uint32_t {};
+
+/**
+ * pass 级数学 recipe 的目录门牌（`math_recipe_catalog` 单源表；`Scalar<RecipeId>`）。
+ * 与 `ViewSpecId` 同型但数值空间独立（1 起编号；非法值由 materializer 结构化拒绝）。
+ * 住 math_view 而不住 math_recipe：`lua_graph_plan_builder` 主接口只 import math_view，
+ * 把 recipe 类型模块留在实现分区，避免主接口 import 闭包增长。
+ */
+export enum class RecipeId : uint32_t {};
+
 /** 物理标量编码（直接决定硬件量化/编解码 BoundaryOp，并单源推导格式名）。 */
 export enum class StorageEncoding : uint8_t {
 	f32 = 0,
@@ -159,6 +174,9 @@ export enum class BoundaryOpKind : uint8_t {
 	steClamp = 5,
 	roundFloor = 6,
 	bitCast = 7,
+	branchFallback = 8,        ///< 离散分支回落（如 exposure 0 → 1.0）
+	singularityGuard = 9,      ///< 定义域奇点导数归零（如 finiteOrZero）
+	fixedOrderReduction = 10,  ///< 固定顺序归约（确定性语义；非可导）
 };
 
 /** 非可导点 / 硬件边界 / Buffer↔Image 桥接声明（唯一允许放 STE/stop-grad 的位置）。 */
@@ -229,6 +247,14 @@ export bool isValidImageViewSpec(const ImageViewSpec& spec);
  * @return true = 合法
  */
 export bool isValidBufferViewSpec(const BufferViewSpec& spec);
+
+/**
+ * 单条 MathEdgeRef 合法性：kind 值域合法、viewName 非空、image 档 sliceMask!=0。
+ * 供 MathOpSpec 与 MathRecipeBinding 校验器共用（单一判据面）。
+ * @param edge 待判边引用
+ * @return true = 合法
+ */
+export bool isValidMathEdgeRef(const MathEdgeRef& edge);
 
 /**
  * BoundaryOpSpec 合法性：id/forwardBehavior/backwardProxy/sourceFile/sourceAnchor 均非空，

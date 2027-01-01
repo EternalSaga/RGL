@@ -67,7 +67,7 @@ const RgGraphDesc& deferredRenderGraphDesc() {
 		RgGraphDesc d{
 			.attachments =
 				{
-					RgAttachmentDesc{.name = "swapchain", .kind = RgAttachmentKind::swapchain},
+					RgAttachmentDesc{.name = std::string{kSwapchainName}, .kind = RgAttachmentKind::swapchain},
 					RgAttachmentDesc{.name = "depth", .kind = RgAttachmentKind::depth},
 					RgAttachmentDesc{.name = std::string{kSceneHdrName},
 						.kind = RgAttachmentKind::offscreen,
@@ -76,7 +76,7 @@ const RgGraphDesc& deferredRenderGraphDesc() {
 						.kind = RgAttachmentKind::offscreen, .format = std::string{kAoFormat}},
 				},
 		};
-		RgPassDesc geometry{.name = "geometry", .state = "opaque", .drawSource = "opaque"};
+		RgPassDesc geometry{.name = std::string{kGeometryPassName}, .state = "opaque", .drawSource = "opaque"};
 		RgPassDesc light{.name = "light", .kind = RgPassKind::drawLight, .state = "light"};
 		// 4 G-buffer 附件（名字/格式 = kGBufferAttachments 单一真相源，geometry 写序 =
 		// light 读序 = light.frag binding 4-7）。GB 清黑（0）——默认 0.1 灰会让空像素

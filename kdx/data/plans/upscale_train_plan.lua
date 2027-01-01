@@ -49,12 +49,36 @@
 -- （l2_temporal）头注释。rcas adjoint 数学/固定梯度代理见
 -- `kdx/shaders/training_rcas_adjoint.comp.slang` 头注释。
 
+-- 参考臂：手写 training_rcas_adjoint pass（默认路径逐位不变；`rcas_recipe=true` 时改由
+-- `g:materialize_recipe_adjoint(rg.recipe.rcas)` 从 MathRecipe 单源生成同一 pass）。
+local function emitRcasAdjointHandwritten(g)
+    -- 4/9 training_rcas_adjoint（16×16，imageExtent = training_rcas_dinput）
+    local adjoint = g:new_pass(rg.state.training_rcas_adjoint, rg.pass.compute)
+    adjoint:state(rg.state.training_rcas_adjoint):workgroup(16, 16, 1)
+    adjoint:size_from(rg.name.training_rcas_dinput)
+    adjoint:input(rg.name.training_dloss, rg.usage.sampleRead)
+    -- 前向 rcas 输入是 ping-pong 相位别名（internal_upscaled_1/2）；静态图两相都画边，
+    -- 节点体按共享相位状态选实际绑定槽（与 upscale_rcas 的相位事实一致）。
+    adjoint:input(rg.name.upscale_internal_upscaled_1, rg.usage.sampleRead)
+    adjoint:input(rg.name.upscale_internal_upscaled_2, rg.usage.sampleRead)
+    adjoint:input(rg.name.upscale_param_buffer, rg.usage.storageRead)
+    adjoint:output(rg.name.training_rcas_dinput, rg.usage.storageImageWrite,
+        rg.load.load, rg.store.store)
+    adjoint:output(rg.name.training_dparams_partial, rg.usage.storageImageWrite,
+        rg.load.load, rg.store.store)
+    g:insert_before(adjoint, rg.name.tonemap)
+
+end
+
 local function plan()
     local g = graph_new()
 
     -- 形态参数（builtinIntent 种入；缺省 = l2 既有形态）。
     local lossMode = g:param_text("loss") or "l2"
     local temporal = lossMode == "l2_temporal"
+    -- 阶段 3 P3 双轨开关：rcas adjoint 段由 MathRecipe materializer 生成（缺省 false =
+    -- 手写参考臂逐位不变；需同步 nodeParams schema）。
+    local rcasRecipe = g:param_bool("rcas_recipe") or false
 
     -- 幂等/部分落图：名字是判据（重编译/trial 同一份 desc 可能跑两次）。
     local basePasses = {
@@ -175,8 +199,8 @@ local function plan()
 
     -- ── 基础 14 枚图属图像附件（规格与 trainingImageAttachmentDescs(false) 逐字段一致）──
     local function add_image(name, opts)
-        local a = g:new_attachment(name, rg.kind.offscreen,
-            opts.format or rg.format.rgba32_sfloat)
+        local a = g:new_attachment(name, rg.kind.offscreen)
+            :image_format(opts.format or rg.image_format.rgba32_sfloat)
         if opts.fixed then
             a:extent(opts.fixed.w, opts.fixed.h)
         elseif opts.renderBase then
@@ -197,39 +221,36 @@ local function plan()
     add_image(rg.name.training_dparams_readout, {fixed = {w = 3, h = 1}})
     add_image(rg.name.training_accum_partial, {})
     add_image(rg.name.training_accum_dmask_local, {})
-    add_image(rg.name.training_accum_dluma_local, {format = rg.format.r32_sfloat})
+    add_image(rg.name.training_accum_dluma_local, {format = rg.image_format.r32_sfloat})
     add_image(rg.name.training_accum_dmask, {renderBase = true})
     add_image(rg.name.training_accum_dluma,
-        {renderBase = true, format = rg.format.r32_sfloat})
+        {renderBase = true, format = rg.image_format.r32_sfloat})
     add_image(rg.name.training_reactivity_partial, {renderBase = true})
     add_image(rg.name.training_instability_dmask, {renderBase = true})
     if temporal then
         -- 末尾追加 index 14..17（不移动既有 0..13 槽号）。
         add_image(rg.name.training_prev_out,
-            {format = rg.format.rgba16_sfloat, history = true, storage = false})
+            {format = rg.image_format.rgba16_sfloat, history = true, storage = false})
         add_image(rg.name.training_prev_gt, {})
         add_image(rg.name.training_velocity, {renderBase = true})
         add_image(rg.name.training_temporal_diff, {})
     end
 
     -- ── 基础 3 枚 buffer 附件（GT 宿主上传 resident；loss 标量/dParams 梯度图内写）─────
-    local gtBuffer = g:new_attachment(rg.name.training_gt_buffer, rg.kind.buffer,
-        rg.format.inherit)
+    local gtBuffer = g:new_attachment(rg.name.training_gt_buffer, rg.kind.buffer)
     gtBuffer:resident(true)
     g:append(gtBuffer)
-    local lossScalar = g:new_attachment(rg.name.training_loss_scalar, rg.kind.buffer,
-        rg.format.inherit)
+    local lossScalar = g:new_attachment(rg.name.training_loss_scalar, rg.kind.buffer)
     g:append(lossScalar)
-    local dparams = g:new_attachment(rg.name.training_dparams, rg.kind.buffer,
-        rg.format.inherit)
+    local dparams = g:new_attachment(rg.name.training_dparams, rg.kind.buffer)
     g:append(dparams)
     if temporal then
         local prevGtBuffer = g:new_attachment(rg.name.training_prev_gt_buffer,
-            rg.kind.buffer, rg.format.inherit)
+            rg.kind.buffer)
         prevGtBuffer:resident(true)
         g:append(prevGtBuffer)
         local velocityBuffer = g:new_attachment(rg.name.training_velocity_buffer,
-            rg.kind.buffer, rg.format.inherit)
+            rg.kind.buffer)
         velocityBuffer:resident(true)
         g:append(velocityBuffer)
         -- 阶段 4 切片 3a：切片 3a 的新增附件追加在**整个附件列表末尾**（index 23/24），
@@ -237,7 +258,7 @@ local function plan()
         -- accum = 确定性整数定点累加缓冲（GPU-only，非 resident）。
         add_image(rg.name.training_prev_out_dgrad, {})
         local dgradAccum = g:new_attachment(rg.name.training_prev_out_dgrad_accum,
-            rg.kind.buffer, rg.format.inherit)
+            rg.kind.buffer)
         g:append(dgradAccum)
     end
 
@@ -355,21 +376,13 @@ local function plan()
         g:insert_before(pFinalize, rg.name.tonemap)
     end
 
-    -- 4/9 training_rcas_adjoint（16×16，imageExtent = training_rcas_dinput）
-    local adjoint = g:new_pass(rg.state.training_rcas_adjoint, rg.pass.compute)
-    adjoint:state(rg.state.training_rcas_adjoint):workgroup(16, 16, 1)
-    adjoint:size_from(rg.name.training_rcas_dinput)
-    adjoint:input(rg.name.training_dloss, rg.usage.sampleRead)
-    -- 前向 rcas 输入是 ping-pong 相位别名（internal_upscaled_1/2）；静态图两相都画边，
-    -- 节点体按共享相位状态选实际绑定槽（与 upscale_rcas 的相位事实一致）。
-    adjoint:input(rg.name.upscale_internal_upscaled_1, rg.usage.sampleRead)
-    adjoint:input(rg.name.upscale_internal_upscaled_2, rg.usage.sampleRead)
-    adjoint:input(rg.name.upscale_param_buffer, rg.usage.storageRead)
-    adjoint:output(rg.name.training_rcas_dinput, rg.usage.storageImageWrite,
-        rg.load.load, rg.store.store)
-    adjoint:output(rg.name.training_dparams_partial, rg.usage.storageImageWrite,
-        rg.load.load, rg.store.store)
-    g:insert_before(adjoint, rg.name.tonemap)
+    -- 4/9 training_rcas_adjoint：默认手写参考臂；rcas_recipe=true 走 MathRecipe
+    -- materializer 生成同一 pass（同名/同边/同附件/图哈希逐位一致，双轨见测试）。
+    if rcasRecipe then
+        g:materialize_recipe_adjoint(rg.recipe.rcas)
+    else
+        emitRcasAdjointHandwritten(g)
+    end
 
     -- 5/9 training_accum_adjoint（16×16，imageExtent = training_accum_partial；pass7 replay）
     local accumAdjoint = g:new_pass(rg.state.training_accum_adjoint, rg.pass.compute)

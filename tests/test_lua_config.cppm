@@ -346,6 +346,17 @@ TEST_CASE("parseLuaConfig / loadLuaConfigFile：期望角色按基础元组校�
 	REQUIRE(fileOk.has_value());
 	CHECK(fileOk->operator[]("b").asInt().value_or(-1) == 5);
 	std::filesystem::remove(path);
+
+	// 阶段 3 P0 新增角色枚举可用：plan base 按基础元组匹配，plan stylized 错配拒绝。
+	auto base = parseLuaConfig("--!role plan base\nreturn { a = 6 }",
+		"role_plan_base", kLuaRolePlanBase);
+	REQUIRE(base.has_value());
+	CHECK(base->operator[]("a").asInt().value_or(-1) == 6);
+	auto stylizedWrong = parseLuaConfig("--!role plan render\nreturn { a = 7 }",
+		"role_plan_stylized_wrong", kLuaRolePlanStylized);
+	REQUIRE_FALSE(stylizedWrong.has_value());
+	CHECK(stylizedWrong.error().find("plan render") != std::string::npos);
+	CHECK(stylizedWrong.error().find("plan stylized") != std::string::npos);
 }
 
 }  // namespace Knodax

@@ -656,6 +656,8 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/sensitivity_report.cppm"  # 数学视图阶段 2 第 1 步：训练梯度附件的纯值敏感度分类（kdxbase，零设备/零文件 IO）：结构性零梯度声明 × 图 pass 可达性 × 实测 dParams readout → 状态分类 + 词表单一来源；拆的判据 = 职责边界（口径层纯值可注入改坏声明表做正反锚，读盘/JSON 归 tools/imgqa 的 sensitivity-report 仪器层）；判据 = tests/test_sensitivity_report.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/base/math_view.cppm"  # 阶段 1 数学视图声明层（kdxbase，零设备零 Vulkan/Slang）：Image/Buffer 物理分立的纯值类型（ExtentSpec 16B 平凡可复制 / StorageEncoding / ChannelSemantic / AdjointPolicy / ChannelSlice / ImageViewSpec / BufferViewSpec / FixedPointMode / MathEdgeRef / BoundaryOpSpec / MathOpSpec）+ 校验器与格式名推导声明；拆的判据 = 职责边界（声明层单一来源，不是第二个图 owner）；判据 = tests/test_math_view.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/base/math_view_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = 接口瘦身：纯值类型/声明在接口，校验器机制 + 格式名映射表住本例）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/math_recipe.cppm"  # 阶段 3 P3：pass 级 MathRecipe 声明层（kdxbase，零设备零 Vulkan/Slang）：有序 op 引用 + 视图绑定（含双相位边/external 槽）+ 边界适配器引用 + 固定梯度 manifest 行 id 引用 + adjoint 政策/入口声明 + 校验器与 materialize 幂等/拒绝决策声明；拆的判据 = 职责边界（recipe 是装配单，math_view 是零件声明；不复制签名/默认值/源码锚）；判据 = tests/test_math_recipe.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/math_recipe_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = 接口瘦身：校验器本体与 decideRecipeMaterialize 住本例）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/velocity_field.cppm"   # 批 14.4：逐像素速度场纯函数层（kdxbase，FSR 硬前置）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/hi_z_math.cppm"  # 共享 Hi-Z 深度金字塔纯数学层（docs/ssgi_gtao_plan.md 阶段 1）：mip 尺寸 + NPOT 保守 (minDepth,maxDepth) 降采样 CPU 参考（与后续 hi_z_* compute shader 同一数学定义，零设备 ⟹ kdxbase；判据 = tests/test_hi_z.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/gtao_math.cppm"  # GTAO（docs/ssgi_gtao_plan.md 阶段 2）：切片可见度闭式积分 + 距离衰减 + 切片方向（与 gtao_trace.comp.slang 同一数学定义，零设备 ⟹ kdxbase；判据 = tests/test_gtao.cppm）
@@ -916,6 +918,8 @@ set(KDX_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/math_view_catalog.cppm"  # 阶段 1 第 2/3 小步：数学视图图附件声明目录接口（G-buffer 5 张 Image + upscale 23 物理附件 25 个逻辑视图 + 参数缓冲 + training 19 张 Image / 6 个 Buffer 的声明表与按 viewName 查询）。拆的判据 = 依赖方向（附件名唯一来源在 kdxscene 的 render_graph 契约；kdxbase 不能向上 import kdxscene，也不许复制名字 ⟹ 目录住 kdxscene，仅向下消费 math_view 纯类型）；判据 = tests/test_math_view_catalog.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/math_view_catalog_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = 接口瘦身：纯值类型/声明在接口，G-buffer/upscale 的静态声明表 + 查全表实现住本例）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/math_view_catalog_training.cppm"  # 同上（兄弟实现分区单元，与接口同登记 FILE_SET；拆的判据 = 职责边界：training 19 图/6 buffer 带 `temporal` 两态且对齐 trainingImageAttachmentDescs()，与 G-buffer/upscale 的静态表不同轴；拆出避免主实现文件贴 500 行上限；接口不 re-export 分区）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/math_recipe_catalog.cppm"  # 阶段 3 P3：recipe/BoundaryOpSpec 声明目录接口（kdxscene，零设备）。拆的判据 = 依赖方向（pass state/视图/锚点名字取 render_graph 契约常量与 pass_vocabulary 单源；kdxbase 不能向上 import kdxscene ⟹ 目录住 kdxscene，仅向下消费 math_recipe/math_view；先例 = math_view_catalog）；判据 = tests/test_math_recipe_catalog.cppm + rules_math_view recipe 对账
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/math_recipe_catalog_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = 接口瘦身：BoundaryOpSpec 注册表 + rcas recipe 静态声明表 + 查表住本例；数据只存 id/名字引用）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/dynamic_render_graph.cppm"  # B2-4③′：脏驱动的图派生件（D5 第一刀，纯逻辑可 just test）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/dynamic_render_graph_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_impl.cppm"
@@ -947,6 +951,7 @@ set(KDX_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_runtime_plan_impl.cppm"  # 同上（实现分区单元）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_assembly.cppm"  # S5a 第一刀：启动期图组装的可复用纯函数入口（base + 意图 + 能力 → 编译图 + 随图报告）。缝 = 生命周期阶段：只吃值快照、不碰 registry/设备/窗口；main:graph 变薄包装，S5 service trial 直接吃 RgRefusal
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_assembly_impl.cppm"  # 同上（实现分区单元；纯搬移 + 失败折成结构化拒绝）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_assembly_base.cppm"  # stage 3 P1：装配层分区 :base——每次 assembleGraph 从空图求值 base plan（选路 = state.preset + backprop；shadow 参数从 C++ 单一来源注入）。缝 = 职责边界 + 生命周期阶段：本分区只做「base 图一次求值」，装配编排/特性编译/变体/编译留 :impl；触发 = base 求值迁入后 :impl 逼近 500 代码行；同 :buffers 先例（声明在主接口、:impl 直接调用，assembly_impl 闭包不涨）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_assembly_buffers.cppm"  # 阶段 3B-1 装配层图外 buffer 屏障派生分区 `:buffers`（DI 灯 copy→read + 上采样参数 hostWrite→computeRead）。缝 = 输入输出类型 + 生命周期阶段：吃 (RgGraphDesc, activeFeatures) 吐 (RgExternalBufferBarrier | RgRefusal)，不改图/不碰设备；触发 = 加参数缓冲屏障后 :impl 去注释 520>500 红线，按职责拆出不压行数（同族两种外部写者共住，掩码唯一来源 = offgraph_sync::syncUsageMasks）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_editor_service.cppm"  # S5a 第二刀：图编辑服务只读面 + 线程安全队列 + trial 的值类型/接口。缝 = 单写者安全点消费：submit/poll 跨线程，drain 只在渲染线程/测试跑，committed 状态与基线不被 trial 改
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_editor_service_diff.cppm"  # S5b-3 从 :impl 按职责拆出（:diff 实现分区）：图摘要 + 按序 diff 的纯值计算。缝 = 输入输出类型：只吃 (desc, hash 字符串)、只吐 diff/hash，没有队列/ticket/committed；失效形态 = 回包自相矛盾，与 :impl 的「换错版本/丢 ticket」不同轴。触发点 = :impl 实测 492/500 代码行，新增读命令与整份状态提交只属于生命周期侧，按缝拆不压行数
@@ -1000,6 +1005,10 @@ set(KDX_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/lua_graph_plan.cppm"      # S1 spike：Lua 显式 typed builder → RgFeaturePlan 的宿主接口（pimpl 把 Lua 类型挡在接口外；判据 = 与手写 C++ plan 落图摘要逐位相同）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/lua_graph_plan_builder.cppm"  # W2b-2：Lua 图 plan 的对象模型（GraphPlan / PassBuilder；Borrowed 句柄 + 链式 setter + 类型化枚举）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/lua_graph_plan_builder_attachment.cppm"  # 阶段 3A：lua_graph_plan_builder 的实现分区 :attachment——AttachmentBuilder 的类型化属性方法体（RgAttachmentDesc setter + 多 mip storage 描述符链）。拆的判据 = 职责边界：附件规格/描述符链漂 vs 图编辑会话 op 排队/查询视角错，不同轴；触发点 = 3A 给附件 builder 补 extent/extent_base/mip_levels/storage_mip_chain 后主接口越过 500 代码行护栏，按职责拆分（不压行数、不登记新基线；类声明留主接口、闭包不涨）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/lua_graph_plan_builder_pass.cppm"  # 阶段 3 P1：lua_graph_plan_builder 的实现分区 :pass——PassBuilder 的类型化 setter 方法体（state/draw/边/clear/viewport/compute 档字段 + P2 句柄版连边/句柄 setter）。拆的判据 = 职责边界：一条 pass 声明怎么填 vs GraphPlan 会话 op 排队/查询视角错；触发点 = P1 补 clear_color/clear_depth 后主接口越过 500 代码行护栏，按职责拆分（不压行数、不登记新基线；类声明留主接口、闭包不涨）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/lua_graph_plan_builder_session.cppm"  # 阶段 3 P2：lua_graph_plan_builder 的实现分区 :session——GraphPlan 的 op 排队/计划视角查询/finish + 会话句柄表（ImageId/BufferId/PassId）。拆的判据 = 职责边界：plan 会话（吃 applyFeaturePlan 的计划视角）vs 目录材料化（吃 math_view_catalog）；同时让主接口去掉 :compiler import 的闭包占用，给 math_view（ExtentSpec/ViewSpecId）留名额仍贴基线 43；类声明留主接口、闭包不涨
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/lua_graph_plan_builder_materialize.cppm"  # 阶段 3 P2：lua_graph_plan_builder 的实现分区 :materialize——materialize_image/adjoint_image/buffer（math_view_catalog 单源落图）+ add_image/add_depth/add_buffer（ExtentSpec + ImageFormat/DepthFormat）。拆的判据 = 职责边界：强类型规格→RgAttachmentDesc 的落图口是本模块唯一 import math_view_catalog 处，主接口/:session 不拖目录闭包
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/lua_graph_plan_builder_recipe.cppm"  # 阶段 3 P3：lua_graph_plan_builder 的实现分区 :recipe——GraphPlan::materialize_recipe_adjoint（math_recipe_catalog 单源 → 既有 builder 原语产伴随 pass op）+ graphPlanRecipeIds。拆的判据 = 职责边界：pass 级 recipe→伴随 pass 的 op 排队 vs 附件规格落图（:materialize）；同时把 math_recipe/math_recipe_catalog 关在实现分区，主接口 import 闭包不涨
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/lua_graph_vocabulary.gen.cppm"  # 生成物（tools/lua_graph_api.py）：rg.name 常量 + 格式词表；单一来源 = render_graph_contracts / pass_vocabulary / render_graph_formats
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/lua_graph_plan_bindings.gen.cppm"  # 生成物（lua_cpp apigen）：Borrowable/Method 注册；来源 = tools/lua_graph_plan_api.hpp（手写 Method 行 = 0）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/lua_graph_plan_impl.cppm" # 同上（实现分区单元：宿主 State + FFI 类型/方法注册 + rg 枚举 prelude）
@@ -1524,6 +1533,10 @@ target_sources(kdxscene PUBLIC
     FILES ${KDX_SCENE_MODULE_SOURCES}
 )
 target_link_libraries(kdxscene PUBLIC kdxbase kdxgfx)
+# Lua plan 源树路径（lua_plan_provider 的 luaPlanScriptPath / LuaBasePlanProvider 默认根）：
+# 开发态按 `KDX_SOURCE_ROOT/data/plans/...` 读源树，打包态回落 CWD 相对 `data/plans/`。
+# 主可执行（main:graph）吃同一规则，定义在 kdxscene 上使库内生产/测试同一份口径。
+target_compile_definitions(kdxscene PRIVATE "KDX_SOURCE_ROOT=\"${CMAKE_CURRENT_SOURCE_DIR}\"")
 add_dependencies(kdxscene reflection_check)
 
 # ── kdxframe：帧执行 / ECS 帧循环 / 调试面 / 面板页 ─────────────────────────

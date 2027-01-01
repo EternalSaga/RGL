@@ -310,4 +310,76 @@ const BufferViewDecl* findBufferViewDecl(std::string_view viewName) {
 	return nullptr;
 }
 
+namespace {
+
+/** Image 门牌（1-based）的三表寻址（声明序与 imageViewDeclById/vocabulary 共用）。 */
+const ImageViewDecl* imageDeclAt(uint32_t index) {
+	const auto gbuffer = gbufferImageViewDecls();
+	const auto upscale = upscaleImageViewDecls();
+	const auto training = trainingImageViewDecls(true);
+	if (index < gbuffer.size())
+		return &gbuffer[index];
+	index -= static_cast<uint32_t>(gbuffer.size());
+	if (index < upscale.size())
+		return &upscale[index];
+	index -= static_cast<uint32_t>(upscale.size());
+	if (index < training.size())
+		return &training[index];
+	return nullptr;
+}
+
+/** Buffer 门牌索引（0-based）的两表寻址。 */
+const BufferViewDecl* bufferDeclAt(uint32_t index) {
+	const auto upscale = upscaleBufferViewDecls();
+	const auto training = trainingBufferViewDecls(true);
+	if (index < upscale.size())
+		return &upscale[index];
+	index -= static_cast<uint32_t>(upscale.size());
+	if (index < training.size())
+		return &training[index];
+	return nullptr;
+}
+
+}  // namespace
+
+const ImageViewDecl* imageViewDeclById(ViewSpecId id) {
+	const uint32_t raw = static_cast<uint32_t>(id);
+	if (raw == 0u)
+		return nullptr;
+	return imageDeclAt(raw - 1u);
+}
+
+const BufferViewDecl* bufferViewDeclById(ViewSpecId id) {
+	const uint32_t raw = static_cast<uint32_t>(id);
+	if (raw <= kViewSpecIdBufferBase)
+		return nullptr;
+	return bufferDeclAt(raw - kViewSpecIdBufferBase - 1u);
+}
+
+std::vector<std::pair<std::string_view, ViewSpecId>> imageViewSpecVocabulary() {
+	std::vector<std::pair<std::string_view, ViewSpecId>> out;
+	auto append = [&](std::span<const ImageViewDecl> decls) {
+		for (const auto& decl : decls)
+			out.emplace_back(decl.viewName,
+				static_cast<ViewSpecId>(static_cast<uint32_t>(out.size()) + 1u));
+	};
+	append(gbufferImageViewDecls());
+	append(upscaleImageViewDecls());
+	append(trainingImageViewDecls(true));
+	return out;
+}
+
+std::vector<std::pair<std::string_view, ViewSpecId>> bufferViewSpecVocabulary() {
+	std::vector<std::pair<std::string_view, ViewSpecId>> out;
+	auto append = [&](std::span<const BufferViewDecl> decls) {
+		for (const auto& decl : decls)
+			out.emplace_back(decl.viewName,
+				static_cast<ViewSpecId>(kViewSpecIdBufferBase
+					+ static_cast<uint32_t>(out.size()) + 1u));
+	};
+	append(upscaleBufferViewDecls());
+	append(trainingBufferViewDecls(true));
+	return out;
+}
+
 }  // namespace Knodax

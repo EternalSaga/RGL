@@ -127,9 +127,13 @@ void addNodeParamSchemas(RgFeatureCatalog& catalog) {
 	// （l2 / l2_temporal）。graph 生效档（换 loss 形态需重编图）；schema 让
 	// `storedParamsForFeature` 取到 builtinIntent 种入的 params → plan 据此分支。
 	catalog.nodeParams.push_back(RgNodeParamSchema{.node = "upscale.train", .slot = "",
-		.params = {RgParamDesc{.name = "loss", .type = RgParamType::enumeration,
-			.effect = RgParamEffect::graph, .defaultText = "l2",
-			.choices = {"l2", "l2_temporal"}}},
+		.params = {
+			RgParamDesc{.name = "loss", .type = RgParamType::enumeration,
+				.effect = RgParamEffect::graph, .defaultText = "l2",
+				.choices = {"l2", "l2_temporal"}},
+			// 阶段 3 P3：rcas adjoint 段走 MathRecipe materializer（默认 false = 手写参考臂）。
+			RgParamDesc{.name = "rcas_recipe", .type = RgParamType::boolean,
+				.effect = RgParamEffect::graph, .defaultBoolean = false}},
 		.effect = RgParamEffect::graph});
 }
 
@@ -221,9 +225,12 @@ void seedOrthogonalParams(RgGraphState& state, const RuntimeConfig& runtime,
 /** 配置枚举 → 语义档的映射（声明与契约见主接口）。 */
 RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& shadow,
 	bool diagnosticsPicking, bool sceneHasTransmission, bool diagnosticsMaterialDebug,
-	bool trainingActive, bool trainingTemporalLoss) {
+	bool trainingActive, bool trainingTemporalLoss, std::string preset) {
 	RgGraphState state;
-	state.preset = "builtin.deferred";
+	state.preset = std::move(preset);
+	// 图级反向单开关：由现有 trainingActive（子系统已声明 + training.lua enabled）唯一种入；
+	// 推断 = false（零训练节点/附件），过渡期训练图结构不变（只多这一枚可读开关）。
+	state.backprop = trainingActive;
 	auto intent = [&](std::string slot, std::string choice) {
 		state.intent.push_back(
 			RgIntentSlotState{.slot = std::move(slot), .choice = std::move(choice)});

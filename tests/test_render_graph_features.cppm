@@ -121,14 +121,11 @@ void checkDeclared(const RgFeatureCatalog& catalog, const std::string& feature,
 
 TEST_CASE("特性目录自洽：语义档候选 → 实现组 → 具体实现三层同名") {
 	const auto catalog = builtinFeatureCatalog();
-	CHECK(catalog.basePreset == "builtin.deferred");
-	CHECK(has(catalog.basePasses, "geometry"));
-	CHECK(has(catalog.basePasses, "light"));
-	CHECK(has(catalog.basePasses, "tonemap"));
-	CHECK(has(catalog.basePasses, "shadow"));
-	CHECK(has(catalog.baseAttachments, "swapchain"));
-	CHECK(has(catalog.baseAttachments, "scene_hdr"));
-	CHECK(has(catalog.baseAttachments, "shadow_map"));
+	CHECK(catalog.basePreset == "builtin_deferred");
+	// base 名字不由 static 目录从 C++ oracle 抄：装配层按本次求值的 base desc 补填
+	// （fillCatalogBaseNames；provenance 的 base 归属吃那一份）。
+	CHECK(catalog.basePasses.empty());
+	CHECK(catalog.baseAttachments.empty());
 
 	CHECK_FALSE(catalog.intentSlots.empty());
 	CHECK_FALSE(catalog.implementationSlots.empty());
@@ -187,7 +184,8 @@ TEST_CASE("builtinIntent：配置枚举映射成语义档，且不出现实现�
 	RuntimeConfig runtime;
 	ShadowConfig shadow;
 	auto state = builtinIntent(runtime, shadow);
-	CHECK(state.preset == "builtin.deferred");
+	CHECK(state.preset == "builtin_deferred");
+	CHECK_FALSE(state.backprop);  // 推断默认：backprop 由 trainingActive 唯一种入
 
 	const auto choiceOf = [&](std::string_view slot) -> std::string {
 		const auto it = std::ranges::find_if(state.intent,
@@ -574,7 +572,7 @@ TEST_CASE("rgEffectiveChoice：state 有覆盖用覆盖值，无覆盖用目录�
 // ═══════════════════════════════════════════════════════════════════════════
 
 TEST_CASE("provenance：base + ssr/velocity/taa 装饰后每个 pass/附件都有主") {
-	const auto catalog = builtinFeatureCatalog();
+	RgFeatureCatalog catalog = builtinFeatureCatalog();
 	const auto capability = allCapabilities();
 	// 🔴 基准必须是**合法**组合（`baseRuntime` 显式关掉 restir/denoise 门）：velocity 今天走
 	// `adoptFeature`，而它会先看 `report.selectionRefusal`（整份状态非法 = 任何特性都不落图）。
@@ -593,6 +591,7 @@ TEST_CASE("provenance：base + ssr/velocity/taa 装饰后每个 pass/附件都�
 
 	RgGraphDesc desc = deferredRenderGraphDesc();
 	buildShadowBasePasses(desc, 4096u);
+	fillCatalogBaseNames(catalog, desc);
 
 	// 与装配序同序（ssr → velocity → velocity_skinned → taa），并逐特性对账申报。
 	// P2-a（2026-12-08）起 velocity / velocity_skinned 走 `adoptFeature`、P2-c 第一半（同日，
@@ -652,7 +651,7 @@ TEST_CASE("provenance：base + ssr/velocity/taa 装饰后每个 pass/附件都�
 // 变异红线：自动激活判据丢掉 sceneHasTransmission（恒 false）→ ② 的 active/落图红；
 // 恒 true → ① 的"没透射不激活"红；provides 少报附件/ pass → checkDeclared 红。
 TEST_CASE("material.transmission：场景有 transmission 才自动激活；目录申报 = 实际落图；有归属") {
-	const auto catalog = builtinFeatureCatalog();
+	RgFeatureCatalog catalog = builtinFeatureCatalog();
 	const auto capability = allCapabilities();
 	RuntimeConfig runtime = baseRuntime();
 	ShadowConfig shadow;
@@ -678,6 +677,7 @@ TEST_CASE("material.transmission：场景有 transmission 才自动激活；目�
 
 	RgGraphDesc desc = deferredRenderGraphDesc();
 	buildShadowBasePasses(desc, 4096u);
+	fillCatalogBaseNames(catalog, desc);
 	const auto beforePasses = passNames(desc);
 	const auto beforeAttachments = attachmentNames(desc);
 	const auto refusal = adoptFeature(desc, catalog, state, report, "material.transmission");
@@ -1125,13 +1125,14 @@ TEST_CASE("S1b provenance：shadow + picking + highlight + 多特性的整条序
 	ShadowConfig shadow;
 	shadow.contactShadow = ContactShadowMode::screenSpace;
 	shadow.pointShadows = PointShadowMode::rt;
-	const auto catalog = builtinFeatureCatalog();
+	RgFeatureCatalog catalog = builtinFeatureCatalog();
 	const auto state = builtinIntent(runtime, shadow, true);
 	const auto capability = allCapabilities();
 	const auto report = resolve(state, catalog, capability);
 	REQUIRE_FALSE(report.selectionRefusal.refused());
 
 	RgGraphDesc desc = s1bBaseGraph();
+	fillCatalogBaseNames(catalog, desc);
 	// §7 T9b：highlight 与 picking 都由 `compileFeatures` 落图（与 `assembleGraph` 同形），
 	// 这里不手写申报单。派生配方从实际应用的 highlight plan 带出（运行期撤回要的原值在落图前
 	// 才读得到；旧可逆配方已随 §7 T9c 删除）。

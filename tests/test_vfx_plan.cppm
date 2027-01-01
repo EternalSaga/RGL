@@ -16,8 +16,8 @@ module;
  * 判据分四组：
  *  - **内建图 golden**：deferred 图上落 plan 后逐附件/逐 pass 字段、线性序、consumer
  *    redirect、可编译、幂等；
- *  - **自定义 Lua 图兼容**：`loadRenderGraphConfig` 读一份含 attachments/passes 的自定义图
- *    （没有 tonemap，只有自造的 swapchain 消费者）⟹ plan 仍按锚点成立并编译；
+ *  - **自定义 base 图兼容**：直接构造一份没有 tonemap、只有自造 swapchain 消费者的
+ *    base desc ⟹ plan 仍按锚点成立并编译（旧 attachments/passes 配置数据表已移除，见 config 测试）；
  *  - **拒绝面**：缺 swapchain 色消费者 = missingAnchor；缺 depth = missingRole（第三条
  *    「有消费者但无色输入」结构上不可达：消费者定义本身就要求 sampled color input，
  *    见 GraphPlan::swapchain_color_consumer 与 color_input 共用 sampledColorName）；
@@ -40,7 +40,6 @@ import render_graph;
 import render_graph_features;
 import render_graph_feature_compiler;
 import render_graph_assembly;  // 组合装配（组 7：catalog + 真 Lua provider 走 assembleGraph）
-import render_graph_config;  // loadRenderGraphConfig（自定义 Lua 图档）
 import lua_plan_provider;    // 生产 vfx_plan.lua 的 provider
 import vfx_graph_contracts;  // 图侧 buffer 注册与字节口径
 import vfx_particles_types_generated;  // sizeof(Vfx*) / kVfxMaxParticles（字节口径的独立来源）
@@ -79,25 +78,6 @@ std::string upscaleOwnPlanPath() {
 #endif
 }
 
-/** 临时 lua 配置（构造写盘、析构删除）。形态照 test_lua_graph_plan::TempLuaFile。 */
-class TempLua {
-  public:
-	TempLua(std::string_view tag, std::string_view body)
-		: path_(std::filesystem::temp_directory_path()
-			/ ("kdx_vfx_plan_" + std::string{tag} + ".lua")) {
-		(void)Knodax::file_io::writeText(path_, std::string("--!role config engine\n") + std::string(body));
-	}
-	TempLua(const TempLua&) = delete;
-	TempLua& operator=(const TempLua&) = delete;
-	~TempLua() {
-		std::error_code ec;
-		std::filesystem::remove(path_, ec);
-	}
-	std::string pathStr() const { return path_.string(); }
-
-  private:
-	std::filesystem::path path_;
-};
 
 /** 装载真实生产 plan 的 provider（失败 = REQUIRE 红，消息带宿主错误）。 */
 std::unique_ptr<LuaPlanProvider> loadVfxProvider() {
@@ -311,32 +291,34 @@ TEST_CASE("VFX plan：内建 deferred 图 golden——五附件 / 三 pass 逐�
 // 组 2：自定义 Lua 图兼容（没有 tonemap，自造 swapchain 消费者）
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("VFX plan：自定义 Lua 图（attachments/passes）也能落图并编译——锚的是 swapchain 色消费者不是 tonemap") {
-	TempLua cfg("custom_graph", R"lua(
-return {
-  attachments = {
-    { name = "swapchain", kind = "swapchain" },
-    { name = "depth", kind = "depth" },
-    { name = "scene_rt", kind = "offscreen", format = "rgba16_sfloat" },
-  },
-  passes = {
-    { name = "scene", kind = "draw", state = "opaque", draws = "opaque",
-      outputs = {
-        { attachment = "scene_rt", usage = "colorWrite", load = "clear", store = "store" },
-        { attachment = "depth", usage = "depthWrite", load = "clear", store = "store" },
-      } },
-    { name = "present", kind = "drawLight", state = "tonemap",
-      outputs = {
-        { attachment = "swapchain", usage = "colorWrite", load = "clear", store = "store" },
-      },
-      inputs = { { attachment = "scene_rt", usage = "sampleRead" } } },
-  },
-}
-)lua");
-	auto loaded = loadRenderGraphConfig(cfg.pathStr());
-	REQUIRE_MESSAGE(loaded.has_value(),
-		loaded.error().describe());
-	const RgGraphDesc base = *loaded;
+TEST_CASE("VFX plan：自定义 base 图（无 tonemap）也能落图并编译——锚的是 swapchain 色消费者不是 tonemap") {
+	// 旧 attachments/passes 配置数据表形态已移除（阶段 3 P1）；这里直接构造一份不含 tonemap
+	// 的 base 图声明，判据不变：锚点 = 「写 swapchain 且读色附件」的消费者。
+	const RgGraphDesc base{
+		.attachments = {
+			RgAttachmentDesc{.name = "swapchain", .kind = RgAttachmentKind::swapchain},
+			RgAttachmentDesc{.name = "depth", .kind = RgAttachmentKind::depth},
+			RgAttachmentDesc{.name = "scene_rt", .kind = RgAttachmentKind::offscreen,
+				.format = "rgba16_sfloat"},
+		},
+		.passes = {
+			RgPassDesc{.name = "scene", .state = "opaque", .drawSource = "opaque",
+				.outputs = {
+					RgPassAttachment{.attachment = "scene_rt", .usage = RgUsage::colorWrite,
+						.loadOp = RgLoadOp::clear, .storeOp = RgStoreOp::store},
+					RgPassAttachment{.attachment = "depth", .usage = RgUsage::depthWrite,
+						.loadOp = RgLoadOp::clear, .storeOp = RgStoreOp::store},
+				}},
+			RgPassDesc{.name = "present", .kind = RgPassKind::drawLight,
+				.state = std::string{kTonemapState},
+				.outputs = {RgPassAttachment{.attachment = "swapchain",
+					.usage = RgUsage::colorWrite, .loadOp = RgLoadOp::clear,
+					.storeOp = RgStoreOp::store}},
+				.inputs = {RgPassAttachment{.attachment = "scene_rt",
+					.usage = RgUsage::sampleRead, .loadOp = RgLoadOp::load,
+					.storeOp = RgStoreOp::store}}},
+		},
+	};
 
 	// 正例基线先自证合法：不跑 plan 时这份自定义图本来就编译得过（拒绝面才有意义）。
 	const auto baseCompiled = compileRenderGraph(base);
@@ -588,7 +570,7 @@ TEST_CASE("VFX 组合装配：aa=taa 时 vfx 在 TAA 之后且不碰 taa_hist；
 	// aa=fsr 子例：aa.fsr 生产 owner 是 Lua（阶段 3A），这里装真生产脚本（不手写假 plan）。
 	REQUIRE_MESSAGE(provider->load("aa.fsr", upscaleOwnPlanPath(), error), error);
 	const auto assemble = [&](const RuntimeConfig& runtime) {
-		const RgGraphAssemblyContext context{.baseDesc = deferredRenderGraphDesc(),
+		const RgGraphAssemblyContext context{.basePlanProvider = std::make_shared<LuaBasePlanProvider>(),
 			.catalog = builtinFeatureCatalog(), .capability = allCapabilities(),
 			.runtime = runtime, .shadow = ShadowConfig{}, .diagnosticsPicking = false,
 			.planProvider = provider};

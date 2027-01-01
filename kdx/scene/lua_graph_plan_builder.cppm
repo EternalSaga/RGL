@@ -1,5 +1,5 @@
 /**
- * lua_graph_plan_builder —— Lua 图 plan 的**对象模型**（W2b-2，2026-12-10）。
+ * lua_graph_plan_builder —— Lua 图 plan 的**对象模型**（W2b-2，2026-12-10；阶段 3 P2 升级）。
  *
  * 为什么重写：S1 的字符串自由函数 API（`plan_append_attachment("water_out", "offscreen", ...)`）
  * 虽然能跑，但把图编辑写成了字符串命令流，既没有利用 lua_cpp 的 Borrowed/Method，也不比
@@ -7,33 +7,75 @@
  *   - `graph_new()` → `Borrowed<GraphPlan>`；
  *   - `g:new_pass("water", rg.pass.compute)` → `Borrowed<PassBuilder>`；
  *   - `pass:state("water"):input(...):output(...)` → 链式类型化 setter；
- *   - `g:new_attachment(...)` → `Borrowed<AttachmentBuilder>`（方法体在实现分区 :attachment）；
+ *   - `g:new_attachment("water_out", rg.kind.offscreen):image_format(rg.image_format.rgba16_sfloat)`
+ *     → `Borrowed<AttachmentBuilder>`（方法体在实现分区 :attachment）；
  *   - `g:insert_before(pass, "tonemap")` 消费 pass；
  *   - 枚举走 `Scalar<Enum>` + prelude 常量（`rg.usage.sampleRead`），不再传裸字符串。
+ *
+ * 阶段 3 P2 升级（docs/数学视图_plan.md §3.1 P2 + §3 FFI 强类型收敛草案）：
+ *   - 颜色/深度格式走 `render_graph` 导出的 `ImageFormat` / `DepthFormat` 强类型枚举
+ *     （`new_attachment(name, kind)` 无 format 字符串参数，由 builder 的 `image_format` /
+ *     `depth_format` 设置；交换链/深度/buffer 的 `"inherit"` 不再暴露给脚本）；
+ *   - `ExtentSpec`（kdxbase/math_view，16B 不透明 Aggregate）只经 `rg.extent.*` 工厂构造；
+ *   - `ImageId` / `BufferId` / `PassId` 会话句柄（`Scalar` 强类型，1 起编号；0 = 非法/拒绝），
+ *     查找返回 `Result<Handle, PlanLookupError>`；连边方法新增句柄版（名字版保留兼容）；
+ *   - `ViewSpecId` + `materialize_image/adjoint_image/buffer` 从 `math_view_catalog` 单源落图。
+ *
+ * ## 为什么接口拆实现分区（判据 = 职责边界 + import 闭包预算）
+ * 主接口只留类声明与枚举类型（不 inline 方法体，也不 import `render_graph_feature_compiler`
+ * ——闭包预算从 43 降到 42，给新增的 `math_view`（ExtentSpec/ViewSpecId）腾出 1 个名额，仍
+ * 贴基线 43）；方法体按职责分住实现分区：
+ *   - `:session`   GraphPlan 的 op 排队 / 计划视角查询 / finish（吃 applyFeaturePlan）；
+ *   - `:materialize` 从 `math_view_catalog` 单源落图（materialize_*）与显式 typed 附件
+ *     （add_image/add_depth/add_buffer）；
+ *   - `:pass` / `:attachment` 两类 builder 的 setter 方法体（既有）。
  *
  * 生命周期：`GraphPlan` 由宿主在**一次 evaluate** 内持有；`Borrowed` 句柄只活这次调用
  * （lua_cpp 的 epoch 兜底）。Pass/Attachment builder 由 GraphPlan 用 `unique_ptr` 持有，
  * 指针稳定；`insert/append` 消费后置 consumed，再调用 setter 静默 no-op（图已落地）。
+ * `ImageId`/`BufferId`/`PassId` 是**会话句柄**（同一次 evaluate 内有效）：编号由本 GraphPlan
+ * 懒签发，跨 evaluate 的数字不保证同义。
  */
 
 export module lua_graph_plan_builder;
 
 import kdxstd;
-import render_graph;                   // RgGraphDesc / desc / op 类型
-import render_graph_features;          // RgRefusalCode
-import render_graph_feature_compiler;  // RgFeaturePlan / RgPlanInput
+import render_graph;                   // RgGraphDesc / desc / op 类型 / ImageFormat / DepthFormat
+import render_graph_features;          // RgRefusalCode / RgFeaturePlan / RgPlanInput
+import math_view;                      // ExtentSpec（16B Aggregate）/ ViewSpecId
 import lua.embed;                      // Borrowed / Result
-// 附件 builder 的方法体按职责住在实现分区 `:attachment`（拆的理由 → 该文件头注释；
-// 类声明仍在本接口，公开面与 import 闭包都不变）。
 
 namespace Knodax {
 
 using lua::ffi::Borrowed;
+using lua::ffi::Result;
 
-/** `color_input` 的失败码（`Result` 的 E；Lua 侧拿到 `(nil, code)`）。 */
+/** `color_input` / 查找的失败码（`Result` 的 E；Lua 侧拿到 `(nil, code)`）。 */
 export enum class PlanLookupError : int32_t { notFound = 1 };
 
+/**
+ * 会话内图像附件句柄（`Scalar<ImageId>`）：取代连边/查询的附件名字符串，支持任意自定义名。
+ * 0 = 非法/拒绝占位（`materialize_*` 拒绝时返回）；有效值从 1 起。
+ */
+export enum class ImageId : uint32_t {};
+/** 会话内 buffer 附件句柄（与 `ImageId` 类型隔离，传错类型 FFI 当场拒）。 */
+export enum class BufferId : uint32_t {};
+/** 会话内 pass 句柄。 */
+export enum class PassId : uint32_t {};
+
 export class GraphPlan;
+
+/** 目录视图门牌对（Lua prelude 的 `rg.view.*` 词表来源）。 */
+export struct NamedViewSpecId {
+	std::string_view name;
+	ViewSpecId id;
+};
+
+/** 目录 recipe 门牌对（Lua prelude 的 `rg.recipe.*` 词表来源）。 */
+export struct NamedRecipeId {
+	std::string_view name;
+	RecipeId id;
+};
 
 /**
  * 一条待完成 pass 的类型化 builder。方法返回自身借用句柄，可链式调用：
@@ -52,6 +94,8 @@ export class PassBuilder {
 	Borrowed<PassBuilder> workgroup(int64_t x, int64_t y, int64_t z);
 	/** compute dispatch 尺寸来源（必须命中本 pass 的 storageImageWrite 输出）。 */
 	Borrowed<PassBuilder> size_from(std::string_view attachment);
+	/** 句柄版 dispatch 尺寸来源（同 `size_from`，吃 `ImageId`）。 */
+	Borrowed<PassBuilder> size_from_image(ImageId image);
 	/** compute dispatch 交回节点体（bodyOwned 档：groups 全 0、size_from 必须为空）。 */
 	Borrowed<PassBuilder> body_owned();
 	/** 追加一条读边（附件必须已在 base 或本 plan 的 new_attachment 里）。 */
@@ -59,9 +103,32 @@ export class PassBuilder {
 	/** 追加一条读边并显式给 load/store（要默认 clear/store 的形状时用）。 */
 	Borrowed<PassBuilder> input_ops(std::string_view attachment, RgUsage usage, RgLoadOp load,
 		RgStoreOp store);
+	/** 句柄版读边（`ImageId`；等价 `input(image_name, usage)`）。 */
+	Borrowed<PassBuilder> input_image(ImageId image, RgUsage usage);
+	/** 句柄版读边 + 显式 load/store。 */
+	Borrowed<PassBuilder> input_image_ops(ImageId image, RgUsage usage, RgLoadOp load,
+		RgStoreOp store);
+	/** 句柄版 sampleRead 读边（load/store 固定 load/store，与 `input` 同形）。 */
+	Borrowed<PassBuilder> sample_read(ImageId image);
+	/** 句柄版写边（`ImageId`；等价 `output(image_name, usage, load, store)`）。 */
+	Borrowed<PassBuilder> output_image(ImageId image, RgUsage usage, RgLoadOp load,
+		RgStoreOp store);
+	/** 句柄版 storage image 写边（usage=storageImageWrite，load/store 由调用给）。 */
+	Borrowed<PassBuilder> storage_image_write(ImageId image, RgLoadOp load, RgStoreOp store);
+	/** 句柄版 storage image 读写边（usage=storageImageReadWrite，load/store 由调用给）。 */
+	Borrowed<PassBuilder> storage_image_rw(ImageId image, RgLoadOp load, RgStoreOp store);
+	/** 句柄版 buffer 读边（usage=storageRead，与 `input` 同形 load/store 约定）。 */
+	Borrowed<PassBuilder> storage_read(BufferId buffer);
+	/** 句柄版 buffer 写边（usage=storageWrite，与 `input` 同形 load/store 约定）。 */
+	Borrowed<PassBuilder> storage_write(BufferId buffer);
 	/** 追加一条写边（load/store 是类型化枚举；compute 输出用 storageImageWrite）。 */
 	Borrowed<PassBuilder> output(std::string_view attachment, RgUsage usage, RgLoadOp load,
 		RgStoreOp store);
+	/** 给本 pass 一条 output 边设清除色（需在 output 之后调用；目标边不存在 = 拒绝）。 */
+	Borrowed<PassBuilder> clear_color(std::string_view attachment, double r, double g, double b,
+		double a);
+	/** 给本 pass 一条 output 边设清除深度（需在 output 之后调用；目标边不存在 = 拒绝）。 */
+	Borrowed<PassBuilder> clear_depth(std::string_view attachment, double depth);
 	/** 设 pass 的 viewport/renderArea 子矩形（{0,0,0,0} = 跟随渲染区域）。 */
 	Borrowed<PassBuilder> viewport(int64_t x, int64_t y, int64_t w, int64_t h);
 
@@ -85,10 +152,17 @@ export class PassBuilder {
 
 /**
  * 一条待 append 附件的类型化 builder（方法体在实现分区 `:attachment`）。
- * 字段声明 = `RgAttachmentDesc` 的可填面（名字/种类/格式由构造给）；setter 链式可调用。
+ * 字段声明 = `RgAttachmentDesc` 的可填面（名字/种类由构造给；format 由强类型枚举 setter 设，
+ * swapchain/depth/buffer 保持默认 `"inherit"`）。
  */
 export class AttachmentBuilder {
   public:
+	/** 颜色附件格式（`ImageFormat` 强类型；仅 offscreen 合法）。 */
+	Borrowed<AttachmentBuilder> image_format(ImageFormat format);
+	/** 深度附件格式（`DepthFormat` 强类型；仅 depthOffscreen 合法）。 */
+	Borrowed<AttachmentBuilder> depth_format(DepthFormat format);
+	/** 一组 ExtentSpec 映射到 extent/extentScale/extentBase（仅 offscreen/depthOffscreen 合法）。 */
+	Borrowed<AttachmentBuilder> extent_spec(ExtentSpec extent);
 	/** storageImage=true（compute 输出必须置真；仅 offscreen）。 */
 	Borrowed<AttachmentBuilder> storage_image(bool on);
 	/** 跟随窗口的缩放档（0 = 关闭；仅 offscreen）。 */
@@ -114,11 +188,11 @@ export class AttachmentBuilder {
 
 	/**
 	 * 构造一条附件 builder（GraphPlan 调用；脚本不直接构造）。
+	 * @param planOwner 拥有本 builder 的 GraphPlan
 	 * @param name 附件名
-	 * @param kind 附件种类
-	 * @param format 格式名（词表同 compileRenderGraph）
+	 * @param kind 附件种类（format 默认 "inherit"；由强类型枚举 setter 按 kind 设置）
 	 */
-	AttachmentBuilder(std::string name, RgAttachmentKind kind, std::string_view format);
+	AttachmentBuilder(GraphPlan& planOwner, std::string name, RgAttachmentKind kind);
 	/** 取走 desc 并标记已消费（GraphPlan 的 append 调用）。 */
 	[[nodiscard]] RgAttachmentDesc take();
 	/** @return 是否已被 append 消费 */
@@ -129,6 +203,7 @@ export class AttachmentBuilder {
 	[[nodiscard]] const RgAttachmentDesc& desc_view() const { return desc; }
 
   private:
+	GraphPlan* owner = nullptr;
 	RgAttachmentDesc desc;
 	bool storageMipChain = false;  ///< storage_mip_chain 已开
 	bool transferDst = false;      ///< 描述符链/usage 是否含 TRANSFER_DST
@@ -149,9 +224,35 @@ export class GraphPlan {
 
 	/** 新建一条 pass builder（未落地；`insert_before/after` 才落地）。 */
 	Borrowed<PassBuilder> new_pass(std::string_view name, RgPassKind kind);
-	/** 新建一条附件 builder（未落地；`append` 才落地）。 */
-	Borrowed<AttachmentBuilder> new_attachment(std::string_view name, RgAttachmentKind kind,
-		std::string_view format);
+	/** 新建一条附件 builder（未落地；`append` 才落地；format 走枚举 setter）。 */
+	Borrowed<AttachmentBuilder> new_attachment(std::string_view name, RgAttachmentKind kind);
+	/** 追加一张颜色 offscreen 附件（立即落图）并返回会话句柄。 */
+	ImageId add_image(std::string_view name, ImageFormat format, ExtentSpec extent, bool storage,
+		bool history);
+	/** 追加一张深度 offscreen 附件（extent 必须是 fixed 档）并返回会话句柄。 */
+	ImageId add_depth(std::string_view name, DepthFormat format, ExtentSpec extent);
+	/** 追加一个 buffer 附件（立即落图）并返回会话句柄。 */
+	BufferId add_buffer(std::string_view name, bool resident);
+	/** 从 math_view_catalog 单源材料化一张 Image 视图（幂等；失败 = 拒绝 + 返回 0）。 */
+	ImageId materialize_image(ViewSpecId spec);
+	/** 从 primal Image 视图按 AdjointPolicy 材料化伴随 Image（nonDiff/不支持 = 拒绝 + 0）。 */
+	ImageId materialize_adjoint_image(ViewSpecId primalSpec);
+	/** 从 math_view_catalog 单源材料化一个 Buffer 视图（幂等；失败 = 拒绝 + 返回 0）。 */
+	BufferId materialize_buffer(ViewSpecId spec);
+	/**
+	 * 从 MathRecipe 单源材料化一条伴随 pass（阶段 3 P3；幂等）。
+	 * 未知 recipe/非法声明 = invalidEdit；backprop=false = missingRole；缺前置视图/pass/锚 =
+	 * missingRole/missingAnchor（均结构化拒绝且不落 op）；同名 pass 已在图 = no-op。
+	 * 内部只用既有 builder 原语（new_pass/边方法/insert_before）产普通 op，交
+	 * applyFeaturePlan 落图；不碰 barrier/设备/资源生命周期。
+	 */
+	void materialize_recipe_adjoint(RecipeId recipe);
+	/** 按名找图像附件句柄；不存在/不是图像 = `(nil, notFound)`。 */
+	[[nodiscard]] Result<ImageId, PlanLookupError> find_image(std::string_view name) const;
+	/** 按名找 buffer 附件句柄；不存在/不是 buffer = `(nil, notFound)`。 */
+	[[nodiscard]] Result<BufferId, PlanLookupError> find_buffer(std::string_view name) const;
+	/** 按名找 pass 句柄；不存在 = `(nil, notFound)`。 */
+	[[nodiscard]] Result<PassId, PlanLookupError> find_pass(std::string_view name) const;
 	/** 把附件追加到图末（消费 builder）。 */
 	void append(Borrowed<AttachmentBuilder> attachment);
 	/** 在 anchor 前插入 pass（消费 builder）。 */
@@ -175,14 +276,14 @@ export class GraphPlan {
 	bool patch_depth_store(std::string_view anchor);
 	/** activeFeatures 里有没有该 id（plan 读分支门的通道，例：rtgi_di 的 dynamic_tlas）。 */
 	[[nodiscard]] bool active_feature(std::string_view feature) const;
+	/** 图级反向单开关（`RgPlanInput::backprop` / `RgGraphState::backprop`）。 */
+	[[nodiscard]] bool backprop() const;
 	/** 数值参数（`RgPlanInput::params` 按名字取）；没有 = `(nil, notFound)`。 */
-	[[nodiscard]] lua::ffi::Result<double, PlanLookupError> param_number(
-		std::string_view name) const;
+	[[nodiscard]] Result<double, PlanLookupError> param_number(std::string_view name) const;
 	/** 布尔参数；没有 = `(nil, notFound)`。 */
-	[[nodiscard]] lua::ffi::Result<bool, PlanLookupError> param_bool(std::string_view name) const;
+	[[nodiscard]] Result<bool, PlanLookupError> param_bool(std::string_view name) const;
 	/** 枚举/文本参数；没有 = `(nil, notFound)`。 */
-	[[nodiscard]] lua::ffi::Result<std::string_view, PlanLookupError> param_text(
-		std::string_view name) const;
+	[[nodiscard]] Result<std::string_view, PlanLookupError> param_text(std::string_view name) const;
 	/** 图里有没有该 pass（base 已有或本 plan 将插）。 */
 	[[nodiscard]] bool has_pass(std::string_view pass) const;
 	/** 图里有没有该附件（base、已 append、或本 plan 建过的 builder）。 */
@@ -191,19 +292,24 @@ export class GraphPlan {
 	 * 某 pass 的场景色输入（plan 视角：base + 本 plan 将插的 pass + 已排队的改道）；
 	 * 找不到 = `(nil, notFound)`。
 	 */
-	[[nodiscard]] lua::ffi::Result<std::string_view, PlanLookupError> color_input(
-		std::string_view pass) const;
+	[[nodiscard]] Result<std::string_view, PlanLookupError> color_input(std::string_view pass) const;
+	/** 句柄版场景色输入（返回 `ImageId`）。 */
+	[[nodiscard]] Result<ImageId, PlanLookupError> color_input_id(PassId pass) const;
 	/**
 	 * 写 swapchain 且读一张色附件的 pass 名（图尾消费点；plan 视角）。
 	 * 找不到 = `(nil, notFound)`。
 	 */
-	[[nodiscard]] lua::ffi::Result<std::string_view, PlanLookupError>
+	[[nodiscard]] Result<std::string_view, PlanLookupError>
 	swapchain_color_consumer() const;
+	/** 句柄版 swapchain 色消费者。 */
+	[[nodiscard]] Result<PassId, PlanLookupError> swapchain_color_consumer_id() const;
 	/**
 	 * deferred light pass 的名字（kind=drawLight 且 state=kDeferredLightState）；
 	 * 找不到 = `(nil, notFound)`。
 	 */
-	[[nodiscard]] lua::ffi::Result<std::string_view, PlanLookupError> deferred_light() const;
+	[[nodiscard]] Result<std::string_view, PlanLookupError> deferred_light() const;
+	/** 句柄版 deferred light pass。 */
+	[[nodiscard]] Result<PassId, PlanLookupError> deferred_light_id() const;
 	/** G-buffer 契约表（kGBufferAttachments）的每个通道是否都在附件表里。 */
 	[[nodiscard]] bool has_gbuffer_contract() const;
 	/** anchor 之前最近一个 depthWrite 输出的附件名；没有 = 规范深度名。 */
@@ -225,6 +331,22 @@ export class GraphPlan {
 	void refuseOnce(RgRefusalCode code, std::string message);
 	/** 附件名 → 声明（base + 已 append + 本 plan 建过的 builder；不存在 = nullptr）。 */
 	[[nodiscard]] const RgAttachmentDesc* findAttachment(std::string_view name) const;
+
+	// ── 会话句柄解析（C++ 侧供 PassBuilder / 分区调用；不进 Lua API 头，故不生成绑定）──
+	/** 句柄 → 名字；未知句柄返回 false（调用方 refuseOnce）。 */
+	[[nodiscard]] bool lookupImageName(ImageId id, std::string_view& out) const;
+	/** buffer 句柄 → 名字。 */
+	[[nodiscard]] bool lookupBufferName(BufferId id, std::string_view& out) const;
+	/** pass 句柄 → 名字。 */
+	[[nodiscard]] bool lookupPassName(PassId id, std::string_view& out) const;
+	/** 名字 → 图像句柄（已存在则复用，否则签发新号）。 */
+	[[nodiscard]] ImageId internImage(std::string_view name) const;
+	/** 名字 → buffer 句柄。 */
+	[[nodiscard]] BufferId internBuffer(std::string_view name) const;
+	/** 名字 → pass 句柄。 */
+	[[nodiscard]] PassId internPass(std::string_view name) const;
+	/** 直接追加一条附件 desc（materialize/add_* 的落图口；不走 builder 消费）。 */
+	void appendAttachmentDesc(RgAttachmentDesc desc);
 
   private:
 	/** 一条待落地 pass（insert/append op 在 finish 时成型）。 */
@@ -263,419 +385,17 @@ export class GraphPlan {
 	std::vector<RgAttachmentDesc> attachments;
 	std::vector<PendingPass> pendingPasses;
 	std::vector<RgEditOp> redirects;
+	/** 会话句柄表：id = 下标 + 1（0 恒非法）。懒签发，跨同一 evaluate 稳定。 */
+	mutable std::vector<std::string> imageIdNames;
+	mutable std::vector<std::string> bufferIdNames;
+	mutable std::vector<std::string> passIdNames;
 };
 
-// ── 方法定义（GraphPlan 完整类型之后；PassBuilder 的 setter 需要调 owner 的校验）──
-
-inline PassBuilder::PassBuilder(GraphPlan& planOwner, std::string name, RgPassKind kind)
-	: owner(&planOwner) {
-	desc.name = std::move(name);
-	desc.kind = kind;
-}
-
-inline RgPassDesc PassBuilder::take() {
-	consumed = true;
-	return std::move(desc);
-}
-
-inline Borrowed<PassBuilder> PassBuilder::state(std::string_view name) {
-	if (!consumed)
-		desc.state = std::string{name};
-	return Borrowed<PassBuilder>{this};
-}
-
-inline Borrowed<PassBuilder> PassBuilder::entry_state(std::string_view name) {
-	if (!consumed)
-		desc.entryState = std::string{name};
-	return Borrowed<PassBuilder>{this};
-}
-
-inline Borrowed<PassBuilder> PassBuilder::draw_source(std::string_view name) {
-	if (!consumed)
-		desc.drawSource = std::string{name};
-	return Borrowed<PassBuilder>{this};
-}
-
-inline Borrowed<PassBuilder> PassBuilder::workgroup(int64_t x, int64_t y, int64_t z) {
-	if (!consumed) {
-		if (desc.kind != RgPassKind::compute) {
-			owner->refuseOnce(RgRefusalCode::invalidEdit,
-				"PassBuilder.workgroup: pass '" + desc.name + "' is not compute");
-		} else if (x < 1 || y < 1 || z < 1) {
-			owner->refuseOnce(RgRefusalCode::invalidEdit,
-				"PassBuilder.workgroup: axes must be >= 1");
-		} else {
-			desc.compute.workgroup = {static_cast<uint32_t>(x), static_cast<uint32_t>(y),
-				static_cast<uint32_t>(z)};
-		}
-	}
-	return Borrowed<PassBuilder>{this};
-}
-
-inline Borrowed<PassBuilder> PassBuilder::size_from(std::string_view attachment) {
-	if (!consumed) {
-		if (desc.kind != RgPassKind::compute)
-			owner->refuseOnce(RgRefusalCode::invalidEdit,
-				"PassBuilder.size_from: pass '" + desc.name + "' is not compute");
-		else if (attachment.empty())
-			owner->refuseOnce(RgRefusalCode::invalidEdit,
-				"PassBuilder.size_from: attachment name must be non-empty");
-		else {
-			desc.compute.dispatch = RgComputeDispatch::imageExtent;
-			desc.compute.sizeFrom = std::string{attachment};
-		}
-	}
-	return Borrowed<PassBuilder>{this};
-}
-
-inline Borrowed<PassBuilder> PassBuilder::body_owned() {
-	if (!consumed) {
-		if (desc.kind != RgPassKind::compute) {
-			owner->refuseOnce(RgRefusalCode::invalidEdit,
-				"PassBuilder.body_owned: pass '" + desc.name + "' is not compute");
-		} else {
-			// 档位是唯一读点（render_graph:compute 的判据）：显式置 bodyOwned 并清掉
-			// sizeFrom，setter 次序无关（last setter wins），预检仍会拒「bodyOwned 带 groups」。
-			desc.compute.dispatch = RgComputeDispatch::bodyOwned;
-			desc.compute.sizeFrom.clear();
-		}
-	}
-	return Borrowed<PassBuilder>{this};
-}
-
-inline Borrowed<PassBuilder> PassBuilder::input(std::string_view attachment, RgUsage usage) {
-	// 读边的 load/store 编译器不消费，但图摘要含这两格：显式写 load/store
-	// （与内建图的手写读边同一约定），别让默认值 clear/store 变成假差异。
-	return input_ops(attachment, usage, RgLoadOp::load, RgStoreOp::store);
-}
-
-inline Borrowed<PassBuilder> PassBuilder::input_ops(std::string_view attachment, RgUsage usage,
-	RgLoadOp load, RgStoreOp store) {
-	if (!consumed) {
-		if (owner->findAttachment(attachment) == nullptr)
-			owner->refuseOnce(RgRefusalCode::invalidEdit,
-				"PassBuilder read edge: attachment '" + std::string{attachment}
-					+ "' is not in the base graph or created by this plan");
-		else
-			desc.inputs.push_back(RgPassAttachment{.attachment = std::string{attachment},
-				.usage = usage, .loadOp = load, .storeOp = store});
-	}
-	return Borrowed<PassBuilder>{this};
-}
-
-inline Borrowed<PassBuilder> PassBuilder::output(std::string_view attachment, RgUsage usage,
-	RgLoadOp load, RgStoreOp store) {
-	if (!consumed) {
-		if (owner->findAttachment(attachment) == nullptr)
-			owner->refuseOnce(RgRefusalCode::invalidEdit,
-				"PassBuilder.output: attachment '" + std::string{attachment}
-					+ "' is not in the base graph or created by this plan");
-		else
-			desc.outputs.push_back(RgPassAttachment{.attachment = std::string{attachment},
-				.usage = usage, .loadOp = load, .storeOp = store});
-	}
-	return Borrowed<PassBuilder>{this};
-}
-
-inline Borrowed<PassBuilder> PassBuilder::viewport(int64_t x, int64_t y, int64_t w, int64_t h) {
-	if (!consumed) {
-		if (x < 0 || y < 0 || w < 0 || h < 0)
-			owner->refuseOnce(RgRefusalCode::invalidEdit,
-				"PassBuilder.viewport: negative values are invalid");
-		else
-			desc.viewport = {static_cast<uint32_t>(x), static_cast<uint32_t>(y),
-				static_cast<uint32_t>(w), static_cast<uint32_t>(h)};
-	}
-	return Borrowed<PassBuilder>{this};
-}
-
-inline GraphPlan::GraphPlan(const RgGraphDesc& baseDesc, const RgPlanInput& planInput)
-	: base(&baseDesc), input(&planInput) {}
-
-inline void GraphPlan::refuseOnce(RgRefusalCode code, std::string message) {
-	if (plan.refusal.refused())
-		return;
-	plan.refusal.code = code;
-	plan.refusal.feature = "lua_graph_plan";
-	plan.refusal.message = std::move(message);
-}
-
-inline const RgAttachmentDesc* GraphPlan::findAttachment(std::string_view name) const {
-	for (const auto& attachment : base->attachments)
-		if (attachment.name == name)
-			return &attachment;
-	for (const auto& attachment : attachments)
-		if (attachment.name == name)
-			return &attachment;
-	for (const auto& builder : attachmentBuilders)
-		if (!builder->is_consumed() && builder->name() == name)
-			return &builder->desc_view();
-	return nullptr;
-}
-
-inline Borrowed<PassBuilder> GraphPlan::new_pass(std::string_view name, RgPassKind kind) {
-	auto builder = std::make_unique<PassBuilder>(*this, std::string{name}, kind);
-	auto* raw = builder.get();
-	passBuilders.push_back(std::move(builder));
-	return Borrowed<PassBuilder>{raw};
-}
-
-inline Borrowed<AttachmentBuilder> GraphPlan::new_attachment(std::string_view name,
-	RgAttachmentKind kind, std::string_view format) {
-	auto builder = std::make_unique<AttachmentBuilder>(std::string{name}, kind, format);
-	auto* raw = builder.get();
-	attachmentBuilders.push_back(std::move(builder));
-	return Borrowed<AttachmentBuilder>{raw};
-}
-
-inline void GraphPlan::append(Borrowed<AttachmentBuilder> attachment) {
-	if (attachment.p == nullptr || attachment.p->is_consumed()) {
-		refuseOnce(RgRefusalCode::invalidEdit, "GraphPlan.append: null or already appended attachment");
-		return;
-	}
-	attachments.push_back(attachment.p->take());
-}
-
-inline void GraphPlan::insert_before(Borrowed<PassBuilder> pass, std::string_view anchor) {
-	if (pass.p == nullptr || pass.p->is_consumed()) {
-		refuseOnce(RgRefusalCode::invalidEdit, "GraphPlan.insert_before: null or already inserted pass");
-		return;
-	}
-	pendingPasses.push_back(
-		PendingPass{.desc = pass.p->take(), .anchor = std::string{anchor}, .before = true});
-}
-
-inline void GraphPlan::insert_after(Borrowed<PassBuilder> pass, std::string_view anchor) {
-	if (pass.p == nullptr || pass.p->is_consumed()) {
-		refuseOnce(RgRefusalCode::invalidEdit, "GraphPlan.insert_after: null or already inserted pass");
-		return;
-	}
-	pendingPasses.push_back(
-		PendingPass{.desc = pass.p->take(), .anchor = std::string{anchor}, .before = false});
-}
-
-inline void GraphPlan::append_pass(Borrowed<PassBuilder> pass) {
-	if (pass.p == nullptr || pass.p->is_consumed()) {
-		refuseOnce(RgRefusalCode::invalidEdit, "GraphPlan.append_pass: null or already inserted pass");
-		return;
-	}
-	pendingPasses.push_back(PendingPass{.desc = pass.p->take(), .append = true});
-}
-
-inline void GraphPlan::redirect_input(std::string_view targetPass, std::string_view from,
-	std::string_view to, RgUsage usage) {
-	redirects.push_back(RgEditOp{.kind = RgEditOpKind::redirectInput,
-		.targetPass = std::string{targetPass}, .fromAttachment = std::string{from},
-		.toAttachment = std::string{to}, .usage = usage});
-}
-
-inline void GraphPlan::append_input(std::string_view targetPass, std::string_view attachment,
-	RgUsage usage) {
-	redirects.push_back(RgEditOp{.kind = RgEditOpKind::appendInput,
-		.targetPass = std::string{targetPass},
-		.input = RgPassAttachment{.attachment = std::string{attachment}, .usage = usage}});
-}
-
-inline void GraphPlan::patch_store_op(std::string_view targetPass, std::string_view targetAttachment,
-	RgUsage usage, RgStoreOp store) {
-	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::patchStoreOp,
-		.targetPass = std::string{targetPass}, .targetAttachment = std::string{targetAttachment},
-		.usage = usage, .storeOp = store});
-}
-
-inline bool GraphPlan::patch_depth_store(std::string_view anchor) {
-	const RgGraphDesc view = planView();
-	size_t anchorIdx = view.passes.size();
-	for (size_t i = 0; i < view.passes.size(); ++i)
-		if (view.passes[i].name == anchor) {
-			anchorIdx = i;
-			break;
-		}
-	if (anchorIdx == view.passes.size())
-		return false;
-	for (size_t i = anchorIdx; i-- > 0;) {
-		for (const auto& out : view.passes[i].outputs) {
-			if (out.usage != RgUsage::depthWrite)
-				continue;
-			plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::patchStoreOp,
-				.targetPass = view.passes[i].name, .targetAttachment = out.attachment,
-				.usage = RgUsage::depthWrite, .storeOp = RgStoreOp::store});
-			return true;
-		}
-	}
-	return false;
-}
-
-inline bool GraphPlan::active_feature(std::string_view feature) const {
-	if (input == nullptr)
-		return false;
-	for (const auto& active : input->activeFeatures)
-		if (active == feature)
-			return true;
-	return false;
-}
-
-inline bool GraphPlan::has_pass(std::string_view pass) const {
-	const RgGraphDesc view = planView();
-	return std::ranges::any_of(view.passes,
-		[&](const RgPassDesc& candidate) { return candidate.name == pass; });
-}
-
-inline bool GraphPlan::has_attachment(std::string_view attachment) const {
-	const RgGraphDesc view = planView();
-	return std::ranges::any_of(view.attachments,
-		[&](const RgAttachmentDesc& candidate) { return candidate.name == attachment; });
-}
-
-inline lua::ffi::Result<std::string_view, PlanLookupError> GraphPlan::color_input(
-	std::string_view pass) const {
-	using Lookup = lua::ffi::Result<std::string_view, PlanLookupError>;
-	const RgGraphDesc view = planView();
-	for (const auto& candidate : view.passes) {
-		if (candidate.name != pass)
-			continue;
-		for (const auto& in : candidate.inputs) {
-			if (in.usage != RgUsage::sampleRead)
-				continue;
-			const auto attachment = std::ranges::find_if(view.attachments,
-				[&](const RgAttachmentDesc& a) { return a.name == in.attachment; });
-			if (attachment == view.attachments.end())
-				continue;
-			if (attachment->kind == RgAttachmentKind::offscreen
-				|| attachment->kind == RgAttachmentKind::swapchain) {
-				scratchName = in.attachment;  // 别返回局部 view 的成员（见 scratchName）
-				return Lookup::ok(scratchName);
-			}
-		}
-		return Lookup::fail(PlanLookupError::notFound);
-	}
-	return Lookup::fail(PlanLookupError::notFound);
-}
-
-/** 在 plan 输入参数里按名字取字段；没有 = notFound（不补 schema 默认值）。
- *  住模块命名空间而不是匿名空间：导出的 inline 方法要调它（TU-local 不许暴露）。 */
-template <class T, class Pick>
-lua::ffi::Result<T, PlanLookupError> lookupParam(const RgPlanInput* input, std::string_view name,
-	Pick pick) {
-	using Lookup = lua::ffi::Result<T, PlanLookupError>;
-	if (input != nullptr)
-		for (const RgParamValue& value : input->params)
-			if (value.name == name)
-				return Lookup::ok(pick(value));
-	return Lookup::fail(PlanLookupError::notFound);
-}
-
-inline lua::ffi::Result<double, PlanLookupError> GraphPlan::param_number(
-	std::string_view name) const {
-	return lookupParam<double>(input, name, [](const RgParamValue& v) { return v.number; });
-}
-
-inline lua::ffi::Result<bool, PlanLookupError> GraphPlan::param_bool(
-	std::string_view name) const {
-	return lookupParam<bool>(input, name, [](const RgParamValue& v) { return v.boolean; });
-}
-
-inline lua::ffi::Result<std::string_view, PlanLookupError> GraphPlan::param_text(
-	std::string_view name) const {
-	// 显式返回 string_view：按值返回 std::string 会在 ok() 之后悬空（实测读到空串）。
-	return lookupParam<std::string_view>(input, name,
-		[](const RgParamValue& v) -> std::string_view { return v.text; });
-}
-
-inline int64_t GraphPlan::pass_count() const {
-	return static_cast<int64_t>(planView().passes.size());
-}
-
-inline lua::ffi::Result<std::string_view, PlanLookupError>
-GraphPlan::swapchain_color_consumer() const {
-	using Lookup = lua::ffi::Result<std::string_view, PlanLookupError>;
-	const RgGraphDesc view = planView();
-	const auto index = swapchainColorConsumerIndex(view);
-	if (!index)
-		return Lookup::fail(PlanLookupError::notFound);
-	scratchName = view.passes[*index].name;
-	return Lookup::ok(scratchName);
-}
-
-inline lua::ffi::Result<std::string_view, PlanLookupError> GraphPlan::deferred_light() const {
-	using Lookup = lua::ffi::Result<std::string_view, PlanLookupError>;
-	const RgGraphDesc view = planView();
-	const auto index = rgDeferredLightIndex(view);
-	if (!index)
-		return Lookup::fail(PlanLookupError::notFound);
-	scratchName = view.passes[*index].name;
-	return Lookup::ok(scratchName);
-}
-
-inline bool GraphPlan::has_gbuffer_contract() const {
-	return rgGBufferContractHeld(planView());
-}
-
-inline std::string_view GraphPlan::depth_source(std::string_view anchor) const {
-	const RgGraphDesc view = planView();
-	const auto pass = std::ranges::find_if(
-		view.passes, [&](const RgPassDesc& p) { return p.name == anchor; });
-	// 找不到 anchor 时从图尾扫（与 anchor 在图末同义）；只回答名字，不发 op。
-	for (size_t i = static_cast<size_t>(pass - view.passes.begin()); i-- > 0;)
-		for (const RgPassAttachment& out : view.passes[i].outputs)
-			if (out.usage == RgUsage::depthWrite) {
-				scratchName = out.attachment;
-				return scratchName;
-			}
-	scratchName = kDepthName;
-	return scratchName;
-}
-
-inline bool GraphPlan::has_input(std::string_view targetPass, std::string_view attachment,
-	RgUsage usage) const {
-	const RgGraphDesc view = planView();
-	const auto pass = std::ranges::find_if(
-		view.passes, [&](const RgPassDesc& p) { return p.name == targetPass; });
-	return pass != view.passes.end() && std::ranges::any_of(pass->inputs,
-		[&](const RgPassAttachment& in) {
-			return in.attachment == attachment && in.usage == usage;
-		});
-}
-
-inline void GraphPlan::refuse(RgRefusalCode code, std::string_view message) {
-	plan.refusal.code = code;
-	plan.refusal.feature = "lua_graph_plan";
-	plan.refusal.message = std::string{message};
-}
-
-inline std::vector<RgEditOp> GraphPlan::collectOps() const {
-	std::vector<RgEditOp> ops;
-	ops.reserve(attachments.size() + pendingPasses.size() + plan.ops.size()
-		+ redirects.size());
-	for (const auto& attachment : attachments)
-		ops.push_back(
-			RgEditOp{.kind = RgEditOpKind::appendAttachment, .attachment = attachment});
-	for (const auto& pass : pendingPasses) {
-		RgEditOp op;
-		op.kind = pass.append ? RgEditOpKind::appendPass
-			: (pass.before ? RgEditOpKind::insertPassBefore
-				       : RgEditOpKind::insertPassAfter);
-		op.pass = pass.desc;
-		op.anchor = pass.anchor;
-		ops.push_back(std::move(op));
-	}
-	// patch 排在 insert 之后：补丁可能指向本 plan 刚插入的 pass（apply 逐条执行）。
-	ops.insert(ops.end(), plan.ops.begin(), plan.ops.end());
-	ops.insert(ops.end(), redirects.begin(), redirects.end());
-	return ops;
-}
-
-inline RgGraphDesc GraphPlan::planView() const {
-	RgGraphDesc view = *base;
-	RgFeaturePlan ops;
-	ops.ops = collectOps();
-	// 拒绝 = 这一条及其后没落上，查询看到的是落图前的状态，与最终 apply 的可见结果一致。
-	(void)applyFeaturePlan(view, ops);
-	return view;
-}
-
-inline RgFeaturePlan GraphPlan::finish() const {
-	return RgFeaturePlan{.ops = collectOps(), .refusal = plan.refusal};
-}
+/** 目录 Image 视图门牌词表（prelude 的 `rg.view.*` 来源；:materialize 分区实现）。 */
+export std::vector<NamedViewSpecId> graphPlanImageViewSpecIds();
+/** 目录 Buffer 视图门牌词表（prelude 的 `rg.view.*` 来源；:materialize 分区实现）。 */
+export std::vector<NamedViewSpecId> graphPlanBufferViewSpecIds();
+/** 目录 recipe 门牌词表（prelude 的 `rg.recipe.*` 来源；:recipe 分区实现）。 */
+export std::vector<NamedRecipeId> graphPlanRecipeIds();
 
 }  // namespace Knodax

@@ -97,4 +97,40 @@ export const ImageViewDecl* findImageViewDecl(std::string_view viewName);
  */
 export const BufferViewDecl* findBufferViewDecl(std::string_view viewName);
 
+// ── ViewSpecId 门牌（阶段 3 P2；Lua `rg.view.*` / `GraphPlan:materialize_*` 的单源映射）──
+//
+// 门牌布局：Image 段 = 按 `gbufferImageViewDecls()` → `upscaleImageViewDecls()` →
+// `trainingImageViewDecls(true)` 的**声明序**逐项编号（1..N）；Buffer 段从
+// `kViewSpecIdBufferBase` 起同法编号（互不重叠，传给错 kind 的 materializer 会查不到而拒绝）。
+// 词表由本模块现取（不手抄名字），Lua prelude 只消费 `*SpecVocabulary()` 的结果。
+
+/** Buffer 段门牌偏移（Image 段从 1 起，Buffer 段从本值 + 1 起）。 */
+export inline constexpr uint32_t kViewSpecIdBufferBase = 1024u;
+
+/**
+ * ViewSpecId → Image 声明（Image 段内门牌）。
+ * @param id 门牌（`imageViewSpecVocabulary()` 里给的值）
+ * @return 命中项指针；越界/不是 Image 门牌返回 nullptr
+ */
+export const ImageViewDecl* imageViewDeclById(ViewSpecId id);
+
+/**
+ * ViewSpecId → Buffer 声明（Buffer 段内门牌）。
+ * @param id 门牌（`bufferViewSpecVocabulary()` 里给的值）
+ * @return 命中项指针；越界/不是 Buffer 门牌返回 nullptr
+ */
+export const BufferViewDecl* bufferViewDeclById(ViewSpecId id);
+
+/**
+ * 全部 Image 视图门牌词表（声明序 = 门牌序；名字来自三张表，不在此重抄）。
+ * @return (viewName, ViewSpecId) 列表
+ */
+export std::vector<std::pair<std::string_view, ViewSpecId>> imageViewSpecVocabulary();
+
+/**
+ * 全部 Buffer 视图门牌词表（同上，Buffer 段）。
+ * @return (viewName, ViewSpecId) 列表
+ */
+export std::vector<std::pair<std::string_view, ViewSpecId>> bufferViewSpecVocabulary();
+
 }  // namespace Knodax

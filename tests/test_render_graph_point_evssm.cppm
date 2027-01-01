@@ -52,6 +52,7 @@ import render_graph;
 import render_graph_features;
 import render_graph_feature_compiler;
 import render_graph_assembly;
+import lua_plan_provider;  // base plan 来源（LuaBasePlanProvider）
 import render_graph_config;
 import runtime_config;
 import shadow_config;
@@ -95,20 +96,21 @@ RgGraphAssemblyResult assembleWithPointMode(PointShadowMode mode,
 	uint32_t evssmMaxLights = 4, uint32_t evssmFaceRes = 256) {
 	registerAccelerationStructure(kSceneTlasResourceName);
 	registerAccelerationStructure(kSceneTlasPrevResourceName);
-	auto graphConfig = loadRenderGraphConfig(configPath("render_graph.lua"));
-	REQUIRE(graphConfig.has_value());
+	auto selection = loadRenderGraphConfig(configPath("render_graph.lua"));
+	REQUIRE(selection.has_value());
 	ShadowConfig shadow = productionShadow();
 	shadow.pointShadows = mode;
 	shadow.pointShadowPolicy.evssmMaxLights = evssmMaxLights;
 	shadow.pointShadowPolicy.evssmFaceResolution = evssmFaceRes;
-	RgGraphAssemblyContext context{.baseDesc = std::move(*graphConfig),
+	RgGraphAssemblyContext context{.basePlanProvider = std::make_shared<LuaBasePlanProvider>(),
 		.catalog = builtinFeatureCatalog(),
 		.capability = allCapabilities(),
 		.runtime = productionRuntime(),
 		.shadow = shadow,
 		.diagnosticsPicking = false};
 	const RgGraphState state
-		= builtinIntent(context.runtime, context.shadow, context.diagnosticsPicking);
+		= builtinIntent(context.runtime, context.shadow, context.diagnosticsPicking, false, false,
+			false, false, selection->key());
 	auto assembled = assembleGraph(context, state, /*includeMeshletCull=*/false, {});
 	if (!assembled.has_value())
 		FAIL("assembleGraph 拒绝：" << assembled.error().message);

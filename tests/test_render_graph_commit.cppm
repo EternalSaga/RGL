@@ -18,6 +18,7 @@ import kdxstd;
 import render_graph;
 import render_graph_features;
 import render_graph_assembly;
+import lua_plan_provider;  // base plan 来源（LuaBasePlanProvider）
 import render_graph_editor_service;
 import runtime_config;
 import shadow_config;
@@ -41,7 +42,7 @@ RuntimeConfig baseRuntime() {
 }
 
 RgGraphAssemblyContext makeContext() {
-	return RgGraphAssemblyContext{.baseDesc = deferredRenderGraphDesc(),
+	return RgGraphAssemblyContext{.basePlanProvider = std::make_shared<LuaBasePlanProvider>(),
 		.catalog = builtinFeatureCatalog(), .capability = allCapabilities(),
 		.runtime = baseRuntime(), .shadow = ShadowConfig{}, .diagnosticsPicking = false};
 }

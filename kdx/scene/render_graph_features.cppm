@@ -234,6 +234,139 @@ export struct RgRefusal {
 	[[nodiscard]] bool refused() const { return code != RgRefusalCode::none; }
 };
 
+// ── 特性计划契约（plan/ops 的类型面）──────────────────────────────────────────
+//
+// 拆的判据 = 职责边界：这些类型是「plan 产出什么、宿主期望什么」的**契约**（与 RgGraphState /
+// RgRefusal 同轴），不是编译/落图实现；拆来后 Lua 图宿主接口只 import 本契约模块即可拿到
+// RgFeaturePlan / RgPlanInput，不必把整份 `render_graph_feature_compiler`（及其实现/分片）
+// 拉进 import 闭包（`render_graph_feature_compiler` 仍 `export import` 转出，既有消费方零改动）。
+// 编译/落图函数（applyFeaturePlan / compileFeatures）仍住 `render_graph_feature_compiler`。
+
+/** plan/ops 的封闭词汇（只收今天有真实消费者的操作；加一种必须同时有 plan 用）。 */
+export enum class RgEditOpKind : uint8_t {
+	appendAttachment = 0,  ///< 往图末追加附件
+	insertPassBefore,      ///< 按锚点 pass 名前插一条 pass
+	insertPassAfter,       ///< 按锚点 pass 名后插一条 pass
+	appendPass,            ///< 追加到图末
+	redirectInput,         ///< 把某 pass 的一条输入从 A 改到 B
+	appendInput,           ///< 给某 pass 追加一条读边
+	patchStoreOp,          ///< 改别的 pass 的 storeOp
+	replacePassIdentity,   ///< 改既有 pass 的 name/state
+};
+
+/**
+ * 一条编辑操作。**平铺结构**而不是 variant：词汇小而封闭，每个 op 只用其中几个字段；
+ * 字段含义按 `kind` 解释（见各字段注释），`applyFeaturePlan` 对它做校验。
+ */
+export struct RgEditOp {
+	RgEditOpKind kind = RgEditOpKind::appendAttachment;  ///< 操作种类
+
+	RgAttachmentDesc attachment;  ///< appendAttachment：要追加的附件
+	RgPassDesc pass;              ///< insert/appendPass：要插入的 pass
+	std::string anchor;           ///< insertPassBefore/After：锚点 pass 名
+	std::string targetPass;       ///< 被改的 pass 名（redirectInput/appendInput/patchStoreOp/replacePassIdentity）
+	std::string targetAttachment; ///< patchStoreOp：被改的那条 output 附件名
+	std::string fromAttachment;   ///< redirectInput：旧输入附件名
+	std::string toAttachment;     ///< redirectInput：新输入附件名
+	RgUsage usage = RgUsage::sampleRead;  ///< redirectInput/patchStoreOp：限定哪条 usage
+	RgPassAttachment input;       ///< appendInput：要追加的读边
+	RgStoreOp storeOp = RgStoreOp::store;  ///< patchStoreOp：改成什么
+	std::string newName;          ///< replacePassIdentity：新 pass 名
+	std::string newState;         ///< replacePassIdentity：新 state 名
+	/**
+	 * patchStoreOp 专用：**申报的前值**。
+	 * - `nullopt` = 不核对（既有 plan 全走这条：它们只表达「改成什么」）；
+	 * - 有值 = `applyFeaturePlan` 必须先看到目标 output 的当前值 == 本值才落，否则拒绝
+	 *   （`invalidEdit`，消息点名 pass / 附件 / 当前值 / 申报值）。
+	 *
+	 * 为什么需要：可逆配方（highlight）要在**算计划时**读原值、落计划时核对它——图在两步
+	 * 之间被改过就拒绝，而不是把过期计划静默落成一张编译得过、语义却错的图。
+	 * 与 `RgStoreOpPatch::originalStoreOp` 是同一条信息的不同宿主（那个是运行期申报单，
+	 * 这个是编译期 op）；原值只在 pristine desc 上问得到，落下去就再也问不到。
+	 */
+	std::optional<RgStoreOp> expectedOriginal;
+};
+
+/** 一份特性计划：只读 `const RgGraphDesc&` 算出来的编辑操作；不直接改图。 */
+export struct RgFeaturePlan {
+	std::vector<RgEditOp> ops;  ///< 落图操作（按计划序应用；锚点用名字，不按下标）
+	RgRefusal refusal;          ///< 非 none = 这条计划拒绝落图
+};
+
+/**
+ * 计划只读输入（S3a 结构 / S3c 口径）：显式区分「本实现的参数」与「全图 active 项」。
+ *
+ * 🔴 `activeFeatures` 不是从 `params` 里再抄一份 bool，也不是「enabled 就算 active」：它是
+ * `computeFeatureActivation` 满足前置闭包后的生效集（`RgResolutionReport::activeFeatures`），
+ * 无 plan 的 gate 标志只有在蕴含成立时才在里面。RTGI 五个分支门据此读（旧装饰器本体与
+ * `diffPlans` 桥已随 T2 删除，它们当年只吃裸 bool）。
+ */
+export struct RgPlanInput {
+	std::span<const RgParamValue> params;       ///< 本实现的节点/槽参数
+	std::span<const std::string> activeFeatures;  ///< 满足前置闭包后的生效集（S3c）
+	/// 点光 EVSSM 策略参数（`PointShadowPolicy::evssmMaxLights/evssmFaceResolution` 的
+	/// 编译期快照；`planPointShadowEvssm/Hybrid` 据此声明矩图/深度图集的 extent/mip）。
+	uint32_t pointEvssmMaxLights = kPointShadowPolicyDefaultEvssmMaxLights;
+	uint32_t pointEvssmFaceResolution = kPointShadowPolicyDefaultEvssmFaceResolution;
+	/// 图级反向开关（单开关 = `RgGraphState::backprop`，由 `trainingActive` 唯一种入）。
+	/// 默认 false = 推断（只前向）；true = 允许 plan 按反向形态增补节点。过渡期
+	/// `upscale_train_plan.lua` 仍按既有 `upscale.train` 门装载，本字段只做脚本分支面。
+	bool backprop = false;
+};
+
+/** 点光 EVSSM 策略快照：装配层从 `RgGraphAssemblyContext::shadow.pointShadowPolicy` 取出，
+ *  随 `compileFeatures` → plan 输入透传（不读全局单例；`just test` / 编辑器试算同源）。 */
+export struct RgPointEvssmPlanPolicy {
+	uint32_t maxLights = kPointShadowPolicyDefaultEvssmMaxLights;
+	uint32_t faceResolution = kPointShadowPolicyDefaultEvssmFaceResolution;
+};
+
+/**
+ * 特性计划函数（纯函数）：只读当前工作图 + 计划输入，返回计划。
+ * 例：`planVelocity` / `planContactShadowSs` / `planRtgiTrace` / `planRtgiDi`。
+ *
+ * 从裸函数指针改成 `std::function`（2026-12-10，W2b）：Lua plan 宿主需要捕获自己的
+ * `LuaGraphPlanHost`，裸指针没有 context。计划求值只在启动/编辑器安全点、不在逐帧热路径，
+ * 这点间接调用成本可忽略；静态 C++ plan 仍可直接隐式转换。
+ */
+export using RgFeaturePlanFn = std::function<RgFeaturePlan(const RgGraphDesc& desc,
+	const RgPlanInput& input)>;
+
+/**
+ * 外部 plan 提供者（W2b）：装配层可选注入，用来把某个 feature 的 plan 交给 Lua 宿主。
+ *
+ * 编译器**不 import Lua**：它只认这个抽象接口；`LuaPlanProvider`（lua_graph_plan 模块）
+ * 实现它，main 启动期创建并挂到 `RgGraphAssemblyContext::planProvider`。
+ * 返回空 = 本 provider 不接管该 feature，回落到静态 C++ 表。
+ */
+export class RgPlanProvider {
+  public:
+	/** 虚析构：provider 经 `shared_ptr<const RgPlanProvider>` 持有，删除器必须走基类。 */
+	virtual ~RgPlanProvider() = default;
+	/**
+	 * @param featureId 实现 id（例："water"）
+	 * @return 该 feature 的 plan 函数；空 = 不接管 / 未装载
+	 */
+	[[nodiscard]] virtual RgFeaturePlanFn resolve(std::string_view featureId) const = 0;
+};
+
+/**
+ * 基础图 plan 来源（`plan base` / `plan stylized`）：每次 `assembleGraph` 按当前状态
+ * （`RgGraphState::preset`）重新求值，**不缓存求值结果**，加载/求值失败以结构化拒绝返回，
+ * 不回落 C++ 图。生产实现 = `LuaBasePlanProvider`（kdxscene），测试可注入自己的 provider。
+ */
+export class RgBasePlanProvider {
+  public:
+	/** 虚析构：provider 经 `shared_ptr<const RgBasePlanProvider>` 持有。 */
+	virtual ~RgBasePlanProvider() = default;
+	/**
+	 * @param selection 选路 key：`builtin_deferred`（plan base）或 `stylized/<name>`
+	 *        （plan stylized）
+	 * @return 该选路的 plan 函数（在空图上求值）；空或返回拒绝 = 装配期结构化拒绝
+	 */
+	[[nodiscard]] virtual RgFeaturePlanFn resolve(std::string_view selection) const = 0;
+};
+
 /** 一个节点/槽参数的声明（名字、类型、范围、默认值、生效档）。 */
 export struct RgParamDesc {
 	std::string name;                              ///< 参数名
@@ -297,7 +430,15 @@ export struct RgFeatureState {
  * 换机器重新解析。
  */
 export struct RgGraphState {
-	std::string preset = "builtin.deferred";  ///< base 预设名（空 = 自定义 base）
+	/**
+	 * base 选路（`RgBasePlanProvider::resolve` 的 key）：`builtin_deferred` = plan base 预设，
+	 * `stylized/<name>` = plan stylized；空 = 未选（装配期结构化拒绝，不回落 C++ 图）。
+	 */
+	std::string preset = "builtin_deferred";
+	/// 图级反向开关（单开关）：由 `builtinIntent` 从 `trainingActive` 唯一种入。
+	/// false = 推断（只前向，编译期不落训练节点/附件）；true = 训练反向子图。
+	/// 运行期切换由编辑服务结构化拒绝（训练附件/plan provider 只在启动期按它装配）。
+	bool backprop = false;
 	std::vector<RgIntentSlotState> intent;    ///< 语义槽状态（持久）
 	// 🔴 `orthogonal` 里 `diagnostics.*` 是**进程级注入、不落盘**（S1b）：序列化按 id 前缀过滤；
 	// 其余项才是项目文件里的持久开关。
@@ -505,12 +646,20 @@ export struct RgGraphEdit {
 };
 
 /**
- * 内建 deferred 预设的 S0 目录（语义槽 / 实现组 / 实现 / base 名字）。
- * base pass/附件名从 `deferredRenderGraphDesc` + 无条件 `buildShadowBasePasses` 现取，
- * 不另抄一份名单。
+ * 内建 deferred 预设的 S0 目录（语义槽 / 实现组 / 实现）。
+ * `basePasses` / `baseAttachments` 留空：装配层在本次实际求值的 base desc 上调用
+ * `fillCatalogBaseNames` 补填（不再从 C++ oracle 抄名单；单独用目录做解析的测试不依赖它们）。
  * @return 目录值（纯数据）
  */
 export RgFeatureCatalog builtinFeatureCatalog();
+
+/**
+ * 从本次实际求值的 base 图声明补填目录的 base pass/附件名（清空后按声明序写入）。
+ * 装配层在 base plan 求值成功、特性编译之前调用；provenance 的 base 归属吃这一份。
+ * @param catalog 目标目录（就地改）
+ * @param baseDesc 本次实际求值的 base 图（含 base plan 声明的 shadow 拓扑）
+ */
+export void fillCatalogBaseNames(RgFeatureCatalog& catalog, const RgGraphDesc& baseDesc);
 
 /**
  * 节点参数 schema 的装配（S1b 第一版；定义在 :catalog_config）。
@@ -544,12 +693,14 @@ export [[nodiscard]] std::vector<RgOffGraphWorkDecl> offGraphWorkDecls(
  * @param trainingTemporalLoss 仅 `trainingActive` 时有意义：true = 训练图走
  *        `loss="l2_temporal"` 形态（`upscale.train` 参数 `loss` = `"l2_temporal"`）；默认 false =
  *        `loss="l2"` 形态（既有 9 pass/17 附件逐位不变）。
+ * @param preset base 选路 key（`builtin_deferred` / `stylized/<name>`；来自 render_graph.lua 显式
+ *        选路，默认 `builtin_deferred`）。`backprop` 由 `trainingActive` 唯一种入（false = 推断）。
  * @return 内建预设的持久意图
  */
 export RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& shadow,
 	bool diagnosticsPicking = false, bool sceneHasTransmission = false,
 	bool diagnosticsMaterialDebug = false, bool trainingActive = false,
-	bool trainingTemporalLoss = false);
+	bool trainingTemporalLoss = false, std::string preset = "builtin_deferred");
 
 /**
  * 纯函数解析：语义档 + 能力 + 会话 override → 每个实现组选一个实现。

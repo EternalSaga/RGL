@@ -17,6 +17,8 @@ namespace Knodax {
 /** 图里的附件名（`k*Name` 常量；pass 名与 state 同源，prelude 再并进 state）。 */
 export inline constexpr std::string_view kRgNameVocabulary[] = {
 	kDepthName,
+	kSwapchainName,
+	kGeometryPassName,
 	kHiZName,
 	kHiZPassName,
 	kSceneHdrName,
@@ -237,29 +239,32 @@ export inline constexpr std::string_view kRgNameVocabulary[] = {
 	kGBufferAlbedoName,
 };
 
-/** 附件格式词表（`rgFormatTable` + `rgDepthFormatTable` + inherit 的派生副本）。 */
-export inline constexpr std::string_view kRgFormatVocabulary[] = {
-	"rgba8_srgb",
-	"rgba8_unorm",
-	"b8g8r8a8_srgb",
-	"rgb8_srgb",
-	"rg16_snorm",
-	"rg16_unorm",
-	"rg16_sfloat",
-	"r16_snorm",
-	"r16_sfloat",
-	"rgba16_sfloat",
-	"rgb16_sfloat",
-	"r32g32b32_sfloat",
-	"rgba32_sfloat",
-	"rgba32_uint",
-	"r32_sfloat",
-	"rg32_sfloat",
-	"r32_uint",
-	"r8_unorm",
-	"d32_sfloat",
-	"d16_unorm",
-	"inherit",
+/** 颜色附件格式词表（`kImageFormatTable` 的派生副本；prelude 用它建 rg.image_format）。 */
+export inline constexpr std::pair<std::string_view, ImageFormat> kRgImageFormatVocabulary[] = {
+	{"rgba8_srgb", ImageFormat::rgba8Srgb},
+	{"rgba8_unorm", ImageFormat::rgba8Unorm},
+	{"b8g8r8a8_srgb", ImageFormat::b8g8r8a8Srgb},
+	{"rgb8_srgb", ImageFormat::rgb8Srgb},
+	{"rg16_snorm", ImageFormat::rg16Snorm},
+	{"rg16_unorm", ImageFormat::rg16Unorm},
+	{"rg16_sfloat", ImageFormat::rg16Sfloat},
+	{"r16_snorm", ImageFormat::r16Snorm},
+	{"r16_sfloat", ImageFormat::r16Sfloat},
+	{"rgba16_sfloat", ImageFormat::rgba16Sfloat},
+	{"rgb16_sfloat", ImageFormat::rgb16Sfloat},
+	{"r32g32b32_sfloat", ImageFormat::r32g32b32Sfloat},
+	{"rgba32_sfloat", ImageFormat::rgba32Sfloat},
+	{"rgba32_uint", ImageFormat::rgba32Uint},
+	{"r32_sfloat", ImageFormat::r32Sfloat},
+	{"rg32_sfloat", ImageFormat::rg32Sfloat},
+	{"r32_uint", ImageFormat::r32Uint},
+	{"r8_unorm", ImageFormat::r8Unorm},
+};
+
+/** 深度附件格式词表（`kDepthFormatTable` 的派生副本；prelude 用它建 rg.depth_format）。 */
+export inline constexpr std::pair<std::string_view, DepthFormat> kRgDepthFormatVocabulary[] = {
+	{"d32_sfloat", DepthFormat::d32Sfloat},
+	{"d16_unorm", DepthFormat::d16Unorm},
 };
 
 /** 特性 id 词表（`RgImplementationDesc::id` 的派生副本；键在 prelude 里把 `.` 换成 `_`）。 */

@@ -18,16 +18,81 @@ module lua_graph_plan_builder:attachment;
 import lua_graph_plan_builder;  // clang 不给分区实现单元隐式 import 主接口——必须显式
 import kdxstd;
 import kdxvk;                    // vk::DescriptorType / ImageLayout / ImageUsageFlagBits
-import render_graph;             // RgAttachmentDesc / RgAttachmentDescriptorDesc
+import render_graph;             // RgAttachmentDesc / RgAttachmentDescriptorDesc / 格式枚举
+import render_graph_features;    // RgRefusalCode
+import math_view;                // ExtentSpec / ExtentKind / isValidExtentSpec
 import lua.embed;                // Borrowed
 
 namespace Knodax {
 
-AttachmentBuilder::AttachmentBuilder(std::string name, RgAttachmentKind kind,
-	std::string_view format) {
+AttachmentBuilder::AttachmentBuilder(GraphPlan& planOwner, std::string name,
+	RgAttachmentKind kind)
+	: owner(&planOwner) {
 	desc.name = std::move(name);
 	desc.kind = kind;
-	desc.format = std::string{format};
+	desc.format = "inherit";
+}
+
+Borrowed<AttachmentBuilder> AttachmentBuilder::image_format(ImageFormat format) {
+	if (!consumed) {
+		const std::string_view name = rgImageFormatName(format);
+		if (desc.kind != RgAttachmentKind::offscreen) {
+			owner->refuseOnce(RgRefusalCode::invalidEdit,
+				"AttachmentBuilder.image_format: attachment '" + desc.name
+					+ "' is not offscreen");
+		} else if (name.empty()) {
+			owner->refuseOnce(RgRefusalCode::invalidEdit,
+				"AttachmentBuilder.image_format: invalid ImageFormat for '" + desc.name
+					+ "'");
+		} else {
+			desc.format = std::string{name};
+		}
+	}
+	return Borrowed<AttachmentBuilder>{this};
+}
+
+Borrowed<AttachmentBuilder> AttachmentBuilder::depth_format(DepthFormat format) {
+	if (!consumed) {
+		const std::string_view name = rgDepthFormatName(format);
+		if (desc.kind != RgAttachmentKind::depthOffscreen) {
+			owner->refuseOnce(RgRefusalCode::invalidEdit,
+				"AttachmentBuilder.depth_format: attachment '" + desc.name
+					+ "' is not depthOffscreen");
+		} else if (name.empty()) {
+			owner->refuseOnce(RgRefusalCode::invalidEdit,
+				"AttachmentBuilder.depth_format: invalid DepthFormat for '" + desc.name
+					+ "'");
+		} else {
+			desc.format = std::string{name};
+		}
+	}
+	return Borrowed<AttachmentBuilder>{this};
+}
+
+Borrowed<AttachmentBuilder> AttachmentBuilder::extent_spec(ExtentSpec extent) {
+	if (!consumed) {
+		if (desc.kind != RgAttachmentKind::offscreen
+			&& desc.kind != RgAttachmentKind::depthOffscreen) {
+			owner->refuseOnce(RgRefusalCode::invalidEdit,
+				"AttachmentBuilder.extent_spec: attachment '" + desc.name
+					+ "' is not an RT-backed kind");
+			return Borrowed<AttachmentBuilder>{this};
+		}
+		if (!isValidExtentSpec(extent)) {
+			owner->refuseOnce(RgRefusalCode::invalidEdit,
+				"AttachmentBuilder.extent_spec: invalid ExtentSpec for '" + desc.name + "'");
+			return Borrowed<AttachmentBuilder>{this};
+		}
+		if (extent.kind == ExtentKind::fixed) {
+			desc.extent = {extent.width, extent.height};
+		} else {
+			desc.extentBase = extent.kind == ExtentKind::swapchain
+				? RgAttachmentExtentBase::swapchain
+				: RgAttachmentExtentBase::render;
+			desc.extentScale = extent.scale == 1.0f ? 0.0f : extent.scale;
+		}
+	}
+	return Borrowed<AttachmentBuilder>{this};
 }
 
 RgAttachmentDesc AttachmentBuilder::take() {

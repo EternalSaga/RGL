@@ -502,6 +502,7 @@ std::string rgStateHash(const RgGraphState& state, const RgCapability& capabilit
 	const RgResolutionReport& report) {
 	std::string canonical;
 	rgAppendCanonicalField(canonical, state.preset);
+	rgAppendCanonicalField(canonical, state.backprop ? "1" : "0");
 
 	auto intent = state.intent;
 	std::ranges::sort(intent, {}, &RgIntentSlotState::slot);

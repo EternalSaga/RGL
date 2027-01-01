@@ -1,9 +1,9 @@
 export module lua_graph_plan;
 
 import kdxstd;
-import render_graph;                   // RgGraphDesc / RgPassDesc / RgAttachmentDesc
-import render_graph_features;          // RgRefusal / RgRefusalCode
-import render_graph_feature_compiler;  // RgFeaturePlan / RgEditOp / RgPlanInput
+import render_graph;                   // RgGraphDesc
+import render_graph_features;          // RgFeaturePlan / RgPlanInput（特性计划契约类型）
+import lua_roles_generated;            // LuaRole（期望角色，生成物常量）
 
 // lua_graph_plan —— **S1 spike**：证明 Lua 能用「显式 typed builder」产出一份与 C++ plan
 // 逐位等价的 `RgFeaturePlan`（`git:docs/Lua渲染图_提议 §7 S1`；判据 = 与手写 C++ plan 落图后
@@ -27,8 +27,12 @@ namespace Knodax {
  * Lua 渲染图 plan 的宿主（kdxscene，零设备）：持有一台 lua_cpp `embed::State` 与脚本
  * `return { plan = function() ... end }` 里取出的 `plan` 函数句柄。
  *
- * 生命周期：构造 → `load(path)` 一次 → `evaluate(base, input)` 每次读 plan → 析构。
+ * 生命周期：构造 → `load(path, expectedRole)` 一次 → `evaluate(base, input)` 每次读 plan → 析构。
  * `load` 失败不改变已装载的旧脚本（候选 State 先解析，成功才换入）。
+ *
+ * 角色分工（`kdx/lua_roles.lua` 单源）：feature plan 传 `kLuaRolePlanRender`，引擎内置
+ * 基础图传 `kLuaRolePlanBase`，游戏专属风格化图传 `kLuaRolePlanStylized`。期望角色安装在
+ * 候选 State 上（解析 AST 前裁决），仅内部 `@rg_prelude` chunk 豁免。
  */
 export class LuaGraphPlanHost {
   public:
@@ -46,15 +50,18 @@ export class LuaGraphPlanHost {
 	LuaGraphPlanHost& operator=(const LuaGraphPlanHost&) = delete;
 
 	/**
-	 * 读 Lua 源文件、建 State、注册图 plan 的 FFI 面（`graph_new` + 生成的
-	 * Borrowable/Method）、执行顶层并取出 `plan` 函数句柄。
+	 * 读 Lua 源文件、建 State、安装期望角色头策略、注册图 plan 的 FFI 面
+	 * （`graph_new` + 生成的 Borrowable/Method）、执行顶层并取出 `plan` 函数句柄。
 	 * 顶层契约 = 只定义函数 + `return { plan = plan }`（装载期没有副作用）。
 	 * 指令预算在装载和每次求值前都会重置（死循环脚本被 VM 的预算拦下，不挂进程）。
+	 * 角色策略装在**候选 State** 上：错角色/缺头在解析 AST 前拒绝，旧脚本原样保留。
 	 * @param path 脚本路径（CWD 相对或绝对，由调用方决定）
-	 * @param error 失败消息（文件读不到 / 语法错误 / 入口表缺 `plan` 函数）
+	 * @param expectedRole 宿主期望的基础角色（`plan render` / `plan base` / `plan stylized`）
+	 * @param error 失败消息（文件读不到 / 角色不匹配 / 语法错误 / 入口表缺 `plan` 函数）
 	 * @return true = 已装载；false = 失败（旧脚本原样保留）
 	 */
-	[[nodiscard]] bool load(std::string_view path, std::string& error);
+	[[nodiscard]] bool load(std::string_view path, const LuaRole& expectedRole,
+		std::string& error);
 
 	/**
 	 * 调一次 `plan()`，把 Lua 调用序翻译成 `RgFeaturePlan`。

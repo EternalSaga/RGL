@@ -2,7 +2,7 @@ module render_graph_features:catalog;
 
 import render_graph_features;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;
-import render_graph;      // deferredRenderGraphDesc + buildShadowBasePasses + kDepthName（base 名字与附件名现取）
+import render_graph;      // RgGraphDesc（fillCatalogBaseNames 的输入）
 import pass_vocabulary;   // VFX 的 state 名
 import shadow_config;     // ShadowMode（shadow.* 实现的行为档）
 
@@ -14,15 +14,7 @@ namespace Knodax {
 
 namespace {
 
-/** base pass/附件名现取：deferred 图 + **无条件** shadow base finalize（不另抄一份名单）。 */
-void addBaseNames(RgFeatureCatalog& catalog) {
-	RgGraphDesc base = deferredRenderGraphDesc();
-	buildShadowBasePasses(base, 4096u);
-	for (const auto& pass : base.passes)
-		catalog.basePasses.push_back(pass.name);
-	for (const auto& att : base.attachments)
-		catalog.baseAttachments.push_back(att.name);
-}
+
 
 /** 艺术语义槽：项目文件只存这里的 choice，不存实现 id。 */
 void addIntentSlots(RgFeatureCatalog& catalog) {
@@ -601,11 +593,20 @@ void addMeshletCullImplementation(RgFeatureCatalog& catalog) {
 
 }  // namespace
 
+/** 从本次实际求值的 base 图补填目录 base 名字（声明与契约见主接口）。 */
+void fillCatalogBaseNames(RgFeatureCatalog& catalog, const RgGraphDesc& baseDesc) {
+	catalog.basePasses.clear();
+	catalog.baseAttachments.clear();
+	for (const auto& pass : baseDesc.passes)
+		catalog.basePasses.push_back(pass.name);
+	for (const auto& att : baseDesc.attachments)
+		catalog.baseAttachments.push_back(att.name);
+}
+
 /** 内建 deferred 预设的 S0 目录（声明与契约见主接口）。 */
 RgFeatureCatalog builtinFeatureCatalog() {
 	RgFeatureCatalog catalog;
-	catalog.basePreset = "builtin.deferred";
-	addBaseNames(catalog);
+	catalog.basePreset = "builtin_deferred";
 	addIntentSlots(catalog);
 	addImplementationSlots(catalog);
 	addShadowImplementations(catalog);

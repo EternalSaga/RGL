@@ -11,6 +11,7 @@
   - **归属域** `domain`：见 `kdx/lua_roles.lua` 的 `domains` 词表；
   - **生命周期** `experimental`（可选前缀，规范序在最前）：不对外承诺、可随时改写或删除的一过性实验品；不等于所有 `qa/` 冻结回归配置。
 - 合法基础元组是封闭表，实际名单、规范路径 glob 与排除模式只住在 `kdx/lua_roles.lua`。改表后运行 `just lua-roles` 重新生成 `kdx/generated/lua_roles_generated.cppm`，并用 `just lua-roles-check` 做逐字节对账；生成物不得手改。静态规则通过 `tools/lua_roles.py` 读取同一份 schema。
+- 图 plan 角色按用途分三类（基础元组 `plan` × 域）：`plan render` = 特性 plan，`kdx/data/plans/*.lua`（water / vfx / upscale 等；根目录 glob 的 `*` 不跨 `/`，不覆盖子目录）；`plan base` = 引擎内置基础图，`kdx/data/plans/base/*.lua`；`plan stylized` = 游戏专属风格化图，`kdx/data/plans/stylized/*.lua`。
 - 运行期按基础 `(form, domain)` 匹配，`experimental` 只作正交标志放行；专项加载器需要时可另判该标志。`kdx/lua_roles.lua` 自身声明 `--!role schema lua`。
 
 ## 2. 静态门禁（`tools/checks/rules_lua.py`）
@@ -36,7 +37,7 @@
   - `physics_script_impl.cppm` → `script physics`；
   - `play_script_impl.cppm` → `script play`；
   - `entity_script_impl.cppm` → `script entity`；
-  - `lua_graph_plan_impl.cppm` → `plan render`。仅内部 prelude chunk `@rg_prelude` 豁免，用户脚本一律严格校验。
+  - `lua_graph_plan_impl.cppm` → `LuaGraphPlanHost::load(path, expectedRole, error)` 按用途传期望角色：特性 plan 加载口（`lua_plan_provider.cppm`）传 `plan render`，引擎内置基础图传 `plan base`，游戏专属风格化图传 `plan stylized`；角色策略装在候选 State 的解析 AST 前，仅内部 prelude chunk `@rg_prelude` 豁免，用户脚本一律严格校验。
 - 四个宿主均使用 `Lib::External`：不给 `io` / `os` / `debug` / `package`，也不给 `Load`（`dofile` / `loadfile` / `load` 不可用）。当前不注册 `import` resolver；`set_native_import_enabled(false)` 保持关闭。
 - `tools/schema_loader.cppm`：`loadSchema` 只收 `schema shader`，`loadLuaToJson` 收 `schema shader` 或 `schema rpc`。
 - `tools/imgqa/imgqa_lua_data.cpp` 的 `parseLuaFile` 由调用方显式传 `LuaDataRole`（`ConfigEngine` / `ConfigScene` / `ConfigRender` / `TableQa`），不按路径或内容猜角色。

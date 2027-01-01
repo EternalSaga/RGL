@@ -22,7 +22,7 @@
 -- 本文件只产 `RgEditOp`，不碰 Vulkan/资源生命周期/命令/barrier；clear 动作仍在节点体里
 -- （首帧/reset 条件是动态量，见 C++ oracle 文件头）。
 --
--- API = 对象模型：名字不手打，`rg.name.*` / `rg.state.*` / `rg.format.*` /
+-- API = 对象模型：名字不手打，`rg.name.*` / `rg.state.*` / `rg.image_format.*` /
 -- `rg.usage.*` / `rg.pass.*` / `rg.kind.*` / `rg.extentBase.*` 是宿主从 C++ 单一来源生成的
 -- 常量表；枚举走强类型 Scalar。顶层契约：只定义函数 + return { plan = plan }。
 
@@ -63,7 +63,7 @@ local function plan()
     -- ── 23 枚图属附件（顺序 = upscale_tables 资源表：19 内部 + 4 共享）─────────────
     -- opts: fixed={w=,h=} / scale / swapchain / history / reserved / storage / mips / mipChain
     local function add_att(name, format, opts)
-        local a = g:new_attachment(name, rg.kind.offscreen, format)
+        local a = g:new_attachment(name, rg.kind.offscreen):image_format(format)
         if opts.fixed then a:extent(opts.fixed.w, opts.fixed.h) end
         if opts.scale then a:extent_scale(opts.scale) end
         if opts.swapchain then a:extent_base(rg.extentBase.swapchain) end
@@ -76,58 +76,57 @@ local function plan()
     end
 
     -- 内部 19 个（按 identifierId 升序）
-    add_att(rg.name.upscale_new_locks, rg.format.r8_unorm,
+    add_att(rg.name.upscale_new_locks, rg.image_format.r8_unorm,
         {swapchain = true, storage = true})
-    add_att(rg.name.upscale_lanczos_lut, rg.format.r16_snorm,
+    add_att(rg.name.upscale_lanczos_lut, rg.image_format.r16_snorm,
         {fixed = {w = 128, h = 1}, reserved = true})
-    add_att(rg.name.upscale_spd_atomic, rg.format.r32_uint,
+    add_att(rg.name.upscale_spd_atomic, rg.image_format.r32_uint,
         {fixed = {w = 1, h = 1}, storage = true})
-    add_att(rg.name.upscale_accumulation_1, rg.format.r8_unorm,
+    add_att(rg.name.upscale_accumulation_1, rg.image_format.r8_unorm,
         {history = true, storage = true})
-    add_att(rg.name.upscale_accumulation_2, rg.format.r8_unorm,
+    add_att(rg.name.upscale_accumulation_2, rg.image_format.r8_unorm,
         {history = true, storage = true})
-    add_att(rg.name.upscale_internal_upscaled_1, rg.format.rgba16_sfloat,
+    add_att(rg.name.upscale_internal_upscaled_1, rg.image_format.rgba16_sfloat,
         {swapchain = true, history = true, storage = true})
-    add_att(rg.name.upscale_internal_upscaled_2, rg.format.rgba16_sfloat,
+    add_att(rg.name.upscale_internal_upscaled_2, rg.image_format.rgba16_sfloat,
         {swapchain = true, history = true, storage = true})
-    add_att(rg.name.upscale_default_reactivity_mask, rg.format.r8_unorm,
+    add_att(rg.name.upscale_default_reactivity_mask, rg.image_format.r8_unorm,
         {fixed = {w = 1, h = 1}, reserved = true})
-    add_att(rg.name.upscale_dilated_reactive_masks, rg.format.rgba8_unorm,
+    add_att(rg.name.upscale_dilated_reactive_masks, rg.image_format.rgba8_unorm,
         {storage = true})
-    add_att(rg.name.upscale_spd_mips, rg.format.rg16_sfloat,
+    add_att(rg.name.upscale_spd_mips, rg.image_format.rg16_sfloat,
         {scale = 0.5, mips = 8, mipChain = true})
-    add_att(rg.name.upscale_default_exposure, rg.format.rg32_sfloat,
+    add_att(rg.name.upscale_default_exposure, rg.image_format.rg32_sfloat,
         {fixed = {w = 1, h = 1}, reserved = true})
-    add_att(rg.name.upscale_frame_info, rg.format.rgba32_sfloat,
+    add_att(rg.name.upscale_frame_info, rg.image_format.rgba32_sfloat,
         {fixed = {w = 1, h = 1}, storage = true})
-    add_att(rg.name.upscale_luma_history_1, rg.format.rgba16_sfloat,
+    add_att(rg.name.upscale_luma_history_1, rg.image_format.rgba16_sfloat,
         {history = true, storage = true})
-    add_att(rg.name.upscale_luma_history_2, rg.format.rgba16_sfloat,
+    add_att(rg.name.upscale_luma_history_2, rg.image_format.rgba16_sfloat,
         {history = true, storage = true})
-    add_att(rg.name.upscale_luma_1, rg.format.r16_sfloat,
+    add_att(rg.name.upscale_luma_1, rg.image_format.r16_sfloat,
         {history = true, storage = true})
-    add_att(rg.name.upscale_luma_2, rg.format.r16_sfloat,
+    add_att(rg.name.upscale_luma_2, rg.image_format.r16_sfloat,
         {history = true, storage = true})
-    add_att(rg.name.upscale_shading_change, rg.format.r8_unorm,
+    add_att(rg.name.upscale_shading_change, rg.image_format.r8_unorm,
         {scale = 0.5, storage = true})
-    add_att(rg.name.upscale_farthest_depth_mip1, rg.format.r16_sfloat,
+    add_att(rg.name.upscale_farthest_depth_mip1, rg.image_format.r16_sfloat,
         {scale = 0.5, storage = true})
-    add_att(rg.name.upscale_intermediate_fp16x1, rg.format.r16_sfloat,
+    add_att(rg.name.upscale_intermediate_fp16x1, rg.image_format.r16_sfloat,
         {storage = true})
     -- 共享 4 个（按 manifest shared.* 名升序）
-    add_att(rg.name.upscale_dilated_depth, rg.format.r32_sfloat, {storage = true})
-    add_att(rg.name.upscale_dilated_motion_vectors, rg.format.rg16_sfloat,
+    add_att(rg.name.upscale_dilated_depth, rg.image_format.r32_sfloat, {storage = true})
+    add_att(rg.name.upscale_dilated_motion_vectors, rg.image_format.rg16_sfloat,
         {storage = true})
-    add_att(rg.name.upscale_reconstructed_prev_nearest_depth, rg.format.r32_uint,
+    add_att(rg.name.upscale_reconstructed_prev_nearest_depth, rg.image_format.r32_uint,
         {storage = true})
     -- 输出：规格与 C++ 单源 `upscaleOutAttachmentDesc()` 一致（上屏 extent）。
-    add_att(rg.name.upscale_out, rg.format.rgba16_sfloat,
+    add_att(rg.name.upscale_out, rg.image_format.rgba16_sfloat,
         {swapchain = true, storage = true})
 
     -- 阶段 3B-1：可训练参数缓冲（buffer 档 resident；尺寸由 owner 经生成契约 sizeof 登记）。
     -- GPU 实际消费值 = 5 旋钮 + rcasConfig（sharpness 主机 exp2 单源）；enableSharpening 不进缓冲。
-    local params = g:new_attachment(rg.name.upscale_param_buffer, rg.kind.buffer,
-        rg.format.inherit)
+    local params = g:new_attachment(rg.name.upscale_param_buffer, rg.kind.buffer)
     params:resident(true)
     g:append(params)
 

@@ -665,6 +665,19 @@ UPSCALE_GRAD_MANIFEST_MD = "kdx/generated/upscale_grad_manifest.md"
 UPSCALE_GRAD_TEMPLATE = "tools/templates/upscale_grad_manifest_md.inja"
 FSR_SPEC_MD = "docs/FSR纳入自身_规范.md"
 
+# ─── MathRecipe 目录对账（阶段 3 P3，docs/数学视图_plan.md 阶段 3；规则 =
+# rules_math_view.math_recipe_checks，判据全景 → docs/风格检查规则.md §30）─────────────
+# recipe 表数据（含 BoundaryOpSpec 注册表）住 kdxscene 的 math_recipe_catalog_impl.cppm
+# 的两段 `@recipe-data` 标记区；对账面 = math_ops.json / upscale_grad_manifest.lua /
+# math_view_catalog 两个实现分区 / 契约常量三文件 / 参数注册表实现分区。
+MATH_RECIPE_CATALOG = "kdx/scene/math_recipe_catalog_impl.cppm"
+MATH_RECIPE_VIEW_CATALOGS = ("kdx/scene/math_view_catalog_impl.cppm",
+                              "kdx/scene/math_view_catalog_training.cppm")
+MATH_RECIPE_CONSTANT_FILES = ("kdx/scene/render_graph_contracts.cppm",
+                              "kdx/base/pass_vocabulary.cppm",
+                              "kdx/base/gbuffer_contract.cppm")
+UPSCALE_PARAM_REGISTRY_IMPL = "kdx/base/upscale_param_registry_impl.cppm"
+
 # ─── ECS 规范护栏（债-14；规则 = rules_ecs.ecs_*_checks，判据全景 → docs/风格检查规则.md §9）──
 # 五条规范里静态可判的片段与**不可判**的裁决全部写在 rules_ecs.py 模块 docstring
 # （规范 1 与 3 的 config 腿、5 的「下标 vs ID」区分静态判不了——别在这里加规则凑数）。
@@ -765,15 +778,18 @@ RPC_SCHEMA_ROUTE_RE = (
 
 # ─── 渲染图 Lua 词表对账（债-122 另一半；规则 = rules_text.rg_enum_vocab_checks，§11）──
 # 枚举本体是真相源，本清单只钉「哪几张表要对账」——**枚举改名/搬走必须红**（清单里的名字
-# 在源文件找不到定义 = error，不许静默少对一张表）。五张表都经 parseEnum；右值口径见
-# 规则 docstring：`RgXxx::<enumerator>` 形态的词表右值，**不是**「枚举名当串在文件里找」
+# 在源文件找不到定义 = error，不许静默少对一张表）。右值口径见规则 docstring：
+# `RgXxx::<enumerator>` 形态的词表右值，**不是**「枚举名当串在文件里找」
 # （RgPassKind::drawMesh 的 Lua 拼写是 "draw"，照串找一上来就误报）。
 # 2026-12-08 `:model` 拆分（长程计划 §4 P1-b / §7 T2）把五枚枚举本体从 `render_graph.cppm`
 # 主接口搬进**接口分区** `render_graph:model` ⟹ 本指针跟着搬（不是放宽：判据强度一字未改，
 # 下次再搬走/枚举漂了照红；五枚枚举现在**只**在 :model 里，所以钉一份就够，钉两份反而会让
 # 「同一名抄两处」从红变成对账两次）。
+# 2027-01-01 阶段 3 P1 再搬：`render_graph_config` 移除 attachments/passes 数据表后不再做
+# 枚举字符串解析；Lua plan 的枚举面改为 `lua_graph_plan_impl.cppm::makeEnumPrelude()` 里的
+# 强类型 `rg.kind/rg.usage/...` 包装器（右值 = `RgXxx::<枚举子>`，仍逐个对账）。
 RG_ENUM_VOCAB_SOURCE_FILE = "kdx/scene/render_graph_model.cppm"
-RG_ENUM_VOCAB_TABLE_FILE = "kdx/scene/render_graph_config_impl.cppm"
+RG_ENUM_VOCAB_TABLE_FILE = "kdx/scene/lua_graph_plan_impl.cppm"
 RG_ENUM_VOCAB_ENUMS = ("RgAttachmentKind", "RgUsage", "RgLoadOp", "RgStoreOp", "RgPassKind")
 
 # ─── 生成物聚合初始化必须写指定初始化器（债-118；规则 = rules_text.generated_init_checks，§12）──

@@ -9,8 +9,11 @@
   2. **有限差分 / 解析梯度对拍**：用 `slangc -target cpp` 把 `tools/fsr_own_grad/
      upscale_grad_probe.slang` 生成 C++，g++ 编成共享库，ctypes 调每个 case 的
      `bwd_diff` 解析梯度；Python 侧用独立 **f64** 参考函数 + 中心差分（h = max(1e-7, |x|·1e-5)）
-     对拍。RCAS 的位技巧近似倒数按 `no_diff` stop-gradient 口径：参考在基点冻结其值后做
-     中心差分（与 Slang 的 stop-gradient 语义一致）。逐 case 给 primal/梯度误差读数与容差。
+     对拍。RCAS 的近似倒数按固定梯度表 grad_52/grad_54 口径：前向值逐位等于实际
+     `upscaleApproximateReciprocalMedium`，反向导数是**对实际前向近似倒数函数取确定性中心
+     差分导数**（`h=|v|*1e-4`，v=0→1e-6；不是整函数 stop-grad，也不是光滑 proxy），参考侧
+     `recip_lin_base` 与 Slang 的 `upscaleApproxReciprocalDeriv` 同式。逐 case 给
+     primal/梯度误差读数与容差。
   3. **正反锚**：
      · 正锚 = 全部 case 在容差内 PASS（且 f32 primal 与 f64 参考一致）；
      · 反锚① = 故意放大 seed 1.5× 的 `upscale_probe_bad_grad` 必须被同一检具判 FAIL；
@@ -591,7 +594,8 @@ CHAIN_PARAMS = [
     ("minDisocclusionAccumulation", "smooth", "prepare_reactivity: updateAccumulation "
      "lerp min(minDisocc,acc) kink, min picks minDisocc; quantize gate open"),
     ("sharpness", "smooth", "rcas: rcasConfig=exp2(2*sharp-2) multiplier on ring lobe; "
-     "no_diff approx reciprocals frozen; lobe interior (-limit<lobe<0)"),
+     "approx reciprocal derivative = deterministic central difference of the forward "
+     "approx function (grad_52/grad_54, not stop-grad); lobe interior (-limit<lobe<0)"),
 ]
 CHAIN_BASE = [1.0, 1.0, 1.0, 1.0 / 3.0, -1.0 / 3.0, 0.2]
 
@@ -936,8 +940,9 @@ def eval_chain(probe: ProbeLib, dropped: bool = False) -> dict:
             {"name": "(shader constants / binding / storage quantization / no_diff points)",
              "class": "见固定梯度表",
              "reason": "逐条登记在 docs/FSR纳入自身_规范.md §3.4；"
-                       "本链内显式冻结的只有 rcas 两处近似倒数（no_diff，stop-grad）"
-                       "与 updateAccumulation 的 round 量化门（no_diff）"},
+                       "本链内 rcas 两处近似倒数走实际前向函数的确定性中心差分导数"
+                       "（grad_52/grad_54，非整函数 stop-grad），显式 no_diff stop-grad "
+                       "冻结的是 updateAccumulation 的 round 量化门"},
         ],
         "diagnostics": diag,
     }

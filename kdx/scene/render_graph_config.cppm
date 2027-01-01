@@ -6,47 +6,43 @@ import render_graph;
 
 namespace Knodax {
 
-// Phase 6 批次 3：渲染意图 Lua 配置（configs/render_graph.lua → RgGraphDesc）。
-// 沿用 Phase 1 确立的 configs/*.lua 模式（Lua 沙箱 + 字段可选回落默认值）——
-// 与 camera_config/scene_config 同构：本模块只做"文本 → 声明数据"的解析，
-// 校验与编译归 render_graph::compileRenderGraph（main 启动期串接）。
+// 渲染图选路配置（configs/render_graph.lua → RgGraphSelection）。
 //
-// **选路语义（2026-10-18 刀②，`git:docs/archive/图变体收敛_plan.md` §6.1-2）**：
-// `variant` 键与 `RgGraphVariant` 枚举**已删除**——它是"没有消费者的真相源"
-// （消费方要的是图事实 `graphHasDeferredLight`，不是配置里写了什么；两个真相源
-// 的对账 lint 只是维护税）。现在只有一条规则：
-//   文件里有 `attachments` / `passes` 任一键 → 解析为**自定义图**（"图是数据"路）；
-//   否则（缺文件 / 空表 / 只有注释）→ **内建 deferred 图**。
-// 缺文件不再静默换路线（旧形态：缺文件 = forward 而出厂默认 = deferred，路径写错
-// 就换一个渲染器——本仓实测活雷，随本刀拆除）。
+// ## 选路语义（阶段 3 P1：显式选路 + 图源统一 Lua plan）
+// 本文件只回答「用哪份 Lua base/stylized 图源」，不再声明 attachment/pass 数据表，
+// 也不再隐式回落 C++ 内建图。唯一两种合法形态：
+//   ① `return { preset = "<preset>" }` → `plan base`（`kdx/data/plans/base/<preset>.lua`）；
+//   ② `return { graph = "stylized/<name>" }` → `plan stylized`
+//      （`kdx/data/plans/stylized/<name>.lua`）。
+// 空表 / 缺文件 / 旧 `attachments` / `passes` 数据表形态 / `variant` 键 / 两个键同时出现
+// 全部结构化失败（ConfigLoadFailed，消息点名改用 Lua plan 选路），不静默回落。
 //
-// Lua 形如（两键都缺 = 内建 deferred；全字段速查见 configs/render_graph.lua 头注）：
-//   return {
-//     attachments = { { name="swapchain", kind="swapchain" },
-//                     { name="depth", kind="depth" },
-//                     { name="scene_rt", kind="offscreen" } },
-//     passes = {
-//       { name="scene", kind="draw", state="opaque", draws="opaque",
-//         outputs = { { attachment="scene_rt", usage="colorWrite",
-//                       load="clear", store="store", clear={0.1,0.1,0.1,1.0} },
-//                     { attachment="depth", usage="depthWrite", clearDepth=1.0 } } },
-//       { name="composite", kind="blit",
-//         outputs = { { attachment="swapchain", usage="transferWrite" } },
-//         inputs  = { { attachment="scene_rt", usage="transferRead" } } },
-//     },
-//   }
-// 名字字符串引用（attachment 名 / state 名 / draws 段名），零 handle——执行侧
-// （Renderer 构造校验 + compileRenderGraph）负责全部结构检查。
+// 选路结果经 `RgGraphState::preset`（key = `<preset>` 或 `stylized/<name>`）传给装配层；
+// base plan 每次 `assembleGraph` 按当前选路重新求值（`LuaBasePlanProvider`，失败 =
+// 结构化拒绝，不回落 C++ 图）。加载 = lua_cpp `Lib::None` 沙箱（无标准库/IO）。
 
 /**
- * 从 Lua 配置解析渲染图声明（configs/render_graph.lua → RgGraphDesc）。
- * 选路 = 上方模块头的唯一规则（有 attachments/passes → 自定义图；否则内建 deferred）。
- * 文件缺失 → warn + 内建 deferred；自定义图文件在但缺段 → 空表透传（结构错误留给
- * compileRenderGraph 报，不重复校验）；`variant` 键出现 = ConfigLoadFailed（键已删除，
- * 静默忽略会让用户以为切了路线）；脚本/类型/枚举字符串错误 → std::unexpected。
- * @param path 配置文件路径（相对 CWD，须为 build/kdx）
- * @return RgGraphDesc；解析失败返回 Error
+ * 渲染图选路（`render_graph.lua` 的显式解析结果）。
  */
-export [[nodiscard]] std::expected<RgGraphDesc, Error> loadRenderGraphConfig(std::string_view path);
+export struct RgGraphSelection {
+	bool stylized = false;  ///< false = `preset`（plan base）；true = `graph = "stylized/<name>"`
+	std::string name;       ///< preset 名 / stylized 名（不含 `stylized/` 前缀）
+	/**
+	 * 传给 `RgGraphState::preset` / `RgBasePlanProvider::resolve` 的选路 key。
+	 * @return `stylized/<name>`（stylized）或 `<preset>`（base）
+	 */
+	[[nodiscard]] std::string key() const {
+		return stylized ? "stylized/" + name : name;
+	}
+};
+
+/**
+ * 从 Lua 配置解析渲染图选路（configs/render_graph.lua → RgGraphSelection）。
+ * 缺文件 / 空表 / 旧 attachments/passes 数据表形态 / variant / 未知键 / 两键同现 /
+ * 名字非法 / 脚本或类型错误 → `ConfigLoadFailed`，消息点名规范的 Lua plan 选路形态。
+ * @param path 配置文件路径（相对 CWD，须为 build/kdx）
+ * @return 选路；解析失败返回 Error
+ */
+export [[nodiscard]] std::expected<RgGraphSelection, Error> loadRenderGraphConfig(std::string_view path);
 
 }  // namespace Knodax

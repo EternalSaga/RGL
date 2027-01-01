@@ -23,7 +23,7 @@ return {
     domains = {
         "engine", "render", "scene", "project", "asset", "terrain",
         "level", "vfx", "play", "physics", "entity", "editor", "qa", "shared",
-        "shader", "rpc", "lua", "stub",
+        "shader", "rpc", "lua", "stub", "base", "stylized",
     },
     tuples = {
         {
@@ -108,7 +108,21 @@ return {
             paths = { "kdx/data/plans/*.lua" },
             excludes = {},
             loader = "lua_graph_plan_impl.cppm",
-            note = "Lua 渲染图 plan",
+            note = "Lua 渲染图特性 plan（water / vfx / upscale 等；`*` 不跨 `/`，不入子目录）",
+        },
+        {
+            form = "plan", domain = "base",
+            paths = { "kdx/data/plans/base/*.lua" },
+            excludes = {},
+            loader = "lua_graph_plan_impl.cppm",
+            note = "引擎内置基础图 Lua plan",
+        },
+        {
+            form = "plan", domain = "stylized",
+            paths = { "kdx/data/plans/stylized/*.lua" },
+            excludes = {},
+            loader = "lua_graph_plan_impl.cppm",
+            note = "游戏专属风格化图 Lua plan",
         },
         {
             form = "script", domain = "physics",

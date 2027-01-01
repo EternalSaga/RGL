@@ -68,6 +68,7 @@ import render_graph;
 import render_graph_features;
 import render_graph_feature_compiler;
 import render_graph_assembly;
+import render_graph_editor_service;  // rgActiveGraphHash / rgAttachmentTableHash
 import lua_plan_provider;
 import runtime_config;
 import shadow_config;
@@ -131,7 +132,7 @@ std::shared_ptr<LuaPlanProvider> loadTrainingProvider() {
 
 RgGraphAssemblyContext makeContext(const RuntimeConfig& runtime, const RgCapability& capability,
 	std::shared_ptr<const RgPlanProvider> provider) {
-	return RgGraphAssemblyContext{.baseDesc = deferredRenderGraphDesc(),
+	return RgGraphAssemblyContext{.basePlanProvider = std::make_shared<LuaBasePlanProvider>(),
 		.catalog = builtinFeatureCatalog(), .capability = capability, .runtime = runtime,
 		.shadow = ShadowConfig{}, .diagnosticsPicking = false,
 		.diagnosticsMaterialDebug = false, .planProvider = std::move(provider)};
@@ -1622,6 +1623,126 @@ TEST_CASE("阶段 3B-2a 反锚：训练 plan 删掉 loss pass 插入后图不再
 		CHECK(ledger.error().message.find(kTrainingPrevOutDgradAccumName)
 			!= std::string::npos);
 	}
+}
+
+TEST_CASE("阶段 3 P3 双轨：rcas_recipe 参数走 MathRecipe materializer 与手写臂图哈希逐位一致") {
+	registerTrainingGraphAttachments(vk::Extent2D{320u, 180u}, vk::Extent2D{320u, 180u});
+	auto provider = loadTrainingProvider();
+	RuntimeConfig runtime = legalBaseRuntime();
+	runtime.aa = AaMode::fsr;
+	runtime.velocityField = true;
+	const RgCapability capability = allCapabilities();
+	const RgGraphAssemblyContext context = makeContext(runtime, capability, provider);
+
+	// nodeParams schema：新增 rcas_recipe boolean，缺省 false；类型校验接受 boolean。
+	const RgFeatureCatalog catalog = builtinFeatureCatalog();
+	const RgNodeParamSchema* schema = catalog.nodeParamSchema("upscale.train");
+	REQUIRE(schema != nullptr);
+	bool hasRecipeParam = false;
+	for (const RgParamDesc& param : schema->params)
+		if (param.name == "rcas_recipe") {
+			hasRecipeParam = true;
+			CHECK(param.type == RgParamType::boolean);
+			CHECK_FALSE(param.defaultBoolean);
+			CHECK(param.effect == RgParamEffect::graph);
+		}
+	CHECK(hasRecipeParam);
+	const RgParamValue recipeOn{.name = "rcas_recipe", .boolean = true};
+	CHECK_FALSE(validateNodeParam(catalog, "upscale.train", "rcas_recipe", recipeOn).refused());
+
+	const RgGraphState defaultState = builtinIntent(runtime, ShadowConfig{}, false, false,
+		false, /*trainingActive=*/true);
+	// 默认（rcas_recipe 未写）= 手写参考臂。
+	{
+		auto assembled = assembleGraph(context, defaultState, false, {});
+		REQUIRE_MESSAGE(assembled.has_value(), assembled.error().message);
+		CHECK(assembled->desc.passes.size() > 0u);
+	}
+	RgGraphState recipeState = defaultState;
+	bool foundFeature = false;
+	for (RgFeatureState& feature : recipeState.orthogonal) {
+		if (feature.id == "upscale.train") {
+			foundFeature = true;
+			feature.params.push_back(recipeOn);
+		}
+	}
+	REQUIRE(foundFeature);
+
+	auto assembledHand = assembleGraph(context, defaultState, false, {});
+	REQUIRE_MESSAGE(assembledHand.has_value(), assembledHand.error().message);
+	auto assembledRecipe = assembleGraph(context, recipeState, false, {});
+	REQUIRE_MESSAGE(assembledRecipe.has_value(), assembledRecipe.error().message);
+	CHECK(contains(assembledRecipe->applied, "aa.fsr"));
+	CHECK(contains(assembledRecipe->applied, "upscale.train"));
+	CHECK(assembledRecipe->trainingDecorated);
+	CHECK(trainingShapeMismatch(assembledRecipe->desc, false).empty());
+	CHECK(trainingCompletenessMismatch(assembledRecipe->desc, false).empty());
+
+	// 结构/附件/边/图哈希硬一致（两臂逐位相同）。
+	const RgGraphDesc& hand = assembledHand->desc;
+	const RgGraphDesc& recipe = assembledRecipe->desc;
+	const std::string handActiveHash = rgActiveGraphHash(hand);
+	const std::string recipeActiveHash = rgActiveGraphHash(recipe);
+	const std::string handAttachHash = rgAttachmentTableHash(hand);
+	const std::string recipeAttachHash = rgAttachmentTableHash(recipe);
+	MESSAGE("P3 dual-arm: activeGraphHash hand=" << handActiveHash
+		<< " recipe=" << recipeActiveHash << " / attachmentTableHash hand="
+		<< handAttachHash << " recipe=" << recipeAttachHash);
+	CHECK(handActiveHash == recipeActiveHash);
+	CHECK(handAttachHash == recipeAttachHash);
+	REQUIRE(hand.passes.size() == recipe.passes.size());
+	REQUIRE(hand.attachments.size() == recipe.attachments.size());
+	for (size_t i = 0; i < hand.passes.size(); ++i) {
+		CHECK(hand.passes[i].name == recipe.passes[i].name);
+		CHECK(hand.passes[i].state == recipe.passes[i].state);
+	}
+	for (size_t i = 0; i < hand.attachments.size(); ++i) {
+		CHECK(hand.attachments[i].name == recipe.attachments[i].name);
+		CHECK(hand.attachments[i].format == recipe.attachments[i].format);
+		CHECK(hand.attachments[i].kind == recipe.attachments[i].kind);
+	}
+	const RgPassDesc* handRcas = findPass(hand, kTrainingRcasAdjointPassName);
+	const RgPassDesc* recipeRcas = findPass(recipe, kTrainingRcasAdjointPassName);
+	REQUIRE(handRcas != nullptr);
+	REQUIRE(recipeRcas != nullptr);
+	CHECK(recipeRcas->name == handRcas->name);
+	CHECK(recipeRcas->state == handRcas->state);
+	CHECK(recipeRcas->kind == handRcas->kind);
+	CHECK(recipeRcas->compute.workgroup == handRcas->compute.workgroup);
+	CHECK(recipeRcas->compute.dispatch == handRcas->compute.dispatch);
+	CHECK(recipeRcas->compute.sizeFrom == handRcas->compute.sizeFrom);
+	REQUIRE(recipeRcas->inputs.size() == handRcas->inputs.size());
+	REQUIRE(recipeRcas->outputs.size() == handRcas->outputs.size());
+	for (size_t i = 0; i < handRcas->inputs.size(); ++i) {
+		CHECK(recipeRcas->inputs[i].attachment == handRcas->inputs[i].attachment);
+		CHECK(recipeRcas->inputs[i].usage == handRcas->inputs[i].usage);
+		CHECK(recipeRcas->inputs[i].loadOp == handRcas->inputs[i].loadOp);
+		CHECK(recipeRcas->inputs[i].storeOp == handRcas->inputs[i].storeOp);
+	}
+	for (size_t i = 0; i < handRcas->outputs.size(); ++i) {
+		CHECK(recipeRcas->outputs[i].attachment == handRcas->outputs[i].attachment);
+		CHECK(recipeRcas->outputs[i].usage == handRcas->outputs[i].usage);
+		CHECK(recipeRcas->outputs[i].loadOp == handRcas->outputs[i].loadOp);
+		CHECK(recipeRcas->outputs[i].storeOp == handRcas->outputs[i].storeOp);
+	}
+	// 边顺序硬一致（双相位双边 + 参数缓冲读 + 两输出写）。
+	REQUIRE(recipeRcas->inputs.size() == 4u);
+	CHECK(recipeRcas->inputs[0].attachment == kTrainingDlossName);
+	CHECK(recipeRcas->inputs[1].attachment == kUpscaleInternalUpscaled1Name);
+	CHECK(recipeRcas->inputs[2].attachment == kUpscaleInternalUpscaled2Name);
+	CHECK(recipeRcas->inputs[3].attachment == kUpscaleParamBufferName);
+	REQUIRE(recipeRcas->outputs.size() == 2u);
+	CHECK(recipeRcas->outputs[0].attachment == kTrainingRcasDinputName);
+	CHECK(recipeRcas->outputs[1].attachment == kTrainingDparamsPartialName);
+
+	// 默认交付图（trainingActive=false）零训练节点（与既有用例同口径复核）。
+	const RgGraphState deliveryState = builtinIntent(runtime, ShadowConfig{});
+	auto delivered = assembleGraph(context, deliveryState, false, {});
+	REQUIRE_MESSAGE(delivered.has_value(), delivered.error().message);
+	for (const RgPassDesc& pass : delivered->desc.passes)
+		CHECK(pass.name.find("training") == std::string::npos);
+	for (const RgAttachmentDesc& att : delivered->desc.attachments)
+		CHECK(att.name.find("training") == std::string::npos);
 }
 
 }  // namespace Knodax

@@ -9,7 +9,7 @@
 --
 -- API = 对象模型：`graph_new()` 给 `Borrowed<GraphPlan>`；`g:new_pass` / `g:new_attachment`
 -- 给 `Borrowed<PassBuilder>` / `Borrowed<AttachmentBuilder>`；setter 可链式调用。
--- 名字不手打：`rg.name.*` / `rg.state.*` / `rg.format.*` 是宿主从 C++ 单一来源
+-- 名字不手打：`rg.name.*` / `rg.state.*` / `rg.image_format.*` 是宿主从 C++ 单一来源
 -- （k*Name 常量 / pass 词表 / 格式词表）生成的常量表；枚举走 `rg.kind/pass/usage/...`。
 -- 裸字符串字面量会被 `just lua-graph-api-check` 的数据档 lint 拒绝。
 --
@@ -69,10 +69,10 @@ local function plan()
     -- 找不到前驱就交给图编译拒绝。
     g:patch_depth_store(rg.name.tonemap)
 
-    local att = g:new_attachment(rg.name.water_out, rg.kind.offscreen, rg.format.rgba16_sfloat)
+    local att = g:new_attachment(rg.name.water_out, rg.kind.offscreen):image_format(rg.image_format.rgba16_sfloat)
     att:storage_image(true)
     g:append(att)
-    local hist = g:new_attachment(rg.name.water_hist, rg.kind.offscreen, rg.format.rgba16_sfloat)
+    local hist = g:new_attachment(rg.name.water_hist, rg.kind.offscreen):image_format(rg.image_format.rgba16_sfloat)
     hist:history(true)
     g:append(hist)
 

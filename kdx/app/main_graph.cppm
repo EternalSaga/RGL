@@ -167,20 +167,6 @@ CompiledGraphResult compileEarlyGraph(const RuntimeConfig& runtime,
 }
 
 /**
- * 一枚 plan 脚本的路径：源树优先（开发态），打包态 = CWD 相对 `data/plans/`
- * （引擎 CWD = build/kdx/，由 KdxRuntimeAssets 拷贝）。
- * @param file 脚本文件名（如 `water_plan.lua`）
- * @return 路径字符串
- */
-std::string planScriptPath(std::string_view file) {
-#ifdef KDX_SOURCE_ROOT
-	return std::string{KDX_SOURCE_ROOT} + "/data/plans/" + std::string{file};
-#else
-	return "data/plans/" + std::string{file};
-#endif
-}
-
-/**
  * 按 runtime 的门装载 Lua plan provider（各自 `data/plans/<feature>_plan.lua`）：
  * water / vfx（`water.enabled` / `vfx.enabled`）+ 自家上采样前向（`aa == fsr` → `aa.fsr`，
  * 阶段 3A 起生产 owner = `upscale_own_plan.lua`）。
@@ -203,11 +189,11 @@ std::shared_ptr<const RgPlanProvider> loadPlanProvider(const RuntimeConfig& runt
 	auto provider = std::make_shared<LuaPlanProvider>();
 	const auto loadOne = [&](std::string_view feature, std::string_view file) {
 		std::string one;
-		if (provider->load(feature, planScriptPath(file), one))
+		if (provider->load(feature, luaPlanScriptPath(file), one))
 			return true;
 		if (!error.empty())
 			error += "；";
-		error += std::string{feature} + " (" + planScriptPath(file) + "): " + one;
+		error += std::string{feature} + " (" + luaPlanScriptPath(file) + "): " + one;
 		return false;
 	};
 	bool ok = true;
@@ -253,12 +239,15 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 	const RgCapability& capability, bool includeMeshletCull,
 	std::shared_ptr<const RgPlanProvider> planProvider, bool sceneHasTransmission,
 	bool trainingActive, bool trainingTemporalLoss) {
-	auto graphConfig = loadRenderGraphConfig(path);
-	if (!graphConfig)
-		throw std::runtime_error(graphConfig.error().describe());
+	// 显式选路（preset / graph）：空表/缺文件/旧 attachments/passes 数据表 = 启动期报错。
+	auto selection = loadRenderGraphConfig(path);
+	if (!selection)
+		throw std::runtime_error(selection.error().describe());
 
 	RgGraphAssemblyContext context;
-	context.baseDesc = std::move(*graphConfig);
+	// base 图源 = Lua base/stylized provider（每次 assembleGraph 按 state.preset 重新求值；
+	// 不缓存启动拷贝，失败 = 结构化拒绝，不回落 C++ oracle 图）。
+	context.basePlanProvider = std::make_shared<LuaBasePlanProvider>();
 	context.catalog = builtinFeatureCatalog();
 	context.capability = capability;
 	context.runtime = runtime;
@@ -269,7 +258,7 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 	const RgGraphState featureState =
 		builtinIntent(runtime, context.shadow, context.diagnosticsPicking,
 			sceneHasTransmission, context.diagnosticsMaterialDebug, trainingActive,
-			trainingTemporalLoss);
+			trainingTemporalLoss, selection->key());
 	auto assembled = assembleGraph(context, featureState, includeMeshletCull, {});
 	if (!assembled) {
 		const RgRefusal& refusal = assembled.error();
@@ -289,6 +278,9 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 	if (auto* logger = KDXLogger::getInstance())
 		logger->info("RenderGraph: {} attachments / {} passes compiled",
 			a.graph.attachments.size(), a.graph.passes.size());
+	// 目录的 base 名字来自本次实际求值的 base desc：连同 context 一起进 seed（服务只读面
+	// `/graph/catalog` 与 provenance 同源；不在服务里另抄 oracle 名单）。
+	context.catalog = std::move(a.catalog);
 	// S5a 第三刀：在 move `a.desc` 之前把**同一次组装**的七枚事实拷进 seed——服务基线复用
 	// 这一份，不再为建服务跑第二遍 assembleGraph。context 是本函数局部量，move 进去；
 	// featureState 是 const，拷贝；其余五枚在下面的整体构造 move a.desc 之前拷出。

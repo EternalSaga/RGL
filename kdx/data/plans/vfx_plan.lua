@@ -17,7 +17,7 @@
 -- `vfx.before = {bloom}` 由 `checkAdoptionOrder` 保证。这里只按当前工作图解析链头。
 --
 -- API = 对象模型：`graph_new()` 给 `Borrowed<GraphPlan>`；`g:new_pass` / `g:new_attachment`
--- 给借用 builder。名字不手打：`rg.name.*` / `rg.state.*` / `rg.format.*` / `rg.usage.*` /
+-- 给借用 builder。名字不手打：`rg.name.*` / `rg.state.*` / `rg.image_format.*` / `rg.usage.*` /
 -- `rg.pass.*` / `rg.kind.*` 是宿主从 C++ 单一来源生成的常量表。
 --
 -- 顶层契约：只定义函数 + return { plan = plan }（装载期零副作用）。
@@ -57,26 +57,24 @@ local function plan()
     -- ── 附件 ──────────────────────────────────────────────────────────────
     -- vfx_out = offscreen 全分辨率 rgba16_sfloat，**非 storageImage**：它只走渲染/传输角色
     -- （blit 写 / graphics 写 / 消费者采样读）。
-    local out = g:new_attachment(rg.name.vfx_out, rg.kind.offscreen, rg.format.rgba16_sfloat)
+    local out = g:new_attachment(rg.name.vfx_out, rg.kind.offscreen):image_format(rg.image_format.rgba16_sfloat)
     g:append(out)
 
     -- 粒子池：图内生产/消费（sim 写、draw 读）⟹ 非 resident。
-    local particles = g:new_attachment(rg.name.vfx_particles, rg.kind.buffer,
-        rg.format.inherit)
+    local particles = g:new_attachment(rg.name.vfx_particles, rg.kind.buffer)
     g:append(particles)
 
     -- 生成指令表 / emitter 参数表 / 曲线 LUT：图外生产、图内只读 ⟹ resident
     -- （读前置豁免；句柄与字节数归下一批的 GPU 粒子池，名字/容量契约 = vfx_graph_contracts）。
-    local spawn = g:new_attachment(rg.name.vfx_spawn, rg.kind.buffer, rg.format.inherit)
+    local spawn = g:new_attachment(rg.name.vfx_spawn, rg.kind.buffer)
     spawn:resident(true)
     g:append(spawn)
 
-    local emitters = g:new_attachment(rg.name.vfx_emitters, rg.kind.buffer,
-        rg.format.inherit)
+    local emitters = g:new_attachment(rg.name.vfx_emitters, rg.kind.buffer)
     emitters:resident(true)
     g:append(emitters)
 
-    local lut = g:new_attachment(rg.name.vfx_lut, rg.kind.buffer, rg.format.inherit)
+    local lut = g:new_attachment(rg.name.vfx_lut, rg.kind.buffer)
     lut:resident(true)
     g:append(lut)
 

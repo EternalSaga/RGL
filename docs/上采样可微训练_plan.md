@@ -9,7 +9,10 @@
 >   不变审计（逐项落地与读数见下文各落地块及 `docs/近期实测数据.md §10–13`；候选表
 >   `build/training_fixture_candidate/runs/train_main.lua` 只供验收，交付默认未改）。
 > - **下一优先项 = `docs/数学视图_plan.md`**（Math View 阶段 1 声明层与阶段 2 敏感度/归因报告
->   已落地；下一 = 阶段 3 recipe 反向生成试点，先解债-240 plan 通路裁决 + 扩充 mathOps schema）。
+>   已落地；阶段 3 P0–P3 已落地：债-240 图源统一 Lua plan（`plan base`/`plan stylized`/`plan render`
+>   + 显式选路 + 每次 `assembleGraph` 重求值 + 运行期特效语义组合重编译 + 图级 `backprop` 单开关）
+>   + builder 强类型升级 + mathOps 扩面 + rcas 单 pass MathRecipe 反向双轨试点；下一 = 阶段 4
+>   训练图收编）。
 > - **未做事项、规范去向与重开条件 → 本文 §8**（历史 adjoint 候选 2/3、生产图按需状态缓存 +
 >   host 窗口循环、训练/推断分离、目标游戏真实场景闭环、fp16 部署/QAT、C++ 数据类型与维护性、
 >   帧内迭代细化、阶段 5/CNN/权重扩展等）。
@@ -1619,7 +1622,11 @@ C++ 前向 plan 的生产 owner 迁到 Lua，给前向图一个单一归属。�
    Math View 声明层（C++ 数据类型单一来源 `MathValueSpec`/`BoundaryOpSpec`/`MathOpSpec`，
    固定梯度 manifest + 源码锚对账，Slang 自由函数反射先 spike、失败退回 C++ 声明表 +
    sourceAnchor + 编译门）→ 阶段 2 敏感度报告 MVP（先吃现有 `training_*` 梯度产物）**均已落地**
-   （`docs/近期实测数据.md §14`）→ 阶段 3/4 recipe 反向生成试点**未开工**。**C++ 提供数据类型/
+   （`docs/近期实测数据.md §14`）→ **阶段 3 P0–P3 已落地**（2027-01-01：债-240 图源统一 Lua
+   plan + 显式选路 + 每次 `assembleGraph` 重求值 + 运行期特效语义组合/图重编译 + 图级 `backprop`
+   单开关 + builder 强类型升级 + mathOps 扩面 + rcas 单 pass MathRecipe 反向双轨试点，读数
+   `docs/近期实测数据.md §15`；下一 = 阶段 4 训练图收编，详见 `docs/数学视图_plan.md` 阶段 3/4）。
+   **C++ 提供数据类型/
    声明是这条线的维护性主线**：让参数、边界、梯度代理、结构性零都从 C++ 声明/生成物消费，少抄表/
    少手写字符串。
 2. **P1 — TBPTT 完整时间 adjoint（候选 2/3 + pass1–4）**：当前只接 temporal loss 的 prev_out

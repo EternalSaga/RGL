@@ -18,9 +18,11 @@ import shadow_config;           // ShadowConfig
 // 「load render_graph.lua → 造 context → builtinIntent → 薄包装映射 / 启动失败抛错」，
 // 而后面的 S5 service trial 可以直接调 assembleGraph 拿结构化拒绝（RgRefusal）。
 //
-// 族内仍按既有次序做事：reserved 附件 → 意图解析 → shadow 基础图 → compileFeatures
-//（含 picking / highlight）→ 变体 state → compileRenderGraph。highlight 的次序 = 目录
-// `before` 五枚 + `after` picking，由 `checkAdoptionOrder`/拓扑序承担，不再由装配层手写。
+// 族内仍按既有次序做事：base plan 求值（含无条件 shadow 拓扑）→ reserved 附件 → 意图解析 →
+// compileFeatures（含 picking / highlight）→ 变体 state → compileRenderGraph。highlight 的
+// 次序 = 目录 `before` 五枚 + `after` picking，由 `checkAdoptionOrder`/拓扑序承担，不再由
+// 装配层手写。base/stylized/feature plan 每次安全点按当前 `RgGraphState` 重新求值（不缓存
+// 启动图）；失败保留调用方旧 committed 图（装配层只返回结构化拒绝）。
 //
 // 🔴 本模块不 import main，也不再读全局 diagnostics()/shadowConfig()：门位由 context
 // 的布尔/配置快照带进来，启动包装层是唯一读全局的人。
@@ -29,15 +31,17 @@ namespace Knodax {
 
 /**
  * 一次图组装的全部输入（纯值快照）。
- * @param baseDesc 已 load 的 render_graph.lua（含自定义图，尚未追加 reserved 附件）
- * @param catalog 特性目录（builtinFeatureCatalog()）
+ * @param basePlanProvider 可重求值的 base plan 来源（`plan base` / `plan stylized`；
+ *        `${RgGraphState::preset}` 选路）。每次 `assembleGraph` 从空图求值，不缓存启动 desc；
+ *        空/加载失败/求值拒绝 = 结构化拒绝（不回落 C++ 基图）。shared_ptr 随 context/seed 保活
+ * @param catalog 特性目录（builtinFeatureCatalog()；base 名字由本次求值结果补填）
  * @param capability 设备/装配能力快照（resolver / compileFeatures 的入参；不在这里读设备）
  * @param runtime 配置真相源（builtinIntent 的上游；S5 trial 用同一份快照）
  * @param shadow 阴影配置快照（builtinIntent 的 contact/point/izb/mode 来源）
  * @param diagnosticsPicking 进程级诊断注入（不落盘；S4.5 residency 的 pickingService 位）
  */
 export struct RgGraphAssemblyContext {
-	RgGraphDesc baseDesc;
+	std::shared_ptr<const RgBasePlanProvider> basePlanProvider;
 	RgFeatureCatalog catalog;
 	RgCapability capability;
 	RuntimeConfig runtime;
@@ -57,6 +61,9 @@ export struct RgGraphAssemblyContext {
 export struct RgGraphAssemblyResult {
 	CompiledRenderGraph graph;
 	RgGraphDesc desc;                              ///< 装饰后的图声明（move 进 DynamicRenderGraph）
+	/// 本次装配实际使用的目录（basePasses/baseAttachments 由本次求值的 base desc 补填）；
+	/// 服务把它作为 committed 目录快照，RPC `/graph/catalog` 不再读 C++ oracle 名单。
+	RgFeatureCatalog catalog;
 	RgResolutionReport resolution;                 ///< 解析报告（日志 / S5 只读面）
 	RgFeatureReport report;                        ///< 特性状态报告
 	RgProvenance provenance;                       ///< pass / 附件归属（reserved 已补主）
@@ -289,6 +296,22 @@ planTrainingGtBufferBarrier(const RgGraphDesc& desc,
 export std::expected<std::vector<RgExternalBufferBarrier>, RgRefusal>
 planTrainingPrevOutAccumBarriers(const RgGraphDesc& desc,
 	std::span<const std::string> activeFeatures);
+
+/**
+ * 本次选路的 base 图求值（实现住 `:base` 分区，见该文件头）：从**空图**调 base plan 来源
+ * （`provider.resolve(RgGraphState::preset)`）并套 `applyFeaturePlan`，每次调用重新求值
+ * （不缓存求值结果）；shadow 参数（级联数 / map size / 列数 / 块边长 / 格式 / 名字）从
+ * C++ 单一来源注入 `RgPlanInput::params`。provider 返回空 / 加载失败 / 求值拒绝 =
+ * 结构化拒绝（不回落 C++ 图）。
+ * @param provider base plan 来源（空 = 结构化拒绝，不回落 C++ 图）
+ * @param selection 选路 key（`builtin_deferred` / `stylized/<name>`）
+ * @param backprop 图级反向开关（`RgGraphState::backprop`）
+ * @param catalog 可选：非空时从本次求值的 base desc 补填 basePasses/baseAttachments/basePreset
+ * @return base 图声明或结构化拒绝
+ */
+export [[nodiscard]] std::expected<RgGraphDesc, RgRefusal> evaluateBasePlanGraph(
+	const RgBasePlanProvider* provider, std::string_view selection, bool backprop,
+	RgFeatureCatalog* catalog = nullptr);
 
 /**
  * 纯图组装（启动与 S5 trial 共用）。`state` 是已由 builtinIntent 算出的意图；

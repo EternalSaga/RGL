@@ -4,9 +4,12 @@
 > 序列训练器/首次自动调参/候选回灌）；**阶段 1（Math View 声明层）已落地**（见阶段 1
 > 「落地结果」，`just reflect` + `just checks --strict` + `just gates` 六步绿）；**阶段 2
 > （敏感度 / 归因报告 dev-only）已落地**（见阶段 2「落地结果」：真 GPU 夹具
-> `just sensitivity-check` 绿、结构性零清单 + 正反锚 + 两跑确定性齐）；**下一阶段 = 阶段 3**
-> （先解债-240 的 plan 通路裁决 + 扩充 mathOps schema 到 recipe 需要的 op 面，再动 recipe
-> 反向生成试点）。
+> `just sensitivity-check` 绿、结构性零清单 + 正反锚 + 两跑确定性齐）；**阶段 3 开工中**：
+> **P0（Lua 角色底座）、P1（基图/ shadow 迁 Lua、显式选路、每次 `assembleGraph` 重求值、
+> 特效语义组合重编译、图级 `backprop` 单开关）、P2（builder 强类型升级 + mathOps 扩面到
+> rcas 7 函数）与 P3（rcas 单 pass MathRecipe 反向生成双轨试点）已落地**（见阶段 3
+> 「落地结果」；`just gates` 六步全绿 + `just smoke --aa fsr` PASS）；**下一 = 阶段 4
+> （8 pass 全量 + 训练图收编）**。
 > 主线是 C++ 声明层数据类型单一来源（`ImageViewSpec`/`BufferViewSpec`/`BoundaryOpSpec`/
 > `MathOpSpec`/固定梯度 manifest）→ 生成/对账规范与反向后端，减少手抄表/字符串的维护漂移。
 >
@@ -22,9 +25,15 @@
 `upscale_train_plan.lua`）、固定梯度表 + 真 GPU 有限差分夹具。但要先钉死 6 处原方案的缺口：
 
 1. **Math View 不是第二个图 owner**：它是数学/边界声明的单一来源与生成源；前向/反向节点仍经
-   `render_graph` 编译和执行，barrier/layout/usage 所有权不动；前向/训练图 plan 的 owner
-   仍归现有 Lua plan 路线。**阶段 3 开工前必须拍板**「生成的反向节点经哪条现有 plan 通路落图」
-   ——这正是台账 **债-240**（内置图 C++ vs Lua 所有权）的范围，不能绕过它新造第三套图装配。
+   `render_graph` 编译和执行，barrier/layout/usage 所有权不动。**2027-01-01 已拍板债-240 =
+   图源统一到 Lua plan**：内置基图（`plan base`）、游戏专属风格化图（`plan stylized`）、
+   特性/前向/训练 plan（`plan render`）都经同一个 `GraphPlan` builder + `applyFeaturePlan`
+   通路落图；recipe 生成的节点也只通过这条既有 Lua plan 通路材料化，不新造第三套图装配。
+   **运行期特效语义组合/图重编译是硬约束**：base/stylized/feature plan 每次 `assembleGraph`
+   安全点按当前状态重新求值，经既有 `RgGraphEditorService` trial/commit →
+   `DynamicRenderGraph::recompile` → Renderer 帧边界安全点生效；不能因为图源迁 Lua 就退化成
+   启动期一次性静态图。这里的“热更新”口径 = **特效语义层级的图组合/排布**（开关特效、按目录
+   after/before 调次序、插入/改道/替换节点），不是运行时监视并热替换 Lua plan 源文件。
    per-pass 一个 dispatch 的红线不变（op 只是 pass 内 IR，不拆 N 个 dispatch）。
 2. **Slang 自由函数反射是待证 spike，不是既有能力**：现成 `tools/reflection_tool.cpp` /
    `tools/slang_reflect.cppm` 只证过 struct 布局、push constant 与全局资源 binding；自由函数
@@ -481,27 +490,258 @@ public:
     因此阶段 3 的直接收益主要落在**维护性/可审计性**（自动生成 adjoint 与手写对拍、声明层消费
     固定梯度 manifest），画质/性能收益不在本次读数里。
 
-## 阶段 3：反向图生成试点（单 pass，选 pass 7 或 rcas）
+## 阶段 3：统一 Lua 图源 + 反向图生成试点（2027-01-01 拍板开工）
 
-- 声明层加 **pass 级 MathRecipe**：每个 pass 的纯数学 op 序列 + 边界适配器（值绑定到
-  附件/参数/常量），仍按现有 pass 为一个 dispatch 单元（op 是 pass 内 IR）。
-- 反向由 recipe 反向拓扑生成图节点：
-  - 自动 op 走 `bwd_diff` 薄包装（尊重系统/仓内 slang pin 约束；跨模块薄包装模式照
-    `training_rcas_adjoint.comp.slang` / `training_accum_adjoint.comp.slang` 先例）；
-  - 特殊 op 挂 `manual(adjointEntry)`（rcas 近似倒数导数、pass7 LR gather 转置、固定顺序
-    归约、STE/stop-grad 边界）；
-  - 生成的节点仍落 `render_graph`，barrier/布局/附件照旧由图发（不私发屏障）。
-- **架构前置裁决**：生成节点经哪条现有 plan 通路落图（Lua plan owner 不变 / recipe 侧只提供
-  数学与邻接声明，节点的 plan ops 由现有 Lua plan 或由 recipe 生成的显式 plan 数据供给）；
-  先解债-240 再动工，不新造第三套图构造/执行路径。
-- 双轨对拍：先保留旧手写 adjoint：
-  - 结构/边/附件/两跑确定性硬一致；
-  - 新旧逐附件/梯度按 §0.4 预算比对（能逐位处逐位，其余在 abs/rel 预算内）；
-  - 对 raw GPU FD 误差在原夹具预算内；梯度报告一致；
-  - 通过后再移除该 pass 的手写反向。
-- 风险闸门：若 manual 挂钩或边界适配不顺/成本超预期，**停在这一步 re-align**，不回退声明层
-  与报告成果。
-- 估计：1–2 天（试点风险最大；实际可能更长）。
+### 3.0 裁决与硬约束
+
+**债-240 裁决 = 方案 B（图源统一 Lua）**：
+
+- Lua 角色（`kdx/lua_roles.lua` 单源 + `just lua-roles` 生成物）：
+  - `plan render`：既有特性 plan，`kdx/data/plans/*.lua`（water / vfx / upscale 等）；
+  - `plan base`：引擎内置基础图，`kdx/data/plans/base/*.lua`；
+  - `plan stylized`：游戏专属风格化图，`kdx/data/plans/stylized/*.lua`。
+  `LuaGraphPlanHost::load` 增加期望角色参数，三类加载器严格匹配自己的角色，错角色/缺头拒绝。
+- `configs/render_graph.lua` 改为**显式选路**：`return { preset = "builtin_deferred" }` 选
+  `plan base` 脚本；`return { graph = "stylized/<name>" }` 选 `plan stylized` 脚本。空表、
+  旧 `attachments`/`passes` 数据表形态、缺文件均结构化失败，不隐式回落 C++ 图。
+- `deferredRenderGraphDesc()` 降为测试 oracle；生产基图由
+  `kdx/data/plans/base/builtin_deferred.lua` 从空图用 builder 产出，经 `applyFeaturePlan`
+  落图。无条件 shadow base 拓扑也迁入 base plan（plan input 提供 cascade 数 / map size /
+  format）；reserved 附件 / entry variant 等引擎资源策略仍留 C++，catalog 的 base 名字从
+  本次实际求值的 base desc 派生，不从 C++ oracle 抄。
+- **运行期重编译 / “热更新”边界（2027-01-01 用户明确）**：这里的“热更新”只要求
+  **特效语义层级的图组合 / 排布**——在允许的安全点按当前 `RgGraphState` 重新解析生效特性，
+  对图做组合/重排（开关特效、按目录 `after`/`before` 排序、插入/改道/替换节点）并重编译；
+  **不要求**运行时监视并热替换 Lua plan 脚本源文件（脚本源热重载属 Lua 脚本/工具通道，不在渲染图这个通道里）。
+  - base / stylized / feature plan 在每次 `assembleGraph` 安全点按当前状态重新求值，不把 plan
+    结果缓存成启动期固定图；`RgGraphAssemblyContext` 持可重求值的 base plan 来源/provider，
+    生命周期随 context/seed 保活；
+  - 特效门切换、特性组合/次序变化、场景切换、选路变化、`backprop` 切换（若允许运行期切）都走
+    同一条 `submitState → assembleGraph → RgGraphEditorService trial/commit → Renderer 安全点
+    recompile` 链；不在录制中途改图，不造第二条改图入口；图外/设备级变化按 `switchCost`
+    明确拒绝或走重载路径，不静默半切换；
+  - 加载/求值失败、图拒绝或编译失败保留旧 committed 图，旧图/槽位/历史不半改；
+  - 运行期测试必须覆盖：开关特效后成功重编译并可关回、多个特效按目录/ops 组合与次序变化后
+    图结构正确、拒绝/坏图保留旧图、场景/门变化重新求值、`backprop` 开关切换后训练节点/附件
+    干净增删（若允许运行期切）；不要求写「脚本文件热替换」测试。
+- **训练 / 推断唯一开关 = `backprop`**：加进 `RgGraphState` / `RgPlanInput`（canonical hash
+  字段），由现有 `training.lua enabled` / `trainingActive` 单一驱动；默认 `false`（推断 =
+  只前向，编译期剪掉 loss / adjoint pass、训练附件与 buffer）；`true` 生成反向子图。
+  最终目标是把上采样前向与 loss+反向收成**同一个 plan owner**（脚本内按 `g:backprop()`
+  分支），不再把训练图当成独立配置开关/独立 owner 的双份拓扑；过渡期旧
+  `upscale_train_plan.lua` 可作双轨参考臂，但必须吃同一个 `backprop`。
+
+### 3.1 分批工作包
+
+- **P0 — 角色与加载底座**：`plan base` / `plan stylized` 角色 + 路径 + 生成物 +
+  `rules_lua` 正反锚；`LuaGraphPlanHost::load(path, expectedRole, error)` 与各宿主调用点；
+  `tests/test_lua_graph_plan.cppm` 角色错配/缺头/错路径反锚；同步
+  `docs/Lua角色与资产路径治理_规范.md`。
+- **P1 — 基图迁 Lua + 显式选路 + `backprop` 开关 + 重编译链**：
+  - 新增 `kdx/data/plans/base/builtin_deferred.lua`（含默认 shadow base 拓扑）；
+  - `render_graph_config` 改为选路 + base plan 求值；全部 30 个 `qa/configs/*/render_graph.lua`
+    与出厂 `configs/render_graph.lua` 改显式 preset；移除旧数据表图回落；
+  - catalog base 名字从实际 base desc 派生；`render_graph_assembly` / `RgGraphEditorService`
+    的 base 来源按当前选路重新求值（不缓存启动 desc），保留 trial/commit 与失败旧图不变；
+  - `RgGraphState` / `RgPlanInput` / Lua builder 加 `backprop` 与 `g:backprop()`；推断零训练
+    节点/附件、训练图结构与既有 l2 / l2_temporal 一致；加特效组合/次序重编译与开关切换测试；
+  - 图哈希/截图锚显式重立：旧 C++ desc 与 Lua base 用 A/B 图摘要/附件表哈希/编译产物/截图
+    逐条对照，不只看“画面像”；差异按规程记录/重锚；
+  - 同步 `kdx-render-feature` / `kdx-lua-pilot` skill、`docs/架构.md`、`docs/技术概念.md`、
+    债-240 台账（P1 落地后结案）。
+- **P2 — Lua builder 升级 + mathOps 扩面**：
+  - 升级 `lua_graph_plan_builder`：颜色/深度 `ImageFormat`/`DepthFormat` 枚举单源、
+    `ExtentSpec` 工厂与不透明 Aggregate、`ImageId` / `BufferId` / `PassId` 句柄与查找 Result、
+    `ViewSpecId` + `materialize_image/buffer/adjoint_image`（按试点需要逐步迁既有 plan）；
+    base plan 需要 clear/名称等缺口同步补；
+  - 扩充 `kdx/shaders/math_ops_schema.lua` 覆盖 rcas 试点所需的纯数学函数（共享 leaf +
+    fixed-gradient 对应 entry），`just reflect` 更新 `kdx/generated/math_ops.json`，扩
+    `rules_math_view` 正反锚。
+- **P3 — 单 pass MathRecipe 反向生成试点（优先 rcas）**：
+  - 声明层加 pass 级 **MathRecipe**：有序 `MathOpSpec` + 边界适配器 + 输入/输出视图绑定，
+    仍按 per-pass 单 dispatch（op 只是 pass 内 IR）；
+  - 反向由 recipe 反向拓扑生成节点：自动 op 走 `bwd_diff` 薄包装（编译期静态 shader 入口，
+    运行期不生成 shader/SPV；照 `training_rcas_adjoint.comp.slang` 等先例），特殊 op 挂
+    `manual(adjointEntry)`（近似倒数导数、除法奇点 `finiteOrZero`、STE、固定顺序归约等）；
+  - **落图只走既有 Lua plan 通路**：`GraphPlan` 暴露 recipe materializer，产普通 `RgEditOp`
+    交 `applyFeaturePlan`，Lua plan owner 仍决定何时/是否按 `backprop` 追加反向段；不新增
+    第三套图构造/执行路径；
+  - 双轨对拍：保留手写 `training_rcas_adjoint` 作参考臂——结构/边/附件硬一致；两独立进程
+    两跑逐位确定性；新旧逐附件/梯度按 §0.4 预算比对（能逐位处逐位）；raw GPU FD 误差在原
+    夹具预算内；`just sensitivity-check` 分类/结构零清单一致；全绿后再移除该 pass 手写反向。
+  - 风险闸门：若 manual 挂钩/边界适配/成本超预期，停在这一步 re-align，不回退声明层与报告成果。
+
+### 3.2 验收与命令
+
+- P0/P1：`just lua-roles-check`、`just test`（含新增角色/选路/特效组合重编译/`backprop` 正反锚）、
+  `just checks --strict`、`just gates` 六步、`just smoke --aa fsr`、截图基线/`just regress`
+  同机前后对照；图哈希/附件表哈希 A/B 读数落 `docs/近期实测数据.md`。
+- P2：`just reflect` + `just lua-graph-api-check` + `just checks --strict`；
+  既有 Lua plan 迁移后图摘要不变。
+- P3：`just upscale-grad-check`、`just sensitivity-check`、`just fsr-own-oracle-gpu`（参考表就绪时）、
+  `just smoke --aa fsr`、`just gates` 六步；双轨读数落 `docs/近期实测数据.md`。
+- 退回线：运行期特效组合/重编译被拒时保留旧图的反锚不成立、或 `backprop` 推断图残留训练
+  节点/附件、或图源统一后无法在安全点重编译——任一条即停，不推进 P3。
+
+### 3.3 落地结果（2027-01-01，P0 + P1）
+
+- **P0 角色底座**：`kdx/lua_roles.lua` 增 `base` / `stylized` 域与 `plan base`（`kdx/data/plans/base/*.lua`）
+  / `plan stylized`（`kdx/data/plans/stylized/*.lua`）元组（20 条，`just lua-roles` 生成物 +
+  `rules_lua` 正反锚）；`LuaGraphPlanHost::load(path, expectedRole, error)` 在候选 State 解析前
+  装角色策略，错角色/缺头保留旧脚本；`tests/test_lua_graph_plan.cppm` / `test_lua_config.cppm`
+  正反锚。计划契约类型（`RgEditOp`/`RgFeaturePlan`/`RgPlanInput`/`RgPlanProvider`）迁入
+  `render_graph_features`（编译器 `export import` 转出），避免 Lua 宿主 import 闭包膨胀。
+- **P1 基图与选路**：
+  - 新增 `kdx/data/plans/base/builtin_deferred.lua`（`plan base`）：从空图 builder 声明 deferred
+    9 附件 + 5 pass（G-buffer/ao 显式清黑、clear 字段逐格入测试）+ shadow_map + 图首 N 条
+    shadow 级联 pass（viewport/名称/格式/级联数由 `evaluateBasePlanGraph` 从 C++ 单源注入
+    `RgPlanInput::params`，Lua 不抄图集公式）+ 光照三 state 的 shadow 读边；`deferredRenderGraphDesc()`
+    / `buildShadowBasePasses()` 降测试 oracle；`finalizeBaseGraph` 只剩 reserved 附件注入。
+  - `configs/render_graph.lua` 与 30 个 `qa/configs/*/render_graph.lua` 改显式
+    `return { preset = "builtin_deferred" }`；`loadRenderGraphConfig` 返回 `RgGraphSelection`
+    （`preset` / `graph = "stylized/<name>"`），空表/缺文件/旧 `attachments`/`passes`/`variant`/
+    未知键/双键/非法名都结构化拒绝，不回落 C++ 图。
+  - `RgBasePlanProvider` + `LuaBasePlanProvider`（按选路缓存 host、每次 `resolve` 返回的 plan
+    在每次 `assembleGraph` 重新求值，不缓存求值结果）；新增 `render_graph_assembly_base.cppm`；
+    `RgGraphAssemblyContext::baseDesc` → `basePlanProvider`，`RgGraphAssemblyResult` 携本次
+    派生 catalog；`builtinFeatureCatalog()` base 名字改由 `fillCatalogBaseNames` 从实际 base desc
+    补填（provenance / `/graph/catalog` 同源）。`PassBuilder` 新增 `clear_color` / `clear_depth`
+    （API 头 + 生成绑定/stub/meta 刷新）并拆分 `lua_graph_plan_builder_pass.cppm`。
+  - **运行期特效语义组合/重编译**：`tests/test_render_graph_base_plan.cppm` 覆盖特效开关
+    （water/vfx/taa）trial/commit 重编译并关回基线、多特效组合次序、坏选路/加载失败保留旧
+    committed 图、preset/stylized 选路切换重新求值；不要求脚本源 watcher/热替换。
+  - **`backprop` 单开关**：`RgGraphState` / `RgPlanInput` 增 `backprop`（默认 false=推断），
+    canonical hash 纳入，`builtinIntent` 从 `trainingActive` 唯一种入；Lua `GraphPlan:backprop()`
+    可读；运行期切换由 `RgGraphEditorService` 以 `notRuntimeEditable` 明确拒绝（训练 buffer
+    注册/plan provider 装载仅启动期按它装配，不半切换）；推断图零训练节点/附件。
+  - **A/B 读数**：Lua base plan（含 shadow 拓扑）与 C++ oracle `deferredRenderGraphDesc()+
+    buildShadowBasePasses(..., kShadowMapSize)`：`activeGraphHash lua=36751babcbd902dc
+    oracle=36751babcbd902dc`、`attachmentTableHash lua=e40f5e45d8593821
+    oracle=e40f5e45d8593821`；测试 `test_render_graph_diff` 的装配图 `graph[3]`
+    attachmentTableHash 因 shadow 附件序从 reserved 后移到 base 内而由 `13448c74274db413` →
+    `c913e16eadf49a27`（activeGraphHash 四枚不变），已按来源重录。worker 实跑：
+    `just lua-roles-check` / `just lua-graph-api-check` / `just build` / `just test`（2716 例 /
+    453788 断言两轮一致）/ `just checks --strict` / `just gates` 六步 / `just smoke --aa fsr`
+    （PASS errors=0）均 rc=0。截图基线/画面锚最终复测与 `docs/近期实测数据.md` 汇总由主 agent
+    收口时补记。
+
+### 3.4 落地结果（2027-01-01，P2）
+
+- **mathOps 扩面**：`kdx/shaders/math_ops_schema.lua` 新增 rcas 7 个纯数学函数
+  （`upscaleApproxReciprocalDeriv` / `upscaleRcasLuma2` / `upscaleRcasNoiseResidual` /
+  `upscaleRcasNoiseFactor` / `upscaleRcasRingLobe` / `upscaleRcasResolve` /
+  `upscaleRcasFilterColors`），按反射参数名/类型/顺序 + 唯一 `sourceAnchor`，`diff=autoBwd`、
+  `adjointEntry=""`、`boundaryOpIds={}`（代理写在函数体/手写反向里，无独立 manual 入口；
+  `BoundaryOpSpec` 注册表留 P3）。`tools/reflection_tool.cpp` 的 `mathops` 支持多个 `--shader`
+  （`upscale_accumulate_sharpen.comp.slang` + `upscale_rcas.comp.slang`）；`kdx/generated/math_ops.json`
+  更新为 11 条（4 原有 + 7 rcas），`just reflect` 幂等；`rules_math_view` 仍 18 条正反锚自检绿
+  （读数 `mathOps 清单: 11 条 / 源码锚 11 / 字段对账 171`）。
+- **Lua builder 强类型升级**：
+  - `render_graph.cppm` / `render_graph_formats.cppm` 导出 `ImageFormat` / `DepthFormat` 强类型枚举
+    与颜色/深度表单源（`kImageFormatTable` / `kDepthFormatTable`）；旧字符串词表从同表派生。
+  - `new_attachment(name, kind)` 去掉 format 字符串参数；`AttachmentBuilder` 增 `image_format` /
+    `depth_format` / `extent_spec`；Lua 侧 `rg.format` 字符串表删除，改
+    `rg.image_format.*` / `rg.depth_format.*`（`Scalar<Enum>`）；既有 5 张图 plan 全部迁移，
+    图摘要不变。
+  - `ExtentSpec` 在 Lua 侧为不透明 16B `Aggregate`，只经 `rg.extent.{render,swapchain,scaled,fixed}`
+    工厂构造（不暴露 `.Field`）。
+  - `kdx/base/math_view.cppm` 增 `ViewSpecId`（`Scalar<ViewSpecId>`）；`math_view_catalog` 增门牌映射：
+    Image 段 = gbuffer → upscale → training(true) 声明序 1..N，Buffer 段从 `kViewSpecIdBufferBase`
+    （1024）+1 起；`rg.view.*` 词表现取目录；`GraphPlan:materialize_image/adjoint_image/buffer`
+    从 catalog 单源落图（默认 `materialize_image` 的 storage=false；P3 若需 storage primal 再扩显式开关）。
+  - `GraphPlan` 增 `ImageId` / `BufferId` / `PassId` 会话句柄（1 起，0=非法）、`find_image/find_buffer/find_pass`
+    返回 `Result<Handle, PlanLookupError>`、`color_input_id/swapchain_color_consumer_id/deferred_light_id`、
+    `add_image/add_depth/add_buffer`；`PassBuilder` 增句柄版连边（`sample_read/input_image/
+    input_image_ops/output_image/storage_image_write/storage_image_rw/storage_read/storage_write/
+    size_from_image`）；既有名字版保留兼容。`lua_graph_plan_builder` 主接口拆
+    `:session` / `:materialize` / `:pass` / `:attachment` 分区；`apigen.py` bind 路径补 types 段
+    （枚举→Scalar、结构体→Aggregate/Boxed）；`tools/lua_graph_api.py` 颜色/深度分表、生成
+    `kRgImageFormatVocabulary` / `kRgDepthFormatVocabulary`、数据档 lint 扩到 `kdx/data/plans/**/*.lua`
+    并禁用 `rg.format`（负对照 13/13）。
+- **验证**：worker 实跑 `just build`、`just test`（2719 例 / 453919 断言两轮一致）、
+  `just checks --strict`、`just lua-graph-api-check`、`just reflect`（生成物逐位一致）、
+  `just gates` 六步、`just smoke --aa fsr` PASS 均 rc=0；`tools/lua_graph_api.py --negctl`
+  13/13、`apigen.py --negctl` 17/17、`third_party/lua_cpp/test.sh check` 全绿。
+- **P3 待注意**：`materialize_image` 默认 `storage=false`、`materialize_adjoint_image` 命名/规格口径
+  暂定 `<物理名>_adjoint` / `promoteF32` 升 f32 / `same` 同编码（P3 与训练图既有名字对齐时按需
+  扩/映射）；`third_party/lua_cpp/tools/ffi/apigen.py` 改动在子模块内（提交时随子模块指针一起入账）。
+
+### 3.5 C++ 图源存量盘点（2027-01-01 核对）
+
+**结论：严格意义的 C++ 内置基图 = 0（生产 owner 全是 Lua）；C++ 仍持有 26 个内置特性图的生产 plan owner，另有 5 处 oracle/对照/拒绝面与 1 处非图拓扑注入。**
+
+- **生产 owner = Lua（5 份，已迁）**：
+  - `kdx/data/plans/base/builtin_deferred.lua`（`plan base`：deferred 基图 + 无条件 shadow 基图）；
+  - `kdx/data/plans/water_plan.lua`（`water`）、`vfx_plan.lua`（`vfx`）、
+    `upscale_own_plan.lua`（`aa.fsr` 前向）、`upscale_train_plan.lua`（`upscale.train` loss+反向）。
+  - `plan stylized` 角色与 `kdx/lua_roles.lua` 规范路径已就绪，当前无生产风格化图脚本。
+- **C++ 仍是生产 owner 的内置特性图（26 个 feature id；经 `staticFeaturePlanFunction` /
+  `computeChainPlanFunction` / `diagnosticFeaturePlanFunction` 查表，均走同一
+  `applyFeaturePlan`，不是第二套图装配）**：
+
+| 族 | feature id | 实现位置（kdx/scene） |
+|---|---|---|
+| 后处理 / 速度 | `aa.taa`、`ssr`、`ao_apply`、`velocity`、`velocity_skinned`、`hi_z` | `render_graph_feature_compiler_plans.cppm`（+ `_hi_z.cppm`） |
+| AO / GI / DI | `ao.rtao`、`ao.gtao`、`gi.realtime`、`gi.ssgi`、`di.restir`、`di.raster` | `_plans.cppm`、`_gtao.cppm`、`_ssgi.cppm`、`_rtgi.cppm`（+ `_rtgi_attach` / `_rtgi_denoise` / `_rtgi_passes`）、`_di.cppm` |
+| 阴影 / 点光 | `shadow.evssm`、`shadow.izb`、`contact_shadow.ss`、`contact_shadow.rt`、`point_shadows.rt`、`point_shadows.rt_ssp`、`point_shadows.evssm`、`point_shadows.hybrid` | `_plans.cppm`、`_izb.cppm`、`_point_shadows.cppm`（4 个点光档共享 `planPointShadow`/`appendPointEvssmGraph`） |
+| 材质 / 调试 / 剔除 | `bloom`、`material.transmission`、`diagnostics.picking`、`diagnostics.highlight`、`diagnostics.material_debug`、`meshlet_cull` | `_bloom.cppm`、`_transmission.cppm`、`_picking.cppm`、`_highlight.cppm`、`_material_debug.cppm`、`_meshlet.cppm` |
+
+- **C++ oracle / 对照 / 拒绝面（不算生产 owner）**：
+  - `deferredRenderGraphDesc()`、`buildShadowBasePasses()`：生产基图已由 `builtin_deferred.lua`
+    接管，C++ 仅测试/oracle（`render_graph_builtin.cppm`）；
+  - `planWater`（对应 `water_plan.lua`）、`planUpscaleOwn`（对应 `upscale_own_plan.lua`）：
+    测试 oracle，不在生产静态表；
+  - `planUpscale`：vendor/对照黑盒 plan，只在测试/互斥拒绝面使用，不在默认生产路径；
+  - `planUpscaleTrainProviderRequired`：`upscale.train` 未挂 Lua provider 时的结构化拒绝兜底，
+    不产图；
+  - `renderGraphSelfCheck` 内的 `RgGraphDesc{...}` 合成样本：内置自检夹具，不是内置图。
+- **非图拓扑的 C++ 注入**：`finalizeBaseGraph` 仍由 `appendReservedAttachments` 按
+  `builtinRuntimeResourcePlan()` 注入 reserved 附件占位（引擎资源策略，不是完整图/plan；
+  base 的 pass 拓扑与 shadow 都在 base plan Lua 里）。
+- **迁移口径（2027-01-01 用户确认方向）**：剩余 26 个 C++ 特性 plan **最终也都应由 Lua
+  装配/拥有**，但不急，**慢慢按改动热点/消费者逐步迁**，不做 big-bang；每迁一个保持
+  「一个特性一个 owner」与 `RgFeaturePlan`/`applyFeaturePlan` 既有通路，图摘要/截图锚不变
+  （或按规程重锚），迁完一处就从 C++ 生产表移除对应项（测试 oracle 可保留）。阶段 4 聚焦
+  训练/反向 recipe 收编；阶段 5 按高杠杆消费者逐 pass 迁；其余存量在后续改到该特性时顺手
+  迁，不新造第三套图装配，也不阻止当前继续用 C++ plan。
+
+### 3.6 落地结果（2027-01-01，P3：rcas 单 pass MathRecipe 反向生成试点）
+
+- **声明层（kdxbase）**：新增 `kdx/base/math_recipe.cppm` / `_impl.cppm`（`MathRecipe` /
+  `MathRecipeBinding` / `MathRecipeAdjoint` / `RecipeAdjointKind` / `decideRecipeMaterialize`
+  与校验器：必填/唯一/枚举/边合法/相位成对/external 槽/adjoint manual⇔entry、auto⇔wrapperEntry）；
+  `math_view` 增 `RecipeId` 门牌、导出 `isValidMathEdgeRef`，`BoundaryOpKind` 增
+  `branchFallback` / `singularityGuard` / `fixedOrderReduction`。
+- **rcas recipe 表与边界注册（kdxscene）**：新增 `math_recipe_catalog.cppm` / `_impl.cppm`：
+  5 条 `BoundaryOpSpec`（output STE / bitCast / exposure 分支 / finiteOrZero 奇点 / dparams
+  固定顺序归约）+ rcas recipe（7 个 mathOps 引用、7 个视图绑定含双相位 internal_upscaled_1/2
+  与 external exposure 槽、6 条固定梯度 manifest 行 `grad_51..55/58`、参数 `sharpness`、
+  autoBwdThinWrapper 入口 `trainingRcasFilter`）；数据只存 id/名字引用，不复制签名/数值/锚；
+  `math_ops_schema.lua` 填 rcas 的 `boundaryOpIds` 并 `just reflect` 刷新生成物。
+- **检查器**：`rules_math_view.py` 新增 `math_recipe_checks`（解析 catalog 的 `@recipe-data`
+  标记区，与 mathOps JSON/源码锚/manifest 行/视图目录/参数注册表/反向完备性/边界注册表对账；
+  25 条正反锚 + 规则失效 error + 覆盖率读数；`config.py`/`main.py` 接入；`docs/风格检查规则.md`
+  增 §30）。
+- **Lua 落图通路**：`GraphPlan:materialize_recipe_adjoint(RecipeId)`（builder `:recipe` 分区，
+  FFI/生成绑定/stub/meta 刷新；`rg.recipe.*`）；只发普通 pass/边 op、走既有 `applyFeaturePlan`，
+  幂等；未知 id=`invalidEdit`、缺前置/`backprop=false`=结构化拒绝且不落 op。
+- **唯一 owner + 双轨**：`upscale_train_plan.lua` 增 `rcas_recipe` 节点参数（默认 false = 旧手写
+  arm 原样不变；true 走 `materialize_recipe_adjoint(rg.recipe.rcas)`）；`upscale.train` nodeParams
+  增该 boolean（graph 档）；无第二 provider。旧手写 `training_rcas_adjoint` 保留为参考臂。
+- **实测读数**（worker 实跑；详见 `docs/近期实测数据.md §15`）：
+  - 双轨图哈希逐位同：`activeGraphHash hand=1569fc17e1b16854 recipe=1569fc17e1b16854`、
+    `attachmentTableHash hand=adaade30ccafc31f recipe=adaade30ccafc31f`；pass/附件数、名称序、
+    rcas adjoint 输入/输出边序、usage/load/store、workgroup、sizeFrom、锚点全等；交付图零训练节点。
+  - `just upscale-grad-check` 38/38 + chain 6/6；`training_rcas_grad_check.py` 解析
+    `0.000105275767` vs rawFD `0.000104233623`（diff `1.04e-06`，rel 0.01，lim `2.21e-06`）
+    `bitwise=True`；`just sensitivity-check` 6 参数/结构零 2/6 与 §14 一致且
+    `bitwiseReadback=true`/`bitwiseReport=true`；`just smoke --aa fsr` PASS（errors=0）；
+    `just fsr-own-oracle-gpu` rc=0（15 组 + 反向锚 17/17）；`just test` 2723 例 / 454554 断言
+    两轮一致；`just reflect` 幂等；`lua-graph-api-check` / `lua-roles-check` rc=0。
+  - `MathRecipe 对账` 读数：1 条 recipe / op 引用 7 / 视图 7 / 边界 5（锚 5） / 梯度行 6 / 参数 1；
+    `tools/upscale_grad_check.py` 过期「近似倒数 stop-grad」注释按 kdx-doc-stale 修正。
+  - 主 agent 收口时修复计划文档中一条不存在目录反引号指针与一处黑话命中后，复跑
+    `just checks --strict` / `just gates` 六步全绿（见 `docs/近期实测数据.md §15` 收口记录）。
 
 ## 阶段 4：8 pass 全量 + 训练图收编
 
@@ -539,7 +779,8 @@ EXCLUDE_FROM_ALL/门关零构造）。
 | Slang 自由函数反射未知 | 阶段 1 先 spike；退路 = C++ 声明表 + sourceAnchor 对账 + `tools/upscale_grad_check.py` 编译/梯度门；限制写进规范 |
 | 声明层与 Slang 源码双源漂移 | sourceAnchor + rules_reflection 风格正反锚 + 生成 manifest 强制对账（新增/变更硬门，存量只减基线）；规则失效必须出声 |
 | 反向生成与手写不等价 | 阶段 3 双轨对拍：结构/确定性硬一致，浮点预算内 + raw FD 原预算内；旧实现留到证明后再删 |
-| 生成节点绕开图所有权 / 债-240 | 阶段 3 前先拍板 plan 通路；Math View 只做数学声明与生成源，图仍由现有 plan/render_graph 装配 |
+| 生成节点绕开图所有权 / 债-240 | 已拍板（2027-01-01）：图源统一到 Lua plan（`plan base` / `plan stylized` / `plan render`）；recipe 只做数学/邻接声明，节点经 Lua `GraphPlan` materializer 产 `RgEditOp` 交 `applyFeaturePlan`，不新造图装配；运行期语义组合/重编译走既有 trial/commit/recompile 链 |
+| 图源迁 Lua 后丢失运行期特效组合/重编译 | P1 硬约束：base/stylized/feature plan 每次 `assembleGraph` 安全点按当前状态重求值；失败保留旧图；新增特效开关/组合次序/场景切换/`backprop` 切换反锚；不要求脚本文件热替换（属 Lua 脚本/工具通道，不在本通道）；未过不推进 P3 |
 | 结构性零梯度误判 | recipe/注册表显式语义声明 + 图可达性 + 夹具实测三方交叉；报告分原因，不猜 |
 | 维护税上升（多一套 schema/checks） | 声明层只声明不复制数值；检查只给新增/变更上硬门；既有表只减基线（rules_layers 风格） |
 | 收益不足 | 阶段 2 报告是决策门：归因读数不能证明阶段 3 值得做就停在声明层 + 报告 |
@@ -550,5 +791,7 @@ EXCLUDE_FROM_ALL/门关零构造）。
 1. 完成 `docs/上采样可微训练_plan.md` 阶段 3B 收尾（pass6 adjoint、反向完备性、K=1 优化器闭环）
    与阶段 4（TBPTT、正式时域 loss、首次自动调参），按阶段 0 冻结基线。
 2. 阶段 1 先跑 Slang 自由函数反射 spike，结果决定 schema 形态与退路。
-3. 阶段 3 前做架构裁决：生成的反向节点走哪条现有 plan 通路（债-240），拍板后再动 recipe
-   生成，不先写两套。
+3. ~~阶段 3 前做架构裁决：生成的反向节点走哪条现有 plan 通路（债-240）~~ —— **2027-01-01 已拍板**：
+   图源统一到 Lua plan（含 `plan base` / `plan stylized` / `plan render`），生成节点经既有
+   Lua `GraphPlan` 通路落图；运行期特效语义组合/图重编译（不要求脚本源热替换）与图级
+   `backprop` 单开关为硬约束（见阶段 3）。

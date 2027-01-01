@@ -145,10 +145,6 @@ std::string errOf(const std::expected<CompiledRenderGraph, Error>& g) {
 	return g.has_value() ? std::string{"<编译竟然通过了>"} : g.error().message;
 }
 
-/** 配置加载的失败消息（绿 = 空串）。doctest 消息表达式吃不下三元，统一走这里。 */
-std::string errOfConfig(const std::expected<RgGraphDesc, Error>& c) {
-	return c.has_value() ? std::string{"<配置竟然加载通过了>"} : c.error().message;
-}
 
 /** 编译一张图并取错误消息（期望它**必然**失败；绿 = 空串）。 */
 std::string errOfBuild(const RgGraphDesc& d) {
@@ -468,71 +464,20 @@ TEST_CASE("buffer 档：aspect 空 mask、extent 必须留空、frameStartDiscar
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// 组 7：Lua 词表（债-122 的原始形态 = 枚举有值、配置词表没挂号）
+// 组 7：配置只做显式选路（旧 attachments/passes 数据表已移除）
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("Lua 词表：kind 认 buffer/depthOffscreen、usage 认 storage 两档；未知串仍拒") {
-	// 正向：四档 kind + storage 两档 usage 全部写进一份配置，必须解析成功。
-	// depthOffscreen 是**债-122 本体**：它在枚举里住了很久，配置却一直写不出来，
-	// 而内建图用同一个 kind 跑得好好的 ⟹ "图支持"与"配置能写"是两条独立的路。
+TEST_CASE("render_graph.lua：旧 attachments/passes 数据表形态被拒（kind/usage 词表随数据表一起退役）") {
 	const auto name = registerBuf("rtmpLuaBuffer", 320);
 	TempLua cfg("buffer_kinds",
-		"return {\n"
-		"  attachments = {\n"
-		"    { name = \"swapchain\", kind = \"swapchain\" },\n"
-		"    { name = \"depth\", kind = \"depth\" },\n"
-		"    { name = \"shadowmap\", kind = \"depthOffscreen\", format = \"d32_sfloat\" },\n"
-		"    { name = \""
-		+ name
-		+ "\", kind = \"buffer\" },\n"
-		"  },\n"
-		"  passes = {\n"
-		"    { name = \"cull\", state = \"opaque\", draws = \"opaque\",\n"
-		"      outputs = { { attachment = \"depth\", usage = \"depthWrite\" },\n"
-		"                  { attachment = \""
-		+ name
-		+ "\", usage = \"storageWrite\" } } },\n"
-		"    { name = \"opaque\", state = \"opaque\", draws = \"opaque\",\n"
-		"      outputs = { { attachment = \"swapchain\", usage = \"colorWrite\" } },\n"
-		"      inputs = { { attachment = \""
-		+ name
-		+ "\", usage = \"storageRead\" } } },\n"
-		"  },\n"
-		"}\n");
+		"return { attachments = { { name = \"swapchain\", kind = \"swapchain\" }, { name = \""
+		+ name + "\", kind = \"buffer\" } } }\n");
 	const auto loaded = loadRenderGraphConfig(cfg.pathStr());
-	// doctest 的表达式分解吃不下 `x->a.b[i].c == D`（"Expression Too Complex"），消息表达式
-	// 也吃不下带临时量的三元（会打出一个已析构的指针）—— 全部先落成具名局部量再断言。
-	const std::string loadErr = errOfConfig(loaded);
-	if (!loaded.has_value())
-		FAIL("loadRenderGraphConfig 失败：" << loadErr);
-	const auto& atts = loaded->attachments;
-	const auto& passes = loaded->passes;
-	REQUIRE(atts.size() == 4);
-	const auto shadowKind = atts[2].kind;
-	const auto bufferKind = atts[3].kind;
-	CHECK(shadowKind == RgAttachmentKind::depthOffscreen);
-	CHECK(bufferKind == RgAttachmentKind::buffer);
-	REQUIRE(passes.size() == 2);
-	const auto writeUsage = passes[0].outputs[1].usage;
-	const auto readUsage = passes[1].inputs[0].usage;
-	CHECK(writeUsage == RgUsage::storageWrite);
-	CHECK(readUsage == RgUsage::storageRead);
-
-	// 反向（变异 12）：词表**不许**变成来者不拒。kind 与 usage 各钉一条未知串，
-	// 期望消息里带合法值清单 —— 只把"写错"变成"报错"还不够，报错要能指路。
-	TempLua badKind("buffer_badkind",
-		"return { attachments = { { name = \"x\", kind = \"buffers\" } } }\n");
-	const auto rk = loadRenderGraphConfig(badKind.pathStr());
-	REQUIRE_FALSE(rk.has_value());
-	CHECK(rk.error().message.find("buffers") != std::string::npos);
-
-	TempLua badUsage("buffer_badusage",
-		"return { attachments = { { name = \"swapchain\", kind = \"swapchain\" } },\n"
-		"  passes = { { name = \"p\", state = \"opaque\", draws = \"opaque\",\n"
-		"    outputs = { { attachment = \"swapchain\", usage = \"colorRead\" } } } } }\n");
-	const auto ru = loadRenderGraphConfig(badUsage.pathStr());
-	REQUIRE_FALSE(ru.has_value());
-	CHECK(ru.error().message.find("colorRead") != std::string::npos);
+	REQUIRE_FALSE(loaded.has_value());
+	const std::string msg = loaded.error().message;
+	CHECK(msg.find("attachments") != std::string::npos);
+	CHECK(msg.find("Lua plan") != std::string::npos);
+	CHECK(msg.find("preset") != std::string::npos);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

@@ -553,7 +553,7 @@ TEST_CASE("阶段 3A：catalog provides 不回归且真装配走 Lua provider；
 	RuntimeConfig runtime = legalBaseRuntime();
 	runtime.aa = AaMode::fsr;
 	runtime.velocityField = true;
-	const RgGraphAssemblyContext context{.baseDesc = deferredRenderGraphDesc(),
+	const RgGraphAssemblyContext context{.basePlanProvider = std::make_shared<LuaBasePlanProvider>(),
 		.catalog = builtinFeatureCatalog(), .capability = allCapabilities(),
 		.runtime = runtime, .shadow = ShadowConfig{}, .diagnosticsPicking = false,
 		.planProvider = provider};

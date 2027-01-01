@@ -94,9 +94,6 @@ std::string errOfBuild(const RgGraphDesc& d) {
 	return g.has_value() ? std::string{} : g.error().message;
 }
 
-std::string errOfConfig(const std::expected<RgGraphDesc, Error>& c) {
-	return c.has_value() ? std::string{"<配置竟然加载通过了>"} : c.error().message;
-}
 
 /**
  * AS 被 compute pass 以 asRead 读的最小图：AS 是 resident（图内没有任何写者），compute pass
@@ -323,50 +320,19 @@ TEST_CASE("AS 档：aspect 空 mask、extent 必须留空、frameStartDiscard = 
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// 组 5：Lua 词表（枚举有值、配置词表也必须挂号）
+// 组 5：配置只做显式选路（旧 attachments/passes 数据表已移除）
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("Lua 词表：kind 认 accelerationStructure、usage 认 asRead/asBuildWrite；未知串仍拒") {
-	const auto asName = registerAs("rtmpAsLua");
+TEST_CASE("render_graph.lua：旧 attachments/passes 数据表形态被拒，消息点名改用 Lua plan 选路") {
 	TempLua cfg("as_kinds",
-		"return {\n"
-		"  attachments = {\n"
-		"    { name = \"" + asName + "\", kind = \"accelerationStructure\" },\n"
-		"    { name = \"rt\", kind = \"offscreen\", format = \"rgba16_sfloat\" },\n"
-		"  },\n"
-		"  passes = {\n"
-		"    { name = \"trace\", kind = \"compute\", state = \"rtgi_trace\",\n"
-		"      outputs = { { attachment = \"rt\", usage = \"storageImageWrite\" } },\n"
-		"      inputs = { { attachment = \"" + asName + "\", usage = \"asRead\" } } },\n"
-		"    { name = \"refit\",\n"
-		"      outputs = { { attachment = \"" + asName + "\", usage = \"asBuildWrite\" } } },\n"
-		"  },\n"
-		"}\n");
+		"return { attachments = { { name = \"rt\", kind = \"offscreen\", format = \"rgba16_sfloat\" } } }\n");
 	const auto loaded = loadRenderGraphConfig(cfg.pathStr());
-	const std::string loadErr = errOfConfig(loaded);
-	if (!loaded.has_value())
-		FAIL("loadRenderGraphConfig 失败：" << loadErr);
-	const auto& atts = loaded->attachments;
-	const auto& passes = loaded->passes;
-	REQUIRE(atts.size() == 2);
-	CHECK(atts[0].kind == RgAttachmentKind::accelerationStructure);
-	REQUIRE(passes.size() == 2);
-	CHECK(passes[0].inputs[0].usage == RgUsage::asRead);
-	CHECK(passes[1].outputs[0].usage == RgUsage::asBuildWrite);
-
-	// 反向：词表不是来者不拒（未知串点名合法清单）。
-	TempLua badKind("as_badkind",
-		"return { attachments = { { name = \"x\", kind = \"as\" } } }\n");
-	const auto rk = loadRenderGraphConfig(badKind.pathStr());
-	REQUIRE_FALSE(rk.has_value());
-	CHECK(rk.error().message.find("as") != std::string::npos);
-	TempLua badUsage("as_badusage",
-		"return { attachments = { { name = \"swapchain\", kind = \"swapchain\" } },\n"
-		"  passes = { { name = \"p\", state = \"opaque\", draws = \"opaque\",\n"
-		"    outputs = { { attachment = \"swapchain\", usage = \"asWrite\" } } } } }\n");
-	const auto ru = loadRenderGraphConfig(badUsage.pathStr());
-	REQUIRE_FALSE(ru.has_value());
-	CHECK(ru.error().message.find("asWrite") != std::string::npos);
+	REQUIRE_FALSE(loaded.has_value());
+	const std::string msg = loaded.error().message;
+	CHECK(msg.find("attachments") != std::string::npos);
+	CHECK(msg.find("Lua plan") != std::string::npos);
+	CHECK(msg.find("preset") != std::string::npos);
+	CHECK(msg.find("stylized/") != std::string::npos);
 }
 
 }  // namespace Knodax

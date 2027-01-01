@@ -29,9 +29,15 @@ import render_graph;
 import render_graph_features;
 import render_graph_feature_compiler;
 import render_graph_runtime_plan;  // builtinRuntimeResourcePlan（rg.entry 的独立见证）
+import pass_vocabulary;  // P3 recipe base：kUpscaleRcasState / kTonemapState
 import render_graph_editor_service;  // rgActiveGraphHash / rgAttachmentTableHash / rgDiffGraphs
+import scene_data;  // kActiveShadowCascades（shadow base 参数）
+import scene_context;  // shadowPassName（shadow pass 名单一来源）
 import lua_graph_plan;
+import lua_graph_plan_builder;  // P3：GraphPlan materialize_recipe_adjoint 直接单测
+import math_view;  // RecipeId
 import lua_plan_provider;  // W2b：生产 water_plan.lua 的 provider
+import lua_roles_generated;  // kLuaRolePlanRender / kLuaRolePlanBase / kLuaRolePlanStylized
 import vkerror;  // Error（compileRenderGraph 的 expected 失败侧）
 
 namespace Knodax {
@@ -112,7 +118,7 @@ RgFeaturePlan cppWaterPlan(const RgGraphDesc& base) {
 constexpr std::string_view kWaterScript = R"lua(
 local function plan()
   local g = graph_new()
-  local att = g:new_attachment("water_out", rg.kind.offscreen, rg.format.rgba16_sfloat)
+  local att = g:new_attachment("water_out", rg.kind.offscreen):image_format(rg.image_format.rgba16_sfloat)
   att:storage_image(true)
   g:append(att)
   local pass = g:new_pass("water", rg.pass.compute)
@@ -133,6 +139,62 @@ std::string waterPlanPath() {
 #else
 	return "kdx/data/plans/water_plan.lua";
 #endif
+}
+
+/** 生产 base plan `builtin_deferred.lua` 的源树路径。 */
+std::string builtinDeferredPlanPath() {
+#ifdef KDX_MODULE_SRC_DIR
+	return std::string{KDX_MODULE_SRC_DIR} + "/data/plans/base/builtin_deferred.lua";
+#else
+	return "kdx/data/plans/base/builtin_deferred.lua";
+#endif
+}
+
+/** base plan 的 shadow 参数块（与装配层 render_graph_base_plan 同一组名字/单一来源值）。 */
+std::vector<RgParamValue> shadowPlanParams() {
+	const uint32_t cascades = kActiveShadowCascades;
+	const uint32_t columns = shadowAtlasColumns(cascades);
+	const uint32_t tileSize = shadowTileSize(columns);
+	return {
+		RgParamValue{.name = "shadow.cascades", .number = static_cast<double>(cascades)},
+		RgParamValue{.name = "shadow.mapSize", .number = static_cast<double>(kShadowMapSize)},
+		RgParamValue{.name = "shadow.columns", .number = static_cast<double>(columns)},
+		RgParamValue{.name = "shadow.tileSize", .number = static_cast<double>(tileSize)},
+		RgParamValue{.name = "shadow.format", .text = std::string{kShadowMapFormat}},
+		RgParamValue{.name = "shadow.attachment", .text = std::string{kShadowMapName}},
+		RgParamValue{.name = "shadow.pass", .text = std::string{shadowPassName()}},
+	};
+}
+
+/** 两张图的**逐字段**比较（含 pass/附件/边上 clear.*；摘要不算 clear，不能只比 hash）。 */
+void checkSameGraphFields(const RgGraphDesc& a, const RgGraphDesc& b) {
+	REQUIRE_MESSAGE(a.attachments.size() == b.attachments.size(), "attachments size");
+	for (size_t i = 0; i < a.attachments.size(); ++i)
+		visitAttachmentFields(a.attachments[i], b.attachments[i],
+			[&](std::string_view field, const auto& x, const auto& y) {
+				CHECK_MESSAGE(x == y, "attachments[" << i << "]." << field);
+			});
+	REQUIRE_MESSAGE(a.passes.size() == b.passes.size(), "passes size");
+	for (size_t i = 0; i < a.passes.size(); ++i) {
+		visitPassFields(a.passes[i], b.passes[i],
+			[&](std::string_view field, const auto& x, const auto& y) {
+				CHECK_MESSAGE(x == y, "passes[" << i << "]." << field);
+			});
+		REQUIRE_MESSAGE(a.passes[i].outputs.size() == b.passes[i].outputs.size(),
+			"passes[" << i << "] outputs size");
+		for (size_t j = 0; j < a.passes[i].outputs.size(); ++j)
+			visitPassAttachmentFields(a.passes[i].outputs[j], b.passes[i].outputs[j],
+				[&](std::string_view field, const auto& x, const auto& y) {
+					CHECK_MESSAGE(x == y, "passes[" << i << "].outputs[" << j << "]." << field);
+				});
+		REQUIRE_MESSAGE(a.passes[i].inputs.size() == b.passes[i].inputs.size(),
+			"passes[" << i << "] inputs size");
+		for (size_t j = 0; j < a.passes[i].inputs.size(); ++j)
+			visitPassAttachmentFields(a.passes[i].inputs[j], b.passes[i].inputs[j],
+				[&](std::string_view field, const auto& x, const auto& y) {
+					CHECK_MESSAGE(x == y, "passes[" << i << "].inputs[" << j << "]." << field);
+				});
+	}
 }
 
 /** 一条 op 逐字段相同（清单 = 主接口 :model 的三枚访问器；标量字段手工列全）。 */
@@ -288,92 +350,67 @@ TEST_CASE("P1-E1 water_plan.lua：TAA 之后的图读 taa_out（与 C++ oracle �
 	CHECK(compileRenderGraph(luaGraph).has_value());
 }
 
-TEST_CASE("S3 Lua graph plan：从空图复现内建 deferred 图") {
-	// 内建 deferred 图（deferredRenderGraphDesc）逐 pass 用 Lua builder 重搭：
-	// 9 附件 + 5 pass（geometry / ao / light / transparent / tonemap），全部走 append。
-	// 判据 = 两张图的活动图摘要 / 附件表摘要逐位相同、diff 为空、两边都能编译。
-	// 这一步的用途是压 builder 的表达力上限；缺哪个 setter 就在这里红。
-	TempLuaFile script{"builtin_deferred", R"lua(
+TEST_CASE("S3 Lua graph plan：builtin_deferred.lua 从空图复现内建 deferred 图（逐字段含 clear）") {
+	// 生产 base plan = `kdx/data/plans/base/builtin_deferred.lua`（role plan base）。
+	// 判据 = 与 C++ 测试 oracle `deferredRenderGraphDesc()` 逐字段（含 clear.color/depth）/
+	// 图摘要/附件表摘要完全一致、diff 为空、编译通过；另验带 shadow 参数的形态与
+	// `deferredRenderGraphDesc() + buildShadowBasePasses()` 逐字段一致。
+	LuaGraphPlanHost host;
+	std::string error;
+	REQUIRE_MESSAGE(host.load(builtinDeferredPlanPath(), kLuaRolePlanBase, error), error);
+
+	auto evaluateAndCompare = [&](const RgPlanInput& input, const RgGraphDesc& expected) {
+		const RgFeaturePlan plan = host.evaluate(RgGraphDesc{}, input, error);
+		REQUIRE_MESSAGE(error.empty(), error);
+		REQUIRE_MESSAGE(!plan.refusal.refused(), plan.refusal.message);
+		RgGraphDesc actual;
+		const RgRefusal applied = applyFeaturePlan(actual, plan);
+		REQUIRE_MESSAGE(!applied.refused(), applied.message);
+		CHECK(rgActiveGraphHash(actual) == rgActiveGraphHash(expected));
+		CHECK(rgAttachmentTableHash(actual) == rgAttachmentTableHash(expected));
+		checkNoDiff(rgDiffGraphs(actual, expected, "lua", "builtin"));
+		checkSameGraphFields(actual, expected);
+		const auto compiled = compileRenderGraph(actual);
+		const std::string compileError = compiled ? std::string{} : compiled.error().message;
+		CHECK_MESSAGE(compiled.has_value(), compileError);
+	};
+
+	// ① 无 shadow 参数（S3 表达力基线）：与 deferredRenderGraphDesc() 逐字段等价。
+	evaluateAndCompare(RgPlanInput{}, deferredRenderGraphDesc());
+
+	// ② 生产形态（assembly 注入 shadow 参数）：等价于 oracle + buildShadowBasePasses。
+	RgGraphDesc shadowOracle = deferredRenderGraphDesc();
+	buildShadowBasePasses(shadowOracle, kShadowMapSize);
+	const std::vector<RgParamValue> params = shadowPlanParams();
+	evaluateAndCompare(RgPlanInput{.params = params}, shadowOracle);
+}
+
+TEST_CASE("P1 Lua graph plan：g:backprop() 暴露给脚本（正反分支可观测）") {
+	TempLuaFile script{"backprop_branch", R"lua(
 local function plan()
   local g = graph_new()
-  local function att(name, kind, format)
-    local a = g:new_attachment(name, kind, format)
+  if g:backprop() then
+    local a = g:new_attachment("bp_out", rg.kind.offscreen):image_format(rg.image_format.rgba16_sfloat)
     g:append(a)
   end
-  att("swapchain", rg.kind.swapchain, rg.format.inherit)
-  att(rg.name.depth, rg.kind.depth, rg.format.inherit)
-  att(rg.name.scene_hdr, rg.kind.offscreen, rg.format.rgba16_sfloat)
-  att(rg.name.ao, rg.kind.offscreen, rg.format.r8_unorm)
-  att("gbuffer_albedo", rg.kind.offscreen, rg.format.rgba8_srgb)
-  att("gbuffer_normal", rg.kind.offscreen, rg.format.rg16_snorm)
-  att("gbuffer_position", rg.kind.offscreen, rg.format.rgba32_sfloat)
-  att("gbuffer_metalrough", rg.kind.offscreen, rg.format.rgba8_unorm)
-  att("gbuffer_emissive", rg.kind.offscreen, rg.format.rgba16_sfloat)
-
-  local geometry = g:new_pass("geometry", rg.pass.drawMesh)
-  geometry:state(rg.state.opaque):draw_source(rg.draw.opaque)
-  geometry:output("gbuffer_albedo", rg.usage.colorWrite, rg.load.clear, rg.store.store)
-  geometry:output("gbuffer_normal", rg.usage.colorWrite, rg.load.clear, rg.store.store)
-  geometry:output("gbuffer_position", rg.usage.colorWrite, rg.load.clear, rg.store.store)
-  geometry:output("gbuffer_metalrough", rg.usage.colorWrite, rg.load.clear, rg.store.store)
-  geometry:output("gbuffer_emissive", rg.usage.colorWrite, rg.load.clear, rg.store.store)
-  geometry:output(rg.name.depth, rg.usage.depthWrite, rg.load.clear, rg.store.store)
-  g:append_pass(geometry)
-
-  local ao = g:new_pass(rg.name.ao, rg.pass.drawLight)
-  ao:state(rg.state.ao)
-  ao:output(rg.name.ao, rg.usage.colorWrite, rg.load.clear, rg.store.store)
-  ao:input(rg.name.depth, rg.usage.sampleRead)
-  g:append_pass(ao)
-
-  local light = g:new_pass(rg.name.light, rg.pass.drawLight)
-  light:state(rg.state.light)
-  light:input("gbuffer_albedo", rg.usage.sampleRead)
-  light:input("gbuffer_normal", rg.usage.sampleRead)
-  light:input("gbuffer_position", rg.usage.sampleRead)
-  light:input("gbuffer_metalrough", rg.usage.sampleRead)
-  light:input("gbuffer_emissive", rg.usage.sampleRead)
-  light:input(rg.name.ao, rg.usage.sampleRead)
-  light:output(rg.name.scene_hdr, rg.usage.colorWrite, rg.load.clear, rg.store.store)
-  g:append_pass(light)
-
-  local transparent = g:new_pass(rg.name.transparent, rg.pass.drawMesh)
-  transparent:state(rg.state.transparent):draw_source(rg.draw.transparent)
-  transparent:output(rg.name.scene_hdr, rg.usage.colorWrite, rg.load.load, rg.store.store)
-  transparent:output(rg.name.depth, rg.usage.depthWrite, rg.load.load, rg.store.store)
-  transparent:input(rg.name.ao, rg.usage.sampleRead)
-  g:append_pass(transparent)
-
-  local tonemap = g:new_pass(rg.name.tonemap, rg.pass.drawLight)
-  tonemap:state(rg.state.tonemap)
-  tonemap:output("swapchain", rg.usage.colorWrite, rg.load.clear, rg.store.store)
-  tonemap:input(rg.name.scene_hdr, rg.usage.sampleRead)
-  tonemap:input(rg.name.ao, rg.usage.sampleRead)
-  g:append_pass(tonemap)
 end
 return { plan = plan }
 )lua"};
 	LuaGraphPlanHost host;
 	std::string error;
-	REQUIRE_MESSAGE(host.load(script.pathStr(), error), error);
-
-	const RgGraphDesc expected = deferredRenderGraphDesc();
+	REQUIRE_MESSAGE(host.load(script.pathStr(), kLuaRolePlanRender, error), error);
 	const RgGraphDesc empty;
-	const RgFeaturePlan plan = host.evaluate(empty, RgPlanInput{}, error);
+	const RgFeaturePlan off = host.evaluate(empty, RgPlanInput{.backprop = false}, error);
 	REQUIRE_MESSAGE(error.empty(), error);
-	REQUIRE_MESSAGE(!plan.refusal.refused(), plan.refusal.message);
+	REQUIRE_MESSAGE(!off.refusal.refused(), off.refusal.message);
+	CHECK(off.ops.empty());  // 默认推断 = false（零反向节点/附件）
 
-	RgGraphDesc actual;
-	const RgRefusal applied = applyFeaturePlan(actual, plan);
-	REQUIRE_MESSAGE(!applied.refused(), applied.message);
-
-	CHECK(rgActiveGraphHash(actual) == rgActiveGraphHash(expected));
-	CHECK(rgAttachmentTableHash(actual) == rgAttachmentTableHash(expected));
-	checkNoDiff(rgDiffGraphs(actual, expected, "lua", "builtin"));
-
-	const auto compiled = compileRenderGraph(actual);
-	const std::string compileError = compiled ? std::string{} : compiled.error().message;
-	CHECK_MESSAGE(compiled.has_value(), compileError);
+	const RgFeaturePlan on = host.evaluate(empty, RgPlanInput{.backprop = true}, error);
+	REQUIRE_MESSAGE(error.empty(), error);
+	REQUIRE_MESSAGE(!on.refusal.refused(), on.refusal.message);
+	REQUIRE(on.ops.size() == 1);
+	CHECK(on.ops[0].kind == RgEditOpKind::appendAttachment);
+	CHECK(on.ops[0].attachment.name == "bp_out");
 }
 
 TEST_CASE("S4 Lua graph plan：ao_apply 特性 plan 与 C++ plan 逐位等价") {
@@ -397,7 +434,7 @@ local function plan()
     g:refuse(rg.refusal.missingRole, "swapchain 消费者没有 sampleRead 色输入")
     return
   end
-  local att = g:new_attachment(rg.name.ao_applied, rg.kind.offscreen, rg.format.rgba16_sfloat)
+  local att = g:new_attachment(rg.name.ao_applied, rg.kind.offscreen):image_format(rg.image_format.rgba16_sfloat)
   g:append(att)
   local p = g:new_pass(rg.name.ao_apply, rg.pass.drawLight)
   p:state(rg.state.ao_apply)
@@ -411,7 +448,7 @@ return { plan = plan }
 )lua"};
 	LuaGraphPlanHost host;
 	std::string error;
-	REQUIRE_MESSAGE(host.load(script.pathStr(), error), error);
+	REQUIRE_MESSAGE(host.load(script.pathStr(), kLuaRolePlanRender, error), error);
 
 	const RgGraphDesc base = deferredRenderGraphDesc();
 	const RgFeaturePlan luaPlan = host.evaluate(base, RgPlanInput{}, error);
@@ -451,7 +488,7 @@ TEST_CASE("S1 Lua graph plan：显式 builder 与手写 C++ plan 落图逐位等
 	TempLuaFile script{"water", kWaterScript};
 	LuaGraphPlanHost host;
 	std::string error;
-	REQUIRE_MESSAGE(host.load(script.pathStr(), error), error);
+	REQUIRE_MESSAGE(host.load(script.pathStr(), kLuaRolePlanRender, error), error);
 
 	auto cppGraph = base;
 	CHECK_FALSE(applyFeaturePlan(cppGraph, cppWaterPlan(base)).refused());
@@ -482,7 +519,7 @@ TEST_CASE("S1 Lua graph plan：同一脚本两次求值 ops 逐字段相同、�
 	TempLuaFile script{"determinism", kWaterScript};
 	LuaGraphPlanHost host;
 	std::string error;
-	REQUIRE_MESSAGE(host.load(script.pathStr(), error), error);
+	REQUIRE_MESSAGE(host.load(script.pathStr(), kLuaRolePlanRender, error), error);
 
 	const RgFeaturePlan first = host.evaluate(base, RgPlanInput{}, error);
 	REQUIRE_MESSAGE(error.empty(), error);
@@ -529,7 +566,7 @@ return { plan = plan }
 )lua"};
 	LuaGraphPlanHost host;
 	std::string error;
-	REQUIRE_MESSAGE(host.load(script.pathStr(), error), error);
+	REQUIRE_MESSAGE(host.load(script.pathStr(), kLuaRolePlanRender, error), error);
 	const RgFeaturePlan plan = host.evaluate(base, RgPlanInput{}, error);
 	REQUIRE_MESSAGE(error.empty(), error);
 	CHECK_MESSAGE(!plan.refusal.refused(), plan.refusal.message);
@@ -554,7 +591,7 @@ return { plan = plan }
 )lua"};
 	LuaGraphPlanHost host;
 	std::string error;
-	REQUIRE_MESSAGE(host.load(script.pathStr(), error), error);
+	REQUIRE_MESSAGE(host.load(script.pathStr(), kLuaRolePlanRender, error), error);
 	const RgFeaturePlan plan = host.evaluate(base, RgPlanInput{}, error);
 	CHECK(plan.refusal.code == RgRefusalCode::invalidEdit);
 	CHECK_FALSE(error.empty());
@@ -573,7 +610,7 @@ return { plan = plan }
 )lua"};
 	LuaGraphPlanHost host;
 	std::string error;
-	REQUIRE_MESSAGE(host.load(script.pathStr(), error), error);
+	REQUIRE_MESSAGE(host.load(script.pathStr(), kLuaRolePlanRender, error), error);
 	const RgFeaturePlan plan = host.evaluate(base, RgPlanInput{}, error);
 	REQUIRE_MESSAGE(error.empty(), error);
 	CHECK_FALSE(plan.refusal.refused());
@@ -586,7 +623,7 @@ TEST_CASE("S1 Lua graph plan：语法错误 / error() 的消息带文件与行�
 		TempLuaFile script{"syntax", "local function plan( end\nreturn { plan = plan }\n"};
 		LuaGraphPlanHost host;
 		std::string error;
-		CHECK_FALSE(host.load(script.pathStr(), error));
+		CHECK_FALSE(host.load(script.pathStr(), kLuaRolePlanRender, error));
 		CHECK(error.find(script.pathStr()) != std::string::npos);
 	}
 	{
@@ -598,7 +635,7 @@ return { plan = plan }
 )lua"};
 		LuaGraphPlanHost host;
 		std::string error;
-		REQUIRE_MESSAGE(host.load(script.pathStr(), error), error);
+		REQUIRE_MESSAGE(host.load(script.pathStr(), kLuaRolePlanRender, error), error);
 		const RgFeaturePlan plan = host.evaluate(deferredRenderGraphDesc(), RgPlanInput{}, error);
 		CHECK(error.find("boom") != std::string::npos);
 		CHECK(error.find(script.pathStr()) != std::string::npos);
@@ -613,13 +650,13 @@ TEST_CASE("S1 Lua graph plan：角色头必须匹配 plan render（experimental 
 		TempLuaFile script{"role_exp", kBody, "experimental plan render"};
 		LuaGraphPlanHost host;
 		std::string error;
-		REQUIRE_MESSAGE(host.load(script.pathStr(), error), error);
+		REQUIRE_MESSAGE(host.load(script.pathStr(), kLuaRolePlanRender, error), error);
 	}
 	{
 		TempLuaFile script{"role_wrong", kBody, "script play"};
 		LuaGraphPlanHost host;
 		std::string error;
-		CHECK_FALSE(host.load(script.pathStr(), error));
+		CHECK_FALSE(host.load(script.pathStr(), kLuaRolePlanRender, error));
 		CHECK(error.find("script play") != std::string::npos);
 		CHECK(error.find("plan render") != std::string::npos);
 	}
@@ -627,8 +664,79 @@ TEST_CASE("S1 Lua graph plan：角色头必须匹配 plan render（experimental 
 		TempLuaFile script{"role_missing", kBody, ""};
 		LuaGraphPlanHost host;
 		std::string error;
-		CHECK_FALSE(host.load(script.pathStr(), error));
+		CHECK_FALSE(host.load(script.pathStr(), kLuaRolePlanRender, error));
 		CHECK(error.find("missing --!role") != std::string::npos);
+	}
+}
+
+TEST_CASE("P0 Lua graph plan：plan base / plan stylized 角色按期望匹配，错配保留旧脚本") {
+	constexpr std::string_view kBody = "local function plan() end\nreturn { plan = plan }\n";
+	// 期望 base 装 base 脚本：成功；再装错角色必须被拒且旧脚本仍可求值。
+	{
+		TempLuaFile script{"role_base_ok", kBody, "plan base"};
+		LuaGraphPlanHost host;
+		std::string error;
+		REQUIRE_MESSAGE(host.load(script.pathStr(), kLuaRolePlanBase, error), error);
+		const RgFeaturePlan plan = host.evaluate(deferredRenderGraphDesc(), RgPlanInput{}, error);
+		REQUIRE_MESSAGE(error.empty(), error);
+		CHECK_FALSE(plan.refusal.refused());
+	}
+	// 期望 base 装 render 脚本：拒绝并点名实际/期望角色。
+	{
+		TempLuaFile script{"role_base_wrong_render", kBody, "plan render"};
+		LuaGraphPlanHost host;
+		std::string error;
+		CHECK_FALSE(host.load(script.pathStr(), kLuaRolePlanBase, error));
+		CHECK(error.find("plan render") != std::string::npos);
+		CHECK(error.find("plan base") != std::string::npos);
+	}
+	// 期望 base 装 stylized 脚本：同样拒绝。
+	{
+		TempLuaFile script{"role_base_wrong_stylized", kBody, "plan stylized"};
+		LuaGraphPlanHost host;
+		std::string error;
+		CHECK_FALSE(host.load(script.pathStr(), kLuaRolePlanBase, error));
+		CHECK(error.find("plan stylized") != std::string::npos);
+		CHECK(error.find("plan base") != std::string::npos);
+	}
+	// 期望 stylized 装 stylized 脚本：成功；期望 stylized 装 base 脚本：拒绝。
+	{
+		TempLuaFile stylized{"role_stylized_ok", kBody, "plan stylized"};
+		LuaGraphPlanHost host;
+		std::string error;
+		REQUIRE_MESSAGE(host.load(stylized.pathStr(), kLuaRolePlanStylized, error), error);
+		TempLuaFile base{"role_stylized_wants_base", kBody, "plan base"};
+		CHECK_FALSE(host.load(base.pathStr(), kLuaRolePlanStylized, error));
+		CHECK(error.find("plan base") != std::string::npos);
+		CHECK(error.find("plan stylized") != std::string::npos);
+	}
+	// 两阶段语义：先装成功的 base 脚本，再装错角色失败 ⟹ 旧脚本仍在（evaluate 可跑）。
+	{
+		TempLuaFile good{"role_keep_old_good", R"lua(
+local function plan()
+  local g = graph_new()
+  local att = g:new_attachment("base_keep_out", rg.kind.offscreen):image_format(rg.image_format.rgba16_sfloat)
+  g:append(att)
+  local p = g:new_pass("base_keep", rg.pass.compute)
+  p:state("rtgi_denoise_pack"):workgroup(8, 8, 1):size_from("base_keep_out")
+  p:input("scene_hdr", rg.usage.sampleRead)
+  p:output("base_keep_out", rg.usage.storageImageWrite, rg.load.clear, rg.store.store)
+  g:insert_before(p, "tonemap")
+end
+return { plan = plan }
+)lua", "plan base"};
+		TempLuaFile wrong{"role_keep_old_wrong", kBody, "plan render"};
+		LuaGraphPlanHost host;
+		std::string error;
+		REQUIRE_MESSAGE(host.load(good.pathStr(), kLuaRolePlanBase, error), error);
+		CHECK_FALSE(host.load(wrong.pathStr(), kLuaRolePlanBase, error));
+		error.clear();
+		const RgFeaturePlan plan = host.evaluate(deferredRenderGraphDesc(), RgPlanInput{}, error);
+		REQUIRE_MESSAGE(error.empty(), error);
+		CHECK_FALSE(plan.refusal.refused());
+		REQUIRE(plan.ops.size() == 2);
+		CHECK(plan.ops[0].attachment.name == "base_keep_out");
+		CHECK(plan.ops[1].pass.name == "base_keep");
 	}
 }
 
@@ -640,7 +748,7 @@ TEST_CASE("S1 Lua graph plan：Lib::External 下 dofile / loadfile / load 不可
 		TempLuaFile script{tag, body};
 		LuaGraphPlanHost host;
 		std::string error;
-		CHECK_FALSE(host.load(script.pathStr(), error));
+		CHECK_FALSE(host.load(script.pathStr(), kLuaRolePlanRender, error));
 		CHECK(error.find(name) != std::string::npos);
 		CHECK(error.find("not declared") != std::string::npos);
 	}
@@ -662,7 +770,7 @@ TEST_CASE("Q7 Lua graph plan：rg.entry 覆盖内建条目变体名") {
 	TempLuaFile script{"entry_vocabulary", body};
 	LuaGraphPlanHost host;
 	std::string error;
-	REQUIRE_MESSAGE(host.load(script.pathStr(), error), error);
+	REQUIRE_MESSAGE(host.load(script.pathStr(), kLuaRolePlanRender, error), error);
 	const RgFeaturePlan plan = host.evaluate(deferredRenderGraphDesc(), RgPlanInput{}, error);
 	REQUIRE_MESSAGE(error.empty(), error);
 	CHECK_FALSE(plan.refusal.refused());
@@ -688,7 +796,7 @@ return { plan = plan }
 )lua"};
 	LuaGraphPlanHost host;
 	std::string error;
-	REQUIRE_MESSAGE(host.load(script.pathStr(), error), error);
+	REQUIRE_MESSAGE(host.load(script.pathStr(), kLuaRolePlanRender, error), error);
 	std::vector<RgParamValue> params{
 		{.name = "level", .number = 1.25},
 		{.name = "enabled", .boolean = true},
@@ -724,13 +832,13 @@ local function plan()
   g:patch_depth_store(light)
 
   local function att(name, format, history, storage)
-    local a = g:new_attachment(name, rg.kind.offscreen, format)
+    local a = g:new_attachment(name, rg.kind.offscreen):image_format(format)
     if history then a:history(true) end
     if storage then a:storage_image(true) end
     g:append(a)
   end
   local function residentAtt(name, kind)
-    local a = g:new_attachment(name, kind, rg.format.inherit)
+    local a = g:new_attachment(name, kind)
     a:resident(true)
     g:append(a)
   end
@@ -742,29 +850,29 @@ local function plan()
     residentAtt(rg.name.scene_tlas_prev, rg.kind.accelerationStructure)
   end
   -- 8 张 reservoir（本帧，storage）
-  att(rg.name.rtgi_di_res0, rg.format.rgba32_uint, false, true)
-  att(rg.name.rtgi_di_res1, rg.format.rgba32_uint, false, true)
-  att(rg.name.rtgi_di_tmp_res0, rg.format.rgba32_uint, false, true)
-  att(rg.name.rtgi_di_tmp_res1, rg.format.rgba32_uint, false, true)
-  att(rg.name.rtgi_di_spatial_res0, rg.format.rgba32_uint, false, true)
-  att(rg.name.rtgi_di_spatial_res1, rg.format.rgba32_uint, false, true)
-  att(rg.name.rtgi_di_shade_res0, rg.format.rgba32_uint, false, true)
-  att(rg.name.rtgi_di_shade_res1, rg.format.rgba32_uint, false, true)
+  att(rg.name.rtgi_di_res0, rg.image_format.rgba32_uint, false, true)
+  att(rg.name.rtgi_di_res1, rg.image_format.rgba32_uint, false, true)
+  att(rg.name.rtgi_di_tmp_res0, rg.image_format.rgba32_uint, false, true)
+  att(rg.name.rtgi_di_tmp_res1, rg.image_format.rgba32_uint, false, true)
+  att(rg.name.rtgi_di_spatial_res0, rg.image_format.rgba32_uint, false, true)
+  att(rg.name.rtgi_di_spatial_res1, rg.image_format.rgba32_uint, false, true)
+  att(rg.name.rtgi_di_shade_res0, rg.image_format.rgba32_uint, false, true)
+  att(rg.name.rtgi_di_shade_res1, rg.image_format.rgba32_uint, false, true)
   -- 2 张本帧表面（storage）
-  att(rg.name.rtgi_di_surf0, rg.format.rgba16_sfloat, false, true)
-  att(rg.name.rtgi_di_surf1, rg.format.rgba16_sfloat, false, true)
-  att(rg.name.rtgi_di_surf2, rg.format.rgba16_sfloat, false, true)
-  att(rg.name.rtgi_di_surf3, rg.format.rgba16_sfloat, false, true)
+  att(rg.name.rtgi_di_surf0, rg.image_format.rgba16_sfloat, false, true)
+  att(rg.name.rtgi_di_surf1, rg.image_format.rgba16_sfloat, false, true)
+  att(rg.name.rtgi_di_surf2, rg.image_format.rgba16_sfloat, false, true)
+  att(rg.name.rtgi_di_surf3, rg.image_format.rgba16_sfloat, false, true)
   -- 4 张历史（history，不 storage）
-  att(rg.name.rtgi_di_hist_res0, rg.format.rgba32_uint, true, false)
-  att(rg.name.rtgi_di_hist_res1, rg.format.rgba32_uint, true, false)
-  att(rg.name.rtgi_di_surf_hist0, rg.format.rgba16_sfloat, true, false)
-  att(rg.name.rtgi_di_surf_hist1, rg.format.rgba16_sfloat, true, false)
-  att(rg.name.rtgi_di_surf_hist2, rg.format.rgba16_sfloat, true, false)
-  att(rg.name.rtgi_di_surf_hist3, rg.format.rgba16_sfloat, true, false)
+  att(rg.name.rtgi_di_hist_res0, rg.image_format.rgba32_uint, true, false)
+  att(rg.name.rtgi_di_hist_res1, rg.image_format.rgba32_uint, true, false)
+  att(rg.name.rtgi_di_surf_hist0, rg.image_format.rgba16_sfloat, true, false)
+  att(rg.name.rtgi_di_surf_hist1, rg.image_format.rgba16_sfloat, true, false)
+  att(rg.name.rtgi_di_surf_hist2, rg.image_format.rgba16_sfloat, true, false)
+  att(rg.name.rtgi_di_surf_hist3, rg.image_format.rgba16_sfloat, true, false)
   -- 直出（时域累积后）+ 直出历史 + 灯 buffer（buffer resident）
-  att(rg.name.rtgi_di_out, rg.format.rgba16_sfloat, false, true)
-  att(rg.name.rtgi_di_out_hist, rg.format.rgba16_sfloat, true, false)
+  att(rg.name.rtgi_di_out, rg.image_format.rgba16_sfloat, false, true)
+  att(rg.name.rtgi_di_out_hist, rg.image_format.rgba16_sfloat, true, false)
   if not g:has_attachment(rg.name.di_light_buffer) then
     residentAtt(rg.name.di_light_buffer, rg.kind.buffer)
   end
@@ -867,7 +975,7 @@ return { plan = plan }
 )lua"};
 	LuaGraphPlanHost host;
 	std::string error;
-	REQUIRE_MESSAGE(host.load(script.pathStr(), error), error);
+	REQUIRE_MESSAGE(host.load(script.pathStr(), kLuaRolePlanRender, error), error);
 
 	RgGraphDesc base = deferredRenderGraphDesc();
 	buildShadowBasePasses(base, 4096u);
@@ -928,7 +1036,7 @@ return { plan = plan }
 )lua"};
 	LuaGraphPlanHost host;
 	std::string error;
-	REQUIRE_MESSAGE(host.load(script.pathStr(), error), error);
+	REQUIRE_MESSAGE(host.load(script.pathStr(), kLuaRolePlanRender, error), error);
 	const RgFeaturePlan plan = host.evaluate(deferredRenderGraphDesc(), RgPlanInput{}, error);
 	CHECK_FALSE(error.empty());
 	CHECK(error.find("budget") != std::string::npos);
@@ -943,7 +1051,7 @@ return { plan = plan }
 constexpr std::string_view kFeatureBScript = R"lua(
 local function plan()
   local g = graph_new()
-  local att = g:new_attachment("feature_b_out", rg.kind.offscreen, rg.format.rgba16_sfloat)
+  local att = g:new_attachment("feature_b_out", rg.kind.offscreen):image_format(rg.image_format.rgba16_sfloat)
   g:append(att)
   local p = g:new_pass("feature_b", rg.pass.compute)
   p:state("rtgi_denoise_pack"):workgroup(8, 8, 1):size_from("feature_b_out")
@@ -958,7 +1066,7 @@ return { plan = plan }
 constexpr std::string_view kWaterReloadedScript = R"lua(
 local function plan()
   local g = graph_new()
-  local att = g:new_attachment("water_reloaded_out", rg.kind.offscreen, rg.format.rgba16_sfloat)
+  local att = g:new_attachment("water_reloaded_out", rg.kind.offscreen):image_format(rg.image_format.rgba16_sfloat)
   g:append(att)
   local p = g:new_pass("water_reloaded", rg.pass.compute)
   p:state("rtgi_denoise_pack"):workgroup(8, 8, 1):size_from("water_reloaded_out")
@@ -1071,6 +1179,426 @@ TEST_CASE("W2b LuaPlanProvider：坏脚本不破坏已装载 feature；同 id �
 		"feature_b"));
 	CHECK(hasAttachmentNamed(applyResolvedPlan(waterFnNew, base, "water/移动后旧函数"),
 		"water_reloaded_out"));
+}
+
+TEST_CASE("P2 Lua builder：格式枚举 / ExtentSpec 工厂 / 词表（rg.format 退役）") {
+	TempLuaFile script{"p2_formats", R"lua(
+local function plan()
+  local g = graph_new()
+  if rg.format ~= nil then
+    g:refuse(rg.refusal.invalidEdit, "rg.format 字符串表仍存在")
+    return
+  end
+  if rg.image_format.rgba16_sfloat == nil or rg.depth_format.d32_sfloat == nil then
+    g:refuse(rg.refusal.invalidEdit, "rg.image_format/rg.depth_format 缺键")
+    return
+  end
+  if rg.view.upscale_out == nil or rg.view.upscale_param_buffer == nil then
+    g:refuse(rg.refusal.invalidEdit, "rg.view 缺键")
+    return
+  end
+  local e = rg.extent.render()
+  if type(e) ~= "ExtentSpec" then
+    g:refuse(rg.refusal.invalidEdit, "ExtentSpec type=" .. tostring(type(e)))
+    return
+  end
+  g:add_image("p2_full", rg.image_format.rgba16_sfloat, rg.extent.render(), true, false)
+  g:add_image("p2_half", rg.image_format.rgba8_unorm,
+      rg.extent.scaled(rg.extent.render(), 0.5), false, true)
+  g:add_image("p2_fixed", rg.image_format.r16_sfloat, rg.extent.fixed(64, 32), false, false)
+  g:add_image("p2_swap", rg.image_format.r16_sfloat, rg.extent.swapchain(), false, false)
+  g:add_depth("p2_shadow", rg.depth_format.d32_sfloat, rg.extent.fixed(256, 256))
+  g:add_buffer("p2_buf", true)
+end
+return { plan = plan }
+)lua"};
+	LuaGraphPlanHost host;
+	std::string error;
+	REQUIRE_MESSAGE(host.load(script.pathStr(), kLuaRolePlanRender, error), error);
+	const RgFeaturePlan plan = host.evaluate(RgGraphDesc{}, RgPlanInput{}, error);
+	REQUIRE_MESSAGE(error.empty(), error);
+	REQUIRE_MESSAGE(!plan.refusal.refused(), plan.refusal.message);
+	REQUIRE(plan.ops.size() == 6);
+	for (const RgEditOp& op : plan.ops)
+		CHECK(op.kind == RgEditOpKind::appendAttachment);
+	const auto& full = plan.ops[0].attachment;
+	CHECK(full.name == "p2_full");
+	CHECK(full.kind == RgAttachmentKind::offscreen);
+	CHECK(full.format == "rgba16_sfloat");
+	CHECK(full.extent == std::array<uint32_t, 2>{0u, 0u});
+	CHECK(full.extentScale == 0.0f);
+	CHECK(full.extentBase == RgAttachmentExtentBase::render);
+	CHECK(full.storageImage);
+	CHECK_FALSE(full.history);
+	const auto& half = plan.ops[1].attachment;
+	CHECK(half.format == "rgba8_unorm");
+	CHECK(half.extentScale == 0.5f);
+	CHECK(half.extentBase == RgAttachmentExtentBase::render);
+	CHECK(half.history);
+	const auto& fixed = plan.ops[2].attachment;
+	CHECK(fixed.format == "r16_sfloat");
+	CHECK(fixed.extent == std::array<uint32_t, 2>{64u, 32u});
+	const auto& swap = plan.ops[3].attachment;
+	CHECK(swap.extentBase == RgAttachmentExtentBase::swapchain);
+	CHECK(swap.extentScale == 0.0f);
+	const auto& shadow = plan.ops[4].attachment;
+	CHECK(shadow.kind == RgAttachmentKind::depthOffscreen);
+	CHECK(shadow.format == "d32_sfloat");
+	CHECK(shadow.extent == std::array<uint32_t, 2>{256u, 256u});
+	const auto& buffer = plan.ops[5].attachment;
+	CHECK(buffer.kind == RgAttachmentKind::buffer);
+	CHECK(buffer.format == "inherit");
+	CHECK(buffer.resident);
+
+	// 反向锚：extent 非法（fixed 0×0）→ builder 拒绝，不落附件。
+	TempLuaFile badExtent{"p2_bad_extent", R"lua(
+local function plan()
+  local g = graph_new()
+  g:add_image("bad", rg.image_format.rgba16_sfloat, rg.extent.fixed(0, 0), false, false)
+end
+return { plan = plan }
+)lua"};
+	REQUIRE_MESSAGE(host.load(badExtent.pathStr(), kLuaRolePlanRender, error), error);
+	const RgFeaturePlan badPlan = host.evaluate(RgGraphDesc{}, RgPlanInput{}, error);
+	REQUIRE_MESSAGE(error.empty(), error);
+	CHECK(badPlan.refusal.code == RgRefusalCode::invalidEdit);
+	CHECK(badPlan.ops.empty());
+
+	// 反向锚：格式枚举类型错（把 DepthFormat 传给 ImageFormat 参数）→ FFI 类型错拒绝。
+	TempLuaFile wrongEnum{"p2_wrong_enum", R"lua(
+local function plan()
+  local g = graph_new()
+  g:add_image("bad", rg.depth_format.d32_sfloat, rg.extent.render(), false, false)
+end
+return { plan = plan }
+)lua"};
+	REQUIRE_MESSAGE(host.load(wrongEnum.pathStr(), kLuaRolePlanRender, error), error);
+	const RgFeaturePlan wrongPlan = host.evaluate(RgGraphDesc{}, RgPlanInput{}, error);
+	CHECK(wrongPlan.refusal.code == RgRefusalCode::invalidEdit);
+	CHECK_FALSE(error.empty());
+
+	// 反向锚：AttachmentBuilder 的 image_format 只收 ImageFormat（传 DepthFormat 被 FFI 拒）。
+	TempLuaFile wrongSetter{"p2_wrong_setter", R"lua(
+local function plan()
+  local g = graph_new()
+  local a = g:new_attachment("bad", rg.kind.offscreen):image_format(rg.depth_format.d16_unorm)
+  g:append(a)
+end
+return { plan = plan }
+)lua"};
+	REQUIRE_MESSAGE(host.load(wrongSetter.pathStr(), kLuaRolePlanRender, error), error);
+	const RgFeaturePlan wrongSetterPlan = host.evaluate(RgGraphDesc{}, RgPlanInput{}, error);
+	CHECK(wrongSetterPlan.refusal.code == RgRefusalCode::invalidEdit);
+	CHECK_FALSE(error.empty());
+}
+
+TEST_CASE("P2 Lua builder：materialize_image/adjoint_image/buffer 从 math_view_catalog 单源落图") {
+	TempLuaFile script{"p2_materialize", R"lua(
+local function plan()
+  local g = graph_new()
+  local out = g:materialize_image(rg.view.upscale_out)
+  local outAgain = g:materialize_image(rg.view.upscale_out)
+  if out ~= outAgain then
+    g:refuse(rg.refusal.invalidEdit, "materialize_image 不幂等")
+    return
+  end
+  g:materialize_image(rg.view.gbuffer_normal)
+  local adj = g:materialize_adjoint_image(rg.view.upscale_out)
+  local buf = g:materialize_buffer(rg.view.upscale_param_buffer)
+  local bufAgain = g:materialize_buffer(rg.view.upscale_param_buffer)
+  if buf ~= bufAgain then
+    g:refuse(rg.refusal.invalidEdit, "materialize_buffer 不幂等")
+  end
+end
+return { plan = plan }
+)lua"};
+	LuaGraphPlanHost host;
+	std::string error;
+	REQUIRE_MESSAGE(host.load(script.pathStr(), kLuaRolePlanRender, error), error);
+	const RgFeaturePlan plan = host.evaluate(RgGraphDesc{}, RgPlanInput{}, error);
+	REQUIRE_MESSAGE(error.empty(), error);
+	REQUIRE_MESSAGE(!plan.refusal.refused(), plan.refusal.message);
+	REQUIRE(plan.ops.size() == 4);
+	const auto& out = plan.ops[0].attachment;
+	CHECK(out.name == "upscale_out");
+	CHECK(out.kind == RgAttachmentKind::offscreen);
+	CHECK(out.format == "rgba16_sfloat");
+	CHECK(out.extentBase == RgAttachmentExtentBase::swapchain);
+	CHECK(out.extentScale == 0.0f);
+	CHECK_FALSE(out.storageImage);
+	const auto& normal = plan.ops[1].attachment;
+	CHECK(normal.name == "gbuffer_normal");
+	CHECK(normal.format == "rg16_snorm");
+	CHECK(normal.extentBase == RgAttachmentExtentBase::render);
+	CHECK(normal.extentScale == 0.0f);
+	const auto& adjoint = plan.ops[2].attachment;
+	CHECK(adjoint.name == "upscale_out_adjoint");
+	CHECK(adjoint.kind == RgAttachmentKind::offscreen);
+	CHECK(adjoint.format == "rgba32_sfloat");
+	CHECK(adjoint.storageImage);
+	CHECK_FALSE(adjoint.history);
+	CHECK(adjoint.mipLevels == 1u);
+	const auto& buffer = plan.ops[3].attachment;
+	CHECK(buffer.name == "upscale_param_buffer");
+	CHECK(buffer.kind == RgAttachmentKind::buffer);
+	CHECK(buffer.format == "inherit");
+	CHECK(buffer.resident);
+
+	// 反向锚：nonDiff 视图没有伴随图 → 拒绝；错 kind 门牌传给错 materializer → 拒绝。
+	{
+		TempLuaFile bad{"p2_adj_nonDiff", R"lua(
+local function plan()
+  local g = graph_new()
+  g:materialize_adjoint_image(rg.view.upscale_new_locks)
+end
+return { plan = plan }
+)lua"};
+		REQUIRE_MESSAGE(host.load(bad.pathStr(), kLuaRolePlanRender, error), error);
+		const RgFeaturePlan p = host.evaluate(RgGraphDesc{}, RgPlanInput{}, error);
+		REQUIRE_MESSAGE(error.empty(), error);
+		CHECK(p.refusal.code == RgRefusalCode::invalidEdit);
+		CHECK(p.ops.empty());
+	}
+	{
+		TempLuaFile bad{"p2_wrong_kind", R"lua(
+local function plan()
+  local g = graph_new()
+  g:materialize_image(rg.view.upscale_param_buffer)
+end
+return { plan = plan }
+)lua"};
+		REQUIRE_MESSAGE(host.load(bad.pathStr(), kLuaRolePlanRender, error), error);
+		const RgFeaturePlan p = host.evaluate(RgGraphDesc{}, RgPlanInput{}, error);
+		REQUIRE_MESSAGE(error.empty(), error);
+		CHECK(p.refusal.code == RgRefusalCode::invalidEdit);
+		CHECK(p.ops.empty());
+	}
+	{
+		TempLuaFile bad{"p2_wrong_kind2", R"lua(
+local function plan()
+  local g = graph_new()
+  g:materialize_buffer(rg.view.upscale_out)
+end
+return { plan = plan }
+)lua"};
+		REQUIRE_MESSAGE(host.load(bad.pathStr(), kLuaRolePlanRender, error), error);
+		const RgFeaturePlan p = host.evaluate(RgGraphDesc{}, RgPlanInput{}, error);
+		REQUIRE_MESSAGE(error.empty(), error);
+		CHECK(p.refusal.code == RgRefusalCode::invalidEdit);
+		CHECK(p.ops.empty());
+	}
+}
+
+TEST_CASE("P2 Lua builder：会话句柄 ImageId/BufferId/PassId + 查找 Result + 句柄版连边") {
+	TempLuaFile script{"p2_handles", R"lua(
+local function plan()
+  local g = graph_new()
+  local scene, sceneErr = g:find_image(rg.name.scene_hdr)
+  if scene == nil or sceneErr ~= nil then
+    g:refuse(rg.refusal.missingRole, "find_image(scene_hdr) 失败")
+    return
+  end
+  local asBuffer, bufErr = g:find_buffer(rg.name.scene_hdr)
+  if asBuffer ~= nil or bufErr ~= rg.lookup.notFound then
+    g:refuse(rg.refusal.invalidEdit, "find_buffer(scene_hdr) 应 notFound")
+    return
+  end
+  local pass, passErr = g:find_pass(rg.name.tonemap)
+  if pass == nil or passErr ~= nil then
+    g:refuse(rg.refusal.missingRole, "find_pass(tonemap) 失败")
+    return
+  end
+  local consumer, consumerErr = g:swapchain_color_consumer_id()
+  if consumer ~= pass or consumerErr ~= nil then
+    g:refuse(rg.refusal.invalidEdit, "swapchain_color_consumer_id 与 find_pass 不一致")
+    return
+  end
+  local color, colorErr = g:color_input_id(pass)
+  if color ~= scene or colorErr ~= nil then
+    g:refuse(rg.refusal.invalidEdit, "color_input_id(tonemap) != scene_hdr")
+    return
+  end
+  local missing, missingErr = g:find_pass("no_such_pass")
+  if missing ~= nil or missingErr ~= rg.lookup.notFound then
+    g:refuse(rg.refusal.invalidEdit, "find_pass 未知名应 notFound")
+    return
+  end
+  local out = g:add_image("p2_handle_out", rg.image_format.rgba16_sfloat,
+      rg.extent.render(), true, false)
+  local buf = g:add_buffer("p2_handle_buf", true)
+  local p = g:new_pass("p2_handle_pass", rg.pass.compute)
+  p:state(rg.state.rtgi_denoise_pack):workgroup(8, 8, 1):size_from_image(out)
+  p:sample_read(scene):storage_image_write(out, rg.load.load, rg.store.store)
+  p:storage_read(buf)
+  g:insert_before(p, rg.name.tonemap)
+end
+return { plan = plan }
+)lua"};
+	LuaGraphPlanHost host;
+	std::string error;
+	REQUIRE_MESSAGE(host.load(script.pathStr(), kLuaRolePlanRender, error), error);
+	const RgFeaturePlan plan = host.evaluate(deferredRenderGraphDesc(), RgPlanInput{}, error);
+	REQUIRE_MESSAGE(error.empty(), error);
+	REQUIRE_MESSAGE(!plan.refusal.refused(), plan.refusal.message);
+	REQUIRE(plan.ops.size() == 3);
+	CHECK(plan.ops[0].kind == RgEditOpKind::appendAttachment);
+	CHECK(plan.ops[0].attachment.name == "p2_handle_out");
+	CHECK(plan.ops[1].kind == RgEditOpKind::appendAttachment);
+	CHECK(plan.ops[1].attachment.name == "p2_handle_buf");
+	CHECK(plan.ops[1].attachment.kind == RgAttachmentKind::buffer);
+	REQUIRE(plan.ops[2].kind == RgEditOpKind::insertPassBefore);
+	const RgPassDesc& pass = plan.ops[2].pass;
+	CHECK(pass.name == "p2_handle_pass");
+	REQUIRE(pass.inputs.size() == 2);
+	CHECK(pass.inputs[0].attachment == "scene_hdr");
+	CHECK(pass.inputs[0].usage == RgUsage::sampleRead);
+	CHECK(pass.inputs[1].attachment == "p2_handle_buf");
+	CHECK(pass.inputs[1].usage == RgUsage::storageRead);
+	REQUIRE(pass.outputs.size() == 1);
+	CHECK(pass.outputs[0].attachment == "p2_handle_out");
+	CHECK(pass.outputs[0].usage == RgUsage::storageImageWrite);
+	CHECK(pass.compute.sizeFrom == "p2_handle_out");
+
+	// 反向锚：BufferId 传给 ImageId 参数 → FFI 类型错拒绝（句柄类型隔离）。
+	TempLuaFile bad{"p2_handle_mismatch", R"lua(
+local function plan()
+  local g = graph_new()
+  local buf = g:find_buffer(rg.name.scene_hdr)
+  if buf == nil then
+    local b = g:add_buffer("p2_b", true)
+    local p = g:new_pass("p2_bad_pass", rg.pass.compute)
+    p:sample_read(b)
+    g:insert_before(p, rg.name.tonemap)
+  end
+end
+return { plan = plan }
+)lua"};
+	REQUIRE_MESSAGE(host.load(bad.pathStr(), kLuaRolePlanRender, error), error);
+	const RgFeaturePlan badPlan = host.evaluate(deferredRenderGraphDesc(), RgPlanInput{}, error);
+	CHECK(badPlan.refusal.code == RgRefusalCode::invalidEdit);
+	CHECK_FALSE(error.empty());
+}
+
+TEST_CASE("P3 GraphPlan materializer：rcas recipe 未知 id/缺前置/非 backprop/幂等 + Lua 面") {
+	auto makeBase = [] {
+		RgGraphDesc desc;
+		auto addImage = [&](std::string_view name) {
+			desc.attachments.push_back(RgAttachmentDesc{.name = std::string{name},
+				.kind = RgAttachmentKind::offscreen, .format = "rgba32_sfloat",
+				.storageImage = true});
+		};
+		addImage(kTrainingDlossName);
+		addImage(kTrainingRcasDinputName);
+		addImage(kTrainingDparamsPartialName);
+		addImage(kUpscaleInternalUpscaled1Name);
+		addImage(kUpscaleInternalUpscaled2Name);
+		desc.attachments.push_back(RgAttachmentDesc{
+			.name = std::string{kUpscaleParamBufferName}, .kind = RgAttachmentKind::buffer,
+			.format = "inherit"});
+		desc.passes.push_back(RgPassDesc{.name = std::string{kUpscaleRcasState},
+			.kind = RgPassKind::compute, .state = std::string{kUpscaleRcasState}});
+		desc.passes.push_back(RgPassDesc{.name = std::string{kTonemapState},
+			.kind = RgPassKind::drawLight, .state = std::string{kTonemapState}});
+		return desc;
+	};
+	const RgGraphDesc base = makeBase();
+	RgPlanInput backpropInput;
+	backpropInput.backprop = true;
+
+	// 反锚 1：未知 recipe id → invalidEdit 且不落 op。
+	{
+		GraphPlan plan(base, backpropInput);
+		plan.materialize_recipe_adjoint(RecipeId{99});
+		const RgFeaturePlan out = plan.finish();
+		CHECK(out.refusal.code == RgRefusalCode::invalidEdit);
+		CHECK(out.ops.empty());
+	}
+	// 反锚 2：backprop=false → missingRole 且不落 op。
+	{
+		GraphPlan plan(base, RgPlanInput{});
+		plan.materialize_recipe_adjoint(RecipeId{1});
+		const RgFeaturePlan out = plan.finish();
+		CHECK(out.refusal.code == RgRefusalCode::missingRole);
+		CHECK(out.ops.empty());
+	}
+	// 反锚 3：缺前置视图（training_dloss 不在图）→ 结构化拒绝且不落 op。
+	{
+		RgGraphDesc missing = base;
+		const auto it = std::ranges::find_if(missing.attachments,
+			[&](const RgAttachmentDesc& a) { return a.name == kTrainingDlossName; });
+		REQUIRE(it != missing.attachments.end());
+		missing.attachments.erase(it);
+		GraphPlan plan(missing, backpropInput);
+		plan.materialize_recipe_adjoint(RecipeId{1});
+		const RgFeaturePlan out = plan.finish();
+		CHECK(out.refusal.code == RgRefusalCode::missingRole);
+		CHECK(out.ops.empty());
+	}
+	// 正锚：同一次 plan 重复调用幂等 = 只落 1 条 insertPassBefore；边/顺序/附件与手写一致。
+	{
+		GraphPlan plan(base, backpropInput);
+		plan.materialize_recipe_adjoint(RecipeId{1});
+		plan.materialize_recipe_adjoint(RecipeId{1});
+		const RgFeaturePlan out = plan.finish();
+		CHECK_FALSE(out.refusal.refused());
+		REQUIRE(out.ops.size() == 1u);
+		const RgEditOp& op = out.ops[0];
+		CHECK(op.kind == RgEditOpKind::insertPassBefore);
+		CHECK(op.anchor == std::string{kTonemapState});
+		const RgPassDesc& pass = op.pass;
+		CHECK(pass.name == std::string{kTrainingRcasAdjointState});
+		CHECK(pass.kind == RgPassKind::compute);
+		CHECK(pass.state == std::string{kTrainingRcasAdjointState});
+		CHECK(pass.compute.workgroup == std::array<uint32_t, 3>{{16u, 16u, 1u}});
+		CHECK(pass.compute.dispatch == RgComputeDispatch::imageExtent);
+		CHECK(pass.compute.sizeFrom == std::string{kTrainingRcasDinputName});
+		REQUIRE(pass.inputs.size() == 4u);
+		CHECK(pass.inputs[0].attachment == std::string{kTrainingDlossName});
+		CHECK(pass.inputs[0].usage == RgUsage::sampleRead);
+		CHECK(pass.inputs[1].attachment == std::string{kUpscaleInternalUpscaled1Name});
+		CHECK(pass.inputs[2].attachment == std::string{kUpscaleInternalUpscaled2Name});
+		CHECK(pass.inputs[3].attachment == std::string{kUpscaleParamBufferName});
+		CHECK(pass.inputs[3].usage == RgUsage::storageRead);
+		REQUIRE(pass.outputs.size() == 2u);
+		CHECK(pass.outputs[0].attachment == std::string{kTrainingRcasDinputName});
+		CHECK(pass.outputs[0].usage == RgUsage::storageImageWrite);
+		CHECK(pass.outputs[1].attachment == std::string{kTrainingDparamsPartialName});
+		CHECK(pass.outputs[1].usage == RgUsage::storageImageWrite);
+		// 落图后 pass 恰有一条（幂等）。
+		RgGraphDesc applied = base;
+		RgFeaturePlan featurePlan;
+		featurePlan.ops = out.ops;
+		REQUIRE(applyFeaturePlan(applied, featurePlan).code == RgRefusalCode::none);
+		int count = 0;
+		for (const RgPassDesc& p : applied.passes)
+			if (p.name == kTrainingRcasAdjointState)
+				++count;
+		CHECK(count == 1);
+	}
+	// Lua 面：prelude 暴露 rg.recipe.rcas，脚本双调仍只落 1 条 op。
+	{
+		TempLuaFile script{"p3_recipe_rcas", R"lua(
+local function plan()
+  local g = graph_new()
+  if rg.recipe == nil or rg.recipe.rcas == nil then
+    g:refuse(rg.refusal.invalidEdit, "rg.recipe.rcas 缺键")
+    return
+  end
+  g:materialize_recipe_adjoint(rg.recipe.rcas)
+  g:materialize_recipe_adjoint(rg.recipe.rcas)
+end
+return { plan = plan }
+)lua"};
+		LuaGraphPlanHost host;
+		std::string error;
+		REQUIRE_MESSAGE(host.load(script.pathStr(), kLuaRolePlanRender, error), error);
+		const RgFeaturePlan out = host.evaluate(base, backpropInput, error);
+		REQUIRE_MESSAGE(error.empty(), error);
+		CHECK_FALSE(out.refusal.refused());
+		REQUIRE(out.ops.size() == 1u);
+		CHECK(out.ops[0].kind == RgEditOpKind::insertPassBefore);
+		CHECK(out.ops[0].pass.name == std::string{kTrainingRcasAdjointState});
+	}
 }
 
 }  // namespace Knodax

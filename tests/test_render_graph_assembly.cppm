@@ -18,6 +18,7 @@ import kdxvk;  // vk::DeviceSize（灯 buffer 字节数注册）
 import render_graph;
 import render_graph_features;
 import render_graph_assembly;
+import lua_plan_provider;  // base plan 来源（LuaBasePlanProvider）
 import render_graph_feature_compiler;  // RgPlanProvider / planWater（水面 plan 的 C++ oracle）
 import runtime_config;
 import shadow_config;
@@ -66,11 +67,33 @@ RuntimeConfig baseRuntime() {
 RgGraphAssemblyContext makeContext(const RuntimeConfig& runtime, const ShadowConfig& shadow,
 	bool diagnosticsPicking = false,
 	std::shared_ptr<const RgPlanProvider> planProvider = {}) {
-	return RgGraphAssemblyContext{.baseDesc = deferredRenderGraphDesc(),
+	return RgGraphAssemblyContext{.basePlanProvider = std::make_shared<LuaBasePlanProvider>(),
 		.catalog = builtinFeatureCatalog(), .capability = allCapabilities(),
 		.runtime = runtime, .shadow = shadow, .diagnosticsPicking = diagnosticsPicking,
 		.planProvider = std::move(planProvider)};
 }
+
+/** 测试用 base provider 包装：在真实 base plan ops 之后追加一枚附件（模拟坏基图声明）。 */
+class ExtraAttachmentBaseProvider final : public RgBasePlanProvider {
+  public:
+	ExtraAttachmentBaseProvider(std::shared_ptr<const RgBasePlanProvider> inner,
+		RgAttachmentDesc extra)
+		: innerProvider(std::move(inner)), extraAttachment(std::move(extra)) {}
+	RgFeaturePlanFn resolve(std::string_view selection) const override {
+		auto fn = innerProvider->resolve(selection);
+		return [fn, extra = extraAttachment](const RgGraphDesc& desc, const RgPlanInput& input) {
+			RgFeaturePlan plan = fn ? fn(desc, input) : RgFeaturePlan{};
+			if (!plan.refusal.refused())
+				plan.ops.push_back(RgEditOp{
+					.kind = RgEditOpKind::appendAttachment, .attachment = extra});
+			return plan;
+		};
+	}
+
+  private:
+	std::shared_ptr<const RgBasePlanProvider> innerProvider;
+	RgAttachmentDesc extraAttachment;
+};
 
 RgGraphState makeState(const RgGraphAssemblyContext& context) {
 	return builtinIntent(context.runtime, context.shadow, context.diagnosticsPicking);
@@ -681,9 +704,10 @@ TEST_CASE("P3a2b assembly：AS 有读者而 dynamic_tlas 不生效 = 静态 resi
 TEST_CASE("P3a2b assembly：AS 附件零读者 → 拒绝（悬空声明，不静默）") {
 	registerAccelerationStructure(kSceneTlasResourceName);
 	auto context = makeContext(baseRuntime(), ShadowConfig{});  // RTGI 关：没人读 AS
-	context.baseDesc.attachments.push_back(RgAttachmentDesc{
-		.name = std::string{kSceneTlasResourceName},
-		.kind = RgAttachmentKind::accelerationStructure});
+	context.basePlanProvider = std::make_shared<ExtraAttachmentBaseProvider>(
+		std::move(context.basePlanProvider),
+		RgAttachmentDesc{.name = std::string{kSceneTlasResourceName},
+			.kind = RgAttachmentKind::accelerationStructure});
 	auto assembled = assembleGraph(context, makeState(context), false, {});
 	REQUIRE_FALSE(assembled.has_value());
 	CHECK(assembled.error().code == RgRefusalCode::missingRole);

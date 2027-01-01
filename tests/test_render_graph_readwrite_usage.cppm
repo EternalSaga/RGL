@@ -69,9 +69,6 @@ std::string errOfBuild(const RgGraphDesc& d) {
 	return g.has_value() ? std::string{} : g.error().message;
 }
 
-std::string errOfConfig(const std::expected<RgGraphDesc, Error>& c) {
-	return c.has_value() ? std::string{"<配置竟然加载通过了>"} : c.error().message;
-}
 
 const RgPassPlan* passNamed(const CompiledRenderGraph& g, std::string_view name) {
 	for (const auto& p : g.passes)
@@ -430,40 +427,18 @@ TEST_CASE("readwrite 放 inputs 被拒：compute / graphics / drawMesh 三档输
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// 组 5：Lua 词表 + rgUsageName
+// 组 5：配置选路拒绝面 + rgUsageName
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("Lua 词表：storageImageReadWrite 可解析；未知 usage 提示列表含它；rgUsageName 同拼写") {
+TEST_CASE("render_graph.lua：旧 attachments/passes 数据表形态被拒；rgUsageName 与枚举名同拼写") {
 	TempLua cfg("readwrite",
-		"return {\n"
-		"  attachments = {\n"
-		"    { name = \"swapchain\", kind = \"swapchain\" },\n"
-		"    { name = \"rt\", kind = \"offscreen\", format = \"rgba16_sfloat\" },\n"
-		"  },\n"
-		"  passes = {\n"
-		"    { name = \"present\", kind = \"drawLight\", state = \"tonemap\",\n"
-		"      outputs = { { attachment = \"swapchain\", usage = \"colorWrite\" } } },\n"
-		"    { name = \"rw\", kind = \"compute\", state = \"rtgi_trace\",\n"
-		"      workgroup = { 8, 8, 1 }, size_from = \"rt\",\n"
-		"      outputs = { { attachment = \"rt\", usage = \"storageImageReadWrite\" } } },\n"
-		"  },\n"
-		"}\n");
-	const auto loaded = loadRenderGraphConfig(cfg.pathStr());
-	const std::string loadErr = errOfConfig(loaded);
-	if (!loaded.has_value())
-		FAIL("loadRenderGraphConfig 失败：" << loadErr);
-	REQUIRE(loaded->passes.size() == 2);
-	CHECK(loaded->passes[1].outputs[0].usage == RgUsage::storageImageReadWrite);
-
-	// 反向：未知串仍被拒，且合法清单里已含新档（词表不是来者不拒）。
-	TempLua bad("readwrite_bad",
 		"return { attachments = { { name = \"swapchain\", kind = \"swapchain\" } },\n"
-		"  passes = { { name = \"p\", kind = \"compute\", state = \"rtgi_trace\",\n"
-		"    outputs = { { attachment = \"swapchain\", usage = \"storageImage\" } } } } }\n");
-	const auto r = loadRenderGraphConfig(bad.pathStr());
-	REQUIRE_FALSE(r.has_value());
-	CHECK(r.error().message.find("storageImage") != std::string::npos);
-	CHECK(r.error().message.find("storageImageReadWrite") != std::string::npos);
+		"  passes = { { name = \"rw\", kind = \"compute\", state = \"rtgi_trace\" } } }\n");
+	const auto loaded = loadRenderGraphConfig(cfg.pathStr());
+	REQUIRE_FALSE(loaded.has_value());
+	const std::string msg = loaded.error().message;
+	CHECK(msg.find("attachments") != std::string::npos);
+	CHECK(msg.find("Lua plan") != std::string::npos);
 
 	// rgUsageName 的拼写 = 枚举名（摘要 / 报错归因共用这一份）。
 	CHECK(rgUsageName(RgUsage::storageImageReadWrite) == "storageImageReadWrite");

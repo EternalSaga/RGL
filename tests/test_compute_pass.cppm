@@ -126,9 +126,6 @@ std::string errOfBuild(const RgGraphDesc& d) {
 	return g.has_value() ? std::string{} : g.error().message;
 }
 
-std::string errOfConfig(const std::expected<RgGraphDesc, Error>& c) {
-	return c.has_value() ? std::string{"<配置竟然加载通过了>"} : c.error().message;
-}
 
 /**
  * 最小 compute 图：geometry（drawMesh 写 depth）→ rtgi（compute 写半分辨率 rt、采 depth）
@@ -876,78 +873,19 @@ TEST_CASE("kComputePassStates 独立于 kAllPassStates：compute 档的 state �
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// 组 6：Lua 词表（债-122 的原始形态 = 枚举有值、配置词表没挂号）
+// 组 6：配置只做显式选路（旧 attachments/passes 数据表已移除）
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("Lua：kind=compute + workgroup/size_from + storageImage 两档解析；未知 kind/usage 仍拒且消息带合法清单") {
-	// 正向：compute pass 全字段写进配置，必须解析成功且逐字段落位。
+TEST_CASE("render_graph.lua：旧 attachments/passes 数据表形态被拒，消息点名改用 Lua plan 选路") {
 	TempLua cfg("compute_pass",
-		"return {\n"
-		"  attachments = {\n"
-		"    { name = \"swapchain\", kind = \"swapchain\" },\n"
-		"    { name = \"rt\", kind = \"offscreen\", format = \"rgba16_sfloat\" },\n"
-		"  },\n"
-		"  passes = {\n"
-		"    { name = \"present\", kind = \"drawLight\", state = \"tonemap\",\n"
-		"      outputs = { { attachment = \"swapchain\", usage = \"colorWrite\" } } },\n"
-		"    { name = \"trace\", kind = \"compute\", state = \"rtgi_trace\",\n"
-		"      workgroup = { 16, 16, 1 }, size_from = \"rt\",\n"
-		"      outputs = { { attachment = \"rt\", usage = \"storageImageWrite\" } },\n"
-		"      inputs = { { attachment = \"swapchain\", usage = \"storageImageRead\" } } },\n"
-		"  },\n"
-		"}\n");
+		"return { attachments = { { name = \"swapchain\", kind = \"swapchain\" } },\n"
+		"  passes = { { name = \"trace\", kind = \"compute\", state = \"rtgi_trace\" } } }\n");
 	const auto loaded = loadRenderGraphConfig(cfg.pathStr());
-	const std::string loadErr = errOfConfig(loaded);
-	if (!loaded.has_value())
-		FAIL("loadRenderGraphConfig 失败：" << loadErr);
-	REQUIRE(loaded->passes.size() == 2);
-	const auto kind = loaded->passes[1].kind;
-	CHECK(kind == RgPassKind::compute);
-	CHECK(loaded->passes[1].compute.sizeFrom == "rt");
-	CHECK(loaded->passes[1].compute.workgroup
-		== (std::array<uint32_t, 3>{16u, 16u, 1u}));
-	const auto writeUsage = loaded->passes[1].outputs[0].usage;
-	const auto readUsage = loaded->passes[1].inputs[0].usage;
-	CHECK(writeUsage == RgUsage::storageImageWrite);
-	CHECK(readUsage == RgUsage::storageImageRead);
-
-	// workgroup 缺省 = 8,8,1（可选字段的默认档；漏写 ≠ 0 —— 0 会被预检响亮拒）。
-	TempLua defaults("compute_defaults",
-		"return { attachments = { { name = \"swapchain\", kind = \"swapchain\" } },\n"
-		"  passes = { { name = \"t\", kind = \"compute\", state = \"rtgi_trace\",\n"
-		"    size_from = \"x\", outputs = {}, inputs = {} } } }\n");
-	const auto dd = loadRenderGraphConfig(defaults.pathStr());
-	REQUIRE_MESSAGE(dd.has_value(), errOfConfig(dd).c_str());
-	CHECK(dd->passes[0].compute.workgroup == (std::array<uint32_t, 3>{8u, 8u, 1u}));
-
-	// workgroup 负数 = 配置期拒（uint32 回绕成 42 亿 ⟹ dispatch 组数算成 1，输出图大半 texel
-	// 从未被写 = 「看起来跑了、其实只写了角上一块」；precheck 只拒 0，拦不住回绕后的巨大值）。
-	TempLua badWg("compute_badworkgroup",
-		"return { attachments = { { name = \"swapchain\", kind = \"swapchain\" } },\n"
-		"  passes = { { name = \"t\", kind = \"compute\", state = \"rtgi_trace\",\n"
-		"    workgroup = { -8, 8, 1 }, size_from = \"x\", outputs = {}, inputs = {} } } }\n");
-	const auto rw = loadRenderGraphConfig(badWg.pathStr());
-	REQUIRE_FALSE(rw.has_value());
-	CHECK(rw.error().message.find("workgroup axis 0") != std::string::npos);
-	CHECK(rw.error().message.find("-8") != std::string::npos);
-
-	// 反向（变异 M12 的对偶）：词表**不许**变成来者不拒；未知串被拒且消息带合法清单。
-	TempLua badKind("compute_badkind",
-		"return { attachments = { { name = \"swapchain\", kind = \"swapchain\" } },\n"
-		"  passes = { { name = \"p\", kind = \"comput\" } } }\n");
-	const auto rk = loadRenderGraphConfig(badKind.pathStr());
-	REQUIRE_FALSE(rk.has_value());
-	CHECK(rk.error().message.find("comput") != std::string::npos);      // 非法串在场
-	CHECK(rk.error().message.find("drawLight / compute") != std::string::npos);  // 合法清单在场
-
-	TempLua badUsage("compute_badusage",
-		"return { attachments = { { name = \"swapchain\", kind = \"swapchain\" } },\n"
-		"  passes = { { name = \"p\", kind = \"compute\", state = \"rtgi_trace\",\n"
-		"    outputs = { { attachment = \"swapchain\", usage = \"storageImage\" } } } } }\n");
-	const auto ru = loadRenderGraphConfig(badUsage.pathStr());
-	REQUIRE_FALSE(ru.has_value());
-	CHECK(ru.error().message.find("storageImage") != std::string::npos);
-	CHECK(ru.error().message.find("storageImageRead") != std::string::npos);  // 清单指路
+	REQUIRE_FALSE(loaded.has_value());
+	const std::string msg = loaded.error().message;
+	CHECK(msg.find("attachments") != std::string::npos);
+	CHECK(msg.find("Lua plan") != std::string::npos);
+	CHECK(msg.find("preset") != std::string::npos);
 }
 
 }  // namespace Knodax

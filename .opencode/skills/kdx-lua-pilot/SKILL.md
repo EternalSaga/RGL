@@ -19,7 +19,7 @@ description: Knodax 的 Lua 用法手册——判断一份数据/逻辑该不该
    名单从 VM 推导）与宿主注册的 extern。`_G.x = 1` 这类表索引写不受影响。
    辅助函数一律 `local function`，脚本顶层只写 `local` + `return { ... }`。
 
-## 0. 现状（2026-12-22）
+## 0. 现状（2027-01-01）
 
 - 配置层：`lua_config`（`kdx/base/lua_config.cppm`）已全量跑 lua_cpp；VM 求值后经
   `lua.data_embed::from_embed` 深拷贝到 `lua.data` 纯数据值树，配置句柄不再自造一份值树拷贝。
@@ -27,14 +27,38 @@ description: Knodax 的 Lua 用法手册——判断一份数据/逻辑该不该
   （VM 值 ↔ 数据值树的显式深拷贝桥）。已接消费方：`project_create`（新项目骨架全部由值树
   `emit_data_source` 写出）、`mesh_cell_map_io::toLuaSource`（CellMap doc 由值树规范化写出）。
   手写 Lua 表字符串/转义/浮点格式化一律不再新长。
-- typed FFI 两个真实消费者：
+- 渲染图 / 可微训练图（**另一条轨**，不走 typed FFI 脚本 system）：图源统一 Lua plan
+  （债-240 已拍板），三类角色（`kdx/lua_roles.lua` 单源 + `just lua-roles`）：
+  - `plan base`：`kdx/data/plans/base/*.lua`（如 `builtin_deferred.lua`，内置基础图含无条件 shadow）；
+  - `plan stylized`：`kdx/data/plans/stylized/*.lua`（游戏专属风格化图）；
+  - `plan render`：`kdx/data/plans/*.lua` 特性/前向/训练 plan（`upscale_own_plan.lua`、
+    `upscale_train_plan.lua`、`water_plan.lua`、`vfx_plan.lua`）。
+  `LuaGraphPlanHost::load(path, expectedRole, error)` 按用途传期望角色；`LuaBasePlanProvider`
+  按 `RgGraphState::preset` 供 base/stylized 源，每次 `assembleGraph` 重新求值（不缓存启动图）；
+  `LuaPlanProvider` 按 feature id 持多台 host（`plan render`），门开装载、失败不回落 C++。
+  `configs/render_graph.lua` 只显式选路：`return { preset = "builtin_deferred" }` 或
+  `return { graph = "stylized/<name>" }`；空表/缺文件/旧 `attachments`/`passes` 数据表 = 结构化拒绝。
+  图 plan 只产 `RgEditOp`，**装配/图编辑安全点求值、不逐帧**；有 2M 指令预算
+  （`lua_graph_plan_impl.cppm`）、结构化 `RgRefusal` 拒绝、生成词表/绑定 + stub 逐字节对账。
+  运行期“热更新”口径 = 特效语义层级的图组合/排布重编译（`RgGraphEditorService` trial/commit →
+  `DynamicRenderGraph::recompile`），不监视/热替换脚本源（属另一通道，债-241）。
+  图级 `backprop` 单开关（由 `trainingActive` 唯一种入，Lua 用 `g:backprop()` 读）控制训练
+  反向子图是否生成；默认推断剪掉训练节点/附件，运行期切换明确 `notRuntimeEditable` 拒绝。
+  长期方向（2027-01-01 确认）：剩余 26 个仍由 C++ plan 装配的内置特性（RTGI/DI/SSR/TAA/阴影/
+  材质/debug 等，清单 → `docs/数学视图_plan.md` §3.5）也逐步迁 Lua owner，不急、按改动热点
+  逐个迁，不 big-bang。
+  训练图另有 `tests/test_training_graph.cppm`、base/选路/重编译有
+  `tests/test_render_graph_base_plan.cppm` 等判据。设计边界（Lua 只管图拓扑；GT 上传/逐帧
+  dispatch/host 优化器仍在 C++） → `docs/上采样可微训练_plan.md` §3.10。
+- typed FFI 两个真实消费者（**脚本 system 入口**轨）：
   - `physics_script`（kdxscene）：物理演示，`on_start` 建世界、`on_frame` 编排投/推/重置。
   - `play_script`（kdxgame）：村庄试玩控制器，每帧读输入/格子、写 `Transform`/`AnimationState`；
     走格、朝向、E 开箱的决策全在 `kdx/data/scripts/play_demo.lua`。
 - 契约：`just lua-stub` / `just lua-stub-check` 同时校验 physics/play 两份 FFI
-  （各自 `tools/*_api.hpp` + producer + `tools/lua/*_api.lua`）。
-- 还没做：play 热重载（跨帧状态归属未定）、三个脚本 system 的每帧指令预算、C++ so 的 unload/reload；
-  physics 热重载只覆盖解析期（`on_start` 失败是单向门）。全部 → 债-237。
+  （各自 `tools/*_api.hpp` + producer + `tools/lua/*_api.lua`）；
+  图 plan 走 `just lua-graph-api` / `just lua-graph-api-check`（进 gates）。
+- 还没做（仅脚本 system 轨）：play 热重载（跨帧状态归属未定）、三个脚本 system 的每帧指令预算、
+  C++ so 的 unload/reload；physics 热重载只覆盖解析期（`on_start` 失败是单向门）。全部 → 债-237。
 - 完整读数 → `git:docs/lua_cpp_试点报告.md`；玩法落地面 → `docs/编辑器通用设计.md` §3.4；
   长期分层 → `docs/脚本长期规划.md`。
 
@@ -115,9 +139,12 @@ description: Knodax 的 Lua 用法手册——判断一份数据/逻辑该不该
 | 4 | typed FFI 消费者（脚本 system 入口） | 打开用户层 Lua | 中高：生命周期、错误通道、沙箱、预算 |
 | 5 | 脚本 system / 热重载 | 真动态引擎 | 最高：缺帧边界换入 + 旧句柄作废 + 每帧预算 |
 
-**2026-12-31 状态**：阶梯 4 已落地两个真实消费者（physics + play）；physics 的热重载只覆盖到解析期
-（`on_start` 失败 = 单向门，旧 State / 旧实体不可回）；play 的热重载和三个 system 的每帧指令预算仍未做；
-C++ so 的 unload/reload 也未做。全部 → 债-237。
+**2027-01-01 状态**：本阶梯只量「脚本 system 入口」轨——阶梯 4 已落地两个真实消费者
+（physics + play）；physics 的热重载只覆盖到解析期（`on_start` 失败 = 单向门，旧 State / 旧实体不可回）；
+play 的热重载和三个 system 的每帧指令预算仍未做；C++ so 的 unload/reload 也未做。全部 → 债-237。
+**图 plan 轨不在这张阶梯里**：三类图 plan 角色（`plan base` / `plan stylized` / `plan render`）
+已落地，base 图源（`builtin_deferred.lua`）与特性/训练图均走同一 builder + `applyFeaturePlan`；
+每次图装配/编辑安全点重新求值（不缓存启动图），带指令预算与结构化拒绝，成熟度不能拿本阶梯衡量。
 没有真实消费者时不要做 4/5；不要为「测 FFI」写没有产品的合同测试。
 
 ## 4. 怎么加一个 Lua 脚本宿主（play_script 模板）
@@ -233,6 +260,12 @@ return { on_start = on_start, on_frame = on_frame }
 - 无头探针输入与真实输入是**或**；只读探针会让键盘路径静默失效。
 - 宿主测试若只读 clip 名/loop 字段，**抓不到**末帧夹取/采样错误；时间数学要单独测。
 - 热重载前先定跨帧状态归谁管：play 的当前格/progress 不能照抄 physics 的「换 State 重跑 on_start」。
+- 图 plan 的“热更新”不是脚本源热重载：走 `RgGraphState` 语义编辑 + `assembleGraph` 重求值 +
+  trial/commit → 安全点 recompile；失败保留旧 committed 图。别给图 plan 加脚本 watcher。
+- 图 plan 角色别混：base/stylized/feature 分别 `plan base` / `plan stylized` / `plan render`；
+  `LuaGraphPlanHost::load(path, expectedRole, error)` 错角色拒绝（在解析前，候选 State 上裁决）。
+- 图/附件表摘要当前不含 `clear.*`：Lua base plan 的 clear 必须显式写并在测试里逐字段比对，
+  不能只靠 hash 等价。
 - 「每脚本独占 State」是**形态隔离**不是**故障隔离**：三个 system 在同一主机线程顺序调用，且引擎档没发
   指令预算 ⟹ 一句 `while true do end` 挂住整个帧循环。别把它当沙箱（债-237）。
 - 不要在 C++ 里先写一个「临时状态机」，再打算以后搬 Lua——用户已经明确拒绝过这个形态。

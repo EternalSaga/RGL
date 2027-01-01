@@ -428,7 +428,9 @@ RgRefusal adoptFeatureInternal(RgGraphDesc& desc, const RgFeatureCatalog& catalo
 	const auto beforeAttachments = attachmentNames(desc);
 	const auto activeFeatures = activeFeatureIds(state, report);
 	const RgPlanInput input{.params = params, .activeFeatures = activeFeatures,
-		.pointEvssmMaxLights = pointEvssm.maxLights, .pointEvssmFaceResolution = pointEvssm.faceResolution};
+		.pointEvssmMaxLights = pointEvssm.maxLights,
+		.pointEvssmFaceResolution = pointEvssm.faceResolution,
+		.backprop = state.backprop};
 	RgFeaturePlan plan = planFn(desc, input);
 	if (plan.refusal.refused())
 		return plan.refusal;

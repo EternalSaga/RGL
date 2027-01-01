@@ -63,8 +63,71 @@ export import :model;
 namespace Knodax {
 
 /**
+ * 颜色附件格式强类型枚举（阶段 3 P2，docs/数学视图_plan.md）：与 `DepthFormat` **分立**
+ * 两表，单源 = `render_graph_formats.cppm` 的 `kImageFormatTable`（名字/vk::Format 都只
+ * 在那里写一次；`rgImageFormatName` / `resolveRgImageFormat` / `parseRgImageFormat` 从表派生）。
+ * Lua / FFI 侧注册为 `Scalar<ImageFormat>`（传错类型 = FFI 当场拒），消灭 `"inherit"` 字符串。
+ */
+export enum class ImageFormat : uint16_t {
+	rgba8Srgb = 0,
+	rgba8Unorm,
+	b8g8r8a8Srgb,
+	rgb8Srgb,
+	rg16Snorm,
+	rg16Unorm,
+	rg16Sfloat,
+	r16Snorm,
+	r16Sfloat,
+	rgba16Sfloat,
+	rgb16Sfloat,
+	r32g32b32Sfloat,
+	rgba32Sfloat,
+	rgba32Uint,
+	r32Sfloat,
+	rg32Sfloat,
+	r32Uint,
+	r8Unorm,
+};
+
+/** 深度附件格式强类型枚举（kind=depthOffscreen 专用；与 `ImageFormat` 分立见下）。 */
+export enum class DepthFormat : uint16_t {
+	d32Sfloat = 0,
+	d16Unorm,
+};
+
+/**
+ * 强类型格式 → 小写下划线格式名（表派生，唯一真相源 = `render_graph_formats.cppm`）。
+ * @param format 颜色格式枚举
+ * @return 词表名（非法枚举值返回空串）
+ */
+export std::string_view rgImageFormatName(ImageFormat format);
+/** 强类型深度格式 → 小写下划线格式名（非法枚举值返回空串）。 */
+export std::string_view rgDepthFormatName(DepthFormat format);
+/**
+ * 小写下划线格式名 → 强类型枚举（字符串入口的解析点，与名字表同源）。
+ * @param name 格式名（小写下划线，不含 "inherit"）
+ * @param out 命中时写回强类型枚举
+ * @return true = 命中
+ */
+export bool parseRgImageFormat(std::string_view name, ImageFormat& out);
+/** 深度格式名 → 强类型枚举（同上；不含 "inherit"）。 */
+export bool parseRgDepthFormat(std::string_view name, DepthFormat& out);
+/**
+ * 强类型颜色格式 → vk::Format（`vk::Format::eXxx` 常量不在模块接口可见 ⟹ 物化留 impl）。
+ * @param format 颜色格式枚举
+ * @return 物化格式；非法枚举值返回 eUndefined
+ */
+export vk::Format resolveRgImageFormat(ImageFormat format);
+/** 强类型深度格式 → vk::Format（同上）。 */
+export vk::Format resolveRgDepthFormat(DepthFormat format);
+/** 全部颜色格式枚举值（按格式表顺序）。 */
+export std::span<const ImageFormat> rgImageFormatValues();
+/** 全部深度格式枚举值（按格式表顺序）。 */
+export std::span<const DepthFormat> rgDepthFormatValues();
+
+/**
  * offscreen attachment 格式词表成员判定 = compile 校验入口（"inherit" 与全部具名为 true）。
- * 词表（字符串 → vk::Format，小写下划线命名，表驱动、扩展 = impl 加一行）：
+ * 词表（字符串 → vk::Format，小写下划线命名，单源 = `kImageFormatTable`）：
  * "inherit" = 随 swapchain 格式（执行器解析 fallback）；具名覆盖 Phase 7 G-buffer 类
  * 显式 RT 需求（rgba8_srgb/rgba8_unorm/b8g8r8a8_srgb/rgb8_srgb/rg16_snorm/rg16_unorm/
  * rg16_sfloat/r16_snorm/r16_sfloat/rgba16_sfloat/rgb16_sfloat/r32g32b32_sfloat/
@@ -74,8 +137,8 @@ namespace Knodax {
  */
 export bool isKnownRgFormat(const std::string& name);
 /**
- * 执行器物化 vk::Format："inherit"→inheritFallback，具名→词表映射值（颜色词表
- * `rgFormatTable` 未命中再查深度词表 `kDepthRgFormats`，两表分立见其注释）。
+ * 执行器物化 vk::Format："inherit"→inheritFallback，具名→格式表单源映射
+ *（颜色表未命中再查深度表，两表分立见其注释）。
  * @param name 格式名（调用方保证已 isKnownRgFormat / isKnownDepthRgFormat）
  * @param inheritFallback "inherit" 的替代格式（通常 = swapchain 格式）
  * @return 物化格式；漏网（未校验）返回 eUndefined
@@ -89,7 +152,7 @@ export vk::Format resolveRgFormat(const std::string& name, vk::Format inheritFal
  * usage，而且只有 VVL 抓得到。两表分立让"offscreen 恒颜色 / depthOffscreen 恒深度"
  * 成为编译期可校验的不变式。
  *
- * 词表（实现侧 rgDepthFormatTable，与颜色词表同样住在 impl——`vk::Format::eXxx` 枚举常量
+ * 词表（单源 = 实现侧 `kDepthFormatTable`，与颜色表同形——`vk::Format::eXxx` 枚举常量
  * 在模块接口分区里**不可见**：kdxvk 的 GMF 头是"可达但名字不可见"，写出来直接编译报错）：
  *   "d32_sfloat"（主用档，与主深度图同格式；Vulkan **没有** D32_UNORM 这个格式）/
  *   "d16_unorm"（省带宽档，多级 cascade 用）。

@@ -17,6 +17,7 @@ import kdxstd;
 import render_graph;
 import render_graph_features;
 import render_graph_assembly;
+import lua_plan_provider;  // base plan 来源（LuaBasePlanProvider）
 import render_graph_config;  // loadRenderGraphConfig（出厂图 = 33 pass 的 T1 夹具）
 import runtime_config;
 import shadow_config;
@@ -60,11 +61,12 @@ RgGraphAssemblyContext makeContext() {
 #ifdef KDX_TEST_CONFIG_DIR
 	auto loaded = loadRenderGraphConfig(KDX_TEST_CONFIG_DIR "/render_graph.lua");
 	REQUIRE(loaded.has_value());
-	return RgGraphAssemblyContext{.baseDesc = std::move(*loaded),
+	REQUIRE(loaded->key() == "builtin_deferred");
+	return RgGraphAssemblyContext{.basePlanProvider = std::make_shared<LuaBasePlanProvider>(),
 		.catalog = builtinFeatureCatalog(), .capability = allCapabilities(),
 		.runtime = baseRuntime(), .shadow = baseShadow(), .diagnosticsPicking = false};
 #else
-	return RgGraphAssemblyContext{.baseDesc = deferredRenderGraphDesc(),
+	return RgGraphAssemblyContext{.basePlanProvider = std::make_shared<LuaBasePlanProvider>(),
 		.catalog = builtinFeatureCatalog(), .capability = allCapabilities(),
 		.runtime = baseRuntime(), .shadow = baseShadow(), .diagnosticsPicking = false};
 #endif

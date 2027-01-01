@@ -19,7 +19,8 @@ import render_graph_features;
 import render_graph_runtime_plan;
 import shadow_config;  // ContactShadowMode（contact ss/rt 变体键）
 import render_graph_feature_compiler;  // applyFeaturePlan（reserved 附件幂等）
-import render_graph_assembly;  // assembleGraph（常驻快照是装配产物，不是现算的）
+import render_graph_assembly;
+import lua_plan_provider;  // base plan 来源（LuaBasePlanProvider）  // assembleGraph（常驻快照是装配产物，不是现算的）
 import runtime_config;         // RuntimeConfig / AaMode
 
 namespace Knodax {
@@ -88,7 +89,7 @@ RuntimeConfig baseRuntime() {
 
 /** 默认装配输入（deferred 图 + 全能力 + 出厂 shadow 档）。 */
 RgGraphAssemblyContext defaultAssemblyContext() {
-	return RgGraphAssemblyContext{.baseDesc = deferredRenderGraphDesc(),
+	return RgGraphAssemblyContext{.basePlanProvider = std::make_shared<LuaBasePlanProvider>(),
 		.catalog = builtinFeatureCatalog(), .capability = allCapabilities(),
 		.runtime = baseRuntime(), .shadow = ShadowConfig{}, .diagnosticsPicking = false};
 }

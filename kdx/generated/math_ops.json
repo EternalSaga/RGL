@@ -69,6 +69,141 @@
         {"name": "linearRgb", "type": "glm::vec3", "out": false, "inOut": false}
       ],
       "boundaryOpIds": []
+    },
+    {
+      "name": "upscaleApproxReciprocalDeriv",
+      "passState": "upscale_rcas",
+      "sourceModule": "kdx/shaders/upscale_math_rcas.slang",
+      "entry": "upscaleApproxReciprocalDeriv",
+      "diff": "autoBwd",
+      "adjointEntry": "",
+      "sourceAnchor": "float upscaleApproxReciprocalDeriv(float value)",
+      "returnType": "float",
+      "differentiable": true,
+      "noDiff": false,
+      "params": [
+        {"name": "value", "type": "float", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
+    },
+    {
+      "name": "upscaleRcasLuma2",
+      "passState": "upscale_rcas",
+      "sourceModule": "kdx/shaders/upscale_math_rcas.slang",
+      "entry": "upscaleRcasLuma2",
+      "diff": "autoBwd",
+      "adjointEntry": "",
+      "sourceAnchor": "float upscaleRcasLuma2(float3 color)",
+      "returnType": "float",
+      "differentiable": true,
+      "noDiff": false,
+      "params": [
+        {"name": "color", "type": "glm::vec3", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
+    },
+    {
+      "name": "upscaleRcasNoiseResidual",
+      "passState": "upscale_rcas",
+      "sourceModule": "kdx/shaders/upscale_math_rcas.slang",
+      "entry": "upscaleRcasNoiseResidual",
+      "diff": "autoBwd",
+      "adjointEntry": "",
+      "sourceAnchor": "float upscaleRcasNoiseResidual(float bL, float dL, float eL, float fL, float hL)",
+      "returnType": "float",
+      "differentiable": true,
+      "noDiff": false,
+      "params": [
+        {"name": "bL", "type": "float", "out": false, "inOut": false},
+        {"name": "dL", "type": "float", "out": false, "inOut": false},
+        {"name": "eL", "type": "float", "out": false, "inOut": false},
+        {"name": "fL", "type": "float", "out": false, "inOut": false},
+        {"name": "hL", "type": "float", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
+    },
+    {
+      "name": "upscaleRcasNoiseFactor",
+      "passState": "upscale_rcas",
+      "sourceModule": "kdx/shaders/upscale_math_rcas.slang",
+      "entry": "upscaleRcasNoiseFactor",
+      "diff": "autoBwd",
+      "adjointEntry": "",
+      "sourceAnchor": "float upscaleRcasNoiseFactor(float bL, float dL, float eL, float fL, float hL)",
+      "returnType": "float",
+      "differentiable": true,
+      "noDiff": false,
+      "params": [
+        {"name": "bL", "type": "float", "out": false, "inOut": false},
+        {"name": "dL", "type": "float", "out": false, "inOut": false},
+        {"name": "eL", "type": "float", "out": false, "inOut": false},
+        {"name": "fL", "type": "float", "out": false, "inOut": false},
+        {"name": "hL", "type": "float", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
+    },
+    {
+      "name": "upscaleRcasRingLobe",
+      "passState": "upscale_rcas",
+      "sourceModule": "kdx/shaders/upscale_math_rcas.slang",
+      "entry": "upscaleRcasRingLobe",
+      "diff": "autoBwd",
+      "adjointEntry": "",
+      "sourceAnchor": "float upscaleRcasRingLobe(float3 b, float3 d, float3 f, float3 h, float rcasConfig,",
+      "returnType": "float",
+      "differentiable": true,
+      "noDiff": false,
+      "params": [
+        {"name": "b", "type": "glm::vec3", "out": false, "inOut": false},
+        {"name": "d", "type": "glm::vec3", "out": false, "inOut": false},
+        {"name": "f", "type": "glm::vec3", "out": false, "inOut": false},
+        {"name": "h", "type": "glm::vec3", "out": false, "inOut": false},
+        {"name": "rcasConfig", "type": "float", "out": false, "inOut": false},
+        {"name": "nz", "type": "float", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": ["rcas.finite_or_zero"]
+    },
+    {
+      "name": "upscaleRcasResolve",
+      "passState": "upscale_rcas",
+      "sourceModule": "kdx/shaders/upscale_math_rcas.slang",
+      "entry": "upscaleRcasResolve",
+      "diff": "autoBwd",
+      "adjointEntry": "",
+      "sourceAnchor": "float3 upscaleRcasResolve(float3 b, float3 d, float3 e, float3 f, float3 h, float lobe)",
+      "returnType": "glm::vec3",
+      "differentiable": true,
+      "noDiff": false,
+      "params": [
+        {"name": "b", "type": "glm::vec3", "out": false, "inOut": false},
+        {"name": "d", "type": "glm::vec3", "out": false, "inOut": false},
+        {"name": "e", "type": "glm::vec3", "out": false, "inOut": false},
+        {"name": "f", "type": "glm::vec3", "out": false, "inOut": false},
+        {"name": "h", "type": "glm::vec3", "out": false, "inOut": false},
+        {"name": "lobe", "type": "float", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
+    },
+    {
+      "name": "upscaleRcasFilterColors",
+      "passState": "upscale_rcas",
+      "sourceModule": "kdx/shaders/upscale_math_rcas.slang",
+      "entry": "upscaleRcasFilterColors",
+      "diff": "autoBwd",
+      "adjointEntry": "",
+      "sourceAnchor": "float3 upscaleRcasFilterColors(float3 b, float3 d, float3 e, float3 f, float3 h,",
+      "returnType": "glm::vec3",
+      "differentiable": true,
+      "noDiff": false,
+      "params": [
+        {"name": "b", "type": "glm::vec3", "out": false, "inOut": false},
+        {"name": "d", "type": "glm::vec3", "out": false, "inOut": false},
+        {"name": "e", "type": "glm::vec3", "out": false, "inOut": false},
+        {"name": "f", "type": "glm::vec3", "out": false, "inOut": false},
+        {"name": "h", "type": "glm::vec3", "out": false, "inOut": false},
+        {"name": "rcasConfig", "type": "float", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": ["rcas.store_ste", "rcas.bitcast_config", "rcas.exposure_fallback"]
     }
   ]
 }

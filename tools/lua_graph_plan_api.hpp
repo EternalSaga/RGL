@@ -57,6 +57,22 @@ enum class RgRefusalCode : std::int32_t;
 enum class RgAttachmentExtentBase : std::int32_t;
 /// 强类型标量：`color_input` 的失败码（真实类型 `Knodax::PlanLookupError`）。
 enum class PlanLookupError : std::int32_t;
+/// 强类型标量：颜色附件格式（真实类型 `Knodax::ImageFormat`，本文件为 opaque enum）。
+enum class ImageFormat : std::uint16_t;
+/// 强类型标量：深度附件格式（真实类型 `Knodax::DepthFormat`）。
+enum class DepthFormat : std::uint16_t;
+/// 强类型标量：会话内图像附件句柄（真实类型 `Knodax::ImageId`）。
+enum class ImageId : std::uint32_t;
+/// 强类型标量：会话内 buffer 附件句柄（真实类型 `Knodax::BufferId`）。
+enum class BufferId : std::uint32_t;
+/// 强类型标量：会话内 pass 句柄（真实类型 `Knodax::PassId`）。
+enum class PassId : std::uint32_t;
+/// 强类型标量：数学视图逻辑视图门牌（真实类型 `Knodax::ViewSpecId`）。
+enum class ViewSpecId : std::uint32_t;
+/// 强类型标量：MathRecipe 目录门牌（真实类型 `Knodax::RecipeId`）。
+enum class RecipeId : std::uint32_t;
+/// 不透明 16B 聚合体（真实类型 `Knodax::ExtentSpec`，math_view 单源；Lua 侧无字段访问）。
+struct ExtentSpec {};
 
 // ─── GraphPlan：一次 plan 调用的入口 ─────────────────────────────────────────
 /// 一次 plan 调用的宿主侧累积器。方法返回的 builder 都是借用句柄，只活本次调用。
@@ -67,12 +83,47 @@ class GraphPlan {
 	/// @ffi string:name:identifier rg.name
 	/// @return PassBuilder
 	Borrowed<PassBuilder> new_pass(std::string_view name, RgPassKind kind);
-	/// 新建一条附件 builder（未落地；`append` 才落地）。
+	/// 新建一条附件 builder（未落地；`append` 才落地；format 由强类型枚举 setter 设）。
 	/// @ffi string:name:identifier rg.name
-	/// @ffi string:format:identifier rg.format
 	/// @return AttachmentBuilder
-	Borrowed<AttachmentBuilder> new_attachment(std::string_view name, RgAttachmentKind kind,
-		std::string_view format);
+	Borrowed<AttachmentBuilder> new_attachment(std::string_view name, RgAttachmentKind kind);
+	/// 追加一张颜色 offscreen 附件（立即落图）并返回会话句柄。
+	/// @ffi string:name:identifier rg.name
+	/// @return ImageId
+	ImageId add_image(std::string_view name, ImageFormat format, ExtentSpec extent, bool storage,
+		bool history);
+	/// 追加一张深度 offscreen 附件（extent 必须是 fixed 档）并返回会话句柄。
+	/// @ffi string:name:identifier rg.name
+	/// @return ImageId
+	ImageId add_depth(std::string_view name, DepthFormat format, ExtentSpec extent);
+	/// 追加一个 buffer 附件（立即落图）并返回会话句柄。
+	/// @ffi string:name:identifier rg.name
+	/// @return BufferId
+	BufferId add_buffer(std::string_view name, bool resident);
+	/// 从 math_view_catalog 单源材料化一张 Image 视图（幂等；失败 = 拒绝 + 返回 0）。
+	/// @return ImageId
+	ImageId materialize_image(ViewSpecId spec);
+	/// 从 primal Image 视图按 AdjointPolicy 材料化伴随 Image（nonDiff/不支持 = 拒绝 + 0）。
+	/// @return ImageId
+	ImageId materialize_adjoint_image(ViewSpecId primalSpec);
+	/// 从 math_view_catalog 单源材料化一个 Buffer 视图（幂等；失败 = 拒绝 + 返回 0）。
+	/// @return BufferId
+	BufferId materialize_buffer(ViewSpecId spec);
+	/// 从 MathRecipe 单源材料化伴随 pass（幂等；未知/缺前置/非 backprop = 结构化拒绝）。
+	/// @return void
+	void materialize_recipe_adjoint(RecipeId recipe);
+	/// 按名找图像附件句柄；不存在/不是图像 = `(nil, notFound)`。
+	/// @ffi string:name:identifier rg.name
+	/// @return ImageId
+	Result<ImageId, PlanLookupError> find_image(std::string_view name) const;
+	/// 按名找 buffer 附件句柄；不存在/不是 buffer = `(nil, notFound)`。
+	/// @ffi string:name:identifier rg.name
+	/// @return BufferId
+	Result<BufferId, PlanLookupError> find_buffer(std::string_view name) const;
+	/// 按名找 pass 句柄；不存在 = `(nil, notFound)`。
+	/// @ffi string:name:identifier rg.name
+	/// @return PassId
+	Result<PassId, PlanLookupError> find_pass(std::string_view name) const;
 	/// 把附件追加到图末（消费 builder）。
 	void append(Borrowed<AttachmentBuilder> attachment);
 	/// 在 anchor 前插入 pass（消费 builder）。
@@ -104,6 +155,8 @@ class GraphPlan {
 	/// activeFeatures 里有没有该 id（v0 互斥门在 Lua 侧判；id 词表 = 特性目录）。
 	/// @ffi string:identifier rg.feature
 	bool active_feature(std::string_view feature);
+	/// 图级反向单开关（`RgGraphState::backprop` / `RgPlanInput::backprop`）。
+	bool backprop() const;
 	/// 本实现的数值参数（`RgPlanInput::params` 按名字取）；没有 = `(nil, notFound)`。
 	/// 类型由调用方按参数 schema 决定（getter 不判类型）。
 	/// @ffi string:name:external-id RgParamValue::name
@@ -124,14 +177,20 @@ class GraphPlan {
 	/// 某 pass 的场景色输入（plan 视角）；找不到 = `(nil, notFound)`。
 	/// @ffi string:identifier rg.name
 	Result<std::string_view, PlanLookupError> color_input(std::string_view pass);
+	/// 句柄版场景色输入（返回 `ImageId`）。
+	Result<ImageId, PlanLookupError> color_input_id(PassId pass) const;
 	/// 写 swapchain 且读一张色附件的 pass 名（图尾消费点；plan 视角）。
 	/// 找不到 = `(nil, notFound)`。
 	/// @ffi string:identifier rg.name
 	Result<std::string_view, PlanLookupError> swapchain_color_consumer() const;
+	/// 句柄版 swapchain 色消费者。
+	Result<PassId, PlanLookupError> swapchain_color_consumer_id() const;
 	/// deferred light pass 的名字（kind=drawLight 且 state=kDeferredLightState）。
 	/// 找不到 = `(nil, notFound)`。
 	/// @ffi string:identifier rg.name
 	Result<std::string_view, PlanLookupError> deferred_light() const;
+	/// 句柄版 deferred light pass。
+	Result<PassId, PlanLookupError> deferred_light_id() const;
 	/// G-buffer 契约表（kGBufferAttachments）的每个通道是否都在附件表里。
 	bool has_gbuffer_contract() const;
 	/// anchor 之前最近一个 depthWrite 输出的附件名；没有 = 规范深度名（rg.name.depth）。
@@ -173,6 +232,9 @@ class PassBuilder {
 	/// @ffi string:identifier rg.name
 	/// @return PassBuilder
 	Borrowed<PassBuilder> size_from(std::string_view attachment);
+	/// 句柄版 dispatch 尺寸来源（吃 `ImageId`）。
+	/// @return PassBuilder
+	Borrowed<PassBuilder> size_from_image(ImageId image);
 	/// compute dispatch 交回节点体（bodyOwned 档：groups 全 0、size_from 必须为空）。
 	/// @return PassBuilder
 	Borrowed<PassBuilder> body_owned();
@@ -185,11 +247,46 @@ class PassBuilder {
 	/// @return PassBuilder
 	Borrowed<PassBuilder> input_ops(std::string_view attachment, RgUsage usage, RgLoadOp load,
 		RgStoreOp store);
+	/// 句柄版读边（`ImageId`）。
+	/// @return PassBuilder
+	Borrowed<PassBuilder> input_image(ImageId image, RgUsage usage);
+	/// 句柄版读边 + 显式 load/store。
+	/// @return PassBuilder
+	Borrowed<PassBuilder> input_image_ops(ImageId image, RgUsage usage, RgLoadOp load,
+		RgStoreOp store);
+	/// 句柄版 sampleRead 读边（load/store 固定 load/store）。
+	/// @return PassBuilder
+	Borrowed<PassBuilder> sample_read(ImageId image);
+	/// 句柄版写边（`ImageId`）。
+	/// @return PassBuilder
+	Borrowed<PassBuilder> output_image(ImageId image, RgUsage usage, RgLoadOp load,
+		RgStoreOp store);
+	/// 句柄版 storage image 写边（usage=storageImageWrite）。
+	/// @return PassBuilder
+	Borrowed<PassBuilder> storage_image_write(ImageId image, RgLoadOp load, RgStoreOp store);
+	/// 句柄版 storage image 读写边（usage=storageImageReadWrite）。
+	/// @return PassBuilder
+	Borrowed<PassBuilder> storage_image_rw(ImageId image, RgLoadOp load, RgStoreOp store);
+	/// 句柄版 buffer 读边（usage=storageRead）。
+	/// @return PassBuilder
+	Borrowed<PassBuilder> storage_read(BufferId buffer);
+	/// 句柄版 buffer 写边（usage=storageWrite）。
+	/// @return PassBuilder
+	Borrowed<PassBuilder> storage_write(BufferId buffer);
 	/// 追加一条写边（load/store 是类型化枚举）。
 	/// @ffi string:identifier rg.name
 	/// @return PassBuilder
 	Borrowed<PassBuilder> output(std::string_view attachment, RgUsage usage, RgLoadOp load,
 		RgStoreOp store);
+	/// 给本 pass 一条 output 边设清除色（需在 output 之后调用）。
+	/// @ffi string:attachment:identifier rg.name
+	/// @return PassBuilder
+	Borrowed<PassBuilder> clear_color(std::string_view attachment, double r, double g, double b,
+		double a);
+	/// 给本 pass 一条 output 边设清除深度（需在 output 之后调用）。
+	/// @ffi string:attachment:identifier rg.name
+	/// @return PassBuilder
+	Borrowed<PassBuilder> clear_depth(std::string_view attachment, double depth);
 	/// 设 pass 的 viewport/renderArea 子矩形（{0,0,0,0} = 跟随渲染区域）。
 	/// @return PassBuilder
 	Borrowed<PassBuilder> viewport(std::int64_t x, std::int64_t y, std::int64_t w, std::int64_t h);
@@ -200,6 +297,15 @@ class PassBuilder {
 /// @ffi ownership borrowed
 class AttachmentBuilder {
   public:
+	/// 颜色附件格式（`ImageFormat` 强类型；仅 offscreen 合法）。
+	/// @return AttachmentBuilder
+	Borrowed<AttachmentBuilder> image_format(ImageFormat format);
+	/// 深度附件格式（`DepthFormat` 强类型；仅 depthOffscreen 合法）。
+	/// @return AttachmentBuilder
+	Borrowed<AttachmentBuilder> depth_format(DepthFormat format);
+	/// 一组 ExtentSpec 映射到 extent/extentScale/extentBase（仅 RT 类 kind 合法）。
+	/// @return AttachmentBuilder
+	Borrowed<AttachmentBuilder> extent_spec(ExtentSpec extent);
 	/// storageImage=true（compute 输出必须置真；仅 offscreen）。
 	/// @return AttachmentBuilder
 	Borrowed<AttachmentBuilder> storage_image(bool on);

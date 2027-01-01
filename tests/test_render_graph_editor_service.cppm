@@ -17,6 +17,7 @@ import kdxstd;
 import render_graph;
 import render_graph_features;
 import render_graph_assembly;
+import lua_plan_provider;  // base plan 来源（LuaBasePlanProvider）
 import render_graph_editor_service;
 import runtime_config;
 import shadow_config;
@@ -40,7 +41,7 @@ RuntimeConfig baseRuntime() {
 }
 
 RgGraphAssemblyContext makeContext() {
-	return RgGraphAssemblyContext{.baseDesc = deferredRenderGraphDesc(),
+	return RgGraphAssemblyContext{.basePlanProvider = std::make_shared<LuaBasePlanProvider>(),
 		.catalog = builtinFeatureCatalog(), .capability = allCapabilities(),
 		.runtime = baseRuntime(), .shadow = ShadowConfig{}, .diagnosticsPicking = false};
 }
@@ -81,6 +82,8 @@ bool sameResidency(const RgResidency& a, const RgResidency& b) {
 /** 从一次真实组装造 seed（与启动包装层 main_graph 的形态逐字一致，含第七枚 residency）。 */
 RgGraphServiceSeed seedFromAssembled(RgGraphAssemblyContext& ctx, const RgGraphState& state,
 	const RgGraphAssemblyResult& assembled) {
+	// 目录的 base 名字随同一次组装进 seed（与 main:graph 的启动包装层同形）。
+	ctx.catalog = assembled.catalog;
 	return RgGraphServiceSeed{std::move(ctx), state, assembled.desc, assembled.resolution,
 		assembled.report, assembled.provenance, assembled.residency, {}};
 }

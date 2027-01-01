@@ -30,6 +30,7 @@ import render_graph;
 import render_graph_features;
 import render_graph_feature_compiler;  // planRtgiDi / applyFeaturePlan（D1b：DI 走显式 plan）
 import render_graph_assembly;
+import lua_plan_provider;  // base plan 来源（LuaBasePlanProvider）
 import render_graph_editor_service;
 import runtime_config;
 import shadow_config;
@@ -53,7 +54,7 @@ RuntimeConfig baseRuntime() {
 }
 
 RgGraphAssemblyContext makeContext() {
-	return RgGraphAssemblyContext{.baseDesc = deferredRenderGraphDesc(),
+	return RgGraphAssemblyContext{.basePlanProvider = std::make_shared<LuaBasePlanProvider>(),
 		.catalog = builtinFeatureCatalog(), .capability = allCapabilities(),
 		.runtime = baseRuntime(), .shadow = ShadowConfig{}, .diagnosticsPicking = false};
 }
@@ -400,10 +401,15 @@ TEST_CASE("图哈希字节锚：字段清单少一格 / 换顺序 / 改拼写都
 	// 模型扩展导致，不是画面变化）⟹ 每个附件都多进一个默认值字段。
 	// 旧→新：813dcb1c8b4d2546→024e5fdb0a10f762、6724293db144bbd3→87d7a1a4e47178a7、
 	// c10480387637ae63→04c5c980a9c7daeb、1a2a86702e9159e5→13448c74274db413。
+	// 2027-01-01 阶段 3 P1 再录 graph[3] 一枚 attachmentTableHash：无条件 shadow 基图拓扑迁入
+	// Lua base plan（`builtin_deferred.lua`）后，终图附件序 = base plan（deferred + shadow_map）
+	// 再追加 reserved（旧序 = deferred + reserved + shadow_map）⟹ 仅 graph[3]（装配图，含
+	// reserved）表摘要变；graph[0..2] 与四枚 activeGraphHash 逐位不变（pass 序未变）。
+	// 旧→新：13448c74274db413→c913e16eadf49a27。
 	static constexpr std::array<std::string_view, 4> kActiveAnchors{
 		{"cbd2ed688eb195b8", "36751babcbd902dc", "7c5b9b7e46a61c3c", "7f0e47e1eb8db499"}};
 	static constexpr std::array<std::string_view, 4> kAttachmentAnchors{
-		{"024e5fdb0a10f762", "87d7a1a4e47178a7", "04c5c980a9c7daeb", "13448c74274db413"}};
+		{"024e5fdb0a10f762", "87d7a1a4e47178a7", "04c5c980a9c7daeb", "c913e16eadf49a27"}};
 	const auto graphs = hashAnchorGraphs();
 	REQUIRE(graphs.size() == kActiveAnchors.size());  // 夹具漂了先在这里红，别拿错锚
 	for (size_t i = 0; i < graphs.size(); ++i) {

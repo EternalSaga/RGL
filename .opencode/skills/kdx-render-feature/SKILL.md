@@ -1,6 +1,6 @@
 ---
 name: kdx-render-feature
-description: 给 Knodax 渲染图添加或修改东西——先裁决住哪一层（内建固定 base / Lua 自定义图 / catalog + plan/ops 特性 / 图外工作 / 启动期），再按资源、barrier、图编译/执行、测试门禁逐项接线；Lua plan 现在走 Borrowed 对象 builder + apigen 生成绑定。触发词：加渲染特性、新 pass、plan/ops、catalog、RgImplementationDesc、providesPasses、providesAttachments、RgPlanInput、compileFeatures、图编辑、渲染图、render_graph.lua、自定义图、Lua 图、Lua plan、water_plan、LuaPlanProvider、apigen bind、Borrowed builder、字符串政策、加附件、加 buffer、加 AS、resident、offgraph、RTGI、SSR、TAA、FSR、阴影、水面。
+description: 给 Knodax 渲染图添加或修改东西——先裁决住哪一层（内建固定 base / Lua 自定义图 / catalog + plan/ops 特性 / 图外工作 / 启动期），再按资源、barrier、图编译/执行、测试门禁逐项接线；Lua plan 现在走 Borrowed 对象 builder + apigen 生成绑定。触发词：加渲染特性、新 pass、plan/ops、catalog、RgImplementationDesc、providesPasses、providesAttachments、RgPlanInput、compileFeatures、图编辑、渲染图、render_graph.lua、自定义图、Lua 图、Lua plan、water_plan、upscale_own_plan、upscale_train_plan、训练图、LuaPlanProvider、apigen bind、Borrowed builder、字符串政策、加附件、加 buffer、加 AS、resident、offgraph、RTGI、SSR、TAA、FSR、阴影、水面。
 ---
 
 # 给渲染图加特性
@@ -12,10 +12,12 @@ description: 给 Knodax 渲染图添加或修改东西——先裁决住哪一�
 
 Knodax 现在是**三层**，不要混：
 
-1. **基础图（base desc）**：内建 deferred 图，或 Lua 自定义图。只放拓扑和所有图都需要的
-   固定 base pass；**不是特性开关层**。
+1. **基础图（base desc）**：Lua plan 图源——`plan base`（引擎内置，如 `builtin_deferred.lua`）
+   或 `plan stylized`（游戏专属风格化图）。只放拓扑和所有图都需要的固定 base 通道（含无条件
+   shadow base）；**不是特性开关层**。C++ `deferredRenderGraphDesc` / `buildShadowBasePasses`
+   只留测试 oracle，不再做生产图源/回落。
 2. **特性层**：catalog + plan/ops + `RgGraphState`。带开关、要运行期编辑、要能力/前置裁决的
-   东西住这里；生产特性只能走这里。
+   东西住这里；生产特性只能走这里（Lua 生产 plan 角色 = `plan render`）。
 3. **执行/图外层**：执行器 + 模块节点体 + `RgGraphNode`/`OffGraphSync`。图外逐帧工作、
    启动期烘焙住这里。
 
@@ -23,23 +25,35 @@ Knodax 现在是**三层**，不要混：
 
 | 你加的是 | 实现位置 | 常见错法 |
 |---|---|---|
-| 基础拓扑实验 / 自定义 pass / 变体 | `configs/render_graph.lua` 的 `attachments` / `passes`（Lua 扩展） | 直接改 C++ built-in desc，再补一个“像特性”的开关 |
-| 所有图都需要的固定 base pass | `:builtin` 的 `deferredRenderGraphDesc` / base finalize（shadow 那种） | 给它 catalog + plan，假装可关 |
-| 带开关、运行期可切、要能力/前置裁决的特性 | catalog + plan/ops + `RgGraphState` | 直接改 built-in desc / 新写 `decorateXxx` |
+| 基础拓扑实验 / 自定义 pass / 变体 | Lua `plan base` / `plan stylized` 脚本 + `configs/render_graph.lua` 显式 `preset` / `graph` 选路 | 直接改 C++ oracle desc、空表隐式内建、或把实验 pass 塞进特性层 |
+| 所有图都需要的固定 base pass | `kdx/data/plans/base/*.lua`（含无条件 shadow base）经同一 `GraphPlan` 落图；base finalize 只剩 reserved 附件注入 | 给它 catalog + plan 假装可关；或在 C++ `finalizeBaseGraph` 偷偷加拓扑 |
+| 带开关、运行期可切、要能力/前置裁决的特性 | catalog + plan/ops + `RgGraphState`（`plan render`） | 直接改 base 脚本 / 新写 `decorateXxx` |
 | 逐帧图外工作 / 启动期烘焙 | `RgOffGraphWorkDecl` + `OffGraphSync` / startup module | 塞进 plan 假装图内 pass |
 
-### 0.1 Lua 基础图：空表不是坏了
+### 0.1 Lua 基础图：显式选路，空表/缺文件不是“内建”
 
-- `configs/render_graph.lua` 的出厂内容是注释 + `return {}`：**空表 = 内建 deferred 图**，
-  这是显式选路，不是文件被删。**不要删它**；删文件会变成 warn + 回退内建图。
-- 写 `attachments` / `passes` 任一键 = **自定义 Lua 基础图**；加载器仍支持，`compileRenderGraph`
-  仍校验。`variant` 键已删除，出现即启动报错。
-- **Lua 不是第二特性入口**：不要为了加特性去改 `render_graph.lua`；也不要因为“内建图在 C++ 里”
-  就把一个本来只是自定义变体的 pass 直接塞进 built-in desc。
-- 一个特性如果要同时支持内建图和自定义图，新增锚点/附件假设时**两档都要测**；只测内建图
-  等于把自定义图留给下一个人踩。
-- 运行期 `/graph` 改的是 `RgGraphState`，**暂不写回 Lua**；写回格式还没拍板。别在 Lua 和
-  state 之间造第二条真相源。
+- `configs/render_graph.lua` 只有两种合法形态：`return { preset = "builtin_deferred" }`（`plan base`，
+  `kdx/data/plans/base/<preset>.lua`）或 `return { graph = "stylized/<name>" }`（`plan stylized`，
+  `kdx/data/plans/stylized/<name>.lua`）。空表 / 缺文件 / 旧 `attachments`/`passes` 数据表 /
+  `variant` / 未知键 / 双键 = 启动期结构化拒绝，**不回落 C++ 基图**。
+- 三类图 plan 角色（`kdx/lua_roles.lua` 单源，`just lua-roles` 生成）：
+  `plan base`（内置基础图）、`plan stylized`（游戏专属风格化图）、`plan render`（特性/前向/训练 plan）。
+  `LuaGraphPlanHost::load(path, expectedRole, error)` 按用途传期望角色；错角色/缺头拒绝。
+- `kdx/data/plans/base/builtin_deferred.lua` 从空图用 builder 声明 deferred + clear 值 + shadow
+  级联（级联数/图集大小/格式/视口由 `RgPlanInput::params` 从 C++ 单源注入，Lua 不抄公式）。
+  **clear 值必须显式写**（G-buffer/ao 清黑）；图/附件表哈希当前不含 `clear.*`，测试要逐字段比对。
+- **白名单/目录 base 名字**：`builtinFeatureCatalog()` 不再抄 C++ base 名单；装配时由
+  `fillCatalogBaseNames` 从本次实际求值的 base desc 派生（provenance / `/graph/catalog` 同源）。
+- **运行期重编译/“热更新”口径**：只要求**特效语义层级的图组合/排布**——特效开关、目录
+  `after`/`before` 次序、插入/改道/替换节点，经既有 `RgGraphEditorService` trial/commit →
+  `DynamicRenderGraph::recompile` → Renderer 安全点；base/stylized/feature plan 每次
+  `assembleGraph` 按当前 `RgGraphState` 重新求值（不缓存启动图），失败保留旧 committed 图。
+  **不要求**脚本源 watcher/热替换（属 Lua 脚本/工具通道，另有债-241）。
+- **训练/推断单开关 `backprop`**：`RgGraphState` / `RgPlanInput` 的 `bool backprop` 由现有
+  `trainingActive`（声明 training 子系统 + `training.lua enabled`）唯一种入；Lua 用
+  `g:backprop()` 读取；false=推断剪掉 loss/adjoint pass 与训练附件，true=训练反向。运行期切换
+  目前由编辑服务按 `notRuntimeEditable` 明确拒绝（训练资源/plan provider 只在启动期装配）。
+- 运行期 `/graph` 改的是 `RgGraphState`，**不写回 Lua**；别在 Lua 和 state 之间造第二条真相源。
 - 🔴 `lua_cpp` 不是“只能读 `LuaTable`”：配置层只是它的数据档用法。**数据形状不能跨界
   ≠ 只能自由函数**：`Borrowed` / `Owned` / `Shared` 让 Lua 持有宿主对象并调 `Method`。
   图 plan 已走对象模型（`Borrowed<GraphPlan>` / `Borrowed<PassBuilder>` /
@@ -51,18 +65,25 @@ Knodax 现在是**三层**，不要混：
   `.meta.json`；手写 `state.Method` 行应为 0。`just lua-graph-api-check` 已进
   `tools-check` = `gates`。
 - **裸字符串默认 = error**（`Freeform/Path/ExternalId/Identifier` 四类显式注解放行，
-  合法字符串仍打读数）；已知 pass/附件/state/format/feature/draw 名必须用
-  `rg.name/state/format/feature/draw` 生成常量，枚举必须 `Scalar<Enum>`。
-  完整设计边界/实验阶梯与对象模型后续用途（历史凭据）→ `git:docs/Lua渲染图_提议 §4/§7`。
+  合法字符串仍打读数）；已知 pass/附件/state/feature/draw 名必须用
+  `rg.name/state/feature/draw` 生成常量，枚举必须 `Scalar<Enum>`。
+  阶段 3 P2 后格式改强类型：`new_attachment(name, kind)` 不带 format 字符串，用
+  `AttachmentBuilder:image_format(rg.image_format.*)` / `depth_format(rg.depth_format.*)`；
+  旧 `rg.format` 已删。尺寸用不透明 `ExtentSpec` 工厂 `rg.extent.*`；视图落图用
+  `rg.view.*` + `g:materialize_image/buffer/adjoint_image`；句柄用 `ImageId`/`BufferId`/`PassId`
+  （`find_*` 返回 `Result`，句柄版连边优先）。完整设计边界 → `git:docs/Lua渲染图_提议 §4/§7`。
 
 ### 0.2 “一股脑加 C++”的边界
 
-- 加在 C++ **不代表**写进 `deferredRenderGraphDesc`。生产特性加在 catalog/plan/ops；只有
-  “所有图都有、且没有合法关闭形态”的 base pass 才进 built-in/base finalize。
-- 如果一个东西需要“先试试自定义图能不能表达”，先用 Lua 做实验；实验转正时再迁进
-  base（固定 pass）或 catalog（可开关特性），不要两步一起做。
-- 新的内置 base pass 必须在 skill 里能回答：为什么 Lua 表达不了？为什么必须所有图都有？
-  答不出就还在实验层，先放 Lua。
+- 图源统一 Lua 后，**C++ 保留图编译器、资源/条令与检查规则，不保留 C++ 图 owner**。
+  `deferredRenderGraphDesc` / `buildShadowBasePasses` 只能是测试 oracle；生产基图改
+  `kdx/data/plans/base/*.lua`，风格化图走 `plan stylized`。生产特性加在 catalog/plan/ops。
+- 只有“所有图都有、且没有合法关闭形态”的 base 通道才进 base plan；`finalizeBaseGraph` 只留
+  非拓扑的 reserved 附件注入，不再偷偷加 pass/附件。
+- 若一份东西要“先试试自定义图能不能表达”，先用 Lua 做实验；实验转正时再迁进 base
+  （固定 pass）或 catalog（可开关特性），不要两步一起做。
+- 新的内置 base pass 必须能回答：为什么必须所有图都有？为什么不能由特性 plan 表达？
+  答不出就还在实验层，先放 Lua 特性/风格化图。
 
 ## 0.3 形态分类（基础图裁决之后）
 
@@ -70,7 +91,7 @@ Knodax 现在是**三层**，不要混：
 |---|---|---|---|
 | **image-only 后处理/全屏** | velocity、SSR、TAA、ao_apply、picking、highlight | catalog 登记 + `RgFeaturePlan` 的 ops | 生产路径只经 `applyFeaturePlan`；形状/schema 等价；次序矩阵 |
 | **复杂链 plan（形状分区）** | RTGI trace、ReSTIR DI | catalog + `RgFeaturePlan` 的 ops；形状住 `render_graph_feature_compiler_plans_rtgi*.cppm` | 真实 desc 只由 apply 改；plan-only 形状 golden；门矩阵 |
-| **无条件 base pass** | shadow（csm/pcss/evssm 的行为档） | `buildShadowBasePasses`（`:builtin`），永远没有 plan | 图形状逐位不变；四档 smoke |
+| **无条件 base pass** | shadow（csm/pcss/evssm 的行为档） | `plan base` 脚本（如 `builtin_deferred.lua`）里声明；无开关/无特性 plan | 图形状逐位不变；四档 smoke；与 C++ oracle 逐字段含 clear 对拍 |
 | **图外逐帧工作** | GPU culling、TLAS refit、IZB、EVSSM、FSR 上采样 | `RgOffGraphWorkDecl` + `OffGraphSync` 边 | `checkCoverage` + `checkEmission`；写资源有账本 |
 | **buffer/AS 资源** | DI 灯 buffer、`scene_tlas`、previous TLAS ring | 资源注册 + 图附件声明（`resident` 视情况）+ 图外读写申报 | 资源名注册在编译图之前；写有 barrier 后继 |
 | **启动期/离线** | RTGI bake/probe、资产上传 | 启动期模块，不进帧图 | 不进 `drawFrame` 命令流 |
@@ -79,8 +100,8 @@ Knodax 现在是**三层**，不要混：
 
 ### 0.4 渲染图不变量（重构收敛，改图前先对）
 
-1. **拓扑与 image 附件状态只走一条来路**：`RgGraphDesc` → plan/ops → `compileFeatures` → `compileRenderGraph` → `CompiledRenderGraph`；特性编辑不直接改 desc。
-2. **基础图构造不是特性编辑**：内建图 / Lua 基础图 / 无条件 shadow 由 base desc + base finalize 构造；不进 `compileFeatures`，也不得伪装成“可开关特性”。
+1. **拓扑与 image 附件状态只走一条来路**：base plan 求值 → `RgGraphDesc` → feature plan/ops → `compileFeatures` → `compileRenderGraph` → `CompiledRenderGraph`；特性编辑不直接改 desc，每次安全点按当前 state 重新求值（不缓存启动图）。
+2. **基础图构造不是特性编辑**：`plan base` / `plan stylized` 经同一个 `GraphPlan` builder + `applyFeaturePlan` 求值（含无条件 shadow base）；再经非拓扑 base finalize（reserved 附件注入）；不进 `compileFeatures`，也不得伪装成“可开关特性”。C++ 基图函数只留 oracle。
 3. **图拥有资源声明与生命周期意图，池负责分配，模块拥有节点体**：buffer / AS 的 kind、读写边、`resident`/`transient`、期望 barrier 由图声明承载；实际分配归池；compute 节点体 / readback 归模块；barrier 终态 = 图产计划、执行器发。
 4. **稳定逻辑槽位是硬约束**：`RenderTargetCache` 槽号、已烘焙 binding、history、图外消费者不参与别名；别名只换底层物理资源（`VK_IMAGE_CREATE_ALIAS_BIT`），image 先于 buffer/AS。
 5. **不支持 = 结构化拒绝**：`RgRefusal` 是唯一“这张图接不了”的表达；不许 warn + 继续跑。
@@ -155,10 +176,16 @@ RgFeaturePlan planXxx(const RgGraphDesc& desc, const RgPlanInput& input);
   dispatch + buffer/AS barrier，执行器不再代发。
 - blit/readback：用 `RgPassKind::blit` 或既有 compute 体，不要新造“半渲染半拷贝”的 pass。
 
-### 1.6 Lua plan（对象 builder；成功案例 = 水面 v0）
+### 1.6 Lua plan（对象 builder；生产案例 = 水面 / 自家上采样前向 / 训练 loss+反向）
 
-生产 plan 可以是 C++，也可以是 Lua；**一个特性只能有一个 owner**。适合 Lua 的：游戏风格/
-可插拔、想不重编内核改拓扑或参数；C++ plan 仍适合与编译器强耦合的稳定链（RTGI/DI）。
+生产 plan 当前仍允许 C++ 存量（一个特性一个 owner，不能 C++/Lua 双写）；**长期方向（2027-01-01
+用户确认）= 剩余 C++ 特性 plan 也逐步迁 Lua 装配**，不急、按改动热点/消费者逐族迁，不做
+big-bang；新增/改动到的特性优先直接写 Lua plan。已迁 Lua 生产的：`builtin_deferred.lua`（base）、
+`upscale_own_plan.lua`（`aa.fsr` 前向 8 pass）、`upscale_train_plan.lua`（`upscale.train`
+loss+反向，l2/l2_temporal 两形态）、`water_plan.lua`、`vfx_plan.lua`；存量 C++ 生产 plan
+（26 个 feature id：RTGI/DI/SSR/TAA/阴影/材质/debug 等，详见 `docs/数学视图_plan.md` §3.5）
+迁完一处就从生产静态表移除该 owner（测试 oracle 可留）。Lua plan 在装载/每次重建图安全点
+执行（不逐帧），有 2M 指令预算与结构化 `RgRefusal`；装载失败 = 拒启动不回落 C++。
 
 接线顺序：
 
@@ -166,7 +193,8 @@ RgFeaturePlan planXxx(const RgGraphDesc& desc, const RgPlanInput& input);
 2. 要用到的 pass/附件/state/format/feature/draw 名先进 C++ 单一来源
    （`k*Name`、`kAllPassStates` / `kComputePassStates`、格式表、特性目录 `.id`、
    `kAllDrawSources`），再跑 `just lua-graph-api` 生成 `rg.*` 常量。
-3. 写 `kdx/data/<feature>_plan.lua`（模板 = `kdx/data/plans/water_plan.lua`）：
+3. 写 `kdx/data/plans/<feature>_plan.lua`（模板 = `kdx/data/plans/water_plan.lua`，
+   复杂链参考 `upscale_train_plan.lua`）：
    顶层只定义函数 + `return { plan = plan }`；用对象 builder，不写字符串命令流。
 
 ```lua
@@ -176,7 +204,8 @@ local function plan()
     g:refuse(rg.refusal.invalidEdit, "xxx")
     return
   end
-  local att = g:new_attachment(rg.name.xxx_out, rg.kind.offscreen, rg.format.rgba16_sfloat)
+  local att = g:new_attachment(rg.name.xxx_out, rg.kind.offscreen)
+  att:image_format(rg.image_format.rgba16_sfloat):storage_image(true)
   att:storage_image(true)
   g:append(att)
   local pass = g:new_pass(rg.name.xxx, rg.pass.compute)
@@ -194,11 +223,14 @@ end
 return { plan = plan }
 ```
 
-4. `main` 用 `LuaPlanProvider` 装载（`kdx/data/<feature>_plan.lua`），挂到
-   `RgGraphAssemblyContext::planProvider`；provider 用 `shared_ptr` 随 seed 保活。
-   门开但脚本装载失败 = 拒启动，**不回落 C++**。当前 `main_graph.cppm` 的
-   `loadWaterPlanProvider` 只装 water；新特性要加自己的 loader 或把 provider
-   改成按 feature id 装载（一个 provider 可持多个 host）。
+4. `main` 用 `LuaPlanProvider` 装载（`kdx/data/plans/<feature>_plan.lua`，角色 `plan render`），挂到
+   `RgGraphAssemblyContext::planProvider`；provider 用 `shared_ptr` 随 seed 保活。base/stylized
+   图源另由 `RgGraphAssemblyContext::basePlanProvider`（`LuaBasePlanProvider`）按
+   `RgGraphState::preset` 每次 `assembleGraph` 重新求值；脚本装载/求值失败 = 结构化拒绝，
+   **不回落 C++**。`main_graph.cppm::loadPlanProvider` 已按 feature id 装载多张（一个 feature
+   一台 host，D 批起支持）：`aa.fsr`→`upscale_own_plan.lua`、`upscale.train`→`upscale_train_plan.lua`
+   （仅训练子系统声明且激活）、`water`→`water_plan.lua`、`vfx`→`vfx_plan.lua`；新特性在这张门表
+   加一条 `loadOne("id", "file")` 即可，不需要新 loader。
 5. 生产静态表里**移除**同一个 feature 的 C++ plan；C++ `planXxx` 只留测试 oracle。
 6. 测试：Lua plan 与 C++ oracle 落图哈希/diff 相同；数据档 lint 无裸字面量；
    门开/关截图；`just lua-graph-api-check` 绿。
@@ -291,6 +323,7 @@ binding 布局或 pipeline permutation；唯一真相源 = `shaders/*.slang` + s
 | 目录 resolves / provides / 能力门 | `tests/test_render_graph_features.cppm` 一类 |
 | 次序矩阵（after/before、锚点歧义） | `tests/test_render_graph_order.cppm` |
 | 装配（compiled graph、附件数、barrier 计划、AS/buffer 账本） | `tests/test_render_graph_assembly.cppm` |
+| base/stylized 选路、base plan↔oracle（含 clear）、特效组合重编译、`backprop` | `tests/test_render_graph_base_plan.cppm`、`tests/test_lua_graph_plan.cppm` |
 | 资源注册 / 句柄 / 物化 barrier | `tests/test_attachment_buffer.cppm` |
 | 图外边表 / 应发次数 / 帧末判据 | `tests/test_offgraph_sync.cppm` |
 | 生命周期 / P4a 读数 | `tests/test_render_graph_lifetime.cppm` |
@@ -310,6 +343,7 @@ just shot --name xxx          # 需要看图时
 just reflect                  # 改 shader 契约/schema 时
 just lua-graph-api           # 改 tools/lua_graph_plan_api.hpp 或图词表后重新生成绑定/stub
 just lua-graph-api-check     # 进 tools-check = gates（逐字节 + 注解 + 数据档 lint）
+just lua-roles-check         # 改 kdx/lua_roles.lua 或角色文档后校验生成物/角色/路径
 just shot --config-base qa/configs/water_proc  # Lua plan 特性的真实帧
 ```
 
@@ -324,6 +358,10 @@ just shot --config-base qa/configs/water_proc  # Lua plan 特性的真实帧
   `kdx/frame/debug_rpc_graph*.cppm`。`/decorate` 是 DEBUG-ONLY，不是第二条生产改图路径。
 - 内核无历史：undo = 重新提交上一份 `RgGraphState`；trial 在副本上 `adoptFeature`，成功才 commit。
 - 图编辑的安全点 = 帧边界 drain；不要在渲染录制中途改图/重建资源。
+- **热更新边界**：只做特效语义层级的组合/排布重编译（开关、after/before 次序、插入/改道）；
+  trial/commit 失败或坏选路保留旧 committed 图；`basePlanProvider` 每次 `assembleGraph` 重求值
+  base plan，不缓存启动图。不做脚本源 watcher/热替换。`backprop` 运行期切换目前按
+  `notRuntimeEditable` 拒绝。
 - 第二个消费者出现再抽通用 mailbox / ring；现在不要把一条 ticket 通道泛化成总线。
 - 新增可变参数：值类型 + `RgNodeParamSchema` + 生效档（hot/graph/device/reload）；热改字段清单
   由 `source_checks` 的每帧热重载覆盖检查管，不要手写第二份名单。
@@ -350,6 +388,11 @@ just shot --config-base qa/configs/water_proc  # Lua plan 特性的真实帧
     并随 seed/编辑器服务保活；临时对象会在编辑器重编译时悬空。
 14. **prelude 枚举常量用裸整数**：Lua 侧会报 "RgPassKind expected, got number"；必须走
     `rg_kind/rg_pass/...` 包装器（生成器已处理，别手写第二份 prelude）。
+15. **拿图/附件表哈希当 clear 等价锚**：当前摘要不含 `clear.*`；G-buffer/ao 清黑必须显式写
+    `clear_color/clear_depth` 并在测试里逐字段比对，否则默认 0.1 灰会静默漏过。
+16. **空表/缺文件当内建图**：已废弃；必须显式 `preset` / `graph = "stylized/<name>"`，失败不回落 C++。
+17. **把基图结果缓存成启动常量**：`base/stylized/feature plan` 每次 `assembleGraph` 逐次求值；
+    失败保留旧 committed 图，不能半改或回落 oracle。
 
 ## 7. 文件地图
 
@@ -358,7 +401,8 @@ just shot --config-base qa/configs/water_proc  # Lua plan 特性的真实帧
 | 特性描述 / 目录 / 能力 / residency | `kdx/scene/render_graph_features.cppm`、`render_graph_features_catalog.cppm` |
 | plan 函数 / ops / apply | `render_graph_feature_compiler.cppm`、`_impl.cppm`、`render_graph_feature_compiler_plans*.cppm` |
 | 图模型 / 编译 / 外部锚点 | `render_graph_model.cppm`、`render_graph.cppm`、`render_graph_impl.cppm`、`render_graph_external.cppm` |
-| 装配 / base finalize / 账本 | `render_graph_assembly.cppm`、`_impl.cppm`、`render_graph_builtin.cppm` |
+| 装配 / base plan 求值 / finalize / 账本 | `render_graph_assembly.cppm`、`_impl.cppm`、`render_graph_assembly_base.cppm`、`render_graph_builtin.cppm`（oracle） |
+| 图选路 / 角色 / base provider | `render_graph_config.cppm`、`_impl.cppm`、`kdx/lua_roles.lua`、`lua_plan_provider.cppm`（`LuaBasePlanProvider`） |
 | RTGI 形状（显式 plan 分区） | `render_graph_feature_compiler_plans_rtgi.cppm`、`_plans_rtgi_attach.cppm`、`_plans_rtgi_passes.cppm`、`_plans_rtgi_denoise.cppm` |
 | 资源名 / 字节表 / 句柄表 | `render_graph_contracts.cppm`、`render_graph_buffers.cppm` |
 | 图外工作申报 / 同步边 | `kdx/scene/offgraph_contract.cppm`、`kdx/gfx/offgraph_sync.cppm`、`offgraph_sync_edges.cppm` |
@@ -366,7 +410,7 @@ just shot --config-base qa/configs/water_proc  # Lua plan 特性的真实帧
 | 管线条目 / 装配层 | `kdx/app/main_scene.cppm`、`main_impl.cppm`、`main_graph.cppm` |
 | Lua plan 宿主 / 对象 builder | `kdx/scene/lua_graph_plan.cppm`、`lua_graph_plan_builder.cppm`、`lua_graph_plan_impl.cppm`、`lua_plan_provider.cppm`（脚本整读走 `kdx/base/file_io.cppm` 的 `readText`——原 lua_script_source 模块已随 IO 收口删除） |
 | Lua plan 生成器 / 生成物 | `tools/lua_graph_plan_api.hpp`、`tools/lua_graph_api.py`、`kdx/scene/lua_graph_plan_bindings.gen.cppm`、`lua_graph_vocabulary.gen.cppm`、`tools/lua/lua_graph_plan_api.lua` |
-| 生产 Lua plan | `kdx/data/plans/water_plan.lua`（新特性照它写） |
+| 生产 Lua plan | `kdx/data/plans/{upscale_own,upscale_train,water,vfx}_plan.lua`（`plan render`；新特性照 `water_plan.lua` 写，复杂链参考 `upscale_train_plan.lua`）；`kdx/data/plans/base/*.lua`（`plan base`，如 `builtin_deferred.lua`）；`kdx/data/plans/stylized/*.lua`（`plan stylized`） |
 | shader 契约 | `kdx/shaders/*.slang`、`just reflect` 生成物、`docs/风格检查规则.md` |
 
 ## 8. 一句话验收

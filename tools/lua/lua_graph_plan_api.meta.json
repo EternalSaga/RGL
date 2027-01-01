@@ -6,6 +6,19 @@
    "ownership": "borrowed",
    "methods": [
     {
+     "name": "depth_format",
+     "lua": "depth_format",
+     "returns": "Borrowed<AttachmentBuilder>",
+     "params": [
+      {
+       "name": "format",
+       "type": "DepthFormat",
+       "lua": "DepthFormat",
+       "string": null
+      }
+     ]
+    },
+    {
      "name": "extent",
      "lua": "extent",
      "returns": "Borrowed<AttachmentBuilder>",
@@ -51,6 +64,19 @@
      ]
     },
     {
+     "name": "extent_spec",
+     "lua": "extent_spec",
+     "returns": "Borrowed<AttachmentBuilder>",
+     "params": [
+      {
+       "name": "extent",
+       "type": "ExtentSpec",
+       "lua": "ExtentSpec",
+       "string": null
+      }
+     ]
+    },
+    {
      "name": "history",
      "lua": "history",
      "returns": "Borrowed<AttachmentBuilder>",
@@ -59,6 +85,19 @@
        "name": "on",
        "type": "bool",
        "lua": "boolean",
+       "string": null
+      }
+     ]
+    },
+    {
+     "name": "image_format",
+     "lua": "image_format",
+     "returns": "Borrowed<AttachmentBuilder>",
+     "params": [
+      {
+       "name": "format",
+       "type": "ImageFormat",
+       "lua": "ImageFormat",
        "string": null
       }
      ]
@@ -148,6 +187,87 @@
      ]
     },
     {
+     "name": "add_buffer",
+     "lua": "add_buffer",
+     "returns": "BufferId",
+     "params": [
+      {
+       "name": "name",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      },
+      {
+       "name": "resident",
+       "type": "bool",
+       "lua": "boolean",
+       "string": null
+      }
+     ]
+    },
+    {
+     "name": "add_depth",
+     "lua": "add_depth",
+     "returns": "ImageId",
+     "params": [
+      {
+       "name": "name",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      },
+      {
+       "name": "format",
+       "type": "DepthFormat",
+       "lua": "DepthFormat",
+       "string": null
+      },
+      {
+       "name": "extent",
+       "type": "ExtentSpec",
+       "lua": "ExtentSpec",
+       "string": null
+      }
+     ]
+    },
+    {
+     "name": "add_image",
+     "lua": "add_image",
+     "returns": "ImageId",
+     "params": [
+      {
+       "name": "name",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      },
+      {
+       "name": "format",
+       "type": "ImageFormat",
+       "lua": "ImageFormat",
+       "string": null
+      },
+      {
+       "name": "extent",
+       "type": "ExtentSpec",
+       "lua": "ExtentSpec",
+       "string": null
+      },
+      {
+       "name": "storage",
+       "type": "bool",
+       "lua": "boolean",
+       "string": null
+      },
+      {
+       "name": "history",
+       "type": "bool",
+       "lua": "boolean",
+       "string": null
+      }
+     ]
+    },
+    {
      "name": "append",
      "lua": "append",
      "returns": "void",
@@ -199,6 +319,12 @@
      ]
     },
     {
+     "name": "backprop",
+     "lua": "backprop",
+     "returns": "bool",
+     "params": []
+    },
+    {
      "name": "color_input",
      "lua": "color_input",
      "returns": "Result<std::string_view, PlanLookupError>",
@@ -212,9 +338,28 @@
      ]
     },
     {
+     "name": "color_input_id",
+     "lua": "color_input_id",
+     "returns": "Result<ImageId, PlanLookupError>",
+     "params": [
+      {
+       "name": "pass",
+       "type": "PassId",
+       "lua": "PassId",
+       "string": null
+      }
+     ]
+    },
+    {
      "name": "deferred_light",
      "lua": "deferred_light",
      "returns": "Result<std::string_view, PlanLookupError>",
+     "params": []
+    },
+    {
+     "name": "deferred_light_id",
+     "lua": "deferred_light_id",
+     "returns": "Result<PassId, PlanLookupError>",
      "params": []
     },
     {
@@ -224,6 +369,45 @@
      "params": [
       {
        "name": "anchor",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      }
+     ]
+    },
+    {
+     "name": "find_buffer",
+     "lua": "find_buffer",
+     "returns": "Result<BufferId, PlanLookupError>",
+     "params": [
+      {
+       "name": "name",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      }
+     ]
+    },
+    {
+     "name": "find_image",
+     "lua": "find_image",
+     "returns": "Result<ImageId, PlanLookupError>",
+     "params": [
+      {
+       "name": "name",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      }
+     ]
+    },
+    {
+     "name": "find_pass",
+     "lua": "find_pass",
+     "returns": "Result<PassId, PlanLookupError>",
+     "params": [
+      {
+       "name": "name",
        "type": "std::string_view",
        "lua": "string",
        "string": "identifier:rg.name"
@@ -326,6 +510,58 @@
      ]
     },
     {
+     "name": "materialize_adjoint_image",
+     "lua": "materialize_adjoint_image",
+     "returns": "ImageId",
+     "params": [
+      {
+       "name": "primalSpec",
+       "type": "ViewSpecId",
+       "lua": "ViewSpecId",
+       "string": null
+      }
+     ]
+    },
+    {
+     "name": "materialize_buffer",
+     "lua": "materialize_buffer",
+     "returns": "BufferId",
+     "params": [
+      {
+       "name": "spec",
+       "type": "ViewSpecId",
+       "lua": "ViewSpecId",
+       "string": null
+      }
+     ]
+    },
+    {
+     "name": "materialize_image",
+     "lua": "materialize_image",
+     "returns": "ImageId",
+     "params": [
+      {
+       "name": "spec",
+       "type": "ViewSpecId",
+       "lua": "ViewSpecId",
+       "string": null
+      }
+     ]
+    },
+    {
+     "name": "materialize_recipe_adjoint",
+     "lua": "materialize_recipe_adjoint",
+     "returns": "void",
+     "params": [
+      {
+       "name": "recipe",
+       "type": "RecipeId",
+       "lua": "RecipeId",
+       "string": null
+      }
+     ]
+    },
+    {
      "name": "new_attachment",
      "lua": "new_attachment",
      "returns": "Borrowed<AttachmentBuilder>",
@@ -341,12 +577,6 @@
        "type": "RgAttachmentKind",
        "lua": "RgAttachmentKind",
        "string": null
-      },
-      {
-       "name": "format",
-       "type": "std::string_view",
-       "lua": "string",
-       "string": "identifier:rg.format"
       }
      ]
     },
@@ -513,6 +743,12 @@
      "lua": "swapchain_color_consumer",
      "returns": "Result<std::string_view, PlanLookupError>",
      "params": []
+    },
+    {
+     "name": "swapchain_color_consumer_id",
+     "lua": "swapchain_color_consumer_id",
+     "returns": "Result<PassId, PlanLookupError>",
+     "params": []
     }
    ]
   },
@@ -525,6 +761,62 @@
      "lua": "body_owned",
      "returns": "Borrowed<PassBuilder>",
      "params": []
+    },
+    {
+     "name": "clear_color",
+     "lua": "clear_color",
+     "returns": "Borrowed<PassBuilder>",
+     "params": [
+      {
+       "name": "attachment",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      },
+      {
+       "name": "r",
+       "type": "double",
+       "lua": "number",
+       "string": null
+      },
+      {
+       "name": "g",
+       "type": "double",
+       "lua": "number",
+       "string": null
+      },
+      {
+       "name": "b",
+       "type": "double",
+       "lua": "number",
+       "string": null
+      },
+      {
+       "name": "a",
+       "type": "double",
+       "lua": "number",
+       "string": null
+      }
+     ]
+    },
+    {
+     "name": "clear_depth",
+     "lua": "clear_depth",
+     "returns": "Borrowed<PassBuilder>",
+     "params": [
+      {
+       "name": "attachment",
+       "type": "std::string_view",
+       "lua": "string",
+       "string": "identifier:rg.name"
+      },
+      {
+       "name": "depth",
+       "type": "double",
+       "lua": "number",
+       "string": null
+      }
+     ]
     },
     {
      "name": "draw_source",
@@ -568,6 +860,56 @@
        "type": "RgUsage",
        "lua": "RgUsage",
        "string": "identifier:rg.name"
+      }
+     ]
+    },
+    {
+     "name": "input_image",
+     "lua": "input_image",
+     "returns": "Borrowed<PassBuilder>",
+     "params": [
+      {
+       "name": "image",
+       "type": "ImageId",
+       "lua": "ImageId",
+       "string": null
+      },
+      {
+       "name": "usage",
+       "type": "RgUsage",
+       "lua": "RgUsage",
+       "string": null
+      }
+     ]
+    },
+    {
+     "name": "input_image_ops",
+     "lua": "input_image_ops",
+     "returns": "Borrowed<PassBuilder>",
+     "params": [
+      {
+       "name": "image",
+       "type": "ImageId",
+       "lua": "ImageId",
+       "string": null
+      },
+      {
+       "name": "usage",
+       "type": "RgUsage",
+       "lua": "RgUsage",
+       "string": null
+      },
+      {
+       "name": "load",
+       "type": "RgLoadOp",
+       "lua": "RgLoadOp",
+       "string": null
+      },
+      {
+       "name": "store",
+       "type": "RgStoreOp",
+       "lua": "RgStoreOp",
+       "string": null
       }
      ]
     },
@@ -634,6 +976,50 @@
      ]
     },
     {
+     "name": "output_image",
+     "lua": "output_image",
+     "returns": "Borrowed<PassBuilder>",
+     "params": [
+      {
+       "name": "image",
+       "type": "ImageId",
+       "lua": "ImageId",
+       "string": null
+      },
+      {
+       "name": "usage",
+       "type": "RgUsage",
+       "lua": "RgUsage",
+       "string": null
+      },
+      {
+       "name": "load",
+       "type": "RgLoadOp",
+       "lua": "RgLoadOp",
+       "string": null
+      },
+      {
+       "name": "store",
+       "type": "RgStoreOp",
+       "lua": "RgStoreOp",
+       "string": null
+      }
+     ]
+    },
+    {
+     "name": "sample_read",
+     "lua": "sample_read",
+     "returns": "Borrowed<PassBuilder>",
+     "params": [
+      {
+       "name": "image",
+       "type": "ImageId",
+       "lua": "ImageId",
+       "string": null
+      }
+     ]
+    },
+    {
      "name": "size_from",
      "lua": "size_from",
      "returns": "Borrowed<PassBuilder>",
@@ -647,6 +1033,19 @@
      ]
     },
     {
+     "name": "size_from_image",
+     "lua": "size_from_image",
+     "returns": "Borrowed<PassBuilder>",
+     "params": [
+      {
+       "name": "image",
+       "type": "ImageId",
+       "lua": "ImageId",
+       "string": null
+      }
+     ]
+    },
+    {
      "name": "state",
      "lua": "state",
      "returns": "Borrowed<PassBuilder>",
@@ -656,6 +1055,82 @@
        "type": "std::string_view",
        "lua": "string",
        "string": "identifier:rg.state"
+      }
+     ]
+    },
+    {
+     "name": "storage_image_rw",
+     "lua": "storage_image_rw",
+     "returns": "Borrowed<PassBuilder>",
+     "params": [
+      {
+       "name": "image",
+       "type": "ImageId",
+       "lua": "ImageId",
+       "string": null
+      },
+      {
+       "name": "load",
+       "type": "RgLoadOp",
+       "lua": "RgLoadOp",
+       "string": null
+      },
+      {
+       "name": "store",
+       "type": "RgStoreOp",
+       "lua": "RgStoreOp",
+       "string": null
+      }
+     ]
+    },
+    {
+     "name": "storage_image_write",
+     "lua": "storage_image_write",
+     "returns": "Borrowed<PassBuilder>",
+     "params": [
+      {
+       "name": "image",
+       "type": "ImageId",
+       "lua": "ImageId",
+       "string": null
+      },
+      {
+       "name": "load",
+       "type": "RgLoadOp",
+       "lua": "RgLoadOp",
+       "string": null
+      },
+      {
+       "name": "store",
+       "type": "RgStoreOp",
+       "lua": "RgStoreOp",
+       "string": null
+      }
+     ]
+    },
+    {
+     "name": "storage_read",
+     "lua": "storage_read",
+     "returns": "Borrowed<PassBuilder>",
+     "params": [
+      {
+       "name": "buffer",
+       "type": "BufferId",
+       "lua": "BufferId",
+       "string": null
+      }
+     ]
+    },
+    {
+     "name": "storage_write",
+     "lua": "storage_write",
+     "returns": "Borrowed<PassBuilder>",
+     "params": [
+      {
+       "name": "buffer",
+       "type": "BufferId",
+       "lua": "BufferId",
+       "string": null
       }
      ]
     },

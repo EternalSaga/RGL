@@ -421,7 +421,7 @@ static void printUsage() {
 	logger->info("  reflection_tool slang      --shader <path> [--shader <path>...] --schema <path> --output <path> --module-name <name> --template <path> [--flags <a b c ...>]");
 	logger->info("  reflection_tool compute-access --shader <path> [--shader <path>...] --output <path> [--output-cppm <path> --module-name <name>] [--flags <a b c ...>] [--include <path>]");
 	logger->info("  reflection_tool compute-push --shader <path> [--shader <path>...] --output <path> --module-name <name> --template <path> [--flags <a b c ...>] [--include <path>]");
-	logger->info("  reflection_tool mathops    --shader <path> --schema <path> --output <path> [--flags <a b c ...>] [--include <path>]");
+	logger->info("  reflection_tool mathops    --shader <path> [--shader <path>...] --schema <path> --output <path> [--flags <a b c ...>] [--include <path>]");
 }
 
 int main(int argc, char* argv[]) {
@@ -902,9 +902,8 @@ int main(int argc, char* argv[]) {
 		// 的清单去对账——假绿的入口往往是"看起来成功"的工具）。
 		if (command == "mathops") {
 #ifdef KDX_TOOLS_WITH_SLANG
-			if (shaderPaths.size() != 1) {
-				logger->error("[FAIL] mathops 需要恰好 1 个 --shader（实际 {} 个）——"
-					"产物只反射单个 shader 的 import 闭包", shaderPaths.size());
+			if (shaderPaths.empty()) {
+				logger->error("[FAIL] mathops 需要至少 1 个 --shader");
 				return 1;
 			}
 			if (schemaPath.empty()) {
@@ -944,59 +943,75 @@ int main(int argc, char* argv[]) {
 				flags.push_back("-I");
 				flags.push_back(inc);
 			}
-			Knodax::SlangContext ctx;
-			std::string diag;
-			if (!ctx.compile(shaderPaths, flags, diag)) {
-				logger->error("[FAIL] mathops 编译 {} 失败：{}", shaderPaths[0], diag);
-				return 1;
+			// 一枚 shader 一台 SlangContext（同 compute-push 先例）：mathOps 覆盖多个 import
+			// 闭包（accumulate_sharpen + rcas），一次编译多个入口会共享全局符号；逐 shader 编译
+			// 后按 op 跨上下文查名。
+			std::vector<std::unique_ptr<Knodax::SlangContext>> contexts;
+			for (const auto& shader : shaderPaths) {
+				auto ctx = std::make_unique<Knodax::SlangContext>();
+				std::string diag;
+				if (!ctx->compile(std::vector<std::string>{ shader }, flags, diag)) {
+					logger->error("[FAIL] mathops 编译 {} 失败：{}", shader, diag);
+					return 1;
+				}
+				contexts.push_back(std::move(ctx));
 			}
 			// 全部 op 校验通过才落笔（半途失败留下半份产物 = 下一轮拿它当真相）。
 			std::vector<MathOpResolvedRow> rows;
 			for (const auto& op : schema.mathOps) {
-				auto funcs = ctx.queryFunctions(op.entry);
-				if (!funcs) {
+				bool foundAny = false;
+				// 同一函数可能同时被多个编译单元 import（如 upscale_common 的
+				// upscaleRgbToLuma）⟹ 同样签名的多次命中 = 同一个函数，按唯一签名去重；
+				// 跨 shader 出现**不同**签名 = 真歧义，必须拒绝。
+				std::optional<Knodax::SlangFunction> matched;
+				std::string matchedSignature;
+				std::string seen;
+				for (const auto& ctx : contexts) {
+					auto funcs = ctx->queryFunctions(op.entry);
+					if (!funcs)
+						continue;
+					foundAny = true;
+					// 候选级拒绝：泛型函数 / out·inout 参数（mathOps 只收纯值非泛型函数）。
+					for (const auto& cand : *funcs) {
+						if (cand.generic) {
+							logger->error("[FAIL] mathOp '{}' entry '{}': 泛型函数不支持"
+								"（候选：{}）", op.name, op.entry, mathOpSignatureText(cand));
+							return 1;
+						}
+						for (const auto& p : cand.params) {
+							if (!p.out && !p.inOut)
+								continue;
+							logger->error("[FAIL] mathOp '{}' entry '{}': 含 out/inout 参数"
+								"（mathOps 只收纯值参数）（候选：{}）",
+								op.name, op.entry, mathOpSignatureText(cand));
+							return 1;
+						}
+						const std::string sig = mathOpSignatureText(cand);
+						if (!seen.empty())
+							seen += "; ";
+						seen += sig;
+						if (!mathOpMatches(op, cand))
+							continue;
+						if (!matched) {
+							matched = cand;
+							matchedSignature = sig;
+						} else if (sig != matchedSignature) {
+							logger->error("[FAIL] mathOp '{}' entry '{}' 歧义：跨 shader 反射到"
+								"两个不同签名（{} 与 {}）", op.name, op.entry,
+								matchedSignature, sig);
+							return 1;
+						}
+					}
+				}
+				if (!foundAny) {
 					logger->error("[FAIL] mathOp '{}' function '{}' not found in compiled "
 						"reflection", op.name, op.entry);
 					return 1;
 				}
-				// 候选级拒绝：泛型函数 / out·inout 参数（mathOps 只收纯值非泛型函数）。
-				for (const auto& cand : *funcs) {
-					if (cand.generic) {
-						logger->error("[FAIL] mathOp '{}' entry '{}': 泛型函数不支持（候选：{}）",
-							op.name, op.entry, mathOpSignatureText(cand));
-						return 1;
-					}
-					for (const auto& p : cand.params) {
-						if (!p.out && !p.inOut)
-							continue;
-						logger->error("[FAIL] mathOp '{}' entry '{}': 含 out/inout 参数"
-							"（mathOps 只收纯值参数）（候选：{}）",
-							op.name, op.entry, mathOpSignatureText(cand));
-						return 1;
-					}
-				}
-				const Knodax::SlangFunction* matched = nullptr;
-				size_t matchCount = 0;
-				for (const auto& cand : *funcs)
-					if (mathOpMatches(op, cand)) {
-						matched = &cand;
-						matchCount++;
-					}
-				if (matchCount == 0) {
-					std::string seen;
-					for (const auto& cand : *funcs) {
-						if (!seen.empty())
-							seen += "; ";
-						seen += mathOpSignatureText(cand);
-					}
+				if (!matched) {
 					logger->error("[FAIL] mathOp '{}' entry '{}' 签名不匹配：schema 期望 "
 						"({} params) -> {}；反射到：{}", op.name, op.entry, op.params.size(),
 						op.returnType, seen);
-					return 1;
-				}
-				if (matchCount > 1) {
-					logger->error("[FAIL] mathOp '{}' entry '{}' 歧义：{} 个候选与 schema 签名"
-						"完全一致", op.name, op.entry, matchCount);
 					return 1;
 				}
 				logger->info("[PASS] mathOp '{}' entry '{}' {} -> {}", op.name, op.entry,

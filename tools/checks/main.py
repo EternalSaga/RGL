@@ -86,6 +86,7 @@ from rules_layers import (IMPORT_CLOSURE_LAST_COUNTS, audio_closure_checks,
                           subsystem_boundary_checks, subsystem_boundary_readout,
                           write_import_closure_baseline)
 from rules_math_view import (math_ops_manifest_checks, math_ops_readout,
+                             math_recipe_checks, math_recipe_readout,
                              upscale_grad_manifest_checks, upscale_grad_readout)
 from rules_reflection import reflection_contract_checks, scan_readout
 from rules_rpc import rpc_schema_checks, rpc_schema_readout
@@ -717,6 +718,9 @@ def main() -> None:
         # 固定梯度 manifest 对账（docs/FSR纳入自身_规范.md §3.4；§29）：
         # manifest ↔ 生成 md ↔ 规范 §3.4 指针/无手工表 + shader 源码锚
         text_warnings.extend(upscale_grad_manifest_checks())
+        # MathRecipe 目录对账（阶段 3 P3，docs/数学视图_plan.md 阶段 3；§30）：
+        # recipe ↔ math_ops.json ↔ manifest 行 ↔ 视图目录 ↔ 参数注册表 + 边界适配器锚
+        text_warnings.extend(math_recipe_checks())
         # ECS 规范护栏（债-14）：规范 2 调度器禁令 + 规范 5 组件纯度/定义位 + 规范 3 全局可变状态
         text_warnings.extend(ecs_scheduler_ban_checks())
         text_warnings.extend(ecs_component_purity_checks())
@@ -890,6 +894,9 @@ def main() -> None:
         grad_readout = upscale_grad_readout()
         print("[style-check] 固定梯度 manifest: "
               + (grad_readout if grad_readout else "**本次未执行**（规则没跑到）"))
+        recipe_readout = math_recipe_readout()
+        print("[style-check] MathRecipe 对账: "
+              + (recipe_readout if recipe_readout else "**本次未执行**（规则没跑到）"))
         bp_readout = doc_pointer_readout()
         print("[style-check] 反引号指针对账: "
               + (bp_readout if bp_readout else "**本次未执行**（规则没跑到）"))

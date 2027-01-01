@@ -106,6 +106,7 @@ RgGraphEditorService::RgGraphEditorService(RgGraphAssemblyContext context, RgGra
 		throw std::runtime_error("S5a: initial graph assembly refused: "
 			+ assembled.error().message);
 	committedDesc = std::move(assembled->desc);
+	assemblyContext.catalog = std::move(assembled->catalog);
 	committedResolution = std::move(assembled->resolution);
 	committedReport = std::move(assembled->report);
 	committedProvenance = std::move(assembled->provenance);
@@ -274,6 +275,18 @@ bool RgGraphEditorService::trialEdit(const QueuedCommand& command,
 		: rgGateStateParamEffects(assemblyContext.catalog, trialState, committedState);
 	if (effectRefusal.refused()) {
 		result.refusal = effectRefusal;
+		fillBaselineDiff(result.diff, committedDesc, baselineHash);
+		return false;
+	}
+	// 图级反向开关 `backprop` 只在启动期由 `trainingActive` 唯一种入（训练 buffer 附件注册与
+	// `upscale.train` plan provider 装载都在启动期按它决定）⟹ 运行期切换必须结构化拒绝，
+	// 不静默半切换（训练资源没配而图长出反向节点 = 坏图/缺附件）。
+	if (trialState.backprop != committedState.backprop) {
+		result.refusal = RgRefusal{.code = RgRefusalCode::notRuntimeEditable,
+			.feature = "base_plan", .anchor = "backprop",
+			.message = "backprop 是图级反向单开关（启动期由 trainingActive 唯一种入；训练附件"
+				"注册与 upscale.train plan provider 装载只在启动期按它装配），运行期不可切换；"
+				"请重启进程并改 training.lua enabled / 子系统声明"};
 		fillBaselineDiff(result.diff, committedDesc, baselineHash);
 		return false;
 	}
@@ -456,6 +469,8 @@ bool RgGraphEditorService::commitTrial(const RgGraphState& trialState,
 		paramSink(assignments);
 	committedState = trialState;
 	committedDesc = std::move(trial.desc);
+	// 目录的 base 名字跟 committed 图同源（preset 切换后 basePasses/baseAttachments 随之更新）。
+	assemblyContext.catalog = std::move(trial.catalog);
 	committedResolution = std::move(trial.resolution);
 	committedReport = std::move(trial.report);
 	committedProvenance = std::move(trial.provenance);

@@ -26,7 +26,6 @@ import offgraph_sync;  // syncUsageMasks：AS build→ray query 屏障掩码的�
 import dynamic_render_graph;  // reconcileAttachmentSyncEdges：buffer 双声明缺边的唯一判据（账本复用，不重写）
 import runtime_config;
 import shadow_config;
-import scene_data;  // kShadowMapSize / kShadowMapFormat / kActiveShadowCascades（base finalize 日志）
 import pass_vocabulary;  // kRtaoState / kGtaoTraceState / kGtaoUpsampleState（图事实判据）
 import kdxlogger;
 
@@ -70,18 +69,12 @@ void appendReservedAttachments(RgGraphDesc& desc) {
 
 /**
  * base 图 finalize（不是装饰、不是可开关特性，长程计划 §3「无条件 base 图」）：
- * reserved 附件 + 无条件 shadow 段。shadow 永远在图里（光照片条目无条件把阴影图的描述槽
- * 烘进去，缺图/缺布局链 = 开关时采样报 VVL），可开关的是**渲染侧**的投影体清单
- * （`configs/shadow.lua` 的 mode），不是图构造。
+ * 只剩非拓扑的引擎资源策略 —— reserved 附件注入（影子/点光等变体条目的预规划占位）。
+ * 无条件 shadow 基图拓扑（阴影图附件 + 级联 pass + 光照读边）已迁入 base plan
+ * （`kdx/data/plans/base/builtin_deferred.lua`，参数由 `evaluateBasePlanGraph` 注入），
+ * 不再由 C++ 往图里加 shadow pass。
  */
-void finalizeBaseGraph(RgGraphDesc& desc) {
-	appendReservedAttachments(desc);
-	buildShadowBasePasses(desc, kShadowMapSize);
-	if (auto* logger = KDXLogger::getInstance())
-		logger->info("shadow: base finalize depth-only 阴影 pass（{}² {}，{} 级；投影体清单由 "
-			"shadow.lua 的 mode 门控（形态表 drawAtlas），mode = \"none\" 时段内零 draw = 画面逐位不变）",
-			kShadowMapSize, kShadowMapFormat, kActiveShadowCascades);
-}
+void finalizeBaseGraph(RgGraphDesc& desc) { appendReservedAttachments(desc); }
 
 /** 当前装配的常驻快照（S4.5a-1/a-2 的规则原样搬来；不读全局配置）。 */
 RgResidency residencyFor(bool deferredChains, std::span<const std::string> activeFeatures,
@@ -492,14 +485,22 @@ std::expected<std::vector<RgExternalBufferBarrier>, RgRefusal> planAllExternalBu
 std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 	const RgGraphAssemblyContext& context, const RgGraphState& state, bool includeMeshletCull,
 	std::span<const RgResolutionOverride> overrides) {
-	RgGraphDesc desc = context.baseDesc;
+	// base 图每次按当前状态（选路 = state.preset + backprop）从空图重新求值：不缓存启动拷贝，
+	// 加载/求值失败 = 结构化拒绝（调用方保留旧 committed 图；不回落 C++ oracle 图）。
+	// 目录 base 名字随本次求值的 base desc 一起补填（不读 C++ oracle 名单）。
+	RgFeatureCatalog catalog = context.catalog;
+	auto baseGraph = evaluateBasePlanGraph(
+		context.basePlanProvider.get(), state.preset, state.backprop, &catalog);
+	if (!baseGraph)
+		return std::unexpected(std::move(baseGraph).error());
+	RgGraphDesc desc = std::move(*baseGraph);
 	finalizeBaseGraph(desc);
 	RgGraphState effectiveState = state;
 	if (!includeMeshletCull)
 		suppressMeshletCullForEarlyGraph(effectiveState);
 
 	RgFeatureCompileResult featureCompile =
-		compileFeatures(desc, context.catalog, effectiveState, context.capability, overrides, {},
+		compileFeatures(desc, catalog, effectiveState, context.capability, overrides, {},
 			context.planProvider.get(),
 			RgPointEvssmPlanPolicy{
 				.maxLights = context.shadow.pointShadowPolicy.evssmMaxLights,
@@ -550,11 +551,12 @@ std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 	}
 
 	RgProvenance provenance = featureCompile.provenance;
-	annotateReservedProvenance(provenance, builtinRuntimeResourcePlan(), context.catalog,
+	annotateReservedProvenance(provenance, builtinRuntimeResourcePlan(), catalog,
 		featureCompile.resolution);
 	RgGraphAssemblyResult out;
 	out.graph = std::move(*compiledGraph);
 	out.desc = std::move(desc);
+	out.catalog = std::move(catalog);
 	out.resolution = featureCompile.resolution;
 	out.report = featureCompile.report;
 	out.provenance = std::move(provenance);

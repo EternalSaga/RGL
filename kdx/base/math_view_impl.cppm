@@ -91,21 +91,10 @@ bool validFixedPoint(FixedPointMode mode, double scale, std::string_view anchor)
 	return false;
 }
 
-/** 单条 MathEdgeRef 判定：kind 值域合法、viewName 非空、image 档 sliceMask!=0。 */
-bool validEdgeRef(const MathEdgeRef& edge) {
-	if (!inEnumRange(edge.kind, MathResourceKind::param))
-		return false;
-	if (edge.viewName.empty())
-		return false;
-	if (edge.kind == MathResourceKind::image && edge.sliceMask == 0u)
-		return false;
-	return true;
-}
-
 /** 边清单判定：每条边合法。 */
 bool validEdgeSpan(std::span<const MathEdgeRef> edges) {
 	for (const auto& edge : edges)
-		if (!validEdgeRef(edge))
+		if (!isValidMathEdgeRef(edge))
 			return false;
 	return true;
 }
@@ -188,8 +177,18 @@ bool isValidBufferViewSpec(const BufferViewSpec& spec) {
 	return true;
 }
 
+bool isValidMathEdgeRef(const MathEdgeRef& edge) {
+	if (!inEnumRange(edge.kind, MathResourceKind::param))
+		return false;
+	if (edge.viewName.empty())
+		return false;
+	if (edge.kind == MathResourceKind::image && edge.sliceMask == 0u)
+		return false;
+	return true;
+}
+
 bool isValidBoundaryOpSpec(const BoundaryOpSpec& spec) {
-	if (!inEnumRange(spec.kind, BoundaryOpKind::bitCast))
+	if (!inEnumRange(spec.kind, BoundaryOpKind::fixedOrderReduction))
 		return false;
 	return !spec.id.empty() && !spec.forwardBehavior.empty() && !spec.backwardProxy.empty()
 		&& !spec.sourceFile.empty() && !spec.sourceAnchor.empty();

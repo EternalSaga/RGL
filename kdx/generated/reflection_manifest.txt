@@ -1231,7 +1231,8 @@ f7599463393f63da38399412a94a9423f07e13ed  kdx/shaders/training_contract.slang
 aa8835c0c25655fab9e5fa02504e9a2cf9081348  kdx/shaders/training_contract_schema.lua
 c0c403d1bf605a554c0f9f0499b4165321d6ca82  tools/templates/types_cppm.inja
 e6592c6e82838967f40cfe024da8b777bf0abee5  kdx/shaders/upscale_accumulate_sharpen.comp.slang
-b1797f24f34c5563afda81a6849f0f11ecc596ea  kdx/shaders/math_ops_schema.lua
+c06e0bbda1a407204900348733d84c99994f2850  kdx/shaders/upscale_rcas.comp.slang
+b4f467bff1d18e50f9a35aa0e13073ed3ead6030  kdx/shaders/math_ops_schema.lua
 9f2aeff39909cc10196a368b8f23182c1e6da2c7  kdx/shaders/ao_apply.frag.slang
 3d8f160c883d35d7ca221ec3f73e7ebfc974b952  kdx/shaders/bloom_apply.comp.slang
 014e6b4341d089a0883295aa1f452dbebc22d39a  kdx/shaders/bloom_blur.comp.slang
@@ -1385,7 +1386,6 @@ b89d1a26ccf8d8b2af66a1e032ee7e301b52c708  kdx/shaders/upscale_math_instability.s
 0774b9804170d4daa7d7579364348f263e90f979  kdx/shaders/upscale_params.slang
 fff7f1f2f0ab4c5e9276a060bf8d6409249b9181  kdx/shaders/upscale_prepare_inputs.comp.slang
 d11c10e4490f62424158fccaaf436f23c8608c25  kdx/shaders/upscale_prepare_reactivity.comp.slang
-c06e0bbda1a407204900348733d84c99994f2850  kdx/shaders/upscale_rcas.comp.slang
 2daac5a3f4cd3db1ef7829f521867b69bb40beae  kdx/shaders/upscale_shading_change.comp.slang
 a87d1c186b8e9f9eb22d39f14710494c4522c3ee  kdx/shaders/upscale_shading_change_pyramid.comp.slang
 58b5d2512b1c77858b50c07772b6dbfb77d006f2  kdx/shaders/velocity.frag.slang

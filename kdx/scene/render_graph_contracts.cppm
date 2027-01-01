@@ -49,6 +49,13 @@ namespace Knodax {
 export inline constexpr std::string_view kDepthName = "depth";
 
 /**
+ * 上屏附件名（`swapchain`）与 deferred 基础图首 pass 名（`geometry`）的单一来源（阶段 3 P2：
+ * `builtin_deferred.lua` 经 `rg.name.*` 消费，数据档 lint 不允许手打裸字面量）。
+ */
+export inline constexpr std::string_view kSwapchainName = "swapchain";
+export inline constexpr std::string_view kGeometryPassName = "geometry";
+
+/**
  * 共享 Hi-Z 深度金字塔的图附件与 pass 契约（单一真相源，docs/ssgi_gtao_plan.md §4.2）。
  *
  * 形状：`hi_z` 图属多 mip offscreen 附件（`rg32_sfloat`，`kHiZMipLevels` 级，extent = {0,0}

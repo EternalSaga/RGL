@@ -45,6 +45,8 @@ export enum class LuaRoleDomain {
     rpc,
     lua,
     stub,
+    base,
+    stylized,
 };
 
 /** 一条角色声明：基础 `(form, domain)` + 正交 `experimental` 标志。 */
@@ -61,7 +63,7 @@ export struct LuaRoleTuple {
     std::string_view domain;
 };
 
-export inline constexpr std::array<LuaRoleTuple, 18> kLuaRoleTuples{{
+export inline constexpr std::array<LuaRoleTuple, 20> kLuaRoleTuples{{
     {LuaRole{LuaRoleForm::config, LuaRoleDomain::engine, false}, "config", "engine"},
     {LuaRole{LuaRoleForm::config, LuaRoleDomain::scene, false}, "config", "scene"},
     {LuaRole{LuaRoleForm::config, LuaRoleDomain::project, false}, "config", "project"},
@@ -74,6 +76,8 @@ export inline constexpr std::array<LuaRoleTuple, 18> kLuaRoleTuples{{
     {LuaRole{LuaRoleForm::schema, LuaRoleDomain::rpc, false}, "schema", "rpc"},
     {LuaRole{LuaRoleForm::schema, LuaRoleDomain::lua, false}, "schema", "lua"},
     {LuaRole{LuaRoleForm::plan, LuaRoleDomain::render, false}, "plan", "render"},
+    {LuaRole{LuaRoleForm::plan, LuaRoleDomain::base, false}, "plan", "base"},
+    {LuaRole{LuaRoleForm::plan, LuaRoleDomain::stylized, false}, "plan", "stylized"},
     {LuaRole{LuaRoleForm::script, LuaRoleDomain::physics, false}, "script", "physics"},
     {LuaRole{LuaRoleForm::script, LuaRoleDomain::play, false}, "script", "play"},
     {LuaRole{LuaRoleForm::script, LuaRoleDomain::entity, false}, "script", "entity"},
@@ -94,6 +98,8 @@ export inline constexpr LuaRole kLuaRoleSchemaShader{LuaRoleForm::schema, LuaRol
 export inline constexpr LuaRole kLuaRoleSchemaRpc{LuaRoleForm::schema, LuaRoleDomain::rpc, false};
 export inline constexpr LuaRole kLuaRoleSchemaLua{LuaRoleForm::schema, LuaRoleDomain::lua, false};
 export inline constexpr LuaRole kLuaRolePlanRender{LuaRoleForm::plan, LuaRoleDomain::render, false};
+export inline constexpr LuaRole kLuaRolePlanBase{LuaRoleForm::plan, LuaRoleDomain::base, false};
+export inline constexpr LuaRole kLuaRolePlanStylized{LuaRoleForm::plan, LuaRoleDomain::stylized, false};
 export inline constexpr LuaRole kLuaRoleScriptPhysics{LuaRoleForm::script, LuaRoleDomain::physics, false};
 export inline constexpr LuaRole kLuaRoleScriptPlay{LuaRoleForm::script, LuaRoleDomain::play, false};
 export inline constexpr LuaRole kLuaRoleScriptEntity{LuaRoleForm::script, LuaRoleDomain::entity, false};
@@ -137,6 +143,8 @@ export inline constexpr std::string_view luaRoleDomainName(LuaRoleDomain domain)
         case LuaRoleDomain::rpc: return "rpc";
         case LuaRoleDomain::lua: return "lua";
         case LuaRoleDomain::stub: return "stub";
+        case LuaRoleDomain::base: return "base";
+        case LuaRoleDomain::stylized: return "stylized";
     }
     return "?";
 }
@@ -176,6 +184,8 @@ export inline constexpr std::optional<LuaRoleDomain> parseLuaRoleDomain(
     if (name == "rpc") return LuaRoleDomain::rpc;
     if (name == "lua") return LuaRoleDomain::lua;
     if (name == "stub") return LuaRoleDomain::stub;
+    if (name == "base") return LuaRoleDomain::base;
+    if (name == "stylized") return LuaRoleDomain::stylized;
     return std::nullopt;
 }
 

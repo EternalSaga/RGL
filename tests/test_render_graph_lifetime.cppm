@@ -42,6 +42,7 @@ import kdxvk;
 import render_graph;
 import render_graph_features;
 import render_graph_assembly;
+import lua_plan_provider;  // base plan 来源（LuaBasePlanProvider）
 import render_graph_config;
 import runtime_config;
 import shadow_config;
@@ -93,16 +94,17 @@ RgGraphAssemblyResult assembleProduction() {
 	registerAccelerationStructure(kSceneTlasResourceName);
 	registerBufferAttachment(kMeshletCullItemsAttachment, [] { return vk::DeviceSize{4096}; });
 	registerBufferAttachment(kMeshletVisibleFlagsAttachment, [] { return vk::DeviceSize{256}; });
-	auto graphConfig = loadRenderGraphConfig(configPath("render_graph.lua"));
-	REQUIRE(graphConfig.has_value());
-	RgGraphAssemblyContext context{.baseDesc = std::move(*graphConfig),
+	auto selection = loadRenderGraphConfig(configPath("render_graph.lua"));
+	REQUIRE(selection.has_value());
+	RgGraphAssemblyContext context{.basePlanProvider = std::make_shared<LuaBasePlanProvider>(),
 		.catalog = builtinFeatureCatalog(),
 		.capability = allCapabilities(),
 		.runtime = productionRuntime(),
 		.shadow = productionShadow(),
 		.diagnosticsPicking = false};
 	const RgGraphState state =
-		builtinIntent(context.runtime, context.shadow, context.diagnosticsPicking);
+		builtinIntent(context.runtime, context.shadow, context.diagnosticsPicking, false, false,
+			false, false, selection->key());
 	auto assembled = assembleGraph(context, state, /*includeMeshletCull=*/true, {});
 	REQUIRE(assembled.has_value());
 	return std::move(*assembled);

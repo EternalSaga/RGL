@@ -184,7 +184,14 @@ set(LUA_PLAN_SOURCES
     "${PROJECT_SOURCE_DIR}/kdx/data/plans/upscale_own_plan.lua"
     "${PROJECT_SOURCE_DIR}/kdx/data/plans/upscale_train_plan.lua")
 kdx_copy_files(LUA_PLAN_OUTPUTS data/plans ${LUA_PLAN_SOURCES})
-add_custom_target(copy_lua_plans ALL DEPENDS ${LUA_PLAN_OUTPUTS})
+# 基图 / 风格化图 plan（`plan base` / `plan stylized`）：显式选路后基图由 Lua plan 产出。
+# 目录可能暂时为空（stylized 尚未有生产档），GLOB 在 configure 时求值；新增档需 just config。
+file(GLOB LUA_BASE_PLAN_FILES "${PROJECT_SOURCE_DIR}/kdx/data/plans/base/*.lua")
+kdx_copy_files(LUA_BASE_PLAN_OUTPUTS data/plans/base ${LUA_BASE_PLAN_FILES})
+file(GLOB LUA_STYLIZED_PLAN_FILES "${PROJECT_SOURCE_DIR}/kdx/data/plans/stylized/*.lua")
+kdx_copy_files(LUA_STYLIZED_PLAN_OUTPUTS data/plans/stylized ${LUA_STYLIZED_PLAN_FILES})
+add_custom_target(copy_lua_plans ALL DEPENDS ${LUA_PLAN_OUTPUTS} ${LUA_BASE_PLAN_OUTPUTS}
+    ${LUA_STYLIZED_PLAN_OUTPUTS})
 
 # ─── assets/<dir>/*.png → build skybox/<dir>/（Phase 5.5）────────────────────
 # 6 面 cubemap 素材（nightSky/rainbow，面顺序定案见 git:phase5_5_plan.md）。
