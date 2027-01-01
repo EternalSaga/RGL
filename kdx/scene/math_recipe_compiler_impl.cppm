@@ -152,7 +152,7 @@ bool fillEdgesAndSizeFrom(const MathRecipe& recipe, const MathRecipeGraphView& g
 		if (port.role == RecipePortRole::externalSlot || port.role == RecipePortRole::sampler)
 			continue;
 		desc.edges.push_back(RgRecipeEdgeDesc{.direction = port.direction, .kind = port.edge.kind,
-			.usage = port.usage, .attachment = attachment});
+			.usage = port.usage, .edgePolicy = port.edgePolicy, .attachment = attachment});
 	}
 	const MathRecipePort* primary = nullptr;
 	for (const MathRecipePort& port : recipe.ports)

@@ -107,11 +107,14 @@ bool validBoundaryIds(std::span<const std::string_view> ids) {
 	return true;
 }
 
-/** diff 档与 adjointEntry 一致性：manualAdjoint ⇒ 非空，其余档必须空；diff 值域合法。 */
+/**
+ * diff 档与 adjointEntry 一致性：manualAdjoint / autoBwdThinWrapper ⇒ 非空，
+ * autoBwd / nonDiff 档必须空；diff 值域合法（含 autoBwdThinWrapper=3）。
+ */
 bool validDiffEntry(DiffMode diff, std::string_view adjointEntry) {
-	if (!inEnumRange(diff, DiffMode::nonDiff))
+	if (!inEnumRange(diff, DiffMode::autoBwdThinWrapper))
 		return false;
-	if (diff == DiffMode::manualAdjoint)
+	if (diff == DiffMode::manualAdjoint || diff == DiffMode::autoBwdThinWrapper)
 		return !adjointEntry.empty();
 	return adjointEntry.empty();
 }

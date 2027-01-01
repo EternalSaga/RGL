@@ -16,8 +16,9 @@
 >   P4-B1 已落地：PyTorch 式端口/op 声明 + 反射执行元数据 + kdxscene 纯值编译器 + checker 41 锚
 >   + 双轨图哈希逐位一致（读数 `docs/近期实测数据.md §17`）；P4-B2 已落地：通用反向节点体 +
 >   自动 binding 槽/反射 push 写入 + Lua 收回/删旧手写路径，GPU 梯度夹具 `bitwise=True`（读数
->   `docs/近期实测数据.md §18`）；下一 = P4-C 纯数学 op 归位/historyDetach 边策略与阶段 5，见
->   `docs/数学视图_plan.md` 阶段 4）。
+>   `docs/近期实测数据.md §18`）；P4-C1 已落地：op 级 `adjointEntry` 登记 + `historyDetach`
+>   显式边策略 + loss/reduction 声明保留（读数 `docs/近期实测数据.md §19`）；下一 = 阶段 5
+>   复用边界，见 `docs/数学视图_plan.md` 阶段 4/5）。
 > - **未做事项、规范去向与重开条件 → 本文 §8**（历史 adjoint 候选 2/3、生产图按需状态缓存 +
 >   host 窗口循环、训练/推断分离、目标游戏真实场景闭环、fp16 部署/QAT、C++ 数据类型与维护性、
 >   帧内迭代细化、阶段 5/CNN/权重扩展等）。
@@ -1635,8 +1636,9 @@ C++ 前向 plan 的生产 owner 迁到 Lua，给前向图一个单一归属。�
    （PyTorch 式端口/op 声明 + 反射执行元数据 + kdxscene 纯值编译器 + checker 41 锚 + 双轨图
    哈希逐位一致，读数 `docs/近期实测数据.md §17`）→ **P4-B2 已落地**（通用反向节点体 +
    自动 binding 槽/反射 push 写入 + Lua 收回/删旧手写路径，GPU 梯度夹具 `bitwise=True`，读数
-   `docs/近期实测数据.md §18`；下一 = P4-C 纯数学 op 归位/historyDetach 边策略与阶段 5，详见
-   `docs/数学视图_plan.md` 阶段 4）。
+   `docs/近期实测数据.md §18`）→ **P4-C1 已落地**（op 级 `adjointEntry` 登记 + `historyDetach`
+   显式边策略 + loss/reduction 声明保留，读数 `docs/近期实测数据.md §19`；下一 = 阶段 5 复用
+   边界，详见 `docs/数学视图_plan.md` 阶段 4/5）。
    **C++ 提供数据类型/
    声明是这条线的维护性主线**：让参数、边界、梯度代理、结构性零都从 C++ 声明/生成物消费，少抄表/
    少手写字符串。

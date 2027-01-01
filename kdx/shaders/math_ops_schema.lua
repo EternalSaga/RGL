@@ -25,12 +25,20 @@
 --   · upscale_luma_instability.comp.slang → upscale_math_instability（pass 6）。
 --
 -- ## diff / adjointEntry / boundaryOpIds 口径（按 upscale_grad_manifest.lua）
--- 全部 op 均标 [Differentiable] 且被手写反向入口的 `bwd_diff(...)` 直接自动求导（或
--- 由前向同式共享消费）：固定梯度代理（近似倒数中心差分载体、折点次梯度/所走分支、
--- 除法奇点 `finiteOrZero`、输出存储 STE、量化门 `no_diff(round)`）已**写在函数体里的
--- no_diff/straight-through 或反向入口里**，没有单独命名的 manual adjoint 入口（所以
--- `diff = "autoBwd"`、`adjointEntry = ""`）；BoundaryOpSpec 注册表住
--- `kdx/scene/math_recipe_catalog_impl.cppm` / `math_recipe_catalog_training_*.cppm`。
+-- 求导方式四档（与 `kdx/base/math_view.cppm` DiffMode 同词表）：
+--   · `autoBwd`：无独立入口（`bwd_diff` 直接调叶子），`adjointEntry = ""`；
+--   · `autoBwdThinWrapper`：该 op 的 `bwd_diff` 目标静态薄包装在伴随入口单元
+--     （`adjointEntry` = 薄包装入口名，必须与引用 recipe 的 `adjoint.wrapperEntry` 一致；
+--     同一薄包装可服务多个 op）；
+--   · `manualAdjoint`：手写伴随入口（`adjointEntry` 必填）；
+--   · `nonDiff`：不可微（无入口）。
+-- 固定梯度代理（近似倒数中心差分载体、折点次梯度/所走分支、除法奇点 `finiteOrZero`、
+-- 输出存储 STE、量化门 `no_diff(round)`）已**写在函数体里的 no_diff/straight-through
+-- 或反向入口里**；BoundaryOpSpec 注册表住 `kdx/scene/math_recipe_catalog_impl.cppm` /
+-- `math_recipe_catalog_training_*.cppm`。
+-- 例外：accum 的 13 条 ops 保持 `autoBwd` 空（`trainingAccumReplay` 是 pass 级重放薄包装，
+-- 归 recipe 级 `adjoint.wrapperEntry`）；accum_lr 保持 recipe 级 `manualEntry` / `main`，
+-- 不把 `main` 登记为 mathOp。
 -- `boundaryOpIds` 只填**该 op 直接涉及的**边界适配器：`upscaleRcasRingLobe` 的奇点除法走
 -- `rcas.finite_or_zero`；合成入口 `upscaleRcasFilterColors` 的调用面涉及 `rcas.store_ste` /
 -- `rcas.bitcast_config` / `rcas.exposure_fallback`；`upscaleUpdateAccumulationPure` 的
@@ -208,8 +216,8 @@ return {
             passState = "upscale_rcas",
             sourceModule = "kdx/shaders/upscale_math_rcas.slang",
             entry = "upscaleRcasFilterColors",
-            diff = "autoBwd",
-            adjointEntry = "",
+            diff = "autoBwdThinWrapper",
+            adjointEntry = "trainingRcasFilter",
             sourceAnchor = "float3 upscaleRcasFilterColors(float3 b, float3 d, float3 e, float3 f, float3 h,",
             returnType = "glm::vec3",
             params = {
@@ -259,8 +267,8 @@ return {
             passState = "upscale_prepare_reactivity",
             sourceModule = "kdx/shaders/upscale_math_reactivity.slang",
             entry = "upscaleUpdateAccumulationPure",
-            diff = "autoBwd",
-            adjointEntry = "",
+            diff = "autoBwdThinWrapper",
+            adjointEntry = "trainingReactivityReplay",
             sourceAnchor = "float2 upscaleUpdateAccumulationPure(float accumulation, float shadingChange,",
             returnType = "glm::vec2",
             params = {
@@ -277,8 +285,8 @@ return {
             passState = "upscale_prepare_reactivity",
             sourceModule = "kdx/shaders/upscale_math_reactivity.slang",
             entry = "upscaleReactiveShadingChange",
-            diff = "autoBwd",
-            adjointEntry = "",
+            diff = "autoBwdThinWrapper",
+            adjointEntry = "trainingReactivityReplay",
             sourceAnchor = "float upscaleReactiveShadingChange(float dilatedRawReactive, float rawShadingChange,",
             returnType = "float",
             params = {
@@ -310,8 +318,8 @@ return {
             passState = "upscale_luma_instability",
             sourceModule = "kdx/shaders/upscale_math_instability.slang",
             entry = "upscaleLumaInstabilityWeightedFactor",
-            diff = "autoBwd",
-            adjointEntry = "",
+            diff = "autoBwdThinWrapper",
+            adjointEntry = "trainingInstabilityWeightedReplay",
             sourceAnchor = "float upscaleLumaInstabilityWeightedFactor(float factor, float2 motionVector,",
             returnType = "float",
             params = {

@@ -203,7 +203,12 @@ const std::array<std::string_view, 8> kTemporalTrainingAttachmentNames{kTraining
 	kTrainingPrevOutDgradName, kTrainingPrevGtBufferName, kTrainingVelocityBufferName,
 	kTrainingPrevOutDgradAccumName};
 
-/** K=1 history detach 的 7 枚状态/history 资源（训练反向 pass 只能 sampleRead、不得写）。 */
+/**
+ * K=1 history detach 的 7 枚状态/history 资源（训练反向 pass 只能 sampleRead、不得写）。
+ * 交叉引用：显式边策略 `RecipeEdgePolicy::historyDetach`（`math_view.cppm`；3 对 recipe 端口
+ * 共 6 条边）标的是其中 6 枚历史读视图；`new_locks` 尚无 recipe 端口（未来 K>1 / alpha
+ * 消费挂载点，见 `math_recipe_catalog_training_accum.cppm`）。本判定是图级不变式，保留。
+ */
 const std::array<std::string_view, 7> kDetachedHistoryNames{kUpscaleInternalUpscaled1Name,
 	kUpscaleInternalUpscaled2Name, kUpscaleLumaHistory1Name, kUpscaleLumaHistory2Name,
 	kUpscaleAccumulation1Name, kUpscaleAccumulation2Name, kUpscaleNewLocksName};
@@ -553,6 +558,8 @@ std::string trainingCompletenessMismatch(const RgGraphDesc& desc, bool temporal 
 	}
 	// 3) K=1 history detach：7 枚 history/状态资源只被前向写、训练 pass 只 sampleRead
 	//    （无输出写/storageImageReadWrite），且这些资源确有前向写者（否则断言空真）。
+	//    显式边策略 `RecipeEdgePolicy::historyDetach`（6 条 recipe 历史读边）是同一条不变式的
+	//    声明层表达（见 `tests/test_math_recipe.cppm`），本图级判定保留为独立对账面。
 	for (std::string_view h : kDetachedHistoryNames) {
 		if (findAttachment(desc, h) == nullptr)
 			return "训练图缺 detach history 资源: " + std::string{h};

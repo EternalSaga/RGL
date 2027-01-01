@@ -16,8 +16,10 @@
 > （PyTorch 式端口/op 声明 + 反射执行元数据 + kdxscene 纯值编译器 + checker 41 锚 + 双轨图
 > 哈希逐位一致）；**P4-B2 已落地**（通用 `RecipeBackwardBody` 节点体 + 自动 binding 槽解析/
 > 反射 push 写入 + Lua 收回/删旧手写路径，5 条 recipe 反向 pass 唯一生产路径，GPU 梯度夹具
-> `bitwise=True`；见阶段 4「P4-B2 落地结果」）；**下一 = P4-C（shader 纯数学 op 归位 +
-> historyDetach 显式边策略）与阶段 5 复用边界**。
+> `bitwise=True`；见阶段 4「P4-B2 落地结果」）；**P4-C1 已落地**（op 级 `adjointEntry`
+> 登记 + `historyDetach` 显式边策略 + loss/reduction 声明保留；零 shader/运行期变化，见阶段 4
+> 「P4-C1 落地结果」）；**阶段 4 声明/编译器/运行期/检查器链路收口，下一 = 阶段 5 复用边界
+> （候选消费者逐 pass 迁，按收益推进）**。
 > 主线是 C++ 声明层数据类型单一来源（`ImageViewSpec`/`BufferViewSpec`/`BoundaryOpSpec`/
 > `MathOpSpec`/固定梯度 manifest）→ 生成/对账规范与反向后端，减少手抄表/字符串的维护漂移。
 >
@@ -767,9 +769,11 @@ public:
   驱动 push/binding；`training_pass_runtime` / `training_pass_impl` 的 5 条 recipe 反向 stage
   switch 已删除并由通用 `RecipeBackwardBody` 取代；Lua 收回高层语义，旧手写臂与开关全部删除，
   不留回落路径。
-- **P4-C（收口）**：`training_*_adjoint.comp.slang` 纯数学归到对应 op 的 `adjoint_entry`；
+- **P4-C（C1 已落地 2027-01-02：声明收口；C2 finiteOrZero 去重可选未做）**：
+  `training_*_adjoint.comp.slang` 薄包装/手写余量按 op 级 `adjointEntry` 如实登记；
   `training_loss` / `training_loss_reduce` / `training_dparams_reduce` 保留 loss/reduction op；
-  TBPTT `historyDetach` 做成显式边策略；全套夹具与门禁验收。
+  TBPTT `historyDetach` 做成显式边策略；全套夹具与门禁验收。纯数学 shell 抽取（`finiteOrZero`
+  4 份拷贝）不与 P4-C 绑定，另立独立评估。
 
 - 其余 pass 迁入 recipe（含阶段 0 前已手写的 pass 6 反向迁移，不是首次补 pass 6）。
 - `kdx/frame/training_pass_runtime.cppm` / `training_pass_impl.cppm` 的 stage switch 收缩成
@@ -1086,6 +1090,45 @@ public:
 - **未决**：`training_pass:shaders` 兼领保留 shader 烘焙与通用反向体（职责相邻合并，闭包 58）；
   `composed` 模式仍未真实演练（5 条均 `autogradFunction`）；P4-C（`training_*_adjoint` 纯数学
   归 op `adjoint_entry`、historyDetach 显式边策略、loss/reduction op 保留）未开工。
+
+### P4-C1 落地结果（2027-01-02）
+
+- **op 级 `adjointEntry` 登记**：`DiffMode` 追加 `autoBwdThinWrapper = 3`（保留
+  autoBwd=0 / manualAdjoint=1 / nonDiff=2）；`autoBwdThinWrapper ⇔ adjointEntry 非空` 在
+  C++ 校验器、反射工具与 Python checker 三处同口径；`math_ops_schema.lua` 4 条登记
+  （`upscaleRcasFilterColors → trainingRcasFilter`、
+  `upscaleLumaInstabilityWeightedFactor → trainingInstabilityWeightedReplay`、
+  `upscaleReactiveShadingChange` / `upscaleUpdateAccumulationPure → trainingReactivityReplay`，
+  多 op 共享薄包装合法）；accum 13 条 ops 保持 `autoBwd` 空（`trainingAccumReplay` 是 pass 级
+  重放薄包装，归 recipe 级）；accum_lr 保持 recipe 级 `manualEntry` / `main`；`just reflect`
+  重生成 `kdx/generated/math_ops.json`。未改 shader，薄包装仍住各自入口单元（Slang
+  2026.16 imported `bwd_diff` 约束）。
+- **`historyDetach` 显式边策略**：`RecipeEdgePolicy { normal, historyDetach }` +
+  `MathRecipePort.edgePolicy`；`historyDetach` 只允许 graphView + input + sampleRead + image +
+  catalogView 相位对、两端策略一致；3 对历史读端口共 6 条边标
+  `historyDetach`（accum `g_historyInternal`、instability `g_lumaHistorySrv`、reactivity
+  `g_accumulationSrv`），新增 `instability.history_detach` / `reactivity.history_detach` 两条
+  BoundaryOpSpec（`accum.history_detach` 保留，注册表 24 条）；`RgRecipeEdgeDesc.edgePolicy`
+  由编译器从端口拷贝，materializer/运行期不消费（K=1 行为不变；为后续 K>1 留切点，不实现
+  K>1）。不标 rcas `g_rcasInput`（同帧可微）、instability `g_currentLuma`（当前帧 luma）、
+  `new_locks`（无端口，注释标未来 K>1/alpha 挂载点）。7 枚历史资源的图级判定保留。
+- **loss/reduction 声明保留**：新增 `MathReductionOpSpec` / role 封闭词表
+  （loss/lossReduce/dparamsReduce）与校验器；catalog 增 `@recipe-data` 段 `lossReductionOps`
+  登记 `training_loss` / `training_loss_reduce` / `training_dparams_reduce`（passState 取契约
+  常量、sourceAnchor 逐字命中源码、note 写固定顺序归约语义）；不重写专用节点体/不新增 recipe。
+- **checker 读数**：5 条 recipe / op 引用 28 / 视图 43（动态 1） / 边界 26（锚 24） / 梯度行
+  42 / 参数 6 / push 字段 35 / 入口 5 / workgroup 5 / loss/reduction 3；`_MATH_OPS_ANCHORS`
+  22、`_RECIPE_ANCHORS` 56（薄包装匹配/不匹配/孤儿、historyDetach 双向/两端/误用、
+  lossReductionOps 未知 passState/锚漂/读不到/重复/空表/缺标记区）；`docs/风格检查规则.md
+  §30` 与 `docs/近期实测数据.md §19` 同步。
+- **验证**：零 shader/运行期/图结构变化；图哈希保持 `1569fc17e1b16854` / `adaade30ccafc31f`；
+  `just reflect` 二次幂等；`just test` 两轮一致 2725 例 / 455348 断言；`just checks --strict`
+  与 `just gates` 六步全绿；`just smoke --aa fsr` PASS；`just upscale-grad-check` 38/38 +
+  chain 6/6；四个 `training_*_grad_check.py` rc=0 且 `bitwise=True`；`just fsr-own-oracle-gpu`
+  15 组 + 反向锚 17/17；`just fsr-own-fp16-check` 15 组；`just sensitivity-check` PASS。
+- **未决**：`finiteOrZero` 4 份拷贝抽取到共享数学（C2）未做（唯一碰 shader 源、需 SPIR-V 重编
+  与全套 GPU 重证，独立评估）；`composed` 模式仍未真实演练；K>1 history adjoint 只留策略切点
+  不实现。
 
 ## 阶段 5：复用边界（后续，别现在做）
 

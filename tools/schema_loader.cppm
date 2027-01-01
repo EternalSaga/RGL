@@ -76,8 +76,8 @@ export struct SchemaMathOp {
 	std::string passState;      // 归属 pass 的 state 名（pass_vocabulary 的实际名字）
 	std::string sourceModule;   // 函数定义所在的 .slang（仓库相对路径）
 	std::string entry;          // findFunctionByName 的查找名（命名空间函数用 ns::fn）
-	std::string diff;           // autoBwd / manualAdjoint / nonDiff
-	std::string adjointEntry;   // 仅 diff == manualAdjoint 时可非空
+	std::string diff;           // autoBwd / manualAdjoint / nonDiff / autoBwdThinWrapper
+	std::string adjointEntry;   // diff == manualAdjoint / autoBwdThinWrapper 时必填，其余必须空
 	std::string sourceAnchor;   // 逐字存在于 sourceModule 文本的唯一片段
 	std::string returnType;     // C++/glm 返回类型
 	std::vector<SchemaMathOpParam> params;

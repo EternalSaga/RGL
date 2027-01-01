@@ -22,6 +22,15 @@ module;
 //   纯函数；固定梯度 manifest 行 id 引用 grad_51..55 + grad_58；参数引用 `sharpness`。
 // 表数据只存 id/名字引用（不复制签名/默认值/源码锚；各自真相源单处）。
 //
+// ## 阶段 4 P4-C 收口
+//
+// · `BoundaryOpSpec` 全表 24 条（含 `reactivity.history_detach` / `instability.history_detach`
+//   两条 historyDetach 边界；`accum.history_detach` 保留），3 对历史读端口显式
+//   `edgePolicy = historyDetach`（共 6 条边）；
+// · `lossReductionOps` 标记区（住 `math_recipe_catalog_impl.cppm`）登记 3 条保留的
+//   loss/reduction 专用节点声明（training_loss / training_loss_reduce /
+//   training_dparams_reduce），由 `mathReductionOpDecls()` 导出；不重写节点体、不新增 recipe。
+//
 // ## 契约
 //
 // 判据 = tests/test_math_recipe_catalog.cppm（全表校验器通过 / view 引用在 catalog 存在 /
@@ -74,5 +83,19 @@ export std::span<const BoundaryOpSpec> boundaryOpDecls();
  * @return 命中项指针；未命中返回 nullptr
  */
 export const BoundaryOpSpec* findBoundaryOpDecl(std::string_view id);
+
+/**
+ * 全部保留的 loss/reduction 专用节点声明（training_loss / training_loss_reduce /
+ * training_dparams_reduce；声明保留，不新增 recipe/不改节点体）。
+ * @return 声明 span
+ */
+export std::span<const MathReductionOpSpec> mathReductionOpDecls();
+
+/**
+ * 按 passState 名查 loss/reduction 专用节点声明。
+ * @param passState 契约 pass state 名（如 "training_loss"）
+ * @return 命中项指针；未命中返回 nullptr
+ */
+export const MathReductionOpSpec* findMathReductionOpDecl(std::string_view passState);
 
 }  // namespace Knodax

@@ -24,8 +24,16 @@ module;
 // ## 声明形状（P4-B1）
 //
 // 端口带 shaderBinding/role/phaseRole/phaseGroup；`g_historyInternal` 相位对 phaseRole =
-// opposite（读相反相位历史，K=1 detach）；op/端口归属派生边界/梯度/参数清单（无 recipe
-// 级平铺清单）；sizeFrom 由 `primaryOutputBinding` 决定。
+// opposite（读相反相位历史），显式 `edgePolicy = historyDetach`（K=1 stop-grad；
+// `accum.history_detach` 边界 id 挂在相位对 phaseA 端口；相位对两端 policy 一致）；
+// op/端口归属派生边界/梯度/参数清单（无 recipe 级平铺清单）；sizeFrom 由
+// `primaryOutputBinding` 决定。
+//
+// ## 未来挂载点（K>1 / alpha 消费）
+//
+// `new_locks`（`upscale_accumulate_sharpen` 写出的 r8 锁帧）当前未进 recipe 端口；未来
+// K>1 / alpha 消费需要时在此增端口（若跨越帧则该端口同样标 `edgePolicy = historyDetach`），
+// 不提前实现 K>1。
 
 module math_recipe_catalog:training_accum;
 
@@ -129,6 +137,7 @@ const std::array<MathRecipePort, 14> kAccumPorts{{
 	{.edge = MathEdgeRef{.kind = MathResourceKind::image,
 			.viewName = kUpscaleInternalUpscaled1Name},
 		.phase = RecipeEdgePhase::phaseA,
+		.edgePolicy = RecipeEdgePolicy::historyDetach,
 		.phaseRole = RecipePhaseRole::opposite,
 		.phaseGroup = RecipePhaseGroup::internalUpscaled,
 		.shaderBinding = "g_historyInternal",
@@ -137,6 +146,7 @@ const std::array<MathRecipePort, 14> kAccumPorts{{
 	{.edge = MathEdgeRef{.kind = MathResourceKind::image,
 			.viewName = kUpscaleInternalUpscaled2Name},
 		.phase = RecipeEdgePhase::phaseB,
+		.edgePolicy = RecipeEdgePolicy::historyDetach,
 		.phaseRole = RecipePhaseRole::opposite,
 		.phaseGroup = RecipePhaseGroup::internalUpscaled,
 		.shaderBinding = "g_historyInternal"},

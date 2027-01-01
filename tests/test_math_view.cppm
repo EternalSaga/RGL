@@ -18,8 +18,9 @@ module;
  *     - `isValidBufferViewSpec`：reflectStruct 无 schema 拒、reflectStruct 带定点拒、
  *       linearGrid 需合法 gridExtent、staticScale/perFrameDynamic/none 三档定点规则；
  *     - `isValidBoundaryOpSpec`：五个非空字段 + kind 值域；
- *     - `isValidMathOpSpec`：五非空字段、manualAdjoint 无 adjointEntry 拒、其余档 adjointEntry
- *       非空拒、inputs/outputs 非空、image 边 sliceMask!=0、boundaryOpIds 每项非空。
+ *     - `isValidMathOpSpec`：五非空字段、manualAdjoint / autoBwdThinWrapper 无 adjointEntry 拒、
+ *       autoBwd / nonDiff 带 adjointEntry 拒、inputs/outputs 非空、image 边 sliceMask!=0、
+ *       boundaryOpIds 每项非空。
  *
  * ## 变异红线声明（哪个变异让我红）
  *   M1. 改 `ExtentSpec` 尺寸/加非平凡成员 → 静态断言 + 用例 1 红；
@@ -34,8 +35,9 @@ module;
  *   M8. `isValidBufferViewSpec` 放过越界 elementEncoding / 无 schema 的 reflectStruct / reflectStruct 带定点 /
  *       perFrameDynamic 无 anchor / staticScale 非正或非有限 / none 带 scale 或 anchor → 用例 6 红；
  *   M9. `isValidBoundaryOpSpec` 放过五字段任一为空或 kind 越界 → 用例 7 红；
- *   M10. `isValidMathOpSpec` 放过 manualAdjoint 无 adjointEntry、非 manual 带 adjointEntry、
- *        image 边 sliceMask==0、空 boundaryOpId、空 inputs/outputs 或越界 kind → 用例 7 红。
+ *   M10. `isValidMathOpSpec` 放过 manualAdjoint / autoBwdThinWrapper 无 adjointEntry、
+ *        autoBwd / nonDiff 带 adjointEntry、image 边 sliceMask==0、空 boundaryOpId、
+ *        空 inputs/outputs 或越界 kind → 用例 7 红。
  */
 export module test_math_view;
 
@@ -609,6 +611,14 @@ TEST_CASE("math_view：BoundaryOpSpec 与 MathOpSpec 校验器正反锚") {
 		s.adjointEntry = {};
 		CHECK(isValidMathOpSpec(s));
 	}
+	{
+		// 新阳性锚：autoBwdThinWrapper = 静态薄包装入口（adjointEntry 必填）。
+		MathOpSpec s = opSpec(inputs, outputs);
+		s.diff = DiffMode::autoBwdThinWrapper;
+		s.adjointEntry = "trainingRcasFilter";
+		CHECK(isValidMathOpSpec(s));
+		CHECK(static_cast<uint8_t>(DiffMode::autoBwdThinWrapper) == 3u);
+	}
 
 	// 五非空字段反例。
 	for (int which = 0; which < 5; ++which) {
@@ -633,6 +643,22 @@ TEST_CASE("math_view：BoundaryOpSpec 与 MathOpSpec 校验器正反锚") {
 	}
 	{
 		MathOpSpec s = opSpec(inputs, outputs);
+		s.diff = DiffMode::nonDiff;
+		CHECK_FALSE(isValidMathOpSpec(s));
+	}
+	{
+		// autoBwdThinWrapper 缺 adjointEntry → 拒。
+		MathOpSpec s = opSpec(inputs, outputs);
+		s.diff = DiffMode::autoBwdThinWrapper;
+		s.adjointEntry = {};
+		CHECK_FALSE(isValidMathOpSpec(s));
+	}
+	{
+		// 非该档带 adjointEntry → 拒（autoBwd / nonDiff 都必须空）。
+		MathOpSpec s = opSpec(inputs, outputs);
+		s.diff = DiffMode::autoBwd;
+		CHECK_FALSE(isValidMathOpSpec(s));
+		s = opSpec(inputs, outputs);
 		s.diff = DiffMode::nonDiff;
 		CHECK_FALSE(isValidMathOpSpec(s));
 	}

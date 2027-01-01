@@ -24,10 +24,10 @@ module;
 //
 // ## 解析锚（Python 检查器 `rules_math_view` 的机器面）
 //
-// `@recipe-data.begin/end` 之间的常量表是唯一机器面（三份目录文件的标记区一起解析）；
-// `tools/checks/rules_math_view.py` 解析并与 math_ops.json / upscale_grad_manifest.lua /
-// math_view_catalog / 参数注册表 / 反射执行元数据对账。改数据不改标记 = 检查器解析不到而
-// 报错（不会静默变绿）。
+// `@recipe-data.begin/end` 之间的常量表是唯一机器面（三份目录文件的边界/recipe 标记区 +
+// 本文件的 `lossReductionOps` 标记区一起解析）；`tools/checks/rules_math_view.py` 解析并与
+// math_ops.json / upscale_grad_manifest.lua / math_view_catalog / 参数注册表 / 反射执行
+// 元数据对账。改数据不改标记 = 检查器解析不到而报错（不会静默变绿）。
 
 module math_recipe_catalog:impl;
 
@@ -180,6 +180,26 @@ const std::array<MathRecipeDecl, 1> kRecipeDecls{{
 }};
 // @recipe-data.end recipes
 
+// @recipe-data.begin lossReductionOps
+const std::array<MathReductionOpSpec, 3> kLossReductionOps{{
+	{.passState = kTrainingLossState,
+		.sourceFile = "kdx/shaders/training_loss.comp.slang",
+		.sourceAnchor = "const float invNormalizer = 1.0 / (3.0 * float(push.width) * float(push.height));",
+		.role = MathReductionOpRole::loss,
+		.note = "L2 占位 loss + dL/dout；块内 groupshared 固定 stride 128→1 归约（第一段固定顺序）"},
+	{.passState = kTrainingLossReduceState,
+		.sourceFile = "kdx/shaders/training_loss_reduce.comp.slang",
+		.sourceAnchor = "g_lossScalar[0] = scalar;",
+		.role = MathReductionOpRole::lossReduce,
+		.note = "单线程固定遍历顺序二段归约（无 float 原子；l2/l2_temporal 共用）"},
+	{.passState = kTrainingDparamsReduceState,
+		.sourceFile = "kdx/shaders/training_dparams_reduce.comp.slang",
+		.sourceAnchor = "grads.velocityFactor = gAcc.x + accumVelocity;",
+		.role = MathReductionOpRole::dparamsReduce,
+		.note = "固定遍历顺序三段归约 rcas→accum→reactivity（无 float 原子；合字段顺序写死）"},
+}};
+// @recipe-data.end lossReductionOps
+
 /** 把一段 range（std::array / std::span）追加进 vector（分区表拼连续表的唯一写法）。 */
 template <typename T, typename Range>
 void appendSpan(std::vector<T>& out, const Range& range) {
@@ -233,6 +253,15 @@ std::span<const BoundaryOpSpec> boundaryOpDecls() { return allBoundaryOps(); }
 const BoundaryOpSpec* findBoundaryOpDecl(std::string_view id) {
 	for (const BoundaryOpSpec& spec : allBoundaryOps())
 		if (spec.id == id)
+			return &spec;
+	return nullptr;
+}
+
+std::span<const MathReductionOpSpec> mathReductionOpDecls() { return kLossReductionOps; }
+
+const MathReductionOpSpec* findMathReductionOpDecl(std::string_view passState) {
+	for (const MathReductionOpSpec& spec : kLossReductionOps)
+		if (spec.passState == passState)
 			return &spec;
 	return nullptr;
 }

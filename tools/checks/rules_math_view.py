@@ -24,7 +24,8 @@
    恰好出现 1 次（0 次 = 锚漂，>1 次 = 锚不唯一）。按原文计数（不剥注释）——把签名抄进注释
    同样造成「锚不唯一」，那正是要求消歧的形态。
 3. **schema 自身约束**（与 `tools/reflection_tool.cpp::validateMathOpsSchema` 同口径）：
-   必填字段非空、`diff` 在合法词表内、`diff == manualAdjoint ⇔ adjointEntry 非空`、
+   必填字段非空、`diff` 在合法词表内（含 `autoBwdThinWrapper`）、
+   `diff ∈ {manualAdjoint, autoBwdThinWrapper} ⇔ adjointEntry 非空`、
    参数 name/type 非空、op `name` 不得重复。
 
 **不覆盖面（明写）**：不重新跑 Slang 反射（`just reflect` 才是反射对账面，本规则是纯文本；
@@ -121,7 +122,7 @@ _SCHEMA_FIELDS = ("name", "passState", "sourceModule", "entry", "diff", "adjoint
 # 必填非空字段（validateMathOpsSchema 的 require 清单；diff 另按合法词表判）
 _SCHEMA_REQUIRED = ("name", "passState", "sourceModule", "entry", "sourceAnchor",
                     "returnType")
-_DIFF_VALUES = ("autoBwd", "manualAdjoint", "nonDiff")
+_DIFF_VALUES = ("autoBwd", "manualAdjoint", "nonDiff", "autoBwdThinWrapper")
 # JSON 侧来自 Slang 反射的 bool 字段（值不参与 schema 对账，但必须存在且类型正确）
 _JSON_BOOL_FIELDS = ("differentiable", "noDiff")
 
@@ -178,12 +179,14 @@ def _schema_constraint_issues(ws: list[Warning], schema_rel: str, schema_ops: li
             ws.append(_fail(schema_rel, line,
                             f"{where}: diff='{diff}' 非法（合法值："
                             + " / ".join(_DIFF_VALUES) + "）"))
-        if diff == "manualAdjoint" and not adj:
-            ws.append(_fail(schema_rel, line, f"{where}: diff=manualAdjoint 但 adjointEntry 为空"))
-        if diff != "manualAdjoint" and adj:
+        requires_entry = diff in ("manualAdjoint", "autoBwdThinWrapper")
+        if requires_entry and not adj:
+            ws.append(_fail(schema_rel, line,
+                            f"{where}: diff={diff} 但 adjointEntry 为空"))
+        if not requires_entry and adj:
             ws.append(_fail(schema_rel, line,
                             f"{where}: diff='{diff}' 但 adjointEntry='{adj}' 非空"
-                            "（只有 manualAdjoint 可填）"))
+                            "（只有 manualAdjoint / autoBwdThinWrapper 可填）"))
         params = op.get("params")
         if params is not None and not isinstance(params, list):
             ws.append(_fail(schema_rel, line,
@@ -560,6 +563,20 @@ _MUT_DIFF = _ops(lambda o: o[0].__setitem__("diff", "nonDiff"))
 _MUT_OUT_TRUE = _ops(lambda o: o[0]["params"][0].__setitem__("out", True))
 _MUT_BAD_BOOL = _ops(lambda o: o[1].pop("noDiff"))
 _MUT_BOUNDARY = _ops(lambda o: o[1].__setitem__("boundaryOpIds", []))
+_MUT_THIN = _ops(lambda o: o[0].update(
+    {"diff": "autoBwdThinWrapper", "adjointEntry": "probeWrapper"}))
+_MUT_THIN_NOENTRY = _ops(lambda o: o[0].update(
+    {"diff": "autoBwdThinWrapper", "adjointEntry": ""}))
+_MUT_AUTOBWD_ENTRY = _ops(lambda o: o[0].__setitem__("adjointEntry", "probeWrapper"))
+_ANCHOR_SCHEMA_THIN = _ANCHOR_SCHEMA.replace(
+    '            diff = "autoBwd",\n            adjointEntry = "",',
+    '            diff = "autoBwdThinWrapper",\n            adjointEntry = "probeWrapper",', 1)
+_ANCHOR_SCHEMA_THIN_NOENTRY = _ANCHOR_SCHEMA.replace(
+    '            diff = "autoBwd",\n            adjointEntry = "",',
+    '            diff = "autoBwdThinWrapper",\n            adjointEntry = "",', 1)
+_ANCHOR_SCHEMA_AUTOBWD_ENTRY = _ANCHOR_SCHEMA.replace(
+    '            diff = "autoBwd",\n            adjointEntry = "",',
+    '            diff = "autoBwd",\n            adjointEntry = "probeWrapper",', 1)
 
 _SOURCES_OK = {_ANCHOR_MODULE: _ANCHOR_SOURCE}
 _SOURCE_DOUBLED = _ANCHOR_SOURCE + "\n" + _ANCHOR_SOURCE
@@ -625,6 +642,17 @@ _MATH_OPS_ANCHORS: tuple[tuple[str, str | None, str | None, dict[str, str | None
     ("sourceModule 读不到 → 报失效（error，该 op 锚面空跑）",
      _ANCHOR_SCHEMA, _jtext(_ops()), {},
      (("sourceModule", "error"), ("读不到", "error"))),
+    ("autoBwdThinWrapper 带 adjointEntry → 合法（阳性变体，0 条）",
+     _ANCHOR_SCHEMA_THIN, _jtext(_MUT_THIN), _SOURCES_OK, ()),
+    ("autoBwdThinWrapper 缺 adjointEntry → schema 约束 error",
+     _ANCHOR_SCHEMA_THIN_NOENTRY, _jtext(_MUT_THIN_NOENTRY), _SOURCES_OK,
+     (("autoBwdThinWrapper 但 adjointEntry 为空", "error"),)),
+    ("autoBwd 带 adjointEntry → schema 约束 error",
+     _ANCHOR_SCHEMA_AUTOBWD_ENTRY, _jtext(_MUT_AUTOBWD_ENTRY), _SOURCES_OK,
+     (("diff='autoBwd' 但 adjointEntry='probeWrapper' 非空", "error"),)),
+    ("schema/JSON diff 不一致（thin vs autoBwd）→ 报字段 diff 不一致 warning",
+     _ANCHOR_SCHEMA_THIN, _jtext(_ops()), _SOURCES_OK,
+     (("字段 'diff' 不一致", "warning"),)),
 )
 
 
@@ -1547,6 +1575,7 @@ _VALID_PHASE_ROLES = ("none", "current", "opposite")
 _VALID_PHASE_GROUPS = ("none", "internalUpscaled", "accumulation", "lumaHistory",
                        "currentLuma")
 _VALID_PHASES = ("single", "phaseA", "phaseB")
+_VALID_EDGE_POLICIES = ("normal", "historyDetach")
 _VALID_SOURCES = ("catalogView", "chainColorInput")
 _VALID_DIRECTIONS = ("input", "output")
 _VALID_USAGES = ("sampleRead", "storageRead", "storageImageWrite")
@@ -1686,12 +1715,13 @@ def _parse_push_canonical(push_context_text: str | None,
 
 def _check_boundary_registry(ws: list[Warning], tables: list[tuple[str, list, str]],
                              catalog_rel: str, constants: dict[str, str], load_source,
-                             counts: dict[str, int]) -> set[str]:
+                             counts: dict[str, int]) -> tuple[set[str], dict[str, str]]:
     if not tables:
         ws.append(_recipe_fail(catalog_rel, 0,
                                "解析不到 kBoundaryOps 表或表为空（标记块被删/数据格式变了？）"))
-        return set()
+        return set(), {}
     ids: set[str] = set()
+    kinds: dict[str, str] = {}
     for table_name, raw, rel in tables:
         if not raw:
             ws.append(_recipe_fail(rel, 0, f"{table_name} 表为空（扫描面为空）"))
@@ -1717,6 +1747,7 @@ def _check_boundary_registry(ws: list[Warning], tables: list[tuple[str, list, st
             if kind not in _BOUNDARY_KINDS:
                 ws.append(_recipe_fail(rel, 0,
                                        f"BoundaryOpSpec '{bid}' 的 kind={kind!r} 不在合法词表"))
+            kinds[bid] = kind
             src_file = spec.get("sourceFile") if isinstance(spec.get("sourceFile"), str) else ""
             anchor = spec.get("sourceAnchor") if isinstance(spec.get("sourceAnchor"), str) else ""
             if src_file and anchor:
@@ -1730,7 +1761,7 @@ def _check_boundary_registry(ws: list[Warning], tables: list[tuple[str, list, st
                                       f"（锚漂）：{anchor!r}", "warning"))
                 else:
                     counts["边界锚"] += 1
-    return ids
+    return ids, kinds
 
 
 def _symbol_list(value) -> list[str]:
@@ -1768,7 +1799,7 @@ def _check_port(ws, rel, rid, port, constants, views, boundary_ids, manifest_ids
                 counts) -> dict:
     out = {"role": "", "shaderBinding": "", "view": "", "source": "catalogView",
            "direction": "input", "usage": "sampleRead", "phase": "single",
-           "phaseRole": "none", "phaseGroup": "none", "kind": "",
+           "edgePolicy": "normal", "phaseRole": "none", "phaseGroup": "none", "kind": "",
            "boundaryOpIds": [], "gradManifestIds": []}
     if not isinstance(port, dict):
         ws.append(Warning(rel, 0, _RECIPE_PFX + f"recipe '{rid}' 的端口不是表", "warning"))
@@ -1792,6 +1823,7 @@ def _check_port(ws, rel, rid, port, constants, views, boundary_ids, manifest_ids
     ext = _recipe_symbol(port.get("externalSlot")) or "none"
     sampler = _recipe_symbol(port.get("samplerRole")) or "none"
     phase = _recipe_symbol(port.get("phase")) or "single"
+    edge_policy = _recipe_symbol(port.get("edgePolicy")) or "normal"
     phase_role = _recipe_symbol(port.get("phaseRole")) or "none"
     phase_group = _recipe_symbol(port.get("phaseGroup")) or "none"
     source = _recipe_symbol(port.get("source")) or "catalogView"
@@ -1803,6 +1835,7 @@ def _check_port(ws, rel, rid, port, constants, views, boundary_ids, manifest_ids
                               (ext, _VALID_EXTERNAL_SLOTS, "externalSlot"),
                               (sampler, _VALID_SAMPLER_ROLES, "samplerRole"),
                               (phase, _VALID_PHASES, "phase"),
+                              (edge_policy, _VALID_EDGE_POLICIES, "edgePolicy"),
                               (phase_role, _VALID_PHASE_ROLES, "phaseRole"),
                               (phase_group, _VALID_PHASE_GROUPS, "phaseGroup"),
                               (source, _VALID_SOURCES, "source"),
@@ -1894,15 +1927,136 @@ def _check_port(ws, rel, rid, port, constants, views, boundary_ids, manifest_ids
                     or view != sampler_role_name):
                 ws.append(Warning(rel, 0, _RECIPE_PFX + f"recipe '{rid}' 的 sampler 端口语义/"
                                   "角色占位名不符", "warning"))
+    if edge_policy == "historyDetach":
+        if (role != "graphView" or direction != "input" or usage != "sampleRead"
+                or kind != "image" or source != "catalogView" or phase == "single"
+                or phase_role == "none" or phase_group == "none"
+                or ext != "none" or sampler != "none"):
+            ws.append(Warning(rel, 0, _RECIPE_PFX + f"recipe '{rid}' 的 edgePolicy=historyDetach "
+                              "只允许 graphView + input + sampleRead + image 的 catalogView "
+                              "相位对", "warning"))
     b_refs = _validate_refs(ws, rel, rid, "boundaryOpIds", port.get("boundaryOpIds"),
                             boundary_ids, "BoundaryOpSpec 注册表")
     g_refs = _validate_refs(ws, rel, rid, "gradManifestIds", port.get("gradManifestIds"),
                             manifest_ids, "upscale_grad_manifest 行")
     out.update({"role": role, "shaderBinding": binding, "view": view, "source": source,
                 "direction": direction, "usage": usage, "phase": phase,
-                "phaseRole": phase_role, "phaseGroup": phase_group, "kind": kind,
+                "edgePolicy": edge_policy, "phaseRole": phase_role,
+                "phaseGroup": phase_group, "kind": kind,
                 "boundaryOpIds": b_refs, "gradManifestIds": g_refs})
     return out
+
+
+def _parse_pass_states(constants_text: str) -> set[str]:
+    """从 pass_vocabulary 常量文本提取已登记 pass state 名（kComputePassStates + kAllPassStates）。"""
+    stripped = _strip_cpp_comments(constants_text)
+    states: set[str] = set()
+    for name in ("kComputePassStates", "kAllPassStates"):
+        m = re.search(r'\b' + name + r'\s*\{\{(.*?)\}\}\s*;', stripped, re.S)
+        if m:
+            states.update(re.findall(r'"([^"]+)"', m.group(1)))
+    return states
+
+
+_VALID_REDUCTION_ROLES = ("loss", "lossReduce", "dparamsReduce")
+
+
+def _check_loss_reduction_ops(ws: list[Warning], specs: list, rel: str,
+                              constants: dict[str, str], pass_states: set[str],
+                              load_source, counts: dict[str, int]) -> None:
+    """loss/reduction 专用节点声明对账（passState 词表/唯一、role 词表、sourceFile 可读、
+    sourceAnchor 出现 ≥1 次）。"""
+    if not specs:
+        ws.append(_recipe_fail(rel, 0, "lossReductionOps 解析出 0 条（扫描面为空）"))
+        return
+    seen: set[str] = set()
+    for i, spec in enumerate(specs):
+        if not isinstance(spec, dict):
+            ws.append(_recipe_fail(rel, 0, f"lossReductionOps[{i}] 不是表"))
+            continue
+        raw_pass = spec.get("passState")
+        pass_state = ""
+        if not isinstance(raw_pass, str) or not raw_pass:
+            ws.append(_recipe_fail(rel, 0, f"lossReductionOps[{i}] 缺 passState"))
+        else:
+            pass_state = constants.get(raw_pass, raw_pass)
+            if pass_state not in pass_states:
+                ws.append(_recipe_fail(rel, 0, f"lossReductionOps[{i}] passState="
+                                       f"{pass_state!r} 不在 pass_vocabulary 词表"))
+            if pass_state in seen:
+                ws.append(_recipe_fail(rel, 0,
+                                       f"lossReductionOps passState 重复：{pass_state}"))
+            seen.add(pass_state)
+        for field in ("sourceFile", "sourceAnchor", "note"):
+            val = spec.get(field)
+            if not isinstance(val, str) or not val:
+                ws.append(_recipe_fail(rel, 0,
+                                       f"lossReductionOps[{i}] 的 {field} 为空/非字符串"))
+        role = _recipe_symbol(spec.get("role"))
+        if role not in _VALID_REDUCTION_ROLES:
+            ws.append(_recipe_fail(rel, 0,
+                                   f"lossReductionOps[{i}] role={role!r} 不在合法词表"))
+        src_file = spec.get("sourceFile") if isinstance(spec.get("sourceFile"), str) else ""
+        anchor = spec.get("sourceAnchor") if isinstance(spec.get("sourceAnchor"), str) else ""
+        if src_file and anchor:
+            src = load_source(src_file)
+            if src is None:
+                ws.append(_recipe_fail(src_file, 0,
+                                       f"lossReductionOps '{pass_state or i}' 的 sourceFile 读不到"))
+            elif src.count(anchor) == 0:
+                ws.append(Warning(src_file, 0, _RECIPE_PFX + f"lossReductionOps "
+                                  f"'{pass_state or i}' 的 sourceAnchor 出现 0 次（锚漂）："
+                                  f"{anchor!r}", "warning"))
+            else:
+                counts["loss/reduction锚"] += 1
+        counts["loss/reduction"] += 1
+
+
+def _check_op_adjoint_wiring(ws: list[Warning], decls: list, decl_rels: list[str],
+                             ops: dict[str, dict], math_ops_rel: str) -> None:
+    """op 级 adjointEntry ↔ recipe wrapperEntry 对账（薄包装如实建模；多 op 共享合法；
+    带 adjointEntry 的 op 无 recipe 引用 = 孤儿）。"""
+    covered: set[str] = set()
+    for decl, rel in zip(decls, decl_rels):
+        if not isinstance(decl, dict) or not isinstance(decl.get("recipe"), dict):
+            continue
+        recipe = decl["recipe"]
+        rid = recipe.get("id") if isinstance(recipe.get("id"), str) else ""
+        mode = _recipe_symbol(recipe.get("mode")) or "autogradFunction"
+        adj = recipe.get("adjoint") if isinstance(recipe.get("adjoint"), dict) else {}
+        kind = _recipe_symbol(adj.get("kind"))
+        wrapper = adj.get("wrapperEntry") if isinstance(adj.get("wrapperEntry"), str) else ""
+        ops_raw = recipe.get("ops")
+        if not isinstance(ops_raw, list):
+            continue
+        for op in ops_raw:
+            if not isinstance(op, dict):
+                continue
+            name = op.get("name")
+            if not isinstance(name, str) or not name:
+                continue
+            meta = ops.get(name)
+            if not isinstance(meta, dict):
+                continue
+            entry = meta.get("adjointEntry") if isinstance(meta.get("adjointEntry"), str) else ""
+            if not entry:
+                continue
+            covered.add(name)
+            if mode != "autogradFunction" or kind != "autoBwdThinWrapper":
+                ws.append(Warning(rel, 0, _RECIPE_PFX + f"recipe '{rid}' 引用带 adjointEntry "
+                                  f"'{entry}' 的 mathOp '{name}' 但 recipe 不是 "
+                                  "autogradFunction + autoBwdThinWrapper", "warning"))
+            elif entry != wrapper:
+                ws.append(Warning(rel, 0, _RECIPE_PFX + f"recipe '{rid}' 的 mathOp '{name}' "
+                                  f"adjointEntry '{entry}' ≠ adjoint.wrapperEntry '{wrapper}'",
+                                  "warning"))
+    for name, meta in ops.items():
+        if not isinstance(meta, dict):
+            continue
+        entry = meta.get("adjointEntry") if isinstance(meta.get("adjointEntry"), str) else ""
+        if entry and name not in covered:
+            ws.append(Warning(math_ops_rel, 0, _RECIPE_PFX + f"mathOp '{name}' 带 adjointEntry "
+                              f"'{entry}' 但未被任何 recipe 引用（孤儿）", "warning"))
 
 
 def _check_op(ws, rel, rid, op, constants, ops, boundary_ids, manifest_ids, param_names,
@@ -1928,10 +2082,11 @@ def _check_op(ws, rel, rid, op, constants, ops, boundary_ids, manifest_ids, para
         ws.append(Warning(rel, 0, _RECIPE_PFX + f"recipe '{rid}' 引用的 mathOp '{name}' "
                           "不在 math_ops.json 里", "warning"))
         return out
-    if op_meta.get("diff") == "manualAdjoint" and not op_meta.get("adjointEntry"):
-        ws.append(Warning(rel, 0, _RECIPE_PFX + f"mathOp '{name}' manualAdjoint 缺导数入口 "
-                          "(adjointEntry 为空)", "warning"))
-    if op_meta.get("diff") != "manualAdjoint" and op_meta.get("adjointEntry"):
+    requires_entry = op_meta.get("diff") in ("manualAdjoint", "autoBwdThinWrapper")
+    if requires_entry and not op_meta.get("adjointEntry"):
+        ws.append(Warning(rel, 0, _RECIPE_PFX + f"mathOp '{name}' "
+                          f"{op_meta.get('diff')} 缺导数入口 (adjointEntry 为空)", "warning"))
+    if not requires_entry and op_meta.get("adjointEntry"):
         ws.append(Warning(rel, 0, _RECIPE_PFX + f"mathOp '{name}' diff={op_meta.get('diff')!r} "
                           "但 adjointEntry 非空", "warning"))
     module = op_meta.get("sourceModule") if isinstance(op_meta.get("sourceModule"), str) else ""
@@ -1984,6 +2139,11 @@ def _check_phase_coverage(ws, rel, rid, ports: list[dict]) -> None:
             ws.append(Warning(rel, 0, _RECIPE_PFX + f"recipe '{rid}' 的相位对 '{binding}' "
                               "phaseRole/phaseGroup 必须相同非 none", "warning"))
             continue
+        if a["edgePolicy"] != b["edgePolicy"]:
+            ws.append(Warning(rel, 0, _RECIPE_PFX + f"recipe '{rid}' 的相位对 '{binding}' "
+                              f"edgePolicy 必须两端一致（{a['edgePolicy']} vs {b['edgePolicy']}）",
+                              "warning"))
+            continue
         va, vb = a["view"], b["view"]
         if not (va.endswith("_1") and vb.endswith("_2") and va[:-1] == vb[:-1]):
             ws.append(Warning(rel, 0, _RECIPE_PFX + f"recipe '{rid}' 相位别名族不配对："
@@ -1996,9 +2156,27 @@ def _check_phase_coverage(ws, rel, rid, ports: list[dict]) -> None:
             seen_prefixes.add(prefix)
 
 
+def _history_policy_boundary_refs(ws, rel, rid, ports: list[dict],
+                                  boundary_kinds: dict[str, str]) -> list[str]:
+    """historyDetach 相位对（phaseA 端口挂边界）→ 该对的 historyDetach 边界引用。"""
+    refs: list[str] = []
+    for p in ports:
+        if p["edgePolicy"] != "historyDetach" or p["phase"] != "phaseA":
+            continue
+        hist = [bid for bid in p["boundaryOpIds"]
+                if boundary_kinds.get(bid) == "historyDetach"]
+        if not hist:
+            ws.append(Warning(rel, 0, _RECIPE_PFX + f"recipe '{rid}' 的 historyDetach 相位对 "
+                              f"'{p['shaderBinding']}' 必须引用一条 kind=historyDetach 的边界",
+                              "warning"))
+        refs.extend(hist)
+    return refs
+
+
 def _check_recipe(ws, rel, decl, constants, views, ops, boundary_ids, manifest_ids,
                   param_registry_text, param_names, load_source, seen_ids, counts,
-                  metadata: dict, bindings_map: dict, canonical_push: dict) -> dict | None:
+                  metadata: dict, bindings_map: dict, canonical_push: dict,
+                  boundary_kinds: dict[str, str]) -> dict | None:
     if not isinstance(decl, dict) or not isinstance(decl.get("recipe"), dict):
         ws.append(_recipe_fail(rel, 0, "kRecipeDecls 项缺 recipe 表"))
         return None
@@ -2027,6 +2205,7 @@ def _check_recipe(ws, rel, decl, constants, views, ops, boundary_ids, manifest_i
         primary = ""
     ports_raw = recipe.get("ports")
     ports: list[dict] = []
+    history_boundary_refs: list[str] = []
     if not isinstance(ports_raw, list) or not ports_raw:
         ws.append(Warning(rel, 0, _RECIPE_PFX + f"recipe '{rid}' 的 ports 为空", "warning"))
     else:
@@ -2034,6 +2213,8 @@ def _check_recipe(ws, rel, decl, constants, views, ops, boundary_ids, manifest_i
             ports.append(_check_port(ws, rel, rid, p, constants, views, boundary_ids,
                                      manifest_ids, counts))
         _check_phase_coverage(ws, rel, rid, ports)
+        history_boundary_refs = _history_policy_boundary_refs(ws, rel, rid, ports,
+                                                              boundary_kinds)
         if primary:
             hits = [i for i, p in enumerate(ports) if p["direction"] == "output"
                     and p["shaderBinding"] == primary]
@@ -2268,7 +2449,8 @@ def _check_recipe(ws, rel, decl, constants, views, ops, boundary_ids, manifest_i
                 and p["view"]:
             edges.append((p["view"], "output"))
     return {"id": rid, "adjoint": adj_state, "forward": fwd_state,
-            "adjointPassState": adj_state, "edges": edges}
+            "adjointPassState": adj_state, "edges": edges,
+            "historyBoundaryRefs": history_boundary_refs}
 
 
 def _reconcile_recipes(
@@ -2292,7 +2474,8 @@ def _reconcile_recipes(
 ) -> tuple[list[Warning], dict[str, int]]:
     ws: list[Warning] = []
     counts = {"recipes": 0, "ops": 0, "视图": 0, "动态视图": 0, "边界": 0, "边界锚": 0,
-              "梯度行": 0, "参数": 0, "push字段": 0, "入口": 0, "workgroup": 0}
+              "梯度行": 0, "参数": 0, "push字段": 0, "入口": 0, "workgroup": 0,
+              "loss/reduction": 0, "loss/reduction锚": 0}
     if isinstance(catalog_texts, str) or catalog_texts is None:
         catalog_texts = [catalog_texts]
     if isinstance(catalog_rels, str) or catalog_rels is None:
@@ -2311,6 +2494,10 @@ def _reconcile_recipes(
     if not constants:
         return [_recipe_fail(constants_rel, 0,
                              "契约常量解析出 0 条（解析器失效）——本次未做任何对账")], counts
+    pass_states = _parse_pass_states(constants_text)
+    if not pass_states:
+        ws.append(_recipe_fail(constants_rel, 0,
+                               "pass_vocabulary 词表解析出 0 条（解析器失效）"))
     if view_catalog_text is None:
         return [_recipe_fail(view_catalog_rel, 0,
                              f"读不到视图目录（{view_catalog_rel}）——本次未做任何对账")], counts
@@ -2360,6 +2547,18 @@ def _reconcile_recipes(
     array_rel: dict[str, str] = {}
     boundary_region_found = False
     recipe_region_found = False
+    loss_reduction_region_found = False
+
+    def _merge_region(raw: dict, rel: str) -> None:
+        for name, value in raw.items():
+            if name in raw_env:
+                ws.append(_recipe_fail(rel, 0,
+                                       f"常量表 {name} 在 recipe 目录文件间重名（数组名必须"
+                                       "全局唯一）"))
+                continue
+            raw_env[name] = value
+            array_rel[name] = rel
+
     for text, rel in zip(catalog_texts, catalog_rels):
         if text is None:
             ws.append(_recipe_fail(rel, 0,
@@ -2379,22 +2578,37 @@ def _reconcile_recipes(
             if err:
                 ws.append(_recipe_fail(rel, 0, err))
                 continue
-            for name, value in raw.items():
-                if name in raw_env:
-                    ws.append(_recipe_fail(rel, 0,
-                                           f"常量表 {name} 在 recipe 目录文件间重名（数组名必须"
-                                           "全局唯一）"))
-                    continue
-                raw_env[name] = value
-                array_rel[name] = rel
+            _merge_region(raw, rel)
+        lr_region = _cpp_region(text, "lossReductionOps")
+        if lr_region is not None:
+            loss_reduction_region_found = True
+            raw, err = _parse_cpp_array_decls_raw(lr_region)
+            if err:
+                ws.append(_recipe_fail(rel, 0, err))
+            else:
+                _merge_region(raw, rel)
+    if not loss_reduction_region_found:
+        ws.append(_recipe_fail(default_rel, 0,
+                               "找不到 // @recipe-data.begin/end lossReductionOps 区段"
+                               "（标记被删？）"))
     env = {k: _resolve_env(v, raw_env) for k, v in raw_env.items()}
+    if loss_reduction_region_found:
+        reduction_specs: list = []
+        reduction_rel = default_rel
+        for k, v in env.items():
+            if k.endswith("LossReductionOps") and isinstance(v, list):
+                reduction_specs.extend(v)
+                reduction_rel = array_rel.get(k, default_rel)
+        _check_loss_reduction_ops(ws, reduction_specs, reduction_rel, constants, pass_states,
+                                  load_source, counts)
     boundary_ids: set[str] = set()
+    boundary_kinds: dict[str, str] = {}
     if boundary_region_found:
         boundary_tables = [(k, v, array_rel.get(k, default_rel)) for k, v in env.items()
                            if k.endswith("BoundaryOps") and isinstance(v, list)]
         if boundary_tables:
-            boundary_ids = _check_boundary_registry(ws, boundary_tables, default_rel,
-                                                    constants, load_source, counts)
+            boundary_ids, boundary_kinds = _check_boundary_registry(
+                ws, boundary_tables, default_rel, constants, load_source, counts)
             if not boundary_ids:
                 ws.append(_recipe_fail(default_rel, 0,
                                        "BoundaryOpSpec 注册表解析出 0 条（扫描面为空）"))
@@ -2418,9 +2632,17 @@ def _reconcile_recipes(
     for decl, rel in zip(decls, decl_rels):
         info = _check_recipe(ws, rel, decl, constants, views, ops, boundary_ids, manifest_ids,
                              param_registry_text or "", param_names, load_source, seen_ids,
-                             counts, metadata, bindings_map, canonical_push)
+                             counts, metadata, bindings_map, canonical_push, boundary_kinds)
         if info is not None:
             infos.append(info)
+    _check_op_adjoint_wiring(ws, decls, decl_rels, ops, math_ops_rel)
+    used_history_boundary_refs: set[str] = set()
+    for info in infos:
+        used_history_boundary_refs.update(info.get("historyBoundaryRefs", []))
+    for bid, kind in sorted(boundary_kinds.items()):
+        if kind == "historyDetach" and bid not in used_history_boundary_refs:
+            ws.append(Warning(default_rel, 0, _RECIPE_PFX + f"BoundaryOpSpec '{bid}'（kind="
+                              "historyDetach）未被任何 historyDetach 策略端口引用", "warning"))
     for decl in decls:
         if isinstance(decl, dict) and isinstance(decl.get("recipe"), dict):
             recipe = decl["recipe"]
@@ -2500,6 +2722,7 @@ export inline constexpr std::string_view kProbeAdjState = "probe_adj";
 export inline constexpr std::string_view kProbeAdjState2 = "probe_adj2";
 export inline constexpr std::string_view kProbePrereqState = "probe_prereq";
 export inline constexpr std::string_view kProbeAnchorState = "probe_tonemap";
+export inline constexpr std::string_view kProbeLossState = "probe_loss";
 export inline constexpr std::string_view kProbeInName = "probe_in";
 export inline constexpr std::string_view kProbeOutName = "probe_out";
 export inline constexpr std::string_view kProbePhase1Name = "probe_phase_1";
@@ -2512,6 +2735,9 @@ export inline constexpr std::string_view kUpscaleDefaultReactivityMaskName =
     "probe_reactive_mask";
 export inline constexpr std::string_view kRecipeChainColorInputRole = "chain_color_input";
 export inline constexpr std::string_view kRecipeSamplerRoleName = "sampler_linear_clamp";
+export inline constexpr std::array<std::string_view, 3> kComputePassStates{{
+    "probe_loss", "probe_fwd", "probe_adj",
+}};
 """
 
 _ANCHOR_RECIPE_VIEW_CATALOG = """\
@@ -2530,23 +2756,36 @@ constexpr std::array<BufferViewDecl, 1> kProbeBufferDecls{{
 }};
 """
 
-_ANCHOR_RECIPE_MATH_OPS_JSON = json.dumps({
-    "note": "synthetic",
-    "ops": [{
-        "name": "probeOp",
-        "passState": "probe_fwd",
-        "sourceModule": "kdx/shaders/probe.slang",
-        "entry": "probeOp",
-        "diff": "autoBwd",
-        "adjointEntry": "",
-        "sourceAnchor": "float probeOp(float x)",
-        "returnType": "float",
-        "differentiable": True,
-        "noDiff": False,
-        "params": [{"name": "x", "type": "float", "out": False, "inOut": False}],
-        "boundaryOpIds": ["probe.store_ste"],
-    }],
-}, ensure_ascii=False, indent=2)
+_ANCHOR_RECIPE_OP_BASE = {
+    "name": "probeOp",
+    "passState": "probe_fwd",
+    "sourceModule": "kdx/shaders/probe.slang",
+    "entry": "probeOp",
+    "diff": "autoBwd",
+    "adjointEntry": "",
+    "sourceAnchor": "float probeOp(float x)",
+    "returnType": "float",
+    "differentiable": True,
+    "noDiff": False,
+    "params": [{"name": "x", "type": "float", "out": False, "inOut": False}],
+    "boundaryOpIds": ["probe.store_ste"],
+}
+_THIN_OP = {**_ANCHOR_RECIPE_OP_BASE, "diff": "autoBwdThinWrapper",
+            "adjointEntry": "probeWrapper"}
+
+
+def _probe_recipe_ops_json(ops: list[dict]) -> str:
+    return json.dumps({"note": "synthetic", "ops": ops}, ensure_ascii=False, indent=2)
+
+
+_ANCHOR_RECIPE_MATH_OPS_JSON = _probe_recipe_ops_json([_ANCHOR_RECIPE_OP_BASE])
+_ANCHOR_RECIPE_MATH_OPS_THIN_MATCH = _probe_recipe_ops_json([_THIN_OP])
+_ANCHOR_RECIPE_MATH_OPS_THIN_MISMATCH = _probe_recipe_ops_json(
+    [{**_THIN_OP, "adjointEntry": "otherWrapper"}])
+_ANCHOR_RECIPE_MATH_OPS_ORPHAN = _probe_recipe_ops_json([
+    _ANCHOR_RECIPE_OP_BASE,
+    {**_THIN_OP, "name": "probeOrphan", "entry": "probeOrphan"},
+])
 
 _ANCHOR_RECIPE_MANIFEST = """\
 return {
@@ -2679,6 +2918,69 @@ const std::array<MathRecipePort, 7> kProbePorts{{
 }};
 """
 
+_PROBE_HISTORY_PORTS = _PROBE_PORTS.replace(
+    '        .phase = RecipeEdgePhase::phaseA,\n'
+    '        .phaseRole = RecipePhaseRole::current,\n'
+    '        .phaseGroup = RecipePhaseGroup::internalUpscaled,\n'
+    '        .shaderBinding = "g_b"},\n',
+    '        .phase = RecipeEdgePhase::phaseA,\n'
+    '        .edgePolicy = RecipeEdgePolicy::historyDetach,\n'
+    '        .phaseRole = RecipePhaseRole::current,\n'
+    '        .phaseGroup = RecipePhaseGroup::internalUpscaled,\n'
+    '        .shaderBinding = "g_b",\n'
+    '        .boundaryOpIds = kProbeHistoryBounds},\n').replace(
+    '        .phase = RecipeEdgePhase::phaseB,\n'
+    '        .phaseRole = RecipePhaseRole::current,\n'
+    '        .phaseGroup = RecipePhaseGroup::internalUpscaled,\n'
+    '        .shaderBinding = "g_b"},\n',
+    '        .phase = RecipeEdgePhase::phaseB,\n'
+    '        .edgePolicy = RecipeEdgePolicy::historyDetach,\n'
+    '        .phaseRole = RecipePhaseRole::current,\n'
+    '        .phaseGroup = RecipePhaseGroup::internalUpscaled,\n'
+    '        .shaderBinding = "g_b"},\n')
+
+_PROBE_HISTORY_ARRAY = (
+    'const std::array<std::string_view, 1> kProbeHistoryBounds{{ "probe.history" }};\n')
+
+_PROBE_HISTORY_BOUNDARY_OPS = """\
+const std::array<BoundaryOpSpec, 3> kBoundaryOps{{
+    {.id = "probe.store_ste", .kind = BoundaryOpKind::imageStoreQuant,
+        .forwardBehavior = "store", .backwardProxy = "STE",
+        .sourceFile = "kdx/shaders/probe.slang", .sourceAnchor = "probeStore"},
+    {.id = "probe.finite", .kind = BoundaryOpKind::singularityGuard,
+        .forwardBehavior = "finite", .backwardProxy = "0",
+        .sourceFile = "kdx/shaders/probe.slang", .sourceAnchor = "probeFinite"},
+    {.id = "probe.history", .kind = BoundaryOpKind::historyDetach,
+        .forwardBehavior = "history read", .backwardProxy = "K=1 detach",
+        .sourceFile = "kdx/shaders/probe.slang", .sourceAnchor = "probeHistory"},
+}};
+"""
+
+_PROBE_LOSS_REDUCTION = """\
+const std::array<MathReductionOpSpec, 1> kLossReductionOps{{
+    {.passState = kProbeLossState,
+        .sourceFile = "kdx/shaders/probe.slang",
+        .sourceAnchor = "probeOp",
+        .role = MathReductionOpRole::loss,
+        .note = "probe fixed order reduction"},
+}};
+"""
+
+_PROBE_LOSS_REDUCTION_DUP = """\
+const std::array<MathReductionOpSpec, 2> kLossReductionOps{{
+    {.passState = kProbeLossState,
+        .sourceFile = "kdx/shaders/probe.slang",
+        .sourceAnchor = "probeOp",
+        .role = MathReductionOpRole::loss,
+        .note = "probe fixed order reduction"},
+    {.passState = kProbeLossState,
+        .sourceFile = "kdx/shaders/probe.slang",
+        .sourceAnchor = "probeOp",
+        .role = MathReductionOpRole::lossReduce,
+        .note = "duplicate pass state"},
+}};
+"""
+
 _PROBE_RECIPE_DECL = """\
     {.id = RecipeId{1},
      .recipe = MathRecipe{
@@ -2722,7 +3024,8 @@ def _probe_ops(op_name="probeOp", boundaries=("probe.store_ste", "probe.finite")
 
 def _probe_recipe_catalog(ports: str | None = None, ops: str | None = None,
                           decls: str | None = None, boundary_ops: str | None = None,
-                          extra_arrays: str = "", decls_array: str | None = None) -> str:
+                          extra_arrays: str = "", decls_array: str | None = None,
+                          loss_reduction: str | None = None) -> str:
     ports = ports if ports is not None else _PROBE_PORTS
     ops = ops if ops is not None else """\
 const std::array<std::string_view, 2> kProbeOpBoundary{{
@@ -2750,16 +3053,20 @@ const std::array<BoundaryOpSpec, 2> kBoundaryOps{{
         .sourceFile = "kdx/shaders/probe.slang", .sourceAnchor = "probeFinite"},
 }};
 """
+    loss_reduction = (loss_reduction if loss_reduction is not None
+                      else _PROBE_LOSS_REDUCTION)
     return (
         "// @recipe-data.begin boundaryOps\n" + boundary_ops
         + "// @recipe-data.end boundaryOps\n"
         + "// @recipe-data.begin recipes\n" + ports + ops + extra_arrays + decls_array
         + "// @recipe-data.end recipes\n"
+        + "// @recipe-data.begin lossReductionOps\n" + loss_reduction
+        + "// @recipe-data.end lossReductionOps\n"
     )
 
 
 _ANCHOR_RECIPE_SOURCES = {
-    "kdx/shaders/probe.slang": "float probeOp(float x)\nprobeStore\nprobeFinite\n",
+    "kdx/shaders/probe.slang": "float probeOp(float x)\nprobeStore\nprobeFinite\nprobeHistory\n",
     "kdx/shaders/probe_adj.slang": (
         "float probeWrapper(float x) { return x; }\n"
         "[numthreads(8, 8, 1)]\n"
@@ -2882,18 +3189,20 @@ _RECIPE_ANCHORS: tuple[tuple[str, dict, tuple[tuple[str, str], ...]], ...] = (
              ".kind = RecipeAdjointKind::manualEntry"))},
      (("manualEntry 缺导数入口", "warning"),)),
     ("BoundaryOpSpec 锚漂（anchor 出现 0 次）→ 报锚漂（warning）",
-     {"sources": {"kdx/shaders/probe.slang": "float probeOp(float x)\nprobeFinite\n",
+     {"sources": {"kdx/shaders/probe.slang":
+                  "float probeOp(float x)\nprobeFinite\nprobeHistory\n",
                   "kdx/shaders/probe_adj.slang": _ANCHOR_RECIPE_SOURCES["kdx/shaders/probe_adj.slang"]}},
      (("BoundaryOpSpec 'probe.store_ste' 的 sourceAnchor 出现 0 次", "warning"),)),
     ("BoundaryOpSpec 源文件读不到 → 报失效（error）",
      {"sources": {"kdx/shaders/probe_adj.slang": _ANCHOR_RECIPE_SOURCES["kdx/shaders/probe_adj.slang"]}},
      (("BoundaryOpSpec 'probe.store_ste' 的 sourceFile 读不到", "error"),)),
     ("mathOp 源码锚漂 → 报 sourceAnchor 出现 0 次（warning）",
-     {"sources": {"kdx/shaders/probe.slang": "probeStore\nprobeFinite\n",
+     {"sources": {"kdx/shaders/probe.slang": "probeStore\nprobeFinite\nprobeHistory\n",
                   "kdx/shaders/probe_adj.slang": _ANCHOR_RECIPE_SOURCES["kdx/shaders/probe_adj.slang"]}},
      (("sourceAnchor 出现 0 次", "warning"),)),
     ("伴随入口符号在 sourceModule 里找不到 → 报入口漂移（warning）",
-     {"sources": {"kdx/shaders/probe.slang": "float probeOp(float x)\nprobeStore\nprobeFinite\n",
+     {"sources": {"kdx/shaders/probe.slang":
+                  "float probeOp(float x)\nprobeStore\nprobeFinite\nprobeHistory\n",
                   "kdx/shaders/probe_adj.slang": "[numthreads(8, 8, 1)]\nvoid main() {}\n"}},
      (("伴随入口 'probeWrapper'", "warning"),)),
     ("参数反向完备性表 adjoint 符号不符 → 报 adjointPasses（warning）",
@@ -3000,6 +3309,81 @@ _RECIPE_ANCHORS: tuple[tuple[str, dict, tuple[tuple[str, str], ...]], ...] = (
     ("push 规范上下文与 UpscaleConstants 字段集不一致 → 报失效（error）",
      {"up_types": "export struct UpscaleConstants { float renderSize = 0.0f; };\n"},
      (("push 规范上下文与 UpscaleConstants", "error"),)),
+    ("mathOp adjointEntry == recipe wrapperEntry（薄包装匹配）→ 0 条",
+     {"ops": _ANCHOR_RECIPE_MATH_OPS_THIN_MATCH}, ()),
+    ("mathOp adjointEntry ≠ recipe wrapperEntry → 报不匹配（warning）",
+     {"ops": _ANCHOR_RECIPE_MATH_OPS_THIN_MISMATCH},
+     (("≠ adjoint.wrapperEntry", "warning"),)),
+    ("mathOp 带 adjointEntry 但无 recipe 引用 → 报孤儿（warning）",
+     {"ops": _ANCHOR_RECIPE_MATH_OPS_ORPHAN},
+     (("未被任何 recipe 引用（孤儿）", "warning"),)),
+    ("lossReductionOps passState 不在 pass_vocabulary 词表 → 报 error",
+     {"catalog": _probe_recipe_catalog(loss_reduction=_PROBE_LOSS_REDUCTION.replace(
+         ".passState = kProbeLossState", '.passState = "probe_unknown_pass"'))},
+     (("不在 pass_vocabulary 词表", "error"),)),
+    ("lossReductionOps 锚漂（anchor 出现 0 次）→ 报 warning",
+     {"catalog": _probe_recipe_catalog(loss_reduction=_PROBE_LOSS_REDUCTION.replace(
+         '.sourceAnchor = "probeOp"', '.sourceAnchor = "probeMissingAnchor"'))},
+     (("lossReductionOps 'probe_loss'", "warning"), ("出现 0 次", "warning"))),
+    ("lossReductionOps sourceFile 读不到 → 报 error",
+     {"catalog": _probe_recipe_catalog(loss_reduction=_PROBE_LOSS_REDUCTION.replace(
+         "kdx/shaders/probe.slang", "kdx/shaders/probe_missing.slang"))},
+     (("lossReductionOps 'probe_loss' 的 sourceFile 读不到", "error"),)),
+    ("lossReductionOps passState 重复 → 报 error",
+     {"catalog": _probe_recipe_catalog(loss_reduction=_PROBE_LOSS_REDUCTION_DUP)},
+     (("passState 重复", "error"),)),
+    ("lossReductionOps 空表 → 报扫描面为空（error）",
+     {"catalog": _probe_recipe_catalog(loss_reduction="")},
+     (("lossReductionOps 解析出 0 条", "error"),)),
+    ("缺少 lossReductionOps 标记区段 → 报失效（error）",
+     {"catalog": _probe_recipe_catalog().replace(
+         "// @recipe-data.begin lossReductionOps", "// removed")},
+     (("lossReductionOps 区段", "error"),)),
+    ("historyDetach 相位对 + historyDetach 边界 + 两端一致 → 0 条",
+     {"catalog": _probe_recipe_catalog(
+         ports=_PROBE_HISTORY_PORTS,
+         boundary_ops=_PROBE_HISTORY_BOUNDARY_OPS,
+         extra_arrays=_PROBE_HISTORY_ARRAY)}, ()),
+    ("historyDetach 相位对两端 edgePolicy 不一致 → 报 warning",
+     {"catalog": _probe_recipe_catalog(
+         ports=_PROBE_HISTORY_PORTS.replace(
+             "        .phase = RecipeEdgePhase::phaseB,\n"
+             "        .edgePolicy = RecipeEdgePolicy::historyDetach,\n",
+             "        .phase = RecipeEdgePhase::phaseB,\n"),
+         boundary_ops=_PROBE_HISTORY_BOUNDARY_OPS,
+         extra_arrays=_PROBE_HISTORY_ARRAY)},
+     (("edgePolicy 必须两端一致", "warning"),)),
+    ("historyDetach 相位对缺 kind=historyDetach 边界 → 报 warning",
+     {"catalog": _probe_recipe_catalog(
+         ports=_PROBE_HISTORY_PORTS.replace(
+             ",\n        .boundaryOpIds = kProbeHistoryBounds", ""),
+         boundary_ops=_PROBE_HISTORY_BOUNDARY_OPS,
+         extra_arrays=_PROBE_HISTORY_ARRAY)},
+     (("必须引用一条 kind=historyDetach 的边界", "warning"),)),
+    ("historyDetach 边界未被策略端口引用 → 报 orphan warning",
+     {"catalog": _probe_recipe_catalog(boundary_ops=_PROBE_HISTORY_BOUNDARY_OPS)},
+     (("未被任何 historyDetach 策略端口引用", "warning"),)),
+    ("historyDetach 用在输出边 → 报语义 warning",
+     {"catalog": _probe_recipe_catalog(
+         ports=_PROBE_PORTS.replace(
+             "        .usage = RecipeEdgeUsage::storageImageWrite,\n"
+             "        .direction = RecipeEdgeDirection::output,\n"
+             '        .shaderBinding = "g_e"},',
+             "        .usage = RecipeEdgeUsage::storageImageWrite,\n"
+             "        .direction = RecipeEdgeDirection::output,\n"
+             "        .edgePolicy = RecipeEdgePolicy::historyDetach,\n"
+             '        .shaderBinding = "g_e"},'))},
+     (("historyDetach 只允许 graphView + input + sampleRead + image 的 catalogView 相位对",
+       "warning"),)),
+    ("historyDetach 用在 chainColorInput → 报语义 warning",
+     {"catalog": _probe_recipe_catalog(
+         ports=_PROBE_PORTS.replace(
+             "        .source = RecipeBindingSource::chainColorInput,\n"
+             '        .shaderBinding = "g_c"},',
+             "        .source = RecipeBindingSource::chainColorInput,\n"
+             "        .edgePolicy = RecipeEdgePolicy::historyDetach,\n"
+             '        .shaderBinding = "g_c"},'))},
+     (("historyDetach 只允许", "warning"),)),
 )
 
 
@@ -3076,4 +3460,5 @@ def math_recipe_readout() -> str:
             f" / 参数 {RECIPE_SCAN.get('参数', 0)}"
             f" / push 字段 {RECIPE_SCAN.get('push字段', 0)}"
             f" / 入口 {RECIPE_SCAN.get('入口', 0)}"
-            f" / workgroup {RECIPE_SCAN.get('workgroup', 0)}")
+            f" / workgroup {RECIPE_SCAN.get('workgroup', 0)}"
+            f" / loss/reduction {RECIPE_SCAN.get('loss/reduction', 0)}")

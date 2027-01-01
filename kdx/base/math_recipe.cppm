@@ -34,11 +34,13 @@ export enum class RecipeMaterializeAction : uint8_t {
 };
 
 /**
- * 单条端口合法性：edge 合法；枚举值域合法（usage/direction/phase/phaseRole/phaseGroup/
- * source/role/externalSlot/samplerRole）；shaderBinding 非空；
+ * 单条端口合法性：edge 合法；枚举值域合法（usage/direction/phase/edgePolicy/phaseRole/
+ * phaseGroup/source/role/externalSlot/samplerRole）；shaderBinding 非空；
  *  · graphView：图边 usage↔direction/kind 相容；source/相位语义（相位边只能 image
  *    sampleRead 输入且 phaseRole/phaseGroup 非 none；`chainColorInput` 只能 image sampleRead
  *    输入、非相位、用角色占位名）；catalogView 不得用角色占位名；
+ *  · edgePolicy=historyDetach：只允许 graphView + input + sampleRead + image + catalogView
+ *    的相位对（非输出/paramBuffer/externalSlot/sampler/storage/chainColorInput）；
  *  · paramBuffer：buffer storageRead 输入、非相位、catalogView、非占位名；
  *  · externalSlot：image sampleRead 输入、非相位、source catalogView、externalSlot 非 none；
  *  · sampler：image sampleRead 输入、非相位、source catalogView、viewName 恰是
@@ -68,9 +70,10 @@ export bool isValidMathRecipeAdjoint(const MathRecipeAdjoint& adjoint);
  * 单条 recipe 合法性：必填字段非空（id/forwardPassState/primaryOutputBinding/adjoint）；
  * mode 值域合法；autogradFunction 模式要求 adjoint.kind 非 nonDiff；ports/ops 非空；
  * 端口逐项合法；shaderBinding 覆盖唯一（单个端口，或紧邻同族 phaseA/phaseB 两端口共享
- * 同一 shaderBinding 且 phaseRole/phaseGroup 相同非 none；同 shaderBinding 不得出现第三种
- * 覆盖）；绑定无重复（direction, usage, viewName）；primaryOutputBinding 恰命中一个输出端口
- * 且该 shaderBinding 为单端口覆盖；op 逐项合法且 name 唯一；边界/梯度/参数归属并集非空。
+ * 同一 shaderBinding 且 phaseRole/phaseGroup 相同非 none 且 edgePolicy 一致；同
+ * shaderBinding 不得出现第三种覆盖）；绑定无重复（direction, usage, viewName）；
+ * primaryOutputBinding 恰命中一个输出端口且该 shaderBinding 为单端口覆盖；op 逐项合法且
+ * name 唯一；边界/梯度/参数归属并集非空。
  * @param recipe 待判 recipe
  * @return true = 合法
  */
@@ -115,5 +118,38 @@ export std::vector<std::string_view> mathRecipeParamRefs(const MathRecipe& recip
  */
 export RecipeMaterializeAction decideRecipeMaterialize(bool backprop, bool passPresent,
 	bool prerequisitesOk);
+
+/** loss/reduction 专用节点的角色封闭词表（固定顺序归约语义；不重写节点体）。 */
+export enum class MathReductionOpRole : uint8_t {
+	loss = 0,          ///< 逐像素 loss + dL/dout（training_loss）
+	lossReduce = 1,    ///< loss 固定顺序二段归约（training_loss_reduce）
+	dparamsReduce = 2, ///< dParams 固定顺序三段归约（training_dparams_reduce）
+};
+
+/**
+ * loss/reduction 专用节点声明（声明保留，不重写专用节点体、不新增 recipe）。
+ * 只登记节点身份 + 源码锚 + 固定顺序归约语义 note；语义事实仍以 shader 源码/专用节点体为准。
+ */
+export struct MathReductionOpSpec {
+	std::string_view passState;   ///< 已知契约常量（pass_vocabulary 的 compute pass state）
+	std::string_view sourceFile;  ///< 源码文件（仓库相对路径）
+	std::string_view sourceAnchor; ///< 源码中必须出现的片段（≥1 次）
+	MathReductionOpRole role = MathReductionOpRole::loss;  ///< 角色封闭词表
+	std::string_view note;        ///< 非空口径说明（含固定顺序归约语义）
+};
+
+/**
+ * 单条 loss/reduction 声明合法性：passState/sourceFile/sourceAnchor/note 非空；role 值域合法。
+ * @param spec 待判声明
+ * @return true = 合法
+ */
+export bool isValidMathReductionOpSpec(const MathReductionOpSpec& spec);
+
+/**
+ * loss/reduction 声明集合合法性：非空；每条合法；passState 唯一（同一 pass 不得重复声明）。
+ * @param specs 待判集合
+ * @return true = 合法
+ */
+export bool isValidMathReductionOpSet(std::span<const MathReductionOpSpec> specs);
 
 }  // namespace Knodax

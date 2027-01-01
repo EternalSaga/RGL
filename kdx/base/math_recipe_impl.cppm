@@ -126,11 +126,31 @@ bool validSamplerSemantics(const MathRecipePort& port) {
 		&& port.edge.viewName == kRecipeSamplerRoleName;
 }
 
+/** 显式边策略语义：normal 恒合法；historyDetach 只允许历史相位读（graphView + input +
+ *  sampleRead + image + catalogView 的相位对）。 */
+bool edgePolicySemantics(const MathRecipePort& port) {
+	if (port.edgePolicy == RecipeEdgePolicy::normal)
+		return true;
+	if (port.edgePolicy != RecipeEdgePolicy::historyDetach)
+		return false;
+	return port.role == RecipePortRole::graphView
+		&& port.direction == RecipeEdgeDirection::input
+		&& port.usage == RecipeEdgeUsage::sampleRead
+		&& port.edge.kind == MathResourceKind::image
+		&& port.source == RecipeBindingSource::catalogView
+		&& port.phase != RecipeEdgePhase::single
+		&& port.phaseRole != RecipePhaseRole::none
+		&& port.phaseGroup != RecipePhaseGroup::none
+		&& port.externalSlot == RecipeExternalSlot::none
+		&& port.samplerRole == RecipeSamplerRole::none;
+}
+
 /** 端口枚举值域 + 角色语义组合判据。 */
 bool validPortSemantics(const MathRecipePort& port) {
 	if (!inEnumRange(port.usage, RecipeEdgeUsage::storageImageWrite)
 		|| !inEnumRange(port.direction, RecipeEdgeDirection::output)
 		|| !inEnumRange(port.phase, RecipeEdgePhase::phaseB)
+		|| !inEnumRange(port.edgePolicy, RecipeEdgePolicy::historyDetach)
 		|| !inEnumRange(port.phaseRole, RecipePhaseRole::opposite)
 		|| !inEnumRange(port.phaseGroup, RecipePhaseGroup::currentLuma)
 		|| !inEnumRange(port.source, RecipeBindingSource::chainColorInput)
@@ -142,6 +162,8 @@ bool validPortSemantics(const MathRecipePort& port) {
 		return false;
 	if (!uniqueNonEmptyNames(port.boundaryOpIds, false)
 		|| !uniqueNonEmptyNames(port.gradManifestIds, false))
+		return false;
+	if (!edgePolicySemantics(port))
 		return false;
 	switch (port.role) {
 	case RecipePortRole::graphView: return validGraphViewSemantics(port);
@@ -183,13 +205,14 @@ bool singlePortCoverageValid(const MathRecipePort& port) {
 		&& port.phaseGroup == RecipePhaseGroup::none;
 }
 
-/** 相位对覆盖：紧邻同族 phaseA/phaseB、共享 phaseRole/phaseGroup 且同族前缀不重复。 */
+/** 相位对覆盖：紧邻同族 phaseA/phaseB、共享 phaseRole/phaseGroup/edgePolicy 且同族前缀不重复。 */
 bool phasePairCoverageValid(const MathRecipePort& a, const MathRecipePort& b,
 	std::vector<std::string_view>& seenPrefixes) {
 	if (a.phase != RecipeEdgePhase::phaseA || b.phase != RecipeEdgePhase::phaseB)
 		return false;
 	if (a.phaseRole == RecipePhaseRole::none || a.phaseRole != b.phaseRole
-		|| a.phaseGroup == RecipePhaseGroup::none || a.phaseGroup != b.phaseGroup)
+		|| a.phaseGroup == RecipePhaseGroup::none || a.phaseGroup != b.phaseGroup
+		|| a.edgePolicy != b.edgePolicy)
 		return false;
 	const std::string_view prefixA = phaseFamilyPrefix(a.edge.viewName, '1');
 	const std::string_view prefixB = phaseFamilyPrefix(b.edge.viewName, '2');
@@ -405,6 +428,26 @@ RecipeMaterializeAction decideRecipeMaterialize(bool backprop, bool passPresent,
 	if (!prerequisitesOk)
 		return RecipeMaterializeAction::refuseMissingPrerequisite;
 	return RecipeMaterializeAction::append;
+}
+
+bool isValidMathReductionOpSpec(const MathReductionOpSpec& spec) {
+	if (!inEnumRange(spec.role, MathReductionOpRole::dparamsReduce))
+		return false;
+	return !spec.passState.empty() && !spec.sourceFile.empty()
+		&& !spec.sourceAnchor.empty() && !spec.note.empty();
+}
+
+bool isValidMathReductionOpSet(std::span<const MathReductionOpSpec> specs) {
+	if (specs.empty())
+		return false;
+	for (size_t i = 0; i < specs.size(); ++i) {
+		if (!isValidMathReductionOpSpec(specs[i]))
+			return false;
+		for (size_t j = i + 1; j < specs.size(); ++j)
+			if (specs[i].passState == specs[j].passState)
+				return false;
+	}
+	return true;
 }
 
 }  // namespace Knodax

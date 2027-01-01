@@ -189,11 +189,21 @@ export struct BoundaryOpSpec {
 	std::string_view sourceAnchor;  ///< 源码中必须出现的唯一锚片段
 };
 
-/** op 级求导方式（自动反向 / 手写伴随入口 / 不可微）。 */
+/**
+ * op 级求导方式（自动反向 / 手写伴随入口 / 不可微 / 薄包装入口）。
+ *  · autoBwd：无独立入口，`bwd_diff` 直接调叶子；`adjointEntry` 必须空；
+ *  · manualAdjoint：手写伴随入口；`adjointEntry` 必填；
+ *  · nonDiff：不可微；`adjointEntry` 必须空；
+ *  · autoBwdThinWrapper：该 op 的 `bwd_diff` 目标薄包装在伴随入口单元（静态薄包装
+ *    `adjointEntry` 必填；同一薄包装可服务多个 op）。区别于 autoBwd（无独立入口）与
+ *    manualAdjoint（手写伴随入口）。pass 级重放薄包装（如 trainingAccumReplay）归
+ *    recipe 级，不登记为 op 入口。
+ */
 export enum class DiffMode : uint8_t {
 	autoBwd = 0,
 	manualAdjoint = 1,
 	nonDiff = 2,
+	autoBwdThinWrapper = 3,
 };
 
 /** 一条计算图 op 声明（保持 per-pass 一个 dispatch；op 只是 pass 内 IR）。 */
@@ -205,7 +215,7 @@ export struct MathOpSpec {
 	std::span<const MathEdgeRef> inputs;  ///< 输入边（非空）
 	std::span<const MathEdgeRef> outputs;  ///< 输出边（非空）
 	DiffMode diff = DiffMode::autoBwd;  ///< 求导方式
-	std::string_view adjointEntry;  ///< manualAdjoint 档必填，其余档必须空
+	std::string_view adjointEntry;  ///< manualAdjoint / autoBwdThinWrapper 档必填，其余档必须空
 	std::span<const std::string_view> boundaryOpIds;  ///< 引用的 BoundaryOpSpec::id 清单
 	std::string_view sourceAnchor;  ///< 源码中必须出现的唯一锚片段
 };
@@ -266,8 +276,9 @@ export bool isValidBoundaryOpSpec(const BoundaryOpSpec& spec);
 
 /**
  * MathOpSpec 合法性：name/passState/sourceModule/entry/sourceAnchor 非空；diff==manualAdjoint
- * ⇒ adjointEntry 非空、其余档 adjointEntry 必须空；inputs 与 outputs 非空；每个 MathEdgeRef
- * viewName 非空、kind 值域合法、kind==image 时 sliceMask!=0；boundaryOpIds 每项非空。
+ * 或 diff==autoBwdThinWrapper ⇒ adjointEntry 非空、autoBwd/nonDiff 档 adjointEntry 必须空；
+ * inputs 与 outputs 非空；每个 MathEdgeRef viewName 非空、kind 值域合法、kind==image 时
+ * sliceMask!=0；boundaryOpIds 每项非空。
  * @param spec 待判 op 声明
  * @return true = 合法
  */
@@ -298,6 +309,14 @@ export enum class RecipeEdgeDirection : uint8_t { input = 0, output = 1 };
  * 不允许只画单相；相位对共享同一个 `shaderBinding`（由编译器按相位选槽）。
  */
 export enum class RecipeEdgePhase : uint8_t { single = 0, phaseA = 1, phaseB = 2 };
+
+/**
+ * 图边策略（显式边界标注，不是又一堆游离 recipe 清单）：
+ *  · normal = 普通可微/普通读边；
+ *  · historyDetach = 跨帧历史读（K=1 stop-grad；只用于 graphView + input + sampleRead +
+ *    image 的相位对，相位对两端必须一致）。接口为后续 K>1 切好口，当前不实现 K>1。
+ */
+export enum class RecipeEdgePolicy : uint8_t { normal = 0, historyDetach = 1 };
 
 /**
  * 端口的相位角色（相对 forward upscaler 的 ping-pong 相位槽）：
@@ -356,6 +375,7 @@ export struct MathRecipePort {
 	RecipeEdgeUsage usage = RecipeEdgeUsage::sampleRead;  ///< 图 usage 档
 	RecipeEdgeDirection direction = RecipeEdgeDirection::input;  ///< 输入 / 输出
 	RecipeEdgePhase phase = RecipeEdgePhase::single;  ///< 相位别名成员
+	RecipeEdgePolicy edgePolicy = RecipeEdgePolicy::normal;  ///< 显式边策略（historyDetach）
 	RecipePhaseRole phaseRole = RecipePhaseRole::none;  ///< 相位角色（current/opposite）
 	RecipePhaseGroup phaseGroup = RecipePhaseGroup::none;  ///< 相位槽组
 	RecipeBindingSource source = RecipeBindingSource::catalogView;  ///< 视图解析方式

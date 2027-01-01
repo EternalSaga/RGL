@@ -299,20 +299,23 @@ static bool validateMathOpsSchema(const Knodax::Schema& schema)
 		require(op.entry, "entry");
 		require(op.sourceAnchor, "sourceAnchor");
 		require(op.returnType, "returnType");
-		if (op.diff != "autoBwd" && op.diff != "manualAdjoint" && op.diff != "nonDiff") {
-			logger->error("[FAIL] {}: diff='{}' 非法（合法值：autoBwd / manualAdjoint / nonDiff）",
-				where, op.diff);
+		if (op.diff != "autoBwd" && op.diff != "manualAdjoint" && op.diff != "nonDiff"
+			&& op.diff != "autoBwdThinWrapper") {
+			logger->error("[FAIL] {}: diff='{}' 非法（合法值：autoBwd / manualAdjoint / "
+				"nonDiff / autoBwdThinWrapper）", where, op.diff);
 			ok = false;
 		}
-		// diff == manualAdjoint ⇔ adjointEntry 非空（两个方向都要拦：漏填 adjointEntry =
-		// 阶段 3 找不到反向入口；非 manualAdjoint 填了 = 反向入口成无主孤儿）。
-		if (op.diff == "manualAdjoint" && op.adjointEntry.empty()) {
-			logger->error("[FAIL] {}: diff=manualAdjoint 但 adjointEntry 为空", where);
+		// diff == manualAdjoint / autoBwdThinWrapper ⇔ adjointEntry 非空（两个方向都要拦：
+		// 漏填 adjointEntry = 找不到反向/薄包装入口；autoBwd/nonDiff 填了 = 无主孤儿）。
+		const bool diffRequiresEntry = op.diff == "manualAdjoint"
+			|| op.diff == "autoBwdThinWrapper";
+		if (diffRequiresEntry && op.adjointEntry.empty()) {
+			logger->error("[FAIL] {}: diff={} 但 adjointEntry 为空", where, op.diff);
 			ok = false;
 		}
-		if (op.diff != "manualAdjoint" && !op.adjointEntry.empty()) {
-			logger->error("[FAIL] {}: diff='{}' 但 adjointEntry='{}' 非空（只有 manualAdjoint 可填）",
-				where, op.diff, op.adjointEntry);
+		if (!diffRequiresEntry && !op.adjointEntry.empty()) {
+			logger->error("[FAIL] {}: diff='{}' 但 adjointEntry='{}' 非空（只有 manualAdjoint / "
+				"autoBwdThinWrapper 可填）", where, op.diff, op.adjointEntry);
 			ok = false;
 		}
 		for (std::size_t pi = 0; pi < op.params.size(); ++pi) {

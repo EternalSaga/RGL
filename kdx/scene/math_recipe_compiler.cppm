@@ -116,6 +116,7 @@ export struct RgRecipeEdgeDesc {
 	RecipeEdgeDirection direction = RecipeEdgeDirection::input;
 	MathResourceKind kind = MathResourceKind::image;
 	RecipeEdgeUsage usage = RecipeEdgeUsage::sampleRead;
+	RecipeEdgePolicy edgePolicy = RecipeEdgePolicy::normal;  ///< 显式边策略（historyDetach）
 	std::string attachment;
 };
 

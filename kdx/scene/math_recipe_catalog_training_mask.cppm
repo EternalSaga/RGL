@@ -14,10 +14,14 @@ module;
 // 会越过 500 代码行上限 ⟹ 按职责拆成 `:training_mask` / `:training_accum`（先例 =
 // `math_view_catalog:training`）；接口仍是唯一 export 模块（不 re-export 分区）。
 //
-// ## 声明形状（P4-B1）
+// ## 声明形状（P4-B1 + P4-C）
 //
 // 端口带 shaderBinding/role/phaseRole/phaseGroup，op 带边界/梯度/参数归属；前置依赖/反向
 // 边/相位槽选择由 `math_recipe_compiler` 从端口生产消费关系与反射元数据派生。
+// historyDetach 显式边策略（P4-C）：`reactivity.g_accumulationSrv` 与
+// `instability.g_lumaHistorySrv` 两对相位读标 `edgePolicy = historyDetach`（K=1
+// stop-grad）；对应边界 id 挂相位对 phaseA 端口，相位对两端 policy 一致。不标
+// `g_currentLuma`（当前帧 luma，不在历史名单）。
 //
 // ## 解析锚（Python 检查器 `rules_math_view` 的机器面）
 //
@@ -39,7 +43,7 @@ namespace Knodax {
 namespace {
 
 // @recipe-data.begin boundaryOps
-const std::array<BoundaryOpSpec, 11> kTrainingMaskBoundaryOps{{
+const std::array<BoundaryOpSpec, 13> kTrainingMaskBoundaryOps{{
 	{.id = "reactivity.store_ste", .kind = BoundaryOpKind::imageStoreQuant,
 		.forwardBehavior = "写 dilated reactive mask rgba8_unorm + new_locks/accumulation r8_unorm",
 		.backwardProxy = "存储量化 STE（训练重放视同恒等）",
@@ -65,6 +69,11 @@ const std::array<BoundaryOpSpec, 11> kTrainingMaskBoundaryOps{{
 		.backwardProxy = "no_diff(round) stop-grad（门导数 0，开门时值导数保留）",
 		.sourceFile = "kdx/shaders/upscale_math_reactivity.slang",
 		.sourceAnchor = "accumulation *= (no_diff(round(accumulation * kAccumulationQuantizeScale)) > 1.0) ? 1.0 : 0.0;"},
+	{.id = "reactivity.history_detach", .kind = BoundaryOpKind::historyDetach,
+		.forwardBehavior = "前向同相位上帧 accumulation 采样（重放 prevAccum）",
+		.backwardProxy = "K=1 historyDetach：adjoint 把上帧 accumulation 读当常数（跨帧邻接留 TBPTT）",
+		.sourceFile = "kdx/shaders/training_reactivity_adjoint.comp.slang",
+		.sourceAnchor = "prevAccum = saturate(g_accumulationSrv.SampleLevel(g_linearClampSampler, reprojectedUvHw, 0.0));"},
 	{.id = "instability.store_ste", .kind = BoundaryOpKind::imageStoreQuant,
 		.forwardBehavior = "写 lumaHistory rgba16_sfloat 与 lumaInstability r16_sfloat（门外也写零）",
 		.backwardProxy = "存储量化 STE",
@@ -85,6 +94,11 @@ const std::array<BoundaryOpSpec, 11> kTrainingMaskBoundaryOps{{
 		.backwardProxy = "no_diff(sign) stop-grad；比较门/分段常数 stop-grad",
 		.sourceFile = "kdx/shaders/upscale_math_instability.slang",
 		.sourceAnchor = "if (no_diff(sign(diffs0)) == no_diff(sign(diffs1)))"},
+	{.id = "instability.history_detach", .kind = BoundaryOpKind::historyDetach,
+		.forwardBehavior = "前向 lumaHistory 相位 srv 重投影采样（重放 lumaHistory）",
+		.backwardProxy = "K=1 historyDetach：adjoint 把 lumaHistory 读当常数（跨帧邻接留 TBPTT）",
+		.sourceFile = "kdx/shaders/training_instability_adjoint.comp.slang",
+		.sourceAnchor = "= sampleLumaHistory(reprojectedUvHw) * push.deltaPreExposure * exposureValue;"},
 	{.id = "transpose.bilinear_weight", .kind = BoundaryOpKind::imageSampleBilinear,
 		.forwardBehavior = "前向硬件 linearClamp 双线性采样（2×2 footprint + clamp-to-edge 合并）",
 		.backwardProxy = "bilinearTranspose（确定性 gather 转置；权重/坐标常数）",
@@ -109,6 +123,8 @@ const std::array<std::string_view, 3> kReactivityPartialBounds{{
 const std::array<std::string_view, 2> kDisocclusionGrads{{ "grad_22", "grad_26" }};
 const std::array<std::string_view, 2> kMotionDivGrads{{ "grad_23", "grad_25" }};
 const std::array<std::string_view, 1> kUpdateAccumBounds{{ "reactivity.quantize_gate" }};
+const std::array<std::string_view, 1> kReactivityHistoryBounds{{
+	"reactivity.history_detach" }};
 const std::array<std::string_view, 1> kUpdateAccumGrads{{ "grad_27" }};
 const std::array<std::string_view, 2> kUpdateAccumParams{{
 	"accumulation_added_per_frame", "min_disocclusion_accumulation" }};
@@ -142,11 +158,14 @@ const std::array<MathRecipePort, 12> kReactivityPorts{{
 		.shaderBinding = "g_shadingChange"},
 	{.edge = MathEdgeRef{.kind = MathResourceKind::image, .viewName = kUpscaleAccumulation1Name},
 		.phase = RecipeEdgePhase::phaseA,
+		.edgePolicy = RecipeEdgePolicy::historyDetach,
 		.phaseRole = RecipePhaseRole::current,
 		.phaseGroup = RecipePhaseGroup::accumulation,
-		.shaderBinding = "g_accumulationSrv"},
+		.shaderBinding = "g_accumulationSrv",
+		.boundaryOpIds = kReactivityHistoryBounds},
 	{.edge = MathEdgeRef{.kind = MathResourceKind::image, .viewName = kUpscaleAccumulation2Name},
 		.phase = RecipeEdgePhase::phaseB,
+		.edgePolicy = RecipeEdgePolicy::historyDetach,
 		.phaseRole = RecipePhaseRole::current,
 		.phaseGroup = RecipePhaseGroup::accumulation,
 		.shaderBinding = "g_accumulationSrv"},
@@ -186,6 +205,8 @@ const std::array<std::string_view, 2> kInstabilityDmaskGrads{{ "grad_30", "grad_
 const std::array<std::string_view, 2> kInstabilityDmaskBounds{{
 	"instability.store_ste", "instability.finite_or_zero" }};
 const std::array<std::string_view, 1> kInstabilityFactorBounds{{ "instability.sign_gate" }};
+const std::array<std::string_view, 1> kInstabilityHistoryBounds{{
+	"instability.history_detach" }};
 const std::array<std::string_view, 1> kInstabilityFactorGrads{{ "grad_31" }};
 const std::array<std::string_view, 2> kInstabilityWeightedBounds{{
 	"transpose.bilinear_weight", "transpose.window_bounds" }};
@@ -208,11 +229,14 @@ const std::array<MathRecipePort, 10> kInstabilityPorts{{
 		.shaderBinding = "g_dilatedMotionVectors"},
 	{.edge = MathEdgeRef{.kind = MathResourceKind::image, .viewName = kUpscaleLumaHistory1Name},
 		.phase = RecipeEdgePhase::phaseA,
+		.edgePolicy = RecipeEdgePolicy::historyDetach,
 		.phaseRole = RecipePhaseRole::current,
 		.phaseGroup = RecipePhaseGroup::lumaHistory,
-		.shaderBinding = "g_lumaHistorySrv"},
+		.shaderBinding = "g_lumaHistorySrv",
+		.boundaryOpIds = kInstabilityHistoryBounds},
 	{.edge = MathEdgeRef{.kind = MathResourceKind::image, .viewName = kUpscaleLumaHistory2Name},
 		.phase = RecipeEdgePhase::phaseB,
+		.edgePolicy = RecipeEdgePolicy::historyDetach,
 		.phaseRole = RecipePhaseRole::current,
 		.phaseGroup = RecipePhaseGroup::lumaHistory,
 		.shaderBinding = "g_lumaHistorySrv"},

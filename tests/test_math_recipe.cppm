@@ -13,18 +13,21 @@ module;
  * ## 被测契约
  *  1. MathRecipe 校验器正反锚：必填字段（id / forward / primaryOutputBinding / adjoint）；
  *     mode 枚举；端口角色词表（graphView/paramBuffer/externalSlot/sampler）与相位
- *     （phase/phaseRole/phaseGroup）语义；shaderBinding 覆盖唯一（单端口或紧邻同族
- *     phaseA/phaseB 对共享同一 binding）；primaryOutputBinding 恰命中一个输出端口；op 归属
- *     （边界/梯度/参数并集派生、去重排序）；adjoint 政策 manual ⇔ entry / auto ⇔
- *     wrapperEntry / nonDiff；recipe 集合：id 唯一、adjointPassState 唯一。
+ *     （phase/edgePolicy/phaseRole/phaseGroup）语义；shaderBinding 覆盖唯一（单端口或紧邻同族
+ *     phaseA/phaseB 对共享同一 binding 且 edgePolicy 一致）；primaryOutputBinding 恰命中一个
+ *     输出端口；op 归属（边界/梯度/参数并集派生、去重排序）；adjoint 政策 manual ⇔ entry /
+ *     auto ⇔ wrapperEntry / nonDiff；recipe 集合：id 唯一、adjointPassState 唯一；
+ *     loss/reduction 声明校验器正反锚。
  *  2. decideRecipeMaterialize 决策表。
  *  3. catalog 5 条 recipe：门牌/vocabulary/find/unknown；端口声明形状逐项（shaderBinding /
- *     角色 / 相位对 / primary output）；派生边界/梯度/参数并集与预期逐项一致；所有非动态
- *     视图在 catalog 存在；BoundaryOpSpec 注册表 22 条全被 op/端口并集引用 + 源码锚。
+ *     角色 / 相位对 / edgePolicy / primary output）；派生边界/梯度/参数并集与预期逐项一致；
+ *     所有非动态视图在 catalog 存在；BoundaryOpSpec 注册表 24 条全被 op/端口并集引用 + 源码
+ *     锚；3 对历史边 edgePolicy=historyDetach（共 6 条）；loss/reduction 声明 3 条 + 锚。
  *  4. compiler 正反锚：全部 5 条按图视图 + catalog 编译 → 逆拓扑序 rcas → accum →
  *     accum_lr → instability → reactivity；每条的 workgroup（反射）、entry、SPV、binding 表
- *     （反射序、号、角色、相位奇偶选择）、push 字段来源表、sizeFrom、图边顺序、派生前置与
- *     锚点逐项一致；负锚：缺导数入口、缺 binding、缺生产者、成环、缺元数据、工作组分轴非法。
+ *     （反射序、号、角色、相位奇偶选择）、push 字段来源表、sizeFrom、图边顺序/edgePolicy、
+ *     派生前置与锚点逐项一致；负锚：缺导数入口、缺 binding、缺生产者、成环、缺元数据、
+ *     工作组分轴非法。
  *
  * ## 变异红线声明（哪个变异让我红）
  *  M1. 校验器放过空必填/空清单/重复项/角色语义 violation/phaseRole 缺省/覆盖重复 →
@@ -256,6 +259,45 @@ TEST_CASE("MathRecipe 校验器：端口/角色/相位/shaderBinding 覆盖/归�
 		const std::array<std::string_view, 1> emptyItem{{""}};
 		badOp = MathRecipeOp{.name = "opA", .boundaryOpIds = emptyItem};
 		CHECK_FALSE(isValidMathRecipeOp(badOp));
+	}
+	// 显式边策略（edgePolicy）：正例（相位对两端 historyDetach）+ 反例（越界/输出/非历史角色/
+	// 非 sampleRead/两端不一致）。
+	{
+		MathRecipe r = f.recipe;
+		std::array<MathRecipePort, 7> hist{f.ports};
+		hist[1].edgePolicy = RecipeEdgePolicy::historyDetach;
+		hist[2].edgePolicy = RecipeEdgePolicy::historyDetach;
+		CHECK(isValidMathRecipePort(hist[1]));
+		CHECK(isValidMathRecipePort(hist[2]));
+		r.ports = hist;
+		CHECK(isValidMathRecipe(r));
+		// 相位对两端 policy 必须一致（端口本身合法，配对级判定拒）。
+		std::array<MathRecipePort, 7> mismatch{f.ports};
+		mismatch[1].edgePolicy = RecipeEdgePolicy::historyDetach;
+		CHECK(isValidMathRecipePort(mismatch[1]));
+		r.ports = mismatch;
+		CHECK_FALSE(isValidMathRecipe(r));
+		// 越界枚举值。
+		MathRecipePort badPolicy = f.ports[1];
+		badPolicy.edgePolicy = static_cast<RecipeEdgePolicy>(200);
+		CHECK_FALSE(isValidMathRecipePort(badPolicy));
+		// 输出边 / 非相位单边 / paramBuffer / externalSlot / sampler 不得 historyDetach。
+		MathRecipePort badOut = f.ports[5];
+		badOut.edgePolicy = RecipeEdgePolicy::historyDetach;
+		CHECK_FALSE(isValidMathRecipePort(badOut));
+		MathRecipePort badSingle = f.ports[1];
+		badSingle.phase = RecipeEdgePhase::single;
+		badSingle.edgePolicy = RecipeEdgePolicy::historyDetach;
+		CHECK_FALSE(isValidMathRecipePort(badSingle));
+		MathRecipePort badParam = f.ports[4];
+		badParam.edgePolicy = RecipeEdgePolicy::historyDetach;
+		CHECK_FALSE(isValidMathRecipePort(badParam));
+		MathRecipePort badExternal = f.ports[0];
+		badExternal.edgePolicy = RecipeEdgePolicy::historyDetach;
+		CHECK_FALSE(isValidMathRecipePort(badExternal));
+		MathRecipePort badSampler = f.ports[6];
+		badSampler.edgePolicy = RecipeEdgePolicy::historyDetach;
+		CHECK_FALSE(isValidMathRecipePort(badSampler));
 	}
 	// 端口角色/相位语义反锚。
 	{
@@ -607,9 +649,9 @@ TEST_CASE("math_recipe_catalog：5 条新式声明数据/派生归属/边界注�
 			r.id << " 伴随入口符号不在源码里: " << symbol);
 	}
 
-	// 边界适配器注册表 22 条：全过校验器 + 唯一 + 被 op/端口归属并集引用 + 锚在源码。
+	// 边界适配器注册表 24 条：全过校验器 + 唯一 + 被 op/端口归属并集引用 + 锚在源码。
 	const auto boundaries = boundaryOpDecls();
-	REQUIRE(boundaries.size() == 22u);
+	REQUIRE(boundaries.size() == 24u);
 	for (const BoundaryOpSpec& spec : boundaries) {
 		CHECK(isValidBoundaryOpSpec(spec));
 		CHECK(findBoundaryOpDecl(spec.id) == &spec);
@@ -628,6 +670,90 @@ TEST_CASE("math_recipe_catalog：5 条新式声明数据/派生归属/边界注�
 	CHECK(containsId(mathRecipeBoundaryOpIds(decls[0].recipe), "rcas.store_ste"));
 	CHECK(containsId(mathRecipeBoundaryOpIds(decls[3].recipe), "accum.history_detach"));
 	CHECK(containsId(mathRecipeBoundaryOpIds(decls[4].recipe), "transpose.bilinear_weight"));
+	CHECK(containsId(mathRecipeBoundaryOpIds(decls[1].recipe), "reactivity.history_detach"));
+	CHECK(containsId(mathRecipeBoundaryOpIds(decls[2].recipe), "instability.history_detach"));
+
+	// edgePolicy：6 条历史读边（3 对 phaseA+B）全标 historyDetach，其余端口全 normal。
+	{
+		int historyDetachCount = 0;
+		int historyDetachBoundaries = 0;
+		for (const BoundaryOpSpec& spec : boundaries)
+			if (spec.kind == BoundaryOpKind::historyDetach)
+				++historyDetachBoundaries;
+		CHECK(historyDetachBoundaries == 3);
+		for (const MathRecipeDecl& decl : decls) {
+			const MathRecipe& r = decl.recipe;
+			for (const MathRecipePort& port : r.ports) {
+				const bool isPolicy = port.edgePolicy == RecipeEdgePolicy::historyDetach;
+				if (isPolicy) {
+					++historyDetachCount;
+					CHECK(port.direction == RecipeEdgeDirection::input);
+					CHECK(port.usage == RecipeEdgeUsage::sampleRead);
+					CHECK(port.edge.kind == MathResourceKind::image);
+					CHECK(port.phase != RecipeEdgePhase::single);
+				} else {
+					CHECK(port.edgePolicy == RecipeEdgePolicy::normal);
+				}
+			}
+		}
+		CHECK(historyDetachCount == 6);
+		for (size_t i : {7u, 8u}) {
+			CHECK(decls[3].recipe.ports[i].edgePolicy == RecipeEdgePolicy::historyDetach);
+			CHECK(decls[1].recipe.ports[i].edgePolicy == RecipeEdgePolicy::historyDetach);
+		}
+		for (size_t i : {4u, 5u})
+			CHECK(decls[2].recipe.ports[i].edgePolicy == RecipeEdgePolicy::historyDetach);
+		// 不标：rcas g_rcasInput（同帧可微数据）、instability g_currentLuma（当前帧 luma）。
+		for (size_t i : {2u, 3u})
+			CHECK(decls[0].recipe.ports[i].edgePolicy == RecipeEdgePolicy::normal);
+		for (size_t i : {6u, 7u})
+			CHECK(decls[2].recipe.ports[i].edgePolicy == RecipeEdgePolicy::normal);
+	}
+
+	// loss/reduction 声明保留：3 条（loss / lossReduce / dparamsReduce）+ 源码锚存在。
+	{
+		const auto reductions = mathReductionOpDecls();
+		REQUIRE(reductions.size() == 3u);
+		CHECK(isValidMathReductionOpSet(reductions));
+		const std::array<std::string_view, 3> kStates{{
+			kTrainingLossState, kTrainingLossReduceState, kTrainingDparamsReduceState}};
+		const std::array<MathReductionOpRole, 3> kRoles{{
+			MathReductionOpRole::loss, MathReductionOpRole::lossReduce,
+			MathReductionOpRole::dparamsReduce}};
+		for (size_t i = 0; i < reductions.size(); ++i) {
+			CHECK(reductions[i].passState == kStates[i]);
+			CHECK(reductions[i].role == kRoles[i]);
+			CHECK(isValidMathReductionOpSpec(reductions[i]));
+			CHECK(findMathReductionOpDecl(kStates[i]) == &reductions[i]);
+			CHECK(!reductions[i].note.empty());
+			std::string source;
+			REQUIRE_MESSAGE(readFile(std::string{reductions[i].sourceFile}, source),
+				"读不到归约 op 源码 " << reductions[i].sourceFile);
+			CHECK_MESSAGE(source.find(std::string{reductions[i].sourceAnchor}) != std::string::npos,
+				"归约 op 锚漂: " << reductions[i].passState);
+		}
+		CHECK(findMathReductionOpDecl("no_such_reduction") == nullptr);
+		// 校验器反锚：空字段 / 越界 role / 重复 passState / 空集合。
+		MathReductionOpSpec bad = reductions[0];
+		bad.passState = {};
+		CHECK_FALSE(isValidMathReductionOpSpec(bad));
+		bad = reductions[0];
+		bad.sourceFile = {};
+		CHECK_FALSE(isValidMathReductionOpSpec(bad));
+		bad = reductions[0];
+		bad.sourceAnchor = {};
+		CHECK_FALSE(isValidMathReductionOpSpec(bad));
+		bad = reductions[0];
+		bad.note = {};
+		CHECK_FALSE(isValidMathReductionOpSpec(bad));
+		bad = reductions[0];
+		bad.role = static_cast<MathReductionOpRole>(99);
+		CHECK_FALSE(isValidMathReductionOpSpec(bad));
+		const std::array<MathReductionOpSpec, 2> dupReduction{{
+			reductions[0], reductions[0]}};
+		CHECK_FALSE(isValidMathReductionOpSet(dupReduction));
+		CHECK_FALSE(isValidMathReductionOpSet(std::span<const MathReductionOpSpec>{}));
+	}
 }
 
 TEST_CASE("MathRecipe 编译器：5 条 recipe 纯推导执行描述 + 逆拓扑 + 反射/push 元数据正反锚") {
@@ -768,6 +894,8 @@ TEST_CASE("MathRecipe 编译器：5 条 recipe 纯推导执行描述 + 逆拓扑
 		CHECK(d.edges[3].usage == RecipeEdgeUsage::storageRead);
 		CHECK(d.edges[4].attachment == kTrainingRcasDinputName);
 		CHECK(d.edges[5].attachment == kTrainingDparamsPartialName);
+		for (const RgRecipeEdgeDesc& edge : d.edges)
+			CHECK(edge.edgePolicy == RecipeEdgePolicy::normal);
 	}
 	// accum
 	{
@@ -802,6 +930,9 @@ TEST_CASE("MathRecipe 编译器：5 条 recipe 纯推导执行描述 + 逆拓扑
 		CHECK(d.edges[9].attachment == kTrainingAccumPartialName);
 		CHECK(d.edges[10].attachment == kTrainingAccumDmaskLocalName);
 		CHECK(d.edges[11].attachment == kTrainingAccumDlumaLocalName);
+		for (size_t i = 0; i < d.edges.size(); ++i)
+			CHECK(d.edges[i].edgePolicy == ((i == 6u || i == 7u)
+				? RecipeEdgePolicy::historyDetach : RecipeEdgePolicy::normal));
 	}
 	// accum_lr
 	{
@@ -822,6 +953,8 @@ TEST_CASE("MathRecipe 编译器：5 条 recipe 纯推导执行描述 + 逆拓扑
 		CHECK(d.edges[1].attachment == kTrainingAccumDlumaLocalName);
 		CHECK(d.edges[2].attachment == kTrainingAccumDmaskName);
 		CHECK(d.edges[3].attachment == kTrainingAccumDlumaName);
+		for (const RgRecipeEdgeDesc& edge : d.edges)
+			CHECK(edge.edgePolicy == RecipeEdgePolicy::normal);
 	}
 	// instability
 	{
@@ -844,6 +977,9 @@ TEST_CASE("MathRecipe 编译器：5 条 recipe 纯推导执行描述 + 逆拓扑
 		CHECK(lumaHistory->phaseViewOdd == kUpscaleLumaHistory2Name);
 		REQUIRE(d.pushFields.size() == 8u);
 		REQUIRE(d.edges.size() == 8u);
+		for (size_t i = 0; i < d.edges.size(); ++i)
+			CHECK(d.edges[i].edgePolicy == ((i == 3u || i == 4u)
+				? RecipeEdgePolicy::historyDetach : RecipeEdgePolicy::normal));
 	}
 	// reactivity
 	{
@@ -874,6 +1010,9 @@ TEST_CASE("MathRecipe 编译器：5 条 recipe 纯推导执行描述 + 逆拓扑
 		CHECK(d.edges[7].attachment == kUpscaleAccumulation2Name);
 		CHECK(d.edges[8].attachment == kUpscaleParamBufferName);
 		CHECK(d.edges[9].attachment == kTrainingReactivityPartialName);
+		for (size_t i = 0; i < d.edges.size(); ++i)
+			CHECK(d.edges[i].edgePolicy == ((i == 6u || i == 7u)
+				? RecipeEdgePolicy::historyDetach : RecipeEdgePolicy::normal));
 	}
 
 	// 负锚 1：缺导数入口（auto 模式 wrapperEntry 为空）→ missingDerivativeEntry。
