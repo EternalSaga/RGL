@@ -11,8 +11,13 @@
 > - **下一优先项 = `docs/数学视图_plan.md`**（Math View 阶段 1 声明层与阶段 2 敏感度/归因报告
 >   已落地；阶段 3 P0–P3 已落地：债-240 图源统一 Lua plan（`plan base`/`plan stylized`/`plan render`
 >   + 显式选路 + 每次 `assembleGraph` 重求值 + 运行期特效语义组合重编译 + 图级 `backprop` 单开关）
->   + builder 强类型升级 + mathOps 扩面 + rcas 单 pass MathRecipe 反向双轨试点；下一 = 阶段 4
->   训练图收编）。
+>   + builder 强类型升级 + mathOps 扩面 + rcas 单 pass MathRecipe 反向双轨试点；阶段 4 P4-A
+>   已落地：pass5/6/7 recipe 声明/对账/双轨开关（默认手写臂逐位不变，读数 `docs/近期实测数据.md §16`）；
+>   P4-B1 已落地：PyTorch 式端口/op 声明 + 反射执行元数据 + kdxscene 纯值编译器 + checker 41 锚
+>   + 双轨图哈希逐位一致（读数 `docs/近期实测数据.md §17`）；P4-B2 已落地：通用反向节点体 +
+>   自动 binding 槽/反射 push 写入 + Lua 收回/删旧手写路径，GPU 梯度夹具 `bitwise=True`（读数
+>   `docs/近期实测数据.md §18`）；下一 = P4-C 纯数学 op 归位/historyDetach 边策略与阶段 5，见
+>   `docs/数学视图_plan.md` 阶段 4）。
 > - **未做事项、规范去向与重开条件 → 本文 §8**（历史 adjoint 候选 2/3、生产图按需状态缓存 +
 >   host 窗口循环、训练/推断分离、目标游戏真实场景闭环、fp16 部署/QAT、C++ 数据类型与维护性、
 >   帧内迭代细化、阶段 5/CNN/权重扩展等）。
@@ -1625,7 +1630,13 @@ C++ 前向 plan 的生产 owner 迁到 Lua，给前向图一个单一归属。�
    （`docs/近期实测数据.md §14`）→ **阶段 3 P0–P3 已落地**（2027-01-01：债-240 图源统一 Lua
    plan + 显式选路 + 每次 `assembleGraph` 重求值 + 运行期特效语义组合/图重编译 + 图级 `backprop`
    单开关 + builder 强类型升级 + mathOps 扩面 + rcas 单 pass MathRecipe 反向双轨试点，读数
-   `docs/近期实测数据.md §15`；下一 = 阶段 4 训练图收编，详见 `docs/数学视图_plan.md` 阶段 3/4）。
+   `docs/近期实测数据.md §15`）→ **阶段 4 P4-A 已落地**（2027-01-01：pass5/6/7 recipe 声明/
+   对账/双轨开关，默认手写臂逐位不变，读数 `docs/近期实测数据.md §16`）→ **P4-B1 已落地**
+   （PyTorch 式端口/op 声明 + 反射执行元数据 + kdxscene 纯值编译器 + checker 41 锚 + 双轨图
+   哈希逐位一致，读数 `docs/近期实测数据.md §17`）→ **P4-B2 已落地**（通用反向节点体 +
+   自动 binding 槽/反射 push 写入 + Lua 收回/删旧手写路径，GPU 梯度夹具 `bitwise=True`，读数
+   `docs/近期实测数据.md §18`；下一 = P4-C 纯数学 op 归位/historyDetach 边策略与阶段 5，详见
+   `docs/数学视图_plan.md` 阶段 4）。
    **C++ 提供数据类型/
    声明是这条线的维护性主线**：让参数、边界、梯度代理、结构性零都从 C++ 声明/生成物消费，少抄表/
    少手写字符串。

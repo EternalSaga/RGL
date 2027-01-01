@@ -1,22 +1,33 @@
 module;
 // This file is part of the Knodax math view declaration layer.
 //
-// math_recipe_catalog 的实现分区（`math_recipe_catalog:impl`）：BoundaryOpSpec 注册表 +
-// rcas recipe 静态声明表 + 按 id / 门牌查表；接口 BMI（math_recipe_catalog.cppm）只留
-// 纯值类型与声明。
+// math_recipe_catalog 的实现分区（`math_recipe_catalog:impl`）：rcas 参考臂的 BoundaryOpSpec
+// 注册表 + rcas recipe 静态声明表 + 全表按 id / 门牌查表；接口 BMI（math_recipe_catalog.cppm）
+// 只留纯值类型与声明。
 //
-// ## 名字单一来源
+// ## 分区布局（拆的判据 = 职责边界，不是文件余量）
 //
-// 表数据里的 pass state / 视图名全部取 `render_graph` 契约常量与 `pass_vocabulary`
-// 单源，不抄字符串字面量（名字漂一处 = 「recipe 说 A、图说 B」的静默错）。
-// 数据只存 id/名字引用：op 引用 math_ops 名、边界引用 BoundaryOpSpec id、固定梯度引用
-// manifest 行 id、参数引用注册表参数名——签名/默认值/源码锚各自真相源单处。
+//  · 本文件（`:impl`）：rcas 参考臂（pass8）+ 全表合并查表；
+//  · `:training_mask`（pass5 reactivity / pass6 instability 遮罩 seed 链 + 共享转置边界）；
+//  · `:training_accum`（pass7 accum / accum_lr 双伴随 + 它们的前置依赖）。
+// 两训练分区的 recipe 与边界声明表在第一次查表时随本文件拼成连续表（`mathRecipeDecls()` /
+// `boundaryOpDecls()` 仍返回单一 span，门牌序 = rcas(1) → reactivity(2) → instability(3) →
+// accum(4) → accum_lr(5)）；接口不 re-export 分区（先例 = `math_view_catalog:training`）。
+//
+// ## 声明形状（P4-B1：PyTorch 式端口 + op 归属，派生字段退场）
+//
+// recipe 只声明：前向端口（含 shaderBinding/role/phaseRole/phaseGroup）+ 有序 op（归属
+// 边界/梯度行/参数）+ adjoint 内核身份（adjointPassState/sourceModule/kind/entry/
+// wrapperEntry 单处常量）+ primaryOutputBinding。workgroup/sizeFrom/anchor/前置依赖/
+// 反向边表/游离边界与梯度/参数平铺清单全部由 `math_recipe_compiler` 从图视图 + 反射元数据
+// + 归属并集派生；正向/反向图边顺序 = 端口声明顺序。
 //
 // ## 解析锚（Python 检查器 `rules_math_view` 的机器面）
 //
-// `@recipe-data.begin/end` 之间的常量表是唯一机器面；`tools/checks/rules_math_view.py`
-// 解析这两段并与 math_ops.json / upscale_grad_manifest.lua / math_view_catalog /
-// 参数注册表对账。改数据不改标记 = 检查器解析不到而报错（不会静默变绿）。
+// `@recipe-data.begin/end` 之间的常量表是唯一机器面（三份目录文件的标记区一起解析）；
+// `tools/checks/rules_math_view.py` 解析并与 math_ops.json / upscale_grad_manifest.lua /
+// math_view_catalog / 参数注册表 / 反射执行元数据对账。改数据不改标记 = 检查器解析不到而
+// 报错（不会静默变绿）。
 
 module math_recipe_catalog:impl;
 
@@ -24,8 +35,22 @@ import kdxstd;
 import math_view;
 import math_recipe;
 import math_recipe_catalog;
+import :training_mask;   // 兄弟实现分区：pass5/6 遮罩 seed 链 recipe + 边界 + 共享转置边界
+import :training_accum;  // 兄弟实现分区：pass7 accum / accum_lr 双伴随 recipe + 边界
 import render_graph;       // kUpscale*/kTraining*/kTonemap 契约常量
 import pass_vocabulary;    // kUpscaleRcasState / kTrainingRcasAdjointState
+
+// 兄弟实现分区暴露的 accessor（非 export：模块内 linkage；接口不 re-export 分区）。
+namespace Knodax {
+/** `:training_mask` 分区的边界适配器表（pass5/6 + 共享转置）。 */
+std::span<const BoundaryOpSpec> trainingMaskBoundaryOps();
+/** `:training_mask` 分区的 recipe 声明表（reactivity / instability）。 */
+std::span<const MathRecipeDecl> trainingMaskRecipeDecls();
+/** `:training_accum` 分区的边界适配器表（pass7 双伴随）。 */
+std::span<const BoundaryOpSpec> trainingAccumBoundaryOps();
+/** `:training_accum` 分区的 recipe 声明表（accum / accum_lr）。 */
+std::span<const MathRecipeDecl> trainingAccumRecipeDecls();
+}  // namespace Knodax
 
 namespace Knodax {
 namespace {
@@ -66,63 +91,72 @@ const std::array<BoundaryOpSpec, 5> kBoundaryOps{{
 // @recipe-data.end boundaryOps
 
 // @recipe-data.begin recipes
-const std::array<MathRecipeBinding, 7> kRcasBindings{{
+const std::array<std::string_view, 1> kRcasExposureGrads{{ "grad_58" }};
+const std::array<std::string_view, 1> kRcasPhaseGrads{{ "grad_51" }};
+const std::array<std::string_view, 1> kRcasDinputGrads{{ "grad_55" }};
+const std::array<std::string_view, 1> kRcasReduceBounds{{ "rcas.fixed_order_reduction" }};
+const std::array<std::string_view, 1> kRcasApproxGrads{{ "grad_52" }};
+const std::array<std::string_view, 1> kRcasRingLobeGrads{{ "grad_53" }};
+const std::array<std::string_view, 1> kRcasRingLobeBounds{{ "rcas.finite_or_zero" }};
+const std::array<std::string_view, 1> kRcasResolveGrads{{ "grad_54" }};
+const std::array<std::string_view, 3> kRcasFilterBounds{{
+	"rcas.store_ste", "rcas.bitcast_config", "rcas.exposure_fallback" }};
+const std::array<std::string_view, 1> kRcasFilterParams{{ "sharpness" }};
+
+const std::array<MathRecipePort, 7> kRcasPorts{{
 	{.edge = MathEdgeRef{.kind = MathResourceKind::image,
 			.viewName = kUpscaleDefaultExposureName},
-		.usage = RecipeEdgeUsage::sampleRead, .direction = RecipeEdgeDirection::input,
-		.external = true},
+		.role = RecipePortRole::externalSlot,
+		.externalSlot = RecipeExternalSlot::exposure,
+		.shaderBinding = "g_inputExposure",
+		.gradManifestIds = kRcasExposureGrads},
 	{.edge = MathEdgeRef{.kind = MathResourceKind::image, .viewName = kTrainingDlossName},
-		.usage = RecipeEdgeUsage::sampleRead, .direction = RecipeEdgeDirection::input},
+		.shaderBinding = "g_dloss"},
 	{.edge = MathEdgeRef{.kind = MathResourceKind::image,
 			.viewName = kUpscaleInternalUpscaled1Name},
-		.usage = RecipeEdgeUsage::sampleRead, .direction = RecipeEdgeDirection::input,
-		.phase = RecipeEdgePhase::phaseA},
+		.phase = RecipeEdgePhase::phaseA,
+		.phaseRole = RecipePhaseRole::current,
+		.phaseGroup = RecipePhaseGroup::internalUpscaled,
+		.shaderBinding = "g_rcasInput",
+		.gradManifestIds = kRcasPhaseGrads},
 	{.edge = MathEdgeRef{.kind = MathResourceKind::image,
 			.viewName = kUpscaleInternalUpscaled2Name},
-		.usage = RecipeEdgeUsage::sampleRead, .direction = RecipeEdgeDirection::input,
-		.phase = RecipeEdgePhase::phaseB},
+		.phase = RecipeEdgePhase::phaseB,
+		.phaseRole = RecipePhaseRole::current,
+		.phaseGroup = RecipePhaseGroup::internalUpscaled,
+		.shaderBinding = "g_rcasInput"},
 	{.edge = MathEdgeRef{.kind = MathResourceKind::buffer,
 			.viewName = kUpscaleParamBufferName},
-		.usage = RecipeEdgeUsage::storageRead, .direction = RecipeEdgeDirection::input},
+		.usage = RecipeEdgeUsage::storageRead,
+		.role = RecipePortRole::paramBuffer,
+		.shaderBinding = "g_trainableParams"},
 	{.edge = MathEdgeRef{.kind = MathResourceKind::image,
 			.viewName = kTrainingRcasDinputName},
 		.usage = RecipeEdgeUsage::storageImageWrite,
-		.direction = RecipeEdgeDirection::output},
+		.direction = RecipeEdgeDirection::output,
+		.shaderBinding = "g_dAdjoint",
+		.gradManifestIds = kRcasDinputGrads},
 	{.edge = MathEdgeRef{.kind = MathResourceKind::image,
 			.viewName = kTrainingDparamsPartialName},
 		.usage = RecipeEdgeUsage::storageImageWrite,
-		.direction = RecipeEdgeDirection::output},
+		.direction = RecipeEdgeDirection::output,
+		.shaderBinding = "g_dparamsPartial",
+		.boundaryOpIds = kRcasReduceBounds},
 }};
 
-const std::array<std::string_view, 7> kRcasMathOps{{
-	"upscaleApproxReciprocalDeriv",
-	"upscaleRcasLuma2",
-	"upscaleRcasNoiseResidual",
-	"upscaleRcasNoiseFactor",
-	"upscaleRcasRingLobe",
-	"upscaleRcasResolve",
-	"upscaleRcasFilterColors",
-}};
-
-const std::array<std::string_view, 5> kRcasBoundaryIds{{
-	"rcas.store_ste",
-	"rcas.bitcast_config",
-	"rcas.exposure_fallback",
-	"rcas.finite_or_zero",
-	"rcas.fixed_order_reduction",
-}};
-
-const std::array<std::string_view, 6> kRcasGradIds{{
-	"grad_51",
-	"grad_52",
-	"grad_53",
-	"grad_54",
-	"grad_55",
-	"grad_58",
-}};
-
-const std::array<std::string_view, 1> kRcasParamRefs{{
-	"sharpness",
+const std::array<MathRecipeOp, 7> kRcasOps{{
+	{.name = "upscaleApproxReciprocalDeriv", .gradManifestIds = kRcasApproxGrads},
+	{.name = "upscaleRcasLuma2"},
+	{.name = "upscaleRcasNoiseResidual"},
+	{.name = "upscaleRcasNoiseFactor"},
+	{.name = "upscaleRcasRingLobe",
+		.boundaryOpIds = kRcasRingLobeBounds,
+		.gradManifestIds = kRcasRingLobeGrads},
+	{.name = "upscaleRcasResolve",
+		.gradManifestIds = kRcasResolveGrads},
+	{.name = "upscaleRcasFilterColors",
+		.boundaryOpIds = kRcasFilterBounds,
+		.paramRefs = kRcasFilterParams},
 }};
 
 const std::array<MathRecipeDecl, 1> kRecipeDecls{{
@@ -130,17 +164,13 @@ const std::array<MathRecipeDecl, 1> kRecipeDecls{{
 		.recipe = MathRecipe{
 			.id = "rcas",
 			.forwardPassState = kUpscaleRcasState,
-			.adjointPassState = kTrainingRcasAdjointState,
-			.workgroup = {16u, 16u, 1u},
-			.adjointSizeFrom = kTrainingRcasDinputName,
-			.adjointAnchorPass = kTonemapState,
-			.bindings = kRcasBindings,
-			.mathOps = kRcasMathOps,
-			.boundaryOpIds = kRcasBoundaryIds,
-			.gradManifestIds = kRcasGradIds,
-			.paramRefs = kRcasParamRefs,
+			.mode = MathRecipeMode::autogradFunction,
+			.primaryOutputBinding = "g_dAdjoint",
+			.ports = kRcasPorts,
+			.ops = kRcasOps,
 			.adjoint = MathRecipeAdjoint{
 				.kind = RecipeAdjointKind::autoBwdThinWrapper,
+				.adjointPassState = kTrainingRcasAdjointState,
 				.wrapperEntry = "trainingRcasFilter",
 				.sourceModule = "kdx/shaders/training_rcas_adjoint.comp.slang",
 				.note = "静态薄包装 trainingRcasFilter 调 [Differentiable] upscaleRcasFilterColors"
@@ -150,12 +180,42 @@ const std::array<MathRecipeDecl, 1> kRecipeDecls{{
 }};
 // @recipe-data.end recipes
 
+/** 把一段 range（std::array / std::span）追加进 vector（分区表拼连续表的唯一写法）。 */
+template <typename T, typename Range>
+void appendSpan(std::vector<T>& out, const Range& range) {
+	out.insert(out.end(), range.begin(), range.end());
+}
+
+/** 全表（rcas → training_mask → training_accum）连续数组：首次查表时拼一次。 */
+const std::vector<BoundaryOpSpec>& allBoundaryOps() {
+	static const std::vector<BoundaryOpSpec> ops = [] {
+		std::vector<BoundaryOpSpec> out;
+		appendSpan(out, kBoundaryOps);
+		appendSpan(out, trainingMaskBoundaryOps());
+		appendSpan(out, trainingAccumBoundaryOps());
+		return out;
+	}();
+	return ops;
+}
+
+/** 全表（rcas → training_mask → training_accum）recipe 声明连续数组（门牌序 = 声明序）。 */
+const std::vector<MathRecipeDecl>& allRecipeDecls() {
+	static const std::vector<MathRecipeDecl> decls = [] {
+		std::vector<MathRecipeDecl> out;
+		appendSpan(out, kRecipeDecls);
+		appendSpan(out, trainingMaskRecipeDecls());
+		appendSpan(out, trainingAccumRecipeDecls());
+		return out;
+	}();
+	return decls;
+}
+
 }  // namespace
 
-std::span<const MathRecipeDecl> mathRecipeDecls() { return kRecipeDecls; }
+std::span<const MathRecipeDecl> mathRecipeDecls() { return allRecipeDecls(); }
 
 const MathRecipeDecl* findMathRecipeDecl(std::string_view id) {
-	for (const MathRecipeDecl& decl : kRecipeDecls)
+	for (const MathRecipeDecl& decl : allRecipeDecls())
 		if (decl.recipe.id == id)
 			return &decl;
 	return nullptr;
@@ -163,22 +223,15 @@ const MathRecipeDecl* findMathRecipeDecl(std::string_view id) {
 
 const MathRecipeDecl* mathRecipeDeclById(RecipeId id) {
 	const auto raw = static_cast<uint32_t>(id);
-	if (raw == 0u || raw > kRecipeDecls.size())
+	if (raw == 0u || raw > allRecipeDecls().size())
 		return nullptr;
-	return &kRecipeDecls[raw - 1u];
+	return &allRecipeDecls()[raw - 1u];
 }
 
-std::vector<std::pair<std::string_view, RecipeId>> mathRecipeIdVocabulary() {
-	std::vector<std::pair<std::string_view, RecipeId>> out;
-	for (const MathRecipeDecl& decl : kRecipeDecls)
-		out.emplace_back(decl.recipe.id, decl.id);
-	return out;
-}
-
-std::span<const BoundaryOpSpec> boundaryOpDecls() { return kBoundaryOps; }
+std::span<const BoundaryOpSpec> boundaryOpDecls() { return allBoundaryOps(); }
 
 const BoundaryOpSpec* findBoundaryOpDecl(std::string_view id) {
-	for (const BoundaryOpSpec& spec : kBoundaryOps)
+	for (const BoundaryOpSpec& spec : allBoundaryOps())
 		if (spec.id == id)
 			return &spec;
 	return nullptr;

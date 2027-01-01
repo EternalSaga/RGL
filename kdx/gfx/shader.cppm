@@ -5,7 +5,6 @@ export module shader;
 import kdxfmt;
 
 import kdxstd;
-import file_io;    // 文件 IO 唯一出口（SPV 整读）
 import kdxvk;
 import vkerror;
 import compute_access_log;  // B2-2：ComputeAccessLog（工厂在此追加访问记录；纯值模块，kdxbase）
@@ -16,24 +15,13 @@ namespace Knodax {
 
 /**
  * 加载 .spv 文件为 uint32 码流（二进制整读）。
+ * 实现住分区 `shader:compute`（接口不 import file_io，避免把 file_io 拖进每个 import shader
+ * 的闭包；定义仍在同一模块内，先例 = profiler 的 loadShaderSpv 声明/实现分住）。
  * @param filename SPV 文件路径（相对 CWD，即 build/kdx/）
  * @return SPV 码流（word 数组）；文件打不开返回 ShaderLoadFailed
  */
 export [[nodiscard]] std::expected<std::vector<uint32_t>, Error>
-loadShaderSpv(const std::string& filename) {
-	// 长度问文件系统 → 一次分配 → Reader::readExact 整块读（不做第二份字节缓冲的搬家）。
-	std::error_code sizeEc;
-	const auto fileSize = std::filesystem::file_size(std::filesystem::path{filename}, sizeEc);
-	if (sizeEc)
-		return std::unexpected(Error{ErrorCode::ShaderLoadFailed,
-			fmt::format("failed to open file: {}", filename)});
-	std::vector<uint32_t> buffer(static_cast<size_t>(fileSize) / sizeof(uint32_t));
-	file_io::Reader file{std::filesystem::path{filename}};
-	if (!file.good() || !file.readExact(std::as_writable_bytes(std::span{buffer})))
-		return std::unexpected(Error{ErrorCode::ShaderLoadFailed,
-			fmt::format("failed to open file: {}", filename)});
-	return buffer;
-}
+loadShaderSpv(const std::string& filename);
 
 /**
  * descriptor heap **槽号**的强类型包装（债-13 护栏，docs/DESCRIPTOR_HEAP_SPEC.md 坑 5：

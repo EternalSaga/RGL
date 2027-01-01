@@ -4,11 +4,29 @@ module shader:compute;
 import kdxfmt;
 
 import shader;  // 公开类型与声明（HeapSlot / HeapSamplerSlot / loadShaderSpv / resolve*）
+import vkerror;  // Error / ErrorCode（loadShaderSpv 的失败描述）
 import kdxstd;
 import kdxvk;
 import compute_access_log;  // ComputeAccessLog（logComputeAccess 声明的参数类型）
+import file_io;            // SPV 整读（loadShaderSpv 定义住本分区，接口不背 file_io）
 
 namespace Knodax {
+
+/** loadShaderSpv 定义（契约见 shader.cppm 声明）。 */
+std::expected<std::vector<uint32_t>, Error> loadShaderSpv(const std::string& filename) {
+	// 长度问文件系统 → 一次分配 → Reader::readExact 整块读（不做第二份字节缓冲的搬家）。
+	std::error_code sizeEc;
+	const auto fileSize = std::filesystem::file_size(std::filesystem::path{filename}, sizeEc);
+	if (sizeEc)
+		return std::unexpected(Error{ErrorCode::ShaderLoadFailed,
+			fmt::format("failed to open file: {}", filename)});
+	std::vector<uint32_t> buffer(static_cast<size_t>(fileSize) / sizeof(uint32_t));
+	file_io::Reader file{std::filesystem::path{filename}};
+	if (!file.good() || !file.readExact(std::as_writable_bytes(std::span{buffer})))
+		return std::unexpected(Error{ErrorCode::ShaderLoadFailed,
+			fmt::format("failed to open file: {}", filename)});
+	return buffer;
+}
 
 namespace {
 

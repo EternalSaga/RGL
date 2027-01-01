@@ -549,17 +549,10 @@
      ]
     },
     {
-     "name": "materialize_recipe_adjoint",
-     "lua": "materialize_recipe_adjoint",
+     "name": "materialize_recipe_adjoints",
+     "lua": "materialize_recipe_adjoints",
      "returns": "void",
-     "params": [
-      {
-       "name": "recipe",
-       "type": "RecipeId",
-       "lua": "RecipeId",
-       "string": null
-      }
-     ]
+     "params": []
     },
     {
      "name": "new_attachment",

@@ -1,0 +1,3884 @@
+{
+  "note": "compute push/entry/threadGroup 执行元数据；真相源 = Slang 反射（同一次 compute-push 编译遍历），勿手改",
+  "shaders": [
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "width",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "height",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "intensity",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        }
+      ],
+      "pushSize": 12,
+      "pushStruct": "BloomApplyPush",
+      "shader": "bloom_apply.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "width",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "height",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "sigma",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "axis",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 16,
+      "pushStruct": "BloomBlurPush",
+      "shader": "bloom_blur.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "outWidth",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "outHeight",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "threshold",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "knee",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        }
+      ],
+      "pushSize": 16,
+      "pushStruct": "BloomPrefilterPush",
+      "shader": "bloom_prefilter.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "planes",
+          "offset": 0,
+          "padding": false,
+          "size": 96,
+          "typeKind": "other"
+        },
+        {
+          "name": "sequenceCount",
+          "offset": 96,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 100,
+      "pushStruct": "CullPush",
+      "shader": "cull.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        64,
+        1,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "fullExtent",
+          "offset": 0,
+          "padding": false,
+          "size": 8,
+          "typeKind": "other"
+        },
+        {
+          "name": "tileCount",
+          "offset": 8,
+          "padding": false,
+          "size": 8,
+          "typeKind": "other"
+        },
+        {
+          "name": "hiZMip4Extent",
+          "offset": 16,
+          "padding": false,
+          "size": 8,
+          "typeKind": "other"
+        }
+      ],
+      "pushSize": 24,
+      "pushStruct": "DiTileCullPush",
+      "shader": "di_tile_cull.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "level",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "mipLevels",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "faceSize",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "srcFaceSize",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "srcBaseMip",
+          "offset": 16,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 20,
+      "pushStruct": "EnvPrefilterPush",
+      "shader": "env_prefilter.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "level",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "cols",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "baseTileTexels",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 12,
+      "pushStruct": "EvssmDownPush",
+      "shader": "evssm_downsample.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "mapSize",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "cols",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "exponent",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        }
+      ],
+      "pushSize": 12,
+      "pushStruct": "EvssmMomentsPush",
+      "shader": "evssm_moments.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "outExtent",
+          "offset": 0,
+          "padding": false,
+          "size": 8,
+          "typeKind": "other"
+        },
+        {
+          "name": "fullExtent",
+          "offset": 8,
+          "padding": false,
+          "size": 8,
+          "typeKind": "other"
+        }
+      ],
+      "pushSize": 16,
+      "pushStruct": "GtaoTracePush",
+      "shader": "gtao_trace.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "srcExtent",
+          "offset": 0,
+          "padding": false,
+          "size": 8,
+          "typeKind": "other"
+        },
+        {
+          "name": "dstExtent",
+          "offset": 8,
+          "padding": false,
+          "size": 8,
+          "typeKind": "other"
+        }
+      ],
+      "pushSize": 16,
+      "pushStruct": "HiZDownPush",
+      "shader": "hi_z_downsample.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "extent",
+          "offset": 0,
+          "padding": false,
+          "size": 8,
+          "typeKind": "other"
+        }
+      ],
+      "pushSize": 8,
+      "pushStruct": "HiZInitPush",
+      "shader": "hi_z_init.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "invVPM",
+          "offset": 0,
+          "padding": false,
+          "size": 64,
+          "typeKind": "other"
+        },
+        {
+          "name": "lightVP",
+          "offset": 64,
+          "padding": false,
+          "size": 64,
+          "typeKind": "other"
+        },
+        {
+          "name": "pixelW",
+          "offset": 128,
+          "padding": false,
+          "size": 4,
+          "typeKind": "int32"
+        },
+        {
+          "name": "pixelH",
+          "offset": 132,
+          "padding": false,
+          "size": 4,
+          "typeKind": "int32"
+        },
+        {
+          "name": "gridDim",
+          "offset": 136,
+          "padding": false,
+          "size": 4,
+          "typeKind": "int32"
+        },
+        {
+          "name": "emptyDepth",
+          "offset": 140,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        }
+      ],
+      "pushSize": 144,
+      "pushStruct": "IzbCreatePush",
+      "shader": "izb_create.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        64,
+        1,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "gridDim",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "int32"
+        },
+        {
+          "name": "pixelTotal",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "int32"
+        },
+        {
+          "name": "_pad0",
+          "offset": 8,
+          "padding": true,
+          "size": 4,
+          "typeKind": "int32"
+        },
+        {
+          "name": "_pad1",
+          "offset": 12,
+          "padding": true,
+          "size": 4,
+          "typeKind": "int32"
+        }
+      ],
+      "pushSize": 16,
+      "pushStruct": "IzbPrimePush",
+      "shader": "izb_prime.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        64,
+        1,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "width",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "height",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "view",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "pad",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 16,
+      "pushStruct": "MaterialDebugPush",
+      "shader": "material_debug.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "srcMip",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "dstWidth",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "dstHeight",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 12,
+      "pushStruct": "MipGenPush",
+      "shader": "mip_gen.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "faceRes",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "cols",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "atlasSize",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "tileCount",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "exponent",
+          "offset": 16,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "pad0",
+          "offset": 20,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "pad1",
+          "offset": 24,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "pad2",
+          "offset": 28,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 32,
+      "pushStruct": "PointEvssmMomentsPush",
+      "shader": "point_evssm_moments.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "frameIndex",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "halfW",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "halfH",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "fullW",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "fullH",
+          "offset": 16,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "tMax",
+          "offset": 20,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "skyBaseCount",
+          "offset": 24,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "skyCellsPerBase",
+          "offset": 28,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "instanceCount",
+          "offset": 32,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "candidates",
+          "offset": 36,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 40,
+      "pushStruct": "RestirInitPush",
+      "shader": "restir_init.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "halfW",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "halfH",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "fullW",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "fullH",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "tMax",
+          "offset": 16,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "sunDirX",
+          "offset": 20,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "sunDirY",
+          "offset": 24,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "sunDirZ",
+          "offset": 28,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "sunR",
+          "offset": 32,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "sunG",
+          "offset": 36,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "sunB",
+          "offset": 40,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "sunSolidAngle",
+          "offset": 44,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "sunEnabled",
+          "offset": 48,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "splitSpecular",
+          "offset": 52,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "outHitDist",
+          "offset": 56,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "hitDistMeterScale",
+          "offset": 60,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "splitTail",
+          "offset": 64,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "instanceCount",
+          "offset": 68,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 72,
+      "pushStruct": "RestirResolvePush",
+      "shader": "restir_resolve.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "frameIndex",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "halfW",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "halfH",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "fullW",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "fullH",
+          "offset": 16,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "tMax",
+          "offset": 20,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "neighborCount",
+          "offset": 24,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "neighborRadius",
+          "offset": 28,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        }
+      ],
+      "pushSize": 32,
+      "pushStruct": "RestirSpatialPush",
+      "shader": "restir_spatial.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "frameIndex",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "halfW",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "halfH",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "fullW",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "fullH",
+          "offset": 16,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "historyValid",
+          "offset": 20,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "tMax",
+          "offset": 24,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "historyWindow",
+          "offset": 28,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 32,
+      "pushStruct": "RestirTemporalPush",
+      "shader": "restir_temporal.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": false,
+      "pushFields": [
+        {
+          "name": "rayCount",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "tMax",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "rayFlags",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 12,
+      "pushStruct": "RtGtTracePush",
+      "shader": "rt_gt.trace.slang",
+      "stage": "raygeneration",
+      "threadGroup": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": false,
+      "pushFields": [
+        {
+          "name": "probeCount",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "sampleCount",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "instanceCount",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "tMax",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        }
+      ],
+      "pushSize": 16,
+      "pushStruct": "RtGtBouncePush",
+      "shader": "rt_gt_bounce.trace.slang",
+      "stage": "raygeneration",
+      "threadGroup": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": false,
+      "pushFields": [
+        {
+          "name": "pixelCount",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "skySampleCount",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "bounceSampleCount",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "instanceCount",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "tMax",
+          "offset": 16,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "pixelOffset",
+          "offset": 20,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 24,
+      "pushStruct": "RtGtPixelPush",
+      "shader": "rt_gt_pixel.trace.slang",
+      "stage": "raygeneration",
+      "threadGroup": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": false,
+      "pushFields": [
+        {
+          "name": "pairCount",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "normalCount",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "skySampleCount",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "bounceSampleCount",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "instanceCount",
+          "offset": 16,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "tMax",
+          "offset": 20,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        }
+      ],
+      "pushSize": 24,
+      "pushStruct": "RtGtProbeDirectPush",
+      "shader": "rt_gt_probe_direct.trace.slang",
+      "stage": "raygeneration",
+      "threadGroup": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": false,
+      "pushFields": [
+        {
+          "name": "probeCount",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "sampleCount",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "selfCheck",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "tMax",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        }
+      ],
+      "pushSize": 16,
+      "pushStruct": "RtGtSkyPush",
+      "shader": "rt_gt_sky.trace.slang",
+      "stage": "raygeneration",
+      "threadGroup": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "halfW",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "halfH",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "fullW",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "fullH",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "step",
+          "offset": 16,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "outAlphaViewZ",
+          "offset": 20,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "copyOnly",
+          "offset": 24,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "lumaSigmaCalibrated",
+          "offset": 28,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "sigmaLumaK",
+          "offset": 32,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        }
+      ],
+      "pushSize": 36,
+      "pushStruct": "RtgiAtrousPush",
+      "shader": "rtgi_atrous.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "halfW",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "halfH",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "fullW",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "fullH",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "hitDistMeterScale",
+          "offset": 16,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "splitTail",
+          "offset": 20,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 24,
+      "pushStruct": "RtgiDenoisePackPush",
+      "shader": "rtgi_denoise_pack.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "halfW",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "halfH",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "historyValid",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "slowHistory",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "fastHistory",
+          "offset": 16,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "clipGamma",
+          "offset": 20,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "splitTail",
+          "offset": 24,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "confidenceExtra",
+          "offset": 28,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        }
+      ],
+      "pushSize": 32,
+      "pushStruct": "RtgiDenoiseTemporalPush",
+      "shader": "rtgi_denoise_temporal.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "halfW",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "halfH",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "fullW",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "fullH",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "splitTail",
+          "offset": 16,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 20,
+      "pushStruct": "RtgiDenoiseUnpackPush",
+      "shader": "rtgi_denoise_unpack.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "fullW",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "fullH",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "historyValid",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "historyWeight",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "frameIndex",
+          "offset": 16,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 20,
+      "pushStruct": "RtgiDiFinalPush",
+      "shader": "rtgi_di_final.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "fullW",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "fullH",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "frameIndex",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "maxLights",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 16,
+      "pushStruct": "RtgiDiInitialPush",
+      "shader": "rtgi_di_initial.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "fullW",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "fullH",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "frameIndex",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "neighborCount",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "neighborRadius",
+          "offset": 16,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "biasCorrectionMode",
+          "offset": 20,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 24,
+      "pushStruct": "RtgiDiSpatialPush",
+      "shader": "rtgi_di_spatial.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "fullW",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "fullH",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "frameIndex",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "maxHistoryLength",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "historyValid",
+          "offset": 16,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "biasCorrectionMode",
+          "offset": 20,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "prevTlasSlot",
+          "offset": 24,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "historyWeight",
+          "offset": 28,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        }
+      ],
+      "pushSize": 32,
+      "pushStruct": "RtgiDiTemporalPush",
+      "shader": "rtgi_di_temporal.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "probeCount",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "resX",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "resY",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "resZ",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "emitterCount",
+          "offset": 16,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "rayFlags",
+          "offset": 20,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "scale",
+          "offset": 24,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "range",
+          "offset": 28,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "aabbMin",
+          "offset": 32,
+          "padding": false,
+          "size": 12,
+          "typeKind": "vec3"
+        },
+        {
+          "name": "aabbExt",
+          "offset": 44,
+          "padding": false,
+          "size": 12,
+          "typeKind": "vec3"
+        }
+      ],
+      "pushSize": 56,
+      "pushStruct": "RtgiEmissiveProbePush",
+      "shader": "rtgi_emissive_probe.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        64,
+        1,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "pixelWidth",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "pixelHeight",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "tMax",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "rayFlags",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 16,
+      "pushStruct": "RtgiProbePush",
+      "shader": "rtgi_probe.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        64,
+        1,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "probeCount",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "raysPerProbe",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "rayStride",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "instanceCount",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "counterIndex",
+          "offset": 16,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "tMax",
+          "offset": 20,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "rayFlags",
+          "offset": 24,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "skyBaseCount",
+          "offset": 28,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "skyCellsPerBase",
+          "offset": 32,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "skyMissIndex",
+          "offset": 36,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "maskRejectIndex",
+          "offset": 40,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "sunDirection",
+          "offset": 44,
+          "padding": false,
+          "size": 12,
+          "typeKind": "vec3"
+        },
+        {
+          "name": "sunColor",
+          "offset": 56,
+          "padding": false,
+          "size": 12,
+          "typeKind": "vec3"
+        },
+        {
+          "name": "ambient",
+          "offset": 68,
+          "padding": false,
+          "size": 12,
+          "typeKind": "vec3"
+        },
+        {
+          "name": "fieldIteration",
+          "offset": 80,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "fieldOrigin",
+          "offset": 84,
+          "padding": false,
+          "size": 12,
+          "typeKind": "vec3"
+        },
+        {
+          "name": "fieldExtent",
+          "offset": 96,
+          "padding": false,
+          "size": 12,
+          "typeKind": "vec3"
+        },
+        {
+          "name": "fieldRes",
+          "offset": 108,
+          "padding": false,
+          "size": 12,
+          "typeKind": "other"
+        },
+        {
+          "name": "probeBase",
+          "offset": 120,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 124,
+      "pushStruct": "RtgiProbeGridPush",
+      "shader": "rtgi_probe_grid.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        64,
+        1,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "srcSize",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "dstSize",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "pad0",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 12,
+      "pushStruct": "RtgiSpecularBoxPush",
+      "shader": "rtgi_specular_box.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "level",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "mipLevels",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "faceSize",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "srcFaceSize",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "srcBaseMip",
+          "offset": 16,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "sampleCount",
+          "offset": 20,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 24,
+      "pushStruct": "RtgiSpecularPrefilterPush",
+      "shader": "rtgi_specular_prefilter.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "probeCount",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "faceSize",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "raysPerTexel",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "instanceCount",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "maskRejectIndex",
+          "offset": 16,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "skyMissIndex",
+          "offset": 20,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "fallbackIndex",
+          "offset": 24,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "rayFlags",
+          "offset": 28,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "tMax",
+          "offset": 32,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "fieldReady",
+          "offset": 36,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "skyBaseCount",
+          "offset": 40,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "skyCellsPerBase",
+          "offset": 44,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "sunDirection",
+          "offset": 48,
+          "padding": false,
+          "size": 12,
+          "typeKind": "vec3"
+        },
+        {
+          "name": "sunColor",
+          "offset": 60,
+          "padding": false,
+          "size": 12,
+          "typeKind": "vec3"
+        },
+        {
+          "name": "ambient",
+          "offset": 72,
+          "padding": false,
+          "size": 12,
+          "typeKind": "vec3"
+        },
+        {
+          "name": "fieldOrigin",
+          "offset": 84,
+          "padding": false,
+          "size": 12,
+          "typeKind": "vec3"
+        },
+        {
+          "name": "fieldExtent",
+          "offset": 96,
+          "padding": false,
+          "size": 12,
+          "typeKind": "vec3"
+        },
+        {
+          "name": "fieldRes",
+          "offset": 108,
+          "padding": false,
+          "size": 12,
+          "typeKind": "other"
+        },
+        {
+          "name": "probeBase",
+          "offset": 120,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 124,
+      "pushStruct": "RtgiSpecularProbePush",
+      "shader": "rtgi_specular_probe.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "probeCount",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "instanceCount",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "tMax",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "rayFlags",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 16,
+      "pushStruct": "RtgiSurfaceProbePush",
+      "shader": "rtgi_surface_probe.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        64,
+        1,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "fullW",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "fullH",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "halfW",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "halfH",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "downscale",
+          "offset": 16,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "pad0",
+          "offset": 20,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "pad1",
+          "offset": 24,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "pad2",
+          "offset": 28,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 32,
+      "pushStruct": "RtgiUpsamplePush",
+      "shader": "rtgi_upsample.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "halfExtent",
+          "offset": 0,
+          "padding": false,
+          "size": 8,
+          "typeKind": "other"
+        },
+        {
+          "name": "pad",
+          "offset": 8,
+          "padding": false,
+          "size": 8,
+          "typeKind": "other"
+        }
+      ],
+      "pushSize": 16,
+      "pushStruct": "SsgiSpatialPush",
+      "shader": "ssgi_spatial.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "halfExtent",
+          "offset": 0,
+          "padding": false,
+          "size": 8,
+          "typeKind": "other"
+        },
+        {
+          "name": "fullExtent",
+          "offset": 8,
+          "padding": false,
+          "size": 8,
+          "typeKind": "other"
+        },
+        {
+          "name": "historyValid",
+          "offset": 16,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "pad",
+          "offset": 20,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 24,
+      "pushStruct": "SsgiTemporalPush",
+      "shader": "ssgi_temporal.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "outExtent",
+          "offset": 0,
+          "padding": false,
+          "size": 8,
+          "typeKind": "other"
+        },
+        {
+          "name": "fullExtent",
+          "offset": 8,
+          "padding": false,
+          "size": 8,
+          "typeKind": "other"
+        },
+        {
+          "name": "frameIndex",
+          "offset": 16,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "pad",
+          "offset": 20,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 24,
+      "pushStruct": "SsgiTracePush",
+      "shader": "ssgi_trace.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "lightPos",
+          "offset": 0,
+          "padding": false,
+          "size": 12,
+          "typeKind": "vec3"
+        },
+        {
+          "name": "range",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "tMin",
+          "offset": 16,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "atlasRes",
+          "offset": 20,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "layerOffsetWords",
+          "offset": 24,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "skipInstance",
+          "offset": 28,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 32,
+      "pushStruct": "StaticPointShadowBakePush",
+      "shader": "static_point_shadow_bake.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "sequenceCount",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 4,
+      "pushStruct": "FanoutPush",
+      "shader": "stream_fanout.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        64,
+        1,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "width",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "height",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "renderSize",
+          "offset": 8,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "upscaleSize",
+          "offset": 16,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "previousFrameUpscaleSize",
+          "offset": 24,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "maxRenderSize",
+          "offset": 32,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "jitterOffset",
+          "offset": 40,
+          "padding": false,
+          "size": 8,
+          "typeKind": "vec2"
+        },
+        {
+          "name": "downscaleFactor",
+          "offset": 48,
+          "padding": false,
+          "size": 8,
+          "typeKind": "vec2"
+        },
+        {
+          "name": "deltaPreExposure",
+          "offset": 56,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "frameIndex",
+          "offset": 60,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "jitterPhaseCount",
+          "offset": 64,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        }
+      ],
+      "pushSize": 68,
+      "pushStruct": "TrainingAccumAdjointPush",
+      "shader": "training_accum_adjoint.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        16,
+        16,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "width",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "height",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "renderSize",
+          "offset": 8,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "upscaleSize",
+          "offset": 16,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "maxRenderSize",
+          "offset": 24,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "jitterOffset",
+          "offset": 32,
+          "padding": false,
+          "size": 8,
+          "typeKind": "vec2"
+        }
+      ],
+      "pushSize": 40,
+      "pushStruct": "TrainingAccumLrAdjointPush",
+      "shader": "training_accum_lr_adjoint.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "width",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "height",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "renderWidth",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "renderHeight",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 16,
+      "pushStruct": "TrainingDparamsReducePush",
+      "shader": "training_dparams_reduce.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "width",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "height",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 8,
+      "pushStruct": "TrainingGtUploadPush",
+      "shader": "training_gt_upload.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "width",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "height",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "renderSize",
+          "offset": 8,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "previousFrameRenderSize",
+          "offset": 16,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "maxRenderSize",
+          "offset": 24,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "jitterOffset",
+          "offset": 32,
+          "padding": false,
+          "size": 8,
+          "typeKind": "vec2"
+        },
+        {
+          "name": "previousFrameJitterOffset",
+          "offset": 40,
+          "padding": false,
+          "size": 8,
+          "typeKind": "vec2"
+        },
+        {
+          "name": "deltaPreExposure",
+          "offset": 48,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        }
+      ],
+      "pushSize": 52,
+      "pushStruct": "TrainingInstabilityAdjointPush",
+      "shader": "training_instability_adjoint.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "width",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "height",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 8,
+      "pushStruct": "TrainingLossPush",
+      "shader": "training_loss.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        16,
+        16,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "width",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "height",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "temporalActive",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "temporalWeight",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        }
+      ],
+      "pushSize": 16,
+      "pushStruct": "TrainingLossReducePush",
+      "shader": "training_loss_reduce.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "width",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "height",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "velocityWidth",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "velocityHeight",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "temporalActive",
+          "offset": 16,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 20,
+      "pushStruct": "TrainingLossTemporalPush",
+      "shader": "training_loss_temporal.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        16,
+        16,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "width",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "height",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 8,
+      "pushStruct": "TrainingRcasAdjointPush",
+      "shader": "training_rcas_adjoint.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        16,
+        16,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "width",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "height",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "renderSize",
+          "offset": 8,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "previousFrameRenderSize",
+          "offset": 16,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "maxRenderSize",
+          "offset": 24,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "deviceToViewDepth",
+          "offset": 32,
+          "padding": false,
+          "size": 16,
+          "typeKind": "vec4"
+        },
+        {
+          "name": "jitterOffset",
+          "offset": 48,
+          "padding": false,
+          "size": 8,
+          "typeKind": "vec2"
+        },
+        {
+          "name": "viewSpaceToMetersFactor",
+          "offset": 56,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        }
+      ],
+      "pushSize": 60,
+      "pushStruct": "TrainingReactivityAdjointPush",
+      "shader": "training_reactivity_adjoint.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        16,
+        16,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "width",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "height",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "temporalActive",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "temporalWeight",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        }
+      ],
+      "pushSize": 16,
+      "pushStruct": "TrainingTemporalDlossPush",
+      "shader": "training_temporal_dloss.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        16,
+        16,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "width",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "height",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "velocityWidth",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "velocityHeight",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "temporalActive",
+          "offset": 16,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "temporalWeight",
+          "offset": 20,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        }
+      ],
+      "pushSize": 24,
+      "pushStruct": "TrainingTemporalPrevOutAdjointPush",
+      "shader": "training_temporal_prev_out_adjoint.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        16,
+        16,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "width",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "height",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 8,
+      "pushStruct": "TrainingTemporalPrevOutClearPush",
+      "shader": "training_temporal_prev_out_clear.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        16,
+        16,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "width",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "height",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "temporalActive",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "temporalWeight",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        }
+      ],
+      "pushSize": 16,
+      "pushStruct": "TrainingTemporalPrevOutFinalizePush",
+      "shader": "training_temporal_prev_out_finalize.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        16,
+        16,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "width",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "height",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "pad0",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "pad1",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 16,
+      "pushStruct": "TransmissionCopyPush",
+      "shader": "transmission_copy.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "renderSize",
+          "offset": 0,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "previousFrameRenderSize",
+          "offset": 8,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "upscaleSize",
+          "offset": 16,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "previousFrameUpscaleSize",
+          "offset": 24,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "maxRenderSize",
+          "offset": 32,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "deviceToViewDepth",
+          "offset": 40,
+          "padding": false,
+          "size": 16,
+          "typeKind": "vec4"
+        },
+        {
+          "name": "jitterOffset",
+          "offset": 56,
+          "padding": false,
+          "size": 8,
+          "typeKind": "vec2"
+        },
+        {
+          "name": "previousFrameJitterOffset",
+          "offset": 64,
+          "padding": false,
+          "size": 8,
+          "typeKind": "vec2"
+        },
+        {
+          "name": "downscaleFactor",
+          "offset": 72,
+          "padding": false,
+          "size": 8,
+          "typeKind": "vec2"
+        },
+        {
+          "name": "deltaPreExposure",
+          "offset": 80,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "viewSpaceToMetersFactor",
+          "offset": 84,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "frameIndex",
+          "offset": 88,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "jitterPhaseCount",
+          "offset": 92,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        }
+      ],
+      "pushSize": 96,
+      "pushStruct": "UpscaleAccumulateSharpenPush",
+      "shader": "upscale_accumulate_sharpen.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "renderSize",
+          "offset": 0,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "previousFrameRenderSize",
+          "offset": 8,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "maxRenderSize",
+          "offset": 16,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "deviceToViewDepth",
+          "offset": 24,
+          "padding": false,
+          "size": 16,
+          "typeKind": "vec4"
+        },
+        {
+          "name": "jitterOffset",
+          "offset": 40,
+          "padding": false,
+          "size": 8,
+          "typeKind": "vec2"
+        },
+        {
+          "name": "previousFrameJitterOffset",
+          "offset": 48,
+          "padding": false,
+          "size": 8,
+          "typeKind": "vec2"
+        },
+        {
+          "name": "deltaPreExposure",
+          "offset": 56,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "viewSpaceToMetersFactor",
+          "offset": 60,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        }
+      ],
+      "pushSize": 64,
+      "pushStruct": "UpscaleLumaInstabilityPush",
+      "shader": "upscale_luma_instability.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "renderSize",
+          "offset": 0,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "deltaTime",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "spdMips",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "spdNumWorkGroups",
+          "offset": 16,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "spdWorkGroupOffset",
+          "offset": 20,
+          "padding": false,
+          "size": 8,
+          "typeKind": "other"
+        },
+        {
+          "name": "spdRenderSize",
+          "offset": 28,
+          "padding": false,
+          "size": 8,
+          "typeKind": "other"
+        }
+      ],
+      "pushSize": 36,
+      "pushStruct": "UpscaleLumaPyramidPush",
+      "shader": "upscale_luma_pyramid.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        256,
+        1,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "renderSize",
+          "offset": 0,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "deviceToViewDepth",
+          "offset": 8,
+          "padding": false,
+          "size": 16,
+          "typeKind": "vec4"
+        },
+        {
+          "name": "motionVectorScale",
+          "offset": 24,
+          "padding": false,
+          "size": 8,
+          "typeKind": "vec2"
+        },
+        {
+          "name": "viewSpaceToMetersFactor",
+          "offset": 32,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        }
+      ],
+      "pushSize": 36,
+      "pushStruct": "UpscalePrepareInputsPush",
+      "shader": "upscale_prepare_inputs.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "renderSize",
+          "offset": 0,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "previousFrameRenderSize",
+          "offset": 8,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "upscaleSize",
+          "offset": 16,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "maxRenderSize",
+          "offset": 24,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "deviceToViewDepth",
+          "offset": 32,
+          "padding": false,
+          "size": 16,
+          "typeKind": "vec4"
+        },
+        {
+          "name": "jitterOffset",
+          "offset": 48,
+          "padding": false,
+          "size": 8,
+          "typeKind": "vec2"
+        },
+        {
+          "name": "viewSpaceToMetersFactor",
+          "offset": 56,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        }
+      ],
+      "pushSize": 60,
+      "pushStruct": "UpscalePrepareReactivityPush",
+      "shader": "upscale_prepare_reactivity.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "renderSize",
+          "offset": 0,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "jitterOffset",
+          "offset": 8,
+          "padding": false,
+          "size": 8,
+          "typeKind": "vec2"
+        }
+      ],
+      "pushSize": 16,
+      "pushStruct": "UpscaleShadingChangePush",
+      "shader": "upscale_shading_change.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "renderSize",
+          "offset": 0,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "previousFrameRenderSize",
+          "offset": 8,
+          "padding": false,
+          "size": 8,
+          "typeKind": "ivec2"
+        },
+        {
+          "name": "jitterOffset",
+          "offset": 16,
+          "padding": false,
+          "size": 8,
+          "typeKind": "vec2"
+        },
+        {
+          "name": "previousFrameJitterOffset",
+          "offset": 24,
+          "padding": false,
+          "size": 8,
+          "typeKind": "vec2"
+        },
+        {
+          "name": "deltaPreExposure",
+          "offset": 32,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "spdMips",
+          "offset": 36,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "spdNumWorkGroups",
+          "offset": 40,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "spdWorkGroupOffset",
+          "offset": 44,
+          "padding": false,
+          "size": 8,
+          "typeKind": "other"
+        },
+        {
+          "name": "spdRenderSize",
+          "offset": 52,
+          "padding": false,
+          "size": 8,
+          "typeKind": "other"
+        }
+      ],
+      "pushSize": 60,
+      "pushStruct": "UpscaleShadingChangePyramidPush",
+      "shader": "upscale_shading_change_pyramid.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        256,
+        1,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "particleBase",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "particleCount",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "dt",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "emitterCount",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 16,
+      "pushStruct": "VfxSimPush",
+      "shader": "vfx_simulate.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        64,
+        1,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "commandCount",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "particleCapacity",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "emitterCount",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "pad0",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        }
+      ],
+      "pushSize": 16,
+      "pushStruct": "VfxSpawnPush",
+      "shader": "vfx_spawn.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        64,
+        1,
+        1
+      ]
+    },
+    {
+      "entry": "main",
+      "hasThreadGroup": true,
+      "pushFields": [
+        {
+          "name": "width",
+          "offset": 0,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "height",
+          "offset": 4,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "time",
+          "offset": 8,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "pad",
+          "offset": 12,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "flags",
+          "offset": 16,
+          "padding": false,
+          "size": 4,
+          "typeKind": "uint32"
+        },
+        {
+          "name": "historyWeight",
+          "offset": 20,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "pad1",
+          "offset": 24,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        },
+        {
+          "name": "pad2",
+          "offset": 28,
+          "padding": false,
+          "size": 4,
+          "typeKind": "float"
+        }
+      ],
+      "pushSize": 32,
+      "pushStruct": "WaterPush",
+      "shader": "water.comp.slang",
+      "stage": "compute",
+      "threadGroup": [
+        8,
+        8,
+        1
+      ]
+    }
+  ]
+}

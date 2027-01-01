@@ -69,8 +69,6 @@ enum class BufferId : std::uint32_t;
 enum class PassId : std::uint32_t;
 /// 强类型标量：数学视图逻辑视图门牌（真实类型 `Knodax::ViewSpecId`）。
 enum class ViewSpecId : std::uint32_t;
-/// 强类型标量：MathRecipe 目录门牌（真实类型 `Knodax::RecipeId`）。
-enum class RecipeId : std::uint32_t;
 /// 不透明 16B 聚合体（真实类型 `Knodax::ExtentSpec`，math_view 单源；Lua 侧无字段访问）。
 struct ExtentSpec {};
 
@@ -109,9 +107,10 @@ class GraphPlan {
 	/// 从 math_view_catalog 单源材料化一个 Buffer 视图（幂等；失败 = 拒绝 + 返回 0）。
 	/// @return BufferId
 	BufferId materialize_buffer(ViewSpecId spec);
-	/// 从 MathRecipe 单源材料化伴随 pass（幂等；未知/缺前置/非 backprop = 结构化拒绝）。
+	/// 按当前图活跃前向 pass 一次材料化全部活跃 recipe 反向 pass（幂等；缺前置/非
+	/// backprop/编译失败 = 结构化拒绝且整份不落 op）。
 	/// @return void
-	void materialize_recipe_adjoint(RecipeId recipe);
+	void materialize_recipe_adjoints();
 	/// 按名找图像附件句柄；不存在/不是图像 = `(nil, notFound)`。
 	/// @ffi string:name:identifier rg.name
 	/// @return ImageId

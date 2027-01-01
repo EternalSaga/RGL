@@ -8,8 +8,16 @@
 > **P0（Lua 角色底座）、P1（基图/ shadow 迁 Lua、显式选路、每次 `assembleGraph` 重求值、
 > 特效语义组合重编译、图级 `backprop` 单开关）、P2（builder 强类型升级 + mathOps 扩面到
 > rcas 7 函数）与 P3（rcas 单 pass MathRecipe 反向生成双轨试点）已落地**（见阶段 3
-> 「落地结果」；`just gates` 六步全绿 + `just smoke --aa fsr` PASS）；**下一 = 阶段 4
-> （8 pass 全量 + 训练图收编）**。
+> 「落地结果」；`just gates` 六步全绿 + `just smoke --aa fsr` PASS）；**阶段 4 开工中**：
+> **P4-A（pass5/6/7 recipe 声明 + mathOps 扩面 + 对账规则 + 双轨开关，零行为变化）已落地**
+> （5 条 recipe / 27 mathOps / 双轨图哈希逐位一致，见阶段 4「P4-A 落地结果」；
+> `just gates` 六步全绿 + `just smoke --aa fsr` PASS）；**P4-B0 设计已落纸**（PyTorch 式
+> recipe 收敛 + 反射驱动的反向图与执行契约，见阶段 4「P4-B0 设计」）；**P4-B1 已落地**
+> （PyTorch 式端口/op 声明 + 反射执行元数据 + kdxscene 纯值编译器 + checker 41 锚 + 双轨图
+> 哈希逐位一致）；**P4-B2 已落地**（通用 `RecipeBackwardBody` 节点体 + 自动 binding 槽解析/
+> 反射 push 写入 + Lua 收回/删旧手写路径，5 条 recipe 反向 pass 唯一生产路径，GPU 梯度夹具
+> `bitwise=True`；见阶段 4「P4-B2 落地结果」）；**下一 = P4-C（shader 纯数学 op 归位 +
+> historyDetach 显式边策略）与阶段 5 复用边界**。
 > 主线是 C++ 声明层数据类型单一来源（`ImageViewSpec`/`BufferViewSpec`/`BoundaryOpSpec`/
 > `MathOpSpec`/固定梯度 manifest）→ 生成/对账规范与反向后端，减少手抄表/字符串的维护漂移。
 >
@@ -745,6 +753,24 @@ public:
 
 ## 阶段 4：8 pass 全量 + 训练图收编
 
+**切片（2027-01-01 拍板，三块分开做，不混着动）**：
+
+- **P4-A（已落地 2027-01-01，纯数据/声明层，零行为变化）**：pass5/6/7 的 `[Differentiable]` 函数进
+  `math_ops_schema.lua` + `just reflect` 刷新 `math_ops.json`；`MathRecipe` 声明层补多伴随/
+  相位/前置依赖表达能力（保持 rcas 既有 arm 逐位不变）；新增 pass5 reactivity / pass6
+  instability / pass7 accum（双伴随）recipe + 对应 `BoundaryOpSpec`；`rules_math_view.py`
+  对账扩到全部 recipe；`upscale_train_plan.lua` 按 pass 增双轨节点参数（默认 false = 旧手写
+  臂逐位不变）；图哈希双轨逐位一致 + 默认交付图零训练节点。**不动** C++ dispatch/runtime
+  与 shader 数学。
+- **P4-B（P4-B0 设计 / P4-B1 声明与编译器推导 / P4-B2 通用节点体与 Lua 收回均已落地）**：
+  PyTorch 式 recipe 收敛（前向声明 + op 导数/边界 + C++ 编译器推反向图与执行契约）与反射
+  驱动 push/binding；`training_pass_runtime` / `training_pass_impl` 的 5 条 recipe 反向 stage
+  switch 已删除并由通用 `RecipeBackwardBody` 取代；Lua 收回高层语义，旧手写臂与开关全部删除，
+  不留回落路径。
+- **P4-C（收口）**：`training_*_adjoint.comp.slang` 纯数学归到对应 op 的 `adjoint_entry`；
+  `training_loss` / `training_loss_reduce` / `training_dparams_reduce` 保留 loss/reduction op；
+  TBPTT `historyDetach` 做成显式边策略；全套夹具与门禁验收。
+
 - 其余 pass 迁入 recipe（含阶段 0 前已手写的 pass 6 反向迁移，不是首次补 pass 6）。
 - `kdx/frame/training_pass_runtime.cppm` / `training_pass_impl.cppm` 的 stage switch 收缩成
   「按图 plan + recipe 录 dispatch」的通用节点体；手动收集的 shader/输入槽由图 plan 与 recipe
@@ -757,6 +783,309 @@ public:
   `just smoke --aa fsr`、`just upscale-grad-check`、四个 `training_*_grad_check.py`、`just gates`
   六步全绿；交付默认逐位不变；结构零清单/报告与阶段 2 一致。
 - 估计：1–2 天（按量级看，真实工作量取决于阶段 3 recipe 边界适配是否顺）。
+
+### P4-A 落地结果（2027-01-01）
+
+- **声明层扩展**（`kdx/base/math_recipe*.cppm`）：`MathRecipeBinding::source`（`catalogView` /
+  `chainColorInput` + 角色占位名 `kRecipeChainColorInputRole`）、
+  `MathRecipe::prerequisitePassStates`；相位别名按视图族配对（`*_1`/`*_2` 同族紧邻，同族
+  前缀唯一，取代计数相等）；集合级 `adjointPassState` 唯一 + 前置依赖图三色 DFS 无环。
+- **mathOps 扩面**：`math_ops_schema.lua` 补被 recipe 引用的 16 个 `[Differentiable]` 叶子
+  （reactivity 4 / instability 2 / accumulate_sharpen 新增 10）⇒ 27 条；`KdxReflection.cmake`
+  mathops 编译名单加 `upscale_prepare_reactivity.comp.slang` / `upscale_luma_instability.comp.slang`；
+  `just reflect` 二次运行 `kdx/generated` 逐字节一致。**未改 shader / C++ dispatch / runtime**。
+- **catalog 分三份**：`math_recipe_catalog_impl.cppm`（rcas + 全表合并查表）、
+  `math_recipe_catalog_training_mask.cppm`（pass5 reactivity / pass6 instability + 共享转置
+  边界）、`math_recipe_catalog_training_accum.cppm`（pass7 accum / accum_lr 双伴随）；5 条
+  recipe（门牌 1..5）+ 22 条 `BoundaryOpSpec`（rcas 5 + mask 11 + accum 6，每个 id 至少
+  被一条 recipe 引用、sourceAnchor 在源码出现）。`accum` 动态色链头用 `source=chainColorInput`
+  （materializer 取 `color_input(upscale_prepare_inputs)`，不硬编码附件名）；`accum_lr`
+  前置 `accum`、`instability` 前置 `accum_lr`、`reactivity` 前置 `accum_lr` + `instability`；
+  `adjoint` 政策与 shader 事实对齐（reactivity/instability/accum = `autoBwdThinWrapper`，
+  accum_lr = `manualEntry` / `main`）。
+- **materializer**：`lua_graph_plan_builder_recipe.cppm` 增缺前置（含 `prerequisitePassStates`）
+  结构化拒绝、动态色链头解析、catalog 逻辑视图经 `spec.name` 映回物理图附件；rcas 行为不变。
+- **双轨**：`upscale_train_plan.lua` 增 `accum_recipe` / `accum_lr_recipe` /
+  `instability_recipe` / `reactivity_recipe` 节点参数（默认 false = 旧手写臂逐位不变；
+  `upscale.train` nodeParams 同步 4 个 graph 档 boolean）；5 个单开关 + 全开共 6 臂与手写臂
+  `activeGraphHash=1569fc17e1b16854` / `attachmentTableHash=adaade30ccafc31f` 逐位相同，
+  pass/附件/边序/usage/load/store/sizeFrom/workgroup/anchor 逐项一致；默认交付图零训练节点。
+- **检查器**：`rules_math_view.py` 多文件合并数据面 + `source`/角色名对账 + 相位族配对 +
+  prereq 解析/唯一/无环 + 集合级唯一 + 正反锚 32 条；读数 `MathRecipe 对账: 5 条 recipe /
+  op 引用 28 / 视图 43（动态 1） / 边界 24（锚 22） / 梯度行 42 / 参数 6`；`docs/风格检查规则.md §30`
+  与 `docs/近期实测数据.md §16` 同步。
+- **验收实跑**：`just reflect` 幂等；`just lua-graph-api(-check)` / `lua-roles-check` rc=0；
+  `just test` 两轮一致 2725 例 / 461444 断言；`just checks --strict` rc=0；`just gates` 六步
+  全绿；`just smoke --aa fsr` PASS；`just fsr-own-oracle-gpu` 15 组 + 反向锚 17/17；
+  `just upscale-grad-check` 38/38 + chain 6/6；四个 `training_*_grad_check.py`
+  （accum / instability / lowres / rcas）rc=0 且 `bitwise=True`。
+- **未决**：`accum_lr` 的 `manualEntry` 入口取 compute 入口 `main`、`gradManifestIds` 引用共享行
+  `grad_46` + `grad_56`（无专属 manifest 行）；`accum.history_detach` 边界 id 待 P4-C 提升为
+  显式边策略；reactivity/accum 的 `gradManifestIds` 取该前向 pass 全部 manifest 行 + `grad_58`
+  的全集口径（未逐行裁剪）。带 `inout` 的 `[Differentiable]` 函数未在 P4-A 收进 mathOps。
+
+### P4-B0 设计（2027-01-01 拍板：PyTorch 式 recipe + 反射驱动的反向图与执行契约）
+
+**总原则（2027-01-01 拍板）**
+
+- **执行契约和反向图推导归 C++ 图编译器**，不是 Lua，也不是每个 pass 手写的 C++ 绑定表 /
+  push 组装函数。recipe 只做 PyTorch 式的前向声明；反向 pass 图、边、排序、相位对、dispatch
+  尺寸、binding 行、push 字节都由编译器从 recipe + 反射生成物 + 图事实 + `UpscaleFrameParityState`
+  单源派生。
+- **单一来源与硬拒绝**：shader binding 号/方向只信 `kdx/generated/compute_bindings_generated.cppm`；
+  push 字段布局只信反射生成物（同一次 Slang 反射同时产 struct 与字段元数据）；缺 binding、
+  多 binding、缺 push 字段来源、类型/布局不符、导数入口缺失、顺序成环 = 编译期/构造期直接
+  报错，**不静默走驱动默认、不回落手写表、不留临时别名补丁**。
+- **不运行期生成 shader（红线）**：PyTorch 映射是 `autograd.Function` + 编译图变换，不是
+  运行期生成 Slang/SPIR-V。**recipe/编译器只能自由组合既有静态 operation**（已有 shader
+  模块/入口与 `mathOps` 导数）；现有 operation 组合不出来的能力，要么结构化拒绝，要么另立
+  静态 op 走正常反射/契约流程，不在编译器内拼接/合成 Slang 源。融合 shader 内部仍静态手写/
+  薄包装，编译器负责图级反向与执行契约。
+- **不碰**：RenderGraph 的 barrier/layout/usage 所有权、交付默认 `aa=*`、前向表达式与操作数序、
+  P4-C 的 loss/reduction op 与 historyDetach 显式边策略（本切片只收 5 条 recipe 伴随 pass）。
+
+**编译器边界（LSP / OCP，2027-01-01 用户约束）**
+
+- **定位**：渲染图总是要编译的；本切片是把之前手糊的编译/Runtime 边界还债，不能再用临时特判
+  补丁绕过。规模不大，**允许简单**：不做边裁剪/融合/优化 pass 框架，推导只做端口与依赖解析、
+  逆拓扑排序、保守拒绝和描述符发射。
+- **OCP（对扩展开放、对修改关闭）**：
+  - 新增 recipe / op / 边界 / shader 只改**数据声明与注册表**（`mathOps` / `BoundaryOpSpec` /
+    recipe 目录）以及反射生成物，不改编译器本体；编译器内**禁止按 recipe id / pass state /
+    shader 名的 switch/if 特判**。
+  - 编译契约按阶段纯数据化：输入 = 图事实 + recipe 目录 + 反射元数据 + 规范帧常量契约；
+    输出 = `RgComputeExecutionDesc`。扩展点是统一描述符/注册表/接口，不是条件分支；`composed`
+    与 `autogradFunction` 的差异由描述符字段/策略接口统一表达，核心只消费统一接口。
+  - 一个 recipe 一个 owner；新增操作独立注册，不改既有 recipe 的声明。
+- **LSP（实现可替换）**：
+  - 所有 recipe/operation/provider/节点体实现统一契约：相同输入产生相同结果/失败语义
+    （结构化拒绝、整份不落半份图、不静默跳过），不得要求调用方认识具体类型或 downcast。
+  - 通用节点体与专用节点体都只经 `ComputePassBody` 契约被图/执行器消费（`ownsDispatch`、
+    `record`、barrier 归属一致）；通用实现可替换专用实现，专用实现不得放宽通用契约。
+  - 同一份执行描述无论来自哪条 recipe，都走同一套推导/校验/构造检查路径，失败面一致。
+- **P4-B1 落实**：编译器纯推导、执行描述与 checker 按上述边界搭好；P4-B2 的通用节点体作为
+  `ComputePassBody` 的一个标准实现接入，不把 recipe 知识塞回节点体或图执行器。
+
+**1. PyTorch 映射（recipe 声明模型）**
+
+| PyTorch | 本仓对应 |
+|---|---|
+| `nn.Module` / `forward()`：只写前向 op 组合 | `MathRecipe` = 前向模块/函数声明：命名端口（输入/输出/参数/buffer/外部槽）+ 有序 op 引用 + 边界语义 |
+| op 自带 backward | `mathOps` 每条自带 `[Differentiable]` / `autoBwdThinWrapper` / `manualEntry` 静态伴随入口 |
+| `autograd.Function` 自定义 `forward/backward` | `rcas`/`reactivity`/`instability`/`accum`/`accum_lr` 作为自定义 Function：声明前向端口 + 静态反向内核入口；编译器不拆融合 shader 内部 op 重新生成代码 |
+| `detach()` / `no_grad` / STE | `historyDetach`、STE、`no_diff(round)`、`finiteOrZero` 作为 op/端口的显式边界标注（不再堆一份游离的 recipe 边界清单） |
+| `saved_tensors` | 前向图附件本身；反向读哪些视图由前向端口/数据流自动推出 |
+| `backward()` 一次调用，autograd 逆拓扑生成反向图 | 一个高层反向展开调用/编译器自动展开：按端口生产和消费关系建依赖边、逆拓扑排序、插成训练反向段 |
+| `nn.Parameter` / `register_buffer` / `torch.optim` | 现有 `upscale_param_registry` + dParams 固定顺序归约/宿主优化器保持 |
+
+**2. 声明形状（`kdx/base/math_recipe*.cppm` + `kdx/scene/math_recipe_catalog*.cppm` 改造）**
+
+- **端口声明**（由现有 `MathRecipeBinding` 演化）：`kind + viewName/role + usage + direction +
+  phase + phaseRole + external + source + shaderBinding`；`shaderBinding` 写 shader 里的
+  binding 变量名（如 `g_dilatedReactiveMasks`，名字不是号，号由反射表解析）；不进图边的
+  采样器/参数缓冲/外部固定槽用封闭角色词表标注（角色解析器唯一住在 kdxframe，不按 pass
+  复制槽号）。`source` 保留 `catalogView` / `chainColorInput`。
+- **op 声明**：有序 `MathRecipeOp`（引用 mathOps 名 + 输入/输出端口引用 + 边界标注），
+  每个 op 的导数政策与边界引用进 op 注册表/哈希；支持两种模式：
+  - `composed`：纯 op 数据流，编译器可按端口依赖推反向边；
+  - `autogradFunction`：融合/手写反向内核（现有 5 条全属此模式），声明前向端口与静态反向
+    内核身份（`adjoint.kind` / `entry` / `wrapperEntry` / `sourceModule` + pass state 契约
+    常量），编译器推图级反向、边序与执行契约，不假装能对融合 shader 内部逐 op 重算导数。
+- **保留为反向内核身份契约（单处常量）**：`adjointPassState`（pass_vocabulary 契约常量，
+  保证图哈希/barrier/registry 身份不变）、`adjoint.sourceModule`/`kind`/`entry`/`wrapperEntry`。
+- **退场字段（改由编译器派生，不再手写）**：
+  - `bindings` 不再作为“反向 pass 的手写边表”；端口声明同时服务前向/反向契约，图边由
+    编译器按 direction/phase/usage/source 推出（相位对展开为静态两相边）；
+  - `workgroup` → 从 shader 入口反射元数据读取并校验；
+  - `adjointSizeFrom` → 由主输出端口（primary output）的图附件 extent 派生；多输出尺寸不同
+    时要求显式主输出标注，否则报错；
+  - `adjointAnchorPass` → 由训练反向段所属模块的图位置（如训练段锚点 `tonemap`）统一决定，
+    recipe 不再逐条写锚点；
+  - `prerequisitePassStates` → 由端口生产/消费关系做逆拓扑排序自动得到，成环/缺生产者报错；
+  - per-recipe `gradManifestIds` / `paramRefs` → 由 op/端口的边注册表并集派生（先补
+    op→manifest 行归属，检查器强制全覆盖），recipe 不再手抄重复清单；
+  - `BoundaryOpSpec` 游离列表 → 边界语义挂到 op/端口标注上，注册表只留语义与锚核对。
+- **phaseRole**：端口相位对声明 `current` / `opposite` 语义（如 accum adjoint 读相反相位历史）；
+  槽位选择统一走 `upscale_paritySlots`（`kdx/base/upscale_params.cppm` 单源），不再每 pass
+  维护 `[p]`/`[1-p]` 数组。
+
+**3. 反射生成物（`tools/reflection_tool` + `cmake/KdxReflection.cmake`）**
+
+- **已有**：`kdx/generated/compute_bindings_generated.cppm`（binding 名→号+读写方向）、
+  `kdx/generated/compute_push_types_generated.cppm`（push struct + `static_assert` 布局）。
+- **补齐（彻底路线）**：同一次 `compute-push` / `compute-access` 反射遍历再产一份机器可读的
+  执行元数据（拟新生成模块，名字落成时定）：
+  - 每 shader 的入口名、thread group 尺寸（`numthreads` 三轴，当前反射未取，需扩 `slang_reflect`）；
+  - push 字段表：`{name, offset, size, typeKind}`（padding 字段单独标记；布局仍由同源 struct
+    `static_assert` 双锁）；
+  - shader 源模块 → SPV 键/入口身份映射（与现有 `computeShaderKey` 规则同源）。
+- **push 填充规则**：字段按名字从唯一运行期上下文取——dispatch 尺寸（`width`/`height`）+
+  `UpscaleFrameParityState` 帧常量（`renderSize`/`upscaleSize`/`previousFrameUpscaleSize`/
+  `maxRenderSize`/`jitterOffset`/`downscaleFactor`/`deltaPreExposure`/`frameIndex`/
+  `jitterPhaseCount` 等，已有字段同名）；编译器按反射类型/偏移写字节。字段名不在规范上下文、
+  类型不符或未覆盖 = 直接报错；**不建每 pass 字段别名表**——需要新常量就把它加进
+  `kdx/base/upscale_types.cppm` 的帧常量契约（单处），shader push 字段随之用同名。
+- **checker（`tools/checks/rules_math_view.py`）**：recipe 端口 `shaderBinding` 与
+  `compute_bindings_generated` 双向覆盖（多/缺/重名/不在 shader 均红）；push 字段表与规范
+  上下文双向覆盖（未知字段/未覆盖字段/类型不符/偏移漂移均红）；workgroup/entry/sourceModule
+  对反射结果；边界锚/导数入口保留现有核对；新增正反锚（缺 binding、多余 binding、未知 push
+  字段、类型不符、缺导数入口、端口依赖成环、缺主输出、workgroup 漂移）。
+
+**4. C++ 图编译器推导（纯数据，零设备）**
+
+输入 = 当前图（GraphPlan 视图/编译图）+ recipe 目录 + 反射执行元数据 + 参数注册表 +
+`UpscaleFrameParityState` 约定；输出 = 每条反向 pass 的纯值 `RgComputeExecutionDesc`：
+
+1. **选 recipe 与建反向依赖图**：按图里存在的前向 pass / 特征状态选活跃 recipe；端口生产/
+   消费关系建 DAG（如 accum 的 `training_accum_dmask_local/dluma_local` 被 accum_lr 消费，
+   accum_lr 的 `training_accum_dmask/dluma` 被 instability/reactivity 消费）；缺生产者或
+   成环 = 结构化拒绝。
+2. **逆拓扑排序与插段**：按 DAG 逆拓扑 + 稳定次序（同层按 recipe 门牌/前向逆序）排序；整段
+   插入训练反向段锚点（由高层训练模块给，如 `tonemap` 前），不再逐 recipe 写
+   `adjointAnchorPass`/`prerequisitePassStates`。
+3. **边与相位推导**：每端口映射到 catalog 逻辑视图/动态色链头角色 → 物理图附件；相位对自动
+   展开两相边，`phaseRole` 决定奇偶槽；external/param/sampler 不进图边但进 shader binding
+   表；usage/load/store 由端口声明推导。
+4. **dispatch 属性**：workgroup 取反射入口 `numthreads`；sizeFrom 取 primary output 端口附件
+   extent（并校验所有输出尺寸规则）；相位变体（奇/偶）按 `frameParity` 选择绑定槽。
+5. **执行描述内容**：pass state、shader 键/入口/SPV、按反射序的 binding 表
+   （binding 号=反射查表、名字、来源角色：图附件 / 相位槽组 / 外部槽角色 / 参数缓冲 /
+   采样器）、push 字段来源表（name/offset/type→规范上下文键）、workgroup、dispatch 尺寸
+   来源、相位选择规则。**不含设备句柄**，可无 GPU 单测。
+6. **分层**：纯推导住 `kdxscene`（可 import kdxbase 的纯反射生成物，不得 import kdxframe/
+   device）；kdxframe 负责把执行描述解析成堆槽/采样器槽/图附件句柄并建 shader object。
+
+**5. 通用执行节点体（kdxframe）**
+
+- 新增一个通用 `ComputePassBody` 实现，按 `RgComputeExecutionDesc` 为每条 recipe 反向 pass
+  录 dispatch：构造期按描述解析图附件/RT 缓存槽/buffer 句柄/sampler 槽并调
+  `makeMappedCompute`（资源+采样器混合版，仍走按名解析与 compute hazard 对账；缺槽/缺角色/
+  hazard 未覆盖 = 构造期抛）；逐帧按 `frameParity` 选奇偶 shader 变体、按反射字段表填 push
+  字节、`vkCmdPushDataEXT` + dispatch。图属 barrier/layout 仍由图计划发，节点体只录自己的
+  dispatch 与私有同步。
+- 删除 5 条 recipe 反向 pass 的 `TrainingPassBody::Stage` 分支、`TrainingRuntime` 手抄槽字段、
+  `buildTrainingShaders` 对应硬编码 binding 行与 push 组装函数；upload / loss / loss_reduce /
+  dparams_reduce / temporal prev_out / commit 仍留专用节点体（P4-C 的 loss/reduction/自定义 op
+  范围）。交付默认无训练 pass 时零构造红线不变。
+
+**6. Lua 侧收敛（少暴露）**
+
+- `upscale_train_plan.lua` 不再枚举 recipe id、不调逐条 `materialize_recipe_adjoint`、不暴露
+  `rcas_recipe` / `accum_recipe` / `accum_lr_recipe` / `instability_recipe` / `reactivity_recipe`
+  节点参数；只保留高层训练模块语义：loss 形态、训练段锚点/顺序、上传/loss/reduce/dParams
+  节点拓扑。
+- 反向段改由编译器一次展开（例如高层 `backward` 展开/自动按图前向 pass 选 recipe），
+  排序、边、相位、dispatch 全在 C++ 编译器。`materialize_recipe_adjoint` 从 Lua API 词表退役
+  （`tools/lua_graph_plan_api.hpp` + 生成绑定/stub/meta 随 `just lua-graph-api` 更新）；
+  未知/不完整 recipe、缺前向、缺导数 = 结构化拒绝，整份 plan 拒绝不落半份图。
+- 双轨验证期（P4-B1）保留测试内部旧手写臂对照开关（不进 `upscale.train` nodeParams、不进
+  Lua 计划 API）；对拍绿后删旧手写臂、P4-A 开关与 `rg.recipe.*` 词表，不保留回落路径。
+
+**7. 切片与验收闸门**
+
+- **P4-B1（声明 + 推导，零行为变化）**：改 recipe 端口/op 声明形状（加 `shaderBinding`/
+  `phaseRole`/角色词表，删派生字段）；扩反射生成 push 字段/入口/workgroup 元数据；编译器
+  纯函数推导 `RgComputeExecutionDesc` + checker 双向覆盖与正反锚；用推导结果与 P4-A 手写臂
+  对拍（pass 名称/序、附件、边序与 usage/load/store、workgroup、sizeFrom、anchor、相位槽、
+  两枚图哈希逐位相同）。仍走旧运行期路径与旧手写臂，交付默认不变。
+- **P4-B2（执行 + Lua 收回）**：通用节点体 + 自动 shader object/槽解析 + 反射 push 写入；
+  与旧运行期双轨对拍（图哈希/附件表逐位、梯度夹具 `bitwise=True`、oracle/A0/A1 全绿）；
+  绿后删旧手写反向代码、stage 分支、Lua recipe 调用与开关；复跑全套验收。
+- **验收命令**：`just reflect` 幂等、`just lua-graph-api-check`/`lua-roles-check`、`just build`、
+  `just test` 两轮一致、`just checks --strict`、`just gates` 六步、`just smoke --aa fsr`、
+  `just fsr-own-oracle-gpu`、`just fsr-own-fp16-check`、`just upscale-grad-check`、四个
+  `training_*_grad_check.py`、`just sensitivity-check`；交付默认逐位不变、零训练节点/附件。
+- **风险闸门**：反射拿不到 `numthreads` 或 push 字段名不统一 → 先扩反射或收敛 shader push
+  字段到规范契约，**不加临时 C++ 别名/槽表**；融合 shader 内部无法表达逐 op 数据流 → 明确走
+  `autogradFunction` 模式，只推图级反向；双轨有任何哈希/数值不一致 → 停下归因，不放宽容差、
+  不保留回落臂冒充完成。
+
+### P4-B1 落地结果（2027-01-01）
+
+- **反射执行元数据**（同一次 `compute-push` 遍历，`just reflect` 幂等）：新增
+  `kdx/generated/compute_exec_metadata_generated.cppm` + `compute_exec_metadata.json` 与模板
+  `tools/templates/compute_exec_metadata_cppm.inja`，覆盖 71 枚 shader（66 compute + 5
+  raygeneration）的 `entry`/`stage`/`threadGroup` 三轴/`pushStruct`/push 字段表
+  `{name,offset,size,typeKind,padding}`（402 字段，训练反向 5 枚共 35 字段）；扩
+  `tools/slang_reflect.cppm` 的 `queryEntryPoint`（`getComputeThreadGroupSize`），compute
+  stage 反射不到非零三轴直接 `[FAIL]`，raygeneration 显式 `hasThreadGroup=false`。
+- **规范帧常量上下文**：新增 `kdx/base/upscale_push_context.cppm`（`@recipe-data` 标记区），
+  字段名/typeKind 与 `UpscaleConstants` 经 `offsetof`/`decltype` 编译期绑死；
+  `resolveUpscalePushFieldSource` 只认 `width`/`height` → dispatch 尺寸、其余精确同名+类型
+  一致；无别名表，训练反向 35 字段全部落到规范上下文。
+- **PyTorch 式声明形状**：`MathRecipeBinding` → `MathRecipePort`（`shaderBinding`/`role` 封闭
+  词表/`externalSlot`/`samplerRole`/`phaseRole`/`phaseGroup`/`source`）+ `MathRecipeOp`
+  归属；退场字段 = `workgroup` / `adjointSizeFrom` / `adjointAnchorPass` /
+  `prerequisitePassStates` / 反向边表 / 游离边界/梯度/参数清单；新增 `mode` 与
+  `primaryOutputBinding`，`adjointPassState` 归入 `MathRecipeAdjoint`。5 条 catalog 全部迁移，
+  shader binding 与 `compute_bindings_generated` 双向恰好覆盖（相位对算覆盖一个 binding）。
+- **kdxscene 纯值编译器**：新增 `kdx/scene/math_recipe_compiler.cppm` + `:impl` + `:graph` +
+  `:plan`（零设备、无按 recipe id/pass state/shader 名特判）：端口生产/消费 DAG 逆拓扑
+  （`rcas → accum → accum_lr → instability → reactivity`）、反射序 binding 表（号由
+  `compute_bindings_generated` 解析、角色=图附件/相位对/外部槽/参数缓冲/采样器）、push 字段
+  来源表、反射 workgroup、primary output → sizeFrom、`upscaleParitySlots` 单源相位奇偶选择、
+  派生前置；失败返回结构化 `MathRecipeCompileRefusal` 并清空半成品。
+  `lua_graph_plan_builder_recipe.cppm` 变薄为把 `RgComputeExecutionDesc` 翻成既有 builder 原语。
+- **checker**：`rules_math_view.py` 解析新声明形状 + 反射执行元数据 + compute_bindings +
+  push 规范上下文（41 条正反锚：缺 binding/多余 binding/重复覆盖/未知 push 字段/类型不符/
+  缺主输出/workgroup 漂移/成环/反射或上下文读不到）；读数 `5 条 recipe / op 引用 28 / 视图 43
+  （动态 1） / 边界 24（锚 22） / 梯度行 42 / 参数 6 / push 字段 35 / 入口 5 / workgroup 5`；
+  `docs/风格检查规则.md §30` 与 `docs/近期实测数据.md §17` 同步。
+- **双轨与验收**：缺省手写臂 + 5 单开关 + 全开共 6 臂均 `activeGraphHash=1569fc17e1b16854` /
+  `attachmentTableHash=adaade30ccafc31f`，pass 名/顺序、附件、边序/usage/load/store、
+  workgroup/sizeFrom/anchor 逐项一致；`just test` 两轮一致 2726 例 / 461646 断言；`just gates`
+  六步全绿；`just smoke --aa fsr` PASS（errors=0）；`lua-graph-api-check`/`lua-roles-check` rc=0；
+  `just reflect` 二次生成物逐字节一致。本轮零运行期/shader 数学改动，未重跑 GPU 梯度夹具。
+- **未决**：`mode=composed` 枚举/校验已就位但真实 recipe 全为 `autogradFunction`（未演练逐 op
+  数据流）；反向段锚点仍由 `mathRecipeAdjointAnchorPass()` 单处返回 `kTonemapState`（P4-B2 可
+  收进训练段模块锚点）；5 枚 `rt_gt.*` raygeneration 在反射元数据里显式 `hasThreadGroup=false`。
+
+### P4-B2 落地结果（2027-01-01）
+
+- **通用执行节点体**（`kdx/frame/training_pass_shaders.cppm`）：新增 `RecipeBackwardBody`
+  （实现 `ComputePassBody`，`ownsDispatch()==false`），纯按 `RgComputeExecutionDesc` 驱动：
+  - 构造期按 binding 表逐条解析槽（graphAttachment → RT 缓存 sampled/storage；paramBuffer →
+    runtime 参数缓冲读槽；phasePair → even/odd 两物理视图；externalSlot → exposure/
+    reactivityMask 固定槽；sampler → linearClamp），按相位建 1~2 套混合 `makeMappedCompute`
+    shader object；缺槽/缺角色/缺上下文 = 构造期点名 throw；
+  - 逐帧按 `UpscaleFrameParityState::isOddFrame` 选相位 shader；按反射 `{name,offset,size,
+    typeKind,sourceKind,sourceKey,frameOffset}` 把 push 字段写进零初始化对齐字节缓冲
+    （`width`/`height` 取本次 dispatch `sizeExtent`，其余按 `frameOffset` 从
+    `UpscaleFrameParityState::constants` 取规范字段字节），校验类型/边界硬拒绝；
+    `vkCmdPushDataEXT` + 执行器算好的 `groups` dispatch；不发图属 barrier/layout；
+  - 共享 extent 副作用改为描述字段驱动：`primaryExtentBase=swapchain` 更新
+    `lastOutputExtent`、`render` 更新 `lastRenderExtent`，无 pass 名特判；
+  - 构造期 `registerRecipeBackwardBodies` 从编译图构 `MathRecipeGraphView` →
+    `compileMathRecipeBackwardPlanForGraphView` → 对图内存在反向 pass 登记通用体
+    （条目名 = passState）；编译失败/缺槽缺 descriptor = 构造期抛。
+- **纯值 push 计划/打包**：新增 `kdx/scene/math_recipe_compiler_push.cppm`
+  （`validateRecipePushPlan` / `packRecipePushBytes`：类型不符/未知来源/越界/坏缓冲拒绝，
+  先清零含 padding）；`RgComputeExecutionDesc` 补 `pushSize` / `primaryExtentBase` / 字段
+  `frameOffset`。`math_view.cppm` 收拢 recipe 声明类型/角色与 push 类型档（`math_recipe` 与
+  反射 metadata 复用同一份）；`shader.cppm` 把 `loadShaderSpv` 实现移入 `shader:compute`
+  压 import 闭包（`training_pass_shaders` 58 / `training_pass_impl` 60，超预算 0）。
+- **删旧手写路径（不留回落）**：`training_pass_impl.cppm` 删 5 条反向 pass 的
+  `TrainingPassBody::Stage` 分支与手拼 push（保留 upload/loss/reduce/dparams/temporal dloss，
+  时域 prev-out 三 pass 不动）；`training_pass_runtime.cppm` 删 5 条反向专属手抄槽/数组/5 条
+  反向 shader object 字段（保留 buffer/采样器/参数缓冲读槽与专用 pass 槽，新增
+  `paramBufferReady`）；`training_pass_shaders.cppm` 删 5 条反向硬编码 binding 行/数组。
+- **Lua 收回 + API 退役**：`upscale_train_plan.lua` 删 5 个 `emit*Handwritten` 参考臂与 5 个
+  `*_recipe` 开关，原位置改一次 `g:materialize_recipe_adjoints()`；`upscale.train` nodeParams
+  删 5 个 boolean；Lua API 删 `materialize_recipe_adjoint(RecipeId)` / `RecipeId` /
+  `rg.recipe.*` / `graphPlanRecipeIds` / `NamedRecipeId` / `mathRecipeIdVocabulary`，换
+  `materialize_recipe_adjoints()`；`just lua-graph-api` 重生成绑定/stub/meta。
+- **读数**：唯一生产路径图哈希 `activeGraphHash=1569fc17e1b16854` /
+  `attachmentTableHash=adaade30ccafc31f`（与 P3/P4-A 手写臂逐位一致）；默认交付图零训练节点；
+  `just test` 两轮一致 2725 例 / 455172 断言；`just gates` 六步全绿；`just smoke --aa fsr` PASS；
+  `just upscale-grad-check` 38/38 + chain 6/6；`just fsr-own-oracle-gpu` 15 组 + 反向锚 17/17；
+  `just fsr-own-fp16-check` 15 组（差异附件 18/711）；`training_rcas/accum/lowres/instability`
+  四个梯度夹具 rc=0 且 `bitwise=True`；`sensitivity` / `loss` / `temporal_loss` / `optimizer` /
+  `temporal_warp_adjoint` / `sequence` 夹具 rc=0；详情 `docs/近期实测数据.md §18`。
+  注：GPU 夹具跑在最终清理（仅删未被运行期调用的旧词表 API/注释/补测试）前的同一运行期代码，
+  最终树 `just gates` 与 smoke 复跑全绿。
+- **未决**：`training_pass:shaders` 兼领保留 shader 烘焙与通用反向体（职责相邻合并，闭包 58）；
+  `composed` 模式仍未真实演练（5 条均 `autogradFunction`）；P4-C（`training_*_adjoint` 纯数学
+  归 op `adjoint_entry`、historyDetach 显式边策略、loss/reduction op 保留）未开工。
 
 ## 阶段 5：复用边界（后续，别现在做）
 

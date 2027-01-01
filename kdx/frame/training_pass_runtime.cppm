@@ -11,11 +11,11 @@ export module training_pass:runtime;
  *
  * 本分区做一次构造期工作：宿主已加载的 GT（以及 `loss="l2_temporal"` 时的 prev GT / velocity）
  * 校验/分配 host-visible buffer + 描述符槽、ensure 训练图属附件（l2 = 14 枚；l2_temporal 追加
- * 末尾 5 枚 ↔ 19 枚）并收集 sampled/storage 槽、解析前向 external 输入槽、领一份线性 clamp
- * sampler、分配切片 3a 的 GPU-only 定点累加缓冲。shader object 烘焙住独立分区
+ * 末尾 5 枚 ↔ 19 枚）并收集 sampled/storage 槽、领一份线性 clamp sampler + 参数缓冲只读槽、
+ * 分配切片 3a 的 GPU-only 定点累加缓冲。shader object 烘焙与通用 recipe 反向节点体住独立分区
  * `training_pass:shaders`（`:impl` 在构造完 runtime 后调它，避免 `:runtime ↔ :shaders` 互相
- * import 的环）。失效形态 = 槽缺失/规格漂移/构造期 throw，与节点体录制期（push/dispatch
- * 归属）不同轴。
+ * import 的环）。5 条 recipe 反向输入槽不再在此逐 pass 手抄（通用体按 desc 从 RT 缓存/图事实
+ * 解析）。失效形态 = 槽缺失/规格漂移/构造期 throw，与节点体录制期（push/dispatch 归属）不同轴。
  *
  * 拆出触发 = 3B-2b-2b 给训练段加 pass7 adjoint 后 `training_pass_impl.cppm` 从 HEAD 457 代码行
  * 越过 500 代码行护栏；阶段 4 切片 2 再按「资源装配 vs shader 烘焙」把 shader object 构造搬去
@@ -78,29 +78,10 @@ export struct TrainingRuntime {
 	uint32_t velocityWidth = 0;
 	uint32_t velocityHeight = 0;
 	uint32_t upscaleOutSampled = 0;
-	uint32_t defaultExposureSampled = 0;
-	uint32_t defaultReactivityMaskSampled = 0;
-	/// 前向 rcas / pass7 当前相位槽：[0] = 偶相位（internal_upscaled_2）、[1] = 奇相位（_1）
-	std::array<uint32_t, 2> rcasInputSlots{};
-	/// 前向 pass5 的 accumulation srv 相位槽：[0] = 偶相位（accumulation_1）、
-	/// [1] = 奇相位（accumulation_2）
-	std::array<uint32_t, 2> accumulationInputSlots{};
-	/// 前向 pass6 的 luma_history srv 相位槽：[0] = 偶（_1）、[1] = 奇（_2）
-	std::array<uint32_t, 2> lumaHistorySlots{};
-	/// 前向 pass6 的 currentLuma srv 相位槽：[0] = 偶（_1）、[1] = 奇（_2）
-	std::array<uint32_t, 2> currentLumaSlots{};
+	/// 参数缓冲只读描述符槽（通用 recipe 反向节点体的 `g_trainableParams` 槽）
 	uint32_t paramBufferSlot = 0;
-	/// pass7 adjoint 的前向输入槽（链头色输入名由图事实解析，存在 `inputColorName`）
-	std::string inputColorName;
-	uint32_t dilatedReactiveMasksSampled = 0;
-	uint32_t dilatedMotionVectorsSampled = 0;
-	uint32_t farthestDepthMip1Sampled = 0;
-	uint32_t intermediateFp16x1Sampled = 0;
-	uint32_t inputColorSampled = 0;
-	/// 阶段 3B-2b-2c：pass5 adjoint 重放的输入图槽
-	uint32_t reconstructedPrevNearestDepthSampled = 0;
-	uint32_t dilatedDepthSampled = 0;
-	uint32_t shadingChangeSampled = 0;
+	/// 参数缓冲读槽是否已成功绑定（bindTrainingParamRead 成功后置真；通用体构造期硬校验）
+	bool paramBufferReady = false;
 	/// 线性 clamp sampler（与 pass 5/7 同款：LINEAR/LINEAR/CLAMP_TO_EDGE）
 	uint32_t linearClampSamplerSlot = 0;
 	uint32_t samplerDescriptorSize = 0;
@@ -124,18 +105,6 @@ export struct TrainingRuntime {
 	std::optional<vk::raii::ShaderEXT> prevOutAdjointShader;
 	std::optional<vk::raii::ShaderEXT> prevOutFinalizeShader;
 	std::optional<vk::raii::ShaderEXT> reduceShader;
-	/// rcas adjoint 双相位 shader object：[0] = 偶相位（读 _2）、[1] = 奇相位（读 _1）
-	std::array<std::optional<vk::raii::ShaderEXT>, 2> rcasAdjointShaders;
-	/// pass7 adjoint 双相位 shader object：[p] 读**相反**相位的 internal_upscaled 历史
-	/// （p=0 偶相位当前 = _2 ⟹ 历史 _1；p=1 奇相位当前 = _1 ⟹ 历史 _2）
-	std::array<std::optional<vk::raii::ShaderEXT>, 2> accumAdjointShaders;
-	std::optional<vk::raii::ShaderEXT> accumLrAdjointShader;
-	/// pass6 adjoint 双相位 shader object：[p] 读前向 pass6 的 luma/luma_history srv 相位
-	/// （p=0 偶 → _1；p=1 奇 → _2）
-	std::array<std::optional<vk::raii::ShaderEXT>, 2> instabilityAdjointShaders;
-	/// pass5 4 旋钮 adjoint 双相位 shader object：[p] 读前向 pass5 的 accumulation srv 相位
-	/// （p=0 偶 → _1；p=1 奇 → _2）
-	std::array<std::optional<vk::raii::ShaderEXT>, 2> reactivityAdjointShaders;
 	std::optional<vk::raii::ShaderEXT> dparamsReduceShader;
 
 	/**
@@ -155,14 +124,13 @@ export struct TrainingRuntime {
 	 * @param velocityPixels 当前帧 velocity 像素（4 通道 float，render 分辨率；temporal 时必填）
 	 * @param velocityWidth/velocityHeight velocity 尺寸（必须 = render 网格）
 	 * @param parity 与 upscale 运行时共享的帧相位/常量快照（必须非空）
-	 * @param colorName 图事实解析出的链头色输入附件名（pass7 adjoint replay 用；不硬编码）
 	 */
 	TrainingRuntime(DeviceContext& dev, Resources& res, RenderTargetCache& rtCache,
 		vk::Extent2D render, vk::Extent2D upscale, std::vector<float> gtPixels,
 		uint32_t gtWidth, uint32_t gtHeight, bool temporal, float temporalWeight,
 		std::vector<float> prevGtPixels, std::vector<float> velocityPixels,
 		uint32_t velocityWidth, uint32_t velocityHeight,
-		std::shared_ptr<UpscaleFrameParityState> parity, std::string colorName);
+		std::shared_ptr<UpscaleFrameParityState> parity);
 };
 
 namespace {
@@ -284,7 +252,7 @@ uint32_t requireSampledSlot(RenderTargetCache& rtCache, std::string_view name, c
 	return *slot;
 }
 
-/** 解析训练图附件槽 + 前向外部输入槽（upscale_out / 缺省槽 / 相位槽 / pass5·7·6 输入）。 */
+/** 解析训练图附件槽 + 前向输出槽（upscale_out 的 SAMPLED 槽；反向输入槽由通用节点体按图/RT 缓存解析）。 */
 void resolveTrainingSlots(TrainingRuntime& rt, RenderTargetCache& rtCache) {
 	rt.images = ensureTrainingImages(rtCache, rt.renderExtent, rt.upscaleExtent,
 		rt.temporalLoss);
@@ -301,58 +269,6 @@ void resolveTrainingSlots(TrainingRuntime& rt, RenderTargetCache& rtCache) {
 				   "velocity/temporal_diff/prev_out_dgrad）");
 	}
 	rt.upscaleOutSampled = requireSampledSlot(rtCache, kUpscaleOutName, "upscale_out 缺 SAMPLED 槽");
-	rt.defaultExposureSampled = requireSampledSlot(rtCache, kUpscaleDefaultExposureName,
-		"upscale_default_exposure 缺 SAMPLED 槽（前向 upscale_own 必须先 ensure）");
-	rt.defaultReactivityMaskSampled = requireSampledSlot(rtCache,
-		kUpscaleDefaultReactivityMaskName,
-		"upscale_default_reactivity_mask 缺 SAMPLED 槽（pass5 adjoint external 输入）");
-	// 前向 rcas / pass7 当前相位槽（单源 = upscale_tables::upscaleResolveBindingId：当前 uav
-	// 偶相位 = internalUpscaledColor2、奇相位 = internalUpscaledColor1）。
-	const auto slotEven = rtCache.heapSlot(std::string{kUpscaleInternalUpscaled2Name});
-	const auto slotOdd = rtCache.heapSlot(std::string{kUpscaleInternalUpscaled1Name});
-	if (!slotEven || !slotOdd)
-		refuseTraining("前向 internal_upscaled_1/2 相位槽缺 SAMPLED（不在 RT 缓存）");
-	rt.rcasInputSlots[0] = *slotEven;
-	rt.rcasInputSlots[1] = *slotOdd;
-	// 前向 pass5 的 accumulation srv 相位槽（偶 → _1、奇 → _2，同 upscaleParitySlots）。
-	const auto accumEven = rtCache.heapSlot(std::string{kUpscaleAccumulation1Name});
-	const auto accumOdd = rtCache.heapSlot(std::string{kUpscaleAccumulation2Name});
-	if (!accumEven || !accumOdd)
-		refuseTraining("前向 accumulation_1/2 相位槽缺 SAMPLED（不在 RT 缓存）");
-	rt.accumulationInputSlots[0] = *accumEven;
-	rt.accumulationInputSlots[1] = *accumOdd;
-	// 前向 pass6 的 lumaHistory / currentLuma srv 相位槽（偶 → _1、奇 → _2，同
-	// upscaleParitySlots：lumaHistorySrv/currentLumaSrv）。
-	const auto histEven = rtCache.heapSlot(std::string{kUpscaleLumaHistory1Name});
-	const auto histOdd = rtCache.heapSlot(std::string{kUpscaleLumaHistory2Name});
-	if (!histEven || !histOdd)
-		refuseTraining("前向 luma_history_1/2 相位槽缺 SAMPLED（不在 RT 缓存）");
-	rt.lumaHistorySlots[0] = *histEven;
-	rt.lumaHistorySlots[1] = *histOdd;
-	const auto lumaEven = rtCache.heapSlot(std::string{kUpscaleLuma1Name});
-	const auto lumaOdd = rtCache.heapSlot(std::string{kUpscaleLuma2Name});
-	if (!lumaEven || !lumaOdd)
-		refuseTraining("前向 luma_1/2 相位槽缺 SAMPLED（不在 RT 缓存）");
-	rt.currentLumaSlots[0] = *lumaEven;
-	rt.currentLumaSlots[1] = *lumaOdd;
-	// 阶段 3B-2b-2b/2c：pass7/pass5 adjoint 的前向输入图槽（全部已由前向 8 pass 产出）。
-	rt.dilatedReactiveMasksSampled = requireSampledSlot(rtCache,
-		kUpscaleDilatedReactiveMasksName, "pass7 adjoint 输入 dilated_reactive_masks 缺槽");
-	rt.dilatedMotionVectorsSampled = requireSampledSlot(rtCache,
-		kUpscaleDilatedMotionVectorsName, "pass7/pass5 adjoint 输入 dilated_motion_vectors 缺槽");
-	rt.farthestDepthMip1Sampled = requireSampledSlot(rtCache, kUpscaleFarthestDepthMip1Name,
-		"pass7 adjoint 输入 farthest_depth_mip1 缺槽");
-	rt.intermediateFp16x1Sampled = requireSampledSlot(rtCache, kUpscaleIntermediateFp16x1Name,
-		"pass7 adjoint 输入 intermediate_fp16x1 缺槽");
-	rt.inputColorSampled = requireSampledSlot(
-		rtCache, rt.inputColorName, "pass7 adjoint 链头色输入缺 SAMPLED 槽");
-	rt.reconstructedPrevNearestDepthSampled = requireSampledSlot(rtCache,
-		kUpscaleReconstructedPrevNearestDepthName,
-		"pass5 adjoint 输入 reconstructed_prev_nearest_depth 缺槽");
-	rt.dilatedDepthSampled = requireSampledSlot(rtCache, kUpscaleDilatedDepthName,
-		"pass5 adjoint 输入 dilated_depth 缺槽");
-	rt.shadingChangeSampled = requireSampledSlot(rtCache, kUpscaleShadingChangeName,
-		"pass5 adjoint 输入 shading_change 缺槽");
 }
 
 /** 分配 runtime 描述符槽（GT / loss 标量 / dParams / 参数只读；temporal 追加两枚上传缓冲）。 */
@@ -477,6 +393,7 @@ void bindTrainingParamRead(TrainingRuntime& rt, DeviceContext& dev, Resources& r
 		refuseTraining("upscale_param_buffer 未注册字节数（registerUpscaleParamBufferAttachment 未先调用）");
 	writeStorageBufferDesc(res, dev.getDevice(), rt.paramBufferSlot, paramAddr, *paramBytesOpt,
 		"参数缓冲读槽");
+	rt.paramBufferReady = true;
 }
 
 }  // namespace
@@ -486,11 +403,11 @@ TrainingRuntime::TrainingRuntime(DeviceContext& dev, Resources& res,
 	std::vector<float> gtPixels, uint32_t gtWidth, uint32_t gtHeight, bool temporal,
 	float temporalWeight, std::vector<float> prevGtPixels, std::vector<float> velocityPixels,
 	uint32_t velocityWidth, uint32_t velocityHeight,
-	std::shared_ptr<UpscaleFrameParityState> parity, std::string colorName)
+	std::shared_ptr<UpscaleFrameParityState> parity)
 	: device(&dev), resources(&res), renderExtent(render), upscaleExtent(upscale),
 	  temporalLoss(temporal), temporalWeight(temporalWeight),
 	  velocityWidth(velocityWidth), velocityHeight(velocityHeight),
-	  inputColorName(std::move(colorName)), frameParity(std::move(parity)) {
+	  frameParity(std::move(parity)) {
 	if (!frameParity)
 		refuseTraining("训练运行时缺帧相位/常量共享状态（UpscaleFrameParityState 为空）");
 	if (gtWidth != upscale.width || gtHeight != upscale.height)

@@ -410,6 +410,59 @@ static std::string mathOpsProductText(const std::vector<MathOpResolvedRow>& rows
 	return t;
 }
 
+// ── compute-push 执行元数据（同一次编译遍历的第二/第三份产物）──────────────────────
+//
+// 第一份产物仍住 types_cppm.inja + generateCppmFromSlang（push struct + static_assert 双锁）；
+// 本段同源产出机器可读的执行元数据：
+//   · cppm（kdxbase 生成物模块）：shader 键 → entry/stage/threadGroup/pushStruct/push 字段表；
+//   · JSON：同一份数据的 Python 对账面（checker 读它）。
+// 字段类型 kind 是反射 cppType 的封闭映射（训练反向用到的 uint32/float/ivec2/vec2/vec4 全覆盖；
+// 其余落 other，绝不猜成已知类型——猜错 = 生成物按错布局写字节而 assert 不响）。
+// padding 标记 = 字段名以 `_pad` 开头（显式 padding 字段；零填充规则由编译器写字节时清零）。
+
+struct ComputePushFieldMeta {
+	std::string name;
+	uint32_t offset = 0;
+	uint32_t size = 0;
+	std::string kind;      // JSON / 对账口径
+	std::string enumKind;  // generated C++ enum 成员名
+	bool padding = false;
+};
+
+struct ComputeShaderExecMetaRow {
+	std::string shader;
+	std::string entry;
+	std::string stage;
+	bool hasThreadGroup = false;
+	std::array<uint32_t, 3> threadGroup{0u, 0u, 0u};
+	std::string pushStruct;
+	uint32_t pushSize = 0;
+	std::vector<ComputePushFieldMeta> pushFields;
+};
+
+static void pushFieldKindOf(const std::string& cppType, std::string& kind,
+	std::string& enumKind)
+{
+	if (cppType == "int32_t") { kind = "int32"; enumKind = "Int32"; return; }
+	if (cppType == "uint32_t") { kind = "uint32"; enumKind = "Uint32"; return; }
+	if (cppType == "float") { kind = "float"; enumKind = "Float"; return; }
+	if (cppType == "bool") { kind = "bool"; enumKind = "Bool"; return; }
+	if (cppType == "glm::ivec2") { kind = "ivec2"; enumKind = "Ivec2"; return; }
+	if (cppType == "glm::ivec3") { kind = "ivec3"; enumKind = "Ivec3"; return; }
+	if (cppType == "glm::ivec4") { kind = "ivec4"; enumKind = "Ivec4"; return; }
+	if (cppType == "glm::vec2") { kind = "vec2"; enumKind = "Vec2"; return; }
+	if (cppType == "glm::vec3") { kind = "vec3"; enumKind = "Vec3"; return; }
+	if (cppType == "glm::vec4") { kind = "vec4"; enumKind = "Vec4"; return; }
+	if (cppType == "glm::mat4") { kind = "mat4"; enumKind = "Mat4"; return; }
+	kind = "other";
+	enumKind = "Other";
+}
+
+static bool isPaddingFieldName(const std::string& name)
+{
+	return name.rfind("_pad", 0) == 0 || name.rfind("pad_", 0) == 0;
+}
+
 #endif
 
 static void printUsage() {
@@ -420,7 +473,7 @@ static void printUsage() {
 	logger->info("  reflection_tool render     --json <path> | --lua <path>  --output <path> --template <path> [--output-json <path>]");
 	logger->info("  reflection_tool slang      --shader <path> [--shader <path>...] --schema <path> --output <path> --module-name <name> --template <path> [--flags <a b c ...>]");
 	logger->info("  reflection_tool compute-access --shader <path> [--shader <path>...] --output <path> [--output-cppm <path> --module-name <name>] [--flags <a b c ...>] [--include <path>]");
-	logger->info("  reflection_tool compute-push --shader <path> [--shader <path>...] --output <path> --module-name <name> --template <path> [--flags <a b c ...>] [--include <path>]");
+	logger->info("  reflection_tool compute-push --shader <path> [--shader <path>...] --output <path> --module-name <name> --template <path> [--output-metadata <cppm> --metadata-module-name <name> --metadata-template <inja>] [--output-metadata-json <json>] [--flags <a b c ...>] [--include <path>]");
 	logger->info("  reflection_tool mathops    --shader <path> [--shader <path>...] --schema <path> --output <path> [--flags <a b c ...>] [--include <path>]");
 }
 
@@ -433,6 +486,11 @@ int main(int argc, char* argv[]) {
 		std::string command;
 		std::string jsonPath, schemaPath, outputPath, moduleName, templatePath, slangFlagsStr;
 		std::string outputCppmPath;  // compute-access 的第二份产物（binding 名 → 号 的接口表）
+		// compute-push 的执行元数据两份同源产物（cppm 给 C++、JSON 给 Python 对账）
+		std::string outputMetadataPath;
+		std::string metadataModuleName;
+		std::string outputMetadataJsonPath;
+		std::string metadataTemplatePath;
 		std::string luaPath;         // render 的 Lua 输入（与 --json 二选一，见 render 分支）
 		std::string outputJsonPath;  // render 的第二份产物（给非 C++ 客户端读的 JSON）
 		std::vector<std::string> shaderPaths, includePaths;
@@ -449,6 +507,10 @@ int main(int argc, char* argv[]) {
 			("flags", po::value<std::string>(&slangFlagsStr), "space-separated slang compiler flags for 'slang' (SLANG_FLAGS; boost 不吞 dash 参数故用单串 split)")
 			("include,I", po::value<std::vector<std::string>>(&includePaths), "slang search path(s) for 'slang' (repeatable; -I)")
 			("output-cppm", po::value<std::string>(&outputCppmPath), "second output of 'compute-access': the binding-name -> binding-number interface table (.cppm); requires --module-name")
+			("output-metadata", po::value<std::string>(&outputMetadataPath), "compute-push exec metadata (.cppm): entry/stage/threadGroup/push fields")
+			("metadata-module-name", po::value<std::string>(&metadataModuleName), "module name for --output-metadata")
+			("metadata-template", po::value<std::string>(&metadataTemplatePath), "inja template for --output-metadata")
+			("output-metadata-json", po::value<std::string>(&outputMetadataJsonPath), "compute-push exec metadata (JSON, Python checker face)")
 			// render 的 Lua 输入面（docs/rpc_单源_plan.md §2）：项目的 schema 一律是 Lua，
 			// 而 render 原来只吃 JSON。--lua 与 --json 二选一，转换在 schema_loader 里做。
 			("lua", po::value<std::string>(&luaPath), "Lua source for 'render' (mutually exclusive with --json; the Lua table is converted to JSON first)")
@@ -804,6 +866,11 @@ int main(int argc, char* argv[]) {
 				flags.push_back("-I");
 				flags.push_back(inc);
 			}
+			// 入口名来自 --flags（CMake 不传 -entry 时缺省 main；显式传了按传的，避免产物谎报入口）。
+			std::string entryName = "main";
+			for (size_t i = 0; i + 1 < flags.size(); ++i)
+				if (flags[i] == "-entry")
+					entryName = flags[i + 1];
 			// 一枚 shader 一个 SlangContext（与 compute-access 同形）：八枚 compute 全都声明
 			// 全局 `push` 与 `main`，塞进同一次编译请求必炸（conflicting declaration /
 			// function 'main' already has a body / ambiguous reference to 'push'）。
@@ -812,6 +879,7 @@ int main(int argc, char* argv[]) {
 			// 显式 sort）。产物是**已提交文件**且进 SHA1 护栏，不排序 = 每次 just reflect 都可能
 			// 产生与语义无关的假 diff。
 			std::map<std::string, Knodax::SlangStruct> byType;
+			std::map<std::string, ComputeShaderExecMetaRow> execMeta;
 			for (const auto& shader : shaderPaths) {
 				Knodax::SlangContext ctx;
 				std::string diag;
@@ -855,6 +923,40 @@ int main(int argc, char* argv[]) {
 				});
 				logger->info("[OK] compute-push {}: push '{}' -> struct '{}' (size={} {} 字段)",
 					base, names[0], api->name, api->size, api->fields.size());
+				// 执行元数据（同一次编译遍历的第二/第三份产物）：入口/stage/threadGroup + push 字段表。
+				auto ep = ctx.queryEntryPoint(entryName);
+				if (!ep) {
+					logger->error("[FAIL] compute-push {}：反射不到入口点 '{}'（flags 的 -entry "
+						"与实际入口不一致？）——拒绝产出缺入口的元数据", base, entryName);
+					return 1;
+				}
+				if (ep->computeStage && !ep->hasThreadGroup) {
+					logger->error("[FAIL] compute-push {}：入口 '{}' 是 compute stage 但反射不到 "
+						"非零 [numthreads] 三轴（dims={},{},{}）——拒绝留默认值",
+						base, ep->name, ep->threadGroup[0], ep->threadGroup[1], ep->threadGroup[2]);
+					return 1;
+				}
+				ComputeShaderExecMetaRow meta;
+				meta.shader = base;
+				meta.entry = ep->name;
+				meta.stage = ep->stage;
+				meta.hasThreadGroup = ep->computeStage && ep->hasThreadGroup;
+				meta.threadGroup = ep->threadGroup;
+				meta.pushStruct = api->name;
+				meta.pushSize = api->size;
+				for (const auto& f : api->fields) {
+					ComputePushFieldMeta fm;
+					fm.name = f.name;
+					fm.offset = f.offset;
+					fm.size = f.size;
+					pushFieldKindOf(f.cppType, fm.kind, fm.enumKind);
+					fm.padding = isPaddingFieldName(f.name);
+					meta.pushFields.push_back(std::move(fm));
+				}
+				if (!execMeta.emplace(base, std::move(meta)).second) {
+					logger->error("[FAIL] compute-push {}：执行元数据 shader 键重复", base);
+					return 1;
+				}
 				// 同名 struct 撞车 = 产物里两份同名定义（编译期才炸，且错误指向生成物）。
 				// 现在不拦，将来加第二枚同 push 类型的 shader 时会拿到一份编不过的产物。
 				if (!byType.emplace(api->name, *api).second) {
@@ -883,6 +985,92 @@ int main(int argc, char* argv[]) {
 			}
 			out << *cppm;
 			logger->info("[OK] Generated {} ({} 个 push struct)", outputPath, byType.size());
+			// 执行元数据两份同源产物（cppm + JSON）：都不传 = 仅产 push struct（既有行为）。
+			if (outputMetadataPath.empty() && outputMetadataJsonPath.empty())
+				return 0;
+			if (!outputMetadataPath.empty()
+				&& (metadataModuleName.empty() || metadataTemplatePath.empty())) {
+				logger->error("'compute-push' 给了 --output-metadata 就必须给 "
+					"--metadata-module-name 与 --metadata-template");
+				return 1;
+			}
+			json metaData;
+			metaData["module_name"] = metadataModuleName;
+			metaData["shaders"] = json::array();
+			json metaJson;
+			metaJson["note"] = "compute push/entry/threadGroup 执行元数据；真相源 = Slang 反射"
+				"（同一次 compute-push 编译遍历），勿手改";
+			metaJson["shaders"] = json::array();
+			for (const auto& [base, meta] : execMeta) {
+				json fieldsObj = json::array();
+				json fieldsJson = json::array();
+				for (const auto& f : meta.pushFields) {
+					fieldsObj.push_back(json{
+						{"name", f.name},
+						{"offset", f.offset},
+						{"size", f.size},
+						{"kind", f.kind},
+						{"enumKind", f.enumKind},
+						{"padding", f.padding},
+					});
+					fieldsJson.push_back(json{
+						{"name", f.name},
+						{"offset", f.offset},
+						{"size", f.size},
+						{"typeKind", f.kind},
+						{"padding", f.padding},
+					});
+				}
+				metaData["shaders"].push_back(json{
+					{"shader", meta.shader},
+					{"cid", bindingIdentifier(meta.shader)},
+					{"entry", meta.entry},
+					{"stage", meta.stage},
+					{"hasThreadGroup", meta.hasThreadGroup},
+					{"threadGroup", json::array({meta.threadGroup[0], meta.threadGroup[1],
+						meta.threadGroup[2]})},
+					{"threadGroupX", meta.threadGroup[0]},
+					{"threadGroupY", meta.threadGroup[1]},
+					{"threadGroupZ", meta.threadGroup[2]},
+					{"pushStruct", meta.pushStruct},
+					{"pushSize", meta.pushSize},
+					{"pushFields", fieldsObj},
+				});
+				metaJson["shaders"].push_back(json{
+					{"shader", meta.shader},
+					{"entry", meta.entry},
+					{"stage", meta.stage},
+					{"hasThreadGroup", meta.hasThreadGroup},
+					{"threadGroup", json::array({meta.threadGroup[0], meta.threadGroup[1],
+						meta.threadGroup[2]})},
+					{"pushStruct", meta.pushStruct},
+					{"pushSize", meta.pushSize},
+					{"pushFields", fieldsJson},
+				});
+			}
+			if (!outputMetadataPath.empty()) {
+				std::string text
+					= Knodax::renderTemplate(metaData, metadataTemplatePath);
+				std::ofstream metaOut(outputMetadataPath);
+				if (!metaOut.is_open()) {
+					logger->error("Cannot open metadata output file: {}", outputMetadataPath);
+					return 1;
+				}
+				metaOut << text;
+				logger->info("[OK] Generated {} ({} 枚 shader 执行元数据)",
+					outputMetadataPath, execMeta.size());
+			}
+			if (!outputMetadataJsonPath.empty()) {
+				std::ofstream metaJsonOut(outputMetadataJsonPath);
+				if (!metaJsonOut.is_open()) {
+					logger->error("Cannot open metadata JSON output file: {}",
+						outputMetadataJsonPath);
+					return 1;
+				}
+				metaJsonOut << metaJson.dump(2) << "\n";
+				logger->info("[OK] Generated {} ({} 枚 shader 执行元数据 JSON)",
+					outputMetadataJsonPath, execMeta.size());
+			}
 			return 0;
 #else
 			// 与 slang / compute-access 同一个可归因出口：静默产出空产物 = 消费者按一份

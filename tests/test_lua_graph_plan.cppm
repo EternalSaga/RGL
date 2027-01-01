@@ -34,8 +34,8 @@ import render_graph_editor_service;  // rgActiveGraphHash / rgAttachmentTableHas
 import scene_data;  // kActiveShadowCascades（shadow base 参数）
 import scene_context;  // shadowPassName（shadow pass 名单一来源）
 import lua_graph_plan;
-import lua_graph_plan_builder;  // P3：GraphPlan materialize_recipe_adjoint 直接单测
-import math_view;  // RecipeId
+import lua_graph_plan_builder;  // P4-B2：GraphPlan materialize_recipe_adjoints 直接单测
+import math_view;  // ViewSpecId / 数学视图类型
 import lua_plan_provider;  // W2b：生产 water_plan.lua 的 provider
 import lua_roles_generated;  // kLuaRolePlanRender / kLuaRolePlanBase / kLuaRolePlanStylized
 import vkerror;  // Error（compileRenderGraph 的 expected 失败侧）
@@ -1479,49 +1479,87 @@ return { plan = plan }
 	CHECK_FALSE(error.empty());
 }
 
-TEST_CASE("P3 GraphPlan materializer：rcas recipe 未知 id/缺前置/非 backprop/幂等 + Lua 面") {
-	auto makeBase = [] {
-		RgGraphDesc desc;
-		auto addImage = [&](std::string_view name) {
-			desc.attachments.push_back(RgAttachmentDesc{.name = std::string{name},
-				.kind = RgAttachmentKind::offscreen, .format = "rgba32_sfloat",
-				.storageImage = true});
-		};
-		addImage(kTrainingDlossName);
-		addImage(kTrainingRcasDinputName);
-		addImage(kTrainingDparamsPartialName);
-		addImage(kUpscaleInternalUpscaled1Name);
-		addImage(kUpscaleInternalUpscaled2Name);
-		desc.attachments.push_back(RgAttachmentDesc{
-			.name = std::string{kUpscaleParamBufferName}, .kind = RgAttachmentKind::buffer,
-			.format = "inherit"});
-		desc.passes.push_back(RgPassDesc{.name = std::string{kUpscaleRcasState},
-			.kind = RgPassKind::compute, .state = std::string{kUpscaleRcasState}});
-		desc.passes.push_back(RgPassDesc{.name = std::string{kTonemapState},
-			.kind = RgPassKind::drawLight, .state = std::string{kTonemapState}});
-		return desc;
+/** P4-B2 recipe materializer 夹具：rcas 单 recipe 的最小图骨架。 */
+RgGraphDesc makeRcasRecipeBase() {
+	RgGraphDesc desc;
+	auto addImage = [&](std::string_view name) {
+		desc.attachments.push_back(RgAttachmentDesc{.name = std::string{name},
+			.kind = RgAttachmentKind::offscreen, .format = "rgba32_sfloat",
+			.storageImage = true});
 	};
-	const RgGraphDesc base = makeBase();
+	addImage(kTrainingDlossName);
+	addImage(kTrainingRcasDinputName);
+	addImage(kTrainingDparamsPartialName);
+	addImage(kUpscaleInternalUpscaled1Name);
+	addImage(kUpscaleInternalUpscaled2Name);
+	desc.attachments.push_back(RgAttachmentDesc{
+		.name = std::string{kUpscaleParamBufferName}, .kind = RgAttachmentKind::buffer,
+		.format = "inherit"});
+	desc.passes.push_back(RgPassDesc{.name = std::string{kUpscaleRcasState},
+		.kind = RgPassKind::compute, .state = std::string{kUpscaleRcasState}});
+	desc.passes.push_back(RgPassDesc{.name = std::string{kTonemapState},
+		.kind = RgPassKind::drawLight, .state = std::string{kTonemapState}});
+	return desc;
+}
+
+/** P4-A recipe materializer 夹具：训练图手写臂要消费的附件 + 前向/锚点 pass 的骨架。 */
+RgGraphDesc makeTrainingRecipeBase(std::string_view colorInputName) {
+	RgGraphDesc desc;
+	auto addImage = [&](std::string_view name) {
+		desc.attachments.push_back(RgAttachmentDesc{.name = std::string{name},
+			.kind = RgAttachmentKind::offscreen, .format = "rgba32_sfloat",
+			.storageImage = true});
+	};
+	for (std::string_view name : {colorInputName, kTrainingRcasDinputName,
+			 kUpscaleDilatedReactiveMasksName, kUpscaleDilatedMotionVectorsName,
+			 kUpscaleFarthestDepthMip1Name, kUpscaleIntermediateFp16x1Name,
+			 kUpscaleInternalUpscaled1Name, kUpscaleInternalUpscaled2Name,
+			 kTrainingAccumPartialName, kTrainingAccumDmaskLocalName,
+			 kTrainingAccumDlumaLocalName, kTrainingAccumDmaskName, kTrainingAccumDlumaName,
+			 kUpscaleLumaHistory1Name, kUpscaleLumaHistory2Name, kUpscaleLuma1Name,
+			 kUpscaleLuma2Name, kTrainingInstabilityDmaskName,
+			 kUpscaleReconstructedPrevNearestDepthName, kUpscaleDilatedDepthName,
+			 kUpscaleShadingChangeName, kUpscaleAccumulation1Name, kUpscaleAccumulation2Name,
+			 kTrainingReactivityPartialName})
+		addImage(name);
+	desc.attachments.push_back(RgAttachmentDesc{.name = std::string{kUpscaleParamBufferName},
+		.kind = RgAttachmentKind::buffer, .format = "inherit"});
+	// 前向 prepare_inputs 的色输入 = 唯一 sampleRead offscreen 输入（图事实）。
+	desc.passes.push_back(RgPassDesc{.name = std::string{kUpscalePrepareInputsState},
+		.kind = RgPassKind::compute, .state = std::string{kUpscalePrepareInputsState},
+		.inputs = {{.attachment = std::string{colorInputName}, .usage = RgUsage::sampleRead}}});
+	for (std::string_view state : {kUpscaleAccumulateSharpenState, kUpscaleLumaInstabilityState,
+			 kUpscalePrepareReactivityState})
+		desc.passes.push_back(RgPassDesc{.name = std::string{state},
+			.kind = RgPassKind::compute, .state = std::string{state}});
+	// 派生前置：accum 消费 rcas adjoint 产出（training_rcas_dinput）→ rcas adjoint pass 在。
+	desc.passes.push_back(RgPassDesc{.name = std::string{kTrainingRcasAdjointState},
+		.kind = RgPassKind::compute, .state = std::string{kTrainingRcasAdjointState}});
+	desc.passes.push_back(RgPassDesc{.name = std::string{kTonemapState},
+		.kind = RgPassKind::drawLight, .state = std::string{kTonemapState}});
+	return desc;
+}
+
+/** 给夹具补一条已落图 pass（用于满足 recipe 的前置 pass）。 */
+void addRecipePass(RgGraphDesc& desc, std::string_view state) {
+	desc.passes.push_back(RgPassDesc{.name = std::string{state},
+		.kind = RgPassKind::compute, .state = std::string{state}});
+}
+
+TEST_CASE("P4-B2 GraphPlan materializer：高层展开唯一路径（rcas 正锚/幂等/backprop/缺前置/无旧 API）") {
+	const RgGraphDesc base = makeRcasRecipeBase();
 	RgPlanInput backpropInput;
 	backpropInput.backprop = true;
 
-	// 反锚 1：未知 recipe id → invalidEdit 且不落 op。
-	{
-		GraphPlan plan(base, backpropInput);
-		plan.materialize_recipe_adjoint(RecipeId{99});
-		const RgFeaturePlan out = plan.finish();
-		CHECK(out.refusal.code == RgRefusalCode::invalidEdit);
-		CHECK(out.ops.empty());
-	}
-	// 反锚 2：backprop=false → missingRole 且不落 op。
+	// 反锚：backprop=false → missingRole 且不落 op。
 	{
 		GraphPlan plan(base, RgPlanInput{});
-		plan.materialize_recipe_adjoint(RecipeId{1});
+		plan.materialize_recipe_adjoints();
 		const RgFeaturePlan out = plan.finish();
 		CHECK(out.refusal.code == RgRefusalCode::missingRole);
 		CHECK(out.ops.empty());
 	}
-	// 反锚 3：缺前置视图（training_dloss 不在图）→ 结构化拒绝且不落 op。
+	// 反锚：缺前置视图（training_dloss 不在图）→ 结构化拒绝且不落 op。
 	{
 		RgGraphDesc missing = base;
 		const auto it = std::ranges::find_if(missing.attachments,
@@ -1529,16 +1567,32 @@ TEST_CASE("P3 GraphPlan materializer：rcas recipe 未知 id/缺前置/非 backp
 		REQUIRE(it != missing.attachments.end());
 		missing.attachments.erase(it);
 		GraphPlan plan(missing, backpropInput);
-		plan.materialize_recipe_adjoint(RecipeId{1});
+		plan.materialize_recipe_adjoints();
 		const RgFeaturePlan out = plan.finish();
 		CHECK(out.refusal.code == RgRefusalCode::missingRole);
+		CHECK(out.refusal.message.find(kTrainingDlossName) != std::string::npos);
 		CHECK(out.ops.empty());
 	}
-	// 正锚：同一次 plan 重复调用幂等 = 只落 1 条 insertPassBefore；边/顺序/附件与手写一致。
+	// 反锚：缺锚点 pass（tonemap 不在图）→ 编译拒绝 missingRole 且不落 op。
+	{
+		RgGraphDesc noAnchor = base;
+		const auto it = std::ranges::find_if(noAnchor.passes, [](const RgPassDesc& p) {
+			return p.state == kTonemapState;
+		});
+		REQUIRE(it != noAnchor.passes.end());
+		noAnchor.passes.erase(it);
+		GraphPlan plan(noAnchor, backpropInput);
+		plan.materialize_recipe_adjoints();
+		const RgFeaturePlan out = plan.finish();
+		CHECK(out.refusal.code == RgRefusalCode::missingRole);
+		CHECK(out.refusal.message.find(kTonemapState) != std::string::npos);
+		CHECK(out.ops.empty());
+	}
+	// 正锚：同一 plan 双调幂等 = 只落 1 条 insertPassBefore；边/顺序/附件与手写一致。
 	{
 		GraphPlan plan(base, backpropInput);
-		plan.materialize_recipe_adjoint(RecipeId{1});
-		plan.materialize_recipe_adjoint(RecipeId{1});
+		plan.materialize_recipe_adjoints();
+		plan.materialize_recipe_adjoints();
 		const RgFeaturePlan out = plan.finish();
 		CHECK_FALSE(out.refusal.refused());
 		REQUIRE(out.ops.size() == 1u);
@@ -1564,7 +1618,6 @@ TEST_CASE("P3 GraphPlan materializer：rcas recipe 未知 id/缺前置/非 backp
 		CHECK(pass.outputs[0].usage == RgUsage::storageImageWrite);
 		CHECK(pass.outputs[1].attachment == std::string{kTrainingDparamsPartialName});
 		CHECK(pass.outputs[1].usage == RgUsage::storageImageWrite);
-		// 落图后 pass 恰有一条（幂等）。
 		RgGraphDesc applied = base;
 		RgFeaturePlan featurePlan;
 		featurePlan.ops = out.ops;
@@ -1575,17 +1628,31 @@ TEST_CASE("P3 GraphPlan materializer：rcas recipe 未知 id/缺前置/非 backp
 				++count;
 		CHECK(count == 1);
 	}
-	// Lua 面：prelude 暴露 rg.recipe.rcas，脚本双调仍只落 1 条 op。
+	// 正锚：无活跃 recipe（无任何前向 recipe pass）→ 空操作不拒绝。
 	{
-		TempLuaFile script{"p3_recipe_rcas", R"lua(
+		RgGraphDesc none;
+		none.attachments.push_back(RgAttachmentDesc{.name = std::string{kTrainingDlossName},
+			.kind = RgAttachmentKind::offscreen, .format = "rgba32_sfloat",
+			.storageImage = true});
+		none.passes.push_back(RgPassDesc{.name = std::string{kTonemapState},
+			.kind = RgPassKind::drawLight, .state = std::string{kTonemapState}});
+		GraphPlan plan(none, RgPlanInput{});
+		plan.materialize_recipe_adjoints();
+		const RgFeaturePlan out = plan.finish();
+		CHECK_FALSE(out.refusal.refused());
+		CHECK(out.ops.empty());
+	}
+	// Lua 面：无 rg.recipe 旧词表、无逐条旧 API；双调高层展开仍只落 1 条 op。
+	{
+		TempLuaFile script{"p4b2_recipe_adjoints", R"lua(
 local function plan()
   local g = graph_new()
-  if rg.recipe == nil or rg.recipe.rcas == nil then
-    g:refuse(rg.refusal.invalidEdit, "rg.recipe.rcas 缺键")
+  if rg.recipe ~= nil then
+    g:refuse(rg.refusal.invalidEdit, "rg.recipe 旧词表应已退役")
     return
   end
-  g:materialize_recipe_adjoint(rg.recipe.rcas)
-  g:materialize_recipe_adjoint(rg.recipe.rcas)
+  g:materialize_recipe_adjoints()
+  g:materialize_recipe_adjoints()
 end
 return { plan = plan }
 )lua"};
@@ -1598,6 +1665,140 @@ return { plan = plan }
 		REQUIRE(out.ops.size() == 1u);
 		CHECK(out.ops[0].kind == RgEditOpKind::insertPassBefore);
 		CHECK(out.ops[0].pass.name == std::string{kTrainingRcasAdjointState});
+	}
+}
+
+TEST_CASE("P4-B2 GraphPlan 高层展开：多 recipe 动态色链头/前置依赖/多伴随/幂等/部分已落图") {
+	RgPlanInput backpropInput;
+	backpropInput.backprop = true;
+
+	// 正锚：accum 在默认链头名与改名链头下都按图事实解析色输入（不硬编码）。
+	for (std::string_view colorName :
+		std::array<std::string_view, 2>{{"probe_chain_color", kAoAppliedName}}) {
+		const RgGraphDesc base = makeTrainingRecipeBase(colorName);
+		GraphPlan plan(base, backpropInput);
+		plan.materialize_recipe_adjoints();
+		const RgFeaturePlan out = plan.finish();
+		CHECK_FALSE(out.refusal.refused());
+		REQUIRE(out.ops.size() == 4u);
+		const RgPassDesc& pass = out.ops[0].pass;
+		CHECK(out.ops[0].kind == RgEditOpKind::insertPassBefore);
+		CHECK(out.ops[0].anchor == std::string{kTonemapState});
+		CHECK(pass.name == std::string{kTrainingAccumAdjointState});
+		CHECK(pass.compute.workgroup == std::array<uint32_t, 3>{{16u, 16u, 1u}});
+		CHECK(pass.compute.sizeFrom == std::string{kTrainingAccumPartialName});
+		REQUIRE(pass.inputs.size() == 9u);
+		CHECK(pass.inputs[0].attachment == std::string{kTrainingRcasDinputName});
+		CHECK(pass.inputs[5].attachment == std::string{colorName});  // 动态色链头
+		CHECK(pass.inputs[5].usage == RgUsage::sampleRead);
+		CHECK(pass.inputs[6].attachment == std::string{kUpscaleInternalUpscaled1Name});
+		CHECK(pass.inputs[7].attachment == std::string{kUpscaleInternalUpscaled2Name});
+		CHECK(pass.inputs[8].attachment == std::string{kUpscaleParamBufferName});
+		CHECK(pass.inputs[8].usage == RgUsage::storageRead);
+		REQUIRE(pass.outputs.size() == 3u);
+		CHECK(pass.outputs[0].attachment == std::string{kTrainingAccumPartialName});
+		CHECK(pass.outputs[1].attachment == std::string{kTrainingAccumDmaskLocalName});
+		CHECK(pass.outputs[2].attachment == std::string{kTrainingAccumDlumaLocalName});
+	}
+	// 反锚：前向 prepare_inputs 无 sampleRead 色输入 → 缺前置结构化拒绝且不落 op。
+	{
+		RgGraphDesc noColor = makeTrainingRecipeBase(kAoAppliedName);
+		noColor.passes.front().inputs.clear();
+		GraphPlan plan(noColor, backpropInput);
+		plan.materialize_recipe_adjoints();
+		const RgFeaturePlan out = plan.finish();
+		CHECK(out.refusal.code == RgRefusalCode::missingRole);
+		CHECK(out.refusal.message.find("chain color input") != std::string::npos);
+		CHECK(out.ops.empty());
+	}
+	// 反锚：缺前置 pass（training_rcas_adjoint 不在图且 rcas 前向不活跃）→ 整份拒绝不落 op。
+	{
+		RgGraphDesc base = makeTrainingRecipeBase(kAoAppliedName);
+		const auto it = std::ranges::find_if(base.passes, [](const RgPassDesc& p) {
+			return p.state == kTrainingRcasAdjointState;
+		});
+		REQUIRE(it != base.passes.end());
+		base.passes.erase(it);
+		GraphPlan plan(base, backpropInput);
+		plan.materialize_recipe_adjoints();
+		const RgFeaturePlan out = plan.finish();
+		CHECK(out.refusal.code == RgRefusalCode::missingRole);
+		CHECK(out.refusal.message.find(kTrainingRcasAdjointState) != std::string::npos);
+		CHECK(out.ops.empty());
+	}
+	// 正锚：同一次 plan 按手写臂顺序材料化 4 条 recipe；双调幂等；半态只补缺。
+	{
+		const RgGraphDesc base = makeTrainingRecipeBase(kAoAppliedName);
+		GraphPlan plan(base, backpropInput);
+		plan.materialize_recipe_adjoints();
+		plan.materialize_recipe_adjoints();  // 幂等：已落图 = no-op
+		const RgFeaturePlan out = plan.finish();
+		CHECK_FALSE(out.refusal.refused());
+		REQUIRE(out.ops.size() == 4u);
+		CHECK(out.ops[0].pass.name == std::string{kTrainingAccumAdjointState});
+		CHECK(out.ops[1].pass.name == std::string{kTrainingAccumLrAdjointState});
+		CHECK(out.ops[2].pass.name == std::string{kTrainingInstabilityAdjointState});
+		CHECK(out.ops[3].pass.name == std::string{kTrainingReactivityAdjointState});
+		for (const RgEditOp& op : out.ops)
+			CHECK(op.anchor == std::string{kTonemapState});
+		// accum_lr：8×8、sizeFrom=dmask、2 读 2 写。
+		const RgPassDesc& lr = out.ops[1].pass;
+		CHECK(lr.compute.workgroup == std::array<uint32_t, 3>{{8u, 8u, 1u}});
+		CHECK(lr.compute.sizeFrom == std::string{kTrainingAccumDmaskName});
+		REQUIRE(lr.inputs.size() == 2u);
+		CHECK(lr.inputs[0].attachment == std::string{kTrainingAccumDmaskLocalName});
+		CHECK(lr.inputs[1].attachment == std::string{kTrainingAccumDlumaLocalName});
+		REQUIRE(lr.outputs.size() == 2u);
+		CHECK(lr.outputs[0].attachment == std::string{kTrainingAccumDmaskName});
+		CHECK(lr.outputs[1].attachment == std::string{kTrainingAccumDlumaName});
+		// instability：8×8、两对相位输入、1 输出、无参数缓冲边。
+		const RgPassDesc& inst = out.ops[2].pass;
+		CHECK(inst.compute.workgroup == std::array<uint32_t, 3>{{8u, 8u, 1u}});
+		CHECK(inst.compute.sizeFrom == std::string{kTrainingInstabilityDmaskName});
+		REQUIRE(inst.inputs.size() == 7u);
+		CHECK(inst.inputs[0].attachment == std::string{kTrainingAccumDlumaName});
+		CHECK(inst.inputs[3].attachment == std::string{kUpscaleLumaHistory1Name});
+		CHECK(inst.inputs[4].attachment == std::string{kUpscaleLumaHistory2Name});
+		CHECK(inst.inputs[5].attachment == std::string{kUpscaleLuma1Name});
+		CHECK(inst.inputs[6].attachment == std::string{kUpscaleLuma2Name});
+		REQUIRE(inst.outputs.size() == 1u);
+		CHECK(inst.outputs[0].attachment == std::string{kTrainingInstabilityDmaskName});
+		for (const RgPassAttachment& in : inst.inputs)
+			CHECK(in.attachment != std::string{kUpscaleParamBufferName});
+		// reactivity：16×16、sizeFrom=partial、accumulation 相位对 + 输出。
+		const RgPassDesc& react = out.ops[3].pass;
+		CHECK(react.compute.workgroup == std::array<uint32_t, 3>{{16u, 16u, 1u}});
+		CHECK(react.compute.sizeFrom == std::string{kTrainingReactivityPartialName});
+		REQUIRE(react.inputs.size() == 9u);
+		CHECK(react.inputs[0].attachment == std::string{kTrainingAccumDmaskName});
+		CHECK(react.inputs[1].attachment == std::string{kTrainingInstabilityDmaskName});
+		CHECK(react.inputs[6].attachment == std::string{kUpscaleAccumulation1Name});
+		CHECK(react.inputs[7].attachment == std::string{kUpscaleAccumulation2Name});
+		CHECK(react.inputs[8].attachment == std::string{kUpscaleParamBufferName});
+		REQUIRE(react.outputs.size() == 1u);
+		CHECK(react.outputs[0].attachment == std::string{kTrainingReactivityPartialName});
+	}
+	// 正锚：半态（accum adjoint 已落图）→ 只补其余 3 条（幂等语义）。
+	{
+		RgGraphDesc partial = makeTrainingRecipeBase(kAoAppliedName);
+		addRecipePass(partial, kTrainingAccumAdjointState);
+		GraphPlan plan(partial, backpropInput);
+		plan.materialize_recipe_adjoints();
+		const RgFeaturePlan out = plan.finish();
+		CHECK_FALSE(out.refusal.refused());
+		REQUIRE(out.ops.size() == 3u);
+		CHECK(out.ops[0].pass.name == std::string{kTrainingAccumLrAdjointState});
+		CHECK(out.ops[1].pass.name == std::string{kTrainingInstabilityAdjointState});
+		CHECK(out.ops[2].pass.name == std::string{kTrainingReactivityAdjointState});
+	}
+	// 反锚：backprop=false 时有活跃 recipe → missingRole 且不落 op。
+	{
+		const RgGraphDesc base = makeTrainingRecipeBase(kAoAppliedName);
+		GraphPlan plan(base, RgPlanInput{});
+		plan.materialize_recipe_adjoints();
+		const RgFeaturePlan out = plan.finish();
+		CHECK(out.refusal.code == RgRefusalCode::missingRole);
+		CHECK(out.ops.empty());
 	}
 }
 

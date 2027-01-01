@@ -71,12 +71,6 @@ export struct NamedViewSpecId {
 	ViewSpecId id;
 };
 
-/** 目录 recipe 门牌对（Lua prelude 的 `rg.recipe.*` 词表来源）。 */
-export struct NamedRecipeId {
-	std::string_view name;
-	RecipeId id;
-};
-
 /**
  * 一条待完成 pass 的类型化 builder。方法返回自身借用句柄，可链式调用：
  * `pass:state("water"):input("scene_hdr", rg.usage.sampleRead)`。
@@ -240,13 +234,12 @@ export class GraphPlan {
 	/** 从 math_view_catalog 单源材料化一个 Buffer 视图（幂等；失败 = 拒绝 + 返回 0）。 */
 	BufferId materialize_buffer(ViewSpecId spec);
 	/**
-	 * 从 MathRecipe 单源材料化一条伴随 pass（阶段 3 P3；幂等）。
-	 * 未知 recipe/非法声明 = invalidEdit；backprop=false = missingRole；缺前置视图/pass/锚 =
-	 * missingRole/missingAnchor（均结构化拒绝且不落 op）；同名 pass 已在图 = no-op。
-	 * 内部只用既有 builder 原语（new_pass/边方法/insert_before）产普通 op，交
-	 * applyFeaturePlan 落图；不碰 barrier/设备/资源生命周期。
+	 * 按当前图活跃前向 pass 编译并依次落全部活跃 recipe 反向 pass（P4-B2 唯一生产路径）。
+	 * 幂等：已落图 pass = no-op；backprop=false / 缺前置 / 编译失败 = 结构化拒绝且整份
+	 * 不落 op。内部只用既有 builder 原语产普通 op，交 applyFeaturePlan 落图；不碰
+	 * barrier/设备/资源生命周期。
 	 */
-	void materialize_recipe_adjoint(RecipeId recipe);
+	void materialize_recipe_adjoints();
 	/** 按名找图像附件句柄；不存在/不是图像 = `(nil, notFound)`。 */
 	[[nodiscard]] Result<ImageId, PlanLookupError> find_image(std::string_view name) const;
 	/** 按名找 buffer 附件句柄；不存在/不是 buffer = `(nil, notFound)`。 */
@@ -395,7 +388,4 @@ export class GraphPlan {
 export std::vector<NamedViewSpecId> graphPlanImageViewSpecIds();
 /** 目录 Buffer 视图门牌词表（prelude 的 `rg.view.*` 来源；:materialize 分区实现）。 */
 export std::vector<NamedViewSpecId> graphPlanBufferViewSpecIds();
-/** 目录 recipe 门牌词表（prelude 的 `rg.recipe.*` 来源；:recipe 分区实现）。 */
-export std::vector<NamedRecipeId> graphPlanRecipeIds();
-
 }  // namespace Knodax

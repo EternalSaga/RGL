@@ -1,7 +1,7 @@
 module;
 // This file is part of the Knodax math view declaration layer.
 //
-// math_recipe 的实现分区（`math_recipe:impl`）：校验器本体与 materialize 决策；
+// math_recipe 的实现分区（`math_recipe:impl`）：校验器本体、归属并集派生与 materialize 决策；
 // 接口 BMI（math_recipe.cppm）只留纯值类型与声明。
 module math_recipe:impl;
 
@@ -32,34 +32,132 @@ bool uniqueNonEmptyNames(std::span<const std::string_view> names, bool requireNo
 	return true;
 }
 
-/** 绑定使用档与方向是否相容（sampleRead/storageRead 只能输入；storageImageWrite 只能输出）。 */
-bool usageMatchesDirection(const MathRecipeBinding& binding) {
-	if (binding.direction == RecipeEdgeDirection::output)
-		return binding.usage == RecipeEdgeUsage::storageImageWrite;
-	return binding.usage == RecipeEdgeUsage::sampleRead
-		|| binding.usage == RecipeEdgeUsage::storageRead;
+/** 图边使用档与方向是否相容。 */
+bool usageMatchesDirection(const MathRecipePort& port) {
+	if (port.direction == RecipeEdgeDirection::output)
+		return port.usage == RecipeEdgeUsage::storageImageWrite;
+	return port.usage == RecipeEdgeUsage::sampleRead
+		|| port.usage == RecipeEdgeUsage::storageRead;
 }
 
-/** 绑定用途与资源种类是否相容（buffer 读 storageRead；image 读 sampleRead / 写 storageImageWrite）。 */
-bool usageMatchesKind(const MathRecipeBinding& binding) {
-	switch (binding.edge.kind) {
+/** 图边用途与资源种类是否相容。 */
+bool usageMatchesKind(const MathRecipePort& port) {
+	switch (port.edge.kind) {
 	case MathResourceKind::image:
-		return binding.usage != RecipeEdgeUsage::storageRead;
+		return port.usage != RecipeEdgeUsage::storageRead;
 	case MathResourceKind::buffer:
-		return binding.usage == RecipeEdgeUsage::storageRead
-			&& binding.direction == RecipeEdgeDirection::input;
+		return port.usage == RecipeEdgeUsage::storageRead
+			&& port.direction == RecipeEdgeDirection::input;
 	case MathResourceKind::param:
 		return false;
 	}
 	return false;
 }
 
+/** graphView 角色的语义（原图边绑定口径 + 相位/角色一致性）。 */
+bool validGraphViewSemantics(const MathRecipePort& port) {
+	if (port.externalSlot != RecipeExternalSlot::none
+		|| port.samplerRole != RecipeSamplerRole::none)
+		return false;
+	if (!usageMatchesDirection(port) || !usageMatchesKind(port))
+		return false;
+	const bool phased = port.phase != RecipeEdgePhase::single;
+	if (phased) {
+		if (port.direction != RecipeEdgeDirection::input
+			|| port.usage != RecipeEdgeUsage::sampleRead
+			|| port.edge.kind != MathResourceKind::image
+			|| port.phaseRole == RecipePhaseRole::none
+			|| port.phaseGroup == RecipePhaseGroup::none)
+			return false;
+	} else if (port.phaseRole != RecipePhaseRole::none
+		|| port.phaseGroup != RecipePhaseGroup::none) {
+		return false;
+	}
+	if (port.source != RecipeBindingSource::chainColorInput)
+		return port.edge.viewName != kRecipeChainColorInputRole
+			&& port.edge.viewName != kRecipeSamplerRoleName;
+	return !phased && port.direction == RecipeEdgeDirection::input
+		&& port.usage == RecipeEdgeUsage::sampleRead
+		&& port.edge.kind == MathResourceKind::image
+		&& port.edge.viewName == kRecipeChainColorInputRole;
+}
+
+/** paramBuffer 角色语义（图边 = buffer storageRead 输入、非相位、catalogView）。 */
+bool validParamBufferSemantics(const MathRecipePort& port) {
+	return port.externalSlot == RecipeExternalSlot::none
+		&& port.samplerRole == RecipeSamplerRole::none
+		&& port.source == RecipeBindingSource::catalogView
+		&& port.edge.kind == MathResourceKind::buffer
+		&& port.direction == RecipeEdgeDirection::input
+		&& port.usage == RecipeEdgeUsage::storageRead
+		&& port.phase == RecipeEdgePhase::single
+		&& port.phaseRole == RecipePhaseRole::none
+		&& port.phaseGroup == RecipePhaseGroup::none
+		&& port.edge.viewName != kRecipeChainColorInputRole
+		&& port.edge.viewName != kRecipeSamplerRoleName;
+}
+
+/** externalSlot 角色语义（非图边外部固定槽；viewName 由目录/角色解析器核对）。 */
+bool validExternalSlotSemantics(const MathRecipePort& port) {
+	return port.externalSlot != RecipeExternalSlot::none
+		&& port.samplerRole == RecipeSamplerRole::none
+		&& port.source == RecipeBindingSource::catalogView
+		&& port.edge.kind == MathResourceKind::image
+		&& port.direction == RecipeEdgeDirection::input
+		&& port.usage == RecipeEdgeUsage::sampleRead
+		&& port.phase == RecipeEdgePhase::single
+		&& port.phaseRole == RecipePhaseRole::none
+		&& port.phaseGroup == RecipePhaseGroup::none
+		&& port.edge.viewName != kRecipeChainColorInputRole
+		&& port.edge.viewName != kRecipeSamplerRoleName;
+}
+
+/** sampler 角色语义（非图边采样器端口；viewName 恰是角色占位名）。 */
+bool validSamplerSemantics(const MathRecipePort& port) {
+	return port.externalSlot == RecipeExternalSlot::none
+		&& port.samplerRole != RecipeSamplerRole::none
+		&& port.source == RecipeBindingSource::catalogView
+		&& port.edge.kind == MathResourceKind::image
+		&& port.direction == RecipeEdgeDirection::input
+		&& port.usage == RecipeEdgeUsage::sampleRead
+		&& port.phase == RecipeEdgePhase::single
+		&& port.phaseRole == RecipePhaseRole::none
+		&& port.phaseGroup == RecipePhaseGroup::none
+		&& port.edge.viewName == kRecipeSamplerRoleName;
+}
+
+/** 端口枚举值域 + 角色语义组合判据。 */
+bool validPortSemantics(const MathRecipePort& port) {
+	if (!inEnumRange(port.usage, RecipeEdgeUsage::storageImageWrite)
+		|| !inEnumRange(port.direction, RecipeEdgeDirection::output)
+		|| !inEnumRange(port.phase, RecipeEdgePhase::phaseB)
+		|| !inEnumRange(port.phaseRole, RecipePhaseRole::opposite)
+		|| !inEnumRange(port.phaseGroup, RecipePhaseGroup::currentLuma)
+		|| !inEnumRange(port.source, RecipeBindingSource::chainColorInput)
+		|| !inEnumRange(port.role, RecipePortRole::sampler)
+		|| !inEnumRange(port.externalSlot, RecipeExternalSlot::reactivityMask)
+		|| !inEnumRange(port.samplerRole, RecipeSamplerRole::linearClamp))
+		return false;
+	if (port.shaderBinding.empty() || !isValidMathEdgeRef(port.edge))
+		return false;
+	if (!uniqueNonEmptyNames(port.boundaryOpIds, false)
+		|| !uniqueNonEmptyNames(port.gradManifestIds, false))
+		return false;
+	switch (port.role) {
+	case RecipePortRole::graphView: return validGraphViewSemantics(port);
+	case RecipePortRole::paramBuffer: return validParamBufferSemantics(port);
+	case RecipePortRole::externalSlot: return validExternalSlotSemantics(port);
+	case RecipePortRole::sampler: return validSamplerSemantics(port);
+	}
+	return false;
+}
+
 /** 绑定重复判据：同 (direction, usage, viewName) 不允许出现两次。 */
-bool duplicateBinding(const MathRecipe& recipe) {
-	for (size_t i = 0; i < recipe.bindings.size(); ++i) {
-		const MathRecipeBinding& a = recipe.bindings[i];
-		for (size_t j = i + 1; j < recipe.bindings.size(); ++j) {
-			const MathRecipeBinding& b = recipe.bindings[j];
+bool duplicatePort(const MathRecipe& recipe) {
+	for (size_t i = 0; i < recipe.ports.size(); ++i) {
+		for (size_t j = i + 1; j < recipe.ports.size(); ++j) {
+			const MathRecipePort& a = recipe.ports[i];
+			const MathRecipePort& b = recipe.ports[j];
 			if (a.direction == b.direction && a.usage == b.usage
 				&& a.edge.viewName == b.edge.viewName)
 				return true;
@@ -68,56 +166,138 @@ bool duplicateBinding(const MathRecipe& recipe) {
 	return false;
 }
 
-/** 相位别名成对判据：phaseA 计数必须等于 phaseB 计数（0 也合法 = 无相位边）。 */
-bool phasePairsBalanced(std::span<const MathRecipeBinding> bindings) {
-	uint32_t countA = 0;
-	uint32_t countB = 0;
-	for (const MathRecipeBinding& binding : bindings) {
-		if (binding.phase == RecipeEdgePhase::phaseA)
-			++countA;
-		else if (binding.phase == RecipeEdgePhase::phaseB)
-			++countB;
-	}
-	return countA == countB;
+/** 视图族前缀：`*_1`（phaseA）/ `*_2`（phaseB）去掉末字符；后缀不符 = 空串。 */
+std::string_view phaseFamilyPrefix(std::string_view viewName, char suffix) {
+	if (viewName.size() < 3 || viewName.back() != suffix)
+		return {};
+	const std::string_view prefix = viewName.substr(0, viewName.size() - 1);
+	if (prefix.back() != '_')
+		return {};
+	return prefix;
 }
 
-/** 绑定枚举值域与字段语义。 */
-bool validBindingSemantics(const MathRecipeBinding& binding) {
-	if (!inEnumRange(binding.usage, RecipeEdgeUsage::storageImageWrite))
+/** 单端口覆盖：非相位端口（phaseRole/phaseGroup 必须 none）。 */
+bool singlePortCoverageValid(const MathRecipePort& port) {
+	return port.phase == RecipeEdgePhase::single
+		&& port.phaseRole == RecipePhaseRole::none
+		&& port.phaseGroup == RecipePhaseGroup::none;
+}
+
+/** 相位对覆盖：紧邻同族 phaseA/phaseB、共享 phaseRole/phaseGroup 且同族前缀不重复。 */
+bool phasePairCoverageValid(const MathRecipePort& a, const MathRecipePort& b,
+	std::vector<std::string_view>& seenPrefixes) {
+	if (a.phase != RecipeEdgePhase::phaseA || b.phase != RecipeEdgePhase::phaseB)
 		return false;
-	if (!inEnumRange(binding.direction, RecipeEdgeDirection::output))
+	if (a.phaseRole == RecipePhaseRole::none || a.phaseRole != b.phaseRole
+		|| a.phaseGroup == RecipePhaseGroup::none || a.phaseGroup != b.phaseGroup)
 		return false;
-	if (!inEnumRange(binding.phase, RecipeEdgePhase::phaseB))
+	const std::string_view prefixA = phaseFamilyPrefix(a.edge.viewName, '1');
+	const std::string_view prefixB = phaseFamilyPrefix(b.edge.viewName, '2');
+	if (prefixA.empty() || prefixA != prefixB)
 		return false;
-	if (!isValidMathEdgeRef(binding.edge))
-		return false;
-	if (!usageMatchesDirection(binding) || !usageMatchesKind(binding))
-		return false;
-	if (binding.external) {
-		if (binding.direction != RecipeEdgeDirection::input
-			|| binding.phase != RecipeEdgePhase::single
-			|| binding.usage != RecipeEdgeUsage::sampleRead)
+	for (std::string_view prior : seenPrefixes)
+		if (prior == prefixA)
 			return false;
-	}
-	if (binding.phase != RecipeEdgePhase::single) {
-		if (binding.external || binding.direction != RecipeEdgeDirection::input
-			|| binding.usage != RecipeEdgeUsage::sampleRead
-			|| binding.edge.kind != MathResourceKind::image)
-			return false;
-	}
+	seenPrefixes.push_back(prefixA);
 	return true;
+}
+
+/** 从一个起点收集同 shaderBinding 的端口下标组。 */
+std::vector<size_t> bindingGroupIndices(std::span<const MathRecipePort> ports, size_t i) {
+	std::vector<size_t> group{ i };
+	for (size_t j = i + 1; j < ports.size(); ++j)
+		if (ports[j].shaderBinding == ports[i].shaderBinding)
+			group.push_back(j);
+	return group;
+}
+
+/** 校验 i 处覆盖组并标记 consumed；失败返回 false。 */
+bool validateCoverageGroup(std::span<const MathRecipePort> ports, size_t i,
+	const std::vector<size_t>& group, std::vector<uint8_t>& consumed,
+	std::vector<std::string_view>& seenPrefixes) {
+	if (group.size() == 1u) {
+		if (!singlePortCoverageValid(ports[i]))
+			return false;
+		consumed[i] = 1u;
+		return true;
+	}
+	if (group.size() != 2u || group[1] != i + 1
+		|| !phasePairCoverageValid(ports[i], ports[i + 1], seenPrefixes))
+		return false;
+	consumed[i] = 1u;
+	consumed[i + 1] = 1u;
+	return true;
+}
+
+/**
+ * shaderBinding 覆盖唯一性 + 相位族配对（同一 shaderBinding 只能被一个端口覆盖，或被
+ * 一对紧邻同族 phaseA/phaseB 端口共享；同族前缀不得重复）。
+ */
+bool portCoverageValid(std::span<const MathRecipePort> ports) {
+	std::vector<uint8_t> consumed(ports.size(), 0u);
+	std::vector<std::string_view> seenPrefixes;
+	for (size_t i = 0; i < ports.size(); ++i)
+		if (consumed[i] == 0u
+			&& !validateCoverageGroup(ports, i, bindingGroupIndices(ports, i), consumed,
+				seenPrefixes))
+			return false;
+	return true;
+}
+
+/** primaryOutputBinding 恰命中一个输出端口，且它的 shaderBinding 是单端口覆盖。 */
+bool primaryOutputValid(const MathRecipe& recipe) {
+	if (recipe.primaryOutputBinding.empty())
+		return false;
+	size_t hits = 0;
+	for (const MathRecipePort& port : recipe.ports)
+		if (port.direction == RecipeEdgeDirection::output
+			&& port.shaderBinding == recipe.primaryOutputBinding)
+			++hits;
+	if (hits != 1u)
+		return false;
+	for (const MathRecipePort& port : recipe.ports)
+		if (port.shaderBinding == recipe.primaryOutputBinding)
+			if (port.phase != RecipeEdgePhase::single)
+				return false;
+	return true;
+}
+
+/** 归属并集派生（op → 端口；去重 + 字典序）。 */
+using ListOfSpans = std::vector<std::span<const std::string_view>>;
+/** 归属并集派生（op → 端口；去重 + 字典序）。 */
+std::vector<std::string_view> deriveUnion(const ListOfSpans& opSpans,
+	const ListOfSpans& portSpans) {
+	std::vector<std::string_view> out;
+	const auto append = [&out](std::span<const std::string_view> items) {
+		for (std::string_view item : items)
+			out.push_back(item);
+	};
+	for (const auto& span : opSpans)
+		append(span);
+	for (const auto& span : portSpans)
+		append(span);
+	std::sort(out.begin(), out.end());
+	out.erase(std::unique(out.begin(), out.end()), out.end());
+	return out;
 }
 
 }  // namespace
 
-bool isValidMathRecipeBinding(const MathRecipeBinding& binding) {
-	return validBindingSemantics(binding);
+bool isValidMathRecipePort(const MathRecipePort& port) {
+	return validPortSemantics(port);
+}
+
+bool isValidMathRecipeOp(const MathRecipeOp& op) {
+	return !op.name.empty() && uniqueNonEmptyNames(op.boundaryOpIds, false)
+		&& uniqueNonEmptyNames(op.gradManifestIds, false)
+		&& uniqueNonEmptyNames(op.paramRefs, false);
 }
 
 bool isValidMathRecipeAdjoint(const MathRecipeAdjoint& adjoint) {
 	if (!inEnumRange(adjoint.kind, RecipeAdjointKind::nonDiff))
 		return false;
-	if (adjoint.sourceModule.empty() || adjoint.note.empty())
+	if (adjoint.adjointPassState.empty() || adjoint.sourceModule.empty()
+		|| adjoint.note.empty())
 		return false;
 	if (adjoint.kind == RecipeAdjointKind::manualEntry)
 		return !adjoint.entry.empty() && adjoint.wrapperEntry.empty();
@@ -126,28 +306,48 @@ bool isValidMathRecipeAdjoint(const MathRecipeAdjoint& adjoint) {
 	return adjoint.entry.empty() && adjoint.wrapperEntry.empty();
 }
 
-bool isValidMathRecipe(const MathRecipe& recipe) {
+/** recipe 头部字段 / 模式 / adjoint 政策自洽。 */
+bool recipeHeaderValid(const MathRecipe& recipe) {
 	if (recipe.id.empty() || recipe.forwardPassState.empty()
-		|| recipe.adjointPassState.empty() || recipe.adjointSizeFrom.empty()
-		|| recipe.adjointAnchorPass.empty())
+		|| recipe.primaryOutputBinding.empty())
 		return false;
-	for (uint16_t axis : recipe.workgroup)
-		if (axis == 0u)
+	if (!inEnumRange(recipe.mode, MathRecipeMode::autogradFunction)
+		|| !isValidMathRecipeAdjoint(recipe.adjoint))
+		return false;
+	return recipe.mode != MathRecipeMode::autogradFunction
+		|| recipe.adjoint.kind != RecipeAdjointKind::nonDiff;
+}
+
+/** 端口声明完备 + shaderBinding 覆盖 + 主输出唯一。 */
+bool portsValid(const MathRecipe& recipe) {
+	if (recipe.ports.empty())
+		return false;
+	for (const MathRecipePort& port : recipe.ports)
+		if (!isValidMathRecipePort(port))
 			return false;
-	if (recipe.bindings.empty() || recipe.mathOps.empty() || recipe.boundaryOpIds.empty()
-		|| recipe.gradManifestIds.empty())
+	return !duplicatePort(recipe) && portCoverageValid(recipe.ports)
+		&& primaryOutputValid(recipe);
+}
+
+/** op 声明完备 + name 唯一。 */
+bool opsValid(const MathRecipe& recipe) {
+	if (recipe.ops.empty())
 		return false;
-	for (const MathRecipeBinding& binding : recipe.bindings)
-		if (!isValidMathRecipeBinding(binding))
+	for (const MathRecipeOp& op : recipe.ops)
+		if (!isValidMathRecipeOp(op))
 			return false;
-	if (duplicateBinding(recipe) || !phasePairsBalanced(recipe.bindings))
+	for (size_t i = 0; i < recipe.ops.size(); ++i)
+		for (size_t j = i + 1; j < recipe.ops.size(); ++j)
+			if (recipe.ops[i].name == recipe.ops[j].name)
+				return false;
+	return true;
+}
+
+bool isValidMathRecipe(const MathRecipe& recipe) {
+	if (!recipeHeaderValid(recipe) || !portsValid(recipe) || !opsValid(recipe))
 		return false;
-	if (!uniqueNonEmptyNames(recipe.mathOps, true)
-		|| !uniqueNonEmptyNames(recipe.boundaryOpIds, true)
-		|| !uniqueNonEmptyNames(recipe.gradManifestIds, true)
-		|| !uniqueNonEmptyNames(recipe.paramRefs, false))
-		return false;
-	return isValidMathRecipeAdjoint(recipe.adjoint);
+	return !mathRecipeBoundaryOpIds(recipe).empty()
+		&& !mathRecipeGradManifestIds(recipe).empty();
 }
 
 bool isValidMathRecipeSet(std::span<const MathRecipe> recipes) {
@@ -155,10 +355,45 @@ bool isValidMathRecipeSet(std::span<const MathRecipe> recipes) {
 		if (!isValidMathRecipe(recipes[i]))
 			return false;
 		for (size_t j = i + 1; j < recipes.size(); ++j)
-			if (recipes[i].id == recipes[j].id)
+			if (recipes[i].id == recipes[j].id
+				|| recipes[i].adjoint.adjointPassState
+					== recipes[j].adjoint.adjointPassState)
 				return false;
 	}
 	return true;
+}
+
+std::vector<std::string_view> mathRecipeBoundaryOpIds(const MathRecipe& recipe) {
+	ListOfSpans ops;
+	ops.reserve(recipe.ops.size());
+	for (const MathRecipeOp& op : recipe.ops)
+		ops.push_back(op.boundaryOpIds);
+	ListOfSpans ports;
+	ports.reserve(recipe.ports.size());
+	for (const MathRecipePort& port : recipe.ports)
+		ports.push_back(port.boundaryOpIds);
+	return deriveUnion(ops, ports);
+}
+
+std::vector<std::string_view> mathRecipeGradManifestIds(const MathRecipe& recipe) {
+	ListOfSpans ops;
+	ops.reserve(recipe.ops.size());
+	for (const MathRecipeOp& op : recipe.ops)
+		ops.push_back(op.gradManifestIds);
+	ListOfSpans ports;
+	ports.reserve(recipe.ports.size());
+	for (const MathRecipePort& port : recipe.ports)
+		ports.push_back(port.gradManifestIds);
+	return deriveUnion(ops, ports);
+}
+
+std::vector<std::string_view> mathRecipeParamRefs(const MathRecipe& recipe) {
+	ListOfSpans ops;
+	ops.reserve(recipe.ops.size());
+	for (const MathRecipeOp& op : recipe.ops)
+		ops.push_back(op.paramRefs);
+	static const std::vector<std::span<const std::string_view>> kNoPortParams;
+	return deriveUnion(ops, kNoPortParams);
 }
 
 RecipeMaterializeAction decideRecipeMaterialize(bool backprop, bool passPresent,

@@ -204,6 +204,288 @@
         {"name": "rcasConfig", "type": "float", "out": false, "inOut": false}
       ],
       "boundaryOpIds": ["rcas.store_ste", "rcas.bitcast_config", "rcas.exposure_fallback"]
+    },
+    {
+      "name": "upscaleDisocclusionSaturate",
+      "passState": "upscale_prepare_reactivity",
+      "sourceModule": "kdx/shaders/upscale_math_reactivity.slang",
+      "entry": "upscaleDisocclusionSaturate",
+      "diff": "autoBwd",
+      "adjointEntry": "",
+      "sourceAnchor": "float upscaleDisocclusionSaturate(float requiredDepthSeparation, float depthDifference)",
+      "returnType": "float",
+      "differentiable": true,
+      "noDiff": false,
+      "params": [
+        {"name": "requiredDepthSeparation", "type": "float", "out": false, "inOut": false},
+        {"name": "depthDifference", "type": "float", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
+    },
+    {
+      "name": "upscaleMotionDivergenceFactor",
+      "passState": "upscale_prepare_reactivity",
+      "sourceModule": "kdx/shaders/upscale_math_reactivity.slang",
+      "entry": "upscaleMotionDivergenceFactor",
+      "diff": "autoBwd",
+      "adjointEntry": "",
+      "sourceAnchor": "float upscaleMotionDivergenceFactor(float nucleusDepthInMeters,",
+      "returnType": "float",
+      "differentiable": true,
+      "noDiff": false,
+      "params": [
+        {"name": "nucleusDepthInMeters", "type": "float", "out": false, "inOut": false},
+        {"name": "currentDepthInMeters", "type": "float", "out": false, "inOut": false},
+        {"name": "reprojectedVelocity", "type": "float", "out": false, "inOut": false},
+        {"name": "velocity4K", "type": "float", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
+    },
+    {
+      "name": "upscaleUpdateAccumulationPure",
+      "passState": "upscale_prepare_reactivity",
+      "sourceModule": "kdx/shaders/upscale_math_reactivity.slang",
+      "entry": "upscaleUpdateAccumulationPure",
+      "diff": "autoBwd",
+      "adjointEntry": "",
+      "sourceAnchor": "float2 upscaleUpdateAccumulationPure(float accumulation, float shadingChange,",
+      "returnType": "glm::vec2",
+      "differentiable": true,
+      "noDiff": false,
+      "params": [
+        {"name": "accumulation", "type": "float", "out": false, "inOut": false},
+        {"name": "shadingChange", "type": "float", "out": false, "inOut": false},
+        {"name": "disocclusion", "type": "float", "out": false, "inOut": false},
+        {"name": "accumulationAddedPerFrame", "type": "float", "out": false, "inOut": false},
+        {"name": "minDisocclusionAccumulation", "type": "float", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": ["reactivity.quantize_gate"]
+    },
+    {
+      "name": "upscaleReactiveShadingChange",
+      "passState": "upscale_prepare_reactivity",
+      "sourceModule": "kdx/shaders/upscale_math_reactivity.slang",
+      "entry": "upscaleReactiveShadingChange",
+      "diff": "autoBwd",
+      "adjointEntry": "",
+      "sourceAnchor": "float upscaleReactiveShadingChange(float dilatedRawReactive, float rawShadingChange,",
+      "returnType": "float",
+      "differentiable": true,
+      "noDiff": false,
+      "params": [
+        {"name": "dilatedRawReactive", "type": "float", "out": false, "inOut": false},
+        {"name": "rawShadingChange", "type": "float", "out": false, "inOut": false},
+        {"name": "reactivenessScale", "type": "float", "out": false, "inOut": false},
+        {"name": "shadingChangeScale", "type": "float", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
+    },
+    {
+      "name": "computeLumaInstabilityFactor",
+      "passState": "upscale_luma_instability",
+      "sourceModule": "kdx/shaders/upscale_math_instability.slang",
+      "entry": "computeLumaInstabilityFactor",
+      "diff": "autoBwd",
+      "adjointEntry": "",
+      "sourceAnchor": "UpscaleLumaInstabilityData computeLumaInstabilityFactor(UpscaleLumaInstabilityData data,",
+      "returnType": "UpscaleLumaInstabilityData",
+      "differentiable": true,
+      "noDiff": false,
+      "params": [
+        {"name": "data", "type": "UpscaleLumaInstabilityData", "out": false, "inOut": false},
+        {"name": "currentFrameLuma", "type": "float", "out": false, "inOut": false},
+        {"name": "exposureValue", "type": "float", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": ["instability.sign_gate"]
+    },
+    {
+      "name": "upscaleLumaInstabilityWeightedFactor",
+      "passState": "upscale_luma_instability",
+      "sourceModule": "kdx/shaders/upscale_math_instability.slang",
+      "entry": "upscaleLumaInstabilityWeightedFactor",
+      "diff": "autoBwd",
+      "adjointEntry": "",
+      "sourceAnchor": "float upscaleLumaInstabilityWeightedFactor(float factor, float2 motionVector,",
+      "returnType": "float",
+      "differentiable": true,
+      "noDiff": false,
+      "params": [
+        {"name": "factor", "type": "float", "out": false, "inOut": false},
+        {"name": "motionVector", "type": "glm::vec2", "out": false, "inOut": false},
+        {"name": "disocclusion", "type": "float", "out": false, "inOut": false},
+        {"name": "reactiveMask", "type": "float", "out": false, "inOut": false},
+        {"name": "shadingChange", "type": "float", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
+    },
+    {
+      "name": "computeHrUv",
+      "passState": "upscale_accumulate_sharpen",
+      "sourceModule": "kdx/shaders/upscale_math_accumulate.slang",
+      "entry": "computeHrUv",
+      "diff": "autoBwd",
+      "adjointEntry": "",
+      "sourceAnchor": "float2 computeHrUv(float2 pixelPos, float2 upscaleSize)",
+      "returnType": "glm::vec2",
+      "differentiable": true,
+      "noDiff": false,
+      "params": [
+        {"name": "pixelPos", "type": "glm::vec2", "out": false, "inOut": false},
+        {"name": "upscaleSize", "type": "glm::vec2", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
+    },
+    {
+      "name": "computeLrUvJittered",
+      "passState": "upscale_accumulate_sharpen",
+      "sourceModule": "kdx/shaders/upscale_math_accumulate.slang",
+      "entry": "computeLrUvJittered",
+      "diff": "autoBwd",
+      "adjointEntry": "",
+      "sourceAnchor": "float2 computeLrUvJittered(float2 hrUv, float2 jitterOffset, float2 renderSize)",
+      "returnType": "glm::vec2",
+      "differentiable": true,
+      "noDiff": false,
+      "params": [
+        {"name": "hrUv", "type": "glm::vec2", "out": false, "inOut": false},
+        {"name": "jitterOffset", "type": "glm::vec2", "out": false, "inOut": false},
+        {"name": "renderSize", "type": "glm::vec2", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
+    },
+    {
+      "name": "computeReprojectedHrUv",
+      "passState": "upscale_accumulate_sharpen",
+      "sourceModule": "kdx/shaders/upscale_math_accumulate.slang",
+      "entry": "computeReprojectedHrUv",
+      "diff": "autoBwd",
+      "adjointEntry": "",
+      "sourceAnchor": "float2 computeReprojectedHrUv(float2 hrUv, float2 motionVector)",
+      "returnType": "glm::vec2",
+      "differentiable": true,
+      "noDiff": false,
+      "params": [
+        {"name": "hrUv", "type": "glm::vec2", "out": false, "inOut": false},
+        {"name": "motionVector", "type": "glm::vec2", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
+    },
+    {
+      "name": "computeKernelBiasWeight",
+      "passState": "upscale_accumulate_sharpen",
+      "sourceModule": "kdx/shaders/upscale_math_accumulate.slang",
+      "entry": "computeKernelBiasWeight",
+      "diff": "autoBwd",
+      "adjointEntry": "",
+      "sourceAnchor": "float computeKernelBiasWeight(const AccumulatePassParams params, const AccumulatePassData data)",
+      "returnType": "float",
+      "differentiable": true,
+      "noDiff": false,
+      "params": [
+        {"name": "params", "type": "AccumulatePassParams", "out": false, "inOut": false},
+        {"name": "data", "type": "AccumulatePassData", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
+    },
+    {
+      "name": "computeKernelBias",
+      "passState": "upscale_accumulate_sharpen",
+      "sourceModule": "kdx/shaders/upscale_math_accumulate.slang",
+      "entry": "computeKernelBias",
+      "diff": "autoBwd",
+      "adjointEntry": "",
+      "sourceAnchor": "float computeKernelBias(float downscaleFactorX, const AccumulatePassParams params,",
+      "returnType": "float",
+      "differentiable": true,
+      "noDiff": false,
+      "params": [
+        {"name": "downscaleFactorX", "type": "float", "out": false, "inOut": false},
+        {"name": "params", "type": "AccumulatePassParams", "out": false, "inOut": false},
+        {"name": "data", "type": "AccumulatePassData", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
+    },
+    {
+      "name": "computeUpsampledBoxSampleWeight",
+      "passState": "upscale_accumulate_sharpen",
+      "sourceModule": "kdx/shaders/upscale_math_accumulate.slang",
+      "entry": "computeUpsampledBoxSampleWeight",
+      "diff": "autoBwd",
+      "adjointEntry": "",
+      "sourceAnchor": "float computeUpsampledBoxSampleWeight(float2 srcSampleOffset, float onScreenFactor)",
+      "returnType": "float",
+      "differentiable": true,
+      "noDiff": false,
+      "params": [
+        {"name": "srcSampleOffset", "type": "glm::vec2", "out": false, "inOut": false},
+        {"name": "onScreenFactor", "type": "float", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
+    },
+    {
+      "name": "normalizeInitialUpsampleSample",
+      "passState": "upscale_accumulate_sharpen",
+      "sourceModule": "kdx/shaders/upscale_math_accumulate.slang",
+      "entry": "normalizeInitialUpsampleSample",
+      "diff": "autoBwd",
+      "adjointEntry": "",
+      "sourceAnchor": "float3 normalizeInitialUpsampleSample(float3 sampleColor)",
+      "returnType": "glm::vec3",
+      "differentiable": true,
+      "noDiff": false,
+      "params": [
+        {"name": "sampleColor", "type": "glm::vec3", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
+    },
+    {
+      "name": "computeAccumulationQuantizeGate",
+      "passState": "upscale_accumulate_sharpen",
+      "sourceModule": "kdx/shaders/upscale_math_accumulate.slang",
+      "entry": "computeAccumulationQuantizeGate",
+      "diff": "autoBwd",
+      "adjointEntry": "",
+      "sourceAnchor": "float computeAccumulationQuantizeGate(float accumulation)",
+      "returnType": "float",
+      "differentiable": true,
+      "noDiff": false,
+      "params": [
+        {"name": "accumulation", "type": "float", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": ["accum.quantize_gate"]
+    },
+    {
+      "name": "unexposeHistoryColor",
+      "passState": "upscale_accumulate_sharpen",
+      "sourceModule": "kdx/shaders/upscale_math_accumulate.slang",
+      "entry": "unexposeHistoryColor",
+      "diff": "autoBwd",
+      "adjointEntry": "",
+      "sourceAnchor": "float3 unexposeHistoryColor(float3 historyColor, float exposureValue)",
+      "returnType": "glm::vec3",
+      "differentiable": true,
+      "noDiff": false,
+      "params": [
+        {"name": "historyColor", "type": "glm::vec3", "out": false, "inOut": false},
+        {"name": "exposureValue", "type": "float", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
+    },
+    {
+      "name": "rectifyReactiveFactor",
+      "passState": "upscale_accumulate_sharpen",
+      "sourceModule": "kdx/shaders/upscale_math_accumulate.slang",
+      "entry": "rectifyReactiveFactor",
+      "diff": "autoBwd",
+      "adjointEntry": "",
+      "sourceAnchor": "float rectifyReactiveFactor(float reactiveMask)",
+      "returnType": "float",
+      "differentiable": true,
+      "noDiff": false,
+      "params": [
+        {"name": "reactiveMask", "type": "float", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
     }
   ]
 }

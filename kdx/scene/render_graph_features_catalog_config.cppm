@@ -131,9 +131,7 @@ void addNodeParamSchemas(RgFeatureCatalog& catalog) {
 			RgParamDesc{.name = "loss", .type = RgParamType::enumeration,
 				.effect = RgParamEffect::graph, .defaultText = "l2",
 				.choices = {"l2", "l2_temporal"}},
-			// 阶段 3 P3：rcas adjoint 段走 MathRecipe materializer（默认 false = 手写参考臂）。
-			RgParamDesc{.name = "rcas_recipe", .type = RgParamType::boolean,
-				.effect = RgParamEffect::graph, .defaultBoolean = false}},
+		},
 		.effect = RgParamEffect::graph});
 }
 

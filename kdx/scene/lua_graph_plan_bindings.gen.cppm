@@ -22,7 +22,6 @@ export void registerGraphPlanBindings(lua::embed::State& state) {
   state.Scalar<ImageId>("ImageId");
   state.Scalar<PassId>("PassId");
   state.Scalar<PlanLookupError>("PlanLookupError");
-  state.Scalar<RecipeId>("RecipeId");
   state.Scalar<RgAttachmentExtentBase>("RgAttachmentExtentBase");
   state.Scalar<RgAttachmentKind>("RgAttachmentKind");
   state.Scalar<RgLoadOp>("RgLoadOp");
@@ -71,7 +70,7 @@ export void registerGraphPlanBindings(lua::embed::State& state) {
   state.Method<&GraphPlan::materialize_adjoint_image>("GraphPlan", "materialize_adjoint_image");
   state.Method<&GraphPlan::materialize_buffer>("GraphPlan", "materialize_buffer");
   state.Method<&GraphPlan::materialize_image>("GraphPlan", "materialize_image");
-  state.Method<&GraphPlan::materialize_recipe_adjoint>("GraphPlan", "materialize_recipe_adjoint");
+  state.Method<&GraphPlan::materialize_recipe_adjoints>("GraphPlan", "materialize_recipe_adjoints");
   state.Method<&GraphPlan::new_attachment>("GraphPlan", "new_attachment");
   state.Method<&GraphPlan::new_pass>("GraphPlan", "new_pass");
   state.Method<&GraphPlan::param_bool>("GraphPlan", "param_bool");

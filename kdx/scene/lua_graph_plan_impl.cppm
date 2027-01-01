@@ -187,7 +187,7 @@ void appendEnumValueVocabulary(std::string& out, std::string_view label,
 	out += "},\n";
 }
 
-/** 拼一段门牌词表：`key = wrapper(值)`（NamedViewSpecId / NamedRecipeId 共用）。 */
+/** 拼一段门牌词表：`key = wrapper(值)`（NamedViewSpecId 视图词表用）。 */
 template <class Entry>
 void appendHandleVocabulary(std::string& out, bool& first, const std::vector<Entry>& entries,
 	std::string_view wrapper) {
@@ -260,13 +260,6 @@ std::string makeEnumPrelude() {
 		appendHandleVocabulary(s, first, graphPlanBufferViewSpecIds(), "rg_view_spec");
 	}
 	s += "},\n";
-	// rg.recipe：math_recipe_catalog 的 recipe 门牌词表（名字现取目录，不手抄）。
-	s += "  recipe = {";
-	{
-		bool first = true;
-		appendHandleVocabulary(s, first, graphPlanRecipeIds(), "rg_recipe");
-	}
-	s += "},\n";
 	// rg.extent：ExtentSpec 工厂（不透明 Aggregate，不暴露字段）。
 	s += "  extent = {\n";
 	s += "    render = function(scale) return rg_extent_render(scale or 1.0) end,\n";
@@ -329,7 +322,6 @@ void registerPlanFfi(lua::embed::State& state, PlanHostContext& context) {
 	state.Extern("rg_image_format", &wrapEnum<ImageFormat>);
 	state.Extern("rg_depth_format", &wrapEnum<DepthFormat>);
 	state.Extern("rg_view_spec", &wrapEnum<ViewSpecId>);
-	state.Extern("rg_recipe", &wrapEnum<RecipeId>);
 	state.Extern("rg_extent_render", &ffiExtentRender);
 	state.Extern("rg_extent_swapchain", &ffiExtentSwapchain);
 	state.Extern("rg_extent_scaled", &ffiExtentScaled);

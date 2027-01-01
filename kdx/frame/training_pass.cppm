@@ -6,14 +6,16 @@ export module training_pass;
  * **图内 loss+反向段节点体**接口（kdxframe；实现住实现分区 `training_pass:impl`，构造期
  * 装配住接口分区 `training_pass:runtime`）。
  *
- * 缝 = 接口瘦身：装配层（main:fsr_node）只需按图事实登记 9 条节点体，不应背训练运行时/
+ * 缝 = 接口瘦身：装配层（main:fsr_node）只需按图事实登记节点体，不应背训练运行时/
  * GT 读取/`shader` 工厂的整条 import 闭包（实测直接 import 实现会把 main_fsr_node 闭包
  * 53→66 撞 60 预算）。接口分区仍属同一模块，callers 只 import 本接口声明。
  *
  * 契约（完整见实现分区文件头）：图里有基础 9 条 compute pass（`training_gt_upload` /
  * `training_loss` / `training_loss_reduce` / `training_rcas_adjoint` /
  * `training_accum_adjoint` / `training_accum_lr_adjoint` / `training_instability_adjoint` /
- * `training_reactivity_adjoint` / `training_dparams_reduce`）时登记 loss+反向段节点体；
+ * `training_reactivity_adjoint` / `training_dparams_reduce`）时登记节点体；其中 5 条
+ * recipe 反向 pass（rcas/accum/accum_lr/instability/reactivity）由 `training_pass:shaders`
+ * 的通用 `RecipeBackwardBody` 按编译器 `RgComputeExecutionDesc` 驱动，其余为保留专用体；
  * `loss="l2_temporal"` 形态另含 6 条 compute（`training_prev_gt_upload` /
  * `training_velocity_upload` / `training_temporal_dloss` 与切片 3a 的
  * `training_temporal_prev_out_clear` / `_adjoint` / `_finalize`）+ 帧末 blit

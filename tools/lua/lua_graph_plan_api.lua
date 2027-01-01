@@ -13,7 +13,6 @@
 ---@class ImageId
 ---@class PassId
 ---@class PlanLookupError
----@class RecipeId
 ---@class RgAttachmentExtentBase
 ---@class RgAttachmentKind
 ---@class RgLoadOp
@@ -216,9 +215,9 @@ function GraphPlan:materialize_buffer(spec) end
 ---@return ImageId
 function GraphPlan:materialize_image(spec) end
 
---- 从 MathRecipe 单源材料化伴随 pass（幂等；未知/缺前置/非 backprop = 结构化拒绝）。
----@param recipe RecipeId
-function GraphPlan:materialize_recipe_adjoint(recipe) end
+--- 按当前图活跃前向 pass 一次材料化全部活跃 recipe 反向 pass（幂等；缺前置/非
+--- backprop/编译失败 = 结构化拒绝且整份不落 op）。
+function GraphPlan:materialize_recipe_adjoints() end
 
 --- 新建一条附件 builder（未落地；`append` 才落地；format 由强类型枚举 setter 设）。
 ---@param name string

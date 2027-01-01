@@ -282,4 +282,159 @@ export bool isValidMathOpSpec(const MathOpSpec& spec);
  */
 export std::string_view formatNameFor(StorageEncoding encoding, uint8_t physicalChannels);
 
+/** recipe 图边的使用档（materializer 映射到图 usage）。 */
+export enum class RecipeEdgeUsage : uint8_t {
+	sampleRead = 0,        ///< image sampleRead（load/store）
+	storageRead = 1,       ///< buffer storageRead
+	storageImageWrite = 2, ///< image storageImageWrite（load/store）
+};
+
+/** 图边方向（输入 / 输出；顺序 = materializer 画边顺序）。 */
+export enum class RecipeEdgeDirection : uint8_t { input = 0, output = 1 };
+
+/**
+ * 相位别名成员标记：single = 非相位边；phaseA / phaseB 按**视图族**成对（`*_1` = phaseA、
+ * `*_2` = phaseB），且同族的一对在绑定序里紧邻、同族前缀不得重复。静态图两相都画边，
+ * 不允许只画单相；相位对共享同一个 `shaderBinding`（由编译器按相位选槽）。
+ */
+export enum class RecipeEdgePhase : uint8_t { single = 0, phaseA = 1, phaseB = 2 };
+
+/**
+ * 端口的相位角色（相对 forward upscaler 的 ping-pong 相位槽）：
+ *  · none = 非相位端口；
+ *  · current = 读/写当前相位（如 rcas adjoint 读前向 rcas 实际输入相位）；
+ *  · opposite = 读相反相位（如 accum adjoint 读上一帧 internal_upscaled 历史）。
+ * 槽位选择统一走 `kdx/base/upscale_params.cppm` 的 `upscaleParitySlots`（单源），不在
+ * 每 pass 手写 `[p]` / `[1-p]`。
+ */
+export enum class RecipePhaseRole : uint8_t { none = 0, current = 1, opposite = 2 };
+
+/** 相位端口族（映射到 upscaleParitySlots 的槽位组；不是槽号表）。 */
+export enum class RecipePhaseGroup : uint8_t {
+	none = 0,
+	internalUpscaled = 1,
+	accumulation = 2,
+	lumaHistory = 3,
+	currentLuma = 4,
+};
+
+/**
+ * 端口角色：区分「画图边的 view 端口」与「同 shader binding 但非图边的角色端口」。
+ * 角色解析器（槽/采样器/参数缓冲的物理解析）唯一留在编译器/运行期一侧。
+ */
+export enum class RecipePortRole : uint8_t {
+	graphView = 0,     ///< 画图边的 view 端口（`catalogView` / `chainColorInput`）
+	paramBuffer = 1,   ///< 画图边的参数缓冲端口（trainable params buffer）
+	externalSlot = 2,  ///< 非图边外部固定槽（exposure / default_reactivity_mask）
+	sampler = 3,       ///< 非图边采样器端口（closed sampler role）
+};
+
+/** 外部固定槽的封闭角色词表（exposure / default_reactivity_mask；不画图边）。 */
+export enum class RecipeExternalSlot : uint8_t { none = 0, exposure = 1, reactivityMask = 2 };
+
+/** 采样器端口封闭角色词表。 */
+export enum class RecipeSamplerRole : uint8_t { none = 0, linearClamp = 1 };
+
+/**
+ * 绑定的视图解析方式：
+ *  · catalogView = 直接用 `math_view_catalog` 的视图名（`edge.viewName` 是 catalog 键）；
+ *  · chainColorInput = 图事实解析：取上采样前向链头 `upscale_prepare_inputs` 的 sampleRead
+ *    色输入边（不硬编码场景附件名；`edge.viewName` 存角色占位名
+ *    `kRecipeChainColorInputRole`，materializer 落图时解析成当前图的色链头）。
+ */
+export enum class RecipeBindingSource : uint8_t { catalogView = 0, chainColorInput = 1 };
+
+/** `chainColorInput` 绑定的角色占位名（不是图附件真实名；校验器 + 目录共同引用）。 */
+export inline constexpr std::string_view kRecipeChainColorInputRole = "chain_color_input";
+
+/** 采样器端口的角色占位名（不是图附件名；校验器 + 目录共同引用）。 */
+export inline constexpr std::string_view kRecipeSamplerRoleName = "sampler_linear_clamp";
+
+/** 一条 recipe 端口声明：服务前向/反向契约（图边视图 + shader binding 变量名 + 角色）。 */
+export struct MathRecipePort {
+	MathEdgeRef edge{};  ///< kind + catalog viewName（或角色占位名）+ sliceMask
+	RecipeEdgeUsage usage = RecipeEdgeUsage::sampleRead;  ///< 图 usage 档
+	RecipeEdgeDirection direction = RecipeEdgeDirection::input;  ///< 输入 / 输出
+	RecipeEdgePhase phase = RecipeEdgePhase::single;  ///< 相位别名成员
+	RecipePhaseRole phaseRole = RecipePhaseRole::none;  ///< 相位角色（current/opposite）
+	RecipePhaseGroup phaseGroup = RecipePhaseGroup::none;  ///< 相位槽组
+	RecipeBindingSource source = RecipeBindingSource::catalogView;  ///< 视图解析方式
+	RecipePortRole role = RecipePortRole::graphView;  ///< 端口角色（图边 / 非图边）
+	RecipeExternalSlot externalSlot = RecipeExternalSlot::none;  ///< 外部槽封闭角色
+	RecipeSamplerRole samplerRole = RecipeSamplerRole::none;  ///< 采样器封闭角色
+	std::string_view shaderBinding;  ///< shader 里的 binding 变量名（由反射表解析号）
+	std::span<const std::string_view> boundaryOpIds;  ///< 该端口归属的边界适配器 id
+	std::span<const std::string_view> gradManifestIds;  ///< 该端口归属的固定梯度行 id
+};
+
+/** recipe 的有序 op 声明（引用 mathOps 名 + 归属边界/梯度行/参数）。 */
+export struct MathRecipeOp {
+	std::string_view name;  ///< math_ops 名
+	std::span<const std::string_view> boundaryOpIds;  ///< 该 op 归属的边界适配器 id
+	std::span<const std::string_view> gradManifestIds;  ///< 该 op 归属的固定梯度行 id
+	std::span<const std::string_view> paramRefs;  ///< 该 op 归属的可训练参数名
+};
+
+/** recipe 声明模式（PyTorch 映射）。 */
+export enum class MathRecipeMode : uint8_t {
+	composed = 0,         ///< 纯 op 数据流（编译器按端口依赖推反向边）
+	autogradFunction = 1, ///< 融合/手写反向内核：前向端口 + 静态反向内核身份 + 有序 op
+};
+
+/** adjoint 政策档（不运行期生成 shader/SPV）。 */
+export enum class RecipeAdjointKind : uint8_t {
+	autoBwdThinWrapper = 0,  ///< `[Differentiable]` 叶子 + 静态薄包装 `bwd_diff` 入口
+	manualEntry = 1,         ///< 手写伴随入口（`entry` 必填）
+	nonDiff = 2,             ///< 不可微（无伴随入口）
+};
+
+/** recipe 的 adjoint 内核身份契约（单处常量；保证图 pass name/state/registry 身份不变）。 */
+export struct MathRecipeAdjoint {
+	RecipeAdjointKind kind = RecipeAdjointKind::autoBwdThinWrapper;  ///< 政策档
+	std::string_view adjointPassState;  ///< 伴随 pass state 名（图 pass name/state 同源）
+	std::string_view entry;         ///< manualEntry 档必填；其余档必须空
+	std::string_view wrapperEntry;  ///< autoBwdThinWrapper 档必填（静态薄包装入口名）；其余档必须空
+	std::string_view sourceModule;  ///< 伴随 shader 模块（仓库相对路径；非空；basename = shader 键）
+	std::string_view note;          ///< 口径说明（非空；不运行期生成 shader）
+};
+
+/**
+ * 一个 pass 的 MathRecipe：PyTorch 式前向端口声明 + 有序 op 归属 + adjoint 内核身份。
+ * 退场字段（改由编译器从图视图 + 反射元数据 + 队列单源派生）：
+ *   workgroup / adjointSizeFrom / adjointAnchorPass / prerequisitePassStates /
+ *   反向边表 / 游离边界清单 / gradManifestIds / paramRefs。
+ */
+export struct MathRecipe {
+	std::string_view id;  ///< recipe 唯一 id（catalog 查找键）
+	std::string_view forwardPassState;  ///< 前向 pass state 名（契约常量）
+	MathRecipeMode mode = MathRecipeMode::autogradFunction;  ///< 声明模式
+	std::string_view primaryOutputBinding;  ///< 主输出端口的 shaderBinding（sizeFrom 来源）
+	std::span<const MathRecipePort> ports;  ///< 端口声明（顺序 = 图边顺序）
+	std::span<const MathRecipeOp> ops;  ///< 有序 op 引用 + 归属（边界/梯度/参数）
+	MathRecipeAdjoint adjoint{};  ///< adjoint 内核身份契约
+};
+
+/** compute push 字段的类型档（同一次 Slang 反射的结构字段词表；跨编译/运行期单一来源）。 */
+export enum class ComputePushFieldKind : uint8_t {
+	Int32 = 0,
+	Uint32 = 1,
+	Float = 2,
+	Bool = 3,
+	Ivec2 = 4,
+	Ivec3 = 5,
+	Ivec4 = 6,
+	Vec2 = 7,
+	Vec3 = 8,
+	Vec4 = 9,
+	Mat4 = 10,
+	Other = 11,
+};
+
+/** push 字段的来源档：dispatch 尺寸 or 规范帧常量。 */
+export enum class UpscalePushSourceKind : uint8_t {
+	dispatchWidth = 0,
+	dispatchHeight = 1,
+	frameConstant = 2,
+};
+
 }  // namespace Knodax

@@ -49,37 +49,12 @@
 -- （l2_temporal）头注释。rcas adjoint 数学/固定梯度代理见
 -- `kdx/shaders/training_rcas_adjoint.comp.slang` 头注释。
 
--- 参考臂：手写 training_rcas_adjoint pass（默认路径逐位不变；`rcas_recipe=true` 时改由
--- `g:materialize_recipe_adjoint(rg.recipe.rcas)` 从 MathRecipe 单源生成同一 pass）。
-local function emitRcasAdjointHandwritten(g)
-    -- 4/9 training_rcas_adjoint（16×16，imageExtent = training_rcas_dinput）
-    local adjoint = g:new_pass(rg.state.training_rcas_adjoint, rg.pass.compute)
-    adjoint:state(rg.state.training_rcas_adjoint):workgroup(16, 16, 1)
-    adjoint:size_from(rg.name.training_rcas_dinput)
-    adjoint:input(rg.name.training_dloss, rg.usage.sampleRead)
-    -- 前向 rcas 输入是 ping-pong 相位别名（internal_upscaled_1/2）；静态图两相都画边，
-    -- 节点体按共享相位状态选实际绑定槽（与 upscale_rcas 的相位事实一致）。
-    adjoint:input(rg.name.upscale_internal_upscaled_1, rg.usage.sampleRead)
-    adjoint:input(rg.name.upscale_internal_upscaled_2, rg.usage.sampleRead)
-    adjoint:input(rg.name.upscale_param_buffer, rg.usage.storageRead)
-    adjoint:output(rg.name.training_rcas_dinput, rg.usage.storageImageWrite,
-        rg.load.load, rg.store.store)
-    adjoint:output(rg.name.training_dparams_partial, rg.usage.storageImageWrite,
-        rg.load.load, rg.store.store)
-    g:insert_before(adjoint, rg.name.tonemap)
-
-end
-
 local function plan()
     local g = graph_new()
 
     -- 形态参数（builtinIntent 种入；缺省 = l2 既有形态）。
     local lossMode = g:param_text("loss") or "l2"
     local temporal = lossMode == "l2_temporal"
-    -- 阶段 3 P3 双轨开关：rcas adjoint 段由 MathRecipe materializer 生成（缺省 false =
-    -- 手写参考臂逐位不变；需同步 nodeParams schema）。
-    local rcasRecipe = g:param_bool("rcas_recipe") or false
-
     -- 幂等/部分落图：名字是判据（重编译/trial 同一份 desc 可能跑两次）。
     local basePasses = {
         rg.state.training_gt_upload,
@@ -376,88 +351,9 @@ local function plan()
         g:insert_before(pFinalize, rg.name.tonemap)
     end
 
-    -- 4/9 training_rcas_adjoint：默认手写参考臂；rcas_recipe=true 走 MathRecipe
-    -- materializer 生成同一 pass（同名/同边/同附件/图哈希逐位一致，双轨见测试）。
-    if rcasRecipe then
-        g:materialize_recipe_adjoint(rg.recipe.rcas)
-    else
-        emitRcasAdjointHandwritten(g)
-    end
-
-    -- 5/9 training_accum_adjoint（16×16，imageExtent = training_accum_partial；pass7 replay）
-    local accumAdjoint = g:new_pass(rg.state.training_accum_adjoint, rg.pass.compute)
-    accumAdjoint:state(rg.state.training_accum_adjoint):workgroup(16, 16, 1)
-    accumAdjoint:size_from(rg.name.training_accum_partial)
-    accumAdjoint:input(rg.name.training_rcas_dinput, rg.usage.sampleRead)
-    accumAdjoint:input(rg.name.upscale_dilated_reactive_masks, rg.usage.sampleRead)
-    accumAdjoint:input(rg.name.upscale_dilated_motion_vectors, rg.usage.sampleRead)
-    accumAdjoint:input(rg.name.upscale_farthest_depth_mip1, rg.usage.sampleRead)
-    accumAdjoint:input(rg.name.upscale_intermediate_fp16x1, rg.usage.sampleRead)
-    accumAdjoint:input(colorInput, rg.usage.sampleRead)
-    -- 前向 pass7 读上帧 internal_upscaled 相位（Srv）；静态图两相都画边，节点体按共享
-    -- 相位状态选与当前写相位相反的那一枚（K=1 history detach，不建 adjoint 边）。
-    accumAdjoint:input(rg.name.upscale_internal_upscaled_1, rg.usage.sampleRead)
-    accumAdjoint:input(rg.name.upscale_internal_upscaled_2, rg.usage.sampleRead)
-    accumAdjoint:input(rg.name.upscale_param_buffer, rg.usage.storageRead)
-    accumAdjoint:output(rg.name.training_accum_partial, rg.usage.storageImageWrite,
-        rg.load.load, rg.store.store)
-    accumAdjoint:output(rg.name.training_accum_dmask_local, rg.usage.storageImageWrite,
-        rg.load.load, rg.store.store)
-    accumAdjoint:output(rg.name.training_accum_dluma_local, rg.usage.storageImageWrite,
-        rg.load.load, rg.store.store)
-    g:insert_before(accumAdjoint, rg.name.tonemap)
-
-    -- 6/9 training_accum_lr_adjoint（8×8，imageExtent = training_accum_dmask；render 网格）
-    local accumLr = g:new_pass(rg.state.training_accum_lr_adjoint, rg.pass.compute)
-    accumLr:state(rg.state.training_accum_lr_adjoint):workgroup(8, 8, 1)
-    accumLr:size_from(rg.name.training_accum_dmask)
-    accumLr:input(rg.name.training_accum_dmask_local, rg.usage.sampleRead)
-    accumLr:input(rg.name.training_accum_dluma_local, rg.usage.sampleRead)
-    accumLr:output(rg.name.training_accum_dmask, rg.usage.storageImageWrite,
-        rg.load.load, rg.store.store)
-    accumLr:output(rg.name.training_accum_dluma, rg.usage.storageImageWrite,
-        rg.load.load, rg.store.store)
-    g:insert_before(accumLr, rg.name.tonemap)
-
-    -- 7/9 training_instability_adjoint（8×8，imageExtent = training_instability_dmask；
-    -- pass6 adjoint：消费 training_accum_dluma 种子，确定性 gather 转置写 mask 邻接贡献）
-    local instabilityAdjoint = g:new_pass(rg.state.training_instability_adjoint,
-        rg.pass.compute)
-    instabilityAdjoint:state(rg.state.training_instability_adjoint):workgroup(8, 8, 1)
-    instabilityAdjoint:size_from(rg.name.training_instability_dmask)
-    instabilityAdjoint:input(rg.name.training_accum_dluma, rg.usage.sampleRead)
-    instabilityAdjoint:input(rg.name.upscale_dilated_reactive_masks, rg.usage.sampleRead)
-    instabilityAdjoint:input(rg.name.upscale_dilated_motion_vectors, rg.usage.sampleRead)
-    -- 前向 pass6 读 currentLuma 与 lumaHistory 的 ping-pong 相位（偶 _1 / 奇 _2）；静态图
-    -- 两相都画边，节点体按共享相位状态选实际绑定槽（exposure 为 external 槽不画边；
-    -- 本 pass 不消费可训练参数，不画参数缓冲边）。
-    instabilityAdjoint:input(rg.name.upscale_luma_history_1, rg.usage.sampleRead)
-    instabilityAdjoint:input(rg.name.upscale_luma_history_2, rg.usage.sampleRead)
-    instabilityAdjoint:input(rg.name.upscale_luma_1, rg.usage.sampleRead)
-    instabilityAdjoint:input(rg.name.upscale_luma_2, rg.usage.sampleRead)
-    instabilityAdjoint:output(rg.name.training_instability_dmask,
-        rg.usage.storageImageWrite, rg.load.load, rg.store.store)
-    g:insert_before(instabilityAdjoint, rg.name.tonemap)
-
-    -- 8/9 training_reactivity_adjoint（16×16，imageExtent = training_reactivity_partial）
-    local reactivityAdjoint = g:new_pass(rg.state.training_reactivity_adjoint, rg.pass.compute)
-    reactivityAdjoint:state(rg.state.training_reactivity_adjoint):workgroup(16, 16, 1)
-    reactivityAdjoint:size_from(rg.name.training_reactivity_partial)
-    reactivityAdjoint:input(rg.name.training_accum_dmask, rg.usage.sampleRead)
-    reactivityAdjoint:input(rg.name.training_instability_dmask, rg.usage.sampleRead)
-    reactivityAdjoint:input(rg.name.upscale_reconstructed_prev_nearest_depth,
-        rg.usage.sampleRead)
-    reactivityAdjoint:input(rg.name.upscale_dilated_motion_vectors, rg.usage.sampleRead)
-    reactivityAdjoint:input(rg.name.upscale_dilated_depth, rg.usage.sampleRead)
-    reactivityAdjoint:input(rg.name.upscale_shading_change, rg.usage.sampleRead)
-    -- 前向 pass5 的 accumulation srv 是 ping-pong 相位别名（偶 _1 / 奇 _2）；静态图两相
-    -- 都画边，节点体按共享相位状态选实际绑定槽（默认反应性遮罩为 external 槽，不画边）。
-    reactivityAdjoint:input(rg.name.upscale_accumulation_1, rg.usage.sampleRead)
-    reactivityAdjoint:input(rg.name.upscale_accumulation_2, rg.usage.sampleRead)
-    reactivityAdjoint:input(rg.name.upscale_param_buffer, rg.usage.storageRead)
-    reactivityAdjoint:output(rg.name.training_reactivity_partial, rg.usage.storageImageWrite,
-        rg.load.load, rg.store.store)
-    g:insert_before(reactivityAdjoint, rg.name.tonemap)
+    -- 4/9..8/9 五条 recipe 反向 pass：按当前图活跃前向 pass + 端口 DAG 逆拓扑一次展开
+    -- （同名/同边序/同锚点；实现在 C++ 编译器 + materializer，Lua 不枚举 recipe id/开关）。
+    g:materialize_recipe_adjoints()
 
     -- 9/9 training_dparams_reduce（1×1 bodyOwned，固定顺序归约三块 partial → buffer + 3×1 镜像）
     local dparamsReduce = g:new_pass(rg.state.training_dparams_reduce, rg.pass.compute)

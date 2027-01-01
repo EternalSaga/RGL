@@ -57,16 +57,10 @@ export const MathRecipeDecl* findMathRecipeDecl(std::string_view id);
 
 /**
  * 按门牌查 recipe 声明。
- * @param id 门牌（`mathRecipeIdVocabulary()` 里的值）
+ * @param id 门牌（`MathRecipeDecl::id`，1 起）
  * @return 命中项指针；越界/0 返回 nullptr
  */
 export const MathRecipeDecl* mathRecipeDeclById(RecipeId id);
-
-/**
- * 全部 recipe 门牌词表（声明序 = 门牌序；prelude 的 `rg.recipe.*` 单一来源）。
- * @return (recipe id, 门牌) 列表
- */
-export std::vector<std::pair<std::string_view, RecipeId>> mathRecipeIdVocabulary();
 
 /**
  * 全部边界适配器声明表（BoundaryOpSpec）。

@@ -1148,7 +1148,7 @@ TEST_CASE("阶段 3B-2a 反锚：训练 plan 删掉 loss pass 插入后图不再
 
 	// 反锚 2：删掉 training_rcas_adjoint 的插入（读 dloss/写 partial 断了）→ 形状/编译必须红。
 	const std::string mutatedAdjoint = replaceOnce(source,
-		"    g:insert_before(adjoint, rg.name.tonemap)\n\n",
+		"    g:materialize_recipe_adjoints()\n\n",
 		"\n");
 	TempLuaFile script2{"mut_delete_adjoint", mutatedAdjoint};
 	auto mutatedProvider2 = std::make_shared<LuaPlanProvider>();
@@ -1173,76 +1173,6 @@ TEST_CASE("阶段 3B-2a 反锚：训练 plan 删掉 loss pass 插入后图不再
 		CHECK(namesBrokenInput);
 	}
 
-	// 反锚 3：删掉 training_accum_adjoint 的插入（seed 消费/accum partial 写者断了）→
-	// 形状/编译必须红。
-	const std::string mutatedAccum = replaceOnce(source,
-		"    g:insert_before(accumAdjoint, rg.name.tonemap)\n\n",
-		"\n");
-	TempLuaFile script3{"mut_delete_accum_adjoint", mutatedAccum};
-	auto mutatedProvider3 = std::make_shared<LuaPlanProvider>();
-	std::string error3;
-	REQUIRE_MESSAGE(mutatedProvider3->load("aa.fsr", planPath("upscale_own_plan.lua"), error3),
-		error3);
-	REQUIRE_MESSAGE(mutatedProvider3->load("upscale.train", script3.path(), error3), error3);
-	const auto context3 = makeContext(runtime, capability, mutatedProvider3);
-	auto assembled3 = assembleGraph(context3, state, false, {});
-	if (assembled3.has_value()) {
-		const std::string mismatch3 = trainingShapeMismatch(assembled3->desc);
-		CHECK_FALSE(mismatch3.empty());
-		CHECK(mismatch3.find("training_accum_adjoint") != std::string::npos);
-	} else {
-		CHECK(assembled3.error().code == RgRefusalCode::compileFailed);
-		const std::string& msg3 = assembled3.error().message;
-		CHECK((msg3.find("training_accum_partial") != std::string::npos
-			|| msg3.find("training_accum_dmask_local") != std::string::npos));
-	}
-
-	// 反锚 4：删掉 training_accum_lr_adjoint 的插入（dmask 写者断了）→ 形状/编译红。
-	const std::string mutatedLr = replaceOnce(source,
-		"    g:insert_before(accumLr, rg.name.tonemap)\n\n", "\n");
-	TempLuaFile script4{"mut_delete_accum_lr", mutatedLr};
-	auto mutatedProvider4 = std::make_shared<LuaPlanProvider>();
-	std::string error4;
-	REQUIRE_MESSAGE(mutatedProvider4->load("aa.fsr", planPath("upscale_own_plan.lua"), error4),
-		error4);
-	REQUIRE_MESSAGE(mutatedProvider4->load("upscale.train", script4.path(), error4), error4);
-	const auto context4 = makeContext(runtime, capability, mutatedProvider4);
-	auto assembled4 = assembleGraph(context4, state, false, {});
-	if (assembled4.has_value()) {
-		const std::string mismatch4 = trainingShapeMismatch(assembled4->desc);
-		CHECK_FALSE(mismatch4.empty());
-		CHECK(mismatch4.find("training_accum_lr_adjoint") != std::string::npos);
-	} else {
-		CHECK(assembled4.error().code == RgRefusalCode::compileFailed);
-		const std::string& msg4 = assembled4.error().message;
-		// 删 accum LR 转置同时断了 training_accum_dmask（reactivity 读）与
-		// training_accum_dluma（instability adjoint 读）；图编译按读先于写报出其中之一。
-		CHECK((msg4.find("training_accum_dmask") != std::string::npos
-			|| msg4.find("training_accum_dluma") != std::string::npos));
-	}
-
-	// 反锚 5：删掉 training_reactivity_adjoint 的插入（reactivity partial 写者断了）→
-	// 形状/编译红。
-	const std::string mutatedReact = replaceOnce(source,
-		"    g:insert_before(reactivityAdjoint, rg.name.tonemap)\n\n", "\n");
-	TempLuaFile script5{"mut_delete_reactivity_adjoint", mutatedReact};
-	auto mutatedProvider5 = std::make_shared<LuaPlanProvider>();
-	std::string error5;
-	REQUIRE_MESSAGE(mutatedProvider5->load("aa.fsr", planPath("upscale_own_plan.lua"), error5),
-		error5);
-	REQUIRE_MESSAGE(mutatedProvider5->load("upscale.train", script5.path(), error5), error5);
-	const auto context5 = makeContext(runtime, capability, mutatedProvider5);
-	auto assembled5 = assembleGraph(context5, state, false, {});
-	if (assembled5.has_value()) {
-		const std::string mismatch5 = trainingShapeMismatch(assembled5->desc);
-		CHECK_FALSE(mismatch5.empty());
-		CHECK(mismatch5.find("training_reactivity_adjoint") != std::string::npos);
-	} else {
-		CHECK(assembled5.error().code == RgRefusalCode::compileFailed);
-		CHECK(assembled5.error().message.find("training_reactivity_partial")
-			!= std::string::npos);
-	}
-
 	// 反锚 6：漏 training_reactivity_partial 附件（plan 不建图属附件）→ 形状/编译红。
 	const std::string mutatedNoPartial = replaceOnce(source,
 		"    add_image(rg.name.training_reactivity_partial, {renderBase = true})\n", "");
@@ -1261,7 +1191,8 @@ TEST_CASE("阶段 3B-2a 反锚：训练 plan 删掉 loss pass 插入后图不再
 	} else {
 		const RgRefusalCode code6 = assembled6.error().code;
 		CHECK_MESSAGE((code6 == RgRefusalCode::compileFailed
-						  || code6 == RgRefusalCode::invalidEdit),
+						  || code6 == RgRefusalCode::invalidEdit
+						  || code6 == RgRefusalCode::missingRole),
 			"code=" << refusalCodeName(code6) << " msg=" << assembled6.error().message);
 		CHECK_MESSAGE(assembled6.error().message.find("training_reactivity_partial")
 				!= std::string::npos,
@@ -1285,28 +1216,6 @@ TEST_CASE("阶段 3B-2a 反锚：训练 plan 删掉 loss pass 插入后图不再
 	CHECK(assembled7.error().code == RgRefusalCode::missingRole);
 	CHECK(assembled7.error().message.find("链头色输入") != std::string::npos);
 
-	// 反锚 8：删掉 training_instability_adjoint 的插入（pass6 mask 邻接贡献写者断了）→
-	// 形状/编译必须红。
-	const std::string mutatedInst = replaceOnce(source,
-		"    g:insert_before(instabilityAdjoint, rg.name.tonemap)\n\n", "\n");
-	TempLuaFile script8{"mut_delete_instability_adjoint", mutatedInst};
-	auto mutatedProvider8 = std::make_shared<LuaPlanProvider>();
-	std::string error8;
-	REQUIRE_MESSAGE(mutatedProvider8->load("aa.fsr", planPath("upscale_own_plan.lua"), error8),
-		error8);
-	REQUIRE_MESSAGE(mutatedProvider8->load("upscale.train", script8.path(), error8), error8);
-	const auto context8 = makeContext(runtime, capability, mutatedProvider8);
-	auto assembled8 = assembleGraph(context8, state, false, {});
-	if (assembled8.has_value()) {
-		const std::string mismatch8 = trainingShapeMismatch(assembled8->desc);
-		CHECK_FALSE(mismatch8.empty());
-		CHECK(mismatch8.find("training_instability_adjoint") != std::string::npos);
-	} else {
-		CHECK(assembled8.error().code == RgRefusalCode::compileFailed);
-		CHECK(assembled8.error().message.find("training_instability_dmask")
-			!= std::string::npos);
-	}
-
 	// 反锚 9：漏 training_instability_dmask 附件（plan 不建图属附件）→ 形状/编译红。
 	const std::string mutatedNoInstDmask = replaceOnce(source,
 		"    add_image(rg.name.training_instability_dmask, {renderBase = true})\n", "");
@@ -1325,31 +1234,13 @@ TEST_CASE("阶段 3B-2a 反锚：训练 plan 删掉 loss pass 插入后图不再
 	} else {
 		const RgRefusalCode code9 = assembled9.error().code;
 		CHECK_MESSAGE((code9 == RgRefusalCode::compileFailed
-						  || code9 == RgRefusalCode::invalidEdit),
+						  || code9 == RgRefusalCode::invalidEdit
+						  || code9 == RgRefusalCode::missingRole),
 			"code=" << refusalCodeName(code9) << " msg=" << assembled9.error().message);
 		CHECK_MESSAGE(assembled9.error().message.find("training_instability_dmask")
 				!= std::string::npos,
 			assembled9.error().message);
 	}
-
-	// 反锚 10：删掉 training_reactivity_adjoint 对 training_instability_dmask 的输入边
-	// （pass6 mask 邻接贡献不进 pass5 seed）→ 形状判据必须红。
-	const std::string mutatedNoInstEdge = replaceOnce(source,
-		"    reactivityAdjoint:input(rg.name.training_instability_dmask, rg.usage.sampleRead)\n",
-		"");
-	TempLuaFile script10{"mut_missing_instability_edge", mutatedNoInstEdge};
-	auto mutatedProvider10 = std::make_shared<LuaPlanProvider>();
-	std::string error10;
-	REQUIRE_MESSAGE(mutatedProvider10->load("aa.fsr", planPath("upscale_own_plan.lua"), error10),
-		error10);
-	REQUIRE_MESSAGE(mutatedProvider10->load("upscale.train", script10.path(), error10),
-		error10);
-	const auto context10 = makeContext(runtime, capability, mutatedProvider10);
-	auto assembled10 = assembleGraph(context10, state, false, {});
-	REQUIRE(assembled10.has_value());
-	const std::string mismatch10 = trainingShapeMismatch(assembled10->desc);
-	CHECK_FALSE(mismatch10.empty());
-	CHECK(mismatch10.find("training_reactivity_adjoint") != std::string::npos);
 
 	// ── 阶段 3B-2b-3 反向完备性反锚 11–17（纯值 desc 变异 + 真生产 Lua 变异）────────
 	RgGraphDesc baseDesc;
@@ -1433,28 +1324,6 @@ TEST_CASE("阶段 3B-2a 反锚：训练 plan 删掉 loss pass 插入后图不再
 		CHECK(m.find("sampleRead") != std::string::npos);
 	}
 
-	// 反锚 15（真生产 Lua 路径）：训练 pass 加 history 输出写边 → 判据红。
-	{
-		const std::string mutatedHist = replaceOnce(source,
-			"    g:insert_before(accumAdjoint, rg.name.tonemap)",
-			"    accumAdjoint:output(rg.name.upscale_new_locks, rg.usage.storageImageWrite,\n"
-			"        rg.load.load, rg.store.store)\n"
-			"    g:insert_before(accumAdjoint, rg.name.tonemap)");
-		TempLuaFile script11{"mut_history_write_edge", mutatedHist};
-		auto mutatedProvider = std::make_shared<LuaPlanProvider>();
-		std::string error;
-		REQUIRE_MESSAGE(mutatedProvider->load("aa.fsr", planPath("upscale_own_plan.lua"), error),
-			error);
-		REQUIRE_MESSAGE(mutatedProvider->load("upscale.train", script11.path(), error), error);
-		const auto context = makeContext(runtime, capability, mutatedProvider);
-		auto assembled = assembleGraph(context, state, false, {});
-		REQUIRE_MESSAGE(assembled.has_value(), assembled.error().message);
-		const std::string m = trainingCompletenessMismatch(assembled->desc);
-		CHECK_FALSE(m.empty());
-		CHECK(m.find("history") != std::string::npos);
-		CHECK(m.find(kUpscaleNewLocksName) != std::string::npos);
-	}
-
 	// 反锚 16（纯值）：删 training_rcas_adjoint → 完备性判据红（缺 adjoint pass）。
 	{
 		RgGraphDesc mutated = baseDesc;
@@ -1466,6 +1335,21 @@ TEST_CASE("阶段 3B-2a 反锚：训练 plan 删掉 loss pass 插入后图不再
 		const std::string m = trainingCompletenessMismatch(mutated);
 		CHECK_FALSE(m.empty());
 		CHECK(m.find(kTrainingRcasAdjointState) != std::string::npos);
+	}
+	// 反锚 16b（纯值）：逐条删 5 个 recipe 伴随 pass → 形状 + 完备性判据点名该 pass。
+	for (std::string_view state : {kTrainingRcasAdjointState, kTrainingAccumAdjointState,
+			 kTrainingAccumLrAdjointState, kTrainingInstabilityAdjointState,
+			 kTrainingReactivityAdjointState}) {
+		RgGraphDesc mutated = baseDesc;
+		const auto it = std::ranges::find_if(mutated.passes,
+			[&](const RgPassDesc& p) { return p.state == state; });
+		REQUIRE_MESSAGE(it != mutated.passes.end(), state);
+		mutated.passes.erase(it);
+		const std::string shape = trainingShapeMismatch(mutated);
+		CHECK_MESSAGE(shape.find(state) != std::string::npos, shape);
+		const std::string comp = trainingCompletenessMismatch(mutated);
+		CHECK_FALSE(comp.empty());
+		CHECK_MESSAGE(comp.find(state) != std::string::npos, comp);
 	}
 
 	// 反锚 17（纯值）：删 pass5 adjoint 的 instability_dmask 输入边（seed 合流缺一半）→ 红。
@@ -1625,7 +1509,7 @@ TEST_CASE("阶段 3B-2a 反锚：训练 plan 删掉 loss pass 插入后图不再
 	}
 }
 
-TEST_CASE("阶段 3 P3 双轨：rcas_recipe 参数走 MathRecipe materializer 与手写臂图哈希逐位一致") {
+TEST_CASE("阶段 4 P4-B2 唯一生产路径：高层展开图哈希/附件/边/顺序逐位 + 旧开关/旧写法退役") {
 	registerTrainingGraphAttachments(vk::Extent2D{320u, 180u}, vk::Extent2D{320u, 180u});
 	auto provider = loadTrainingProvider();
 	RuntimeConfig runtime = legalBaseRuntime();
@@ -1633,116 +1517,92 @@ TEST_CASE("阶段 3 P3 双轨：rcas_recipe 参数走 MathRecipe materializer �
 	runtime.velocityField = true;
 	const RgCapability capability = allCapabilities();
 	const RgGraphAssemblyContext context = makeContext(runtime, capability, provider);
-
-	// nodeParams schema：新增 rcas_recipe boolean，缺省 false；类型校验接受 boolean。
 	const RgFeatureCatalog catalog = builtinFeatureCatalog();
 	const RgNodeParamSchema* schema = catalog.nodeParamSchema("upscale.train");
 	REQUIRE(schema != nullptr);
-	bool hasRecipeParam = false;
-	for (const RgParamDesc& param : schema->params)
-		if (param.name == "rcas_recipe") {
-			hasRecipeParam = true;
-			CHECK(param.type == RgParamType::boolean);
-			CHECK_FALSE(param.defaultBoolean);
-			CHECK(param.effect == RgParamEffect::graph);
-		}
-	CHECK(hasRecipeParam);
-	const RgParamValue recipeOn{.name = "rcas_recipe", .boolean = true};
-	CHECK_FALSE(validateNodeParam(catalog, "upscale.train", "rcas_recipe", recipeOn).refused());
+
+	// 反锚：5 个旧 recipe 开关已从 upscale.train nodeParams 退役（schema 不含、校验拒）。
+	const std::array<std::string_view, 5> kRetiredFlags{{"rcas_recipe", "accum_recipe",
+		"accum_lr_recipe", "instability_recipe", "reactivity_recipe"}};
+	for (std::string_view flag : kRetiredFlags) {
+		for (const RgParamDesc& param : schema->params)
+			CHECK(std::string_view{param.name} != flag);
+		const RgParamValue on{.name = std::string{flag}, .boolean = true};
+		CHECK(validateNodeParam(catalog, "upscale.train", flag, on).refused());
+	}
+	// 反锚：Lua 生产 plan 无旧手写臂/旧开关/旧逐条 API，只有高层展开调用。
+	{
+		const std::string source = productionPlanText();
+		CHECK(source.find("materialize_recipe_adjoints()") != std::string::npos);
+		CHECK(source.find("materialize_recipe_adjoint(") == std::string::npos);
+		CHECK(source.find("rg.recipe") == std::string::npos);
+		for (std::string_view flag : kRetiredFlags)
+			CHECK(source.find(flag) == std::string::npos);
+		CHECK(source.find("emitRcasAdjointHandwritten") == std::string::npos);
+		CHECK(source.find("emitAccumAdjointHandwritten") == std::string::npos);
+		CHECK(source.find("emitAccumLrAdjointHandwritten") == std::string::npos);
+		CHECK(source.find("emitInstabilityAdjointHandwritten") == std::string::npos);
+		CHECK(source.find("emitReactivityAdjointHandwritten") == std::string::npos);
+	}
 
 	const RgGraphState defaultState = builtinIntent(runtime, ShadowConfig{}, false, false,
 		false, /*trainingActive=*/true);
-	// 默认（rcas_recipe 未写）= 手写参考臂。
+	auto assembled = assembleGraph(context, defaultState, false, {});
+	REQUIRE_MESSAGE(assembled.has_value(), assembled.error().message);
+	CHECK(contains(assembled->applied, "aa.fsr"));
+	CHECK(contains(assembled->applied, "upscale.train"));
+	CHECK(assembled->trainingDecorated);
+	const RgGraphDesc& graph = assembled->desc;
+	CHECK(trainingShapeMismatch(graph, false).empty());
+	CHECK(trainingCompletenessMismatch(graph, false).empty());
+	const std::string activeHash = rgActiveGraphHash(graph);
+	const std::string attachHash = rgAttachmentTableHash(graph);
+	MESSAGE("P4-B2 唯一生产路径: activeGraphHash=" << activeHash
+		<< " attachmentTableHash=" << attachHash);
+	// 与 P3/P4-A 双轨记录的手写臂逐位相同（行为零变化）。
+	CHECK(activeHash == "1569fc17e1b16854");
+	CHECK(attachHash == "adaade30ccafc31f");
+
+	// 5 条伴随 pass 边序点名（含动态链头色输入；单源图哈希已钉住顺序/附件）。
 	{
-		auto assembled = assembleGraph(context, defaultState, false, {});
-		REQUIRE_MESSAGE(assembled.has_value(), assembled.error().message);
-		CHECK(assembled->desc.passes.size() > 0u);
+		const RgPassDesc* accum = findPass(graph, kTrainingAccumAdjointPassName);
+		REQUIRE(accum != nullptr);
+		REQUIRE(accum->inputs.size() == 9u);
+		CHECK(accum->inputs[5].attachment == kAoAppliedName);  // 动态色链头
+		REQUIRE(accum->outputs.size() == 3u);
+		CHECK(accum->outputs[0].attachment == kTrainingAccumPartialName);
+		CHECK(accum->outputs[1].attachment == kTrainingAccumDmaskLocalName);
+		CHECK(accum->outputs[2].attachment == kTrainingAccumDlumaLocalName);
+		const RgPassDesc* lr = findPass(graph, kTrainingAccumLrAdjointPassName);
+		REQUIRE(lr != nullptr);
+		REQUIRE(lr->inputs.size() == 2u);
+		REQUIRE(lr->outputs.size() == 2u);
+		const RgPassDesc* inst = findPass(graph, kTrainingInstabilityAdjointPassName);
+		REQUIRE(inst != nullptr);
+		REQUIRE(inst->inputs.size() == 7u);
+		CHECK(inst->inputs[3].attachment == kUpscaleLumaHistory1Name);
+		CHECK(inst->inputs[4].attachment == kUpscaleLumaHistory2Name);
+		CHECK(inst->inputs[5].attachment == kUpscaleLuma1Name);
+		CHECK(inst->inputs[6].attachment == kUpscaleLuma2Name);
+		const RgPassDesc* react = findPass(graph, kTrainingReactivityAdjointPassName);
+		REQUIRE(react != nullptr);
+		REQUIRE(react->inputs.size() == 9u);
+		CHECK(react->inputs[0].attachment == kTrainingAccumDmaskName);
+		CHECK(react->inputs[1].attachment == kTrainingInstabilityDmaskName);
+		CHECK(react->inputs[6].attachment == kUpscaleAccumulation1Name);
+		CHECK(react->inputs[7].attachment == kUpscaleAccumulation2Name);
 	}
-	RgGraphState recipeState = defaultState;
-	bool foundFeature = false;
-	for (RgFeatureState& feature : recipeState.orthogonal) {
-		if (feature.id == "upscale.train") {
-			foundFeature = true;
-			feature.params.push_back(recipeOn);
-		}
-	}
-	REQUIRE(foundFeature);
 
-	auto assembledHand = assembleGraph(context, defaultState, false, {});
-	REQUIRE_MESSAGE(assembledHand.has_value(), assembledHand.error().message);
-	auto assembledRecipe = assembleGraph(context, recipeState, false, {});
-	REQUIRE_MESSAGE(assembledRecipe.has_value(), assembledRecipe.error().message);
-	CHECK(contains(assembledRecipe->applied, "aa.fsr"));
-	CHECK(contains(assembledRecipe->applied, "upscale.train"));
-	CHECK(assembledRecipe->trainingDecorated);
-	CHECK(trainingShapeMismatch(assembledRecipe->desc, false).empty());
-	CHECK(trainingCompletenessMismatch(assembledRecipe->desc, false).empty());
-
-	// 结构/附件/边/图哈希硬一致（两臂逐位相同）。
-	const RgGraphDesc& hand = assembledHand->desc;
-	const RgGraphDesc& recipe = assembledRecipe->desc;
-	const std::string handActiveHash = rgActiveGraphHash(hand);
-	const std::string recipeActiveHash = rgActiveGraphHash(recipe);
-	const std::string handAttachHash = rgAttachmentTableHash(hand);
-	const std::string recipeAttachHash = rgAttachmentTableHash(recipe);
-	MESSAGE("P3 dual-arm: activeGraphHash hand=" << handActiveHash
-		<< " recipe=" << recipeActiveHash << " / attachmentTableHash hand="
-		<< handAttachHash << " recipe=" << recipeAttachHash);
-	CHECK(handActiveHash == recipeActiveHash);
-	CHECK(handAttachHash == recipeAttachHash);
-	REQUIRE(hand.passes.size() == recipe.passes.size());
-	REQUIRE(hand.attachments.size() == recipe.attachments.size());
-	for (size_t i = 0; i < hand.passes.size(); ++i) {
-		CHECK(hand.passes[i].name == recipe.passes[i].name);
-		CHECK(hand.passes[i].state == recipe.passes[i].state);
+	// 默认交付图（trainingActive=false）零训练节点/附件。
+	{
+		const RgGraphState deliveryState = builtinIntent(runtime, ShadowConfig{});
+		auto delivered = assembleGraph(context, deliveryState, false, {});
+		REQUIRE_MESSAGE(delivered.has_value(), delivered.error().message);
+		for (const RgPassDesc& pass : delivered->desc.passes)
+			CHECK(pass.name.find("training") == std::string::npos);
+		for (const RgAttachmentDesc& att : delivered->desc.attachments)
+			CHECK(att.name.find("training") == std::string::npos);
 	}
-	for (size_t i = 0; i < hand.attachments.size(); ++i) {
-		CHECK(hand.attachments[i].name == recipe.attachments[i].name);
-		CHECK(hand.attachments[i].format == recipe.attachments[i].format);
-		CHECK(hand.attachments[i].kind == recipe.attachments[i].kind);
-	}
-	const RgPassDesc* handRcas = findPass(hand, kTrainingRcasAdjointPassName);
-	const RgPassDesc* recipeRcas = findPass(recipe, kTrainingRcasAdjointPassName);
-	REQUIRE(handRcas != nullptr);
-	REQUIRE(recipeRcas != nullptr);
-	CHECK(recipeRcas->name == handRcas->name);
-	CHECK(recipeRcas->state == handRcas->state);
-	CHECK(recipeRcas->kind == handRcas->kind);
-	CHECK(recipeRcas->compute.workgroup == handRcas->compute.workgroup);
-	CHECK(recipeRcas->compute.dispatch == handRcas->compute.dispatch);
-	CHECK(recipeRcas->compute.sizeFrom == handRcas->compute.sizeFrom);
-	REQUIRE(recipeRcas->inputs.size() == handRcas->inputs.size());
-	REQUIRE(recipeRcas->outputs.size() == handRcas->outputs.size());
-	for (size_t i = 0; i < handRcas->inputs.size(); ++i) {
-		CHECK(recipeRcas->inputs[i].attachment == handRcas->inputs[i].attachment);
-		CHECK(recipeRcas->inputs[i].usage == handRcas->inputs[i].usage);
-		CHECK(recipeRcas->inputs[i].loadOp == handRcas->inputs[i].loadOp);
-		CHECK(recipeRcas->inputs[i].storeOp == handRcas->inputs[i].storeOp);
-	}
-	for (size_t i = 0; i < handRcas->outputs.size(); ++i) {
-		CHECK(recipeRcas->outputs[i].attachment == handRcas->outputs[i].attachment);
-		CHECK(recipeRcas->outputs[i].usage == handRcas->outputs[i].usage);
-		CHECK(recipeRcas->outputs[i].loadOp == handRcas->outputs[i].loadOp);
-		CHECK(recipeRcas->outputs[i].storeOp == handRcas->outputs[i].storeOp);
-	}
-	// 边顺序硬一致（双相位双边 + 参数缓冲读 + 两输出写）。
-	REQUIRE(recipeRcas->inputs.size() == 4u);
-	CHECK(recipeRcas->inputs[0].attachment == kTrainingDlossName);
-	CHECK(recipeRcas->inputs[1].attachment == kUpscaleInternalUpscaled1Name);
-	CHECK(recipeRcas->inputs[2].attachment == kUpscaleInternalUpscaled2Name);
-	CHECK(recipeRcas->inputs[3].attachment == kUpscaleParamBufferName);
-	REQUIRE(recipeRcas->outputs.size() == 2u);
-	CHECK(recipeRcas->outputs[0].attachment == kTrainingRcasDinputName);
-	CHECK(recipeRcas->outputs[1].attachment == kTrainingDparamsPartialName);
-
-	// 默认交付图（trainingActive=false）零训练节点（与既有用例同口径复核）。
-	const RgGraphState deliveryState = builtinIntent(runtime, ShadowConfig{});
-	auto delivered = assembleGraph(context, deliveryState, false, {});
-	REQUIRE_MESSAGE(delivered.has_value(), delivered.error().message);
-	for (const RgPassDesc& pass : delivered->desc.passes)
-		CHECK(pass.name.find("training") == std::string::npos);
-	for (const RgAttachmentDesc& att : delivered->desc.attachments)
-		CHECK(att.name.find("training") == std::string::npos);
 }
 
 }  // namespace Knodax

@@ -665,18 +665,30 @@ UPSCALE_GRAD_MANIFEST_MD = "kdx/generated/upscale_grad_manifest.md"
 UPSCALE_GRAD_TEMPLATE = "tools/templates/upscale_grad_manifest_md.inja"
 FSR_SPEC_MD = "docs/FSR纳入自身_规范.md"
 
-# ─── MathRecipe 目录对账（阶段 3 P3，docs/数学视图_plan.md 阶段 3；规则 =
+# ─── MathRecipe 目录对账（阶段 3 P3 + 阶段 4 P4-A，docs/数学视图_plan.md；规则 =
 # rules_math_view.math_recipe_checks，判据全景 → docs/风格检查规则.md §30）─────────────
-# recipe 表数据（含 BoundaryOpSpec 注册表）住 kdxscene 的 math_recipe_catalog_impl.cppm
-# 的两段 `@recipe-data` 标记区；对账面 = math_ops.json / upscale_grad_manifest.lua /
-# math_view_catalog 两个实现分区 / 契约常量三文件 / 参数注册表实现分区。
-MATH_RECIPE_CATALOG = "kdx/scene/math_recipe_catalog_impl.cppm"
+# recipe 表数据（含 BoundaryOpSpec 注册表）住 kdxscene 的 math_recipe_catalog 三份文件
+# 的 `@recipe-data` 标记区（impl = rcas 参考臂；training_mask = pass5/6 遮罩 seed 链；
+# training_accum = pass7 双伴随）；对账面 = math_ops.json / upscale_grad_manifest.lua /
+# math_view_catalog 两个实现分区 / 契约常量文件（含 math_recipe.cppm 的角色占位名）/
+# 参数注册表实现分区。三份文件的常量表并成一个数据面（数组名全局唯一、可跨文件引用）。
+MATH_RECIPE_CATALOGS = ("kdx/scene/math_recipe_catalog_impl.cppm",
+                        "kdx/scene/math_recipe_catalog_training_mask.cppm",
+                        "kdx/scene/math_recipe_catalog_training_accum.cppm")
 MATH_RECIPE_VIEW_CATALOGS = ("kdx/scene/math_view_catalog_impl.cppm",
                               "kdx/scene/math_view_catalog_training.cppm")
 MATH_RECIPE_CONSTANT_FILES = ("kdx/scene/render_graph_contracts.cppm",
                               "kdx/base/pass_vocabulary.cppm",
-                              "kdx/base/gbuffer_contract.cppm")
+                              "kdx/base/gbuffer_contract.cppm",
+                              "kdx/base/math_view.cppm",
+                              "kdx/base/math_recipe.cppm")
 UPSCALE_PARAM_REGISTRY_IMPL = "kdx/base/upscale_param_registry_impl.cppm"
+# P4-B1：反射执行元数据（compute-push 同源 JSON）+ compute binding 接口表 + push 规范上下文
+# （与上采样帧常量契约）。
+MATH_RECIPE_EXEC_METADATA_JSON = "kdx/generated/compute_exec_metadata.json"
+MATH_RECIPE_COMPUTE_BINDINGS_CPPM = "kdx/generated/compute_bindings_generated.cppm"
+UPSCALE_PUSH_CONTEXT_CPPM = "kdx/base/upscale_push_context.cppm"
+UPSCALE_TYPES_CPPM = "kdx/base/upscale_types.cppm"
 
 # ─── ECS 规范护栏（债-14；规则 = rules_ecs.ecs_*_checks，判据全景 → docs/风格检查规则.md §9）──
 # 五条规范里静态可判的片段与**不可判**的裁决全部写在 rules_ecs.py 模块 docstring

@@ -55,6 +55,17 @@ export struct SlangGlobalParam {
 	bool descriptorTableSlot = false;
 };
 
+// 入口点反射（compute-push 执行元数据面）：入口名 + stage + compute `numthreads` 三轴。
+// 非 compute stage（如 rt_gt 的 raygen `main`）没有 `[numthreads]` ⟹ hasThreadGroup=false，
+// 三轴填 0；调用方必须按 stage 判，不许把 0 当默认值用。
+export struct SlangEntryPoint {
+	std::string name;
+	std::string stage;  // "compute" / "raygeneration" / ... / "unknown"
+	bool computeStage = false;
+	bool hasThreadGroup = false;
+	std::array<uint32_t, 3> threadGroup{0u, 0u, 0u};
+};
+
 // 自由函数参数（mathOps 反射面）：参数名 + C++ 类型 + out/inOut 修饰符。
 // out/inOut 是 Slang `Out`/`InOut` 修饰符的原样转述（见 functionFromReflection）：
 // mathOps 只收纯值参数，消费者（reflection_tool mathops）对 out/inOut 直接拒绝。
@@ -220,6 +231,40 @@ static std::string accessToString(SlangResourceAccess a)
 		return out;
 	}
 
+	// 按名查入口点（compute-push 执行元数据面）；未找到 / 未编译 = nullopt。
+	// 入口点反射拿不到 `[numthreads]` 时 computeStage 为真但 hasThreadGroup=false，由调用方报错。
+	std::optional<SlangEntryPoint> queryEntryPoint(const std::string& name) const
+	{
+		if (!reflection)
+			return std::nullopt;
+		slang::EntryPointReflection* ep = reflection->findEntryPointByName(name.c_str());
+		if (!ep) {
+			for (SlangUInt i = 0; i < reflection->getEntryPointCount(); ++i) {
+				slang::EntryPointReflection* cand = reflection->getEntryPointByIndex(i);
+				if (cand && cand->getName() && name == cand->getName()) {
+					ep = cand;
+					break;
+				}
+			}
+		}
+		if (!ep)
+			return std::nullopt;
+		SlangEntryPoint out;
+		out.name = (ep->getName() && ep->getName()[0]) ? ep->getName() : name;
+		const SlangStage stage = ep->getStage();
+		out.stage = stageToString(stage);
+		out.computeStage = stage == SLANG_STAGE_COMPUTE;
+		if (out.computeStage) {
+			SlangUInt dims[3] = {0, 0, 0};
+			ep->getComputeThreadGroupSize(3, dims);
+			out.threadGroup = { static_cast<uint32_t>(dims[0]), static_cast<uint32_t>(dims[1]),
+				static_cast<uint32_t>(dims[2]) };
+			out.hasThreadGroup
+				= dims[0] > 0 && dims[1] > 0 && dims[2] > 0;
+		}
+		return out;
+	}
+
 	// 按名查自由函数（mathOps 反射面）；未找到 / 未编译 = nullopt。
 	// 重载：遍历 getOverloadCount() 的 getOverload(i)（下标不保证声明序，调用方按签名匹配）；
 	// 非重载：用 base `FunctionReflection*` 本身——实测 `getOverload(0)` 在非重载时返回 null
@@ -279,6 +324,30 @@ static std::string accessToString(SlangResourceAccess a)
 	}
 
 private:
+	static std::string stageToString(SlangStage stage)
+	{
+		switch (stage) {
+		case SLANG_STAGE_NONE: return "none";
+		case SLANG_STAGE_VERTEX: return "vertex";
+		case SLANG_STAGE_HULL: return "hull";
+		case SLANG_STAGE_DOMAIN: return "domain";
+		case SLANG_STAGE_GEOMETRY: return "geometry";
+		case SLANG_STAGE_FRAGMENT: return "fragment";
+		case SLANG_STAGE_COMPUTE: return "compute";
+		case SLANG_STAGE_RAY_GENERATION: return "raygeneration";
+		case SLANG_STAGE_INTERSECTION: return "intersection";
+		case SLANG_STAGE_ANY_HIT: return "anyhit";
+		case SLANG_STAGE_CLOSEST_HIT: return "closesthit";
+		case SLANG_STAGE_MISS: return "miss";
+		case SLANG_STAGE_CALLABLE: return "callable";
+		case SLANG_STAGE_MESH: return "mesh";
+		case SLANG_STAGE_AMPLIFICATION: return "amplification";
+		case SLANG_STAGE_DISPATCH: return "dispatch";
+		case SLANG_STAGE_NODE: return "node";
+		default: return "unknown";
+		}
+	}
+
 	// 一个函数声音 → SlangFunction（唯一编码点：out/inOut 与 Differentiable/NoDiff 修饰符
 	// 的读取只住这里，不导出第二套判据；未知修饰符不存在，绝不猜值）。
 	static SlangFunction functionFromReflection(slang::FunctionReflection* fn,
