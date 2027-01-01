@@ -184,6 +184,15 @@ export inline constexpr std::string_view kTrainingPrevGtUploadState = "training_
 export inline constexpr std::string_view kTrainingVelocityUploadState = "training_velocity_upload";
 /** @see kTrainingGtUploadState（阶段 4 切片 2：时域梯度 dL/dout，消费 temporal_diff + N_valid） */
 export inline constexpr std::string_view kTrainingTemporalDlossState = "training_temporal_dloss";
+/** @see kTrainingGtUploadState（阶段 4 切片 3a：时间维 warp 转置定点累加缓冲清零） */
+export inline constexpr std::string_view kTrainingTemporalPrevOutClearState
+	= "training_temporal_prev_out_clear";
+/** @see kTrainingGtUploadState（阶段 4 切片 3a：时间维 warp 转置 scatter，整数定点原子加） */
+export inline constexpr std::string_view kTrainingTemporalPrevOutAdjointState
+	= "training_temporal_prev_out_adjoint";
+/** @see kTrainingGtUploadState（阶段 4 切片 3a：时间维 warp 转置定标输出 dL/d prev_out） */
+export inline constexpr std::string_view kTrainingTemporalPrevOutFinalizeState
+	= "training_temporal_prev_out_finalize";
 
 /**
  * 自家上采样实现（阶段 3 `upscale.fsr_own`）8 个图内 compute pass 的 state 名
@@ -584,7 +593,7 @@ export constexpr bool isGraphicsPassState(std::string_view name) {
 // 阶段 3 小步 C 加 `upscale_*` 八条 = 自家上采样（`upscale.fsr_own`）的 8 个图内 pass。
 // 与黑盒 `upscale` 分名并存（两实现互斥，各自单测；不并成一条名 = 上面按名核对的同一理由）；
 // 8 条逐条登记（bloom 四枚 / à-trous 三条同一条判据）。
-export inline constexpr std::array<std::string_view, 54> kComputePassStates{{
+export inline constexpr std::array<std::string_view, 57> kComputePassStates{{
 	"rtgi_atrous0", "rtgi_atrous1", "rtgi_atrous2", "rtgi_upsample",
 	"restir_init", "restir_temporal", "restir_spatial", "restir_resolve",
 	"rtgi_denoise_pack", "rtgi_denoise_temporal", "rtgi_denoise_unpack",
@@ -601,7 +610,8 @@ export inline constexpr std::array<std::string_view, 54> kComputePassStates{{
 	"training_rcas_adjoint", "training_accum_adjoint", "training_accum_lr_adjoint",
 	"training_instability_adjoint", "training_reactivity_adjoint",
 	"training_dparams_reduce", "training_prev_gt_upload", "training_velocity_upload",
-	"training_temporal_dloss"}};
+	"training_temporal_dloss", "training_temporal_prev_out_clear",
+	"training_temporal_prev_out_adjoint", "training_temporal_prev_out_finalize"}};
 
 /**
  * compute pass 的 state 合法性判据（scope = compute 档成员；与 mesh/fullscreen 两档**分表**，

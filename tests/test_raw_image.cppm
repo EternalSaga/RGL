@@ -219,8 +219,8 @@ TEST_CASE("raw_image 名单与引擎常量绑定（改名 = 这里红）") {
 //  - 把候选四项的拼法换成"就地重抄字面量" → 本文件上面那条既有常量绑定用例先红。
 TEST_CASE("raw_image: debug 白名单十七枚与图侧附件名常量/契约表绑定（改名 = 这里红）") {
 	// 前提守卫：对空集合断言 = 假绿。⚠ 枚数只在这里钉一份（数组本身是真相源，这条钉"别偷偷少一项"）。
-	REQUIRE(Knodax::kRawReadbackOptionalAttachments.size() == 28);
-	const std::array<std::string_view, 28> graphNames{Knodax::kRtgiFixedName,
+	REQUIRE(Knodax::kRawReadbackOptionalAttachments.size() == 29);
+	const std::array<std::string_view, 29> graphNames{Knodax::kRtgiFixedName,
 		Knodax::kRtgiFixed2Name, Knodax::kRtgiDenoiseRadianceName, Knodax::kRtgiDenoiseAccumName,
 		Knodax::kRtgiDiffuseName, Knodax::kRtgiDiffuseFullName, Knodax::kRtgiHitDistName,
 		// ── P4 驱动量预飞行（第九~十四枚）──
@@ -242,9 +242,10 @@ TEST_CASE("raw_image: debug 白名单十七枚与图侧附件名常量/契约表
 		Knodax::kTrainingLossReadoutName, Knodax::kTrainingDparamsReadoutName,
 		// 阶段 3B-2b-2d：pass6 adjoint 的 mask 邻接贡献（render 网格）。
 		Knodax::kTrainingInstabilityDmaskName,
-		// 阶段 4 切片 2（l2_temporal 形态）：prev-out history / prev GT / velocity 训练槽。
+		// 阶段 4 切片 2/3a（l2_temporal 形态）：prev-out history / prev GT / velocity /
+		// prev-out 转置 adjoint 历史 seed。
 		Knodax::kTrainingPrevOutName, Knodax::kTrainingPrevGtName,
-		Knodax::kTrainingVelocityName};
+		Knodax::kTrainingVelocityName, Knodax::kTrainingPrevOutDgradName};
 	for (std::size_t i = 0; i < graphNames.size(); ++i)
 		CHECK(Knodax::kRawReadbackOptionalAttachments[i] == graphNames[i]);
 	// 🔴 上面两枚 G-buffer 名字常量只保证"名字同源"，**通道语义靠格式**：
@@ -316,6 +317,9 @@ TEST_CASE("raw_image: debug 白名单十七枚与图侧附件名常量/契约表
 	CHECK(Knodax::kRawReadbackOptionalAttachments[25] == Knodax::kTrainingPrevOutName);
 	CHECK(Knodax::kRawReadbackOptionalAttachments[26] == Knodax::kTrainingPrevGtName);
 	CHECK(Knodax::kRawReadbackOptionalAttachments[27] == Knodax::kTrainingVelocityName);
+	// 第二十九枚（阶段 4 切片 3a）：时间维 warp 转置 adjoint 的 dL_temporal/d prev_out。
+	CHECK(Knodax::isRawReadbackOptionalAttachment("training_prev_out_dgrad"));
+	CHECK(Knodax::kRawReadbackOptionalAttachments[28] == Knodax::kTrainingPrevOutDgradName);
 	CHECK(Knodax::kUpscaleFormat == "rgba16_sfloat");
 	CHECK(Knodax::rawImageFormatBytes(Knodax::kUpscaleFormat) == 8u);
 	CHECK(Knodax::kTrainingGtFormat == "rgba32_sfloat");
@@ -394,7 +398,8 @@ TEST_CASE("raw_image: debug 附件的 PNG 映射档逐枚点名（含白名单�
 		 "gbuffer_emissive", "scene_hdr", "depth", "ao_applied",
 		 "upscale_out", "training_gt", "training_dloss", "training_loss_readout",
 		 "training_dparams_readout", "training_instability_dmask",
-		 "training_prev_out", "training_prev_gt", "training_velocity"})
+		 "training_prev_out", "training_prev_gt", "training_velocity",
+		 "training_prev_out_dgrad"})
 		CHECK_MESSAGE(Knodax::rawReadbackPngMapping(name) == RawPngMapping::kFloatRadianceLog,
 			"这枚是浮点面，不该走字节直存档：" << name);
 	// 🔴 白名单**外**也是答案的一种：固定三项必须走那条从没变过的交付外观档。
@@ -415,7 +420,7 @@ TEST_CASE("raw_image: debug 附件的 PNG 映射档逐枚点名（含白名单�
 			|| name == "training_dparams_readout"
 			|| name == "training_instability_dmask"
 			|| name == "training_prev_out" || name == "training_prev_gt"
-			|| name == "training_velocity"
+			|| name == "training_velocity" || name == "training_prev_out_dgrad"
 			|| name == "velocity" || std::string_view{name}.starts_with("rtgi_")) ? 1u : 0u;
 	CHECK_MESSAGE(accounted == Knodax::kRawReadbackOptionalAttachments.size(),
 		"白名单里有附件没被显式归过 PNG 档（accounted " << accounted << " / 名单 "

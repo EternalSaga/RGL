@@ -139,6 +139,18 @@ std::optional<VkBuffer> bufferHandle(std::string_view name) {
 }
 
 /**
+ * 图计划同步的 buffer 白名单（阶段 4 切片 3a；契约见 `render_graph.cppm` 的接口注释）。
+ * 表体 = 纯名字数据；唯一成员 = 训练时间维 warp 转置的定点累加缓冲（P3b-BUF 图产 buffer
+ * 屏障覆盖其图内 write×read 共享，不另开 OffGraphSync 边）。
+ */
+bool isGraphPlanSyncedBuffer(std::string_view name) {
+	constexpr std::array<std::string_view, 1> kNames{kTrainingPrevOutDgradAccumName};
+	return std::ranges::any_of(kNames, [&](std::string_view candidate) {
+		return candidate == name;
+	});
+}
+
+/**
  * 登记一枚 AS 资源名（长程计划 §P3a1；契约见 `render_graph.cppm` 的接口注释）。
  * @param name 附件名（图侧 `kind=accelerationStructure` 的附件按它匹配）
  */

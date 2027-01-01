@@ -155,7 +155,7 @@ export inline constexpr std::array<std::string_view, 3> kRawReadbackCandidates{
 //     材质掩膜 A/B 配对差用它，而不是交付 PNG 的 8-bit 量化值）。
 // 两枚都按 `kFloatRadianceLog` 档落盘 PNG（数值判据吃 `.bin`）。存在性仍由运行期图决定
 // （`scene_hdr` 在自定义图可能没有；点名而图里没有 = 404）。
-export inline constexpr std::array<std::string_view, 28> kRawReadbackOptionalAttachments{
+export inline constexpr std::array<std::string_view, 29> kRawReadbackOptionalAttachments{
 	"rtgi_fixed", "rtgi_fixed2", "rtgi_denoise_radiance", "rtgi_denoise_accum",
 	"rtgi_diffuse", "rtgi_diffuse_full", "rtgi_hitdist",
 	"gbuffer_metalrough", "gbuffer_albedo", "rtgi_denoise_guides0",
@@ -186,7 +186,11 @@ export inline constexpr std::array<std::string_view, 28> kRawReadbackOptionalAtt
 	// `training_velocity`（当前帧 velocity 镜像，rgba32_sfloat 16 B/px、render 网格）。
 	// 三枚都按 `kFloatRadianceLog` 落盘 PNG（数值判据只吃 `.bin`）；存在性由运行期图决定
 	// （l2 形态 = 图里没有这三枚 ⟹ 点名 404）。
-	"training_prev_out", "training_prev_gt", "training_velocity"};
+	"training_prev_out", "training_prev_gt", "training_velocity",
+	// 第二十九枚（阶段 4 切片 3a，仅 `loss="l2_temporal"` 图形态）：`training_prev_out_dgrad`
+	// （时间维 warp 转置 adjoint 的 dL_temporal/d prev_out，输出分辨率 rgba32_sfloat 16 B/px，
+	// K>1 TBPTT 历史 seed）。按 `kFloatRadianceLog` 落盘 PNG；存在性由运行期图决定。
+	"training_prev_out_dgrad"};
 
 /** 名字在 debug 白名单里吗（顺序契约与 PNG 映射档都由它决定，见上一条）。 */
 export constexpr bool isRawReadbackOptionalAttachment(std::string_view name) {

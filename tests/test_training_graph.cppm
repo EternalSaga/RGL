@@ -3,6 +3,7 @@ module;
 #include <array>
 #include <cstddef>
 #include <filesystem>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -14,16 +15,20 @@ module;
  *
  * ## 被测
  *  · catalog 双闸：`upscale.train` requiresFeatures={aa.fsr}、
- *    requiresCapabilities={fsrUpscaler, upscaleTraining}、after={aa.fsr}、provides 13 pass/23 附件
- *    （l2 = 9/17，l2_temporal = 13/23 的并集超集）；
+ *    requiresCapabilities={fsrUpscaler, upscaleTraining}、after={aa.fsr}、provides 16 pass/25 附件
+ *    （l2 = 9/17，l2_temporal = 16/25 的并集超集）；
  *  · 生产 Lua plan（`upscale_train_plan.lua`）双形态（`loss` 参数缺省 l2）：
  *    - l2 = 既有 9 pass/17 附件顺序（upscale_rcas → training_gt_upload → training_loss →
  *      training_loss_reduce → rcas/accum/accumLr/instability/reactivity adjoint →
  *      dparams_reduce → tonemap）；时域附件/pass 一律不在图里（零挂载）；
  *    - l2_temporal = 追加训练段末尾：training_prev_gt_upload / training_velocity_upload
  *      （插在 gt_upload 后）→ loss 读 prev-out/prev-gt/velocity 写 partial + temporal_diff →
- *      reduce → training_temporal_dloss 写 dloss → 反向段 → dparams_reduce →
- *      tonemap → 帧末 training_prev_out_commit blit（history 写）；
+ *      reduce → training_temporal_dloss 写 dloss → 切片 3a 转置三 pass
+ *      （training_temporal_prev_out_clear → training_temporal_prev_out_adjoint →
+ *      training_temporal_prev_out_finalize，产 training_prev_out_dgrad）→ 反向段 →
+ *      dparams_reduce → tonemap → 帧末 training_prev_out_commit blit（history 写）；
+ *  · 切片 3a 反锚：dgrad 只被 finalize 写、**无任何 K=1 消费者**（接进 rcas/adjoint/dparams
+ *    必红）；l2 形态出现新 pass/附件必红；clear→adjoint→finalize 的 buffer 屏障缺失必红；
  *  · pass7 adjoint 的链头色输入从图事实（forward edge）解析（不硬编码 ao_applied）；
  *  · 图发 GT / prev GT / velocity 宿主上传 buffer 的 hostWrite→computeRead 屏障；
  *  · prev-out history：desc.history=true、只被 training_loss 读 / 只被帧末 commit 写、
@@ -49,9 +54,10 @@ module;
  *  M6 前 4 pass 加参数缓冲边 / 训练 pass 写 history / 删 adjoint pass / 漏 dmask 边 →
  *     完备性判据（`trainingCompletenessMismatch`）必红（反锚 11–15 实测）；
  *  M7 注册表 forwardPasses/adjointPasses 并集与图事实不符 → 对账判据红；
- *  M8（阶段 4 切片 2）plan 忽略 loss 参数恒落 l2 形态 → temporal 形态用例红；l2 形态含
+ *  M8（阶段 4 切片 2/3a）plan 忽略 loss 参数恒落 l2 形态 → temporal 形态用例红；l2 形态含
  *     时域附件/读边 → `trainingTemporalAbsentMismatch` 红；给 prev-out 建 adjoint 消费/写边
- *     或给 prev GT/velocity 加非 loss 读者 → temporal 完备性判据红。
+ *     或给 prev GT/velocity 加非 loss 读者 → temporal 完备性判据红；给 dgrad 接 K=1 消费者
+ *     （rcas adjoint / dparams reduce）或给它加非 finalize 写者 → 切片 3a 完备性判据红。
  */
 export module test_training_graph;
 
@@ -183,15 +189,18 @@ const std::array<std::string_view, 9> kTrainingPassNames{kTrainingGtUploadPassNa
 	kTrainingInstabilityAdjointPassName, kTrainingReactivityAdjointPassName,
 	kTrainingDparamsReducePassName};
 
-/** 阶段 4 切片 2：l2_temporal 形态追加的 4 条 pass（3 compute + 帧末 blit commit）。 */
-const std::array<std::string_view, 4> kTemporalTrainingPassNames{
+/** 阶段 4 切片 2/3a：l2_temporal 形态追加的 7 条 pass（6 compute + 帧末 blit commit）。 */
+const std::array<std::string_view, 7> kTemporalTrainingPassNames{
 	kTrainingPrevGtUploadPassName, kTrainingVelocityUploadPassName,
-	kTrainingTemporalDlossPassName, kTrainingPrevOutCommitPassName};
+	kTrainingTemporalDlossPassName, kTrainingTemporalPrevOutClearPassName,
+	kTrainingTemporalPrevOutAdjointPassName, kTrainingTemporalPrevOutFinalizePassName,
+	kTrainingPrevOutCommitPassName};
 
-/** 阶段 4 切片 2：l2_temporal 形态追加的 6 枚附件（4 image + 2 buffer）。 */
-const std::array<std::string_view, 6> kTemporalTrainingAttachmentNames{kTrainingPrevOutName,
+/** 阶段 4 切片 2/3a：l2_temporal 形态追加的 8 枚附件（5 image + 3 buffer）。 */
+const std::array<std::string_view, 8> kTemporalTrainingAttachmentNames{kTrainingPrevOutName,
 	kTrainingPrevGtName, kTrainingVelocityName, kTrainingTemporalDiffName,
-	kTrainingPrevGtBufferName, kTrainingVelocityBufferName};
+	kTrainingPrevOutDgradName, kTrainingPrevGtBufferName, kTrainingVelocityBufferName,
+	kTrainingPrevOutDgradAccumName};
 
 /** K=1 history detach 的 7 枚状态/history 资源（训练反向 pass 只能 sampleRead、不得写）。 */
 const std::array<std::string_view, 7> kDetachedHistoryNames{kUpscaleInternalUpscaled1Name,
@@ -216,10 +225,14 @@ std::string trainingTemporalAbsentMismatch(const RgGraphDesc& desc) {
 	if (loss == nullptr)
 		return "缺 training_loss pass";
 	for (std::string_view name : {kTrainingPrevOutName, kTrainingPrevGtName,
-		     kTrainingVelocityName, kTrainingTemporalDiffName})
+		     kTrainingVelocityName, kTrainingTemporalDiffName, kTrainingPrevOutDgradName})
 		if (hasInput(*loss, name, RgUsage::sampleRead)
 			|| hasInput(*loss, name, RgUsage::storageRead))
 			return "l2 形态 training_loss 不该读时域槽: " + std::string{name};
+	for (std::string_view name : {kTrainingTemporalPrevOutClearPassName,
+		     kTrainingTemporalPrevOutAdjointPassName, kTrainingTemporalPrevOutFinalizePassName})
+		if (findPass(desc, name) != nullptr)
+			return "l2 形态不该出现切片 3a 转置 pass: " + std::string{name};
 	return {};
 }
 
@@ -260,6 +273,9 @@ std::string trainingShapeMismatch(const RgGraphDesc& desc, bool temporal = false
 	const size_t loss = passIndex(desc, kTrainingLossPassName);
 	const size_t reduce = passIndex(desc, kTrainingLossReducePassName);
 	const size_t temporalDloss = passIndex(desc, kTrainingTemporalDlossPassName);
+	const size_t prevClear = passIndex(desc, kTrainingTemporalPrevOutClearPassName);
+	const size_t prevAdjoint = passIndex(desc, kTrainingTemporalPrevOutAdjointPassName);
+	const size_t prevFinalize = passIndex(desc, kTrainingTemporalPrevOutFinalizePassName);
 	const size_t adjoint = passIndex(desc, kTrainingRcasAdjointPassName);
 	const size_t accumAdjoint = passIndex(desc, kTrainingAccumAdjointPassName);
 	const size_t accumLr = passIndex(desc, kTrainingAccumLrAdjointPassName);
@@ -273,7 +289,8 @@ std::string trainingShapeMismatch(const RgGraphDesc& desc, bool temporal = false
 		&& instability < reactivity && reactivity < dparamsReduce && dparamsReduce < tonemap;
 	const bool temporalOrder = temporal
 		? (upload < prevGtUpload && prevGtUpload < velocityUpload && velocityUpload < loss
-			  && reduce < temporalDloss && temporalDloss < adjoint && tonemap < commit)
+			  && reduce < temporalDloss && temporalDloss < prevClear && prevClear < prevAdjoint
+			  && prevAdjoint < prevFinalize && prevFinalize < adjoint && tonemap < commit)
 		: true;
 	if (!baseOrder || !temporalOrder)
 		return "训练 pass 顺序不符（9 pass 顺序 + l2_temporal 追加顺序/帧末 commit 契约）";
@@ -338,6 +355,24 @@ std::string trainingShapeMismatch(const RgGraphDesc& desc, bool temporal = false
 			|| td.compute.dispatch != RgComputeDispatch::imageExtent
 			|| td.compute.sizeFrom != std::string{kTrainingDlossName})
 			return "training_temporal_dloss 读写边与契约不符";
+		const RgPassDesc& pc = *findPass(desc, kTrainingTemporalPrevOutClearPassName);
+		if (!hasOutput(pc, kTrainingPrevOutDgradAccumName, RgUsage::storageWrite)
+			|| pc.compute.dispatch != RgComputeDispatch::bodyOwned)
+			return "training_temporal_prev_out_clear 读写边/档位与契约不符";
+		const RgPassDesc& pa = *findPass(desc, kTrainingTemporalPrevOutAdjointPassName);
+		if (!hasInput(pa, kTrainingTemporalDiffName, RgUsage::sampleRead)
+			|| !hasInput(pa, kTrainingVelocityName, RgUsage::sampleRead)
+			|| !hasInput(pa, kTrainingLossReadoutName, RgUsage::sampleRead)
+			|| !hasOutput(pa, kTrainingPrevOutDgradAccumName, RgUsage::storageWrite)
+			|| pa.compute.dispatch != RgComputeDispatch::bodyOwned)
+			return "training_temporal_prev_out_adjoint 读写边/档位与契约不符";
+		const RgPassDesc& pf = *findPass(desc, kTrainingTemporalPrevOutFinalizePassName);
+		if (!hasInput(pf, kTrainingPrevOutDgradAccumName, RgUsage::storageRead)
+			|| !hasInput(pf, kTrainingLossReadoutName, RgUsage::sampleRead)
+			|| !hasOutput(pf, kTrainingPrevOutDgradName, RgUsage::storageImageWrite)
+			|| pf.compute.dispatch != RgComputeDispatch::imageExtent
+			|| pf.compute.sizeFrom != std::string{kTrainingPrevOutDgradName})
+			return "training_temporal_prev_out_finalize 读写边/档位与契约不符";
 	} else if (!hasInput(l, kUpscaleOutName, RgUsage::sampleRead)
 		|| !hasInput(l, kTrainingGtName, RgUsage::sampleRead)
 		|| !hasOutput(l, kTrainingDlossName, RgUsage::storageImageWrite)
@@ -562,9 +597,12 @@ std::string trainingCompletenessMismatch(const RgGraphDesc& desc, bool temporal 
 					return "时域训练 pass 不该读参数缓冲: " + std::string{name};
 		}
 	}
-	// 4b) 可微输出全有消费路径：非终端训练输出（终端 = 4 枚 host 读回）必须有读者。
-	const std::array<std::string_view, 4> kTerminalTraining{kTrainingDparamsBufferName,
-		kTrainingDparamsReadoutName, kTrainingLossScalarBufferName, kTrainingLossReadoutName};
+	// 4b) 可微输出全有消费路径：非终端训练输出（终端 = 5 枚 host 读回 / K>1 历史 seed）
+	// 必须有读者。切片 3a 的 `training_prev_out_dgrad` 是**K=1 终端**（无图内消费者、
+	// 不进 dParams；K=2 replay 才接它）⟹ 在终端名单里，不是漏接 adjoint。
+	const std::array<std::string_view, 5> kTerminalTraining{kTrainingDparamsBufferName,
+		kTrainingDparamsReadoutName, kTrainingLossScalarBufferName, kTrainingLossReadoutName,
+		kTrainingPrevOutDgradName};
 	for (const auto& pass : desc.passes) {
 		if (!isTrainingPassName(pass.name)) continue;
 		for (const auto& out : pass.outputs) {
@@ -651,34 +689,45 @@ std::string trainingCompletenessMismatch(const RgGraphDesc& desc, bool temporal 
 	const RgAttachmentDesc* prevOutDesc = findAttachment(desc, kTrainingPrevOutName);
 	if (prevOutDesc == nullptr || !prevOutDesc->history)
 		return "training_prev_out 必须是 history=true 的跨帧附件";
-	const auto assertOnlyRefs = [&](std::string_view attachment, std::string_view writer,
-		std::string_view reader) -> std::string {
+	const auto assertRefs = [&](std::string_view attachment,
+		std::initializer_list<std::string_view> writers,
+		std::initializer_list<std::string_view> readers) -> std::string {
+		const auto contains = [](std::initializer_list<std::string_view> list,
+								  std::string_view value) {
+			return std::ranges::find(list, value) != list.end();
+		};
 		for (const auto& pass : desc.passes) {
 			for (const auto& out : pass.outputs)
-				if (out.attachment == attachment && pass.name != writer)
+				if (out.attachment == attachment && !contains(writers, pass.name))
 					return "时域槽 '" + std::string{attachment} + "' 出现非预期写者: "
 						+ pass.name;
 			for (const auto& in : pass.inputs)
-				if (in.attachment == attachment && pass.name != reader)
-					return "时域槽 '" + std::string{attachment} + "' 出现非预期读者"
-						"（prev-out 无 adjoint 边 / prev GT·velocity 仅 loss 读）: "
+				if (in.attachment == attachment && !contains(readers, pass.name))
+					return "时域槽 '" + std::string{attachment} + "' 出现非预期读者: "
 						+ pass.name;
 		}
 		return {};
 	};
-	for (const auto& [name, writer, reader, what] : std::array{
-		     std::tuple{kTrainingPrevOutName, kTrainingPrevOutCommitPassName,
-			     kTrainingLossPassName, "prev-out detach"},
-		     std::tuple{kTrainingPrevGtName, kTrainingPrevGtUploadPassName,
-			     kTrainingLossPassName, "prev GT 仅 loss 读"},
-		     std::tuple{kTrainingVelocityName, kTrainingVelocityUploadPassName,
-			     kTrainingLossPassName, "velocity 仅 loss 读"},
-		     std::tuple{kTrainingTemporalDiffName, kTrainingLossPassName,
-			     kTrainingTemporalDlossPassName, "temporal_diff 仅 dloss 读"}}) {
-		(void)what;
-		if (const std::string m = assertOnlyRefs(name, writer, reader); !m.empty())
-			return m;
-	}
+	// 切片 3a：`training_temporal_diff` 与 `training_velocity` 多一个转置 adjoint 读者
+	// （读 diff 取 sign、读 velocity 复算 tap）；prev-out/prev GT 仍只 loss 读、唯一写者。
+	if (const std::string m = assertRefs(kTrainingPrevOutName,
+			{kTrainingPrevOutCommitPassName}, {kTrainingLossPassName});
+		!m.empty())
+		return m;
+	if (const std::string m = assertRefs(kTrainingPrevGtName,
+			{kTrainingPrevGtUploadPassName}, {kTrainingLossPassName});
+		!m.empty())
+		return m;
+	if (const std::string m = assertRefs(kTrainingVelocityName,
+			{kTrainingVelocityUploadPassName},
+			{kTrainingLossPassName, kTrainingTemporalPrevOutAdjointPassName});
+		!m.empty())
+		return m;
+	if (const std::string m = assertRefs(kTrainingTemporalDiffName,
+			{kTrainingLossPassName},
+			{kTrainingTemporalDlossPassName, kTrainingTemporalPrevOutAdjointPassName});
+		!m.empty())
+		return m;
 	const RgPassDesc* tdloss = findPass(desc, kTrainingTemporalDlossPassName);
 	if (tdloss == nullptr || !hasOutput(*tdloss, kTrainingDlossName, RgUsage::storageImageWrite))
 		return "training_temporal_dloss 缺 dloss 写边（l2_temporal 的 dloss 唯一生产者）";
@@ -690,6 +739,41 @@ std::string trainingCompletenessMismatch(const RgGraphDesc& desc, bool temporal 
 		|| !hasInput(*tdloss, kTrainingLossReadoutName, RgUsage::sampleRead)
 		|| !hasInput(*tdloss, kTrainingTemporalDiffName, RgUsage::sampleRead))
 		return "training_temporal_dloss 缺 N_valid/diff 输入边";
+	// 切片 3a：dgrad 只能由 finalize 写、**K=1 下不得有任何读者**（接进 rcas/adjoint/
+	// dparams 等 K=1 反向链 = 破坏「仅产 K>1 历史 seed」契约 → 红）；accum 写者只能是
+	// clear + adjoint、读者只能是 finalize（多写/多读 = 旁路漏进 K=1 链或屏障无锚点）。
+	for (const auto& pass : desc.passes) {
+		for (const auto& out : pass.outputs)
+			if (out.attachment == kTrainingPrevOutDgradName
+				&& pass.name != kTrainingTemporalPrevOutFinalizePassName)
+				return "training_prev_out_dgrad 出现非预期写者: " + pass.name;
+		for (const auto& in : pass.inputs)
+			if (in.attachment == kTrainingPrevOutDgradName)
+				return "training_prev_out_dgrad 在 K=1 下不该有消费者（仅 K>1 历史 seed）: "
+					+ pass.name;
+		for (const auto& out : pass.outputs)
+			if (out.attachment == kTrainingPrevOutDgradAccumName
+				&& pass.name != kTrainingTemporalPrevOutClearPassName
+				&& pass.name != kTrainingTemporalPrevOutAdjointPassName)
+				return "training_prev_out_dgrad_accum 非预期写者: " + pass.name;
+		for (const auto& in : pass.inputs)
+			if (in.attachment == kTrainingPrevOutDgradAccumName
+				&& pass.name != kTrainingTemporalPrevOutFinalizePassName)
+				return "training_prev_out_dgrad_accum 非预期读者: " + pass.name;
+	}
+	const RgPassDesc* pClear = findPass(desc, kTrainingTemporalPrevOutClearPassName);
+	const RgPassDesc* pAdjoint = findPass(desc, kTrainingTemporalPrevOutAdjointPassName);
+	const RgPassDesc* pFinalize = findPass(desc, kTrainingTemporalPrevOutFinalizePassName);
+	if (pClear == nullptr || !hasOutput(*pClear, kTrainingPrevOutDgradAccumName,
+							 RgUsage::storageWrite))
+		return "training_temporal_prev_out_clear 缺 accum storageWrite 边";
+	if (pAdjoint == nullptr || !hasOutput(*pAdjoint, kTrainingPrevOutDgradAccumName,
+								 RgUsage::storageWrite))
+		return "training_temporal_prev_out_adjoint 缺 accum storageWrite 边";
+	if (pFinalize == nullptr
+		|| !hasInput(*pFinalize, kTrainingPrevOutDgradAccumName, RgUsage::storageRead)
+		|| !hasOutput(*pFinalize, kTrainingPrevOutDgradName, RgUsage::storageImageWrite))
+		return "training_temporal_prev_out_finalize 缺 accum 读 / dgrad 写边";
 	return {};
 }
 
@@ -720,8 +804,8 @@ TEST_CASE("阶段 3B-2a：catalog 双闸 + provides + 静态回退不静默跳�
 	CHECK(std::ranges::find(impl->requiresCapabilities, RgCapabilityKey::upscaleTraining)
 		!= impl->requiresCapabilities.end());
 	CHECK(std::ranges::find(impl->after, std::string{"aa.fsr"}) != impl->after.end());
-	CHECK(impl->providesPasses.size() == 13u);
-	CHECK(impl->providesAttachments.size() == 23u);
+	CHECK(impl->providesPasses.size() == 16u);
+	CHECK(impl->providesAttachments.size() == 25u);
 	for (std::string_view pass : {kTrainingGtUploadPassName, kTrainingLossPassName,
 		     kTrainingLossReducePassName, kTrainingRcasAdjointPassName,
 		     kTrainingAccumAdjointPassName, kTrainingAccumLrAdjointPassName,
@@ -833,7 +917,7 @@ TEST_CASE("阶段 3B-2a：生产 Lua plan 落图形状（只追加 loss 段、�
 	CHECK(a.graph.warnings.empty());
 }
 
-TEST_CASE("阶段 4 切片 2：l2_temporal 落图形状（13 pass/23 附件、时域边、history prev-out、三枚上传屏障）") {
+TEST_CASE("阶段 4 切片 2/3a：l2_temporal 落图形状（16 pass/25 附件、时域+转置边、history prev-out、屏障）") {
 	registerTrainingGraphAttachments(vk::Extent2D{320u, 180u}, vk::Extent2D{240u, 135u});
 	auto provider = loadTrainingProvider();
 	RuntimeConfig runtime = legalBaseRuntime();
@@ -851,18 +935,33 @@ TEST_CASE("阶段 4 切片 2：l2_temporal 落图形状（13 pass/23 附件、�
 	CHECK(a.trainingDecorated);
 	CHECK(trainingShapeMismatch(a.desc, true).empty());
 	CHECK(trainingCompletenessMismatch(a.desc, true).empty());
-	// 计数：13 pass / 23 附件（14 基础图 + 4 时域图 + 3 基础 buffer + 2 时域 buffer）。
+	// 计数：16 pass / 25 附件（14 基础图 + 5 时域图 + 3 基础 buffer + 3 时域 buffer）。
 	size_t trainingPassCount = 0;
 	for (const auto& p : a.desc.passes)
 		trainingPassCount += isTrainingPassName(p.name) ? 1u : 0u;
-	CHECK(trainingPassCount == 13u);
+	CHECK(trainingPassCount == 16u);
+	// 末尾追加不动既有槽号：dgrad/accum 紧跟在既有训练附件之后（全局槽号由其它特性占位
+	// 决定，不写死绝对下标；判据 = 严格大于所有既有训练附件）。
+	const auto indexOfAttachment = [&](std::string_view name) -> size_t {
+		for (size_t i = 0; i < a.desc.attachments.size(); ++i)
+			if (a.desc.attachments[i].name == name)
+				return i;
+		return a.desc.attachments.size();
+	};
+	const size_t dgradIndex = indexOfAttachment(kTrainingPrevOutDgradName);
+	const size_t accumIndex = indexOfAttachment(kTrainingPrevOutDgradAccumName);
+	CHECK(accumIndex == dgradIndex + 1);
+	for (std::string_view name : {kTrainingPrevOutName, kTrainingPrevGtName,
+		     kTrainingVelocityName, kTrainingTemporalDiffName, kTrainingPrevGtBufferName,
+		     kTrainingVelocityBufferName})
+		CHECK(indexOfAttachment(name) < dgradIndex);
 	for (std::string_view name : kTemporalTrainingPassNames)
 		REQUIRE_MESSAGE(findPass(a.desc, name) != nullptr, "缺时域 pass " << name);
 	for (std::string_view name : kTemporalTrainingAttachmentNames)
 		REQUIRE_MESSAGE(findAttachment(a.desc, name) != nullptr, "缺时域附件 " << name);
 	// 图属图像附件规格与共享工厂（temporal=true）逐字段一致。
 	const auto wantImages = trainingImageAttachmentDescs(true);
-	REQUIRE(wantImages.size() == 18u);
+	REQUIRE(wantImages.size() == 19u);
 	for (const RgAttachmentDesc& want : wantImages) {
 		const RgAttachmentDesc* got = findAttachment(a.desc, want.name);
 		REQUIRE_MESSAGE(got != nullptr, "缺训练图像附件 " << want.name);
@@ -896,13 +995,36 @@ TEST_CASE("阶段 4 切片 2：l2_temporal 落图形状（13 pass/23 附件、�
 	}
 	// 时域上传附件规格：prev_gt / velocity 为 storage image；temporal_diff 为图属中间。
 	for (std::string_view name : {kTrainingPrevGtName, kTrainingVelocityName,
-		     kTrainingTemporalDiffName}) {
+		     kTrainingTemporalDiffName, kTrainingPrevOutDgradName}) {
 		const RgAttachmentDesc* att = findAttachment(a.desc, name);
 		REQUIRE(att != nullptr);
 		CHECK(att->storageImage);
 	}
 	CHECK(findAttachment(a.desc, kTrainingVelocityName)->extentBase
 		== RgAttachmentExtentBase::render);
+	CHECK(findAttachment(a.desc, kTrainingPrevOutDgradName)->format == "rgba32_sfloat");
+	CHECK(findAttachment(a.desc, kTrainingPrevOutDgradName)->extentBase
+		== RgAttachmentExtentBase::swapchain);
+	CHECK(findAttachment(a.desc, kTrainingPrevOutDgradAccumName)->kind
+		== RgAttachmentKind::buffer);
+	CHECK_FALSE(findAttachment(a.desc, kTrainingPrevOutDgradAccumName)->resident);
+	// P3b-BUF 图计划同步白名单与契约常量同源（名字漂 = 对账豁免错配）。
+	CHECK(isGraphPlanSyncedBuffer(std::string{kTrainingPrevOutDgradAccumName}));
+	CHECK_FALSE(isGraphPlanSyncedBuffer(std::string{kTrainingGtBufferName}));
+	// 切片 3a 的 accum 三段外部 buffer 屏障（clear 前跨帧 WAR → adjoint 前 WAW → finalize 前 RAW）。
+	const std::array<std::pair<std::string_view, std::string_view>, 3> accumPasses{{
+		{kTrainingTemporalPrevOutClearPassName, kTrainingPrevOutDgradAccumName},
+		{kTrainingTemporalPrevOutAdjointPassName, kTrainingPrevOutDgradAccumName},
+		{kTrainingTemporalPrevOutFinalizePassName, kTrainingPrevOutDgradAccumName},
+	}};
+	for (const auto& [passName, bufferName] : accumPasses) {
+		const RgPassPlan* plan = nullptr;
+		for (const auto& p : a.graph.passes)
+			if (p.name == std::string{passName}) plan = &p;
+		REQUIRE_MESSAGE(plan != nullptr, "缺 pass 计划 " << passName);
+		REQUIRE(plan->bufferBarriers.size() == 1u);
+		CHECK(plan->bufferBarriers[0].buffer == std::string{bufferName});
+	}
 	CHECK(a.graph.warnings.empty());
 }
 
@@ -1433,6 +1555,72 @@ TEST_CASE("阶段 3B-2a 反锚：训练 plan 删掉 loss pass 插入后图不再
 		const std::string m = trainingCompletenessMismatch(mutated, true);
 		CHECK_FALSE(m.empty());
 		CHECK(m.find(kTrainingDlossName) != std::string::npos);
+	}
+
+	// ── 阶段 4 切片 3a 反锚 24–28（dgrad 仅 K>1 历史 seed：K=1 无消费者 / 不写 dParams）────
+	// 反锚 24（纯值）：给 dgrad 接 K=1 反向链消费者（rcas adjoint 读）→ 完备性判据红。
+	{
+		RgGraphDesc mutated = temporalBase;
+		findPassMut(mutated, kTrainingRcasAdjointState)
+			->inputs.push_back(
+				RgPassAttachment{std::string{kTrainingPrevOutDgradName}, RgUsage::sampleRead});
+		const std::string m = trainingCompletenessMismatch(mutated, true);
+		CHECK_FALSE(m.empty());
+		CHECK(m.find(kTrainingPrevOutDgradName) != std::string::npos);
+	}
+	// 反锚 25（纯值）：把 dgrad 接进 dParams 归约链（dparams_reduce 读）→ 判据红。
+	{
+		RgGraphDesc mutated = temporalBase;
+		findPassMut(mutated, kTrainingDparamsReducePassName)
+			->inputs.push_back(
+				RgPassAttachment{std::string{kTrainingPrevOutDgradName}, RgUsage::sampleRead});
+		const std::string m = trainingCompletenessMismatch(mutated, true);
+		CHECK_FALSE(m.empty());
+		CHECK(m.find(kTrainingPrevOutDgradName) != std::string::npos);
+	}
+	// 反锚 26（纯值）：给 dgrad 加非 finalize 写者 → 判据红（唯一写者破坏）。
+	{
+		RgGraphDesc mutated = temporalBase;
+		findPassMut(mutated, kTrainingTemporalPrevOutClearPassName)
+			->outputs.push_back(RgPassAttachment{
+				std::string{kTrainingPrevOutDgradName}, RgUsage::storageImageWrite});
+		const std::string m = trainingCompletenessMismatch(mutated, true);
+		CHECK_FALSE(m.empty());
+		CHECK(m.find(kTrainingPrevOutDgradName) != std::string::npos);
+	}
+	// 反锚 27（纯值）：l2 形态出现切片 3a 新 pass / 新附件 → 零挂载判据红。
+	{
+		RgGraphDesc mutated = baseDesc;
+		mutated.passes.push_back(RgPassDesc{.name = std::string{kTrainingTemporalPrevOutAdjointPassName}});
+		CHECK_FALSE(trainingTemporalAbsentMismatch(mutated).empty());
+		CHECK_FALSE(trainingShapeMismatch(mutated, false).empty());
+		CHECK_FALSE(trainingCompletenessMismatch(mutated, false).empty());
+		RgGraphDesc mutatedAtt = baseDesc;
+		mutatedAtt.attachments.push_back(
+			RgAttachmentDesc{.name = std::string{kTrainingPrevOutDgradName}});
+		CHECK_FALSE(trainingTemporalAbsentMismatch(mutatedAtt).empty());
+	}
+	// 反锚 28（纯值）：删掉 finalize 的 accum 读边 / 改 clear 档位 → 形状判据红。
+	{
+		RgGraphDesc mutated = temporalBase;
+		RgPassDesc* pf = findPassMut(mutated, kTrainingTemporalPrevOutFinalizePassName);
+		REQUIRE(pf != nullptr);
+		std::erase_if(pf->inputs, [](const RgPassAttachment& in) {
+			return in.attachment == kTrainingPrevOutDgradAccumName;
+		});
+		CHECK_FALSE(trainingShapeMismatch(mutated, true).empty());
+		CHECK_FALSE(trainingCompletenessMismatch(mutated, true).empty());
+	}
+	// 反锚 29（纯值）：跳过图外 buffer 屏障注入直接编译 → 装配账本必须拒（图计划同步白名单
+	// 的牙：声明有同步而无 RgBufferBarrierPlan = 拒，不是静默放过）。
+	{
+		auto compiledNoBarriers = compileRenderGraph(temporalBase);
+		REQUIRE_MESSAGE(compiledNoBarriers.has_value(),
+			(compiledNoBarriers ? "" : compiledNoBarriers.error().message).c_str());
+		const auto ledger = buildBarrierLedger(*compiledNoBarriers, temporalBase, {});
+		REQUIRE_FALSE(ledger.has_value());
+		CHECK(ledger.error().message.find(kTrainingPrevOutDgradAccumName)
+			!= std::string::npos);
 	}
 }
 

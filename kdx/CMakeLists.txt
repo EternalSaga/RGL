@@ -248,6 +248,12 @@ kdx_shader(training_loss.comp TRAINING_LOSS_SPV)
 # 阶段 4 切片 2（loss="l2_temporal"）：空间 L2 + 时域 L1 warp 块和 + 时域 dloss。
 kdx_shader(training_loss_temporal.comp TRAINING_LOSS_TEMPORAL_SPV training_math_temporal)
 kdx_shader(training_temporal_dloss.comp TRAINING_TEMPORAL_DLOSS_SPV)
+# 阶段 4 切片 3a（loss="l2_temporal"）：时间维 warp 转置 adjoint（K>1 TBPTT prev-out 历史
+# seed；确定性整数定点原子 three-pass：clear → scatter adjoint → finalize）。前向/权重口径
+# 复用 `training_math_temporal`（tap/velocity/定点拆分单源）。
+kdx_shader(training_temporal_prev_out_clear.comp TRAINING_TEMPORAL_PREV_OUT_CLEAR_SPV training_contract)
+kdx_shader(training_temporal_prev_out_adjoint.comp TRAINING_TEMPORAL_PREV_OUT_ADJOINT_SPV training_contract training_math_temporal)
+kdx_shader(training_temporal_prev_out_finalize.comp TRAINING_TEMPORAL_PREV_OUT_FINALIZE_SPV training_contract training_math_temporal)
 kdx_shader(training_loss_reduce.comp TRAINING_LOSS_REDUCE_SPV training_contract)
 # 阶段 3B-2b-1/3B-2b-2b：rcas adjoint（读前向 rcas 数学 + 参数缓冲契约）+ pass7 adjoint
 # （读前向 accumulate 纯数学叶子，前向 shell 手写复用）+ dParams 固定顺序归约。
@@ -804,6 +810,7 @@ set(KDX_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/shader.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/shader_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/shader_compute.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/shader_state.cppm"  # 同上（实现分区 :state）：applyDynamicState 定义（vkcmd.count 计数点要 profiler）；拆的判据 = import 闭包，移出后 import shader 的单元不再被拖进 profiler/timing_util（training_pass 闭包 62→60），函数体逐字搬移
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/state_kit.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/gpu_profiler.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/gpu_profiler_impl.cppm"
@@ -1074,8 +1081,10 @@ set(KDX_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale_own_shaders.cppm"  # 同上（实现分区 :shaders）：16 个 ping-pong shader object 烘焙（makeMappedCompute；:bindings 列表 → HeapSlot）；:shaders 不再拉生成物/资源表闭包，降到预算内
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale_own_record.cppm"  # 同上（实现分区 :record）：逐帧状态机推进（与 vendor 同源标量/reset/相位）+ 清命令（kdxbase upscale_actions 决策、GENERAL 布局 + General→General 自屏障）+ 8 pass push/dispatch 与节点体登记
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale_own_optimizer.cppm"  # 同上（实现分区 :optimizer）：阶段 3B-2b-4 dev-only host 优化器帧边界编排（waitIdle → invalidate training_dparams 映射 → 读 36B 梯度 + 当前参数缓冲 → 语义梯度 → upscale_optimizer 步进 → 原子写候选参数文件）；拆的判据 = 职责边界（host 读回/落盘链路 vs :record 的逐帧常量/清值/dispatch），纯数学步进住 kdxbase upscale_optimizer，缓冲写入复用 syncTrainableParams 单源
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/training_pass.cppm"  # 阶段 3B-2a/3B-2b-1/3B-2b-2b dev-only 训练 loss+反向段节点体接口（只声明 registerTrainingBodies，装配层闭包零增长）：图里有 training_* pass 时登记 6 条节点体，门关 = 零构造
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/training_pass_runtime.cppm"  # 同上（接口分区 :runtime）：训练运行时构造期装配（GT/prev GT/velocity 校验 + 5 枚 host-visible buffer + 描述符槽 + 14/18 图附件 ensure + 槽/前向输入槽 + shader object 烘焙）。缝 = 生命周期阶段（构造期装配 vs 逐帧录制）；阶段 4 切片 2 加时域资源后与 :impl 分担（优化器挂接/sampler 领取移到 :impl 调用点，不压行数）
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/training_pass.cppm"  # 阶段 3B-2a/3B-2b-1/3B-2b-2b/阶段 4 dev-only 训练 loss+反向段节点体接口（只声明 registerTrainingBodies，装配层闭包零增长）：图里有 training_* pass 时登记节点体，门关 = 零构造
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/training_pass_runtime.cppm"  # 同上（接口分区 :runtime）：训练运行时构造期装配（GT/prev GT/velocity 校验 + host-visible buffer + 切片 3a GPU-only 定点累加 buffer + 描述符槽 + 14/19 图附件 ensure + 槽/前向输入槽 + 线性 clamp sampler 领取）。缝 = 生命周期阶段（构造期装配 vs 逐帧录制）；切片 3a 把 shader 烘焙移去 :shaders（主动拆到有余量，不压行数）
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/training_pass_shaders.cppm"  # 同上（接口分区 :shaders）：训练节点体 shader object 构造期烘焙（l2 13 枚 / l2_temporal 追加时域 7 枚）。拆的判据 = 职责边界（shader 烘焙 vs 资源装配）+ import 闭包（shader 模块只在本分区拖入）；切片 3a 触发 = :runtime 实测 465 代码行贴 500 上限
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/training_pass_prev_out.cppm"  # 同上（接口分区 :prev_out）：切片 3a 时间维 warp 转置 adjoint 三 pass（clear/adjoint/finalize）节点体录制。拆的判据 = 职责边界（K>1 prev-out 历史 seed 的旁路数据流 vs :impl 的 K=1 反向链）+ :impl 行数余量
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/training_pass_impl.cppm"  # 同上（实现分区 :impl）：节点体录制（push/dispatch）与登记（图事实判据/形态对账/链头色输入解析/相位共享）。拆出 = import 闭包预算（接口 53→66 会撞 main_fsr_node 60 预算）+ 生命周期阶段（装配已搬 :runtime）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/hi_z_body.cppm"  # 批 1D：`hi_z` 的 bodyOwned 节点体（共享 Hi-Z 深度金字塔）。缝 = dispatch/同步所有权那一半：图管 pass 位置 / 图属多 mip 金字塔附件 / depth→compute 布局链，本节点体持有 HiZBuilder 并录 mip0 init + 逐级降采样与 hi_z_chain 级间边
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/gtao_body.cppm"  # 批 2B：`gtao_trace` compute 节点体（GTAO 半分辨率 trace，ao 单生产者槽的屏幕空间实现）。缝 = dispatch 所有权那一半：图管 pass 位置 / gtao_raw 附件 / depth+hi_z+normal→gtao_raw 布局链与组数，本节点体只绑 shader object + GtaoTracePush + dispatch；与 hi_z_body 分文件因为依赖面不同（本模块还要 SceneDataService 的 sceneHeader/sceneSsr 子区，不持金字塔数据层）

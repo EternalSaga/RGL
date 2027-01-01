@@ -13,6 +13,7 @@ import kdxvk;
 import render_graph;  // 分区实现单元必须显式 import 主接口
 import kdxstd;
 import upscale_trainable_params;  // 3B-2b-1：UpscaleTrainableParamGrads 的 sizeof 单源
+import training_contract_types_generated;  // 切片 3a：TrainingAccumCell 的 sizeof 单源
 
 namespace Knodax {
 
@@ -34,10 +35,10 @@ RgAttachmentDesc trainingImage(std::string_view name, std::string_view format,
 
 }  // namespace
 
-/** 训练图附件声明（契约见 render_graph 主接口声明处）。temporal=true 追加末尾 4 枚时域槽。 */
+/** 训练图附件声明（契约见 render_graph 主接口声明处）。temporal=true 追加末尾 5 枚时域/转置槽。 */
 std::vector<RgAttachmentDesc> trainingImageAttachmentDescs(bool temporal) {
 	std::vector<RgAttachmentDesc> out;
-	out.reserve(temporal ? 18u : 14u);
+	out.reserve(temporal ? 19u : 14u);
 	out.push_back(trainingImage(kTrainingGtName, kTrainingGtFormat,
 		RgAttachmentExtentBase::swapchain));
 	out.push_back(trainingImage(kTrainingDlossName, kTrainingGtFormat,
@@ -91,10 +92,14 @@ std::vector<RgAttachmentDesc> trainingImageAttachmentDescs(bool temporal) {
 		RgAttachmentExtentBase::render));
 	out.push_back(trainingImage(kTrainingTemporalDiffName, kTrainingGtFormat,
 		RgAttachmentExtentBase::swapchain));
+	// 阶段 4 切片 3a：时间维 warp 转置 adjoint 的 dL_temporal/d prev_out（输出分辨率
+	// rgba32_sfloat；K>1 TBPTT 历史 seed，K=1 无消费者）。追加在工厂末尾 index 18。
+	out.push_back(trainingImage(kTrainingPrevOutDgradName, kTrainingGtFormat,
+		RgAttachmentExtentBase::swapchain));
 	return out;
 }
 
-/** 登记训练五枚 buffer 附件字节数（契约见 render_graph 主接口声明处）。 */
+/** 登记训练 buffer 附件字节数（契约见 render_graph 主接口声明处）。 */
 void registerTrainingGraphAttachments(vk::Extent2D outputExtent, vk::Extent2D renderExtent) {
 	const uint64_t gtBytes = static_cast<uint64_t>(outputExtent.width) * outputExtent.height * 16u;
 	registerBufferAttachment(kTrainingGtBufferName,
@@ -111,6 +116,12 @@ void registerTrainingGraphAttachments(vk::Extent2D outputExtent, vk::Extent2D re
 		= static_cast<uint64_t>(renderExtent.width) * renderExtent.height * 16u;
 	registerBufferAttachment(kTrainingVelocityBufferName,
 		[velBytes] { return static_cast<vk::DeviceSize>(velBytes); });
+	// 阶段 4 切片 3a：切片 3a 的确定性定点累加缓冲（输出分辨率 × sizeof(TrainingAccumCell)
+	// = 24B/像素；GPU-only，布局单源 = 反射生成契约）。
+	const uint64_t accumBytes = static_cast<uint64_t>(outputExtent.width) * outputExtent.height
+		* static_cast<uint64_t>(sizeof(TrainingAccumCell));
+	registerBufferAttachment(kTrainingPrevOutDgradAccumName,
+		[accumBytes] { return static_cast<vk::DeviceSize>(accumBytes); });
 }
 
 }  // namespace Knodax

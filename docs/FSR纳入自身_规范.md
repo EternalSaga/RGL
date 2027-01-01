@@ -164,7 +164,11 @@ pass7 对采样后低分辨率输入（mask/luma）作 STE（rgba8/r16 存储量
 ∂out/∂accum ≡ 0）；`mask` 采样（render→render 双线性）的转置与 pass7 的 LR 转置共用
 `training_math_transpose.slang`（`axisWindow` + `bilinearWeightToTexel`，每 render 纹素 q 独立、
 固定 y→x 顺序、无原子）；`training_reactivity_adjoint` 的 seed = pass7 `training_accum_dmask`
-+ pass6 `training_instability_dmask`（固定顺序相加）。
++ pass6 `training_instability_dmask`（固定顺序相加）。**阶段 4 切片 3a 同步**：时间维 warp
+  L1 项对 `prev_out` 的反向 = 前向 2×2 双线性 tap 的精确转置（`training_temporal_prev_out_adjoint`
+  + `_finalize`，负号来自 `Δp=out−warp(prev)`）；有效位/velocity 采样/双线性权重/clamp-to-edge/
+  出帧谓词均为前向常数 stop-grad（复用 `training_math_temporal.slang`），累加用整数定点商/
+  余数两字原子（无浮点原子；确定性推导见该叶头注）。K=1 下不建 prev-out history 边。
 
 「参数必经」= 首期 5 旋钮 + sharpness 的梯度是否经过该点；「否」= 非首期候选常量或数据路径。
 
@@ -304,6 +308,25 @@ pass7 对采样后低分辨率输入（mask/luma）作 STE（rgba8/r16 存储量
   `UpscaleFrameParityState::isFirstFrame` 跳过。`loss="l2"` 时时域槽/缓冲/读取/上传零挂载。
   数据加载仍走 `training_dataset` 唯一入口（`frame_index>=1`，prev GT 经窗口入口）；夹具 =
   `tools/training_temporal_loss_check.py`（读数 → `docs/上采样可微训练_plan.md` 阶段 4 切片 2）。
+
+- **阶段 4 切片 3a dev-only 时间维 warp 转置 adjoint（K>1 TBPTT 历史 seed 原语；K=1 仍
+  detach）**：前向 warp 采样算子的精确转置 = 对每个有效当前像素 q
+  `g[q] = λ_T·valid(q)·sign(Δp(q)−Δg(q))/(3·N_valid)` 按**同一** velocity 采样/2×2 双线性
+  tap（`x1/y1` clamp-to-edge、出帧判据、有效位同 `training_math_temporal.slang`）反投到 prev
+  像素 p，**负号**来自 `Δp = out_t − warp(prev_out)`：
+  `dL_temporal/dprev_out[p] = −Σ_q w_{q→p}·g_norm(q)`（`dL/dout_t` 仍由
+  `training_temporal_dloss` 写 +）。确定性实现 = 整数定点两字（`TrainingAccumCell` 商/余数
+  int32）`InterlockedAdd`（整数加法交换/结合 ⟹ 线程调度无关；量程/误差/溢出/非有限守卫推导
+  单源 = `training_math_temporal.slang` 头注释；**无浮点原子**）。图契约：三枚 pass
+  `training_temporal_prev_out_clear` → `_adjoint` → `_finalize`、附件
+  `training_prev_out_dgrad`（输出分辨率 rgba32_sfloat，alpha 0）与
+  `training_prev_out_dgrad_accum`（GPU-only 定点累加 buffer，三段由 P3b-BUF 图产 buffer 屏障
+  定序；`isGraphPlanSyncedBuffer` 白名单 + 装配账本强制屏障存在），只挂在
+  `loss="l2_temporal"` 形态末尾（16 pass/25 附件；l2 9/17 零挂载）。**消费者待 K=2/4 离线/
+  状态缓存接入**：K=1 下 dgrad 无任何图内消费者、不进 `dParams`/优化器（图事实反锚
+  `tests/test_training_graph.cppm`）；读回白名单 28→29；夹具 =
+  `tools/training_temporal_warp_adjoint_check.py`（`--selftest` + 真 GPU CPU 精确转置/
+  两跑 SHA/反锚；读数 → `docs/上采样可微训练_plan.md` 阶段 4 切片 3a）。
 
 ---
 

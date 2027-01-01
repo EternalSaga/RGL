@@ -1340,6 +1340,27 @@ C++ 前向 plan 的生产 owner 迁到 Lua，给前向图一个单一归属。�
 >      契约/反锚 `tests/test_training_graph.cppm`（M8：l2 零挂载、prev-out 无 adjoint 边、
 >      prev GT/velocity 仅 loss 读）；读数 → `build/training_fixture_temporal/readings.json` /
 >      `docs/近期实测数据.md §10`。
+>   3a. ✅ 已落地（2027-01-01）时间维 warp 转置 adjoint（K>1 TBPTT 的 prev-out 历史 seed 原语）：
+>      `training_math_temporal.slang` 增定点拆分/缩放/有效计数纯函数（确定性整数商/余数两字
+>      `TrainingAccumCell` 原子加，加法交换结合 ⟹ 调度顺序无关；量程/精度/非有限守卫推导见
+>      头注）+ `training_contract.slang` 加 `TrainingAccumCell`（24B）+ 三枚图内 compute
+>      （`training_temporal_prev_out_clear` bodyOwned 清零 → `training_temporal_prev_out_adjoint`
+>      scatter 反投 → `training_temporal_prev_out_finalize` 定标输出；公式
+>      `dL/dprev_out[p] = −Σ_q w_{q→p} sign(Δp−Δg) λ_T/(3N_valid)`，负号来自
+>      `Δp = out − warp(prev)`）；训练图 l2_temporal 形态末尾追加
+>      `training_prev_out_dgrad`（输出分辨率 rgba32_sfloat，alpha 0）+
+>      `training_prev_out_dgrad_accum`（GPU-only 定点累加 buffer），三 pass 插在
+>      `training_temporal_dloss` 后、反向前（16 pass/25 附件；l2 仍 9/17 零挂载；原槽号不动）。
+>      **K=1 detach 不变**：dgrad 只作 K>1 历史 seed、K=1 无任何消费者、不进 dParams/优化器
+>      （图事实反锚）；读回白名单 28→29（`training_prev_out_dgrad`）；夹具
+>      `tools/training_temporal_warp_adjoint_check.py`（`--selftest` 29 项：阳性/反锚/FD；
+>      真 GPU 7 场景 + 两跑 SHA 逐位：GPU vs CPU f64 精确转置 max abs `6.94e-12` /
+>      max rel `6.1e-5`（render075，余场景 ≤`3.6e-14`/`9.9e-8`），identity/λ=0/全 invalid
+>      全 0，N_valid 与 CPU 逐个相同；读数 → `build/training_fixture_warp_adjoint/readings.json`）；
+>      契约/反锚 `tests/test_training_graph.cppm`（M8 扩：dgrad 无 K=1 消费者/不写 dParams、
+>      l2 出现新 pass/buffer 必红、accum 三段外部 buffer 屏障）。架构常量：P3b-BUF 图计划
+>      buffer 屏障白名单 `isGraphPlanSyncedBuffer`（`reconcileAttachmentSyncEdges` 豁免 +
+>      装配账本要求编译产物真有屏障）。
 >   3. 按需训练状态缓存（K 槽 history/checkpoint/dhistory）+ dev-only 离线执行器验证 K=2/4
 >      TBPTT 数学（burn-in no-grad/窗口 detach/跨帧累加/FD 对拍/内存量测）→ 再定生产 host 循环
 >      如何调多次图执行；

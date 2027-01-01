@@ -538,7 +538,7 @@ void addDiagnosticImplementations(RgFeatureCatalog& catalog) {
  * adjoint / dParams 固定顺序归约；`loss="l2_temporal"` 再加时域输入上传、
  * temporal dloss 与 prev-out history commit），不复制 8 pass 前向；要求 `aa.fsr` 生效且
  * 训练能力位 `upscaleTraining`（子系统声明 ∧ 训练模式激活）在场，否则 resolver 结构化拒绝。
- * provides 是两种形态（l2 = 9 pass/17 附件；l2_temporal = 13 pass/23 附件）的并集超集
+ * provides 是两种形态（l2 = 9 pass/17 附件；l2_temporal = 16 pass/25 附件）的并集超集
  * （`verifyProvides` 只查产出 ⊆ 申报，多报不落图无害）。
  * 交付 `aa=fsr` 图不激活本特性 ⟹ 无任何训练节点/资源。
  */
@@ -559,6 +559,9 @@ void addTrainingImplementation(RgFeatureCatalog& catalog) {
 			std::string{kTrainingPrevGtUploadState},
 			std::string{kTrainingVelocityUploadState},
 			std::string{kTrainingTemporalDlossState},
+			std::string{kTrainingTemporalPrevOutClearState},
+			std::string{kTrainingTemporalPrevOutAdjointState},
+			std::string{kTrainingTemporalPrevOutFinalizeState},
 			std::string{kTrainingPrevOutCommitPassName}},
 		.providesAttachments = {std::string{kTrainingGtName},
 			std::string{kTrainingDlossName}, std::string{kTrainingLossPartialName},
@@ -576,7 +579,9 @@ void addTrainingImplementation(RgFeatureCatalog& catalog) {
 			std::string{kTrainingPrevOutName}, std::string{kTrainingPrevGtName},
 			std::string{kTrainingVelocityName}, std::string{kTrainingTemporalDiffName},
 			std::string{kTrainingPrevGtBufferName},
-			std::string{kTrainingVelocityBufferName}}});
+			std::string{kTrainingVelocityBufferName},
+			std::string{kTrainingPrevOutDgradName},
+			std::string{kTrainingPrevOutDgradAccumName}}});
 }
 
 /**

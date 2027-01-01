@@ -80,6 +80,10 @@ std::expected<void, Error> checkSharedAttachmentsHaveEdge(const RgGraphDesc& des
 		const auto decls = declsOf(desc, att.name);
 		if (!decls.hasWrite || !decls.hasRead)
 			continue;
+		// P3b-BUF 的例外（阶段 4 切片 3a 引入）：图产 `RgBufferBarrierPlan` 覆盖的 buffer
+		// 不走附件↔边表；牙在装配账本（编译产物必须真有该 buffer 屏障，否则拒）。
+		if (isGraphPlanSyncedBuffer(att.name))
+			continue;
 		if (auto edge = checkAttachmentSyncEdge(att.name); !edge)
 			return std::unexpected(dgError(fmt::format(
 				"dynamic graph: 附件↔边对账失败——buffer 附件 '{}' 由 pass '{}' 生产、pass '{}' 消费"

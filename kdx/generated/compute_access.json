@@ -1068,6 +1068,35 @@
       ]
     },
     {
+      "shader": "training_temporal_prev_out_adjoint.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_temporalDiff", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_velocity", "access": "read"},
+        {"binding": 2, "param": "g_lossReadout", "access": "read"},
+        {"binding": 3, "param": "g_accum", "access": "readWrite"}
+      ]
+    },
+    {
+      "shader": "training_temporal_prev_out_clear.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_accum", "access": "readWrite"},
+        {"binding": 0, "param": "push", "access": "none"}
+      ]
+    },
+    {
+      "shader": "training_temporal_prev_out_finalize.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_accum", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_lossReadout", "access": "read"},
+        {"binding": 2, "param": "g_dgrad", "access": "readWrite"}
+      ]
+    },
+    {
       "shader": "transmission_copy.comp.slang",
       "entry": "main",
       "params": [

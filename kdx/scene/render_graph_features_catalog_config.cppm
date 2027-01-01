@@ -209,8 +209,9 @@ void seedOrthogonalParams(RgGraphState& state, const RuntimeConfig& runtime,
 				entry.params.push_back(RgParamValue{.name = std::string{field.name},
 					.number = static_cast<double>(runtime.water.*field.member)});
 		} else if (entry.id == "upscale.train" && trainingActive) {
-			// 阶段 4 切片 2：`loss` 文本参数决定训练图形态（l2 = 9 pass/17 附件逐位不变；
-			// l2_temporal = 追加时域输入上传 / temporal_dloss / prev-out commit）。
+			// 阶段 4 切片 2/3a：`loss` 文本参数决定训练图形态（l2 = 9 pass/17 附件逐位不变；
+			// l2_temporal = 追加时域输入上传 / temporal_dloss / 时间维 warp 转置 adjoint 三
+			// pass / prev-out commit = 16 pass/25 附件）。
 			entry.params.push_back(RgParamValue{.name = "loss",
 				.text = trainingTemporalLoss ? "l2_temporal" : "l2"});
 		}

@@ -295,6 +295,11 @@ kdx_reflect_compute_access(compute_access.json compute_bindings_generated
     shaders/training_loss.comp.slang
     shaders/training_loss_temporal.comp.slang
     shaders/training_temporal_dloss.comp.slang
+    # 阶段 4 切片 3a：时间维 warp 转置 adjoint 三 pass（clear / scatter / finalize）的
+    # binding 名→号 + 读写方向 / push 布局唯一出处（8B / 24B / 16B）。
+    shaders/training_temporal_prev_out_clear.comp.slang
+    shaders/training_temporal_prev_out_adjoint.comp.slang
+    shaders/training_temporal_prev_out_finalize.comp.slang
     shaders/training_loss_reduce.comp.slang
     # 阶段 3B-2b-1/3B-2b-2b dev-only 训练反向段：rcas adjoint + pass7 adjoint + dParams
     # 顺序归约（binding 名→号 / push 契约）。
@@ -450,6 +455,11 @@ kdx_reflect_compute_push(compute_push_types_generated
     shaders/training_loss.comp.slang
     shaders/training_loss_temporal.comp.slang
     shaders/training_temporal_dloss.comp.slang
+    # 阶段 4 切片 3a：时间维 warp 转置 adjoint 三 pass（clear / scatter / finalize）的
+    # binding 名→号 + 读写方向 / push 布局唯一出处（8B / 24B / 16B）。
+    shaders/training_temporal_prev_out_clear.comp.slang
+    shaders/training_temporal_prev_out_adjoint.comp.slang
+    shaders/training_temporal_prev_out_finalize.comp.slang
     shaders/training_loss_reduce.comp.slang
     # 阶段 3B-2b-1/3B-2b-2b dev-only 训练反向段：rcas adjoint + pass7 adjoint + dParams
     # 顺序归约（binding 名→号 / push 契约）。

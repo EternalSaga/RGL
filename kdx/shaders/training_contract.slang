@@ -30,3 +30,18 @@ struct TrainingScalar
     float normalizer;     // @8
     float validPixels;    // @12  l2_temporal = N_valid（l2 恒 0）
 };
+
+/// 阶段 4 切片 3a：时间维 warp 转置的确定性定点累加单元（24B = 6×int32，scalar layout 零
+/// padding）。每通道商/余数两枚 int32（`hi*B + lo` = 该通道归一化贡献的定点整数和；
+/// `B/S` 与量程推导住在 `training_math_temporal.slang` 头注释）。写者 =
+/// `training_temporal_prev_out_adjoint`（原子加）与 `training_temporal_prev_out_clear`
+/// （全量清零），读者 = `training_temporal_prev_out_finalize`。
+struct TrainingAccumCell
+{
+    int hiR;  // @0
+    int loR;  // @4
+    int hiG;  // @8
+    int loG;  // @12
+    int hiB;  // @16
+    int loB;  // @20
+};

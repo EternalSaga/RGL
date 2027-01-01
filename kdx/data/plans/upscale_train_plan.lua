@@ -9,8 +9,9 @@
 --
 -- 形状（与 `docs/上采样可微训练_plan.md` 阶段 3B / 阶段 4 切片 2 对齐）：
 --  · 形态参数 = `loss`（`rg.param_text`；缺省 `"l2"`）：`"l2"` = 既有 9 pass / 17 附件
---    形态（逐位不变）；`"l2_temporal"` = 追加时域输入上传与 temporal dloss（13 pass /
---    23 附件，见下）。两种形态互斥（形态与已有图不一致 = `orderConflict` 拒绝）；
+--    形态（逐位不变）；`"l2_temporal"` = 追加时域输入上传、temporal dloss 与切片 3a 的
+--    时间维 warp 转置 adjoint 三 pass（16 pass / 25 附件，见下）。两种形态互斥（形态与已有图
+--    不一致 = `orderConflict` 拒绝）；
 --  · 幂等：所需 pass 全已在图里 = 空 ops；只出现一部分 = `orderConflict` 拒绝；
 --  · 只追加 loss+反向段，**不复制前向 8 pass**：图里必须有 `upscale_prepare_inputs` /
 --    `upscale_rcas` 与前向输出 `upscale_out`，否则 `missingRole` 拒绝；
@@ -26,12 +27,17 @@
 --      `training_velocity_upload`；`training_loss` 读 prev-out / prev-gt / velocity，写
 --      `training_loss_partial` + `training_temporal_diff`（不写 dloss）；`training_loss_reduce`
 --      之后插 `training_temporal_dloss`（读 temporal_diff + readout.w=N_valid，写 dloss）；
---      其后与 l2 形态相同的反向段；帧末 `training_prev_out_commit` blit 把当前 `upscale_out`
---      拷进 history `training_prev_out` 供下一帧用。
---  · 附件 = 基础 14 枚图属 image + 3 枚 buffer（l2）/ 追加 4 枚 image + 2 枚 buffer
+--      切片 3a 追加 `training_temporal_prev_out_clear` → `training_temporal_prev_out_adjoint`
+--      → `training_temporal_prev_out_finalize`（时间维 warp 转置 deterministically 反投，
+--      写 `training_prev_out_dgrad` + 定点累加缓冲 `training_prev_out_dgrad_accum`；只产
+--      K>1 TBPTT 历史 seed，K=1 无消费者）；其后与 l2 形态相同的反向段；帧末
+--      `training_prev_out_commit` blit 把当前 `upscale_out` 拷进 history `training_prev_out`
+--      供下一帧用。
+--  · 附件 = 基础 14 枚图属 image + 3 枚 buffer（l2）/ 追加 5 枚 image + 3 枚 buffer
 --    （l2_temporal，末尾追加不移动既有槽号）；规格与 `trainingImageAttachmentDescs()` 一致；
 --  · K=1 prev-out detach：`training_prev_out` 只被 `training_loss` 读、只被帧末 commit
---    写，**没有任何训练 adjoint 边**（图事实由 `tests/test_training_graph.cppm` 反锚钉住）。
+--    写，**没有任何训练 adjoint 边**（图事实由 `tests/test_training_graph.cppm` 反锚钉住）；
+--    `training_prev_out_dgrad` 同样无 K=1 消费者、不进 dParams。
 --
 -- 本文件只产 `RgEditOp`，不碰 Vulkan/资源生命周期/命令/barrier；GT/prev GT/velocity 上传与
 -- 逐帧 dispatch 在 `training_pass` 节点体，hostWrite→computeRead 的 upload buffer barrier 由图
@@ -66,6 +72,9 @@ local function plan()
         rg.state.training_prev_gt_upload,
         rg.state.training_velocity_upload,
         rg.state.training_temporal_dloss,
+        rg.state.training_temporal_prev_out_clear,
+        rg.state.training_temporal_prev_out_adjoint,
+        rg.state.training_temporal_prev_out_finalize,
         rg.name.training_prev_out_commit,
     }
     local presentBase = 0
@@ -152,8 +161,10 @@ local function plan()
         rg.name.training_prev_gt,
         rg.name.training_velocity,
         rg.name.training_temporal_diff,
+        rg.name.training_prev_out_dgrad,
         rg.name.training_prev_gt_buffer,
         rg.name.training_velocity_buffer,
+        rg.name.training_prev_out_dgrad_accum,
     }) do
         if g:has_attachment(name) then
             g:refuse(rg.refusal.nameCollision,
@@ -221,6 +232,13 @@ local function plan()
             rg.kind.buffer, rg.format.inherit)
         velocityBuffer:resident(true)
         g:append(velocityBuffer)
+        -- 阶段 4 切片 3a：切片 3a 的新增附件追加在**整个附件列表末尾**（index 23/24），
+        -- 保持既有 l2_temporal 槽号 0..22 不动。dgrad = K>1 历史 seed 输出图像；
+        -- accum = 确定性整数定点累加缓冲（GPU-only，非 resident）。
+        add_image(rg.name.training_prev_out_dgrad, {})
+        local dgradAccum = g:new_attachment(rg.name.training_prev_out_dgrad_accum,
+            rg.kind.buffer, rg.format.inherit)
+        g:append(dgradAccum)
     end
 
     -- ── 图内 compute pass（固定顺序，依次插在 tonemap 之前）────────────────────────
@@ -301,6 +319,40 @@ local function plan()
         tdloss:output(rg.name.training_dloss, rg.usage.storageImageWrite,
             rg.load.load, rg.store.store)
         g:insert_before(tdloss, rg.name.tonemap)
+
+        -- 阶段 4 切片 3a：时间维 warp 转置 adjoint 三 pass（确定性整数定点原子 scatter；
+        -- 只产 K>1 TBPTT prev-out 历史 seed，K=1 下 dgrad 无消费者、不进 dParams）。
+        -- 1) clear：bodyOwned 16×16 清零定点累加缓冲（每帧全量覆写，无跨帧状态）。
+        local pClear = g:new_pass(rg.state.training_temporal_prev_out_clear,
+            rg.pass.compute)
+        pClear:state(rg.state.training_temporal_prev_out_clear):workgroup(16, 16, 1)
+            :body_owned()
+        pClear:output(rg.name.training_prev_out_dgrad_accum, rg.usage.storageWrite,
+            rg.load.load, rg.store.store)
+        g:insert_before(pClear, rg.name.tonemap)
+
+        -- 2) adjoint scatter：有效 q 的归一化 sign(diff)·w 按前向 2×2 tap 反投（无浮点原子）。
+        local pAdjoint = g:new_pass(rg.state.training_temporal_prev_out_adjoint,
+            rg.pass.compute)
+        pAdjoint:state(rg.state.training_temporal_prev_out_adjoint):workgroup(16, 16, 1)
+            :body_owned()
+        pAdjoint:input(rg.name.training_temporal_diff, rg.usage.sampleRead)
+        pAdjoint:input(rg.name.training_velocity, rg.usage.sampleRead)
+        pAdjoint:input(rg.name.training_loss_readout, rg.usage.sampleRead)
+        pAdjoint:output(rg.name.training_prev_out_dgrad_accum, rg.usage.storageWrite,
+            rg.load.load, rg.store.store)
+        g:insert_before(pAdjoint, rg.name.tonemap)
+
+        -- 3) finalize：读定点累加单元 → 写 dL_temporal/d prev_out（−λ/(3·2^30·B)）。
+        local pFinalize = g:new_pass(rg.state.training_temporal_prev_out_finalize,
+            rg.pass.compute)
+        pFinalize:state(rg.state.training_temporal_prev_out_finalize):workgroup(16, 16, 1)
+        pFinalize:size_from(rg.name.training_prev_out_dgrad)
+        pFinalize:input(rg.name.training_prev_out_dgrad_accum, rg.usage.storageRead)
+        pFinalize:input(rg.name.training_loss_readout, rg.usage.sampleRead)
+        pFinalize:output(rg.name.training_prev_out_dgrad, rg.usage.storageImageWrite,
+            rg.load.load, rg.store.store)
+        g:insert_before(pFinalize, rg.name.tonemap)
     end
 
     -- 4/9 training_rcas_adjoint（16×16，imageExtent = training_rcas_dinput）

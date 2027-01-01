@@ -422,6 +422,11 @@ std::expected<void, RgRefusal> fillLedgerEntry(RgBarrierLedgerEntry& entry,
 				entry.coverageEdge = std::string{syncEdgeDesc(row->edge).name};
 			} else if (hasGraphBufferBarrier(compiled, entry.resource))
 				entry.coverage = RgLedgerCoverage::graphPlan;
+			else if (isGraphPlanSyncedBuffer(entry.resource))
+				return std::unexpected(ledgerRefusal("buffer attachment", entry.resource,
+					fmt::format("buffer '{}' 声明为图计划同步（isGraphPlanSyncedBuffer），但编译"
+						"产物里没有任何覆盖它的 RgBufferBarrierPlan（声明有同步、计划无屏障）",
+						entry.resource)));
 			return {};
 		case RgAttachmentKind::accelerationStructure:
 			if (const RgOffGraphWriteCoverage* row = firstCoverageRowFor(entry.resource)) {
@@ -477,6 +482,10 @@ std::expected<std::vector<RgExternalBufferBarrier>, RgRefusal> planAllExternalBu
 	if (!training)
 		return std::unexpected(std::move(training.error()));
 	barriers->insert(barriers->end(), training->begin(), training->end());
+	auto accum = planTrainingPrevOutAccumBarriers(desc, activeFeatures);
+	if (!accum)
+		return std::unexpected(std::move(accum.error()));
+	barriers->insert(barriers->end(), accum->begin(), accum->end());
 	return barriers;
 }
 

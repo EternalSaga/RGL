@@ -31,5 +31,18 @@ return {
                 { name = "validPixels", type = "float", offset = 12 },
             },
         },
+        -- 6 个标量 int，24B 零 padding（= 时间维 warp 转置的定点商/余数累加单元）。
+        {
+            name = "TrainingAccumCell",
+            stride = 24,
+            attributes = {
+                { name = "hiR", type = "int", offset = 0 },
+                { name = "loR", type = "int", offset = 4 },
+                { name = "hiG", type = "int", offset = 8 },
+                { name = "loG", type = "int", offset = 12 },
+                { name = "hiB", type = "int", offset = 16 },
+                { name = "loB", type = "int", offset = 20 },
+            },
+        },
     },
 }

@@ -14,8 +14,9 @@ export module training_pass;
  * `training_loss` / `training_loss_reduce` / `training_rcas_adjoint` /
  * `training_accum_adjoint` / `training_accum_lr_adjoint` / `training_instability_adjoint` /
  * `training_reactivity_adjoint` / `training_dparams_reduce`）时登记 loss+反向段节点体；
- * `loss="l2_temporal"` 形态另含 3 条 compute（`training_prev_gt_upload` /
- * `training_velocity_upload` / `training_temporal_dloss`）+ 帧末 blit
+ * `loss="l2_temporal"` 形态另含 6 条 compute（`training_prev_gt_upload` /
+ * `training_velocity_upload` / `training_temporal_dloss` 与切片 3a 的
+ * `training_temporal_prev_out_clear` / `_adjoint` / `_finalize`）+ 帧末 blit
  * `training_prev_out_commit`（图形态必须与 `TrainingConfig.loss` 一致，不符 = 硬失败）；
  * 全部都不在 = 门关零构造；只有部分 = 硬失败。
  */

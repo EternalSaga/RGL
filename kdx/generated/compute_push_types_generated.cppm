@@ -821,6 +821,39 @@ namespace Knodax {
     static_assert(offsetof(TrainingTemporalDlossPush, temporalActive) == 8, "Field TrainingTemporalDlossPush.temporalActive offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(TrainingTemporalDlossPush, temporalWeight) == 12, "Field TrainingTemporalDlossPush.temporalWeight offset does not match shader reflection (scalar layout drift!)");
 
+    export struct TrainingTemporalPrevOutAdjointPush {
+        uint32_t width;
+        uint32_t height;
+        uint32_t velocityWidth;
+        uint32_t velocityHeight;
+        uint32_t temporalActive;
+        float temporalWeight;
+    };
+    static_assert(sizeof(TrainingTemporalPrevOutAdjointPush) == 24, "Size of C++ struct TrainingTemporalPrevOutAdjointPush does not match shader reflection!");
+    static_assert(offsetof(TrainingTemporalPrevOutAdjointPush, height) == 4, "Field TrainingTemporalPrevOutAdjointPush.height offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingTemporalPrevOutAdjointPush, velocityWidth) == 8, "Field TrainingTemporalPrevOutAdjointPush.velocityWidth offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingTemporalPrevOutAdjointPush, velocityHeight) == 12, "Field TrainingTemporalPrevOutAdjointPush.velocityHeight offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingTemporalPrevOutAdjointPush, temporalActive) == 16, "Field TrainingTemporalPrevOutAdjointPush.temporalActive offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingTemporalPrevOutAdjointPush, temporalWeight) == 20, "Field TrainingTemporalPrevOutAdjointPush.temporalWeight offset does not match shader reflection (scalar layout drift!)");
+
+    export struct TrainingTemporalPrevOutClearPush {
+        uint32_t width;
+        uint32_t height;
+    };
+    static_assert(sizeof(TrainingTemporalPrevOutClearPush) == 8, "Size of C++ struct TrainingTemporalPrevOutClearPush does not match shader reflection!");
+    static_assert(offsetof(TrainingTemporalPrevOutClearPush, height) == 4, "Field TrainingTemporalPrevOutClearPush.height offset does not match shader reflection (scalar layout drift!)");
+
+    export struct TrainingTemporalPrevOutFinalizePush {
+        uint32_t width;
+        uint32_t height;
+        uint32_t temporalActive;
+        float temporalWeight;
+    };
+    static_assert(sizeof(TrainingTemporalPrevOutFinalizePush) == 16, "Size of C++ struct TrainingTemporalPrevOutFinalizePush does not match shader reflection!");
+    static_assert(offsetof(TrainingTemporalPrevOutFinalizePush, height) == 4, "Field TrainingTemporalPrevOutFinalizePush.height offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingTemporalPrevOutFinalizePush, temporalActive) == 8, "Field TrainingTemporalPrevOutFinalizePush.temporalActive offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingTemporalPrevOutFinalizePush, temporalWeight) == 12, "Field TrainingTemporalPrevOutFinalizePush.temporalWeight offset does not match shader reflection (scalar layout drift!)");
+
     export struct TransmissionCopyPush {
         uint32_t width;
         uint32_t height;

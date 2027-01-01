@@ -109,7 +109,7 @@ export inline constexpr std::string_view kUpscaleParamBufferName = "upscale_para
 /**
  * 阶段 3B-2a/3B-2b-1/3B-2b-2b/3B-2b-2c/3B-2b-2d：dev-only 训练图特性（`upscale.train`）的图资源 / pass 名
  * （单一真相源）。
- * 图属附件（14 图 + 3 buffer）：GT 镜像（`training_gt` rgba32_sfloat 输出分辨率）、
+ * 图属附件（基础 14 图 + 3 buffer；l2_temporal 追加至 19 图 + 6 buffer）：GT 镜像（`training_gt` rgba32_sfloat 输出分辨率）、
  * dL/dout（`training_dloss`）、块部分和（`training_loss_partial`，每 workgroup 一个固定
  * 槽位）、1×1 loss 标量镜像（`training_loss_readout`，供 `/readback` 观测）、全分辨率
  * rcas 邻接输出（`training_rcas_dinput`）、dParams 块部分和（`training_dparams_partial`，
@@ -143,6 +143,9 @@ export inline constexpr std::string_view kUpscaleParamBufferName = "upscale_para
  * （消费 `training_loss_readout.w = N_valid` 与 `training_temporal_diff` 写 `training_dloss`）、
  * `training_prev_out_commit`（帧末 blit 把 `upscale_out` 拷进 history `training_prev_out`）；
  * `training_loss` 换 temporal 入口（读 prev-out/prev-gt/velocity，写 partial + temporal_diff）。
+ * 阶段 4 切片 3a：`training_temporal_prev_out_clear` /
+ * `training_temporal_prev_out_adjoint` / `training_temporal_prev_out_finalize`（时间维 warp
+ * 转置 adjoint → `training_prev_out_dgrad` + 定点累加缓冲；只产 K>1 历史 seed）。
  * Lua plan owner = `kdx/data/plans/upscale_train_plan.lua`；交付 `aa=fsr` 图不含这些名字。
  */
 export inline constexpr std::string_view kTrainingGtName = "training_gt";
@@ -195,6 +198,13 @@ export inline constexpr std::string_view kTrainingDparamsReducePassName = "train
 //   · `training_temporal_diff` = `training_loss` 逐像素写出的 `Δp−Δg` RGB + 有效位（.a），
 //     供 `training_temporal_dloss` 计算 `sign` 而无需重采样 velocity（velocity 采样数学只在
 //     `training_loss` 一处）。
+// 阶段 4 切片 3a 再追加 1 枚图像（`training_prev_out_dgrad`）与 1 枚定点累加缓冲
+// （`training_prev_out_dgrad_accum`，24B/像素 `TrainingAccumCell` 6×int32）：
+//   · `training_prev_out_dgrad` = K>1 TBPTT 的 prev-out 历史 seed（dL_temporal/d prev_out，
+//     输出分辨率 rgba32_sfloat，alpha 0；K=1 下无消费者、不进 dParams）；写者 =
+//     `training_temporal_prev_out_finalize`，K=1 图内无读者（`/readback` 观测）。
+//   · `training_prev_out_dgrad_accum` = 确定性整数定点商/余数累加单元（GPU-only buffer；
+//     写者 = clear + adjoint 原子加，读者 = finalize；三段之间由外部 buffer 屏障定序）。
 export inline constexpr std::string_view kTrainingPrevOutName = "training_prev_out";
 export inline constexpr std::string_view kTrainingPrevGtName = "training_prev_gt";
 export inline constexpr std::string_view kTrainingVelocityName = "training_velocity";
@@ -209,6 +219,28 @@ export inline constexpr std::string_view kTrainingTemporalDlossPassName
 	= "training_temporal_dloss";
 export inline constexpr std::string_view kTrainingPrevOutCommitPassName
 	= "training_prev_out_commit";
+
+// 阶段 4 切片 3a（loss="l2_temporal"，K>1 TBPTT 历史 seed）：时间维 warp 转置 adjoint
+// （`training_temporal_diff`/velocity/readout → prev-out 像素 dL/dprev_out）。三 pass 依序：
+//   · `training_temporal_prev_out_clear`：定点累加缓冲全量清零（bodyOwned 16×16）；
+//   · `training_temporal_prev_out_adjoint`：有效当前像素 q 的归一化 `sign(diff)·w` 按前向
+//     2×2 双线性 tap 确定性整数定点原子 scatter 到 prev 像素 p（无浮点原子；两跑逐位）；
+//   · `training_temporal_prev_out_finalize`：读累加单元还原 `−λ_T·Σw·sign/(3·N_valid)` 写
+//     `training_prev_out_dgrad`（输出分辨率 rgba32_sfloat，alpha 0）。
+// 该 dgrad 附件只作 K>1 TBPTT 历史 seed 输出：K=1 下无任何消费者、不进 dParams/优化器
+// （图事实反锚钉住）。追加在既有训练附件末尾（l2_temporal 追加 1 image + 1 buffer，不移动
+// 既有槽号）。契约/推导 → `docs/FSR纳入自身_规范.md §4` 与
+// `kdx/shaders/training_math_temporal.slang` 头注释。
+export inline constexpr std::string_view kTrainingPrevOutDgradName
+	= "training_prev_out_dgrad";
+export inline constexpr std::string_view kTrainingPrevOutDgradAccumName
+	= "training_prev_out_dgrad_accum";
+export inline constexpr std::string_view kTrainingTemporalPrevOutClearPassName
+	= "training_temporal_prev_out_clear";
+export inline constexpr std::string_view kTrainingTemporalPrevOutAdjointPassName
+	= "training_temporal_prev_out_adjoint";
+export inline constexpr std::string_view kTrainingTemporalPrevOutFinalizePassName
+	= "training_temporal_prev_out_finalize";
 
 /**
  * 阶段 3 自家上采样实现（`upscale.fsr_own`）的 23 项图属附件契约（单一真相源）。

@@ -417,7 +417,29 @@ TEST_CASE("TrainingDparamsReducePush 布局：16B 四格（width/height/renderWi
 	CHECK(offsetof(TrainingDparamsReducePush, renderHeight) == 12);
 }
 
-TEST_CASE("数量锚点：生成物里恰好 66 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
+TEST_CASE("TrainingTemporalPrevOut{Clear,Adjoint,Finalize}Push 布局（切片 3a：8B / 24B / 16B）") {
+	// 期望值出处 = kdx/shaders/training_temporal_prev_out_{clear,adjoint,finalize}.comp.slang：
+	// clear: width@0/height@4（8B）；adjoint: width/height/velocityWidth/velocityHeight/
+	// temporalActive@0..16 + temporalWeight@20（24B）；finalize: width/height/temporalActive@0..8
+	// + temporalWeight@12（16B）。
+	CHECK(sizeof(TrainingTemporalPrevOutClearPush) == 8);
+	CHECK(offsetof(TrainingTemporalPrevOutClearPush, width) == 0);
+	CHECK(offsetof(TrainingTemporalPrevOutClearPush, height) == 4);
+	CHECK(sizeof(TrainingTemporalPrevOutAdjointPush) == 24);
+	CHECK(offsetof(TrainingTemporalPrevOutAdjointPush, width) == 0);
+	CHECK(offsetof(TrainingTemporalPrevOutAdjointPush, height) == 4);
+	CHECK(offsetof(TrainingTemporalPrevOutAdjointPush, velocityWidth) == 8);
+	CHECK(offsetof(TrainingTemporalPrevOutAdjointPush, velocityHeight) == 12);
+	CHECK(offsetof(TrainingTemporalPrevOutAdjointPush, temporalActive) == 16);
+	CHECK(offsetof(TrainingTemporalPrevOutAdjointPush, temporalWeight) == 20);
+	CHECK(sizeof(TrainingTemporalPrevOutFinalizePush) == 16);
+	CHECK(offsetof(TrainingTemporalPrevOutFinalizePush, width) == 0);
+	CHECK(offsetof(TrainingTemporalPrevOutFinalizePush, height) == 4);
+	CHECK(offsetof(TrainingTemporalPrevOutFinalizePush, temporalActive) == 8);
+	CHECK(offsetof(TrainingTemporalPrevOutFinalizePush, temporalWeight) == 12);
+}
+
+TEST_CASE("数量锚点：生成物里恰好 71 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
 	// 🔴 先钉"读到了真文件"，再钉总数——空文本上的 count==8 是假绿，而"文件读不到"恰恰是
 	// 路径写错、生成物被删这类真事故的样子。
 	const std::string text = readProduct();
@@ -488,10 +510,12 @@ TEST_CASE("数量锚点：生成物里恰好 66 个 struct（漏登记一枚 sha
 	// TrainingReactivityAdjointPush（60B）；TrainingDparamsReducePush 扩到 16B。
 	// 阶段 4 切片 2 再增两枚：TrainingLossTemporalPush（20B）/ TrainingTemporalDlossPush（16B）；
 	// TrainingLossReducePush 扩到 16B（temporalActive/temporalWeight）。
-	CHECK(countOccurrences(text, "export struct ") == 68);
+	// 阶段 4 切片 3a 再增三枚：TrainingTemporalPrevOutClearPush（8B）/
+	// TrainingTemporalPrevOutAdjointPush（24B）/ TrainingTemporalPrevOutFinalizePush（16B）。
+	CHECK(countOccurrences(text, "export struct ") == 71);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 68);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 71);
 }
 
 TEST_CASE("RtgiAtrousPush 布局：末格之后零 padding，step 在第 5 格（与 trace/temporal 的第 6 格分家）") {

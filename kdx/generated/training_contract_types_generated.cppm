@@ -30,6 +30,21 @@ namespace Knodax {
     static_assert(offsetof(TrainingScalar, normalizer) == 8, "Field TrainingScalar.normalizer offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(TrainingScalar, validPixels) == 12, "Field TrainingScalar.validPixels offset does not match shader reflection (scalar layout drift!)");
 
+    export struct TrainingAccumCell {
+        int32_t hiR;
+        int32_t loR;
+        int32_t hiG;
+        int32_t loG;
+        int32_t hiB;
+        int32_t loB;
+    };
+    static_assert(sizeof(TrainingAccumCell) == 24, "Size of C++ struct TrainingAccumCell does not match shader reflection!");
+    static_assert(offsetof(TrainingAccumCell, loR) == 4, "Field TrainingAccumCell.loR offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingAccumCell, hiG) == 8, "Field TrainingAccumCell.hiG offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingAccumCell, loG) == 12, "Field TrainingAccumCell.loG offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingAccumCell, hiB) == 16, "Field TrainingAccumCell.hiB offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingAccumCell, loB) == 20, "Field TrainingAccumCell.loB offset does not match shader reflection (scalar layout drift!)");
+
 
 
 

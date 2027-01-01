@@ -8,12 +8,15 @@ module training_pass:impl;
  *
  * ## 缝 = 生命周期阶段（已拆出 `:runtime`）
  *
- * 构造期装配（GT/prev GT/velocity 校验 + buffer + 槽 + 14/18 图附件 ensure + 采样器 +
- * shader object 烘焙）住 `training_pass_runtime.cppm`（`training_pass:runtime` 接口分区，
- * 主接口不 re-export ⟹ 公开面零增长）；本分区只留逐帧录制（12 条 `ComputePassBody`：l2 9 条
- * + l2_temporal 追加 prev GT/velocity 上传与 temporal dloss 3 条；+ 帧末 commit blit 无 body）
- * 与 `registerTrainingBodies` 的图事实判据/形态对账/登记。拆出触发 = 3B-2b-2b 加 pass7
- * adjoint 后原单文件 494→越过 500 代码行护栏。
+ * 构造期装配（GT/prev GT/velocity 校验 + buffer + 槽 + 14/19 图附件 ensure + 采样器 +
+ * shader object 烘焙）住 `training_pass_runtime.cppm`（`training_pass:runtime` 接口分区）与
+ * `training_pass_shaders.cppm`（`training_pass:shaders` 接口分区），主接口不 re-export ⟹
+ * 公开面零增长；切片 3a 的三枚时间维 warp 转置 pass 节点体独立住
+ * `training_pass_prev_out.cppm`（`training_pass:prev_out`，旁路数据流，主动拆到有余量）；
+ * 本分区留逐帧录制（12 条 `ComputePassBody`：l2 9 条 + l2_temporal 追加 prev GT/velocity 上传
+ * 与 temporal dloss 3 条；+ 帧末 commit blit 无 body）与 `registerTrainingBodies` 的图事实
+ * 判据/形态对账/登记。拆出触发 = 3B-2b-2b 加 pass7 adjoint 后原单文件 494→越过 500
+ * 代码行护栏。
  *
  * ## 门关 = 零构造
  *
@@ -37,7 +40,9 @@ module training_pass:impl;
  */
 
 import training_pass;  // 分区实现单元必须显式 import 主接口
-import :runtime;       // TrainingRuntime（构造期装配面）/ buildTrainingShaders
+import :runtime;       // TrainingRuntime（构造期装配面）
+import :shaders;       // buildTrainingShaders（shader object 烘焙分区）
+import :prev_out;      // registerTrainingPrevOutBodies（切片 3a 时间维 warp 转置三 pass）
 import VmaRaii;        // VmaBuffer（优化器梯度源失效转发）
 import kdxstd;
 import kdxvk;
@@ -120,7 +125,8 @@ void setupTrainingLinearClampSampler(TrainingRuntime& rt) {
 		vk::HostAddressRangeEXT{*slotAddr, samplerHeap.getDescriptorSize()});
 }
 
-/** 阶段 4 切片 2：图里的时域段 pass 数量（0..4：2 上传 + temporal_dloss + prev-out commit）。 */
+/** 阶段 4 切片 2/3a：图里的时域段 pass 数量（0..7：2 上传 + temporal_dloss + 转置三 pass +
+ *  prev-out commit）。 */
 [[nodiscard]] uint32_t countTemporalTrainingPasses(const CompiledRenderGraph& graph) {
 	const auto hasCompute = [&](std::string_view name) {
 		return graphHasPassState(graph.passes, RgPassKind::compute, name) ? 1u : 0u;
@@ -132,7 +138,11 @@ void setupTrainingLinearClampSampler(TrainingRuntime& rt) {
 		}) ? 1u : 0u;
 	};
 	return hasCompute(kTrainingPrevGtUploadPassName) + hasCompute(kTrainingVelocityUploadPassName)
-		+ hasCompute(kTrainingTemporalDlossPassName) + hasCommit(kTrainingPrevOutCommitPassName);
+		+ hasCompute(kTrainingTemporalDlossPassName)
+		+ hasCompute(kTrainingTemporalPrevOutClearPassName)
+		+ hasCompute(kTrainingTemporalPrevOutAdjointPassName)
+		+ hasCompute(kTrainingTemporalPrevOutFinalizePassName)
+		+ hasCommit(kTrainingPrevOutCommitPassName);
 }
 
 /** 校验训练图 pass 计数与 `config->loss` 形态一致（不完整/不符 = refuse）。@return 是否时域图形态 */
@@ -144,10 +154,12 @@ void setupTrainingLinearClampSampler(TrainingRuntime& rt) {
 			"training_accum_lr_adjoint / training_instability_adjoint / "
 			"training_reactivity_adjoint / training_dparams_reduce 必须同时落图）");
 	const uint32_t temporalCount = countTemporalTrainingPasses(graph);
-	if (temporalCount != 0u && temporalCount != 4u)
+	if (temporalCount != 0u && temporalCount != 7u)
 		refuseTraining("训练图时域段不完整（training_prev_gt_upload / training_velocity_upload / "
-			"training_temporal_dloss / training_prev_out_commit 必须同批落图）");
-	const bool temporalGraph = temporalCount == 4u;
+			"training_temporal_dloss / training_temporal_prev_out_clear / "
+			"training_temporal_prev_out_adjoint / training_temporal_prev_out_finalize / "
+			"training_prev_out_commit 必须同批落图）");
+	const bool temporalGraph = temporalCount == 7u;
 	const bool temporalLoss = config.loss == "l2_temporal";
 	if (temporalLoss != temporalGraph)
 		refuseTraining(std::string{"训练图形态与 TrainingConfig.loss 不一致（loss="}
@@ -472,6 +484,7 @@ void addTrainingBodies(ComputeRegistry& registry,
 	add(TrainingPassBody::Stage::instabilityAdjoint, kTrainingInstabilityAdjointPassName);
 	add(TrainingPassBody::Stage::reactivityAdjoint, kTrainingReactivityAdjointPassName);
 	add(TrainingPassBody::Stage::dparamsReduce, kTrainingDparamsReducePassName);
+	registerTrainingPrevOutBodies(registry, runtime, temporalGraph);
 }
 
 }  // namespace
