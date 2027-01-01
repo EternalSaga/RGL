@@ -129,7 +129,9 @@
 - **自动微分不是硬依赖**：允许手写 adjoint Slang（graph/资源/非可导点手写；简单连续局部数学可
   继续 `bwd_diff`）；前向保持单一来源，手写反向靠全链有限差分/解析梯度体检兜底。
 - 后续（归 `docs/上采样可微训练_plan.md`）：反向 pass 入图+梯度附件、参数/梯度缓冲与确定性归约、
-  优化器、TBPTT 窗口与 checkpointing、GT 基础设施与首次自动调参闭环。
+  优化器、TBPTT 窗口与 checkpointing、GT 基础设施与首次自动调参闭环。**TBPTT 离线合同**
+  （K 槽历史状态快照/输出槽/重放恢复语义、窗口边界 detach、离线执行器）现行写在
+  `docs/上采样可微训练_plan.md` 阶段 4 切片 3b；读数见 `docs/近期实测数据.md §11`。
   所有可训练参数须住数据/CB/参数缓冲而非编译期字面量；参数存储分层：Lua `fsr.tunables` 表只装
   几十～几百个标量启发式参数/超参，CNN 权重/大张量走二进制权重文件 + GPU 参数/梯度缓冲，绝不
   进 `runtime.lua`。**阶段 2 已落**：单一参数注册表 `kdx/base/upscale_param_registry.cppm`

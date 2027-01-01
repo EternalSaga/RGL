@@ -149,7 +149,21 @@ set(FSR_OWN_ORACLE_SPVS
     "${CMAKE_BINARY_DIR}/kdx/generated_shaders/upscale_prepare_reactivity.comp.spv"
     "${CMAKE_BINARY_DIR}/kdx/generated_shaders/upscale_luma_instability.comp.spv"
     "${CMAKE_BINARY_DIR}/kdx/generated_shaders/upscale_accumulate_sharpen.comp.spv"
-    "${CMAKE_BINARY_DIR}/kdx/generated_shaders/upscale_rcas.comp.spv")
+    "${CMAKE_BINARY_DIR}/kdx/generated_shaders/upscale_rcas.comp.spv"
+    # 阶段 4 切片 3b：离线 TBPTT 执行器复用训练图 shader SPV（同一批生成物，不另编）。
+    "${CMAKE_BINARY_DIR}/kdx/generated_shaders/training_gt_upload.comp.spv"
+    "${CMAKE_BINARY_DIR}/kdx/generated_shaders/training_loss_temporal.comp.spv"
+    "${CMAKE_BINARY_DIR}/kdx/generated_shaders/training_loss_reduce.comp.spv"
+    "${CMAKE_BINARY_DIR}/kdx/generated_shaders/training_temporal_dloss.comp.spv"
+    "${CMAKE_BINARY_DIR}/kdx/generated_shaders/training_rcas_adjoint.comp.spv"
+    "${CMAKE_BINARY_DIR}/kdx/generated_shaders/training_accum_adjoint.comp.spv"
+    "${CMAKE_BINARY_DIR}/kdx/generated_shaders/training_accum_lr_adjoint.comp.spv"
+    "${CMAKE_BINARY_DIR}/kdx/generated_shaders/training_instability_adjoint.comp.spv"
+    "${CMAKE_BINARY_DIR}/kdx/generated_shaders/training_reactivity_adjoint.comp.spv"
+    "${CMAKE_BINARY_DIR}/kdx/generated_shaders/training_dparams_reduce.comp.spv"
+    "${CMAKE_BINARY_DIR}/kdx/generated_shaders/training_temporal_prev_out_clear.comp.spv"
+    "${CMAKE_BINARY_DIR}/kdx/generated_shaders/training_temporal_prev_out_adjoint.comp.spv"
+    "${CMAKE_BINARY_DIR}/kdx/generated_shaders/training_temporal_prev_out_finalize.comp.spv")
 add_custom_target(fsr_own_oracle_spv DEPENDS ${FSR_OWN_ORACLE_SPVS})
 add_executable(fsr_own_oracle)
 target_sources(fsr_own_oracle PRIVATE
@@ -157,6 +171,10 @@ target_sources(fsr_own_oracle PRIVATE
     BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/fsr_own_oracle"
     FILES
         "${CMAKE_CURRENT_SOURCE_DIR}/fsr_own_oracle/common.cppm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/fsr_own_oracle/gpu.cppm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/fsr_own_oracle/forward.cppm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/fsr_own_oracle/tbptt_gpu.cppm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/fsr_own_oracle/tbptt.cppm"
         "${CMAKE_CURRENT_SOURCE_DIR}/fsr_own_oracle/main.cppm")
 target_compile_features(fsr_own_oracle PRIVATE cxx_std_23)
 target_link_libraries(fsr_own_oracle PRIVATE kdxbase kdxstd Vulkan::Vulkan)

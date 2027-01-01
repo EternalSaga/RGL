@@ -190,7 +190,7 @@ struct OwnRawHeader {
 };
 static_assert(sizeof(OwnRawHeader) == 64, "KDXRAW01 头必须 64 字节");
 
-std::vector<uint8_t> encodeOwnRaw(uint32_t width, uint32_t height, std::string_view tag,
+export std::vector<uint8_t> encodeOwnRaw(uint32_t width, uint32_t height, std::string_view tag,
 	uint32_t bpp, const uint8_t* payload, size_t payloadBytes)
 {
 	std::vector<uint8_t> out(64 + payloadBytes);
@@ -205,6 +205,45 @@ std::vector<uint8_t> encodeOwnRaw(uint32_t width, uint32_t height, std::string_v
 	std::memcpy(out.data(), &h, sizeof(h));
 	if (payloadBytes != 0)
 		std::memcpy(out.data() + 64, payload, payloadBytes);
+	return out;
+}
+
+/**
+ * 解析 KDXRAW01 容器（与 `encodeOwnRaw` 对偶；只给 dev-only 夹具读回固定边界输入用）。
+ * @return 成功时 meta = 头字段、payload = 负载字节；任何错 = 抛 std::runtime_error。
+ */
+export struct OwnRawFile {
+	uint32_t width = 0;
+	uint32_t height = 0;
+	uint32_t bpp = 0;
+	std::string format;
+	std::vector<uint8_t> payload;
+};
+export OwnRawFile parseOwnRaw(const uint8_t* data, size_t size, std::string_view what);
+
+OwnRawFile parseOwnRaw(const uint8_t* data, size_t size, std::string_view what)
+{
+	if (size < sizeof(OwnRawHeader))
+		throw std::runtime_error(std::string{"fsr_own_oracle: "} + std::string{what}
+			+ ": 小于 64B KDXRAW01 头");
+	OwnRawHeader h{};
+	std::memcpy(&h, data, sizeof(h));
+	if (std::memcmp(h.magic, "KDXRAW01", 8) != 0)
+		throw std::runtime_error(std::string{"fsr_own_oracle: "} + std::string{what}
+			+ ": magic 不是 KDXRAW01");
+	if (h.formatTagLen >= sizeof(h.formatTag))
+		throw std::runtime_error(std::string{"fsr_own_oracle: "} + std::string{what}
+			+ ": formatTagLen 越界");
+	if (h.payloadBytes != uint64_t(h.width) * h.height * h.bytesPerPixel
+		|| size - sizeof(OwnRawHeader) != h.payloadBytes)
+		throw std::runtime_error(std::string{"fsr_own_oracle: "} + std::string{what}
+			+ ": payloadBytes 与尺寸/文件长度不自洽");
+	OwnRawFile out;
+	out.width = h.width;
+	out.height = h.height;
+	out.bpp = h.bytesPerPixel;
+	out.format.assign(h.formatTag, h.formatTagLen);
+	out.payload.assign(data + sizeof(OwnRawHeader), data + size);
 	return out;
 }
 
@@ -344,7 +383,7 @@ export std::string ownSha256Hex(const std::vector<uint8_t>& bytes)
 }
 
 // ── 确定性合成输入（与 vendor smoke/fsr_oracle.cpp 同字节；输入 SHA 是 A0 判据）──────
-uint16_t ownFloatToHalf(float f)
+export uint16_t ownFloatToHalf(float f)
 {
 	const uint32_t x = ownFloatBits(f);
 	const uint32_t sign = (x >> 16) & 0x8000u;

@@ -1361,9 +1361,43 @@ C++ 前向 plan 的生产 owner 迁到 Lua，给前向图一个单一归属。�
 >      l2 出现新 pass/buffer 必红、accum 三段外部 buffer 屏障）。架构常量：P3b-BUF 图计划
 >      buffer 屏障白名单 `isGraphPlanSyncedBuffer`（`reconcileAttachmentSyncEdges` 豁免 +
 >      装配账本要求编译产物真有屏障）。
+>   3b. ✅ 已落地（2027-01-01）dev-only **离线 TBPTT K=2/K=4 执行器 + K 槽状态缓存合同**
+>      （`tools/fsr_own_oracle --tbptt`；`tbptt.cppm`/`tbptt_gpu.cppm`，前向复用拆出的
+>      `forward.cppm` + 共用 `gpu.cppm`；共享生产/训练 SPV 与 `compute_bindings_generated`，
+>      不抄第二份 Vulkan 锅炉/绑定号；dev 辅助 `tbptt_seed_add.comp.slang` 由夹具用
+>      `#COMMON` flags 编 SPV；不改生产图/host 主循环）。**窗口数学（候选 1）**：窗口 loss =
+>      Σ_t L_t（l2_temporal：空间 L2 + 时域 L1 warp，λ_T=0.05）；帧 t 的 loss 产
+>      `dL_t/dout_t` 与切片 3a `dL_t/dprev_out_{t-1}`；反向 seed_t = dloss_t + dgrad_{t+1}
+>      （固定相加），反向链复用现网 rcas→accum→accum_lr→instability→reactivity→
+>      dparams_reduce；dParams 按帧升序固定累加，不每帧更新参数；窗口首帧 prev_out dgrad
+>      丢弃（窗口边界 detach，不越窗）；burn-in 帧只推前向不算 loss/反向。**K 槽状态缓存
+>      合同（后续生产图“按需状态缓存”草案）**：按窗口帧存 9 枚前向 history 状态快照
+>      （`internal_upscaled_1/2`、`luma_history_1/2`、`accumulation_1/2`、`luma_1/2`、
+>      `new_locks`）+ 1 枚 rgba16 输出快照（承担 `training_prev_out` 历史语义）；反向时恢复
+>      该帧快照并重放 8 pass 得到 `training_*_adjoint` 读取的全部前向激活/中间附件
+>      （loss/dloss/dgrad 由缓存 out + 数据集输入/GT/velocity 重算，不另存 2 枚 RGBA32/帧；
+>      若改存每帧 +32 B/输出像素）；恢复只覆盖 9 枚 history 状态，其余由重放+清值动作重建。
+>      状态缓存恢复语义可用 `--verify-replay` 回读重放 out 与原快照逐位比对（实测全 true；
+>      `wrong-state-slot`/`no-restore` 变异必红）。夹具 `tools/training_tbptt_check.py`
+>      （`--selftest` 11 组；真 GPU：K=2/K=4 × burnin 0/1 raw FD 正锚、identity=0、
+>      no-dgrad/sign-flip/self-frame/next-frame/half-dloss/leak-prewindow 反锚、wrong-slot/no-restore
+>      缓存变异、两跑 `result_sha`/dump 逐字节、640×360/1280×720 实测显存；读数 →
+>      `build/training_fixture_tbptt/readings.json` / `docs/近期实测数据.md §11`）。
+>      关键读数：K=2 B=0 解析 `-1.193772e-4` vs 4 阶 5 点 FD `-1.186370e-4` rel `0.62%`
+>      （容差 2% 同既有 rcas 夹具）；K=1 detach 冒充 rel `35.2%` 必红（跨帧边占解析
+>      `35.7%`）；K=2 B=1 边界冻结 FD rel `0.41%`，不冻结（full FD）差 `16.8%`，
+>      leak-prewindow rel `17.4%`（vs frozen）且与 full FD rel `0.37%`；K=4 B=0 rel `0.26%`；
+>      两跑逐位一致；VVL 0 error；前向 oracle 回归 `just fsr-own-oracle-gpu` 15 组 PASS。
+>      内存（render=upscale 1:1，按 `VkMemoryRequirements.allocationSize` 实测求和）：
+>      640×360 每帧缓存 `11.20 MiB`（K=2 `22.41`/K=4 `44.81`）；1280×720 每帧 `44.06 MiB`
+>      （K=2 `88.13`/K=4 `176.25`）。**下一步生产拓扑意义**：把该 slot 快照/重放合同接进
+>      训练子系统的 host 窗口循环（单帧静态图多次执行 + 按需状态槽/恢复，不改交付
+>      `aa=fsr`）；non-sharpness 旋钮改变前向 history 状态，其 FD 还需后续补 pass1–4/
+>      history adjoint（候选 2/3），本刀只验证候选 1 + 状态缓存契约。
 >   3. 按需训练状态缓存（K 槽 history/checkpoint/dhistory）+ dev-only 离线执行器验证 K=2/4
 >      TBPTT 数学（burn-in no-grad/窗口 detach/跨帧累加/FD 对拍/内存量测）→ 再定生产 host 循环
->      如何调多次图执行；
+>      如何调多次图执行；（离线合同与 K=2/K=4 验证已由 3b 落地；本条剩生产图按需状态缓存
+>      接入 + host 多次图执行拓扑）；
 >   4. 补 pass1–4/history adjoint + 序列训练循环/留出/日志/checkpoint + 首次自动调参闭环。
 
 1. **TBPTT**：warmup burn-in（no-grad）+ 窗口 K=4/8；窗口边界 detach history（forward 状态
