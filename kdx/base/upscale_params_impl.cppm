@@ -5,6 +5,7 @@ module;
 export module upscale_params:impl;
 
 import kdxstd;
+import raw_image;  // 半精度编码的唯一实现 rawFloatToHalf（kdxbase 共用，不在此另抄一份）
 import upscale_params;
 import upscale_types;
 
@@ -14,41 +15,6 @@ import upscale_types;
 
 namespace Knodax {
 namespace {
-
-/** float 位模式（golden 位对拍/半精度打包用）。 */
-uint32_t upscaleFloatBits(float v) {
-	return std::bit_cast<uint32_t>(v);
-}
-
-/**  IEEE float32 → binary16（就近偶数；对齐 vendor `ffxF32ToF16` 的工作点表）。 */
-uint16_t upscaleFloatToHalf(float f) {
-	const uint32_t x = upscaleFloatBits(f);
-	const uint32_t sign = (x >> 16u) & 0x8000u;
-	int32_t exp = static_cast<int32_t>((x >> 23u) & 0xFFu) - 127 + 15;
-	uint32_t man = x & 0x7FFFFFu;
-	if (exp <= 0) {
-		if (exp < -10)
-			return static_cast<uint16_t>(sign);
-		man |= 0x800000u;
-		const int shift = 14 - exp;
-		uint32_t m = man >> shift;
-		if ((man >> (shift - 1)) & 1u)
-			++m;
-		return static_cast<uint16_t>(sign | m);
-	}
-	if (exp >= 31)
-		return static_cast<uint16_t>(sign | 0x7C00u);
-	uint32_t m = man >> 13u;
-	if (man & 0x1000u)
-		++m;
-	if (m == 0x400u) {
-		m = 0;
-		++exp;
-	}
-	if (exp >= 31)
-		return static_cast<uint16_t>(sign | 0x7C00u);
-	return static_cast<uint16_t>(sign | (static_cast<uint32_t>(exp) << 10u) | m);
-}
 
 /**  vendor `setupDeviceDepthToViewSpaceDepthParams` 同序同式。 */
 void setupDeviceDepthToViewSpaceDepth(UpscaleConstants& c, const UpscaleDispatchDesc& d,
@@ -263,8 +229,8 @@ UpscaleRcasConstants upscaleRcasConfig(float sharpness) {
 	const float remapped = (-2.0f * sharpness) + 2.0f;
 	const float s = std::exp2(-remapped);
 	UpscaleRcasConstants out{};
-	out.rcasConfig[0] = upscaleFloatBits(s);
-	const uint16_t h = upscaleFloatToHalf(s);
+	out.rcasConfig[0] = std::bit_cast<uint32_t>(s);
+	const uint16_t h = rawFloatToHalf(s);
 	out.rcasConfig[1] = static_cast<uint32_t>(h) | (static_cast<uint32_t>(h) << 16u);
 	out.rcasConfig[2] = 0u;
 	out.rcasConfig[3] = 0u;

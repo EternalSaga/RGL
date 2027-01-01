@@ -1319,7 +1319,12 @@ C++ 前向 plan 的生产 owner 迁到 Lua，给前向图一个单一归属。�
 >     白拿）；loss 口径推荐空间 L2 + 时域 L1 warp（`λ_T=0.05`，K=1 prev-out detach）、留出集
 >     保持 `gt-dynamic-seq-v1` schema + 外置 split 列表、候选仍不自动回灌，按此推进。
 > - **实施切片（按序，低风险先行）**：
->   1. 多帧数据窗口加载器（按窗口读 GT/inputs）+ 外置 split/留出校验；
+>   1. ✅ 已落地（2027-01-01）多帧数据窗口加载器 + 外置 split/留出校验：
+>      `kdx/base/training_dataset.cppm`（`loadTrainingGtWindow`/`loadTrainingInputFrame`，解析住
+>      `:impl`，half→float 吃 `raw_image::rawHalfToFloat` 单源）+ `kdx/base/training_split.cppm`
+>      （`gt-split-v1` 外置列表，归一化去重 + train/validation 重叠隔离）；判据
+>      `tests/test_training_dataset.cppm`（M1–M14）与 `tests/test_training_split.cppm`（M1–M11）；
+>      契约 → `docs/GT口径与序列格式_规范.md` §2.6。不接 `TrainingConfig`/主循环（后续切片）。
 >   2. 正式 loss 的 K=1 时域项（prev-out 残差、prev GT、velocity/depth 训练槽，λ_T=0.05，
 >      identity/冻结历史/错帧反锚 + raw FD）；
 >   3. 按需训练状态缓存（K 槽 history/checkpoint/dhistory）+ dev-only 离线执行器验证 K=2/4

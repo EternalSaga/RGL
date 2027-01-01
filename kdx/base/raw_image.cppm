@@ -350,6 +350,80 @@ export inline constexpr uint32_t rawImageFormatBytes(std::string_view tag) {
 }
 
 /**
+ * IEEE 754 binary16 → float（**唯一**位级实现）。
+ *
+ * 覆盖次正规（exp=0, frac≠0 规格化移位）、±0（符号保留）、±Inf 与 NaN（尾数原样搬入）。
+ * 两个消费者：引擎回读 PNG 映射（`capture_sink:pixel` 的旧私有副本因 import 闭包贴着
+ * 96/96 基线暂留，位级对拍在 `tests/test_training_dataset.cppm`）与训练数据集输入解码
+ * （`training_dataset:impl` 的 rgba16_sfloat 输入）。别在别处再写第三份。
+ * @param halfBits 16 位半精度位模式（payload 按小端拼合）
+ * @return 对应单精度值
+ */
+export inline float rawHalfToFloat(uint16_t halfBits) {
+	const uint32_t sign = static_cast<uint32_t>(halfBits & 0x8000u) << 16;
+	int32_t exp = (halfBits >> 10) & 0x1F;
+	uint32_t frac = halfBits & 0x3FFu;
+	uint32_t bits = 0;
+	if (exp == 0) {
+		if (frac == 0) {
+			bits = sign;  // ±0
+		} else {
+			exp = 127 - 15 + 1;  // denorm → 规格化
+			while ((frac & 0x400u) == 0) {
+				frac <<= 1;
+				--exp;
+			}
+			frac &= 0x3FFu;
+			bits = sign | (static_cast<uint32_t>(exp) << 23) | (frac << 13);
+		}
+	} else if (exp == 31) {
+		bits = sign | 0x7F800000u | (frac << 13);  // ±Inf / NaN
+	} else {
+		exp = exp - 15 + 127;
+		bits = sign | (static_cast<uint32_t>(exp) << 23) | (frac << 13);
+	}
+	float out = 0.0f;
+	std::memcpy(&out, &bits, sizeof(out));
+	return out;
+}
+
+/**
+ * IEEE float32 → binary16（就近舍入，对齐 vendor `ffxF32ToF16` 的工作点表；**唯一**位级
+ * 实现）。返回值打包（`rcasConfig[1]` 低位半字）用。非正规格化时
+ * 绝对值 < 2^-25 冲零；溢出（≥ 65520）落 ±Inf。NaNs 同旧实现落 ±Inf（只服务有限工作点）。
+ * @param value 单精度值
+ * @return 16 位半精度位模式
+ */
+export inline uint16_t rawFloatToHalf(float value) {
+	const uint32_t x = std::bit_cast<uint32_t>(value);
+	const uint32_t sign = (x >> 16u) & 0x8000u;
+	int32_t exp = static_cast<int32_t>((x >> 23u) & 0xFFu) - 127 + 15;
+	uint32_t man = x & 0x7FFFFFu;
+	if (exp <= 0) {
+		if (exp < -10)
+			return static_cast<uint16_t>(sign);
+		man |= 0x800000u;
+		const int shift = 14 - exp;
+		uint32_t m = man >> shift;
+		if ((man >> (shift - 1)) & 1u)
+			++m;
+		return static_cast<uint16_t>(sign | m);
+	}
+	if (exp >= 31)
+		return static_cast<uint16_t>(sign | 0x7C00u);
+	uint32_t m = man >> 13u;
+	if (man & 0x1000u)
+		++m;
+	if (m == 0x400u) {
+		m = 0;
+		++exp;
+	}
+	if (exp >= 31)
+		return static_cast<uint16_t>(sign | 0x7C00u);
+	return static_cast<uint16_t>(sign | (static_cast<uint32_t>(exp) << 10u) | m);
+}
+
+/**
  * 编码一张原始图（头 + 行紧凑 payload）。
  *
  * 校验（都在抛之前）：格式 tag 长度 < 24；tag 在支持表里（否则抛 std::invalid_argument，

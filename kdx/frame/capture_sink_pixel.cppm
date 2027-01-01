@@ -69,6 +69,11 @@ float u32ToFloat(uint32_t b) {
 /**
  * IEEE binary16 → float（HDR 后缓冲 R16G16B16A16_SFLOAT 回读转换）。
  * denorm（exp=0）走规格化移位；exp=31 透传 ±Inf/NaN（frac 原样搬入尾数）。
+ *
+ * ⚠ 统一实现已收口到 `raw_image::rawHalfToFloat`（kdxbase）；本副本是既有实现，位级
+ * 与统一实现一致（`tests/test_training_dataset.cppm` 全 65536 位模式对拍）。未能直接
+ * 改调统一实现的原因 = 本分区的 import 闭包已贴基线 `96/96`，再加 `import raw_image`
+ * 会超棘轮预算；等闭包有余量（降基线后）再删本副本改为调用。
  * @param h 16 位半精度位模式（调用端按小端拼合）
  * @return 对应单精度值
  */

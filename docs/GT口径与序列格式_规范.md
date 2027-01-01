@@ -156,6 +156,39 @@ pitchDegrees,fovDegrees}, exposure, near, far}))`（键排序、分隔符 `,`/`:
 - 覆盖筛选只用 §2.4 的 `validate --coverage` / `--max-sky-fraction <档>`，默认不变（不误伤
   合理天空背景）；既有 `fox_skeletal` 天空 45.1% 作为物体/骨骼运动样例可用，不另造低机位场景。
 
+### 2.6 训练数据加载器契约与 `gt-split-v1`（阶段 4 切片 1）
+
+> 实现在 `kdx/base/training_dataset.cppm`（实现分区 `training_dataset:impl`）与
+> `kdx/base/training_split.cppm`（实现分区 `training_split:impl`），kdxbase 纯 CPU 零设备。
+> **不改** `gt-dynamic-seq-v1` schema：训练/留出划分住外置列表文件。本刀只做数据侧，不接
+> `TrainingConfig`/训练循环。
+
+- **GT 窗口** `loadTrainingGtWindow(datasetDir, startFrame, count)`：manifest 只读/解析一次；
+  `count ≥ 1`、`startFrame < frames.size()`、`startFrame + count ≤ frames.size()`（64 位判断，防
+  uint32 回绕）；窗口内所有帧 GT 尺寸必须一致（不一致点名帧序号与尺寸）；每帧字段/容器/格式/
+  尺寸/非有限校验与 `loadTrainingGtFrame` 共用同一套 helper 与错误语义；错误一律
+  `ConfigLoadFailed` 并点名 startFrame/count/frames/路径。
+- **输入帧** `loadTrainingInputFrame(datasetDir, frameIndex)`：`inputs.{color,scene_hdr,depth,
+  velocity}` 必须是对象且 `file`/`format`/`width`/`height` 齐全；`file` 必须是数据集内相对路径
+  （不得绝对、不得含 `..`）；`format` 期望 `color/scene_hdr/velocity = rgba16_sfloat`（解码成
+  RGBA float，channels=4）、`depth = d32_sfloat`（channels=1）；容器 KDXRAW01 头合法且
+  格式/尺寸/bytesPerPixel 与 manifest 一致；manifest 若声明 `bytes` 必须等于文件实际字节数；
+  四张输入尺寸一致；解码后所有值有限（NaN/Inf 拒）；**不做 sha256 校验**（与 GT 加载器一致）。
+  错误点名 frame + 输入名 + 原因。
+- **half↔float 单一来源**：`kdx/base/raw_image.cppm` 的 `rawHalfToFloat` / `rawFloatToHalf`
+  （IEEE binary16：次正规/±0/±Inf/NaN/溢出；`upscale_params` 的 rcasConfig 打包与
+  `training_dataset` 输入解码共用）；`capture_sink:pixel` 的私有副本因 import 闭包贴着基线
+  暂留，位级对拍在 `tests/test_training_dataset.cppm`（全 65536 位模式）。
+- **外置 split 列表 `gt-split-v1`**（`loadTrainingSplitList(path)`）：根键白名单**恰好**
+  `schema`/`train`/`validation`（无其它可选键）；`schema` 精确 `gt-split-v1`；`train`/
+  `validation` 均非空数组、元素非空字符串；同一列表内**归一化后**重复项拒；`train` 与
+  `validation` 重叠拒（留出隔离硬判据）；项必须是相对路径（不得以 `/` 或 `\` 开头）且归一化后
+  不得越出列表根（前导 `..` 拒）；不要求数据集目录存在。
+- **归一化口径**（`trainingSplitNormalize`，装载与查询 `trainingSplitRole`/
+  `trainingSplitContains` 共用同一份）：`\`→`/`；连续 `/` 折叠、尾 `/` 去掉；`.`/`./` 段丢弃；
+  `..` 弹出前一段；不做文件系统解析、不做大小写折叠/Unicode 归一化。装载后列表元素存归一化
+  值（保序）；查询键为绝对路径/空/越根一律不匹配。错误一律 `ConfigLoadFailed` 点名路径/项。
+
 ## 3. 序列指标定义（`imgqa seq-metrics`）
 
 - **定位**：dev-only **report-only**（只出读数、不判交付画质；PSNR/SSIM 不作交付判据，定义

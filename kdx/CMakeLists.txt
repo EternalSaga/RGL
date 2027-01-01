@@ -624,8 +624,10 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/vkerror.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/gbuffer_contract.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/raw_image.cppm"  # 原始回读容器契约（纯 stdlib，引擎写 / tools/imgqa 读的同一份头格式）：头布局 + encode/parse + 唯一附件名单。拆的判据 = 消费方跨进程（工具侧也要 import 同一份），不能住 kdxframe 的 frame_capture 里
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/training_dataset.cppm"  # dev-only 训练 GT 帧加载接口（gt-dynamic-seq-v1 manifest + KDXRAW01 rgba32_sfloat 校验；kdxbase 零设备）
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/training_dataset_impl.cppm"  # 同上实现分区（manifest JSON/容器读取与非有限 fail-fast）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/training_dataset.cppm"  # dev-only 训练数据加载接口（gt-dynamic-seq-v1 manifest + KDXRAW01：GT 单帧/多帧窗口 + 四输入帧；kdxbase 零设备；拆的判据 = 值类型/声明 vs JSON/IO 解析体，解析住 :impl）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/training_dataset_impl.cppm"  # 同上实现分区（manifest 单次装载 + GT 单帧/窗口共享校验 + 输入帧规格表/半精度解码/有限 fail-fast；half→float 吃 raw_image::rawHalfToFloat 单源）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/training_split.cppm"  # dev-only 训练/留出划分列表接口（外置 gt-split-v1，不改 gt-dynamic-seq-v1 schema；kdxbase 零设备）：严格解析/归一化/留出隔离 + 查询 helper；拆的判据 = 值类型/声明 vs JSON 解析体
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/training_split_impl.cppm"  # 同上实现分区（根键白名单/非空数组/相对路径/归一化去重/train-validation 重叠 fail-fast）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/slot_ledger.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/pending_evictions.cppm"  # B2-4③′ 债-124：frames-in-flight 逐出台账（纯逻辑，kdxgfx/kdxscene 两侧共用）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/compute_access_log.cppm"  # B2-2：compute 访问日志 + hazard 派生（纯值 + 一次查表，零设备 ⟹ kdxbase；裁决在 kdxgfx 的 offgraph_sync）
