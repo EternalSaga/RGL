@@ -155,7 +155,14 @@ export inline constexpr std::array<std::string_view, 3> kRawReadbackCandidates{
 //     材质掩膜 A/B 配对差用它，而不是交付 PNG 的 8-bit 量化值）。
 // 两枚都按 `kFloatRadianceLog` 档落盘 PNG（数值判据吃 `.bin`）。存在性仍由运行期图决定
 // （`scene_hdr` 在自定义图可能没有；点名而图里没有 = 404）。
-export inline constexpr std::array<std::string_view, 29> kRawReadbackOptionalAttachments{
+// 🔴 **第三十~三十四枚（数学视图阶段 2 第 1 步，2027-01-01）**：逐 pass 反向邻接 / 贡献图
+// （`training_rcas_dinput`、`training_accum_dmask_local`、`training_accum_dluma_local`、
+// `training_accum_dmask`、`training_accum_dluma`）。前三枚 rgba32_sfloat（16 B/px）、
+// 后两枚 `r32_sfloat`（4 B/px，单通道 luma 伴随；容器新增该档）。`imgqa sensitivity-report`
+// 用它们出「每 pass 的 dL/d 附件范数 / 逐像素贡献图」；数值判据只吃 `.bin`，PNG 走
+// `kFloatRadianceLog` 观察档（r32_sfloat 按灰度展开）。存在性仍由运行期图决定
+// （训练子系统未声明 = 图里没有 ⟹ 点名 404）。
+export inline constexpr std::array<std::string_view, 34> kRawReadbackOptionalAttachments{
 	"rtgi_fixed", "rtgi_fixed2", "rtgi_denoise_radiance", "rtgi_denoise_accum",
 	"rtgi_diffuse", "rtgi_diffuse_full", "rtgi_hitdist",
 	"gbuffer_metalrough", "gbuffer_albedo", "rtgi_denoise_guides0",
@@ -190,7 +197,13 @@ export inline constexpr std::array<std::string_view, 29> kRawReadbackOptionalAtt
 	// 第二十九枚（阶段 4 切片 3a，仅 `loss="l2_temporal"` 图形态）：`training_prev_out_dgrad`
 	// （时间维 warp 转置 adjoint 的 dL_temporal/d prev_out，输出分辨率 rgba32_sfloat 16 B/px，
 	// K>1 TBPTT 历史 seed）。按 `kFloatRadianceLog` 落盘 PNG；存在性由运行期图决定。
-	"training_prev_out_dgrad"};
+	"training_prev_out_dgrad",
+	// 第三十~三十四枚（数学视图阶段 2 第 1 步）：逐 pass 反向邻接/贡献图。顺序固定 =
+	// rcas dinput（输出分辨率 rgba32_sfloat）、accum dmask local（输出分辨率 rgba32_sfloat）、
+	// accum dluma local（输出分辨率 r32_sfloat 单通道 luma 伴随）、accum dmask（render 网格
+	// rgba32_sfloat）、accum dluma（render 网格 r32_sfloat 单通道 luma 伴随）。
+	"training_rcas_dinput", "training_accum_dmask_local", "training_accum_dluma_local",
+	"training_accum_dmask", "training_accum_dluma"};
 
 /** 名字在 debug 白名单里吗（顺序契约与 PNG 映射档都由它决定，见上一条）。 */
 export constexpr bool isRawReadbackOptionalAttachment(std::string_view name) {
@@ -307,6 +320,8 @@ constexpr std::optional<uint32_t> rawBytesPerPixel(std::string_view tag) {
 		return 2u;
 	if (tag == "rgba32_sfloat")
 		return 16u;
+	if (tag == "r32_sfloat")
+		return 4u;
 	if (tag == "rgba16_sfloat")
 		return 8u;
 	// 主深度图（D32_SFLOAT）——阶段 1B GT 配对序列的 depth 输入面；容器只存 4 B/px 原字节，

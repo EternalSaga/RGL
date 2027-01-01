@@ -463,6 +463,8 @@ void testSeqMetrics(Checker& c)
     checkSeqLoaderRoot(c, tmp);
     checkSeqLoaderFailFast(c, tmp);
     fs::remove_all(tmp, ec);
+    // 数学视图阶段 2：`sensitivity-report` 口径层 + 合成夹具端到端（同族 report-only 仪器）。
+    checkSensitivityAll(c);
 }
 
 }  // namespace Knodax::imgqa

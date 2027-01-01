@@ -88,6 +88,13 @@ add_executable(imgqa
     seq_metrics_io.cpp
     seq_metrics_cmd.cpp
     selftest_seq.cpp
+    # `sensitivity-report`（数学视图阶段 2 第 1 步，dev-only report-only）：spec 段 + 纯解码/
+    # 统计层 + 仪器/JSON 层 + 自检 TU。缝按职责切（照 seq-metrics 同一条）：metric 不碰磁盘/
+    # manifest/JSON（half 解码复用 half_bits.h），cmd 做 manifest/state 读盘与出表。
+    cli_table_sensitivity.cpp
+    sensitivity_report_metric.cpp
+    sensitivity_report_cmd.cpp
+    selftest_sensitivity.cpp
     cli_table_ssim.cpp  # 2026-11-17 门关逐位锚 → 相似度：`ssim` 段的 spec 正文（主表贴着 500 代码
     cli_table_luma.cpp  # P1-F1：`luma-stats` 段的 spec 正文（同上，缝按仪器切）
     cli_table_firefly.cpp  # 火点指标 `firefly` 段的 spec 正文（同上，缝按仪器切）

@@ -8,8 +8,8 @@
 >   状态缓存合同、离线序列训练器与首次自动调参闭环、候选回灌/留出 seq-metrics A/B/默认
 >   不变审计（逐项落地与读数见下文各落地块及 `docs/近期实测数据.md §10–13`；候选表
 >   `build/training_fixture_candidate/runs/train_main.lua` 只供验收，交付默认未改）。
-> - **下一优先项 = `docs/数学视图_plan.md`**（Math View 声明层/C++ 数据类型/固定梯度 manifest/
->   敏感度报告/recipe 反向生成）。
+> - **下一优先项 = `docs/数学视图_plan.md`**（Math View 阶段 1 声明层与阶段 2 敏感度/归因报告
+>   已落地；下一 = 阶段 3 recipe 反向生成试点，先解债-240 plan 通路裁决 + 扩充 mathOps schema）。
 > - **未做事项、规范去向与重开条件 → 本文 §8**（历史 adjoint 候选 2/3、生产图按需状态缓存 +
 >   host 窗口循环、训练/推断分离、目标游戏真实场景闭环、fp16 部署/QAT、C++ 数据类型与维护性、
 >   帧内迭代细化、阶段 5/CNN/权重扩展等）。
@@ -1611,16 +1611,17 @@ C++ 前向 plan 的生产 owner 迁到 Lua，给前向图一个单一归属。�
 | 自家上采样 8 pass/可替换节点契约、参数存储分层（`fsr.tunables` 标量 vs 权重 sidecar）、固定梯度表、dev-only host 优化器、`loss="l2" / "l2_temporal"` 与 λ_T、时间维 warp 转置 adjoint、K 槽状态缓存合同 | `docs/FSR纳入自身_规范.md §3.3/§3.4/§4` |
 | 可微渲染器用途（归因/性价比/死路审计/时间信用拆账/帧内迭代细化观察/时间 adjoint 跨子系统迁移） | `docs/可微渲染器用途_先遣调研.md` |
 | 训练/验证/反锚读数与日志（阶段 4） | `docs/近期实测数据.md §10–13`；夹具读数 `build/training_fixture_*/readings.json`（不入 git） |
-| dev-only 离线夹具入口（不参与交付） | `just upscale-grad-check`、`just fsr-own-oracle-gpu`、`tools/training_{loss,rcas_grad,accum_grad,lowres_grad,instability_grad,optimizer,temporal_loss,temporal_warp_adjoint,tbptt,sequence,candidate}_check.py` |
+| dev-only 离线夹具入口（不参与交付） | `just upscale-grad-check`、`just fsr-own-oracle-gpu`、`just sensitivity-check`、`tools/training_{loss,rcas_grad,accum_grad,lowres_grad,instability_grad,optimizer,temporal_loss,temporal_warp_adjoint,tbptt,sequence,candidate,sensitivity}_check.py` |
 
 ### 8.2 未做事项（按优先级；每条都要可验收，不静默降级）
 
 1. **P0 — 数学视图（下一项，最优先；`docs/数学视图_plan.md`）**：阶段 0 基线冻结 → 阶段 1
    Math View 声明层（C++ 数据类型单一来源 `MathValueSpec`/`BoundaryOpSpec`/`MathOpSpec`，
    固定梯度 manifest + 源码锚对账，Slang 自由函数反射先 spike、失败退回 C++ 声明表 +
-   sourceAnchor + 编译门）→ 阶段 2 敏感度报告 MVP（先吃现有 `training_*` 梯度产物）→ 阶段 3/4
-   recipe 反向生成试点。**C++ 提供数据类型/声明是这条线的维护性主线**：让参数、边界、梯度
-   代理、结构性零都从 C++ 声明/生成物消费，少抄表/少手写字符串。
+   sourceAnchor + 编译门）→ 阶段 2 敏感度报告 MVP（先吃现有 `training_*` 梯度产物）**均已落地**
+   （`docs/近期实测数据.md §14`）→ 阶段 3/4 recipe 反向生成试点**未开工**。**C++ 提供数据类型/
+   声明是这条线的维护性主线**：让参数、边界、梯度代理、结构性零都从 C++ 声明/生成物消费，少抄表/
+   少手写字符串。
 2. **P1 — TBPTT 完整时间 adjoint（候选 2/3 + pass1–4）**：当前只接 temporal loss 的 prev_out
    warp 边（候选 1）；未接 `accumulation`（p5 prevAccumSample，解锁
    `accumulationAddedPerFrame`）、`internal_upscaled`（p7 4×4 Lanczos2+重投影，速度因子主路径）、

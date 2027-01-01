@@ -79,7 +79,7 @@
 //   ⚠ 断言条数 = 本文件的机械护栏：**口径必须连命令一起写死**，否则两个人数出两个数（实测踩过：
 //   旧注释只写"grep -cE 数 chk 调用点"，改前用 `c\.chk\(` 数 .cpp 得 338、用 `\bchk\b` 连 .h 与
 //   注释一起数得 343，护栏当场不可证伪）。**唯一口径**：
-//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1909
+//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1935
 //   （只数 .cpp 里的调用点，**不含** selftest.h 的成员函数定义、不含注释。）
 //   2026-11-18 读回通路批：1650 → 1705（+55）。**每族**都上过变异（不是逐条：拼名 / 空表
 //   那类平凡断言靠同族的夹具一起被覆盖，没单独买变异），可红的实测出处 =
@@ -148,6 +148,9 @@
 //   同一份数据的闭式值 + 同数字不同刻度的可区分性；另两条命名面检查是 `static_assert`，不进
 //   本计数。可红性：把 percentileFraction 的 p 当 0..100 用（乘 100）→ 第一条红；把
 //   percentile100 改吃 0..1 → 第三条红）。
+//   2027-01-01 数学视图阶段 2 第 1 步：1909 → 1935（+26 全在新 TU `selftest_sensitivity.cpp`：
+//   四种浮点格式闭式统计 / 非有限不计入范数 / 未知格式跳过 / 长度不符抛 + 合成 manifest/state
+//   端到端 JSON 与反锚 declaredZeroButNonzero rc=1 + 缺输入抛）。变异红线见该 TU 头注。
 //   2026-12-23 债-224 ②：1840 → 1847（+7 全在 `testDeliveryEntitiesGate`：下沉形态生成成功 /
 //   靶落在场景档 / 全局不新增 entities / 靶全文恰 1 份 / 无位置抛 / 两来源并存抛 / 档名带
 //   .lua 抛。可红性实测：把生效场景档解析判成恒假 → 4 条红；删掉档名后缀守卫 →
@@ -408,6 +411,12 @@ void testLumaStats(Checker& c);
 // + depth 天空覆盖率与点名阈值 + 仪器层缺帧/错尺寸/非有限/预测缺失 fail-fast。定义住
 // `selftest_seq.cpp`；缝按被测仪器切（同 luma/selftest 段）。
 void testSeqMetrics(Checker& c);
+
+// `sensitivity-report`（数学视图阶段 2 第 1 步 dev-only 报告）口径层自检：四种浮点格式闭式
+// 统计 / 非有限不计入范数但计数 / 未知格式跳过 / 合成 manifest+state 端到端 JSON 与反锚
+// declaredZeroButNonzero（rc=1）+ 缺输入抛。名字是 `check...` 不是 `test...`：挂在
+// `testSeqMetrics` 体内跑（同 `checkGiAbAll` 先例，`cmdSelftest` 的 120 代码行上限）。
+void checkSensitivityAll(Checker& c);
 
 // 火点指标口径层：G-buffer 材质分格 + 局部孤立对比（不读图、不启引擎）。
 void testFireflyMetric(Checker& c);

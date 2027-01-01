@@ -217,10 +217,10 @@ TEST_CASE("raw_image 名单与引擎常量绑定（改名 = 这里红）") {
 //    （同一条绑定的编译期版本在 `frame_capture_impl.cppm` 的 `rawAttachmentNamesBound`，
 //    那一版红的是构建，这一版红的是"测试读到的名单与图侧名单是不是同一批东西"）；
 //  - 把候选四项的拼法换成"就地重抄字面量" → 本文件上面那条既有常量绑定用例先红。
-TEST_CASE("raw_image: debug 白名单十七枚与图侧附件名常量/契约表绑定（改名 = 这里红）") {
+TEST_CASE("raw_image: debug 白名单三十四枚与图侧附件名常量/契约表绑定（改名 = 这里红）") {
 	// 前提守卫：对空集合断言 = 假绿。⚠ 枚数只在这里钉一份（数组本身是真相源，这条钉"别偷偷少一项"）。
-	REQUIRE(Knodax::kRawReadbackOptionalAttachments.size() == 29);
-	const std::array<std::string_view, 29> graphNames{Knodax::kRtgiFixedName,
+	REQUIRE(Knodax::kRawReadbackOptionalAttachments.size() == 34);
+	const std::array<std::string_view, 34> graphNames{Knodax::kRtgiFixedName,
 		Knodax::kRtgiFixed2Name, Knodax::kRtgiDenoiseRadianceName, Knodax::kRtgiDenoiseAccumName,
 		Knodax::kRtgiDiffuseName, Knodax::kRtgiDiffuseFullName, Knodax::kRtgiHitDistName,
 		// ── P4 驱动量预飞行（第九~十四枚）──
@@ -245,7 +245,11 @@ TEST_CASE("raw_image: debug 白名单十七枚与图侧附件名常量/契约表
 		// 阶段 4 切片 2/3a（l2_temporal 形态）：prev-out history / prev GT / velocity /
 		// prev-out 转置 adjoint 历史 seed。
 		Knodax::kTrainingPrevOutName, Knodax::kTrainingPrevGtName,
-		Knodax::kTrainingVelocityName, Knodax::kTrainingPrevOutDgradName};
+		Knodax::kTrainingVelocityName, Knodax::kTrainingPrevOutDgradName,
+		// 数学视图阶段 2 第 1 步：逐 pass 反向邻接/贡献图（顺序固定）。
+		Knodax::kTrainingRcasDinputName, Knodax::kTrainingAccumDmaskLocalName,
+		Knodax::kTrainingAccumDlumaLocalName, Knodax::kTrainingAccumDmaskName,
+		Knodax::kTrainingAccumDlumaName};
 	for (std::size_t i = 0; i < graphNames.size(); ++i)
 		CHECK(Knodax::kRawReadbackOptionalAttachments[i] == graphNames[i]);
 	// 🔴 上面两枚 G-buffer 名字常量只保证"名字同源"，**通道语义靠格式**：
@@ -320,6 +324,29 @@ TEST_CASE("raw_image: debug 白名单十七枚与图侧附件名常量/契约表
 	// 第二十九枚（阶段 4 切片 3a）：时间维 warp 转置 adjoint 的 dL_temporal/d prev_out。
 	CHECK(Knodax::isRawReadbackOptionalAttachment("training_prev_out_dgrad"));
 	CHECK(Knodax::kRawReadbackOptionalAttachments[28] == Knodax::kTrainingPrevOutDgradName);
+	// 第三十~三十四枚（数学视图阶段 2）：逐 pass 反向邻接/贡献图，按名点名 + 下标固定。
+	for (std::string_view name : {"training_rcas_dinput", "training_accum_dmask_local",
+		 "training_accum_dluma_local", "training_accum_dmask", "training_accum_dluma"})
+		CHECK_MESSAGE(Knodax::isRawReadbackOptionalAttachment(name), "白名单里没有它：" << name);
+	CHECK(Knodax::kRawReadbackOptionalAttachments[29] == Knodax::kTrainingRcasDinputName);
+	CHECK(Knodax::kRawReadbackOptionalAttachments[30] == Knodax::kTrainingAccumDmaskLocalName);
+	CHECK(Knodax::kRawReadbackOptionalAttachments[31] == Knodax::kTrainingAccumDlumaLocalName);
+	CHECK(Knodax::kRawReadbackOptionalAttachments[32] == Knodax::kTrainingAccumDmaskName);
+	CHECK(Knodax::kRawReadbackOptionalAttachments[33] == Knodax::kTrainingAccumDlumaName);
+	// 容器认识这两个格式档（rgba32_sfloat 16B / r32_sfloat 4B 单通道 luma 伴随）。
+	CHECK(Knodax::rawImageFormatBytes("r32_sfloat") == 4u);
+	CHECK(Knodax::rawImageFormatBytes("rgba32_sfloat") == 16u);
+	{
+		// 新 5 枚必须能被 mergeRawReadbackCandidates 接受并按点名顺序追加在末尾。
+		const std::array<std::string_view, 5> newFive{"training_rcas_dinput",
+			"training_accum_dmask_local", "training_accum_dluma_local",
+			"training_accum_dmask", "training_accum_dluma"};
+		const auto mergedNew = Knodax::mergeRawReadbackCandidates(newFive);
+		REQUIRE(mergedNew.has_value());
+		CHECK(mergedNew->size() == Knodax::kRawReadbackCandidates.size() + 5);
+		for (std::size_t i = 0; i < newFive.size(); ++i)
+			CHECK((*mergedNew)[Knodax::kRawReadbackCandidates.size() + i] == newFive[i]);
+	}
 	CHECK(Knodax::kUpscaleFormat == "rgba16_sfloat");
 	CHECK(Knodax::rawImageFormatBytes(Knodax::kUpscaleFormat) == 8u);
 	CHECK(Knodax::kTrainingGtFormat == "rgba32_sfloat");
@@ -353,6 +380,8 @@ TEST_CASE("raw_image: rawImageFormatBytes 认容器认识的全部格式，未�
 	CHECK(Knodax::rawImageFormatBytes("rg16_sfloat") == 4u);   // 与上一行一字之差、同字节数（不是笔误）
 	CHECK(Knodax::rawImageFormatBytes("rgba16_sfloat") == 8u);
 	CHECK(Knodax::rawImageFormatBytes("rgba32_sfloat") == 16u);
+	CHECK(Knodax::rawImageFormatBytes("r16_sfloat") == 2u);
+	CHECK(Knodax::rawImageFormatBytes("r32_sfloat") == 4u);   // 数学视图阶段 2：单通道 luma 梯度伴随
 	// 🔴 P4 加的两枚 G-buffer 材质通道：字节数相同、**语义不同**（一条 sRGB 颜色、一条线性数据），
 	//   所以各自点名；容器只回答"几字节"，语义由 `rawReadbackPngMapping` 与 manifest 的标注回答。
 	CHECK(Knodax::rawImageFormatBytes("rgba8_srgb") == 4u);
@@ -399,7 +428,9 @@ TEST_CASE("raw_image: debug 附件的 PNG 映射档逐枚点名（含白名单�
 		 "upscale_out", "training_gt", "training_dloss", "training_loss_readout",
 		 "training_dparams_readout", "training_instability_dmask",
 		 "training_prev_out", "training_prev_gt", "training_velocity",
-		 "training_prev_out_dgrad"})
+		 "training_prev_out_dgrad",
+		 "training_rcas_dinput", "training_accum_dmask_local", "training_accum_dluma_local",
+		 "training_accum_dmask", "training_accum_dluma"})
 		CHECK_MESSAGE(Knodax::rawReadbackPngMapping(name) == RawPngMapping::kFloatRadianceLog,
 			"这枚是浮点面，不该走字节直存档：" << name);
 	// 🔴 白名单**外**也是答案的一种：固定三项必须走那条从没变过的交付外观档。
@@ -421,6 +452,9 @@ TEST_CASE("raw_image: debug 附件的 PNG 映射档逐枚点名（含白名单�
 			|| name == "training_instability_dmask"
 			|| name == "training_prev_out" || name == "training_prev_gt"
 			|| name == "training_velocity" || name == "training_prev_out_dgrad"
+			|| name == "training_rcas_dinput" || name == "training_accum_dmask_local"
+			|| name == "training_accum_dluma_local" || name == "training_accum_dmask"
+			|| name == "training_accum_dluma"
 			|| name == "velocity" || std::string_view{name}.starts_with("rtgi_")) ? 1u : 0u;
 	CHECK_MESSAGE(accounted == Knodax::kRawReadbackOptionalAttachments.size(),
 		"白名单里有附件没被显式归过 PNG 档（accounted " << accounted << " / 名单 "

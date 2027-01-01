@@ -2,8 +2,11 @@
 
 > **状态**：2027-01-01 更新——`docs/上采样可微训练_plan.md` 阶段 4 已收口（TBPTT 离线验证/
 > 序列训练器/首次自动调参/候选回灌）；**阶段 1（Math View 声明层）已落地**（见阶段 1
-> 「落地结果」，`just reflect` + `just checks --strict` + `just gates` 六步绿）；下一优先 =
-> 阶段 2 敏感度 / 归因报告。
+> 「落地结果」，`just reflect` + `just checks --strict` + `just gates` 六步绿）；**阶段 2
+> （敏感度 / 归因报告 dev-only）已落地**（见阶段 2「落地结果」：真 GPU 夹具
+> `just sensitivity-check` 绿、结构性零清单 + 正反锚 + 两跑确定性齐）；**下一阶段 = 阶段 3**
+> （先解债-240 的 plan 通路裁决 + 扩充 mathOps schema 到 recipe 需要的 op 面，再动 recipe
+> 反向生成试点）。
 > 主线是 C++ 声明层数据类型单一来源（`ImageViewSpec`/`BufferViewSpec`/`BoundaryOpSpec`/
 > `MathOpSpec`/固定梯度 manifest）→ 生成/对账规范与反向后端，减少手抄表/字符串的维护漂移。
 >
@@ -379,6 +382,104 @@ public:
 - 收益决策门：若敏感度报告不能明确指出阶段 3 值得做的高杠杆点，就停在声明层 + 报告，
   不硬推全量反向生成。
 - 估计：1 天（MVP 口径）。
+- **落地结果（2027-01-01）**：
+  - **分类层（纯值、零设备/零 IO）**：新增模块 `kdx/base/sensitivity_report.cppm`（`buildSensitivityReport`
+    吃 12 float readout + 6 旋钮 + 图 pass 名集合 + `upscaleBackwardCompletenessSpecs()` 声明表，
+    输出逐参数状态 `active/structuralZero/unreachable/declaredZeroButNonzero/undeclaredZero/nonFinite`
+    + 各状态计数 + `readoutTailZero` + `ok`；分类顺序固定：无效槽/图不可达 → 非有限 → 结构零声明↔
+    语义梯度 → active，`undeclaredZero` 只看「声明非零却量到 0」不猜结构零；语义梯度直接调
+    `upscaleTrainableParamsFromTunables` / `upscaleTrainableParamSemanticGrads`（不复制默认值与
+    sharpness 链式因子）。判据 = `tests/test_sensitivity_report.cppm`（真表阳性锚 + 4 组反锚：
+    错结构零声明、坏 adjoint 读数/tail 非零、图不可达缺 pass、非有限/无效槽）。
+  - **仪器层**：imgqa 子命令 `sensitivity-report`（实现在 `tools/imgqa/`：`cli_table_sensitivity.cpp` +
+    `sensitivity_report_cmd.cpp` + `sensitivity_report_metric.*` + `selftest_sensitivity.cpp`），
+    命令形状 `imgqa sensitivity-report --readback DIR --state PATH [--json PATH]`；读
+    `DIR/manifest.json` + 附件（要求必有 `training_dparams_readout` rgba32_sfloat 3×1/48B）与
+    state 的 `fsr.tunables` 6 旋钮 + `capabilities.passes[].name`；输出确定性 JSON
+    （`frame` 优先 `manifest.frame` 不取 `/state.frame`、`params`（6 条含
+    `name/gradFieldIndex/structuralZero/reason/rawGradient/semanticGradient/reachability/status/violation`）、
+    `structuralZeros`、`summary`、`readout{values,tailZero}`、`attachments`（全浮点附件
+    `pixels/nonFinitePixels/nonzeroPixels/l1/l2/maxAbs/meanAbs/contributionMap`）、`opLevel`
+    （MVP = 6 参数梯度 + `training_` 前缀附件 l2Norm，op 级全量仍留阶段 3/4 recipe））；
+    退出码 0 = `summary.ok=true`、1 = 报告生成但 `ok=false`（仍写 JSON + stdout 打 `VIOLATION ...`）、
+    3 = 输入/manifest/state 非法。
+  - **`/readback` 白名单**新增 5 枚梯度附件：`training_rcas_dinput`（rgba32_sfloat 输出分辨率）、
+    `training_accum_dmask_local`（rgba32_sfloat 输出分辨率）、`training_accum_dluma_local`
+    （**r32_sfloat** 输出分辨率）、`training_accum_dmask`（rgba32_sfloat render 网格）、
+    `training_accum_dluma`（**r32_sfloat** render 网格）；KDXRAW01 容器新增 `r32_sfloat` 档
+    （4 B/px，单通道 luma 伴随）；既有 `training_instability_dmask` 仍可点名。
+  - **真 GPU 夹具**：新增 `tools/training_sensitivity_check.py`（stdlib-only，dev-only）+
+    `just sensitivity-check`。流程 = 合成 `gt-dynamic-seq-v1` 320×180 数据集 → staging
+    （`render_scale=0.5` + `aa=fsr` + temporal + jitter + `subsystems.lua` 声明 training +
+    `training.lua enabled=true` + `camera.lua frame_yaw` + `fixed_frame_time_ms` 去墙钟 +
+    `fsr.tunables` 6 旋钮直写）→ headless 起引擎、`/readback` 锚定绝对帧 2 点名 11 枚附件 +
+    `/state` 存 `state.json` → `imgqa sensitivity-report` → 报告断言 → 独立进程再跑一遍
+    （确定性）→ 改副本 readout 的两种坏 adjoint 反锚。产物落
+    `build/training_fixture_sensitivity/`（`report.json` / `readings.json` / `logs/`，不入 git）。
+  - **最终夹具参数**（2027-01-01，gentoo-9950x / RTX 5090）：`render_scale=0.5`（render 160×90 /
+    输出 320×180）、`frame_yaw=0.005`、`anchor_frame=2`、`fsr.tunables`：
+    `velocity_factor=0.05`（默认 1.0 在 yaw 0.005 下 `saturate(4KVelocity·vf/0.5)` 饱和 ⟹
+    velocityFactor 梯度 0，降到 0.05 落线性区）、`reactiveness_scale=1.0`、
+    `shading_change_scale=1.0`、`accumulation_added_per_frame=1/3`、
+    `min_disocclusion_accumulation=-1/3`、`sharpness=0.2`；`/state.fsr.tunables` 6 字段与写入值
+    逐字段吻合（f32 精度内）。
+  - **结构性零清单（报告实测）**：2/6 = `reactiveness_scale(defaultZeroInput)`（默认反应性遮罩
+    `upscale_default_reactivity_mask` 清 0 ⟹ `0×scale=0`）+ `accumulation_added_per_frame
+    (k1NextFrameOnly)`（只写下一帧 accumulation 状态，K=1 history detach 当帧梯度 0）；两者
+    `semanticGradient` 恰 0.0。其余 4 个首期参数全部 `active`（语义梯度有限且非 0）：
+    `velocity_factor` `1.46667126e-5`、`shading_change_scale` `−2.72874718e-6`、
+    `min_disocclusion_accumulation` `−7.00124001e-5`、`sharpness` raw `−6.90851721e-6` →
+    语义 `−3.15931015e-6`（`raw × 2ln2 × exp2(2·0.2−2)`，相对误差 < 1e-6）。`readout[6..11]` 全 0。
+  - **逐附件范数读数**（`anchor_frame=2`；`training_` 前缀进 `opLevel`）：
+
+    | 附件 | 格式 | 维度 | `l2Norm` | `maxAbs` | `nonzeroPixels/pixels` |
+    |---|---|---|---:|---:|---:|
+    | `training_dloss` | rgba32_sfloat | 320×180 | `2.29429e-3` | `3.03269e-5` | 57600/57600 |
+    | `training_rcas_dinput` | rgba32_sfloat | 320×180 | `2.31830e-3` | `5.26149e-5` | 57600/57600 |
+    | `training_accum_dmask_local` | rgba32_sfloat | 320×180 | `3.10030e-4` | `9.65774e-5` | 11630/57600 |
+    | `training_accum_dluma_local` | r32_sfloat | 320×180 | `6.29887e-5` | `1.21400e-5` | 24812/57600 |
+    | `training_accum_dmask` | rgba32_sfloat | 160×90 | `3.55092e-4` | `1.30132e-4` | 5267/14400 |
+    | `training_accum_dluma` | r32_sfloat | 160×90 | `1.01872e-4` | `3.12318e-5` | 13116/14400 |
+    | `training_instability_dmask` | rgba32_sfloat | 160×90 | `0.0` | `0.0` | 0/14400 |
+    | `training_dparams_readout` | rgba32_sfloat | 3×1 | `7.19168e-5` | `7.00124e-5` | 2/3 |
+
+    全部 `nonFinitePixels=0`；`training_instability_dmask` 恒 0 是 pass6 gate 关（frame 2 上一帧
+    accumulation=1/3 < 0.9）的量值事实，不是 op 级「该 op 无用」的证据（如实记录，不做脆弱
+    全非零断言）。
+  - **正反锚**：① 坏 adjoint（改副本 readout，实跑 `imgqa sensitivity-report`）：`readout[2]`
+    （`shading_change_scale`）置 0 → rc=1、`summary.ok=false`、状态 `undeclaredZero`、stdout 打
+    `VIOLATION shading_change_scale`；`readout[1]`（`reactiveness_scale`，结构零）置 0.25 →
+    rc=1、状态 `declaredZeroButNonzero`、`summary.declaredZeroButNonzero=1`；② 错结构零声明：
+    C++ 单测 `sensitivity_report: 反锚 1（错结构零声明 → undeclaredZero / declaredZeroButNonzero）`
+    对真声明表拷贝做 `structuralZero none↔defaultZeroInput` 变异；脚本 `--selftest` 再独立断
+    言 `validate_report` 拒绝「把结构零口径改错 / status 改 active / 梯度非 0 / 手写 expected
+    zeros 改错 / structuralZeros 缺项 / active 数不对 / sharpness 语义不符 / attachment 缺项 /
+    nonFinite 非 0 / 要求非零附件为 0 / 确定性布尔 false / frame 漂移」（阳性 4 + 反锚 19，rc=0）；
+    `imgqa selftest` rc=0（含 §decode 四格式闭式与 cmd 正反锚）。
+  - **确定性**：同 staging 配置独立进程再跑（换 port，`run_base`/`run_dup`）：11 枚请求回读附件
+    SHA256 逐位相同；两次 `report.json` 字节完全相同（`bitwiseReadback=true` / `bitwiseReport=true`）。
+    与既有夹具交叉口径：`build/training_fixture_lowres_grad/readings.json` 24 跑
+    `reactivenessScale` / `accumulationAddedPerFrame` 恒 0（`consistent=true`），结构性零口径一致。
+  - **门禁命令**：`python3 tools/training_sensitivity_check.py --selftest` rc=0、
+    `just sensitivity-check` rc=0（真 GPU，读数 → `build/training_fixture_sensitivity/readings.json`）、
+    `just imgqa selftest` rc=0、`just checks --strict` / `just build` / `just test` / `just tools-check`
+    rc=0；未改 shader 前向/交付默认图/训练前向表达式。
+  - **收益决策门结论（基于本次实测，不硬推）**：**建议继续阶段 3**（试点 rcas / pass7），依据：
+    ① 报告已把「结构零（2/6，附原因）vs 公式错（violation）」分开，并且两种坏 adjoint 与错声明都被
+    抓到——这是阶段 3 双轨对拍与固定梯度 manifest 体检的现成量具；② pass 级 dL/d 附件范数有
+    一个量级的可排序差异：loss→rcas 链（`training_dloss` / `training_rcas_dinput`，l2 ≈ 2.3e-3）比
+    accum adjoint 段（LR 邻接 `training_accum_dmask` 3.55e-4 / local 3.10e-4、`dluma` 6.3e-5–1.0e-4）
+    大 6–36×，参数梯度也集中在 `min_disocclusion_accumulation`（7.0e-5）与
+    `velocity_factor`（1.5e-5），说明 rcas 与 accum（pass7 LR gather/速度因子路径）两条反向链是
+    当前**最值得先迁 recipe 试点**的高杠杆点；③ 结构性零集合已经把「接线缺口」
+    （reactiveness 遮罩恒 0）与「时间窗口 detach」（accumulation-added 只在 K>1 贡献）区分开，
+    指名了两条后续改动（外部遮罩接线、TBPTT 历史 adjoint），推进阶段 3/4 有明确的下一步。**局限
+    （如实记录）**：本次读数只有 1 帧（K=1、frame 2、l2 + 合成 320×180 序列）、cost 维度不在报告里
+    （`|dL/d中间量|×扰动幅度 ÷ 成本` 还缺 profiler 一侧）；`training_instability_dmask` 因 pass6
+    gate 关是 0，不能读成「该 op 不重要」；`reactiveness_scale` 结构零是接线缺口而非旋钮无用；
+    `opLevel` 仍只列参数梯度 + 已有邻接附件（op 级全量 dL/dValue 要等阶段 3/4 recipe 探针）。
+    因此阶段 3 的直接收益主要落在**维护性/可审计性**（自动生成 adjoint 与手写对拍、声明层消费
+    固定梯度 manifest），画质/性能收益不在本次读数里。
 
 ## 阶段 3：反向图生成试点（单 pass，选 pass 7 或 rcas）
 

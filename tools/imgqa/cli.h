@@ -177,6 +177,10 @@ const SubcommandSpec* findSubcommand(const std::string& name);
 /// report-only；同各段的拆法：主表贴着 500 行护栏，缝按仪器切）。-h 位置 = 表尾。
 [[nodiscard]] std::vector<SubcommandSpec> seqMetricsSpecs();
 
+/// `sensitivity-report` 段的正文在 `cli_table_sensitivity.cpp`（数学视图阶段 2 dev-only
+/// 敏感度/归因报告；同各段的拆法：主表贴 500 行护栏，缝按仪器切）。-h 位置 = 表尾。
+[[nodiscard]] std::vector<SubcommandSpec> sensitivitySpecs();
+
 /// `ssim` 段的正文在 `cli_table_ssim.cpp`（2026-11-17「门关逐位锚 → 相似度」那一批；同各段的
 /// 拆法：主表贴着「单文件 < 500 代码行」，缝按仪器切）。-h 位置 = 表尾（理由见 `cli_table.cpp`
 /// 的 allSpecs() 注）。它与 `diffblock` 是同族（两台都「场景无关、吃磁盘两图、PASS/FAIL 进

@@ -160,6 +160,11 @@ fsr-own-fp16-check:
 upscale-grad-check:
     @python tools/upscale_grad_check.py
 
+# 数学视图阶段 2（dev-only 敏感度/归因报告验收，不进 gates）：真 GPU 夹具 → /readback → imgqa sensitivity-report
+# + 结构性零清单/正反锚/两跑确定性；产物 build/training_fixture_sensitivity/。
+sensitivity-check:
+    @python3 tools/training_sensitivity_check.py
+
 # Slang 跨模块 `bwd_diff` bug 探针（dev-only，stdlib-only，不进 gates）：复用
 # tools/upstream/slang_bwd_diff_repro/ 三模块最小复现 + 薄包装阳性对照；
 # 2026.16 期望 BUG_PRESENT（裸 repro 不报 bug 即红）、2026.22.1+ 期望 FIXED 并提醒可移除薄包装。

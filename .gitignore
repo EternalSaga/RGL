@@ -416,7 +416,8 @@ script_spike/host
 script_spike/script.so
 script_spike/spike_api.o
 script_spike/spike_api.pcm
-docs/参考资料/*.pdf
+# PDF 参考资料不入库（含子目录；历史上已跟踪的 PDF 保持不动）
+*.pdf
 
 # AMD FidelityFX SDK 上游克隆（blobless partial clone + sparse-checkout Kits/FidelityFX）。
 # vendor 进仓库的是 third_party/fsr/vendor/（v1.1.4 include 闭包裁剪版，1.8 MiB）；

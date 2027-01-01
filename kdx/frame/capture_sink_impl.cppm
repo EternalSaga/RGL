@@ -126,7 +126,7 @@ std::expected<void, Error> writeCaptureImage(const Renderer::FrameCapture& cap,
  *
  * 交回的那份 json 要写进 manifest：固定尺度必然裁顶裁底，所以「裁了多少、极值多少、有没有
  * NaN」必须随图落地，否则读图的人只能猜。**判据只准吃 `.bin`**，这张图只是给人眼的一条通道。
- * @param cap 捕获产物（rgba16_sfloat / rgba32_sfloat）
+ * @param cap 捕获产物（rgba16_sfloat / rgba32_sfloat / r32_sfloat）
  * @param relPath 目标 PNG 路径
  * @return manifest 用的 `pngViz` 段；空像素（表外格式）/ 写盘失败 → Error
  */

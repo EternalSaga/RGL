@@ -552,6 +552,9 @@ std::vector<SubcommandSpec> allSpecs()
     // `seq-metrics` 追加在表尾（正文住 `cli_table_seq.cpp`）：阶段 1C 动态配对序列指标
     // （dev-only report-only）；同各段的理由——-h 顺序只是打印序，不插进既有条目之间。
     append(seqMetricsSpecs());
+    // `sensitivity-report` 追加在表尾（正文住 `cli_table_sensitivity.cpp`）：数学视图阶段 2
+    // dev-only 敏感度/归因报告；同各段的理由——-h 顺序只是打印序，不插进既有条目之间。
+    append(sensitivitySpecs());
     return table;
 }
 

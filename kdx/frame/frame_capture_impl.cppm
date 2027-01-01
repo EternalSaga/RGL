@@ -37,6 +37,7 @@ namespace {
 uint32_t captureBpp(vk::Format f) {
 	switch (f) {
 		case vk::Format::eR32G32B32A32Sfloat: return 16;
+		case vk::Format::eR32Sfloat: return 4;  // 数学视图阶段 2：r32_sfloat 单通道 luma 梯度伴随
 		case vk::Format::eR16G16B16A16Sfloat: return 8;
 		case vk::Format::eR16Sfloat: return 2;  // 阶段 3 自家上采样：r16_sfloat 单通道半精度数据
 		case vk::Format::eR16Snorm: return 2;   // 阶段 3 自家上采样：r16_snorm LUT 保留附件
@@ -121,7 +122,7 @@ consteval bool fixedAttachmentsBound() {
 }
 
 /**
- * ② debug 白名单十六枚的**名字同源**（P0 读回通路 + P4 驱动量预飞行 + 矩对失配批，
+ * ② debug 白名单三十四枚的**名字同源**（P0 读回通路 + P4 驱动量预飞行 + 矩对失配批，
  * `docs/denoiser_completion_plan.md` §2 / `docs/denoiser_replay_plan.md` §5.5 /
  * `docs/nrd_shape_math_review.md` F4）。白名单住
  * kdxbase（名单常量在那边，理由见 raw_image 文件头），而名字的真相源是这里的 `kRtgi*Name`。
@@ -160,7 +161,10 @@ consteval bool debugWhitelistNamesBound() {
 		kTrainingPrevOutName, kTrainingPrevGtName, kTrainingVelocityName,
 		// 第二十九枚（阶段 4 切片 3a，l2_temporal 形态）：时间维 warp 转置 adjoint 的
 		// dL_temporal/d prev_out（K>1 TBPTT 历史 seed）。
-		kTrainingPrevOutDgradName};
+		kTrainingPrevOutDgradName,
+		// 第三十~三十四枚（数学视图阶段 2 第 1 步）：逐 pass 反向邻接/贡献图。
+		kTrainingRcasDinputName, kTrainingAccumDmaskLocalName, kTrainingAccumDlumaLocalName,
+		kTrainingAccumDmaskName, kTrainingAccumDlumaName};
 	for (size_t i = 0; i < graphNames.size(); ++i)
 		if (kRawReadbackOptionalAttachments[i] != graphNames[i] || graphNames[i].empty())
 			return false;
@@ -201,6 +205,20 @@ consteval bool trainingFormatsBound() {
 		&& kRawReadbackOptionalAttachments[28] == kTrainingPrevOutDgradName
 		&& kTrainingGtFormat == "rgba32_sfloat"
 		&& rawImageFormatBytes(kTrainingGtFormat) == 16u;
+}
+
+/** 第三十~三十四枚（数学视图阶段 2）：逐 pass 反向邻接/贡献图三枚 rgba32_sfloat（16 B/px）
+ *  + 两枚 r32_sfloat（4 B/px，单通道 luma 伴随）。名字那半已在第 ③ 道绑死；这里钉的是
+ *  「容器认这两个格式档、字节数正是 16 与 4」。单独成函数是为了把 `debugWhitelistFormatsBound`
+ *  的认知复杂度留在 15 护栏内。 */
+consteval bool sensitivityGradFormatsBound() {
+	return kRawReadbackOptionalAttachments[29] == kTrainingRcasDinputName
+		&& kRawReadbackOptionalAttachments[30] == kTrainingAccumDmaskLocalName
+		&& kRawReadbackOptionalAttachments[32] == kTrainingAccumDmaskName
+		&& kRawReadbackOptionalAttachments[31] == kTrainingAccumDlumaLocalName
+		&& kRawReadbackOptionalAttachments[33] == kTrainingAccumDlumaName
+		&& rawImageFormatBytes("rgba32_sfloat") == 16u
+		&& rawImageFormatBytes("r32_sfloat") == 4u;
 }
 
 /**
@@ -248,7 +266,8 @@ consteval bool debugWhitelistFormatsBound() {
 	if (kRawReadbackOptionalAttachments[15] != kSceneHdrName
 		|| kSceneHdrFormat != "rgba16_sfloat" || rawImageFormatBytes("rgba16_sfloat") != 8u)
 		return false;
-	return diOutFormatBound() && dynamicPairFormatsBound() && trainingFormatsBound();
+	return diOutFormatBound() && dynamicPairFormatsBound() && trainingFormatsBound()
+		&& sensitivityGradFormatsBound();
 }
 
 /** raw 回读名单与引擎常量/契约表的编译期绑定（改名 = 编译不过，不留静默死判据）。 */

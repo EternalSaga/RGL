@@ -349,7 +349,7 @@ std::vector<uint8_t> toRgba8(const Renderer::FrameCapture& cap, bool gbufRaw) {
 }
 
 /**
- * debug 浮点附件（rgba16_sfloat / rgba32_sfloat）→ RGBA8 的**数据观察档**；表外格式**返回空**。
+ * debug 浮点附件（rgba16_sfloat / rgba32_sfloat / r32_sfloat）→ RGBA8 的**数据观察档**；表外格式**返回空**。
  *
  * 返回空 = 调用方报错，而不是"退化成按颜色猜一条映射"：本档只对白名单里的名字生效，而白名单的
  * 含义就是「落盘侧认识这枚附件的数据语义」（见 `raw_image.cppm`）。哪天有人往白名单里加一枚
@@ -384,6 +384,13 @@ std::vector<uint8_t> toRgba8Viz(const Renderer::FrameCapture& cap, RawVizStats& 
 			}
 			return out;
 		case vk::Format::eD32Sfloat:  // 主深度图（阶段 1B depth 输入面）：灰度数据观察档
+			for (size_t i = 0; i < px; ++i) {
+				float d = 0.0f;
+				std::memcpy(&d, src + i * 4, sizeof(d));
+				rawVizPixel(d, d, d, span, out.data() + i * 4, stats);
+			}
+			return out;
+		case vk::Format::eR32Sfloat:  // 数学视图阶段 2：单通道 luma 伴随（r32_sfloat）灰度 log 观察档
 			for (size_t i = 0; i < px; ++i) {
 				float d = 0.0f;
 				std::memcpy(&d, src + i * 4, sizeof(d));

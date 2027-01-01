@@ -192,6 +192,11 @@ int dispatchFlagCmd(const std::string& cmd, const Args& P)
         // 同上：`seq-metrics` 吃 7 枚 flag（阶段 1C 动态配对序列指标，dev-only report-only）。
         // 实现 → `seq_metrics_cmd.cpp`。
         { "seq-metrics", cmdSeqMetrics },
+        // 同上：`sensitivity-report` 3 枚 flag（数学视图阶段 2 dev-only 敏感度/归因报告）。
+        // 实现 → `sensitivity_report_cmd.cpp`。
+        { "sensitivity-report", +[](const Args& a) {
+             return cmdSensitivityReport(a.get("--readback"), a.get("--state"), a.get("--json"));
+         } },
         { "aa-coverage", +[](const Args& a) {
              return cmdAaCoverage(a.integer("--warm"), a.number("--feedback"),
                  a.has("--base-space"), a.number("--kernel"));

@@ -2011,6 +2011,12 @@ int cmdRegions(const Args& P);
 /// `seq_metrics.h`。`Args` 自己抛。
 int cmdSeqMetrics(const Args& P);
 
+/// `sensitivity-report`（数学视图阶段 2 dev-only 敏感度/归因报告，report-only）：吃
+/// `--readback` 目录 + `--state` JSON，可选 `--json` 落盘；退出码 0/1 报告生成，非法输入抛
+/// （main 映射 rc=3）。契约 → `cli_table_sensitivity.cpp` / `sensitivity_report_cmd.cpp`。
+int cmdSensitivityReport(const std::string& readbackDir, const std::string& statePath,
+    const std::string& jsonPath);
+
 }  // namespace Knodax::imgqa
 
 #endif
