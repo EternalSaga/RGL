@@ -54,6 +54,13 @@ module;
 //     逐字节一致；config 不匹配（window/burnin/stride/start/loss/λ/optimizer/lr）fail-fast；
 //   · 候选 Lua 表：唯一实现 `upscaleTrainingCandidateText`，经 `file_io::writeTextAtomic`
 //     写 `--candidate-out`（拒绝文件名 runtime.lua；不落 git / 不自动回灌）；
+//   · dev-only 序列导出 `--eval-dump <dir>`：对每个 validation 序列做**连续前向**（帧 0
+//     reset、后续帧携带 history；不是每窗 reset 的窗口片段），逐帧写
+//     `<dir>/<seqKey>/frame_%04u.bin`（KDXRAW01 rgba16_sfloat 输出分辨率 = `imgqa
+//     seq-metrics --pred` 口径；单源 `runTbpttSessionSequenceDump`）。用最终（`--eval-only`
+//     时 = 载入的 `--checkpoint-in`/`--init-param`）参数；不跑 loss/反向、不写参数/候选/
+//     checkpoint（除既有出口）；帧 SHA 进结果 JSON + `run_sha`（两跑确定性覆盖导出）；
+//     拒绝路径文件名 runtime.lua；
 //   · 耗时/显存：会话 GPU 资源只分配一次，窗口循环复用；结果报告总耗时与实测分配总和
 //     （`tbpttSessionMemoryJson`，不含驱动内部开销/每帧临时 descriptor 池）。
 //
@@ -171,6 +178,7 @@ struct TrainArgs {
 	std::string candidateOut;
 	std::string checkpointOut;
 	std::string checkpointIn;
+	std::string evalDump;
 	std::string shaderDir = "build/kdx/generated_shaders";
 	std::string seedSpv = "build/tbptt_shaders/tbptt_seed_add.comp.spv";
 	std::string optimizer = "sgd";
@@ -226,6 +234,8 @@ TrainArgs parseArgs(int argc, char** argv)
 			a.checkpointOut = parseValue(argc, argv, i, arg);
 		else if (arg == "--checkpoint-in")
 			a.checkpointIn = parseValue(argc, argv, i, arg);
+		else if (arg == "--eval-dump")
+			a.evalDump = parseValue(argc, argv, i, arg);
 		else if (arg == "--shader-dir")
 			a.shaderDir = parseValue(argc, argv, i, arg);
 		else if (arg == "--seed-spv")
@@ -316,6 +326,9 @@ TrainArgs parseArgs(int argc, char** argv)
 	const std::filesystem::path candPath{a.candidateOut};
 	if (candPath.filename() == "runtime.lua")
 		fail("--candidate-out 不得写 runtime.lua（禁止改交付配置/默认）");
+	if (!a.evalDump.empty()
+		&& std::filesystem::path{a.evalDump}.filename() == "runtime.lua")
+		fail("--eval-dump 不得写 runtime.lua（禁止改交付配置/默认）");
 	if (!a.checkpointIn.empty() && !a.initParams.empty())
 		fail("--checkpoint-in 与 --init-param 不能同时指定");
 	return a;
@@ -726,6 +739,13 @@ EvalSetReadout evaluateWindowSet(TbpttSession& session, const std::vector<SeqInf
 	return out;
 }
 
+/** `--eval-dump` 对一个 validation 序列的连续前向导出读数（`--train` 产物）。 */
+struct EvalDumpSeq {
+	std::string key;
+	std::string dir;
+	std::vector<TbpttSequenceDumpFrame> frames;
+};
+
 struct StepRecord {
 	uint64_t index = 0;
 	uint32_t stepAfter = 0;
@@ -1086,6 +1106,26 @@ int runTrainMain(int argc, char** argv)
 			fail("写 checkpoint 失败: " + args.checkpointOut);
 	}
 
+	// dev-only 序列导出：按最终（或 --eval-only 载入的）参数把 validation 序列连续前向逐帧
+	// 导出为 `imgqa seq-metrics --pred` 口径（`<dir>/<seqKey>/frame_%04u.bin`，KDXRAW01
+	// rgba16_sfloat 输出分辨率）；不跑 loss/反向、不改参数/优化器/候选。
+	std::vector<EvalDumpSeq> evalDumps;
+	if (!args.evalDump.empty()) {
+		if (valSeqs.empty())
+			fail("--eval-dump 需至少一个 validation 序列");
+		for (const auto& seq : valSeqs) {
+			const std::filesystem::path seqDir
+				= std::filesystem::path(args.evalDump) / seq.key;
+			TbpttSequenceDumpResult dump = runTbpttSessionSequenceDump(
+				*session, seq.dir.string(), tunables, seqDir.string());
+			EvalDumpSeq rec;
+			rec.key = seq.key;
+			rec.dir = seqDir.string();
+			rec.frames = std::move(dump.entries);
+			evalDumps.push_back(std::move(rec));
+		}
+	}
+
 	// 确定性数字摘要（排除耗时/路径/memory 等环境字段）。
 	std::vector<uint8_t> digest;
 	digestParams(digest, initialParams);
@@ -1139,6 +1179,14 @@ int runTrainMain(int argc, char** argv)
 			digestDouble(digest, w.windowLoss);
 			for (float l : w.frameLosses)
 				digestFloat(digest, l);
+		}
+	}
+	for (const auto& ed : evalDumps) {
+		digestString(digest, ed.key);
+		digestDouble(digest, static_cast<double>(ed.frames.size()));
+		for (const auto& f : ed.frames) {
+			digestDouble(digest, static_cast<double>(f.idx));
+			digestString(digest, f.sha256);
 		}
 	}
 	const std::string runSha = ownSha256Hex(digest);
@@ -1302,6 +1350,25 @@ int runTrainMain(int argc, char** argv)
 		js += appendEvalJson(validations[i]);
 	}
 	js += "],\n";
+	js += "  \"eval_dump\": {\"enabled\": "
+		+ std::string(args.evalDump.empty() ? "false" : "true")
+		+ ", \"dir\": " + ownJsonStr(args.evalDump) + ", \"sequences\": [";
+	for (size_t i = 0; i < evalDumps.size(); ++i) {
+		const auto& ed = evalDumps[i];
+		if (i)
+			js += ", ";
+		js += "{\"sequence\": " + ownJsonStr(ed.key) + ", \"dir\": " + ownJsonStr(ed.dir)
+			+ ", \"frames\": [";
+		for (size_t j = 0; j < ed.frames.size(); ++j) {
+			const auto& f = ed.frames[j];
+			if (j)
+				js += ", ";
+			js += "{\"idx\": " + std::to_string(f.idx) + ", \"file\": " + ownJsonStr(f.file)
+				+ ", \"sha256\": " + ownJsonStr(f.sha256) + "}";
+		}
+		js += "]}";
+	}
+	js += "]},\n";
 	js += "  \"candidate_path\": " + ownJsonStr(args.candidateOut) + ",\n";
 	js += "  \"checkpoint_in\": " + ownJsonStr(args.checkpointIn) + ",\n";
 	js += "  \"checkpoint_out\": " + ownJsonStr(args.checkpointOut) + ",\n";

@@ -1460,6 +1460,97 @@ C++ 前向 plan 的生产 owner 迁到 Lua，给前向图一个单一归属。�
    若指标被度量骗（如时域项缺失导致 ghosting）必须能被留出/反锚抓住。
 4. 读数记录到 `docs/近期实测数据.md` 或计划流水账（按仓规）；不达标/负结果也如实记录。
 
+> **阶段 4 收口（2027-01-01；默认不改，候选表供用户验收）**：
+> - **落地**：
+>   - 离线执行器加 dev-only 序列导出 `--eval-dump <dir>`（`train.cppm` + `tbptt.cppm`
+>     导出 `runTbpttSessionSequenceDump`）：对每个 validation 序列做**连续前向**（帧 0 reset、
+>     后续帧携 history，不是每窗 reset 的窗口片段），逐帧写
+>     `<dir>/<seqKey>/frame_%04u.bin`（KDXRAW01 `rgba16_sfloat` 输出分辨率 = `imgqa
+>     seq-metrics --pred` 单源口径；文件 SHA/顺序进结果 JSON + `run_sha`；拒绝路径文件名
+>     `runtime.lua`）；`--eval-only` 配 `--checkpoint-in`（候选）或不带（默认）导出 A/B 两臂。
+>   - `TbpttGpu` 训练描述符池按窗口重置（`resetPool`；dispatch 逐次 `queueWaitIdle` ⟹ 无在飞
+>     引用）：修训练步数多时 `vkAllocateDescriptorSets(tbptt)` 池耗尽（1024-set 池每 dispatch
+>     分配且从不回收，超过约 20 步即失败）；不改变结果——`training_sequence_check` 4 步
+>     `run_sha` 仍为 §12 记录的 `4599cbbf…`，32 步长训练前 16 步记录与 16 步单跑逐位相同
+>     （`readings.json` `long_train_pool_reset`）。
+>   - 新夹具 `tools/training_candidate_check.py`（stdlib-only，`--selftest` 46 组正反锚 +
+>     真 GPU 全流程）：自包含含 seq-metrics manifest 字段的 train/val 序列（GT = 基线前向
+>     `out + 0.05·(gt_base − out)`）、SGD lr=1.0 `--steps 16`（4 epoch）、候选 Lua 表 +
+>     checkpoint、默认/候选 `--eval-dump` + `imgqa seq-metrics`、指标反锚、staging 引擎
+>     `fsr.tunables` 回灌；读数 → `build/training_fixture_candidate/readings.json` +
+>     `logs/*.log`。
+> - **训练/留出读数**（320×180，RTX 5090）：
+>   - train 全量窗口均值 loss `0.001310001673 → 0.001308840776`（降 `1.1609e-6`）；validation
+>     留出 `0.001165135162 → 0.001164025307`（降 `1.1099e-6`）；16 步梯度范数
+>     `1.2676e-4 … 3.1752e-4`（健康非零）。
+>   - 参数：`sharpness 0.2 → 0.20429133`（`+4.2913e-3`）、`shading_change_scale
+>     1.0 → 0.99997443`（`−2.5570e-5`）、`min_disocclusion_accumulation
+>     -0.33333334 → -0.33333132`（`+2.0266e-6`）；`velocity_factor` /
+>     `reactiveness_scale` / `accumulation_added_per_frame` 全步梯度 0、逐位不动（结构性零）。
+>   - 确定性：两独立进程 `run_sha=9ede8527…` 相同；候选 SHA256 `5cef27fd…` / checkpoint
+>     `7a3e7d0e…` 逐字节一致；导出帧默认两跑/候选（Lua 表 `--init-param` 注入 vs
+>     `--checkpoint-in` 注入）逐位一致；导出默认 6 帧 SHA 与独立 `--tbptt --window 6
+>     --dump-dir` 的 `out_i.bin` 逐字节相同（真 GPU 同一前向，不是第二套实现/CPU 抄）；
+>     `seq-metrics` 同输入两跑 JSON 逐字节一致。
+>   - 耗时/显存：训练 16 步 + 初/终评估 `1.06 s`（step `0.587 s` / eval `0.408 s`）；
+>     会话总分配 `34,430,832 B`（同 §12）。
+> - **留出序列 A/B（`imgqa seq-metrics`，`summary.window`；默认 vs 候选）**：
+
+| 指标 | 默认 | 候选 | 变化 |
+|---|---:|---:|---:|
+| `mae` | `0.006461031` | `0.006454551` | `−6.479e-6` |
+| `l2` | `0.007914634` | `0.007906142` | `−8.492e-6` |
+| `warpL1` | `0.009739479` | `0.009732444` | `−7.035e-6` |
+| `flickerExcessL1` | `0.008033035` | `0.008032176` | `−8.589e-7` |
+| `frozenGhostShare` | `3.3610e-6` | `3.0652e-6` | `−2.958e-7` |
+| `updateRatio` | `1.048138` | `1.048175` | `+3.753e-5`（非误差量，如实记录） |
+| `disoccShare` | `0.0105278` | `0.0105278` | 不变（几何决定） |
+| `disoccMae` | `0.00592560` | `0.00592475` | `−8.534e-7` |
+
+>   留出 loss 下降、空间/时域误差指标全部不退化（`updateRatio` 距 1 略增 `3.75e-5`，分母
+>   `gtChange` 固定而候选 `predChange` 略增——非误差指标，如实记）；
+>   **指标真实性反锚**：identity（self 与 pred 拷贝两路）`mae/l2/warpL1/flickerExcessL1/
+>   frozenGhostShare=0`、`updateRatio=1.0`；冻结历史（恒定首帧）`frozenGhostShare=0.3435`、
+>   `updateRatio=0.3425` 必被抓 ghosting；错帧（交换 2/3 帧）`mae=0.05066`（默认 7.8×）、
+>   `warpL1=0.11415`（默认 11.7×）显著变化；全零 pred（`mae=0.3999`、`frozenGhostShare=1.0`、
+>   `updateRatio=0`）被不退化判据拒；候选未生效（导出与默认逐位同）被"候选确实被消费"判据拒；
+>   空目录 / 缺帧（idx=5）/ 尺寸 160×90 均 `imgqa seq-metrics` rc=3 fail-fast 并点名；
+>   `disoccShare` 三臂逐位同（几何不变量）。
+> - **候选回灌 `fsr.tunables`（引擎真跑，staging 配置副本）**：候选 6 键写入 staging
+>   `runtime.lua` 的 `fsr.tunables`（严格 `UpscaleParamSpec` 域校验，**不 clamp**；域外写
+>   staging 反锚 = 引擎 rc=255 启动拒绝并点名 `fsr.tunables.sharpness 必须 ∈ [0, 1]（读到
+>   1.5）`）。`aa=fsr` + 纯空间（`temporal=false`/`jitter=false`）+ 确定性 sim：
+>   - `/state.fsr.tunables`：默认 = `FsrTuning{}`（`sharpness 0.20000000298` / `1/1/1/1/3/
+>     -1/3`）；候选 = 6 字段逐位等于候选表（`sharpness 0.20429132879`、
+>     `shadingChangeScale 0.99997442961`、`minDisocclusionAccumulation -0.33333131671` …）。
+>   - 行为变化：默认 vs 候选 `upscale_out` 回读 SHA 不同（`ca01a7e7…` vs `3d1fe7c4…`），
+>     最大绝对差 `0.0009765625`（f16 1 步）；`/shot` 截图 PNG 逐位不同
+>     （md5 `fe1b5e83…` vs `f9891cca…`）；默认/候选各两独立进程回读与截图逐位一致。
+>   - 越权/非法红线：`--candidate-out configs/runtime.lua`、`--eval-dump configs/runtime.lua`、
+>     `--init-param sharpness=1.5`、`--init-param sharpness=nan` 均 rc=2 拒并点名；引擎不改写
+>     staging `runtime.lua`；仓库 `configs/runtime.lua` SHA256 全程未变
+>     （`f3f91ff4140d838d…`）。
+> - **默认不变审计**：`just smoke --aa fsr` PASS（errors=0 warnings=3，纯黑 0.075%）；三张
+>   1280×720 截图锚逐位不变：`aa_fsr_spatial` `5e6e3c4b30d3c0bcb3764b328184b3ad`、
+>   `aa_fsr_spatial_075` `ac3dd5f9a9abfdd581dccded2b634c7f`、`aa_fsr_ssr`
+>   `0ee7deb4d807e1a531cad48977fc36d0`；`configs/runtime.lua` 未写 `tunables`、候选表不自动
+>   加载（`--eval-dump`/候选落盘均只在显式路径）。
+> - **验收逐条自评**：① TBPTT 梯度对拍通过（`training_tbptt_check.py` 真跑回归：K=2 B=0
+>   `-1.193772e-4`/FD rel `0.62%` 等读数逐位同 §11）；② 训练/留出 loss 下降且时域指标不
+>   退化（上表；`updateRatio` 微增如实记）；③ 候选参数表可回灌 `fsr.tunables` 并验证行为
+>   变化/默认不变（上节）；④ 全门禁绿（`just gates` 六步 rc=0，日志
+>   `build/training_fixture_candidate/logs/gates_*.log`；`imgqa selftest` rc=0；读数 →
+>   `docs/近期实测数据.md §13`）；⑤ 阶段结束停下汇报。
+> - **残留/下一步**：① 候选 2/3（pass1–4 与 7 枚 history 边的时间维 adjoint）未做 ⟹
+>   `velocity_factor`/`reactiveness_scale`/`accumulation_added_per_frame` 当前结构性零梯度
+>   （全步 0、参数逐位不动），只有 `sharpness`/`shading_change_scale`/
+>   `min_disocclusion_accumulation` 拿到梯度；② 生产图按需状态缓存 / host 窗口循环未接
+>   （仍单帧静态图 + 离线 `TbpttSession`）；③ 验证指标只报合成留出序列，未接 `just
+>   regress`/smoke 画质 A/B 与感知判据（`seq-metrics` 是 report-only）；④ K=4 仍为可选
+>   读数非正式主档；⑤ 收益量级小（sharpness `+0.0043`，留出 `mae −0.10%`）⟹ **不建议
+>   现在翻交付默认**，候选表留 `build/training_fixture_candidate/runs/train_main.lua` 供
+>   用户验收决定。
+
 **验收**：TBPTT 梯度对拍通过；训练/留出 loss 下降且时域指标不退化（或给出失败归因）；候选
 参数表可回灌 `fsr.tunables` 并验证行为变化/默认不变；全门禁绿；阶段结束停下汇报。
 

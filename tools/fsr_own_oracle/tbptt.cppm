@@ -126,6 +126,19 @@ export struct TbpttWindowRequest {
 	bool computeGradients = true;                ///< false = 仅前向+loss（验证/评估用）
 };
 
+/** 连续前向导出的单帧条目（`--train --eval-dump` 的 dev-only 产物）。 */
+export struct TbpttSequenceDumpFrame {
+	uint32_t idx = 0;      ///< 数据集帧下标（manifest frames 下标）
+	std::string file;      ///< 输出文件名（`frame_%04u.bin`，单源 = imgqa seq-metrics pred 口径）
+	std::string sha256;    ///< 整份 KDXRAW01 文件 SHA256（两跑确定性对拍用）
+};
+
+/** 连续前向导出整序列的结果。 */
+export struct TbpttSequenceDumpResult {
+	uint32_t frames = 0;
+	std::vector<TbpttSequenceDumpFrame> entries;
+};
+
 /** 可复用 TBPTT 会话（设备/资源/状态槽/训练管线只建一次；窗口循环复用）。 */
 export class TbpttSession {
 public:
@@ -142,6 +155,18 @@ export std::unique_ptr<TbpttSession> createTbpttSession(const TbpttSessionConfig
 /** 在会话上跑一个窗口（加载数据集帧 → 前向 → loss → 可选反向链）。 */
 export TbpttWindowResult runTbpttSessionWindow(TbpttSession& session,
 	const TbpttWindowRequest& req);
+
+/**
+ * 连续前向整序列并逐帧导出 `upscale_out`（dev-only `--train --eval-dump` 的唯一出口）。
+ *
+ * 口径：帧 0 reset、后续帧携带 history（与交付单帧静态图连续执行同一前向，非每窗 reset
+ * 的窗口片段）；每调用先清回干净初态；每帧输出 = 该帧 8 pass 前向的 `upscaledOutput`
+ * 回读，写成 `frame_%04u.bin`（KDXRAW01 `rgba16_sfloat`，输出分辨率；文件名/容器单源 =
+ * `tools/imgqa/seq_metrics_io.cpp` 的 pred 口径）。不跑 loss/反向/状态缓存。
+ * manifest/输入帧/尺寸不符/写盘失败 = 抛异常（调用方 fail-fast）。
+ */
+export TbpttSequenceDumpResult runTbpttSessionSequenceDump(TbpttSession& session,
+	const std::string& dataset, const UpscaleTunables& tunables, const std::string& dumpDir);
 
 /** 会话显存分配读数 JSON（与 `--tbptt` 的 memory 段同口径）。 */
 export std::string tbpttSessionMemoryJson(const TbpttSession& session);
@@ -1298,6 +1323,9 @@ TbpttWindowResult runBpttWindowCore(Tbptt& t, const TbpttWindowRequest& req)
 	const uint32_t ow = t.upscaleW;
 	const uint32_t oh = t.upscaleH;
 	// 每窗口独立片段：复用到干净初态（同一次会话多窗口/验证交错也逐位可复现）。
+	// 训练描述符池按窗口重置：dispatch 逐次 queueWaitIdle ⟹ 无在飞引用；否则长训练
+	// （>~20 步）会把 1024-set 池耗尽（实测 `--steps 32` vkAllocateDescriptorSets 失败）。
+	t.g.resetPool();
 	clearAllResources(t.s);
 	t.windowMeta.assign(t.args.window, FrameMeta{});
 	t.hasBurninMeta = false;
@@ -1497,6 +1525,68 @@ TbpttWindowResult runBpttWindowCore(Tbptt& t, const TbpttWindowRequest& req)
 	return out;
 }
 
+/** 连续前向整序列导出（帧 0 reset、后续帧携带 history；每调用清回干净初态）。 */
+TbpttSequenceDumpResult runSequenceDumpCore(Tbptt& t, const std::string& dataset,
+	const UpscaleTunables& tunables, const std::string& dumpDir)
+{
+	if (dataset.empty())
+		fail("序列导出缺 dataset");
+	if (dumpDir.empty())
+		fail("序列导出缺 dumpDir");
+	auto count = trainingDatasetFrameCount(dataset);
+	if (!count)
+		fail("序列导出读取 manifest 失败（" + dataset + "）: " + count.error().describe());
+	const uint32_t n = *count;
+	if (n == 0u)
+		fail("序列导出帧数为 0: " + dataset);
+	std::error_code ec;
+	const auto dir = std::filesystem::path(dumpDir);
+	std::filesystem::create_directories(dir, ec);
+	if (!std::filesystem::is_directory(dir, ec))
+		fail("序列导出目录建不出来: " + dumpDir);
+	// 每调用独立片段：清回干净初态（同一会话多次导出互不污染）；训练池同样按调用重置。
+	t.g.resetPool();
+	clearAllResources(t.s);
+	UpscaleContext ctx = upscaleCreateContext(UpscaleExtent{t.renderW, t.renderH},
+		UpscaleExtent{t.upscaleW, t.upscaleH}, tunables);
+	const uint32_t contextFlags = static_cast<uint32_t>(UpscaleContextFlag::highDynamicRange)
+		| static_cast<uint32_t>(UpscaleContextFlag::debugChecking);
+	const Image& upscaleOut = t.s.images[static_cast<size_t>(UpscaleBinding::upscaledOutput)];
+	TbpttSequenceDumpResult out;
+	out.frames = n;
+	out.entries.reserve(n);
+	for (uint32_t seq = 0; seq < n; ++seq) {
+		auto in = loadTrainingInputFrame(dataset, seq);
+		if (!in)
+			fail("序列导出入帧 " + std::to_string(seq) + " 失败: " + in.error().describe());
+		if (in->color.width != t.renderW || in->color.height != t.renderH
+			|| in->depth.width != in->color.width || in->depth.height != in->color.height
+			|| in->velocity.width != in->color.width
+			|| in->velocity.height != in->color.height)
+			fail("序列导出入帧四件套尺寸与会话不一致（帧 " + std::to_string(seq) + "）");
+		const bool firstExec = ctx.firstExecution;
+		const auto d = makeTbpttDispatch(t.renderW, t.renderH, t.upscaleW, t.upscaleH, seq == 0u);
+		const UpscaleFrame frame = upscaleBuildFrame(ctx, d, contextFlags);
+		writeTrainableParams(t, frame);
+		barrierSubmit(t);
+		uploadForwardInputs(t, *in);
+		runForward8(t, frame, firstExec);
+		const auto bytes = readBackMip(t.c, upscaleOut, 0);
+		const auto raw = encodeOwnRaw(t.upscaleW, t.upscaleH, "rgba16_sfloat", 8,
+			bytes.data(), bytes.size());
+		char name[64];
+		std::snprintf(name, sizeof name, "frame_%04u.bin", seq);
+		if (!file_io::writeBytes(dir / name, raw))
+			fail("写序列导出帧失败: " + (dir / name).string());
+		TbpttSequenceDumpFrame e;
+		e.idx = seq;
+		e.file = name;
+		e.sha256 = ownSha256Hex(raw);
+		out.entries.push_back(std::move(e));
+	}
+	return out;
+}
+
 int runMemoryProbe(const TbpttArgs& args)
 {
 	Tbptt t;
@@ -1660,6 +1750,13 @@ std::unique_ptr<TbpttSession> createTbpttSession(const TbpttSessionConfig& cfg)
 TbpttWindowResult runTbpttSessionWindow(TbpttSession& session, const TbpttWindowRequest& req)
 {
 	return runBpttWindowCore(static_cast<TbpttSessionImpl*>(session.impl_)->t, req);
+}
+
+TbpttSequenceDumpResult runTbpttSessionSequenceDump(TbpttSession& session,
+	const std::string& dataset, const UpscaleTunables& tunables, const std::string& dumpDir)
+{
+	return runSequenceDumpCore(static_cast<TbpttSessionImpl*>(session.impl_)->t, dataset,
+		tunables, dumpDir);
 }
 
 std::string tbpttSessionMemoryJson(const TbpttSession& session)

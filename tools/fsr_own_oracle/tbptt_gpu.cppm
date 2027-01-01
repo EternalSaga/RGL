@@ -87,6 +87,8 @@ export struct TbpttGpu {
 	void barrierAll(VkCommandBuffer cb);
 	void dispatch(Pipe& p, const BindList& binds, const void* push, uint32_t gx, uint32_t gy,
 		uint32_t gz);
+	/// 重置训练描述符池（窗口/导出边界调用；每次 dispatch 都 queueWaitIdle，无在飞引用）。
+	void resetPool();
 	void copyImage(Image& dst, const Image& src);
 	void clearImage(Image& img, const VkClearColorValue& cv);
 };
@@ -393,6 +395,13 @@ void TbpttGpu::dispatch(Pipe& p, const BindList& binds, const void* push, uint32
 				push);
 		vkCmdDispatch(cb, gx, gy, gz);
 	});
+}
+
+void TbpttGpu::resetPool()
+{
+	if (pool == VK_NULL_HANDLE || c == nullptr)
+		return;
+	checkVk(vkResetDescriptorPool(c->device, pool, 0), "vkResetDescriptorPool(tbptt)");
 }
 
 void TbpttGpu::copyImage(Image& dst, const Image& src)

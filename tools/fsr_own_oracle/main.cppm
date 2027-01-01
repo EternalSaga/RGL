@@ -42,7 +42,8 @@ module;
 //                  --optimizer sgd|adam --lr LR [--steps N | --epochs E]
 //                  --candidate-out OUT.lua [--checkpoint-in/--checkpoint-out FILE]
 //                  [--init-param key=value] [--loss l2_temporal] [--temporal-weight 0.05]
-//                  [--grad-clip T] [--min-grad-norm T] [--ablate NAME] --out JSON
+//                  [--grad-clip T] [--min-grad-norm T] [--ablate NAME]
+//                  [--eval-dump DIR] [--eval-only] --out JSON
 //                  （阶段 4 切片 4 离线序列训练循环 + 首次自动调参闭环，见 train.cppm 头注释）
 //
 // 产物：`<out>/<deviceDir>/<scenario>/run{1,2}/manifest.json` + `raw_*.bin`，

@@ -206,6 +206,14 @@ pitchDegrees,fovDegrees}, exposure, near, far}))`（键排序、分隔符 `,`/`:
     `--allow-nonformal-loss` dev diagnostic 放行且 `formal=false`）；验证/训练全量评估只走
     前向+loss（不更新参数/优化器、不用于 early-stop）；优化器/checkpoint/候选表见
     `train.cppm` 头注释（候选拒绝 `runtime.lua`、不落 git、不自动回灌）。
+  - **离线导出（阶段 4 收口）**：`--train --eval-dump <dir>` 对每个 validation 序列做**连续
+    前向**（帧 0 reset、后续帧携带 history；与「每窗独立片段」的训练窗口口径不同），逐帧
+    写 `<dir>/<seqKey>/frame_%04u.bin`（KDXRAW01 `rgba16_sfloat`，输出分辨率，`idx` =
+    manifest `frames` 下标；唯一出口 = `tbptt.cppm::runTbpttSessionSequenceDump`）；文件
+    SHA/顺序进结果 JSON `eval_dump` 与 `run_sha`；`--eval-only` 用 `--checkpoint-in` 或
+    `--init-param` 载入参数导出候选臂、不带则默认臂；拒绝路径文件名 `runtime.lua`。产出
+    目录可直接喂 `imgqa seq-metrics --pred <dir>/<seqKey>`；默认臂导出帧与独立
+    `--tbptt --window N --dump-dir` 的 `out_i.bin` 逐字节相同（同一 GPU 前向路径）。
 
 ## 3. 序列指标定义（`imgqa seq-metrics`）
 
@@ -241,6 +249,12 @@ pitchDegrees,fovDegrees}, exposure, near, far}))`（键排序、分隔符 `,`/`:
   `training_loss_temporal.comp.slang` / `training_temporal_dloss.comp.slang`；本规范不重复
   公式，只钉口径同源。夹具 = `tools/training_temporal_loss_check.py`（CPU 镜像 + 真 GPU
   锚点，含 `render_scale=0.75` 的 velocity 网格映射与整数/分数平移 warp）。
+- **pred 目录口径（离线导出来源，阶段 4 收口）**：`--pred DIR` 逐帧找
+  `frame_<idx:04d>.bin`（或 `<idx:04d>.bin`），`idx` = manifest `frames` 下标 / 顺序，容器
+  KDXRAW01 `rgba16_sfloat`/`rgba32_sfloat` 输出分辨率；缺帧 / 尺寸不符 / 坏容器 /
+  坏 manifest 一律 rc=3 fail-fast 并点名（顺序错帧不 fail-fast 但读数显著变化，见
+  `tools/training_candidate_check.py` 反锚）。离线导出 = `fsr_own_oracle --train
+  --eval-dump <dir>`（`<dir>/<seqKey>/frame_%04u.bin`，连续前向；见 §2.6）。
 - 命令：`build/tools/imgqa/imgqa seq-metrics --seq <seq> [--pred <dir>] --json <out.json>`。
 
 ## 4. 阶段 1 样例数据集（1D，2026-12-31，gentoo-9950x / RTX 5090）
