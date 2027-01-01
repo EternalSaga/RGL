@@ -13,8 +13,13 @@ return {
     -- dataset = "path/to/build/gt_dataset/<seq>",
     -- manifest frames 下标（默认 0）。
     frame_index = 0,
-    -- 占位 loss 口径（当前只支持线性 HDR RGB L2；正式 loss 后续替换）。
+    -- loss 口径：`"l2"` = 线性 HDR RGB 的 L2 占位原语（既有路径逐位不变）；
+    -- `"l2_temporal"` = 空间 L2 + 时域 L1 warp（K=1 prev-out detach，论文 eq.3 口径，
+    -- 需要 frame_index >= 1 且有上一帧 GT 与当前帧 velocity 输入）。
     loss = "l2",
+    -- 时域项权重 λ_T（仅 loss="l2_temporal" 合法；缺省 0.05；有限且 ∈ [0, 1e6]；
+    -- loss="l2" 时出现该键 = fail-fast）。
+    -- temporal_weight = 0.05,
     -- 阶段 3B-2b-4 dev-only host 优化器（GPU 优化器 pass 未做；默认关闭零影响）。
     -- optimizer = "none" | "sgd" | "adam"（缺省 none；非 none 时要求 enabled=true，
     -- 且参数写者被优化器接管：训练中 fsr.tunables 热重载不静默覆盖，需显式重置/重启）。

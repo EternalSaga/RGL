@@ -214,6 +214,15 @@ pitchDegrees,fovDegrees}, exposure, near, far}))`（键排序、分隔符 `,`/`:
   JSON schema = `imgqa-seq-metrics-v1`；同输入两跑 JSON 逐位相同；正反锚在
   `imgqa selftest`（identity、亮度偏移闭式、模糊/位移、ULP/±0、冻结历史 vs 错帧 ghosting、
   速度方向、disocc、全天空点名/65% 不误伤/阈值可传、仪器 fail-fast）。
+- **训练时域项（阶段 4 切片 2）与 seq-metrics 同口径**：训练 `loss="l2_temporal"` 的时域 L1
+  warp 复用同一口径（当前帧 un-jittered 基空间 velocity `.xy = prev−cur` render 像素、`.z`
+  有效位；中心映射到 velocity 网格、双线性 `.xy`、最近邻有效位、乘 `outRes/velRes` 缩放、
+  上一帧采样点 = 当前 + v；有效像素 = `.z>=0.5` 且 warp 点在帧内、按 `3·N_valid` 归一；
+  首帧/无效历史跳过）。**速度采样/warp 数学单源 = `kdx/shaders/training_math_temporal.slang`**
+  （与 `tools/imgqa/seq_metrics.cpp` 逐式同口径），损失/梯度公式单源 = 着色器头注
+  `training_loss_temporal.comp.slang` / `training_temporal_dloss.comp.slang`；本规范不重复
+  公式，只钉口径同源。夹具 = `tools/training_temporal_loss_check.py`（CPU 镜像 + 真 GPU
+  锚点，含 `render_scale=0.75` 的 velocity 网格映射与整数/分数平移 warp）。
 - 命令：`build/tools/imgqa/imgqa seq-metrics --seq <seq> [--pred <dir>] --json <out.json>`。
 
 ## 4. 阶段 1 样例数据集（1D，2026-12-31，gentoo-9950x / RTX 5090）

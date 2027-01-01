@@ -23,6 +23,10 @@ namespace {
 /** 学习率合法域上界（SGD 面对归一化 loss 的梯度 ~1e-4 量级时仍能走一档；非有限/越界拒）。 */
 constexpr double kMaxLearningRate = 1.0e6;
 
+/** 时域 loss 权重 λ_T 的缺省值（论文 eq.3 口径，大权重会冻结历史）与合法域上界。 */
+constexpr double kDefaultTemporalWeight = 0.05;
+constexpr double kMaxTemporalWeight = 1.0e6;
+
 /** ConfigLoadFailed 值通道构造。 */
 [[nodiscard]] std::unexpected<Error> bad(std::string message) {
 	return std::unexpected(Error{ErrorCode::ConfigLoadFailed, std::move(message)});
@@ -31,7 +35,7 @@ constexpr double kMaxLearningRate = 1.0e6;
 /** 根表键白名单（未知键/非字符串键都拒）。 */
 [[nodiscard]] std::optional<Error> lintRootKeys(const LuaTable& root) {
 	constexpr std::string_view kAllowed[]{"enabled", "dataset", "frame_index", "loss",
-		"optimizer", "learning_rate", "steps", "candidate_path"};
+		"temporal_weight", "optimizer", "learning_rate", "steps", "candidate_path"};
 	for (const auto& [key, value] : root.entries()) {
 		(void)value;
 		const auto name = key.asString();
@@ -93,7 +97,7 @@ constexpr double kMaxLearningRate = 1.0e6;
 	return static_cast<uint32_t>(*parsed);
 }
 
-/** 可选 loss 口径键：当前只认占位 L2（与后续正式 loss 设计隔离）。 */
+/** 可选 loss 口径键：只认 "l2"（占位空间 L2）与 "l2_temporal"（空间 L2 + 时域 L1 warp）。 */
 [[nodiscard]] std::expected<std::string, Error> readLoss(const LuaTable& root) {
 	const LuaValue value = root["loss"];
 	if (!value.valid())
@@ -102,11 +106,37 @@ constexpr double kMaxLearningRate = 1.0e6;
 	if (!parsed)
 		return bad(fmt::format("training config: key 'loss' must be a string, got {}",
 			luaTypeName(value.get_type())));
-	if (*parsed != "l2")
+	if (*parsed != "l2" && *parsed != "l2_temporal")
 		return bad(fmt::format(
-			"training config: key 'loss' = '{}' 不受支持（当前占位 loss 只支持 'l2'）",
+			"training config: key 'loss' = '{}' 不受支持（合法：'l2' / 'l2_temporal'）",
 			*parsed));
 	return *parsed;
+}
+
+/** 可选时域权重键的解析产物（present = 键在场；l2 时在场即拒）。 */
+struct TemporalWeightReading {
+	float value = 0.0f;   ///< 收窄到 float 后的值
+	bool present = false; ///< 键是否在场
+};
+
+/** 可选 number 键：必须有限、落 [0, 1e6] 且收窄到 float 后仍有限（否则拒）。 */
+[[nodiscard]] std::expected<TemporalWeightReading, Error> readTemporalWeight(const LuaTable& root) {
+	const LuaValue value = root["temporal_weight"];
+	if (!value.valid())
+		return TemporalWeightReading{};
+	const auto parsed = value.asDouble();
+	if (!parsed)
+		return bad(fmt::format("training config: key 'temporal_weight' must be a number, got {}",
+			luaTypeName(value.get_type())));
+	if (!std::isfinite(*parsed))
+		return bad("training config: key 'temporal_weight' must be finite");
+	if (*parsed < 0.0 || *parsed > kMaxTemporalWeight)
+		return bad(fmt::format("training config: key 'temporal_weight' must be in [0, 1e6], got {}",
+			fmt::format("{}", *parsed)));
+	const float narrowed = static_cast<float>(*parsed);
+	if (!std::isfinite(narrowed))
+		return bad("training config: key 'temporal_weight' 收窄到 float 后非有限");
+	return TemporalWeightReading{narrowed, true};
 }
 
 /** 可选优化器策略键（缺键 = none；非字符串/非法策略名 = 拒）。 */
@@ -186,6 +216,32 @@ struct LearningRateReading {
 	return *parsed;
 }
 
+/** loss + temporal_weight 的联合解析产物（严格白名单：l2 时 temporal_weight 出现即拒）。 */
+struct LossConfigReading {
+	std::string loss = "l2";
+	float temporalWeight = 0.0f;
+};
+
+/** 联合解析 `loss` 与 `temporal_weight`（l2_temporal 缺省 λ_T = 0.05；l2 时禁止该键）。 */
+[[nodiscard]] std::expected<LossConfigReading, Error> readLossConfig(const LuaTable& root,
+	std::string_view path) {
+	auto loss = readLoss(root);
+	if (!loss)
+		return std::unexpected(std::move(loss.error()));
+	auto temporal = readTemporalWeight(root);
+	if (!temporal)
+		return std::unexpected(std::move(temporal.error()));
+	if (*loss == "l2" && temporal->present)
+		return bad(fmt::format("training config ({}): key 'temporal_weight' is only valid when "
+			"loss='l2_temporal'", path));
+	LossConfigReading out;
+	out.loss = std::move(*loss);
+	out.temporalWeight = temporal->present
+		? temporal->value
+		: (out.loss == "l2_temporal" ? static_cast<float>(kDefaultTemporalWeight) : 0.0f);
+	return out;
+}
+
 /** optimizer 非 none 时的跨键约束（enabled/lr/candidate_path）。 */
 [[nodiscard]] std::optional<Error> checkOptimizerRequirements(const TrainingConfig& config,
 	const LearningRateReading& rate, std::string_view path) {
@@ -234,7 +290,7 @@ std::expected<TrainingConfig, Error> loadTrainingConfig(std::string_view path) {
 	auto frameIndex = readFrameIndex(root);
 	if (!frameIndex)
 		return std::unexpected(std::move(frameIndex.error()));
-	auto loss = readLoss(root);
+	auto loss = readLossConfig(root, path);
 	if (!loss)
 		return std::unexpected(std::move(loss.error()));
 	auto optimizer = readOptimizer(root);
@@ -253,7 +309,8 @@ std::expected<TrainingConfig, Error> loadTrainingConfig(std::string_view path) {
 	config.enabled = *enabled;
 	config.dataset = std::move(*dataset);
 	config.frameIndex = *frameIndex;
-	config.loss = std::move(*loss);
+	config.loss = std::move(loss->loss);
+	config.temporalWeight = loss->temporalWeight;
 	config.optimizer = *optimizer;
 	config.learningRate = rate->value;
 	config.optimizerSteps = *steps;

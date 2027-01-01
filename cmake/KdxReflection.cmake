@@ -293,6 +293,8 @@ kdx_reflect_compute_access(compute_access.json compute_bindings_generated
     # 读写方向（节点体按名烘 mapping 查的就是它）。
     shaders/training_gt_upload.comp.slang
     shaders/training_loss.comp.slang
+    shaders/training_loss_temporal.comp.slang
+    shaders/training_temporal_dloss.comp.slang
     shaders/training_loss_reduce.comp.slang
     # 阶段 3B-2b-1/3B-2b-2b dev-only 训练反向段：rcas adjoint + pass7 adjoint + dParams
     # 顺序归约（binding 名→号 / push 契约）。
@@ -446,6 +448,8 @@ kdx_reflect_compute_push(compute_push_types_generated
     # TrainingLossPush / TrainingLossReducePush，均为 width/height 8B）。
     shaders/training_gt_upload.comp.slang
     shaders/training_loss.comp.slang
+    shaders/training_loss_temporal.comp.slang
+    shaders/training_temporal_dloss.comp.slang
     shaders/training_loss_reduce.comp.slang
     # 阶段 3B-2b-1/3B-2b-2b dev-only 训练反向段：rcas adjoint + pass7 adjoint + dParams
     # 顺序归约（binding 名→号 / push 契约）。

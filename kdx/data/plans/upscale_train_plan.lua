@@ -1,89 +1,57 @@
 --!role plan render
 -- upscale_train_plan.lua —— dev-only 训练图特性（`upscale.train`）的 loss + 反向段生产 plan
--- （阶段 3B-2a/3B-2b-1/3B-2b-2b/3B-2b-2c，2026-12-31）。
+-- （阶段 3B-2a/3B-2b-1/3B-2b-2b/3B-2b-2c/3B-2b-2d/阶段 4 切片 2，2026-12-31 / 2027-01-01）。
 --
 -- 由 `LuaPlanProvider` 装载（main:graph 只在训练子系统声明且训练模式激活、且 `aa.fsr`
 -- 生效时挂 `upscale.train`），挂到 `RgGraphAssemblyContext::planProvider`。本文件是
 -- `upscale.train` 图形态的唯一生产 owner；C++ 静态表只留一条结构化拒绝兜底
 -- （`planUpscaleTrainProviderRequired`，特性生效而 provider 未装载 = 响亮拒绝）。
 --
--- 形状（与 `docs/上采样可微训练_plan.md` §3B-2a / 3B-2b-1 / 3B-2b-2b / 3B-2b-2c 对齐）：
---  · 幂等：8 条训练 pass 全已在图里 = 空 ops；只出现其中一部分 = `orderConflict` 拒绝；
+-- 形状（与 `docs/上采样可微训练_plan.md` 阶段 3B / 阶段 4 切片 2 对齐）：
+--  · 形态参数 = `loss`（`rg.param_text`；缺省 `"l2"`）：`"l2"` = 既有 9 pass / 17 附件
+--    形态（逐位不变）；`"l2_temporal"` = 追加时域输入上传与 temporal dloss（13 pass /
+--    23 附件，见下）。两种形态互斥（形态与已有图不一致 = `orderConflict` 拒绝）；
+--  · 幂等：所需 pass 全已在图里 = 空 ops；只出现一部分 = `orderConflict` 拒绝；
 --  · 只追加 loss+反向段，**不复制前向 8 pass**：图里必须有 `upscale_prepare_inputs` /
 --    `upscale_rcas` 与前向输出 `upscale_out`，否则 `missingRole` 拒绝；
 --  · 锚点：`tonemap` 缺 = `missingAnchor`；八条 pass 依次插在 tonemap 之前（after 目录
 --    申报 `aa.fsr` 保证排在整条前向 8 pass 之后）；链头色输入从图事实（前向
 --    `upscale_prepare_inputs` 的色输入边）解析，缺 = `missingRole` 结构化拒绝；
 --  · 顺序 = forward → loss → reverse：
---      `training_gt_upload` → `training_loss` → `training_loss_reduce`
+--      （l2 形态）`training_gt_upload` → `training_loss` → `training_loss_reduce`
 --      → `training_rcas_adjoint` → `training_accum_adjoint` → `training_accum_lr_adjoint`
 --      → `training_instability_adjoint` → `training_reactivity_adjoint`
---      → `training_dparams_reduce`。
---    `training_loss_reduce` 是 loss 段收口（标量/readout），与反向段无数据依赖；让 adjoint
---    紧随 loss 段（loss_reduce 先跑完、再读 dloss 进反向）保持「loss 段全完 → reverse」口径。
---    `training_accum_adjoint` 读 `training_rcas_dinput` 种子并写 HR 局部梯度（dmask_local /
---    dluma_local）+ velocity 块部分和；`training_accum_lr_adjoint` 把它们确定性 gather 转置
---    成 LR 邻接（training_accum_dmask/dluma）；`training_instability_adjoint` 消费
---    training_accum_dluma 种子（pass6 图内 adjoint）确定性 gather 转置写
---    training_instability_dmask；`training_reactivity_adjoint` 读
---    training_accum_dmask + training_instability_dmask（固定顺序相加）与前向 pass5 输入
---    重放 4 旋钮梯度 → training_reactivity_partial。
---  · 附件 = 14 枚图属 image（`training_gt` / `training_dloss` / `training_loss_partial` /
---    `training_rcas_dinput` / `training_dparams_partial` / `training_accum_partial` /
---    `training_accum_dmask_local` 输出分辨率 rgba32_sfloat，`training_accum_dluma_local`
---    输出分辨率 r32_sfloat；`training_accum_dmask` / `training_reactivity_partial` /
---    `training_instability_dmask` render 网格 rgba32_sfloat、`training_accum_dluma` render
---    网格 r32_sfloat；`training_loss_readout` 1×1、`training_dparams_readout` 3×1 标量镜像；
---    规格与 `trainingImageAttachmentDescs()` 一致）+ 3 枚 buffer（`training_gt_buffer`
---    resident hostWrite 上传、`training_loss_scalar` 16B 图内写、`training_dparams` 36B
---    图内写）；
---  · pass = 9 条图内 compute：
---      1. `training_gt_upload`（8×8，imageExtent = training_gt）：GT buffer → GT 图；
---      2. `training_loss`（16×16，imageExtent = training_dloss）：读 upscale_out + GT，
---         写 dL/dout 与固定槽位块部分和（training_loss_partial[gx,gy]）；
---      3. `training_loss_reduce`（1×1 bodyOwned）：固定顺序二段归约 → training_loss_scalar
---         buffer + training_loss_readout 1×1 镜像；
---      4. `training_rcas_adjoint`（16×16，imageExtent = training_rcas_dinput）：读
---         training_dloss + 前向 rcas 实际输入相位槽（internal_upscaled_1/2 两相都画边，
---         节点体按共享相位选绑定）+ upscale_param_buffer，写全分辨率邻接
---         training_rcas_dinput 与 dParams 块部分和 training_dparams_partial；
---      5. `training_accum_adjoint`（16×16，imageExtent = training_accum_partial）：读
---         training_rcas_dinput 种子 + 前向 pass7 输入（dilated_reactive_masks /
---         dilated_motion_vectors / farthest_depth_mip1 / intermediate_fp16x1 / 链头色输入 /
---         internal_upscaled_1+2 两相历史边 / upscale_param_buffer），逐 HR 像素 replay 前向
---         链求 velocityFactor 局部梯度 + 采样后 mask/luma 局部导数，写 training_accum_partial
---         与 training_accum_dmask_local / training_accum_dluma_local；
---      6. `training_accum_lr_adjoint`（8×8，imageExtent = training_accum_dmask）：读 HR 局部
---         梯度两图，确定性 gather 转置（前向同款 UV/双线性权重）写 render 网格的
---         training_accum_dmask / training_accum_dluma；
---      7. `training_instability_adjoint`（8×8，imageExtent = training_instability_dmask）：
---         读 training_accum_dluma + 前向 pass6 输入（dilated_reactive_masks /
---         dilated_motion_vectors / luma_1+2 两相边 / luma_history_1+2 两相边；exposure 为
---         external 槽不画边；不画参数缓冲边），gather 转置写 render 网格的
---         training_instability_dmask；
---      8. `training_reactivity_adjoint`（16×16，imageExtent = training_reactivity_partial）：
---         读 training_accum_dmask + training_instability_dmask（固定顺序相加）+ 前向 pass5 输入（reconstructed_prev_nearest_depth /
---         dilated_motion_vectors / dilated_depth / shading_change / accumulation_1+2 两相边 /
---         upscale_param_buffer；默认反应性遮罩为 external 槽），重放参数依赖段并写 16×16 块
---         固定槽位部分和 training_reactivity_partial；
---      9. `training_dparams_reduce`（1×1 bodyOwned）：固定顺序归约
---         training_dparams_partial → training_accum_partial → training_reactivity_partial
---         → training_dparams buffer + training_dparams_readout 3×1 镜像。
+--      → `training_dparams_reduce`；帧末追加 `training_prev_out_commit`（仅 temporal）。
+--      （l2_temporal 形态）在 `training_gt_upload` 之后追加 `training_prev_gt_upload` /
+--      `training_velocity_upload`；`training_loss` 读 prev-out / prev-gt / velocity，写
+--      `training_loss_partial` + `training_temporal_diff`（不写 dloss）；`training_loss_reduce`
+--      之后插 `training_temporal_dloss`（读 temporal_diff + readout.w=N_valid，写 dloss）；
+--      其后与 l2 形态相同的反向段；帧末 `training_prev_out_commit` blit 把当前 `upscale_out`
+--      拷进 history `training_prev_out` 供下一帧用。
+--  · 附件 = 基础 14 枚图属 image + 3 枚 buffer（l2）/ 追加 4 枚 image + 2 枚 buffer
+--    （l2_temporal，末尾追加不移动既有槽号）；规格与 `trainingImageAttachmentDescs()` 一致；
+--  · K=1 prev-out detach：`training_prev_out` 只被 `training_loss` 读、只被帧末 commit
+--    写，**没有任何训练 adjoint 边**（图事实由 `tests/test_training_graph.cppm` 反锚钉住）。
 --
--- 本文件只产 `RgEditOp`，不碰 Vulkan/资源生命周期/命令/barrier；GT 上传与逐帧 dispatch 在
--- `training_pass` 节点体，hostWrite→computeRead 的 training_gt_buffer barrier 由图计划发
--- （`planTrainingGtBufferBarrier`，锚点 = training_gt_upload）。`training_dparams` 由
+-- 本文件只产 `RgEditOp`，不碰 Vulkan/资源生命周期/命令/barrier；GT/prev GT/velocity 上传与
+-- 逐帧 dispatch 在 `training_pass` 节点体，hostWrite→computeRead 的 upload buffer barrier 由图
+-- 计划发（`planTrainingGtBufferBarrier`，锚点 = 各 upload pass）。`training_dparams` 由
 -- `training_dparams_reduce` 写、图内无读者（宿主/夹具读 3×1 镜像），不需要图发 buffer barrier。
 --
--- 占位 loss = 线性 HDR RGB 的 L2（alpha 忽略），与正式 loss 设计隔离，可替换；详见
--- `kdx/shaders/training_loss.comp.slang` 头注释。rcas adjoint 数学/固定梯度代理见
+-- loss 口径与梯度单源见 `kdx/shaders/training_loss.comp.slang`（l2）与
+-- `kdx/shaders/training_loss_temporal.comp.slang` + `training_temporal_dloss.comp.slang`
+-- （l2_temporal）头注释。rcas adjoint 数学/固定梯度代理见
 -- `kdx/shaders/training_rcas_adjoint.comp.slang` 头注释。
 
 local function plan()
     local g = graph_new()
 
+    -- 形态参数（builtinIntent 种入；缺省 = l2 既有形态）。
+    local lossMode = g:param_text("loss") or "l2"
+    local temporal = lossMode == "l2_temporal"
+
     -- 幂等/部分落图：名字是判据（重编译/trial 同一份 desc 可能跑两次）。
-    local trainingPasses = {
+    local basePasses = {
         rg.state.training_gt_upload,
         rg.state.training_loss,
         rg.state.training_loss_reduce,
@@ -94,16 +62,39 @@ local function plan()
         rg.state.training_reactivity_adjoint,
         rg.state.training_dparams_reduce,
     }
-    local present = 0
-    for _, state in ipairs(trainingPasses) do
-        if g:has_pass(state) then present = present + 1 end
+    local temporalPasses = {
+        rg.state.training_prev_gt_upload,
+        rg.state.training_velocity_upload,
+        rg.state.training_temporal_dloss,
+        rg.name.training_prev_out_commit,
+    }
+    local presentBase = 0
+    for _, state in ipairs(basePasses) do
+        if g:has_pass(state) then presentBase = presentBase + 1 end
     end
-    if present == #trainingPasses then
+    local presentTemporal = 0
+    for _, state in ipairs(temporalPasses) do
+        if g:has_pass(state) then presentTemporal = presentTemporal + 1 end
+    end
+    if presentBase == #basePasses then
+        if temporal then
+            if presentTemporal == #temporalPasses then
+                return
+            end
+            g:refuse(rg.refusal.orderConflict,
+                "训练段基础 9 pass 已落图但时域段不完整（形态与 loss='l2_temporal' 不一致/半态）")
+            return
+        end
+        if presentTemporal == 0 then
+            return
+        end
+        g:refuse(rg.refusal.orderConflict,
+            "训练段已有 l2_temporal 时域 pass（loss='l2' 形态不能叠加/降级到既有图）")
         return
     end
-    if present > 0 then
+    if presentBase > 0 or presentTemporal > 0 then
         g:refuse(rg.refusal.orderConflict,
-            "训练 loss/反向段图里只有部分 pass（9 条必须同批落图），不能叠加第二份")
+            "训练 loss/反向段图里只有部分 pass（基础 9 条必须同批落图），不能叠加第二份")
         return
     end
 
@@ -157,6 +148,12 @@ local function plan()
         rg.name.training_gt_buffer,
         rg.name.training_loss_scalar,
         rg.name.training_dparams,
+        rg.name.training_prev_out,
+        rg.name.training_prev_gt,
+        rg.name.training_velocity,
+        rg.name.training_temporal_diff,
+        rg.name.training_prev_gt_buffer,
+        rg.name.training_velocity_buffer,
     }) do
         if g:has_attachment(name) then
             g:refuse(rg.refusal.nameCollision,
@@ -165,7 +162,7 @@ local function plan()
         end
     end
 
-    -- ── 13 枚图属图像附件（规格与 trainingImageAttachmentDescs() 逐字段一致）────────
+    -- ── 基础 14 枚图属图像附件（规格与 trainingImageAttachmentDescs(false) 逐字段一致）──
     local function add_image(name, opts)
         local a = g:new_attachment(name, rg.kind.offscreen,
             opts.format or rg.format.rgba32_sfloat)
@@ -176,7 +173,8 @@ local function plan()
         else
             a:extent_base(rg.extentBase.swapchain)
         end
-        a:storage_image(true)
+        if opts.history then a:history(true) end
+        if opts.storage ~= false then a:storage_image(true) end
         g:append(a)
     end
     add_image(rg.name.training_gt, {})
@@ -194,8 +192,16 @@ local function plan()
         {renderBase = true, format = rg.format.r32_sfloat})
     add_image(rg.name.training_reactivity_partial, {renderBase = true})
     add_image(rg.name.training_instability_dmask, {renderBase = true})
+    if temporal then
+        -- 末尾追加 index 14..17（不移动既有 0..13 槽号）。
+        add_image(rg.name.training_prev_out,
+            {format = rg.format.rgba16_sfloat, history = true, storage = false})
+        add_image(rg.name.training_prev_gt, {})
+        add_image(rg.name.training_velocity, {renderBase = true})
+        add_image(rg.name.training_temporal_diff, {})
+    end
 
-    -- ── 3 枚 buffer 附件（GT 宿主上传 resident；loss 标量/dParams 梯度图内写）─────
+    -- ── 基础 3 枚 buffer 附件（GT 宿主上传 resident；loss 标量/dParams 梯度图内写）─────
     local gtBuffer = g:new_attachment(rg.name.training_gt_buffer, rg.kind.buffer,
         rg.format.inherit)
     gtBuffer:resident(true)
@@ -206,8 +212,18 @@ local function plan()
     local dparams = g:new_attachment(rg.name.training_dparams, rg.kind.buffer,
         rg.format.inherit)
     g:append(dparams)
+    if temporal then
+        local prevGtBuffer = g:new_attachment(rg.name.training_prev_gt_buffer,
+            rg.kind.buffer, rg.format.inherit)
+        prevGtBuffer:resident(true)
+        g:append(prevGtBuffer)
+        local velocityBuffer = g:new_attachment(rg.name.training_velocity_buffer,
+            rg.kind.buffer, rg.format.inherit)
+        velocityBuffer:resident(true)
+        g:append(velocityBuffer)
+    end
 
-    -- ── 9 条图内 compute pass（固定顺序，依次插在 tonemap 之前）────────────────────
+    -- ── 图内 compute pass（固定顺序，依次插在 tonemap 之前）────────────────────────
     -- 1/9 training_gt_upload（8×8，imageExtent = training_gt）
     local upload = g:new_pass(rg.state.training_gt_upload, rg.pass.compute)
     upload:state(rg.state.training_gt_upload):workgroup(8, 8, 1)
@@ -217,19 +233,52 @@ local function plan()
         rg.load.load, rg.store.store)
     g:insert_before(upload, rg.name.tonemap)
 
-    -- 2/6 training_loss（16×16，imageExtent = training_dloss）
+    if temporal then
+        -- 追加时域输入上传（prev GT 同 training_gt 上传路径形态；velocity 为 render 网格）。
+        local prevGtUpload = g:new_pass(rg.state.training_prev_gt_upload, rg.pass.compute)
+        prevGtUpload:state(rg.state.training_prev_gt_upload):workgroup(8, 8, 1)
+        prevGtUpload:size_from(rg.name.training_prev_gt)
+        prevGtUpload:input(rg.name.training_prev_gt_buffer, rg.usage.storageRead)
+        prevGtUpload:output(rg.name.training_prev_gt, rg.usage.storageImageWrite,
+            rg.load.load, rg.store.store)
+        g:insert_before(prevGtUpload, rg.name.tonemap)
+
+        local velocityUpload = g:new_pass(rg.state.training_velocity_upload, rg.pass.compute)
+        velocityUpload:state(rg.state.training_velocity_upload):workgroup(8, 8, 1)
+        velocityUpload:size_from(rg.name.training_velocity)
+        velocityUpload:input(rg.name.training_velocity_buffer, rg.usage.storageRead)
+        velocityUpload:output(rg.name.training_velocity, rg.usage.storageImageWrite,
+            rg.load.load, rg.store.store)
+        g:insert_before(velocityUpload, rg.name.tonemap)
+    end
+
+    -- 2/9 training_loss（16×16）
     local loss = g:new_pass(rg.state.training_loss, rg.pass.compute)
     loss:state(rg.state.training_loss):workgroup(16, 16, 1)
-    loss:size_from(rg.name.training_dloss)
-    loss:input(rg.name.upscale_out, rg.usage.sampleRead)
-    loss:input(rg.name.training_gt, rg.usage.sampleRead)
-    loss:output(rg.name.training_dloss, rg.usage.storageImageWrite,
-        rg.load.load, rg.store.store)
-    loss:output(rg.name.training_loss_partial, rg.usage.storageImageWrite,
-        rg.load.load, rg.store.store)
+    if temporal then
+        -- imageExtent = training_loss_partial（输出分辨率）；dloss 由 training_temporal_dloss 写。
+        loss:size_from(rg.name.training_loss_partial)
+        loss:input(rg.name.upscale_out, rg.usage.sampleRead)
+        loss:input(rg.name.training_gt, rg.usage.sampleRead)
+        loss:input(rg.name.training_prev_out, rg.usage.sampleRead)
+        loss:input(rg.name.training_prev_gt, rg.usage.sampleRead)
+        loss:input(rg.name.training_velocity, rg.usage.sampleRead)
+        loss:output(rg.name.training_loss_partial, rg.usage.storageImageWrite,
+            rg.load.load, rg.store.store)
+        loss:output(rg.name.training_temporal_diff, rg.usage.storageImageWrite,
+            rg.load.load, rg.store.store)
+    else
+        loss:size_from(rg.name.training_dloss)
+        loss:input(rg.name.upscale_out, rg.usage.sampleRead)
+        loss:input(rg.name.training_gt, rg.usage.sampleRead)
+        loss:output(rg.name.training_dloss, rg.usage.storageImageWrite,
+            rg.load.load, rg.store.store)
+        loss:output(rg.name.training_loss_partial, rg.usage.storageImageWrite,
+            rg.load.load, rg.store.store)
+    end
     g:insert_before(loss, rg.name.tonemap)
 
-    -- 3/6 training_loss_reduce（1×1 bodyOwned，固定顺序二段归约）
+    -- 3/9 training_loss_reduce（1×1 bodyOwned，固定顺序二段归约）
     local reduce = g:new_pass(rg.state.training_loss_reduce, rg.pass.compute)
     reduce:state(rg.state.training_loss_reduce):workgroup(1, 1, 1):body_owned()
     reduce:input(rg.name.training_loss_partial, rg.usage.sampleRead)
@@ -239,7 +288,22 @@ local function plan()
         rg.load.load, rg.store.store)
     g:insert_before(reduce, rg.name.tonemap)
 
-    -- 4/6 training_rcas_adjoint（16×16，imageExtent = training_rcas_dinput）
+    if temporal then
+        -- 阶段 4 切片 2：时域梯度 dL/dout = 空间梯度 + λ_T·sign(Δp−Δg)/(3·N_valid)。
+        -- 读 temporal_diff（loss 逐像素写）与 readout.w = N_valid；不重采样 velocity。
+        local tdloss = g:new_pass(rg.state.training_temporal_dloss, rg.pass.compute)
+        tdloss:state(rg.state.training_temporal_dloss):workgroup(16, 16, 1)
+        tdloss:size_from(rg.name.training_dloss)
+        tdloss:input(rg.name.upscale_out, rg.usage.sampleRead)
+        tdloss:input(rg.name.training_gt, rg.usage.sampleRead)
+        tdloss:input(rg.name.training_temporal_diff, rg.usage.sampleRead)
+        tdloss:input(rg.name.training_loss_readout, rg.usage.sampleRead)
+        tdloss:output(rg.name.training_dloss, rg.usage.storageImageWrite,
+            rg.load.load, rg.store.store)
+        g:insert_before(tdloss, rg.name.tonemap)
+    end
+
+    -- 4/9 training_rcas_adjoint（16×16，imageExtent = training_rcas_dinput）
     local adjoint = g:new_pass(rg.state.training_rcas_adjoint, rg.pass.compute)
     adjoint:state(rg.state.training_rcas_adjoint):workgroup(16, 16, 1)
     adjoint:size_from(rg.name.training_rcas_dinput)
@@ -255,7 +319,7 @@ local function plan()
         rg.load.load, rg.store.store)
     g:insert_before(adjoint, rg.name.tonemap)
 
-    -- 5/6 training_accum_adjoint（16×16，imageExtent = training_accum_partial；pass7 replay）
+    -- 5/9 training_accum_adjoint（16×16，imageExtent = training_accum_partial；pass7 replay）
     local accumAdjoint = g:new_pass(rg.state.training_accum_adjoint, rg.pass.compute)
     accumAdjoint:state(rg.state.training_accum_adjoint):workgroup(16, 16, 1)
     accumAdjoint:size_from(rg.name.training_accum_partial)
@@ -278,7 +342,7 @@ local function plan()
         rg.load.load, rg.store.store)
     g:insert_before(accumAdjoint, rg.name.tonemap)
 
-    -- 6/8 training_accum_lr_adjoint（8×8，imageExtent = training_accum_dmask；render 网格）
+    -- 6/9 training_accum_lr_adjoint（8×8，imageExtent = training_accum_dmask；render 网格）
     local accumLr = g:new_pass(rg.state.training_accum_lr_adjoint, rg.pass.compute)
     accumLr:state(rg.state.training_accum_lr_adjoint):workgroup(8, 8, 1)
     accumLr:size_from(rg.name.training_accum_dmask)
@@ -341,6 +405,16 @@ local function plan()
     dparamsReduce:output(rg.name.training_dparams, rg.usage.storageWrite,
         rg.load.load, rg.store.store)
     g:insert_before(dparamsReduce, rg.name.tonemap)
+
+    if temporal then
+        -- 帧末 commit：当前 upscale_out 拷进 history training_prev_out（供下一帧时域项）。
+        local commit = g:new_pass(rg.name.training_prev_out_commit, rg.pass.blit)
+        commit:input_ops(rg.name.upscale_out, rg.usage.transferRead,
+            rg.load.clear, rg.store.store)
+        commit:output(rg.name.training_prev_out, rg.usage.transferWrite,
+            rg.load.clear, rg.store.store)
+        g:append_pass(commit)
+    end
 end
 
 return { plan = plan }

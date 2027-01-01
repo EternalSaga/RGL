@@ -145,10 +145,12 @@ planUpscaleParamBufferBarrier(const RgGraphDesc& desc,
 }
 
 /**
- * 阶段 3B-2a：训练 GT 宿主上传缓冲的 **hostWrite→computeRead** 屏障派生。
- * 与参数缓冲同一条外部 buffer 屏障注入路径（复用 `RgBufferBarrierPlan`），消费者 = 图内
- * `training_gt_upload` 的 storageRead；门关（`upscale.train` 未生效）/附件不在图里 = 零条；
- * 附件在而无 storageRead 读者 = 拒绝（屏障无锚点）。
+ * 阶段 3B-2a/阶段 4 切片 2：训练宿主上传缓冲（GT / prev GT / velocity）的
+ * **hostWrite→computeRead** 屏障派生。
+ * 与参数缓冲同一条外部 buffer 屏障注入路径（复用 `RgBufferBarrierPlan`）；对三枚已进图的
+ * 缓冲区逐枚锚定首个 storageRead 读者（`training_gt_upload` / `training_prev_gt_upload` /
+ * `training_velocity_upload`）。门关（`upscale.train` 未生效）或附件不在图里 = 零条
+ * （l2 形态只有 GT 一枚 ⟹ 逐位不变）；附件在而无 storageRead 读者 = 拒绝（屏障无锚点）。
  */
 std::expected<std::vector<RgExternalBufferBarrier>, RgRefusal> planTrainingGtBufferBarrier(
 	const RgGraphDesc& desc, std::span<const std::string> activeFeatures) {
@@ -156,32 +158,38 @@ std::expected<std::vector<RgExternalBufferBarrier>, RgRefusal> planTrainingGtBuf
 		[](const std::string& id) { return id == "upscale.train"; });
 	if (!active)
 		return std::vector<RgExternalBufferBarrier>{};
-	const std::string bufferName{kTrainingGtBufferName};
-	const bool attached = std::ranges::any_of(desc.attachments,
-		[&](const RgAttachmentDesc& a) { return a.name == bufferName; });
-	if (!attached)
-		return std::vector<RgExternalBufferBarrier>{};
-	const RgPassDesc* reader = firstStorageReadPass(desc, bufferName);
-	if (reader == nullptr)
-		return std::unexpected(RgRefusal{.code = RgRefusalCode::missingRole,
-			.feature = "upscale.train", .anchor = bufferName,
-			.message = fmt::format("训练 GT 缓冲 '{}' 已进图，但没有任何 pass 以 storageRead 读它"
-				"（hostWrite→shader 读的屏障没有锚点可挂；给 training_gt_upload 补读边，或把附件摘掉）",
-				bufferName)});
+	const std::array<std::string_view, 3> buffers{kTrainingGtBufferName,
+		kTrainingPrevGtBufferName, kTrainingVelocityBufferName};
 	const RgSyncMasks hostWrite = syncUsageMasks(RgSyncUsage::hostWrite);
 	const RgSyncMasks csRead = syncUsageMasks(RgSyncUsage::computeRead);
-	return std::vector<RgExternalBufferBarrier>{RgExternalBufferBarrier{
-		.beforePass = reader->name,
-		.plan = RgBufferBarrierPlan{
-			.buffer = bufferName,
-			.srcStage = hostWrite.stage,
-			.srcAccess = hostWrite.access,
-			.dstStage = csRead.stage,
-			.dstAccess = csRead.access,
-			.reason = fmt::format(
-				"training GT hostWrite→compute read: '{}/hostWrite' → 首个 storageRead 读者 '{}'",
-				bufferName, reader->name),
-		}}};
+	std::vector<RgExternalBufferBarrier> out;
+	for (const std::string_view name : buffers) {
+		const std::string bufferName{name};
+		const bool attached = std::ranges::any_of(desc.attachments,
+			[&](const RgAttachmentDesc& a) { return a.name == bufferName; });
+		if (!attached)
+			continue;
+		const RgPassDesc* reader = firstStorageReadPass(desc, bufferName);
+		if (reader == nullptr)
+			return std::unexpected(RgRefusal{.code = RgRefusalCode::missingRole,
+				.feature = "upscale.train", .anchor = bufferName,
+				.message = fmt::format("训练上传缓冲 '{}' 已进图，但没有任何 pass 以 storageRead 读它"
+					"（hostWrite→shader 读的屏障没有锚点可挂；给对应 upload pass 补读边，或把附件摘掉）",
+					bufferName)});
+		out.push_back(RgExternalBufferBarrier{
+			.beforePass = reader->name,
+			.plan = RgBufferBarrierPlan{
+				.buffer = bufferName,
+				.srcStage = hostWrite.stage,
+				.srcAccess = hostWrite.access,
+				.dstStage = csRead.stage,
+				.dstAccess = csRead.access,
+				.reason = fmt::format(
+					"training upload hostWrite→compute read: '{}/hostWrite' → 首个 storageRead 读者 '{}'",
+					bufferName, reader->name),
+			}});
+	}
+	return out;
 }
 
 }  // namespace Knodax

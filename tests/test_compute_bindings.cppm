@@ -640,11 +640,11 @@ TEST_CASE("ssgi_spatial 的 binding 名→号：g_ssgiTemp/g_ssgiGuide/g_ssgiFil
 	CHECK_FALSE(rows[1].writable);
 }
 
-TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 63 枚 shader，逐枚非空、按号升序") {
+TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 65 枚 shader，逐枚非空、按号升序") {
 	const auto shaders = computeShaderNames();
 	// 🔴 先断非空再遍历：空集合上的 for 断言恒真（假绿）。这条同时是"管线整条没跑"的探针。
 	REQUIRE_FALSE(shaders.empty());
-	REQUIRE(shaders.size() == 63u);
+	REQUIRE(shaders.size() == 65u);
 	// 覆盖锚点：57 = 当前 compute-access 管线名单长度（cmake/KdxReflection.cmake 的
 	// kdx_reflect_compute_access 参数；**名单本身是真相源**，这里的数只是它的读数：
 	// 2026-12-08 legacy RTGI 生产段退役后从 29 减少 4 枚（rtgi_trace / rtgi_temporal /
@@ -705,7 +705,9 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 63 枚 shader，逐枚�
 	         "training_accum_adjoint.comp.slang",
 	         "training_accum_lr_adjoint.comp.slang",
 	         "training_instability_adjoint.comp.slang",
-	         "training_reactivity_adjoint.comp.slang"})
+	         "training_reactivity_adjoint.comp.slang",
+	         "training_loss_temporal.comp.slang",
+	         "training_temporal_dloss.comp.slang"})
 		CHECK(contains(joined, need));
 }
 

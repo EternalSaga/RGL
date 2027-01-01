@@ -122,6 +122,15 @@ void addNodeParamSchemas(RgFeatureCatalog& catalog) {
 			RgParamEffect::hot));
 	catalog.nodeParams.push_back(RgNodeParamSchema{.node = "water", .slot = "",
 		.params = std::move(waterParams), .effect = RgParamEffect::hot});
+
+	// 阶段 4 切片 2：`upscale.train`（dev-only 正交实现）的形态参数 = `loss` 枚举
+	// （l2 / l2_temporal）。graph 生效档（换 loss 形态需重编图）；schema 让
+	// `storedParamsForFeature` 取到 builtinIntent 种入的 params → plan 据此分支。
+	catalog.nodeParams.push_back(RgNodeParamSchema{.node = "upscale.train", .slot = "",
+		.params = {RgParamDesc{.name = "loss", .type = RgParamType::enumeration,
+			.effect = RgParamEffect::graph, .defaultText = "l2",
+			.choices = {"l2", "l2_temporal"}}},
+		.effect = RgParamEffect::graph});
 }
 
 /**
@@ -187,10 +196,31 @@ void addProducerIntentSlots(RgGraphState& state, const RuntimeConfig& runtime) {
 	intent("di", diProducerChoice(runtime));
 }
 
+/**
+ * 把配置来源的节点/槽参数种进正交状态（water 标量 + `upscale.train` 的 loss 形态参数）。
+ * 抽成函数 = `builtinIntent` 的认知复杂度红线（展开 3 个分支会超 15）。
+ */
+void seedOrthogonalParams(RgGraphState& state, const RuntimeConfig& runtime,
+	bool trainingActive, bool trainingTemporalLoss) {
+	for (RgFeatureState& entry : state.orthogonal) {
+		if (entry.id == "water") {
+			// W3：water 的标量参数从 RuntimeConfig 种进图状态（名字/成员与 schema 同一份表）。
+			for (const WaterParamField& field : kWaterParamFields)
+				entry.params.push_back(RgParamValue{.name = std::string{field.name},
+					.number = static_cast<double>(runtime.water.*field.member)});
+		} else if (entry.id == "upscale.train" && trainingActive) {
+			// 阶段 4 切片 2：`loss` 文本参数决定训练图形态（l2 = 9 pass/17 附件逐位不变；
+			// l2_temporal = 追加时域输入上传 / temporal_dloss / prev-out commit）。
+			entry.params.push_back(RgParamValue{.name = "loss",
+				.text = trainingTemporalLoss ? "l2_temporal" : "l2"});
+		}
+	}
+}
+
 /** 配置枚举 → 语义档的映射（声明与契约见主接口）。 */
 RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& shadow,
 	bool diagnosticsPicking, bool sceneHasTransmission, bool diagnosticsMaterialDebug,
-	bool trainingActive) {
+	bool trainingActive, bool trainingTemporalLoss) {
 	RgGraphState state;
 	state.preset = "builtin.deferred";
 	auto intent = [&](std::string slot, std::string choice) {
@@ -270,14 +300,8 @@ RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& sha
 	feature("diagnostics.highlight", diagnosticsPicking);
 	// A3d-1：材质标定 debug 视图（默认关 = 图里没有 material_debug pass/附件）。
 	feature("diagnostics.material_debug", diagnosticsMaterialDebug);
-	// W3：water 的标量参数从 RuntimeConfig 种进图状态（名字/成员与 schema 同一份表）。
-	for (RgFeatureState& entry : state.orthogonal) {
-		if (entry.id != "water")
-			continue;
-		for (const WaterParamField& field : kWaterParamFields)
-			entry.params.push_back(RgParamValue{.name = std::string{field.name},
-				.number = static_cast<double>(runtime.water.*field.member)});
-	}
+	// 参数种子住独立 helper（water 标量 + upscale.train loss 形态；控 builtinIntent 复杂度）。
+	seedOrthogonalParams(state, runtime, trainingActive, trainingTemporalLoss);
 	return state;
 }
 

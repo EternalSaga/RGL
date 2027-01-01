@@ -23,12 +23,12 @@ namespace Knodax {
         float loss;
         float sumSq;
         float normalizer;
-        float pad;
+        float validPixels;
     };
     static_assert(sizeof(TrainingScalar) == 16, "Size of C++ struct TrainingScalar does not match shader reflection!");
     static_assert(offsetof(TrainingScalar, sumSq) == 4, "Field TrainingScalar.sumSq offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(TrainingScalar, normalizer) == 8, "Field TrainingScalar.normalizer offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(TrainingScalar, pad) == 12, "Field TrainingScalar.pad offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingScalar, validPixels) == 12, "Field TrainingScalar.validPixels offset does not match shader reflection (scalar layout drift!)");
 
 
 

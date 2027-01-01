@@ -1325,8 +1325,21 @@ C++ 前向 plan 的生产 owner 迁到 Lua，给前向图一个单一归属。�
 >      （`gt-split-v1` 外置列表，归一化去重 + train/validation 重叠隔离）；判据
 >      `tests/test_training_dataset.cppm`（M1–M14）与 `tests/test_training_split.cppm`（M1–M11）；
 >      契约 → `docs/GT口径与序列格式_规范.md` §2.6。不接 `TrainingConfig`/主循环（后续切片）。
->   2. 正式 loss 的 K=1 时域项（prev-out 残差、prev GT、velocity/depth 训练槽，λ_T=0.05，
->      identity/冻结历史/错帧反锚 + raw FD）；
+>   2. ✅ 已落地（2027-01-01）正式 loss 的 K=1 时域项：`TrainingConfig` 增 `loss="l2"|"l2_temporal"`
+>      与 `temporal_weight`（缺省 0.05、有限 ∈[0,1e6]、l2 时出现即拒；不新增 `fsr.tunables` 键）；
+>      `training_math_temporal.slang` + `training_loss_temporal.comp.slang` +
+>      `training_temporal_dloss.comp.slang`（空间 L2 + 时域 L1 warp、`N_valid` 有效像素归一、
+>      prev-out detach、首帧跳过经 `UpscaleFrameParityState::isFirstFrame`）；训练图
+>      l2_temporal 形态末尾追加 `training_prev_out`（history）/`training_prev_gt`/
+>      `training_velocity`/`training_temporal_diff` 与 2 枚上传 buffer + 4 条 pass
+>      （13 pass/23 附件；l2 仍 9/17 零挂载）；数据经 `training_dataset` 唯一入口
+>      （`loadTrainingGtWindow(frame_index-1,2)` + `loadTrainingInputFrame`）；夹具
+>      `tools/training_temporal_loss_check.py`（`--selftest` 19 项 + 真 GPU identity/冻结/错帧/
+>      λ 缩放与退化/全 invalid/运动/0.75 缩放/两跑逐位 + raw FD 与 dParams λ 线性：λ FD
+>      `0.216667056` vs 解析 `0.216666667` rel 1.8e-6、sharpness dParams 斜率 `0.000276514`）；
+>      契约/反锚 `tests/test_training_graph.cppm`（M8：l2 零挂载、prev-out 无 adjoint 边、
+>      prev GT/velocity 仅 loss 读）；读数 → `build/training_fixture_temporal/readings.json` /
+>      `docs/近期实测数据.md §10`。
 >   3. 按需训练状态缓存（K 槽 history/checkpoint/dhistory）+ dev-only 离线执行器验证 K=2/4
 >      TBPTT 数学（burn-in no-grad/窗口 detach/跨帧累加/FD 对拍/内存量测）→ 再定生产 host 循环
 >      如何调多次图执行；

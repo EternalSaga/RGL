@@ -486,10 +486,12 @@ TEST_CASE("数量锚点：生成物里恰好 66 个 struct（漏登记一枚 sha
 	// 阶段 3B-2b-2b 再增一枚：TrainingAccumAdjointPush（前向 pass7 push 标量子集 68B）。
 	// 阶段 3B-2b-2c 再增两枚：TrainingAccumLrAdjointPush（40B）/
 	// TrainingReactivityAdjointPush（60B）；TrainingDparamsReducePush 扩到 16B。
-	CHECK(countOccurrences(text, "export struct ") == 66);
+	// 阶段 4 切片 2 再增两枚：TrainingLossTemporalPush（20B）/ TrainingTemporalDlossPush（16B）；
+	// TrainingLossReducePush 扩到 16B（temporalActive/temporalWeight）。
+	CHECK(countOccurrences(text, "export struct ") == 68);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 66);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 68);
 }
 
 TEST_CASE("RtgiAtrousPush 布局：末格之后零 padding，step 在第 5 格（与 trace/temporal 的第 6 格分家）") {

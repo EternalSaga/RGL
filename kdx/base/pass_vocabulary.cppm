@@ -178,6 +178,12 @@ export inline constexpr std::string_view kTrainingInstabilityAdjointState
 	= "training_instability_adjoint";
 /** @see kTrainingGtUploadState（3B-2b-1/2b-2b/2c 反向段：固定顺序归约三块 partial → 梯度缓冲/镜像） */
 export inline constexpr std::string_view kTrainingDparamsReduceState = "training_dparams_reduce";
+/** @see kTrainingGtUploadState（阶段 4 切片 2：上一帧 GT 上传 buffer→training_prev_gt） */
+export inline constexpr std::string_view kTrainingPrevGtUploadState = "training_prev_gt_upload";
+/** @see kTrainingGtUploadState（阶段 4 切片 2：velocity 上传 buffer→training_velocity） */
+export inline constexpr std::string_view kTrainingVelocityUploadState = "training_velocity_upload";
+/** @see kTrainingGtUploadState（阶段 4 切片 2：时域梯度 dL/dout，消费 temporal_diff + N_valid） */
+export inline constexpr std::string_view kTrainingTemporalDlossState = "training_temporal_dloss";
 
 /**
  * 自家上采样实现（阶段 3 `upscale.fsr_own`）8 个图内 compute pass 的 state 名
@@ -578,7 +584,7 @@ export constexpr bool isGraphicsPassState(std::string_view name) {
 // 阶段 3 小步 C 加 `upscale_*` 八条 = 自家上采样（`upscale.fsr_own`）的 8 个图内 pass。
 // 与黑盒 `upscale` 分名并存（两实现互斥，各自单测；不并成一条名 = 上面按名核对的同一理由）；
 // 8 条逐条登记（bloom 四枚 / à-trous 三条同一条判据）。
-export inline constexpr std::array<std::string_view, 51> kComputePassStates{{
+export inline constexpr std::array<std::string_view, 54> kComputePassStates{{
 	"rtgi_atrous0", "rtgi_atrous1", "rtgi_atrous2", "rtgi_upsample",
 	"restir_init", "restir_temporal", "restir_spatial", "restir_resolve",
 	"rtgi_denoise_pack", "rtgi_denoise_temporal", "rtgi_denoise_unpack",
@@ -594,7 +600,8 @@ export inline constexpr std::array<std::string_view, 51> kComputePassStates{{
 	"training_gt_upload", "training_loss", "training_loss_reduce",
 	"training_rcas_adjoint", "training_accum_adjoint", "training_accum_lr_adjoint",
 	"training_instability_adjoint", "training_reactivity_adjoint",
-	"training_dparams_reduce"}};
+	"training_dparams_reduce", "training_prev_gt_upload", "training_velocity_upload",
+	"training_temporal_dloss"}};
 
 /**
  * compute pass 的 state 合法性判据（scope = compute 档成员；与 mesh/fullscreen 两档**分表**，
@@ -686,7 +693,10 @@ static_assert(isComputePassState(kTrainingGtUploadState)
 		&& isComputePassState(kTrainingAccumAdjointState)
 		&& isComputePassState(kTrainingAccumLrAdjointState)
 		&& isComputePassState(kTrainingReactivityAdjointState)
-		&& isComputePassState(kTrainingDparamsReduceState),
+		&& isComputePassState(kTrainingDparamsReduceState)
+		&& isComputePassState(kTrainingPrevGtUploadState)
+		&& isComputePassState(kTrainingVelocityUploadState)
+		&& isComputePassState(kTrainingTemporalDlossState),
 	"阶段 3B-2a/3B-2b-1/3B-2b-2b/3B-2b-2c 训练 8 条 state 必须在 kComputePassStates 里（compute 档 "
 	"state = ComputeRegistry 条目名）");
 

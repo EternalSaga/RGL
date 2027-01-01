@@ -541,11 +541,15 @@ export [[nodiscard]] std::vector<RgOffGraphWorkDecl> offGraphWorkDecls(
  * @param sceneHasTransmission 场景事实：任意 primitive 的 transmissionFactor > 0（P2b）。
  *        true = 正交特性 `material.transmission` 进意图（自动激活，无强制关门）；
  *        默认 false ⟹ 既有调用/测试语义不变、无透射场景不插 pass。
+ * @param trainingTemporalLoss 仅 `trainingActive` 时有意义：true = 训练图走
+ *        `loss="l2_temporal"` 形态（`upscale.train` 参数 `loss` = `"l2_temporal"`）；默认 false =
+ *        `loss="l2"` 形态（既有 9 pass/17 附件逐位不变）。
  * @return 内建预设的持久意图
  */
 export RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& shadow,
 	bool diagnosticsPicking = false, bool sceneHasTransmission = false,
-	bool diagnosticsMaterialDebug = false, bool trainingActive = false);
+	bool diagnosticsMaterialDebug = false, bool trainingActive = false,
+	bool trainingTemporalLoss = false);
 
 /**
  * 纯函数解析：语义档 + 能力 + 会话 override → 每个实现组选一个实现。

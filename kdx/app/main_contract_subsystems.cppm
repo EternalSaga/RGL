@@ -114,4 +114,13 @@ export std::string subsystemEffectiveEnvSource(entt::registry& registry);
  */
 export bool subsystemTrainingActive(entt::registry& registry);
 
+/**
+ * 训练图形态位（阶段 4 切片 2）：`subsystemTrainingActive` 且 `training.lua` 的
+ * `loss = "l2_temporal"` 才为真。消费方 = 图装配（`builtinIntent` 的 `upscale.train`
+ * `loss` 参数）；false = 既有 l2 形态（9 pass/17 附件逐位不变）。
+ * @param registry 场景 registry（读 ActiveSubsystems 与 TrainingConfig ctx）
+ * @return true = 训练图走 l2_temporal 形态
+ */
+export bool subsystemTrainingTemporalLoss(entt::registry& registry);
+
 }  // namespace Knodax

@@ -32,7 +32,12 @@ module;
  *  M9 删 steps 负值/整数检查 → 「steps 负数/浮点」红；
  *  M10 删 candidate_path 空串检查 → 「candidate_path 空」红；
  *  M11 删 candidate_path 不得指向 runtime.lua 检查 → 「candidate_path=runtime.lua」红；
- *  M12 删 optimizer 需要 enabled=true 检查 → 「optimizer 而 enabled=false」红。
+ *  M12 删 optimizer 需要 enabled=true 检查 → 「optimizer 而 enabled=false」红；
+ *  M13 loss 白名单删掉 "l2_temporal" → 「l2_temporal 合法基线」红；
+ *  M14 l2_temporal 缺省 temporal_weight 不是 0.05（如 0）→ 缺省值断言红；
+ *  M15 删 temporal_weight 有限/域检查 → 「temporal_weight 负值/NaN/超上界」红；
+ *  M16 删「loss=l2 时 temporal_weight 出现即拒」检查 → 该反例红；
+ *  M17 把 temporal_weight 类型检查删掉 → 「temporal_weight 非 number」红。
  */
 export module test_training_config;
 
@@ -94,6 +99,7 @@ return {
 	CHECK(parsed->dataset == "build/gt_dataset/seq_a");
 	CHECK(parsed->frameIndex == 3u);
 	CHECK(parsed->loss == "l2");
+	CHECK(parsed->temporalWeight == 0.0f);
 	CHECK(parsed->optimizer == TrainingOptimizerKind::none);
 	CHECK(parsed->learningRate == 0.0f);
 	CHECK(parsed->optimizerSteps == 0u);
@@ -107,6 +113,7 @@ return {}
 	CHECK(defaults->dataset.empty());
 	CHECK(defaults->frameIndex == 0u);
 	CHECK(defaults->loss == "l2");
+	CHECK(defaults->temporalWeight == 0.0f);
 	CHECK(defaults->optimizer == TrainingOptimizerKind::none);
 	CHECK(defaults->learningRate == 0.0f);
 	CHECK(defaults->optimizerSteps == 0u);
@@ -161,6 +168,70 @@ return { frame_index = -1 }
 	expectError(parse("loss_type", R"(--!role config engine
 return { loss = 7 }
 )"), {"loss", "string"});
+}
+
+TEST_CASE("training_config：阶段 4 切片 2 loss=l2_temporal + temporal_weight 合法/缺省/非法") {
+	// 合法基线 + 缺省 λ_T = 0.05。
+	auto def = parse("temporal_default", R"(--!role config engine
+return {
+    enabled = true,
+    dataset = "build/gt_dataset/seq_a",
+    frame_index = 1,
+    loss = "l2_temporal",
+}
+)");
+	REQUIRE(def.has_value());
+	CHECK(def->loss == "l2_temporal");
+	CHECK(def->temporalWeight == 0.05f);
+	// 显式值（含 0 与上界）。
+	auto explicitVal = parse("temporal_explicit", R"(--!role config engine
+return {
+    enabled = true,
+    dataset = "x",
+    frame_index = 1,
+    loss = "l2_temporal",
+    temporal_weight = 0.25,
+}
+)");
+	REQUIRE(explicitVal.has_value());
+	CHECK(explicitVal->temporalWeight == 0.25f);
+	auto zero = parse("temporal_zero", R"(--!role config engine
+return { enabled = true, dataset = "x", frame_index = 1, loss = "l2_temporal",
+         temporal_weight = 0 }
+)");
+	REQUIRE(zero.has_value());
+	CHECK(zero->temporalWeight == 0.0f);
+	auto upper = parse("temporal_upper", R"(--!role config engine
+return { enabled = true, dataset = "x", frame_index = 1, loss = "l2_temporal",
+         temporal_weight = 1e6 }
+)");
+	REQUIRE(upper.has_value());
+	CHECK(upper->temporalWeight == 1.0e6f);
+	// M17 类型错。
+	expectError(parse("temporal_type", R"(--!role config engine
+return { loss = "l2_temporal", temporal_weight = "big" }
+)"), {"temporal_weight", "number"});
+	// M15 有限/域。
+	expectError(parse("temporal_neg", R"(--!role config engine
+return { loss = "l2_temporal", temporal_weight = -1 }
+)"), {"temporal_weight", "[0, 1e6]"});
+	expectError(parse("temporal_big", R"(--!role config engine
+return { loss = "l2_temporal", temporal_weight = 2e6 }
+)"), {"temporal_weight", "[0, 1e6]"});
+	expectError(parse("temporal_nan", R"(--!role config engine
+return { loss = "l2_temporal", temporal_weight = 0/0 }
+)"), {"temporal_weight", "finite"});
+	expectError(parse("temporal_inf", R"(--!role config engine
+return { loss = "l2_temporal", temporal_weight = 1/0 }
+)"), {"temporal_weight", "finite"});
+	// M16 loss=l2 时 temporal_weight 出现即拒（严格白名单口径；缺省 l2 不写该键）。
+	expectError(parse("temporal_with_l2", R"(--!role config engine
+return { enabled = true, dataset = "x", loss = "l2", temporal_weight = 0.05 }
+)"), {"temporal_weight", "l2_temporal"});
+	// 未知 loss 名仍按原消息拒绝（错误文案给出两个合法值）。
+	expectError(parse("bad_temporal_loss", R"(--!role config engine
+return { loss = "temporal" }
+)"), {"loss", "temporal", "l2_temporal"});
 }
 
 TEST_CASE("training_config：enabled=true 时 dataset 必填非空；loss 只认 l2；角色错被拒") {

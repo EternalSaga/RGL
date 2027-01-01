@@ -148,51 +148,6 @@ void wireRenderExtentContext(entt::registry& rg, const Swapchain& swapchain) {
  *  main.cppm 的 tombstone 注释。 */
 
 /**
- * SceneEnv + TaaState context 装配（main 启动流调用；三处配置读取收一处，main 保持
- * 在 120 行红线内）。
- *
- * - **SceneEnv**（Phase 5.5）：曝光（Phase 8 收尾）与 SSAO 强度（批 11.4）都与 env
- *   开关无关（任何变体的图都有 tonemap / ao pass），故在此直填；env cubemap 自身的
- *   intensity/mipRange 由 env 上传成功后回填（见 main_scene 的装配函数；skybox 字段
- *   已随 forward 绘制机制删除，刀②.2）。
- * - **TaaState**（批 12.6）= 本项目第一个**跨帧 CPU context**（与 GPU 侧 `taa_hist`
- *   附件同生死）；默认值语义 = 「首帧无历史」（frameIndex 0 ⇒ historyValid false ⇒
- *   shader 逐位旁路）。运行参数（feedback / jitterScale / motionCompensation）搭
- *   SceneEnv 同路，imgui 参数页可调（同 aoStrength 先例）。
- *   `taaEnabled` 在这里只是**每帧抖动**开关，**图形态**由 compileGraphOrThrow 的
- *   `aa.taa` plan 落不落图决定——两处读同一配置源，缺一就会出现「抖了但没滤波」或
- *   「有 pass 但没抖动」的半开状态。批 14.6 起两处读的都是 `RuntimeConfig::aaWantsTaa()`
- *   （原 scene.lua `taa.enabled` 键已删），本形参只是把它穿下来。
- * @param rg 场景 registry（ViewProjection 等基础 ctx 已 emplace）
- * @param scene configs/scene.lua 产物
- * @param taaEnabled 调用点传 `configs.runtime.aaWantsTaa()`（批 14.6 三态推导）
- * @param directGt 调用点传 `configs.runtime.rtgiDirectGt`（🔴 debug-only 门 `rtgi.direct_gt`，
- *                 默认 false = 出厂 bake 逐位不变；语义 → RuntimeConfig/SceneEnv 字段注释）
- */
-void wireSceneEnvContexts(entt::registry& rg, const SceneConfig& scene, bool taaEnabled,
-	bool directGt) {
-	auto& env = rg.ctx().emplace<SceneEnv>();
-	env.exposure = scene.exposure;
-	env.aoStrength = scene.aoStrength;
-	env.directGt = directGt;  // debug-only（rtgi.direct_gt）：GI 项改采屏幕空间逐像素直接辐照度
-	env.taaEnabled = taaEnabled;
-	env.taaFeedback = scene.taaFeedback;
-	env.taaJitterScale = scene.taaJitterScale;
-	env.taaJitterOnlyPeriod = scene.taaJitterOnlyPeriod;
-	env.taaMotionCompensation = scene.taaMotionCompensation;
-	env.taaBaseSpace = scene.taaBaseSpace;  // 批 13.5 基空间累积（唯一消费者 = taa.frag）
-	// 重投影消融 + 历史拒收诊断（均默认 = 逐位今天；语义 → SceneEnv 字段注释）
-	env.taaReprojection = scene.taaReprojection;
-	env.taaDiagReject = scene.taaDiagReject;
-	// 输入侧重建核（批 13.8；默认 0 = 双线性 = 逐位今天；判据消费方 = imgqa --kernel）
-	env.taaInputKernel = scene.taaInputKernel;
-	// 历史裁剪消融门（批 13.11；默认 0 = 现行 = 逐位今天；判据消费方 = imgqa --clip）
-	env.taaClipMode = scene.taaClipMode;
-	env.taaClipSoft = scene.taaClipSoft;
-	rg.ctx().emplace<TaaState>();
-}
-
-/**
  * 实时 RTGI 单帧消费的**装配期三件事**（一次调用，返回 binding 52 的采样槽号）：
  *  ① 把「`rtgi_trace` 到底落图没有」这个**图事实**灌进 `RtgiGridTuning::realtimeConsume`
  *     （每帧由 `fillRtgiParams` 搬进 scene data `aoParams.z`，shader 侧唯一读取面 =
@@ -759,6 +714,23 @@ void wireAfterBackEndStages(entt::registry& registry, Renderer& renderer,
 }
 
 /**
+ * 启动期「早图编译 + 点光可见度槽位」阶段（训练图形态判据打包 + 早图 + 可见度槽位）。
+ * 抽 helper 守 `runSceneWorld` 100 行函数体红线；训练两枚判据（active/temporalLoss）同处取。
+ */
+CompiledGraphResult compileEarlyWorldGraph(const RuntimeConfig& runtime, const SceneConfig& scene,
+	const RgCapability& capability, DeviceContext& device, Resources& resources,
+	const UploadedAssets& assets, uint32_t lightCapacity, Swapchain& swapchain,
+	entt::registry& registry) {
+	auto graphResult = compileEarlyGraph(runtime, capability, device, assets, lightCapacity,
+		swapchain.getRenderExtent(), swapchain.getExtent(), subsystemTrainingActive(registry),
+		subsystemTrainingTemporalLoss(registry));
+	ensurePointVisibilityStorage(resources, swapchain, lightCapacity, scene, runtime.vfx.enabled,
+		graphResult.rtgiDiDecorated, graphResult.pointShadowDecorated,
+		graphResult.diRasterDecorated);
+	return graphResult;
+}
+
+/**
  * 单个场景世界的**一次装配 + 帧循环**（运行期换场的最小单元；本分区 = main:scene_world）。
  *
  * 除持久层（设备/窗口/交换链/Resources/编辑器协议，见 runEngine）外的一切都住本函数：
@@ -894,12 +866,9 @@ int runSceneWorld(SceneWorldIo& io) {
 	// P2-I I1：灯存储容量 = 场景灯数（运行期容量；无编译期 8/16 槽上限）；vfx 门开时
 	// 追加 kVfxMaxFlashLights 余量供 light_flash 点光（门关不预留）。
 	const uint32_t lightCapacity = ensureForwardLightStorage(vkResources, configs.scene, configs.runtime.vfx.enabled);
-	// 早图（含资源名注册 / 训练图 buffer 附件登记 / water plan / 门组合自检，定义在 main:graph）。
-	auto graphResult = compileEarlyGraph(configs.runtime, graphCapability, vkDevice, assets,
-		lightCapacity, vkSwapchain.getRenderExtent(), vkSwapchain.getExtent(), subsystemTrainingActive(registry));
-	// 点光可见度（binding 63）按渲染网格 × 灯容量分配；di_tile_lights（binding 81）同阶段领槽。
-	ensurePointVisibilityStorage(vkResources, vkSwapchain, lightCapacity, configs.scene, configs.runtime.vfx.enabled,
-		graphResult.rtgiDiDecorated, graphResult.pointShadowDecorated, graphResult.diRasterDecorated);
+	// 早图（资源名注册 / 训练图 buffer 附件登记 / water plan / 门组合自检）+ 点光可见度槽位。
+	auto graphResult = compileEarlyWorldGraph(configs.runtime, configs.scene, graphCapability,
+		vkDevice, vkResources, assets, lightCapacity, vkSwapchain, registry);
 	// Renderer 构造下移至 deferred G-buffer RT / light 管线就绪之后（deferred 模式需在构造前
 	// addLightEntry 供 Renderer 取 light 管线下标）；compiledGraph 此时保持存活（下方 move 进 Renderer）
 
@@ -982,7 +951,8 @@ int runSceneWorld(SceneWorldIo& io) {
 	// S4b-3b 两段编译收口：items 已上传、buffer 已登记、取代生效事实已在 registry ctx；
 	// 此时才重编含图首 cull pass 的终图并核对早图图像 slot（门关 = 原地不动）。
 	finalizeMeshletCullGraph(configs.runtime, graphCapability, registry,
-		meshletAssembly.cullService.get(), graphResult, subsystemTrainingActive(registry));
+		meshletAssembly.cullService.get(), graphResult, subsystemTrainingActive(registry),
+		subsystemTrainingTemporalLoss(registry));
 
 	// 子系统首版数据必须在下面这串 RT 启动 pass **之前**就地应用。
 	// 为什么是这里（而不是更早/更晚）：更早会波及与 RT 无关的启动消费者（物理刚体、阴影

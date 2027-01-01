@@ -1,4 +1,5 @@
-// training_contract.slang —— 阶段 3B-2a dev-only 训练 loss 段的 buffer 元素契约（可 import）。
+// training_contract.slang —— 阶段 3B-2a/阶段 4 切片 2 dev-only 训练 loss 段的 buffer 元素契约
+// （可 import）。
 //
 // 【本文件存在 = R3 闸门 + 布局单一来源】
 // `training_gt_upload.comp.slang` 与 `training_loss_reduce.comp.slang` 的
@@ -20,11 +21,12 @@ struct TrainingPixel
     float a;  // @12
 };
 
-/// 确定性 loss 标量槽：x = loss、y = totalSumSq、z = 3*W*H（归一化分母）、w = 0。
+/// 确定性 loss 标量槽：x = loss、y = spatialSumSq、z = 3*W*H（归一化分母）、
+/// w = validPixels（l2_temporal 的有效像素数 N_valid；l2 / 首帧 = 0）。
 struct TrainingScalar
 {
-    float loss;        // @0
-    float sumSq;       // @4
-    float normalizer;  // @8
-    float pad;         // @12 恒 0
+    float loss;           // @0
+    float sumSq;          // @4
+    float normalizer;     // @8
+    float validPixels;    // @12  l2_temporal = N_valid（l2 恒 0）
 };

@@ -5,6 +5,7 @@ module;
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 /**
@@ -13,35 +14,44 @@ module;
  *
  * ## 被测
  *  · catalog 双闸：`upscale.train` requiresFeatures={aa.fsr}、
- *    requiresCapabilities={fsrUpscaler, upscaleTraining}、after={aa.fsr}、provides 9 pass/17 附件；
- *  · 生产 Lua plan（`upscale_train_plan.lua`）形状：只追加 loss+反向段、不复制前向 8 pass；
- *    顺序 = upscale_rcas → training_gt_upload → training_loss → training_loss_reduce →
- *    training_rcas_adjoint → training_accum_adjoint → training_accum_lr_adjoint →
- *    training_instability_adjoint → training_reactivity_adjoint →
- *    training_dparams_reduce → tonemap；
+ *    requiresCapabilities={fsrUpscaler, upscaleTraining}、after={aa.fsr}、provides 13 pass/23 附件
+ *    （l2 = 9/17，l2_temporal = 13/23 的并集超集）；
+ *  · 生产 Lua plan（`upscale_train_plan.lua`）双形态（`loss` 参数缺省 l2）：
+ *    - l2 = 既有 9 pass/17 附件顺序（upscale_rcas → training_gt_upload → training_loss →
+ *      training_loss_reduce → rcas/accum/accumLr/instability/reactivity adjoint →
+ *      dparams_reduce → tonemap）；时域附件/pass 一律不在图里（零挂载）；
+ *    - l2_temporal = 追加训练段末尾：training_prev_gt_upload / training_velocity_upload
+ *      （插在 gt_upload 后）→ loss 读 prev-out/prev-gt/velocity 写 partial + temporal_diff →
+ *      reduce → training_temporal_dloss 写 dloss → 反向段 → dparams_reduce →
+ *      tonemap → 帧末 training_prev_out_commit blit（history 写）；
  *  · pass7 adjoint 的链头色输入从图事实（forward edge）解析（不硬编码 ao_applied）；
- *  · 图发 GT 宿主上传 buffer 的 hostWrite→computeRead 屏障（锚点 training_gt_upload）；
+ *  · 图发 GT / prev GT / velocity 宿主上传 buffer 的 hostWrite→computeRead 屏障；
+ *  · prev-out history：desc.history=true、只被 training_loss 读 / 只被帧末 commit 写、
+ *    **无训练 adjoint 边**（K=1 detach）；prev GT/velocity 仅 training_loss 读；
  *  · 交付 `aa=fsr` 图（训练子系统未声明/模式关）零训练节点/附件；
  *  · 双闸拒绝：训练激活而能力缺 → capabilityMissing；训练激活而 aa != fsr → missingFeature；
  *  · 静态回退：无 Lua provider 时 `upscale.train` 返回结构化 legacyNotPlanned（不静默跳过）；
- *  · 阶段 3B-2b-3 反向完备性（`trainingCompletenessMismatch` 纯值校验 + 与参数注册表
- *    `upscaleBackwardCompletenessSpecs()` 对账）：参数缓冲读者集合（前向 3 pass / 反向 3
- *    adjoint，pass1–4 常数停边与 luma_instability/非参数反向 pass 不读）、训练反向 pass
- *    输出 ⊆ training_* 附件、K=1 history detach（7 枚 history 只有 sampleRead、无训练写者）、
- *    可微输出全有消费路径（非终端训练输出须有读者）+ 首期 6 参数 adjoint→partial→reduce
- *    可达性；
- *  · 反锚：删掉 loss pass 或 rcas adjoint pass 的插入后图不再满足形状判据；加 pass1–4
- *    参数边、给训练 pass 加 history 写边、删 adjoint pass/漏 dmask 边均被完备性判据判红。
+ *  · 阶段 3B-2b-3/阶段 4 切片 2 反向完备性（`trainingCompletenessMismatch` 纯值校验 + 与
+ *    参数注册表 `upscaleBackwardCompletenessSpecs()` 对账）：参数缓冲读者集合、训练输出
+ *    ⊆ training_*、K=1 history detach、可微输出全有消费路径 + 首期 6 参数可达性；temporal
+ *    形态追加：prev-out/prev-gt/velocity/temporal_diff 唯一读写者集合、prev-out 无 adjoint
+ *    反向消费/写者、l2 形态零时域槽/读边；
+ *  · 反锚：删掉 loss pass / rcas adjoint pass 插入后形状判据红；加 pass1–4 参数边、给训练
+ *    pass 加 history 写边、删 adjoint pass / 漏 dmask 边、给 prev-out 建反向消费边、给
+ *    prev GT/velocity 加非 loss 读者、在 l2 形态给 loss 画新槽读边均被完备性判据判红。
  *
  * ## 变异红线
  *  M1 从 catalog 删 requiresCapabilities/requiresFeatures → 双闸拒绝用例红；
  *  M2 plan 复制前向 8 pass → 顺序/计数用例红；
  *  M3 plan 不插 insertion / 删 loss pass → shape 判据红（anti-anchor 用例自证敏感）；
- *  M4 去掉 planTrainingGtBufferBarrier 注入 → buffer barrier 用例红；
+ *  M4 去掉 planTrainingGtBufferBarrier 注入 → buffer barrier 用例红（l2 1 条 / temporal 3 条）；
  *  M5 训练激活时仍让交付图含训练节点 → 交付图零训练用例红；
  *  M6 前 4 pass 加参数缓冲边 / 训练 pass 写 history / 删 adjoint pass / 漏 dmask 边 →
  *     完备性判据（`trainingCompletenessMismatch`）必红（反锚 11–15 实测）；
- *  M7 注册表 forwardPasses/adjointPasses 并集与图事实不符 → 对账判据红。
+ *  M7 注册表 forwardPasses/adjointPasses 并集与图事实不符 → 对账判据红；
+ *  M8（阶段 4 切片 2）plan 忽略 loss 参数恒落 l2 形态 → temporal 形态用例红；l2 形态含
+ *     时域附件/读边 → `trainingTemporalAbsentMismatch` 红；给 prev-out 建 adjoint 消费/写边
+ *     或给 prev GT/velocity 加非 loss 读者 → temporal 完备性判据红。
  */
 export module test_training_graph;
 
@@ -166,12 +176,22 @@ RgPassDesc* findPassMut(RgGraphDesc& desc, std::string_view name) {
 	return nullptr;
 }
 
-/** 训练 loss+反向段 9 条 pass（顺序 = 图序契约）。 */
+/** 训练基础 loss+反向段 9 条 pass（顺序 = 图序契约）。 */
 const std::array<std::string_view, 9> kTrainingPassNames{kTrainingGtUploadPassName,
 	kTrainingLossPassName, kTrainingLossReducePassName, kTrainingRcasAdjointPassName,
 	kTrainingAccumAdjointPassName, kTrainingAccumLrAdjointPassName,
 	kTrainingInstabilityAdjointPassName, kTrainingReactivityAdjointPassName,
 	kTrainingDparamsReducePassName};
+
+/** 阶段 4 切片 2：l2_temporal 形态追加的 4 条 pass（3 compute + 帧末 blit commit）。 */
+const std::array<std::string_view, 4> kTemporalTrainingPassNames{
+	kTrainingPrevGtUploadPassName, kTrainingVelocityUploadPassName,
+	kTrainingTemporalDlossPassName, kTrainingPrevOutCommitPassName};
+
+/** 阶段 4 切片 2：l2_temporal 形态追加的 6 枚附件（4 image + 2 buffer）。 */
+const std::array<std::string_view, 6> kTemporalTrainingAttachmentNames{kTrainingPrevOutName,
+	kTrainingPrevGtName, kTrainingVelocityName, kTrainingTemporalDiffName,
+	kTrainingPrevGtBufferName, kTrainingVelocityBufferName};
 
 /** K=1 history detach 的 7 枚状态/history 资源（训练反向 pass 只能 sampleRead、不得写）。 */
 const std::array<std::string_view, 7> kDetachedHistoryNames{kUpscaleInternalUpscaled1Name,
@@ -179,7 +199,28 @@ const std::array<std::string_view, 7> kDetachedHistoryNames{kUpscaleInternalUpsc
 	kUpscaleAccumulation1Name, kUpscaleAccumulation2Name, kUpscaleNewLocksName};
 
 bool isTrainingPassName(std::string_view name) {
-	return std::ranges::find(kTrainingPassNames, name) != kTrainingPassNames.end();
+	return std::ranges::find(kTrainingPassNames, name) != kTrainingPassNames.end()
+		|| std::ranges::find(kTemporalTrainingPassNames, name)
+			!= kTemporalTrainingPassNames.end();
+}
+
+/** 阶段 4 切片 2：l2 形态必须完全不含时域槽/读边（零挂载）。返回第一条原因，空 = 合格。 */
+std::string trainingTemporalAbsentMismatch(const RgGraphDesc& desc) {
+	for (std::string_view name : kTemporalTrainingPassNames)
+		if (findPass(desc, name) != nullptr)
+			return "l2 形态不该出现时域 pass: " + std::string{name};
+	for (std::string_view name : kTemporalTrainingAttachmentNames)
+		if (findAttachment(desc, name) != nullptr)
+			return "l2 形态不该出现时域附件: " + std::string{name};
+	const RgPassDesc* loss = findPass(desc, kTrainingLossPassName);
+	if (loss == nullptr)
+		return "缺 training_loss pass";
+	for (std::string_view name : {kTrainingPrevOutName, kTrainingPrevGtName,
+		     kTrainingVelocityName, kTrainingTemporalDiffName})
+		if (hasInput(*loss, name, RgUsage::sampleRead)
+			|| hasInput(*loss, name, RgUsage::storageRead))
+			return "l2 形态 training_loss 不该读时域槽: " + std::string{name};
+	return {};
 }
 
 bool readsParamBuffer(const RgPassDesc& pass) {
@@ -200,19 +241,25 @@ bool sameNameSet(std::vector<std::string_view> a, std::vector<std::string_view> 
 }
 
 /** 训练 loss 段形状不变量（阳性/反锚共用；返回第一条原因，空 = 合格）。 */
-std::string trainingShapeMismatch(const RgGraphDesc& desc) {
-	for (std::string_view name : {kTrainingGtUploadPassName, kTrainingLossPassName,
-		     kTrainingLossReducePassName, kTrainingRcasAdjointPassName,
-		     kTrainingAccumAdjointPassName, kTrainingAccumLrAdjointPassName,
-		     kTrainingInstabilityAdjointPassName, kTrainingReactivityAdjointPassName,
-		     kTrainingDparamsReducePassName}) {
+std::string trainingShapeMismatch(const RgGraphDesc& desc, bool temporal = false) {
+	for (std::string_view name : kTrainingPassNames) {
 		if (findPass(desc, name) == nullptr)
 			return "缺 pass " + std::string{name};
 	}
+	if (temporal) {
+		for (std::string_view name : kTemporalTrainingPassNames)
+			if (findPass(desc, name) == nullptr)
+				return "缺时域 pass " + std::string{name};
+	} else if (const std::string absent = trainingTemporalAbsentMismatch(desc); !absent.empty()) {
+		return absent;
+	}
 	const size_t rcas = passIndex(desc, kUpscaleRcasState);
 	const size_t upload = passIndex(desc, kTrainingGtUploadPassName);
+	const size_t prevGtUpload = passIndex(desc, kTrainingPrevGtUploadPassName);
+	const size_t velocityUpload = passIndex(desc, kTrainingVelocityUploadPassName);
 	const size_t loss = passIndex(desc, kTrainingLossPassName);
 	const size_t reduce = passIndex(desc, kTrainingLossReducePassName);
+	const size_t temporalDloss = passIndex(desc, kTrainingTemporalDlossPassName);
 	const size_t adjoint = passIndex(desc, kTrainingRcasAdjointPassName);
 	const size_t accumAdjoint = passIndex(desc, kTrainingAccumAdjointPassName);
 	const size_t accumLr = passIndex(desc, kTrainingAccumLrAdjointPassName);
@@ -220,13 +267,16 @@ std::string trainingShapeMismatch(const RgGraphDesc& desc) {
 	const size_t reactivity = passIndex(desc, kTrainingReactivityAdjointPassName);
 	const size_t dparamsReduce = passIndex(desc, kTrainingDparamsReducePassName);
 	const size_t tonemap = passIndex(desc, kTonemapState);
-	if (!(rcas < upload && upload < loss && loss < reduce && reduce < adjoint
-			&& adjoint < accumAdjoint && accumAdjoint < accumLr && accumLr < instability
-			&& instability < reactivity && reactivity < dparamsReduce
-			&& dparamsReduce < tonemap))
-		return "训练 9 pass 必须按 upload→loss→reduce→rcasAdjoint→accumAdjoint→"
-			"accumLrAdjoint→instabilityAdjoint→reactivityAdjoint→dparamsReduce 紧跟 "
-			"upscale_rcas、排在 tonemap 之前";
+	const size_t commit = passIndex(desc, kTrainingPrevOutCommitPassName);
+	const bool baseOrder = rcas < upload && upload < loss && loss < reduce && reduce < adjoint
+		&& adjoint < accumAdjoint && accumAdjoint < accumLr && accumLr < instability
+		&& instability < reactivity && reactivity < dparamsReduce && dparamsReduce < tonemap;
+	const bool temporalOrder = temporal
+		? (upload < prevGtUpload && prevGtUpload < velocityUpload && velocityUpload < loss
+			  && reduce < temporalDloss && temporalDloss < adjoint && tonemap < commit)
+		: true;
+	if (!baseOrder || !temporalOrder)
+		return "训练 pass 顺序不符（9 pass 顺序 + l2_temporal 追加顺序/帧末 commit 契约）";
 	for (std::string_view name : {kTrainingGtName, kTrainingDlossName,
 		     kTrainingLossPartialName, kTrainingLossReadoutName, kTrainingRcasDinputName,
 		     kTrainingDparamsPartialName, kTrainingAccumPartialName,
@@ -238,16 +288,62 @@ std::string trainingShapeMismatch(const RgGraphDesc& desc) {
 		     kTrainingDparamsBufferName})
 		if (findAttachment(desc, name) == nullptr)
 			return "缺附件 " + std::string{name};
+	if (temporal) {
+		for (std::string_view name : kTemporalTrainingAttachmentNames)
+			if (findAttachment(desc, name) == nullptr)
+				return "缺时域附件 " + std::string{name};
+	}
 	const RgPassDesc& u = *findPass(desc, kTrainingGtUploadPassName);
 	if (!hasInput(u, kTrainingGtBufferName, RgUsage::storageRead)
 		|| !hasOutput(u, kTrainingGtName, RgUsage::storageImageWrite))
 		return "training_gt_upload 读写边与契约不符";
+	if (temporal) {
+		const RgPassDesc& pu = *findPass(desc, kTrainingPrevGtUploadPassName);
+		if (!hasInput(pu, kTrainingPrevGtBufferName, RgUsage::storageRead)
+			|| !hasOutput(pu, kTrainingPrevGtName, RgUsage::storageImageWrite)
+			|| pu.compute.dispatch != RgComputeDispatch::imageExtent
+			|| pu.compute.sizeFrom != std::string{kTrainingPrevGtName})
+			return "training_prev_gt_upload 读写边与契约不符";
+		const RgPassDesc& vu = *findPass(desc, kTrainingVelocityUploadPassName);
+		if (!hasInput(vu, kTrainingVelocityBufferName, RgUsage::storageRead)
+			|| !hasOutput(vu, kTrainingVelocityName, RgUsage::storageImageWrite)
+			|| vu.compute.dispatch != RgComputeDispatch::imageExtent
+			|| vu.compute.sizeFrom != std::string{kTrainingVelocityName})
+			return "training_velocity_upload 读写边与契约不符";
+		const RgAttachmentDesc* prevOut = findAttachment(desc, kTrainingPrevOutName);
+		if (prevOut == nullptr || !prevOut->history)
+			return "training_prev_out 必须是 history=true 的跨帧附件";
+		const RgPassDesc& c = *findPass(desc, kTrainingPrevOutCommitPassName);
+		if (!hasInput(c, kUpscaleOutName, RgUsage::transferRead)
+			|| !hasOutput(c, kTrainingPrevOutName, RgUsage::transferWrite))
+			return "training_prev_out_commit 读写边与契约不符（upscale_out→prev_out blit）";
+	}
 	const RgPassDesc& l = *findPass(desc, kTrainingLossPassName);
-	if (!hasInput(l, kUpscaleOutName, RgUsage::sampleRead)
+	if (temporal) {
+		if (!hasInput(l, kUpscaleOutName, RgUsage::sampleRead)
+			|| !hasInput(l, kTrainingGtName, RgUsage::sampleRead)
+			|| !hasInput(l, kTrainingPrevOutName, RgUsage::sampleRead)
+			|| !hasInput(l, kTrainingPrevGtName, RgUsage::sampleRead)
+			|| !hasInput(l, kTrainingVelocityName, RgUsage::sampleRead)
+			|| !hasOutput(l, kTrainingLossPartialName, RgUsage::storageImageWrite)
+			|| !hasOutput(l, kTrainingTemporalDiffName, RgUsage::storageImageWrite)
+			|| hasOutput(l, kTrainingDlossName, RgUsage::storageImageWrite))
+			return "training_loss（l2_temporal）读写边与契约不符";
+		const RgPassDesc& td = *findPass(desc, kTrainingTemporalDlossPassName);
+		if (!hasInput(td, kUpscaleOutName, RgUsage::sampleRead)
+			|| !hasInput(td, kTrainingGtName, RgUsage::sampleRead)
+			|| !hasInput(td, kTrainingTemporalDiffName, RgUsage::sampleRead)
+			|| !hasInput(td, kTrainingLossReadoutName, RgUsage::sampleRead)
+			|| !hasOutput(td, kTrainingDlossName, RgUsage::storageImageWrite)
+			|| td.compute.dispatch != RgComputeDispatch::imageExtent
+			|| td.compute.sizeFrom != std::string{kTrainingDlossName})
+			return "training_temporal_dloss 读写边与契约不符";
+	} else if (!hasInput(l, kUpscaleOutName, RgUsage::sampleRead)
 		|| !hasInput(l, kTrainingGtName, RgUsage::sampleRead)
 		|| !hasOutput(l, kTrainingDlossName, RgUsage::storageImageWrite)
-		|| !hasOutput(l, kTrainingLossPartialName, RgUsage::storageImageWrite))
+		|| !hasOutput(l, kTrainingLossPartialName, RgUsage::storageImageWrite)) {
 		return "training_loss 读写边与契约不符";
+	}
 	const RgPassDesc& r = *findPass(desc, kTrainingLossReducePassName);
 	if (!hasInput(r, kTrainingLossPartialName, RgUsage::sampleRead)
 		|| !hasOutput(r, kTrainingLossReadoutName, RgUsage::storageImageWrite)
@@ -355,7 +451,11 @@ std::string trainingShapeMismatch(const RgGraphDesc& desc) {
  * （职责边界：前者 = 逐 pass 读写边形状，本函数 = 跨 pass 完备性/声明对账/history detach）。
  * 反锚可传变异 `RgGraphDesc` 副本（无需重新装配）或变异 Lua plan（真生产路径）。
  */
-std::string trainingCompletenessMismatch(const RgGraphDesc& desc) {
+std::string trainingCompletenessMismatch(const RgGraphDesc& desc, bool temporal = false) {
+	if (!temporal) {
+		if (const std::string absent = trainingTemporalAbsentMismatch(desc); !absent.empty())
+			return absent;
+	}
 	// 1) 参数缓冲读者集合：前向恰 3 个消费 pass、反向恰 3 个直接写参数梯度的 adjoint。
 	const std::array<std::string_view, 3> kForwardReaders{kUpscalePrepareReactivityState,
 		kUpscaleAccumulateSharpenState, kUpscaleRcasState};
@@ -449,6 +549,19 @@ std::string trainingCompletenessMismatch(const RgGraphDesc& desc) {
 				return "训练 pass 输出写到非 training_* 附件: " + std::string{name}
 					+ " -> " + out.attachment;
 	}
+	if (temporal) {
+		for (std::string_view name : kTemporalTrainingPassNames) {
+			const RgPassDesc* p = findPass(desc, name);
+			if (p == nullptr) return "缺时域训练 pass " + std::string{name};
+			for (const auto& out : p->outputs)
+				if (out.attachment.rfind("training_", 0) != 0)
+					return "时域训练 pass 输出写到非 training_* 附件: " + std::string{name}
+						+ " -> " + out.attachment;
+			for (const auto& in : p->inputs)
+				if (in.attachment == kUpscaleParamBufferName)
+					return "时域训练 pass 不该读参数缓冲: " + std::string{name};
+		}
+	}
 	// 4b) 可微输出全有消费路径：非终端训练输出（终端 = 4 枚 host 读回）必须有读者。
 	const std::array<std::string_view, 4> kTerminalTraining{kTrainingDparamsBufferName,
 		kTrainingDparamsReadoutName, kTrainingLossScalarBufferName, kTrainingLossReadoutName};
@@ -532,6 +645,51 @@ std::string trainingCompletenessMismatch(const RgGraphDesc& desc) {
 		if (b.gradFieldIndex >= 6u)
 			return "首期参数 gradFieldIndex 越界（readout 语义槽 0..5）: " + std::string{b.name};
 	}
+	if (!temporal)
+		return {};
+	// 8) 阶段 4 切片 2：l2_temporal 时域槽/边完备性 + K=1 prev-out detach 硬判据。
+	const RgAttachmentDesc* prevOutDesc = findAttachment(desc, kTrainingPrevOutName);
+	if (prevOutDesc == nullptr || !prevOutDesc->history)
+		return "training_prev_out 必须是 history=true 的跨帧附件";
+	const auto assertOnlyRefs = [&](std::string_view attachment, std::string_view writer,
+		std::string_view reader) -> std::string {
+		for (const auto& pass : desc.passes) {
+			for (const auto& out : pass.outputs)
+				if (out.attachment == attachment && pass.name != writer)
+					return "时域槽 '" + std::string{attachment} + "' 出现非预期写者: "
+						+ pass.name;
+			for (const auto& in : pass.inputs)
+				if (in.attachment == attachment && pass.name != reader)
+					return "时域槽 '" + std::string{attachment} + "' 出现非预期读者"
+						"（prev-out 无 adjoint 边 / prev GT·velocity 仅 loss 读）: "
+						+ pass.name;
+		}
+		return {};
+	};
+	for (const auto& [name, writer, reader, what] : std::array{
+		     std::tuple{kTrainingPrevOutName, kTrainingPrevOutCommitPassName,
+			     kTrainingLossPassName, "prev-out detach"},
+		     std::tuple{kTrainingPrevGtName, kTrainingPrevGtUploadPassName,
+			     kTrainingLossPassName, "prev GT 仅 loss 读"},
+		     std::tuple{kTrainingVelocityName, kTrainingVelocityUploadPassName,
+			     kTrainingLossPassName, "velocity 仅 loss 读"},
+		     std::tuple{kTrainingTemporalDiffName, kTrainingLossPassName,
+			     kTrainingTemporalDlossPassName, "temporal_diff 仅 dloss 读"}}) {
+		(void)what;
+		if (const std::string m = assertOnlyRefs(name, writer, reader); !m.empty())
+			return m;
+	}
+	const RgPassDesc* tdloss = findPass(desc, kTrainingTemporalDlossPassName);
+	if (tdloss == nullptr || !hasOutput(*tdloss, kTrainingDlossName, RgUsage::storageImageWrite))
+		return "training_temporal_dloss 缺 dloss 写边（l2_temporal 的 dloss 唯一生产者）";
+	if (const RgPassDesc* tloss = findPass(desc, kTrainingLossPassName);
+		tloss == nullptr || hasOutput(*tloss, kTrainingDlossName, RgUsage::storageImageWrite))
+		return "l2_temporal 下 training_loss 不该直接写 " + std::string{kTrainingDlossName}
+			+ "（dloss 由 temporal_dloss 写）";
+	if (tdloss == nullptr
+		|| !hasInput(*tdloss, kTrainingLossReadoutName, RgUsage::sampleRead)
+		|| !hasInput(*tdloss, kTrainingTemporalDiffName, RgUsage::sampleRead))
+		return "training_temporal_dloss 缺 N_valid/diff 输入边";
 	return {};
 }
 
@@ -562,8 +720,8 @@ TEST_CASE("阶段 3B-2a：catalog 双闸 + provides + 静态回退不静默跳�
 	CHECK(std::ranges::find(impl->requiresCapabilities, RgCapabilityKey::upscaleTraining)
 		!= impl->requiresCapabilities.end());
 	CHECK(std::ranges::find(impl->after, std::string{"aa.fsr"}) != impl->after.end());
-	CHECK(impl->providesPasses.size() == 9u);
-	CHECK(impl->providesAttachments.size() == 17u);
+	CHECK(impl->providesPasses.size() == 13u);
+	CHECK(impl->providesAttachments.size() == 23u);
 	for (std::string_view pass : {kTrainingGtUploadPassName, kTrainingLossPassName,
 		     kTrainingLossReducePassName, kTrainingRcasAdjointPassName,
 		     kTrainingAccumAdjointPassName, kTrainingAccumLrAdjointPassName,
@@ -571,6 +729,13 @@ TEST_CASE("阶段 3B-2a：catalog 双闸 + provides + 静态回退不静默跳�
 		     kTrainingDparamsReducePassName})
 		CHECK(std::ranges::find(impl->providesPasses, std::string{pass})
 			!= impl->providesPasses.end());
+	// 阶段 4 切片 2：l2_temporal 追加 4 pass / 6 附件也已申报（并集超集）。
+	for (std::string_view pass : kTemporalTrainingPassNames)
+		CHECK(std::ranges::find(impl->providesPasses, std::string{pass})
+			!= impl->providesPasses.end());
+	for (std::string_view att : kTemporalTrainingAttachmentNames)
+		CHECK(std::ranges::find(impl->providesAttachments, std::string{att})
+			!= impl->providesAttachments.end());
 
 	// 无 Lua provider 时静态表给出**结构化拒绝**（legacyNotPlanned），不是空指针静默跳过。
 	const RgFeaturePlanFn fallback = featurePlanFunction("upscale.train");
@@ -582,7 +747,7 @@ TEST_CASE("阶段 3B-2a：catalog 双闸 + provides + 静态回退不静默跳�
 
 TEST_CASE("阶段 3B-2a：生产 Lua plan 落图形状（只追加 loss 段、顺序/边/屏障/附件规格）") {
 	// 图编译校验 buffer 附件名已注册（尺寸来源 = 输出分辨率）。
-	registerTrainingGraphAttachments(vk::Extent2D{320u, 180u});
+	registerTrainingGraphAttachments(vk::Extent2D{320u, 180u}, vk::Extent2D{320u, 180u});
 	auto provider = loadTrainingProvider();
 	RuntimeConfig runtime = legalBaseRuntime();
 	runtime.aa = AaMode::fsr;
@@ -597,11 +762,13 @@ TEST_CASE("阶段 3B-2a：生产 Lua plan 落图形状（只追加 loss 段、�
 	CHECK(contains(a.applied, "aa.fsr"));
 	CHECK(contains(a.applied, "upscale.train"));
 	CHECK(a.trainingDecorated);
-	const std::string mismatch = trainingShapeMismatch(a.desc);
+	const std::string mismatch = trainingShapeMismatch(a.desc, false);
 	CHECK_MESSAGE(mismatch.empty(), mismatch);
 	// 阶段 3B-2b-3 反向完备性判据（与参数注册表声明表对账）：现图必绿。
-	const std::string incomplete = trainingCompletenessMismatch(a.desc);
+	const std::string incomplete = trainingCompletenessMismatch(a.desc, false);
 	CHECK_MESSAGE(incomplete.empty(), incomplete);
+	// 阶段 4 切片 2：l2 形态零时域挂载（无时域 pass/附件/读边）。
+	CHECK(trainingTemporalAbsentMismatch(a.desc).empty());
 
 	// 首期参数前向消费 pass = {prepare_reactivity, accumulate_sharpen, rcas}；pass1–4 与
 	// luma_instability 无参数缓冲读边（图事实直接钉一遍，与注册表 forwardPasses 对账）。
@@ -666,8 +833,81 @@ TEST_CASE("阶段 3B-2a：生产 Lua plan 落图形状（只追加 loss 段、�
 	CHECK(a.graph.warnings.empty());
 }
 
+TEST_CASE("阶段 4 切片 2：l2_temporal 落图形状（13 pass/23 附件、时域边、history prev-out、三枚上传屏障）") {
+	registerTrainingGraphAttachments(vk::Extent2D{320u, 180u}, vk::Extent2D{240u, 135u});
+	auto provider = loadTrainingProvider();
+	RuntimeConfig runtime = legalBaseRuntime();
+	runtime.aa = AaMode::fsr;
+	runtime.velocityField = true;
+	const RgCapability capability = allCapabilities();
+	const RgGraphAssemblyContext context = makeContext(runtime, capability, provider);
+	const RgGraphState state = builtinIntent(runtime, ShadowConfig{}, false, false, false,
+		/*trainingActive=*/true, /*trainingTemporalLoss=*/true);
+	auto assembled = assembleGraph(context, state, false, {});
+	REQUIRE_MESSAGE(assembled.has_value(), assembled.error().message);
+	const RgGraphAssemblyResult& a = *assembled;
+	CHECK(contains(a.applied, "aa.fsr"));
+	CHECK(contains(a.applied, "upscale.train"));
+	CHECK(a.trainingDecorated);
+	CHECK(trainingShapeMismatch(a.desc, true).empty());
+	CHECK(trainingCompletenessMismatch(a.desc, true).empty());
+	// 计数：13 pass / 23 附件（14 基础图 + 4 时域图 + 3 基础 buffer + 2 时域 buffer）。
+	size_t trainingPassCount = 0;
+	for (const auto& p : a.desc.passes)
+		trainingPassCount += isTrainingPassName(p.name) ? 1u : 0u;
+	CHECK(trainingPassCount == 13u);
+	for (std::string_view name : kTemporalTrainingPassNames)
+		REQUIRE_MESSAGE(findPass(a.desc, name) != nullptr, "缺时域 pass " << name);
+	for (std::string_view name : kTemporalTrainingAttachmentNames)
+		REQUIRE_MESSAGE(findAttachment(a.desc, name) != nullptr, "缺时域附件 " << name);
+	// 图属图像附件规格与共享工厂（temporal=true）逐字段一致。
+	const auto wantImages = trainingImageAttachmentDescs(true);
+	REQUIRE(wantImages.size() == 18u);
+	for (const RgAttachmentDesc& want : wantImages) {
+		const RgAttachmentDesc* got = findAttachment(a.desc, want.name);
+		REQUIRE_MESSAGE(got != nullptr, "缺训练图像附件 " << want.name);
+		CHECK(got->kind == want.kind);
+		CHECK(got->format == want.format);
+		CHECK(got->extent == want.extent);
+		CHECK(got->extentScale == want.extentScale);
+		CHECK(got->extentBase == want.extentBase);
+		CHECK(got->storageImage == want.storageImage);
+		CHECK(got->history == want.history);
+	}
+	// prev-out 是 history（rgba16_sfloat、无 storage），由帧末 commit blit 写。
+	const RgAttachmentDesc* prevOut = findAttachment(a.desc, kTrainingPrevOutName);
+	REQUIRE(prevOut != nullptr);
+	CHECK(prevOut->history);
+	CHECK(prevOut->format == "rgba16_sfloat");
+	CHECK_FALSE(prevOut->storageImage);
+	// 三枚上传缓冲各自被对应 upload pass 的 storageRead 读（图发 hostWrite→computeRead 屏障）。
+	const std::array<std::pair<std::string_view, std::string_view>, 3> uploadPairs{{
+		{kTrainingGtUploadPassName, kTrainingGtBufferName},
+		{kTrainingPrevGtUploadPassName, kTrainingPrevGtBufferName},
+		{kTrainingVelocityUploadPassName, kTrainingVelocityBufferName},
+	}};
+	for (const auto& [passName, bufferName] : uploadPairs) {
+		const RgPassPlan* plan = nullptr;
+		for (const auto& p : a.graph.passes)
+			if (p.name == std::string{passName}) plan = &p;
+		REQUIRE_MESSAGE(plan != nullptr, "缺 pass 计划 " << passName);
+		REQUIRE(plan->bufferBarriers.size() == 1u);
+		CHECK(plan->bufferBarriers[0].buffer == std::string{bufferName});
+	}
+	// 时域上传附件规格：prev_gt / velocity 为 storage image；temporal_diff 为图属中间。
+	for (std::string_view name : {kTrainingPrevGtName, kTrainingVelocityName,
+		     kTrainingTemporalDiffName}) {
+		const RgAttachmentDesc* att = findAttachment(a.desc, name);
+		REQUIRE(att != nullptr);
+		CHECK(att->storageImage);
+	}
+	CHECK(findAttachment(a.desc, kTrainingVelocityName)->extentBase
+		== RgAttachmentExtentBase::render);
+	CHECK(a.graph.warnings.empty());
+}
+
 TEST_CASE("阶段 3B-2a：交付 aa=fsr 图（trainingActive=false）零训练节点/资源") {
-	registerTrainingGraphAttachments(vk::Extent2D{320u, 180u});
+	registerTrainingGraphAttachments(vk::Extent2D{320u, 180u}, vk::Extent2D{320u, 180u});
 	auto provider = loadTrainingProvider();
 	RuntimeConfig runtime = legalBaseRuntime();
 	runtime.aa = AaMode::fsr;
@@ -696,7 +936,7 @@ TEST_CASE("阶段 3B-2a：交付 aa=fsr 图（trainingActive=false）零训练�
 }
 
 TEST_CASE("阶段 3B-2a 双闸：训练能力缺 → capabilityMissing；aa != fsr → missingFeature") {
-	registerTrainingGraphAttachments(vk::Extent2D{320u, 180u});
+	registerTrainingGraphAttachments(vk::Extent2D{320u, 180u}, vk::Extent2D{320u, 180u});
 	auto provider = loadTrainingProvider();
 	RuntimeConfig runtime = legalBaseRuntime();
 	runtime.aa = AaMode::fsr;
@@ -733,7 +973,7 @@ TEST_CASE("阶段 3B-2a 双闸：训练能力缺 → capabilityMissing；aa != f
 }
 
 TEST_CASE("阶段 3B-2a 反锚：训练 plan 删掉 loss pass 插入后图不再满足形状判据") {
-	registerTrainingGraphAttachments(vk::Extent2D{320u, 180u});
+	registerTrainingGraphAttachments(vk::Extent2D{320u, 180u}, vk::Extent2D{320u, 180u});
 	auto provider = loadTrainingProvider();
 	RuntimeConfig runtime = legalBaseRuntime();
 	runtime.aa = AaMode::fsr;
@@ -752,15 +992,17 @@ TEST_CASE("阶段 3B-2a 反锚：训练 plan 删掉 loss pass 插入后图不再
 
 	const std::string source = productionPlanText();
 	const std::string mutated = replaceOnce(source,
-		"    loss:output(rg.name.training_dloss, rg.usage.storageImageWrite,\n"
-		"        rg.load.load, rg.store.store)\n"
-		"    loss:output(rg.name.training_loss_partial, rg.usage.storageImageWrite,\n"
-		"        rg.load.load, rg.store.store)\n"
+		"        loss:output(rg.name.training_dloss, rg.usage.storageImageWrite,\n"
+		"            rg.load.load, rg.store.store)\n"
+		"        loss:output(rg.name.training_loss_partial, rg.usage.storageImageWrite,\n"
+		"            rg.load.load, rg.store.store)\n"
+		"    end\n"
 		"    g:insert_before(loss, rg.name.tonemap)",
-		"    loss:output(rg.name.training_dloss, rg.usage.storageImageWrite,\n"
-		"        rg.load.load, rg.store.store)\n"
-		"    loss:output(rg.name.training_loss_partial, rg.usage.storageImageWrite,\n"
-		"        rg.load.load, rg.store.store)");
+		"        loss:output(rg.name.training_dloss, rg.usage.storageImageWrite,\n"
+		"            rg.load.load, rg.store.store)\n"
+		"        loss:output(rg.name.training_loss_partial, rg.usage.storageImageWrite,\n"
+		"            rg.load.load, rg.store.store)\n"
+		"    end");
 	TempLuaFile script{"mut_delete_loss", mutated};
 	auto mutatedProvider = std::make_shared<LuaPlanProvider>();
 	std::string error;
@@ -1117,6 +1359,80 @@ TEST_CASE("阶段 3B-2a 反锚：训练 plan 删掉 loss pass 插入后图不再
 		CHECK_FALSE(m.empty());
 		CHECK((m.find("seed") != std::string::npos
 			|| m.find("training_instability_dmask") != std::string::npos));
+	}
+
+	// ── 阶段 4 切片 2 反锚 18–23（时域槽/prev-out detach/l2 零挂载）──────────────────
+	RgGraphDesc temporalBase;
+	{
+		const RgGraphAssemblyContext temporalContext = makeContext(runtime, capability, provider);
+		const RgGraphState temporalState = builtinIntent(runtime, ShadowConfig{}, false, false,
+			false, /*trainingActive=*/true, /*trainingTemporalLoss=*/true);
+		auto assembled = assembleGraph(temporalContext, temporalState, false, {});
+		REQUIRE(assembled.has_value());
+		temporalBase = assembled->desc;
+		CHECK(trainingShapeMismatch(temporalBase, true).empty());
+		CHECK(trainingCompletenessMismatch(temporalBase, true).empty());
+	}
+	// 反锚 18（纯值）：给 prev-out 建反向消费边（rcas adjoint 读 prev-out）→ detach 判据红。
+	{
+		RgGraphDesc mutated = temporalBase;
+		findPassMut(mutated, kTrainingRcasAdjointState)
+			->inputs.push_back(
+				RgPassAttachment{std::string{kTrainingPrevOutName}, RgUsage::sampleRead});
+		const std::string m = trainingCompletenessMismatch(mutated, true);
+		CHECK_FALSE(m.empty());
+		CHECK(m.find(kTrainingPrevOutName) != std::string::npos);
+	}
+	// 反锚 19（纯值）：给 prev-out 建训练 adjoint 写者 → detach 判据红。
+	{
+		RgGraphDesc mutated = temporalBase;
+		findPassMut(mutated, kTrainingAccumAdjointPassName)
+			->outputs.push_back(
+				RgPassAttachment{std::string{kTrainingPrevOutName}, RgUsage::storageImageWrite});
+		const std::string m = trainingCompletenessMismatch(mutated, true);
+		CHECK_FALSE(m.empty());
+		CHECK((m.find(kTrainingPrevOutName) != std::string::npos
+			|| m.find("写者") != std::string::npos));
+	}
+	// 反锚 20（纯值）：prev GT 被 loss 之外的 pass 读 → 判据红。
+	{
+		RgGraphDesc mutated = temporalBase;
+		findPassMut(mutated, kTrainingRcasAdjointState)
+			->inputs.push_back(
+				RgPassAttachment{std::string{kTrainingPrevGtName}, RgUsage::sampleRead});
+		const std::string m = trainingCompletenessMismatch(mutated, true);
+		CHECK_FALSE(m.empty());
+		CHECK(m.find(kTrainingPrevGtName) != std::string::npos);
+	}
+	// 反锚 21（纯值）：velocity 被 loss 之外的 pass 读 → 判据红。
+	{
+		RgGraphDesc mutated = temporalBase;
+		findPassMut(mutated, kTrainingTemporalDlossPassName)
+			->inputs.push_back(
+				RgPassAttachment{std::string{kTrainingVelocityName}, RgUsage::sampleRead});
+		const std::string m = trainingCompletenessMismatch(mutated, true);
+		CHECK_FALSE(m.empty());
+		CHECK(m.find(kTrainingVelocityName) != std::string::npos);
+	}
+	// 反锚 22（纯值）：l2 形态给 loss 画时域新槽读边 → 零挂载判据红。
+	{
+		RgGraphDesc mutated = baseDesc;
+		findPassMut(mutated, kTrainingLossPassName)
+			->inputs.push_back(
+				RgPassAttachment{std::string{kTrainingPrevOutName}, RgUsage::sampleRead});
+		CHECK_FALSE(trainingShapeMismatch(mutated, false).empty());
+		CHECK_FALSE(trainingCompletenessMismatch(mutated, false).empty());
+		CHECK_FALSE(trainingTemporalAbsentMismatch(mutated).empty());
+	}
+	// 反锚 23（纯值）：时域形态把 dloss 写回 training_loss（唯一生产者破坏）→ 判据红。
+	{
+		RgGraphDesc mutated = temporalBase;
+		findPassMut(mutated, kTrainingLossPassName)
+			->outputs.push_back(
+				RgPassAttachment{std::string{kTrainingDlossName}, RgUsage::storageImageWrite});
+		const std::string m = trainingCompletenessMismatch(mutated, true);
+		CHECK_FALSE(m.empty());
+		CHECK(m.find(kTrainingDlossName) != std::string::npos);
 	}
 }
 

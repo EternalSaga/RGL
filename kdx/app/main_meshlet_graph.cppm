@@ -55,7 +55,7 @@ bool meshletCullFinalGraphNeeded(const RuntimeConfig& runtime, entt::registry& r
  */
 void finalizeMeshletCullGraph(const RuntimeConfig& runtime, const RgCapability& capability,
 	entt::registry& registry, const MeshletCullService* cullService,
-	CompiledGraphResult& graphResult, bool trainingActive) {
+	CompiledGraphResult& graphResult, bool trainingActive, bool trainingTemporalLoss) {
 	if (!meshletCullFinalGraphNeeded(runtime, registry, cullService))
 		return;  // 门关 / 无项 / 无消费者：早图即终图（逐位不变的构造性保证）
 
@@ -70,7 +70,7 @@ void finalizeMeshletCullGraph(const RuntimeConfig& runtime, const RgCapability& 
 		// 与早图同一份门/装载口径：终图重编也必须带上 Lua plan provider，否则 water/vfx
 		// 的 pass 会在终图里静默消失（早图有、终图没有，而图像 slot 核对只看附件不看 pass）。
 		loadPlanProviderOrThrow(runtime, trainingActive), graphResult.transmissionDecorated,
-		trainingActive);
+		trainingActive, trainingTemporalLoss);
 
 	// 硬判据：图像附件名→slot 必须逐项相同。终图只准追加 buffer 附件 + 图首 compute pass。
 	if (const auto compat = checkImageSlotCompatibility(graphResult.graph, finalResult.graph);

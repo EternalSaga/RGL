@@ -20,15 +20,15 @@ return {
                 { name = "a", type = "float", offset = 12 },
             },
         },
-        -- 4 个标量 float，16B 零 padding（= training_loss_scalar 标量槽）。
+        -- 4 个标量 float，16B 零 padding（= training_loss_scalar 标量槽；w = N_valid）。
         {
             name = "TrainingScalar",
             stride = 16,
             attributes = {
-                { name = "loss",       type = "float", offset = 0 },
-                { name = "sumSq",      type = "float", offset = 4 },
-                { name = "normalizer", type = "float", offset = 8 },
-                { name = "pad",        type = "float", offset = 12 },
+                { name = "loss",        type = "float", offset = 0 },
+                { name = "sumSq",       type = "float", offset = 4 },
+                { name = "normalizer",  type = "float", offset = 8 },
+                { name = "validPixels", type = "float", offset = 12 },
             },
         },
     },

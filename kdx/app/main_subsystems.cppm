@@ -160,6 +160,14 @@ bool subsystemTrainingActive(entt::registry& registry) {
 	return config != nullptr && config->enabled;
 }
 
+/** 训练图形态位（契约见 contract_subsystems.cppm 声明处）：激活 ∧ loss="l2_temporal"。 */
+bool subsystemTrainingTemporalLoss(entt::registry& registry) {
+	if (!subsystemTrainingActive(registry))
+		return false;
+	const auto* config = registry.ctx().find<TrainingConfig>();
+	return config != nullptr && config->loss == "l2_temporal";
+}
+
 /** 训练子系统装配期回显（声明且 enabled 时一次；未声明/关档 = 零动作）。 */
 void wireTrainingSubsystem(entt::registry& registry) {
 	if (!subsystemTrainingActive(registry))

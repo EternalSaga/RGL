@@ -292,9 +292,13 @@ void buildFrameIfNeeded(UpscaleOwnRuntime& rt) {
 	// depth inverted / infinite / auto exposure）。
 	const uint32_t contextFlags = static_cast<uint32_t>(UpscaleContextFlag::highDynamicRange);
 	rt.frameFirstExecution = rt.ctx.firstExecution;
+	// 阶段 4 切片 2：本帧是否为上采样运行时首帧（必须在下面 `dispatchedOnce = true` 之前取）。
+	const bool wasFirstDispatch = !rt.dispatchedOnce;
 	rt.frame = upscaleBuildFrame(rt.ctx, d, contextFlags);
 	if (rt.frameParity) {
 		rt.frameParity->isOddFrame = rt.frame.isOddFrame;
+		// 阶段 4 切片 2：训练时域项首帧跳过标志（不依赖 constants.frameIndex 的 reset 语义）。
+		rt.frameParity->isFirstFrame = wasFirstDispatch;
 		// 阶段 3B-2b-2b：训练 pass7 adjoint 复算同一组 push 标量（单源 = 本帧 constants）。
 		rt.frameParity->constants = rt.frame.constants;
 	}

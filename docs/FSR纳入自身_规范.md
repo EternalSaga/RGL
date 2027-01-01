@@ -288,6 +288,23 @@ pass7 对采样后低分辨率输入（mask/luma）作 STE（rgba8/r16 存储量
   自动改 `runtime.lua`/交付默认/`/state`/readback 白名单）。（验收/读数 → `docs/上采样可微训练_plan.md`
   3B-2b-4 落地块。）
 
+- **阶段 4 切片 2 dev-only 正式 loss（`training.lua`，不新增 `fsr.tunables` 键）**：`loss =
+  "l2" | "l2_temporal"`（缺省 `"l2"` = 既有线性 HDR RGB L2 占位路径逐位不变；`"l2_temporal"`
+  = 空间 L2 + 时域 L1 warp），`temporal_weight` = λ_T（仅 `l2_temporal` 合法；缺省 `0.05`；
+  有限且 ∈ `[0, 1e6]`；`l2` 时出现该键 fail-fast）。**公式/口径单源 = 着色器头注**
+  （`kdx/shaders/training_loss_temporal.comp.slang` / `training_temporal_dloss.comp.slang`）：
+  `Δp = out_t − warp(prev_out)`、`Δg = gt_t − warp(prev_gt)`，
+  `L = Σ(out−gt)²/(3WH) + λ_T·Σ_valid,c |Δp−Δg|/(3·N_valid)`（`N_valid` = velocity `.z>=0.5`
+  且 warp 点在输出帧内；`N_valid=0`/首帧项=0）；梯度只对当前 `out_t`：
+  `dL/dout_t = 2(out−gt)/(3WH) + λ_T·valid·sign(Δp−Δg)/(3N_valid)`。**K=1 prev-out detach**：
+  `warp(prev_out)`/`warp(prev_gt)` 是常数，不建反向边；`training_prev_out`（history，帧末
+  `training_prev_out_commit` blit 写入）只被 `training_loss` 读、无任何 adjoint 写者/消费者
+  （图事实反锚钉住）。velocity 采样/warp 与 `tools/imgqa/seq_metrics.cpp` 同口径（共享
+  `training_math_temporal.slang`）。首帧/重置后无有效前帧由共享相位
+  `UpscaleFrameParityState::isFirstFrame` 跳过。`loss="l2"` 时时域槽/缓冲/读取/上传零挂载。
+  数据加载仍走 `training_dataset` 唯一入口（`frame_index>=1`，prev GT 经窗口入口）；夹具 =
+  `tools/training_temporal_loss_check.py`（读数 → `docs/上采样可微训练_plan.md` 阶段 4 切片 2）。
+
 ---
 
 ## 5. oracle 与验收判据

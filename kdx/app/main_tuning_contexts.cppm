@@ -26,6 +26,42 @@ import kdxlogger;
 namespace Knodax {
 
 /**
+ * SceneEnv 上下文（scene.lua 的 exposure / aoStrength / TAA 族）写进 registry（装配期一次）。
+ * TAA 运行参数（feedback / jitterScale / motionCompensation）搭 SceneEnv 同路，imgui 参数页
+ * 可调（同 aoStrength 先例）。`taaEnabled` 只是**每帧抖动**开关，**图形态**由
+ * compileGraphOrThrow 的 `aa.taa` plan 落不落图决定。
+ *
+ * 纯搬移自 `main:scene_world`（阶段 4 切片 2 给训练图调用加参数后该文件 502/500 贴线）：
+ * 判据 = 职责边界（配置值 → registry ctx 映射），本分区本来就是这一族；函数体逐字不动。
+ * @param rg 场景 registry（ViewProjection 等基础 ctx 已 emplace）
+ * @param scene configs/scene.lua 产物
+ * @param taaEnabled 调用点传 `configs.runtime.aaWantsTaa()`（批 14.6 三态推导）
+ * @param directGt 调用点传 `configs.runtime.rtgiDirectGt`（debug-only 门 `rtgi.direct_gt`）
+ */
+void wireSceneEnvContexts(entt::registry& rg, const SceneConfig& scene, bool taaEnabled,
+	bool directGt) {
+	auto& env = rg.ctx().emplace<SceneEnv>();
+	env.exposure = scene.exposure;
+	env.aoStrength = scene.aoStrength;
+	env.directGt = directGt;  // debug-only（rtgi.direct_gt）：GI 项改采屏幕空间逐像素直接辐照度
+	env.taaEnabled = taaEnabled;
+	env.taaFeedback = scene.taaFeedback;
+	env.taaJitterScale = scene.taaJitterScale;
+	env.taaJitterOnlyPeriod = scene.taaJitterOnlyPeriod;
+	env.taaMotionCompensation = scene.taaMotionCompensation;
+	env.taaBaseSpace = scene.taaBaseSpace;  // 批 13.5 基空间累积（唯一消费者 = taa.frag）
+	// 重投影消融 + 历史拒收诊断（均默认 = 逐位今天；语义 → SceneEnv 字段注释）
+	env.taaReprojection = scene.taaReprojection;
+	env.taaDiagReject = scene.taaDiagReject;
+	// 输入侧重建核（批 13.8；默认 0 = 双线性 = 逐位今天；判据消费方 = imgqa --kernel）
+	env.taaInputKernel = scene.taaInputKernel;
+	// 历史裁剪消融门（批 13.11；默认 0 = 现行 = 逐位今天；判据消费方 = imgqa --clip）
+	env.taaClipMode = scene.taaClipMode;
+	env.taaClipSoft = scene.taaClipSoft;
+	rg.ctx().emplace<TaaState>();
+}
+
+/**
  * SceneSpin（全场景同一旋转）——scene.lua 三键 → registry context 的映射。
  *
  * 纯搬移自 `main:scene_world`（该文件实测 500/500 代码行贴线，批 3B 的 SSGI 消费门要加

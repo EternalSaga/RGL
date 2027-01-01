@@ -763,9 +763,26 @@ namespace Knodax {
     export struct TrainingLossReducePush {
         uint32_t width;
         uint32_t height;
+        uint32_t temporalActive;
+        float temporalWeight;
     };
-    static_assert(sizeof(TrainingLossReducePush) == 8, "Size of C++ struct TrainingLossReducePush does not match shader reflection!");
+    static_assert(sizeof(TrainingLossReducePush) == 16, "Size of C++ struct TrainingLossReducePush does not match shader reflection!");
     static_assert(offsetof(TrainingLossReducePush, height) == 4, "Field TrainingLossReducePush.height offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingLossReducePush, temporalActive) == 8, "Field TrainingLossReducePush.temporalActive offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingLossReducePush, temporalWeight) == 12, "Field TrainingLossReducePush.temporalWeight offset does not match shader reflection (scalar layout drift!)");
+
+    export struct TrainingLossTemporalPush {
+        uint32_t width;
+        uint32_t height;
+        uint32_t velocityWidth;
+        uint32_t velocityHeight;
+        uint32_t temporalActive;
+    };
+    static_assert(sizeof(TrainingLossTemporalPush) == 20, "Size of C++ struct TrainingLossTemporalPush does not match shader reflection!");
+    static_assert(offsetof(TrainingLossTemporalPush, height) == 4, "Field TrainingLossTemporalPush.height offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingLossTemporalPush, velocityWidth) == 8, "Field TrainingLossTemporalPush.velocityWidth offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingLossTemporalPush, velocityHeight) == 12, "Field TrainingLossTemporalPush.velocityHeight offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingLossTemporalPush, temporalActive) == 16, "Field TrainingLossTemporalPush.temporalActive offset does not match shader reflection (scalar layout drift!)");
 
     export struct TrainingRcasAdjointPush {
         uint32_t width;
@@ -792,6 +809,17 @@ namespace Knodax {
     static_assert(offsetof(TrainingReactivityAdjointPush, deviceToViewDepth) == 32, "Field TrainingReactivityAdjointPush.deviceToViewDepth offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(TrainingReactivityAdjointPush, jitterOffset) == 48, "Field TrainingReactivityAdjointPush.jitterOffset offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(TrainingReactivityAdjointPush, viewSpaceToMetersFactor) == 56, "Field TrainingReactivityAdjointPush.viewSpaceToMetersFactor offset does not match shader reflection (scalar layout drift!)");
+
+    export struct TrainingTemporalDlossPush {
+        uint32_t width;
+        uint32_t height;
+        uint32_t temporalActive;
+        float temporalWeight;
+    };
+    static_assert(sizeof(TrainingTemporalDlossPush) == 16, "Size of C++ struct TrainingTemporalDlossPush does not match shader reflection!");
+    static_assert(offsetof(TrainingTemporalDlossPush, height) == 4, "Field TrainingTemporalDlossPush.height offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingTemporalDlossPush, temporalActive) == 8, "Field TrainingTemporalDlossPush.temporalActive offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(TrainingTemporalDlossPush, temporalWeight) == 12, "Field TrainingTemporalDlossPush.temporalWeight offset does not match shader reflection (scalar layout drift!)");
 
     export struct TransmissionCopyPush {
         uint32_t width;

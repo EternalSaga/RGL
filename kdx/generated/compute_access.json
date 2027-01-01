@@ -1011,6 +1011,20 @@
       ]
     },
     {
+      "shader": "training_loss_temporal.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_upscaleOut", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_gtImg", "access": "read"},
+        {"binding": 2, "param": "g_prevOut", "access": "read"},
+        {"binding": 3, "param": "g_prevGt", "access": "read"},
+        {"binding": 4, "param": "g_velocity", "access": "read"},
+        {"binding": 5, "param": "g_lossPartial", "access": "readWrite"},
+        {"binding": 6, "param": "g_temporalDiff", "access": "readWrite"}
+      ]
+    },
+    {
       "shader": "training_rcas_adjoint.comp.slang",
       "entry": "main",
       "params": [
@@ -1039,6 +1053,18 @@
         {"binding": 8, "param": "g_linearClampSampler", "access": "none"},
         {"binding": 9, "param": "g_trainableParams", "access": "read"},
         {"binding": 10, "param": "g_instabilityDmask", "access": "read"}
+      ]
+    },
+    {
+      "shader": "training_temporal_dloss.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_upscaleOut", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_gtImg", "access": "read"},
+        {"binding": 2, "param": "g_temporalDiff", "access": "read"},
+        {"binding": 3, "param": "g_lossReadout", "access": "read"},
+        {"binding": 4, "param": "g_dloss", "access": "readWrite"}
       ]
     },
     {

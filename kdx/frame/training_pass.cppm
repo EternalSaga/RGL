@@ -10,14 +10,14 @@ export module training_pass;
  * GT 读取/`shader` 工厂的整条 import 闭包（实测直接 import 实现会把 main_fsr_node 闭包
  * 53→66 撞 60 预算）。接口分区仍属同一模块，callers 只 import 本接口声明。
  *
- * 契约（完整见实现分区文件头）：图里有 `training_gt_upload` / `training_loss` /
- * `training_loss_reduce` / `training_rcas_adjoint` / `training_accum_adjoint` /
- * `training_accum_lr_adjoint` / `training_instability_adjoint` /
- * `training_reactivity_adjoint` / `training_dparams_reduce` 九条 compute pass 时登记
- * loss+反向段节点体（GT 上传 → 占位线性 HDR RGB L2 + dL/dout → 固定顺序二段归约 →
- * rcas adjoint → pass7 adjoint replay（velocity 局部梯度 + HR 局部梯度）→ LR gather 转置
- * → pass6 图内 adjoint（mask 邻接贡献）→ pass5 4 旋钮重放 → dParams 固定顺序三段归约）；
- * 九条都不在 = 门关零构造；只有部分 = 硬失败。
+ * 契约（完整见实现分区文件头）：图里有基础 9 条 compute pass（`training_gt_upload` /
+ * `training_loss` / `training_loss_reduce` / `training_rcas_adjoint` /
+ * `training_accum_adjoint` / `training_accum_lr_adjoint` / `training_instability_adjoint` /
+ * `training_reactivity_adjoint` / `training_dparams_reduce`）时登记 loss+反向段节点体；
+ * `loss="l2_temporal"` 形态另含 3 条 compute（`training_prev_gt_upload` /
+ * `training_velocity_upload` / `training_temporal_dloss`）+ 帧末 blit
+ * `training_prev_out_commit`（图形态必须与 `TrainingConfig.loss` 一致，不符 = 硬失败）；
+ * 全部都不在 = 门关零构造；只有部分 = 硬失败。
  */
 
 import kdxstd;
@@ -48,13 +48,19 @@ namespace Knodax {
  * @param gtPixels       宿主已按训练配置加载的 GT 像素（`rgba32_sfloat` 行紧凑；由装配层
  *                       用 `training_dataset` 唯一入口加载，训练图/配置未激活时为空）
  * @param gtWidth/gtHeight GT 尺寸（与输出分辨率同尺寸校验在节点体构造期）
- * @throw std::runtime_error 图有训练 pass 但配置缺失/GT 读不到/尺寸不符/非有限/槽缺失
+ * @param prevGtPixels   阶段 4 切片 2：`loss="l2_temporal"` 时 `frame_index-1` 的 GT 像素
+ *                       （`rgba32_sfloat`，输出分辨率；l2 时为空 ⟹ 零挂载）
+ * @param velocityPixels 阶段 4 切片 2：当前帧 velocity 像素（4 通道 float，render 网格；l2 为空）
+ * @param velocityWidth/velocityHeight velocity 尺寸（必须 = render 网格）
+ * @throw std::runtime_error 图有训练 pass 但配置缺失/GT 读不到/尺寸不符/非有限/槽缺失/
+ *        图形态与 `config->loss` 不一致
  */
 export void registerTrainingBodies(ComputeRegistry& registry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, const CompiledRenderGraph& graph,
 	vk::Extent2D renderExtent, vk::Extent2D upscaleExtent, const TrainingConfig* config,
 	std::shared_ptr<UpscaleOptimizerState> optimizer,
 	std::shared_ptr<UpscaleFrameParityState> frameParity, std::vector<float> gtPixels,
-	uint32_t gtWidth, uint32_t gtHeight);
+	uint32_t gtWidth, uint32_t gtHeight, std::vector<float> prevGtPixels,
+	std::vector<float> velocityPixels, uint32_t velocityWidth, uint32_t velocityHeight);
 
 }  // namespace Knodax

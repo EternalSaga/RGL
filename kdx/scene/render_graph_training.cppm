@@ -34,10 +34,10 @@ RgAttachmentDesc trainingImage(std::string_view name, std::string_view format,
 
 }  // namespace
 
-/** 14 枚训练图附件声明（契约见 render_graph 主接口声明处）。 */
-std::vector<RgAttachmentDesc> trainingImageAttachmentDescs() {
+/** 训练图附件声明（契约见 render_graph 主接口声明处）。temporal=true 追加末尾 4 枚时域槽。 */
+std::vector<RgAttachmentDesc> trainingImageAttachmentDescs(bool temporal) {
 	std::vector<RgAttachmentDesc> out;
-	out.reserve(14);
+	out.reserve(temporal ? 18u : 14u);
 	out.push_back(trainingImage(kTrainingGtName, kTrainingGtFormat,
 		RgAttachmentExtentBase::swapchain));
 	out.push_back(trainingImage(kTrainingDlossName, kTrainingGtFormat,
@@ -75,11 +75,27 @@ std::vector<RgAttachmentDesc> trainingImageAttachmentDescs() {
 	// 追加在末尾 index 13，不移动既有 0..12 位置）。
 	out.push_back(trainingImage(kTrainingInstabilityDmaskName, kTrainingGtFormat,
 		RgAttachmentExtentBase::render));
+	if (!temporal)
+		return out;
+	// 阶段 4 切片 2（loss="l2_temporal"）：追加在末尾 index 14..17，不移动既有 0..13。
+	// prev_out = 上一帧 upscale_out 的 history 镜像：与 upscale_out 同格式（blit 格式兼容）、
+	// 无 storage（帧末 blit 写、loss 采样读）、history=true。
+	RgAttachmentDesc prevOut = trainingImage(kTrainingPrevOutName, "rgba16_sfloat",
+		RgAttachmentExtentBase::swapchain);
+	prevOut.storageImage = false;
+	prevOut.history = true;
+	out.push_back(std::move(prevOut));
+	out.push_back(trainingImage(kTrainingPrevGtName, kTrainingGtFormat,
+		RgAttachmentExtentBase::swapchain));
+	out.push_back(trainingImage(kTrainingVelocityName, kTrainingGtFormat,
+		RgAttachmentExtentBase::render));
+	out.push_back(trainingImage(kTrainingTemporalDiffName, kTrainingGtFormat,
+		RgAttachmentExtentBase::swapchain));
 	return out;
 }
 
-/** 登记训练三枚 buffer 附件字节数（契约见 render_graph 主接口声明处）。 */
-void registerTrainingGraphAttachments(vk::Extent2D outputExtent) {
+/** 登记训练五枚 buffer 附件字节数（契约见 render_graph 主接口声明处）。 */
+void registerTrainingGraphAttachments(vk::Extent2D outputExtent, vk::Extent2D renderExtent) {
 	const uint64_t gtBytes = static_cast<uint64_t>(outputExtent.width) * outputExtent.height * 16u;
 	registerBufferAttachment(kTrainingGtBufferName,
 		[gtBytes] { return static_cast<vk::DeviceSize>(gtBytes); });
@@ -88,6 +104,13 @@ void registerTrainingGraphAttachments(vk::Extent2D outputExtent) {
 	constexpr uint64_t gradsBytes = upscaleTrainableParamGradsBytes();
 	registerBufferAttachment(kTrainingDparamsBufferName,
 		[] { return static_cast<vk::DeviceSize>(gradsBytes); });
+	// 阶段 4 切片 2：prev GT（输出分辨率 rgba32）与 velocity（render 网格 rgba32）上传缓冲。
+	registerBufferAttachment(kTrainingPrevGtBufferName,
+		[gtBytes] { return static_cast<vk::DeviceSize>(gtBytes); });
+	const uint64_t velBytes
+		= static_cast<uint64_t>(renderExtent.width) * renderExtent.height * 16u;
+	registerBufferAttachment(kTrainingVelocityBufferName,
+		[velBytes] { return static_cast<vk::DeviceSize>(velBytes); });
 }
 
 }  // namespace Knodax

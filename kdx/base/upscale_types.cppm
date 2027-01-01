@@ -366,6 +366,11 @@ export struct UpscaleParitySlots {
  */
 export struct UpscaleFrameParityState {
 	bool isOddFrame = false;  ///< true = 奇相位（当前帧 internalUpscaled UAV = _1）
+	/// 阶段 4 切片 2：本帧是否上采样运行时首帧（`!dispatchedOnce` 在本帧 build 之前取值）。
+	/// 训练时域项用它作「首帧跳过」唯一判据（不依赖 `constants.frameIndex`——fsr temporal
+	/// 关时每帧 reset 会把 frameIndex 归 0，不能区分首帧与后续帧）；首帧 prev-out history
+	/// 尚无任何已提交前帧，时域项必须 term=0 / 梯度=0 且不读未初始化内容。
+	bool isFirstFrame = true;
 	UpscaleConstants constants{};  ///< 本帧前向常量快照（训练 pass7 adjoint 复算用）
 };
 

@@ -40,6 +40,60 @@ import upscale_types;     // 阶段 3B-2b-1：UpscaleFrameParityState（前向�
 
 namespace Knodax {
 
+namespace {
+
+/** 装配层已加载的训练帧数据（`training_dataset` 唯一入口；未激活时全空）。 */
+struct TrainingFrameData {
+	std::vector<float> gtPixels;
+	uint32_t gtWidth = 0u;
+	uint32_t gtHeight = 0u;
+	std::vector<float> prevGtPixels;
+	std::vector<float> velocityPixels;
+	uint32_t velocityWidth = 0u;
+	uint32_t velocityHeight = 0u;
+};
+
+/**
+ * 按 `TrainingConfig.loss` 加载训练帧数据（阶段 3B-2b-2b / 阶段 4 切片 2）。
+ * l2：只读当前 GT（`loadTrainingGtFrame`）⟹ 零额外 IO/资源；
+ * l2_temporal：读 `[frame_index-1, frame_index]` 两帧 GT 窗口 + 当前帧输入（仅消费 velocity）。
+ * @param training 训练配置（enabled 已由调用方确认）
+ * @return 加载产物；任何缺/错/越界 = 抛 std::runtime_error（点名字段/原因）
+ */
+TrainingFrameData loadTrainingFrameData(const TrainingConfig& training) {
+	TrainingFrameData out;
+	if (training.loss != "l2_temporal") {
+		auto gt = loadTrainingGtFrame(training.dataset, training.frameIndex);
+		if (!gt)
+			throw std::runtime_error("training_pass: GT 加载失败: " + gt.error().message);
+		out.gtPixels = std::move(gt->pixels);
+		out.gtWidth = gt->width;
+		out.gtHeight = gt->height;
+		return out;
+	}
+	if (training.frameIndex == 0u)
+		throw std::runtime_error("training_pass: loss='l2_temporal' 需要上一帧 GT"
+			"（frame_index 必须 >= 1），当前 frame_index=0");
+	auto window = loadTrainingGtWindow(training.dataset, training.frameIndex - 1u, 2u);
+	if (!window)
+		throw std::runtime_error(
+			"training_pass: GT 窗口加载失败（prev/current）: " + window.error().message);
+	out.prevGtPixels = std::move((*window)[0].pixels);
+	out.gtPixels = std::move((*window)[1].pixels);
+	out.gtWidth = (*window)[1].width;
+	out.gtHeight = (*window)[1].height;
+	auto inputs = loadTrainingInputFrame(training.dataset, training.frameIndex);
+	if (!inputs)
+		throw std::runtime_error(
+			"training_pass: 输入帧加载失败（velocity）: " + inputs.error().message);
+	out.velocityPixels = std::move(inputs->velocity.pixels);
+	out.velocityWidth = inputs->velocity.width;
+	out.velocityHeight = inputs->velocity.height;
+	return out;
+}
+
+}  // namespace
+
 /**
  * 上采样节点体登记：默认 `aa.fsr` 图里有 `upscale_prepare_inputs`（自家 8 pass 骨架）⟹
  * 登记自家 8 条节点体；vendor 黑盒单节点 `upscale` 分支保留作显式对照（自定义/测试图仍
@@ -73,24 +127,18 @@ void registerFsrBody(ComputeRegistry& registry, DeviceContext& device, Resources
 		}
 		registerUpscaleOwnBodies(registry, device, resources, rtCache, graph, renderExtent,
 			upscaleExtent, temporal, std::move(fsrTunablesLive), frameParity, optimizer);
-		// 阶段 3B-2b-2b：装配层用 `training_dataset` 唯一入口加载 GT（训练图/配置未激活 =
-		// 空传递，训练节点体首行早退）；GT 加载失败与 configure 期同样硬失败。
-		std::vector<float> gtPixels;
-		uint32_t gtWidth = 0u;
-		uint32_t gtHeight = 0u;
+		// 阶段 3B-2b-2b / 阶段 4 切片 2：装配层用 `training_dataset` 唯一入口加载 GT 帧
+		// （训练图/配置未激活 = 空传递，训练节点体首行早退）；l2_temporal 追加 prev GT +
+		// velocity 输入，l2 路径零额外读取。
+		TrainingFrameData frameData;
 		if (training != nullptr && training->enabled
-			&& graphHasPassState(graph.passes, RgPassKind::compute, kTrainingGtUploadState)) {
-			auto gt = loadTrainingGtFrame(training->dataset, training->frameIndex);
-			if (!gt)
-				throw std::runtime_error("training_pass: GT 加载失败: " + gt.error().message);
-			gtPixels = std::move(gt->pixels);
-			gtWidth = gt->width;
-			gtHeight = gt->height;
-		}
-		// 阶段 3B-2a/3B-2b：dev-only 训练 loss+反向段（图里没有 training_* pass 时首行早退 = 零构造）。
+			&& graphHasPassState(graph.passes, RgPassKind::compute, kTrainingGtUploadState))
+			frameData = loadTrainingFrameData(*training);
 		registerTrainingBodies(registry, device, resources, rtCache, graph, renderExtent,
 			upscaleExtent, training, std::move(optimizer), std::move(frameParity),
-			std::move(gtPixels), gtWidth, gtHeight);
+			std::move(frameData.gtPixels), frameData.gtWidth, frameData.gtHeight,
+			std::move(frameData.prevGtPixels), std::move(frameData.velocityPixels),
+			frameData.velocityWidth, frameData.velocityHeight);
 		return;
 	}
 	if (!graphHasPassState(graph.passes, RgPassKind::compute, kUpscaleState))

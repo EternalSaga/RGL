@@ -150,18 +150,18 @@ void runGateLint(const RuntimeConfig& runtime, const DeviceContext& device,
 CompiledGraphResult compileEarlyGraph(const RuntimeConfig& runtime,
 	const RgCapability& capability, DeviceContext& device, const UploadedAssets& assets,
 	uint32_t lightCapacity, vk::Extent2D renderExtent, vk::Extent2D outputExtent,
-	bool trainingActive) {
+	bool trainingActive, bool trainingTemporalLoss) {
 	registerGraphResourceNames(lightCapacity, renderExtent);
-	// 阶段 3B-2a：训练图的两枚 buffer 附件字节数在首编译之前登记（门关 = 不登记）；
-	// 输出分辨率 = 上屏 extent（GT 帧／loss/dL 全与它同尺寸）。
+	// 阶段 3B-2a/阶段 4 切片 2：训练图的 buffer 附件字节数在首编译之前登记（门关 = 不登记）；
+	// 输出分辨率 = 上屏 extent（GT 帧／loss/dL 全与它同尺寸）；velocity 缓冲 = render 网格。
 	if (trainingActive)
-		registerTrainingGraphAttachments(outputExtent);
+		registerTrainingGraphAttachments(outputExtent, renderExtent);
 	// 生产 plan 走 Lua。全部门关 = provider 为空（不读脚本）；任一门开但脚本装载失败 =
 	// 拒启动，不回落 C++（一个特性只能有一个 plan owner）。
 	auto planProvider = loadPlanProviderOrThrow(runtime, trainingActive);
 	auto graphResult = compileGraphOrThrow(configPath("render_graph.lua").c_str(), runtime,
 		capability, /*includeMeshletCull=*/false, std::move(planProvider),
-		sceneNeedsTransmission(assets), trainingActive);
+		sceneNeedsTransmission(assets), trainingActive, trainingTemporalLoss);
 	runGateLint(runtime, device, graphResult);
 	return graphResult;
 }
@@ -252,7 +252,7 @@ std::shared_ptr<const RgPlanProvider> loadPlanProviderOrThrow(const RuntimeConfi
 CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& runtime,
 	const RgCapability& capability, bool includeMeshletCull,
 	std::shared_ptr<const RgPlanProvider> planProvider, bool sceneHasTransmission,
-	bool trainingActive) {
+	bool trainingActive, bool trainingTemporalLoss) {
 	auto graphConfig = loadRenderGraphConfig(path);
 	if (!graphConfig)
 		throw std::runtime_error(graphConfig.error().describe());
@@ -268,7 +268,8 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 	context.planProvider = std::move(planProvider);
 	const RgGraphState featureState =
 		builtinIntent(runtime, context.shadow, context.diagnosticsPicking,
-			sceneHasTransmission, context.diagnosticsMaterialDebug, trainingActive);
+			sceneHasTransmission, context.diagnosticsMaterialDebug, trainingActive,
+			trainingTemporalLoss);
 	auto assembled = assembleGraph(context, featureState, includeMeshletCull, {});
 	if (!assembled) {
 		const RgRefusal& refusal = assembled.error();

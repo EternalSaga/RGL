@@ -1970,8 +1970,11 @@ export inline constexpr std::string_view trainingOptimizerKindName(TrainingOptim
  *  - `enabled`（bool，默认 false）：训练模式激活门；false = 声明了也不增强化/能力位。
  *  - `dataset`（string）：`gt-dynamic-seq-v1` 数据集目录（enabled=true 时必填非空）。
  *  - `frame_index`（int，默认 0）：取 manifest `frames[...]` 的 GT 帧。
- *  - `loss`（string，默认 "l2"）：占位 loss 口径，当前只支持线性 HDR RGB L2
- *    （与后续正式 loss 设计隔离；见 `kdx/shaders/training_loss.comp.slang` 头注释）。
+ *  - `loss`（string，默认 "l2"）：loss 口径。`"l2"` = 线性 HDR RGB L2 占位原语（既有路径
+ *    逐位不变）；`"l2_temporal"` = 空间 L2 + 时域 L1 warp（阶段 4 切片 2，K=1 prev-out
+ *    detach；口径见 `docs/FSR纳入自身_规范.md §4` 与 `kdx/shaders/training_loss_temporal.comp.slang`）。
+ *  - `temporal_weight`（number）：时域项权重 λ_T（仅 `loss="l2_temporal"` 合法；缺省 `0.05`；
+ *    显式值必须有限且 ∈ `[0, 1e6]`；`loss="l2"` 时出现该键 = fail-fast）。
  *  - `optimizer`（string，默认 "none"）：host 优化器策略，合法 `none` / `sgd` / `adam`；
  *    非 none 时要求 `enabled=true` 且参数写者被优化器接管（训练中 `fsr.tunables` 热重载
  *    不静默覆盖，见 `upscale_own` 写者互斥口径）。
@@ -1986,7 +1989,8 @@ export struct TrainingConfig {
 	bool enabled = false;      ///< 训练模式激活开关（声明子系统不等于激活）
 	std::string dataset;       ///< gt-dynamic-seq-v1 目录路径
 	uint32_t frameIndex = 0;   ///< 取哪一帧的 GT
-	std::string loss = "l2";   ///< 占位 loss 口径（当前仅 "l2"）
+	std::string loss = "l2";   ///< loss 口径："l2" | "l2_temporal"
+	float temporalWeight = 0.0f;  ///< 时域项 λ_T（l2_temporal 缺省 0.05；l2 = 0）
 	TrainingOptimizerKind optimizer = TrainingOptimizerKind::none;  ///< host 优化器策略（默认关）
 	float learningRate = 0.0f; ///< 学习率（optimizer 非 none 时必填且 > 0）
 	uint32_t optimizerSteps = 0;  ///< 总步数上限（0 = 不限）

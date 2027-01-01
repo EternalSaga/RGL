@@ -138,6 +138,11 @@ export inline constexpr std::string_view kUpscaleParamBufferName = "upscale_para
  * `training_instability_dmask` 固定顺序相加，写 `training_reactivity_partial`）→
  * `training_dparams_reduce`（固定顺序归约 rcas → accum → reactivity 三块 partial → dParams
  * buffer/镜像）。三枚 partial 分开（各自单写者）→ 无同图多写者歧义。
+ * 阶段 4 切片 2（`loss="l2_temporal"`）在末尾追加：`training_prev_gt_upload` /
+ * `training_velocity_upload`（resident 上传缓冲 → 图槽）、`training_temporal_dloss`
+ * （消费 `training_loss_readout.w = N_valid` 与 `training_temporal_diff` 写 `training_dloss`）、
+ * `training_prev_out_commit`（帧末 blit 把 `upscale_out` 拷进 history `training_prev_out`）；
+ * `training_loss` 换 temporal 入口（读 prev-out/prev-gt/velocity，写 partial + temporal_diff）。
  * Lua plan owner = `kdx/data/plans/upscale_train_plan.lua`；交付 `aa=fsr` 图不含这些名字。
  */
 export inline constexpr std::string_view kTrainingGtName = "training_gt";
@@ -178,6 +183,32 @@ export inline constexpr std::string_view kTrainingReactivityAdjointPassName
 export inline constexpr std::string_view kTrainingInstabilityAdjointPassName
 	= "training_instability_adjoint";
 export inline constexpr std::string_view kTrainingDparamsReducePassName = "training_dparams_reduce";
+
+// 阶段 4 切片 2（loss="l2_temporal"，K=1）：时域 loss 的 K=1 输入/输出槽与上传/提交 pass。
+// 只在 `loss="l2_temporal"` 的图形态里出现（l2 路径零挂载）；追加在既有训练附件末尾，不移动
+// 既有槽号。
+//   · `training_prev_out` = 上一帧 upscale_out 的 history 镜像（rgba16_sfloat、输出分辨率、
+//     history=true、无 storage；写者 = 帧末 `training_prev_out_commit` blit，读者 = `training_loss`）。
+//   · `training_prev_gt` = 数据集 `frame_index-1` 的 GT（rgba32_sfloat、输出分辨率；上传路径同
+//     `training_gt`）。
+//   · `training_velocity` = 当前帧 velocity（rgba32_sfloat、render 网格；数据集 half→float 原值）。
+//   · `training_temporal_diff` = `training_loss` 逐像素写出的 `Δp−Δg` RGB + 有效位（.a），
+//     供 `training_temporal_dloss` 计算 `sign` 而无需重采样 velocity（velocity 采样数学只在
+//     `training_loss` 一处）。
+export inline constexpr std::string_view kTrainingPrevOutName = "training_prev_out";
+export inline constexpr std::string_view kTrainingPrevGtName = "training_prev_gt";
+export inline constexpr std::string_view kTrainingVelocityName = "training_velocity";
+export inline constexpr std::string_view kTrainingTemporalDiffName = "training_temporal_diff";
+export inline constexpr std::string_view kTrainingPrevGtBufferName = "training_prev_gt_buffer";
+export inline constexpr std::string_view kTrainingVelocityBufferName = "training_velocity_buffer";
+export inline constexpr std::string_view kTrainingPrevGtUploadPassName
+	= "training_prev_gt_upload";
+export inline constexpr std::string_view kTrainingVelocityUploadPassName
+	= "training_velocity_upload";
+export inline constexpr std::string_view kTrainingTemporalDlossPassName
+	= "training_temporal_dloss";
+export inline constexpr std::string_view kTrainingPrevOutCommitPassName
+	= "training_prev_out_commit";
 
 /**
  * 阶段 3 自家上采样实现（`upscale.fsr_own`）的 23 项图属附件契约（单一真相源）。

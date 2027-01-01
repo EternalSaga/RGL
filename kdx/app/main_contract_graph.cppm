@@ -40,12 +40,15 @@ export bool checkRenderGraphSelfCheck();
  * @param sceneHasTransmission P2b：场景有任意 primitive transmission > 0（来自 uploadModelAssets
  *        的 UploadedAssets；调用点因此必须在它之后）。它是 `material.transmission` 自动激活的
  *        唯一判据；默认 false = 不插透射 pass、不领 RT，默认场景逐位不变。
+ * @param trainingActive 训练子系统已声明且训练模式激活（`subsystemTrainingActive` 唯一判据）
+ * @param trainingTemporalLoss 训练图形态位（`loss="l2_temporal"`；仅 trainingActive 时有意义）
  * @note 任何图错误、或任何「配置请求了本图接不了的能力」→ 抛 std::runtime_error
  */
 export CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& runtime,
 	const RgCapability& capability, bool includeMeshletCull = false,
 	std::shared_ptr<const RgPlanProvider> planProvider = nullptr,
-	bool sceneHasTransmission = false, bool trainingActive = false);
+	bool sceneHasTransmission = false, bool trainingActive = false,
+	bool trainingTemporalLoss = false);
 
 
 /**
@@ -97,7 +100,7 @@ export void registerGraphResourceNames(uint32_t lightCapacity, vk::Extent2D rend
 export void finalizeMeshletCullGraph(const RuntimeConfig& runtime,
 	const RgCapability& capability, entt::registry& registry,
 	const MeshletCullService* cullService, CompiledGraphResult& graphResult,
-	bool trainingActive = false);
+	bool trainingActive = false, bool trainingTemporalLoss = false);
 
 
 /**
@@ -125,6 +128,6 @@ export void setResolvedShadowModeFromAssembly(const RgCapability& capability,
 export CompiledGraphResult compileEarlyGraph(const RuntimeConfig& runtime,
 	const RgCapability& capability, DeviceContext& device, const UploadedAssets& assets,
 	uint32_t lightCapacity, vk::Extent2D renderExtent, vk::Extent2D outputExtent,
-	bool trainingActive = false);
+	bool trainingActive = false, bool trainingTemporalLoss = false);
 
 }  // namespace Knodax
