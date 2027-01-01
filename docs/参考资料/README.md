@@ -1,5 +1,69 @@
 # 参考资料 — HFTS / FTIZB / IZB（批 11.3）
 
+## ReSTIR / Tambora 对比（2026-12-30 下载）
+
+Tambora（GPLv3，commit `833a8b4`）ReSTIR 与降噪相关论文，仅作阅读参考：
+
+| 文件 | 内容 |
+|---|---|
+| `restir_pt_enhanced_lin2026.pdf` | Lin, Kettunen, Wyman 2026, *ReSTIR PT Enhanced*（duplication map、footprint reconnection、reciprocal neighbors） |
+| `stochastic_pairwise_mis_hedstrom2026.pdf` | Hedstrom et al. 2026, *Stochastic Pairwise MIS for Unbiased Large-Kernel Reuse in Real-Time*（Tambora `rt_shade` eq.11） |
+| `compatibility_neighbor_junkins2026.pdf` | Junkins et al. 2026, *Compatibility-Guided Neighbor Selection for ReSTIR*（Tambora `rt_quads` eq.14-15） |
+| `gris_restir_pt_lin2022.pdf` | Lin et al. 2022, *Generalized Resampled Importance Sampling: Foundations of ReSTIR* |
+| `restir_di_bitterli2020.pdf` | Bitterli et al. 2020, 原始 ReSTIR DI |
+| `restir_gi_ouyang2021.pdf` | Ouyang et al. 2021, ReSTIR GI |
+| `svgf_schied2017.pdf` | Schied et al. 2017, SVGF |
+| `reblur_gtc2020_slides.pdf` | NVIDIA ReBLUR / NRD GTC 2020 讲义（正式章节在 *Ray Tracing Gems II* ch.49，收费） |
+| `oidn_readme.pdf` | Intel Open Image Denoise 2.5.1 官方文档（OIDN 无单独论文） |
+
+md5（2026-12-30 抓取件）：
+
+```
+b1c1e3a5cccb48f3cbd90fd43fcc5157  compatibility_neighbor_junkins2026.pdf
+9d228c79f14de2a3fc3a3fb9a7546d8c  gris_restir_pt_lin2022.pdf
+6853baa75dc0a6bdcbebe88dcea0f4e6  oidn_readme.pdf
+0581876a2001ce24fc9a0befc91fb448  reblur_gtc2020_slides.pdf
+0dc8cb88d642766fd7e265bdb83c823e  restir_di_bitterli2020.pdf
+e142d06200b167d2eacbdeb3d8b38d54  restir_gi_ouyang2021.pdf
+401c7147aa45badb1eaa9b6807c8190f  restir_pt_enhanced_lin2026.pdf
+ed8c08dc0d86dc79f0e3650664f181d2  stochastic_pairwise_mis_hedstrom2026.pdf
+5f94e92b7a326552a0d5e70cbd884dc1  svgf_schied2017.pdf
+```
+
+## 上采样 / 时域重建（2026-12-30 下载）
+
+XeSS / DLSS 公开讲座与两篇 2026 年时域重建论文（DLSS 5 不在此列）。仅作阅读参考：
+
+| 文件 | 内容 |
+|---|---|
+| `dlss2_gtc2020_liu.pdf` | Edward (Shiqiu) Liu, NVIDIA GTC Digital 2020（S22698）, *DLSS 2.0 – Image Reconstruction for Real-time Rendering with Deep Learning*（81 页：为何游戏超分难、TAAU/邻域钳制/单帧超分的问题、DL 多帧重建、集成输入输出与开销） |
+| `xess_gamedev2023_slides.pdf` | Intel GameDev 2023 讲座, *XeSS – High Quality Super Sampling from iGPU to dGPU*（38 页：XeSS 1.1 更新、管线位置、XMX vs DP4a 兼容 kernel、数据集/训练流程、API 集成） |
+| `temporal_losses_stop_accumulation_2026.pdf` | Yu & Zhao (ELLIS / Univ. Oulu), 2026, *Frozen History: When Temporal Losses Stop Accumulation in Learned Real-Time Supersampling*（arXiv:2610.15752，27 页；时域 loss 与历史累积/重投影的关系，对债-103 含时域项 loss 直接相关） |
+| `causal_diffusion_extreme_sr_games_2026.pdf` | Zhang, Kang, Groth, Jindal, Diolatzis, Sun (NYU + Intel), 2026, *Causal Diffusion for Extreme Super-Resolution in Interactive Games*（arXiv:2611.26963，11 页；G-buffer 条件 + 历史缓存的因果扩散 transformer，120p→960p 8×） |
+
+md5（2026-12-30 抓取件）：
+
+```
+d5562a52bca6bac82b0922ce421f765e  dlss2_gtc2020_liu.pdf
+4083745d2d791183b4f0d42024bfc6d3  xess_gamedev2023_slides.pdf
+e8316e4179dff6e371a70c40fe970dde  temporal_losses_stop_accumulation_2026.pdf
+4d95db15abfb650c20c57c9457f787cf  causal_diffusion_extreme_sr_games_2026.pdf
+```
+
+重新下载命令（2026-12-30 实测有效）：
+
+```bash
+UA="Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"
+curl -sL -A "$UA" -o dlss2_gtc2020_liu.pdf \
+  "https://developer.download.nvidia.com/video/gputechconf/gtc/2020/presentations/s22698-dlss-image-reconstruction-for-real-time-rendering-with-deep-learning.pdf"
+curl -sL -A "$UA" -o xess_gamedev2023_slides.pdf \
+  "https://game.intel.com/wp-content/uploads/2024/02/GameDev2023_XeSS_v1.pdf"
+curl -sL -A "$UA" -o temporal_losses_stop_accumulation_2026.pdf \
+  "https://arxiv.org/pdf/2610.15752"
+curl -sL -A "$UA" -o causal_diffusion_extreme_sr_games_2026.pdf \
+  "https://arxiv.org/pdf/2611.26963"
+```
+
 ## 索引（按推荐阅读顺序）
 
 | # | 文件 | 文献 | 定位与看点 |

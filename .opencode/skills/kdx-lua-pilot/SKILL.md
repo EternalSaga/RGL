@@ -33,7 +33,8 @@ description: Knodax 的 Lua 用法手册——判断一份数据/逻辑该不该
     走格、朝向、E 开箱的决策全在 `kdx/data/scripts/play_demo.lua`。
 - 契约：`just lua-stub` / `just lua-stub-check` 同时校验 physics/play 两份 FFI
   （各自 `tools/*_api.hpp` + producer + `tools/lua/*_api.lua`）。
-- 还没做：play 热重载（跨帧状态归属未定）、每帧指令预算、C++ so 的 unload/reload。
+- 还没做：play 热重载（跨帧状态归属未定）、三个脚本 system 的每帧指令预算、C++ so 的 unload/reload；
+  physics 热重载只覆盖解析期（`on_start` 失败是单向门）。全部 → 债-237。
 - 完整读数 → `git:docs/lua_cpp_试点报告.md`；玩法落地面 → `docs/编辑器通用设计.md` §3.4；
   长期分层 → `docs/脚本长期规划.md`。
 
@@ -47,7 +48,7 @@ description: Knodax 的 Lua 用法手册——判断一份数据/逻辑该不该
 | 逐实体热循环（每个 entity 每帧跨界） | C++ 批量 kernel | 跨界比批量慢两个数量级；Lua 只发批量调用 |
 | 引擎规则/数据结构（CellMap 通行、派生列、ECS 组件） | C++ | 两份真相；脚本只查询，不重抄语义 |
 | 设备/资源/生命周期（Vulkan、窗口、刚体世界、State 所有权） | C++ | 不在脚本边界 |
-| 需要每帧指令预算/恶意脚本隔离 | 先别上 Lua | lua_cpp 的预算层还没做 |
+| 需要每帧指令预算/恶意脚本隔离 | 先别上 Lua | 预算层已在（`State::set_budget` + `budget_tripped`），但三个脚本 system 都没接，只有配置装载与图 plan 接 → 债-237 |
 | 只在启动时读一次的纯配置 | `lua_config`，不是脚本宿主 | 不需要 VM 句柄/每帧调用 |
 
 **判据一句话**：如果这条逻辑错了只影响手感/关卡，且每帧跨界次数是个位数 → Lua；
@@ -114,8 +115,9 @@ description: Knodax 的 Lua 用法手册——判断一份数据/逻辑该不该
 | 4 | typed FFI 消费者（脚本 system 入口） | 打开用户层 Lua | 中高：生命周期、错误通道、沙箱、预算 |
 | 5 | 脚本 system / 热重载 | 真动态引擎 | 最高：缺帧边界换入 + 旧句柄作废 + 每帧预算 |
 
-**2026-12-07 状态**：阶梯 4 已落地两个真实消费者（physics + play）；physics 的热重载已完成；
-play 的热重载和每帧指令预算仍未做；C++ so 的 unload/reload 也未做。
+**2026-12-31 状态**：阶梯 4 已落地两个真实消费者（physics + play）；physics 的热重载只覆盖到解析期
+（`on_start` 失败 = 单向门，旧 State / 旧实体不可回）；play 的热重载和三个 system 的每帧指令预算仍未做；
+C++ so 的 unload/reload 也未做。全部 → 债-237。
 没有真实消费者时不要做 4/5；不要为「测 FFI」写没有产品的合同测试。
 
 ## 4. 怎么加一个 Lua 脚本宿主（play_script 模板）
@@ -231,6 +233,8 @@ return { on_start = on_start, on_frame = on_frame }
 - 无头探针输入与真实输入是**或**；只读探针会让键盘路径静默失效。
 - 宿主测试若只读 clip 名/loop 字段，**抓不到**末帧夹取/采样错误；时间数学要单独测。
 - 热重载前先定跨帧状态归谁管：play 的当前格/progress 不能照抄 physics 的「换 State 重跑 on_start」。
+- 「每脚本独占 State」是**形态隔离**不是**故障隔离**：三个 system 在同一主机线程顺序调用，且引擎档没发
+  指令预算 ⟹ 一句 `while true do end` 挂住整个帧循环。别把它当沙箱（债-237）。
 - 不要在 C++ 里先写一个「临时状态机」，再打算以后搬 Lua——用户已经明确拒绝过这个形态。
 
 ## 7. 验收模板
