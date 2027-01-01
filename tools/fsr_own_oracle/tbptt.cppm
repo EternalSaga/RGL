@@ -72,6 +72,86 @@ import fsr_own_oracle_tbptt_gpu;
 
 namespace Knodax {
 
+/** 单帧窗口结果（`--tbptt` JSON 与 `--train` 读数共用）。 */
+export struct TbpttFrameResult {
+	float loss = 0.0f;            ///< 本帧 L_t（空间 + 时域）
+	float sumSq = 0.0f;           ///< 空间 L2 分子
+	float normalizer = 0.0f;      ///< 空间 L2 分母（3WH）
+	float nValid = 0.0f;          ///< 时域有效像素数 N_valid
+	float temporalMean = 0.0f;    ///< 时域 L1 均值（按 λ 反推）
+	float dgradAbsSum = 0.0f;     ///< prev_out dgrad 绝对和（diagnostics/dump 时）
+	float dgradMaxAbs = 0.0f;     ///< prev_out dgrad 最大绝对
+	bool hasDgradStat = false;    ///< 是否算了 dgrad 统计
+	bool replayChecked = false;   ///< 是否核对过状态缓存重放
+	bool replayMatch = false;     ///< 重放 out 与原快照逐位一致
+	bool temporalActive = false;  ///< 本帧时域项是否激活（窗口内 seq != 0）
+	std::array<float, 12> grads{};  ///< 本帧累加的 12 槽 GPU 参数梯度
+};
+
+/** 一个 TBPTT 窗口执行结果（前向 + loss + 反向/无梯度评估）。 */
+export struct TbpttWindowResult {
+	double lossWindow = 0.0;                       ///< Σ_{t∈窗口} L_t
+	std::array<float, 12> gradsSum{};              ///< 窗口内按帧序累加的 12 槽梯度
+	UpscaleTrainableParamSemanticGrads semantic{}; ///< 6 语义梯度（sharpness 已链式）
+	std::array<float, 6> semanticArray{};          ///< 同上，固定序数组
+	std::vector<TbpttFrameResult> frames;          ///< 窗口帧结果（按窗口序）
+	std::string resultSha;                         ///< 既有 `--tbptt` 口径数字摘要
+	bool hasBurninMeta = false;                    ///< 是否捕到 burn-in 末帧元数据
+};
+
+/** 训练/诊断会话语义配置（固定窗口/分辨率/消融；每窗口请求只换数据与参数）。 */
+export struct TbpttSessionConfig {
+	uint32_t device = 0;                         ///< Vulkan 设备序号
+	std::string shaderDir = "build/kdx/generated_shaders";
+	std::string seedSpv = "build/tbptt_shaders/tbptt_seed_add.comp.spv";
+	std::string ablate = "none";                 ///< 反锚名（同 `--tbptt --ablate`）
+	std::string fixedPrevOutPath;                ///< 可选固定 prev_out（RAW）
+	std::string dumpDir;                         ///< 可选 dump 目录（空 = 不 dump）
+	uint32_t window = 2;                         ///< 窗口帧数 K
+	uint32_t burnin = 0;                         ///< burn-in 帧数 B
+	uint32_t renderW = 0;                        ///< LR render 宽
+	uint32_t renderH = 0;                        ///< LR render 高
+	uint32_t upscaleW = 0;                       ///< 输出宽
+	uint32_t upscaleH = 0;                       ///< 输出高
+	bool diagnostics = false;                    ///< 是否回读 dgrad 统计
+	bool verifyReplay = false;                   ///< 是否核对状态缓存重放
+};
+
+/** 一次窗口执行的请求（`baseFrame` = burn-in 起点；窗口帧 = base+burn-in .. base+burn-in+K-1）。 */
+export struct TbpttWindowRequest {
+	std::string dataset;                         ///< `gt-dynamic-seq-v1` 数据集目录
+	uint32_t baseFrame = 0;                      ///< burn-in 起点帧下标
+	float lambda = 0.05f;                        ///< λ_T
+	UpscaleTunables tunables{};                  ///< 本窗口参数组（固定 6 语义标量）
+	bool computeGradients = true;                ///< false = 仅前向+loss（验证/评估用）
+};
+
+/** 可复用 TBPTT 会话（设备/资源/状态槽/训练管线只建一次；窗口循环复用）。 */
+export class TbpttSession {
+public:
+	TbpttSession();
+	~TbpttSession();
+	TbpttSession(const TbpttSession&) = delete;
+	TbpttSession& operator=(const TbpttSession&) = delete;
+	void* impl_ = nullptr;
+};
+
+/** 建会话（设备 + 全部前向/训练资源 + 状态槽 K + 管线，只分配一次）。 */
+export std::unique_ptr<TbpttSession> createTbpttSession(const TbpttSessionConfig& cfg);
+
+/** 在会话上跑一个窗口（加载数据集帧 → 前向 → loss → 可选反向链）。 */
+export TbpttWindowResult runTbpttSessionWindow(TbpttSession& session,
+	const TbpttWindowRequest& req);
+
+/** 会话显存分配读数 JSON（与 `--tbptt` 的 memory 段同口径）。 */
+export std::string tbpttSessionMemoryJson(const TbpttSession& session);
+
+/** 会话 VVL 计数/validation 开关 JSON（`{"validation":..,"errors":..,"warnings":..}`）。 */
+export std::string tbpttSessionVvlJson(const TbpttSession& session);
+
+/** 反锚名是否合法（`--tbptt`/`--train` 共用同一清单）。 */
+export bool tbpttAblateKnown(std::string_view ablate);
+
 namespace {
 
 constexpr uint32_t kTrainingImageCount = 19u;
@@ -194,6 +274,7 @@ struct FrameResult {
 	bool hasDgradStat = false;
 	bool replayChecked = false;
 	bool replayMatch = false;
+	bool temporalActive = false;
 	std::array<float, 12> grads{};
 };
 
@@ -674,19 +755,50 @@ struct LossRunOut {
 	std::array<float, 4> readout{};
 };
 
-/** 跑帧 fm 的 loss + dloss + prev-out dgrad；seed 组合另做（调用方决定 dgrad 目标图）。 */
-LossRunOut runLossAndDgrad(Tbptt& t, const FrameMeta& fm, const Image& prevOutImg,
-	const TrainingGtImage& gt, const TrainingGtImage& prevGt, const TrainingInputFrame& in,
-	Image& dgradDest)
+/** 上传当前/上一帧 GT 与 velocity 到训练图（loss 与 dloss 共用）。 */
+void uploadLossInputs(Tbptt& t, const TrainingGtImage& gt, const TrainingGtImage& prevGt,
+	const TrainingInputFrame& in)
 {
-	LossRunOut out;
 	copyPixels(t.hbGt, gt.pixels, "training_gt_buffer");
 	copyPixels(t.hbPrevGt, prevGt.pixels, "training_prev_gt_buffer");
 	copyPixels(t.hbVelocity, in.velocity.pixels, "training_velocity_buffer");
 	uploadGtImage(t, t.hbGt, t.tr[trGt]);
 	uploadGtImage(t, t.hbPrevGt, t.tr[trPrevGt]);
 	uploadGtImage(t, t.hbVelocity, t.tr[trVelocity]);
+}
 
+/** 帧 fm 的 loss 计算（loss_temporal + loss_reduce；不产 dloss/dgrad）。 */
+LossRunOut runLossOnly(Tbptt& t, const FrameMeta& fm, const Image& prevOutImg,
+	const TrainingGtImage& gt, const TrainingGtImage& prevGt, const TrainingInputFrame& in)
+{
+	LossRunOut out;
+	uploadLossInputs(t, gt, prevGt, in);
+	{
+		BindList binds;
+		binds.image("g_upscaleOut", t.outSlots[fm.seqIndex - t.args.burnin])
+			.image("g_gtImg", t.tr[trGt])
+			.image("g_prevOut", prevOutImg)
+			.image("g_prevGt", t.tr[trPrevGt])
+			.image("g_velocity", t.tr[trVelocity])
+			.image("g_lossPartial", t.tr[trLossPartial])
+			.image("g_temporalDiff", t.tr[trTemporalDiff]);
+		const TrainingLossTemporalPush push{.width = t.upscaleW, .height = t.upscaleH,
+			.velocityWidth = t.renderW, .velocityHeight = t.renderH,
+			.temporalActive = fm.temporalActive ? 1u : 0u};
+		t.g.dispatch(t.g.pipe("loss_temporal"), binds, &push, (t.upscaleW + 15u) / 16u,
+			(t.upscaleH + 15u) / 16u, 1u);
+	}
+	out.readout = runLossReduce(t, fm);
+	return out;
+}
+
+/** 跑帧 fm 的 loss + dloss + prev-out dgrad；seed 组合另做（调用方决定 dgrad 目标图）。 */
+LossRunOut runLossAndDgrad(Tbptt& t, const FrameMeta& fm, const Image& prevOutImg,
+	const TrainingGtImage& gt, const TrainingGtImage& prevGt, const TrainingInputFrame& in,
+	Image& dgradDest)
+{
+	LossRunOut out;
+	uploadLossInputs(t, gt, prevGt, in);
 	{
 		BindList binds;
 		binds.image("g_upscaleOut", t.outSlots[fm.seqIndex - t.args.burnin])
@@ -1025,6 +1137,366 @@ std::string memoryJson(const Tbptt& t)
 	return s;
 }
 
+bool isKnownAblateName(std::string_view ablate)
+{
+	return ablate == "none" || ablate == "no-dgrad" || ablate == "sign-flip"
+		|| ablate == "self-frame" || ablate == "next-frame"
+		|| ablate == "leak-prewindow" || ablate == "wrong-state-slot"
+		|| ablate == "no-restore" || ablate == "half-dloss";
+}
+
+/** 会话建好后固定下来的资源（设备 + 前向/训练资源 + 状态槽 + 训练管线）。 */
+void setupTbpttRun(Tbptt& t, const TbpttSessionConfig& cfg)
+{
+	if (!isKnownAblateName(cfg.ablate))
+		fail("未知 --ablate: " + cfg.ablate);
+	if (cfg.window == 0u)
+		fail("window 必须 ≥ 1");
+	if (cfg.renderW == 0u || cfg.renderH == 0u || cfg.upscaleW == 0u || cfg.upscaleH == 0u)
+		fail("render/upscale 尺寸必须非零");
+	t.args.shaderDir = cfg.shaderDir;
+	t.args.seedSpv = cfg.seedSpv;
+	t.args.ablate = cfg.ablate;
+	t.args.fixedPrevOutPath = cfg.fixedPrevOutPath;
+	t.args.dumpDir = cfg.dumpDir;
+	t.args.window = cfg.window;
+	t.args.burnin = cfg.burnin;
+	t.args.diagnostics = cfg.diagnostics;
+	t.args.verifyReplay = cfg.verifyReplay;
+	t.g.c = &t.c;
+	createDeviceContext(t.c, cfg.device);
+	t.g.c = &t.c;
+	setupTbpttBase(t, cfg.renderW, cfg.renderH, cfg.upscaleW, cfg.upscaleH);
+	clearAllResources(t.s);
+	initTrainingGpuPipes(t);
+	if (!cfg.dumpDir.empty()) {
+		std::error_code ec;
+		std::filesystem::create_directories(cfg.dumpDir, ec);
+	}
+	if (!cfg.fixedPrevOutPath.empty()) {
+		auto bytes = file_io::readBytes(std::filesystem::path(cfg.fixedPrevOutPath));
+		if (!bytes)
+			fail("读不到 --fixed-prev-out: " + cfg.fixedPrevOutPath);
+		const auto raw = parseOwnRaw(bytes->data(), bytes->size(), cfg.fixedPrevOutPath);
+		if (raw.format != "rgba16_sfloat" || raw.width != t.upscaleW
+			|| raw.height != t.upscaleH)
+			fail("--fixed-prev-out 必须 rgba16_sfloat 且 = 输出分辨率");
+		uploadImage(t.c, t.fixedPrevOut, raw.payload);
+	}
+}
+
+/** 从 `--tbptt` 参数造会话配置（同源，避免会话/CLI 两套字段默认）。 */
+TbpttSessionConfig sessionConfigFromArgs(const TbpttArgs& args, uint32_t rw, uint32_t rh,
+	uint32_t ow, uint32_t oh)
+{
+	TbpttSessionConfig cfg;
+	cfg.device = args.device;
+	cfg.shaderDir = args.shaderDir;
+	cfg.seedSpv = args.seedSpv;
+	cfg.ablate = args.ablate;
+	cfg.fixedPrevOutPath = args.fixedPrevOutPath;
+	cfg.dumpDir = args.dumpDir;
+	cfg.window = args.window;
+	cfg.burnin = args.burnin;
+	cfg.renderW = rw;
+	cfg.renderH = rh;
+	cfg.upscaleW = ow;
+	cfg.upscaleH = oh;
+	cfg.diagnostics = args.diagnostics;
+	cfg.verifyReplay = args.verifyReplay;
+	return cfg;
+}
+
+/** 计算窗口结果汇总（loss、梯度、语义梯度、既有 digest 口径）。 */
+void finalizeWindowResult(TbpttWindowResult& out, const std::vector<FrameResult>& results,
+	const std::array<float, 12>& totalGrads, const UpscaleTrainableParams& params)
+{
+	out.lossWindow = 0.0;
+	out.gradsSum = totalGrads;
+	out.frames.clear();
+	out.frames.resize(results.size());
+	for (size_t i = 0; i < results.size(); ++i) {
+		const auto& r = results[i];
+		out.lossWindow += static_cast<double>(r.loss);
+		auto& fr = out.frames[i];
+		fr.loss = r.loss;
+		fr.sumSq = r.sumSq;
+		fr.normalizer = r.normalizer;
+		fr.nValid = r.nValid;
+		fr.temporalMean = r.temporalMean;
+		fr.dgradAbsSum = r.dgradAbsSum;
+		fr.dgradMaxAbs = r.dgradMaxAbs;
+		fr.hasDgradStat = r.hasDgradStat;
+		fr.replayChecked = r.replayChecked;
+		fr.replayMatch = r.replayMatch;
+		fr.temporalActive = r.temporalActive;
+		fr.grads = r.grads;
+	}
+	const auto gradsElement = upscaleTrainableParamGradsFromReadout(totalGrads);
+	out.semantic = upscaleTrainableParamSemanticGrads(gradsElement, params);
+	out.semanticArray = {out.semantic.velocityFactor, out.semantic.reactivenessScale,
+		out.semantic.shadingChangeScale, out.semantic.accumulationAddedPerFrame,
+		out.semantic.minDisocclusionAccumulation, out.semantic.sharpness};
+	std::vector<uint8_t> digest;
+	for (const auto& r : results) {
+		addDigest(digest, r.loss);
+		addDigest(digest, r.sumSq);
+		addDigest(digest, r.normalizer);
+		addDigest(digest, r.nValid);
+		for (float g : r.grads) addDigest(digest, g);
+	}
+	for (float g : totalGrads) addDigest(digest, g);
+	addDigest(digest, out.semantic.sharpness);
+	out.resultSha = ownSha256Hex(digest);
+}
+
+/** 跑一个窗口：加载数据 → 前向（段首 reset）→ loss/[反向链] → 结果。 */
+TbpttWindowResult runBpttWindowCore(Tbptt& t, const TbpttWindowRequest& req)
+{
+	if (req.dataset.empty())
+		fail("窗口请求缺 dataset");
+	t.args.lambda = req.lambda;
+	const uint32_t totalFrames = t.args.burnin + t.args.window;
+	auto gtWindow = loadTrainingGtWindow(req.dataset, req.baseFrame, totalFrames);
+	if (!gtWindow)
+		fail("加载 GT 窗口失败（dataset=" + req.dataset + " baseFrame="
+			+ std::to_string(req.baseFrame) + " count=" + std::to_string(totalFrames)
+			+ "）: " + gtWindow.error().describe());
+	std::vector<TrainingInputFrame> inputs(totalFrames);
+	for (uint32_t i = 0; i < totalFrames; ++i) {
+		auto in = loadTrainingInputFrame(req.dataset, req.baseFrame + i);
+		if (!in)
+			fail("加载输入帧 " + std::to_string(req.baseFrame + i) + " 失败: "
+				+ in.error().describe());
+		inputs[i] = std::move(*in);
+	}
+	const auto& gt0 = (*gtWindow)[0];
+	const auto& in0 = inputs[0];
+	if (in0.color.width == 0u || in0.depth.width != in0.color.width
+		|| in0.velocity.width != in0.color.width || in0.color.height == 0u
+		|| in0.depth.height != in0.color.height
+		|| in0.velocity.height != in0.color.height)
+		fail("输入帧四件套尺寸不一致");
+	if (in0.color.width != t.renderW || in0.color.height != t.renderH)
+		fail("输入帧尺寸与会话不一致: " + std::to_string(in0.color.width) + "x"
+			+ std::to_string(in0.color.height) + " vs " + std::to_string(t.renderW) + "x"
+			+ std::to_string(t.renderH));
+	if (gt0.width != t.upscaleW || gt0.height != t.upscaleH)
+		fail("GT 尺寸与会话不一致: " + std::to_string(gt0.width) + "x"
+			+ std::to_string(gt0.height) + " vs " + std::to_string(t.upscaleW) + "x"
+			+ std::to_string(t.upscaleH));
+	for (uint32_t i = 1; i < totalFrames; ++i) {
+		if (inputs[i].color.width != in0.color.width
+			|| inputs[i].color.height != in0.color.height)
+			fail("输入帧尺寸不一致");
+		if ((*gtWindow)[i].width != gt0.width || (*gtWindow)[i].height != gt0.height)
+			fail("GT 窗口帧尺寸不一致");
+	}
+
+	const uint32_t rw = t.renderW;
+	const uint32_t rh = t.renderH;
+	const uint32_t ow = t.upscaleW;
+	const uint32_t oh = t.upscaleH;
+	// 每窗口独立片段：复用到干净初态（同一次会话多窗口/验证交错也逐位可复现）。
+	clearAllResources(t.s);
+	t.windowMeta.assign(t.args.window, FrameMeta{});
+	t.hasBurninMeta = false;
+	UpscaleContext ctx = upscaleCreateContext(UpscaleExtent{rw, rh}, UpscaleExtent{ow, oh},
+		req.tunables);
+	const uint32_t contextFlags = static_cast<uint32_t>(UpscaleContextFlag::highDynamicRange)
+		| static_cast<uint32_t>(UpscaleContextFlag::debugChecking);
+	const Image& upscaleOut = t.s.images[static_cast<size_t>(UpscaleBinding::upscaledOutput)];
+
+	for (uint32_t seq = 0; seq < totalFrames; ++seq) {
+		const bool firstExec = ctx.firstExecution;
+		const auto d = makeTbpttDispatch(rw, rh, ow, oh, seq == 0u);
+		const UpscaleFrame frame = upscaleBuildFrame(ctx, d, contextFlags);
+		const bool isWindow = seq >= t.args.burnin;
+		const uint32_t wi = isWindow ? seq - t.args.burnin : 0u;
+		if (isWindow) {
+			t.windowMeta[wi].frame = frame;
+			t.windowMeta[wi].firstExec = firstExec;
+			t.windowMeta[wi].temporalActive = seq != 0u;
+			t.windowMeta[wi].seqIndex = seq;
+			for (uint32_t st = 0; st < kStateSlotCount; ++st) {
+				const int32_t rid = static_cast<int32_t>(stateSlotBinding(st));
+				t.g.copyImage(t.stateSlots[wi][st], t.s.images[static_cast<size_t>(rid)]);
+			}
+		} else if (seq == t.args.burnin - 1u) {
+			t.burninMeta.frame = frame;
+			t.burninMeta.firstExec = firstExec;
+			t.burninMeta.seqIndex = seq;
+			t.hasBurninMeta = true;
+		}
+		writeTrainableParams(t, frame);
+		barrierSubmit(t);
+		uploadForwardInputs(t, inputs[seq]);
+		runForward8(t, frame, firstExec);
+		if (isWindow) {
+			t.g.copyImage(t.outSlots[wi], upscaleOut);
+		} else if (seq == t.args.burnin - 1u) {
+			t.g.copyImage(t.burninOut, upscaleOut);
+		}
+	}
+	if (!t.args.dumpDir.empty()) {
+		for (uint32_t wi = 0; wi < t.args.window; ++wi)
+			dumpOutFrame(t, wi, t.outSlots[wi], "out");
+		if (t.args.burnin > 0u)
+			dumpOutFrame(t, t.args.burnin - 1u, t.burninOut, "burnin_out");
+	}
+
+	std::vector<FrameResult> results(t.args.window);
+	std::array<float, 12> totalGrads{};
+	if (req.computeGradients) {
+		const bool nextFrameAblate = t.args.ablate == "next-frame";
+		if (nextFrameAblate) {
+			if (t.dgradCache.size() != t.args.window) {
+				for (auto& im : t.dgradCache) {
+					if (im.image != VK_NULL_HANDLE) destroyImage(t.c, im);
+					im = Image{};
+				}
+				t.dgradCache.clear();
+				t.dgradCache.resize(t.args.window);
+				for (uint32_t i = 0; i < t.args.window; ++i)
+					makeDeviceCopyImage(t, t.dgradCache[i], t.tr[trPrevOutDgrad],
+						t.mem.dgradCache);
+				registerStateBuffers(t);
+			}
+			for (uint32_t i = 0; i < t.args.window; ++i) {
+				const FrameMeta& fm = t.windowMeta[i];
+				const uint32_t seq = fm.seqIndex;
+				const Image& prevOut = (i > 0u) ? t.outSlots[i - 1u]
+					: (t.args.burnin > 0u ? t.burninOut : t.outSlots[0]);
+				const auto unused = runLossAndDgrad(t, fm, prevOut, (*gtWindow)[seq],
+					(*gtWindow)[seq > 0u ? seq - 1u : seq], inputs[seq], t.dgradCache[i]);
+				(void)unused;
+			}
+		}
+		const VkClearColorValue zeroCv{};
+		t.g.clearImage(t.zeroImg, zeroCv);
+		for (int64_t ii = static_cast<int64_t>(t.args.window) - 1; ii >= 0; --ii) {
+			const uint32_t i = static_cast<uint32_t>(ii);
+			const FrameMeta& fm = t.windowMeta[i];
+			const uint32_t seq = fm.seqIndex;
+			const Image& prevOut = (i > 0u) ? t.outSlots[i - 1u]
+				: (t.args.burnin > 0u ? t.burninOut : t.outSlots[0]);
+			const Image* lossPrevOut = &prevOut;
+			if (i == 0u && !t.args.fixedPrevOutPath.empty())
+				lossPrevOut = &t.fixedPrevOut;
+			const TrainingGtImage& prevGtImg = (*gtWindow)[seq > 0u ? seq - 1u : seq];
+			const auto lr = runLossAndDgrad(t, fm, *lossPrevOut, (*gtWindow)[seq], prevGtImg,
+				inputs[seq], t.tr[trPrevOutDgrad]);
+			FrameResult& res = results[i];
+			res.temporalActive = fm.temporalActive;
+			res.loss = lr.readout[0];
+			res.sumSq = lr.readout[1];
+			res.normalizer = lr.readout[2];
+			res.nValid = lr.readout[3];
+			const float spatial = (res.normalizer != 0.0f) ? (res.sumSq / res.normalizer) : 0.0f;
+			res.temporalMean = (fm.temporalActive && t.args.lambda != 0.0f)
+				? (res.loss - spatial) / t.args.lambda : 0.0f;
+			computeDgradStats(t, res, t.tr[trPrevOutDgrad], i,
+				t.args.diagnostics || !t.args.dumpDir.empty());
+
+			const Image* bImg = &t.zeroImg;
+			float scaleA = 1.0f;
+			float scaleB = 0.0f;
+			if (t.args.ablate == "none" || t.args.ablate == "leak-prewindow"
+				|| t.args.ablate == "wrong-state-slot" || t.args.ablate == "no-restore"
+				|| t.args.ablate == "half-dloss") {
+				if (t.args.ablate == "half-dloss")
+					scaleA = 0.5f;
+				if (i + 1 < static_cast<int64_t>(t.args.window)) {
+					bImg = &t.pendingDgrad;
+					scaleB = 1.0f;
+				}
+			} else if (t.args.ablate == "no-dgrad") {
+				scaleB = 0.0f;
+			} else if (t.args.ablate == "sign-flip") {
+				if (i + 1 < static_cast<int64_t>(t.args.window)) {
+					bImg = &t.pendingDgrad;
+					scaleB = -1.0f;
+				}
+			} else if (t.args.ablate == "self-frame") {
+				bImg = &t.tr[trPrevOutDgrad];
+				scaleB = 1.0f;
+			} else if (t.args.ablate == "next-frame") {
+				if (i >= 1u) {
+					bImg = &t.dgradCache[i - 1u];
+					scaleB = 1.0f;
+				}
+			}
+			runSeedAdd(t, t.tr[trDloss], *bImg, scaleA, scaleB);
+
+			if (t.args.ablate == "wrong-state-slot") {
+				restoreStateSlot(t, (i + 1u) % t.args.window);
+			} else if (t.args.ablate != "no-restore") {
+				restoreStateSlot(t, i);
+			}
+			uploadForwardInputs(t, inputs[seq]);
+			runForward8(t, fm.frame, fm.firstExec);
+			if (t.args.verifyReplay) {
+				res.replayChecked = true;
+				res.replayMatch = verifyReplayOut(t, t.outSlots[i]);
+			}
+			res.grads = runReverseChain(t, fm, t.seedImg);
+			if (t.args.ablate != "next-frame")
+				t.g.copyImage(t.pendingDgrad, t.tr[trPrevOutDgrad]);
+			if (!t.args.dumpDir.empty()) {
+				const auto sbytes = readBackMip(t.c, t.seedImg, 0);
+				const auto raw = encodeOwnRaw(ow, oh, "rgba32_sfloat", 16, sbytes.data(),
+					sbytes.size());
+				(void)file_io::writeBytes(std::filesystem::path(t.args.dumpDir)
+						/ ("seed_" + std::to_string(i) + ".bin"),
+					raw);
+			}
+		}
+		totalGrads = sumGrads(results);
+		if (t.args.ablate == "leak-prewindow") {
+			if (t.args.burnin != 1u || !t.hasBurninMeta)
+				fail("leak-prewindow 反锚仅支持 --burnin 1");
+			const VkClearColorValue z{};
+			for (uint32_t st = 0; st < kStateSlotCount; ++st) {
+				const int32_t rid = static_cast<int32_t>(stateSlotBinding(st));
+				t.g.clearImage(t.s.images[static_cast<size_t>(rid)], z);
+			}
+			uploadForwardInputs(t, inputs[0]);
+			runForward8(t, t.burninMeta.frame, t.burninMeta.firstExec);
+			const auto leak = runReverseChain(t, t.burninMeta, t.pendingDgrad);
+			for (size_t j = 0; j < 12; ++j) totalGrads[j] += leak[j];
+		}
+	} else {
+		// 验证/评估：只走前向 + loss（不产 dloss/dgrad、不跑反向链）。
+		for (uint32_t i = 0; i < t.args.window; ++i) {
+			const FrameMeta& fm = t.windowMeta[i];
+			const uint32_t seq = fm.seqIndex;
+			const Image& prevOut = (i > 0u) ? t.outSlots[i - 1u]
+				: (t.args.burnin > 0u ? t.burninOut : t.outSlots[0]);
+			const Image* lossPrevOut = &prevOut;
+			if (i == 0u && !t.args.fixedPrevOutPath.empty())
+				lossPrevOut = &t.fixedPrevOut;
+			const TrainingGtImage& prevGtImg = (*gtWindow)[seq > 0u ? seq - 1u : seq];
+			const auto lr = runLossOnly(t, fm, *lossPrevOut, (*gtWindow)[seq], prevGtImg,
+				inputs[seq]);
+			FrameResult& res = results[i];
+			res.temporalActive = fm.temporalActive;
+			res.loss = lr.readout[0];
+			res.sumSq = lr.readout[1];
+			res.normalizer = lr.readout[2];
+			res.nValid = lr.readout[3];
+			const float spatial = (res.normalizer != 0.0f) ? (res.sumSq / res.normalizer) : 0.0f;
+			res.temporalMean = (fm.temporalActive && t.args.lambda != 0.0f)
+				? (res.loss - spatial) / t.args.lambda : 0.0f;
+		}
+	}
+
+	const UpscaleTrainableParams params = paramsForFrame(t.windowMeta[0]);
+	TbpttWindowResult out;
+	out.hasBurninMeta = t.hasBurninMeta;
+	finalizeWindowResult(out, results, totalGrads, params);
+	return out;
+}
+
 int runMemoryProbe(const TbpttArgs& args)
 {
 	Tbptt t;
@@ -1053,250 +1525,36 @@ int runMemoryProbe(const TbpttArgs& args)
 
 int runTbpttReal(const TbpttArgs& args)
 {
-	if (args.ablate != "none" && args.ablate != "no-dgrad" && args.ablate != "sign-flip"
-		&& args.ablate != "self-frame" && args.ablate != "next-frame"
-		&& args.ablate != "leak-prewindow" && args.ablate != "wrong-state-slot"
-		&& args.ablate != "no-restore" && args.ablate != "half-dloss")
+	if (!isKnownAblateName(args.ablate))
 		fail("未知 --ablate: " + args.ablate);
-	const uint32_t totalFrames = args.burnin + args.window;
-	auto gtWindow = loadTrainingGtWindow(args.dataset, 0, totalFrames);
-	if (!gtWindow)
-		fail("加载 GT 窗口失败: " + gtWindow.error().describe());
-	std::vector<TrainingInputFrame> inputs(totalFrames);
-	for (uint32_t i = 0; i < totalFrames; ++i) {
-		auto in = loadTrainingInputFrame(args.dataset, i);
-		if (!in)
-			fail("加载输入帧 " + std::to_string(i) + " 失败: " + in.error().describe());
-		inputs[i] = std::move(*in);
-	}
-	const auto& gt0 = (*gtWindow)[0];
-	const auto& in0 = inputs[0];
-	if (in0.color.width == 0u || in0.depth.width != in0.color.width
-		|| in0.velocity.width != in0.color.width || in0.color.height == 0u
-		|| in0.depth.height != in0.color.height
-		|| in0.velocity.height != in0.color.height)
-		fail("输入帧四件套尺寸不一致");
-	for (uint32_t i = 1; i < totalFrames; ++i) {
-		if (inputs[i].color.width != in0.color.width
-			|| inputs[i].color.height != in0.color.height)
-			fail("输入帧尺寸不一致");
-		if ((*gtWindow)[i].width != gt0.width || (*gtWindow)[i].height != gt0.height)
-			fail("GT 窗口帧尺寸不一致");
-	}
-	const uint32_t rw = in0.color.width;
-	const uint32_t rh = in0.color.height;
-	const uint32_t ow = gt0.width;
-	const uint32_t oh = gt0.height;
+	// 先从数据集首帧定尺寸（加载/校验失败在建设备之前 fail-fast，与旧行为同序）。
+	auto gt0 = loadTrainingGtFrame(args.dataset, 0);
+	if (!gt0)
+		fail("加载 GT 首帧失败: " + gt0.error().describe());
+	auto in0 = loadTrainingInputFrame(args.dataset, 0);
+	if (!in0)
+		fail("加载输入首帧失败: " + in0.error().describe());
+	const uint32_t rw = in0->color.width;
+	const uint32_t rh = in0->color.height;
+	const uint32_t ow = gt0->width;
+	const uint32_t oh = gt0->height;
 
 	Tbptt t;
-	t.args = args;
-	t.g.c = &t.c;
-	createDeviceContext(t.c, args.device);
-	t.g.c = &t.c;
-	setupTbpttBase(t, rw, rh, ow, oh);
-	clearAllResources(t.s);
-	initTrainingGpuPipes(t);
-	if (args.dumpDir.empty() == false) {
-		std::error_code ec;
-		std::filesystem::create_directories(args.dumpDir, ec);
-	}
-	if (!args.fixedPrevOutPath.empty()) {
-		auto bytes = file_io::readBytes(std::filesystem::path(args.fixedPrevOutPath));
-		if (!bytes)
-			fail("读不到 --fixed-prev-out: " + args.fixedPrevOutPath);
-		const auto raw = parseOwnRaw(bytes->data(), bytes->size(), args.fixedPrevOutPath);
-		if (raw.format != "rgba16_sfloat" || raw.width != ow || raw.height != oh)
-			fail("--fixed-prev-out 必须 rgba16_sfloat 且 = 输出分辨率");
-		uploadImage(t.c, t.fixedPrevOut, raw.payload);
-	}
-
+	const TbpttSessionConfig cfg = sessionConfigFromArgs(args, rw, rh, ow, oh);
+	setupTbpttRun(t, cfg);
 	UpscaleTunables tunables{};
 	tunables.sharpness = args.sharpness;
-	const uint32_t contextFlags = static_cast<uint32_t>(UpscaleContextFlag::highDynamicRange)
-		| static_cast<uint32_t>(UpscaleContextFlag::debugChecking);
-	UpscaleContext ctx = upscaleCreateContext(UpscaleExtent{rw, rh}, UpscaleExtent{ow, oh},
-		tunables);
-
-	const Image& upscaleOut = t.s.images[static_cast<size_t>(UpscaleBinding::upscaledOutput)];
-	auto& outSlots = t.outSlots;
-	t.windowMeta.resize(args.window);
-
-	for (uint32_t seq = 0; seq < totalFrames; ++seq) {
-		const bool firstExec = ctx.firstExecution;
-		const auto d = makeTbpttDispatch(rw, rh, ow, oh, seq == 0u);
-		const UpscaleFrame frame = upscaleBuildFrame(ctx, d, contextFlags);
-		const bool isWindow = seq >= args.burnin;
-		const uint32_t wi = isWindow ? seq - args.burnin : 0u;
-		if (isWindow) {
-			t.windowMeta[wi].frame = frame;
-			t.windowMeta[wi].firstExec = firstExec;
-			t.windowMeta[wi].temporalActive = seq != 0u;
-			t.windowMeta[wi].seqIndex = seq;
-			for (uint32_t s = 0; s < kStateSlotCount; ++s) {
-				const int32_t rid = static_cast<int32_t>(stateSlotBinding(s));
-				t.g.copyImage(t.stateSlots[wi][s], t.s.images[static_cast<size_t>(rid)]);
-			}
-		} else if (seq == args.burnin - 1u) {
-			t.burninMeta.frame = frame;
-			t.burninMeta.firstExec = firstExec;
-			t.burninMeta.seqIndex = seq;
-			t.hasBurninMeta = true;
-		}
-		writeTrainableParams(t, frame);
-		barrierSubmit(t);
-		uploadForwardInputs(t, inputs[seq]);
-		runForward8(t, frame, firstExec);
-		if (isWindow) {
-			t.g.copyImage(outSlots[wi], upscaleOut);
-		} else if (seq == args.burnin - 1u) {
-			t.g.copyImage(t.burninOut, upscaleOut);
-		}
-	}
-	if (!t.args.dumpDir.empty()) {
-		for (uint32_t wi = 0; wi < args.window; ++wi)
-			dumpOutFrame(t, wi, outSlots[wi], "out");
-		if (args.burnin > 0u)
-			dumpOutFrame(t, args.burnin - 1u, t.burninOut, "burnin_out");
-	}
-
-	// 反向：先按需要（next-frame 反锚）预计算所有窗口帧 dgrad 到临时图。
-	const bool nextFrameAblate = args.ablate == "next-frame";
-	if (nextFrameAblate) {
-		t.dgradCache.resize(args.window);
-		for (uint32_t i = 0; i < args.window; ++i) {
-			makeDeviceCopyImage(t, t.dgradCache[i], t.tr[trPrevOutDgrad], t.mem.dgradCache);
-		}
-		for (uint32_t i = 0; i < args.window; ++i) {
-			const FrameMeta& fm = t.windowMeta[i];
-			const uint32_t seq = fm.seqIndex;
-			const Image& prevOut = (i > 0u) ? outSlots[i - 1u]
-				: (args.burnin > 0u ? t.burninOut : outSlots[0]);
-			const auto unused = runLossAndDgrad(t, fm, prevOut, (*gtWindow)[seq],
-				(*gtWindow)[seq > 0u ? seq - 1u : seq], inputs[seq], t.dgradCache[i]);
-			(void)unused;
-		}
-	}
-
-	std::vector<FrameResult> results(args.window);
-	const VkClearColorValue zeroCv{};
-	t.g.clearImage(t.zeroImg, zeroCv);
-	for (int64_t ii = static_cast<int64_t>(args.window) - 1; ii >= 0; --ii) {
-		const uint32_t i = static_cast<uint32_t>(ii);
-		const FrameMeta& fm = t.windowMeta[i];
-		const uint32_t seq = fm.seqIndex;
-		const Image& prevOut = (i > 0u) ? outSlots[i - 1u]
-			: (args.burnin > 0u ? t.burninOut : outSlots[0]);
-		// loss 读的 prev_out：窗口首帧可用 --fixed-prev-out 钉死（burn-in 边界 detach）
-		const Image* lossPrevOut = &prevOut;
-		if (i == 0u && !args.fixedPrevOutPath.empty())
-			lossPrevOut = &t.fixedPrevOut;
-		const TrainingGtImage& prevGtImg = (*gtWindow)[seq > 0u ? seq - 1u : seq];
-		const auto lr = runLossAndDgrad(t, fm, *lossPrevOut, (*gtWindow)[seq], prevGtImg,
-			inputs[seq], t.tr[trPrevOutDgrad]);
-		FrameResult& res = results[i];
-		res.loss = lr.readout[0];
-		res.sumSq = lr.readout[1];
-		res.normalizer = lr.readout[2];
-		res.nValid = lr.readout[3];
-		const float spatial = (res.normalizer != 0.0f) ? (res.sumSq / res.normalizer) : 0.0f;
-		res.temporalMean = (fm.temporalActive && args.lambda != 0.0f)
-			? (res.loss - spatial) / args.lambda
-			: 0.0f;
-		computeDgradStats(t, res, t.tr[trPrevOutDgrad], i, args.diagnostics || !args.dumpDir.empty());
-
-		// seed = dloss_t + dgrad_{t+1}（/ 反锚替换边）
-		const Image* bImg = &t.zeroImg;
-		float scaleA = 1.0f;
-		float scaleB = 0.0f;
-		if (args.ablate == "none" || args.ablate == "leak-prewindow"
-			|| args.ablate == "wrong-state-slot" || args.ablate == "no-restore"
-			|| args.ablate == "half-dloss") {
-			if (args.ablate == "half-dloss")
-				scaleA = 0.5f;
-			if (i + 1 < static_cast<int64_t>(args.window)) {
-				bImg = &t.pendingDgrad;
-				scaleB = 1.0f;
-			}
-		} else if (args.ablate == "no-dgrad") {
-			scaleB = 0.0f;
-		} else if (args.ablate == "sign-flip") {
-			if (i + 1 < static_cast<int64_t>(args.window)) {
-				bImg = &t.pendingDgrad;
-				scaleB = -1.0f;
-			}
-		} else if (args.ablate == "self-frame") {
-			bImg = &t.tr[trPrevOutDgrad];
-			scaleB = 1.0f;
-		} else if (args.ablate == "next-frame") {
-			if (i >= 1u) {
-				bImg = &t.dgradCache[i - 1u];
-				scaleB = 1.0f;
-			}
-		}
-		runSeedAdd(t, t.tr[trDloss], *bImg, scaleA, scaleB);
-
-		// 恢复历史状态快照 → 重放前向 8 pass（得到反向所需激活）
-		if (args.ablate == "wrong-state-slot") {
-			restoreStateSlot(t, (i + 1u) % args.window);
-		} else if (args.ablate != "no-restore") {
-			restoreStateSlot(t, i);
-		}
-		uploadForwardInputs(t, inputs[seq]);
-		runForward8(t, fm.frame, fm.firstExec);
-		if (args.verifyReplay) {
-			res.replayChecked = true;
-			res.replayMatch = verifyReplayOut(t, outSlots[i]);
-		}
-		res.grads = runReverseChain(t, fm, t.seedImg);
-		if (args.ablate != "next-frame") {
-			// pendingDgrad 存本轮 dgrad_i，供下一轮（i-1）作 dgrad_{t+1} seed
-			t.g.copyImage(t.pendingDgrad, t.tr[trPrevOutDgrad]);
-		}
-		if (!args.dumpDir.empty()) {
-			const auto sbytes = readBackMip(t.c, t.seedImg, 0);
-			const auto raw = encodeOwnRaw(t.upscaleW, t.upscaleH, "rgba32_sfloat", 16,
-				sbytes.data(), sbytes.size());
-			(void)file_io::writeBytes(std::filesystem::path(args.dumpDir)
-					/ ("seed_" + std::to_string(i) + ".bin"),
-				raw);
-		}
-	}
-
-	std::array<float, 12> totalGrads = sumGrads(results);
-	// 窗口边界不 detach 反锚：burn-in 末帧多跑一次反向链（seed = 窗口首帧 dgrad）。
-	if (args.ablate == "leak-prewindow") {
-		if (args.burnin != 1u || !t.hasBurninMeta)
-			fail("leak-prewindow 反锚仅支持 --burnin 1");
-		// 零化 9 枚前向状态（序列首帧 reset 前的初态）→ 重放 burn-in 帧 0 前向
-		const VkClearColorValue z{};
-		for (uint32_t s = 0; s < kStateSlotCount; ++s) {
-			const int32_t rid = static_cast<int32_t>(stateSlotBinding(s));
-			t.g.clearImage(t.s.images[static_cast<size_t>(rid)], z);
-		}
-		uploadForwardInputs(t, inputs[0]);
-		runForward8(t, t.burninMeta.frame, t.burninMeta.firstExec);
-		const auto leak = runReverseChain(t, t.burninMeta, t.pendingDgrad);
-		for (size_t j = 0; j < 12; ++j) totalGrads[j] += leak[j];
-	}
-
-	double lossWindow = 0.0;
-	for (uint32_t i = 0; i < args.window; ++i)
-		lossWindow += static_cast<double>(results[i].loss);
-	const UpscaleTrainableParams params = paramsForFrame(t.windowMeta[0]);
-	const auto gradsElement = upscaleTrainableParamGradsFromReadout(totalGrads);
-	const auto semantic = upscaleTrainableParamSemanticGrads(gradsElement, params);
-
-	std::vector<uint8_t> digest;
-	for (const auto& r : results) {
-		addDigest(digest, r.loss);
-		addDigest(digest, r.sumSq);
-		addDigest(digest, r.normalizer);
-		addDigest(digest, r.nValid);
-		for (float g : r.grads) addDigest(digest, g);
-	}
-	for (float g : totalGrads) addDigest(digest, g);
-	addDigest(digest, semantic.sharpness);
-	const std::string resultSha = ownSha256Hex(digest);
+	TbpttWindowRequest req;
+	req.dataset = args.dataset;
+	req.baseFrame = 0u;
+	req.lambda = args.lambda;
+	req.tunables = tunables;
+	req.computeGradients = true;
+	const TbpttWindowResult out = runBpttWindowCore(t, req);
+	const double lossWindow = out.lossWindow;
+	const auto& totalGrads = out.gradsSum;
+	const auto& semantic = out.semantic;
+	const std::string& resultSha = out.resultSha;
 
 	std::string js = "{\n";
 	js += "  \"mode\": \"tbptt\",\n";
@@ -1325,9 +1583,9 @@ int runTbpttReal(const TbpttArgs& args)
 	js += "  \"result_sha\": " + ownJsonStr(resultSha) + ",\n";
 	js += "  \"frames\": [\n";
 	for (uint32_t i = 0; i < args.window; ++i) {
-		const auto& r = results[i];
+		const auto& r = out.frames[i];
 		js += "    {\"index\": " + std::to_string(i)
-			+ ", \"temporal_active\": " + (t.windowMeta[i].temporalActive ? "true" : "false")
+			+ ", \"temporal_active\": " + (r.temporalActive ? "true" : "false")
 			+ ", \"loss\": " + jf(r.loss) + ", \"spatial\": "
 			+ jf(r.normalizer != 0.0f ? r.sumSq / r.normalizer : 0.0f)
 			+ ", \"n_valid\": " + jf(r.nValid) + ", \"temporal_mean\": "
@@ -1365,8 +1623,57 @@ int runTbpttReal(const TbpttArgs& args)
 	destroyDeviceContext(t.c);
 	return 0;
 }
-
 }  // namespace
+
+namespace {
+struct TbpttSessionImpl {
+	Tbptt t;
+};
+}  // namespace
+
+TbpttSession::TbpttSession() : impl_(new TbpttSessionImpl()) {}
+
+TbpttSession::~TbpttSession()
+{
+	auto* impl = static_cast<TbpttSessionImpl*>(impl_);
+	if (impl == nullptr)
+		return;
+	if (impl->t.c.device != VK_NULL_HANDLE) {
+		destroyTbptt(impl->t);
+		destroyDeviceContext(impl->t.c);
+	}
+	delete impl;
+}
+
+bool tbpttAblateKnown(std::string_view ablate)
+{
+	return isKnownAblateName(ablate);
+}
+
+std::unique_ptr<TbpttSession> createTbpttSession(const TbpttSessionConfig& cfg)
+{
+	auto session = std::make_unique<TbpttSession>();
+	setupTbpttRun(static_cast<TbpttSessionImpl*>(session->impl_)->t, cfg);
+	return session;
+}
+
+TbpttWindowResult runTbpttSessionWindow(TbpttSession& session, const TbpttWindowRequest& req)
+{
+	return runBpttWindowCore(static_cast<TbpttSessionImpl*>(session.impl_)->t, req);
+}
+
+std::string tbpttSessionMemoryJson(const TbpttSession& session)
+{
+	return memoryJson(static_cast<TbpttSessionImpl*>(session.impl_)->t);
+}
+
+std::string tbpttSessionVvlJson(const TbpttSession& session)
+{
+	const Tbptt& t = static_cast<TbpttSessionImpl*>(session.impl_)->t;
+	return std::string("{\"validation\": ") + (t.c.validation ? "true" : "false")
+		+ ", \"errors\": " + std::to_string(oracleVvlErrors())
+		+ ", \"warnings\": " + std::to_string(oracleVvlWarnings()) + "}";
+}
 
 export int runTbpttMain(int argc, char** argv)
 {

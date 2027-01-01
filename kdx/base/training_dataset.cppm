@@ -49,6 +49,17 @@ export struct TrainingInputFrame {
 };
 
 /**
+ * 读取并校验 `datasetDir` 的 `gt-dynamic-seq-v1` manifest，返回帧数量（`frames` 数组长度）。
+ *
+ * 训练器窗口采样必须先知道序列长度（窗口起点越界 = fail-fast，不靠加载失败探测）；
+ * 与 GT/输入加载共用同一份 manifest 校验（schema/frames 形态/坏 JSON）。
+ * @param datasetDir 数据集目录（含 manifest.json）
+ * @return 帧数量（可为 0；调用方按窗口配置拒无窗口）；任何 manifest 缺/坏 = ConfigLoadFailed
+ */
+export [[nodiscard]] std::expected<uint32_t, Error> trainingDatasetFrameCount(
+	std::string_view datasetDir);
+
+/**
  * 读取并校验 `datasetDir` 的 `gt-dynamic-seq-v1` 第 `frameIndex` 帧 GT。
  * @param datasetDir 数据集目录（含 manifest.json）
  * @param frameIndex manifest `frames` 下标

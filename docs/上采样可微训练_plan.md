@@ -1398,7 +1398,54 @@ C++ 前向 plan 的生产 owner 迁到 Lua，给前向图一个单一归属。�
 >      TBPTT 数学（burn-in no-grad/窗口 detach/跨帧累加/FD 对拍/内存量测）→ 再定生产 host 循环
 >      如何调多次图执行；（离线合同与 K=2/K=4 验证已由 3b 落地；本条剩生产图按需状态缓存
 >      接入 + host 多次图执行拓扑）；
->   4. 补 pass1–4/history adjoint + 序列训练循环/留出/日志/checkpoint + 首次自动调参闭环。
+>   4. ✅ 已落地（2027-01-01）dev-only **离线序列训练循环 + 首次自动调参闭环**：
+>      `tools/fsr_own_oracle --train`（`train.cppm`）复用 `tbptt.cppm` 新导出的
+>      `TbpttSession`（设备/前向/训练资源/状态槽/管线建一次、窗口循环复用；窗口执行核心
+>      抽出 `runBpttWindowCore`，`--tbptt` 与 `--train` 同一份前向/loss/反向/状态缓存，
+>      `--tbptt` 既有读数逐位未变）；`training_dataset` 增 `trainingDatasetFrameCount`
+>      （manifest 帧数，供窗口采样越界 fail-fast，测试 M15）。**数据/留出**：`--data-root`
+>      + 外置 `gt-split-v1`；split 重叠/重复/未知键由 loader 拒，split 项缺目录/坏 manifest
+>      或数据根存在未登记序列目录 = fail-fast；训练只读 train 序列、验证只读 validation
+>      序列；窗口采样式 `s + B + K <= frameCount`（`--start-frame`/`--stride` 默认 K/
+>      `--window` 默认 2 支持 K=1 dev 对照/K=4、`--burnin` 默认 0 只推前向），每窗口独立
+>      片段（段首 reset、会话每窗口清到干净初态、跨窗不携带 history；与切片 3b 候选 1
+>      口径一致），无合法窗口 fail-fast。**损失红线**：`--loss l2` 或 `--temporal-weight 0`
+>      正式训练直接拒（只有显式 `--allow-nonformal-loss` dev diagnostic 放行且结果
+>      `formal=false`）。**优化器/训练调度**：首期 6 语义标量（默认 `UpscaleTunables{}` 或
+>      `--init-param key=value` 注册表域校验），窗口末一步复用 kdxbase `upscale_optimizer`
+>      （SGD/Adam/域 clamp/Adam m,v,β^t/非有限守卫/步数上限不写第二份公式）；6 维语义梯度
+>      L2 范数 + `--grad-clip`（记录裁剪前后范数/缩放）+ `--min-grad-norm` 提前停；`--steps`
+>      为总步数目标（跨续跑累计、上限 100000、优先于 `--epochs`），固定顺序 = train 列表
+>      序→窗口升序循环。**验证/留出**：固定 validation 窗口列表顺序、`computeGradients=false`
+>      只前向+loss、不更新参数/优化器、不用于 early-stop 选择；每 epoch 末/结束报读数；
+>      初始/最终 train 全量评估同法。**checkpoint/候选**：行式纯文本
+>      `knodax-training-checkpoint v1`（optimizer/lr/step_count/adam m,v,β^t/config/6 参数，
+>      `%.17g` 往返；续跑窗口游标由 step_count 推出，`--steps` 总目标 ⟹ 分段续跑 final
+>      参数/候选/checkpoint/后续步记录/最终验证与单跑逐字节一致）；候选 Lua 表唯一实现
+>      `upscaleTrainingCandidateText` + `file_io::writeTextAtomic`（拒绝 `runtime.lua`、不
+>      落 git/不自动回灌）。夹具 `tools/training_sequence_check.py`（`--selftest` 25 组；
+>      真 GPU：自包含 train/val 两序列 + split；SGD 4 步 train 全量 `0.0013100017 →
+>      0.0013097087` 降 `2.93e-7`、sharpness `0.2 → 0.20107409`（`shading_change_scale`
+>      `-6.38e-6`、`min_disocclusion_accumulation` `+5.07e-7` 如实记录，结构零
+>      `velocity_factor`/`reactiveness_scale`/`accumulation_added_per_frame` 逐位不动）；
+>      Adam 2 步 `0.0013100017 → 0.0013094756` 且每步与独立 Python 参考逐位对拍；验证
+>      `0.0011651352 → 0.0011648581`，初始首窗与独立 `--tbptt` 复算逐位同
+>      `0.0006172452121973038`；改 validation 数据只改验证读数、训练步/参数/候选/checkpoint
+>      逐字节不变；两独立进程 `run_sha=4599cbbf…`/候选 `ec73f65a…`/checkpoint 逐字节一致；
+>      续跑等价通过；反锚 `--loss l2`/λ=0 拒（diagnostic 放行 `formal=false`）、split 重叠/
+>      未知/未登记序列/窗口越界/坏帧/candidate runtime.lua/不可写目录拒、`--ablate no-dgrad`
+>      相对正常 K=2 sharpness 梯度 rel `35.67%` 必红（参数步进不同）、伪造验证读数抄训练集
+>      被独立复算判红；K=1 对照（`temporal_active` 全 false、loss `6.93e-5`）与 K=4
+>      （`temporal_active=[F,T,T,T]`、grad norm `3.93e-4`）与 K=2 B=1（burn-in 1，窗口帧
+>      2、`temporal_active=[T,T]`、grad norm `2.21e-4`）读数；梯度裁剪 post norm
+>      `9.999999e-6`；会话总分配 `34,430,832 B`、4 步+评估约 `0.45–0.47 s`（320×180，RTX 5090）；
+>      读数 → `build/training_fixture_sequence/readings.json` / `docs/近期实测数据.md §12`）。
+>      `just gates` 六步 rc=0；`training_tbptt_check.py` 真跑回归（K=2 B=0 解析
+>      `-1.193772e-4` 等读数逐位同 §11）；`just fsr-own-oracle-gpu` 15 组 + 反向锚 17/17。
+>      **残留**：pass1–4/history adjoint 仍未做（非 sharpness 旋钮当前只拿到当帧链/候选 1
+>      prev_out 边可见的梯度，结构性零按现场记录）；验证集目前只做留出序列 loss 读数、
+>      未接 `just regress`/smoke A/B 与感知/伪影判据；K=4 为可选读数非正式主档。
+>   5. 补 pass1–4/history adjoint（序列训练循环/留出/日志/checkpoint/候选已由切片 4 落地）。
 
 1. **TBPTT**：warmup burn-in（no-grad）+ 窗口 K=4/8；窗口边界 detach history（forward 状态
    照传）；history 梯度缓冲 ping-pong（adjoint state）；gradient checkpointing（按需每帧/pass

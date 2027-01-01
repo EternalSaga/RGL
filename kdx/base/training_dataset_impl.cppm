@@ -315,6 +315,17 @@ struct ParsedInputRef {
 
 }  // namespace
 
+std::expected<uint32_t, Error> trainingDatasetFrameCount(std::string_view datasetDir) {
+	auto doc = loadManifestDoc(datasetDir);
+	if (!doc)
+		return std::unexpected(std::move(doc.error()));
+	const size_t count = doc->json.at("frames").size();
+	if (count > static_cast<size_t>(0xFFFFFFFFu))
+		return bad(fmt::format("training dataset: frames 数量 {} 超出 uint32 上界（{}）", count,
+			doc->manifestPath.string()));
+	return static_cast<uint32_t>(count);
+}
+
 std::expected<TrainingGtImage, Error> loadTrainingGtFrame(std::string_view datasetDir,
 	uint32_t frameIndex) {
 	auto doc = loadManifestDoc(datasetDir);

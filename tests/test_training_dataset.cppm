@@ -39,6 +39,7 @@ module;
  *  M12 输入解码后非有限值不拒 → 「half NaN/Inf」或「depth NaN」红；
  *  M13 输入缺键/缺字段/相对路径不校验 → 对应缺键/缺 file/绝对路径/`..` 用例红；
  *  M14 四输入尺寸不一致不查 → 「输入尺寸不一致」用例红。
+ *  M15 frameCount 不读 manifest frames 长度 / 不共用 manifest 校验 → 「帧数」与坏 schema 用例红。
  */
 export module test_training_dataset;
 
@@ -632,6 +633,29 @@ TEST_CASE("training_dataset：输入容器格式/尺寸/bytesPerPixel/manifest b
 		expectInputError(loadTrainingInputFrame(ds.path(), 0),
 			{"frames[0].inputs", "尺寸不一致", "depth", "3x2", "color", "2x2"});
 	}
+}
+
+TEST_CASE("training_dataset：manifest 帧数量（frameCount）与坏 manifest 共用校验") {
+	TempDataset ds{"frame_count"};
+	ds.writeManifest(windowManifest(nlohmann::json::array({
+		nlohmann::json{{"gt", {{"file", "a.raw"}}}},
+		nlohmann::json{{"gt", {{"file", "b.raw"}}}},
+		nlohmann::json{{"gt", {{"file", "c.raw"}}}}})));
+	auto count = trainingDatasetFrameCount(ds.path());
+	REQUIRE(count.has_value());
+	CHECK(*count == 3u);
+
+	ds.writeManifest(nlohmann::json{{"schema", "gt-dynamic-seq-v2"},
+		{"frames", nlohmann::json::array()}});
+	auto badSchema = trainingDatasetFrameCount(ds.path());
+	REQUIRE_FALSE(badSchema.has_value());
+	CHECK(badSchema.error().code == ErrorCode::ConfigLoadFailed);
+	CHECK(badSchema.error().message.find("gt-dynamic-seq-v1") != std::string::npos);
+
+	ds.writeManifest(nlohmann::json{{"schema", "gt-dynamic-seq-v1"}});
+	auto missing = trainingDatasetFrameCount(ds.path());
+	REQUIRE_FALSE(missing.has_value());
+	CHECK(missing.error().message.find("frames") != std::string::npos);
 }
 
 TEST_CASE("training_dataset：输入 non-finite 值拒绝（half NaN/Inf 与 depth NaN）") {

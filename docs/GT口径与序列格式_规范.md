@@ -188,6 +188,24 @@ pitchDegrees,fovDegrees}, exposure, near, far}))`（键排序、分隔符 `,`/`:
   `trainingSplitContains` 共用同一份）：`\`→`/`；连续 `/` 折叠、尾 `/` 去掉；`.`/`./` 段丢弃；
   `..` 弹出前一段；不做文件系统解析、不做大小写折叠/Unicode 归一化。装载后列表元素存归一化
   值（保序）；查询键为绝对路径/空/越根一律不匹配。错误一律 `ConfigLoadFailed` 点名路径/项。
+- **帧数量读取**（阶段 4 切片 4）：`trainingDatasetFrameCount(datasetDir)` 复用同一份
+  manifest 校验（schema/frames/坏 JSON）返回 `frames` 长度（uint32 越界拒），供训练器窗口
+  采样越界 fail-fast（不靠加载失败探测）。测试 `tests/test_training_dataset.cppm`（M15）。
+- **离线训练器窗口/留出/候选口径**（阶段 4 切片 4，dev-only `fsr_own_oracle --train`，
+  实现/细节单源 = `tools/fsr_own_oracle/train.cppm` 头注释；此处只钉数据侧口径，不重复
+  split schema）：
+  - 数据划分 = `--data-root` 下各 `gt-dynamic-seq-v1` 序列目录 + 外置 `gt-split-v1`；
+    split 项必须是数据根下存在且 manifest 可读的合法序列（缺目录/坏 manifest/未登记序列
+    目录 = fail-fast；train/validation 不相交由 split loader 强判）；训练只读 train 序列，
+    验证只读 validation 序列；所有序列分辨率必须与会话一致；
+  - 窗口采样：每序列段基址 `s` 满足 `s + burnin + window <= frameCount`，按 `--stride`
+    （默认 `window`）递增，`--start-frame` 默认 0；窗口帧 = `s+burnin .. s+burnin+window-1`，
+    burn-in 帧只推前向不计 loss/反向；每窗口独立片段（段首 reset、会话每窗口清回干净初态，
+    跨窗不携带 history；需更早历史用 `--burnin ≥ 1`）；无合法窗口 fail-fast；
+  - 损失：正式训练强制 `loss="l2_temporal"` 且 `λ_T>0`（`--loss l2` 或 λ=0 仅显式
+    `--allow-nonformal-loss` dev diagnostic 放行且 `formal=false`）；验证/训练全量评估只走
+    前向+loss（不更新参数/优化器、不用于 early-stop）；优化器/checkpoint/候选表见
+    `train.cppm` 头注释（候选拒绝 `runtime.lua`、不落 git、不自动回灌）。
 
 ## 3. 序列指标定义（`imgqa seq-metrics`）
 

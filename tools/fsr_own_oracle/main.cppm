@@ -38,6 +38,12 @@ module;
 //                  [--lambda L] [--ablate NAME] [--fixed-prev-out RAW] [--verify-replay]
 //                  [--diagnostics] [--dump-dir DIR] [--memory-probe WxH] --out JSON
 //                  （阶段 4 切片 3b 离线 TBPTT 执行器，见 tbptt.cppm 头注释/K 槽状态缓存合同）
+//   fsr_own_oracle --train --data-root DIR --split SPLIT.json --window K --burnin B
+//                  --optimizer sgd|adam --lr LR [--steps N | --epochs E]
+//                  --candidate-out OUT.lua [--checkpoint-in/--checkpoint-out FILE]
+//                  [--init-param key=value] [--loss l2_temporal] [--temporal-weight 0.05]
+//                  [--grad-clip T] [--min-grad-norm T] [--ablate NAME] --out JSON
+//                  （阶段 4 切片 4 离线序列训练循环 + 首次自动调参闭环，见 train.cppm 头注释）
 //
 // 产物：`<out>/<deviceDir>/<scenario>/run{1,2}/manifest.json` + `raw_*.bin`，
 // `<out>/devices.json`。不进 `just build`；`just fsr-own-oracle-gpu` 显式构建并运行。
@@ -81,6 +87,7 @@ import fsr_own_oracle_common;
 import fsr_own_oracle_gpu;
 import fsr_own_oracle_forward;
 import fsr_own_oracle_tbptt;
+import fsr_own_oracle_train;
 
 namespace Knodax {
 namespace {
@@ -446,6 +453,10 @@ int runMain(int argc, char** argv)
 	for (int i = 1; i < argc; ++i)
 		if (std::string_view(argv[i]) == "--tbptt")
 			return runTbpttMain(argc, argv);
+	// dev-only 离线序列训练循环（切片 4）：第三模式，入口参数由 train 模块解析。
+	for (int i = 1; i < argc; ++i)
+		if (std::string_view(argv[i]) == "--train")
+			return runTrainCli(argc, argv);
 	const ParsedArgs args = parseArgs(argc, argv);
 	const uint32_t upscaleW = args.renderW * 2;
 	const uint32_t upscaleH = args.renderH * 2;

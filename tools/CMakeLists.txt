@@ -175,6 +175,7 @@ target_sources(fsr_own_oracle PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/fsr_own_oracle/forward.cppm"
         "${CMAKE_CURRENT_SOURCE_DIR}/fsr_own_oracle/tbptt_gpu.cppm"
         "${CMAKE_CURRENT_SOURCE_DIR}/fsr_own_oracle/tbptt.cppm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/fsr_own_oracle/train.cppm"
         "${CMAKE_CURRENT_SOURCE_DIR}/fsr_own_oracle/main.cppm")
 target_compile_features(fsr_own_oracle PRIVATE cxx_std_23)
 target_link_libraries(fsr_own_oracle PRIVATE kdxbase kdxstd Vulkan::Vulkan)
