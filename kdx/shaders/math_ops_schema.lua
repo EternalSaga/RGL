@@ -9,10 +9,18 @@
 -- 7 个纯数学叶子（共 11 条）；P4-A 扩到 pass5/6/7 的 [Differentiable] 纯数学叶子：
 -- reactivity 4 / instability 2 / accumulate_sharpen 新增 10 ⇒ 共 27 条；P5-1 扩到 GTAO
 -- trace 的 2 条 nonDiff 纯数学双源叶子（`gtaoIntegrateArc` / `gtaoFalloff`，CPU 镜像 =
--- `kdx/base/gtao_math.cppm`）⇒ 共 29 条。可微 op 只收被 MathRecipe 引用的 op
--- （`kdx/scene/math_recipe_catalog_*`），nonDiff 双源 op 只收 CPU↔shader 真两份同式的
--- 纯数学（不硬凑 CPU-only：`gtaoSliceDirection` 是 CPU-only，shader 内联切片角公式、
--- 无同名函数，故不登记，残留记在 docs/数学视图_plan.md 阶段 5 / 实测数据 §20）。
+-- `kdx/base/gtao_math.cppm`）⇒ 共 29 条；P5-2 扩到 SSGI 三枚 pass 的 7 条 nonDiff 纯数学
+-- 双源叶子（`ssgiCosineHemisphere` / `ssgiThicknessHit` / `ssgiMaxRayDistance` /
+-- `ssgiTemporalAzimuthOffset` / `ssgiTemporalTapWeight` / `ssgiClampHistory` /
+-- `ssgiSpatialEdgeWeight`，CPU 镜像 = `kdx/base/ssgi_math.cppm`）⇒ 共 36 条。可微 op 只收被
+-- MathRecipe 引用的 op（`kdx/scene/math_recipe_catalog_*`），nonDiff 双源 op 只收
+-- CPU↔shader 真两份同式的纯数学（不硬凑 CPU-only / shader-only：
+--   · GTAO 残留 `gtaoSliceDirection`（CPU-only，shader 内联切片角公式、无同名函数）；
+--   · SSGI CPU-only `ssgiThickness`（shader 内联 `max(sceneRadius*kSsgiThicknessRadii,...)`）、
+--     `ssgiTemporalPhase`（shader 内联 `% 16u`）、`ssgiTemporalAccumulate`（shader 内联累积式）；
+--   · SSGI shader-only `ssgiSpatialTapKernel` / `ssgiHashU32` / `ssgiRaySeed` /
+--     `ssgiOrthonormalBasis` / `ssgiFallbackRadiance` / `ssgiMarchHiZ`（CPU 无同名对应物）；
+-- 均不登记，残留记在 docs/数学视图_plan.md 阶段 5 / 实测数据 §20/§21）。
 --
 -- ## 双源纪律
 -- 真相源 = 编译指定 shader 的 import 闭包里的 Slang 反射到自由函数签名；本表是
@@ -31,7 +39,10 @@
 --   · upscale_rcas.comp.slang → upscale_common + upscale_math_rcas（pass 8）；
 --   · upscale_prepare_reactivity.comp.slang → upscale_math_reactivity（pass 5）；
 --   · upscale_luma_instability.comp.slang → upscale_math_instability（pass 6）；
---   · gtao_trace.comp.slang → GTAO trace 纯数学自由函数（pass `gtao_trace`，nonDiff）。
+--   · gtao_trace.comp.slang → GTAO trace 纯数学自由函数（pass `gtao_trace`，nonDiff）；
+--   · ssgi_trace.comp.slang → SSGI trace 纯数学自由函数（pass `ssgi_trace`，nonDiff）；
+--   · ssgi_temporal.comp.slang → SSGI 时域纯数学自由函数（pass `ssgi_temporal`，nonDiff）；
+--   · ssgi_spatial.comp.slang → SSGI 空间滤波纯数学自由函数（pass `ssgi_spatial`，nonDiff）。
 --
 -- ## diff / adjointEntry / boundaryOpIds 口径（按 upscale_grad_manifest.lua）
 -- 求导方式四档（与 `kdx/base/math_view.cppm` DiffMode 同词表）：
@@ -521,6 +532,129 @@ return {
             params = {
                 { name = "dist",   type = "float" },
                 { name = "radius", type = "float" },
+            },
+            boundaryOpIds = {},
+        },
+        {
+            name = "ssgiCosineHemisphere",
+            passState = "ssgi_trace",
+            sourceModule = "kdx/shaders/ssgi_trace.comp.slang",
+            entry = "ssgiCosineHemisphere",
+            diff = "nonDiff",
+            adjointEntry = "",
+            sourceAnchor = "float3 ssgiCosineHemisphere(float u1, float u2)",
+            mirrorModule = "kdx/base/ssgi_math.cppm",
+            mirrorAnchor = "std::array<float, 3> ssgiCosineHemisphere(float u1, float u2) {",
+            returnType = "glm::vec3",
+            params = {
+                { name = "u1", type = "float" },
+                { name = "u2", type = "float" },
+            },
+            boundaryOpIds = {},
+        },
+        {
+            name = "ssgiThicknessHit",
+            passState = "ssgi_trace",
+            sourceModule = "kdx/shaders/ssgi_trace.comp.slang",
+            entry = "ssgiThicknessHit",
+            diff = "nonDiff",
+            adjointEntry = "",
+            sourceAnchor = "bool ssgiThicknessHit(float rayViewZ, float sceneViewZ, float thickness)",
+            mirrorModule = "kdx/base/ssgi_math.cppm",
+            mirrorAnchor = "bool ssgiThicknessHit(float rayViewZ, float sceneViewZ, float thickness) {",
+            returnType = "bool",
+            params = {
+                { name = "rayViewZ",   type = "float" },
+                { name = "sceneViewZ", type = "float" },
+                { name = "thickness",  type = "float" },
+            },
+            boundaryOpIds = {},
+        },
+        {
+            name = "ssgiMaxRayDistance",
+            passState = "ssgi_trace",
+            sourceModule = "kdx/shaders/ssgi_trace.comp.slang",
+            entry = "ssgiMaxRayDistance",
+            diff = "nonDiff",
+            adjointEntry = "",
+            sourceAnchor = "float ssgiMaxRayDistance(float sceneRadius)",
+            mirrorModule = "kdx/base/ssgi_math.cppm",
+            mirrorAnchor = "float ssgiMaxRayDistance(float sceneRadius) {",
+            returnType = "float",
+            params = {
+                { name = "sceneRadius", type = "float" },
+            },
+            boundaryOpIds = {},
+        },
+        {
+            name = "ssgiTemporalAzimuthOffset",
+            passState = "ssgi_trace",
+            sourceModule = "kdx/shaders/ssgi_trace.comp.slang",
+            entry = "ssgiTemporalAzimuthOffset",
+            diff = "nonDiff",
+            adjointEntry = "",
+            sourceAnchor = "float ssgiTemporalAzimuthOffset(uint frameIndex)",
+            mirrorModule = "kdx/base/ssgi_math.cppm",
+            mirrorAnchor = "float ssgiTemporalAzimuthOffset(uint32_t frameIndex) {",
+            returnType = "float",
+            params = {
+                { name = "frameIndex", type = "uint32_t" },
+            },
+            boundaryOpIds = {},
+        },
+        {
+            name = "ssgiTemporalTapWeight",
+            passState = "ssgi_temporal",
+            sourceModule = "kdx/shaders/ssgi_temporal.comp.slang",
+            entry = "ssgiTemporalTapWeight",
+            diff = "nonDiff",
+            adjointEntry = "",
+            sourceAnchor = "float ssgiTemporalTapWeight(float3 curNormal, float expectedPrevDepth,",
+            mirrorModule = "kdx/base/ssgi_math.cppm",
+            mirrorAnchor = "float ssgiTemporalTapWeight(const glm::vec3& curNormal, float expectedPrevDepth,",
+            returnType = "float",
+            params = {
+                { name = "curNormal",        type = "glm::vec3" },
+                { name = "expectedPrevDepth", type = "float" },
+                { name = "histNormal",       type = "glm::vec3" },
+                { name = "histDepth",        type = "float" },
+            },
+            boundaryOpIds = {},
+        },
+        {
+            name = "ssgiClampHistory",
+            passState = "ssgi_temporal",
+            sourceModule = "kdx/shaders/ssgi_temporal.comp.slang",
+            entry = "ssgiClampHistory",
+            diff = "nonDiff",
+            adjointEntry = "",
+            sourceAnchor = "float3 ssgiClampHistory(float3 histColor, float3 mean, float3 stddev)",
+            mirrorModule = "kdx/base/ssgi_math.cppm",
+            mirrorAnchor = "glm::vec3 ssgiClampHistory(const glm::vec3& histColor, const glm::vec3& mean,",
+            returnType = "glm::vec3",
+            params = {
+                { name = "histColor", type = "glm::vec3" },
+                { name = "mean",      type = "glm::vec3" },
+                { name = "stddev",    type = "glm::vec3" },
+            },
+            boundaryOpIds = {},
+        },
+        {
+            name = "ssgiSpatialEdgeWeight",
+            passState = "ssgi_spatial",
+            sourceModule = "kdx/shaders/ssgi_spatial.comp.slang",
+            entry = "ssgiSpatialEdgeWeight",
+            diff = "nonDiff",
+            adjointEntry = "",
+            sourceAnchor = "float ssgiSpatialEdgeWeight(float3 centerNormal, float centerDepth, float3 tapNormal,",
+            mirrorModule = "kdx/base/ssgi_math.cppm",
+            mirrorAnchor = "float ssgiSpatialEdgeWeight(const glm::vec3& centerNormal, float centerDepth,",
+            returnType = "float",
+            params = {
+                { name = "centerNormal", type = "glm::vec3" },
+                { name = "centerDepth",  type = "float" },
+                { name = "tapNormal",    type = "glm::vec3" },
+                { name = "tapDepth",     type = "float" },
             },
             boundaryOpIds = {},
         },

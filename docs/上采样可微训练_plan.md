@@ -19,7 +19,8 @@
 >   `docs/近期实测数据.md §18`）；P4-C1 已落地：op 级 `adjointEntry` 登记 + `historyDetach`
 >   显式边策略 + loss/reduction 声明保留（读数 `docs/近期实测数据.md §19`）；阶段 5 P5-1
 >   已落地：GTAO 非可导纯数学 CPU↔shader 双源镜像锚入 mathOps/checker（读数
->   `docs/近期实测数据.md §20`）；下一 = 阶段 5 后续消费者，见 `docs/数学视图_plan.md` 阶段 4/5）。
+>   `docs/近期实测数据.md §20`）；P5-2 已落地：SSGI 7 条 nonDiff 双源 op（读数 §21）；下一 =
+>   阶段 5 后续消费者，见 `docs/数学视图_plan.md` 阶段 4/5）。
 > - **未做事项、规范去向与重开条件 → 本文 §8**（历史 adjoint 候选 2/3、生产图按需状态缓存 +
 >   host 窗口循环、训练/推断分离、目标游戏真实场景闭环、fp16 部署/QAT、C++ 数据类型与维护性、
 >   帧内迭代细化、阶段 5/CNN/权重扩展等）。
@@ -1640,7 +1641,8 @@ C++ 前向 plan 的生产 owner 迁到 Lua，给前向图一个单一归属。�
    `docs/近期实测数据.md §18`）→ **P4-C1 已落地**（op 级 `adjointEntry` 登记 + `historyDetach`
    显式边策略 + loss/reduction 声明保留，读数 `docs/近期实测数据.md §19`）→ **阶段 5 P5-1
    已落地**（GTAO 非可导纯数学 CPU↔shader 双源镜像锚入 mathOps/checker，读数
-   `docs/近期实测数据.md §20`；下一 = 阶段 5 后续消费者，详见 `docs/数学视图_plan.md` 阶段 4/5）。
+   `docs/近期实测数据.md §20`）→ **P5-2 已落地**（SSGI 7 条 nonDiff 双源 op，读数 §21；
+   下一 = 阶段 5 后续消费者，详见 `docs/数学视图_plan.md` 阶段 4/5）。
    **C++ 提供数据类型/
    声明是这条线的维护性主线**：让参数、边界、梯度代理、结构性零都从 C++ 声明/生成物消费，少抄表/
    少手写字符串。

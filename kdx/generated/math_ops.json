@@ -525,6 +525,143 @@
         {"name": "radius", "type": "float", "out": false, "inOut": false}
       ],
       "boundaryOpIds": []
+    },
+    {
+      "name": "ssgiCosineHemisphere",
+      "passState": "ssgi_trace",
+      "sourceModule": "kdx/shaders/ssgi_trace.comp.slang",
+      "entry": "ssgiCosineHemisphere",
+      "diff": "nonDiff",
+      "adjointEntry": "",
+      "sourceAnchor": "float3 ssgiCosineHemisphere(float u1, float u2)",
+      "mirrorModule": "kdx/base/ssgi_math.cppm",
+      "mirrorAnchor": "std::array<float, 3> ssgiCosineHemisphere(float u1, float u2) {",
+      "returnType": "glm::vec3",
+      "differentiable": false,
+      "noDiff": false,
+      "params": [
+        {"name": "u1", "type": "float", "out": false, "inOut": false},
+        {"name": "u2", "type": "float", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
+    },
+    {
+      "name": "ssgiThicknessHit",
+      "passState": "ssgi_trace",
+      "sourceModule": "kdx/shaders/ssgi_trace.comp.slang",
+      "entry": "ssgiThicknessHit",
+      "diff": "nonDiff",
+      "adjointEntry": "",
+      "sourceAnchor": "bool ssgiThicknessHit(float rayViewZ, float sceneViewZ, float thickness)",
+      "mirrorModule": "kdx/base/ssgi_math.cppm",
+      "mirrorAnchor": "bool ssgiThicknessHit(float rayViewZ, float sceneViewZ, float thickness) {",
+      "returnType": "bool",
+      "differentiable": false,
+      "noDiff": false,
+      "params": [
+        {"name": "rayViewZ", "type": "float", "out": false, "inOut": false},
+        {"name": "sceneViewZ", "type": "float", "out": false, "inOut": false},
+        {"name": "thickness", "type": "float", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
+    },
+    {
+      "name": "ssgiMaxRayDistance",
+      "passState": "ssgi_trace",
+      "sourceModule": "kdx/shaders/ssgi_trace.comp.slang",
+      "entry": "ssgiMaxRayDistance",
+      "diff": "nonDiff",
+      "adjointEntry": "",
+      "sourceAnchor": "float ssgiMaxRayDistance(float sceneRadius)",
+      "mirrorModule": "kdx/base/ssgi_math.cppm",
+      "mirrorAnchor": "float ssgiMaxRayDistance(float sceneRadius) {",
+      "returnType": "float",
+      "differentiable": false,
+      "noDiff": false,
+      "params": [
+        {"name": "sceneRadius", "type": "float", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
+    },
+    {
+      "name": "ssgiTemporalAzimuthOffset",
+      "passState": "ssgi_trace",
+      "sourceModule": "kdx/shaders/ssgi_trace.comp.slang",
+      "entry": "ssgiTemporalAzimuthOffset",
+      "diff": "nonDiff",
+      "adjointEntry": "",
+      "sourceAnchor": "float ssgiTemporalAzimuthOffset(uint frameIndex)",
+      "mirrorModule": "kdx/base/ssgi_math.cppm",
+      "mirrorAnchor": "float ssgiTemporalAzimuthOffset(uint32_t frameIndex) {",
+      "returnType": "float",
+      "differentiable": false,
+      "noDiff": false,
+      "params": [
+        {"name": "frameIndex", "type": "uint32_t", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
+    },
+    {
+      "name": "ssgiTemporalTapWeight",
+      "passState": "ssgi_temporal",
+      "sourceModule": "kdx/shaders/ssgi_temporal.comp.slang",
+      "entry": "ssgiTemporalTapWeight",
+      "diff": "nonDiff",
+      "adjointEntry": "",
+      "sourceAnchor": "float ssgiTemporalTapWeight(float3 curNormal, float expectedPrevDepth,",
+      "mirrorModule": "kdx/base/ssgi_math.cppm",
+      "mirrorAnchor": "float ssgiTemporalTapWeight(const glm::vec3& curNormal, float expectedPrevDepth,",
+      "returnType": "float",
+      "differentiable": false,
+      "noDiff": false,
+      "params": [
+        {"name": "curNormal", "type": "glm::vec3", "out": false, "inOut": false},
+        {"name": "expectedPrevDepth", "type": "float", "out": false, "inOut": false},
+        {"name": "histNormal", "type": "glm::vec3", "out": false, "inOut": false},
+        {"name": "histDepth", "type": "float", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
+    },
+    {
+      "name": "ssgiClampHistory",
+      "passState": "ssgi_temporal",
+      "sourceModule": "kdx/shaders/ssgi_temporal.comp.slang",
+      "entry": "ssgiClampHistory",
+      "diff": "nonDiff",
+      "adjointEntry": "",
+      "sourceAnchor": "float3 ssgiClampHistory(float3 histColor, float3 mean, float3 stddev)",
+      "mirrorModule": "kdx/base/ssgi_math.cppm",
+      "mirrorAnchor": "glm::vec3 ssgiClampHistory(const glm::vec3& histColor, const glm::vec3& mean,",
+      "returnType": "glm::vec3",
+      "differentiable": false,
+      "noDiff": false,
+      "params": [
+        {"name": "histColor", "type": "glm::vec3", "out": false, "inOut": false},
+        {"name": "mean", "type": "glm::vec3", "out": false, "inOut": false},
+        {"name": "stddev", "type": "glm::vec3", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
+    },
+    {
+      "name": "ssgiSpatialEdgeWeight",
+      "passState": "ssgi_spatial",
+      "sourceModule": "kdx/shaders/ssgi_spatial.comp.slang",
+      "entry": "ssgiSpatialEdgeWeight",
+      "diff": "nonDiff",
+      "adjointEntry": "",
+      "sourceAnchor": "float ssgiSpatialEdgeWeight(float3 centerNormal, float centerDepth, float3 tapNormal,",
+      "mirrorModule": "kdx/base/ssgi_math.cppm",
+      "mirrorAnchor": "float ssgiSpatialEdgeWeight(const glm::vec3& centerNormal, float centerDepth,",
+      "returnType": "float",
+      "differentiable": false,
+      "noDiff": false,
+      "params": [
+        {"name": "centerNormal", "type": "glm::vec3", "out": false, "inOut": false},
+        {"name": "centerDepth", "type": "float", "out": false, "inOut": false},
+        {"name": "tapNormal", "type": "glm::vec3", "out": false, "inOut": false},
+        {"name": "tapDepth", "type": "float", "out": false, "inOut": false}
+      ],
+      "boundaryOpIds": []
     }
   ]
 }

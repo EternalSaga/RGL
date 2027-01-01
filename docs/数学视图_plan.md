@@ -18,10 +18,10 @@
 > 反射 push 写入 + Lua 收回/删旧手写路径，5 条 recipe 反向 pass 唯一生产路径，GPU 梯度夹具
 > `bitwise=True`；见阶段 4「P4-B2 落地结果」）；**P4-C1 已落地**（op 级 `adjointEntry`
 > 登记 + `historyDetach` 显式边策略 + loss/reduction 声明保留；零 shader/运行期变化，见阶段 4
-> 「P4-C1 落地结果」）；**阶段 4 声明/编译器/运行期/检查器链路收口**；**阶段 5 P5-1 已落地**
-> （GTAO 2 条 nonDiff 纯数学 dual-source `mirrorModule`/`mirrorAnchor` 镜像锚入 mathOps 声明/
-> 反射/checker，见阶段 5「P5-1 落地结果」）；**下一 = 阶段 5 后续消费者按收益逐 pass 迁 +
-> 收口规范文档**。
+> 「P4-C1 落地结果」）；**阶段 4 声明/编译器/运行期/检查器链路收口**；**阶段 5 P5-1/P5-2 已落地**
+> （GTAO 2 条 + SSGI 7 条 nonDiff 纯数学 dual-source `mirrorModule`/`mirrorAnchor` 镜像锚入
+> mathOps 声明/反射/checker；mathOps 36 条 / 镜像锚 9，见阶段 5「P5-1/P5-2 落地结果」）；
+> **下一 = 阶段 5 后续消费者（PCSS/EVSSM 阈值、水/VFX 等）按收益逐 pass 迁 + 收口规范文档**。
 > 主线是 C++ 声明层数据类型单一来源（`ImageViewSpec`/`BufferViewSpec`/`BoundaryOpSpec`/
 > `MathOpSpec`/固定梯度 manifest）→ 生成/对账规范与反向后端，减少手抄表/字符串的维护漂移。
 >
@@ -1164,6 +1164,31 @@ public:
   `just fsr-own-oracle-gpu` 15 组 + 反向锚 17/17。详见 `docs/近期实测数据.md §20`。
 - **未决**：`gtaoSliceDirection` CPU-only 残留（shader 将来抽同名函数再登记）；GTAO 暂无
   MathRecipe；阶段 5 后续消费者（SSGI/PCSS/EVSSM/水/VFX）按收益逐 pass 迁；规范文档收口待定。
+
+### P5-2 落地结果（2027-01-02）
+
+- **范围**：SSGI 三枚 shader（`ssgi_trace` / `ssgi_temporal` / `ssgi_spatial`）与
+  `kdx/base/ssgi_math.cppm` 的 CPU↔shader 双源纯数学接入 mathOps 声明/反射/checker +
+  双源镜像锚；零 shader 源/运行期/图/Lua 改动，图哈希与默认画面不变。
+- **7 条 `nonDiff` op（29→36）**：`ssgiCosineHemisphere`、`ssgiThicknessHit`、
+  `ssgiMaxRayDistance`、`ssgiTemporalAzimuthOffset`（passState `ssgi_trace`）；
+  `ssgiTemporalTapWeight`、`ssgiClampHistory`（`ssgi_temporal`）；`ssgiSpatialEdgeWeight`
+  （`ssgi_spatial`）；全部 `adjointEntry=""`、`mirrorModule=kdx/base/ssgi_math.cppm`、
+  sourceAnchor/mirrorAnchor 逐字唯一、反射签名/参数类型实测对齐（`uint`→`uint32_t`、
+  CPU `glm::vec3` 参数与 shader `float3` 各自取实签名）。
+- **不登记（不硬凑）**：CPU-only `ssgiThickness` / `ssgiTemporalPhase` /
+  `ssgiTemporalAccumulate`；shader-only `ssgiSpatialTapKernel` / `ssgiHashU32` /
+  `ssgiRaySeed` / `ssgiOrthonormalBasis` / `ssgiFallbackRadiance` / `ssgiMarchHiZ`。
+- **checker / 测试**：P5-1 的逐 op mirror 规则天然通用（规则语义零改动）；读数
+  `mathOps 清单: 36 条 / 源码锚 36 / 镜像锚 9 / 字段对账 608`；`tests/test_ssgi.cppm` /
+  `tests/test_ssgi_temporal.cppm` 各加 1 例语义侧双源锚 + `math_ops.json` 结构断言（9 个残留
+  不登记）；`just reflect` 三次幂等（既有 29 条逐字节不变）。
+- **验证**：`just test` 两轮 2728 例 / 455625 断言；`just checks --strict` rc=0；`just gates`
+  六步全绿；`lua-graph-api-check` / `lua-roles-check` rc=0；`just smoke --aa fsr` PASS；
+  `just upscale-grad-check` 38/38 + chain 6/6；`just fsr-own-oracle-gpu` 15 组 + 反向锚 17/17。
+  详见 `docs/近期实测数据.md §21`。
+- **未决**：上述 CPU-only/shader-only 残留不登记，未来 shader 抽同名函数可再补；SSGI 暂无
+  MathRecipe；阶段 5 后续消费者待选。
 
 ## 跨阶段红线与风险
 

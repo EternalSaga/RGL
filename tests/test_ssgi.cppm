@@ -32,6 +32,9 @@ module;
  *   6. catalog 的 gi 意图槽挪掉 ssgi 档 / alternatives 漏 `gi.ssgi` / builtinIntent 不按
  *      giProducer 映射 / 不自动拉起 hi_z → gi 槽互斥用例红。
  *   7. RuntimeConfig 把非法值静默回落 auto → 非法值报错用例红；键名接错 → 解析值红。
+ *   8. 双源锚：改 ssgi_trace 的任一函数签名/关键表达式或 ssgi_math.cppm 镜像 →
+ *      双源锚用例红；math_ops.json 的 4 条 trace 条目丢 nonDiff/adjointEntry 空/mirror
+ *      字段/反射签名或误登 CPU-only ssgiThickness → 生成物结构断言红（不替代 checker）。
  */
 #include <doctest/doctest.h>
 #include <initializer_list>
@@ -41,6 +44,7 @@ module;
 export module test_ssgi;
 
 import kdxstd;
+import kdxxjson;
 import file_io;
 import ssgi_math;
 import runtime_config;
@@ -123,6 +127,26 @@ bool hasSampleRead(const RgPassDesc& pass, std::string_view attachment) {
 /** 状态向量里是否含某 id（activeFeatures / applied）。 */
 bool containsId(const std::vector<std::string>& ids, std::string_view id) {
 	return std::ranges::any_of(ids, [&](const std::string& s) { return s == id; });
+}
+
+/** 读仓库相对路径文本（机制同 test_gtao::readRepoFile）。 */
+bool readRepoFile(const std::string& rel, std::string& out) {
+	const std::filesystem::path root
+		= std::filesystem::path(KDX_SHADER_SRC_DIR).parent_path().parent_path();
+	if (auto text = file_io::readText(root / rel)) {
+		out = std::move(*text);
+		return true;
+	}
+	return false;
+}
+
+/** needle 在文本里出现次数（语义侧双源锚用）。 */
+size_t countOccurrences(const std::string& text, const std::string& needle) {
+	size_t count = 0;
+	for (size_t pos = text.find(needle); pos != std::string::npos;
+		pos = text.find(needle, pos + 1))
+		++count;
+	return count;
 }
 
 /** velocity 的 plan 输入：gi.ssgi 生效时 velocity 要提前到 light 之前（供 ssgi_temporal 读）。 */
@@ -228,6 +252,112 @@ TEST_CASE("ssgi: ssgiMaxRayDistance 尺度缩放比例不变性与下限/空场�
 	REQUIRE(small > 0.0f);
 	CHECK(large / small == doctest::Approx(10.0f).epsilon(1e-5));
 	CHECK(kSsgiMaxDistRadii == doctest::Approx(0.08f));
+}
+
+TEST_CASE("ssgi: CPU↔shader 双源 trace 纯数学锚 + math_ops.json nonDiff 结构（语义侧锚，不替代 checker）") {
+	std::string traceSrc;
+	std::string cpuSrc;
+	REQUIRE_MESSAGE(readRepoFile("kdx/shaders/ssgi_trace.comp.slang", traceSrc),
+		"读不到 ssgi_trace.comp.slang");
+	REQUIRE_MESSAGE(readRepoFile("kdx/base/ssgi_math.cppm", cpuSrc),
+		"读不到 ssgi_math.cppm");
+
+	// ① 双份同式：4 条 trace 纯数学函数在 shader 与 CPU 镜像各恰好出现一次。
+	const std::pair<std::string, std::string> signatures[] = {
+		{"float3 ssgiCosineHemisphere(float u1, float u2)",
+			"std::array<float, 3> ssgiCosineHemisphere(float u1, float u2) {"},
+		{"bool ssgiThicknessHit(float rayViewZ, float sceneViewZ, float thickness)",
+			"bool ssgiThicknessHit(float rayViewZ, float sceneViewZ, float thickness) {"},
+		{"float ssgiMaxRayDistance(float sceneRadius)",
+			"float ssgiMaxRayDistance(float sceneRadius) {"},
+		{"float ssgiTemporalAzimuthOffset(uint frameIndex)",
+			"float ssgiTemporalAzimuthOffset(uint32_t frameIndex) {"},
+	};
+	for (const auto& [shaderSig, cpuSig] : signatures) {
+		INFO("shaderSig=" << shaderSig);
+		CHECK(countOccurrences(traceSrc, shaderSig) == 1u);
+		CHECK(countOccurrences(cpuSrc, cpuSig) == 1u);
+	}
+
+	// ② 关键表达式逐式镜像（两侧各恰好 1 次）。
+	const std::pair<std::string, std::string> expressions[] = {
+		{"2.0 * brdfPi() * u2", "2.0f * kSsgiPi * u2"},
+		{"return rayViewZ >= sceneViewZ && rayViewZ <= sceneViewZ + thickness;",
+			"return rayViewZ >= sceneViewZ && rayViewZ <= sceneViewZ + thickness;"},
+		{"return max(sceneRadius * kSsgiMaxDistRadii, kSsgiMinMaxDist);",
+			"const float scaled = sceneRadius * kSsgiMaxDistRadii;"},
+		{"const uint phase = frameIndex % 16u;",
+			"return frameIndex % kSsgiTemporalPhaseCount;"},
+		{"0.61803398875", "0.61803398875f"},
+		{"return (t - floor(t)) * 2.0 * brdfPi();",
+			"return (t - std::floor(t)) * 2.0f * kSsgiPi;"},
+	};
+	for (const auto& [shaderExpr, cpuExpr] : expressions) {
+		INFO("shaderExpr=" << shaderExpr);
+		CHECK(countOccurrences(traceSrc, shaderExpr) == 1u);
+		CHECK(countOccurrences(cpuSrc, cpuExpr) == 1u);
+	}
+
+	// ③ 生成物结构：4 条 nonDiff 双源 op（passState ssgi_trace，CPU 镜像 kdx/base/ssgi_math.cppm）。
+	std::string jsonText;
+	REQUIRE_MESSAGE(readRepoFile("kdx/generated/math_ops.json", jsonText),
+		"读不到 kdx/generated/math_ops.json");
+	const nlohmann::json json = nlohmann::json::parse(jsonText);
+	REQUIRE(json.contains("ops"));
+	const auto& ops = json.at("ops");
+	const auto findOp = [&](std::string_view name) -> const nlohmann::json* {
+		for (const auto& op : ops)
+			if (op.value("name", "") == name)
+				return &op;
+		return nullptr;
+	};
+	struct TraceOpExpect {
+		std::string name;
+		std::string mirrorAnchor;
+		std::string returnType;
+		std::vector<std::pair<std::string, std::string>> params;
+	};
+	const std::vector<TraceOpExpect> expectedOps = {
+		{"ssgiCosineHemisphere",
+			"std::array<float, 3> ssgiCosineHemisphere(float u1, float u2) {", "glm::vec3",
+			{{"u1", "float"}, {"u2", "float"}}},
+		{"ssgiThicknessHit",
+			"bool ssgiThicknessHit(float rayViewZ, float sceneViewZ, float thickness) {", "bool",
+			{{"rayViewZ", "float"}, {"sceneViewZ", "float"}, {"thickness", "float"}}},
+		{"ssgiMaxRayDistance",
+			"float ssgiMaxRayDistance(float sceneRadius) {", "float",
+			{{"sceneRadius", "float"}}},
+		{"ssgiTemporalAzimuthOffset",
+			"float ssgiTemporalAzimuthOffset(uint32_t frameIndex) {", "float",
+			{{"frameIndex", "uint32_t"}}},
+	};
+	for (const auto& op : expectedOps) {
+		INFO("op=" << op.name);
+		const nlohmann::json* found = findOp(op.name);
+		REQUIRE(found != nullptr);
+		CHECK(found->at("passState") == "ssgi_trace");
+		CHECK(found->at("sourceModule") == "kdx/shaders/ssgi_trace.comp.slang");
+		CHECK(found->at("diff") == "nonDiff");
+		CHECK(found->at("adjointEntry") == "");
+		CHECK(found->at("mirrorModule") == "kdx/base/ssgi_math.cppm");
+		CHECK(found->at("mirrorAnchor") == op.mirrorAnchor);
+		CHECK(found->at("returnType") == op.returnType);
+		CHECK(found->at("differentiable") == false);
+		const auto& params = found->at("params");
+		REQUIRE(params.size() == op.params.size());
+		for (size_t pi = 0; pi < op.params.size(); ++pi) {
+			CHECK(params.at(pi).at("name") == op.params[pi].first);
+			CHECK(params.at(pi).at("type") == op.params[pi].second);
+			CHECK(params.at(pi).at("out") == false);
+			CHECK(params.at(pi).at("inOut") == false);
+		}
+	}
+
+	// ④ CPU-only / shader-only 残留不登记（不硬凑）。
+	CHECK(findOp("ssgiThickness") == nullptr);
+	for (const char* shaderOnly : {"ssgiHashU32", "ssgiRaySeed", "ssgiOrthonormalBasis",
+			"ssgiFallbackRadiance", "ssgiMarchHiZ"})
+		CHECK(findOp(shaderOnly) == nullptr);
 }
 
 TEST_CASE("planSsgi 形状：先 planHiZ+velocity 再 planSsgi → ssgi_raw + 5 附件 + 四段链 + 两条 commit") {

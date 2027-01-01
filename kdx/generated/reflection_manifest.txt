@@ -1575,7 +1575,10 @@ c06e0bbda1a407204900348733d84c99994f2850  kdx/shaders/upscale_rcas.comp.slang
 d11c10e4490f62424158fccaaf436f23c8608c25  kdx/shaders/upscale_prepare_reactivity.comp.slang
 fea0e63159ed3d6408becc02a00516c118fac5da  kdx/shaders/upscale_luma_instability.comp.slang
 c4be57ef050b5c9e0e9b62c5da1822e5a6c1c9b5  kdx/shaders/gtao_trace.comp.slang
-88d62163e2ca44c03119ba868e6a9bc2b460b4b4  kdx/shaders/math_ops_schema.lua
+da7418e921046247c54e7da4ec550b3504aa1a7d  kdx/shaders/ssgi_trace.comp.slang
+706fb3a99208db67f5c45295ea50f7b1a8a57a66  kdx/shaders/ssgi_temporal.comp.slang
+b426a9b60585c1331f70ec420988b1f01d3bff6e  kdx/shaders/ssgi_spatial.comp.slang
+505686923b92544427ccf583ad21940df5e99728  kdx/shaders/math_ops_schema.lua
 9f2aeff39909cc10196a368b8f23182c1e6da2c7  kdx/shaders/ao_apply.frag.slang
 3d8f160c883d35d7ca221ec3f73e7ebfc974b952  kdx/shaders/bloom_apply.comp.slang
 014e6b4341d089a0883295aa1f452dbebc22d39a  kdx/shaders/bloom_blur.comp.slang
@@ -1685,9 +1688,6 @@ eee5d375bf58fcfe9d3f3be8f173ee276145918e  kdx/shaders/skinning.slang
 025a049911c7c599c438eb3ad421387e3dfb6ca5  kdx/shaders/sky.slang
 966a636ca5225c59391ec0b41557891d3b626f39  kdx/shaders/specular_field.slang
 2825161391f506b692b83b2a662e2499ea8e6e8f  kdx/shaders/ssgi_apply.frag.slang
-b426a9b60585c1331f70ec420988b1f01d3bff6e  kdx/shaders/ssgi_spatial.comp.slang
-706fb3a99208db67f5c45295ea50f7b1a8a57a66  kdx/shaders/ssgi_temporal.comp.slang
-da7418e921046247c54e7da4ec550b3504aa1a7d  kdx/shaders/ssgi_trace.comp.slang
 5660875ce394bf11ccb03493ba92246c31f038a3  kdx/shaders/ssr_apply.frag.slang
 a1206d7373f9031b6b813bbd1cc853412a75fdb3  kdx/shaders/ssr_trace.frag.slang
 4c0771d6e23132484cee8b88674dba073ac02e3f  kdx/shaders/ssr_trace.slang

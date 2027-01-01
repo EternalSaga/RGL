@@ -37,10 +37,15 @@ module;
  *      len 不封顶或 alpha 不取 1/newLen → 16 帧均值/封顶/alpha 断言红。
  *   6. `ssgiSpatialEdgeWeight` 漏 depth<=0 守卫 / 法线项漏 pow(16) / 深度项漏 exp 或
  *      漏 max(..., kSsgiSpatialDepthAbsMin) → 对应闭式近似值断言红。
+ *   7. 双源锚：改 ssgi_temporal / ssgi_spatial 的签名或关键表达式 / 改 ssgi_math.cppm 镜像
+ *      → 双源锚用例红；math_ops.json 的 7 条 SSGI 双源 op 丢 nonDiff/adjointEntry 空/
+ *      mirror 字段/反射签名或误登 CPU-only / shader-only 残留 → 生成物结构断言红
+ *      （不替代 checker 的文本对账）。
  */
 export module test_ssgi_temporal;
 
 import kdxstd;
+import kdxxjson;
 import file_io;
 import kdxglm;
 import ssgi_math;
@@ -349,7 +354,161 @@ std::string readShaderFile(std::string_view name) {
 	return Knodax::file_io::readText(std::string{KDX_SHADER_SRC_DIR} + "/" + std::string{name}).value_or("");
 }
 
+/** 读仓库相对路径文本（机制同 test_gtao::readRepoFile）。 */
+std::string readRepoFile(std::string_view rel) {
+	const std::filesystem::path root
+		= std::filesystem::path(KDX_SHADER_SRC_DIR).parent_path().parent_path();
+	return Knodax::file_io::readText(root / std::string{rel}).value_or("");
+}
+
+/** needle 在文本里出现次数（语义侧双源锚用）。 */
+size_t countOccurrences(const std::string& text, std::string_view needle) {
+	size_t count = 0;
+	for (size_t pos = text.find(needle); pos != std::string::npos;
+		pos = text.find(needle, pos + 1))
+		++count;
+	return count;
+}
+
 }  // namespace
+
+TEST_CASE("ssgi_temporal: CPU↔shader 双源 temporal/spatial 纯数学锚 + math_ops.json 7 条 nonDiff 结构（语义侧锚，不替代 checker）") {
+	std::string temporalSrc;
+	std::string spatialSrc;
+	std::string cpuSrc;
+	REQUIRE_MESSAGE(!(temporalSrc = readRepoFile("kdx/shaders/ssgi_temporal.comp.slang")).empty(),
+		"读不到 ssgi_temporal.comp.slang");
+	REQUIRE_MESSAGE(!(spatialSrc = readRepoFile("kdx/shaders/ssgi_spatial.comp.slang")).empty(),
+		"读不到 ssgi_spatial.comp.slang");
+	REQUIRE_MESSAGE(!(cpuSrc = readRepoFile("kdx/base/ssgi_math.cppm")).empty(),
+		"读不到 ssgi_math.cppm");
+
+	// ① 双份同式：3 条 temporal/spatial 纯数学函数在 shader 与 CPU 镜像各恰好出现一次。
+	const std::pair<std::string, std::string> temporalSigs[] = {
+		{"float ssgiTemporalTapWeight(float3 curNormal, float expectedPrevDepth,",
+			"float ssgiTemporalTapWeight(const glm::vec3& curNormal, float expectedPrevDepth,"},
+		{"float3 ssgiClampHistory(float3 histColor, float3 mean, float3 stddev)",
+			"glm::vec3 ssgiClampHistory(const glm::vec3& histColor, const glm::vec3& mean,"},
+	};
+	for (const auto& [shaderSig, cpuSig] : temporalSigs) {
+		INFO("shaderSig=" << shaderSig);
+		CHECK(countOccurrences(temporalSrc, shaderSig) == 1u);
+		CHECK(countOccurrences(cpuSrc, cpuSig) == 1u);
+	}
+	const std::string spatialSig
+		= "float ssgiSpatialEdgeWeight(float3 centerNormal, float centerDepth, float3 tapNormal,";
+	const std::string spatialCpuSig
+		= "float ssgiSpatialEdgeWeight(const glm::vec3& centerNormal, float centerDepth,";
+	CHECK(countOccurrences(spatialSrc, spatialSig) == 1u);
+	CHECK(countOccurrences(cpuSrc, spatialCpuSig) == 1u);
+
+	// ② 关键表达式逐式镜像（两侧各恰好 1 次）。
+	const std::pair<std::string, std::string> temporalExprs[] = {
+		{"const float relDepth = viewDepthRel(histDepth, expectedPrevDepth);",
+			"std::abs(histDepth - expectedPrevDepth)"},
+		{"normalTerm * depthTerm", "return normalTerm * depthTerm;"},
+		{"const float3 lo = max(mean - stddev * kSsgiTemporalClampSigma, float3(0.0, 0.0, 0.0));",
+			"const glm::vec3 lo = glm::max(mean - stddev * sigmaScale, glm::vec3{0.0f});"},
+		{"const float3 hi = mean + stddev * kSsgiTemporalClampSigma;",
+			"const glm::vec3 hi = mean + stddev * sigmaScale;"},
+		{"return min(max(histColor, lo), hi);",
+			"return glm::min(glm::max(histColor, lo), hi);"},
+	};
+	for (const auto& [shaderExpr, cpuExpr] : temporalExprs) {
+		INFO("shaderExpr=" << shaderExpr);
+		CHECK(countOccurrences(temporalSrc, shaderExpr) == 1u);
+		CHECK(countOccurrences(cpuSrc, cpuExpr) == 1u);
+	}
+	const std::pair<std::string, std::string> spatialExprs[] = {
+		{"const float wn = pow(max(dot(centerNormal, tapNormal), 0.0), kSsgiSpatialNormalPower);",
+			"const float wn = std::pow(std::max(glm::dot(centerNormal, tapNormal), 0.0f),"},
+		{"const float wd = exp(-abs(tapDepth - centerDepth) / denom);",
+			"const float wd = std::exp(-std::abs(tapDepth - centerDepth) / denom);"},
+	};
+	for (const auto& [shaderExpr, cpuExpr] : spatialExprs) {
+		INFO("shaderExpr=" << shaderExpr);
+		CHECK(countOccurrences(spatialSrc, shaderExpr) == 1u);
+		CHECK(countOccurrences(cpuSrc, cpuExpr) == 1u);
+	}
+
+	// ③ 生成物结构：temporal/spatial 3 条字段详查 + 全部 7 条 SSGI 双源 op 均已登记。
+	const std::string jsonText = readRepoFile("kdx/generated/math_ops.json");
+	REQUIRE_MESSAGE(!jsonText.empty(), "读不到 kdx/generated/math_ops.json");
+	const nlohmann::json json = nlohmann::json::parse(jsonText);
+	REQUIRE(json.contains("ops"));
+	const auto& ops = json.at("ops");
+	const auto findOp = [&](std::string_view name) -> const nlohmann::json* {
+		for (const auto& op : ops)
+			if (op.value("name", "") == name)
+				return &op;
+		return nullptr;
+	};
+	struct SsgiOpExpect {
+		std::string name;
+		std::string passState;
+		std::string sourceModule;
+		std::string mirrorAnchor;
+		std::string returnType;
+		std::vector<std::pair<std::string, std::string>> params;
+	};
+	const std::vector<SsgiOpExpect> expectedOps = {
+		{"ssgiTemporalTapWeight", "ssgi_temporal", "kdx/shaders/ssgi_temporal.comp.slang",
+			"float ssgiTemporalTapWeight(const glm::vec3& curNormal, float expectedPrevDepth,",
+			"float",
+			{{"curNormal", "glm::vec3"}, {"expectedPrevDepth", "float"},
+				{"histNormal", "glm::vec3"}, {"histDepth", "float"}}},
+		{"ssgiClampHistory", "ssgi_temporal", "kdx/shaders/ssgi_temporal.comp.slang",
+			"glm::vec3 ssgiClampHistory(const glm::vec3& histColor, const glm::vec3& mean,",
+			"glm::vec3",
+			{{"histColor", "glm::vec3"}, {"mean", "glm::vec3"}, {"stddev", "glm::vec3"}}},
+		{"ssgiSpatialEdgeWeight", "ssgi_spatial", "kdx/shaders/ssgi_spatial.comp.slang",
+			"float ssgiSpatialEdgeWeight(const glm::vec3& centerNormal, float centerDepth,",
+			"float",
+			{{"centerNormal", "glm::vec3"}, {"centerDepth", "float"},
+				{"tapNormal", "glm::vec3"}, {"tapDepth", "float"}}},
+	};
+	for (const auto& op : expectedOps) {
+		INFO("op=" << op.name);
+		const nlohmann::json* found = findOp(op.name);
+		REQUIRE(found != nullptr);
+		CHECK(found->at("passState") == op.passState);
+		CHECK(found->at("sourceModule") == op.sourceModule);
+		CHECK(found->at("diff") == "nonDiff");
+		CHECK(found->at("adjointEntry") == "");
+		CHECK(found->at("mirrorModule") == "kdx/base/ssgi_math.cppm");
+		CHECK(found->at("mirrorAnchor") == op.mirrorAnchor);
+		CHECK(found->at("returnType") == op.returnType);
+		CHECK(found->at("differentiable") == false);
+		const auto& params = found->at("params");
+		REQUIRE(params.size() == op.params.size());
+		for (size_t pi = 0; pi < op.params.size(); ++pi) {
+			CHECK(params.at(pi).at("name") == op.params[pi].first);
+			CHECK(params.at(pi).at("type") == op.params[pi].second);
+			CHECK(params.at(pi).at("out") == false);
+			CHECK(params.at(pi).at("inOut") == false);
+		}
+	}
+	const char* allSeven[] = {"ssgiCosineHemisphere", "ssgiThicknessHit", "ssgiMaxRayDistance",
+		"ssgiTemporalAzimuthOffset", "ssgiTemporalTapWeight", "ssgiClampHistory",
+		"ssgiSpatialEdgeWeight"};
+	for (const char* opName : allSeven) {
+		INFO("op=" << opName);
+		const nlohmann::json* found = findOp(opName);
+		REQUIRE(found != nullptr);
+		CHECK(found->at("diff") == "nonDiff");
+		CHECK(found->at("adjointEntry") == "");
+		CHECK(found->at("mirrorModule") == "kdx/base/ssgi_math.cppm");
+		CHECK(found->at("mirrorAnchor").is_string());
+		CHECK_FALSE(found->at("mirrorAnchor").get<std::string>().empty());
+		CHECK(found->at("returnType").is_string());
+	}
+
+	// ④ CPU-only / shader-only 残留不登记（不硬凑）。
+	for (const char* residual : {"ssgiThickness", "ssgiTemporalPhase", "ssgiTemporalAccumulate",
+			"ssgiSpatialTapKernel", "ssgiHashU32", "ssgiRaySeed", "ssgiOrthonormalBasis",
+			"ssgiFallbackRadiance", "ssgiMarchHiZ"})
+		CHECK(findOp(residual) == nullptr);
+}
 
 TEST_CASE("ssgi_temporal: 阶段 4 源树接线断言（shader 共享契约 / body 失效判据 / plan 读 velocity 与 2 commit）") {
 	// ① ssgi_temporal.comp.slang 必含共享重投影契约 import（V15 单源）。
