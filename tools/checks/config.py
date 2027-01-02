@@ -241,7 +241,7 @@ LIB_LAYER_EXTRA_LIST_VARS = (
     ("KDX_SUB_GRAPH_COMPILER_MODULE_SOURCES", 2),
 )
 
-# ─── 图编译器边界（docs/引擎分层细化_plan.md §3.6 硬验收；规则 = rules_layers.graph_compiler_boundary_checks）──
+# ─── 图编译器边界（docs/引擎分层细化_规范.md §4.3 硬验收；规则 = rules_layers.graph_compiler_boundary_checks）──
 # 已登记 .cppm 里哪些清单 = 编译器两个目标自己（不参与「非编译器不得 import 编译器实现」扫描面）。
 GRAPH_COMPILER_OWN_LIST_VARS = (
     "KDX_SUB_GRAPH_CONTRACT_MODULE_SOURCES",
@@ -250,7 +250,7 @@ GRAPH_COMPILER_OWN_LIST_VARS = (
 # 执行层/非编译器 scene/frame/app/base/gfx/game/editor 禁止 import 的模块基名前缀：
 # 编译器实现模块（含全部分区）只准经公共入口 graph_compiler / graph_compiler_plans 消费；中性图契约 render_graph /
 # render_graph_features / 运行期槽位 render_graph_rt_slots / 纯值计划 render_graph_runtime_plan /
-# render_graph_slot_compat 允许（§3.6 禁名单字面范围）。
+# render_graph_slot_compat 允许（§4.3 禁名单字面范围）。
 GRAPH_COMPILER_FORBIDDEN_PREFIXES = (
     "render_graph_feature_compiler",
     "math_recipe_compiler",
@@ -268,9 +268,9 @@ GRAPH_COMPILER_TRAINING_LIST_VARS = (
     "KDX_SUB_TRAINING_APP_MODULE_SOURCES",
 )
 GRAPH_COMPILER_TRAINING_ALLOWED_PREFIXES = ("math_recipe_compiler",)
-GRAPH_COMPILER_BOUNDARY_DOC_ANCHOR = "docs/引擎分层细化_plan.md §3.6"
+GRAPH_COMPILER_BOUNDARY_DOC_ANCHOR = "docs/引擎分层细化_规范.md §4.3"
 
-# ─── 层内 zone（docs/引擎分层细化_plan.md §4 阶段 0/1；规则 = rules_zones.py）──────────
+# ─── 层内 zone（docs/引擎分层细化_规范.md §2；规则 = rules_zones.py）──────────
 # 与 LIB_LAYER_LIST_VARS 顺序对齐；每层一个有序 zone 表（低 tier → 高 tier），
 # CMake set() 本体是唯一真相源。zone 路径第一段必须命中本层表；generated 是受控叶区例外。
 LIB_LAYER_ZONE_VARS = (
@@ -289,7 +289,7 @@ ZONE_BASELINE_COMMENT = (
     "不是长期豁免名单。SCC 按层记录已知组件成员；跨 zone 违例按稳定签名 "
     "layer|源文件名|源zone->目标zone|目标模块名 记录（忽略目录与行号，避免阶段 1 搬目录失配）。"
     "阶段 1 搬移某层进 zone 目录后该层才启用基线段对账；阶段 2 消除全部条目并收账。"
-    "判据与读数 → docs/引擎分层细化_plan.md §4 阶段 0/2、tools/checks/rules_zones.py。")
+    "判据与读数 → docs/引擎分层细化_规范.md §2、tools/checks/rules_zones.py。")
 
 # ─── 分层测试覆盖量具（债-15；工具 = coverage_layers.py）─────────────────────────
 # **只出数不裁决** ⟹ 本工具没有阈值、没有"覆盖率下限"，唯一报 error 的条件是

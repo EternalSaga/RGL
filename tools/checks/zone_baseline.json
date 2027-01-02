@@ -1,5 +1,5 @@
 {
-  "_comment": "阶段 2 已清零层内 zone 存量棘轮：阶段 2a 清零 39 条跨 zone 越级边（known_zone_violations=[]），阶段 2b 清零 4 个同层 SCC（known_sccs={}）。本文件不再有存量豁免名单；后续任何同层环/zone 越级边一律 error（规则/阳性锚点 → tools/checks/rules_zones.py，判据 → docs/引擎分层细化_plan.md §4 阶段 2）。",
+  "_comment": "阶段 2 已清零层内 zone 存量棘轮：阶段 2a 清零 39 条跨 zone 越级边（known_zone_violations=[]），阶段 2b 清零 4 个同层 SCC（known_sccs={}）。本文件不再有存量豁免名单；后续任何同层环/zone 越级边一律 error（规则/阳性锚点 → tools/checks/rules_zones.py，判据 → docs/引擎分层细化_规范.md §2）。",
   "known_sccs": {},
   "known_zone_violations": []
 }

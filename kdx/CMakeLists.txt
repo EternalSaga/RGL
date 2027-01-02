@@ -591,7 +591,7 @@ get_property(KDX_SPV GLOBAL PROPERTY KDX_SPV_OUTPUTS)
 # ═══════════════════════════════════════════════════════════════════════════
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 层内 zone 有序表（docs/引擎分层细化_plan.md §3.1 / §4 阶段 0）
+# 层内 zone 有序表（docs/引擎分层细化_规范.md §1 / §4 阶段 0）
 #   · 顺序 = tier（低→高）：import 目标 zone 的 tier 必须 <= 源 zone 的 tier。
 #   · 阶段 1 已将全部非 generated 模块搬进 <zone>/ 子目录；目录↔zone 闸门现已启用
 #     （下方 configure 期 FATAL：文件必须落在本层合法 zone 下，允许 <zone>/<feature>/ 子目录）。
@@ -675,20 +675,20 @@ foreach(_zvar IN ITEMS ${KDX_BASE_ZONES} ${KDX_GFX_ZONES} ${KDX_SCENE_ZONES}
                           ${KDX_FRAME_ZONES} ${KDX_GAME_ZONES} ${KDX_EDITOR_ZONES}
                           ${KDX_APP_ZONES})
     if(_zvar STREQUAL "misc" OR _zvar STREQUAL "other" OR _zvar STREQUAL "common")
-        message(FATAL_ERROR "zone 表含禁用兜底名 '${_zvar}'（docs/引擎分层细化_plan.md §3.1 禁止 misc/other/common）")
+        message(FATAL_ERROR "zone 表含禁用兜底名 '${_zvar}'（docs/引擎分层细化_规范.md §1 禁止 misc/other/common）")
     endif()
 endforeach()
 foreach(_zlst IN ITEMS KDX_BASE_ZONES KDX_GFX_ZONES KDX_SCENE_ZONES KDX_FRAME_ZONES
                           KDX_GAME_ZONES KDX_EDITOR_ZONES KDX_APP_ZONES)
     list(LENGTH ${_zlst} _zn)
     if(_zn EQUAL 0)
-        message(FATAL_ERROR "zone 表 ${_zlst} 为空（docs/引擎分层细化_plan.md §3.1）")
+        message(FATAL_ERROR "zone 表 ${_zlst} 为空（docs/引擎分层细化_规范.md §1）")
     endif()
     set(_zcopy ${${_zlst}})
     list(REMOVE_DUPLICATES _zcopy)
     list(LENGTH _zcopy _zn_q)
     if(NOT _zn EQUAL _zn_q)
-        message(FATAL_ERROR "zone 表 ${_zlst} 有重复 zone 名（docs/引擎分层细化_plan.md §3.1）")
+        message(FATAL_ERROR "zone 表 ${_zlst} 有重复 zone 名（docs/引擎分层细化_规范.md §1）")
     endif()
 endforeach()
 
@@ -1570,7 +1570,7 @@ if(_misplaced)
         "要么把文件搬进对应子目录，要么改它登记的清单——别只改一半。")
 endif()
 
-# ── 目录 ↔ zone 一致（阶段 1 启用；docs/引擎分层细化_plan.md §3.1 / §4）────────
+# ── 目录 ↔ zone 一致（阶段 1 启用；docs/引擎分层细化_规范.md §1 / §4）────────
 # 层内路径必须形如 kdx/<layer>/<zone>/<file>.cppm（第一段 zone 命中本层 KDX_*_ZONES；
 # 允许 <zone>/<feature>/... 供将来特性子目录）；generated/ 受控叶区例外。
 # 清单变量 → zone 表变量 的映射显式写在这里（单一来源，不按名字猜）。
@@ -1808,7 +1808,7 @@ target_link_libraries(kdxgfx
             ffx_fsr3upscaler_vk)
 add_dependencies(kdxgfx reflection_check)   # features_generated 在本库
 
-# ── kdxsub_graph_contracts：图中性契约共享库（阶段 4c，§3.6）──────────────────
+# ── kdxsub_graph_contracts：图中性契约共享库（阶段 4c，规范 §4.3）──────────────────
 # 模块清单 = KDX_SUB_GRAPH_CONTRACT_MODULE_SOURCES（文件仍住 kdx/scene/render_graph/，不搬家）。
 # 为什么 SHARED：render_graph:buffers 持有**进程级可变注册表**（buffer 附件尺寸/句柄/AS 名）——
 # STATIC 会按链接目标各留一份，执行层注册写到 exe、编译器读空表静默坏（§3.5.2/3.5.4 类型身份
@@ -1826,7 +1826,7 @@ target_compile_definitions(kdxsub_graph_contracts PUBLIC ${KDX_GLM_DEFINES})
 target_link_libraries(kdxsub_graph_contracts PUBLIC kdxbase kdxgfx)
 add_dependencies(kdxsub_graph_contracts reflection_check)
 
-# ── kdxsub_graph_compiler：图编译器独立共享库（阶段 4c，§3.6 硬验收）──────────────
+# ── kdxsub_graph_compiler：图编译器独立共享库（阶段 4c，规范 §4.3 硬验收）──────────────
 # 模块清单 = KDX_SUB_GRAPH_COMPILER_MODULE_SOURCES（编译核 + 特性编译器 + plan 前端 +
 # math recipe/view 目录 + 图编译器窄公共入口 graph_compiler / graph_compiler_plans）。文件仍按 scene zone 归属，目标只是
 # 编译清单聚合（每模块恰好进一个目标，configure 期唯一性闸门覆盖）。不链 kdxscene/kdxframe/app：

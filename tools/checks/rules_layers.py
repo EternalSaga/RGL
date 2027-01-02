@@ -853,7 +853,7 @@ def import_closure_scope_checks() -> list[Warning]:
                 f"import 闭包预算锚点失效：「{name}」误报——会把合规闭包判成超预算", "error"))
     return out
 
-# ─── 图编译器边界（docs/引擎分层细化_plan.md §3.6 硬验收）──────────────────────────
+# ─── 图编译器边界（docs/引擎分层细化_规范.md §4.3 硬验收）──────────────────────────
 # 口径：全部已登记 kdx .cppm 减去图编译器两个目标自己的清单（contracts + compiler），
 # 即执行层 / 非编译器 scene / frame / app / base / gfx / game / editor；tests 不扫
 # （测试允许直接 import compiler 模块）。禁止 import 的模块基名前缀唯一真相源 =
@@ -910,7 +910,7 @@ def _graph_compiler_banned_hits(files: dict[str, str],
 
 
 def graph_compiler_boundary_checks() -> list[Warning]:
-    """§3.6 静态边界：非编译器模块 import 编译器实现模块必须红。"""
+    """§4.3 静态边界：非编译器模块 import 编译器实现模块必须红。"""
     warnings: list[Warning] = []
     SCAN_GRAPH_COMPILER_BOUNDARY.clear()
     cmake = read_text(f"{ROOT}/kdx/CMakeLists.txt")
@@ -978,7 +978,7 @@ def graph_compiler_boundary_readout() -> str:
 
 
 def graph_compiler_boundary_scope_checks() -> list[Warning]:
-    """§3.6 护栏的护栏：合成夹具证明禁名红、允许绿、规则失效 error。"""
+    """§4.3 护栏的护栏：合成夹具证明禁名红、允许绿、规则失效 error。"""
     out: list[Warning] = []
     if not GRAPH_COMPILER_FORBIDDEN_PREFIXES:
         out.append(Warning("tools/checks/config.py", 0,

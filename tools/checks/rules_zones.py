@@ -1,4 +1,4 @@
-"""层内 zone 方向与同层无环（SCC）检查（docs/引擎分层细化_plan.md §4 阶段 0/1）。
+"""层内 zone 方向与同层无环（SCC）检查（docs/引擎分层细化_规范.md §2）。
 
 ## 两份判据（与 cross-layer lib_layering 同源，不另建层归属解析）
 
@@ -12,7 +12,7 @@
    是唯一 tier 真相源（低 tier→高 tier）。import 目标 zone 的 tier 必须
    <= 源 zone 的 tier。**边按文件/分区单元粒度建**：`rules_layers.build_module_graph`
    按主模块基名合并后 `main` 是跨 7 个 app zone 的单一节点（阶段 0 实测），无法
-   表达 §3.1 的 app zone 归属；这里用 `parse_module_file` 解析每个文件的相对导入
+   表达 §1 的 app zone 归属；这里用 `parse_module_file` 解析每个文件的相对导入
    `:part` → `<base>:part`，`import main:part;` 解析到具体分区；目标不存在但 base
    已知时落到该 base 主文件；外部模块忽略。只在同层内判 tier。
 
@@ -102,7 +102,7 @@ def parse_zone_tables(cmake_text: str) -> tuple[dict[int, list[str]], list[str]]
         if bad:
             errors.append(
                 f"zone 表解析：{var} 含禁用兜底 zone 名 {bad}"
-                "（docs/引擎分层细化_plan.md §3.1 禁止 misc/other/common）")
+                "（docs/引擎分层细化_规范.md §1 禁止 misc/other/common）")
         tables[layer] = entries
     return tables, errors
 
@@ -413,7 +413,7 @@ def _scc_checks_from_graph(
             f"层内 SCC 环（同层无环红线）：{lname} 出现基线外强连通环 "
             f"{{{', '.join(members)}}}；环内边："
             f"{'；'.join(ring_edges) if ring_edges else '（未解析到同层边）'}。"
-            f"处置 = docs/引擎分层细化_plan.md 阶段 2 拆环（共享值下沉 / 经 ctx 注入 / 合并），"
+            f"处置 = docs/引擎分层细化_规范.md §2 拆环（共享值下沉 / 经 ctx 注入 / 合并），"
             f"不要登记进 {ZONE_BASELINE_FILE} 当长期豁免", "error"))
 
     stale_count = 0

@@ -708,7 +708,7 @@ def main() -> None:
         # 会以「抄了就能跑的旧配方」形态留在文档里。判定与不判散文的理由 → rules_text 同名函数。
         text_warnings.extend(retired_config_key_checks())
         text_warnings.extend(lib_layering_checks())
-        # 层内 zone 方向 + 同层 SCC（docs/引擎分层细化_plan.md §4 阶段 0/1）：
+        # 层内 zone 方向 + 同层 SCC（docs/引擎分层细化_规范.md §2）：
         # 存量基线内不报；新环/新越级/规则失效 error 出声；锚点吃纯函数防静默失效
         text_warnings.extend(layer_zone_checks())
         text_warnings.extend(layer_scc_checks())
@@ -721,7 +721,7 @@ def main() -> None:
         text_warnings.extend(audio_link_surface_checks())
         # 子系统边界（主路径只经 main:subsystems 通用挂点，不直连 CellMap 实现/类型）
         text_warnings.extend(subsystem_boundary_checks())
-        # 图编译器边界（docs/引擎分层细化_plan.md §3.6 硬验收）：非编译器模块 import
+        # 图编译器边界（docs/引擎分层细化_规范.md §4.3 硬验收）：非编译器模块 import
         # 编译器实现模块必须红；合成夹具自检证明规则会红也会绿
         text_warnings.extend(graph_compiler_boundary_checks())
         text_warnings.extend(graph_compiler_boundary_scope_checks())
