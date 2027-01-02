@@ -712,13 +712,13 @@ def main() -> None:
         # 子系统边界（主路径只经 main:subsystems 通用挂点，不直连 CellMap 实现/类型）
         text_warnings.extend(subsystem_boundary_checks())
         text_warnings.extend(reflection_contract_checks())
-        # 数学视图 mathOps 清单对账（阶段 1 第 5 小步，docs/数学视图_plan.md；§28）：
+        # 数学视图 mathOps 清单对账（阶段 1 第 5 小步，docs/数学视图_规范.md；§28）：
         # schema ↔ JSON 逐字段 + 源码锚唯一性，规则自检锚点在函数开头跑
         text_warnings.extend(math_ops_manifest_checks())
         # 固定梯度 manifest 对账（docs/FSR纳入自身_规范.md §3.4；§29）：
         # manifest ↔ 生成 md ↔ 规范 §3.4 指针/无手工表 + shader 源码锚
         text_warnings.extend(upscale_grad_manifest_checks())
-        # MathRecipe 目录对账（阶段 3 P3，docs/数学视图_plan.md 阶段 3；§30）：
+        # MathRecipe 目录对账（阶段 3 P3，docs/数学视图_规范.md 阶段 3；§30）：
         # recipe ↔ math_ops.json ↔ manifest 行 ↔ 视图目录 ↔ 参数注册表 + 边界适配器锚
         text_warnings.extend(math_recipe_checks())
         # ECS 规范护栏（债-14）：规范 2 调度器禁令 + 规范 5 组件纯度/定义位 + 规范 3 全局可变状态

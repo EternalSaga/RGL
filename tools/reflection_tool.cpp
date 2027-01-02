@@ -268,7 +268,7 @@ static std::string generateBindingsCppm(const BindingsFamily& family, const std:
 		"namespace Knodax {\n" + bindingsTableBody(family, byShader) + "\n}  // namespace Knodax\n";
 }
 
-// ── mathops 子命令（阶段 1 第 4 小步，docs/数学视图_plan.md）：Slang 自由函数签名产物 ──
+// ── mathops 子命令（阶段 1 第 4 小步，docs/数学视图_规范.md）：Slang 自由函数签名产物 ──
 //
 // 三段各自独立职责（schema 字段规则 / 反射候选对账 / 确定性 JSON 序列化），拆成静态
 // helper 而不是塞进 main 的 if 分支：每段都能单独读、单独改，main 里只剩流程顺序。
@@ -278,7 +278,7 @@ struct MathOpResolvedRow {
 };
 
 // schema 字段校验（确定性：按 mathOps 顺序逐条点名第 i 条，失败项全列后再返回）。
-// 判据口径 → docs/数学视图_plan.md §阶段 1 MathOpSpec。
+// 判据口径 → docs/数学视图_规范.md §3 MathOpSpec。
 static bool validateMathOpsSchema(const Knodax::Schema& schema)
 {
 	auto* logger = Knodax::KDXLogger::getInstance();
@@ -1098,7 +1098,7 @@ int main(int argc, char* argv[]) {
 #endif
 		}
 
-		// mathops 子命令（阶段 1 第 4 小步，docs/数学视图_plan.md）：Slang 自由函数签名
+		// mathops 子命令（阶段 1 第 4 小步，docs/数学视图_规范.md）：Slang 自由函数签名
 		// 校验产物（JSON；入库 + 进 SHA1 护栏）。schema.mathOps 段 = 提取清单 + 交叉
 		// 校验期望值，真相源 = 指定 shader 的 import 闭包在 Slang 反射里的自由函数签名。
 		// 🔴 不静默产空：schema.mathOps 为空 = exit 1（空产物会让下游拿一份"看起来正常"

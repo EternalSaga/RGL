@@ -1,6 +1,6 @@
 --!role schema shader
 -- math_ops_schema.lua
--- 阶段 1 第 4 小步 + 阶段 3 P2（docs/数学视图_plan.md）：Slang 自由函数签名校验清单
+-- 阶段 1 第 4 小步 + 阶段 3 P2（docs/数学视图_规范.md）：Slang 自由函数签名校验清单
 -- （mathOps 段）。
 --
 -- ## 覆盖口径（阶段 3 P2 + 阶段 4 P4-A：rcas 试点 + pass5/6/7 扩面）
@@ -20,7 +20,7 @@
 --     `ssgiTemporalPhase`（shader 内联 `% 16u`）、`ssgiTemporalAccumulate`（shader 内联累积式）；
 --   · SSGI shader-only `ssgiSpatialTapKernel` / `ssgiHashU32` / `ssgiRaySeed` /
 --     `ssgiOrthonormalBasis` / `ssgiFallbackRadiance` / `ssgiMarchHiZ`（CPU 无同名对应物）；
--- 均不登记，残留记在 docs/数学视图_plan.md 阶段 5 / 实测数据 §20/§21）。
+-- 均不登记，残留记在 docs/数学视图_规范.md 阶段 5 / 实测数据 §20/§21）。
 --
 -- ## 双源纪律
 -- 真相源 = 编译指定 shader 的 import 闭包里的 Slang 反射到自由函数签名；本表是

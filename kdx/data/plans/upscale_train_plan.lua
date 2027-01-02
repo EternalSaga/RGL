@@ -7,7 +7,7 @@
 -- `upscale.train` 图形态的唯一生产 owner；C++ 静态表只留一条结构化拒绝兜底
 -- （`planUpscaleTrainProviderRequired`，特性生效而 provider 未装载 = 响亮拒绝）。
 --
--- 形状（与 `docs/上采样可微训练_plan.md` 阶段 3B / 阶段 4 切片 2 对齐）：
+-- 形状（与 `docs/上采样可微训练_规范.md` 阶段 3B / 阶段 4 切片 2 对齐）：
 --  · 形态参数 = `loss`（`rg.param_text`；缺省 `"l2"`）：`"l2"` = 既有 9 pass / 17 附件
 --    形态（逐位不变）；`"l2_temporal"` = 追加时域输入上传、temporal dloss 与切片 3a 的
 --    时间维 warp 转置 adjoint 三 pass（16 pass / 25 附件，见下）。两种形态互斥（形态与已有图

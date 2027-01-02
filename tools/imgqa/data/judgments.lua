@@ -2962,7 +2962,7 @@ GT 天空项（刀 6-C）的**独立可见性**：吃 GT 落盘的采样表（�
     why = [[
 **report-only 读数定义，不是画质判据**：`imgqa seq-metrics` 只负责把动态配对序列的空间/时域误差与
 天空覆盖率算清楚并落 JSON，**不设通过/不通过阈值**（退出码 0 只表示算完；缺帧/错尺寸/非有限仍
-fail-fast rc=3）。口径（docs/上采样可微训练_plan.md §3.2/阶段 1C）：线性 HDR tonemap 前 RGB 域，
+fail-fast rc=3）。口径（docs/上采样可微训练_规范.md §3.2/阶段 1C）：线性 HDR tonemap 前 RGB 域，
 MAE/L1/L2/maxAbs + 同格式才定义的 ULP；时域项用**当前帧 un-jittered 基空间速度**（velocity
 `.xy = prev−cur`，`.z` 有效位）warp 上一帧，ΔX = X_t − warp(X_{t−1})：`warpL1` = 时域 loss 项，
 `updateRatio` 与 `frozenGhostShare`（|Δpred|<0.25|Δgt| 的 GT 变化能量占比）把「冻结历史」

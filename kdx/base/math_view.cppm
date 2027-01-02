@@ -24,7 +24,7 @@ module;
 // 正反例 + 六个校验器正反锚 + 变异红线 M1..M10）。阶段 1 第 1 小步落本类型层；gbuffer /
 // upscale / training 声明表已落 kdx/scene/math_view_catalog.cppm（training 表在实现分区
 // math_view_catalog_training.cppm）；Slang 自由函数反射 spike 是后续步骤，见
-// docs/数学视图_plan.md §0.5 与阶段 1。
+// docs/数学视图_规范.md §2 与 §3。
 
 export module math_view;
 

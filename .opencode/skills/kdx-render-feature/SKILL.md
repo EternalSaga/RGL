@@ -183,7 +183,7 @@ RgFeaturePlan planXxx(const RgGraphDesc& desc, const RgPlanInput& input);
 big-bang；新增/改动到的特性优先直接写 Lua plan。已迁 Lua 生产的：`builtin_deferred.lua`（base）、
 `upscale_own_plan.lua`（`aa.fsr` 前向 8 pass）、`upscale_train_plan.lua`（`upscale.train`
 loss+反向，l2/l2_temporal 两形态）、`water_plan.lua`、`vfx_plan.lua`；存量 C++ 生产 plan
-（26 个 feature id：RTGI/DI/SSR/TAA/阴影/材质/debug 等，详见 `docs/数学视图_plan.md` §3.5）
+（26 个 feature id：RTGI/DI/SSR/TAA/阴影/材质/debug 等，详见 `docs/数学视图_规范.md` §6）
 迁完一处就从生产静态表移除该 owner（测试 oracle 可留）。Lua plan 在装载/每次重建图安全点
 执行（不逐帧），有 2M 指令预算与结构化 `RgRefusal`；装载失败 = 拒启动不回落 C++。
 

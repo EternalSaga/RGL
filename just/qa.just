@@ -66,7 +66,7 @@ baseline: baseline-ext baseline-int baseline-raster-ext baseline-raster-int
 regress *ARGS="":
     @python tools/regress.py {{ ARGS }}
 
-# 静态参考 GT（dev-only，docs/上采样可微训练_plan.md 阶段 1A）：aa=off + 抖动开
+# 静态参考 GT（dev-only，docs/上采样可微训练_规范.md 阶段 1A）：aa=off + 抖动开
 # 连拍 N 帧 scene_hdr（线性 HDR，tonemap 前）→ 逐像素浮点均值 + N vs 2N 收敛读数。
 # 产物 build/gt_dataset/（不入 git）；口径/正反锚/子命令 → tools/gt_static_ref.py docstring
 gt-static-ref *ARGS="":

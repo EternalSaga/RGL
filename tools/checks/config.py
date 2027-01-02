@@ -648,7 +648,7 @@ REFLECTION_SHAPE_TO_SLANG_TYPES = {
 # 同一处漂移报两遍只会训练人忽略警告 ⟹ 本面对它整份让位，不是漏了它。
 REFLECTION_CONSTANTS_SHADER_EXEMPT = ("kdx/shaders/meshlet_cull_schema.lua",)
 
-# ─── 数学视图 mathOps 清单对账（阶段 1 第 5 小步，docs/数学视图_plan.md；规则 =
+# ─── 数学视图 mathOps 清单对账（阶段 1 第 5 小步，docs/数学视图_规范.md；规则 =
 # rules_math_view.math_ops_manifest_checks，判据全景 → docs/风格检查规则.md §28）─────
 # 两侧唯一来源：schema = 提取清单 + 交叉校验期望值（`just reflect` 的 mathops 子命令吃它），
 # JSON = 入库生成物（SHA1 护栏只哈希输入、看不见产物被手改 ⟹ 逐字段对账由本规则做）。
@@ -665,7 +665,7 @@ UPSCALE_GRAD_MANIFEST_MD = "kdx/generated/upscale_grad_manifest.md"
 UPSCALE_GRAD_TEMPLATE = "tools/templates/upscale_grad_manifest_md.inja"
 FSR_SPEC_MD = "docs/FSR纳入自身_规范.md"
 
-# ─── MathRecipe 目录对账（阶段 3 P3 + 阶段 4 P4-A，docs/数学视图_plan.md；规则 =
+# ─── MathRecipe 目录对账（阶段 3 P3 + 阶段 4 P4-A，docs/数学视图_规范.md；规则 =
 # rules_math_view.math_recipe_checks，判据全景 → docs/风格检查规则.md §30）─────────────
 # recipe 表数据（含 BoundaryOpSpec 注册表）住 kdxscene 的 math_recipe_catalog 三份文件
 # 的 `@recipe-data` 标记区（impl = rcas 参考臂；training_mask = pass5/6 遮罩 seed 链；

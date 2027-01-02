@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """静态参考 GT 生成（dev-only，阶段 1A）。
 
-参考口径（docs/上采样可微训练_plan.md §3.1 / 阶段 1A）：
+参考口径（docs/上采样可微训练_规范.md §3.1 / 阶段 1A）：
   · 同一渲染器 / 同一 shading / 同一后处理；`aa=off` + 亚像素 jitter 开；
   · 冻结场景状态、固定机位、输出分辨率（`render_scale=1.0` 档）；
   · 连续 N 帧子像素抖动样本 → **线性 HDR（tonemap 前）** 逐像素浮点均值（`scene_hdr`）；

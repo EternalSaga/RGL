@@ -8,7 +8,7 @@
 > 配套参考文件：`docs/参考资料/dnn加速与量化/`（SPIR-V / Vulkan / Slang 规范与量化论文）；
 > 设备实测记录：`docs/参考资料/dnn加速与量化/设备实测_2026-12-31.md`。
 > 相关：`docs/FSR纳入自身_规范.md`（可替换节点契约/8 pass 现状/§8 移交项）、
-> `docs/上采样可微训练_plan.md`（GT、可微、参数/权重分层、QAT/STE 后续项）、
+> `docs/上采样可微训练_规范.md`（GT、可微、参数/权重分层、QAT/STE 后续项）、
 > `docs/架构.md` §5（渲染图=计算图）、`docs/FSR输入契约.md`。
 
 ---
@@ -194,7 +194,7 @@ shape 列表 + memory model + int8/dot 位），并在特性解析/图 plan 期�
   bias reduce、outer product accumulate），但模块头明确 `[ExperimentalModule]`/
   「DO NOT USE IN PRODUCTION」，接口随时会变；适合做小网络原型/参考，不建议作为生产训练
   或推理契约。
-- 与 `docs/上采样可微训练_plan.md` §3.4 一致：完整链反向本来就允许手写 adjoint；DNN 权重
+- 与 `docs/上采样可微训练_规范.md` §3.4 一致：完整链反向本来就允许手写 adjoint；DNN 权重
   训练可以先在外部 FP32 框架/离线做，再把导出的权重/scale 给 Slang 推理；若以后要在图内训
   权重，优先手写/框架式 GEMM 反向（FP32/FP16），不要绑定实验模块。量化感知训练用 FP32
   master + STE/LSQ 在训练框架里做，推理内核保持简单。
@@ -243,7 +243,7 @@ shape 列表 + memory model + int8/dot 位），并在特性解析/图 plan 期�
 
 ### 3.3 权重 sidecar（与训练计划的参数分层一致）
 
-按 `docs/上采样可微训练_plan.md` §3.3：Lua `fsr.tunables` 只放标量超参，CNN 权重/大张量走
+按 `docs/上采样可微训练_规范.md` §3.3：Lua `fsr.tunables` 只放标量超参，CNN 权重/大张量走
 二进制 sidecar + GPU buffer。建议 sidecar 至少自描述：schema 版本、模型/训练运行 ID、
 dtype（fp16 / int8 / fp8e4m3）、layout 与 shape 变体、tensor 清单（名字/维度/偏移/字节数）、
 量化元数据（权重 per-channel scale、激活 scale 策略/校准数据版本）、整体 sha256。同一网络
@@ -295,7 +295,7 @@ RDNA3/RDNA3.5/RDNA2 上正是用 INT8 模型。
   先 clamp 后转整型）；把量化公式写进单一参考实现，并用 CPU/GPU 对拍（int8 GEMM 可用
   int32 精确对拍，避免用浮点容差掩盖舍入差异）。
 - **校准/训练**：
-  - PTQ 起步：用 `docs/上采样可微训练_plan.md` 的 GT 数据集（按场景/序列划分，留出集
+  - PTQ 起步：用 `docs/上采样可微训练_规范.md` 的 GT 数据集（按场景/序列划分，留出集
     隔离）统计权重/激活范围；每层做敏感度分析（int8 后 loss/画质退化），决定哪些层回退
     FP16。
   - QAT：FP32 master 权重 + 权重/激活 fake-quant（STE 直通），必要时 learnable scale
@@ -363,7 +363,7 @@ RDNA3/RDNA3.5/RDNA2 上正是用 INT8 模型。
    INT8 全量化 QAT；FP8 只作为 NVIDIA/RDNA4 独立实验档。量化前先确定层结构/特征图尺寸/
    HDR 边界层，再谈 per-channel/逐 tile scale。
 5. 任何接进默认 `aa.fsr` 的候选都单独 A/B + 预算 + 用户验收；DNN/权重/训练数据不入默认
-   交付路径，沿用 `docs/上采样可微训练_plan.md` §3.7。
+   交付路径，沿用 `docs/上采样可微训练_规范.md` §3.7。
 
 ---
 
@@ -426,7 +426,7 @@ RDNA3/RDNA3.5/RDNA2 上正是用 INT8 模型。
 - 分辨率/预算：pass 4/5/6 的 mask 保持原分辨率（render/half-res）即可；优先 1×1/逐像素
   MLP（每像素几百 MAC）或 half-res 上 3×3 depthwise（避免全分辨率 3×3 高通道 conv 在
   RDNA3.5 核显上超预算）。一个模块 <10k 参数、<1 MB 权重；训练/部署都很轻，也自然
-  落到 `docs/上采样可微训练_plan.md` §3.3 的二进制 sidecar + resident buffer 分层。
+  落到 `docs/上采样可微训练_规范.md` §3.3 的二进制 sidecar + resident buffer 分层。
 
 ### 7.3 分阶段落地顺序（每步都可独立验收）
 
@@ -436,7 +436,7 @@ RDNA3/RDNA3.5/RDNA2 上正是用 INT8 模型。
    - 输出：per-pixel 的 stability/instability、disocclusion、reactive/thin、accumulation 修正；
    - 训练信号：直接走最终 GT 图像 loss + **时域项**（不能用单帧 loss——mask 直接控历史混合，
      单帧 loss 的平凡解就是锁死历史 ghosting，债-103 红线在这里尤其致命）；通过
-     `docs/上采样可微训练_plan.md` 的可微反向/TBPTT 训练；若先固定其他 8 pass 参数、只训头，
+     `docs/上采样可微训练_规范.md` 的可微反向/TBPTT 训练；若先固定其他 8 pass 参数、只训头，
      更容易定位收益；
    - 现役硬门（`round(acc*100)>1`、阈值、`sign` 判据）在训练时可用连续 sigmoid/soft 版本，
      推理时再按验收决定是否保留硬门/STE；残差头零初始化保证起点等于基线。
@@ -469,7 +469,7 @@ RDNA3/RDNA3.5/RDNA2 上正是用 INT8 模型。
 - **验收**：初始残差 0 时行为/锚逐位不变；训练后在留出静态/动态序列 + 现有
   `just regress`/`smoke` 上 A/B，必须同时看时域指标（闪烁/ghosting/遮挡区）；
   反锚包含「冻结历史/损掩膜必被时域项与留出集检出」。DNN 头若过拟合或锁历史，按
-  `docs/上采样可微训练_plan.md` 的留出集/伪影判据退回解析基线。
+  `docs/上采样可微训练_规范.md` 的留出集/伪影判据退回解析基线。
 
 ### 7.5 为什么论文/业界多数走「全神经网络」，但小 DNN 替换仍有位置
 

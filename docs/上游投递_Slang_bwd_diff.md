@@ -229,7 +229,7 @@ math is not wrong. Since 2026.22.1 no longer reproduces, this report is specific
      反向入口 SPIR-V 编译 rc=0、两个反锚仍被检出；
   3. 记录移除薄包装的 commit 与版本读数。
 - **重开条件**：若未来升级到新 pin 后 `run.sh --case repro --expect-bug` 再次 rc=0，按本文
-  §2 的读数与生成码证据重开，恢复薄包装并在 `docs/上采样可微训练_plan.md` 记录。
+  §2 的读数与生成码证据重开，恢复薄包装并在 `docs/上采样可微训练_规范.md` 记录。
 
 ## 5. 投递步骤（shader-slang/slang）
 

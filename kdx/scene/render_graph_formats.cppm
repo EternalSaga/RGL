@@ -9,7 +9,7 @@ import kdxvk;
 // render_graph.cppm 接口（含"两表分立"的理由：合并会让 kind=offscreen 声明出深度格式
 // → RT 缓存按颜色建深度图 = invalid usage，只有 VVL 抓得到）。
 //
-// 阶段 3 P2（docs/数学视图_plan.md）：格式名/vk::Format 的单源 = 下面两张表
+// 阶段 3 P2（docs/数学视图_规范.md）：格式名/vk::Format 的单源 = 下面两张表
 // （`ImageFormat` / `DepthFormat` 枚举在接口 `render_graph.cppm`，枚举值 ↔ 名字 ↔
 // vk::Format 的对应关系只在本文件写一次；`rgImageFormatName/parseRgImageFormat/
 // resolveRgImageFormat/...` 全部从表派生，Lua `rg.image_format.*` / `rg.depth_format.*`

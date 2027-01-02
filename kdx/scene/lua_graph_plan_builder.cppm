@@ -12,7 +12,7 @@
  *   - `g:insert_before(pass, "tonemap")` 消费 pass；
  *   - 枚举走 `Scalar<Enum>` + prelude 常量（`rg.usage.sampleRead`），不再传裸字符串。
  *
- * 阶段 3 P2 升级（docs/数学视图_plan.md §3.1 P2 + §3 FFI 强类型收敛草案）：
+ * 阶段 3 P2 升级（docs/数学视图_规范.md §2 强类型 Lua API 契约）：
  *   - 颜色/深度格式走 `render_graph` 导出的 `ImageFormat` / `DepthFormat` 强类型枚举
  *     （`new_attachment(name, kind)` 无 format 字符串参数，由 builder 的 `image_format` /
  *     `depth_format` 设置；交换链/深度/buffer 的 `"inherit"` 不再暴露给脚本）；

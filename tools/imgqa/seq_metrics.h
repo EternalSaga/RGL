@@ -2,7 +2,7 @@
 #define KDX_IMGQA_SEQ_METRICS_H
 // seq_metrics.h —— `imgqa seq-metrics` 的**纯度量层**跨 TU 面（dev-only，report-only）。
 //
-// ## 口径（docs/上采样可微训练_plan.md §3.2 / 阶段 1C）
+// ## 口径（docs/上采样可微训练_规范.md §3.2 / 阶段 1C）
 //
 // 全部空间/时域误差在**线性 HDR（tonemap 前）RGB 域**计算，单位 = scene_hdr 的线性辐亮度；
 // alpha 不参与统计；分母 = 有效像素数（mask 非零且 warp 有效）× 3 通道。PSNR/SSIM 不作判据

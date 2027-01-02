@@ -64,7 +64,7 @@ export struct SchemaEnum {
 	std::vector<std::pair<std::string, uint32_t>> cases;
 };
 
-// mathOps（阶段 1 第 4 小步，docs/数学视图_plan.md）：Slang 自由函数签名的提取清单 +
+// mathOps（阶段 1 第 4 小步，docs/数学视图_规范.md）：Slang 自由函数签名的提取清单 +
 // 交叉校验期望值（真相源 = Slang 反射；本表只声明期望签名与归属，写错只会拒绝生成）。
 export struct SchemaMathOpParam {
 	std::string name;

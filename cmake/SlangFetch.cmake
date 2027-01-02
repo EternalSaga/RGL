@@ -1,7 +1,7 @@
 # ─── Slang 编译器：系统 slangc 优先 + FetchContent 官方预构建回退 ────────────────
 # vcpkg shader-slang port 停在 2026.7.1（上游 master 亦同，Slang 月更，落后 9+ release），
 # 见 git:docs/archive/heap_texture_research.md §九.4。历史上这里只 pin 2026.16 走 FetchContent；
-# 2026-12-31 计划（docs/上采样可微训练_plan.md §3.6 / 阶段 0）改为：
+# 2026-12-31 计划（docs/上采样可微训练_规范.md §3.6 / 阶段 0）改为：
 #
 #   1. $ENV{SLANGC_DIR} 显式覆盖（试别版本/离线；只查该目录，不查 PATH）；
 #   2. 系统 PATH 上的 slangc（KDX_SLANG_SYSTEM=ON，默认）；

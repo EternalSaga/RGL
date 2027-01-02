@@ -2,10 +2,10 @@
 
 > **状态：现行架构规范（2026-12-31 结案收敛）。** 由原 FSR 纳入自身计划结案后收敛为现行
 > 契约/约束/判据；原计划的实施流水账、阶段估算与逐刀读数已删，原文可从 git 历史里的同名
-> 旧文件查。**活跃实施计划 = `docs/上采样可微训练_plan.md`**
+> 旧文件查。**现行训练/GT/可微规范 = `docs/上采样可微训练_规范.md`**
 > （GT 基础设施、固定梯度/反向入图、参数缓冲、TBPTT、首次自动调参）。
 >
-> 相关：`docs/FSR输入契约.md`（输入口径与实测）、`docs/上采样可微训练_plan.md`（后续训练/GT/可微
+> 相关：`docs/FSR输入契约.md`（输入口径与实测）、`docs/上采样可微训练_规范.md`（后续训练/GT/可微
 > 实施）、`docs/还债总账.md` 债-102/债-103、`docs/架构.md` §5（渲染图=计算图）、
 > `docs/phase14_plan.md`（FSR 接线与换轨历史）、`docs/compute_调研.md`（图外 compute 边界）。
 > 本文所有 `§N` 指**本文**；指其他文档一律写全名。
@@ -27,7 +27,7 @@
   复用；交付库零 oracle 钩子符号。
 - **可微与训练边界**：8 pass 连续数学已标 `[Differentiable]`（fp32 训练口径 / fp16 dev-only 部署
   对拍），离线梯度对拍通过；**反向 pass 入图、参数/梯度缓冲、TBPTT、GT 与调参闭环**归
-  `docs/上采样可微训练_plan.md`（§8），不留在图外当永久形态。
+  `docs/上采样可微训练_规范.md`（§8），不留在图外当永久形态。
 
 ---
 
@@ -128,9 +128,9 @@
   2026.22.1+ 后可用复现脚本 `--expect-fixed` 验证再移除包装。
 - **自动微分不是硬依赖**：允许手写 adjoint Slang（graph/资源/非可导点手写；简单连续局部数学可
   继续 `bwd_diff`）；前向保持单一来源，手写反向靠全链有限差分/解析梯度体检兜底。
-- 后续（归 `docs/上采样可微训练_plan.md`）：反向 pass 入图+梯度附件、参数/梯度缓冲与确定性归约、
+- 后续（归 `docs/上采样可微训练_规范.md`）：反向 pass 入图+梯度附件、参数/梯度缓冲与确定性归约、
   优化器、TBPTT 窗口与 checkpointing、GT 基础设施与首次自动调参闭环。**阶段 4 已收口**
-  （2027-01-01；离线 TBPTT 候选 1 + 首次自动调参；未做项 → `docs/上采样可微训练_plan.md §8`）。
+  （2027-01-01；离线 TBPTT 候选 1 + 首次自动调参；未做项 → `docs/上采样可微训练_规范.md §8`）。
   **dev-only 离线训练状态缓存合同**（现行，生产图按需状态缓存尚未接）：每帧保存 9 枚 history
   状态 `internal_upscaled_1/2`、`luma_history_1/2`、`accumulation_1/2`、`luma_1/2`、`new_locks`
   + 1 枚 `upscale_out` 输出槽（承担 `training_prev_out` 历史语义），窗口 K 槽（K=2/4，burn-in
@@ -230,7 +230,7 @@ pass7 对采样后低分辨率输入（mask/luma）作 STE（rgba8/r16 存储量
 - 出厂/QA `runtime.lua` 不写 `tunables` 表（缺表=默认）；`tools/smoke.py --set` 暂不支持多行嵌套
   表（按既有 `patch_lua` 单行值替换），训练脚本直接写配置或另接工具。
 - 编译期常量**不逐个暴露成手配键**（2026-12-31 用户裁决）：后续走参数注册表/参数缓冲 + 训练
-  自动调出，归 `docs/上采样可微训练_plan.md`。
+  自动调出，归 `docs/上采样可微训练_规范.md`。
 
 - **阶段 3B-2b-4 dev-only host 优化器（`training.lua`，不新增 `fsr.tunables` 键）**：`optimizer =
   "none" | "sgd" | "adam"`（缺省 `none` = 交付零影响）、`learning_rate`（有限 ∈ `[0,1e6]`；非 none 必填
@@ -241,7 +241,7 @@ pass7 对采样后低分辨率输入（mask/luma）作 STE（rgba8/r16 存储量
   单源写 `upscale_param_buffer`），`FsrTunablesLive` 热重载**不静默覆盖**（`/state fsr.tunables` 仍申报
   活值，不等价于优化器缓冲参数；显式重置/关优化器重启才回到活值写者）；优化器关闭时原活值热重载路径
   逐位不变。候选参数只经 `file_io::writeTextAtomic` 另落文件（6 个 snake_case 语义参数 + 注释头，绝不
-  自动改 `runtime.lua`/交付默认/`/state`/readback 白名单）。（验收/读数 → `docs/上采样可微训练_plan.md`
+  自动改 `runtime.lua`/交付默认/`/state`/readback 白名单）。（验收/读数 → `docs/上采样可微训练_规范.md`
   3B-2b-4 落地块。）
 
 - **阶段 4 切片 2 dev-only 正式 loss（`training.lua`，不新增 `fsr.tunables` 键）**：`loss =
@@ -259,7 +259,7 @@ pass7 对采样后低分辨率输入（mask/luma）作 STE（rgba8/r16 存储量
   `training_math_temporal.slang`）。首帧/重置后无有效前帧由共享相位
   `UpscaleFrameParityState::isFirstFrame` 跳过。`loss="l2"` 时时域槽/缓冲/读取/上传零挂载。
   数据加载仍走 `training_dataset` 唯一入口（`frame_index>=1`，prev GT 经窗口入口）；夹具 =
-  `tools/training_temporal_loss_check.py`（读数 → `docs/上采样可微训练_plan.md` 阶段 4 切片 2）。
+  `tools/training_temporal_loss_check.py`（读数 → `docs/上采样可微训练_规范.md` 阶段 4 切片 2）。
 
 - **阶段 4 切片 3a dev-only 时间维 warp 转置 adjoint（K>1 TBPTT 历史 seed 原语；K=1 仍
   detach）**：前向 warp 采样算子的精确转置 = 对每个有效当前像素 q
@@ -278,7 +278,7 @@ pass7 对采样后低分辨率输入（mask/luma）作 STE（rgba8/r16 存储量
   状态缓存接入**：K=1 下 dgrad 无任何图内消费者、不进 `dParams`/优化器（图事实反锚
   `tests/test_training_graph.cppm`）；读回白名单 28→29；夹具 =
   `tools/training_temporal_warp_adjoint_check.py`（`--selftest` + 真 GPU CPU 精确转置/
-  两跑 SHA/反锚；读数 → `docs/上采样可微训练_plan.md` 阶段 4 切片 3a）。
+  两跑 SHA/反锚；读数 → `docs/上采样可微训练_规范.md` 阶段 4 切片 3a）。
 
 ---
 
@@ -357,13 +357,13 @@ pass7 对采样后低分辨率输入（mask/luma）作 STE（rgba8/r16 存储量
 
 ## 8. 移交、未闭环项与重开条件
 
-- **已移交 `docs/上采样可微训练_plan.md`（不得失踪）**：① 训练 GT 基础设施（静态参考 + 动态
+- **已移交 `docs/上采样可微训练_规范.md`（不得失踪）**：① 训练 GT 基础设施（静态参考 + 动态
   序列/指标）；② 参数注册表 + 全链梯度体检 + 固定梯度策略；③ 反向 pass 入图/参数梯度缓冲/跨帧
   TBPTT；④ 首次自动调参闭环；⑤ 参数存储分层（Lua 标量表 + CNN 权重二进制）；⑥ 系统 slang
   优先与 bug 探针/薄包装移除；⑦ 阶段 4 TAA 拆分（无限期延期，重开条件同 §6）。
   阶段 0–4 已完成；**未做事项现行清单（含历史 adjoint 候选 2/3、生产图状态缓存 + host 窗口
   循环、训练/推断分离、目标游戏真实序列、fp16 部署/QAT、CNN/权重、数学视图下一优先）→
-  `docs/上采样可微训练_plan.md §8`**。
+  `docs/上采样可微训练_规范.md §8`**。
 - **仍在本规范口径内、未闭环的小项（不阻塞，按需另起）**：fp16 部署排列接生产构建/运行时
   选择（当前 dev-only `just fsr-own-fp16-check`，预算见 §3.2）；更激进 SPD half 排列；
   `tools/smoke.py --set` 多行嵌套表支持；工厂/QA `runtime.lua` 是否写入 `tunables` 默认键（缺表

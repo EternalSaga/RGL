@@ -63,7 +63,7 @@ export import :model;
 namespace Knodax {
 
 /**
- * 颜色附件格式强类型枚举（阶段 3 P2，docs/数学视图_plan.md）：与 `DepthFormat` **分立**
+ * 颜色附件格式强类型枚举（阶段 3 P2，docs/数学视图_规范.md）：与 `DepthFormat` **分立**
  * 两表，单源 = `render_graph_formats.cppm` 的 `kImageFormatTable`（名字/vk::Format 都只
  * 在那里写一次；`rgImageFormatName` / `resolveRgImageFormat` / `parseRgImageFormat` 从表派生）。
  * Lua / FFI 侧注册为 `Scalar<ImageFormat>`（传错类型 = FFI 当场拒），消灭 `"inherit"` 字符串。

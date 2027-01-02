@@ -139,7 +139,7 @@ return {
         jitter = true,
         -- dev-only 固定帧间隔（毫秒；0.0 = 关 = 墙钟，交付逐位不变）。阶段 1B 动态 GT 采集
         -- 要求训练输入标量可复现：设 > 0 时自家上采样用该定值代替 frameTimeDelta 的墙钟采样
-        -- （`docs/上采样可微训练_plan.md` §3.1/阶段 1B；值同时回显进 /readback manifest）。
+        -- （`docs/上采样可微训练_规范.md` §3.1/阶段 1B；值同时回显进 /readback manifest）。
         fixed_frame_time_ms = 0.0,
     },
 

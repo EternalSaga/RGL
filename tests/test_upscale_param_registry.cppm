@@ -638,7 +638,7 @@ TEST_CASE("参数注册表：阶段 3B-2b-3 反向完备性声明（首期 6 项
 		!= structuralZeroNames.end());
 	CHECK(std::find(structuralZeroNames.begin(), structuralZeroNames.end(),
 		"accumulation_added_per_frame") != structuralZeroNames.end());
-	// 结构零/条件零 reason 对账（口径见 docs/上采样可微训练_plan.md 3B-2b-2c/2d 与 §3.4）。
+	// 结构零/条件零 reason 对账（口径见 docs/上采样可微训练_规范.md 3B-2b-2c/2d 与 §3.4）。
 	const auto* react = findUpscaleBackwardCompleteness("reactiveness_scale");
 	REQUIRE(react != nullptr);
 	CHECK(react->structuralZero == UpscaleStructuralZeroKind::defaultZeroInput);

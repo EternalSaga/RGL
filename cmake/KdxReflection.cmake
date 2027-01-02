@@ -167,7 +167,7 @@ function(kdx_reflect_compute_push module_name)
 endfunction()
 
 # 调用：kdx_reflect_mathops(<schema 相对 kdx/> <JSON 产物名 相对 generated/>)
-# mathOps 自由函数签名校验产物（阶段 1 第 4 小步，docs/数学视图_plan.md）。产物是 **JSON**
+# mathOps 自由函数签名校验产物（阶段 1 第 4 小步，docs/数学视图_规范.md）。产物是 **JSON**
 # （不是 C++ 生成物 ⟹ 不进 KDX_GENERATED_CPPM），消费者 = 后续 Python 检查器 / MathOp 表。
 # 编译 shader 名单 = 覆盖 mathOps 表涉及的每一条 import 闭包（工具端逐 shader 一台
 # SlangContext，按 op 跨上下文查名）：
@@ -537,7 +537,7 @@ kdx_reflect_slang(shaders/upscale_params.slang shaders/upscale_trainable_params_
 # R3/R4 要求 StructuredBuffer/RWStructuredBuffer 的元素类型住可 import 契约单元 + 两侧吃生成物。
 kdx_reflect_slang(shaders/training_contract.slang shaders/training_contract_schema.lua training_contract_types_generated)
 
-# 阶段 1 第 4 小步（docs/数学视图_plan.md）：mathOps 自由函数签名校验产物（JSON，进 SHA1
+# 阶段 1 第 4 小步（docs/数学视图_规范.md）：mathOps 自由函数签名校验产物（JSON，进 SHA1
 # 护栏；不是 C++ 生成物故不进 KDX_GENERATED_CPPM）。schema = math_ops_schema.lua，首期 4 个
 # 函数来自 upscale_accumulate_sharpen.comp.slang 的 import 闭包。
 kdx_reflect_mathops(shaders/math_ops_schema.lua math_ops.json)

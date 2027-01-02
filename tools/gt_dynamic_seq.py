@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """动态配对序列生成与校验（dev-only，阶段 1B）。
 
-口径（docs/上采样可微训练_plan.md §3.1 / §3.9 / 阶段 1B）：
+口径（docs/上采样可微训练_规范.md §3.1 / §3.9 / 阶段 1B）：
   · 每个训练帧的 LR 输入与 GT 必须是**同一状态 S(t)**（相机位姿 / 物体 / 动画 / 灯一致）；
   · LR 输入 = 上采样实际消费的输入面：`ao_applied`（FSR 色输入链头，线性 HDR pre-upscale）、
     `depth`（主深度 D32）、`velocity`（基空间 un-jittered 速度，rgba16 `.xy` = prev−cur 像素，

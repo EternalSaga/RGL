@@ -45,11 +45,11 @@ description: Knodax 的 Lua 用法手册——判断一份数据/逻辑该不该
   图级 `backprop` 单开关（由 `trainingActive` 唯一种入，Lua 用 `g:backprop()` 读）控制训练
   反向子图是否生成；默认推断剪掉训练节点/附件，运行期切换明确 `notRuntimeEditable` 拒绝。
   长期方向（2027-01-01 确认）：剩余 26 个仍由 C++ plan 装配的内置特性（RTGI/DI/SSR/TAA/阴影/
-  材质/debug 等，清单 → `docs/数学视图_plan.md` §3.5）也逐步迁 Lua owner，不急、按改动热点
+  材质/debug 等，清单 → `docs/数学视图_规范.md` §6）也逐步迁 Lua owner，不急、按改动热点
   逐个迁，不 big-bang。
   训练图另有 `tests/test_training_graph.cppm`、base/选路/重编译有
   `tests/test_render_graph_base_plan.cppm` 等判据。设计边界（Lua 只管图拓扑；GT 上传/逐帧
-  dispatch/host 优化器仍在 C++） → `docs/上采样可微训练_plan.md` §3.10。
+  dispatch/host 优化器仍在 C++） → `docs/上采样可微训练_规范.md` §3.10。
 - typed FFI 两个真实消费者（**脚本 system 入口**轨）：
   - `physics_script`（kdxscene）：物理演示，`on_start` 建世界、`on_frame` 编排投/推/重置。
   - `play_script`（kdxgame）：村庄试玩控制器，每帧读输入/格子、写 `Transform`/`AnimationState`；
