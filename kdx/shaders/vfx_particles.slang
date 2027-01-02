@@ -117,7 +117,7 @@ uint vfxClearAlive(uint state) { return state & ~(1u << kVfxAliveBit); }
 
 // ─── 材质 / 形状枚举（与 C++ vfx_descriptor 的 VfxMaterial / VfxShape 一一对应）──────
 //
-// 语义单源在 C++（kdx/base/vfx_descriptor.cppm 的白名单解析）；这里只是 GPU 侧判据用的
+// 语义单源在 C++（kdx/base/vfx/vfx_descriptor.cppm 的白名单解析）；这里只是 GPU 侧判据用的
 // 数值拼写。数值进 schema constants（vfx_particles_schema.lua）⟹ C++ 与 shader 两侧同名
 // 常量由 tools/checks/rules_reflection.py 面 3 钉成相等，改一侧不改另一侧即构建期点名。
 // 首版 6 档材质白名单（docs/粒子特效_plan.md §3.3）：

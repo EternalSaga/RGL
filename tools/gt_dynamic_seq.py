@@ -160,7 +160,7 @@ def state_payload(man: dict) -> dict:
     """从引擎逐帧 manifest 抽「场景状态」字段（不含 jitter 相位 / 渲染分辨率相关矩阵）。
 
     状态 = stepIndex + simHash + 相机位姿 + 曝光 + 投影实际 near/far；`simHash` 已覆盖
-    物体变换/灯/自旋/动画相位（见 kdx/base/sim_hash.cppm），相机位姿与曝光补它明确不含的
+    物体变换/灯/自旋/动画相位（见 kdx/base/sim/sim_hash.cppm），相机位姿与曝光补它明确不含的
     两部分。jitter 是采样相位不是状态，故排除。
     """
     cam = man.get("camera")

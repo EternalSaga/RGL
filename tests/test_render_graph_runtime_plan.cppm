@@ -2,7 +2,7 @@ module;
 /**
  * test_render_graph_runtime_plan —— S4.5 运行期资源预规划（纯 CPU，无设备）
  *
- * 被测 = kdx/scene/render_graph_runtime_plan.cppm + :impl：
+ * 被测 = kdx/scene/render_graph/render_graph_runtime_plan.cppm + :impl：
  *   ① 资源表里的附件/变体名字唯一，owner 在目录里且真的 provides 这个名字；
  *   ② 默认变体键产生现有 state（出厂图逐位不变的前提）；
  *   ③ active 特性选出的色链终点正确；

@@ -37,7 +37,7 @@
 
 判据 1 = `docs/restir_spec.md` 单文件；判据 2 = `kdx/` `configs/` `tests/` 下的
 `.slang` / `.cppm` / `.cpp` / `.lua`；判据 3 的实现侧 = `kdx/shaders/(restir|rtgi_di)*`、
-`configs/runtime.lua`、`kdx/base/runtime_config*.cppm`。`third_party/` 全部跳过。
+`configs/runtime.lua`、`kdx/base/config/runtime_config*.cppm`。`third_party/` 全部跳过。
 
     用法：python3 tools/checks/restir_spec_checks.py [-v]
     退出码：0 = 三条全过；1 = 有命中或扫描面建立失败（**失败不静默放行**）
@@ -76,7 +76,7 @@ DEP_SCAN_EXT = (".slang", ".cppm", ".cpp", ".lua")
 
 # ── 判据 3：实现侧文件面与常量/数值提取 ────────────────────────────────
 IMPL_SHADER = re.compile(r"^kdx/shaders/(?:restir|rtgi_di)[^/]*\.slang$")
-IMPL_EXTRA = re.compile(r"^(?:configs/runtime\.lua|kdx/base/runtime_config[^/]*\.cppm)$")
+IMPL_EXTRA = re.compile(r"^(?:configs/runtime\.lua|kdx/base/config/runtime_config[^/]*\.cppm)$")
 STATIC_CONST = re.compile(
     r"static\s+const\s+[\w<>:]+\s+(k\w+)\s*=\s*"
     r"(0[xX][0-9a-fA-F]+|\d+(?:\.\d+)?(?:[eE]-?\d+)?)[uUfF]?\s*;")

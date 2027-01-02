@@ -1,7 +1,7 @@
 module;
 #include <doctest/doctest.h>
 /**
- * test_camera_rpc —— RPC 相机姿态编码（kdx/base/camera_rpc.cppm 的 rpcCameraPoseJson）契约
+ * test_camera_rpc —— RPC 相机姿态编码（kdx/base/debug/camera_rpc.cppm 的 rpcCameraPoseJson）契约
  *
  * 被测 = `/state` 与 `/camera` 共用的**唯一一份**相机姿态编码。判据钉四件事：
  *   ① 字段集恰为 mode/position/target/up/yawDegrees/pitchDegrees/fovDegrees（不多不少）；

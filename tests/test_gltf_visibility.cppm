@@ -6,7 +6,7 @@ module;
 #include <string_view>
 
 // glTF 节点 extras 可见性元数据回归（P1，docs/编辑器通用设计.md §6）：
-// 被测对象 = kdx/base/gltf_material_parse.cppm 的 parseNodeVisibility + loader 的
+// 被测对象 = kdx/base/assets/gltf_material_parse.cppm 的 parseNodeVisibility + loader 的
 // mesh→node 归属。元数据是资产事实（中性），坏类型只回落 + warn，绝不整体失败。
 //
 // ## 变异红线声明（改哪个 → 哪条红）

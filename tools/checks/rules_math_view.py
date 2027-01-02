@@ -37,7 +37,7 @@
 
 **不覆盖面（明写）**：不重新跑 Slang 反射（`just reflect` 才是反射对账面，本规则是纯文本；
 schema↔JSON 两侧可以一起陈旧）；不比 shader 里函数体数学表达式（那是梯度夹具/门的事）；
-不校验 `passState` 词表是否存在（那是 `kdx/base/pass_vocabulary.cppm` 的编译期/测试面）。
+不校验 `passState` 词表是否存在（那是 `kdx/base/core/pass_vocabulary.cppm` 的编译期/测试面）。
 
 ## severity 口径（照 rules_reflection / rules_rpc 的两档）
 
@@ -2598,9 +2598,9 @@ def _reconcile_recipes(
         catalog_rels=None,
         math_ops_rel: str = MATH_OPS_JSON,
         manifest_rel: str = UPSCALE_GRAD_MANIFEST,
-        view_catalog_rel: str = "kdx/scene/math_view_catalog_impl.cppm",
-        constants_rel: str = "kdx/scene/render_graph_contracts.cppm",
-        param_registry_rel: str = "kdx/base/upscale_param_registry_impl.cppm",
+        view_catalog_rel: str = "kdx/scene/math/math_view_catalog_impl.cppm",
+        constants_rel: str = "kdx/scene/render_graph/render_graph_contracts.cppm",
+        param_registry_rel: str = "kdx/base/upscale_training/upscale_param_registry_impl.cppm",
         exec_metadata_text: str | None = None,
         bindings_text: str | None = None,
         push_context_text: str | None = None,

@@ -37,7 +37,7 @@ import point_shadow_rt;  // pointShadowRtConeTanTheta / pointShadowRtPixelSeed /
 
 // ── 米制/评估常数（与 C++/方向光同值的**镜像**，各带出处）────────────────────────────
 //
-// 深度偏置：镜像 kdx/scene/scene_data.cppm 的 `kShadowDepthBiasWorld`（米，世界光深域；
+// 深度偏置：镜像 kdx/scene/scene_runtime/scene_data.cppm 的 `kShadowDepthBiasWorld`（米，世界光深域；
 // 0.0015 NDC × 参考跨度 3.9029 的标定值）。shader 读不到 C++ 常量，只能镜像；两处必须同步
 // （改一处 = 点光 EVSSM 的 acne/peter-panning 与方向光分家）。
 static const float kPointEvssmDepthBiasMeters = 0.0058543543;

@@ -17,7 +17,7 @@ module;
  *      缺 `light`/缺 `hi_z` 拒绝。
  *
  * ## 期望值出处（不抄被测码）
- *   - 网格/字数/视锥/6 不等式 = `kdx/base/di_tile_math.cppm` 文件头与
+ *   - 网格/字数/视锥/6 不等式 = `kdx/base/render_math/di_tile_math.cppm` 文件头与
  *     `kdx/shaders/di_tile_cull.comp.slang` 同式的闭式数学契约；
  *   - 1280×720：`80×45` tile、`4 + 80·45·64 = 230404` 字（手算）；
  *   - 1920×1080：`120×68` tile、`4 + 120·68·64 = 522244` 字（手算 NPOT）；

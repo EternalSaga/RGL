@@ -4,7 +4,7 @@ module;
 #include <string>
 
 // P3 主相机剖视/可见性（docs/编辑器通用设计.md §6）：
-// 被测 = kdx/base/scene_visibility.cppm（策略 + 纯函数）+ MeshAsset::visibility 载体 +
+// 被测 = kdx/base/model/scene_visibility.cppm（策略 + 纯函数）+ MeshAsset::visibility 载体 +
 // render_list::collectShadowCasters 的通道分离（隐藏元数据不进入阴影判据）。
 //
 // ## 变异红线声明（改哪个 → 哪条红）

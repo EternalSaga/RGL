@@ -127,8 +127,8 @@ pbr 规格），本 skill 只管零贴图图案这一支。
     `<glb 基名>.kdx.lua` 的 style）。有 normalTexture 缺 TANGENT = **打包失败**（点名
     glb/prim/材质）；proc_* 风格缺 TANGENT = **warning**（明写「程序化法线需要切线基，
     已按 UV 生成」）；其余 = 普通 warning。`--stats` 打「切线来源」行。
-  - 加载路：`kdx/base/gltf_loader_impl.cppm`（判据接线）+
-    `kdx/base/gltf_tangent.cppm`（`resolveVertexTangents`：烘焙逐位原样 / UV 累加 /
+  - 加载路：`kdx/base/assets/gltf_loader_impl.cppm`（判据接线）+
+    `kdx/base/assets/gltf_tangent.cppm`（`resolveVertexTangents`：烘焙逐位原样 / UV 累加 /
     退化才 Frisvad）。有 normalTexture 缺 TANGENT = **加载失败**；其余缺 TANGENT =
     warn + UV 生成。判据 = `tests/test_frisvad_tangent.cppm`（UV 主向对齐 / 退化回落 /
     烘焙逐位不变三条）。

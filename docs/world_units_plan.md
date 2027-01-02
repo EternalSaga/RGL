@@ -129,7 +129,7 @@ SP `squarepatch`（= `/home/robin/program/nrd_run/poseW`，§6.1.0.20/22 量湿�
 | `configs/camera.lua` | `trackball.zoom` | **无量纲比例** | **不动**。⚠ 任务书把 `fpsSpeed`/`zoomSpeed` 并列写 ×100，**只有一半成立**：zoom 的消费点是 `radius×(1∓wheel·zoomSpeed)`，×100 = 每格滚轮 300% ⟹ 一滚穿到相机背后 |
 | `configs/camera.lua` | `sensitivity`（两模式） | 角度 rad/px | 不动 |
 | `configs/camera.lua` | `near 0.1` / `far 8000` | 米 | 不动（有 SceneBounds 时被自适应覆盖，出厂路径不读；归一后 0.1 m / 8 km 才有意义） |
-| `kdx/frame/ecs_impl.cppm` | 自适应近平面下限 | 米 | **改成场景半径比例 0.043R（bistro = 5 m）**。旧世界 0.05 单位的物理值就是 5 m；先按"5 cm 本意"留 0.05 实测**深度精度掉 100 倍**（W 交付面 GI 的 dcr 0.0182→0.0021，−88%），恢复 5 m 后回到 0.0088、再配 tMin 10 cm 回到 0.0183 ⟹ **不是可选项**。比例化是为了不让半径 <5 m 的合成场景 near>far（`test_render_origin` 当场红） |
+| `kdx/frame/ecs/ecs_impl.cppm` | 自适应近平面下限 | 米 | **改成场景半径比例 0.043R（bistro = 5 m）**。旧世界 0.05 单位的物理值就是 5 m；先按"5 cm 本意"留 0.05 实测**深度精度掉 100 倍**（W 交付面 GI 的 dcr 0.0182→0.0021，−88%），恢复 5 m 后回到 0.0088、再配 tMin 10 cm 回到 0.0183 ⟹ **不是可选项**。比例化是为了不让半径 <5 m 的合成场景 near>far（`test_render_origin` 当场红） |
 | tMin 族 **10 枚**（`rtgi_trace`/`restir_init`/`rtgi_probe`/`rtgi_probe_grid`/`rtgi_skynee`/`restir_resolve`×2/`探针追踪 pass`/`探针 GI 重定位`/`探针体积模块`） | `0.001 → 0.1` | 米 | **改成 0.1 m（10 cm）**。旧世界 `0.001 单位` 的物理值是 10 cm，而那一档的 GI 读数是调参基准；先按"1 mm 本意"留 0.001 实测**自交**：W 进尾前 dcr 0.020236→0.004809（−76%）、均值 −19%；回 1 cm 只回一半（0.008666），回 10 cm 才逐项回到基线（0.020058/0.018334，均值 −2.3%）⟹ **1 mm 在 174 m 场景的 float32 精度下挡不住自交**。权威裁决与推导 → `rtgi_probe.comp.slang::kProbeTMin` |
 | `scene_data.cppm` | `kShadowDepthBiasWorld 0.0058543543` | 米 | 不动 ⟹ **验收差异源之一**。消费点除以**本帧**级 0 跨度 ⟹ 跨度 ×100 自动跟上（这正是债-150 搬到世界域的目的）；旧 = 58.5 cm、新 = 真 5.854 mm ⟹ 影子更贴地 |
 | `scene_data.cppm` | `kShadowNormalOffsetScale 1.5` | 图集纹素数 | 不动。`texelSizes[c]` 每帧现算 ⟹ 物理外推随世界 **×100**，与上一条**反向**（一贴地一回撤）⟹ 归因时两条合起来看 |

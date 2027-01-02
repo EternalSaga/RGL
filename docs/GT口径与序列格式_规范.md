@@ -75,7 +75,7 @@ build/gt_dataset/<seq>/             # 数据目录不入 git
 
 所有 `.bin` 容器 = **KDXRAW01**（64B 头 + 原始 payload：magic `KDXRAW01`、width/height/
 bytesPerPixel/formatTag(n<24)/payloadBytes/reserved=0；top-down 行紧密；定义单源
-`kdx/base/raw_image.cppm`）。
+`kdx/base/core/raw_image.cppm`）。
 
 | 文件 | 附件来源 | 容器格式 / 语义 |
 |---|---|---|
@@ -158,8 +158,8 @@ pitchDegrees,fovDegrees}, exposure, near, far}))`（键排序、分隔符 `,`/`:
 
 ### 2.6 训练数据加载器契约与 `gt-split-v1`（阶段 4 切片 1）
 
-> 实现在 `kdx/base/training_dataset.cppm`（实现分区 `training_dataset:impl`）与
-> `kdx/base/training_split.cppm`（实现分区 `training_split:impl`），kdxbase 纯 CPU 零设备。
+> 实现在 `kdx/base/upscale_training/training_dataset.cppm`（实现分区 `training_dataset:impl`）与
+> `kdx/base/upscale_training/training_split.cppm`（实现分区 `training_split:impl`），kdxbase 纯 CPU 零设备。
 > **不改** `gt-dynamic-seq-v1` schema：训练/留出划分住外置列表文件。本刀只做数据侧，不接
 > `TrainingConfig`/训练循环。
 
@@ -175,7 +175,7 @@ pitchDegrees,fovDegrees}, exposure, near, far}))`（键排序、分隔符 `,`/`:
   格式/尺寸/bytesPerPixel 与 manifest 一致；manifest 若声明 `bytes` 必须等于文件实际字节数；
   四张输入尺寸一致；解码后所有值有限（NaN/Inf 拒）；**不做 sha256 校验**（与 GT 加载器一致）。
   错误点名 frame + 输入名 + 原因。
-- **half↔float 单一来源**：`kdx/base/raw_image.cppm` 的 `rawHalfToFloat` / `rawFloatToHalf`
+- **half↔float 单一来源**：`kdx/base/core/raw_image.cppm` 的 `rawHalfToFloat` / `rawFloatToHalf`
   （IEEE binary16：次正规/±0/±Inf/NaN/溢出；`upscale_params` 的 rcasConfig 打包与
   `training_dataset` 输入解码共用）；`capture_sink:pixel` 的私有副本因 import 闭包贴着基线
   暂留，位级对拍在 `tests/test_training_dataset.cppm`（全 65536 位模式）。

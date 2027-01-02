@@ -7,7 +7,7 @@ module;
 /**
  * test_rtgi_specular_probe —— C2c-0 镜面探针 CPU 侧契约（纯 CPU、零设备）。
  *
- * 被测 = `kdx/gfx/rtgi_bake.cppm` 的 `specularProbeRadius` / `sceneSpecularAtlasLayers` /
+ * 被测 = `kdx/gfx/backends/rtgi_bake.cppm` 的 `specularProbeRadius` / `sceneSpecularAtlasLayers` /
  * `buildSceneSpecularProbes` + `scene_radiance_field_types_generated` 的镜面探针契约常量。
  *
  * ## 为什么单独钉

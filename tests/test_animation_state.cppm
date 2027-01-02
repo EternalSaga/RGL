@@ -5,7 +5,7 @@ module;
 /**
  * test_animation_state —— **逐实例**动画状态的时间数学判据（kdxbase，零设备）。
  *
- * 被测 = kdx/base/animation.cppm 的 `sampleTime` / `instanceFrameTime` / `animationFinished`
+ * 被测 = kdx/base/assets/animation.cppm 的 `sampleTime` / `instanceFrameTime` / `animationFinished`
  * （P3-play 新增）+ `wrapTime`（既有，作为循环臂的对照）。全部输入是浮点与步号，
  * 期望值写成闭式常量（手算的 0.35 / 1.0 / 0.0），不从被测函数反推。
  *

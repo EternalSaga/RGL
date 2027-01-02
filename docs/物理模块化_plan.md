@@ -26,11 +26,11 @@
 |---|---|---|
 | 物理后端零渲染依赖 | `physics_types`、`physics`、`physics_impl` | 纯 CPU；Jolt 头只进实现分区 GMF |
 | 渲染侧零物理 import | `kdxgfx` 全部、`kdxframe` 全部 | 不 import `physics*`（第 2 段起由 `rules_layers.render_closure_checks` 机器判，实测 0 条越界边 → §8） |
-| 物理组件住在渲染的契约模块 | `kdx/base/scene_context.cppm` | `RigidBody`、`PhysicsActions`、`PhysicsBallPool`、`PhysicsMeshTemplates` 与 `Transform`/`MeshRef` 同住；渲染侧 import 它就能看见物理 **（第 1 段已改：六枚搬进 `physics_types` / `physics_scene_types`，`scene_context` 不再 import 物理 → §8）** |
-| 场景配置知道物理 | `kdx/base/scene_config.cppm` | `SceneEntityDesc.physics` / `PhysicsEntityDesc`，import `physics_types` **（A 方案：本段保留，数据层仍认识物理）** |
-| 预设生成知道物理 | `kdx/base/procedural_presets.cppm` | `physicsShapeOfPreset`，import `physics_types` **（第 1 段已改：函数搬进 `physics_presets`，预设清单不再 import 物理 → §8）** |
-| 帧循环 import 物理胶水 | `kdx/frame/ecs_impl.cppm` | 系统表硬编码 `physics_input` / `physics`，import `physics_scene` **（第 2 段已改：两个 system 改由 `frame_hooks` 的通用槽注册，`ecs_impl` 不再 import 物理 → §8）** |
-| 热重载 import 物理脚本 | `kdx/app/main_wiring.cppm` | import `physics` / `physics_script` 登记脚本监视链 |
+| 物理组件住在渲染的契约模块 | `kdx/base/model/scene_context.cppm` | `RigidBody`、`PhysicsActions`、`PhysicsBallPool`、`PhysicsMeshTemplates` 与 `Transform`/`MeshRef` 同住；渲染侧 import 它就能看见物理 **（第 1 段已改：六枚搬进 `physics_types` / `physics_scene_types`，`scene_context` 不再 import 物理 → §8）** |
+| 场景配置知道物理 | `kdx/base/config/scene_config.cppm` | `SceneEntityDesc.physics` / `PhysicsEntityDesc`，import `physics_types` **（A 方案：本段保留，数据层仍认识物理）** |
+| 预设生成知道物理 | `kdx/base/assets/procedural_presets.cppm` | `physicsShapeOfPreset`，import `physics_types` **（第 1 段已改：函数搬进 `physics_presets`，预设清单不再 import 物理 → §8）** |
+| 帧循环 import 物理胶水 | `kdx/frame/ecs/ecs_impl.cppm` | 系统表硬编码 `physics_input` / `physics`，import `physics_scene` **（第 2 段已改：两个 system 改由 `frame_hooks` 的通用槽注册，`ecs_impl` 不再 import 物理 → §8）** |
+| 热重载 import 物理脚本 | `kdx/app/runtime/main_wiring.cppm` | import `physics` / `physics_script` 登记脚本监视链 |
 | 构建无条件带 Jolt | `kdx/CMakeLists.txt` 的 `kdxbase` PRIVATE 链接 `kdx_physics_jolt_bridge` | 没有 `KDX_PHYSICS=OFF`；任何链 `kdxbase` 的产物都被动带 Jolt |
 
 ### 1.2 两条容易被漏掉的边
@@ -112,9 +112,9 @@
 6. `scene_config` 的 `physics` 段先保留（A 方案）；`main_scene` 继续在注册实体时挂 `RigidBody`，
    但改为 import 物理契约模块，不经过 `scene_context`。
 
-**涉及面**：`kdx/base/scene_context.cppm`、`kdx/base/scene_config.cppm`、
-`kdx/base/procedural_presets.cppm`、`kdx/frame/shader_registry*.cppm`、
-`kdx/scene/physics*`、`kdx/app/main_scene.cppm`、`tests/test_*`。
+**涉及面**：`kdx/base/model/scene_context.cppm`、`kdx/base/config/scene_config.cppm`、
+`kdx/base/assets/procedural_presets.cppm`、`kdx/frame/renderer/shader_registry*.cppm`、
+`kdx/scene/physics*`、`kdx/app/runtime/main_scene.cppm`、`tests/test_*`。
 
 **验收**：渲染闭包规则先以「warn + 手工核对」跑通，确认零物理边；`just test` 全绿；
 默认场景冒烟 `errors=0`；物理演示冒烟 `errors=0`。
@@ -224,10 +224,10 @@
 
 | 新归主 | 内容 | 从哪来 |
 |---|---|---|
-| `kdx/base/physics_types.cppm` | 刚体组件 `RigidBody` | `scene_context.cppm`（它零 entt 依赖，本就属纯值层） |
-| `kdx/base/physics_scene_types.cppm`（**新**） | `PhysicsActions` / `PhysicsBallTemplate` / `PhysicsMeshTemplate` / `PhysicsMeshTemplates` / `PhysicsBallPool` | `scene_context.cppm`（这五枚要 entt，故与纯值层分格） |
-| `kdx/base/physics_presets.cppm`（**新**） | `physicsShapeOfPreset` | `procedural_presets.cppm`（渲染预设清单自此不 import `physics_types`） |
-| `kdx/base/scene_render_config.cppm`（**新**） | `PipelineSpec` | `scene_config.cppm`，并 `export import` 回 `scene_config` ⟹ 既有消费者零改动 |
+| `kdx/base/physics/physics_types.cppm` | 刚体组件 `RigidBody` | `scene_context.cppm`（它零 entt 依赖，本就属纯值层） |
+| `kdx/base/physics/physics_scene_types.cppm`（**新**） | `PhysicsActions` / `PhysicsBallTemplate` / `PhysicsMeshTemplate` / `PhysicsMeshTemplates` / `PhysicsBallPool` | `scene_context.cppm`（这五枚要 entt，故与纯值层分格） |
+| `kdx/base/physics/physics_presets.cppm`（**新**） | `physicsShapeOfPreset` | `procedural_presets.cppm`（渲染预设清单自此不 import `physics_types`） |
+| `kdx/base/config/scene_render_config.cppm`（**新**） | `PipelineSpec` | `scene_config.cppm`，并 `export import` 回 `scene_config` ⟹ 既有消费者零改动 |
 
 `scene_context.cppm` 自此 **不 import 任何 `physics*` 模块**；`kdx/frame/` 与 `kdx/gfx/` 下
 `import scene_config;` 实测零命中（原只有 `shader_registry.cppm` / `shader_registry_impl.cppm` 两处，
@@ -254,8 +254,8 @@ struct 仍按 error 出声。覆盖面读数（`just build` 的 `ECS 规范护�
 临时在 `physics_types.cppm` 的 `RigidBody` 里加一条 `const float*` 字段 ⟹ 红
 「组件 RigidBody 非纯数据 … 指针/引用成员——组件只存值与资产 ID」（`physics_types.cppm:117`）；
 临时在 `physics_scene_impl.cppm` 用一枚不存在的组件 `GuardProbeComponentXyz` ⟹ 红「组件
-GuardProbeComponentXyz（kdx/scene/physics_scene_impl.cppm 当组件用）不在契约模块集合
-kdx/base/scene_context.cppm、kdx/base/physics_types.cppm、kdx/base/physics_scene_types.cppm」。
+GuardProbeComponentXyz（kdx/scene/physics/physics_scene_impl.cppm 当组件用）不在契约模块集合
+kdx/base/model/scene_context.cppm、kdx/base/physics/physics_types.cppm、kdx/base/physics/physics_scene_types.cppm」。
 两次探针（各插入 1 行）跑完即还原，还原后 `grep -c guardProbe` 两文件均为 0、style-check 回到
 15 条 ERROR，并用 `diff` 逐字节确认与插入前备份相同。
 同步改了 `docs/风格检查规则.md` §9 与 `docs/相对坐标地基_plan.md`（原写 `ECS_COMPONENT_MODULE`
@@ -298,7 +298,7 @@ kdx/base/scene_context.cppm、kdx/base/physics_types.cppm、kdx/base/physics_sce
 1. **模块命名**：§4 第 1 段拟名 `procedural_presets_physics`，实际取 **`physics_presets`**。理由 =
    第 4 段要立的机器判据是「`kdxgfx`/`kdxframe` 的传递 import 闭包里不许出现 `physics*`」，名字带
    `physics` 前缀让那条规则按前缀就能认（不必维护一份"哪些模块算物理"的名单，名单 = 第二个真相源）。
-   代价：`kdx/base/physics_presets.cppm` 的**内容**是物理侧的预设出口，不在"预设"命名族里，
+   代价：`kdx/base/physics/physics_presets.cppm` 的**内容**是物理侧的预设出口，不在"预设"命名族里，
    找它的人要先知道这件事（已写进文件头与 `docs/架构.md` 模块表）。
 2. **计划外动了护栏工具**（`tools/checks/config.py` + `rules_ecs.py`，见上）。这是"搬家必须带着
    扫描面走"，不是新增功能。
@@ -319,9 +319,9 @@ kdx/base/scene_context.cppm、kdx/base/physics_types.cppm、kdx/base/physics_sce
 
 | 模块 | 改动 |
 |---|---|
-| `kdx/base/frame_hooks.cppm`（**新**） | `PreCameraHook` / `PostCameraHook` / `FrameHooks`（registry ctx）+ `ensureFrameHooks`（幂等）+ `framePhaseOrder`（帧序唯一真相源）。kdxbase，零设备、零物理类型，只有 entt 的 registry 类型 |
-| `kdx/frame/ecs_impl.cppm` | 删 `import physics_scene;`；system 表改为 `buildFrameSystems` 按 `framePhaseOrder` 生成；`FrameSystem::name` 改 `std::string_view`；无 `FrameHooks` ctx / 槽为空 = 不插对应 system。本分区自此不认识物理 |
-| `kdx/app/main_physics.cppm` | 刚体世界与脚本都成功建立后，把 `physicsInputSystem` / `physicsSystem` 填进 `preCamera` / `postCamera`；profiler 名字仍是 `"physics_input"` / `"physics"`。无物理段 / `bodyCount == 0` = 一个槽都不填 |
+| `kdx/base/input/frame_hooks.cppm`（**新**） | `PreCameraHook` / `PostCameraHook` / `FrameHooks`（registry ctx）+ `ensureFrameHooks`（幂等）+ `framePhaseOrder`（帧序唯一真相源）。kdxbase，零设备、零物理类型，只有 entt 的 registry 类型 |
+| `kdx/frame/ecs/ecs_impl.cppm` | 删 `import physics_scene;`；system 表改为 `buildFrameSystems` 按 `framePhaseOrder` 生成；`FrameSystem::name` 改 `std::string_view`；无 `FrameHooks` ctx / 槽为空 = 不插对应 system。本分区自此不认识物理 |
+| `kdx/app/subsystems/main_physics.cppm` | 刚体世界与脚本都成功建立后，把 `physicsInputSystem` / `physicsSystem` 填进 `preCamera` / `postCamera`；profiler 名字仍是 `"physics_input"` / `"physics"`。无物理段 / `bodyCount == 0` = 一个槽都不填 |
 | `tests/test_frame_hooks.cppm`（**新**） | 四种槽组合各钉一条完整相位序列（逐项比较，不查“包含”）+ `preCamera < camera < postCamera` 不等式 + 两条反向半边 + 槽可用性（空动作 = 没填）+ `ensureFrameHooks` 幂等 / 按 registry 隔离。纯 CPU |
 | `tools/checks/rules_layers.py` | 新增 `render_closure_checks` + `render_closure_readout`：从 kdxgfx / kdxframe 出发做传递闭包，**分区实现单元的 import 并入主模块**，`export import` 也算边；命中 `physics*` = error，每条坏边报一条并给最短链与 `文件:行号`；清单读不到 / 图空 / 某渲染层缺失 / 模块解析失败 = error 出声 |
 | `tools/checks/main.py` | 接线 `render_closure_checks()`，并在汇总里打印「渲染闭包对账」读数（模块基名 / 边 / 渲染起点 / 闭包内物理模块 / 越界边） |
@@ -331,8 +331,8 @@ kdx/base/scene_context.cppm、kdx/base/physics_types.cppm、kdx/base/physics_sce
 - 绿基线：`模块 165 个基名 / import 边 1101 条（含分区与 export import）/ 渲染起点 64 个（kdxgfx+kdxframe，分区并入主模块）/ 闭包内物理模块 0 个 / 越界边 0 条`。
 - 阶段 1 之后仍存在的 `ecs:impl → physics_scene` 在本段被真正删掉；`debug_rpc_exec` / `param_pages` 经 `ecs` 的间接可达也随之消失。
 - 阳性锚点（脚本 `/tmp/opencode/phys-split/closure_anchor.py`，还原时连 mtime 一起恢复，避免无谓重编）：
-  - a. `kdx/gfx/features.cppm` 临时加 `import physics_types;` ⟹ **1 条 error**，点名 `features → physics_types`、语句 `features.cppm:8`；还原后回绿。
-  - b. `kdx/frame/param_pages_impl.cppm`（**分区实现单元**）临时加 `import physics_types;` ⟹ **1 条 error**，点名 `param_pages`、语句落在 `param_pages_impl.cppm:8`；还原后回绿。这一条专门守阶段 1 那个「漏分区假绿」不再复发。
+  - a. `kdx/gfx/vk/features.cppm` 临时加 `import physics_types;` ⟹ **1 条 error**，点名 `features → physics_types`、语句 `features.cppm:8`；还原后回绿。
+  - b. `kdx/frame/debug/param_pages_impl.cppm`（**分区实现单元**）临时加 `import physics_types;` ⟹ **1 条 error**，点名 `param_pages`、语句落在 `param_pages_impl.cppm:8`；还原后回绿。这一条专门守阶段 1 那个「漏分区假绿」不再复发。
   - 失效出声：清单读不到 → 1 条 error（消息含“未执行”）；把 kdxframe 整层从清单解析结果里拿掉 → error 点名「kdxframe 在本仓一个模块都没找到」。
 - 已知盲区（如实记录）：旧的 `lib_layering_checks` 仍只吃 `parse_module_file().imps`，不认 `export import`（全仓 28 处）；本规则自己补扫了，旧规则那条盲区是另一笔账，本段没动。
 

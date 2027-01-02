@@ -19,11 +19,11 @@
 // 🔴 **两列必须并排读**：单独看任何一列都能骗人（只看尖峰 → 糊；只看边宽 → 利但闪）。
 //
 // ## 数据源 = 8-bit PNG 字节域（不是线性 raw）——为什么这轮只能退到这条
-// 理想答案是线性域 raw：`/readback` 那条通路（`kdx/frame/debug_rpc_readback.cppm` +
+// 理想答案是线性域 raw：`/readback` 那条通路（`kdx/frame/debug/debug_rpc_readback.cppm` +
 // `FrameCapturer` 的 raw 槽）确实认 `rgba16_sfloat`，float 域没有削顶、没有 tonemap。但两件事
 // 把它挡在本轮之外：
 //  ① **名单是引擎侧常量**：`/readback` 只回读 `kRawReadbackCandidates`
-//     （`kdx/base/raw_image.cppm`：ao / gbuffer_position / gbuffer_normal），端点注释明写
+//     （`kdx/base/core/raw_image.cppm`：ao / gbuffer_position / gbuffer_normal），端点注释明写
 //     「只接受白名单里的 debug 附件名追加在末尾」（manifest 的**顺序**是 J1 判据）。
 //     `rtgi_diffuse_full` 不在名单里 ⟹ 要它就得改引擎。
 //  ② **raw 通路没有连拍**：`/readback` 一次请求 = 一帧结算，且与 `/shotburst` 抢同一个回读槽

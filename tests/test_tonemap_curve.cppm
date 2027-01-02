@@ -3,8 +3,8 @@ module;
  * test_tonemap_curve —— **tonemap 曲线档**（configs/runtime.lua `tonemap.curve`，P1-F1）
  * 的纯逻辑层：两态键解析 + 出厂默认 + 「不冒充 AgX」的命名边界。
  *
- * 被测对象 = `kdx/base/runtime_config.cppm`（`TonemapCurve`）+
- * `kdx/base/runtime_config_failfast.cppm`（`applyTonemapCurveKey`，经 `loadRuntimeConfig` 打）。
+ * 被测对象 = `kdx/base/config/runtime_config.cppm`（`TonemapCurve`）+
+ * `kdx/base/config/runtime_config_failfast.cppm`（`applyTonemapCurveKey`，经 `loadRuntimeConfig` 打）。
  * **不是** `TEST_SUITE("gpu")`：一个设备都不碰（判据 = 「需不需要一个 VkDevice 才能跑」）。
  *
  * ## 为什么值得测（截图与 gates 都看不出来的那类）

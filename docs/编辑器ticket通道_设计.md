@@ -1,8 +1,8 @@
 # 编辑器 ticket 通道（设计）
 
 > 状态（2026-12-25）：**设计已落地**（首批两个真实消费者：`F1` 相机机位回执、1Hz 引擎性能汇总回执）；
-> 代码 = `kdx/game/editor/editor_ticket.cppm` / `kdx/game/editor/editor_camera_pose.cppm` /
-> `kdx/base/frame_perf.cppm`，判据 = `tests/test_editor_ticket.cppm` / `tests/test_frame_perf.cppm`。
+> 代码 = `kdx/game/editor/protocol/editor_ticket.cppm` / `kdx/game/editor/protocol/editor_camera_pose.cppm` /
+> `kdx/base/core/frame_perf.cppm`，判据 = `tests/test_editor_ticket.cppm` / `tests/test_frame_perf.cppm`。
 > 2026-12-25 裁决补齐：票据通道定位为**跨所有权边界的一次性操作契约**——边界两侧可以同线程，也可以跨线程；
 > 首批两个真实消费者 = ① `F1` 相机机位回执（SDL 输入由核心运行时捕获，回执跨核心运行时 → 当前相机 owner 子系统，同线程跨边界）；
 > ② 引擎性能汇总回执（高频测量留在引擎 owner，编辑器 1Hz 通过 ticket 查询 fps / frameMs / 1% low；surface overlay 直接读同一份汇总）。
@@ -118,7 +118,7 @@ EditorResult   { ticket, ok, refusal?, 按 kind 解释的 POD 结果 }
   队列容量 8 与结果表都不会积压。1Hz 是低频，不属于 §2 的“每帧高频观测量”。
 - surface overlay 可选：同 owner/同线程直接读同一份汇总快照按 1Hz 刷新，不需要 ticket，也不要求存在。
 - `1% low` 的窗口长度与公式由测量侧单源实现并写入结果元数据；样本不足要明确状态，UI 不自己再算。
-  已落地口径（`kdx/base/frame_perf.cppm`）：600 帧窗口、>=100 有效样本、`slowCount = max(1, ceil(n*0.01))`、
+  已落地口径（`kdx/base/core/frame_perf.cppm`）：600 帧窗口、>=100 有效样本、`slowCount = max(1, ceil(n*0.01))`、
   取最慢 `slowCount` 帧帧时长的算术平均；`frameMs`/`fps` 用整个窗口的平均帧时长与其倒数。
 
 ## 4. 开工条件（任何一条不成立就不引入）

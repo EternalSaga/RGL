@@ -2,7 +2,7 @@
 // 阶段 4，批 4B）：半分辨率 compute，读本帧 `ssgi_raw` 与上一帧历史，写本帧 `ssgi_temp`
 // （`.rgb = accum`, `.a = histLen`）与 `ssgi_guide`（`.xyz = N`, `.w = viewDepth`）。
 //
-// ## 算法（严格镜像 kdx/base/ssgi_math.cppm + temporal_reprojection.slang）
+// ## 算法（严格镜像 kdx/base/render_math/ssgi_math.cppm + temporal_reprojection.slang）
 //  · 半分辨率像素 `px` → 全分辨率中心像素 `fullPx = min(px·2 + 1, fullExtent − 1)`；
 //    天空（depth >= 0.9999）早退写 0（temp + guide 都写）。
 //  · 世界点 P / 法线 N 走 `worldFromDepth` / `octDecode` 单一来源；`curViewDepth` 取
@@ -53,7 +53,7 @@ struct SsgiTemporalPush
 [[vk::binding(6, 0)]] RWTexture2D<float4> g_ssgiTempOut;
 [[vk::binding(7, 0)]] RWTexture2D<float4> g_ssgiGuideOut;
 
-// 形态常量（与 kdx/base/ssgi_math.cppm 同式；改一侧必须同步另一侧）。
+// 形态常量（与 kdx/base/render_math/ssgi_math.cppm 同式；改一侧必须同步另一侧）。
 static const float kSsgiTemporalFarDepth = 0.9999;
 static const float kSsgiTemporalMaxHistory = 16.0;
 static const float kSsgiTemporalNormalMinDot = 0.85;

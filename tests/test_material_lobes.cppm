@@ -18,7 +18,7 @@ module;
  *
  * ## 两层判据，缺一都有洞
  *
- *  ① **CPU 镜像 + 源树契约**（无设备）：C++ 镜像（`kdx/base/material_lobes.cppm`）的闭式用例
+ *  ① **CPU 镜像 + 源树契约**（无设备）：C++ 镜像（`kdx/base/core/material_lobes.cppm`）的闭式用例
  *     （金属/电介质/玻璃/植被/unlit/水）、边界 clamp、水膜 amount=0 零位恒等；
  *     以及 `.slang` 真相源的契约：零 binding / 不 import scene / 只有一个派生点 /
  *     transmissionF0 单一来源 / 消费者阈值没有搬进来 / 枚举逐值对齐。

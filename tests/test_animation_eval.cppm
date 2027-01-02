@@ -7,7 +7,7 @@ module;
 /**
  * test_animation_eval —— 骨骼动画 B 批前置：动画求值纯函数的机器判据。
  *
- * 被测 = kdx/base/animation.cppm（restPose / wrapTime / applyClip / composeJointPalette）。
+ * 被测 = kdx/base/assets/animation.cppm（restPose / wrapTime / applyClip / composeJointPalette）。
  * 全部输入 = 合成骨架 + 合成 clip（不依赖 Fox / GLB / tinygltf）；期望值来自**闭式解**
  * （手写的 rotZ / translate 矩阵与四元数三角值），不抄被测实现。
  *

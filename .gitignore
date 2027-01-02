@@ -18,6 +18,8 @@ mono_crash.*
 
 # Build results
 [Dd]ebug/
+# kdx 层内 zone 目录（项目统一小写 debug）不是构建产物，勿被上面的忽略规则吞掉
+!kdx/*/debug/
 [Dd]ebugPublic/
 [Rr]elease/
 [Rr]eleases/

@@ -190,7 +190,7 @@ struct ObjectDraw
     float4 emissive;  // Phase 8 ③：xyz=emissiveFactor（deferred 侧由 light.frag 叠加自发光）
     // 材质类别（**刀 A 只给容量 + CPU 写端，本刀零消费者**）：具名 enum 见 material_class.slang，
     // case 值 Pbr/Vegetation/Light/Unlit 与现在烘进 SPV 的 MATERIAL_CLASS 宏逐值同。
-    // 写端 = 装配层按数值 RenderMode 派生（kdx/base/render_mode.cppm::materialClassOf；
+    // 写端 = 装配层按数值 RenderMode 派生（kdx/base/config/render_mode.cppm::materialClassOf；
     // 显式数值 render_mode 覆盖 + unlit/transmission 事实回落；不按 style/材质名串猜），
     // 经 MaterialAsset 落本表。
     // 消费端 = 刀 A′/B/C（把着色核里的编译期宏换成逐物体运行时读 + 具名谓词），刀 D 换路由。

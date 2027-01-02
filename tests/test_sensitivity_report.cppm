@@ -12,7 +12,7 @@ module;
  * test_sensitivity_report —— 数学视图阶段 2 第 1 步敏感度分类模块（kdxbase，零设备；`just test`）。
  *
  * ## 被测契约
- *  `buildSensitivityReport`（`kdx/base/sensitivity_report.cppm`）把「结构性零梯度声明 × 图可达性
+ *  `buildSensitivityReport`（`kdx/base/debug/sensitivity_report.cppm`）把「结构性零梯度声明 × 图可达性
  *  × 实测 dParams readout」分类成 6 态，并给出 `ok`（无 violation 且 readoutTailZero）。
  *
  *  - **阳性**：真表 `upscaleBackwardCompletenessSpecs()` + 全部声明 pass 都在的 graphPasses +

@@ -419,7 +419,7 @@ struct RtgiDenoiseTemporalPush
 //   `configs/runtime.lua` 的 `rtgi.denoise` 块之后 = 改一个键 + 重启。默认值与搬之前逐字相同
 //   （12 / 6 / 2 ⟹ 三枚门关逐位锚不动，这条是硬验收）。
 // 🔴 **取为什么是这个档**（M2b 把 32 收回 12 的三条读数、γ 先取 2 的理由、以及"界管不了相机
-//   运动滞后"那条已被实测推翻的自信心）的唯一叙述处 = `kdx/base/runtime_config.cppm` 里
+//   运动滞后"那条已被实测推翻的自信心）的唯一叙述处 = `kdx/base/config/runtime_config.cppm` 里
 //   `RtgiDenoiseTuning` 那三枚字段的注释。这里不抄第二份：抄了就要负责同步，而同步靠注释
 //   = 本项目哲学第 4 条点名的最后手段。
 // ⚠ 三枚的**值域**（≥1、快 ≤ 慢、γ>0）在解析期点名拒绝（判点 = `runtime_config:failfast` 的

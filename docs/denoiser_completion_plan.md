@@ -2,7 +2,7 @@
 
 > 🔴 **术语，先对齐，别再混**：本文件说的「**自研尾**」= **我们自己实现的 denoise 形状尾**
 > （旧称 NRD 形状尾；2026-12-09 起实现名 = `denoise`。配置门 `rtgi.denoise_shape`；代码
-> `kdx/frame/rtgi_denoise*.cppm` + `kdx/shaders/rtgi_denoise_*.slang`，没有一行 NVIDIA 代码）。
+> `kdx/frame/gi/rtgi_denoise*.cppm` + `kdx/shaders/rtgi_denoise_*.slang`，没有一行 NVIDIA 代码）。
 > **不是** NVIDIA NRD：那条 vendor 路径（原 `rtgi.nrd_external` + `KDX_NRD`，**2026-11-20
 > 用户拍板全删**）**受许可证约束，不可交付**，它从未进本路线。正文与读数表里凡是提到
 > 「真 NRD / `--nrd` vendor 臂」的条目都是**历史读数**（采集于删除前），只作归因参考，
@@ -53,7 +53,7 @@
 ## 1. 三条结构事实（决定路线，别重新推）
 
 1. **两条尾共用同一份 à-trous SPV**，只换喂进去的图
-   （`kdx/frame/rtgi_realtime_denoise.cppm::atrousInputNames`：门关 = `rtgi_fixed`/`rtgi_fixed2`，
+   （`kdx/frame/gi/rtgi_realtime_denoise.cppm::atrousInputNames`：门关 = `rtgi_fixed`/`rtgi_fixed2`，
    门开 = `rtgi_denoise_accum`/`rtgi_denoise_accum2`）。⟹「à-trous 不可用」与「à-trous 可用」是**同一份
    代码**上的两个读数 ⟹ 嫌疑首先在**喂给它的信号**，不在核本身。这也解释了为什么调核形 / 半径 /
    轮数 / 权重阈值一直按不动东西（§5）。
@@ -307,7 +307,7 @@ push 字段——通路是通的，本刀只是把"数值常数"补进去，不�
    vs 28 枚实参**（"🔴 上面那三个数回声的是配置生效值…"那句因**上一行行末多一个逗号**而成了
    第一枚实参）。按 fmt 的按序取参，后果是**全行数值错位一格 + 末位 float 没人吃**——这条是
    结构推导（我手上没有 HEAD 时代这张日志的落盘物可对照），但它确实在场：
-   `python3 - <<PY` 数出来的 27/28 打的是 `git show HEAD:kdx/frame/rtgi_denoise_impl.cppm`。
+   `python3 - <<PY` 数出来的 27/28 打的是 `git show HEAD:kdx/frame/gi/rtgi_denoise_impl.cppm`。
    处置：逗号拿掉、句子并回格式串（= 它本来的意图）。修复后同一调用 27/27，实测打印对位
    （`… half-res 640x360 … 慢历史 A≤12 与快历史 A_f≤6 … μ±2σ`，落盘在 matrix.log）。
    ⚠ **没有机器判据**：本仓没有 clang-tidy / fmt 编译期检查（`third_party/lua_cpp` 里那几条
@@ -505,7 +505,7 @@ P1 的读数与量级失配推导 → `git:docs/denoise_shape_plan.md` §6.1.0.2
 理由：P2 的 split/demod 参数只该在最终世界尺度上调一遍。
 🔴 本批的连带义务（漏了就是叠两次抵消）：`unitScale` 改 1.0 时把 `rtgi.denoise.hitdist_meter_scale`
 **一并改回 1.0**，并同步 `tests/test_scene_config.cppm` 的五枚默认值用例与
-`kdx/shaders/rtgi_denoise_shape.slang` / `kdx/base/runtime_config.cppm` / `configs/runtime.lua` 三处注释。
+`kdx/shaders/rtgi_denoise_shape.slang` / `kdx/base/config/runtime_config.cppm` / `configs/runtime.lua` 三处注释。
 
 ## 15. 当前状态（2026-11-22 后，压缩上下文入口）
 

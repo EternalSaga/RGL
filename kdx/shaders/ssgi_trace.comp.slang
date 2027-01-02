@@ -18,7 +18,7 @@
 // 自发光时，先扣掉独立自发光场 `E_emissive`，避免同一份自发光直射在 DI 与 GI 双计；体场
 // 未就绪才显式回退天空 `irradianceSH(N)`。两者都经 `rtgi_units::toRadiance` 统一成 `E / π` 口径。
 //
-// 数学定义与 `kdx/base/ssgi_math.cppm` 同一式（CPU 参考是单测锚，两侧必须同步改）。
+// 数学定义与 `kdx/base/render_math/ssgi_math.cppm` 同一式（CPU 参考是单测锚，两侧必须同步改）。
 //
 // ## 绑定面
 //
@@ -54,7 +54,7 @@ struct SsgiTracePush
 [[vk::binding(3, 0)]] Texture2D<float2> g_normal;
 [[vk::binding(4, 0)]] RWTexture2D<float4> g_ssgiOut;
 
-// 形态常量（与 kdx/base/ssgi_math.cppm 同式；尺度锚 = SceneBounds.radius）。
+// 形态常量（与 kdx/base/render_math/ssgi_math.cppm 同式；尺度锚 = SceneBounds.radius）。
 static const uint kSsgiRayCount = 4u;
 static const uint kSsgiMaxSteps = 20u;
 static const uint kSsgiMaxMip = 5u;
@@ -63,7 +63,7 @@ static const float kSsgiMaxDistRadii = 0.08;
 static const float kSsgiMinMaxDist = 0.5;
 static const float kSsgiLiftRadii = 0.0005;
 static const float kSsgiThicknessRadii = 0.005;
-// 线性视深厚度下限（米；与 kdx/base/ssgi_math.cppm::ssgiThickness 同式）：室内
+// 线性视深厚度下限（米；与 kdx/base/render_math/ssgi_math.cppm::ssgiThickness 同式）：室内
 // sceneRadius≈17.7m 时 0.005×R≈8.9cm，桌面/椅腿这类 3–5cm 薄件在 1.42m 射线上很容易
 // 跨过却又在厚度带外；0.30m 带配合背面拒收兜住中近距家具（外景 0.585m 本来就更大）。
 static const float kSsgiMinThickness = 0.30;
@@ -93,7 +93,7 @@ float ssgiMaxRayDistance(float sceneRadius)
     return max(sceneRadius * kSsgiMaxDistRadii, kSsgiMinMaxDist);
 }
 
-/// 时域抖动相位：与 kdx/base/ssgi_math.cppm::ssgiTemporalAzimuthOffset 逐式一致。
+/// 时域抖动相位：与 kdx/base/render_math/ssgi_math.cppm::ssgiTemporalAzimuthOffset 逐式一致。
 /// 只吃帧号（不吃随机设备/墙钟）⟹ 跨进程/逐帧可复现（V7）。
 float ssgiTemporalAzimuthOffset(uint frameIndex)
 {

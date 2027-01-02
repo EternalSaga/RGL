@@ -16,7 +16,7 @@ module;
  *       `hiZTex`（零屏幕空间自遮挡）；`shader_registry_impl.cppm` 存在 binding 85 映射。
  *
  * ## 期望值出处（不抄被测码）
- *   - 闭式公式 = `kdx/base/di_contact_shadow_math.cppm` 文件头 / `light.frag.slang`
+ *   - 闭式公式 = `kdx/base/render_math/di_contact_shadow_math.cppm` 文件头 / `light.frag.slang`
  *     `tracePointContactShadowHiZ`（手算：R=10 → 0.04 被夹到 0.08；R=50 → 0.2；R=100 → 0.4 被夹到 0.35；
  *     thickness：R=10 → 0.015 夹到 0.03、R=100 → 0.15、R=1000 → 1.5 夹到 0.25）；
  *   - Top-2 同分规则 = 文档契约「得分相等时取 lightIndex 较小者」。
@@ -151,7 +151,7 @@ TEST_CASE("di_contact_shadow: 源树接线（binding 85 / diTileListActive 早�
 	const std::string transparent
 		= readText(std::filesystem::path{kShaderDir} / "transparent.frag.slang");
 	const std::string pbr = readText(std::filesystem::path{kShaderDir} / "pbr.slang");
-	const std::string impl = readText(std::filesystem::path{kModuleDir} / "frame/shader_registry_impl.cppm");
+	const std::string impl = readText(std::filesystem::path{kModuleDir} / "frame/renderer/shader_registry_impl.cppm");
 	REQUIRE_MESSAGE(!light.empty(), "读不到 light.frag.slang");
 	REQUIRE_MESSAGE(!transparent.empty(), "读不到 transparent.frag.slang");
 	REQUIRE_MESSAGE(!pbr.empty(), "读不到 pbr.slang");

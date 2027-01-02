@@ -21,7 +21,7 @@
 -- 宿主 `Extern` 注册的名字（下面的 FFI 面）在解析前就已免声明，直接叫即可。
 -- 本文件只用语言核心 + 下面这些 FFI 全局，不碰 io/os。
 --
--- FFI 面（签名见 kdx/scene/physics_script_impl.cppm）：
+-- FFI 面（签名见 kdx/scene/physics/physics_script_impl.cppm）：
 --   spawn_box(x,y,z,half_extent,mass,friction) -> BodyId | nil, Err
 --   spawn_sphere(x,y,z,radius,mass,friction)   -> BodyId | nil, Err
 --   body_position(id) -> Vec3 | nil, Err     （Vec3 是聚合体，读 .x/.y/.z）

@@ -14,10 +14,10 @@
 | 层 | 位置 | 承重职责 |
 |---|---|---|
 | 数据档 | `configs/material_wiring.lua` | `fallback`（两族回落）/ `specs`（名 → mesh + frag）/ `routes`（`mode` × `family` → spec）。`mode` 写 canonical 显示名，装载边界一次转 `RenderMode` |
-| 装载器（kdxbase，无设备） | `kdx/base/material_wiring.cppm` / `_impl.cppm` | schema 强校验 + **文本层重复键守卫** + `resolveSpecName` + `syntheticStyleLua` + `dumpWiring` |
-| 装配覆盖 | `kdx/base/scene_config_styles.cppm::overlayMaterialWiring` | `loadSceneConfig` 解析后读 **scene.lua 同目录**的 `material_wiring.lua`，整段替换 pipelines / 两张模式表；缺档 = no-op |
-| 查询 | `kdx/base/scene_config_impl.cppm::resolvePipelineSpecName` | 族判据 → 按数值枚举查表 → 缺格回落该族 fallback |
-| 模式通道 | `kdx/base/render_mode.cppm` | 19 值 `RenderMode`；唯一显示名映射；派生 `MaterialClass` / `SurfaceModel` |
+| 装载器（kdxbase，无设备） | `kdx/base/config/material_wiring.cppm` / `_impl.cppm` | schema 强校验 + **文本层重复键守卫** + `resolveSpecName` + `syntheticStyleLua` + `dumpWiring` |
+| 装配覆盖 | `kdx/base/config/scene_config_styles.cppm::overlayMaterialWiring` | `loadSceneConfig` 解析后读 **scene.lua 同目录**的 `material_wiring.lua`，整段替换 pipelines / 两张模式表；缺档 = no-op |
+| 查询 | `kdx/base/config/scene_config_impl.cppm::resolvePipelineSpecName` | 族判据 → 按数值枚举查表 → 缺格回落该族 fallback |
+| 模式通道 | `kdx/base/config/render_mode.cppm` | 19 值 `RenderMode`；唯一显示名映射；派生 `MaterialClass` / `SurfaceModel` |
 | 类别（shader 侧） | `kdx/shaders/material_class.slang` + `ObjectDraw.materialClass` | 逐物体运行时类别 + 具名谓词；`deferred_geometry` 写 `emissive.a`，`light` / `transparent` 读 |
 
 数据档另有**两份逐字节副本**：`qa/configs/{bistro_out,bistro_inner}/material_wiring.lua`。
@@ -39,7 +39,7 @@
 
 - **模式的来源优先级**（在下面两条之前）：资产 sidecar 的显式数值 `render_mode` 最高；没写才按
   glTF **物理事实**回落——`KHR_materials_unlit` → `UnlitEmissive`、`transmission > 0` →
-  `TransmissivePbr`、否则 `OpaquePbr`（唯一解析点 `kdx/base/render_mode.cppm::resolveRenderMode`）。
+  `TransmissivePbr`、否则 `OpaquePbr`（唯一解析点 `kdx/base/config/render_mode.cppm::resolveRenderMode`）。
   🔴 **物理事实只决定"模式"，不决定"接线内容"**：模式 → 规格这一步只查本节的表，没有自动推导，
   也不读贴图内容（baseColor/roughness/metallic 与本案无关）。
 - **族判据先于模式查表**：`blend || transmission > 0` → 透明族，**永不**查 deferred 表。

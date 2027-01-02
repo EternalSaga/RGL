@@ -2,7 +2,7 @@
 //
 // 用途：给 lua_cpp 的 `third_party/lua_cpp/tools/ffi/apigen.py` 提供类/方法/参数名与字符串分类。语义来源
 // （哪些方法真的注册、脚本可见名字）由本文件 + 生成物逐字节 check 钉住；生成物 =
-//   - `kdx/scene/lua_graph_plan_bindings.gen.cppm`（C++ 注册片段）
+//   - `kdx/scene/lua_plan/lua_graph_plan_bindings.gen.cppm`（C++ 注册片段）
 //   - `tools/lua/lua_graph_plan_api.lua`（`---@meta` stub）
 //   - `tools/lua/lua_graph_plan_api.meta.json`（数据档 lint 用的机器元数据）
 //

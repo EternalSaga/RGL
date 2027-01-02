@@ -243,9 +243,9 @@ TEST_CASE("rtgi.di 的非默认档：di_pairwise 默认 false、不蕴含 rtgi.d
 		CHECK(r->rtgiDiPairwise == false);
 	}
 	// ── 反向锚点：已删除的键/成员不许回来（名字在源码里 `== npos`）──
-	const std::string keys = stripComments(readRepoText("kdx/base/runtime_config_keys.cppm"));
-	const std::string impl = stripComments(readRepoText("kdx/base/runtime_config_impl.cppm"));
-	const std::string cfg = stripComments(readRepoText("kdx/base/runtime_config.cppm"));
+	const std::string keys = stripComments(readRepoText("kdx/base/config/runtime_config_keys.cppm"));
+	const std::string impl = stripComments(readRepoText("kdx/base/config/runtime_config_impl.cppm"));
+	const std::string cfg = stripComments(readRepoText("kdx/base/config/runtime_config.cppm"));
 	CHECK_MESSAGE(!keys.empty(), "读不到 runtime_config_keys.cppm");
 	CHECK_MESSAGE(!impl.empty(), "读不到 runtime_config_impl.cppm");
 	CHECK_MESSAGE(!cfg.empty(), "读不到 runtime_config.cppm");
@@ -277,9 +277,9 @@ TEST_CASE("rtgi.di_raytraced 默认 false、只选 mode 不蕴含 rtgi.di；与 
 		CHECK(r->rtgiDiRaytraced == false);
 	}
 	// 键表/trace.read/成员三处都在（缺一处 = 配置静默不生效）。
-	const std::string keys = stripComments(readRepoText("kdx/base/runtime_config_keys.cppm"));
-	const std::string impl = stripComments(readRepoText("kdx/base/runtime_config_impl.cppm"));
-	const std::string cfg = stripComments(readRepoText("kdx/base/runtime_config.cppm"));
+	const std::string keys = stripComments(readRepoText("kdx/base/config/runtime_config_keys.cppm"));
+	const std::string impl = stripComments(readRepoText("kdx/base/config/runtime_config_impl.cppm"));
+	const std::string cfg = stripComments(readRepoText("kdx/base/config/runtime_config.cppm"));
 	CHECK(keys.find("rtgi.di_raytraced\"") != std::string::npos);
 	CHECK(impl.find("di_raytraced") != std::string::npos);
 	CHECK(cfg.find("rtgiDiRaytraced") != std::string::npos);

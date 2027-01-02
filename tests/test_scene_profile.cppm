@@ -4,7 +4,7 @@ module;
 /**
  * 场景档（configs/scenes/<name>.lua）的解析 / 合并 / 机位等价判据（docs/场景档_plan.md §3.7）。
  *
- * 被测 = kdx/base/scene_config_profile.cppm（+ camera_config 的 applyCameraPose / applyCameraAim）。
+ * 被测 = kdx/base/config/scene_config_profile.cppm（+ camera_config 的 applyCameraPose / applyCameraAim）。
  * 临时目录里建 scene.lua + scenes/<name>.lua，不依赖仓库 CWD（tests 不继承 build/kdx/ 约束），
  * 每个用例用唯一 tag 防互相踩踏。先写阳性能过的用例，再逐条反向断言消息里的关键键名/路径。
  */

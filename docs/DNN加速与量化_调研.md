@@ -181,7 +181,7 @@ FP16 与 S8/U8→S32（含 saturating 变体），且**未暴露** `VK_KHR_shade
 | `VK_EXT_cooperative_matrix_maintenance1` / `VK_NV_cooperative_matrix2` | 高级 shape/reduction/conversion/tensor addressing | NVIDIA（及 Intel 的 NV2 广告）；AMD 无 | 后续优化，可选 |
 
 **图能力门**：现有 `RgCapabilityKey::fsrUpscaler` 只由 `shader16Supported()` 决定
-（`kdx/gfx/vkdevice.cppm`）。DNN 实现需要自己的设备能力对象（至少：coop matrix + 类型/
+（`kdx/gfx/vk/vkdevice.cppm`）。DNN 实现需要自己的设备能力对象（至少：coop matrix + 类型/
 shape 列表 + memory model + int8/dot 位），并在特性解析/图 plan 期选择实现或拒绝；
 不要只在节点体里运行期 `if` 兜底。
 

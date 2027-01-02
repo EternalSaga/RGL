@@ -40,9 +40,9 @@ rules_rpc 面 1/面 6 兜。`.json` 不是第二份真相源，是同批产物�
 |---|---|---|
 | 注册 | `plugins/rpc/plugin/rpc_plugin.cppm` | 遍历 `kRpcRoutes` 逐条注册，手写字面量不存在 |
 | 超时 | `plugins/rpc/host/rpc_host_impl.cppm::awaitReply` | `rpcRouteById(id).timeoutMs`，超时表没有第二份 |
-| 分发 | `kdx/frame/debug_rpc_exec_impl.cppm` | `rpcClaimRoute` 查表 → **穷尽 switch（不写 default）**；加路由忘写 case = 编译不过 |
-| 路由回包 | `kdx/base/debug_rpc_payload.cppm::rpcRoutesJson` | 从 `kRpcRoutes` 拼，不再手写数组 |
-| 请求形状 | `kdx/base/debug_rpc_shape.cppm` | 消费生成字段表逐条量；失败文案来自 schema |
+| 分发 | `kdx/frame/debug/debug_rpc_exec_impl.cppm` | `rpcClaimRoute` 查表 → **穷尽 switch（不写 default）**；加路由忘写 case = 编译不过 |
+| 路由回包 | `kdx/base/debug/debug_rpc_payload.cppm::rpcRoutesJson` | 从 `kRpcRoutes` 拼，不再手写数组 |
+| 请求形状 | `kdx/base/debug/debug_rpc_shape.cppm` | 消费生成字段表逐条量；失败文案来自 schema |
 | 字段名 | 各处理函数 | 读 `rpc_field::…` 常量：改 schema 字段名 = 编译错 |
 | 白名单取值 | `/camera` 的 `mode`、`/decorate` 的 `feature` 等 | 读 `rpc_value::…` 常量：改取值 = 分支编译错 |
 | 文档 | `kdx/generated/rpc_schema.md` | 字段级唯一参考 |

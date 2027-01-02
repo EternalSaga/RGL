@@ -5,7 +5,7 @@ module;
 /**
  * test_mesh_play_rules —— 试玩**格子规则查询层**的机器判据（kdxgame，零设备、毫秒级）。
  *
- * 被测 = kdx/game/mesh_editor/mesh_play_rules.cppm。夹具 = 手工铺的 8×8 小图（unit 0.5、
+ * 被测 = kdx/game/mesh_editor/play/mesh_play_rules.cppm。夹具 = 手工铺的 8×8 小图（unit 0.5、
  * origin (-2,-2)、一条 2×2 宝箱摆在 (4,2) ⟹ 占 (4,2)(5,2)(4,3)(5,3)）；期望值全部闭式手算。
  *
  * 🔴 **本文件不测玩法状态机**（走格顺序、progress、朝向、E 射程判定都不在这里）：那些住

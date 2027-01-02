@@ -248,6 +248,6 @@ props->maxMeshWorkGroupSize[0] = max_workgroup_size;
   （`VK_EXT_mesh_shader` 块 2250–2285 附近）。
 - 仓内现状：`kdx/shaders/meshlet_cull_schema.lua:41-87`、`kdx/shaders/meshlet.mesh.slang:114-128`、
   `kdx/shaders/shadow_meshlet.mesh.slang:152-156`、
-  `kdx/app/main_meshlet_tables.cppm:219-278`、`tools/checks/rules_text.py:1300-1330`、
-  `kdx/gfx/utils.cppm:237-290`。
+  `kdx/app/render_features/main_meshlet_tables.cppm:219-278`、`tools/checks/rules_text.py:1300-1330`、
+  `kdx/gfx/vk/utils.cppm:237-290`。
 - 历史读数：`docs/mdi_plan.md §19.11 / §19.12 / §19.16`、`docs/机器档案/strixhalo-gentoo.md`。

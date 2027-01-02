@@ -295,7 +295,7 @@ taa.frag.slang:530-540   depth = depthTex.Load(像素)
 （它不接受"你在 shader 内部自己算"）；② per-entity 动画的硬前置。
 判据 ④ 照跑，但**结论预期为否**，且那是**信息论事实**不是实现缺陷。
 
-#### 本批已落地：纯函数层（`kdx/base/velocity_field.cppm`，kdxbase）+ 9 用例
+#### 本批已落地：纯函数层（`kdx/base/render_math/velocity_field.cppm`，kdxbase）+ 9 用例
 
 - 口径四条（framebuffer uv / Vulkan 深度 / 像素·prev−cur·Y向下 / 两帧矩阵同口径成对）
   逐条有用例；FSR 侧口径出处 = `docs/FSR输入契约.md`。
@@ -1481,7 +1481,7 @@ FSR 的 velocity 护栏（改前）：转换块把 barrier 的 `newLayout` 与�
   与 `VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT`（清单里仍在、标
   DEPRECATED）。⟹ **开关名查本机清单，别抄 SDK 文档。**
  - ✅ **一开 syncval 引擎必崩**（本批发现**并已修**，2026-10-09）：VVL 回调 `vulkanDebugCallback`
-   （`kdx/gfx/utils.cppm`）曾把 `pMessage` 直接当 **fmt 格式串**——`KDXLogger::log` 里的 `fmt::runtime`
+   （`kdx/gfx/vk/utils.cppm`）曾把 `pMessage` 直接当 **fmt 格式串**——`KDXLogger::log` 里的 `fmt::runtime`
    只绕开编译期检查、运行时照旧解析花括号——而 syncval 的消息体带 `pImageMemoryBarriers[6]: {`
    ⟹ `std::runtime_error("invalid format string")` 直接 terminate（实测崩在**第一条** syncval
    消息：`what(): invalid format string [Vulkan-Validation(0)]`）。**任何含花括号的 VVL 消息都会

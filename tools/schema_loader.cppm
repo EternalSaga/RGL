@@ -80,7 +80,7 @@ export struct SchemaMathOp {
 	std::string adjointEntry;   // diff == manualAdjoint / autoBwdThinWrapper 时必填，其余必须空
 	std::string sourceAnchor;   // 逐字存在于 sourceModule 文本的唯一片段
 	// 非可导纯数学 CPU 镜像锚（成对：要么都空、要么都非空；不改变既有 27 条形态）：
-	//   mirrorModule = CPU 镜像模块（仓库相对路径，如 kdx/base/gtao_math.cppm）
+	//   mirrorModule = CPU 镜像模块（仓库相对路径，如 kdx/base/render_math/gtao_math.cppm）
 	//   mirrorAnchor = 逐字存在于 mirrorModule 文本的唯一 CPU 函数定义签名片段
 	std::string mirrorModule;
 	std::string mirrorAnchor;

@@ -52,7 +52,7 @@
 | `kdxeditor` / `app` | 编辑器协议里的预览命令；`app` 组合根接线配置装载、玩法触发、场景锚点、渲染器 |
 | Blender 侧（NAS `goldensun_assets/vfx/`） | `.blend` 时间轴、作者 `.kdx.lua`、`export_vfx.py` 合并导出、`validate_vfx.py` 结构校验 |
 
-命名占位（落地时按行数/职责再拆，不以此为准）：`kdx/base/vfx_descriptor.cppm`、`kdx/base/vfx_runtime*.cppm`、`kdx/frame/vfx_particles*.cppm`、`kdx/gfx/vkresources_vfx.cppm`、`kdx/shaders/vfx_*.slang`、`tests/test_vfx_descriptor.cppm`。
+命名占位（落地时按行数/职责再拆，不以此为准）：`kdx/base/vfx/vfx_descriptor.cppm`、`kdx/base/vfx/vfx_runtime*.cppm`、`kdx/frame/vfx_particles*.cppm`、`kdx/gfx/resources/vkresources_vfx.cppm`、`kdx/shaders/vfx_*.slang`、`tests/test_vfx_descriptor.cppm`。
 
 ## 3. 数据契约
 
@@ -247,7 +247,7 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
 
 > 引擎层面「固定步 → 渲染帧 alpha 插值」尚未落地：设计在 `docs/T2b_渲染插值_设计稿.md`
 > （默认 `off`、必须成片改），它在议题二里的位置与现行时间层 → `docs/确定性_讨论稿.md` §2 T2b
-> （`kdx/base/physics.cppm` 头注释明确暂不做位姿插值，高刷屏 1 帧级台阶）。它属于通用时间层，
+> （`kdx/base/physics/physics.cppm` 头注释明确暂不做位姿插值，高刷屏 1 帧级台阶）。它属于通用时间层，
 > 不夹带进 VFX；VFX 首版只落 §4.1 第 1–3 条，全局 alpha 落地时展示时间直接接同源 alpha，不另造时钟。
 
 ### 4.2b GPU 优先原则（2026-12-23 拍板）
@@ -327,7 +327,7 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
 > C++ plan（一个特性一个 plan owner）：
 > - catalog 登记特性 `vfx`（`providesPasses = {"vfx_sim", "vfx_copy", "vfx_draw"}`、
 >   `providesAttachments` 含 `vfx_out` 与四张 buffer 附件），图内 pass 名/state 名/附件名进
->   `kdx/scene/render_graph_contracts.cppm`（单一来源），再 `just lua-graph-api` 生成 `rg.*` 常量；
+>   `kdx/scene/render_graph/render_graph_contracts.cppm`（单一来源），再 `just lua-graph-api` 生成 `rg.*` 常量；
 > - 生产 plan = `kdx/data/plans/vfx_plan.lua`（对象 builder，模板 `water_plan.lua`；只发 `RgEditOp`，
 >   不碰 Vulkan/shader/资源生命周期），`LuaPlanProvider` 在 `main_graph` 按 `vfx` 门装载并挂
 >   `RgGraphAssemblyContext::planProvider`；门开而脚本装载失败 = 拒启动，不回落 C++；
@@ -414,7 +414,7 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
 
 ### 已完成（P0–P2；全部真机读数来自 B50 / gentoo-9950x）
 
-- **P0 数据层 + 工具**：引擎 `kdx/base/vfx_descriptor*.cppm`（六个分区：values/curves/emitters/document/sample + 接口）
+- **P0 数据层 + 工具**：引擎 `kdx/base/vfx/vfx_descriptor*.cppm`（六个分区：values/curves/emitters/document/sample + 接口）
   严格解析 `export/<id>.kdx.lua`（含 duration/markers/track），曲线/轨迹采样与 `animation.cppm` 同口径；
   NAS `vfx/export_vfx.py`、`vfx/validate_vfx.py`（`--selftest` 56/56）已真跑导出两样板，产物落
   `vfx/export/` 与仓内真夹具 `tests/fixtures/vfx/`。单测 `tests/test_vfx_descriptor.cppm`：16 cases / 718 assertions
@@ -425,16 +425,16 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
     `VfxEmitterGpu` 96B / `VfxLutKey` 20B / `VfxDrawPush` 120B；state 位域 generation/material/shape/alive，
     `flags` bit0=soft、bit1=alphaBlend）；五个入口 shader `vfx_spawn.comp` / `vfx_simulate.comp` /
     `vfx_draw.task` / `vfx_draw.mesh` / `vfx_draw.frag`（全程序化材质、纯 GPU 生成初态/模拟/剔除/发射几何）。
-  - CPU 侧 `kdx/base/vfx_runtime.cppm`（+ `:timeline` / `:impl` / `:events`）：rate 闭式积分 + 小数余数、burst 用 `ceil` 差分跨点、
+  - CPU 侧 `kdx/base/vfx/vfx_runtime.cppm`（+ `:timeline` / `:impl` / `:events`）：rate 闭式积分 + 小数余数、burst 用 `ceil` 差分跨点、
     oneshot 回收/loop 回卷、实例固定槽区间 + 环形游标、emitter 持久槽 + generation 递增、between/caster/target
     锚点合成（减渲染原点）、overLife 3×16 LUT 烘焙；`tests/test_vfx_runtime.cppm` 13 cases / 1895 assertions，
     8 条变异验红。
-  - GPU 侧 `kdx/gfx/vfx_particle_pool.cppm` + `vkresources_vfx.cppm`（4 张持久 VMA buffer：粒子 2,097,152B /
-    spawn 20,480B / emitter 24,576B / LUT 245,760B；staging 环 + pre barrier + copy）；`kdx/frame/vfx_sim_body.cppm`
-    （bodyOwned：上传 → spawn → barrier → simulate → barrier）与 `kdx/frame/vfx_draw_body.cppm`
+  - GPU 侧 `kdx/gfx/backends/vfx_particle_pool.cppm` + `vkresources_vfx.cppm`（4 张持久 VMA buffer：粒子 2,097,152B /
+    spawn 20,480B / emitter 24,576B / LUT 245,760B；staging 环 + pre barrier + copy）；`kdx/frame/passes/vfx_sim_body.cppm`
+    （bodyOwned：上传 → spawn → barrier → simulate → barrier）与 `kdx/frame/passes/vfx_draw_body.cppm`
     （task+mesh+frag `RenderPipeline`，`GraphicsPassTargets` 的 `vfx_out` colorWrite，16 粒子/task 组，
     `drawMeshTasksEXT` 直派、4096 组上限拆分；预乘 `ONE/ONE_MINUS_SRC_ALPHA` + frag 对 add 输出 alpha=0）。
-  - 装配 `kdx/app/main_vfx.cppm`：以图事实（有 `vfx_sim` pass）门控；门关零分配/零槽/零条目/零帧槽（附件数 61 基线：
+  - 装配 `kdx/app/render_features/main_vfx.cppm`：以图事实（有 `vfx_sim` pass）门控；门关零分配/零槽/零条目/零帧槽（附件数 61 基线：
     出厂 smoke 门关与不设门逐位一致）。`preRenderList` 帧槽（renderlist 之前，点光同帧；见 P3 收尾）推进时间轴；OffGraphSync 新门 `vfx` + 4 条边
     （`vfx_upload_to_sim` / `vfx_particles_prior_to_sim` / `vfx_spawn_to_simulate` / `vfx_particles_to_draw`），
     hazard/附件账本与测试同步。QA 触发（P1 临时探针）`KDX_VFX_PROBE=<id>`（门关不读 env；未知 id 响亮报错）。
@@ -450,7 +450,7 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
   - `kdx/data/plans/vfx_plan.lua`（唯一 plan owner）：`vfx_copy`(blit) → `vfx_sim`(compute bodyOwned) →
     `vfx_draw`(graphics) 全锚在 `swapchain_color_consumer()` 前并 redirect 其色输入；catalog `vfx`
     after `{aa.taa, aa.fsr, ssr, ao_apply, water}` / before `{bloom}`；`runtime.vfx.enabled` 门（默认 false，严格解析）；
-    `kdx/scene/vfx_graph_contracts.cppm` + `kdx/base/vfx_pool_contract.cppm`（容量/字节单一来源）；
+    `kdx/scene/render_graph/vfx_graph_contracts.cppm` + `kdx/base/vfx/vfx_pool_contract.cppm`（容量/字节单一来源）；
     `tests/test_vfx_plan.cppm` 8 cases（内建图/自定义 Lua 图/拒绝面/次序/门映射/buffer 契约/water+vfx 多 provider/aa=taa·fsr 组合装配）。
   - 真机验证（B50）：TAA 下执行序 `taa → vfx_copy → vfx_sim → vfx_draw → tonemap → taa_commit`、描述符条目
     `tonemap_vfx`、TAA 无滞后混合（粒子能量比 0.999–1.001、无残影）；bloom 组合见粒子辉光（+16% 亮度）、
@@ -461,7 +461,7 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
   - 已知缺口/风险：**8060S 尚未复测**；FSR 时域无粒子 velocity 可能轻微累积（能量比 off +3.4%，纯空间 +0.13%）；
     task 组级剔除未做全局预算剔除；透明排序未做；`softDistance` 的 GPU 契约 schema 已有该字段
     （`kdx/shaders/vfx_particles_schema.lua`），但 sidecar 键与 CPU 可调路径未接，CPU 仍写具名常量
-    `kSoftDistanceMeters`（`kdx/base/vfx_runtime_impl.cppm`）；
+    `kSoftDistanceMeters`（`kdx/base/vfx/vfx_runtime_impl.cppm`）；
     `vfx_draw` 的 `vfx_out` 链路依赖 `wireVfxChain` 烘焙消费者描述符变体（不要再只 redirect 图边）。
 
 ### P3 落地记录（2026-12-26；代码与无设备单测已完成）
@@ -470,7 +470,7 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
 
 - `VfxEvent.at` 由 `parseEvents` 按同名 marker 填秒（`vfx_descriptor_document.cppm`；`test_vfx_descriptor`
   加 `flash.at`/`hit.at` 断言）。
-- `VfxRuntime`（P3-b 起随 kdxbase 依赖移入 `kdx/base/vfx_runtime.cppm` + `:timeline` / `:impl` / `:events`）：
+- `VfxRuntime`（P3-b 起随 kdxbase 依赖移入 `kdx/base/vfx/vfx_runtime.cppm` + `:timeline` / `:impl` / `:events`）：
   `setPaused` / `setTimeScale`（runtime 级；有效展示 dt = `paused ? 0 : dt × scale`，非法倍速拒绝不夹取）、
   `skip`（oneshot 补发未跨越 marker/light 事件后立即回收；loop = stop 不发事件）、`drainEvents`
   （marker 跨越 + `light_flash`，取走即清空；marker 位置 release=caster / hit/end=target；闪光位置 = 锚点 +
@@ -523,7 +523,7 @@ Blender 30 fps 只是关键帧密度，不是运行时帧率；**帧数不需要
 - **帧序修复（P3-c 点光同帧可见）**：原 `main_vfx` 的帧槽挂在 `renderListSystem` / `fillLightData`
   之后推进 VfxRuntime ⟹ fireball `hit`@f36 的 `light_flash` 在 f36 renderlist 里读不到，只能从 f37
   起进灯表。帧槽改挂 `preRenderList`（`taa` 之后、`renderlist` 之前；`RenderOrigin` 由 `projection`
-  产出，VfxRuntime 不依赖 FrameDrawList），避免点光晚一帧；`kdx/base/frame_hooks.cppm` /
+  产出，VfxRuntime 不依赖 FrameDrawList），避免点光晚一帧；`kdx/base/input/frame_hooks.cppm` /
   `frame/ecs_impl.cppm` / `app/main_vfx.cppm` / `tests/test_frame_hooks.cppm` 同步改名并补顺序不等式
   （`projection < preRenderList < renderlist`，变异红线 Ⓖ = 挪到 renderlist 之后 → 判据红）。
 - **B50 点光 A/B（命中帧）**：fireball 描述符 `intensity` 8.0→0.0 的另一份配置为 off 臂；f35 两臂

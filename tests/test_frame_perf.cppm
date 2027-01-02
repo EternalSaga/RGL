@@ -2,7 +2,7 @@ module;
 #include <doctest/doctest.h>
 
 /**
- * test_frame_perf —— 引擎侧高频性能测量源的**纯 CPU 判据**（被测 = kdx/base/frame_perf.cppm）
+ * test_frame_perf —— 引擎侧高频性能测量源的**纯 CPU 判据**（被测 = kdx/base/core/frame_perf.cppm）
  *
  * 期望值出处（独立于被测实现的手算闭式值）：
  * - 16 ms/帧 → frameMs = 16、fps = 1000/16 = 62.5。

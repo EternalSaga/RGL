@@ -2,7 +2,7 @@ module;
 /**
  * test_render_graph_features —— S0 特性层地基（纯 CPU，无设备）
  *
- * 被测 = kdx/scene/render_graph_features.cppm + :impl：
+ * 被测 = kdx/scene/render_graph/render_graph_features.cppm + :impl：
  *   ① 目录自洽（每个语义档的候选都在实现组里、每个前置特性都存在）；
  *   ② 配置 → 艺术意图的映射（不含实现 id）；
  *   ③ resolve 纯函数 / 确定性 hash / 不降级；

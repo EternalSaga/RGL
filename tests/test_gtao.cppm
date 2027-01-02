@@ -228,7 +228,7 @@ TEST_CASE("gtao: CPU↔shader 双源纯数学锚 + math_ops.json nonDiff 结构�
 	std::string cpuSrc;
 	REQUIRE_MESSAGE(readRepoFile("kdx/shaders/gtao_trace.comp.slang", shaderSrc),
 		"读不到 gtao_trace.comp.slang");
-	REQUIRE_MESSAGE(readRepoFile("kdx/base/gtao_math.cppm", cpuSrc),
+	REQUIRE_MESSAGE(readRepoFile("kdx/base/render_math/gtao_math.cppm", cpuSrc),
 		"读不到 gtao_math.cppm");
 	// 双份同式：每条纯数学函数在 shader 与 CPU 镜像各恰好出现一次（signature 锚）。
 	const auto onceIn = [](const std::string& text, const std::string& needle) {
@@ -245,7 +245,7 @@ TEST_CASE("gtao: CPU↔shader 双源纯数学锚 + math_ops.json nonDiff 结构�
 	CHECK(onceIn(cpuSrc, kArcSig + " {") == 1u);
 	CHECK(onceIn(cpuSrc, kFallSig + " {") == 1u);
 
-	// 生成物结构：两条 nonDiff 双源 op，带成对 mirror 字段（CPU 镜像 kdx/base/gtao_math.cppm）；
+	// 生成物结构：两条 nonDiff 双源 op，带成对 mirror 字段（CPU 镜像 kdx/base/render_math/gtao_math.cppm）；
 	// CPU-only 的 gtaoSliceDirection 不登记。
 	std::string json;
 	REQUIRE_MESSAGE(readRepoFile("kdx/generated/math_ops.json", json),
@@ -257,7 +257,7 @@ TEST_CASE("gtao: CPU↔shader 双源纯数学锚 + math_ops.json nonDiff 结构�
 		CHECK(slice.find("\"passState\": \"gtao_trace\"") != std::string::npos);
 		CHECK(slice.find("\"diff\": \"nonDiff\"") != std::string::npos);
 		CHECK(slice.find("\"adjointEntry\": \"\"") != std::string::npos);
-		CHECK(slice.find("\"mirrorModule\": \"kdx/base/gtao_math.cppm\"") != std::string::npos);
+		CHECK(slice.find("\"mirrorModule\": \"kdx/base/render_math/gtao_math.cppm\"") != std::string::npos);
 		CHECK(slice.find("\"differentiable\": false") != std::string::npos);
 	}
 	CHECK(mathOpEntrySlice(json, "gtaoSliceDirection").empty());

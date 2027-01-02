@@ -678,7 +678,7 @@ return {
             --    逐字回来（IEEE 下 `3.0 * 1.0` 精确 = 3.0 ⟹ 与"没有这枚参数"的构建逐位同）。
             -- 🔴 **这条义务已履行**（三处都写着它）：`unitScale 0.01 → 1.0` 与**本键 0.01 → 1.0**
             --    必须同批落地，否则同一件事抵消两次 ⟹ 分母反而小 100 倍、`h` 大面积顶到 1。
-            --    出处 = `kdx/shaders/rtgi_denoise_shape.slang` / `kdx/base/runtime_config.cppm` /
+            --    出处 = `kdx/shaders/rtgi_denoise_shape.slang` / `kdx/base/config/runtime_config.cppm` /
             --    本文件三处注释 + `docs/denoiser_completion_plan.md` §14.7 + `docs/world_units_plan.md`。
             -- 历史（**已作废的旧标定**，留着是为了别再走一遍）：世界还是 1:100 微缩时
             --    （`unitScale = 0.01`，1 单位 ≈ 100 m），s=1 的后果实测为 `h` 的 p50 = 1.6e-4 ~

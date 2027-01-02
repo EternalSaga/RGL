@@ -1,7 +1,7 @@
 # Lua 角色与资产路径规范
 
 > 范围：RGL 主仓自有 `.lua`（排除 `third_party/` 与 `build/`）。
-> 真相源：角色词表、合法组合与规范路径 = `kdx/lua_roles.lua`；静态门禁 = `tools/checks/rules_lua.py`；运行期校验 = `kdx/base/lua_config.cppm` + `kdx/generated/lua_roles_generated.cppm`。
+> 真相源：角色词表、合法组合与规范路径 = `kdx/lua_roles.lua`；静态门禁 = `tools/checks/rules_lua.py`；运行期校验 = `kdx/base/config/lua_config.cppm` + `kdx/generated/lua_roles_generated.cppm`。
 
 ## 1. 角色头契约与单一真相源
 
@@ -31,7 +31,7 @@
 
 ## 3. 运行期宿主消费
 
-- `kdx/base/lua_config.cppm` 提供带期望 `LuaRole` 的 `parseLuaConfigWithLimits` / `parseLuaConfig` / `loadLuaConfigFile` 重载，以及脚本宿主用的 `requireLuaRole`。策略经 `lua::embed::State::set_header_policy` 在解析 AST 前裁决，按基础 `(form, domain)` 匹配并返回点名期望角色与实际角色的错误。
+- `kdx/base/config/lua_config.cppm` 提供带期望 `LuaRole` 的 `parseLuaConfigWithLimits` / `parseLuaConfig` / `loadLuaConfigFile` 重载，以及脚本宿主用的 `requireLuaRole`。策略经 `lua::embed::State::set_header_policy` 在解析 AST 前裁决，按基础 `(form, domain)` 匹配并返回点名期望角色与实际角色的错误。
 - 所有生产侧文件加载入口必须传入期望基础角色：`config engine` / `config scene` / `config project` / `config render`、`sidecar asset` / `sidecar terrain`、`descriptor vfx`、`doc level`、`schema shader` / `schema rpc`、`table qa`。不传 `expected_role` 的默认重载只保留给内联单测文本，不用于生产文件加载。
 - 四个脚本宿主装载前必须按基础角色校验：
   - `physics_script_impl.cppm` → `script physics`；

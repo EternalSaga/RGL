@@ -3,7 +3,7 @@ module;
 export module test_mode_stack;
 
 /**
- * 模式栈与外壳逃生命令契约（被测 = kdx/base/mode_stack.cppm + control_dispatch 的
+ * 模式栈与外壳逃生命令契约（被测 = kdx/base/input/mode_stack.cppm + control_dispatch 的
  * Shell/ModeLifecycle 扩展，纯 CPU 零设备）。
  *
  * 设计稿 = docs/控制入口与编辑器协议_设计.md §3.3 / §1.1。

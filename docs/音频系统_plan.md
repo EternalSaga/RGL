@@ -35,13 +35,13 @@
   - **script_spike 当时未验**“插件自身也是 `.cppm` 编译成 `.so`”；开工第一步先做一个极小目标钉死这一点。
 - 村庄试玩现状（接线依据）：
   - 配置：`qa/configs/village_play/scene.lua` 的顶层 `play` 块（只声明脚本与主角/宝箱 asset id）。
-  - 玩法：`kdx/data/scripts/play_demo.lua`，FFI 宿主是 `kdx/game/mesh_editor/play_script.cppm` / `play_script_impl.cppm`，调研时 17 条 extern，实现后 19 条。
-  - 帧槽：`kdx/base/frame_hooks.cppm` 只有 `preCamera` / `postCamera` 两个具名槽。
+  - 玩法：`kdx/data/scripts/play_demo.lua`，FFI 宿主是 `kdx/game/mesh_editor/play/play_script.cppm` / `play_script_impl.cppm`，调研时 17 条 extern，实现后 19 条。
+  - 帧槽：`kdx/base/input/frame_hooks.cppm` 只有 `preCamera` / `postCamera` 两个具名槽。
   - 装配顺序：`main:assets` 的 `applySidecarDerivedFacts` 先把 `PlayRequest` 放进 registry ctx；
     `main:wiring` 的 `wireHotReload` 末尾调用 `wireCellMapDrain`，再到 `wirePlay`，此时 `wirePlay`
     把玩法帧函数装进 `postCamera`（已有物理钩子则串接）。音频挂载必须排在这条链之后。
   - `main_startup.cppm` 的 `loadAllConfigs` 负责启动配置；当前读 camera/input/scene/runtime/diagnostics/shadow/sim，
-    其中 `scene_config` 在 `kdx/base/scene_config.cppm`。
+    其中 `scene_config` 在 `kdx/base/config/scene_config.cppm`。
 - `mdi_music` 素材实测：
   - `out/voyage.{wav,flac,mp3}`：48 kHz / 16-bit 立体声，正文 240.0 秒 + 0.8 秒尾音；
     wav 约 110 MB、flac 约 20.3 MB、mp3 约 9.2 MB（README 标 9.2 MB，`ls` 为 9,634,605 字节）。
@@ -96,7 +96,7 @@ Camera ctx ──每帧取位置/前向/上方向──▶ main:audio ──▶ 
 
 计划新增模块（文件名落地时可微调，但归属不变）：
 
-- **audio_api**（kdx/base/audio_api.cppm）
+- **audio_api**（kdx/base/audio/audio_api.cppm）
   - 窄契约模块，host 和插件都 import；
   - 只放 POD/枚举/函数指针表与 ABI 版本常量；不放实现、不 include 设备库；
   - 建议内容：
@@ -108,13 +108,13 @@ Camera ctx ──每帧取位置/前向/上方向──▶ main:audio ──▶ 
     - 版本常量（如 `kAudioApiVersion = 1`）和结构体大小检查字段；
   - 插件侧入口约定：`extern "C" const AudioBackendApi* kdx_audio_plugin_create(uint32_t hostAbiVersion);`
     （宿主 `dlopen` 后 `dlsym` 这个名字；名字最终落地时写进契约注释）。
-- **audio_config**（kdx/base/audio_config.cppm + 实现分区）
+- **audio_config**（kdx/base/audio/audio_config.cppm + 实现分区）
   - 解析 audio.lua 为 `AudioConfig` 纯值类型；
   - 字段：`enabled`（缺省 true）、`listener`（第一版只认 `"camera"`）、
     `master_volume`、`clips{ name -> { file, spatial, volume } }`、`events{ 事件名 -> clip 名 }`、`music`（clip 名，可选）；
   - 校验：clip 名引用存在、文件路径非空、音量有限且非负、事件名非空、`music` 指向存在 clip；
   - 不读文件、不碰声卡。判据 = tests/test_audio_config.cppm（正例 / 缺文件 / 各类错例）。
-- **game_events**（kdx/base/game_events.cppm）
+- **game_events**（kdx/base/input/game_events.cppm）
   - 中性语义事件：`GameEvent { std::string name; bool hasPosition; glm::dvec3 position; }`（实现可收窄成自有 Vec3 以避开 glm，落地时按 kdxbase 既有习惯定）；
   - `GameEventQueue` 放 registry ctx，每帧一条，仅音频挂载时创建/清空；
   - 提供追加和取走本帧事件的纯逻辑；判据 = 队列正反用例。
@@ -124,7 +124,7 @@ Camera ctx ──每帧取位置/前向/上方向──▶ main:audio ──▶ 
 
 ### 3.2 kdxgame / Lua：只发事件
 
-- `play_script`（`kdx/game/mesh_editor/play_script_impl.cppm`）新增两条 FFI：
+- `play_script`（`kdx/game/mesh_editor/play/play_script_impl.cppm`）新增两条 FFI：
   - `emit_event(name)`；
   - `emit_event_at(name, x, y, z)`；
   - 二者只在 registry ctx 有 `GameEventQueue` 时追加，否则 no-op；不 import 任何音频模块。
@@ -139,7 +139,7 @@ Camera ctx ──每帧取位置/前向/上方向──▶ main:audio ──▶ 
 
 ### 3.3 kdx/app：唯一挂载点 main:audio
 
-计划新增 kdx/app/main_audio.cppm（及必要实现分区），职责：
+计划新增 kdx/app/subsystems/main_audio.cppm（及必要实现分区），职责：
 
 1. 从 `StartupConfigs` 拿到可选 AudioConfig；没有或 disabled 直接返回（零副作用）。
 2. 找插件路径（默认 `build/kdx/plugins/` 下按平台命名的 `kdxia_audio`，配置可留可选覆盖字段；

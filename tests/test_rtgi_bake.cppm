@@ -306,7 +306,7 @@ TEST_CASE("rtgi bake：SH 约定源树对账（三份副本必须逐字同；改
 	const std::string sh9 = readStripped(fs::path(kShadersDir) / "sh9.slang");
 	const std::string scene = readStripped(fs::path(kShadersDir) / "scene.slang");
 	const std::string envSh = readStripped(
-		fs::path(kShadersDir).parent_path() / "base/env_sh.cppm");
+		fs::path(kShadersDir).parent_path() / "base/assets/env_sh.cppm");
 	// 读不到源 = 对账空转（假绿），先钉住它。测试进程的 CWD 不固定，故从
 	// KDX_SHADER_SRC_DIR 的父目录（= kdx/）拼绝对路径；env_sh.cppm 现住 kdx/base/
 	// （2026-11-12 分层目录搬迁，目录 = 库），搬走它的人会被本条 REQUIRE 顶红。
@@ -662,7 +662,7 @@ TEST_CASE("rtgi bake：最终场装纹理源树契约（修正轮之后 + iterat
 	// 运行期不可见的错：copy 留在修正轮之前 / 上传不 gate 在轮数 > 0 / 修正轮不交最终场
 	// 都会让 iterations>0 仍装 F0 或让 iterations==0 多出命令；静态契约是零设备判据。
 	// 方案 A 起收尾住 `finalizeField`（自 run 的 and_then 拆出守函数行数红线）⟹ 读该函数体。
-	const fs::path gfxDir = fs::path(kShadersDir).parent_path() / "gfx";
+	const fs::path gfxDir = fs::path(kShadersDir).parent_path() / "gfx/backends";
 	const std::string impl = readStripped(gfxDir / "rtgi_bake_impl.cppm");
 	const std::string fieldImpl = readStripped(gfxDir / "rtgi_bake_field.cppm");
 	const std::string gpuImpl = readStripped(gfxDir / "rtgi_bake_gpu.cppm");
@@ -749,7 +749,7 @@ TEST_CASE("rtgi bake：修正轮的 ping-pong 源树契约（每轮先拷上一�
 	// 读到的就是未初始化/上一场景的字节——不报错、不越界，只有数值错。静态契约是唯一
 	// 零设备判据（真机端到端 = 文档记录的多轮 smoke 读数）。
 	const std::string impl = readStripped(
-		fs::path(kShadersDir).parent_path() / "gfx/rtgi_bake_field.cppm");
+		fs::path(kShadersDir).parent_path() / "gfx/backends/rtgi_bake_field.cppm");
 	REQUIRE_FALSE(impl.empty());
 	const std::string roundBody = functionBody(impl, "traceFieldRound(");
 	REQUIRE_FALSE(roundBody.empty());
@@ -905,7 +905,7 @@ TEST_CASE("rtgi bake：直接光遮挡接口消费 + 全量 dispatch 分块 + pr
 	CHECK(grid.find("uint  probeBase;") != std::string::npos);
 	CHECK(grid.find("const uint probe = push.probeBase + tid.x;") != std::string::npos);
 	const std::string impl = readStripped(
-		fs::path(kShadersDir).parent_path() / "gfx/rtgi_bake_impl.cppm");
+		fs::path(kShadersDir).parent_path() / "gfx/backends/rtgi_bake_impl.cppm");
 	REQUIRE_FALSE(impl.empty());
 	const std::string bakeBody = functionBody(impl, "RtgiBake::Impl::bakeOnce(");
 	REQUIRE_FALSE(bakeBody.empty());
@@ -961,10 +961,10 @@ TEST_CASE("天空表环境强度单一消费点：scaleSkyTableRadiance cells+un
 TEST_CASE("环境强度收敛源树契约：建表乘一次 / 天空表消费 shader 不再乘 / 三个建表调用点都传强度") {
 	const fs::path shaders(kShadersDir);
 	const fs::path repo = shaders.parent_path();
-	const std::string sky = readStripped(repo / "gfx/rtgi_bake_sky.cppm");
-	const std::string bakeImpl = readStripped(repo / "gfx/rtgi_bake_impl.cppm");
-	const std::string specImpl = readStripped(repo / "gfx/rtgi_specular_bake_impl.cppm");
-	const std::string surfImpl = readStripped(repo / "gfx/rtgi_surface_bake_impl.cppm");
+	const std::string sky = readStripped(repo / "gfx/backends/rtgi_bake_sky.cppm");
+	const std::string bakeImpl = readStripped(repo / "gfx/backends/rtgi_bake_impl.cppm");
+	const std::string specImpl = readStripped(repo / "gfx/backends/rtgi_specular_bake_impl.cppm");
+	const std::string surfImpl = readStripped(repo / "gfx/backends/rtgi_surface_bake_impl.cppm");
 	const std::string grid = readStripped(shaders / "rtgi_probe_grid.comp.slang");
 	const std::string spec = readStripped(shaders / "rtgi_specular_probe.comp.slang");
 	const std::string init = readStripped(shaders / "restir_init.comp.slang");
@@ -1003,7 +1003,7 @@ TEST_CASE("自发光灯具进入 GI 弹射：ReSTIR 次级命中加 E_emissive +
 	const fs::path repo = shaders.parent_path();
 	const std::string init = readStripped(shaders / "restir_init.comp.slang");
 	const std::string volume = readStripped(shaders / "rtgi_volume_field.slang");
-	const std::string impl = readStripped(repo / "frame/rtgi_restir_impl.cppm");
+	const std::string impl = readStripped(repo / "frame/gi/rtgi_restir_impl.cppm");
 	REQUIRE_FALSE(init.empty());
 	REQUIRE_FALSE(volume.empty());
 	REQUIRE_FALSE(impl.empty());
@@ -1122,8 +1122,8 @@ TEST_CASE("rtgi emissive probe：近场立体角封顶源树契约 + 远场退�
 // → 本用例红（纯烘焙模式会同时点亮体场自发光与主表面灯具点光 = 双计）。
 TEST_CASE("rtgi：纯烘焙模式（rtgi.realtime=false）不导出灯具点光的装配层接线契约") {
 	const fs::path repo = fs::path(kShadersDir).parent_path();
-	const std::string mainRtgi = readStripped(repo / "app/main_rtgi.cppm");
-	const std::string tuningCtx = readStripped(repo / "app/main_tuning_contexts.cppm");
+	const std::string mainRtgi = readStripped(repo / "app/render_features/main_rtgi.cppm");
+	const std::string tuningCtx = readStripped(repo / "app/runtime/main_tuning_contexts.cppm");
 	REQUIRE_FALSE(mainRtgi.empty());
 	REQUIRE_FALSE(tuningCtx.empty());
 	const std::string appendBody
@@ -1150,7 +1150,7 @@ TEST_CASE("rtgi：纯烘焙模式（rtgi.realtime=false）不导出灯具点光�
 // → 本用例红。纯函数真值表住 tests/test_rtgi_emissive.cppm；本用例只钉「装配层确实调它」。
 TEST_CASE("rtgi bake：缓存命中后重装独立自发光场的装配层接线契约（方案 A 外景缓存一致）") {
 	const std::string gridBake = readStripped(
-		fs::path(kShadersDir).parent_path() / "app/main_rtgi_grid_bake.cppm");
+		fs::path(kShadersDir).parent_path() / "app/render_features/main_rtgi_grid_bake.cppm");
 	REQUIRE_FALSE(gridBake.empty());
 	const std::string body = functionBody(gridBake, "bool runRtgiGridBake(");
 	const std::string helper = functionBody(gridBake,
@@ -1203,7 +1203,7 @@ TEST_CASE("resolveBakeAmbient：envMipRange > 0 归零、<= 0 原值逐位保留
 	// 接线对账：网格烘焙快照（方案 A 起住 main_rtgi_grid_bake.cppm）必须消费本函数
 	// （旧内联三元不得回潮）。
 	const std::string gridBake = readStripped(
-		fs::path(kShadersDir).parent_path() / "app/main_rtgi_grid_bake.cppm");
+		fs::path(kShadersDir).parent_path() / "app/render_features/main_rtgi_grid_bake.cppm");
 	REQUIRE_FALSE(gridBake.empty());
 	CHECK(gridBake.find("resolveBakeAmbient(envMipRange, lightingScratch.sceneData.light.ambient)")
 		!= std::string::npos);

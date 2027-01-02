@@ -32,7 +32,7 @@ struct PointShadowWord
 
 // Tiled 光源剔除列表元素（binding 81 的 storage buffer 元素；每 uint 一个 packed 字）。
 // 独立命名 struct 让 stride-check 有契约类型可对账（生成为 C++ DiTileWord）。
-// 布局与 kdx/base/di_tile_math.cppm 同一份：头部 4 字 + 每 tile 64 字（slot0=count, 63 槽灯下标）。
+// 布局与 kdx/base/render_math/di_tile_math.cppm 同一份：头部 4 字 + 每 tile 64 字（slot0=count, 63 槽灯下标）。
 struct DiTileWord
 {
     uint packed;
@@ -44,7 +44,7 @@ StructuredBuffer<GpuLight> lightArray;
 [[vk::binding(81, 0)]]
 StructuredBuffer<DiTileWord> diTileLightBuffer;
 
-// Tiled 光源剔除的形态常量（与 kdx/base/di_tile_math.cppm 同值，改一侧必须同步另一侧）。
+// Tiled 光源剔除的形态常量（与 kdx/base/render_math/di_tile_math.cppm 同值，改一侧必须同步另一侧）。
 static const uint kDiTileSize = 16u;
 static const uint kDiTileHeaderWords = 4u;
 static const uint kDiTileMaxLights = 63u;

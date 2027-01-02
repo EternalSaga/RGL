@@ -2,7 +2,7 @@ module;
 /**
  * test_render_graph_feature_compiler —— S1 特性契约（plan/ops）的等价性与拒绝面
  *
- * 被测 = kdx/scene/render_graph_feature_compiler.cppm + :impl：
+ * 被测 = kdx/scene/render_graph/render_graph_feature_compiler.cppm + :impl：
  *   ① 简单特性的 plan/ops **形状 golden**（真 deferred 图 + 无条件 shadow 段上逐字段钉死：
  *      附件规格 / pass 插入位置 / 消费者只被动一条边 / 纯增量 / 可编译）。旧装饰器已全部退场
  *      （最后一枚 `decorateAoApplyPass` = 长程计划 §7 T7b2b2，2026-12-08）⟹ 「与旧函数逐字段

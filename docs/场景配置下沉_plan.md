@@ -74,11 +74,11 @@ environment.sh_band_gain                    ⟹ 永远取全局，sidecar 没有
 
 - **"写没写"由解析器记**：`SceneConfig` 上的 `environmentOverridden`（来源）/
   `environmentIntensityOverridden` / `lightOverridden` / `lightsOverridden` /
-  `exposureOverridden` / `aoStrengthOverridden`（`kdx/base/scene_config.cppm`），置位点在
-  `kdx/base/scene_config_impl.cppm` 的对应段里，判据 = **实际出现了该单元的字段**。
+  `exposureOverridden` / `aoStrengthOverridden`（`kdx/base/config/scene_config.cppm`），置位点在
+  `kdx/base/config/scene_config_impl.cppm` 的对应段里，判据 = **实际出现了该单元的字段**。
 - 🔴 **为什么不比对值**：出厂 exposure 两边都是 `1.0`，比一下默认值就会得出"没写"的结论——
   于是同一条规则有两个判据（一个看文件、一个看值），而值那个必然在某个键上给出错答案。
-  合并函数（`kdx/base/scene_sidecar_defaults.cppm`）**只读标志**，不碰文件也不碰默认值。
+  合并函数（`kdx/base/config/scene_sidecar_defaults.cppm`）**只读标志**，不碰文件也不碰默认值。
 - 🔴 **为什么"表在场"不够**：`light = {}` 这种空块、以及出厂那枚只有 `sh_band_gain` 的
   environment 块，都会把另一来源的整块压掉。B4 就是这条规则的落地。
 - 🔴 **为什么第四格不给"全局来源 + sidecar 强度"**：那等于把两张图拼成第三种天空，而这一格
@@ -215,9 +215,9 @@ loadSceneConfig(configs/scene.lua)          ← 六枚显式标志在这里置�
 
 ## 8. 指针
 
-- 规则本体 `kdx/base/scene_sidecar_defaults.cppm` · 类型与解析 `kdx/base/asset_profile_scene.cppm`
-  · 装载器 `kdx/base/asset_profile.cppm` · 标志置位 `kdx/base/scene_config_impl.cppm`
-  · 接线与时序 `kdx/app/main_assets.cppm::applySceneDefaultsFromSidecars`
-  · 热重载重放 `kdx/app/main_wiring.cppm`（scene.lua 回调）
+- 规则本体 `kdx/base/config/scene_sidecar_defaults.cppm` · 类型与解析 `kdx/base/assets/asset_profile_scene.cppm`
+  · 装载器 `kdx/base/assets/asset_profile.cppm` · 标志置位 `kdx/base/config/scene_config_impl.cppm`
+  · 接线与时序 `kdx/app/runtime/main_assets.cppm::applySceneDefaultsFromSidecars`
+  · 热重载重放 `kdx/app/runtime/main_wiring.cppm`（scene.lua 回调）
 - 出厂值 `assets/bistro_exterior.kdx.lua`（`scene` 段）· 全局剩键 `configs/scene.lua`
 - 上游裁决（原边界，本批放宽的那份）`docs/资产元数据_plan.md` §2 与 A1/A6

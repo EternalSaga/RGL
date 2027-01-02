@@ -138,7 +138,7 @@ std::vector<const char*> rtgiMotionHelp()
                 "`rtgi_fixed` 由 `restir_resolve` 写（**出射 radiance**，已乘 BRDF·visibility；见 "
                 "`kdx/shaders/restir_resolve.comp.slang` 文件头）。消费者靠 scene data 一个位选路："
                 "`kdx/shaders/scene.slang` 的 `RtgiParamsBlock::finalParams.x`（CPU 真值 = "
-                "`kdx/app/main_impl.cppm` 的 `tuning.restirFinalBrdf = rtgiTraceDecorated && "
+                "`kdx/app/runtime/main_impl.cppm` 的 `tuning.restirFinalBrdf = rtgiTraceDecorated && "
                 "rtgi.restir`），读取面 = `kdx/shaders/rtgi.slang`：对照臂 `rtgiIrradiance` 返回 "
                 "`π·L` 再由 `rtgiDiffuse` 除 π 乘 albedo/π，ReSTIR 臂 `rtgiRealtimeRadiance` **原样"
                 "加**。⟹ 链上任何一级的亮度比值天然差 ≈ albedo 倍（净效果 = 少乘 π、多乘 albedo），"

@@ -5,7 +5,7 @@ module;
 #include <string>
 
 // 场景配置下沉批 1：sidecar `scene` 段的**合并优先级**判据（被测对象 =
-// kdx/base/scene_sidecar_defaults.cppm，kdxbase 纯函数；类型侧判据在
+// kdx/base/config/scene_sidecar_defaults.cppm，kdxbase 纯函数；类型侧判据在
 // test_asset_profile.cppm，标志位判据在 test_scene_config.cppm）。
 //
 // 规则只有一句：**全局写了谁赢，全局没写才用 sidecar**，而"写没写"由 SceneConfig 上那

@@ -1,7 +1,7 @@
 module;
 #include <doctest/doctest.h>
 /**
- * test_runtime_scene —— 运行期场景状态机（kdx/base/runtime_scene.cppm）的**无设备判据**。
+ * test_runtime_scene —— 运行期场景状态机（kdx/base/model/runtime_scene.cppm）的**无设备判据**。
  *
  * ## 期望值出处（独立于被测实现）
  *

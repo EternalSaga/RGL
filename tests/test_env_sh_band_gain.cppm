@@ -279,7 +279,7 @@ TEST_CASE("接线唯一（源树对账）：增益只作用在漫反射 SH 那�
 	// ⟹ 只能钉源码结构（先例 = tests/test_rtgi_bake.cppm 的 SH 约定源树对账）。
 	const fs::path dir = KDX_MODULE_SRC_DIR;
 	// 先自证读得到、且剥注释真的在剥（否则"零命中"会因为"根本没读到文件"而假绿）
-	const std::string envSh = readStripped(dir / "base/env_sh.cppm");
+	const std::string envSh = readStripped(dir / "base/assets/env_sh.cppm");
 	REQUIRE(envSh.size() > 4000u);
 	CHECK(envSh.find("applyShBandGain") != std::string::npos);  // 代码里的定义在
 	CHECK(envSh.find("受控偏差注入") == std::string::npos);      // 注释里的名字已被剥掉
@@ -310,11 +310,11 @@ TEST_CASE("接线唯一（源树对账）：增益只作用在漫反射 SH 那�
 	// 进程（实测 12.8s/档 vs 0.29s/档）。这条把"为什么在这儿"从注释升级成判据：谁把它挪回
 	// `Environment::setIrradianceSH`（装载期），上面那条 `callers[0]` 就会指到 environment.cppm
 	// 而红。剩下两段（配置 → ctx、ctx → 每帧）由下面三条分别钉住，缺一段都红。
-	const std::string wiring = readStripped(dir / "app/main_wiring.cppm");
+	const std::string wiring = readStripped(dir / "app/runtime/main_wiring.cppm");
 	REQUIRE(wiring.size() > 2000u);  // 先自证读到了文件，否则"零命中"会因为没读到而假绿
 
 	// ① 归属地 = SceneEnv ctx（与 exposure/aoStrength/intensity 同一个热重载落点），且只有一份
-	const std::string ctx = readStripped(dir / "base/scene_context.cppm");
+	const std::string ctx = readStripped(dir / "base/model/scene_context.cppm");
 	REQUIRE(ctx.size() > 2000u);
 	CHECK(countOf(ctx, "ShBandGain shBandGain") == 1u);
 

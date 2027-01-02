@@ -252,7 +252,7 @@ def stage_rtgi_params(runtime_lua: Path, params: dict[str, object]) -> None:
             raise GtError(f"{runtime_lua}: 写 {key}={lua_literal(params[key])} 失败") from exc
 
 
-# ── KDXRAW01 容器（kdx/base/raw_image.cppm 的同一份头布局）──────────────────
+# ── KDXRAW01 容器（kdx/base/core/raw_image.cppm 的同一份头布局）──────────────────
 RAW_HEADER_BYTES = 64
 RAW_MAGIC = b"KDXRAW01"
 RAW_FORMAT_BPP = {

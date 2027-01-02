@@ -5,7 +5,7 @@
 --
 -- headless 固定机位给 `fireball` / `ice_spike` 出关键帧截图（下批 P3 才接 play_script /
 -- 编辑器 / marker 事件）。触发 = **环境变量** `KDX_VFX_PROBE=<效果 id>`（P1 QA 探针，
--- 读点在 kdx/app/main_vfx.cppm；无 env = 空场景，只画地面与背景）。
+-- 读点在 kdx/app/render_features/main_vfx.cppm；无 env = 空场景，只画地面与背景）。
 --
 --   KDX_VFX_PROBE=fireball  just shot --config-base qa/configs/vfx_demo --name vfx_fireball_f36 --start-frame 36
 --   KDX_VFX_PROBE=ice_spike just shot --config-base qa/configs/vfx_demo --name vfx_ice_f30     --start-frame 30

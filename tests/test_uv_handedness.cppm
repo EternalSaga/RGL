@@ -5,7 +5,7 @@ module;
 #include <limits>
 
 /**
- * test_uv_handedness -- `kdx/base/uv_handedness.cppm` 的闭式判据（纯 CPU，零设备，`just test` 就跑）
+ * test_uv_handedness -- `kdx/base/assets/uv_handedness.cppm` 的闭式判据（纯 CPU，零设备，`just test` 就跑）
  *
  * ## 全仓唯一一份「对拍公式」的判据（债-163 收口后的结构）
  *

@@ -48,7 +48,7 @@
 🔴 **`materialCount` 不要抄 71**：sidecar 的对账口径是「primitives 引用的 distinct materialIndex
 个数」= **74**（74 个 JSON 材质全部被引用，没有 -1）。71 是 `AssetTable` 按纹理组合去重后的
 资产数，两个口径在 bistro 外景上恰好相等，在室内不相等。这条口径的权威说明在
-`kdx/base/asset_profile.cppm` 的模块头。
+`kdx/base/assets/asset_profile.cppm` 的模块头。
 
 ### 1.2 一次完整出图
 
@@ -313,7 +313,7 @@ wireStartupContexts(...)                      ← 相机 ctx 与 SceneSpin 在�
 - 可用起点：`Paris_Ceiling_Light_01` 质心 `(13.18, 1.67, 3.24)`、`_03` 质心
   `(5.84, 1.23, -1.42)`；另外两盏吊灯与六盏壁灯的几何都塌在原点附近（§1.5），不可用。
 - 建议先摆 **2 盏**（两个可信吊灯位置），强度/范围用 A/B 调；不够再按画面手工补 1–2 盏。
-  （历史：2026-12-26 曾标定六盏合成点光；2026-12-27 已**全部移除**——当前 `configs/scenes/bistro_interior.lua` 不声明 `lights` 段，而是写 `emissive_fixture_lights = true` + `rtgi_emissive_scale = 800.0`（2026-12-28 glb 逐材质标定 emissive_strength 后由 600 重标定）：启动期把真实 emissive 图元自动导出为 17 盏点光（`kdx/gfx/rtgi_fixture_light.cppm`，灯位/色度/半径/通量来自几何与 emissiveTexture 采样，不手写合成灯位），阴影走 `configs/shadow.lua` 的 `point_shadows = "rt_ssp"` 多 SSP 光追；室内同时保留真实自发光探针场（烘焙）与窗外天空光（sidecar env=2.0）。读数 → `docs/画面基线.md`。）
+  （历史：2026-12-26 曾标定六盏合成点光；2026-12-27 已**全部移除**——当前 `configs/scenes/bistro_interior.lua` 不声明 `lights` 段，而是写 `emissive_fixture_lights = true` + `rtgi_emissive_scale = 800.0`（2026-12-28 glb 逐材质标定 emissive_strength 后由 600 重标定）：启动期把真实 emissive 图元自动导出为 17 盏点光（`kdx/gfx/backends/rtgi_fixture_light.cppm`，灯位/色度/半径/通量来自几何与 emissiveTexture 采样，不手写合成灯位），阴影走 `configs/shadow.lua` 的 `point_shadows = "rt_ssp"` 多 SSP 光追；室内同时保留真实自发光探针场（烘焙）与窗外天空光（sidecar env=2.0）。读数 → `docs/画面基线.md`。）
 - 强度/范围没有物理标定值，必须实测定档。探针里的 120 / 18 m 只是让画面亮起来的起点，
   不是交付值。
 - 如果改用 `BistroInterior.fbx`（不是 Wine）当第二场景，才有 4 盏官方灯需要解 binary FBX；
@@ -406,7 +406,7 @@ wireStartupContexts(...)                      ← 相机 ctx 与 SceneSpin 在�
 
 | 项 | 读数 / 代码位置 |
 |---|---|
-| 场景档层 | 新模块 `kdx/base/scene_config_profile.cppm`；`SceneConfig` 增 `sceneProfileName` / `sceneCamera` / `entitiesOverridden` / `spinOverridden`；机位由 `camera_config::applyCameraPose` 复用 `applyCameraAim` 重算 yaw/pitch/up |
+| 场景档层 | 新模块 `kdx/base/config/scene_config_profile.cppm`；`SceneConfig` 增 `sceneProfileName` / `sceneCamera` / `entitiesOverridden` / `spinOverridden`；机位由 `camera_config::applyCameraPose` 复用 `applyCameraAim` 重算 yaw/pitch/up |
 | 单测 | `tests/test_scene_profile.cppm` 8 个用例 + `tests/test_asset_profile.cppm` 3 个外观覆写用例；`just test` = **1363 例 / 523848 断言全绿** |
 | 门禁 | `just gates` 五道全绿（build / test / tools-check / checks --strict / rtgi-gate-on）。其中 `tools-check` 曾因 `imgqa` 直读 `scene.lua` 的 `entities` 而红，已按 §5.2 改成「有 `scene_profile` 时吃 `loadSceneConfig` 的组合结果」 |
 | 反射产物 | `pbr.slang` / `light.frag.slang` 改了注释与点光阴影分支 ⟹ 已跑 `just reflect`；差异只有 `kdx/generated/reflection_manifest.txt` 的哈希，生成码位级不变 |
@@ -421,11 +421,11 @@ wireStartupContexts(...)                      ← 相机 ctx 与 SceneSpin 在�
 - 上游裁决：`docs/场景配置下沉_plan.md` §5（per-asset 不是 per-instance）/ §7（本批清单的来源）
 - 资产事实：`docs/外部资产实测.md` §2（室内数字）/ §4（灯与能力缺口）/ §5（材质缺口）/ §6（室内亮度）
 - 资产元数据边界：`docs/资产元数据_plan.md` §2 / A6
-- 代码：`kdx/base/scene_config_profile.cppm`（场景档解析/合并）·
-  `kdx/base/scene_config.cppm`（entities/lights/camera 类型 + 覆盖标志）·
-  `kdx/base/scene_config_impl.cppm`（调用链）· `kdx/base/camera_config.cppm`（机位应用）·
-  `kdx/base/scene_sidecar_defaults.cppm`（资产默认合并）· `kdx/app/main_startup.cppm`（配置加载）·
-  `kdx/app/main_wiring.cppm`（热重载）· `kdx/app/main_scene.cppm::registerSceneEntities`（灯实体）
+- 代码：`kdx/base/config/scene_config_profile.cppm`（场景档解析/合并）·
+  `kdx/base/config/scene_config.cppm`（entities/lights/camera 类型 + 覆盖标志）·
+  `kdx/base/config/scene_config_impl.cppm`（调用链）· `kdx/base/config/camera_config.cppm`（机位应用）·
+  `kdx/base/config/scene_sidecar_defaults.cppm`（资产默认合并）· `kdx/app/runtime/main_startup.cppm`（配置加载）·
+  `kdx/app/runtime/main_wiring.cppm`（热重载）· `kdx/app/runtime/main_scene.cppm::registerSceneEntities`（灯实体）
 - 配置：`configs/scenes/bistro_exterior.lua` / `bistro_interior.lua`（场景档）·
   `configs/scene.lua`（全局 + 选择键）· `configs/camera.lua`（相机控制）·
   `configs/material_wiring.lua`（透明族 routes）

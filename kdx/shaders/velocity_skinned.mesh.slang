@@ -7,7 +7,7 @@
 // 数据流：本帧 clip 用**当前**调色板 + readObjectMvp（= 写深度那份，保证 depth EQUAL 命中）；
 // prevClip 用**上一帧**调色板（binding 60）+ 上一帧对象矩阵（binding 61）+ readTaaPrevViewProj。
 // 🔴 prevModel 不再乘 readTaaMotion()：上一帧对象矩阵已含上一帧渲染原点，再乘就是把 ΔO 算两遍
-// （闭式 oracle 的反向用例钉死，见 kdx/base/velocity_field.cppm）。
+// （闭式 oracle 的反向用例钉死，见 kdx/base/render_math/velocity_field.cppm）。
 //
 // 门：`velocity.object_motion`（默认 false = 门关 = 图里没有这条 pass、零命令零分配）。
 // 只有 jointCount > 0 的蒙皮对象会进这条绘制路径（执行器按 ObjectSkin 过滤 draw）。

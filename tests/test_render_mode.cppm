@@ -338,7 +338,7 @@ TEST_CASE("源码树护栏：渲染/资产装载代码禁止按材质名/风格�
 	REQUIRE(std::filesystem::exists(root));
 	// 阳性锚点先自证：读得到目录、剥注释正常、文件数不是 0（否则"零命中"是假绿）
 	size_t scanned = 0;
-	const std::string modeSrc = stripComments(readFile(root / "base/render_mode.cppm"));
+	const std::string modeSrc = stripComments(readFile(root / "base/config/render_mode.cppm"));
 	REQUIRE(modeSrc.size() > 2000u);
 	CHECK(modeSrc.find("renderModeName") != std::string::npos);
 	CHECK(modeSrc.find("renderModeFromName") != std::string::npos);
@@ -351,13 +351,13 @@ TEST_CASE("源码树护栏：渲染/资产装载代码禁止按材质名/风格�
 	};
 	// 材质相关文件里额外禁止：把 style/名字与模式词字面量比较
 	static constexpr const char* kMaterialFiles[] = {
-		"base/render_mode.cppm", "base/material_lobes.cppm", "base/asset_profile.cppm",
-		"base/asset_profile_material.cppm", "base/asset_profile_impl.cppm",
-		"base/gltf_loader.cppm", "base/scene_config.cppm", "base/scene_config_impl.cppm",
-		"base/scene_config_styles.cppm", "base/material_wiring.cppm",
-		"base/material_wiring_impl.cppm", "gfx/asset_table.cppm",
-		"scene/model_importer_impl.cppm", "scene/render_list_object_tables.cppm",
-		"app/main_assets.cppm",
+		"base/config/render_mode.cppm", "base/core/material_lobes.cppm", "base/assets/asset_profile.cppm",
+		"base/assets/asset_profile_material.cppm", "base/assets/asset_profile_impl.cppm",
+		"base/assets/gltf_loader.cppm", "base/config/scene_config.cppm", "base/config/scene_config_impl.cppm",
+		"base/config/scene_config_styles.cppm", "base/config/material_wiring.cppm",
+		"base/config/material_wiring_impl.cppm", "gfx/resources/asset_table.cppm",
+		"scene/assets/model_importer_impl.cppm", "scene/scene_runtime/render_list_object_tables.cppm",
+		"app/runtime/main_assets.cppm",
 	};
 	const char* forbiddenCompare[] = {
 		"== \"unlit\"", "== \"light\"", "== \"vegetation\"", "== \"pbr\"",
@@ -365,8 +365,8 @@ TEST_CASE("源码树护栏：渲染/资产装载代码禁止按材质名/风格�
 	};
 	// 显示名映射只允许出现在唯一映射模块与边界/日志白名单
 	const char* displayNameAllowed[] = {
-		"base/render_mode.cppm", "base/material_wiring_impl.cppm",
-		"base/scene_config_styles.cppm", "app/main_assets.cppm",
+		"base/config/render_mode.cppm", "base/config/material_wiring_impl.cppm",
+		"base/config/scene_config_styles.cppm", "app/runtime/main_assets.cppm",
 	};
 	const auto isAllowedDisplayFile = [&](const std::filesystem::path& p) {
 		const std::string rel = std::filesystem::relative(p, root).generic_string();

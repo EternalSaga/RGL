@@ -5,7 +5,7 @@ module;
 #include <vector>
 
 /**
- * test_blas_accounting —— 启动期 BLAS 对账汇总的纯函数判据（kdx/base/blas_accounting.cppm）。
+ * test_blas_accounting —— 启动期 BLAS 对账汇总的纯函数判据（kdx/base/debug/blas_accounting.cppm）。
  *
  * 期望值出处：手算的分组合计（不按实现回显）。输入刻意混入 hash=0（未知几何）、
  * 重复组内字节不一致（压缩后尺寸可能因对齐略异）、以及 topN 截断/并列排序。

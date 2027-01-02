@@ -927,14 +927,14 @@ TEST_CASE("rtgi grid cache：旁路决策（动态几何 / 显式冷跑 / env）
 }
 
 TEST_CASE("rtgi grid cache：命中路径源树契约（仍装配/跳过 ray query/dump）+ gate 冷跑接线") {
-	const fs::path gfxDir = fs::path(kShadersDir).parent_path() / "gfx";
+	const fs::path gfxDir = fs::path(kShadersDir).parent_path() / "gfx/backends";
 	const std::string impl = readStripped(gfxDir / "rtgi_bake_impl.cppm");
 	const std::string disk = readStripped(gfxDir / "rtgi_bake_cache_disk.cppm");
 	const std::string mainBake = readStripped(gfxDir / "rtgi_bake.cppm");
 	const std::string boot = readStripped(fs::path(kShadersDir).parent_path()
-		/ "app/main_rtgi_boot.cppm");
+		/ "app/render_features/main_rtgi_boot.cppm");
 	const std::string gridBake = readStripped(fs::path(kShadersDir).parent_path()
-		/ "app/main_rtgi_grid_bake.cppm");
+		/ "app/render_features/main_rtgi_grid_bake.cppm");
 	const std::string gate = readStripped(fs::path(kShadersDir).parent_path().parent_path()
 		/ "tools/rtgi_gate_on.py");
 	REQUIRE_FALSE(impl.empty());

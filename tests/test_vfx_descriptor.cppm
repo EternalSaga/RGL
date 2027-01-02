@@ -7,7 +7,7 @@ module;
  *
  * ## 被测
  *
- * `kdx/base/vfx_descriptor.cppm`（接口）+ 四个分区：`:values`（值形状）、`:emitters`
+ * `kdx/base/vfx/vfx_descriptor.cppm`（接口）+ 四个分区：`:values`（值形状）、`:emitters`
  * （发射器 schema）、`:document`（文档自洽性 + 三个入口）、`:sample`（采样数学）。
  *
  * ## 期望值出处（独立于被测实现）

@@ -25,8 +25,8 @@ Knodax 现在的逐簇剔除是 **compute 剔除 + mesh 早退**：
 |---|---|
 | `kdx/shaders/meshlet_cull.comp.slang` | 64 线程；`MeshletCullItem` + `MeshletClusterHeader` + `MeshletCullPush`（6 平面 + `itemCount`，100B）；球测试与 CPU `sphereInFrustum` 同式；写 `clusterVisible`（u32/项） |
 | `kdx/shaders/meshlet.mesh.slang` | 128 线程；每簇固定 2 槽（`groupID.x >> 1` = 簇，`& 1` = 半区）；`kTaskTris = 85`；`out vertices[256]` / `indices[85]`；读 `clusterVisible` 早退；`readObjectMvp(drawArgs.objectIndex)` |
-| `kdx/base/meshlet_ranges.cppm` | `buildClusterCullItems` 按 objectSlot 升序、簇内序升序产出 item；`cullBase` 是前缀和，`cullBase + 簇内序` = 标志下标 |
-| `kdx/app/main_meshlets.cppm` | 剔除服务容量 = 簇头表条数；`meshlet.cull` 门开时在 opaque 段之前 dispatch `meshlet_cull.comp` |
+| `kdx/base/assets/meshlet_ranges.cppm` | `buildClusterCullItems` 按 objectSlot 升序、簇内序升序产出 item；`cullBase` 是前缀和，`cullBase + 簇内序` = 标志下标 |
+| `kdx/app/render_features/main_meshlets.cppm` | 剔除服务容量 = 簇头表条数；`meshlet.cull` 门开时在 opaque 段之前 dispatch `meshlet_cull.comp` |
 | `kdx/shaders/shadow_meshlet.task.slang` | **已有** task→mesh 通路：`numthreads(1)`、每 draw 一枚 task、`DispatchMesh(meshGroupCount,1,1,payload)`；它不是逐簇剔除，是批量派发 |
 | `kdx/shaders/meshlet_cull.slang` | 反射契约：`MeshletCullItem{clusterIdx, objectSlot}`、`MeshletClusterHeader`、`MeshletCullPush` |
 
@@ -191,5 +191,5 @@ const uint objectSlot = it.objectSlot;
 - [`参考资料/任天堂Owl引擎架构_调研.md`](参考资料/任天堂Owl引擎架构_调研.md) — 外部样本与证据；
 - `kdx/shaders/meshlet_cull.comp.slang`、`kdx/shaders/meshlet.mesh.slang`、
   `kdx/shaders/shadow_meshlet.task.slang`；
-- `kdx/base/meshlet_ranges.cppm`、`kdx/app/main_meshlets.cppm`、`kdx/app/main_meshlet_tables.cppm`；
+- `kdx/base/assets/meshlet_ranges.cppm`、`kdx/app/render_features/main_meshlets.cppm`、`kdx/app/render_features/main_meshlet_tables.cppm`；
 - `kdx/shaders/meshlet_cull.slang`、`kdx/shaders/meshlet_cull_schema.lua`。

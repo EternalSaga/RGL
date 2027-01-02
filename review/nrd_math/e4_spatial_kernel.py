@@ -5,7 +5,7 @@
   rtgi_upsample.comp.slang  q = p/D, 样本在整数 i (块左上口径), tent×深度×法向
   rtgi_atrous_kernel.slang  kSigmaDepth=0.001 (非线性深度域绝对阈值)
   rtgi_upsample.comp.slang  kSigmaRelDepth=0.02 (世界距离相对差, 1/(1-d) 代理)
-投影参数 = Bistro 实际 (kdx/frame/ecs_impl.cppm): 标准 Z, near≈5 m, far=dist+半径≈246 m。
+投影参数 = Bistro 实际 (kdx/frame/ecs/ecs_impl.cppm): 标准 Z, near≈5 m, far=dist+半径≈246 m。
 """
 import numpy as np
 

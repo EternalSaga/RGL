@@ -3,7 +3,7 @@ module;
 #include <cmath>
 
 /**
- * test_physics —— 刚体物理世界（`kdx/base/physics.cppm` + `physics_types.cppm`）的
+ * test_physics —— 刚体物理世界（`kdx/base/physics/physics.cppm` + `physics_types.cppm`）的
  * **无设备**判据（`just test` 毫秒级；需要 Jolt，但不需要 Vulkan/窗口）。
  *
  * ## 判据的期望值出处（独立于实现，不抄被测码）

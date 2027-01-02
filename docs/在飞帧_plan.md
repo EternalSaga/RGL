@@ -15,7 +15,7 @@ I 批要选一个**能证明正确、成本可量**的形态；推荐先做 **GP
 
 ## 1. 现状（2026-11-23 读码）
 
-帧模型 = `FrameSession`（`kdx/frame/frame_session.cppm`，`kFramesInFlight=2`）：
+帧模型 = `FrameSession`（`kdx/frame/renderer/frame_session.cppm`，`kFramesInFlight=2`）：
 
 - `beginFrame()` 只等**当前帧槽**的 inFlight + present fence（= 第 N−2 帧），⟹ 第 N−1 帧可能仍在 GPU 上跑。
 - 每帧命令缓冲、scene staging、TLAS 实例数组/scratch、动态 BLAS 位置 buffer 都按帧槽分块；
@@ -640,13 +640,13 @@ prepass**，用上一帧的调色板/矩阵重算「上一帧这个顶点在哪�
 
 已核实要改的地方：
 
-- 调色板每帧在 `kdx/frame/ecs_impl.cppm::animationSystem` 重填（`state.jointPalettes` +
+- 调色板每帧在 `kdx/frame/ecs/ecs_impl.cppm::animationSystem` 重填（`state.jointPalettes` +
   `paletteOffsetBySlot`）⟹ **上一帧快照 = 在清空之前把这两份换到 `prev*`**，不要另建第二套采样。
 - 光栅蒙皮吃 `kdx/shaders/skinning.slang` 的 binding 58/59（`jointPaletteTable` +
   `ObjectSkin` 表）；prepass 要**再读一份 previous 调色板表**，所以这张表必须有历史。
 - 速度附件与 pass 名 = `kVelocityName` / `kVelocityPassName`（`render_graph_contracts.cppm`），
-  全屏 pass 由 `planVelocity` 落图（`kdx/scene/render_graph_feature_compiler_plans.cppm`，`state="velocity"`），CPU 闭式在
-  `kdx/base/velocity_field.cppm`（10 组变异单测，改口径要同步它）。
+  全屏 pass 由 `planVelocity` 落图（`kdx/scene/render_graph/render_graph_feature_compiler_plans.cppm`，`state="velocity"`），CPU 闭式在
+  `kdx/base/render_math/velocity_field.cppm`（10 组变异单测，改口径要同步它）。
 - 口径（FSR 输入契约）：像素单位、`prev − cur`、y 向下、渲染分辨率网格（renderScale ≠ 1 时
   不是后缓冲网格）；全局 content shift 与 `motion` 矩阵那条只属于相机那部分。
 
@@ -845,7 +845,7 @@ ball bbox 之外两臂速度 `.bin` **逐字节相同**（0 差分像素）。
 
 ### 4.2.3 两处根因链（pass + 行 + 错的量）
 
-- **球（代码已修；旧验收读数不可复现，根因补充见 §4.2.10）**：`kdx/frame/vkrenderer_draws.cppm::replayVelocitySkinnedPass` 旧第 189 行
+- **球（代码已修；旧验收读数不可复现，根因补充见 §4.2.10）**：`kdx/frame/renderer/vkrenderer_draws.cppm::replayVelocitySkinnedPass` 旧第 189 行
   `if (skins[slot].jointCount == 0u) continue;` —— 错的量是**过滤条件**：把「有没有骨骼」当成
   「有没有物体运动」。非蒙皮刚体（物理球）jointCount=0，被排除在 prepass 之外，
   `velocity_skinned.mesh` 用 prev 对象矩阵算的 prevClip 永远没机会写进速度附件。
@@ -864,20 +864,20 @@ ball bbox 之外两臂速度 `.bin` **逐字节相同**（0 差分像素）。
 ### 4.2.4 修法与验收
 
 债-212 落地（4 文件，职责边界：快照在 animation 相位、判 moved 在 CPU 帧局部存储、过滤在绘制执行器）：
-1. `kdx/scene/render_list.cppm`：`RenderListState` 加 `prevAbsoluteMatrices` / `movedSlots`；
+1. `kdx/scene/scene_runtime/render_list.cppm`：`RenderListState` 加 `prevAbsoluteMatrices` / `movedSlots`；
    **用 absolute 世界矩阵而不是相对矩阵判 moved**——相机推拉时渲染原点每 6.25 cm 跳一次，
    `toRelativeModel` 减原点 ⟹ 静态对象的相对矩阵也会跳，拿它比会把全场误标成 moved。
-2. `kdx/frame/ecs_impl.cppm:161`：快照总门从 `anim->enabled && velocityObjectMotion` 改成只看
+2. `kdx/frame/ecs/ecs_impl.cppm:161`：快照总门从 `anim->enabled && velocityObjectMotion` 改成只看
    `velocityObjectMotion`；在 physics 之后「先比后换」填 movedSlots（顺序反了恒判 false）。
-3. `kdx/scene/render_list_impl.cppm` / `frame_draw_list.cppm`：把 movedSlots 镜成 CPU-only span；
+3. `kdx/scene/scene_runtime/render_list_impl.cppm` / `frame_draw_list.cppm`：把 movedSlots 镜成 CPU-only span；
    `velocity_oracle.cppm` 加 `logMovedObjectVelocityOracle` 打非蒙皮槽的 dUv 闭式读数。
-4. `kdx/frame/vkrenderer_draws.cppm:189`：过滤改成 `jointCount > 0 ∥ moved`。非蒙皮槽
+4. `kdx/frame/renderer/vkrenderer_draws.cppm:189`：过滤改成 `jointCount > 0 ∥ moved`。非蒙皮槽
    `skinning.slang::skinVertex` 首行早退走恒等，prevClip 用上一帧对象矩阵 ⟹ **同一条管线不用换**。
 
 **读数（2026-11-24 复核：下面这段旧读数不成立，已按实测更正）**：原记的「`on` 球掩膜
 6373 px / 中位 8.39 px ⟹ 已修」在自家落盘产物上**复现不出来**（moving=0，与 `off` 臂同）。
 根因不是渲染代码，是**激励不确定**：物理内部把墙钟 dt 累积成 `kPhysicsFixedStep`（1/60 s）
-的整数倍再交给 Jolt，每帧最多追 4 步且不做位姿插值（当时的 `kdx/base/physics.cppm` /
+的整数倍再交给 Jolt，每帧最多追 4 步且不做位姿插值（当时的 `kdx/base/physics/physics.cppm` /
 `physics_scene.cppm`；T1b-1 起累积器已搬到 `sim_clock`，QA deterministic 档 1 步/帧，
 见 `docs/确定性_讨论稿.md` §2 T1b-1）；本机 ~3.5 ms/帧 ⟹ 累积器约每 4–5 帧才跨过一步，只有跨步帧
 写回 `tf.absolute` ⟹ `snapshotMovedObjects` 在非跨步帧判 `moved=0` ⟹
@@ -1075,9 +1075,9 @@ E_norm09（法向阈值不降峰值）、sig05（à-trous 边缘停止不降峰�
 最终形态 = **阶跃两档**：静止/慢速保留 8（逐位不变），重投影位移 ≥1 全像素时降到 2。
 
 **单一真相源**（三处各只做一件事，没有第二处算位移）：
-- 帧循环 `kdx/frame/restir_window_tick.cppm::updateRestirWindowLive`（systems 链之后 /
+- 帧循环 `kdx/frame/ecs/restir_window_tick.cppm::updateRestirWindowLive`（systems 链之后 /
   drawFrame 之前，唯一能看到本帧与上一帧矩阵时点）算 `reprojectionPx` 并写进那份共享对象；
-- `RestirHistoryLive`（`kdx/base/restir_window.cppm`，装配期 emplace 进 registry ctx 的
+- `RestirHistoryLive`（`kdx/base/render_math/restir_window.cppm`，装配期 emplace 进 registry ctx 的
   shared_ptr，与 `RtgiDenoiseLive` 同型）是唯一存放处；静止档 = 配置 `rtgi.restir_history`，
   运动档 = min(静止档, 2)（配置 0/1 不会被抬高）；
 - `RtgiRestirTemporal::record` 只读那份共享对象、调纯函数 `selectRestirHistoryWindow` 填 push。
@@ -1144,7 +1144,7 @@ HALO6 激励实测抵达帧 `reproj=4.5485 px → sel=2`，静止臂全程 `0.00
 **上一轮装置的洞（先修这个）**：HALO6 把 A 臂机位"冻"在 P 的办法是高频写
 `FREEZE_POS = P − dir·DOLLY`，指望引擎每帧补一个 dolly 步落回 P。实际两件事在不同时点发生，
 HTTP 落帧抖动 ⟹ 机位在 `[P−0.167 m, P]` 之间振荡，`reproj` 恒 4.5485 px 不再归零（§4.2.8
-自己记的最后一条）。**是谁在改**：`kdx/base/camera.cppm::cameraSystem`（:634-651）每帧调
+自己记的最后一条）。**是谁在改**：`kdx/base/model/camera.cppm::cameraSystem`（:634-651）每帧调
 `applyFrameDrivenMotion` → `applyFrameDrivenDolly`（:586-601），后者按
 `want(frameDolly, yawFrameIndex) − dollyApplied` 往 position/target 上叠步；`/camera` 写进来的
 position 下一帧就会被再推一次。**不是**绕过它（不再写补偿位置），而是给诊断 RPC 加一枚
@@ -1152,7 +1152,7 @@ position 下一帧就会被再推一次。**不是**绕过它（不再写补偿�
 
 - `kdx/rpc_schema.lua` 的 `/camera` 请求加 `frameDolly`（number）；`just reflect` 带出
   `rpc_schema_generated.cppm` / `.json` / `.md`；
-- `kdx/app/main_playground.cppm::rpcHandleCamera` 按 `rpc_field::camera::frameDolly` 写
+- `kdx/app/subsystems/main_playground.cppm::rpcHandleCamera` 按 `rpc_field::camera::frameDolly` 写
   `Camera::frameDolly`（绝对 double 层，与 `camera_config_impl` 同类型）。写 0 后
   `applyFrameDrivenDolly` / `applyFrameDrivenMotion` 两处首行早退，机位再不被碰。
 
@@ -1356,10 +1356,10 @@ velocity binding，需新增附件 + `just reflect`，且该门默认关（开 =
    `inv=61..63 moved=false`、`inv=64 moved=true` —— **约 1/4 帧发 draw**。
    ⟹ **判定：根因在激励的时基，不在渲染链**。
 5. **根因链（pass + 行 + 错的量）**：pass = `velocity_skinned` prepass；行 =
-   `kdx/frame/ecs_impl.cppm:173` 调 `snapshotMovedObjects`（上游 `physics_scene.cppm:72` 的
+   `kdx/frame/ecs/ecs_impl.cppm:173` 调 `snapshotMovedObjects`（上游 `physics_scene.cppm:72` 的
    `dtSeconds` 只是本帧墙钟间隔）；错的量 = **用「本帧物理有没有跨过固定步」决定「本帧物体是否
    动了」**。**机制**：物理内部把墙钟 dt 累积成 `kPhysicsFixedStep`（1/60 s）的整数倍再交给
-   Jolt，每帧最多追 4 步，且**不做位姿插值**（当时的 `kdx/base/physics.cppm` /
+   Jolt，每帧最多追 4 步，且**不做位姿插值**（当时的 `kdx/base/physics/physics.cppm` /
    `physics_scene.cppm`；T1b-1 起调度归 `sim_clock`，QA deterministic 档 1 步/帧）；
    本机帧耗时 ~3.5 ms ⟹ 累积器约每 4–5 帧才跨过一步，
    只有跨步帧写回 `tf.absolute`。**观测**：第 4 条那条逐帧 `VDRAW` 日志里 `moved=true` 呈
@@ -1484,7 +1484,7 @@ halo2 的全局 `restir_history=1` 只作**诊断下界**：1.24 / 2,118 / p99 6
 
 ### 4.3.1 ① 门默认语义：未显式配置 = 由 aa 蕴含
 
-- 写入位置：`kdx/base/runtime_config_impl.cppm` 的 `readVelocityBlock` 只用
+- 写入位置：`kdx/base/config/runtime_config_impl.cppm` 的 `readVelocityBlock` 只用
   `LuaValue::get_type() == LuaType::Boolean` 认「显式配置」，缺块 / 缺键 / 类型不匹配一律记作
   未配置；`deriveVelocityObjectMotion` 是唯一派生点（先例 = `deriveVelocityField` 的 aa 蕴含），
   未配置时 `velocityObjectMotion = aaWantsFsr()`。显式 true/false 仍然赢，A/B 臂能在 fsr 下关。
@@ -1578,18 +1578,18 @@ aa=fsr + 1400×1050 + no_vvl，只差一枚显式 `velocity.object_motion`）。
 
 ## 6. 实现位置（下一批开工时直接按这里找）
 
-- 帧时序 / fence / submit：`kdx/frame/frame_session.cppm` / `kdx/frame/frame_session_impl.cppm` /
-  `kdx/frame/vkrenderer_passrec.cppm`。
-- 单份资源：`kdx/scene/scene_data.cppm`（scene data buffer）、`kdx/gfx/rt_assembly*.cppm`
-  （主 TLAS / previous ring / 动态 BLAS）、`kdx/gfx/vkresources_di_lights.cppm`（DI 灯）、
-  `kdx/frame/vkrenderer_scene_staging.cppm`（每帧 staging 写）。
-- 同步账：`kdx/gfx/offgraph_sync*.cppm`（新边/门必须进 `expectedPerFrame`）。
+- 帧时序 / fence / submit：`kdx/frame/renderer/frame_session.cppm` / `kdx/frame/renderer/frame_session_impl.cppm` /
+  `kdx/frame/renderer/vkrenderer_passrec.cppm`。
+- 单份资源：`kdx/scene/scene_runtime/scene_data.cppm`（scene data buffer）、`kdx/gfx/backends/rt_assembly*.cppm`
+  （主 TLAS / previous ring / 动态 BLAS）、`kdx/gfx/resources/vkresources_di_lights.cppm`（DI 灯）、
+  `kdx/frame/renderer/vkrenderer_scene_staging.cppm`（每帧 staging 写）。
+- 同步账：`kdx/gfx/sync/offgraph_sync*.cppm`（新边/门必须进 `expectedPerFrame`）。
 - 194：`kdx/frame/rtgi_di*` + `kdx/shaders/rtgi_di_*` + `docs/restir_di_plan.md`。
-- D：`kdx/base/velocity_field.cppm`（CPU 闭式，无设备可单测）/ `kdx/shaders/velocity.frag.slang` /
-  `kdx/frame/ecs_impl.cppm`（animationSystem 每帧重填 palette）/ `kdx/scene/render_list_impl.cppm` /
-  `kdx/scene/frame_draw_list.cppm` / `kdx/shaders/skinning.slang`（binding 58/59 调色板表）。
-  速度 pass 的图侧声明由 `planVelocity` 落图（`kdx/scene/render_graph_feature_compiler_plans.cppm`，
-  state="velocity" 全屏），名字契约在 `kdx/scene/render_graph_contracts.cppm` 的
+- D：`kdx/base/render_math/velocity_field.cppm`（CPU 闭式，无设备可单测）/ `kdx/shaders/velocity.frag.slang` /
+  `kdx/frame/ecs/ecs_impl.cppm`（animationSystem 每帧重填 palette）/ `kdx/scene/scene_runtime/render_list_impl.cppm` /
+  `kdx/scene/scene_runtime/frame_draw_list.cppm` / `kdx/shaders/skinning.slang`（binding 58/59 调色板表）。
+  速度 pass 的图侧声明由 `planVelocity` 落图（`kdx/scene/render_graph/render_graph_feature_compiler_plans.cppm`，
+  state="velocity" 全屏），名字契约在 `kdx/scene/render_graph/render_graph_contracts.cppm` 的
   `kVelocityName`/`kVelocityPassName`。
 - 实测入口：`just cpu`（CPU 分布）、`just smoke` / `just shot --start-frame`（帧锚）、
   `imgqa diffstruct` / `just imgqa ssim`（图像）、`/readback`（raw 附件）。

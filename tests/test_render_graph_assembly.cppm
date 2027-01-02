@@ -2,7 +2,7 @@ module;
 /**
  * test_render_graph_assembly —— S5a 第一刀：启动期图组装搬家（纯 CPU，无设备）
  *
- * 被测 = kdx/scene/render_graph_assembly.cppm + :impl 的 `assembleGraph`。
+ * 被测 = kdx/scene/render_graph/render_graph_assembly.cppm + :impl 的 `assembleGraph`。
  * 判据（全部不碰 registry / 设备 / 窗口）：
  *   ① 默认配置：reserved 附件在、light/tonemap/shadow pass 在、provenance 无 unknown、
  *      deferredMode=true、applied 含预期实现；

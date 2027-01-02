@@ -53,7 +53,7 @@ uint pointLightSkipInstance(float4 params)
     return params.w > 0.5 ? uint(params.w) - 1u : 0xFFFFFFFFu;
 }
 
-/// 球形区域光漫反射地平线柔化（`N·L` 因子；与 kdx/base/sphere_light_math.cppm 逐式一致）。
+/// 球形区域光漫反射地平线柔化（`N·L` 因子；与 kdx/base/render_math/sphere_light_math.cppm 逐式一致）。
 /// `radius <= 0` 严格退化为点光 `max(cosTheta, 0)`；`radius > 0` 时以
 /// `h = clamp(radius / max(dist, radius), 0, 1)` 为地平线半宽做 C1 连续的分段二次过渡
 /// （`-h < cosTheta < h` 取 `h·t²`，`t = (cosTheta + h)/(2h)`）。
@@ -75,7 +75,7 @@ float sphereLightDiffuseNdotL(float cosTheta, float radius, float dist)
 }
 
 /// 球形区域光镜面代表点 + 能量归一化（Karis 2013 Most-Representative-Point；
-/// 与 kdx/base/sphere_light_math.cppm 逐式一致）。
+/// 与 kdx/base/render_math/sphere_light_math.cppm 逐式一致）。
 /// `radius <= 0` 严格退化为点光：`dir = toLight / max(dist, 1e-4)`、`specNorm = 1.0`。
 /// @param toLight    接收点到灯心的向量（长度 = dist）
 /// @param reflectDir 反射方向（单位长度，通常 `reflect(-V, N)`）

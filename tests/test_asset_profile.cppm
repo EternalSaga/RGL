@@ -1187,7 +1187,7 @@ TEST_CASE("applyProfileStyles：外观覆写进所有同名 primitive；未登�
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// scene 段（场景默认；类型与校验口径 → kdx/base/asset_profile_scene.cppm）
+// scene 段（场景默认；类型与校验口径 → kdx/base/assets/asset_profile_scene.cppm）
 // ═══════════════════════════════════════════════════════════════════════════
 
 TEST_CASE("scene 段正常解析：environment / light / exposure / ao 全字段命中（缺段 = nullopt）") {

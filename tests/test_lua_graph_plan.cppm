@@ -6,7 +6,7 @@ module;
  *
  * ## 被测
  *
- * `kdx/scene/lua_graph_plan.cppm`（接口）+ `lua_graph_plan_impl.cppm`（FFI 面 / builder）。
+ * `kdx/scene/lua_plan/lua_graph_plan.cppm`（接口）+ `lua_graph_plan_impl.cppm`（FFI 面 / builder）。
  * 判据分四组：
  *  ① **正向等价**：同一份编辑（append water_out + insert compute water before tonemap +
  *    两条 sampleRead 输入 + storageImageWrite 输出 + redirect tonemap 的场景色输入）

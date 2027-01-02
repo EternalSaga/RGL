@@ -9,8 +9,8 @@
 > IZB（create compute + mask graphics）、点光 EVSSM（face graphics + moments compute）已全部
 > 收进渲染图（新增 `RgAttachmentKind::externalImage` 与 `RgPassKind::graphics`/`GraphicsRegistry`），
 > 图外 compute 只剩 TLAS 逐帧 refit/copy（AS build/copy，走 `RgOffGraphWorkDecl` 图外写申报 + 图产
-> barrier；FSR 阶段 1 起也已纳图）。现行清单读 `kdx/scene/render_graph_features_catalog.cppm`
-> 与 `kdx/scene/render_graph_feature_compiler_plans*.cppm`，别把下文旧表当现状。
+> barrier；FSR 阶段 1 起也已纳图）。现行清单读 `kdx/scene/render_graph/render_graph_features_catalog.cppm`
+> 与 `kdx/scene/render_graph/render_graph_feature_compiler_plans*.cppm`，别把下文旧表当现状。
 
 > **2026-12-29 压缩**：原 §7.1–§7.21 的批次落地记录（约 1300 行）已删，原文见
 > `git log --all -- docs/compute_调研.md`；本文只留定案、边界、负知识与 §7.22 收尾。
@@ -29,9 +29,9 @@
 |---|---|---|
 | 引擎 compute 全集 | `ls kdx/shaders/*.comp.slang` | 9 枚 |
 | 提交落点全集 | `grep -rn vkQueueSubmit kdx/*.cppm` | 14 处，**全部** `getGraphicsQueue()` |
-| 图能表达什么 | `RgAttachmentKind` / `RgUsage` / `RgPassKind` 三个枚举本体（`kdx/scene/render_graph.cppm`） | 见 §2 |
+| 图能表达什么 | `RgAttachmentKind` / `RgUsage` / `RgPassKind` 三个枚举本体（`kdx/scene/render_graph/render_graph.cppm`） | 见 §2 |
 | 队列族现场 | `vulkaninfo \| grep -E "queueFlags\|queueCount"` | 见 §3 |
-| 图外同步的对账管辖面 | `kdx/gfx/offgraph_sync_impl.cppm` 的 `kComputeHazardEdges` + `kAttachmentSyncEdges` 两张表本体（**别信任何"已对账/零对账"的摘要**） | 快照 2026-10-15：compute↔compute 5 条 + 图附件 1 条已进机器管辖，其余归人工（管辖面与四类残留 = 债-119 行；原债-75 已结案） |
+| 图外同步的对账管辖面 | `kdx/gfx/sync/offgraph_sync_impl.cppm` 的 `kComputeHazardEdges` + `kAttachmentSyncEdges` 两张表本体（**别信任何"已对账/零对账"的摘要**） | 快照 2026-10-15：compute↔compute 5 条 + 图附件 1 条已进机器管辖，其余归人工（管辖面与四类残留 = 债-119 行；原债-75 已结案） |
 | 图属 transient 资源的生命周期机器在哪 | `RenderTargetCache` 本体（`ensure` 幂等 / `generation` 漂移 / `heapSlot` 跨 resize 复用三条语义看它，别信摘要）+ `pending_evictions`（延迟逐出台账） | 已建好，**RT 缓存只管 image**（§2.1）；buffer 附件的资源归模块、图侧只有按名注册的字节数（`git:docs/compute_调研.md` §7.17） |
 
 ---
@@ -550,9 +550,9 @@ L3 外部工具拦截（`git:docs/compute_调研.md` §7.3）、给 L1 检查加
 ## 10. 相关指针（别处已承载，本篇不重述）
 
 - **债-75**（buffer 侧同步零对账）与两条否决原文 → `docs/还债总账.md` §2 / §3
-- **A 档 vs B 档完整判据** → `docs/phase14_plan.md` §1.21 六；IZB A 档护栏原型 → `kdx/gfx/izb_shadow_impl.cppm`
+- **A 档 vs B 档完整判据** → `docs/phase14_plan.md` §1.21 六；IZB A 档护栏原型 → `kdx/gfx/backends/izb_shadow_impl.cppm`
 - **图外编舞分区**（`recordMeshletCullDispatch` / `izbLightPassPre` / `evssmLightPassPre` /
-  `fsrTonemapPassPre` / `transitionAndTrack` / `layoutDrift` 调用点）→ `kdx/frame/vkrenderer_offgraph.cppm`
-- **pass 循环（图内盲消费）** → `kdx/frame/vkrenderer_passrec.cppm` 的 `Renderer::drawFrame`
+  `fsrTonemapPassPre` / `transitionAndTrack` / `layoutDrift` 调用点）→ `kdx/frame/renderer/vkrenderer_offgraph.cppm`
+- **pass 循环（图内盲消费）** → `kdx/frame/renderer/vkrenderer_passrec.cppm` 的 `Renderer::drawFrame`
 - **图编译判据形态（新 kind 的用例落点）** → `tests/test_render_graph.cppm`
 - **验证流程与并行红线** → skill `kdx-verify`；**写测试硬纪律** → skill `kdx-test-discipline`

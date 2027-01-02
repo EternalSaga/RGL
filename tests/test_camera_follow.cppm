@@ -6,7 +6,7 @@ import kdxentt;
 import kdxglm;
 
 /**
- * 相机动作消费 + 跟随姿态契约（被测 = kdx/base/camera.cppm，纯 CPU 零设备）。
+ * 相机动作消费 + 跟随姿态契约（被测 = kdx/base/model/camera.cppm，纯 CPU 零设备）。
  *
  * 变异红线：
  *  M1  applyCameraFollow 删掉 `!valid` 早退                          → invalid 逐位不动用例红

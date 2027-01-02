@@ -93,6 +93,8 @@ from rules_rpc import rpc_schema_checks, rpc_schema_readout
 from rules_lua import (lua_closure_checks, lua_closure_readout, lua_readout,
                        lua_role_checks, lua_role_scope_checks,
                        write_lua_closure_baseline)
+from rules_zones import (layer_scc_checks, layer_zone_checks, layer_zones_readout,
+                         zone_scope_checks)
 from rules_text import (agents_doc_index_checks, agents_index_status_checks,
                         app_no_imgui_checks, app_no_imgui_readout,
                         coordinate_subtraction_checks, coordinate_subtraction_readout,
@@ -703,6 +705,11 @@ def main() -> None:
         # 会以「抄了就能跑的旧配方」形态留在文档里。判定与不判散文的理由 → rules_text 同名函数。
         text_warnings.extend(retired_config_key_checks())
         text_warnings.extend(lib_layering_checks())
+        # 层内 zone 方向 + 同层 SCC（docs/引擎分层细化_plan.md §4 阶段 0/1）：
+        # 存量基线内不报；新环/新越级/规则失效 error 出声；锚点吃纯函数防静默失效
+        text_warnings.extend(layer_zone_checks())
+        text_warnings.extend(layer_scc_checks())
+        text_warnings.extend(zone_scope_checks())
         # 渲染闭包（物理模块化 §3 第一行）：与分层同组、同一个归属解析（rules_layers 文件头）
         text_warnings.extend(render_closure_checks())
         # 音频闭包（docs/音频系统_plan.md §2 不变量 1）：kdxgfx/kdxframe/kdxgame 闭包零 audio*
@@ -918,6 +925,9 @@ def main() -> None:
         rc_readout = render_closure_readout()
         print("[style-check] 渲染闭包对账: "
               + (rc_readout if rc_readout else "**本次未执行**（规则没跑到）"))
+        zone_readout = layer_zones_readout()
+        print("[style-check] 层内 zone/SCC 对账: "
+              + (zone_readout if zone_readout else "**本次未执行**（规则没跑到）"))
         ac_readout = audio_closure_readout()
         print("[style-check] 音频闭包对账: "
               + (ac_readout if ac_readout else "**本次未执行**（规则没跑到）"))

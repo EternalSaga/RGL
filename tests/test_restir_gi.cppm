@@ -636,9 +636,9 @@ std::string readRepoFile(const std::string& rel) {
 /// 覆盖两份文件（把已搬走的符号抄回主接口也会红）。分隔线本身是 `//` 注释 ⟹ 调用侧
 /// `stripComments` 之后不残留。
 std::string readRenderGraphSource() {
-	return readRepoFile("kdx/scene/render_graph.cppm")
+	return readRepoFile("kdx/scene/render_graph/render_graph.cppm")
 		+ "\n// ── 上 = render_graph 主接口｜下 = render_graph:model 分区 ──\n"
-		+ readRepoFile("kdx/scene/render_graph_model.cppm");
+		+ readRepoFile("kdx/scene/render_graph/render_graph_model.cppm");
 }
 
 /// 从 lua 文本里取 `key = value` 那一行的值（去尾逗号、去空白）。
@@ -3042,9 +3042,9 @@ TEST_CASE("restir gi 沸腾过滤已删除：判据 / 归约 / push 两格 / 配
 	const std::string nodeBody = stripComments(readRepoFile("kdx/rtgi_restir_impl.cppm"));
 	const std::string nodeIfc = stripComments(readRepoFile("kdx/rtgi_restir.cppm"));
 	const std::string lua = readRepoFile("configs/runtime.lua");
-	const std::string cfg = stripComments(readRepoFile("kdx/base/runtime_config.cppm"));
-	const std::string cfgKeys = stripComments(readRepoFile("kdx/base/runtime_config_keys.cppm"));
-	const std::string cfgImpl = stripComments(readRepoFile("kdx/base/runtime_config_impl.cppm"));
+	const std::string cfg = stripComments(readRepoFile("kdx/base/config/runtime_config.cppm"));
+	const std::string cfgKeys = stripComments(readRepoFile("kdx/base/config/runtime_config_keys.cppm"));
+	const std::string cfgImpl = stripComments(readRepoFile("kdx/base/config/runtime_config_impl.cppm"));
 	const bool allRead = !gi.empty() && !temporal.empty() && !nodeBody.empty() && !nodeIfc.empty()
 		&& !lua.empty() && !cfg.empty() && !cfgKeys.empty() && !cfgImpl.empty();
 	CHECK_MESSAGE(allRead, "读不到 restir_gi.slang / restir_temporal.comp.slang / "
@@ -4522,7 +4522,7 @@ TEST_CASE("默认档对账：出厂即「带时域 + 带天空 NEE」") {
 
 	// ③ 机制的**正向锚点**：划分启点 = 动态 GI 门（ReSTIR 是唯一生产段，划分是它的正确性项）。
 	// 方案 A 拆分：网格烘焙输入快照（含 `.skyNee` 启点）已搬到 main_rtgi_grid_bake.cppm。
-	const std::string gridBake = stripComments(readRepoFile("kdx/app/main_rtgi_grid_bake.cppm"));
+	const std::string gridBake = stripComments(readRepoFile("kdx/app/render_features/main_rtgi_grid_bake.cppm"));
 	CHECK_MESSAGE(gridBake.find(".skyNee = runtime.rtgiRealtime,")
 		!= std::string::npos, "划分启点不再是 rtgi.realtime（ReSTIR 的天空亮格 NEE 会静默失效）");
 	CHECK(gridBake.find(".skyNee = runtime.rtgiSkyNee") == std::string::npos);
@@ -4559,10 +4559,10 @@ TEST_CASE("默认档对账：出厂即「带时域 + 带天空 NEE」") {
 		!= std::string::npos);
 	CHECK(catalogSrc.find("feature(\"rtgi.denoise_split_tail\", runtime.rtgiDenoiseSplitTail);")
 		!= std::string::npos);
-	const std::string deco = stripComments(readRepoFile("kdx/scene/render_graph_feature_compiler_plans_rtgi_passes.cppm"));
+	const std::string deco = stripComments(readRepoFile("kdx/scene/render_graph/render_graph_feature_compiler_plans_rtgi_passes.cppm"));
 	// T2：旧 `const bool denoiseTail = denoiseShape;` 随形状源删除；新形状里同一个折点 = 这张表选哪一档尾。
 	CHECK(deco.find("rtgiDenoiseTailNames(denoiseShape)") != std::string::npos);
-	const std::string gi = stripComments(readRepoFile("kdx/app/main_gi.cppm"));
+	const std::string gi = stripComments(readRepoFile("kdx/app/render_features/main_gi.cppm"));
 	CHECK(gi.find("const bool denoiseTail = rtgiDenoiseShape;") != std::string::npos);
 
 	// ⑤′ 🔴 **节点体侧**的 m2 换名（第三刀）——本条补的是一个**实测出来的洞**：
@@ -4641,7 +4641,7 @@ TEST_CASE("默认档对账：出厂即「带时域 + 带天空 NEE」") {
 			return std::string{"signal"};
 		return std::string{"<no-format-on-that-line>"};
 	};
-	const std::string denoiseDeco = stripComments(readRepoFile("kdx/scene/render_graph_feature_compiler_plans_rtgi_denoise.cppm"));
+	const std::string denoiseDeco = stripComments(readRepoFile("kdx/scene/render_graph/render_graph_feature_compiler_plans_rtgi_denoise.cppm"));
 	const std::string denoiseImpl = stripComments(readRepoFile("kdx/rtgi_denoise_impl.cppm"));
 	// 三张历史（第六刀起多一张 hist_len）：格式在两侧都是显式常量，逐行直接对。
 	// ⚠ 新增一张历史若忘了在这里加一行，本用例**不会**红（它按行名查）——真正兜住"漏登记"的是
@@ -4750,7 +4750,7 @@ TEST_CASE("DI 可见性射线 SSOT + 帧旋转 + 真均值累积 + reservedGi0.y
 	const std::string rt = stripComments(readShader("point_shadow_rt.slang"));
 	const std::string rtgi = stripComments(readShader("rtgi.slang"));
 	const std::string vol = stripComments(readShader("rtgi_volume_field.slang"));
-	const std::string impl = stripComments(readRepoFile("kdx/frame/rtgi_di_impl.cppm"));
+	const std::string impl = stripComments(readRepoFile("kdx/frame/gi/rtgi_di_impl.cppm"));
 	const bool allRead = !di.empty() && !fin.empty() && !vis.empty() && !rt.empty()
 		&& !rtgi.empty() && !vol.empty() && !impl.empty();
 	CHECK_MESSAGE(allRead, "读不到受检 shader / 节点体");
@@ -5184,10 +5184,10 @@ TEST_CASE("降噪尾九枚调参接线源树契约：shader 零常量 / 节点�
 	const std::string temporal = stripComments(readShader("rtgi_denoise_temporal.comp.slang"));
 	const std::string atrous = stripComments(readShader("rtgi_atrous.comp.slang"));
 	const std::string shape = stripComments(readShader("rtgi_denoise_shape.slang"));
-	const std::string denoiseImpl = stripComments(readRepoFile("kdx/frame/rtgi_denoise_impl.cppm"));
-	const std::string dnImpl = stripComments(readRepoFile("kdx/frame/rtgi_realtime_denoise.cppm"));
+	const std::string denoiseImpl = stripComments(readRepoFile("kdx/frame/gi/rtgi_denoise_impl.cppm"));
+	const std::string dnImpl = stripComments(readRepoFile("kdx/frame/gi/rtgi_realtime_denoise.cppm"));
 	// P1.5：米刻度的第二条消费路（外部厂商臂 = resolve），所以它的节点体也进本用例的扫描面。
-	const std::string restirImpl = stripComments(readRepoFile("kdx/frame/rtgi_restir_impl.cppm"));
+	const std::string restirImpl = stripComments(readRepoFile("kdx/frame/gi/rtgi_restir_impl.cppm"));
 	for (const std::pair<std::string_view, const std::string&> f :
 		{std::pair<std::string_view, const std::string&>{"temporal", temporal},
 		 {"atrous", atrous}, {"shape", shape}, {"rtgi_denoise_impl", denoiseImpl},
@@ -5306,17 +5306,17 @@ TEST_CASE("降噪尾九枚调参接线源树契约：shader 零常量 / 节点�
 //  · 生效值日志漏掉任一枚键名 → ⑤ 红
 //  · 装配层或回调里凭空构造一份调参（`RtgiDenoiseTuning{12.0f, …}`）→ ⑥ 红
 TEST_CASE("降噪尾九枚热载接线源树契约：一份活值 / 节点体只持指针 / 回调只搬这一族 / 门与日志口径") {
-	const std::string live = stripComments(readRepoFile("kdx/base/runtime_config.cppm"));
-	const std::string scene = stripComments(readRepoFile("kdx/app/main_scene.cppm"));
-	const std::string wiring = stripComments(readRepoFile("kdx/app/main_wiring.cppm"));
-	const std::string denoiseIf = stripComments(readRepoFile("kdx/frame/rtgi_denoise.cppm"));
-	const std::string rtIf = stripComments(readRepoFile("kdx/frame/rtgi_realtime.cppm"));
-	const std::string denoiseImpl = stripComments(readRepoFile("kdx/frame/rtgi_denoise_impl.cppm"));
-	const std::string dnImpl = stripComments(readRepoFile("kdx/frame/rtgi_realtime_denoise.cppm"));
+	const std::string live = stripComments(readRepoFile("kdx/base/config/runtime_config.cppm"));
+	const std::string scene = stripComments(readRepoFile("kdx/app/runtime/main_scene.cppm"));
+	const std::string wiring = stripComments(readRepoFile("kdx/app/runtime/main_wiring.cppm"));
+	const std::string denoiseIf = stripComments(readRepoFile("kdx/frame/gi/rtgi_denoise.cppm"));
+	const std::string rtIf = stripComments(readRepoFile("kdx/frame/gi/rtgi_realtime.cppm"));
+	const std::string denoiseImpl = stripComments(readRepoFile("kdx/frame/gi/rtgi_denoise_impl.cppm"));
+	const std::string dnImpl = stripComments(readRepoFile("kdx/frame/gi/rtgi_realtime_denoise.cppm"));
 	// P1.5：第五枚（命中距离米刻度）的两条消费路也必须在这条活值通路上，所以两家的接口与实现
 	// 都进扫描面（少一家 = 那条路的值是构造期拷的，热载只改到另一半，两臂各吃一档）。
-	const std::string restirIf = stripComments(readRepoFile("kdx/frame/rtgi_restir.cppm"));
-	const std::string restirImpl = stripComments(readRepoFile("kdx/frame/rtgi_restir_impl.cppm"));
+	const std::string restirIf = stripComments(readRepoFile("kdx/frame/gi/rtgi_restir.cppm"));
+	const std::string restirImpl = stripComments(readRepoFile("kdx/frame/gi/rtgi_restir_impl.cppm"));
 	for (const std::pair<std::string_view, const std::string&> f :
 		{std::pair<std::string_view, const std::string&>{"runtime_config", live},
 		 {"main_scene", scene}, {"main_wiring", wiring}, {"rtgi_denoise", denoiseIf},
@@ -5456,8 +5456,8 @@ TEST_CASE("P3 真 mvZ 与历史置信度源树契约：预测独立于历史 / �
 	const std::string temporal = stripComments(readShader("rtgi_denoise_temporal.comp.slang"));
 	const std::string shape = stripComments(readShader("rtgi_denoise_shape.slang"));
 	const std::string atrous = stripComments(readShader("rtgi_atrous.comp.slang"));
-	const std::string impl = stripComments(readRepoFile("kdx/frame/rtgi_denoise_impl.cppm"));
-	const std::string denoiseDeco = stripComments(readRepoFile("kdx/scene/render_graph_feature_compiler_plans_rtgi_denoise.cppm"));
+	const std::string impl = stripComments(readRepoFile("kdx/frame/gi/rtgi_denoise_impl.cppm"));
+	const std::string denoiseDeco = stripComments(readRepoFile("kdx/scene/render_graph/render_graph_feature_compiler_plans_rtgi_denoise.cppm"));
 	// 装配层那份**不剥注释**：lit 路径的实参写法本身就是判据的一部分（指定初始化 +
 	// 行内注明语义），剥掉注释就只剩一串位置实参（债-118 那个洞的形态）。
 	// 🔴 2026-11-19 噪点批起 temporal 有**两条完整路径**（门关/legacy 在 `main` 的 else 支、
@@ -5468,7 +5468,7 @@ TEST_CASE("P3 真 mvZ 与历史置信度源树契约：预测独立于历史 / �
 		"切不到门关/legacy 那条时域路径（仪器坏了：判据会在空串上恒真）");
 	const std::string bilPath = denoiseBilinearPath(temporal);
 	REQUIRE_MESSAGE(bilPath.size() > 400, "切不到交付臂那条时域路径（签名改了要同步 helper）");
-	std::string giApp = readRepoFile("kdx/app/main_gi.cppm");
+	std::string giApp = readRepoFile("kdx/app/render_features/main_gi.cppm");
 	for (const std::pair<std::string_view, const std::string&> f :
 		{std::pair<std::string_view, const std::string&>{"pack", pack},
 		 {"temporal", temporal}, {"shape", shape}, {"atrous", atrous},
@@ -5713,7 +5713,7 @@ TEST_CASE("denoise 自研尾历史判据源树契约：首帧 / 换代 / 相机�
 //  · 把天空分支写成 `float4(0,0,0,1)` → ③ 红（历史里那格 `prevZ = 1.0` 冒充有效深度）；
 //  · 把 `g_history2` 换成 `histSlots[0]` 或把 commit2 的源换成滤过的图 → ④ 红。
 TEST_CASE("denoise 自研尾递归历史源树契约：颜色历史 = à-trous 第 0 轮输出 / 那一轮的 .a 带 viewZ / 矩历史 = 未滤波 accum2") {
-	const std::string deco = stripComments(readRepoFile("kdx/scene/render_graph_feature_compiler_plans_rtgi_denoise.cppm"));
+	const std::string deco = stripComments(readRepoFile("kdx/scene/render_graph/render_graph_feature_compiler_plans_rtgi_denoise.cppm"));
 	const std::string graph = stripComments(readRenderGraphSource());
 	const std::string dn = stripComments(readRepoFile("kdx/rtgi_realtime_denoise.cppm"));
 	const std::string impl = stripComments(readRepoFile("kdx/rtgi_denoise_impl.cppm"));
@@ -5914,9 +5914,9 @@ TEST_CASE("denoise 尾 M3 缩核源树契约：拷贝档只吃门与轮数常量
 // git 里的「σ_l 尺度标定源树契约」。
 TEST_CASE("denoise 尾 σ_l 逐像素 1/√A 源树契约：门只认门 / 尺度来自 A / A=1 退化 1.0 / 门关不读 len / 0.25 不回来") {
 	const std::string atrous = stripComments(readShader("rtgi_atrous.comp.slang"));
-	const std::string dn = stripComments(readRepoFile("kdx/frame/rtgi_realtime_denoise.cppm"));
+	const std::string dn = stripComments(readRepoFile("kdx/frame/gi/rtgi_realtime_denoise.cppm"));
 	const std::string graph = stripComments(readRenderGraphSource());
-	const std::string deco = stripComments(readRepoFile("kdx/scene/render_graph_feature_compiler_plans_rtgi_passes.cppm"));
+	const std::string deco = stripComments(readRepoFile("kdx/scene/render_graph/render_graph_feature_compiler_plans_rtgi_passes.cppm"));
 	CHECK_MESSAGE(!atrous.empty(), "读不到 rtgi_atrous.comp.slang（判据会在空串上恒真）");
 	CHECK_MESSAGE(!dn.empty(), "读不到 rtgi_realtime_denoise.cppm");
 	CHECK_MESSAGE(!graph.empty(), "读不到 render_graph 接口面（主接口 + :model）");
@@ -6254,7 +6254,7 @@ TEST_CASE("2026-11-22 B′ 泛型特化源树契约：两臂各住一个实现�
 	const std::string kernel = stripComments(readShader("rtgi_atrous_kernel.slang"));
 	const std::string atrous = stripComments(readShader("rtgi_atrous.comp.slang"));
 	const std::string up = stripComments(readShader("rtgi_upsample.comp.slang"));
-	const std::string dn = stripComments(readRepoFile("kdx/frame/rtgi_realtime_denoise.cppm"));
+	const std::string dn = stripComments(readRepoFile("kdx/frame/gi/rtgi_realtime_denoise.cppm"));
 	const std::string cmakeReg = readRepoFile("kdx/CMakeLists.txt");
 	for (const std::pair<std::string_view, const std::string&> f :
 		{std::pair<std::string_view, const std::string&>{"kernel", kernel},
@@ -6468,11 +6468,11 @@ TEST_CASE("2026-11-19 噪点批源树契约：粗糙度感知法向门（三处�
 	const std::string up = stripComments(readShader("rtgi_upsample.comp.slang"));
 	const std::string shape = stripComments(readShader("rtgi_denoise_shape.slang"));
 	const std::string temporal = stripComments(readShader("rtgi_denoise_temporal.comp.slang"));
-	const std::string dn = stripComments(readRepoFile("kdx/frame/rtgi_realtime_denoise.cppm"));
-	const std::string deco = stripComments(readRepoFile("kdx/scene/render_graph_feature_compiler_plans_rtgi_passes.cppm"));
+	const std::string dn = stripComments(readRepoFile("kdx/frame/gi/rtgi_realtime_denoise.cppm"));
+	const std::string deco = stripComments(readRepoFile("kdx/scene/render_graph/render_graph_feature_compiler_plans_rtgi_passes.cppm"));
 	const std::string denoiseDeco
-		= stripComments(readRepoFile("kdx/scene/render_graph_feature_compiler_plans_rtgi_denoise.cppm"));
-	const std::string giApp = stripComments(readRepoFile("kdx/app/main_gi.cppm"));
+		= stripComments(readRepoFile("kdx/scene/render_graph/render_graph_feature_compiler_plans_rtgi_denoise.cppm"));
+	const std::string giApp = stripComments(readRepoFile("kdx/app/render_features/main_gi.cppm"));
 	const std::string cmakeReg = readRepoFile("kdx/CMakeLists.txt");  // 登记处：不剥注释（注释里有先例说明）
 	for (const std::pair<std::string_view, const std::string&> f :
 		{std::pair<std::string_view, const std::string&>{"rtgi_atrous_kernel", kernel},
@@ -7096,10 +7096,10 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	// ⚠ 后两条先把"读到东西"钉住：路径拼空时 ifstream 静默给回空串，而"必须不含"在空串上
 	//   恒真 = 假绿（本文件 `repoPath` 那段注释写明的同一条坑）。
 	{
-		const std::string diImpl = stripComments(readRepoFile("kdx/frame/rtgi_di_impl.cppm"));
+		const std::string diImpl = stripComments(readRepoFile("kdx/frame/gi/rtgi_di_impl.cppm"));
 		const std::string diGenerated
 			= readRepoFile("kdx/generated/compute_push_types_generated.cppm");
-		CHECK_MESSAGE(!diImpl.empty(), "读不到 kdx/frame/rtgi_di_impl.cppm");
+		CHECK_MESSAGE(!diImpl.empty(), "读不到 kdx/frame/gi/rtgi_di_impl.cppm");
 		CHECK_MESSAGE(!diGenerated.empty(), "读不到 kdx/generated/compute_push_types_generated.cppm");
 		CHECK(tmp.find("enablePermutationSampling") == std::string::npos);
 		CHECK(diImpl.find("enablePermutationSampling") == std::string::npos);
@@ -7450,10 +7450,10 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 
 // ── I2 Phase 2：点光策略变体的 SPV 选择（旧 rt 原版 / 新三档策略变体，两条通路同一决策源）──
 TEST_CASE("点光策略 SPV 选择：registry 与 DI final 都按 activeShadowFormPlan 选变体") {
-	const std::string registry = stripComments(readRepoFile("kdx/frame/shader_registry.cppm"));
+	const std::string registry = stripComments(readRepoFile("kdx/frame/renderer/shader_registry.cppm"));
 	const std::string fullscreen
-		= stripComments(readRepoFile("kdx/frame/shader_registry_fullscreen.cppm"));
-	const std::string diImpl = stripComments(readRepoFile("kdx/frame/rtgi_di_impl.cppm"));
+		= stripComments(readRepoFile("kdx/frame/renderer/shader_registry_fullscreen.cppm"));
+	const std::string diImpl = stripComments(readRepoFile("kdx/frame/gi/rtgi_di_impl.cppm"));
 	CHECK_MESSAGE(!registry.empty(), "读不到 shader_registry.cppm");
 	CHECK_MESSAGE(!fullscreen.empty(), "读不到 shader_registry_fullscreen.cppm");
 	CHECK_MESSAGE(!diImpl.empty(), "读不到 rtgi_di_impl.cppm");
@@ -7497,12 +7497,12 @@ TEST_CASE("点光策略 SPV 选择：registry 与 DI final 都按 activeShadowFo
 TEST_CASE("真 hitDist 源树契约：写者=resolve / 三处写点全在门内 / pack 走 denoiseNormHitDist+线性视深 / 占位 0.5 不回来 / 两侧同一个决定点") {
 	const std::string resolve = stripComments(readShader("restir_resolve.comp.slang"));
 	const std::string pack = stripComments(readShader("rtgi_denoise_pack.comp.slang"));
-	const std::string impl = stripComments(readRepoFile("kdx/frame/rtgi_restir_impl.cppm"));
-	const std::string denoiseImpl = stripComments(readRepoFile("kdx/frame/rtgi_denoise_impl.cppm"));
+	const std::string impl = stripComments(readRepoFile("kdx/frame/gi/rtgi_restir_impl.cppm"));
+	const std::string denoiseImpl = stripComments(readRepoFile("kdx/frame/gi/rtgi_denoise_impl.cppm"));
 	const std::string graph = stripComments(readRenderGraphSource());
-	const std::string deco = stripComments(readRepoFile("kdx/scene/render_graph_feature_compiler_plans_rtgi_passes.cppm"));
+	const std::string deco = stripComments(readRepoFile("kdx/scene/render_graph/render_graph_feature_compiler_plans_rtgi_passes.cppm"));
 	const std::string denoiseDeco
-		= stripComments(readRepoFile("kdx/scene/render_graph_feature_compiler_plans_rtgi_denoise.cppm"));
+		= stripComments(readRepoFile("kdx/scene/render_graph/render_graph_feature_compiler_plans_rtgi_denoise.cppm"));
 	// 🔴 每条都要先确认**读到了东西**：空串上 `find(...) == npos` 的否定式断言全恒真 = 假绿。
 	CHECK_MESSAGE(!resolve.empty(), "读不到 restir_resolve.comp.slang");
 	CHECK_MESSAGE(!pack.empty(), "读不到 rtgi_denoise_pack.comp.slang");
@@ -7716,12 +7716,12 @@ TEST_CASE("真 hitDist 源树契约：写者=resolve / 三处写点全在门内 
 TEST_CASE("P2a 矩搬家与 diffuse 纯方差源树契约：写者=resolve / 三处写点全在同一道门内 /"
 	" 通道语义各只有一行 / 两侧同一个决定点 / spec 链整条已摘") {
 	const std::string resolve = stripComments(readShader("restir_resolve.comp.slang"));
-	const std::string impl = stripComments(readRepoFile("kdx/frame/rtgi_restir_impl.cppm"));
+	const std::string impl = stripComments(readRepoFile("kdx/frame/gi/rtgi_restir_impl.cppm"));
 	const std::string graph = stripComments(readRenderGraphSource());
-	const std::string deco = stripComments(readRepoFile("kdx/scene/render_graph_feature_compiler_plans_rtgi_passes.cppm"));
+	const std::string deco = stripComments(readRepoFile("kdx/scene/render_graph/render_graph_feature_compiler_plans_rtgi_passes.cppm"));
 	const std::string denoiseDeco
-		= stripComments(readRepoFile("kdx/scene/render_graph_feature_compiler_plans_rtgi_denoise.cppm"));
-	const std::string gi = stripComments(readRepoFile("kdx/app/main_gi.cppm"));
+		= stripComments(readRepoFile("kdx/scene/render_graph/render_graph_feature_compiler_plans_rtgi_denoise.cppm"));
+	const std::string gi = stripComments(readRepoFile("kdx/app/render_features/main_gi.cppm"));
 	for (const auto& [name, text] : {
 		std::pair<std::string_view, const std::string&>{"restir_resolve.comp.slang", resolve},
 		{"rtgi_restir_impl", impl}, {"render_graph", graph}, {"plans_rtgi_passes", deco},
@@ -7890,13 +7890,13 @@ TEST_CASE("W-C3b 源树契约：restir_init 命中面读体场 F_k + 共享 rtgi
 	const std::string init = stripComments(readShader("restir_init.comp.slang"));
 	const std::string hitLighting = stripComments(readShader("rtgi_hit_lighting.slang"));
 	const std::string volume = stripComments(readShader("rtgi_volume_field.slang"));
-	const std::string impl = stripComments(readRepoFile("kdx/frame/rtgi_restir_impl.cppm"));
-	const std::string restirIfc = stripComments(readRepoFile("kdx/frame/rtgi_restir.cppm"));
-	const std::string mainGi = stripComments(readRepoFile("kdx/app/main_gi.cppm"));
+	const std::string impl = stripComments(readRepoFile("kdx/frame/gi/rtgi_restir_impl.cppm"));
+	const std::string restirIfc = stripComments(readRepoFile("kdx/frame/gi/rtgi_restir.cppm"));
+	const std::string mainGi = stripComments(readRepoFile("kdx/app/render_features/main_gi.cppm"));
 	// main 主接口已拆成 main:contract_* 分片（2026-12-28）；assembleRtgiTrace 的声明
 	// 现在住在 main_contract_render_backend.cppm（判据 = 接口声明确在契约分片里）。
-	const std::string mainCpp = stripComments(readRepoFile("kdx/app/main_contract_render_backend.cppm"));
-	const std::string mainScene = stripComments(readRepoFile("kdx/app/main_scene.cppm"));
+	const std::string mainCpp = stripComments(readRepoFile("kdx/app/contracts/main_contract_render_backend.cppm"));
+	const std::string mainScene = stripComments(readRepoFile("kdx/app/runtime/main_scene.cppm"));
 	REQUIRE_MESSAGE(!init.empty(), "读不到 restir_init.comp.slang");
 	REQUIRE_MESSAGE(!hitLighting.empty(), "读不到 rtgi_hit_lighting.slang");
 	REQUIRE_MESSAGE(!volume.empty(), "读不到 rtgi_volume_field.slang");
@@ -8052,8 +8052,8 @@ TEST_CASE("W-C3b 源树契约：restir_init 命中面读体场 F_k + 共享 rtgi
 
 TEST_CASE("债-211 源树契约：prevRtgiGridShift 字段 / prevSceneToScene 方向 / payload 帧序 / fill 接线") {
 	const std::string sceneSrc = stripComments(readShader("scene.slang"));
-	const std::string ecsImpl = stripComments(readRepoFile("kdx/frame/ecs_impl.cppm"));
-	const std::string listImpl = stripComments(readRepoFile("kdx/scene/render_list_impl.cppm"));
+	const std::string ecsImpl = stripComments(readRepoFile("kdx/frame/ecs/ecs_impl.cppm"));
+	const std::string listImpl = stripComments(readRepoFile("kdx/scene/scene_runtime/render_list_impl.cppm"));
 	CHECK_MESSAGE(!sceneSrc.empty(), "读不到 scene.slang");
 	CHECK_MESSAGE(!ecsImpl.empty(), "读不到 ecs_impl.cppm");
 	CHECK_MESSAGE(!listImpl.empty(), "读不到 render_list_impl.cppm");

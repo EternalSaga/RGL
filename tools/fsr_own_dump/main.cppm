@@ -136,7 +136,7 @@ const char* actionClassName(UpscaleActionClass c)
 	return "unknown";
 }
 
-/// KDXRAW01 容器（64B 头，布局逐字节同 kdx/base/raw_image.cppm 头注释；本夹具自持一份，
+/// KDXRAW01 容器（64B 头，布局逐字节同 kdx/base/core/raw_image.cppm 头注释；本夹具自持一份，
 /// 因为 raw_image 的认识表不收 r16_sfloat/r32_uint 等 FSR 内部格式。
 struct RawHeader {
 	char magic[8];

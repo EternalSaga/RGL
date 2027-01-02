@@ -2,7 +2,7 @@
 // 阶段 4，批 4B）：半分辨率 compute，读 `ssgi_temp`（`.rgb = accum`, `.a = histLen`）与
 // `ssgi_guide`（`.xyz = N`, `.w = viewDepth`），写 `ssgi_filtered`。
 //
-// ## 算法（权重与 kdx/base/ssgi_math.cppm 同一式）
+// ## 算法（权重与 kdx/base/render_math/ssgi_math.cppm 同一式）
 //  · 5×5 高斯核 = `[1/16, 1/4, 3/8, 1/4, 1/16]` 外积，步距 step = 2（等效支撑 9×9，半分辨率）；
 //  · 联合双边边权 = `pow(max(dot(Nc, Nq), 0), 16) · exp(-|dq − dc| / max(dc·0.05, 0.02))`；
 //  · 中心为天空（guide.w <= 0）直写 0 早退；输出 `.a` 透传中心 `ssgi_temp.a`（histLen）。
@@ -27,7 +27,7 @@ struct SsgiSpatialPush
 [[vk::binding(1, 0)]] Texture2D<float4> g_ssgiGuide;
 [[vk::binding(2, 0)]] RWTexture2D<float4> g_ssgiFilteredOut;
 
-// 形态常量（与 kdx/base/ssgi_math.cppm 同式；改一侧必须同步另一侧）。
+// 形态常量（与 kdx/base/render_math/ssgi_math.cppm 同式；改一侧必须同步另一侧）。
 static const float kSsgiSpatialNormalPower = 16.0;
 static const float kSsgiSpatialDepthRelSigma = 0.05;
 static const float kSsgiSpatialDepthAbsMin = 0.02;

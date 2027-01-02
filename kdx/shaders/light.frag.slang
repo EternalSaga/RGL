@@ -147,7 +147,7 @@ struct LightInput
 };
 
 // ── 光栅直接光阶段 3 批 3B：不透明专用 Top-2 点光 Hi-Z 屏幕空间近场接触阴影 ──────────
-// 与 kdx/base/di_contact_shadow_math.cppm 同一数学定义（短距上限 / 厚度容差 / 同分取小下标），
+// 与 kdx/base/render_math/di_contact_shadow_math.cppm 同一数学定义（短距上限 / 厚度容差 / 同分取小下标），
 // 两侧必须同步改。只补近场：静态点光图集分辨率有限的漏光、动态物体在静态灯下的接触影、
 // 超预算动态灯的近场遮挡。
 static const uint kPointContactMaxLights = 2u;

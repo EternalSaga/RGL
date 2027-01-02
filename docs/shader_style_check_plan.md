@@ -184,7 +184,7 @@ I2 Phase 3a（2026-12-21，点光 EVSSM face 深度变体）再加两个 `-D` �
 - **MDI payload / `SV_DrawIndex` ↔ `SV_GroupID`**：入口签名没有运行时等价物。
   真要统一只能选一种派发形态，那会改变 MDI 的机制本身（`docs/mdi_plan.md` §19 有实测代价）。
 - **SELFCHECK 的 push 块**：可以恒 3 word（多 8B push 对阴影 MDI 可忽略），
-  但要同步 `kdx/base/mdi_rows.cppm` 与执行器的 argsSize 契约 —— 收益只是少 10 条 `#if`，
+  但要同步 `kdx/base/render_math/mdi_rows.cppm` 与执行器的 argsSize 契约 —— 收益只是少 10 条 `#if`，
   优先级排在 §5 批次 3 之后。
 
 ## 4. 机器判据（本轮落地）

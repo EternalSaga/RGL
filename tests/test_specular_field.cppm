@@ -186,11 +186,11 @@ TEST_CASE("pbr shadeAmbientResolved：场分支不乘 env.intensity、回落旧 
 
 TEST_CASE("C3d 接线四端：model/light/ssr_trace/water 映射 75..80 + 退出汇总登记") {
 	const std::string gfx = std::string(kShadersDir) + "/../";
-	const std::string impl = stripComments(readFile(gfx + "frame/shader_registry_impl.cppm"));
-	const std::string full = stripComments(readFile(gfx + "frame/shader_registry_fullscreen.cppm"));
-	const std::string waterPass = stripComments(readFile(gfx + "frame/water_pass.cppm"));
-	const std::string resources = stripComments(readFile(gfx + "gfx/vkresources_scene_field.cppm"));
-	const std::string wiring = stripComments(readFile(gfx + "app/main_wiring.cppm"));
+	const std::string impl = stripComments(readFile(gfx + "frame/renderer/shader_registry_impl.cppm"));
+	const std::string full = stripComments(readFile(gfx + "frame/renderer/shader_registry_fullscreen.cppm"));
+	const std::string waterPass = stripComments(readFile(gfx + "frame/passes/water_pass.cppm"));
+	const std::string resources = stripComments(readFile(gfx + "gfx/resources/vkresources_scene_field.cppm"));
+	const std::string wiring = stripComments(readFile(gfx + "app/runtime/main_wiring.cppm"));
 	REQUIRE_FALSE(impl.empty());
 	REQUIRE_FALSE(full.empty());
 	REQUIRE_FALSE(waterPass.empty());

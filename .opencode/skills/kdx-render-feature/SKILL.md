@@ -61,7 +61,7 @@ Knodax 现在是**三层**，不要混：
   `{ kind = "appendAttachment", ... }` 或 `plan_append_attachment("water_out", "offscreen")`
   的字符串命令流。字符串表只适合纯数据档/序列化。
 - 绑定胶水**全部生成**：窄 API 头 `tools/lua_graph_plan_api.hpp` → `apigen bind` →
-  `kdx/scene/lua_graph_plan_bindings.gen.cppm` + `tools/lua/lua_graph_plan_api.lua` +
+  `kdx/scene/lua_plan/lua_graph_plan_bindings.gen.cppm` + `tools/lua/lua_graph_plan_api.lua` +
   `.meta.json`；手写 `state.Method` 行应为 0。`just lua-graph-api-check` 已进
   `tools-check` = `gates`。
 - **裸字符串默认 = error**（`Freeform/Path/ExternalId/Identifier` 四类显式注解放行，
@@ -113,7 +113,7 @@ Knodax 现在是**三层**，不要混：
 
 ### 1.1 常量与附件名
 
-- 名字、格式、pass 名放进 `kdx/scene/render_graph_contracts.cppm`（或该特性自己的契约头），
+- 名字、格式、pass 名放进 `kdx/scene/render_graph/render_graph_contracts.cppm`（或该特性自己的契约头），
   不要在 catalog / plan / 执行器各写一份字面量。
 - 图附件 kind 默认 `offscreen`；只有 swapchain/depth 等真正特殊的才换 kind。
 - 附件尺寸/格式由 `RenderTargetCache::ensure*` 在装配期落槽；图里只写名字。
@@ -121,7 +121,7 @@ Knodax 现在是**三层**，不要混：
 
 ### 1.2 catalog 登记
 
-`kdx/scene/render_graph_features_catalog.cppm` 加一条 `RgImplementationDesc`：
+`kdx/scene/render_graph/render_graph_features_catalog.cppm` 加一条 `RgImplementationDesc`：
 
 - `id`：实现名（`ssr`、`aa.taa`、`ao_apply`…），不是显示名。
 - `implementationSlot`：属于哪个语义组；正交特性留空。
@@ -355,7 +355,7 @@ just shot --config-base qa/configs/water_proc  # Lua plan 特性的真实帧
 ## 5.5 运行期编辑（S5）
 
 - 生产编辑只有一条路：`RgGraphEditorService` 的 `submitState` / `trial` / `commit`；REST 入口在
-  `kdx/frame/debug_rpc_graph*.cppm`。`/decorate` 是 DEBUG-ONLY，不是第二条生产改图路径。
+  `kdx/frame/debug/debug_rpc_graph*.cppm`。`/decorate` 是 DEBUG-ONLY，不是第二条生产改图路径。
 - 内核无历史：undo = 重新提交上一份 `RgGraphState`；trial 在副本上 `adoptFeature`，成功才 commit。
 - 图编辑的安全点 = 帧边界 drain；不要在渲染录制中途改图/重建资源。
 - **热更新边界**：只做特效语义层级的组合/排布重编译（开关、after/before 次序、插入/改道）；
@@ -398,18 +398,18 @@ just shot --config-base qa/configs/water_proc  # Lua plan 特性的真实帧
 
 | 职责 | 文件 |
 |---|---|
-| 特性描述 / 目录 / 能力 / residency | `kdx/scene/render_graph_features.cppm`、`render_graph_features_catalog.cppm` |
+| 特性描述 / 目录 / 能力 / residency | `kdx/scene/render_graph/render_graph_features.cppm`、`render_graph_features_catalog.cppm` |
 | plan 函数 / ops / apply | `render_graph_feature_compiler.cppm`、`_impl.cppm`、`render_graph_feature_compiler_plans*.cppm` |
 | 图模型 / 编译 / 外部锚点 | `render_graph_model.cppm`、`render_graph.cppm`、`render_graph_impl.cppm`、`render_graph_external.cppm` |
 | 装配 / base plan 求值 / finalize / 账本 | `render_graph_assembly.cppm`、`_impl.cppm`、`render_graph_assembly_base.cppm`、`render_graph_builtin.cppm`（oracle） |
 | 图选路 / 角色 / base provider | `render_graph_config.cppm`、`_impl.cppm`、`kdx/lua_roles.lua`、`lua_plan_provider.cppm`（`LuaBasePlanProvider`） |
 | RTGI 形状（显式 plan 分区） | `render_graph_feature_compiler_plans_rtgi.cppm`、`_plans_rtgi_attach.cppm`、`_plans_rtgi_passes.cppm`、`_plans_rtgi_denoise.cppm` |
 | 资源名 / 字节表 / 句柄表 | `render_graph_contracts.cppm`、`render_graph_buffers.cppm` |
-| 图外工作申报 / 同步边 | `kdx/scene/offgraph_contract.cppm`、`kdx/gfx/offgraph_sync.cppm`、`offgraph_sync_edges.cppm` |
-| 执行器 / 图外编舞 | `kdx/frame/vkrenderer_passrec.cppm`、`vkrenderer.cppm`、`vkrenderer_offgraph*.cppm` |
-| 管线条目 / 装配层 | `kdx/app/main_scene.cppm`、`main_impl.cppm`、`main_graph.cppm` |
-| Lua plan 宿主 / 对象 builder | `kdx/scene/lua_graph_plan.cppm`、`lua_graph_plan_builder.cppm`、`lua_graph_plan_impl.cppm`、`lua_plan_provider.cppm`（脚本整读走 `kdx/base/file_io.cppm` 的 `readText`——原 lua_script_source 模块已随 IO 收口删除） |
-| Lua plan 生成器 / 生成物 | `tools/lua_graph_plan_api.hpp`、`tools/lua_graph_api.py`、`kdx/scene/lua_graph_plan_bindings.gen.cppm`、`lua_graph_vocabulary.gen.cppm`、`tools/lua/lua_graph_plan_api.lua` |
+| 图外工作申报 / 同步边 | `kdx/scene/render_graph/offgraph_contract.cppm`、`kdx/gfx/sync/offgraph_sync.cppm`、`offgraph_sync_edges.cppm` |
+| 执行器 / 图外编舞 | `kdx/frame/renderer/vkrenderer_passrec.cppm`、`vkrenderer.cppm`、`vkrenderer_offgraph*.cppm` |
+| 管线条目 / 装配层 | `kdx/app/runtime/main_scene.cppm`、`main_impl.cppm`、`main_graph.cppm` |
+| Lua plan 宿主 / 对象 builder | `kdx/scene/lua_plan/lua_graph_plan.cppm`、`lua_graph_plan_builder.cppm`、`lua_graph_plan_impl.cppm`、`lua_plan_provider.cppm`（脚本整读走 `kdx/base/core/file_io.cppm` 的 `readText`——原 lua_script_source 模块已随 IO 收口删除） |
+| Lua plan 生成器 / 生成物 | `tools/lua_graph_plan_api.hpp`、`tools/lua_graph_api.py`、`kdx/scene/lua_plan/lua_graph_plan_bindings.gen.cppm`、`lua_graph_vocabulary.gen.cppm`、`tools/lua/lua_graph_plan_api.lua` |
 | 生产 Lua plan | `kdx/data/plans/{upscale_own,upscale_train,water,vfx}_plan.lua`（`plan render`；新特性照 `water_plan.lua` 写，复杂链参考 `upscale_train_plan.lua`）；`kdx/data/plans/base/*.lua`（`plan base`，如 `builtin_deferred.lua`）；`kdx/data/plans/stylized/*.lua`（`plan stylized`） |
 | shader 契约 | `kdx/shaders/*.slang`、`just reflect` 生成物、`docs/风格检查规则.md` |
 

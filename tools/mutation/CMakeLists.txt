@@ -31,7 +31,7 @@ endif()
 
 # 被测模块 = kdxbase 的叶子纯模块（import 面只有 kdxstd；tests/test_taa_jitter.cppm 在守它）。
 # 挑靶子的判据写死在这里而不是散在文档里：换被测模块 = 改这一行 + 插件的转调函数。
-set(KDX_MUTATION_TARGET_MODULE "${CMAKE_SOURCE_DIR}/kdx/base/taa_jitter.cppm")
+set(KDX_MUTATION_TARGET_MODULE "${CMAKE_SOURCE_DIR}/kdx/base/render_math/taa_jitter.cppm")
 if(NOT EXISTS "${KDX_MUTATION_TARGET_MODULE}")
     message(FATAL_ERROR "变异靶子模块不存在：${KDX_MUTATION_TARGET_MODULE}")
 endif()

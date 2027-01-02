@@ -5,7 +5,7 @@ export module test_input_sdl;
 import kdxglm;
 
 /**
- * SDL 设备层回归（被测 = kdx/frame/input_sdl.cppm + input_types 的帧边界）。
+ * SDL 设备层回归（被测 = kdx/frame/input/input_sdl.cppm + input_types 的帧边界）。
  *
  * 变异红线：
  *  P0-M1  把 beginInputFrame 改成整包赋值（eventSystem 的唯一清零入口）→ 跨帧持有例红；

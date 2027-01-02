@@ -53,9 +53,9 @@ fixed-timestep interpolation 的代价；换来的是跨步边界连续（步进
 
 | 消费者 | 现在读什么 | 插值后必须怎样 |
 |---|---|---|
-| `kdx/scene/render_list_impl.cppm` 对象矩阵 | `toRelativeModel(spin, tf.absolute, origin)` | 用 `lerp(prev, curr, alpha)` |
-| `kdx/scene/rtgi_tlas_instances.cppm` TLAS 实例世界矩阵 | `spin * tf.absolute`（或裸 `tf.absolute`） | 必须吃同一份插值位姿，否则光栅与 RT 错位 |
-| `kdx/frame/velocity_motion.cppm` moved / prev 矩阵 | 两帧 `absolute` 比较 | 用同一套插值后的 prev/curr，否则速度场与画面不一致 |
+| `kdx/scene/scene_runtime/render_list_impl.cppm` 对象矩阵 | `toRelativeModel(spin, tf.absolute, origin)` | 用 `lerp(prev, curr, alpha)` |
+| `kdx/scene/scene_runtime/rtgi_tlas_instances.cppm` TLAS 实例世界矩阵 | `spin * tf.absolute`（或裸 `tf.absolute`） | 必须吃同一份插值位姿，否则光栅与 RT 错位 |
+| `kdx/frame/ecs/velocity_motion.cppm` moved / prev 矩阵 | 两帧 `absolute` 比较 | 用同一套插值后的 prev/curr，否则速度场与画面不一致 |
 | 阴影 caster / meshlet shadow args（`kdx/frame`、`kdx/scene` 里的影子路径） | 实体世界矩阵 / AABB | 同一份插值位姿；否则影子拖在物体后面 |
 | 蒙皮动画调色板 | `SceneAnimation.stepIndex/time` 采样的 palette | 要么一起插（贵），要么该特性在插值档关闭并出声 |
 | 灯光位置 | `SceneLightClock.stepIndex` 的纯函数 | 要么一起插，要么声明「灯不插值」并接受观感差 |

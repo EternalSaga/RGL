@@ -454,7 +454,7 @@ return {
         -- **false**）。门关 = 不分配 buffer / 不领槽 / 不写 descriptor（构造性保证）。
         -- 🔴 四条 pass（initial / temporal / spatial / final）**已接图**（门开 = 全链跑并写
         --   `rtgi_di_out`）；**没有消费者的是输出 `rtgi_di_out`**：它不写 `rtgi_fixed`、不进 GI
-        --   的任何附件，也不参与成片链（见 kdx/frame/rtgi_di.cppm 文件头）。它不蕴含 rtgi.realtime / denoise。
+        --   的任何附件，也不参与成片链（见 kdx/frame/gi/rtgi_di.cppm 文件头）。它不蕴含 rtgi.realtime / denoise。
         -- 前向 kMaxLights = 8 与 scene data 布局一个字节都不改。全文 → docs/restir_di_plan.md。
         di = false,
         -- RTGI **逐帧 refit TLAS** 门（拍板 ⑥ 的一小步，默认 false = 门关）：开 = 每帧在帧首段

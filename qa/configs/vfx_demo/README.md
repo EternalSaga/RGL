@@ -1,7 +1,7 @@
 # vfx_demo —— VFX 粒子的 P1 真机验收场景
 
 固定机位 headless 场景，给 `fireball` / `ice_spike` 出关键帧截图。触发 = 环境变量
-`KDX_VFX_PROBE=<效果 id>`（P1 QA 探针，读点 `kdx/app/main_vfx.cppm`；P3 由 play_script 的
+`KDX_VFX_PROBE=<效果 id>`（P1 QA 探针，读点 `kdx/app/render_features/main_vfx.cppm`；P3 由 play_script 的
 `play_vfx` 取代）。无 env = 空场景（只画地面与参考物）。
 
 ## 跑法

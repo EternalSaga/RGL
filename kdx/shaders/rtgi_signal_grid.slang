@@ -28,7 +28,7 @@
 //
 // ## 单一来源与两侧对账（🔴 改档的人必读）
 //
-// CPU 侧唯一真相源 = `kdx/scene/render_graph_contracts.cppm::kRtgiSignalScale`，它派生出
+// CPU 侧唯一真相源 = `kdx/scene/render_graph/render_graph_contracts.cppm::kRtgiSignalScale`，它派生出
 // `kRtgiSignalDownscale`（= 本文件那枚常量的对偶），附件尺寸经 `resolvedRtExtent` 落成 extent。
 // shader 侧这份常量**必须与 CPU 那份同值**，对账不是注释：
 //   · **数值对账**（两侧字面量比数值 + 全链换算行必须吃 helper、行内不许有字面 2）

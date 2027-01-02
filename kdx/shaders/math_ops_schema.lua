@@ -9,10 +9,10 @@
 -- 7 个纯数学叶子（共 11 条）；P4-A 扩到 pass5/6/7 的 [Differentiable] 纯数学叶子：
 -- reactivity 4 / instability 2 / accumulate_sharpen 新增 10 ⇒ 共 27 条；P5-1 扩到 GTAO
 -- trace 的 2 条 nonDiff 纯数学双源叶子（`gtaoIntegrateArc` / `gtaoFalloff`，CPU 镜像 =
--- `kdx/base/gtao_math.cppm`）⇒ 共 29 条；P5-2 扩到 SSGI 三枚 pass 的 7 条 nonDiff 纯数学
+-- `kdx/base/render_math/gtao_math.cppm`）⇒ 共 29 条；P5-2 扩到 SSGI 三枚 pass 的 7 条 nonDiff 纯数学
 -- 双源叶子（`ssgiCosineHemisphere` / `ssgiThicknessHit` / `ssgiMaxRayDistance` /
 -- `ssgiTemporalAzimuthOffset` / `ssgiTemporalTapWeight` / `ssgiClampHistory` /
--- `ssgiSpatialEdgeWeight`，CPU 镜像 = `kdx/base/ssgi_math.cppm`）⇒ 共 36 条。可微 op 只收被
+-- `ssgiSpatialEdgeWeight`，CPU 镜像 = `kdx/base/render_math/ssgi_math.cppm`）⇒ 共 36 条。可微 op 只收被
 -- MathRecipe 引用的 op（`kdx/scene/math_recipe_catalog_*`），nonDiff 双源 op 只收
 -- CPU↔shader 真两份同式的纯数学（不硬凑 CPU-only / shader-only：
 --   · GTAO 残留 `gtaoSliceDirection`（CPU-only，shader 内联切片角公式、无同名函数）；
@@ -27,7 +27,7 @@
 -- 「提取清单 + 交叉校验期望值」：
 --   · params/returnType 与反射结果逐字比对（重载按签名选唯一），写错只会拒绝生成；
 --   · sourceAnchor 必须逐字存在于 sourceModule 文本（唯一片段，含函数签名）；
---   · passState 用 kdx/base/pass_vocabulary.cppm 的实际 pass state 名；
+--   · passState 用 kdx/base/core/pass_vocabulary.cppm 的实际 pass state 名；
 --   · mirrorModule / mirrorAnchor（可选、成对：要么都空、要么都非空）标记 CPU 镜像
 --     锚——`mirrorModule` 是 CPU 镜像模块（仓库相对路径），`mirrorAnchor` 必须逐字存在
 --     于 mirrorModule 文本且唯一（与 sourceAnchor 同口径）；无镜像的 op 不写这两个字段
@@ -45,7 +45,7 @@
 --   · ssgi_spatial.comp.slang → SSGI 空间滤波纯数学自由函数（pass `ssgi_spatial`，nonDiff）。
 --
 -- ## diff / adjointEntry / boundaryOpIds 口径（按 upscale_grad_manifest.lua）
--- 求导方式四档（与 `kdx/base/math_view.cppm` DiffMode 同词表）：
+-- 求导方式四档（与 `kdx/base/render_math/math_view.cppm` DiffMode 同词表）：
 --   · `autoBwd`：无独立入口（`bwd_diff` 直接调叶子），`adjointEntry = ""`；
 --   · `autoBwdThinWrapper`：该 op 的 `bwd_diff` 目标静态薄包装在伴随入口单元
 --     （`adjointEntry` = 薄包装入口名，必须与引用 recipe 的 `adjoint.wrapperEntry` 一致；
@@ -54,7 +54,7 @@
 --   · `nonDiff`：不可微（无入口）。
 -- 固定梯度代理（近似倒数中心差分载体、折点次梯度/所走分支、除法奇点 `finiteOrZero`、
 -- 输出存储 STE、量化门 `no_diff(round)`）已**写在函数体里的 no_diff/straight-through
--- 或反向入口里**；BoundaryOpSpec 注册表住 `kdx/scene/math_recipe_catalog_impl.cppm` /
+-- 或反向入口里**；BoundaryOpSpec 注册表住 `kdx/scene/math/math_recipe_catalog_impl.cppm` /
 -- `math_recipe_catalog_training_*.cppm`。
 -- 例外：accum 的 13 条 ops 保持 `autoBwd` 空（`trainingAccumReplay` 是 pass 级重放薄包装，
 -- 归 recipe 级 `adjoint.wrapperEntry`）；accum_lr 保持 recipe 级 `manualEntry` / `main`，
@@ -508,7 +508,7 @@ return {
             diff = "nonDiff",
             adjointEntry = "",
             sourceAnchor = "float gtaoIntegrateArc(float h1, float h2, float n)",
-            mirrorModule = "kdx/base/gtao_math.cppm",
+            mirrorModule = "kdx/base/render_math/gtao_math.cppm",
             mirrorAnchor = "float gtaoIntegrateArc(float h1, float h2, float n) {",
             returnType = "float",
             params = {
@@ -526,7 +526,7 @@ return {
             diff = "nonDiff",
             adjointEntry = "",
             sourceAnchor = "float gtaoFalloff(float dist, float radius)",
-            mirrorModule = "kdx/base/gtao_math.cppm",
+            mirrorModule = "kdx/base/render_math/gtao_math.cppm",
             mirrorAnchor = "float gtaoFalloff(float dist, float radius) {",
             returnType = "float",
             params = {
@@ -543,7 +543,7 @@ return {
             diff = "nonDiff",
             adjointEntry = "",
             sourceAnchor = "float3 ssgiCosineHemisphere(float u1, float u2)",
-            mirrorModule = "kdx/base/ssgi_math.cppm",
+            mirrorModule = "kdx/base/render_math/ssgi_math.cppm",
             mirrorAnchor = "std::array<float, 3> ssgiCosineHemisphere(float u1, float u2) {",
             returnType = "glm::vec3",
             params = {
@@ -560,7 +560,7 @@ return {
             diff = "nonDiff",
             adjointEntry = "",
             sourceAnchor = "bool ssgiThicknessHit(float rayViewZ, float sceneViewZ, float thickness)",
-            mirrorModule = "kdx/base/ssgi_math.cppm",
+            mirrorModule = "kdx/base/render_math/ssgi_math.cppm",
             mirrorAnchor = "bool ssgiThicknessHit(float rayViewZ, float sceneViewZ, float thickness) {",
             returnType = "bool",
             params = {
@@ -578,7 +578,7 @@ return {
             diff = "nonDiff",
             adjointEntry = "",
             sourceAnchor = "float ssgiMaxRayDistance(float sceneRadius)",
-            mirrorModule = "kdx/base/ssgi_math.cppm",
+            mirrorModule = "kdx/base/render_math/ssgi_math.cppm",
             mirrorAnchor = "float ssgiMaxRayDistance(float sceneRadius) {",
             returnType = "float",
             params = {
@@ -594,7 +594,7 @@ return {
             diff = "nonDiff",
             adjointEntry = "",
             sourceAnchor = "float ssgiTemporalAzimuthOffset(uint frameIndex)",
-            mirrorModule = "kdx/base/ssgi_math.cppm",
+            mirrorModule = "kdx/base/render_math/ssgi_math.cppm",
             mirrorAnchor = "float ssgiTemporalAzimuthOffset(uint32_t frameIndex) {",
             returnType = "float",
             params = {
@@ -610,7 +610,7 @@ return {
             diff = "nonDiff",
             adjointEntry = "",
             sourceAnchor = "float ssgiTemporalTapWeight(float3 curNormal, float expectedPrevDepth,",
-            mirrorModule = "kdx/base/ssgi_math.cppm",
+            mirrorModule = "kdx/base/render_math/ssgi_math.cppm",
             mirrorAnchor = "float ssgiTemporalTapWeight(const glm::vec3& curNormal, float expectedPrevDepth,",
             returnType = "float",
             params = {
@@ -629,7 +629,7 @@ return {
             diff = "nonDiff",
             adjointEntry = "",
             sourceAnchor = "float3 ssgiClampHistory(float3 histColor, float3 mean, float3 stddev)",
-            mirrorModule = "kdx/base/ssgi_math.cppm",
+            mirrorModule = "kdx/base/render_math/ssgi_math.cppm",
             mirrorAnchor = "glm::vec3 ssgiClampHistory(const glm::vec3& histColor, const glm::vec3& mean,",
             returnType = "glm::vec3",
             params = {
@@ -647,7 +647,7 @@ return {
             diff = "nonDiff",
             adjointEntry = "",
             sourceAnchor = "float ssgiSpatialEdgeWeight(float3 centerNormal, float centerDepth, float3 tapNormal,",
-            mirrorModule = "kdx/base/ssgi_math.cppm",
+            mirrorModule = "kdx/base/render_math/ssgi_math.cppm",
             mirrorAnchor = "float ssgiSpatialEdgeWeight(const glm::vec3& centerNormal, float centerDepth,",
             returnType = "float",
             params = {

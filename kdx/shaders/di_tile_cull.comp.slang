@@ -5,7 +5,7 @@
 // centerDir + farDist），再两趟遍历灯数组把命中灯紧凑写进 `di_tile_lights` storage buffer
 // （头部 4 字 + 每 tile 64 字 = slot0 count + 63 槽灯下标）。
 //
-// 数学定义与 kdx/base/di_tile_math.cppm **同一式**（CPU 参考是单测锚，两侧必须同步改）：
+// 数学定义与 kdx/base/render_math/di_tile_math.cppm **同一式**（CPU 参考是单测锚，两侧必须同步改）：
 //   - `s_planes[k] = normalize(cross(r_k, r_{k+1}))`，`dot(n, centerDir) < 0` 时取反；
 //   - 球-视锥相交 = 4 个侧面 `dot(rel, plane) >= -range` + 沿 `centerDir` 的
 //     `[-range, farDist + range]` 区间（零假阴性：透明物体在相机与不透明深度之间不漏灯）。

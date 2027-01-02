@@ -8,7 +8,7 @@ module;
  *
  * ## 被测
  *
- * `kdx/base/vfx_runtime.cppm`（接口）+ 两个分区：`:timeline`（区间积分 / burst 跨越 /
+ * `kdx/base/vfx/vfx_runtime.cppm`（接口）+ 两个分区：`:timeline`（区间积分 / burst 跨越 /
  * 仿射合成 / LUT 烘焙 / 枚举映射 / 种子）与 `:impl`（实例 / 槽位 / 表 / 每帧推进）。
  *
  * ## 期望值出处（独立于被测实现）

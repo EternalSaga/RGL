@@ -1,7 +1,7 @@
 module;
 #include <doctest/doctest.h>
 /**
- * test_sim_config —— configs/sim.lua 解析层（`kdx/base/sim_config.cppm`）的**无设备判据**。
+ * test_sim_config —— configs/sim.lua 解析层（`kdx/base/sim/sim_config.cppm`）的**无设备判据**。
  *
  * ## 期望值出处（独立于被测实现）
  *

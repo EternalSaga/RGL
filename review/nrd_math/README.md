@@ -29,5 +29,5 @@
 
 - 所有"产品式"均逐字摘自 `kdx/shaders/*.slang`（引用行号见主报告），脚本里重写为标量/2D 递推。
 - 材质参数取 Bistro 标定（干石 r=0.737、湿面 r=0.322、F0=0.04），出处见主报告。
-- 投影参数取 Bistro 实际（标准 Z、near≈5 m、far≈246 m，`kdx/frame/ecs_impl.cppm`）。
+- 投影参数取 Bistro 实际（标准 Z、near≈5 m、far≈246 m，`kdx/frame/ecs/ecs_impl.cppm`）。
 - 未跑 GPU；与实测读数的对照是"闭式预测 vs 文档已记录读数"的方向性核对，不是新测量。

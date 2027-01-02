@@ -1,7 +1,7 @@
 /**
  * test_config_reload_hook —— 帧边界挂点的**组合追加**契约（纯 CPU，零设备）。
  *
- * 被测 = `kdx/frame/ecs.cppm` 的 `appendConfigReloadHook`。它存在的理由是一条实测 bug：
+ * 被测 = `kdx/frame/ecs/ecs.cppm` 的 `appendConfigReloadHook`。它存在的理由是一条实测 bug：
  * `wireHotReload` 先挂编辑器 doc drain，末尾再用 `ctx().emplace<ConfigReloadHook>` 挂文件
  * 热重载；而 entt 的 `registry_context::emplace` 走 `dense_map::try_emplace`——同类型已存在
  * 时**不替换**、返回旧对象 ⟹ 文件热重载整条没进链，日志照样打「hot_reload: 已启动」，

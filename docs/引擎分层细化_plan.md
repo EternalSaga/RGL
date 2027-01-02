@@ -1,0 +1,822 @@
+# 引擎分层细化：层内 zone 目录 + 静态注册点
+
+> 状态（2027-01-02）：方案定稿（含子系统 shared library 拆分轨道）；阶段 0、阶段 1 已落地
+> （zone/SCC 检查 + 阳性锚点 + 七张 zone 表 + 存量棘轮基线；639 个 `.cppm` 已搬入
+> `kdx/<layer>/<zone>/` 并启用目录↔zone 闸门与路径指针同步），阶段 2（消环/清零存量越级）待开工。
+> 执行时在 §8 逐段写实测读数与偏离，**不要另开一份进度文档**。
+> 相关：`AGENTS.md` 项目哲学第 1/2 条（单一来源、访问路径必须消费来源）、
+> `docs/架构.md`（目录职责 / 依赖方向）、`docs/编辑器运行时边界与API.md`（子系统边界 / §1.2
+> 内部子系统 ABI 口径）、`kdx/CMakeLists.txt`（模块清单唯一真相源）、
+> `tools/checks/rules_layers.py`（分层规则唯一真相源）、skill `kdx-build` / `kdx-new-module` /
+> `kdx-render-feature`。
+
+## 0. 结论
+
+1. **保持现有 7 个链接层不变**（`kdxbase` / `kdxgfx` / `kdxscene` / `kdxframe` / `kdxgame` /
+   `kdxeditor` / `kdx`），在每层内部加 **zone 子目录**；路径即检索索引：
+   `kdx/<layer>/<zone>/<file>.cppm`。
+2. **目录拆分的第一验收标准是 LLM/人的定位准确度**，不是“看起来整齐”：
+   从「改哪类东西」能直接推出「去哪个 layer/zone/feature 目录」，把候选文件从整层一百多个
+   压到单一 zone 或一组 feature 目录；同一特性在各层使用同一个 feature token。
+3. **注册点只做少数几个静态、类型化、单一表的登记处**：
+   - 子系统生命周期（app）；
+   - 渲染特性 / pass 节点体（scene + frame + app）；
+   - `frame_hooks` 三个具名帧槽保持现状。
+   不做通用插件系统、不做字符串反射、不做全局构造函数自注册、不做运行期 dlopen。
+4. **机器判据先立于施工之前**：层内 zone 导入方向、同层无环（SCC）、目录↔清单一致、
+   注册表完备/重复检测；每条规则都有阳性锚点，且失效必须 error 出声。
+5. **子系统拆出的目标形态 = shared library（优先构建期链接的 `.so`，不是 dlopen 插件）**：
+   目录 + 静态检查先给归属与定位，注册点给接线位，随后把子系统整体拆成 `SHARED` 目标。
+   **优先试点 = `shader_playground`（小、边界清楚），第二 = `training`（dev-only、跨层深，
+   必须先完成注册点与契约清理）**。普通 zone 不因此拆成独立库；只有真实可选构建/链接需求
+   才提升目标，例如物理 OFF、wx 外壳。
+   - 构建期链接的 shared library 是**构建/链接边界**，不是 C ABI 稳定壳：同一工具链、
+     同一份 C++ 模块接口与值类型，仍遵守 `docs/编辑器运行时边界与API.md` §1.2「内部子系统
+     不设计 C API / ABI」；跨库的多线程、生命周期与内存归属按 `AGENTS.md` 单独审查；
+   - 运行期 dlopen 插件是另一条决策（需要入口握手、ABI/版本、加载前配置、所有权规则），
+     不混进本次 shared library 化；确有需要时再单独立项。
+6. **明确不做的**：运行期插件发现、通用 service locator、第一阶段改模块名、
+   跨层垂直目录（`features/<name>/{base,gfx,scene,frame,app}`）、把 `frame_hooks` 泛化成动态
+   system 列表。
+7. **硬验收：渲染图编译器必须拆出**（用户 2027-01-02 拍板，不可豁免；它是会持续大改、还会
+   变重的子系统，拆出是为了让变更面留在边界内）：图编译器不得继续埋在
+   `kdxscene`/`kdxframe`/app 的大目标里，必须成为独立构建/链接目标（shared library，
+   建议目标名 `kdxsub_graph_compiler`）。范围以阶段 0 实测依赖为准，至少覆盖：
+   图模型与编译核（`render_graph` 的编译/布局/barrier/校验层）、特性目录与特性编译器
+   （`render_graph_features*`、`render_graph_feature_compiler*` 含各 `plans_*`）、
+   Lua/MathRecipe plan 前端（`lua_graph_plan*`、`lua_plan_provider*`、`math_recipe_compiler*`）；
+   执行层/Renderer 只消费编译产物与中性契约，不得反向 import 编译器实现或特性 plan 实现。
+   该条的详细边界与验收见 §3.6，属 §5 必须具备的硬门禁，不因“能链接/能跑”而免检。
+
+## 1. 现状（2027-01-02 实测）
+
+### 1.1 各层体积与负载
+
+从 `kdx/CMakeLists.txt` 七份清单解析（合计 664 个 `.cppm`）：
+
+| 层 | 文件数 | 原始行数 | 主要负载（负载过重的来源） |
+|---|---:|---:|---|
+| `kdxbase` | 211 | 58,394 | 配置解析、场景模型、输入/控制、资产/glTF、物理、VFX、上采样/训练、渲染数学、RPC/诊断、音频契约全在扁平目录 |
+| `kdxgfx` | 100 | 37,278 | Vulkan 核心、资源、管线、同步、阴影后端、光追烘焙、RT ground truth、FSR、VFX 粒子池 |
+| `kdxscene` | 126 | 40,639 | `render_graph*` 68 个文件、图特性编译、Lua plan、数学视图/recipe、场景数据/render_list、环境/模型/纹理、物理胶水 |
+| `kdxframe` | 103 | 30,704 | ECS 帧循环、渲染执行器、shader registry、各 pass 节点体、RTGI/ReSTIR/去噪、上采样/训练、调试 RPC、拾取/捕获 |
+| `kdx`（app） | 79 | 20,619 | `main` 模块 73 个文件 19,464 行；`main:scene_world` 1,082 行/89 imports；`main:scene` 929 行/51 imports；特性/子系统接线散在 `main_*` |
+| `kdxgame` | 23 | 7,905 | 游戏领域 CellMap / 规则 / play 宿主 |
+| `kdxeditor` | 22 | 8,066 | 编辑器会话/协议/wx 面板 |
+
+> 行数口径（阶段 0 实测修正）：上表为 HEAD `cbfdbb93` 的原始行数（`splitlines()`）；早先版本
+> 用换行切分多算了每文件一行。去空行/去注释代码行数见 §8 基线。
+
+### 1.2 依赖形态与机器检查盲区
+
+- 全仓 import 边中，**同层边 616 条，跨层边 1,119 条**；现有 `rules_layers.py` 只拦跨层逆向边，
+  同层任意依赖与环不拦，且不区分层内职责方向。
+- 同层已有 4 个强连通环：
+  - base：`scene_config`、`scene_config_entity`、`scene_config_profile`、
+    `scene_config_profile_parse`、`scene_config_styles` 五节点环；
+  - scene：`render_list` ↔ `render_list_point_shadow`；
+  - scene：`physics_scene` ↔ `physics_script`；
+  - frame：`ecs` ↔ `restir_window_tick`。
+- fan-in 集中在极少数模块：`vkerror` 被 94 个模块引用、`kdxvk` 91 个、`vk_device` 62 个、
+  `vk_resources` 58 个、`render_graph` 54 个、`scene_context` 33 个。base 是各层公共底层，
+  但自身没有第二级边界，容易继续长成“公共垃圾场”。
+
+### 1.3 app 的负载与已有注册点
+
+已有注册点形态（不是从零造）：
+
+| 位置 | 现有职责 | 问题 |
+|---|---|---|
+| `kdx/base/input/frame_hooks.cppm` | 三个具名帧槽 + `framePhaseOrder` 顺序唯一真相源 | 形态正确，**保持**，不泛化 |
+| `kdx/base/config/subsystem_manifest.cppm` + `kdx/app/registry/main_subsystems.cppm` | 子系统配置合法性 + 固定生命周期挂点 | `main:subsystems` 仍以字符串 `if (name == ...)` 认识每个子系统并汇总 import 各实现 |
+| `kdx/frame/renderer/compute_registry.cppm` / `kdx/frame/renderer/graphics_registry.cppm` | pass state 名 → 节点体 | 登记动作集中在 `main:scene.cppm`，存在人工维护的顺序依赖（如 `registerHiZBody` 先于 GTAO/SSGI/DI） |
+| `kdx/scene/render_graph/render_graph_features.cppm` + feature compiler | 特性目录、`after/before`、`providesPasses/Attachments`、`requiresResidency`、plan 函数 | 只覆盖图编辑计划，不覆盖节点体构造、资源/槽位接线、配置绑定；这些仍散在 app |
+| 编辑器协议 / `controller_registry` / `mode_stack` / RPC schema | 各自领域的显式契约 | 已有既定形态，不在本次改造范围 |
+
+### 1.4 目录扁平造成的定位成本
+
+- 同层文件全平铺，模块归属只能靠文件名前缀和文件头注释记忆；
+- 一个渲染特性天然横跨 base 数学、gfx 资源、scene plan、frame pass body、app 接线；
+  LLM 修改时要先 `grep` 出一堆命中再逐个读文件判断入口，容易先读错层或读进组装大文件；
+- 目录路径本身不携带「层 → 职责区 → 特性」的信息，定位信号几乎全靠文件名。
+
+### 1.5 两个优先拆出对象（shared library 试点）
+
+**`shader_playground`（第一试点，小而清楚）**
+
+- 主要代码：`kdx/app/subsystems/main_playground.cppm`（298 行）、`kdx/base/config/playground_config.cppm`
+  （287 行）、`configs/playground.lua`、`tests/test_playground_config.cppm`（323 行）及其它
+  `main_*` 中的启动/挂点接线；
+- 与核心的接触面：`main:subsystems` 的 `shader_playground` 名字判断与启动 profile 挂点、
+  `main:startup` 的 profile 应用、`main:contract_startup` / `main:subsystem_contract` 的
+  `StartupProfileSelection` 类型、`main:scene_world` 的 `wireSubsystemsAfterRenderer`；
+- 额外依赖：`main_playground` 还 import `editor_ticket` / `editor_camera_pose`（kdxeditor 层），
+  拆出前要核实链接面是否会连带 imgui/wx 或把这两个纯契约模块下沉到共享契约；
+- 关键前置：`main:playground` 现在是 `main` 模块的分区，外部 shared library 无法 import
+  `main:*` 分区 ⟹ 必须先把中性契约（`ActiveSubsystems` / `StartupProfileSelection` /
+  `RpcOutcome` / `CameraRpcService` 等）抽成独立契约模块，再把 playground 变成独立模块。
+
+**`training`（第二试点，大但要先拆核心污染）**
+
+- 代码约 4.4k 行：`kdx/frame/training_pass*.cppm`、`kdx/base/training_dataset*` /
+  `training_split*` / `upscale_optimizer` / `upscale_param_registry*` /
+  `runtime_config_training.cppm`、`kdx/scene/math/math_view_catalog_training.cppm` /
+  `math_recipe_catalog_training_*` / `render_graph_training.cppm`、`kdx/app/render_features/main_fsr_node.cppm`
+  等；另有 17 个 `training_*` shader、`training_contract_types_generated`、
+  `kdx/data/plans/upscale_train_plan.lua` 与 6 个训练单测/配套工具；
+- 核心泄漏面（实测 app/scene/frame/gfx 中约 **67 处** `trainingActive` /
+  `trainingTemporalLoss` / `trainingDecorated` / `TrainingConfig` 引用）：`main_startup`
+  直接读 `training.lua` 并写 `StartupConfigs.training`；`main_graph` / `main_meshlet_graph` /
+  `main_scene_capability` 把训练配置当成图装配参数；`main_fsr_node` 在 `registerFsrBody`
+  内直接 import `training_pass` / `training_dataset`；`render_graph_features*` 有
+  `upscaleTraining` 能力键 / `training` 图附件与 plan 分支；
+- 结论：training 的拆分不能只靠文件搬家，**必须先做阶段 3 注册点 + 契约下沉**：
+  - 训练配置类型/解析从 `runtime_config` 主模块迁到独立的训练契约；
+  - 核心只通过子系统能力/配置查询钩子拿「训练是否激活 / loss 形态」等位，不再直接 import
+    `TrainingConfig` 或调 `registerTrainingBodies`；
+  - 训练图 plan/附件/节点体/数据加载由训练子系统通过注册点挂入，核心图编译器只保留通用
+    特性目录机制；
+  - 训练 shader/生成物/plan 数据随训练目标走（至少随 `KDX_TRAINING` 开关编译/打包）。
+
+## 2. 目标与判据
+
+### 2.1 第一验收：LLM / 人的定位准确度
+
+目录设计服从四条规则：
+
+1. **路径编码归属**：`layer` 回答“这属于哪类依赖层”，`zone` 回答“哪个职责区”，
+   `feature` 目录/token 回答“哪个功能切片”；同一特性跨层使用同一 token
+   （如 `point_shadow`、`water`、`rtgi`、`vfx`、`cellmap`），跨层 `rg` 能按 token 找齐切片，
+   层前缀决定该改哪一块。
+2. **禁止兜底目录**：不设 `misc/`、`other/`、`common/` 这类会重新变成垃圾场的 zone；
+   每个 zone 的职责在 CMake zone 声明处写一行注释（单一来源，不另开目录百科文档）。
+3. **一类改动对应确定入口**：例如“加一个渲染图特性”固定落到
+   scene 的 features/plans、frame 的 passes 目录、app 的 render_features 目录、app registry、
+   对应数据文件；由 `kdx-render-feature` 更新路由，不靠翻大文件猜。
+4. **粒度受控**：层内最多两级（`layer/zone` 或 `layer/zone/feature`）；阶段 1 不重命名模块，
+   路径和目录归属先提供检索信号，减少文档指针与 import 一次性改动。
+
+**定位性验收任务**（阶段 1 结束后由主 agent/人目检，不搭小 agent、不量化 `rg` 命中数）：
+
+| 任务示例 | 拆分后应能直接定位到 |
+|---|---|
+| 改点光阴影 pass 节点体 | frame 的 `passes/` 或 `gi/` 下 point shadow feature 目录 |
+| 改点光阴影图编辑计划 | scene 的 `render_graph/features/plans/` 下 point shadows 模块 |
+| 改点光阴影 app 装配 | app 的 `render_features/point_shadow/` |
+| 改水面场景数据布局 | scene 的 `scene_runtime/water/` |
+| 改子系统启动挂点 | app 的 `subsystems/<id>/` + `registry/` |
+| 新增/替换渲染特性注册 | app 的 `render_features/<id>/` + `registry/` 固定表 |
+
+通过标准：能从「layer + 症状」直接推导出目标目录，候选文件落在单一 zone / 一组 feature 目录；
+不需要先通读 `main_scene.cppm` / `main_scene_world.cppm` 这类组装大文件。
+
+### 2.2 依赖方向与机器判据（先立后施工）
+
+| 判据 | 形态 | 阳性锚点 |
+|---|---|---|
+| 跨层不逆向 | `rules_layers.py` 现有规则保持 error | 低层临时 import 高层模块必须红 |
+| 层内 zone 方向 | CMake 声明每层有序 zone 列表；import 只能同 zone 或更低 zone，否则 `文件:行号 + zone A → zone B` error | 高层 zone 临时 import 低层 zone 必须红；还原回绿 |
+| 同层无环 | 对每层模块基名图跑 SCC，任意大小 > 1 的 SCC 报 error（同 zone 也不允许环） | 合成夹具环 / 恢复现有 4 个环之一必须红 |
+| 目录 = 清单 = zone | configure 期：文件路径必须落在其登记清单对应层的合法 zone 下；未登记/未知 zone/层目录不符直接 FATAL | 把文件放进伪 zone 或错层目录，configure 必须失败 |
+| 注册表完备/重复 | 子系统 manifest id 集合 == app hooks 表集合；pass state 覆盖/重复登记检查；重复 id 当场拒绝 | 删一条 hooks 或复制一条 id，测试必须红 |
+| 定位性 | 阶段 1 的定位任务清单 + 主 agent/人目检试定位（不设量化阈值、不搭小 agent） | 找不到 zone 路由或候选集合未收窄 = 返工 |
+| import 闭包不退化 | 现有 `import_closure_baseline.json` 棘轮保持；拆分后只准降 | 新表把全部特性模块拉回 runtime 闭包必须超预算报红 |
+
+🔴 规则失效必须出声：清单读不到 / 模块名解析失败 / 扫描面为空 / zone 表缺失 —— 一律 error，
+不得把“零警告”读成“方向都合规”。
+
+### 2.3 注册点纪律
+
+所有注册点满足同一条契约：
+
+- **类型化**：登记项是结构体/接口/函数指针描述符，不用字符串猜语义；
+- **单一静态表**：一个表和唯一消费点，禁止靠全局构造函数自注册（初始化顺序、重复、隐藏依赖）；
+- **顺序显式**：固定生命周期相位，或走现有 `after/before` 拓扑排序；登记表顺序不能悄悄决定行为；
+- **缺失/重复响亮失败**：重复 id 当场抛；声明了却没实现、实现了却不在 manifest/catalog，测试报红。
+
+## 3. 目标形状
+
+### 3.1 层内 zone 子目录
+
+- 路径形态：`kdx/<layer>/<zone>/<module>.cppm`；模块名保持全局唯一，阶段 1 不改名。
+- `kdx/CMakeLists.txt` 每层声明有序 zone 列表（命名示例：`KDX_BASE_ZONES`），
+  zone 路径第一段必须命中；`generated/` 保留现有例外，视为每层的受控叶区。
+- 下面的 zone 划分给出**职责归属草案**；精确的 tier 顺序在阶段 0 用实际 import 边数据固化，
+  **不凭直觉写死**。
+
+**base**（211 文件，最重，优先切）：
+
+```text
+kdx/base/
+  core/             纯值、错误、IO、时间、数学基元、坐标/布局契约
+  config/           *_config、lua_config/read、manifest、material_wiring、sidecar 合并
+  model/            scene_context、scene_visibility、camera、runtime_scene、scene_param_*、overlay_primitives
+  input/            input_*、control_dispatch、controller_registry、mode_stack、frame_hooks、game_events
+  assets/           gltf_*、asset_cache*、asset_profile*、procedural_*、meshlet_*、texture/image、uv_handedness
+  render_math/      rtgi_*、di_*、gtao/ssgi/hi_z math、rt_gt_* math、shadow math、restir_window、taa_jitter…
+  physics/          physics*
+  vfx/              vfx_*
+  upscale_training/ upscale_*、training_*
+  audio/            audio_api、audio_config*
+  debug/            debug_rpc*、rpc_api、param_*、diagnostics*、blackbox*、profiler、sensitivity_report
+```
+
+方向草案：`core → input/config → assets/render_math → model → 领域包（physics/vfx/upscale_training/audio）
+→ debug`。注意 `scene_config` 现状依赖 `asset_profile`、`render_math`、`physics_types`，
+精确排序以阶段 0 数据与阶段 2 拆环后的结果为准。
+
+**gfx**（100 文件）：
+
+```text
+kdx/gfx/
+  vk/               kdxvk、VmaRaii、utils、instance/device/swapchain/offscreen/HDR/queue/features/sdl3window
+  pipeline/         shader*、state_kit、sampler_library
+  resources/        vkresources*、render_target_cache、asset_table、meshlet_geometry
+  sync/             offgraph_sync*
+  backends/
+    shadows/        izb、evssm、hi_z、static_point_shadow、point_evssm
+    raytracing/     rt_assembly*、rtgi_bake*、rtgi_emissive/specular/surface/probe*、rt_gt*
+    upscale/        fsr_upscaler、mip_gen
+    vfx/            vfx_particle_pool
+  debug/            gpu_profiler、device_fault
+```
+
+方向：`vk ← pipeline/resources/sync/debug ← backends/*`；`vk/` 不得认识具体后端。
+
+**scene**（126 文件）：
+
+```text
+kdx/scene/
+  render_graph/
+    core/           render_graph、contracts、model、builtin、compute、usage、formats、buffers、facts、precheck、runtime_plan…
+    features/       render_graph_features*、render_graph_feature_compiler*、plans_*
+    assembly/       render_graph_assembly*、editor_service*、editor_validation*
+  lua_plan/         lua_graph_plan*、lua_plan_provider
+  math/             math_view_catalog、math_recipe_catalog、math_recipe_compiler*
+  scene_runtime/    scene_data*、frame_draw_list、render_list*、meshlet_cull_service、meshlet_shadow_args、velocity_oracle、rtgi_tlas_instances
+  assets/           environment、env_prefilter*、env_cube_reload、model_importer*、texture_pool、texture_upload*
+  physics/          physics_scene*、physics_script*
+```
+
+方向：`render_graph/core ← features ← assembly/lua_plan`；`scene_runtime` 消费图契约；
+`physics/` 是子系统胶水，放最上层，图核心不得反向 import 它。
+
+**frame**（103 文件）：
+
+```text
+kdx/frame/
+  ecs/              ecs*、animation_instance、rigid_motion、velocity_motion 等纯帧/数据系统
+  renderer/         vkrenderer*、compute_registry、graphics_registry、frame_session*、shader_registry*、graph_rt_spec、vk_indirect_commands*
+  passes/           通用与特性 pass 节点体（可再按特性分 water/bloom/ssgi/…）
+  gi/               rtgi_denoise*、rtgi_di*、rtgi_realtime*、rtgi_restir*、shadow_blackbox*、point_evssm_shadow*
+  upscale/          upscale_own*、training_pass*、fsr_body
+  services/         picking*、gpu_cull*、cull_driver*、gpu_canary*、shader_hot_reload*、capture*
+  debug/            debug_rpc*、param_pages*
+  input/            input_sdl
+```
+
+方向：`ecs → renderer → passes/gi/upscale → services/debug`。`renderer` 只依赖注册表接口，
+不依赖具体 pass body；`ecs` 不得 import renderer/pass；服务/调试在最上层。
+
+**app**（79 文件）：
+
+```text
+kdx/app/
+  contracts/        main_contract_*、subsystem_contract
+  runtime/          main_impl/startup、scene_host、scene_world、scene、wiring、assets、scene_entities、shell_state、mode、tuning_contexts
+  subsystems/
+    cellmap/        main_cell_map*、cell_style、placement_catalog
+    play/           main_play
+    physics/        main_physics
+    audio/          main_audio
+    playground/     main_playground
+  render_features/
+    rtgi/ gi/ ao/ ssgi/ hi_z/ di/ shadow/ meshlets/ vfx/ fsr/ material_debug/ …
+  registry/         子系统静态注册表、渲染特性/pass 注册表
+  shell/            main_wx、wx_*
+  entry/            main.cppm、main_entry、入口分发
+```
+
+方向：`contracts ← runtime ← subsystems/render_features ← registry ← entry`；
+`runtime` 不点名具体子系统或渲染特性；`shell/` 只由 wx 路径/入口接。
+
+### 3.1.1 阶段 0 实测固化的 zone 列表与 tier 顺序
+
+`kdx/CMakeLists.txt` 的七张 `KDX_*_ZONES` 表是 zone 列表与顺序的唯一真相源（下面只是读数摘要）；
+tier 从低到高排列，import 只能同 zone 或指向更低 tier。顺序取自阶段 0 实测 import 边的最小违例
+排序（见 §8）；当前仍有 39 条存量越级边，全部是阶段 2 的拆环/下沉目标，不做长期豁免。
+
+```text
+kdxbase（13）:   core, physics, generated, model, config, sim, assets, render_math,
+                vfx, upscale_training, audio, debug, input
+kdxgfx（7）:    vk, resources, sync, pipeline, backends, debug, generated
+kdxscene（6）:  render_graph, math, lua_plan, assets, scene_runtime, physics
+kdxframe（8）:  services, renderer, gi, passes, upscale, input, ecs, debug
+kdxgame（3）:   cellmap, play, project
+kdxeditor（5）: protocol, imgui, cellmap, param, wx_ui
+kdxapp（7）:    contracts, render_features, runtime, subsystems, registry, shell, entry
+```
+
+实测修正与口径：
+
+- **base 新增 `sim` zone**：`sim_config/sim_clock/sim_schedule/sim_hash` 组成确定性时间策略闭环；
+  并入 `config` 会造成 core→config 的方向违例，因此独立成 zone。
+- **`generated` 是受控叶区**：`kdx/generated/`（base 24 + gfx 1 个 `.cppm`）路径不动，zone 表里
+  保留 `generated` 名，阶段 1 不迁进 `<zone>/` 目录。
+- **game/editor 的层根保持现状**：`kdx/game/mesh_editor/` 是 kdxgame 层根、`kdx/game/editor/` 是
+  kdxeditor 层根；阶段 1 的 zone 路径是 `kdx/game/mesh_editor/<zone>/` 与
+  `kdx/game/editor/<zone>/`，不把两层混进 `kdx/game/<zone>/`。
+- **app zone 规则按文件/分区粒度计算**：`main` 是单一模块基名、其 73 个文件分属 7 个 app zone，
+  基名合并口径表达不了；因此 SCC 检查吃 `build_module_graph`（基名合并），zone 方向检查吃
+  文件/分区单元图（相对导入 `:part` 解析到具体分区）。两者共用同一份层归属解析。
+- **阶段 0 实测存量 39 条越级边**（阶段 2 清零目标，按层）：base 12（config→assets 4、
+  model→assets 2、model→input 2、generated→render_math 1、model→config 1、model→debug 1、
+  physics→assets 1）；gfx 4（vk→debug 2、pipeline→backends 1、vk→generated 1）；scene 3
+  （render_graph→scene_runtime 3）；frame 17（services→renderer 13、renderer→gi 4）；game 1
+  （cellmap→play 1）；editor 0；app 2（runtime→subsystems 2）。此外各层还有跨 zone 的
+  zone-SCC（base 最大：{assets,config,debug,generated,input,model,physics,render_math,
+  upscale_training}），同样在阶段 2 处理。
+
+### 3.2 注册点 A：子系统生命周期（app）
+
+把现有固定相位挂点抽象为 `SubsystemHooks`：
+
+- 每个子系统在 `kdx/app/subsystems/<id>/` 导出 hooks 描述符；相位对应现有
+  `AfterAssets`、`AfterEntities`、`AfterPhysicsScene`、`BeforeRtgi`、`AfterRtgiBake`、
+  `AfterRenderer`、`FrameBoundary`、`precheckScene`、`effectiveEnvSource` 等固定生命周期；
+- `kdx/app/<registry>/` 中是唯一汇总表；`main:subsystems` 只遍历表、按 `ActiveSubsystems` 分发，
+  不再写字符串 `if`；
+- id 与配置合法性仍以 `kdx/base/config/subsystem_manifest.cppm` 为唯一真相源；
+  增加测试断言 manifest id 集合 == hooks 表集合；
+- 首个迁移对象：`cellmap`、`playground`、`training`、`audio`、`physics`、`play`。
+
+### 3.3 注册点 B：渲染特性 / pass 节点体（scene + frame + app）
+
+沿用现有两条事实，不重造新目录：
+
+- `RgFeatureCatalog` 继续是**图特性意图/依赖/顺序**登记处：`after/before`、`providesPasses`、
+  `requiresResidency`、`plan*` 函数；
+- `ComputeRegistry` / `GraphicsRegistry` 继续做 **pass state → 节点体**登记表；
+- 新增固定阶段描述符（app 或 frame 的静态表）：`featureId` 对应 catalog implementation id，
+  提供“登记节点体 / 装配资源与槽位”等窄阶段回调；每个特性在对应 feature 目录拥有自己的
+  `register*` / `assemble*` 实现；
+- 登记动作从 `main_scene.cppm` 手工调用迁到特性模块 + 注册表驱动；顺序依赖由
+  `RgFeatureCatalog` 的 `after/before` 或固定阶段表达，不再靠调用点注释提醒；
+- 保留构造期校验（图里有 pass 但注册表无 body 必须 throw）；增加对账测试：
+  `providesPasses` / `pass_vocabulary` 的新增 state 必须有 body 注册或显式 plan-only 豁免；
+  重复注册拒绝；
+- 回调上下文按阶段切成窄接口，不造把整个 `RenderBackEnd` 传给所有特性的大 Context。
+
+### 3.4 注册点 C：帧槽（`frame_hooks`）
+
+保留现有三个具名槽与 `framePhaseOrder` 单一真相源。只有出现第二个真实消费者需要新相位时，
+才扩展具名相位和顺序测试；**不做**动态可排序 system 列表。
+
+### 3.5 子系统 shared library 边界（目标形态与约束）
+
+**形态**：构建期链接的 `SHARED` 目标（例：`kdxsub_playground`、`kdxsub_training`），
+可执行文件/注册表直接链接它；不是 dlopen 插件，不需要 `extern "C"` 稳定 ABI、版本协商或
+函数表。源码仍按 `layer/zone/feature` 目录归属，**不新开跨层 `kdx/<subsystems>/` 源码目录**；
+shared library 是 CMake **目标/编译清单**的聚合单位（同 `docs/物理模块化_plan.md` 的
+“登记清单 ≠ 编译清单”）。每个模块仍必须在七层清单里恰好登记一次，但只被编译进一个目标；
+configure/检查期增加“模块 → 编译目标恰好一份”的对账，防止同一 `.cppm` 被核心库和子系统库
+双重编译（`typeinfo`/全局状态/符号重复）。
+
+**契约与依赖方向**：
+
+- 子系统共享库可以向下依赖内核层（`kdxbase` / `kdxgfx` / `kdxscene` / `kdxframe`）及纯契约
+  模块；内核层与 `runtime` **不得反向 import 子系统实现模块**，只 import 中性契约与注册表。
+- 现在很多共用的值/声明藏在 `main:contract_*` / `main:subsystem_contract` / `main:contract_startup`
+  等 `main` 模块分区里；C++ 模块分区不能被另一个 shared library import ⟹ 拆子系统前先把
+  这些中性契约提升为独立模块（放 `kdx/base/` 或专门的契约模块，由内核和子系统共同链接），
+  这是 shared library 化的硬前置。
+- 注册表（`app/<registry>/`）在组合根链接子系统目标并持有其 `SubsystemHooks`/特性描述符；
+  构建开关关闭时目标不编译、不进注册表，若 `subsystems.lua` 仍声明该 id，启动/配置期必须
+  响亮失败，不静默跳过。
+
+**跨 shared library 的必须审查项**（`AGENTS.md`「唯一要单独过问的是跨 shared library 的
+多线程、生命周期与内存归属」的落地清单）：
+
+1. **单一工具链与编译定义**：所有 `.so` 与可执行文件同编译器/同标准/同宏（含 `-fvisibility`
+   / GLM 宏 / RTTI / exception 设置）；不承诺跨工具链 ABI 稳定。
+2. **类型身份唯一**：跨库传递的实体类型、`entt::registry`/ctx 类型、`std::exception`、
+   错误类型必须来自同一个共享契约模块；禁止两边各有一份同名类型。
+3. **内存归属**：谁分配谁释放；跨库对象通过契约接口销毁（或统一 deleter 的 `shared_ptr`），
+   不跨库裸 `new/delete`；`std::function` 捕获对象的析构必须在创建它的库内发生。
+4. **全局单例唯一**：`KDXLogger` / diagnostics / profiler / 各类 registry 只能有一个宿主
+   （现状是核心库）；子系统库经参数/契约拿引用，不复制一份同名全局注册表或静态对象。
+5. **线程与生命周期**：跨库持有的引用不晚于其宿主析构；若线程跨库回调用契约里明确的
+   join/停止协议；保持现有“声明序 = 析构逆序”的生命周期契约。
+6. **符号面**：条件允许时默认隐藏导出、只导出模块接口与必要符号；`ldd` / 链接命令行 /
+   符号表必须有可复现的验收读数（shared library 化后不再把所有子系统代码编进主可执行文件）。
+
+### 3.6 图编译器独立目标（硬验收，不可豁免）
+
+**拍板来源**：用户 2027-01-02 明确“图编译器一定要拆出来，这个硬验收规范”。
+
+**动因（为什么是硬验收而不是锦上添花）**：图编译器是**会时不时大改、且以后还会越来越重**的
+子系统。实测 2026-12-29~2027-01-02 四天的连续提交（`83d2bebb` 训练反向 recipe 收编 /
+通用执行节点体、`632b1c09` op adjoint + loss/reduction 声明、`4bd4f5c0`/`9b044c56` GTAO/SSGI
+入 mathOps 双源镜像、`cbfdbb93` 数学视图/上采样可微训练规范收口）都在改
+`math_recipe_compiler*` / `render_graph*` / `lua_graph_plan*` / 生成物与图 plan 数据。
+架构含义：
+- 图编译器的**变更面必须留在自己边界内**——改编译核/特性 plan/recipe 不应牵动 `kdxframe`
+  执行层、场景资产或 app 装配；因此特性扩展走 §3.3 注册点与数据 plan，而不是在核心执行层
+  加分支；
+- 拆成独立目标后，大改时能单独编译/单测/替换该目标，主可执行与核心场景层不被反复重编，
+  产物隔离与依赖审计也更清楚；
+- 契约面保持窄而稳定（图模型/编译产物/注册描述符），内部实现可高速演化；不允许因为“反正
+  以后还要改”就把编译器实现重新混进 `kdxscene`/`kdxframe`/app。
+
+**独立什么**：从 `kdxscene`（及其在 `kdxframe`/app 的编译期接线）中拆出图编译器子系统，
+成为独立构建/链接目标（建议 `SHARED` 目标 `kdxsub_graph_compiler`，与 §3.5 同一套 shared
+library 规则，不要求 C ABI、不做 dlopen）。源码仍按 `layer/zone` 归属（`scene` 内的
+`render_graph/` 等 zone），目标只是编译清单聚合；每个模块仍只进一个编译目标。
+
+**范围（阶段 0 用实测 import 边固化文件清单，边界只准收紧不准漏项）**：
+
+阶段 0 实测分类（HEAD `cbfdbb93`，逐个读文件头判定）：
+
+| 分类 | 文件数 | 原始行 | 去注释代码行 | 内容 |
+|---|---:|---:|---:|---|
+| 编译器严格核心 | 66 | 20,916 | 12,152 | 编译核 20（`render_graph*` 模型/契约/usage/formats/buffers/builtin/compute/facts/precheck/external/attachment_spec/moments/rtslot/slot_compat/runtime_plan/training/upscale_own）、`render_graph_features*` 7、`render_graph_feature_compiler*` 23（含全部 `plans_*`）、`lua_graph_plan*`/`lua_plan_provider` 11、`math_recipe_compiler*` 5 |
+| 声明层/输入目录（可共享合同，不按编译器实现算） | 11 | 3,031 | 2,087 | base `math_view`/`math_recipe`（含 `:impl`）4、scene `math_view_catalog*`/`math_recipe_catalog*` 7 |
+| render_graph zone 内**非编译器** | 18 | 5,572 | 3,350 | `render_graph_assembly*` 4、`render_graph_editor_service*`/`editor_validation` 5、`render_graph_config*` 2、`dynamic_render_graph*` 2、`gate_lint*` 2、`offgraph_contract*` 2、`vfx_graph_contracts` 1 |
+
+（`render_graph` 主接口的纯类型/契约导出是执行层主要消费面：102 个非编译器源文件一共发出 124 条
+指向编译器范围的 import 边，其中 **91 条指向 `render_graph` 主接口**——阶段 3b 必须把「中性
+图契约/编译产物类型」与「编译器实现入口」拆开，否则执行层无法从编译器目标解耦。）
+
+**范围清单**：
+
+- **编译核**：`render_graph` 主接口及其纯编译/模型分区（模型、契约常量、usage、
+  formats、buffers、facts、precheck、builtin、compute、moments、runtime plan 等编译产物与
+  纯值类型；不含运行期图编辑服务/编辑器协议适配）；
+- **特性编译器**：`render_graph_features*`（目录/能力/状态解析）+ `render_graph_feature_compiler*`
+  （`applyFeaturePlan`、`compileFeatures` 与全部 `plans_*`）；
+- **plan 前端**：`lua_graph_plan*`、`lua_plan_provider*`、`math_recipe_compiler*`（以及其纯值
+  声明依赖的正确归属）；
+- **不属于编译器目标的**：设备资源/管线/执行器/节点体（`kdxframe` 的 renderer/passes/gi 等）、
+  场景资产与物理、app 装配；它们只能消费编译产物与中性契约，不得反向 import 编译器实现。
+  若出现“编译器要实现某接口”的需求，走 §3.3 的注册点由编译器/特性侧向执行层登记，而不是让
+  执行层 import `plans_*`/feature compiler。
+
+**边界要求（硬判据）**：
+
+1. `kdxsub_graph_compiler` 为独立目标（`ldd`/链接命令行可证），其模块不被
+   `kdxscene`/`kdxframe`/`kdx` 重复编译进其他目标；模块 → 编译目标唯一性检查纳入 checks。
+2. 依赖方向单向：编译器目标可依赖低层契约/纯值模块（`kdxbase`、必要的实现无关契约及
+   `kdxvk` 这类编译期类型依赖，阶段 0/3 先清掉对 `vk_swapchain`/`render_target_cache` 等
+   运行期对象的硬依赖——有则下沉为中性参数/契约）；`kdxframe` 执行层、`kdxscene` 其余部分与
+   app 不 import 特性 plan 实现/feature compiler 实现，只能经中性图契约/注册表消费。
+3. `compileFeatures` 的节点体/特性接线走 §3.3 的静态注册点与 `RgFeatureCatalog` 边，不硬编码
+   调用各 `plans_*` 或执行层 `register*`；Lua/recipe plan 的装载入口随编译器目标，配置/数据路径
+   仍由子系统配置解析提供。
+4. 行为与画面不变：默认 `just gates` + 冒烟不退化；图编译器自身测试（feature compiler /
+   feature catalog / math recipe / lua plan / render graph）全部链到该目标并通过。
+
+**验收门（缺一即不通过）**：
+
+- `ninja -t commands` / 链接命令行 / `ldd` / 符号表：确认独立 `.so` 存在、主可执行与
+  `kdxscene`/`kdxframe` 不再包含编译器实现模块，且无双重编译；
+- 静态规则：执行层/`kdxframe`/`kdxscene` 非编译器模块的 import 集合不含
+  `render_graph_feature_compiler*` / `plans_*` / `math_recipe_compiler*` / `lua_graph_plan*`
+  （契约与编译产物类型除外），阳性锚点（临时加一条反向 import）必须红；
+- 删除/损坏编译器 `.so` 或关闭其构建时，构建/启动有响亮失败（不静默回落）；
+- 跨库六项审查（§3.5）+ 图相关单测/`just gates` 全绿。
+
+**已实测的边界事实（阶段 0）**：
+
+- 编译器范围（含声明层）→ `kdxframe` / `kdx` app 的 import 边 = **0 条**（层边界已守住）；
+  对外只依赖 kdxbase/kdxgfx/kdxscene 的 97 条边（27 个目标文件）；
+- 编译器对**运行期对象**的直读面（阶段 2/3b 要切）：`vk_swapchain`（2 条）、
+  `render_target_cache`（2 条）、`scene_data`（2 条）、`scene_context`（1 条）、`runtime_config`
+  （2 条）、`shadow_config`（7 条）、`param_value`（1 条）、`scene_param_defaults`（1 条）。
+  优先切分点 = `render_graph_rtslot`（RT 附件名绑 swapchain/RT cache/scene data 的唯一分区）与
+  `render_graph_features_catalog_config`（特性目录吃 RuntimeConfig/ShadowConfig 的唯一分区）。
+
+**施工位置**：阶段 0 固化范围清单与越界边读数；阶段 1/2 将编译器相关文件搬入 scene 的
+编译器 zone 并消掉其到运行期对象的依赖；阶段 3b 把执行层对 `plans_*`/`register*` 的耦合改为
+注册点/契约，并把 `render_graph` 主接口的「中性契约/编译产物类型」与「编译器实现入口」拆开；
+阶段 4c 建立独立 shared library 目标并过上述硬验收门（3b 完成后即可与 4b 并行
+推进，不等 training 全部收尾）；阶段 5 文档收口时把
+“图编译器独立目标”写入 `docs/架构.md` 与 `docs/编辑器运行时边界与API.md`。
+
+## 4. 分阶段施工
+
+每阶段独立可编译、行为不变，单独 commit；推进时在 §8 记录读数与偏离。
+
+### 阶段 0：先立量具与基线（不改代码移动）
+
+**动作**
+
+1. 在 `tools/checks/rules_layers.py`（或同源新模块）加 zone/SCC 检查骨架与阳性锚点夹具；
+   复用 `parse_layer_of_file()` / `build_module_graph()`，不建第二套归属解析。
+2. 从 `kdx/CMakeLists.txt` 声明每层 zone 顺序表；用脚本导出当前模块边与候选 zone 的越级边，
+   整理出每层精确 zone 列表与 tier 顺序（修正 §3.1 草案）。
+3. 记录开工基线：4 个 SCC、跨/同层边数、最大 import 闭包、`just test` / 门禁读数。
+
+**验收**：合成夹具上的反向 import / 同层环必须红、合规必须绿；现有代码先只报告存量违例，
+不阻塞（或按层开关）；规则失效出声有实测。
+
+**回滚**：工具改动独立 commit；zone 声明未启用前不影响构建。
+
+### 阶段 1：纯目录搬移 + 定位性验收
+
+**动作**
+
+1. 按层依次搬移：base → gfx → scene → frame → app；每层内先搬文件不改内容，模块名不改。
+2. 同步更新 `kdx/CMakeLists.txt` 路径、`docs/架构.md` 目录表和文档中的路径指针；
+   跑 `tools/checks` 的 doc pointer / md table 检查。
+3. 每层搬完启用该层的目录↔zone configure 检查与 zone 方向规则（存量违例按阶段 2 清零，
+   不长期挂豁免名单）。
+
+**验收**：每层搬完可 configure、可 build、`just test` 全绿、无行为/画面变化；
+按 §2.1 的定位性任务由主 agent/人目检定位；模块名、import 零改动（机械 diff 可审）。
+
+**回滚**：每层一个纯搬移 commit（`git mv` + 路径表），回滚 = revert 单层 commit。
+
+### 阶段 2：消同层环 + zone 方向转绿
+
+**动作**
+
+1. `scene_config` 五节点环：共享值类型下沉为叶子模块，解析器居上；
+2. `render_list ↔ render_list_point_shadow`：抽共享值/状态或合并到一方；
+3. `physics_scene ↔ physics_script`：共享契约下沉或经既有 `physics_scene_types`；
+4. `ecs ↔ restir_window_tick`：依赖经 ctx/帧钩子注入或契约下沉；
+5. 清理剩余 zone 越级边：要么调整归属 zone，要么改依赖方向，不留长期豁免。
+
+**验收**：SCC 规则 0 命中、zone 方向规则 0 命中；`just test` 与默认冒烟无退化；
+未超过 import 闭包基线（下降则按流程收账）。
+
+**回滚**：每个环/每条规则独立 commit；不允许把规则降为 warn 后长期保留。
+
+### 阶段 3：注册点整理
+
+**3a 子系统注册点**
+
+- 实现 `SubsystemHooks` 静态表与 manifest 对账测试；迁移 `cellmap`、`playground`、`training`、
+  `audio`、`physics`、`play`；`main:subsystems` 退化为遍历；每个子系统迁入
+  `subsystems/<id>/` 目录。
+- 同步把 `main:subsystem_contract` / `main:contract_startup` 等被外部子系统需要的纯契约
+  类型抽成独立模块（不放在 `main` 分区里），为阶段 4 的 shared library 化清障。
+
+**3b 渲染特性 / pass 节点体注册点**
+
+- 建立特性注册描述符与 `registry/` 静态表；把 `main_scene.cppm` 与各 `main_*` 中的
+  `register*` 调用迁入对应 `render_features/<id>/` 或 `frame/passes|gi|upscale`；
+  顺序依赖改为 `RgFeatureCatalog` 边或固定阶段；保留缺 body 即 throw；
+- 增加覆盖/重复对账测试（positive anchor：删一条登记 / 复制一条登记必须红）。
+
+**验收**：行为与画面逐位/现有门禁不退化（`just gates` 与默认冒烟）；注册顺序测试、
+缺失/重复测试先有阳性锚点；`main:scene` / `main:scene_world` 行数与 import 数明显下降；
+`just coverage` 不因拆分出现结构性漏测。
+
+**回滚**：3a、3b 分开提交；每个子系统/特性迁移独立 commit；回滚 = 恢复旧 `main_*` 调用与表项。
+
+### 阶段 4：子系统 shared library 化（优先 `shader_playground` → `training`）
+
+**4a `shader_playground`（第一试点）**
+
+**动作**
+
+1. 把 `playground_config` 与 `main:playground` 的语义迁成独立模块，并新增 `kdxsub_playground`
+   `SHARED` 目标；它导出子系统 hooks 描述符（启动 profile 解析、AfterRenderer 装配、
+   shader 热重载允许查询），依赖共享契约 + 必要的低层模块。
+2. 从 `main:subsystems` / `main:startup` / `main_scene_world` 移除对 playground 实现分区与
+   `shader_playground` 字符串分支的直接引用，改由注册表遍历 hooks；`configs/playground.lua`
+   仍由子系统自己的配置解析入口读取。
+3. 核实并断开对 `kdxeditor` 的非必要拖带：当前 `main_playground` import `editor_ticket` /
+   `editor_camera_pose`；若二者是纯契约，下沉到共享契约层；若确实需要编辑器能力，明确写入
+   shared library 的链接面并避免通过静态 `kdxeditor` 拖进 imgui/wx。
+4. CMake 输出 `.so` 并验证主可执行文件的链接与运行期搜索路径；测试仍链到同一个目标。
+5. 更新 `docs/架构.md` 的 `shader_playground` 说明与 `docs/编辑器运行时边界与API.md` §1.2
+   的“一起编译”口径为「一起构建、同工具链；shared library 是构建边界不是 C ABI 插件边界，
+   运行期 dlopen 仍需单独审查」。
+
+**验收**：`just gates` + 默认冒烟通过；`ldd`/链接命令行证明 `kdxsub_playground` 独立存在且
+主可执行文件不重复编译其模块；`shader_playground` 未声明时零挂载行为不变；
+去掉/损坏该 `.so` 的构建或启动有响亮失败；跨库所有权/线程检查清单逐项通过。
+
+**回滚**：子系统模块与 CMake 目标改动独立 commit；回滚 = 恢复 `main:playground` 分区 +
+从核心目标移除 `kdxsub_playground`。
+
+**4b `training`（第二试点，大改）**
+
+**动作**
+
+1. 前置契约拆分：把 `TrainingConfig` / 训练解析与图能力位从 `runtime_config` 和
+   `render_graph_features` 的硬编码字段下沉到训练契约 + 子系统能力/配置查询钩子；
+   `main_startup` 不再直接 `loadTrainingConfigForSelection` 并写 `StartupConfigs.training`，
+   而是经 `SubsystemHooks` 读取并注入不透明配置；核心图装配通过能力位/钩子问训练状态，
+   不直接 import `TrainingConfig` 或 `training_pass`。
+2. 用阶段 3b 注册点迁入训练图 plan/附件、反向节点体、`math_view_catalog` /
+   `math_recipe_catalog` 扩展、GT 数据加载与 host 优化器；从 `main_fsr_node` 的
+   `registerFsrBody` 摘出训练专属注册逻辑。
+3. 新增 `kdxsub_training` `SHARED` 目标（默认开发构建 ON，提供 `KDX_TRAINING` 构建开关；
+   关闭时训练模块、shader、生成物、plan 数据、测试均不进产物）；训练 shader/生成物/数据
+   随目标打包或挂到可选构建清单。
+4. 增加阳性锚点：开启时训练图/单测/梯度检查全过；关闭时 `ldd`/产物中无训练库与训练符号，
+   声明 `training` 的启动响亮失败；只有训练库编译该批模块（核心目标无重复编译）。
+
+**验收**：开发默认构建 `just gates` 全绿；训练专用单测与 `tools/training_*` 检查保持通过；
+关闭开关的构建能编译、默认场景冒烟无训练产物；核心层不再 import 训练实现模块或直接
+读 `TrainingConfig`；跨库所有权/线程/单例审查过清单。
+
+**回滚**：先以“契约/注册点归零”为可独立回滚的一步，再迁移模块到目标；4a 与 4b 分开提交，
+每一步可 revert 单 commit。
+
+**4c 图编译器独立共享库（硬验收，不可豁免）**
+
+**动作**
+
+1. 按 §3.6 固化范围清单（阶段 0 已出实测边界），先在阶段 2/3b 清理图编译器到运行期对象
+   （如 `vk_swapchain` / `render_target_cache`）与执行层 `plans_*`/`register*` 的反向耦合；
+2. 建立 `kdxsub_graph_compiler` `SHARED` 目标，把 §3.6 范围模块从 `kdxscene` 编译清单迁入
+   （每模块只编译进一个目标），`kdxscene`/`kdxframe`/app 通过链接与中性契约/注册表消费；
+3. 加静态检查与阳性锚点：执行层/非编译器模块 import 编译器实现必须红；模块→目标唯一性对账；
+4. 跑通 §3.6 验收门（`ldd`/链接命令行/符号表、删除/缺失 `.so` 响亮失败、图相关测试与
+   `just gates` 全绿）并把读数写入 §8。
+
+**回滚**：独立 commit；回滚 = 恢复 `kdxscene` 编译清单并移除 `kdxsub_graph_compiler` 目标
+及其链接，静态规则随之回退（不允许保留了 `.so` 却把范围缩回旧状态的“假拆”）。
+
+### 阶段 5：其余可选构建边界与文档收口
+
+**动作**
+
+1. 只在确有需求时把其他 zone/子系统提升为可选编译清单/独立目标：`KDX_PHYSICS=OFF`、
+   wx 外壳；沿用 `docs/物理模块化_plan.md` 的“登记清单 ≠ 编译清单”形态。
+2. 更新 `docs/架构.md` 的目录/zone 路由表与 `kdx/CMakeLists.txt` 注释；
+   更新 `kdx-render-feature` / `kdx-new-module` skill 的“新文件该放哪”入口。
+3. 架构级重构完结时不删文档，按 `kdx-doc-placement` 收敛为
+   `docs/引擎分层细化_*规范.md` 或保留必要时重开条件（更名时创建新文件并修全仓指针）。
+
+**验收**：文档指针检查全绿；新加的硬规则在 checks 里而非 AGENTS 堆条目；
+若完成更名/收敛，全仓指针同步更新。
+
+**回滚**：构建开关逐项独立；文档更名按“先补目的地、再修指针”顺序，单 commit 回滚。
+
+## 5. 验收总表
+
+| # | 判据 | 验证方式 |
+|---|---|---|
+| 1 | 层内目录与 CMake 清单/zone 一致 | configure 期 FATAL 检查 |
+| 2 | 层内无逆向 zone 依赖 | `rules_layers` zone 规则 error + 阳性锚点 |
+| 3 | 同层无循环依赖（SCC 0） | `rules_layers` SCC 规则 + 合成/存量环阳性锚点 |
+| 4 | 跨层依赖仍不逆向 | 现有 `lib_layering_checks` |
+| 5 | 渲染闭包边界不退化 | 现有 `render_closure_checks` |
+| 6 | import 闭包预算不超基线 | `import_closure_baseline.json` 棘轮 |
+| 7 | 子系统注册表完备/无重复 | 测试：manifest id 集合 == hooks 表；重复 id 拒绝 |
+| 8 | 渲染特性/pass 注册覆盖 `providesPasses` | 对账测试 + 构造期缺 body throw；删/复制登记必须红 |
+| 9 | 定位性提升 | §2.1 任务清单由主 agent/人目检（不量化命中数） |
+| 10 | 行为/画面不退化 | `just gates`（含 build/test/tools-check/checks --strict/rtgi-gate-on/velocity-check）+ 默认冒烟 |
+| 11 | 子系统共享库独立且不重复编译 | `ldd` / 链接命令行 / 符号表 + 模块→编译目标唯一性检查 |
+| 12 | 核心层不 import/链接子系统实现 | 分层/注册表检查 + `rules_layers` 新规则；只允许契约与注册表引用 |
+| 13 | 子系统关闭/缺失响亮失败 | configure/构建开关关掉后声明该子系统的启动必须报错；打开时训练/playground 单测全过 |
+| 14 | 跨 shared library 生命周期/所有权/线程合规 | §3.5 六项审查清单逐项记录，跨库对象/单例/回调有新测试或实测证据 |
+| 15 | **图编译器独立目标（硬验收，不可豁免）** | §3.6 验收门：独立 `.so` 且无双重编译、执行层不 import 编译器实现（阳性锚点红）、缺失/损坏响亮失败、图相关测试与 `just gates` 全绿 |
+
+## 6. 风险与代价
+
+- **机械搬移面大**：664 个文件路径变化；缓解 = 每层独立纯搬移 commit，模块名不改，
+  路径/文档指针同步更新，先跑 doc pointer 检查；可回滚单层。
+- **文档指针与工具引用**：路径移动会触发 `doc_pointer_checks`、CMake 清单、
+  skill 中的路径模式；在每层搬移 commit 里一并处理，不在后续阶段补债。
+- **注册表把闭包拉回来**：若 `runtime` 直接 import 汇总所有特性的 `registry`，
+  传递 import 闭包会重新变大；缓解 = 由 entry/装配层导入 registry 后注入 runtime，
+  或按生命周期切多张小注册表，并用闭包棘轮量出来。
+- **目录过度碎片化**：太多小 zone/过深层级反而让路径更难猜；控制在 5~10 个 zone/重层、
+  最多两级，沿真实依赖缝与定位需求切，不按行数机械切。
+- **zone 顺序僵化**：新增跨域依赖时可能要调整 zone 顺序；缓解 = 同 zone 内允许无环依赖，
+  zone 表改动显式 review，规则本身不设“历史豁免名单”。
+- **注册表漂移**：手工静态表可能漏登记；用 manifest/catalog 集合相等测试 + 重复拒绝 +
+  构造期缺 body throw 兜底，不让“少一条”静默通过。
+- **shared library 跨边界风险**：同工具链 C++ 模块可跨 `.so`，但符号可见性、重复全局单例、
+  `typeinfo`/entt ctx 类型身份、跨库 `new/delete`、回调析构归属、异常跨库与线程 join 都可能
+  静默出错；缓解 = §3.5 六项审查清单 + 契约模块下沉 + 阳性锚点（缺 `.so` / 重复编译 /
+  关闭开关），不为“能链接”牺牲所有权清晰。
+- **拆 subsystem 与核心契约纠缠**：`main:*` 分区类型目前不可被外部 `.so` import，且
+  training 有约 67 处核心泄漏引用；缓解 = 严格按阶段顺序（3a/3b 注册点与契约先行），
+  不允许直接“先建 `kdxsub_*` 再把模块塞进去”。
+
+## 7. 待阶段 0 实测固化（不阻塞开工）
+
+1. ~~每层 zone 的精确列表与 tier 顺序~~ → **已固化**（阶段 0，见 §3.1.1 与
+   `kdx/CMakeLists.txt` 的 `KDX_*_ZONES`）；残留 39 条存量越级边是阶段 2 拆环目标。
+2. 同层规则的严格度：已定「有序 tier + 同 zone 无环」；zone 方向按文件/分区粒度（app 的 `main`
+   分区跨 zone），SCC 按主模块基名粒度。阶段 0 存量用 `tools/checks/zone_baseline.json` 棘轮
+   放行（4 个 SCC + 39 条越级边），**阶段 2 清零并删基线**，不退回"完全不管"。
+3. `shader_playground` / `training` 拆出后的契约模块命名与放置：合同类型统一放 `kdxbase`
+   共享契约区还是独立 `kdx_*_contract` 模块；以「都能被内核与 `.so` 同时 import，且只有
+   一份类型定义」为准，阶段 4 前定稿。
+4. 是否进一步做**运行期 dlopen**：默认只做构建期链接 `.so`（本计划阶段 4）；若产品要求
+   不发版即可插拔工具，再单独立项评估入口握手/版本/加载前配置/所有权，不把 dlopen 偷偷
+   混进 shared library 化。
+5. `KDX_TRAINING` 的默认档：建议开发构建默认 ON（保持现有门禁与训练脚本行为）、提供 OFF
+   构建验证产物隔离；正式发布的默认档在阶段 4b 前拍板。
+6. ~~`import_closure_baseline.json` 已过期~~ → **已按收账流程重建**（2027-01-02，阶段 0）：
+   基线从 600 单元 / total 21412 收紧为 664 单元 / total 22982（108 个存量下降值同步收紧、
+   64 个新单元入表；0 个上升、超预算 0、最大闭包 205 = `main_scene_world`）。
+
+## 8. 执行记录
+
+### 阶段 0（2027-01-02，HEAD `cbfdbb93`）
+
+**实测基线（阶段 0 脚本读数，完整临时报告未入库；关键数字已固化在下面）**：
+
+- 七层清单：664 个 `.cppm`、336 个模块基名，解析失败 0；分层文件数 211/100/126/103/23/22/79，
+  原始行数 58,394/37,278/40,639/30,704/7,905/8,066/20,619。
+- import 边（主模块基名合并口径）：内部边 1,735 = 同层 616 + 跨层 1,119，跨层逆向 0；
+  按文件/分区口径：内部边 3,838（同层 1,575 / 跨层 2,263），外部叶 import 1,427。
+- 同层 SCC 共 4 个（与计划一致，均落在单一候选 zone）：
+  - base：`scene_config, scene_config_entity, scene_config_profile,
+    scene_config_profile_parse, scene_config_styles`（9 条环内边，核心边住 `scene_config_impl`）；
+  - scene：`physics_scene ↔ physics_script`；
+  - scene：`render_list ↔ render_list_point_shadow`；
+  - frame：`ecs ↔ restir_window_tick`。
+- import 闭包：基线文件过期（600 单元 / total 21,412）；现算 664 单元 / total 22,982 / 最大闭包
+  205（`kdx/app/runtime/main_scene_world.cppm`）/ 超预算 0；64 个新单元不在基线（最大 60 =
+  `kdx/frame/upscale/upscale_own_setup.cppm`），108 个存量下降、0 上升。
+- fan-in 前列：`vkerror` 94、`kdxvk` 91、`vk_device` 62、`vk_resources` 58、`render_graph` 54、
+  `file_io` 41、`shader` 39、`VmaRaii` 34、`scene_context` 33、`lua_config` 31。
+
+**zone 分析**：候选映射覆盖 664/664 文件，无 `misc/other/common` 兜底；有序 zone 表与 39 条
+存量越级边、跨 zone SCC 明细见 §3.1.1 与 `tools/checks/zone_baseline.json`（阶段 0 实测矩阵
+与逐条 文件:行号读数已固化在基线签名与 §8）。阶段 0 只固化基线与规则，不移动任何源码。
+
+**阶段 0 工具落地（2027-01-02）**：
+
+- `kdx/CMakeLists.txt`：声明七层有序 zone 表（49 zone，含职责注释）+ zone 表自身校验
+  （非空/无重复/无 `misc|other|common`）；目录↔zone configure 闸门留给阶段 1 随搬移启用。
+- `tools/checks/rules_zones.py`：`parse_zone_tables` / `parse_layer_roots`（层根来自
+  `KDX_DIR_LIST_PAIRS`，不建第二份目录真相源）/ `resolve_file_zone` / 文件粒度 zone 方向扫描 /
+  基名同层 SCC / `zone_scope_checks` 阳性阴性锚点；`tools/checks/config.py` 增
+  `LIB_LAYER_ZONE_VARS` / `ZONE_BASELINE_FILE` / `ZONE_FORBIDDEN_NAMES`。
+- `tools/checks/zone_baseline.json`：4 个 known SCC + 39 条 known zone violation 签名；
+  `tools/checks/main.py` 接入三条规则并打印
+  `[style-check] 层内 zone/SCC 对账: zone 表 7 层/49 zone / 已迁移 0/664 文件 /
+  同层 SCC 4 个（基线 4，新增 0）/ 跨 zone 越级 0 条（基线 39 条，未迁移阶段不激活）`。
+- 自检读数：`zone_scope_checks()` 0 条（合成夹具反向 import / 同层环 / 缺表/空表/重复/兜底名 /
+  未知目录 / 新越级 / 基线陈旧均会红，合规/基线条目/扁平态绿；变异关闭 zone 越级判据后锚点报
+  2 条失效、关闭 SCC 基线放行报 1 条失效，恢复后 0）；`layer_zone_checks()` /
+  `layer_scc_checks()` / 分层/闭包规则均 0 条；
+  `python3 tools/checks/main.py --build-dir build --only style --strict` → rc=0 / 0 警告
+  （缓存命中 638、解析 0、失败 0）；`--only doc --strict` → rc=0 / 0 警告；
+  `just test` → rc=0，两轮一致 2728 用例 / 455625 断言（skipped 87）。
+- import 闭包基线已收账：`--update-import-closure-baseline` 重写为 664 单元 / total 22982
+  （原 600 / 21412），重跑 `--only style --strict` 仍 rc=0、超预算 0。
+- 阶段 1 预演：把阶段 0 候选 zone 映射离线喂 `_zone_direction_scan` →
+  观测 39 条越级边全部命中 `known_zone_violations`、new=0 / stale=0，说明阶段 1 按该映射搬进
+  `<zone>/` 后存量棘轮可直接接住（无需临时改基线）。
+- 已知待收账：阶段 1 搬移后由 `zone_baseline.json` 棘轮接住 39 条存量越级边与 4 个 SCC，
+  阶段 2 清零并删除基线；阶段 1 的目录↔zone configure FATAL 随每层搬移启用。
+
+### 阶段 1（2027-01-02，纯目录搬移 + 路径同步）
+
+**搬移**：639 个非 generated `.cppm` 按阶段 0 zone 映射搬入 `kdx/<layer>/<zone>/<basename>`
+（game/editor 层根保持 `kdx/game/mesh_editor/`、`kdx/game/editor/`；25 个 `kdx/generated/` 不动）；
+搬后层根下无扁平 `.cppm`、磁盘共 664 个无丢失；`kdx/CMakeLists.txt` 七份清单 664 条路径逐项
+更新（0 缺失/0 重复），新增 `KDX_DIR_ZONE_PAIRS` 与 configure 期目录↔zone FATAL 闸门
+（`<zone>/<feature>/<file>` 允许；`generated/` 豁免）。发现并修正 `.gitignore` 的 `[Dd]ebug/`
+规则会把 `base/debug`、`frame/debug`、`gfx/debug` 三个 zone 吞掉（加 `!kdx/*/debug/`，36 个文件
+重新可见）。
+
+**路径同步（机械替换，无模块/import 语义改动）**：
+
+- 旧 `kdx/<layer>/...` 模块路径串全局替换 1588 处（227 个非搬移/已移文本文件 + `review/nrd_math`
+  2 个文件），覆盖 docs、skills、tools、tests、configs、源码注释与 shader 注释；
+- 以路径为键的基线 JSON 同步：`import_closure_baseline.json`（664 键）、
+  `doc_pointer_baseline.json`、`ecs_global_baseline.json`、`generated_init_baseline.json`、
+  `raw_vulkan_baseline.json`（键重映射后值逐项不变；`zone_baseline.json` 用 basename 不改）；
+- 非完整路径修正：`tools/checks/restir_spec_checks.py` 的 `IMPL_EXTRA` 正则改为新
+  `kdx/base/config/runtime_config*.cppm`；12 个测试文件的源树相对路径 71 处 + 3 个 `gfxDir`
+  常量同步；`docs/架构.md` §2 加 zone 目录说明；
+- 机械性验证：639 个搬移文件的模块声明 + import 集合与 HEAD 639/639 不变；反向替换可逐字节
+  还原 HEAD 原文件 639/639；非搬移被替换文件反向替换还原失败 0。
+- shader 注释路径变化触发 `just reflect` rc=0，更新 `kdx/generated/reflection_manifest.txt`
+  的源码哈希与 `kdx/generated/math_ops.json` 的 `mirrorModule` 路径（仅路径/哈希，无数值变化）。
+
+**验证读数**：
+
+- Python 直调：`zone_scope_checks()` / `layer_zone_checks()` / `layer_scc_checks()` 均 0 条；
+  readout = `zone 表 7 层/49 zone / 已迁移 639/664 文件 / 同层 SCC 4 个（基线 4，新增 0）/
+  跨 zone 越级 0 条（基线 39 条，存量 39，已激活）`；`_zone_direction_scan` 观测
+  observed=39 / known=39 / new=0 / stale=0（阶段 1 映射与 zone 基线严丝合缝）。
+- `python3 -B tools/checks/main.py --build-dir build --only style --strict` → rc=0 /
+  0 警告（缓存命中 638、解析 0；热缓存耗时实测 12s）。
+- `python3 -B tools/checks/main.py --only doc --strict` → rc=0 / 0 警告（热缓存 <1s）。
+- `cmake -B build` → rc=0（2.9s，新目录↔zone 闸门启用）。
+- 目录↔zone 闸门阳性锚点：临时把 `gfx/sync/offgraph_sync_edges.cppm` 挪到 `gfx/pseudo_zone/`
+  并改 CMake 条目 → `cmake -B build` rc=1，FATAL 点名 `未知 zone 'pseudo_zone'`；还原后
+  `cmake -B build` rc=0。
+- `just test` → rc=0，两轮一致 2728 用例 / 455625 断言（87 skipped，与阶段 0 一致）。
+- `just build`（增量补建 app/检查目标）→ rc=0，21s；style/doc 均 0 警告。
+- 阶段 1 定位性目检待主 agent 按 §2.1 任务清单执行（不量化）。
+
+**偏离/说明**：主 agent 后置回填 §8 与状态文字；搬移期间对 `docs/引擎分层细化_plan.md` 自身
+的 13 处旧路径串做了机械替换（否则 doc_pointer/风格检查必然悬空）；工作树尚未提交，按层/阶段
+的 commit 拆分待提交时整理（639 个搬移可一并对 rename 检测）。
+
+**重开时机**：架构级重构完结时不删本文；若后续出现新的大层（编辑器/工具/资产）、
+现有 zone 列表无法表达新子系统边界、或注册点被第二套机制绕过，则重开本计划或升起新计划。

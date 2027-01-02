@@ -110,7 +110,7 @@ set(KDX_TEST_SOURCES
     test_audio_host.cppm        # 音频宿主（kdxaudio_host，不属于引擎七层）+ 假插件真 dlopen：相机→监听者闭式、mount 的 clips 编号/流式标志/音量、startMusic 循环 2D、update 事件→play 请求逐字段与队列清空/未映射忽略、缺插件/入口空/ABI 版本/结构大小/空函数表/创建失败/加载失败/播放失败；H1–H7 变异红线
     test_sim_clock.cppm         # 确定性 T1b-1：advanceSim 调度（deterministic 1 步/帧 + 步号 1..10 + 不碰累积器；realtime 逐字复刻累积器：60/120Hz、上限 1 vs 4 丢 5 vs 2、夹 0.01 vs 0.1、负/零 dt、u64 跨帧累加） + M1–M3 变异红线
     test_sim_control.cppm       # 确定性 T2a：会话控制纯逻辑 + advanceSim 消费（pause 0 步/dt=0/不动累积器；step(3) 排队逐帧 1 步；恢复清 pending；step+paused=false 互斥拒绝；step/speed 会话边界；deterministic 拒 speed!=1；空 edit 只读；realtime speed=2 步数与 dt 翻倍；speed<=0 不崩） + M1–M4 变异红线
-    test_runtime_scene.cppm     # 运行期场景状态机（kdx/base/runtime_scene.cppm，纯 CPU）：初值阳性锚点 / spawn 字段往返 / pending·accepted 占用期第二条 submit 被拒 / generation 单次 +1 与重复 commit 无效 / 校验失败保留旧场景（active/generation 不动、只有 lastError 变）/ 无场景失败落 Failed / unload→load 次序与 generation 单调 / 越步调用一律无效 / GPU 失败 phase=Failed 不跳号；M1–M6 变异红线（见文件头）
+    test_runtime_scene.cppm     # 运行期场景状态机（kdx/base/model/runtime_scene.cppm，纯 CPU）：初值阳性锚点 / spawn 字段往返 / pending·accepted 占用期第二条 submit 被拒 / generation 单次 +1 与重复 commit 无效 / 校验失败保留旧场景（active/generation 不动、只有 lastError 变）/ 无场景失败落 Failed / unload→load 次序与 generation 单调 / 越步调用一律无效 / GPU 失败 phase=Failed 不跳号；M1–M6 变异红线（见文件头）
     test_sim_schedule.cppm      # 确定性 T1b-2b：sim_schedule 环形缓冲（空快照/初始 total+mode 阳性锚点、连续 3 条逐字段、kCapacity+5 覆盖顺序首条第 6/末条第 517、dropped 交错累加、mode+total）+ M1–M5 变异红线
     test_sim_hash.cppm          # 确定性 T1b-2a：sim_hash 摘要（阳性锚点先回读 16 位小写 hex / 同状态同哈希；步号与三处 ctx 相位、Transform.absolute、灯 position/intensity 各自承重；不同插入序同哈希且先自证 view 序不同；空 registry 稳定；相机不进摘要）+ M1–M4 变异红线
     test_shadow_geometry.cppm   # 级联拟合球/切分/光空间盒/剔除（5a-3→5a-9 回归链）
@@ -124,7 +124,7 @@ set(KDX_TEST_SOURCES
     test_scene_config.cppm      # 四份配置解析契约
     test_scene_profile.cppm     # 场景档层（configs/scenes/<name>.lua）：合法档合并（太阳+点光/spin/entities/modelPath/camera）+ 无选择键逐位今天 + 未知键/灯类型/数量/机位反向 + 两来源冲突点名 + 缺文件点名路径 + 机位写 camera.lua 与写场景档的 Camera 全字段逐位等价
     test_light_orbit.cppm       # 点光按帧绕圈（在飞帧计划 §3.2 的激励源）：位置是帧号纯函数的三个锚 + 场景档 orbit 解析正反用例 + direction 仍被拒
-    test_scene_sidecar_defaults.cppm  # 场景配置下沉批 1：sidecar `scene` 段 → SceneConfig 的**合并优先级**（全局显式标志 > sidecar 默认，四块各一条正反两例 + 🔴 只有 sh_band_gain 不算覆盖 + lights[0] 同步正反两例 + 多模型冲突点名两个文件 + enabled 三源派生 + 空 sources 门关）。规则本体 = kdx/base/scene_sidecar_defaults.cppm；判据分工：标志置位在 test_scene_config，sidecar 解析在 test_asset_profile
+    test_scene_sidecar_defaults.cppm  # 场景配置下沉批 1：sidecar `scene` 段 → SceneConfig 的**合并优先级**（全局显式标志 > sidecar 默认，四块各一条正反两例 + 🔴 只有 sh_band_gain 不算覆盖 + lights[0] 同步正反两例 + 多模型冲突点名两个文件 + enabled 三源派生 + 空 sources 门关）。规则本体 = kdx/base/config/scene_sidecar_defaults.cppm；判据分工：标志置位在 test_scene_config，sidecar 解析在 test_asset_profile
     test_physics.cppm           # 刚体物理世界（Jolt pimpl）：落体/堆叠/冲量扭矩/推塔/确定性/句柄生命周期；纯 CPU 无设备
     test_physics_input.cppm     # 物理输入翻译（physicsInputSystem，纯 CPU 零设备）：physics.* 的 pressed 边沿 → PhysicsActions 三标志 / held-only 不触发（反向半边，钉边沿不钉电平）/ 缺 InputActions 或 PhysicsActions 安全 no-op / 动作名不匹配不置位；P-M1–P-M4 变异红线
     test_physics_script.cppm    # 物理脚本 system 的入口契约：LuaFunction/State::call 装载与每帧调用 + 严格全局反向用例 + 入口表缺函数点名 + FFI 契约清单是注册表现量（context 不进脚本面）
@@ -268,7 +268,7 @@ set(KDX_TEST_SOURCES
     test_camera_frame_dolly.cppm # 帧驱动相机**推拉**闭式 + system 推进（门 frame_dolly 判据本体：position/target
                                  # 同步平移不改朝向、与 frame_yaw 共用一枚帧号、外部写机位 = 天然新基准；
                                  # imgqa rtgi-motion 推拉档的 G1/G3 反推进就建立在这四条性质上）
-    test_camera_rpc.cppm        # 相机姿态编码唯一一份（kdx/base/camera_rpc.cppm 的 rpcCameraPoseJson）：字段集恰等七枚 / 角度弧度→度换算+反例 / trackball·fps 两档 mode / 绝对层 position·target 保 double（16777217 不被 float 收窄）；M1–M4 变异红线见文件头
+    test_camera_rpc.cppm        # 相机姿态编码唯一一份（kdx/base/debug/camera_rpc.cppm 的 rpcCameraPoseJson）：字段集恰等七枚 / 角度弧度→度换算+反例 / trackball·fps 两档 mode / 绝对层 position·target 保 double（16777217 不被 float 收窄）；M1–M4 变异红线见文件头
     test_burst_protocol.cppm     # /shotburst 协议判据：形状六反向 + 绝对帧号锚点三态（债-89，跨进程逐帧复现的地基）
     test_rpc_contract.cppm       # RPC 路由单源生成物内部契约：唯一性 + 查表可逆 + 回包逐条同序（批 1）
     test_rpc_host.cppm           # RPC 宿主支持库（kdxrpc_host，不属于引擎七层）+ 假插件真 dlopen：插件缺失/ABI 握手五种失败、请求入队→poll 兑现、超时 504、停机 503 结算、RpcRouter 的 /quit 无场景可用与 provider 注销后 503；R1–R6 变异红线
@@ -295,10 +295,10 @@ set(KDX_TEST_SOURCES
     test_shadow_lod_emit.cppm    # §18 批 B2 阴影段 draw 构造：级间同源（可切即切含 c0）/×2 唯一真相源/条数不变/索引公式（collect+emit 接缝）
     test_meshlet_overlay.cppm    # 债-105 α 叠加段自有档 meshlet.mode="overlay"（债-129 S2 合并）：门关零 draw/真值表四格/四条既有判据反向/×2 同一入口/配置键探针
     test_render_list_light.cppm  # fillLightData 运行期容量落槽契约：按 index 落槽/无固定上限截断/重复 index/DI 分家（12.3d，P2-I I1 重写）
-    test_light_predicates.cppm   # 空跑阴影裁剪纯值判据（kdx/base/light_predicates.cppm）：有效定向光/有效前向点光/启动期点光存在性；变异红线见文件头
+    test_light_predicates.cppm   # 空跑阴影裁剪纯值判据（kdx/base/model/light_predicates.cppm）：有效定向光/有效前向点光/启动期点光存在性；变异红线见文件头
     test_features_gates.cppm     # 能力门真值表：depthClip 双条件/presentTiming 三合一/扩展清单（12.3d）
     test_asset_table.cppm        # AssetTable::expectedGeometrySlot 槽号算术契约（12.3d）
-    test_blas_accounting.cppm    # 启动期 BLAS 工作集对账（kdx/base/blas_accounting.cppm）：重复组/未知 hash/压缩前后字节/top-N 与 tie-break；变异红线见文件头
+    test_blas_accounting.cppm    # 启动期 BLAS 工作集对账（kdx/base/debug/blas_accounting.cppm）：重复组/未知 hash/压缩前后字节/top-N 与 tie-break；变异红线见文件头
     test_slot_ledger.cppm        # sampler heap 申报制领槽：幂等 / 不同 owner 不同槽 / 超容量不越界（2026-10-04 槽相撞事故护栏）
     test_vma_readback_contract.cppm  # 债-225 VmaBuffer 回读契约：invalidate() 在 const 面/返回 bool/空分配安全（设备层真失效归 gpu 套件）
     test_gltf_texcoord.cppm      # glTF TEXCOORD_0 vec2 步长 + 去索引展开（手构 GLB，2026-08-30 越界读回归，12.3d-C）
@@ -321,8 +321,8 @@ set(KDX_TEST_SOURCES
     test_shadow_proxy_emit.cppm   # N10 P3 钉段 draw 的采集与发射：c0 恒一条 + c1..c3 两条 / push 独立块指针身份 / texel 门两态 / collect 宿主嵌套三态 / 门关与空表形状相等
     test_device_fault.cppm       # GPU fault 诊断通路的纯函数面：后端优先级真值表 / 枚举翻译两两不同 / 地址区间 spec 闭式 / 空报告与查询失败两条出口可分 / EXT 两段式容量决策
     test_shutdown_ledger.cppm      # 诊断账注册表：幂等（两条路只结算一次）/ 顺序=登记顺序 / 空表不印 / 置位先于调用
-    test_frame_hooks.cppm       # 物理模块化第 2 段（被测 = kdx/base/frame_hooks.cppm，**纯 CPU** 零设备）：🔴 四种槽组合各钉**一条完整相位序列**（逐项比较，不是查"包含"——查包含挡不住把 postCamera 挪到 camera 之前，而那一改正是本文件存在的理由）/ 承重要求另写成不等式 preCamera < camera < postCamera（物理输入必须在相机前：cameraSystem 消费即清空 InputEvents；物理步进必须在相机后：投球方向吃本帧相机）/ 反向半边两条（只给 pre 时 postCamera 一次都不许出现，反之亦然）/ camera 与五枚必选相在四种组合里各恰好一次 / 槽可用性（未填 与 填了但 fn 为空 两种都判"没活"——ecs_impl 调的就是这份判据）/ ensureFrameHooks 幂等（同 registry 两次同地址 + 第二次不覆盖已填的槽 + 取前回读 ctx 里没有 FrameHooks 作阳性锚点自证）/ 两个 registry 各自一份容器
-    test_config_reload_hook.cppm  # 帧边界挂点组合追加（被测 = kdx/frame/ecs.cppm appendConfigReloadHook）：装配序=执行序 ABC / 空动作不建钩子 / 已有空钩子时补进去不崩 / 不去重 / 两 registry 隔离；实测 bug = wireHotReload 末尾 ctx().emplace 走 try_emplace，后挂的文件热重载被静默丢弃（日志仍喊“已启动”）。M1 改回 emplace → ABC 变 A；M2 换 prev/next 序 → CBA；M3 删空动作早退 → 空 registry 建钩子；M4 对空 prev 调用 → bad_function_call；M5 去重 → 两次变一次
+    test_frame_hooks.cppm       # 物理模块化第 2 段（被测 = kdx/base/input/frame_hooks.cppm，**纯 CPU** 零设备）：🔴 四种槽组合各钉**一条完整相位序列**（逐项比较，不是查"包含"——查包含挡不住把 postCamera 挪到 camera 之前，而那一改正是本文件存在的理由）/ 承重要求另写成不等式 preCamera < camera < postCamera（物理输入必须在相机前：cameraSystem 消费即清空 InputEvents；物理步进必须在相机后：投球方向吃本帧相机）/ 反向半边两条（只给 pre 时 postCamera 一次都不许出现，反之亦然）/ camera 与五枚必选相在四种组合里各恰好一次 / 槽可用性（未填 与 填了但 fn 为空 两种都判"没活"——ecs_impl 调的就是这份判据）/ ensureFrameHooks 幂等（同 registry 两次同地址 + 第二次不覆盖已填的槽 + 取前回读 ctx 里没有 FrameHooks 作阳性锚点自证）/ 两个 registry 各自一份容器
+    test_config_reload_hook.cppm  # 帧边界挂点组合追加（被测 = kdx/frame/ecs/ecs.cppm appendConfigReloadHook）：装配序=执行序 ABC / 空动作不建钩子 / 已有空钩子时补进去不崩 / 不去重 / 两 registry 隔离；实测 bug = wireHotReload 末尾 ctx().emplace 走 try_emplace，后挂的文件热重载被静默丢弃（日志仍喊“已启动”）。M1 改回 emplace → ABC 变 A；M2 换 prev/next 序 → CBA；M3 删空动作早退 → 空 registry 建钩子；M4 对空 prev 调用 → bad_function_call；M5 去重 → 两次变一次
     test_heap_slot_audit.cppm   # 债-140 第三击①：描述符堆槽内容对账（恒等 / 清零 / 快照本身是零 / 陈旧地址 / 长度不符 五种现场两两可分）+ 第四击Ⓐ：烘入 mapping 对账（六种现场两两可分）
     test_mdi_rows.cppm           # ★M-0（§19.3）MDI 行表构建器：行序=候选序 + 前 12B 对账 Vk 结构 + stride 合法性 + 四条不变量反向用例（错误串两两不同）+ 配置键探针
                                  # + ★M-1a（§19.5）尺寸/偏移算术：🔴 argsOffset 与 rowBase 同源 + 07089/07090 合一闭式边界 + 容量少 1 字节必红

@@ -4,7 +4,7 @@ export module test_physics_input;
 import kdxentt;
 
 /**
- * 物理输入翻译（被测 = kdx/scene/physics_scene_impl.cppm::physicsInputSystem，纯 CPU 零设备）。
+ * 物理输入翻译（被测 = kdx/scene/physics/physics_scene_impl.cppm::physicsInputSystem，纯 CPU 零设备）。
  *
  * 它现在是「InputActions 的 physics.* 按下沿 → PhysicsActions」的一拍翻译，不再读遗留
  * InputEvents。判据的核心是**边沿而不是电平**：按住 F 的第二帧 pressed=false，必须不再置位。

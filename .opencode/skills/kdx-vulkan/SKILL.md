@@ -19,7 +19,7 @@ description: Vulkan 写法规范——资源生命周期只用 RAII（VmaBuffer 
   再找地方 `vmaDestroyBuffer` 配对。
 - device / swapchain / shader module / command buffer 等用 `vk::raii::*` 包装
   （`import kdxvk`），让析构负责释放。
-- 裸调下面这些函数的位置只允许在 `kdx/gfx/VmaBuffer.cppm` 与 `kdx/vam_impl.cpp`：
+- 裸调下面这些函数的位置只允许在 `kdx/gfx/vk/VmaBuffer.cppm` 与 `kdx/vam_impl.cpp`：
   `vkCreateBuffer` / `vkDestroyBuffer` / `vkCreateImage` / `vkDestroyImage` /
   `vkAllocateMemory` / `vkFreeMemory` / `vkMapMemory` / `vkUnmapMemory` /
   `vkBindBufferMemory` / `vkBindImageMemory` / `vmaCreateBuffer` / `vmaDestroyBuffer` /
@@ -59,13 +59,13 @@ description: Vulkan 写法规范——资源生命周期只用 RAII（VmaBuffer 
   （出现 `RayTracingPipelineCreateInfoKHR`）的文件才放行经典描述符 / 管线布局 /
   push constants（`RT_BOUND_TOKENS`）；graphics / compute 管线创建、render pass、
   vertex input 即使在 RT 文件里也照样红。
-- Vulkan C++ 头 `vulkan/vulkan.hpp` / `vulkan_raii.hpp` 只允许 `kdx/gfx/kdxvk.cppm`
+- Vulkan C++ 头 `vulkan/vulkan.hpp` / `vulkan_raii.hpp` 只允许 `kdx/gfx/vk/kdxvk.cppm`
   include，其他文件 `import kdxvk`。C 头 `vulkan.h` 仍可用（宏不随 import 走）。
 
 ## 3. 两条相邻纪律（别绕过 RAII 的另一半）
 
 - `malloc` / `free` / 裸 `new` / 裸 `delete` 同样被禁；裸 `new`/`delete` 的唯一合法位置是
-  `kdx/gfx/VmaBuffer.cppm` 里 `shared_ptr` 控制块和 deleter（`NEW_DELETE_EXEMPT`）。
+  `kdx/gfx/vk/VmaBuffer.cppm` 里 `shared_ptr` 控制块和 deleter（`NEW_DELETE_EXEMPT`）。
 - `VmaBuffer` 持有的是**所有权**：成员声明顺序决定析构顺序。AS 句柄和背身 buffer 同处
   一个结构时，先声明 buffer、后声明句柄，析构才会先毁句柄再释放显存——写反编译器不报，
   运行期才表现为偶发黑块或设备丢失。

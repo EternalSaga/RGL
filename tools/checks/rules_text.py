@@ -367,28 +367,28 @@ def gmf_header_whitelist_readout() -> str:
 
 _ZERO_ENTT_ANCHORS: tuple[tuple[str, dict[str, str], bool, str | None], ...] = (
     ("ZERO_ENTT 模块 import ecs 必须报（既有拦截保持）",
-     {"kdx/scene/render_graph.cppm": "module;\nexport module render_graph;\nimport ecs;\n"},
+     {"kdx/scene/render_graph/render_graph.cppm": "module;\nexport module render_graph;\nimport ecs;\n"},
      True, "import ecs"),
     ("ZERO_ENTT 模块 import kdxentt 必须报（包装模块路径，阳性对照）",
-     {"kdx/scene/render_graph.cppm": "module;\nexport module render_graph;\nimport kdxentt;\n"},
+     {"kdx/scene/render_graph/render_graph.cppm": "module;\nexport module render_graph;\nimport kdxentt;\n"},
      True, "import kdxentt"),
     ("ZERO_ENTT 模块 export import kdxentt 也必须报",
-     {"kdx/scene/render_graph.cppm":
+     {"kdx/scene/render_graph/render_graph.cppm":
       "module;\nexport module render_graph;\nexport import kdxentt;\n"},
      True, "import kdxentt"),
     ("ZERO_ENTT 模块的分区 import kdxentt 也必须报（按 base 归属）",
-     {"kdx/scene/render_graph_impl.cppm":
+     {"kdx/scene/render_graph/render_graph_impl.cppm":
       "module;\nmodule render_graph:impl;\nimport kdxentt;\n"},
      True, "import kdxentt"),
     ("ZERO_ENTT 模块 GMF #include <entt/...> 必须报（既有拦截保持）",
-     {"kdx/scene/render_graph.cppm":
+     {"kdx/scene/render_graph/render_graph.cppm":
       "module;\n#include <entt/entt.hpp>\nexport module render_graph;\n"},
      True, "entt/entt.hpp"),
     ("非 ZERO_ENTT 模块 import kdxentt 放行（名单没被放大）",
      {"kdx/scene/camera.cppm": "module;\nexport module camera;\nimport kdxentt;\n"},
      False, None),
     ("注释里的 import kdxentt 不算（剥注释生效）",
-     {"kdx/scene/render_graph.cppm":
+     {"kdx/scene/render_graph/render_graph.cppm":
       "module;\nexport module render_graph;\n// import kdxentt;\n/* import ecs; */\n"},
      False, None),
 )
@@ -609,8 +609,8 @@ def imgui_namespace_readout() -> str:
 # 内核四库（kdxbase/kdxgfx/kdxscene/kdxframe）与游戏领域层 kdxgame 不许直接链接 imgui / wx。 ──
 _WX_INCLUDE_RE = re.compile(r"^\s*#\s*include\s*[<\"](wx/[^>\"]+)[>\"]", re.M)
 _WX_SHELL_FILES = frozenset(
-    {"kdx/app/main_wx.cppm", "kdx/app/wx_input.cppm", "kdx/app/wx_ui_shot.cppm",
-     "kdx/app/wx_project_create.cppm"})
+    {"kdx/app/shell/main_wx.cppm", "kdx/app/shell/wx_input.cppm", "kdx/app/shell/wx_ui_shot.cppm",
+     "kdx/app/shell/wx_project_create.cppm"})
 _KERNEL_LIBS = ("kdxbase", "kdxgfx", "kdxscene", "kdxframe", "kdxgame")
 _EDITOR_UI_HOME_ANCHORS: tuple[tuple[str, dict[str, str], bool], ...] = (
     ("违规样本：内核模块 #include <wx/button.h> 必须报",
@@ -623,7 +623,7 @@ _EDITOR_UI_HOME_ANCHORS: tuple[tuple[str, dict[str, str], bool], ...] = (
      {"kdx/game/editor/probe.cppm": "module;\n#include <wx/button.h>\nexport module probe;\n"},
      False),
     ("合规样本：app 的 wx 外壳 main_wx 不报",
-     {"kdx/app/main_wx.cppm": "module;\n#include <wx/frame.h>\nexport module main:wx;\n"},
+     {"kdx/app/shell/main_wx.cppm": "module;\n#include <wx/frame.h>\nexport module main:wx;\n"},
      False),
 )
 
@@ -2192,7 +2192,7 @@ _RAW_VK_PROBE = "void f() { vkCreateBuffer(dev, &info, nullptr, &buf); }\n"
 _RAW_VK_ANCHORS: tuple[tuple[str, dict[str, str], frozenset[str], dict[str, int], str | None], ...] = (
     ("非 VAM 文件裸调必须报", {"kdx/frame/probe.cppm": _RAW_VK_PROBE},
      frozenset(), {}, "vkCreateBuffer"),
-    ("VAM 包装层放行", {"kdx/gfx/VmaBuffer.cppm": _RAW_VK_PROBE},
+    ("VAM 包装层放行", {"kdx/gfx/vk/VmaBuffer.cppm": _RAW_VK_PROBE},
      VAM_WRAPPER_FILES, {}, None),
     ("注释里的 token 不算命中",
      {"kdx/frame/probe.cppm": "// vkCreateBuffer(dev, &info, nullptr, &buf);\n"},
@@ -4272,9 +4272,9 @@ _WALLCLOCK_ANCHORS: tuple[tuple[str, dict[str, str], bool], ...] = (
     ("名单外文件读墙钟必须报（阳性对照）",
      {"kdx/scene/probe.cppm": "void f() { SDL_GetTicks(); }\n"}, True),
     ("唯一采样入口放行",
-     {"kdx/frame/ecs_impl.cppm": "void f() { SDL_GetTicks(); }\n"}, False),
+     {"kdx/frame/ecs/ecs_impl.cppm": "void f() { SDL_GetTicks(); }\n"}, False),
     ("其他合法读者放行",
-     {"kdx/base/profiler_impl.cppm": "void f() { std::chrono::steady_clock::now(); }\n"}, False),
+     {"kdx/base/debug/profiler_impl.cppm": "void f() { std::chrono::steady_clock::now(); }\n"}, False),
     ("注释里的 token 不算（剥注释生效）",
      {"kdx/scene/probe.cppm": "// SDL_GetTicks();\n/* steady_clock */\n"}, False),
     ("名单不许放宽到任意 *Ticks 名",
@@ -4414,7 +4414,7 @@ _COORDINATE_ANCHORS: tuple[tuple[str, dict[str, str], bool, int], ...] = (
     ("字段后缀形态必须报（snapshot->origin.value）",
      {"kdx/scene/probe.cppm": "void f() { auto d = snapshot->origin.value - p; }\n"}, True, 0),
     ("唯一换算模块内放行（原始命中 ≥1：是名单放行，不是没认出来）",
-     {"kdx/base/coordinate_rebase.cppm":
+     {"kdx/base/model/coordinate_rebase.cppm":
       "glm::dvec3 h(const Origin<SpaceRender>& origin, const Origin<SpaceWet>& anchor) {\n"
       "\treturn origin.value - anchor.value;\n}\n"}, False, 1),
     ("注释里的减法不报（剥注释生效）",
@@ -4491,7 +4491,7 @@ def _scan_file_io(files: dict[str, str]) -> dict[str, list[tuple[int, str]]]:
 
 
 def file_io_home_checks() -> list[Warning]:
-    """§26（2026-12-29）：文件流只准活在 `kdx/base/file_io.cppm`，其余文件一处即 error。
+    """§26（2026-12-29）：文件流只准活在 `kdx/base/core/file_io.cppm`，其余文件一处即 error。
 
     失效必须出声：扫描面为空 / 允许名单不是一格 / 允许文件一个命中都没有 ⟹ error。
     最后一条是关键：file_io.cppm 是唯一实现，它里面必然有 ifstream/ofstream；数到 0 =
@@ -4558,7 +4558,7 @@ _FILE_IO_ANCHORS: tuple[tuple[str, dict[str, str], bool, int], ...] = (
       "void f(const std::string& p) { std::ofstream out(p, std::ios::binary); }\n"},
      True, 0),
     ("唯一实现放行（原始命中 ≥1：是名单放行，不是没认出来）",
-     {"kdx/base/file_io.cppm":
+     {"kdx/base/core/file_io.cppm":
       "std::optional<Bytes> readBytes(const path& p) { std::ifstream in{p}; return {}; }\n"},
      False, 1),
     ("注释里的流不报（剥注释生效）",

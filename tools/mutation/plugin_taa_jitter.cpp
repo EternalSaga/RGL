@@ -1,7 +1,7 @@
 // plugin_taa_jitter.cpp —— 变异插件（一个 TU，编成 libkdx_mutation_taa.so；宿主经 Boost.DLL 加载）。
 //
 // 两套被测实现放在同一个 .so 里，宿主同一批断言各跑一遍 → 输出是一张 direct/mirror 矩阵：
-//  · **direct** = `import taa_jitter;` 后调模块里那份（kdx/base/taa_jitter.cppm 编出来的
+//  · **direct** = `import taa_jitter;` 后调模块里那份（kdx/base/render_math/taa_jitter.cppm 编出来的
 //    函数体，经 kdxbase 进本 so）。改它 = 改模块源 = 要重编 BMI + .o + 本 so。
 //  · **mirror** = 下面 `// === MIRROR BEGIN/END ===` 之间插件自带的抄本。改它 = 只重编本 TU。
 // 之所以两套并存：变异测试真正想知道的是「哪条断言能红」，而「红」的代价取决于变异落在

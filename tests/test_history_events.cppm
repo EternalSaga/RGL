@@ -9,10 +9,10 @@ module;
 /**
  * test_history_events —— 渲染共享底座 B2：历史 reset 事件 / 世代快照 / velocity 多消费者。
  *
- * 被测 = `kdx/base/history_events.cppm`（事件词表 + 失效策略 + 世代快照 + 通知位快照）、
- *        `kdx/base/taa_jitter.cppm::historyEventsFor`（事件探测）、
- *        `kdx/base/runtime_config.cppm::velocityConsumers`（速度场多消费者推导）、
- *        `kdx/frame/ecs_impl.cppm::taaSystem`（MaterialEpoch 单帧脉冲接线与帧尾推进）。
+ * 被测 = `kdx/base/core/history_events.cppm`（事件词表 + 失效策略 + 世代快照 + 通知位快照）、
+ *        `kdx/base/render_math/taa_jitter.cppm::historyEventsFor`（事件探测）、
+ *        `kdx/base/config/runtime_config.cppm::velocityConsumers`（速度场多消费者推导）、
+ *        `kdx/frame/ecs/ecs_impl.cppm::taaSystem`（MaterialEpoch 单帧脉冲接线与帧尾推进）。
  * 全都不需要 VkDevice。
  *
  * ## 期望值出处（独立于被测实现）
@@ -389,7 +389,7 @@ TEST_CASE("HistoryGenerationEpoch：顺序敏感 + 缺图读 0 也纳入判据")
 // ═══════════════════════════════════════════════════════════════════════════
 
 TEST_CASE("B2 接线源树契约：taaSystem 算一次事件，TAA/去噪/ReSTIR/DI/FSR 同源消费") {
-	const std::string ecs = stripComments(readSource("frame/ecs_impl.cppm"));
+	const std::string ecs = stripComments(readSource("frame/ecs/ecs_impl.cppm"));
 	REQUIRE_MESSAGE(ecs.size() > 10000u, "读不到 ecs_impl.cppm（判据会在空串上恒真）");
 	// 探测恰一处；两个派生视图都从同一份位集来（删掉任一条 = 消费者各算各的）。
 	CHECK(countOf(ecs, "taa.historyEvents = historyEventsFor(") == 1u);
@@ -398,51 +398,51 @@ TEST_CASE("B2 接线源树契约：taaSystem 算一次事件，TAA/去噪/ReSTIR
 	CHECK(countOf(ecs, "find<MaterialEpoch>()") == 1u);
 	CHECK(countOf(ecs, "taa.prevMaterialEpoch") == 2u);
 	// 生产者 SSOT：ctx 类型/唯一入口住 scene_context，装配层无条件 emplace 一次。
-	const std::string sceneCtx = stripComments(readSource("base/scene_context.cppm"));
+	const std::string sceneCtx = stripComments(readSource("base/model/scene_context.cppm"));
 	REQUIRE_MESSAGE(sceneCtx.size() > 1000u, "读不到 scene_context.cppm");
 	CHECK(countOf(sceneCtx, "struct MaterialEpoch") == 1u);
 	CHECK(countOf(sceneCtx, "bumpMaterialEpoch(") == 2u);
 	// 方案 A 拆分：`wireTuningContexts`（含 MaterialEpoch 的 emplace）已搬到
 	// main_tuning_contexts.cppm（main_scene_world 贴 500 行红线拆出），生产点仍唯一一次。
-	const std::string tuningCtx = stripComments(readSource("app/main_tuning_contexts.cppm"));
+	const std::string tuningCtx = stripComments(readSource("app/runtime/main_tuning_contexts.cppm"));
 	REQUIRE_MESSAGE(tuningCtx.size() > 500u, "读不到 main_tuning_contexts.cppm");
 	CHECK(countOf(tuningCtx, "emplace<MaterialEpoch>()") == 1u);
-	const std::string world = stripComments(readSource("app/main_scene_world.cppm"));
+	const std::string world = stripComments(readSource("app/runtime/main_scene_world.cppm"));
 	REQUIRE_MESSAGE(world.size() > 1000u, "读不到 main_scene_world.cppm");
 	CHECK(countOf(world, "emplace<MaterialEpoch>()") == 0u);
 	// 消费闭环：SceneDataService 经共享快照观测脉冲，时域消费者真正读取该观测位。
-	const std::string sceneDataSrc = stripComments(readSource("scene/scene_data.cppm"));
+	const std::string sceneDataSrc = stripComments(readSource("scene/scene_runtime/scene_data.cppm"));
 	REQUIRE_MESSAGE(sceneDataSrc.size() > 1000u, "读不到 scene_data.cppm");
 	CHECK(countOf(sceneDataSrc, "historySnapshot.update(events)") == 1u);
 	CHECK(countOf(sceneDataSrc, "historyEventSnapshot()") == 1u);
-	const std::string denoiseImpl = stripComments(readSource("frame/rtgi_denoise_impl.cppm"));
+	const std::string denoiseImpl = stripComments(readSource("frame/gi/rtgi_denoise_impl.cppm"));
 	REQUIRE_MESSAGE(denoiseImpl.size() > 1000u, "读不到 rtgi_denoise_impl.cppm");
 	CHECK(countOf(denoiseImpl, "historyEventSnapshot().materialEpochThisFrame") == 1u);
 	// 真实生产者接线：hot 镜像（water.* 值变才 bump）与参数页（材质 6 枚 + 水面颜色）。
-	const std::string mirror = stripComments(readSource("base/scene_param_mirror.cppm"));
+	const std::string mirror = stripComments(readSource("base/model/scene_param_mirror.cppm"));
 	REQUIRE_MESSAGE(mirror.size() > 1000u, "读不到 scene_param_mirror.cppm");
 	CHECK(countOf(mirror, "bumpMaterialEpoch(materialEpoch)") == 1u);
-	const std::string pages = stripComments(readSource("frame/param_pages_impl.cppm"));
+	const std::string pages = stripComments(readSource("frame/debug/param_pages_impl.cppm"));
 	REQUIRE_MESSAGE(pages.size() > 1000u, "读不到 param_pages_impl.cppm");
 	CHECK(countOf(pages, "bumpMaterialEpoch(rg)") >= 7u);
-	const std::string wiring = stripComments(readSource("app/main_wiring.cppm"));
+	const std::string wiring = stripComments(readSource("app/runtime/main_wiring.cppm"));
 	REQUIRE_MESSAGE(wiring.size() > 1000u, "读不到 main_wiring.cppm");
 	CHECK(countOf(wiring, "find<MaterialEpoch>()") == 2u);
 
-	const std::string tail = stripComments(readSource("scene/render_list_scene_tail.cppm"));
+	const std::string tail = stripComments(readSource("scene/scene_runtime/render_list_scene_tail.cppm"));
 	REQUIRE_MESSAGE(tail.size() > 1000u, "读不到 render_list_scene_tail.cppm");
 	CHECK(countOf(tail, "out.historyEvents = taa.historyEvents;") == 1u);
 
-	const std::string passrec = stripComments(readSource("frame/vkrenderer_passrec.cppm"));
+	const std::string passrec = stripComments(readSource("frame/renderer/vkrenderer_passrec.cppm"));
 	REQUIRE_MESSAGE(passrec.size() > 1000u, "读不到 vkrenderer_passrec.cppm");
 	CHECK(countOf(passrec, "setHistoryEvents(list.historyEvents)") == 1u);
 
 	// GPU 帧消费者：每个都要经 invalidatesTemporalHistory 判事件。
 	const std::pair<std::string_view, size_t> consumers[] = {
-		{"frame/rtgi_restir_impl.cppm", 1u},
-		{"frame/rtgi_di_impl.cppm", 2u},  // temporal + final
-		{"frame/rtgi_denoise_impl.cppm", 1u},
-		{"frame/ssgi_temporal_body.cppm", 1u},
+		{"frame/gi/rtgi_restir_impl.cppm", 1u},
+		{"frame/gi/rtgi_di_impl.cppm", 2u},  // temporal + final
+		{"frame/gi/rtgi_denoise_impl.cppm", 1u},
+		{"frame/passes/ssgi_temporal_body.cppm", 1u},
 	};
 	for (const auto& [file, expected] : consumers) {
 		const std::string src = stripComments(readSource(file));
@@ -454,12 +454,12 @@ TEST_CASE("B2 接线源树契约：taaSystem 算一次事件，TAA/去噪/ReSTIR
 			file << " 没用共享的世代快照（第二份换代判据实现）");
 	}
 	// 阶段 1：FSR 的失效判据随节点体从 vkrenderer_offgraph 迁到 fsr_body（唯一消费者）。
-	const std::string fsrBody = stripComments(readSource("frame/fsr_body.cppm"));
+	const std::string fsrBody = stripComments(readSource("frame/upscale/fsr_body.cppm"));
 	REQUIRE_MESSAGE(fsrBody.size() > 1000u, "读不到 fsr_body.cppm");
 	CHECK(countOf(fsrBody, "invalidatesTemporalHistory(historyEvents)") == 1u);
 
 	// velocity 派生：唯一算式 = velocityConsumers(...)；旧 `aa || denoise` 字面式不许回来。
-	const std::string cfg = stripComments(readSource("base/runtime_config_impl.cppm"));
+	const std::string cfg = stripComments(readSource("base/config/runtime_config_impl.cppm"));
 	REQUIRE_MESSAGE(cfg.size() > 1000u, "读不到 runtime_config_impl.cppm");
 	CHECK(countOf(cfg, "velocityConsumers(cfg.aaWantsFsr(), cfg.rtgiDenoiseShape,") == 1u);
 	CHECK(countOf(cfg, "cfg.velocityField = cfg.aaWantsFsr() || cfg.rtgiDenoiseShape") == 0u);

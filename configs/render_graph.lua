@@ -13,5 +13,5 @@
 -- = 结构化拒绝（不静默回落 C++ 图）。
 --
 -- 空表 / 缺文件 / 旧 `attachments` / `passes` 数据表形态 / `variant` 键 / 两键同现都会在
--- 启动期报错并点名改用 Lua plan 选路；字段解析见 `kdx/scene/render_graph_config.cppm`。
+-- 启动期报错并点名改用 Lua plan 选路；字段解析见 `kdx/scene/render_graph/render_graph_config.cppm`。
 return { preset = "builtin_deferred" }

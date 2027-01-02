@@ -29,7 +29,7 @@
 -- （下面的 FFI 面）在解析前就已免声明，直接叫即可。可用标准库 = base / table / string /
 -- math / utf8（**没有** io / os / debug / package），本文件只用 `math.atan` 与 `math.sqrt`。
 --
--- FFI 面（注册点 = kdx/game/mesh_editor/play_script_impl.cppm，契约清单 =
+-- FFI 面（注册点 = kdx/game/mesh_editor/play/play_script_impl.cppm，契约清单 =
 -- `just lua-stub-check` 对账的 `tools/lua/play_demo_api.lua`）：
 --   input_held(name) -> bool            电平（探针的"前进"覆盖在这条里）
 --   input_pressed(name) -> bool         **按下边沿**（探针的 E 脉冲覆盖在这条里）

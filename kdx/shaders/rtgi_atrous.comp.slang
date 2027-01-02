@@ -224,7 +224,7 @@ static const float kFarDepth = 0.9999;
 //    而开/关档的对撞读数里会掺进"核不一样"这一项（这里靠源树锚 + 本行）。
 
 // σ_l = K·sqrt(var)·尺度 + eps：亮度项。**K 从 push 来（配置 `rtgi.denoise.sigma_luma`，出厂
-// 1.0，唯一声明处 = `kdx/base/runtime_config.cppm` 的 `RtgiDenoiseTuning::sigmaLuma`）；尺度按
+// 1.0，唯一声明处 = `kdx/base/config/runtime_config.cppm` 的 `RtgiDenoiseTuning::sigmaLuma`）；尺度按
 // "哪条尾"分两档**（`push.lumaSigmaCalibrated` 选，唯一决定点在节点体 `atrousLumaSigmaCalibrated`
 // + `rtgiAtrousLenName`）：
 //  · 门关（legacy 尾与出厂档）= `push.sigmaLumaK`（出厂 1.0）× 尺度 **1.0**，**且一次都不读 `g_len`**
@@ -269,7 +269,7 @@ static const float kSigmaLumaEps = 0.001;
 [numthreads(8, 8, 1)]  // 与图侧装饰器申报的 RgComputeDesc::workgroup 逐字一致（同 rtgi_trace）
 /// @tparam S 边缘停止臂（`EdgeStopBaseline` = 门关 / legacy 逐位档，`EdgeStopRelative` = 交付档）。
 ///           构建侧由 `kdx_shader_specialize` 传 `-specialize <类型>`；两枚产物名见
-///           `kdx/frame/rtgi_realtime_denoise.cppm` 的 `atrousSpvPath`。
+///           `kdx/frame/gi/rtgi_realtime_denoise.cppm` 的 `atrousSpvPath`。
 void main<S : IEdgeStop>(uint3 tid : SV_DispatchThreadID)
 {
     // 边界：dispatch 组数按 ceil(half/8)，非整除时尾部线程越界。**必须**早退（越界写 storage

@@ -177,7 +177,7 @@ export const char* ownActionClassName(UpscaleActionClass c)
 	return "unknown";
 }
 
-// ── KDXRAW01 容器（64B 头，布局逐字节同 kdx/base/raw_image.cppm 的 parseRawImageHeader）───
+// ── KDXRAW01 容器（64B 头，布局逐字节同 kdx/base/core/raw_image.cppm 的 parseRawImageHeader）───
 struct OwnRawHeader {
 	char magic[8];
 	uint32_t width;
@@ -295,7 +295,7 @@ struct OwnWriter {
 	void add(std::string_view t) { s.append(t); }
 };
 
-// ── SHA-256（stdlib；与 oracle_format.h / kdx/base/raw_image.cppm 同算法）──────────────
+// ── SHA-256（stdlib；与 oracle_format.h / kdx/base/core/raw_image.cppm 同算法）──────────────
 struct OwnSha256 {
 	uint32_t h[8];
 	uint64_t len = 0;

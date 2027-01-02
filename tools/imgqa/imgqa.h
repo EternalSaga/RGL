@@ -447,7 +447,7 @@ struct EngineCameraPose {
  * 供「朝向是帧号纯函数」那一族量具（frame_yaw）用；本枚是**平移**快照，供 dolly 那一族用。
  * 一台仪器只该读自己那族字段——合并成一枚六字段的结构，「dolly 有没有真的推动相机」就会
  * 被写成「yaw 变了没有」，而 dolly **恰好**要求 yaw/pitch 逐位不变（`rtgi-dolly` 的 G1）。
- * 字段名 = `kdx/base/camera_rpc.cppm::rpcCameraPoseJson` 的 `camera.position` / `camera.target`。
+ * 字段名 = `kdx/base/debug/camera_rpc.cppm::rpcCameraPoseJson` 的 `camera.position` / `camera.target`。
  */
 struct EngineCamPos {
     std::array<double, 3> position{};

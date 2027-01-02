@@ -2,7 +2,7 @@ module;
 #include <doctest/doctest.h>
 
 /**
- * test_frame_time —— 确定性 T0 的**纯函数判据**（被测 = kdx/base/frame_time.cppm）
+ * test_frame_time —— 确定性 T0 的**纯函数判据**（被测 = kdx/base/core/frame_time.cppm）
  *
  * 期望值出处（独立于被测实现的手算值）：
  * - 首帧 now=1000、prev=1000 ⟹ 间隔 0 ⟹ dt=0、frameId=0（0 起）。

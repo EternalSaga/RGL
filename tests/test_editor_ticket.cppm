@@ -3,7 +3,7 @@ module;
 /**
  * test_editor_ticket —— 跨所有权边界的一次性操作票据（kdxeditor，纯 CPU、零设备）。
  *
- * 被测 = kdx/game/editor/editor_ticket.cppm + editor_camera_pose.cppm：
+ * 被测 = kdx/game/editor/protocol/editor_ticket.cppm + editor_camera_pose.cppm：
  *  - TicketChannel 恰好一次、严格 FIFO、容量 8 满即拒、退场取消、二次 poll 为空；
  *  - submit/poll 任意线程、drain/cancelPending 仅 owner 线程（跨线程提交 + owner 守卫）；
  *  - 两个真实消费者：性能汇总查询只读 FramePerfTracker 唯一口径；F1 机位回执读取

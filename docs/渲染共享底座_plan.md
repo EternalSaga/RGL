@@ -44,7 +44,7 @@
 
 ### 3.1 设计
 
-- 唯一数值分类通道 = `kdx/base/render_mode.cppm` 的 `RenderMode`（固定数值 anchor：OpaquePbr/TransmissivePbr/
+- 唯一数值分类通道 = `kdx/base/config/render_mode.cppm` 的 `RenderMode`（固定数值 anchor：OpaquePbr/TransmissivePbr/
   Vegetation/UnlitEmissive/WaterBody/Light + proc_* 变体）；`RenderMode → MaterialClass`（管线/着色类别）与
   `RenderMode → SurfaceModel`（GPU 派生）都是纯派生投影。`style`/材质名只作显示标签，不参与分类或管线路由。
 - 解析边界：CPU 装载/资产边界只解析一次 `RenderMode`（`resolveRenderMode`）：显式数值 `render_mode` 覆盖 >
@@ -64,7 +64,7 @@
   （`amount`/`thickness`/`absorption`/`ior`/`roughness`）全必填，`amount=0` 是显式关闭。
 - 两条湿面机制独立并存：全局 `WetTuning` 是场景级程序化湿面（`deferred_geometry` 按 roughness 门控写 G-buffer），
   逐资产 `wet_film` 是显式 overlay；两者都只在 G-buffer 写入者施加一次，透明/水面不吃水膜。
-- 材质公式两侧同步：`kdx/shaders/material_lobes.slang`（GPU）与 `kdx/base/material_lobes.cppm`（CPU 镜像）
+- 材质公式两侧同步：`kdx/shaders/material_lobes.slang`（GPU）与 `kdx/base/core/material_lobes.cppm`（CPU 镜像）
   用共享探针向量对账；新增派生规则先改契约与两侧镜像再接线，禁止第三套材质语义。
 - 消费者接线：`pbr.slang` / `light.frag.slang` / `transparent.frag.slang` / `ssr_trace.frag.slang` /
   `rtgi_units.slang` / `rtgi_hit_lighting.slang` 等统一从 `MaterialLobes` 取 `diffuseBase`/`specBase`/`specRoughness`。
@@ -350,27 +350,27 @@ VVL errors=0；`just regress` 相关锚不漂或重锚有记录；门禁 `just b
 ## 10. 指针
 
 - `docs/ssgi_gtao_plan.md`（§2.3 辐亮度场/缓存、§4.6 重投影、§5 材质分账、§7 分阶段、§8 判据）
-- 材质相关：`kdx/base/render_mode.cppm`、`kdx/shaders/material_class.slang`、`kdx/base/material_lobes.cppm`、
-  `kdx/base/material_wiring.cppm`、`kdx/shaders/pbr.slang`、`kdx/shaders/light.frag.slang`、
+- 材质相关：`kdx/base/config/render_mode.cppm`、`kdx/shaders/material_class.slang`、`kdx/base/core/material_lobes.cppm`、
+  `kdx/base/config/material_wiring.cppm`、`kdx/shaders/pbr.slang`、`kdx/shaders/light.frag.slang`、
   `kdx/shaders/transparent.frag.slang`、`kdx/shaders/rtgi_hit_lighting.slang`、`kdx/shaders/material_transport.slang`
 - 重投影相关：`kdx/shaders/taa.frag.slang`、`kdx/shaders/restir_temporal.comp.slang`、
   `kdx/shaders/rtgi_di_temporal.comp.slang`、`kdx/shaders/rtgi_denoise_temporal.comp.slang`、
-  `kdx/shaders/rtgi_denoise_pack.comp.slang`、`kdx/shaders/scene.slang`、`kdx/base/taa_jitter.cppm`、
-  `kdx/base/restir_window.cppm`、`kdx/base/history_events.cppm`
+  `kdx/shaders/rtgi_denoise_pack.comp.slang`、`kdx/shaders/scene.slang`、`kdx/base/render_math/taa_jitter.cppm`、
+  `kdx/base/render_math/restir_window.cppm`、`kdx/base/core/history_events.cppm`
 - 辐亮度场/缓存相关：`kdx/shaders/scene_radiance_field.slang`、`kdx/shaders/ggx_prefilter.slang`、
   `kdx/shaders/rtgi_hit_path.slang`、`kdx/shaders/rtgi_specular_probe.comp.slang`、
   `kdx/shaders/rtgi_specular_box.comp.slang`、`kdx/shaders/rtgi_specular_prefilter.comp.slang`、
-  `kdx/shaders/specular_field.slang`、`kdx/gfx/rtgi_bake.cppm`、`kdx/gfx/rtgi_bake_cache.cppm`、
-  `kdx/gfx/rtgi_bake_cache_disk.cppm`、`kdx/gfx/rtgi_bake_cache_spec.cppm`、`kdx/gfx/rtgi_specular_bake.cppm`、
-  `kdx/gfx/rtgi_specular_bake_gpu.cppm`、`kdx/gfx/rtgi_specular_bake_impl.cppm`、
-  `kdx/gfx/rtgi_specular_bake_cache_ops.cppm`、`kdx/gfx/vkresources_scene_field.cppm`、
-  `kdx/gfx/vkresources.cppm`、`kdx/app/main_rtgi_boot.cppm`、`kdx/frame/shader_registry_impl.cppm`、
-  `kdx/frame/water_pass.cppm`
-- EVSSM/图内化相关：`kdx/scene/render_graph_impl.cppm`、`kdx/scene/render_graph_compute.cppm`、
-  `kdx/scene/render_graph_usage.cppm`、`kdx/scene/render_graph_model.cppm`、`kdx/frame/vkrenderer_passrec.cppm`、
-  `kdx/frame/vkrenderer_offgraph.cppm`、`kdx/frame/graphics_registry.cppm`、
-  `kdx/scene/render_graph_feature_compiler_plans_point_shadows.cppm`、
-  `kdx/scene/render_graph_feature_compiler_plans.cppm`、`kdx/gfx/evssm_shadow.cppm`、
-  `kdx/gfx/evssm_shadow_impl.cppm`、`kdx/frame/evssm_moments_body.cppm`、`kdx/frame/point_evssm_bodies.cppm`、
-  `kdx/frame/point_evssm_shadow.cppm`、`kdx/frame/point_evssm_shadow_impl.cppm`、`kdx/gfx/render_target_cache.cppm`
+  `kdx/shaders/specular_field.slang`、`kdx/gfx/backends/rtgi_bake.cppm`、`kdx/gfx/backends/rtgi_bake_cache.cppm`、
+  `kdx/gfx/backends/rtgi_bake_cache_disk.cppm`、`kdx/gfx/backends/rtgi_bake_cache_spec.cppm`、`kdx/gfx/backends/rtgi_specular_bake.cppm`、
+  `kdx/gfx/backends/rtgi_specular_bake_gpu.cppm`、`kdx/gfx/backends/rtgi_specular_bake_impl.cppm`、
+  `kdx/gfx/backends/rtgi_specular_bake_cache_ops.cppm`、`kdx/gfx/resources/vkresources_scene_field.cppm`、
+  `kdx/gfx/resources/vkresources.cppm`、`kdx/app/render_features/main_rtgi_boot.cppm`、`kdx/frame/renderer/shader_registry_impl.cppm`、
+  `kdx/frame/passes/water_pass.cppm`
+- EVSSM/图内化相关：`kdx/scene/render_graph/render_graph_impl.cppm`、`kdx/scene/render_graph/render_graph_compute.cppm`、
+  `kdx/scene/render_graph/render_graph_usage.cppm`、`kdx/scene/render_graph/render_graph_model.cppm`、`kdx/frame/renderer/vkrenderer_passrec.cppm`、
+  `kdx/frame/renderer/vkrenderer_offgraph.cppm`、`kdx/frame/renderer/graphics_registry.cppm`、
+  `kdx/scene/render_graph/render_graph_feature_compiler_plans_point_shadows.cppm`、
+  `kdx/scene/render_graph/render_graph_feature_compiler_plans.cppm`、`kdx/gfx/backends/evssm_shadow.cppm`、
+  `kdx/gfx/backends/evssm_shadow_impl.cppm`、`kdx/frame/passes/evssm_moments_body.cppm`、`kdx/frame/passes/point_evssm_bodies.cppm`、
+  `kdx/frame/gi/point_evssm_shadow.cppm`、`kdx/frame/gi/point_evssm_shadow_impl.cppm`、`kdx/gfx/resources/render_target_cache.cppm`
 - 判据/基线：`docs/rtao_plan.md`、`docs/rtgi_plan.md`、`docs/画面基线.md`、`docs/技术概念.md`

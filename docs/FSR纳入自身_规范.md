@@ -90,11 +90,11 @@
 - **clear/reset 承载**：owning pass 在 dispatch 前发 `vkCmdClearColorImage`（GENERAL 布局 + 补
   General→General 屏障）；accumulation_1/2 首帧/reset 清在 `prepare_reactivity` 前（此前图 barrier
   首次把这两槽带到 GENERAL）；其余按 owning pass；整数格式走 uint32 位模式；discard aliasable
-  无 GPU 命令；清值决策单源 `kdx/base/upscale_actions.cppm`。
-- 单源数据/表：`kdx/base/upscale_types.cppm` / `upscale_params.cppm`（+ `_impl`）/
+  无 GPU 命令；清值决策单源 `kdx/base/upscale_training/upscale_actions.cppm`。
+- 单源数据/表：`kdx/base/upscale_training/upscale_types.cppm` / `upscale_params.cppm`（+ `_impl`）/
   `upscale_tables.cppm` / `upscale_actions.cppm`；共享纯数学 `kdx/shaders/upscale_common.slang`；
-  8 个入口 `kdx/shaders/upscale_*.comp.slang`；图 spec `kdx/scene/render_graph_upscale_own.cppm`；
-  运行时 `kdx/frame/upscale_own*.cppm`；plan `kdx/scene/render_graph_feature_compiler_plans_upscale_own.cppm`。
+  8 个入口 `kdx/shaders/upscale_*.comp.slang`；图 spec `kdx/scene/render_graph/render_graph_upscale_own.cppm`；
+  运行时 `kdx/frame/upscale/upscale_own*.cppm`；plan `kdx/scene/render_graph/render_graph_feature_compiler_plans_upscale_own.cppm`。
 
 ### 3.2 数值口径与默认
 
@@ -141,7 +141,7 @@
   `docs/近期实测数据.md §11–13`。
   所有可训练参数须住数据/CB/参数缓冲而非编译期字面量；参数存储分层：Lua `fsr.tunables` 表只装
   几十～几百个标量启发式参数/超参，CNN 权重/大张量走二进制权重文件 + GPU 参数/梯度缓冲，绝不
-  进 `runtime.lua`。**阶段 2 已落**：单一参数注册表 `kdx/base/upscale_param_registry.cppm`
+  进 `runtime.lua`。**阶段 2 已落**：单一参数注册表 `kdx/base/upscale_training/upscale_param_registry.cppm`
   （5 旋钮 + sharpness + enableSharpening + shader 常量/内联数值，含默认/合法域/存储/可导分类/
   是否首期训练/源码锚；不新增配置键）+ dev-only 全链参数级梯度体检（`just upscale-grad-check`）
   + 下方 §3.4 固定梯度表（8 pass 非可导点与反向代理）。
@@ -187,7 +187,7 @@ pass7 对采样后低分辨率输入（mask/luma）作 STE（rgba8/r16 存储量
 
 - **反向完备性声明（阶段 3B-2b-3）**：首期 6 参数（5 旋钮 + `sharpness`）的「前向消费 pass →
   反向贡献 adjoint pass（+ seed 链上游）→ `training_dparams_readout` 语义字段槽 → 结构性零口径」
-  单一来源 = `kdx/base/upscale_param_registry.cppm` 的 `UpscaleBackwardCompletenessSpec`（不在此
+  单一来源 = `kdx/base/upscale_training/upscale_param_registry.cppm` 的 `UpscaleBackwardCompletenessSpec`（不在此
   抄表；校验器正反锚 = `tests/test_upscale_param_registry.cppm`，图事实对账（pass1–4 常数停边 /
   K=1 history detach / 可微输出消费路径 / dParams 字段可达）= `tests/test_training_graph.cppm`）。
   结构性零清单恰 = `reactiveness_scale`（`defaultZeroInput`：默认 1×1 清 0 反应性遮罩 ⟹ 解析

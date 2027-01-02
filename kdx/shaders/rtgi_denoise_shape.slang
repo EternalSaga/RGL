@@ -419,7 +419,7 @@ float denoiseNormHitDist(float hitDist, float viewZ, float roughness, float mete
 //     = 只有那条 pass 知道（它吃 `g_historyFast` 与 `push.halfW`）⟹ 留在 temporal。
 // 🔴 所以半径（`kFastClipRadius`）**不在**这里；γ 也**不在**这里（2026-11-17 改口径）：它由
 //   **调用点**给 —— 产品侧传 push 的 `clipGamma`（配置 `rtgi.denoise.clip_gamma`，唯一声明处 =
-//   `kdx/base/runtime_config.cppm` 的 `RtgiDenoiseTuning::clipGamma`），探针侧传它自己那份档
+//   `kdx/base/config/runtime_config.cppm` 的 `RtgiDenoiseTuning::clipGamma`），探针侧传它自己那份档
 //   （`tests/shaders/restir_gi_algebra.comp.slang::kProbeClipGamma`）。两侧**各有一份具名档**、
 //   不许并成一份（并 = 探针失去被测物，或产品的档变成 GPU 里的第二份真相），而把它们对在一起
 //   （"出厂档 = 2"）的判据在 CPU 侧。半径是采样面的事，钉它的判据只能读源文件文本（源树锚点）。

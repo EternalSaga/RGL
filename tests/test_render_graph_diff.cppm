@@ -2,7 +2,7 @@ module;
 /**
  * test_render_graph_diff —— S5b 第一刀：图 diff 的三段变化 + 两枚摘要（纯 CPU，无设备）
  *
- * 被测 = kdx/scene/render_graph_editor_service.cppm 的 RgGraphDiff / RgGraphSnapshot 值类型
+ * 被测 = kdx/scene/render_graph/render_graph_editor_service.cppm 的 RgGraphDiff / RgGraphSnapshot 值类型
  *   与 :impl 的 rgActiveGraphHash / rgAttachmentTableHash / rgDiffGraphs，以及服务 trial /
  *   snapshot / cancelPending 对这两枚摘要的填充。
  *

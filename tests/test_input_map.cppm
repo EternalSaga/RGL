@@ -4,7 +4,7 @@ export module test_input_map;
 import kdxglm;
 
 /**
- * 动作映射契约（被测 = kdx/base/input_types.cppm + input_map.cppm，纯 CPU 零设备）。
+ * 动作映射契约（被测 = kdx/base/input/input_types.cppm + input_map.cppm，纯 CPU 零设备）。
  *
  * 变异红线（改哪一行会红，逐条自证）：
  *  M1  parseBinding 删掉前缀校验（任意前缀都放行）                 → 未知前缀用例红

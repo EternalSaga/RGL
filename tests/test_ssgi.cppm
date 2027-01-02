@@ -259,7 +259,7 @@ TEST_CASE("ssgi: CPU↔shader 双源 trace 纯数学锚 + math_ops.json nonDiff 
 	std::string cpuSrc;
 	REQUIRE_MESSAGE(readRepoFile("kdx/shaders/ssgi_trace.comp.slang", traceSrc),
 		"读不到 ssgi_trace.comp.slang");
-	REQUIRE_MESSAGE(readRepoFile("kdx/base/ssgi_math.cppm", cpuSrc),
+	REQUIRE_MESSAGE(readRepoFile("kdx/base/render_math/ssgi_math.cppm", cpuSrc),
 		"读不到 ssgi_math.cppm");
 
 	// ① 双份同式：4 条 trace 纯数学函数在 shader 与 CPU 镜像各恰好出现一次。
@@ -298,7 +298,7 @@ TEST_CASE("ssgi: CPU↔shader 双源 trace 纯数学锚 + math_ops.json nonDiff 
 		CHECK(countOccurrences(cpuSrc, cpuExpr) == 1u);
 	}
 
-	// ③ 生成物结构：4 条 nonDiff 双源 op（passState ssgi_trace，CPU 镜像 kdx/base/ssgi_math.cppm）。
+	// ③ 生成物结构：4 条 nonDiff 双源 op（passState ssgi_trace，CPU 镜像 kdx/base/render_math/ssgi_math.cppm）。
 	std::string jsonText;
 	REQUIRE_MESSAGE(readRepoFile("kdx/generated/math_ops.json", jsonText),
 		"读不到 kdx/generated/math_ops.json");
@@ -339,7 +339,7 @@ TEST_CASE("ssgi: CPU↔shader 双源 trace 纯数学锚 + math_ops.json nonDiff 
 		CHECK(found->at("sourceModule") == "kdx/shaders/ssgi_trace.comp.slang");
 		CHECK(found->at("diff") == "nonDiff");
 		CHECK(found->at("adjointEntry") == "");
-		CHECK(found->at("mirrorModule") == "kdx/base/ssgi_math.cppm");
+		CHECK(found->at("mirrorModule") == "kdx/base/render_math/ssgi_math.cppm");
 		CHECK(found->at("mirrorAnchor") == op.mirrorAnchor);
 		CHECK(found->at("returnType") == op.returnType);
 		CHECK(found->at("differentiable") == false);

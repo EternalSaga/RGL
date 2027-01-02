@@ -77,7 +77,7 @@ return {
     -- 路由逻辑住在 resolvePipelineSpecName：blend / transmission 图元永不查 deferred 表
     -- （5-MRT 条目画进单附件 pass = VVL 才炸）；OpaquePbr 不上榜 = 两族回落值本身。
     -- 材质 `style` 只是显示标签（人/GUI），不参与任何渲染判断；渲染模式来自资产 sidecar 的
-    -- 数值 `render_mode`（缺省按 unlit / transmission 事实回落，见 kdx/base/render_mode.cppm）。
+    -- 数值 `render_mode`（缺省按 unlit / transmission 事实回落，见 kdx/base/config/render_mode.cppm）。
 
     -- ── 场景默认（环境 / 主光 / 曝光 / AO 强度）已下沉到资产 sidecar ──────────────────
     -- 现值与逐条 look-dev 注释在 `assets/bistro_exterior.kdx.lua` 的 `scene` 段（装载期解析、

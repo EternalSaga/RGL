@@ -526,12 +526,12 @@ def audio_link_surface_checks() -> list[Warning]:
 # 是否加载完全由 subsystems.lua 声明决定，实际分发集中在 main:subsystems。本规则用轻量
 # 文本扫描守住这条机械边界；它不替代编译期模块边界（导入实现模块即会在这 6 个文件报红）。
 SUBSYSTEM_MAIN_PATH_FILES = (
-    "kdx/app/main_scene_world.cppm",
-    "kdx/app/main_wiring.cppm",
-    "kdx/app/main_scene_host.cppm",
-    "kdx/app/main_impl.cppm",
-    "kdx/app/main_assets.cppm",
-    "kdx/app/main_rtgi_boot.cppm",
+    "kdx/app/runtime/main_scene_world.cppm",
+    "kdx/app/runtime/main_wiring.cppm",
+    "kdx/app/runtime/main_scene_host.cppm",
+    "kdx/app/runtime/main_impl.cppm",
+    "kdx/app/runtime/main_assets.cppm",
+    "kdx/app/render_features/main_rtgi_boot.cppm",
 )
 _SUBSYSTEM_FORBIDDEN_PATTERNS = (
     (re.compile(r"import\s+:cell_"), "子系统实现分区 import"),

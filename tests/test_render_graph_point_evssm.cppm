@@ -467,7 +467,7 @@ TEST_CASE("D2a 源树契约：PointEvssmShadow 无本地规格/一次性布局�
 		REQUIRE_MESSAGE(text.has_value(), "读不到 " << rel);
 		return *text;
 	};
-	const std::string implSrc = read("frame/point_evssm_shadow_impl.cppm");
+	const std::string implSrc = read("frame/gi/point_evssm_shadow_impl.cppm");
 	CHECK(implSrc.find("runOnce") == std::string::npos);
 	CHECK(implSrc.find("depthLayout") == std::string::npos);
 	CHECK(implSrc.find("depthSpec()") == std::string::npos);
@@ -476,7 +476,7 @@ TEST_CASE("D2a 源树契约：PointEvssmShadow 无本地规格/一次性布局�
 	CHECK(implSrc.find("pointEvssmDepthAttachmentDesc") != std::string::npos);
 	CHECK(implSrc.find("pointEvssmMomentsAttachmentDesc") != std::string::npos);
 	CHECK(implSrc.find("rtSpecFor") != std::string::npos);
-	const std::string bodySrc = read("frame/point_evssm_bodies.cppm");
+	const std::string bodySrc = read("frame/passes/point_evssm_bodies.cppm");
 	CHECK(bodySrc.find("targets.depth") != std::string::npos);
 	CHECK(bodySrc.find("eDepthStencilAttachmentOptimal") != std::string::npos);
 	CHECK(bodySrc.find("recordFaceDepth") == std::string::npos);

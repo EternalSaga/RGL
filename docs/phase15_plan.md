@@ -273,7 +273,7 @@ structure（深度）图上找命中，命中后从 **`sampler0_ssr` = 上一帧
 
 ### 2.1 形态 = post-lighting 全屏 pass（这是唯一无环的形态）
 
-`light` pass 写 `scene_hdr`（`kdx/scene/render_graph_builtin.cppm` 的 `deferredRenderGraphDesc`），
+`light` pass 写 `scene_hdr`（`kdx/scene/render_graph/render_graph_builtin.cppm` 的 `deferredRenderGraphDesc`），
 所以 `light` **不可能**读同帧的 SSR 结果——图内成环。ray march `scene_hdr` 是唯一无环形态，
 也正好是工业主流（Filament 用历史取色是它的 pass 位置逼的，不是算法要求）。
 
@@ -287,7 +287,7 @@ structure（深度）图上找命中，命中后从 **`sampler0_ssr` = 上一帧
 - `decorateAoApplyPass`（同文件；🔴 **已随长程计划 §7 T7b2b2 退场** = feature id `ao_apply` 的
   plan `planAoApply`）= 插 pass + 把消费者输入换成新附件。
 
-换烘焙槽那一处 = `kdx/app/main_scene.cppm` 的色输入优先级链（现 `FSR > ao_applied > taa_out >
+换烘焙槽那一处 = `kdx/app/runtime/main_scene.cppm` 的色输入优先级链（现 `FSR > ao_applied > taa_out >
 scene_hdr`），加一档。**图上的输入名改写只管 barrier，真正把"读哪张图"换掉的是换烘进管线条目
 的堆槽**——两条通道必须同时换，漏一条 = 采到没转布局的图（该文件注释已写死这条教训）。
 
@@ -315,7 +315,7 @@ uv 精度直接进采样位置）／**追加尾区放本帧抖动后 proj·view*
 
 ### 2.3 加一个 `drawLight` 档 pass 的同步面
 
-词表与管线的必须同步位置以 `kdx/base/pass_vocabulary.cppm` 头注释 + `tests/test_render_graph.cppm`
+词表与管线的必须同步位置以 `kdx/base/core/pass_vocabulary.cppm` 头注释 + `tests/test_render_graph.cppm`
 写死的名单为准（**本文不抄清单**——抄一次漂一次，AGENTS 的抄名单反模式）。要点：两档词表
 （`meshPass` / `fullscreenPass`）**不可并成扁平表**；StateKit 有 `static_assert` 拦漏实现；
 shader 构建登记在 `kdx/CMakeLists.txt` 的 `kdx_shader(...)`。
@@ -327,7 +327,7 @@ shader 构建登记在 `kdx/CMakeLists.txt` 的 `kdx_shader(...)`。
 是本 phase 调研的实质产出之一。
 
 走 ObjectDraw 扩列的真实代价：stride 48 → 64，而 draw 表尾**推导**出辐照度区基址
-（`kdx/scene/scene_data.cppm` 的 `kSceneDataIrradianceOffset`），`kdx/shaders/scene.slang` 与
+（`kdx/scene/scene_runtime/scene_data.cppm` 的 `kSceneDataIrradianceOffset`），`kdx/shaders/scene.slang` 与
 `kdx/shaders/light.frag.slang` 里 `721552 / 721696 / 721952 / 722016 / 722256` 一串手写
 字面量全部后移（shader 侧无编译期反射通道，靠 `static_assert` + 纪律同步）。爆炸半径远大于收益。
 

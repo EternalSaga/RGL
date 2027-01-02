@@ -33,7 +33,7 @@
 
 ### 0.1 现行出厂档（2026-12-29 按 `configs/runtime.lua` 核对）
 
-键与默认值的唯一真相源 = `kdx/base/runtime_config.cppm` 的 meshlet 块 + `configs/runtime.lua`；
+键与默认值的唯一真相源 = `kdx/base/config/runtime_config.cppm` 的 meshlet 块 + `configs/runtime.lua`；
 下表只作导读，**改默认只改那两处**。
 
 | 键 | 出厂 | 含义 |
@@ -129,13 +129,13 @@ Mesa main，**预期回移植 26.2.9 / 26.3.2**（以发行版为准）。同批
 
 ### 1.1 每 draw 的命令构成
 
-`kdx/frame/vkrenderer_passrec.cppm` 的 `Renderer::drawOne`：
+`kdx/frame/renderer/vkrenderer_passrec.cppm` 的 `Renderer::drawOne`：
 
 ```
 pushDataEXT(DrawArgs 4B = 仅 objectIndex) → bindShadersEXT → drawMeshTasksEXT(groupCount,1,1)
 ```
 
-= **3 条 vkCmd / draw**。`kdx/base/profiler.cppm` 的 `kCommandsPerDraw = 3` 就是这个常数
+= **3 条 vkCmd / draw**。`kdx/base/debug/profiler.cppm` 的 `kCommandsPerDraw = 3` 就是这个常数
 （旧名 `kCommandsPerMeshDraw`、旧路径 `kdx/render/`），改 MDI 必然牵动它（§5 第 4 条）。
 
 `DrawArgs` 现状（`kdx/shaders/material.slang`）：**只剩 `uint objectIndex`**，其余全部住 scene data
@@ -207,7 +207,7 @@ per-object 表（`readObjectMvp` / `readObjectDraw`）。这是本线能成立�
 
 | 路径 | mesh 创建 flags | 谁读 DrawIndex | 本项目现状 |
 |---|---|---|---|
-| **A**（P2 先做） | **保留** `NO_TASK_SHADER_BIT_EXT` | mesh 自己 | ✅ flag 已在设（`kdx/gfx/shader.cppm`）⟹ 零 flags 改动 |
+| **A**（P2 先做） | **保留** `NO_TASK_SHADER_BIT_EXT` | mesh 自己 | ✅ flag 已在设（`kdx/gfx/pipeline/shader.cppm`）⟹ 零 flags 改动 |
 | **B**（已落地） | **去掉**该 bit | task（mesh 读 = poison） | ✅ ★M-3T-a/b/c：task 槽从 null 变实句柄（§19.16–§19.18） |
 
 路径 A 顺带满足 `VUID-None-08695`（mesh 带 NO_TASK bit ⟹ task stage 不得绑实句柄）。
@@ -236,7 +236,7 @@ DrawIndex 都是 0，`@8` 那 4B PUSH_DATA 是它唯一的 per-sequence 数据�
 `maxMeshWorkGroupInvocations = 256`（STRIX）。`multiDrawIndirect` 已进 required 链。
 
 🔴 **设备能力的唯一现读口** = `python3 tools/smoke.py smoke` 摘要里的 `设备规格` 行（本体 =
-`kdx/gfx/utils.cppm::logMeshTaskDeviceCaps`，选完设备**无条件**打）。**别手抄进文档**——这类数字
+`kdx/gfx/vk/utils.cppm::logMeshTaskDeviceCaps`，选完设备**无条件**打）。**别手抄进文档**——这类数字
 换机就漂（三机轮换 + `run-igpu/dgpu/intel`）。它第一次跑就给出过改变设计取向的结论：STRIX 的
 `maxPreferredMeshWorkGroupInvocations` 只有 **128**（硬上限 256）⟹ 降 128 线程不只是迁就 NV。
 
@@ -297,12 +297,12 @@ uint objIdx = drawParamsBuffer.Load(slot * 16u + 12u);
 2. **NVIDIA Xid 13 家族（阶段 D）**：mesh 不带 NO_TASK bit + task 绑 null → 驱动查空指针 → engine
    reset（`docs/nvidia_compatibility_report.md` §十 根因）。VVL 查不出的原因是 `taskShader` feature
    当年没启用；现在该位已启用 ⟹ 这条 VVL 会管，但仍须三平台实跑。
-3. **对账契约要跟着改（阶段 C）**：`checkCullAlignment`（`kdx/frame/cull_driver_impl.cppm`）是
+3. **对账契约要跟着改（阶段 C）**：`checkCullAlignment`（`kdx/frame/services/cull_driver_impl.cppm`）是
    **顺序**比对（candidate 序 = CPU opaque 段序）。GPU 压紧后顺序变 ⟹ 该自检得降级成多重集
    （`reportReconcile` 本来就是多重集）。
 4. **`kCommandsPerDraw` 与 draw.count 口径**会变——CPU 账本靠它，改完不更新就是把"命令数下降"读成
    "draw 数下降"。
-5. **重排的图像安全性**：阴影段 `shadowState` = `depthWrite` + `eLess`（`kdx/gfx/state_kit.cppm`）
+5. **重排的图像安全性**：阴影段 `shadowState` = `depthWrite` + `eLess`（`kdx/gfx/pipeline/state_kit.cppm`）
    ⟹ 只存最近深度，draw 顺序不改图集结果；IZB mask 是置位（单调）⟹ 也不改。**模型 opaque 段则不是
    纯 depth-only**（deferred 写 5 张 G-buffer），重排在深度恰好相等的片元上有先后歧义 ⟹ 阶段 B 必须
    实测 regress，别套用阴影段的推理。
@@ -451,7 +451,7 @@ A3/A4 判据补上（heap + pushDataEXT + shader object + MDI 四者同时在场
   都剔不掉。按 GPU 时间加权、假设边界投影体几何能被全部删掉（骗人的上界）：
   `0.832×25.2% + 1.959×1.5% + 1.901×1.7% + 1.591×2.5% ≈ 0.31ms = 阴影的 5%`。
   ⟹ **阴影段的回报不在"剔更多几何"，在"少画几遍"（债-82 时序摊销）与"换粗级几何"（LOD）**。
-  根因：`casterInShadowVolume`（`kdx/base/scene_context.cppm`）是光空间 box 测试且做得没问题，远级联
+  根因：`casterInShadowVolume`（`kdx/base/model/scene_context.cppm`）是光空间 box 测试且做得没问题，远级联
   盒子本来就罩住大半个场景 ⟹ c1 一个不剔是**物理正确**的。
 - **未拿到的收益（负知识，带三件套）**：按图集纹素预算做 **group 级** DAG cut 实测**退化到 L0**。
   根因 = 选级在 group（~16 簇）粒度、group 误差取分区内**最大值**，而簇误差是长尾分布（depth4 p50
@@ -530,9 +530,9 @@ A3/A4 判据补上（heap + pushDataEXT + shader object + MDI 四者同时在场
 | 批次 | 内容 | 状态 |
 |---|---|---|
 | **★0-a 打包器** | `tools/meshlet_pack/` + vendored `clusterlod.h` + CMake 与 `just build-tools` 接入 | ✅ 2026-10-12。引擎链接面零 meshoptimizer（`nm` 验）；四条自检 = L0 三角多重集 / 8bit 索引可解 / 逐簇包围体 / **DAG 结构不变量**（只保 L0 时"最深级整段不产出"会是绿的 ⟹ 结构断言必须单列） |
-| **★0-b1 读取侧** | `kdx/base/meshlet_asset.cppm`（kdxbase，纯 CPU）+ 24 用例 | ✅。**写侧段间 16B 对齐填充 ⟹ 判据必须是 `Σ ≤ 段字节 < Σ + 16`**（写死严格相等第一次加载就炸） |
+| **★0-b1 读取侧** | `kdx/base/assets/meshlet_asset.cppm`（kdxbase，纯 CPU）+ 24 用例 | ✅。**写侧段间 16B 对齐填充 ⟹ 判据必须是 `Σ ≤ 段字节 < Σ + 16`**（写死严格相等第一次加载就炸） |
 | **★0-b2 构建期接入** | `cmake/KdxMeshlets.cmake` + 装配层加载 | ✅。门开真加载 184MB 产物 = 与门关**同一哈希** ⟹ 加载路径惰性 |
-| **★0.5-a CPU 参考剔除器** | `kdx/base/meshlet_cull.cppm`（线性扫描，故意与 GPU 层级遍历算法不同） | ✅。统计锚：真产物 1.08% vs spike 1.30%（两条独立实现互证） |
+| **★0.5-a CPU 参考剔除器** | `kdx/base/assets/meshlet_cull.cppm`（线性扫描，故意与 GPU 层级遍历算法不同） | ✅。统计锚：真产物 1.08% vs spike 1.30%（两条独立实现互证） |
 | **★0.5-b 图像侧仪器** | imgqa `diffblock`（形态判据）+ 共面双臂判据 | ✅。b2 当场抓出 packer 切线 bug（§15） |
 | **★1-a0…a2-i** | 簇 buffer 上传 → `ObjectClusterRange` → 新 mesh shader → 逐簇剔除 | ✅（§10.5 逐行状态）。🔴 **主段出厂 `mode="off"`** |
 | **★1-b 阴影段接入** | 阴影走簇路径（只 CSM 档，P6） | ✅（§18.8/§18.9）。🔴 **出厂开**（★18-C 翻默认） |
@@ -590,12 +590,12 @@ push constant 加 `clusterBase`（把 per-draw CPU 成本带回来）。**采用
 
 ### 10.5 批次切法（把 ★1-a 再切细，每步都能单独验收）
 
-> 🔴 **"已交付"和"出厂开着"是两件事**：键与默认值的唯一真相源 = `kdx/base/runtime_config.cppm` 的
+> 🔴 **"已交付"和"出厂开着"是两件事**：键与默认值的唯一真相源 = `kdx/base/config/runtime_config.cppm` 的
 > meshlet 块；现行出厂档 → §0.1。
 
 | 步 | 内容 | 状态 / 出厂 |
 |---|---|---|
-| ★1-a0 | 4 个簇 buffer 上传 GPU（`kdx/gfx/meshlet_geometry`） | ✅。判据含"设备侧回读校验和"（合成小产物，无设备必须 FAIL 不 SKIP） |
+| ★1-a0 | 4 个簇 buffer 上传 GPU（`kdx/gfx/resources/meshlet_geometry.cppm`） | ✅。判据含"设备侧回读校验和"（合成小产物，无设备必须 FAIL 不 SKIP） |
 | ★1-a1i | scene data 新增 `ObjectClusterRange` 尾区 + 逐 prim 区间扫描（四条不变量当探测器） | ✅。门开日志三数 = 1591/61518/27487 |
 | ★1-a1ii | 新 mesh shader + 条目 + 逐 prim 提交 → 最终形态 = **原位取代**（§16），逐三角手性精确（§12/§13 逼出来的） | ✅。判据面 = §11 全套；交付 GPU −4.6%（§16.1）。🔴 出厂 `mode="off"` |
 | ★1-a2 | **i** = 逐簇视锥剔除（compute + 标志位早退，§17.2）；**ii** = 压紧 + GPU 写 groupCount（§17.3 挂号） | i ✅ 2026-10-13（§17.4）；ii 未做。🔴 出厂 `cull=false`，宿主 = `assets && mode=="switch"` |
@@ -718,7 +718,7 @@ group 二次跳转。**两条口径在真产物上是同一个集合**：`refine
 **教训两条（都还在生效）**：① 真相源里每条"判据"必须有一条闭式量对上并写进注释，否则错到真正依赖
 depth 语义的 ★2/§18 选级才暴露。② **量产物字段的脚本自己要有阳性锚点**——`DiskCluster.refined` 是
 **int32**，脚本按无符号读 ⟹ `== -1` 恒假 ⟹ 命中 0，而"0 命中"读起来像"这条口径不成立"。
-`GUARD: kdx/base/meshlet_lod.cppm` 的 invariant 3 把两条口径的一致性钉成机器判据。
+`GUARD: kdx/base/assets/meshlet_lod.cppm` 的 invariant 3 把两条口径的一致性钉成机器判据。
 
 ## 13. per-primitive 撞上游缺口 → 改走"簇路径去索引"（2026-10-12 拍板）
 
@@ -1007,7 +1007,7 @@ loader 的副本语义等价）——后者今天就能做（§13.4）。
 
 - **簇表排序 = (primitive, DAG 级, group 序)**，每个簇恰好在其出生级被输出一次 ⟹ **L0 是每 object 区间
   的前缀，每一级在同一 object 内也是连续子区间**。真产物 1591/1591 复核。
-  ⚠ 引擎读侧四条常驻不变量（`kdx/base/meshlet_ranges.cppm`）**不含"级内连续"**——第一刀依赖它，已在
+  ⚠ 引擎读侧四条常驻不变量（`kdx/base/assets/meshlet_ranges.cppm`）**不含"级内连续"**——第一刀依赖它，已在
   `meshlet_lod` 补成 invariant 2（失效 = 工具口径变了，同现有四条的可归因错误串纪律）。
 - `DiskCluster.group` = 本簇所属 **group 的全局下标**；`.refined` = 产出本簇的**更细 group** 下标（DAG 边，
   -1 = L0）。**不是 partition id、不是父簇下标**。L0 口径取 `refined == -1`（§12.3）。
@@ -1029,7 +1029,7 @@ loader 的副本语义等价）——后者今天就能做（§13.4）。
   | **5** | 2,566 | 144,448 | **5.10%** | — |
   | 7 | 1,759 | 94,072 | 3.32% | **34.97%（比现状全量重画还贵）** |
 
-  ⚠ 该表用**独立第二实现**（Python 直接读产物本体）逐行复算，全部逐项相等。`kdx/base/meshlet_lod.cppm`
+  ⚠ 该表用**独立第二实现**（Python 直接读产物本体）逐行复算，全部逐项相等。`kdx/base/assets/meshlet_lod.cppm`
   的 `costTable` 是它的**常驻机器版**（启动日志打，§18.6 判据 6）。
 
 ### 18.3 可寻址性：能，且第一刀不用扩任何表
@@ -1107,7 +1107,7 @@ push + 新 shader 里 `cluster = base + levelDStart + (groupID.x>>1)` **一个�
 
 ### 18.8 ★18-A 交付记录（2026-10-12）
 
-交付 = `kdx/base/meshlet_lod.cppm`：`scanMeshletLod(asset, ranges, D, fallback)` → 逐 prim
+交付 = `kdx/base/assets/meshlet_lod.cppm`：`scanMeshletLod(asset, ranges, D, fallback)` → 逐 prim
 `(start, count, level, triangles)` + 聚合锚 + **`costTable`**（§18.2 表的常驻机器版）。`start` 是**相对
 `MeshletPrimRange::base` 的偏移**；🔴 本模块**不乘 task 槽数**——`2×` 的唯一真相源是 `meshletTaskCount`。
 五条不变量各带两两不同的错误串（invariant 3 = 两条 L0 口径同数、invariant 2 = 级内连续）。
@@ -1281,7 +1281,7 @@ coherent buffer，usage = `INDIRECT_BUFFER | STORAGE_BUFFER`（VUID-buffer-02709
 
 | 批次 | 内容 | 判据（入账条件） |
 |---|---|---|
-| **★M-0 行表构建器** ✅ | `kdx/base/mdi_rows.cppm`（kdxbase 纯 CPU）：候选 + LOD 选级 + 逐级可见性 → 24B 行数组 + 聚合锚；**零消费者** | 行大小与前 12B 对账由 `static_assert` + 用例**双钉**；行序 = 候选序（打乱输入必须红）；不可见行 `gcX=0` **且其余字段照写**；出厂/门关两锚不变 |
+| **★M-0 行表构建器** ✅ | `kdx/base/render_math/mdi_rows.cppm`（kdxbase 纯 CPU）：候选 + LOD 选级 + 逐级可见性 → 24B 行数组 + 聚合锚；**零消费者** | 行大小与前 12B 对账由 `static_assert` + 用例**双钉**；行序 = 候选序（打乱输入必须红）；不可见行 `gcX=0` **且其余字段照写**；出厂/门关两锚不变 |
 | **★M-1 GPU 载体 + shader 变体 + 执行器** ✅ | `MeshletShadowArgsService`（kdxscene，ring×2 + heap 槽）；`MDI_SHADOW` 变体（binding 34 + `SV_DrawIndex`）；`addShadowMeshletMdiEntry`（多烘一槽）；`DrawCall` 两字段 + `drawOne` MDI 分支；profiler 新口径 | 🔴 **A3 主判据 = `mdi_shadow=true` vs 不给，终图逐位相同**；A4 阳性对照（强制全剔 ⟹ c1..c3 影子消失）；A5 收益判据（`mdi.count` = 生效级联数、`mdi.rows` = 启动对账闭式锚）；A6 `cull_replay` 三档 + `--sync` syncval errors=0。🔴 **A3 在 STRIX 上当时不可达**（毒化）→ 由 ★M-3T-a 转绿 |
 | **★M-2 三机结案** | 换 NVIDIA / Intel anv 各跑一遍 ★M-1 判据 + 债-81 剩余半 | 三机 `just test-gpu` 绿 + A3 逐位；债-81 改"三机已验"。**未做**（NV 引擎级从未跑过） |
 | **★M-3T-a task 化** ✅ | `SV_DrawIndex` 声明处从 mesh 搬进 task + 纯中继 task shader + 引擎侧可选 task stage | **A3 在出事机由红转绿**；门关 mesh SPV 与 HEAD 重编逐字节同 |
@@ -1317,7 +1317,7 @@ coherent buffer，usage = `INDIRECT_BUFFER | STORAGE_BUFFER`（VUID-buffer-02709
 
 ### 19.6 ★M-0 交付记录（2026-10-13，子 agent 实现 + 主 agent 亲验）
 
-交付 = `kdx/base/mdi_rows.cppm`(+`_impl`) + `tests/test_mdi_rows.cppm`（10 用例）+ 门 `meshlet.mdi_shadow`
+交付 = `kdx/base/render_math/mdi_rows.cppm`(+`_impl`) + `tests/test_mdi_rows.cppm`（10 用例）+ 门 `meshlet.mdi_shadow`
 （默认 false）+ CMake 登记。🔴 **零消费者、渲染路径零改动**（三档锚：出厂 `95edc8cc…` / 门关 `54e40665…`
 / `mdi_shadow=true` = `95edc8cc…`）。
 
@@ -1352,7 +1352,7 @@ coherent buffer，usage = `INDIRECT_BUFFER | STORAGE_BUFFER`（VUID-buffer-02709
 
 ### 19.8 ★M-1a 交付记录（2026-10-13，子 agent 实现 + 主 agent 亲验）
 
-交付 = `kdx/scene/meshlet_shadow_args.cppm` 环层 + 服务层 + `mdi_rows.cppm` 补四个纯算式
+交付 = `kdx/scene/scene_runtime/meshlet_shadow_args.cppm` 环层 + 服务层 + `mdi_rows.cppm` 补四个纯算式
 （含 🔴 `RowLocation` = 同源 pair 唯一产地）+ 设备用例 5 条 + 测试专用 SPV。**零消费者**。
 
 四条要记住的：① **容量口径被执行者纠正**（按上界 `3 × 1591`，收益读数按实际可切 1530；见 §19.5）。

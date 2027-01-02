@@ -32,7 +32,7 @@
 //  · Vulkan 最小 push constant 保证是 128B，而 vendor 的 Fsr3UpscalerConstants 是 148B
 //    ⟹ 不能整块塞进一个 push 块；每个 pass 只拿它数学实际消费的字段子集（全部 ≤128B，
 //    由 tests/test_upscale_own_graph.cppm 钉住）；
-//  · 字段名与 kdx/base/upscale_types.cppm::UpscaleConstants / UpscaleSpdConstants /
+//  · 字段名与 kdx/base/upscale_training/upscale_types.cppm::UpscaleConstants / UpscaleSpdConstants /
 //    UpscaleRcasConstants 逐字同源（`spd*` 前缀区分次级常量块），节点体填值时按下标/字段
 //    从 `UpscaleFrame` 单源取，不许在 shader 里写数值字面量。
 //

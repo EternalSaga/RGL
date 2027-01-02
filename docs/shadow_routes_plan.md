@@ -55,7 +55,7 @@ return {
 
 ### 3.1 N6a 落地实况（2026-10-09，只记与 §2 定案的差异 + 符号名）
 
-**符号面**（`kdx/base/shadow_config.cppm` 接口 + `kdx/base/shadow_config_impl.cppm` 实现，均登记
+**符号面**（`kdx/base/config/shadow_config.cppm` 接口 + `kdx/base/config/shadow_config_impl.cppm` 实现，均登记
 `KDX_BASE_MODULE_SOURCES`）：`ShadowMode` / `shadowModeName` / `parseShadowMode`（未知值
 error 并列出四合法值，`cullReplayName` 同口径）/ `ShadowTuning` / `ShadowConfig` /
 `ShadowKeyTrace` / `shadowConfigEchoKeys`（回显表 `kShadowEcho` = 键名单一真相源，
@@ -481,8 +481,8 @@ split0 范围 = 近场 IZB，HFTS 分区留阶段 2」⟹ IZB 只管 **cascade-0
 
 **护栏**：`gate_lint` 对 `izb = true` 出 **warn**，消息里带上面两个读数 + 本节指针（实测启动
 日志会打出来）。IZB 代码路径**一律保留**（`mode` 与 `izb` 正交，开回来仍可用），warn 的作用是
-让"顺手打开"的人先看见数。落点：`kdx/base/shadow_config.cppm`（默认值 + 整段理由注释）、
-`configs/shadow.lua`、`kdx/scene/gate_lint_impl.cppm`。
+让"顺手打开"的人先看见数。落点：`kdx/base/config/shadow_config.cppm`（默认值 + 整段理由注释）、
+`configs/shadow.lua`、`kdx/scene/render_graph/gate_lint_impl.cppm`。
 
 **顺带结案一条旧悬案**：`imgqa faces --shadow` 长期 FAIL（观测簇 0.1273/0.1936 vs 预测
 0.2376/0.2885）**与 IZB 无关**——faces 走合成 profile，`ProfileOpts::izbShadow` 恒 false。

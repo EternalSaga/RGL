@@ -2,7 +2,7 @@ module;
 #include <doctest/doctest.h>
 
 /**
- * test_light_predicates —— 空跑阴影裁剪的纯值判据（kdx/base/light_predicates.cppm）。
+ * test_light_predicates —— 空跑阴影裁剪的纯值判据（kdx/base/model/light_predicates.cppm）。
  *
  * 背景：bistro-inner 的 sun_intensity=0（定向光 color×intensity 全零），CSM 阴影因子乘到
  * 定向光上恒为 0；`di.restir` 下前向灯表仍含全部灯（阶段 0B），但 `light.frag` 的

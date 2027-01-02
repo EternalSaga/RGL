@@ -4,7 +4,7 @@ export module test_editor_protocol;
 import kdxglm;
 
 /**
- * wx ↔ 内核协议契约（被测 = kdx/game/editor/editor_protocol.cppm + _impl.cppm，纯 CPU）。
+ * wx ↔ 内核协议契约（被测 = kdx/game/editor/protocol/editor_protocol.cppm + _impl.cppm，纯 CPU）。
  *
  * 设计稿 = docs/控制入口与编辑器协议_设计.md §4.2（四条车道）/ §4.3（帧边界）/ §4.4（失败与校验）：
  * 意图 LWW、命令有序 FIFO 且满即拒、观测整快照且 revision 单调、稳定 asset id、拒绝可归因。
@@ -349,7 +349,7 @@ TEST_CASE("editor_protocol：面板请求形状是契约（wx 来源 / Editor ow
 }
 
 TEST_CASE("editor_protocol：wx 面板只 import 协议，不碰 EditorUiLink（源树判据）") {
-	const std::string source = readSource(std::string(KDX_MODULE_SRC_DIR) + "/game/editor/editor_cell_panel.cppm");
+	const std::string source = readSource(std::string(KDX_MODULE_SRC_DIR) + "/game/editor/wx_ui/editor_cell_panel.cppm");
 	REQUIRE_FALSE(source.empty());  // 阳性锚点：真的读到了那份文件
 	const std::string code = stripComments(source);
 	CHECK(code.find("import editor_protocol;") != std::string::npos);
@@ -357,7 +357,7 @@ TEST_CASE("editor_protocol：wx 面板只 import 协议，不碰 EditorUiLink（
 	CHECK(code.find("editor_ui_link") == std::string::npos);
 	CHECK(code.find("EditorUiLink") == std::string::npos);
 	const std::string styleSource = readSource(std::string(KDX_MODULE_SRC_DIR)
-		+ "/game/editor/editor_cell_style_panel.cppm");
+		+ "/game/editor/wx_ui/editor_cell_style_panel.cppm");
 	REQUIRE_FALSE(styleSource.empty());
 	const std::string styleCode = stripComments(styleSource);
 	CHECK(styleCode.find("import editor_protocol;") != std::string::npos);

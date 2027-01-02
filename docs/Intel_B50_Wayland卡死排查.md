@@ -26,8 +26,8 @@
 
 ## 处理
 
-- Knodax 侧保留最小修复：`kdx/frame/frame_session.cppm`、
-  `kdx/frame/frame_session_impl.cppm`，`resetFences` 移到 acquire 成功之后。
+- Knodax 侧保留最小修复：`kdx/frame/renderer/frame_session.cppm`、
+  `kdx/frame/renderer/frame_session_impl.cppm`，`resetFences` 移到 acquire 成功之后。
 - KWin 侧规避（本机）：`~/.config/environment.d/99-kwin-no-vulkan-mgpu.conf`
 
   ```ini

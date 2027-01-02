@@ -2,7 +2,7 @@
 // 批 1B：mip 级间 NPOT 保守归约（源 mip → 目标 mip，1 级 1 dispatch；层级依赖 =
 // dispatch 间 barrier，宿主记录）。
 //
-// 数学定义与 kdx/base/hi_z_math.cppm::hiZDownsampleConservative **完全同式**（CPU 参考
+// 数学定义与 kdx/base/render_math/hi_z_math.cppm::hiZDownsampleConservative **完全同式**（CPU 参考
 // 实现是单测锚，shader 侧改动必须同步该文件与 tests/test_hi_z.cppm）：
 //   - `dstExtent = max(srcExtent >> 1, 1)`（唯一尺寸口径，由 host 填进 push）；
 //   - 每个目标 texel 先取 2×2 基块（`2*dst + (dx, dy)`，越界 clamp 到 `srcExtent − 1`）；

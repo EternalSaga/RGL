@@ -5,7 +5,7 @@
 //   C++ 同名 struct；`layer < 0` = 无静态阴影图（动态灯 / 定向光 / 未启用），采样恒返回 1.0。
 // - 绑定 82/83/84 全仓原先空闲：82 = 图集 `Texture2DArray<float>`（`R16_UNORM`），
 //   83 = sampler，84 = `StructuredBuffer<StaticPointShadowEntry>`（按前向灯下标排布）。
-// - 八面体映射（Cigolle 2014 标准单位八面体）与 `kdx/base/static_point_shadow_math.cppm`
+// - 八面体映射（Cigolle 2014 标准单位八面体）与 `kdx/base/render_math/static_point_shadow_math.cppm`
 //   **同一式**（CPU 参考是单测锚，两侧必须同步改）。
 //
 // 绑定号避让 scene.slang 的 22 起整号段与 lights(24/81) / specular_field(75..80)；

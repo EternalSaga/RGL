@@ -95,7 +95,7 @@ add_custom_target(copy_models ALL DEPENDS ${MODEL_GLB_OUTPUTS})
 # （实测 `git check-attr filter assets/bistro_exterior.kdx.lua` = lfs；原注释写"不走 LFS"是
 # 错的，2026-11-12 改正。代价：这类小文本的 `git diff`/`blame` 需要先拉 LFS 对象——要收窄
 # pattern 得连 `assets/bag/source_attribution.txt` 等既有对象一起处置，另案）。
-# 装载器 = kdx/base/asset_profile.cppm
+# 装载器 = kdx/base/assets/asset_profile.cppm
 # 装载点 = main_assets::loadAndMergeProfile（按 models/<name>.kdx.lua 就近装载 + 对账，
 # 债-161 Phase 1 已落地）⟹ **这一行没拷到 = 出厂画面直接变**（引擎按门关态跑：无 unitScale、
 # 风格全落 pbr），启动日志会有一条 warn 但不会拒启动。

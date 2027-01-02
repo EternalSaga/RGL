@@ -3,7 +3,7 @@ module;
 #include <string>
 
 /**
- * test_physics_script —— 物理脚本 system（`kdx/scene/physics_script.cppm`）的**无设备**契约判据。
+ * test_physics_script —— 物理脚本 system（`kdx/scene/physics/physics_script.cppm`）的**无设备**契约判据。
  *
  * 这一轮 lua_cpp 升级把脚本入口从「每帧 `run("on_frame()")` + 写全局表」换成
  * `LuaFunction` + `State::call` 的类型化实参，并删掉了文件静态 `g_context`

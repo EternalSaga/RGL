@@ -2109,7 +2109,7 @@ def scene_blend_lit(blend: bool = True) -> Scene:
             translation=(x, 0.0, BLEND_LIT_Z), radial=False, closed=False, roughness=0.35,
             intent=intent + ("" if blend else "（OPAQUE 臂：α 归 1，本件走 deferred 族）")))
     # 数值渲染模式走同名 sidecar（models/<stem>.kdx.lua 的 materials 段）：名字/style 只作
-    # 显示与反例载荷。固定数值 anchor = kdx/base/render_mode.cppm（0=OpaquePbr,
+    # 显示与反例载荷。固定数值 anchor = kdx/base/config/render_mode.cppm（0=OpaquePbr,
     # 2=Vegetation, 5=Light）——与 tests/test_render_mode.cppm 的锚点对账。
     s.sidecar_materials = [
         {"name": name, "style": ("pbr" if name == "pane_pbr"
@@ -5345,7 +5345,7 @@ def main(argv=None) -> int:
         if scene.sidecar_materials is not None:
             lines = [
                 "-- %s.kdx.lua —— tools/qa_scenes.py 生成（同名 glb 的 sidecar）。" % stem,
-                "-- 渲染模式只走数值 render_mode（固定 anchor = kdx/base/render_mode.cppm）；",
+                "-- 渲染模式只走数值 render_mode（固定 anchor = kdx/base/config/render_mode.cppm）；",
                 "-- style 只是显示标签。材质名里的 Foliage/Emissive 是反例载荷（不再参与匹配）。",
                 "return {",
                 "    materials = {",

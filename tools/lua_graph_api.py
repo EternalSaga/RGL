@@ -4,18 +4,18 @@
 三份真相来源，职责不重叠：
 
   * **API 面**：`tools/lua_graph_plan_api.hpp`（类/方法/参数名/字符串分类）。
-  * **图词表**：`kdx/scene/render_graph_contracts.cppm` 的 `k*Name` 常量、
-    `kdx/base/gbuffer_contract.cppm` 的 G-buffer 通道名、
-    `kdx/base/pass_vocabulary.cppm` 的 `kAllPassStates` / `kComputePassStates`、
-    `kdx/scene/render_graph_formats.cppm` 的格式表。
+  * **图词表**：`kdx/scene/render_graph/render_graph_contracts.cppm` 的 `k*Name` 常量、
+    `kdx/base/core/gbuffer_contract.cppm` 的 G-buffer 通道名、
+    `kdx/base/core/pass_vocabulary.cppm` 的 `kAllPassStates` / `kComputePassStates`、
+    `kdx/scene/render_graph/render_graph_formats.cppm` 的格式表。
   * **绑定语义**：lua_cpp 的 `apigen.py`（所有权注解、字符串政策、逐字节生成）。
 
 生成物（全部进仓库；`--check` 重新生成并逐字节比对）：
 
-  * `kdx/scene/lua_graph_vocabulary.gen.cppm`：`rg.name` 的 C++ 常量来源
+  * `kdx/scene/lua_plan/lua_graph_vocabulary.gen.cppm`：`rg.name` 的 C++ 常量来源
     （只列常量名，键 = 值本身，不抄第二份字面量；格式表没有具名常量 ⟹ 字面量是
     派生的，由逐字节 check 守住）。
-  * `kdx/scene/lua_graph_plan_bindings.gen.cppm`：Borrowable/Method 注册（apigen）。
+  * `kdx/scene/lua_plan/lua_graph_plan_bindings.gen.cppm`：Borrowable/Method 注册（apigen）。
   * `tools/lua/lua_graph_plan_api.lua`：`---@meta` stub（apigen）。
   * `tools/lua/lua_graph_plan_api.meta.json`：数据档 lint 的机器元数据（apigen）。
 
@@ -45,14 +45,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build"
 
-CONTRACTS = "kdx/scene/render_graph_contracts.cppm"
-GBUFFER = "kdx/base/gbuffer_contract.cppm"
-STATES = "kdx/base/pass_vocabulary.cppm"
-FORMATS = "kdx/scene/render_graph_formats.cppm"
+CONTRACTS = "kdx/scene/render_graph/render_graph_contracts.cppm"
+GBUFFER = "kdx/base/core/gbuffer_contract.cppm"
+STATES = "kdx/base/core/pass_vocabulary.cppm"
+FORMATS = "kdx/scene/render_graph/render_graph_formats.cppm"
 API_HEADER = "tools/lua_graph_plan_api.hpp"
 APIGEN = "third_party/lua_cpp/tools/ffi/apigen.py"
-GEN_VOCAB = "kdx/scene/lua_graph_vocabulary.gen.cppm"
-GEN_BINDINGS = "kdx/scene/lua_graph_plan_bindings.gen.cppm"
+GEN_VOCAB = "kdx/scene/lua_plan/lua_graph_vocabulary.gen.cppm"
+GEN_BINDINGS = "kdx/scene/lua_plan/lua_graph_plan_bindings.gen.cppm"
 GEN_STUB = "tools/lua/lua_graph_plan_api.lua"
 GEN_META = "tools/lua/lua_graph_plan_api.meta.json"
 DATA_DIR = "kdx/data"
@@ -80,7 +80,7 @@ _IMPL_ID_RE = re.compile(r'RgImplementationDesc\{\.id = "([^"]+)"')
 _DRAW_BLOCK_RE = re.compile(r"kAllDrawSources\{\{(.*?)\}\};", re.S)
 _DRAW_ENTRY_RE = re.compile(r'\{\s*"([^"]+)",\s*RgDrawSourceMatch::')
 _QUOTED_RE = re.compile(r'"([^"]+)"')
-CATALOG = "kdx/scene/render_graph_features_catalog.cppm"
+CATALOG = "kdx/scene/render_graph/render_graph_features_catalog.cppm"
 
 
 def _read(rel):

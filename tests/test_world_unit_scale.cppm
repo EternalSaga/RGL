@@ -258,7 +258,7 @@ TEST_CASE("尺度正锚②：自交地板族 = 0.1 m、近平面下限 = 0.043R�
 	}
 	// 近平面下限：场景半径比例，bistro 上 = 5 m。写死 5.0 会让小场景 near>far；
 	// 写回 0.05 会让深度精度掉 100 倍（实测交付面 dcr −88%）。
-	const std::string ecs = readRepoFile("kdx/frame/ecs_impl.cppm");
+	const std::string ecs = readRepoFile("kdx/frame/ecs/ecs_impl.cppm");
 	CHECK(ecs.find("kNearFloorRadii = 0.043f") != std::string::npos);
 }
 

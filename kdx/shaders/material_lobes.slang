@@ -17,7 +17,7 @@
 // IOR→F0 的唯一算式也在这里（`iorToF0`）：transmission.slang 的 `transmissionF0` 只是
 // 转发它。两份各写一次 = 迟早漂，而它决定玻璃的镜面 F0。
 
-// ── SurfaceModel 值锚点（C++ 镜像 kdx/base/material_lobes.cppm 与单测按这些字面量对账）──
+// ── SurfaceModel 值锚点（C++ 镜像 kdx/base/core/material_lobes.cppm 与单测按这些字面量对账）──
 static const uint kSurfaceModelOpaquePbr = 0u;
 static const uint kSurfaceModelTransmissivePbr = 1u;
 static const uint kSurfaceModelVegetation = 2u;

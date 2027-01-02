@@ -194,7 +194,7 @@ TEST_CASE("raw_image 名单与引擎常量绑定（改名 = 这里红）") {
 // ═════════════════════════════════════════ `/readback` 的 debug 附件名单（P0 读回通路）
 //
 // 被测 = `kRawReadbackOptionalAttachments` + `isRawReadbackOptionalAttachment` +
-// `mergeRawReadbackCandidates`（kdx/base/raw_image.cppm）。为什么这几条必须住在**无设备**子集：
+// `mergeRawReadbackCandidates`（kdx/base/core/raw_image.cppm）。为什么这几条必须住在**无设备**子集：
 // 它们决定的是「一份产物里第 i 个 `.bin` 是哪个附件」与「白名单外的名字收不收」，全是纯算术
 // 与纯字符串——而起引擎去点一次 `/readback` 才知道的判据，永远不会成为常驻判据。
 //

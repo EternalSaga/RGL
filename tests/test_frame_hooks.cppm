@@ -3,7 +3,7 @@ module;
 #include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import kdxstd 带进来
 
 /**
- * test_frame_hooks —— 帧槽顺序契约（被测 = `kdx/base/frame_hooks.cppm`）。
+ * test_frame_hooks —— 帧槽顺序契约（被测 = `kdx/base/input/frame_hooks.cppm`）。
  *
  * ## 这个文件守的是哪条承重顺序
  *

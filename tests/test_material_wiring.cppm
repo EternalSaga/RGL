@@ -4,7 +4,7 @@ module;
 #include <string>
 
 // 材质接线表（configs/material_wiring.lua）装载器判据。零设备（Lua 解析 + 查表 + dump）。
-// 被测 = kdx/base/material_wiring.cppm(:impl)。
+// 被测 = kdx/base/config/material_wiring.cppm(:impl)。
 //
 // ## 变异步红线（每条变异 → 哪条用例红）
 // 1. 未知键 lint 删掉 → 「未知键拒收 + 点名」红。

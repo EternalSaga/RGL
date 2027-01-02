@@ -18,7 +18,7 @@
 
 1. **通用配置里住资产固有值**（`configs/scene.lua`）：
    - `material_styles` 材质名 pattern → 风格路由（`Emissive`/`Foliage`）——bistro 的命名习惯，
-     消费点 = `resolvePipelineSpecName`（`kdx/base/scene_config.cppm`）。注释自认是 `light.frag`
+     消费点 = `resolvePipelineSpecName`（`kdx/base/config/scene_config.cppm`）。注释自认是 `light.frag`
      光源分支的唯一入口。"靠全局字符串猜测给某个资产分类" = 第二真相源形态（项目哲学 1）。
      **（已删除：2026-12-24 收敛后渲染模式只走数值 `RenderMode`，名称 pattern 兜底整路移除。）**
    - `entities` 里 `scale = 0.01` —— bistro 厘米单位的**单位修正**，被写成实例变换。
@@ -30,7 +30,7 @@
 3. **工具链口径隐式绑模型**：`tools/bistro_pack.py` 为 bistro 烘 Lengyel 平滑切线；
    `tools/meshlet_pack` 的 `--must-l0-diag` 等门槛是对着这份资产调的，住命令行。
 
-顺带解掉的既有痛点：引擎直读 glb **不支持多 buffer / 外部贴图**（`kdx/scene/texture_pool.cppm`
+顺带解掉的既有痛点：引擎直读 glb **不支持多 buffer / 外部贴图**（`kdx/scene/assets/texture_pool.cppm`
 warn + 回落白纹理）。产物路线走通后该限制随"运行时不再直读 glb"消失——这是 A4 的搭车收益，不是前置。
 
 ## 2. 分家判据（一句话测试）
@@ -154,9 +154,9 @@ return {
 
 ## 7. 指针
 
-- 消费点：`kdx/base/render_mode.cppm`（唯一数值渲染模式通道）· `kdx/base/scene_config.cppm`
-  （`resolvePipelineSpecName`）· `kdx/app/main_assets.cppm`（`bakePipelineEntries`）· `kdx/gfx/asset_table.cppm`
-  （`MaterialAsset`）· `kdx/base/gltf_loader.cppm`
+- 消费点：`kdx/base/config/render_mode.cppm`（唯一数值渲染模式通道）· `kdx/base/config/scene_config.cppm`
+  （`resolvePipelineSpecName`）· `kdx/app/runtime/main_assets.cppm`（`bakePipelineEntries`）· `kdx/gfx/resources/asset_table.cppm`
+  （`MaterialAsset`）· `kdx/base/assets/gltf_loader.cppm`
 - 工具侧：`tools/meshlet_pack/format.h`（版本纪律真相源）· `tools/bistro_pack.py`
 - 关联账：债-161（本计划挂号）· 债-131（取值已裁，勿重开）
-- 先例形态：`kdx/base/meshlet_asset.cppm`（自有格式的读取侧校验样板）· `docs/mdi_plan.md`（可行性定案文档的写法样板）
+- 先例形态：`kdx/base/assets/meshlet_asset.cppm`（自有格式的读取侧校验样板）· `docs/mdi_plan.md`（可行性定案文档的写法样板）

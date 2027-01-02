@@ -41,10 +41,10 @@
 | 项 | 现状 | 关键文件 |
 |---|---|---|
 | 前向点光阴影 | `point_shadow.frag` 全屏逐灯；`radius<=0` 单射线硬影，`radius>0` 固定 `kSoftPointRays=8` 条黄金角圆盘射线；写 `PointShadowWord`（binding 63，8-bit/灯，按灯数 `words=ceil(lightCount/4)` 伸缩）；`light.frag` / `transparent.frag` 经 `pbr.slang::shadeLights` 消费 | `kdx/shaders/point_shadow.frag.slang`、`kdx/shaders/pbr.slang`、`kdx/shaders/light.frag.slang`、`kdx/shaders/transparent.frag.slang` |
-| ReSTIR DI 可见度 | `rtgi_di_final` 对最终选中样本**每帧恰好 1 根**可见性射线（无复用窗口）；无点光阴影贴图参与；`rtgi_di_out` 已做同表面重投影 EMA（α=0.05，双线性历史，首帧/换代/灯 hash 复位） | `kdx/shaders/rtgi_di_final.comp.slang`、`kdx/frame/rtgi_di.cppm`、`kdx/frame/rtgi_di_impl.cppm` |
-| 方向光阴影 | CSM 阴影图集 2048²×4 级；`mode="evssm"` 时 `evssm_moments.comp`/`evssm_downsample.comp` 从 D32 图集派生指数矩 mip 链，`shadow.slang` 的 `EVSSM_SOFT` 变体做搜索/半影/5 抽头评估 | `kdx/shaders/shadow.slang`、`kdx/shaders/evssm_moments.comp.slang`、`kdx/shaders/evssm_downsample.comp.slang`、`kdx/scene/render_graph_feature_compiler_plans.cppm` |
-| 配置/图 | `shadow.lua` 顶层 `point_shadows ∈ {"off","rt"}`（代码默认 off、出厂 rt）；`planPointShadowRt` 插 `point_shadow` pass/附件，`PointShadowWord` 经 `Renderer::pointShadowPassPre` 发 buffer 屏障 | `configs/shadow.lua`、`kdx/base/shadow_config.cppm`、`kdx/base/shadow_config_impl.cppm`、`kdx/scene/render_graph_feature_compiler_plans.cppm` |
-| 管线顺序 | `point_shadow`（drawLight）→ `deferred light`（DI 消费者 binding 57）→ 透明段 → TAA/后处理；`rtgi_di_final` 在 light 之前 | `kdx/scene/render_graph_feature_compiler_plans_rtgi.cppm`、`kdx/frame/vkrenderer_passrec.cppm` |
+| ReSTIR DI 可见度 | `rtgi_di_final` 对最终选中样本**每帧恰好 1 根**可见性射线（无复用窗口）；无点光阴影贴图参与；`rtgi_di_out` 已做同表面重投影 EMA（α=0.05，双线性历史，首帧/换代/灯 hash 复位） | `kdx/shaders/rtgi_di_final.comp.slang`、`kdx/frame/gi/rtgi_di.cppm`、`kdx/frame/gi/rtgi_di_impl.cppm` |
+| 方向光阴影 | CSM 阴影图集 2048²×4 级；`mode="evssm"` 时 `evssm_moments.comp`/`evssm_downsample.comp` 从 D32 图集派生指数矩 mip 链，`shadow.slang` 的 `EVSSM_SOFT` 变体做搜索/半影/5 抽头评估 | `kdx/shaders/shadow.slang`、`kdx/shaders/evssm_moments.comp.slang`、`kdx/shaders/evssm_downsample.comp.slang`、`kdx/scene/render_graph/render_graph_feature_compiler_plans.cppm` |
+| 配置/图 | `shadow.lua` 顶层 `point_shadows ∈ {"off","rt"}`（代码默认 off、出厂 rt）；`planPointShadowRt` 插 `point_shadow` pass/附件，`PointShadowWord` 经 `Renderer::pointShadowPassPre` 发 buffer 屏障 | `configs/shadow.lua`、`kdx/base/config/shadow_config.cppm`、`kdx/base/config/shadow_config_impl.cppm`、`kdx/scene/render_graph/render_graph_feature_compiler_plans.cppm` |
+| 管线顺序 | `point_shadow`（drawLight）→ `deferred light`（DI 消费者 binding 57）→ 透明段 → TAA/后处理；`rtgi_di_final` 在 light 之前 | `kdx/scene/render_graph/render_graph_feature_compiler_plans_rtgi.cppm`、`kdx/frame/renderer/vkrenderer_passrec.cppm` |
 
 限制：EVSSM 目前只支持**方向光正交级联**；点光没有 EVSSM 路径。前向 `point_shadow` 与 DI
 `final` 两条点光可见度通路目前互不复用（DI 开时前向灯表中的点光被清零，`point_shadow` 的
@@ -233,20 +233,20 @@
 
 ## 6. 文件触点清单
 
-- 配置/契约：`kdx/base/shadow_config.cppm`、`kdx/base/shadow_config_impl.cppm`、
-  `configs/shadow.lua`、`kdx/scene/render_graph_contracts.cppm`、
-  `kdx/scene/render_graph_feature_compiler_plans.cppm`、
-  `kdx/scene/render_graph_features_catalog.cppm`、`kdx/scene/scene_data.cppm`、
-  `kdx/scene/frame_draw_list.cppm`（策略帧数据/编辑器覆盖接缝）。
+- 配置/契约：`kdx/base/config/shadow_config.cppm`、`kdx/base/config/shadow_config_impl.cppm`、
+  `configs/shadow.lua`、`kdx/scene/render_graph/render_graph_contracts.cppm`、
+  `kdx/scene/render_graph/render_graph_feature_compiler_plans.cppm`、
+  `kdx/scene/render_graph/render_graph_features_catalog.cppm`、`kdx/scene/scene_runtime/scene_data.cppm`、
+  `kdx/scene/scene_runtime/frame_draw_list.cppm`（策略帧数据/编辑器覆盖接缝）。
 - Shader：`kdx/shaders/point_shadow.frag.slang`、`kdx/shaders/rtgi_di_final.comp.slang`、
   `kdx/shaders/shadow.slang`（复用 EVSSM 评估）、`kdx/shaders/evssm_moments.comp.slang`、
   `kdx/shaders/evssm_downsample.comp.slang`、`kdx/shaders/pbr.slang`、
   `kdx/shaders/light.frag.slang`、`kdx/shaders/transparent.frag.slang`；拟新增点光 EVSSM
   派生/采样 shader 与共享 helper（命名随实现定，不在此写死）。
-- C++ 执行层：`kdx/frame/rtgi_di.cppm`、`kdx/frame/rtgi_di_impl.cppm`、
-  `kdx/frame/vkrenderer_scene_staging.cppm`、`kdx/frame/vkrenderer_passrec.cppm`、
-  `kdx/frame/vkrenderer_offgraph.cppm`、`kdx/gfx/vkresources.cppm`、`kdx/gfx/vkresources_di_lights.cppm`、
-  `kdx/scene/render_list_impl.cppm`（face 矩阵/策略数据 staging）。
+- C++ 执行层：`kdx/frame/gi/rtgi_di.cppm`、`kdx/frame/gi/rtgi_di_impl.cppm`、
+  `kdx/frame/renderer/vkrenderer_scene_staging.cppm`、`kdx/frame/renderer/vkrenderer_passrec.cppm`、
+  `kdx/frame/renderer/vkrenderer_offgraph.cppm`、`kdx/gfx/resources/vkresources.cppm`、`kdx/gfx/resources/vkresources_di_lights.cppm`、
+  `kdx/scene/scene_runtime/render_list_impl.cppm`（face 矩阵/策略数据 staging）。
 - 工具/测试：`tools/imgqa/motion_noise_cmd.cpp`、`tools/imgqa/motion_noise_metric.cpp`
   （现有动态量具）；新增点光阴影边缘读数若放 `imgqa` 按 `kdx-diag` skill 走；单测随配置/
   图 plan/积分常量同步；`tests/test_scene_visibility.cppm` 等现有 shadow 锚保持。

@@ -380,7 +380,7 @@ TEST_CASE("ssgi_temporal: CPU↔shader 双源 temporal/spatial 纯数学锚 + ma
 		"读不到 ssgi_temporal.comp.slang");
 	REQUIRE_MESSAGE(!(spatialSrc = readRepoFile("kdx/shaders/ssgi_spatial.comp.slang")).empty(),
 		"读不到 ssgi_spatial.comp.slang");
-	REQUIRE_MESSAGE(!(cpuSrc = readRepoFile("kdx/base/ssgi_math.cppm")).empty(),
+	REQUIRE_MESSAGE(!(cpuSrc = readRepoFile("kdx/base/render_math/ssgi_math.cppm")).empty(),
 		"读不到 ssgi_math.cppm");
 
 	// ① 双份同式：3 条 temporal/spatial 纯数学函数在 shader 与 CPU 镜像各恰好出现一次。
@@ -475,7 +475,7 @@ TEST_CASE("ssgi_temporal: CPU↔shader 双源 temporal/spatial 纯数学锚 + ma
 		CHECK(found->at("sourceModule") == op.sourceModule);
 		CHECK(found->at("diff") == "nonDiff");
 		CHECK(found->at("adjointEntry") == "");
-		CHECK(found->at("mirrorModule") == "kdx/base/ssgi_math.cppm");
+		CHECK(found->at("mirrorModule") == "kdx/base/render_math/ssgi_math.cppm");
 		CHECK(found->at("mirrorAnchor") == op.mirrorAnchor);
 		CHECK(found->at("returnType") == op.returnType);
 		CHECK(found->at("differentiable") == false);
@@ -497,7 +497,7 @@ TEST_CASE("ssgi_temporal: CPU↔shader 双源 temporal/spatial 纯数学锚 + ma
 		REQUIRE(found != nullptr);
 		CHECK(found->at("diff") == "nonDiff");
 		CHECK(found->at("adjointEntry") == "");
-		CHECK(found->at("mirrorModule") == "kdx/base/ssgi_math.cppm");
+		CHECK(found->at("mirrorModule") == "kdx/base/render_math/ssgi_math.cppm");
 		CHECK(found->at("mirrorAnchor").is_string());
 		CHECK_FALSE(found->at("mirrorAnchor").get<std::string>().empty());
 		CHECK(found->at("returnType").is_string());
@@ -529,7 +529,7 @@ TEST_CASE("ssgi_temporal: 阶段 4 源树接线断言（shader 共享契约 / bo
 	CHECK(spatialShader.find("ssgiSpatialEdgeWeight(") != std::string::npos);
 	CHECK(spatialShader.find("ssgiSpatialTapKernel(") != std::string::npos);
 	// ③ SsgiTemporalBody 必调共享历史失效/换代判据（与 RTGI 去噪尾同口径）。
-	const std::string body = readSourceFile("frame/ssgi_temporal_body.cppm");
+	const std::string body = readSourceFile("frame/passes/ssgi_temporal_body.cppm");
 	REQUIRE(!body.empty());
 	CHECK(body.find("invalidatesTemporalHistory(sceneData.historyEvents())") != std::string::npos);
 	CHECK(body.find("historyGenerationAdvanced(") != std::string::npos);
@@ -538,7 +538,7 @@ TEST_CASE("ssgi_temporal: 阶段 4 源树接线断言（shader 共享契约 / bo
 	CHECK(body.find("ssgi_temporal.comp.spv") != std::string::npos);
 	CHECK(body.find("ssgi_spatial.comp.spv") != std::string::npos);
 	// ④ planSsgi 必有 velocity 读边与 2 条 history commit。
-	const std::string plan = readSourceFile("scene/render_graph_feature_compiler_plans_ssgi.cppm");
+	const std::string plan = readSourceFile("scene/render_graph/render_graph_feature_compiler_plans_ssgi.cppm");
 	REQUIRE(!plan.empty());
 	CHECK(plan.find("kVelocityName") != std::string::npos);
 	CHECK(plan.find("kSsgiTempName") != std::string::npos);

@@ -503,8 +503,8 @@ SSGI 低档要压噪声几乎一定需要时域累积，但它依赖的是 §4.6
 
 ### 已完成前置（已在代码落地，本计划直接消费）
 
-- **材质分账派生层（§5）**：`kdx/shaders/material_lobes.slang` + `kdx/base/material_lobes.cppm` 唯一派生点已落地（V10–V14 已承接）。
-- **`TemporalReprojection` 共享契约阶段 A/B（§4.6）**：`kdx/shaders/temporal_reprojection.slang`（7 个 shader 消费者）与 `kdx/base/history_events.cppm` 单源 reset 已落地（V15/V23/V24 已承接）；`VelocityConsumer::Ssgi` 枚举已在 `runtime_config.cppm` 预留，待步骤 4 接线。
+- **材质分账派生层（§5）**：`kdx/shaders/material_lobes.slang` + `kdx/base/core/material_lobes.cppm` 唯一派生点已落地（V10–V14 已承接）。
+- **`TemporalReprojection` 共享契约阶段 A/B（§4.6）**：`kdx/shaders/temporal_reprojection.slang`（7 个 shader 消费者）与 `kdx/base/core/history_events.cppm` 单源 reset 已落地（V15/V23/V24 已承接）；`VelocityConsumer::Ssgi` 枚举已在 `runtime_config.cppm` 预留，待步骤 4 接线。
 - **统一场景辐亮度场 + 持久化缓存（§2.3）**：漫反射 SH9 体场（`rtgi_volume_field.slang`）、自发光 SH9 场（`rtgi_emissive_probe.comp.slang`）、镜面 radiance probes（`specular_field.slang`，header v4）与磁盘缓存（`rtgi_bake.cppm`，format v5 / baker v6）均已落地并接入 IBL / SSR / 水面 / 次级命中（V19/V20/V22 已承接）。
 
 ### 已完成阶段（阶段 1–5，2026-12-29 落地）

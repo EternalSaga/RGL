@@ -182,7 +182,7 @@ struct UpsampleBaseline : IUpsampleEdgeStop
 [numthreads(8, 8, 1)]  // 与图侧装饰器申报的 RgComputeDesc::workgroup 逐字一致（同 rtgi_trace）
 /// @tparam U 法向项臂（`UpsampleBaseline` = 门关 / legacy 逐位档，`UpsampleRoughAware` = 交付档）。
 ///           构建侧由 `kdx_shader_specialize` 传 `-specialize <类型>`；两枚产物名见
-///           `kdx/frame/rtgi_realtime_denoise.cppm` 的 `upsampleSpvPath`。
+///           `kdx/frame/gi/rtgi_realtime_denoise.cppm` 的 `upsampleSpvPath`。
 void main<U : IUpsampleEdgeStop>(uint3 tid : SV_DispatchThreadID)
 {
     // 边界：dispatch 组数按 ceil(full/8)，非整除时尾部线程越界。**必须**早退（越界写 storage

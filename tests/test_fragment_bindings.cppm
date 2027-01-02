@@ -185,7 +185,7 @@ TEST_CASE("与 compute 表同 TU 共存不二义（命名族判据）") {
 TEST_CASE("消费点吃生成物（源树对账）：addRtaoEntry 里没有手抄 binding 号") {
 	// KDX_MODULE_SRC_DIR = <repo>/kdx（tests/CMakeLists.txt 定义；先例 = test_env_sh_band_gain）。
 	const std::string src =
-		stripComments(readText(fs::path{ KDX_MODULE_SRC_DIR } / "frame/shader_registry_fullscreen.cppm"));
+		stripComments(readText(fs::path{ KDX_MODULE_SRC_DIR } / "frame/renderer/shader_registry_fullscreen.cppm"));
 	REQUIRE(src.size() > 10000u);  // 先自证读到了整份文件（否则下面的"零命中"是假绿）
 
 	// 截 addRtaoEntry 函数体 = 签名 → 下一条顶层函数（"uint32_t ShaderRegistry::"）。

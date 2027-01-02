@@ -95,7 +95,7 @@ struct RtgiDollyPose {
 [[nodiscard]] std::optional<RtgiDollyPose> rtgiDollyPoseFromSpec(std::string_view spec);
 
 /**
- * 世界 up（与 `kdx/base/camera.cppm::CameraState::up` 的初值同一枚约定 = +Y）。
+ * 世界 up（与 `kdx/base/model/camera.cppm::CameraState::up` 的初值同一枚约定 = +Y）。
  * 🔴 它是**引擎的**约定，不是本工具可选的旋钮：右向量算错一根轴 ⟹ 「左右横移」量成"上下飘"，
  *   而表上三列照样出数（`lag` / DCR / 火点都不认识相机往哪儿动）。闭式锚 =
  *   `selftest_rtgi_dolly.cpp` 里那组「right ⟂ forward ⟂ up、且朝向逐位不变」。

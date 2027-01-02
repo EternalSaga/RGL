@@ -289,12 +289,12 @@ TEST_CASE("判据 D7：纯 evssm 不回退 RT 射线 + diRaster 图事实接线�
 	CHECK(hybridAt < traceAt);
 	CHECK(traceAt < oneAt);
 	// diRaster 图事实：字段存在 + 装配层从图事实写入 + render_list 消费为 dynamicOnly。
-	const std::string ctx = readKdxFile("base/scene_context.cppm");
-	const std::string world = readKdxFile("app/main_scene_world.cppm");
-	const std::string impl = readKdxFile("scene/render_list_impl.cppm");
-	REQUIRE_MESSAGE(!ctx.empty(), "读不到 base/scene_context.cppm");
-	REQUIRE_MESSAGE(!world.empty(), "读不到 app/main_scene_world.cppm");
-	REQUIRE_MESSAGE(!impl.empty(), "读不到 scene/render_list_impl.cppm");
+	const std::string ctx = readKdxFile("base/model/scene_context.cppm");
+	const std::string world = readKdxFile("app/runtime/main_scene_world.cppm");
+	const std::string impl = readKdxFile("scene/scene_runtime/render_list_impl.cppm");
+	REQUIRE_MESSAGE(!ctx.empty(), "读不到 base/model/scene_context.cppm");
+	REQUIRE_MESSAGE(!world.empty(), "读不到 app/runtime/main_scene_world.cppm");
+	REQUIRE_MESSAGE(!impl.empty(), "读不到 scene/scene_runtime/render_list_impl.cppm");
 	CHECK(ctx.find("bool diRaster = false;") != std::string::npos);
 	CHECK(world.find(".diRaster = graph.diRasterDecorated") != std::string::npos);
 	CHECK(impl.find("rg.ctx().get<RtgiGridTuning>().diRaster") != std::string::npos);

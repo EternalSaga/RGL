@@ -4,7 +4,7 @@ module;
 #include <string>
 
 /**
- * test_restir_window —— 债-215 运动自适应窗的**纯函数层判据**（kdx/base/restir_window.cppm）
+ * test_restir_window —— 债-215 运动自适应窗的**纯函数层判据**（kdx/base/render_math/restir_window.cppm）
  *
  * 期望值出处（独立于被测实现）：
  *  - 投影口径用显式视角几何闭式：相机在 (0,0,d) 看原点，右向量 = +X，
@@ -144,9 +144,9 @@ TEST_CASE("退化输入：视深非正 / proj00 非正 ⟹ 0（不许 NaN 漏进
 }
 
 TEST_CASE("接线对账：位移只有一个生产点，节点体只读载体（单一真相源）") {
-	const std::string tick = readSource("kdx/frame/restir_window_tick.cppm");
-	const std::string impl = readSource("kdx/frame/rtgi_restir_impl.cppm");
-	const std::string ecs = readSource("kdx/frame/ecs_impl.cppm");
+	const std::string tick = readSource("kdx/frame/ecs/restir_window_tick.cppm");
+	const std::string impl = readSource("kdx/frame/gi/rtgi_restir_impl.cppm");
+	const std::string ecs = readSource("kdx/frame/ecs/ecs_impl.cppm");
 	CHECK(tick.find("reprojectionDisplacementPx(curVP, prevVP") != std::string::npos);
 	CHECK(impl.find("reprojectionDisplacementPx") == std::string::npos);  // 渲染器不算位移
 	CHECK(impl.find("selectRestirHistoryWindow(restirWindowLive->reprojectionPx") != std::string::npos);

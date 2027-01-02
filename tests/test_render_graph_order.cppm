@@ -5,8 +5,8 @@ module;
  * ## 被测是什么
  * 链上特性（velocity / velocity_skinned / ssr / aa.taa / ao_apply / 诊断两枚）的落图次序
  * **不再**由装饰器内联判定（旧谓词已随 §7 T9c 删除），而由两份东西共同承载：
- *   ① 目录申报 `RgImplementationDesc::after/before`（kdx/scene/render_graph_features_catalog.cppm）；
- *   ② `checkAdoptionOrder`（kdx/scene/render_graph_feature_compiler_impl.cppm）：adopt 时若
+ *   ① 目录申报 `RgImplementationDesc::after/before`（kdx/scene/render_graph/render_graph_features_catalog.cppm）；
+ *   ② `checkAdoptionOrder`（kdx/scene/render_graph/render_graph_feature_compiler_impl.cppm）：adopt 时若
  *      「必须在我之前的那一枚」的 provides pass 已在图里 → `RgRefusalCode::orderConflict`。
  * 旧护栏 `decoration_order_predicate_checks`（docs/风格检查规则.md §15.7 记其退役）扫的是 ① 之前的
  * 旧轨，链装饰器全部退场后它的锚点消费者会归零。本文件是换轨后的**永久机器判据**：

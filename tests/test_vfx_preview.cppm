@@ -5,7 +5,7 @@ module;
 /**
  * test_vfx_preview —— 格子编辑器 VFX 预览纯值控制器（vfx_preview，kdxgame，零设备）。
  *
- * 被测 = kdx/game/mesh_editor/vfx_preview.cppm：
+ * 被测 = kdx/game/mesh_editor/cellmap/vfx_preview.cppm：
  *  - 两格 → 锚点换算（格心 x/z + 该层表面 y；caster yaw 指向 target）；
  *  - 越界格 / 空 effect id / 坏 effect id 错误串点名（不静默）；
  *  - VfxPreviewSession 独立预览句柄：play 停旧起新、stop 清空、坏 id 后槽为空；

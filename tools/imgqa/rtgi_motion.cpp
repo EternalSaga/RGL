@@ -14,7 +14,7 @@
 // 抖动相位 = Halton(**绝对帧号**)，机位 = 帧号的纯函数 ⟹ 两臂在同一个绝对帧号上量的就是同一台
 // 相机（A/A 才可能逐位相同，A/B 才是同一实验）。dt 驱动 ⟹ 两条时间轴在两个进程里根本不对齐
 // （`tools/imgqa/temporal.cpp` 头注释记的就是这件事；推拉档同理：位移 = 每帧量 × 帧号）。
-// 两枚门共用引擎里那一枚帧号计数器（`kdx/base/camera.cppm::applyFrameDrivenMotion`）⟹ 偏航与
+// 两枚门共用引擎里那一枚帧号计数器（`kdx/base/model/camera.cppm::applyFrameDrivenMotion`）⟹ 偏航与
 // 推拉描述的是**同一段时间**，不是两条各自的时间轴。
 //
 // ## 两档激励量的不是同一件事（读表的人必须先知道这一条）
@@ -319,15 +319,15 @@ void printDomainCaveat(RtgiMotionReport& r, const RtgiMotionArm& a, const RtgiMo
     r.print("\n── 🔴 两臂**不同域**（这条链上的 meanLuma / p50 / p95 比值因此不可读，先读这段）──\n");
     r.print("  事实：臂 %s 的日志里有 \"%s\"（ReSTIR 生产段），臂 %s 没有 ⟹ 两臂跑的是两条生产段。\n",
         a.log.restirArm ? "A" : "B", kRtgiLogRestir, a.log.restirArm ? "B" : "A");
-    r.print("  写这一面的 pass：**同一个**（`kdx/scene/render_graph_feature_compiler_plans_rtgi_passes.cppm` 的 "
+    r.print("  写这一面的 pass：**同一个**（`kdx/scene/render_graph/render_graph_feature_compiler_plans_rtgi_passes.cppm` 的 "
             "`rtgi_upsample` 写 `rtgi_diffuse_full`，两条臂共用同一张 `rtgi_upsample.comp.slang`）。\n");
     r.print("  但**喂进去的量不同域**：对照臂 `rtgi_fixed` ← `rtgi_history_fix`（入射辐亮度 L）；"
             "ReSTIR 臂 `rtgi_fixed` ← `restir_resolve`（**出射 radiance**，已乘 BRDF·visibility）"
             "——口径见 `kdx/shaders/restir_resolve.comp.slang` 文件头与 "
-            "`kdx/frame/rtgi_restir_impl.cppm::resolve` 的启动日志原文。\n");
+            "`kdx/frame/gi/rtgi_restir_impl.cppm::resolve` 的启动日志原文。\n");
     r.print("  消费者按一个位选路：`kdx/shaders/scene.slang::RtgiParamsBlock::finalParams.x`"
-            "（CPU 侧 = `kdx/app/main_impl.cppm` 的 `tuning.restirFinalBrdf = rtgiTraceDecorated "
-            "&& rtgi.restir`，经 `kdx/scene/render_list_scene_tail.cppm` 写入）。读取面 = "
+            "（CPU 侧 = `kdx/app/runtime/main_impl.cppm` 的 `tuning.restirFinalBrdf = rtgiTraceDecorated "
+            "&& rtgi.restir`，经 `kdx/scene/scene_runtime/render_list_scene_tail.cppm` 写入）。读取面 = "
             "`kdx/shaders/rtgi.slang`：对照臂走 `rtgiIrradiance`（返回 `π·L`，随后 `rtgiDiffuse` "
             "除 π、乘 albedo/π），ReSTIR 臂走 `rtgiRealtimeRadiance`（**原样加**，再乘一次就是双乘）。\n");
     r.print("  ⟹ 附件上 ReSTIR 臂比对照臂**恰好少乘一次 π、多乘一次 albedo**（净 ≈ ×albedo），"

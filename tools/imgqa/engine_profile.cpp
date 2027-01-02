@@ -13,7 +13,7 @@
 //    直接打成 `0.000000` = 引擎读到 0）。2026-12-07 全文件收口：机位/激励/env/ao/spin、
 //    taa 调参（`rewriteTaaBlock` 与合成段两处）、`render_scale`、合成的 light/ambient/exposure。
 //    ⟹ 整数样值现在打成 `0` / `1` / `5`（原来是 `0.000000`）：引擎的 lua 读取层把整数与浮点
-//    合并成一个 Number（`kdx/base/lua_config.cppm` 的 `LuaType`），所以这是文本形态变化、
+//    合并成一个 Number（`kdx/base/config/lua_config.cppm` 的 `LuaType`），所以这是文本形态变化、
 //    不是值变化。剩下的 `std::to_string` 全在**整型**键上（size / dump_frame / rpc_port /
 //    shadow_lod / force_cascade），别再往 double 上加。
 
@@ -283,7 +283,7 @@ void writeSyntheticShadowLua(const std::string& outDir, const ProfileOpts& o)
     // izb 子表是**唯一形态**（硬切 2026-10-17：扁平布尔 = 引擎启动报错），dump_frame 才按需写。
     // ⚠ 只校验两个顶层键：izb 子表的 on/grid/dump_frame 在解析器里是 `t["…"]` 形态，
     //   knownRootKeys 的 `root["…"]` 正则抽不到，写进校验集会把校验器自己变成假阳性源。
-    assertKeys("shadow.lua", {"mode", "izb"}, knownRootKeys("kdx/base/shadow_config_impl.cppm"));
+    assertKeys("shadow.lua", {"mode", "izb"}, knownRootKeys("kdx/base/config/shadow_config_impl.cppm"));
     writeTextFile(outDir + "/shadow.lua",
         "return { mode = \"" + shadowMode + "\", izb = { on = " + lb(izb)
         + (o.izbDumpFrame > 0 ? ", dump_frame = " + std::to_string(o.izbDumpFrame) : "")
@@ -598,7 +598,7 @@ void writeSyntheticDiagnosticsLua(const std::string& outDir, const ProfileOpts& 
         "texel_canary", "style_dist", "tex_dist", "texture_force_size",
         "texture_force_white", "texture_force_unorm", "profiler", "imgui", "config_reload",
         "shader_reload", "picking", "rpc", "rpc_port"};
-    assertKeys("diagnostics.lua", diagKeys, knownRootKeys("kdx/base/diagnostics_impl.cppm"));
+    assertKeys("diagnostics.lua", diagKeys, knownRootKeys("kdx/base/debug/diagnostics_impl.cppm"));
     // 🔴 **一枚键一行、且键在行首**：`ensureRpcProfileForm` 的覆写与追加都走「顶层键」口径
     // （`findKeyHits` 要求键是行首第一个 token）。旧排版把 picking/rpc/rpc_port 挤在同一行，
     // 于是那枚口径找不到它们 ⟹ 追加出重复键（本轮实测：自检抛「顶层键 rpc 命中 0 处」）。
@@ -624,7 +624,7 @@ void writeSyntheticSceneLua(const std::string& outDir, const ProfileOpts& o)
            "environment", "light", "spin", "exposure", "ao"};
     if (o.aa == Aa::Taa)
         sceneKeys.insert("taa");  // 只在 TAA 真在图时写这段（批 14.6：开关在 runtime 的 aa，本块只剩调参）
-    assertKeys("scene.lua", sceneKeys, knownRootKeys("kdx/base/scene_config_impl.cppm"));
+    assertKeys("scene.lua", sceneKeys, knownRootKeys("kdx/base/config/scene_config_impl.cppm"));
     // 三枚 double 分量的文本（light 方向 / ambient）。🔴 原先是 `std::to_string` = **固定 6 位
     // 小数**（不是 6 位有效数字）：0.5 打成 "0.500000" 还无害，但 `--ambient 0.0000001` 会被
     // 打成 "0.000000" = 引擎静默读到 0，而工具以为写了那个值。改成与整张 lua 同一档 17 位往返。

@@ -21,7 +21,7 @@ description: Knodax 的 Lua 用法手册——判断一份数据/逻辑该不该
 
 ## 0. 现状（2027-01-01）
 
-- 配置层：`lua_config`（`kdx/base/lua_config.cppm`）已全量跑 lua_cpp；VM 求值后经
+- 配置层：`lua_config`（`kdx/base/config/lua_config.cppm`）已全量跑 lua_cpp；VM 求值后经
   `lua.data_embed::from_embed` 深拷贝到 `lua.data` 纯数据值树，配置句柄不再自造一份值树拷贝。
 - 纯数据 table 读写：`lua.data`（值模型 / 反序列化 / 修改 / 规范化序列化）+ `lua.data_embed`
   （VM 值 ↔ 数据值树的显式深拷贝桥）。已接消费方：`project_create`（新项目骨架全部由值树
@@ -86,7 +86,7 @@ description: Knodax 的 Lua 用法手册——判断一份数据/逻辑该不该
 |---|---|---|
 | 读/改/写**纯数据** Lua 源码（配置档、项目清单、编辑器 doc、工具数据档） | `import lua.data`：`parse_data_source` / `emit_data_source` + `Value`/`Table` | 不建 VM、不执行、有显式上限；拒绝函数/表达式/语句，错误带 0-based `chunk:line:col` 或 `$.path` |
 | 已经用 VM 求值出的任意 Lua table（允许表达式/算术，或要指令/内存上限） | `import lua.data_embed`：`from_embed(const embed::LuaValue&)` / `to_embed(State&, const Value&)` | 显式深拷贝桥；函数/userdata/线程/表键等不可表示值带路径报错，不静默丢字段 |
-| Knodax 现有配置装载入口（`scene.lua`/`runtime.lua` 等，允许 `1+2` 表达式） | `lua_config`（`kdx/base/lua_config.cppm`） | 内部仍是 `lua.embed` VM 求值 + `from_embed` 落到 `lua.data` 值树；`LuaValue/LuaTable` 是值树视图（0-based） |
+| Knodax 现有配置装载入口（`scene.lua`/`runtime.lua` 等，允许 `1+2` 表达式） | `lua_config`（`kdx/base/config/lua_config.cppm`） | 内部仍是 `lua.embed` VM 求值 + `from_embed` 落到 `lua.data` 值树；`LuaValue/LuaTable` 是值树视图（0-based） |
 | `.lua` 逻辑脚本（函数/闭包/控制器） | 文本 + `lua.embed`（脚本宿主 / 外部编辑器） | 脚本不是数据表，绝不走 `lua.data` 序列化再写出 |
 
 **数据模型与确定性（实现 = `third_party/lua_cpp/src/data/`）：**

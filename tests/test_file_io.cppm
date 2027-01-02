@@ -2,7 +2,7 @@ module;
 #include <doctest/doctest.h>
 #include <initializer_list>  // 花括号 for / {a,b} 实参：initializer_list 不经 import 传递（modules 坑）
 /**
- * test_file_io —— 全仓唯一文件 IO 出口（`kdx/base/file_io.cppm`）的判据。
+ * test_file_io —— 全仓唯一文件 IO 出口（`kdx/base/core/file_io.cppm`）的判据。
  *
  * ## 判据（每条都对着一处真实错法，不是"接口存在"）
  * 1. **"打不开"与"存在但为空"必须分开**：前者 nullopt、后者空 Bytes。读成一样 = "上次写崩

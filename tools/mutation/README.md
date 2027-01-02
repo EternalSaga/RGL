@@ -25,20 +25,20 @@ just mutation -- --baseline          # 只重编 + 跑基线（怀疑工装自�
 
 ```bash
 SIG=$(python3 tools/mutation/mut_sig.py --sources \
-        tools/mutation/plugin_taa_jitter.cpp tools/mutation/mut_iface.hpp kdx/base/taa_jitter.cppm)
+        tools/mutation/plugin_taa_jitter.cpp tools/mutation/mut_iface.hpp kdx/base/render_math/taa_jitter.cppm)
 build/tools/mutation/kdx_mutation build/tools/mutation/libkdx_mutation_taa.so "$SIG"; echo rc=$?
 ```
 （不传签名也能跑，但会少掉"跑了旧 .so"那一层保护 —— 宿主会印一行 ⚠ 提醒。）
 
 ## 被测的是什么
 
-靶子 = `kdxbase` 的叶子纯模块 `kdx/base/taa_jitter.cppm`（纯函数、零设备依赖，
+靶子 = `kdxbase` 的叶子纯模块 `kdx/base/render_math/taa_jitter.cppm`（纯函数、零设备依赖，
 主链已有 `tests/test_taa_jitter.cppm` 在守它）。一个 `.so` 里并存**两份被测实现**，
 宿主把同一批断言各跑一遍，输出一张矩阵：
 
 | 列 | 被测的是谁 | 变异落点 | 需要重编 |
 |---|---|---|---|
-| `direct` | `import taa_jitter;` 后调模块里那份（kdxbase 的 `taa_jitter.cppm.o` 链进 .so） | `kdx/base/taa_jitter.cppm` | 该模块的 BMI + .o + 插件 |
+| `direct` | `import taa_jitter;` 后调模块里那份（kdxbase 的 `taa_jitter.cppm.o` 链进 .so） | `kdx/base/render_math/taa_jitter.cppm` | 该模块的 BMI + .o + 插件 |
 | `mirror` | 插件自带的抄本（`MIRROR BEGIN/END` 段） | 插件这一个 TU | **只有插件** |
 
 于是"哪条断言为哪个变异变红"直接落在台账的 (列, 断言) 两栏；而"镜像变异绝不可能红在
@@ -93,7 +93,7 @@ A5 = 除零护栏的反向用例、A6 = 跳切阈值两侧各一条）。
 
 ## 归因与真 `kdx_tests` 的一致性（**已实测一次**，2026-11-15）
 
-同一条 M6（`kdx/base/taa_jitter.cppm` 里 `i % base` → `i / base`）两边各跑一次：
+同一条 M6（`kdx/base/render_math/taa_jitter.cppm` 里 `i % base` → `i / base`）两边各跑一次：
 
 | | 红什么 | 耗时 |
 |---|---|---|

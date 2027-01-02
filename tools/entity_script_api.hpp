@@ -2,7 +2,7 @@
 //
 // 用途与对账口径与 `tools/play_script_api.hpp` 逐字同构，只换了一份 API：
 // 语义来源（脚本名 / arity / 返回值 / 可失败 / 所有权 / has_context）一律取运行时契约清单
-// （`EntityScriptHost::ffiContractJson()`，注册表 = kdx/game/mesh_editor/entity_script_impl.cppm
+// （`EntityScriptHost::ffiContractJson()`，注册表 = kdx/game/mesh_editor/play/entity_script_impl.cppm
 // 的 `registerFfi`，是唯一真相源）；C++ 函数指针类型里没有参数名，所以**参数名只能从本文件
 // 的 AST 来**（`third_party/lua_cpp/tools/ffi/sig_dump` + `apigen.py`）。
 //

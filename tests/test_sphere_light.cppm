@@ -2,7 +2,7 @@ module;
 /**
  * test_sphere_light —— 球形区域光纯数学层（docs/raster_di_plan.md 阶段 1 批 1A）的判据 D5。
  *
- * ## 被测面（kdx/base/sphere_light_math.cppm，与 point_light_model.slang 同式）
+ * ## 被测面（kdx/base/render_math/sphere_light_math.cppm，与 point_light_model.slang 同式）
  *   ① `radius <= 0` 逐位退化：漫反射恒等 `max(cosTheta, 0)`（正/负/零）、
  *      `specNorm == 1.0f`、`specDir == toLight / max(dist, 1e-4)` 精确逐位相等；
  *   ② `cosTheta = ±h` 的 C0/C1 连续性（数值有限差分验证左导数≈右导数，闭式内点对账）；

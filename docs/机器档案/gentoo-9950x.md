@@ -31,7 +31,7 @@
 
 ## 默认设备选择（`just run`）
 
-`pickPhysicalDevice` 打分式（`kdx/gfx/utils.cppm`）：
+`pickPhysicalDevice` 打分式（`kdx/gfx/vk/utils.cppm`）：
 `coreCount×1000 + 显存GiB×10 + 类型分（dGPU +500 / iGPU +200）`，取最高。
 
 按本机实测值算：

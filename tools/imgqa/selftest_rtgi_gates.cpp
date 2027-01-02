@@ -75,7 +75,7 @@ void checkGatesFaceNeedleRejectsFallback(Checker& c)
     for (const auto& n : need)
         if (n.needle.rfind(kRtgiAttachment, 0) == 0)
             face = n.needle;
-    // 门关时引擎打的是这一行（原文见 `kdx/scene/render_graph_rtslot.cppm` 的 fallback 分支）。
+    // 门关时引擎打的是这一行（原文见 `kdx/scene/render_graph/render_graph_rtslot.cppm` 的 fallback 分支）。
     const std::string fallbackLine
         = "[info] [render_graph_rtslot.cppm:435] rtgi_diffuse_full fallback: 1x1 rgba16_f slot 8100";
     c.chk("G2 面指纹**不是**裸附件名（旧判据的形态：门关的 fallback 行也含裸名 = 全靠另一条兜住）",

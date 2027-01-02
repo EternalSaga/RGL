@@ -1,6 +1,6 @@
 --!role config engine
 -- 独立入口配置：just playground bistro-out。
--- profile 契约 → kdx/base/playground_config.cppm（交互相机 / 热重载保持开启）。
+-- profile 契约 → kdx/base/config/playground_config.cppm（交互相机 / 热重载保持开启）。
 return {
     profile = "default",
     profiles = {

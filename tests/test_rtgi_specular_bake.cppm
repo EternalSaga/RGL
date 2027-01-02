@@ -341,7 +341,7 @@ TEST_CASE("C2c 分批烘焙与硬失败契约：probeBase 偏移 / 分批独立�
 	CHECK(kSpecularProbeFlagSlotBytes == sizeof(SceneSpecularProbeFlag));
 	CHECK(probe.find("RWStructuredBuffer<SceneSpecularProbeFlag> g_probeFlags") != std::string::npos);
 
-	const fs::path gfxDir = fs::path(KDX_SHADER_SRC_DIR).parent_path() / "gfx";
+	const fs::path gfxDir = fs::path(KDX_SHADER_SRC_DIR).parent_path() / "gfx/backends";
 	const auto readStripped = [&](const char* name) {
 		return stripComments(Knodax::file_io::readText(gfxDir / name).value_or(""));
 	};

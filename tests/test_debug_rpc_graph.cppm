@@ -2,7 +2,7 @@ module;
 /**
  * test_debug_rpc_graph —— /graph 三个只读面的 JSON 投影（纯 CPU，无设备 / 无 registry）
  *
- * 被测 = kdx/frame/debug_rpc_graph.cppm：
+ * 被测 = kdx/frame/debug/debug_rpc_graph.cppm：
  *   ① catalog 只读面投影（7 语义槽 / 能力键 / base 名字）；
  *   ② state 结构齐全且 **state 段递归无 implementation 键**（实现名只在 resolution）；
  *   ③ resolution 的 aa → aa.off / resolved、provenance.unknownCount = 0。

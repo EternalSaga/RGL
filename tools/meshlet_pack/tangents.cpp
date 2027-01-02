@@ -3,7 +3,7 @@
 // 实现注意：
 //   · 顶点记录是 48B ModelVertex 契约（format.h），这里只用字段偏移常量、不写裸字节数。
 //   · 工具不链 glm（依赖红线：只 meshoptimizer + tinygltf）⟹ 自带最小 Vec2/Vec3 运算，
-//     算式与 kdx/base/gltf_loader_impl.cppm 的 C++ 版逐式同义（两份实现有意不共享代码，
+//     算式与 kdx/base/assets/gltf_loader_impl.cppm 的 C++ 版逐式同义（两份实现有意不共享代码，
 //     理由 = tools 不链引擎，见 glb_source.cpp 头注）。
 //   · 累加用 double 存每顶点的 ∂P/∂u、∂P/∂v 和：村庄单资产几万顶点、浮点加法不满足
 //     结合律，double 只是把"逐三角累加序"的 round-off 压到不改变方向的量级；判据不看
@@ -57,7 +57,7 @@ Vec2 loadVec2(const uint8_t* vertex, uint32_t offset)
     return {f[0], f[1]};
 }
 
-/// Frisvad 2012 解析正交基（与 kdx/base/gltf_loader.cppm::frisvadTangent 同式）：
+/// Frisvad 2012 解析正交基（与 kdx/base/assets/gltf_loader.cppm::frisvadTangent 同式）：
 /// 返回单位 tangent ⟂ 单位 n；n.z 逼近 −1 的奇点显式回落 (0,−1,0)。
 Vec3 frisvad(const Vec3& n)
 {

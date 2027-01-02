@@ -12,7 +12,7 @@
 // 淡出，最后按投影法线角把地平线夹进 `[n−π/2, n+π/2]` 并调闭式积分
 // `gtaoIntegrateArc(h1, h2, n)` 求平均、乘 `length(projN)`。
 //
-// 数学定义与 `kdx/base/gtao_math.cppm` **同一式**（CPU 参考是单测锚，两侧必须同步改）。
+// 数学定义与 `kdx/base/render_math/gtao_math.cppm` **同一式**（CPU 参考是单测锚，两侧必须同步改）。
 //
 // ## 确定性（V7 判据前提）
 //
@@ -56,7 +56,7 @@ static const float kGtaoMaxRadiusPx = 48.0;
 // 切片数 × 每翼步数（每像素 3×2×4 = 24 次深度采样，半分辨率 = 全像素成本 1/4）。
 static const uint kGtaoSliceCount = 3u;
 static const uint kGtaoStepsPerWing = 4u;
-// Hi-Z 金字塔最大 mip 索引（kdx/base/hi_z_math.cppm kHiZMipLevels = 8 级 → 0..7；
+// Hi-Z 金字塔最大 mip 索引（kdx/base/render_math/hi_z_math.cppm kHiZMipLevels = 8 级 → 0..7；
 // 步距上限 48px 对应 mip 4，钳 5 留余量）。
 static const uint kGtaoMaxMip = 5u;
 // 天空判据阈值（与 rtao.frag / ao.frag / hi_z 同口径）。
@@ -66,7 +66,7 @@ static const float kGtaoPi = 3.14159265358979323846;
 static const float kGtaoHalfPi = 1.57079632679489661923;
 static const float kGtaoTwoPi = 6.28318530717958647692;
 
-/// 切面可见度闭式积分（与 kdx/base/gtao_math.cppm::gtaoIntegrateArc 同一式）。
+/// 切面可见度闭式积分（与 kdx/base/render_math/gtao_math.cppm::gtaoIntegrateArc 同一式）。
 float gtaoIntegrateArc(float h1, float h2, float n)
 {
     const float a = -cos(2.0 * h1 - n) + cos(n) + 2.0 * h1 * sin(n);
@@ -74,7 +74,7 @@ float gtaoIntegrateArc(float h1, float h2, float n)
     return 0.25 * (a + b);
 }
 
-/// 距离衰减（与 kdx/base/gtao_math.cppm::gtaoFalloff 同一式）。
+/// 距离衰减（与 kdx/base/render_math/gtao_math.cppm::gtaoFalloff 同一式）。
 float gtaoFalloff(float dist, float radius)
 {
     if (dist <= 0.0)

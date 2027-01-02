@@ -1,7 +1,7 @@
 module;
 #include <doctest/doctest.h>
 /**
- * test_sim_control —— 会话级模拟控制（T2a，kdx/base/sim_clock.cppm）的**无设备判据**。
+ * test_sim_control —— 会话级模拟控制（T2a，kdx/base/sim/sim_clock.cppm）的**无设备判据**。
  *
  * ## 期望值出处（独立于被测实现）
  *
