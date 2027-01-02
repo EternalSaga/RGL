@@ -341,105 +341,7 @@ TEST_CASE("MaterialDebugPush 布局：16B 四格零 padding（width/height/view/
 	CHECK(offsetof(MaterialDebugPush, pad) == 12);
 }
 
-TEST_CASE("TrainingAccumAdjointPush 布局：pass7 标量子集 68B scalar 紧排（3B-2b-2b）") {
-	// 期望值出处 = kdx/shaders/training_accum_adjoint.comp.slang：
-	//   uint width/height（0/4）→ int2 renderSize(8) / upscaleSize(16) /
-	//   previousFrameUpscaleSize(24) / maxRenderSize(32) → float2 jitterOffset(40) /
-	//   downscaleFactor(48) → float deltaPreExposure(56) / frameIndex(60) /
-	//   jitterPhaseCount(64)，总 68B（scalar layout 所有标量/向量 4 对齐、零 padding）。
-	CHECK(sizeof(TrainingAccumAdjointPush) == 68);
-	CHECK(offsetof(TrainingAccumAdjointPush, width) == 0);
-	CHECK(offsetof(TrainingAccumAdjointPush, height) == 4);
-	CHECK(offsetof(TrainingAccumAdjointPush, renderSize) == 8);
-	CHECK(offsetof(TrainingAccumAdjointPush, upscaleSize) == 16);
-	CHECK(offsetof(TrainingAccumAdjointPush, previousFrameUpscaleSize) == 24);
-	CHECK(offsetof(TrainingAccumAdjointPush, maxRenderSize) == 32);
-	CHECK(offsetof(TrainingAccumAdjointPush, jitterOffset) == 40);
-	CHECK(offsetof(TrainingAccumAdjointPush, downscaleFactor) == 48);
-	CHECK(offsetof(TrainingAccumAdjointPush, deltaPreExposure) == 56);
-	CHECK(offsetof(TrainingAccumAdjointPush, frameIndex) == 60);
-	CHECK(offsetof(TrainingAccumAdjointPush, jitterPhaseCount) == 64);
-}
-
-TEST_CASE("TrainingAccumLrAdjointPush 布局：pass7 LR 转置 40B scalar 紧排（3B-2b-2c）") {
-	// 期望值出处 = kdx/shaders/training_accum_lr_adjoint.comp.slang：
-	//   uint width/height（0/4）→ int2 renderSize(8)/upscaleSize(16)/maxRenderSize(24) →
-	//   float2 jitterOffset(32)，总 40B。
-	CHECK(sizeof(TrainingAccumLrAdjointPush) == 40);
-	CHECK(offsetof(TrainingAccumLrAdjointPush, width) == 0);
-	CHECK(offsetof(TrainingAccumLrAdjointPush, height) == 4);
-	CHECK(offsetof(TrainingAccumLrAdjointPush, renderSize) == 8);
-	CHECK(offsetof(TrainingAccumLrAdjointPush, upscaleSize) == 16);
-	CHECK(offsetof(TrainingAccumLrAdjointPush, maxRenderSize) == 24);
-	CHECK(offsetof(TrainingAccumLrAdjointPush, jitterOffset) == 32);
-}
-
-TEST_CASE("TrainingInstabilityAdjointPush 布局：pass6 adjoint 52B scalar 紧排（3B-2b-2d）") {
-	// 期望值出处 = kdx/shaders/training_instability_adjoint.comp.slang：
-	//   uint width; uint height; int2 renderSize; int2 previousFrameRenderSize;
-	//   int2 maxRenderSize; float2 jitterOffset; float2 previousFrameJitterOffset;
-	//   float deltaPreExposure;
-	CHECK(sizeof(TrainingInstabilityAdjointPush) == 52);
-	CHECK(offsetof(TrainingInstabilityAdjointPush, width) == 0);
-	CHECK(offsetof(TrainingInstabilityAdjointPush, height) == 4);
-	CHECK(offsetof(TrainingInstabilityAdjointPush, renderSize) == 8);
-	CHECK(offsetof(TrainingInstabilityAdjointPush, previousFrameRenderSize) == 16);
-	CHECK(offsetof(TrainingInstabilityAdjointPush, maxRenderSize) == 24);
-	CHECK(offsetof(TrainingInstabilityAdjointPush, jitterOffset) == 32);
-	CHECK(offsetof(TrainingInstabilityAdjointPush, previousFrameJitterOffset) == 40);
-	CHECK(offsetof(TrainingInstabilityAdjointPush, deltaPreExposure) == 48);
-}
-
-TEST_CASE("TrainingReactivityAdjointPush 布局：pass5 重放 60B scalar 紧排（3B-2b-2c）") {
-	// 期望值出处 = kdx/shaders/training_reactivity_adjoint.comp.slang：
-	//   uint width/height（0/4）→ int2 renderSize(8)/previousFrameRenderSize(16)/
-	//   maxRenderSize(24) → float4 deviceToViewDepth(32) → float2 jitterOffset(48) →
-	//   float viewSpaceToMetersFactor(56)，总 60B。
-	CHECK(sizeof(TrainingReactivityAdjointPush) == 60);
-	CHECK(offsetof(TrainingReactivityAdjointPush, width) == 0);
-	CHECK(offsetof(TrainingReactivityAdjointPush, height) == 4);
-	CHECK(offsetof(TrainingReactivityAdjointPush, renderSize) == 8);
-	CHECK(offsetof(TrainingReactivityAdjointPush, previousFrameRenderSize) == 16);
-	CHECK(offsetof(TrainingReactivityAdjointPush, maxRenderSize) == 24);
-	CHECK(offsetof(TrainingReactivityAdjointPush, deviceToViewDepth) == 32);
-	CHECK(offsetof(TrainingReactivityAdjointPush, jitterOffset) == 48);
-	CHECK(offsetof(TrainingReactivityAdjointPush, viewSpaceToMetersFactor) == 56);
-}
-
-TEST_CASE("TrainingDparamsReducePush 布局：16B 四格（width/height/renderWidth/renderHeight）") {
-	// 期望值出处 = kdx/shaders/training_dparams_reduce.comp.slang：
-	//   uint width/height（0/4 = 输出分辨率块网格）→ uint renderWidth/renderHeight（8/12 =
-	//   reactivity 块网格，3B-2b-2c 追加）。16B。
-	CHECK(sizeof(TrainingDparamsReducePush) == 16);
-	CHECK(offsetof(TrainingDparamsReducePush, width) == 0);
-	CHECK(offsetof(TrainingDparamsReducePush, height) == 4);
-	CHECK(offsetof(TrainingDparamsReducePush, renderWidth) == 8);
-	CHECK(offsetof(TrainingDparamsReducePush, renderHeight) == 12);
-}
-
-TEST_CASE("TrainingTemporalPrevOut{Clear,Adjoint,Finalize}Push 布局（切片 3a：8B / 24B / 16B）") {
-	// 期望值出处 = kdx/shaders/training_temporal_prev_out_{clear,adjoint,finalize}.comp.slang：
-	// clear: width@0/height@4（8B）；adjoint: width/height/velocityWidth/velocityHeight/
-	// temporalActive@0..16 + temporalWeight@20（24B）；finalize: width/height/temporalActive@0..8
-	// + temporalWeight@12（16B）。
-	CHECK(sizeof(TrainingTemporalPrevOutClearPush) == 8);
-	CHECK(offsetof(TrainingTemporalPrevOutClearPush, width) == 0);
-	CHECK(offsetof(TrainingTemporalPrevOutClearPush, height) == 4);
-	CHECK(sizeof(TrainingTemporalPrevOutAdjointPush) == 24);
-	CHECK(offsetof(TrainingTemporalPrevOutAdjointPush, width) == 0);
-	CHECK(offsetof(TrainingTemporalPrevOutAdjointPush, height) == 4);
-	CHECK(offsetof(TrainingTemporalPrevOutAdjointPush, velocityWidth) == 8);
-	CHECK(offsetof(TrainingTemporalPrevOutAdjointPush, velocityHeight) == 12);
-	CHECK(offsetof(TrainingTemporalPrevOutAdjointPush, temporalActive) == 16);
-	CHECK(offsetof(TrainingTemporalPrevOutAdjointPush, temporalWeight) == 20);
-	CHECK(sizeof(TrainingTemporalPrevOutFinalizePush) == 16);
-	CHECK(offsetof(TrainingTemporalPrevOutFinalizePush, width) == 0);
-	CHECK(offsetof(TrainingTemporalPrevOutFinalizePush, height) == 4);
-	CHECK(offsetof(TrainingTemporalPrevOutFinalizePush, temporalActive) == 8);
-	CHECK(offsetof(TrainingTemporalPrevOutFinalizePush, temporalWeight) == 12);
-}
-
-TEST_CASE("数量锚点：生成物里恰好 71 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
+TEST_CASE("数量锚点：基础生成物里恰好 57 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
 	// 🔴 先钉"读到了真文件"，再钉总数——空文本上的 count==8 是假绿，而"文件读不到"恰恰是
 	// 路径写错、生成物被删这类真事故的样子。
 	const std::string text = readProduct();
@@ -502,20 +404,13 @@ TEST_CASE("数量锚点：生成物里恰好 71 个 struct（漏登记一枚 sha
 	// 批 1B-1 光栅直接光 Tiled 剔除新增一枚：`DiTileCullPush`（di_tile_cull.comp.slang）。
 	// 阶段 2 批 2A 静态点光八面体阴影烘焙新增一枚：`StaticPointShadowBakePush`
 	// （static_point_shadow_bake.comp.slang）。
-	// 阶段 3B-2a 训练 loss 段新增三枚（TrainingGtUploadPush / TrainingLossPush /
-	// TrainingLossReducePush，均 8B = 2×uint）。
-	// 阶段 3B-2b-1 再增两枚：TrainingRcasAdjointPush / TrainingDparamsReducePush（同 8B）。
-	// 阶段 3B-2b-2b 再增一枚：TrainingAccumAdjointPush（前向 pass7 push 标量子集 68B）。
-	// 阶段 3B-2b-2c 再增两枚：TrainingAccumLrAdjointPush（40B）/
-	// TrainingReactivityAdjointPush（60B）；TrainingDparamsReducePush 扩到 16B。
-	// 阶段 4 切片 2 再增两枚：TrainingLossTemporalPush（20B）/ TrainingTemporalDlossPush（16B）；
-	// TrainingLossReducePush 扩到 16B（temporalActive/temporalWeight）。
-	// 阶段 4 切片 3a 再增三枚：TrainingTemporalPrevOutClearPush（8B）/
-	// TrainingTemporalPrevOutAdjointPush（24B）/ TrainingTemporalPrevOutFinalizePush（16B）。
-	CHECK(countOccurrences(text, "export struct ") == 71);
+	// Stage 6（债-242）：训练 14 枚 push（Training*Push）已按归属拆到
+	// training_compute_push_types_generated（训练清单，OFF 不编译），布局用例与 14 枚锚点住
+	// tests/test_training_compute_push_layout.cppm；本文件只钉基础 57 枚。
+	CHECK(countOccurrences(text, "export struct ") == 57);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 71);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 57);
 }
 
 TEST_CASE("RtgiAtrousPush 布局：末格之后零 padding，step 在第 5 格（与 trace/temporal 的第 6 格分家）") {

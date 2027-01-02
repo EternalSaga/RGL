@@ -7,7 +7,7 @@ import shader;  // 公开类型与声明（HeapSlot / HeapSamplerSlot / loadShad
 import vkerror;  // Error / ErrorCode（loadShaderSpv 的失败描述）
 import kdxstd;
 import kdxvk;
-import compute_access_log;  // ComputeAccessLog（logComputeAccess 声明的参数类型）
+import compute_access_log;  // ComputeAccessLog（logComputeAccess 声明的参数类型）+ Stage 6：RgComputeShaderBindings（extraTables 参数类型）
 import file_io;            // SPV 整读（loadShaderSpv 定义住本分区，接口不背 file_io）
 
 namespace Knodax {
@@ -99,13 +99,14 @@ namespace {
 /** `makeMappedCompute` 定义（契约见 shader.cppm 声明）。 */
 vk::raii::ShaderEXT makeMappedCompute(vk::raii::Device& dev, const std::string& spvPath,
 	std::span<const std::pair<std::string_view, HeapSlot>> bindingToSlot,
-	uint32_t descriptorSize, ComputeAccessLog* log) {
+	uint32_t descriptorSize, ComputeAccessLog* log,
+	std::span<const RgComputeShaderBindings> extraTables) {
 	const auto spv = loadComputeSpvOrThrow(spvPath);
 	// 名字 → 号（构造期一次，见 resolveComputeBindings 的构造期红线）
-	const auto resolved = resolveComputeBindings(spvPath, bindingToSlot);
+	const auto resolved = resolveComputeBindings(spvPath, bindingToSlot, extraTables);
 	// 🔴 hazard 对账排在 createShadersEXT **之前**：未覆盖就抛，一个句柄都不建（零命令红线）。
 	if (log)
-		logComputeAccess(spvPath, bindingToSlot, *log);
+		logComputeAccess(spvPath, bindingToSlot, *log, extraTables);
 	return createMappedCompute(dev, spv, resolved, descriptorSize, {}, 0);
 }
 
@@ -113,10 +114,12 @@ vk::raii::ShaderEXT makeMappedCompute(vk::raii::Device& dev, const std::string& 
 vk::raii::ShaderEXT makeMappedCompute(vk::raii::Device& dev, const std::string& spvPath,
 	std::span<const std::pair<std::string_view, HeapSlot>> resourceBindings,
 	std::span<const std::pair<std::string_view, HeapSamplerSlot>> samplerBindings,
-	uint32_t resourceDescriptorSize, uint32_t samplerDescriptorSize, ComputeAccessLog* log) {
+	uint32_t resourceDescriptorSize, uint32_t samplerDescriptorSize, ComputeAccessLog* log,
+	std::span<const RgComputeShaderBindings> extraTables) {
 	const auto spv = loadComputeSpvOrThrow(spvPath);
-	const auto resolvedResources = resolveComputeBindings(spvPath, resourceBindings);
-	const auto resolvedSamplers = resolveComputeSamplerBindings(spvPath, samplerBindings);
+	const auto resolvedResources = resolveComputeBindings(spvPath, resourceBindings, extraTables);
+	const auto resolvedSamplers
+		= resolveComputeSamplerBindings(spvPath, samplerBindings, extraTables);
 	for (const auto& [resBinding, resSlot] : resolvedResources)
 		for (const auto& [smpBinding, smpSlot] : resolvedSamplers)
 			if (resBinding == smpBinding)
@@ -125,7 +128,7 @@ vk::raii::ShaderEXT makeMappedCompute(vk::raii::Device& dev, const std::string& 
 					"sampler 槽 {}——一个 binding 只能映射到一类堆槽",
 					computeShaderKey(spvPath), resBinding, resSlot.slot, smpSlot.slot));
 	if (log)
-		logComputeAccess(spvPath, resourceBindings, *log);
+		logComputeAccess(spvPath, resourceBindings, *log, extraTables);
 	return createMappedCompute(dev, spv, resolvedResources, resourceDescriptorSize,
 		resolvedSamplers, samplerDescriptorSize);
 }

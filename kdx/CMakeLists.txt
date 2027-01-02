@@ -743,9 +743,10 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/core/raw_image.cppm"  # 原始回读容器契约（纯 stdlib，引擎写 / tools/imgqa 读的同一份头格式）：头布局 + encode/parse + 唯一附件名单。拆的判据 = 消费方跨进程（工具侧也要 import 同一份），不能住 kdxframe 的 frame_capture 里
     "${CMAKE_CURRENT_SOURCE_DIR}/base/core/slot_ledger.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/core/pending_evictions.cppm"  # B2-4③′ 债-124：frames-in-flight 逐出台账（纯逻辑，kdxgfx/kdxscene 两侧共用）
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/debug/compute_access_log.cppm"  # B2-2：compute 访问日志 + hazard 派生（纯值 + 一次查表，零设备 ⟹ kdxbase；裁决在 kdxgfx 的 offgraph_sync）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/core/compute_access_log.cppm"  # B2-2：compute 访问日志 + hazard 派生（纯值 + 一次查表，零设备 ⟹ kdxbase；裁决在 kdxgfx 的 offgraph_sync）；Stage 6 起同时承载 compute binding 反射表值类型（RgComputeBinding / RgComputeShaderBindings；生成物 export import，不给 shader 消费方新增闭包）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/debug/shutdown_ledger.cppm"  # 债-140③：诊断账注册表（纯逻辑零设备 ⟹ kdxbase）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/core/pass_vocabulary.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/core/compute_exec_contract.cppm"  # Stage 6（债-242）：compute 执行元数据值类型契约（ComputePushField / ComputeShaderExecMeta；ComputePushFieldKind 仍在 math_view）；基础/训练两批 disjoint 生成物共用类型身份，拆的判据 = 类型契约 vs 表数据归属（binding 表类型住 compute_access_log，避免 shader 消费方闭包级联）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_training/training_pass_states.cppm"  # Stage 3（债-242）：训练图 compute pass state 词表（自持名字 + 纯数据；经扩展词表注册，不进 pass_vocabulary 内置表）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/core/render_feature_body_map.cppm"  # 阶段 3b：渲染特性/pass 节点体登记点的**覆盖分类表**（kdxbase core，纯数据）：已迁入静态钩子表的 implementation id / 仍 legacy 的 id / 显式 plan-only 豁免 state；供 tests/test_render_feature_hooks.cppm 做「pass_vocabulary ↔ builtinFeatureCatalog provides ↔ 登记分类」覆盖对账。拆的判据 = 纯数据叶子（只 import kdxstd，零设备），真相源仍是 pass_vocabulary 与 render_graph_features，本模块不是第二份 pass 名单
     "${CMAKE_CURRENT_SOURCE_DIR}/base/core/history_events.cppm"  # 渲染共享底座 B2：时域历史的**事件词表 + 失效策略 + generation 世代快照**（纯值零设备 ⟹ kdxbase）。拆的判据 = 职责边界：这里是「哪些事件算历史失效」的唯一策略点与世代精确比较，事件的**探测**（相机连续性阈值）仍住 taa_jitter 的 cameraJumps 唯一实现；scene_context（TaaState）与 rtgi 消费者都 import 本模块而不是各自手抄一份判据
@@ -1052,6 +1053,7 @@ set(KDX_SUB_GRAPH_COMPILER_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/math/graph_compiler_recipe_graph.cppm"  # 同上（兄弟实现分区 :graph：图视图解析共享细节；拆的判据 = 职责边界 + 单文件代码行上限）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/math/graph_compiler_recipe_plan.cppm"  # 同上（兄弟实现分区 :plan：多 recipe 端口 DAG 逆拓扑排序与活跃 recipe 选择；与单 recipe 编译不同轴）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/math/graph_compiler_recipe_push.cppm"  # 同上（实现分区 :push：执行描述 push 字节计划校验/打包（纯值零设备，构造期硬拒绝 + 无 GPU 单测可跑）；拆的判据 = 职责边界（字节计划与写入 vs 图视图编译/描述符装配））
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/math/compute_reflection_registry.cppm"  # Stage 6（债-242）：编译器查询面中性反射扩展注册表（内建基础 compute metadata/bindings 表为 fallback + 外部子系统启动期显式登记 spans，按「内建→注册序」查询；训练自持生成物经扩展 onRegister 登记，编译器不 import 训练模块。拆的判据 = 职责边界：查询面 vs 数据归属）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_compute.cppm"  # compute pass 档第一刀：compute 预检 + storage 三方匹配（:compute 接口分区；拆的判据 = 职责边界「compute 申报合法性」vs「布局链推导主循环」，触发点 = 加 storageImage 两档后 :impl 实测 462/500 贴线再 +55 破线；先例 = :usage/:decorate/:rtslot 三次同款）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_attachment_spec.cppm"  # 多 mip/多描述符能力单元（W-D1）：图属 RT 规格声明合法性（:attachment_spec 接口分区；拆的判据 = 职责边界「一张 RT 的规格自不自洽」vs「布局链推导主循环」，输入只有 RgAttachmentDesc、不碰游标；触发点 = :impl 实测 483/500 代码行，本刀再加一条校验链）
@@ -1434,6 +1436,9 @@ set(KDX_SUB_PLAYGROUND_MODULE_SOURCES
 # 登记/屏障（training_buffer_registration / training_buffer_barriers）全归本库。
 set(KDX_SUB_TRAINING_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/training_contract_types_generated.cppm"  # 阶段 3B-2a dev-only 训练 loss 段 buffer 元素契约（TrainingPixel/TrainingScalar/TrainingAccumCell；training_contract.slang 经反射生成，GPU StructuredBuffer 共用；Stage 5 债-242 从 kdxbase 移入训练目标归属，文件仍住 kdx/generated，生成器不受 KDX_TRAINING 控制）
+    "${CMAKE_CURRENT_SOURCE_DIR}/generated/training_compute_push_types_generated.cppm"  # Stage 6（债-242）：训练 14 枚 compute shader 的 push struct 契约（自基础 compute_push_types_generated 拆出，disjoint 名单；生成器不按 KDX_TRAINING gating，OFF configure 仍生成/校验，本模块只编进训练目标）
+    "${CMAKE_CURRENT_SOURCE_DIR}/generated/training_compute_exec_metadata_generated.cppm"  # Stage 6（债-242）：训练 14 枚 compute shader 执行元数据（shader 键→entry/stage/numthreads/pushStruct/字段表；唯一符号前缀 TrainingCompute；经编译器注册表登记，基础生成物不再含训练条目）
+    "${CMAKE_CURRENT_SOURCE_DIR}/generated/training_compute_bindings_generated.cppm"  # Stage 6（债-242）：训练 14 枚 compute shader binding 名→号表（唯一符号前缀 TrainingCompute；运行时 makeMappedCompute 走 extraTables 显式传表，编译器经注册表查）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_training/training_dataset.cppm"  # dev-only 训练数据加载接口（gt-dynamic-seq-v1 manifest + KDXRAW01：GT 单帧/多帧窗口 + 四输入帧；kdxbase 零设备；拆的判据 = 值类型/声明 vs JSON/IO 解析体，解析住 :impl）。阶段 4b 起编入 kdxsub_training
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_training/training_dataset_impl.cppm"  # 同上实现分区（manifest 单次装载 + GT 单帧/窗口共享校验 + 输入帧规格表/半精度解码/有限 fail-fast；half→float 吃 raw_image::rawHalfToFloat 单源）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_training/training_split.cppm"  # dev-only 训练/留出划分列表接口（外置 gt-split-v1，不改 gt-dynamic-seq-v1 schema；kdxbase 零设备）：严格解析/归一化/留出隔离 + 查询 helper；拆的判据 = 值类型/声明 vs JSON 解析体

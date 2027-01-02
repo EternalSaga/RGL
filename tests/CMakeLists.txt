@@ -104,6 +104,8 @@ set(KDX_TEST_SOURCES
     test_training_math_view_catalog.cppm # Stage 4（债-242）训练自持视图目录扩展契约（纯 CPU，零设备）：训练扩展注册后 19 Image/6 Buffer + temporal 两态（14/19、3/6）+ 与 trainingImageAttachmentDescs 逐字段对账 + 名字全局唯一 56 + 门牌序保持（训练第一张 ViewSpecId 31 / Buffer 1026）+ training Buffer 字段/源码锚 + adjoint 全 nonDiff + 清理后恢复内建不可查；M1–M6 变异红线见文件头
     test_training_math_recipe.cppm # Stage 4（债-242）训练自持 recipe 目录扩展 + graph_compiler_recipe 契约（纯 CPU，零设备）：未注册空/注册后 5 recipe+24 边界+3 reduction/清理恢复空 + 门牌 1..5 顺序 + 逐项端口/归属/边界锚 + 编译器 5 条逆拓扑执行描述/反射 push 元数据正反锚；M1–M4 变异红线见文件头
     test_training_raw_readback.cppm # Stage 5（债-242）训练自持附件名与原始回读白名单末十四枚绑定（纯 CPU，零设备，ON 专属）：索引 20..33 与 training_graph_attachments 名字逐项对账 + 训练格式字节数 + pass 名常量与 training_pass_states 同值；M1–M3 变异红线见文件头
+    test_training_compute_push_layout.cppm # Stage 6（债-242）训练 compute push 契约布局（纯 CPU，零设备，ON 专属）：14 枚 Training*Push 逐字段 sizeof/offsetof + 训练生成物 14 struct 数量锚（自基础 test_compute_push_layout 拆出）；M1–M3 变异红线见文件头
+    test_training_compute_bindings.cppm # Stage 6（债-242）训练 compute binding 名→号表 + makeMappedCompute extraTables 查表正反锚（纯 CPU，零设备，ON 专属）：14 枚覆盖/升序 + 训练 shader 无 extra 报 unknown / 带 extra 解析成功 / 未知 binding 名与重复名点名；M1–M4 变异红线见文件头
     test_shader_manifest.cppm  # shader 编译配方清单 shader_manifest.tsv 纯解析（kdxbase，纯 CPU 零设备）：六阶段名称/解析 + 正例（各阶段/多 deps/flags 含空格/注释/空行/空 flags/空 deps）+ 列数错/stage 非法/空 output·source/duplicate output/空条目/deps 空段/行号累计逐条拒绝；M1–M11 变异红线见文件头
     test_playground_config.cppm  # shader_playground 配置 playground.lua 严格解析/装载（kdxbase，纯 CPU 零设备）：合法默认多 profile + anchor/rtgi_di 可选字段 + 缺省/必填（profile/profiles/scene_profile）+ 未知根键/profile 子键（含 capture_frame/hot_reload）+ 类型错/空串/引用不存在 profile + 仓库 configs/playground.lua 真实三 profile 解析 + 语法错/读文件失败带路径；M1–M11 变异红线见文件头
     test_config_copies.cppm     # QA 配置副本漂移守卫（kdxbase，纯 CPU 零设备）：qa/configs/bistro_inner/{runtime,shadow}.lua 与工厂 configs/ 同名文件逐字节一致；M1–M3 变异红线见文件头
@@ -648,7 +650,10 @@ target_compile_definitions(kdx_tests PRIVATE KDX_ENGINE_SHADER_DIR="${CMAKE_BINA
 # 里 X 不依赖模板参数 ⟹ 名字查找失败落在概念定义点，clang 22 实测直接报 "no type named"），
 # 所以只能读文本。生成物是已提交文件，源树路径稳定。
 target_compile_definitions(kdx_tests PRIVATE
-    KDX_COMPUTE_PUSH_CPPM="${CMAKE_SOURCE_DIR}/kdx/generated/compute_push_types_generated.cppm")
+    KDX_COMPUTE_PUSH_CPPM="${CMAKE_SOURCE_DIR}/kdx/generated/compute_push_types_generated.cppm"
+    # Stage 6（债-242）：训练自持 compute push 生成物（与基础并列；测试文件按 test_training_
+    # 前缀在 OFF 排除，故这里无条件定义路径宏）。
+    KDX_TRAINING_COMPUTE_PUSH_CPPM="${CMAKE_SOURCE_DIR}/kdx/generated/training_compute_push_types_generated.cppm")
 # cull_tables 生成物的**源树路径**（tests/test_cull_tables_layout.cppm 的总数锚与反向锚同样要数
 # 产物文本里的 `export struct`，理由与上面那条完全相同：探测未声明的名字是硬错误而非 SFINAE）。
 target_compile_definitions(kdx_tests PRIVATE

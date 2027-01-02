@@ -4,9 +4,9 @@ import kdxfmt;
 
 import shader;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;
-import compute_bindings_generated;  // B2-1″：compute binding 名 → 号 接口表（构建期反射产物，kdxbase）
+import compute_bindings_generated;  // B2-1″：基础 compute binding 名 → 号 接口表（构建期反射产物，kdxbase）
 import fragment_bindings_generated;  // 债-185：fragment binding 名 → 号 接口表（同一管线的 STAGE=fragment 产物）
-import compute_access_log;  // B2-2：RgComputeBindingDecl / ComputeAccessLog（kdxbase，纯值）
+import compute_access_log;  // B2-2：RgComputeBindingDecl / ComputeAccessLog + Stage 6：RgComputeBinding / RgComputeShaderBindings（extraTables，kdxbase 纯值）
 import offgraph_sync;      // B2-2：checkComputeHazard / syncEdgeDesc（同层 kdxgfx；工厂是唯一
                              // 同时知道 (shader, param → 槽) 全事实的地方，所以挂点在这）
 import kdxlogger;           // B2-2：hazard 类首次确认覆盖时的一行 info
@@ -354,18 +354,49 @@ std::string joinNames(const std::vector<std::string>& items) {
 	return out.empty() ? std::string{"<无>"} : out;
 }
 
-/** 报错消息用：接口表里有哪些 shader。 */
-std::string knownComputeShaderNames() {
+/**
+ * 查某枚 shader 的接口表行：基础表（内建）优先，其次按调用方给的 extraTables 表序。
+ * 返回的是表行指针（不是「非空 span」）——表的空 binding 行是合法的已登记 shader，
+ * 必须能与「不在表里」区分（存在性判据吃行指针，不吃 span 是否为空）。
+ */
+const RgComputeShaderBindings* findComputeBindingTable(std::string_view shader,
+	std::span<const RgComputeShaderBindings> extraTables) {
+	for (const auto& row : computeBindingTableRows())
+		if (row.shader == shader)
+			return &row;
+	for (const auto& row : extraTables)
+		if (row.shader == shader)
+			return &row;
+	return nullptr;
+}
+
+/** 某枚 shader 的 binding 行（基础表 → extraTables；未命中 = 空 span）。 */
+std::span<const RgComputeBinding> computeBindingsForShader(std::string_view shader,
+	std::span<const RgComputeShaderBindings> extraTables) {
+	if (const auto* row = findComputeBindingTable(shader, extraTables); row != nullptr)
+		return row->bindings;
+	return {};
+}
+
+/** 报错消息用：接口表里有哪些 shader（基础表 + extraTables，保序）。 */
+std::string knownComputeShaderNames(std::span<const RgComputeShaderBindings> extraTables) {
 	std::vector<std::string> names;
 	for (const auto& shader : computeShaderNames())
 		names.emplace_back(shader);
+	for (const auto& row : extraTables) {
+		const bool seen = std::ranges::any_of(computeShaderNames(),
+			[&](std::string_view name) { return name == row.shader; });
+		if (!seen && std::ranges::find(names, std::string{row.shader}) == names.end())
+			names.emplace_back(row.shader);
+	}
 	return joinNames(names);
 }
 
 /** 报错消息用：某 shader 的全部合法 binding 名（带号，省得再开 shader 查）。 */
-std::string legalComputeBindingNames(std::string_view shader) {
+std::string legalComputeBindingNames(std::string_view shader,
+	std::span<const RgComputeShaderBindings> extraTables) {
 	std::vector<std::string> names;
-	for (const auto& b : computeBindings(shader))
+	for (const auto& b : computeBindingsForShader(shader, extraTables))
 		names.push_back(fmt::format("{}({})", b.name, b.binding));
 	return joinNames(names);
 }
@@ -387,8 +418,9 @@ std::optional<uint32_t> bindingNumberByName(std::span<const Binding> table, std:
 
 /** resolveComputeBinding 定义（契约见接口注释）。查的是构建期接口表，无设备、无反射。 */
 std::optional<uint32_t>
-resolveComputeBinding(std::string_view shader, std::string_view bindingName) {
-	return bindingNumberByName(computeBindings(shader), bindingName);
+resolveComputeBinding(std::string_view shader, std::string_view bindingName,
+	std::span<const RgComputeShaderBindings> extraTables) {
+	return bindingNumberByName(computeBindingsForShader(shader, extraTables), bindingName);
 }
 
 /** resolveFragmentBinding 定义（契约见接口注释）。同一份生成模板的 fragment 族，同一查表本体。 */
@@ -421,26 +453,26 @@ namespace {
 template <typename Slot>
 std::vector<std::pair<uint32_t, Slot>> resolveComputeBindingsTyped(
 	const std::string& spvPath,
-	std::span<const std::pair<std::string_view, Slot>> named) {
+	std::span<const std::pair<std::string_view, Slot>> named,
+	std::span<const RgComputeShaderBindings> extraTables) {
 	const std::string shader = computeShaderKey(spvPath);
 	// ① shader 身份先判：它不在表里时，后面每条名字的报错都会退化成"合法名：<无>"这种
 	// 指错方向的消息（真因是这枚 shader 根本没进管线名单）。
-	if (std::ranges::find(computeShaderNames(), std::string_view{shader})
-	    == computeShaderNames().end())
+	if (findComputeBindingTable(shader, extraTables) == nullptr)
 		throw std::runtime_error(fmt::format(
 			"makeMappedCompute: shader '{}' 不在 compute binding 接口表里（spvPath={}）。"
 			"表由 compute-access 反射管线生成（名单见 cmake/KdxReflection.cmake），表里现有：{}",
-			shader, spvPath, knownComputeShaderNames()));
+			shader, spvPath, knownComputeShaderNames(extraTables)));
 	std::vector<std::pair<uint32_t, Slot>> resolved;
 	resolved.reserve(named.size());
 	for (const auto& [bindingName, heapSlot] : named) {
-		const auto binding = resolveComputeBinding(shader, bindingName);
+		const auto binding = resolveComputeBinding(shader, bindingName, extraTables);
 		// ② 名字不在该 shader 里：点名 shader + 错名 + 全部合法名（带号）
 		if (!binding)
 			throw std::runtime_error(fmt::format(
 				"makeMappedCompute: binding 名 '{}' 不在 shader '{}' 的接口表里（spvPath={}）。"
 				"该 shader 的合法 binding 名（号）：{}",
-				bindingName, shader, spvPath, legalComputeBindingNames(shader)));
+				bindingName, shader, spvPath, legalComputeBindingNames(shader, extraTables)));
 		// ③ 同名两次（等价于同 binding 两次）：两个堆槽抢一个 binding，后写的映射覆盖
 		// 先写的 = 静默丢一个绑定
 		const auto taken = std::ranges::find_if(resolved,
@@ -460,26 +492,29 @@ std::vector<std::pair<uint32_t, Slot>> resolveComputeBindingsTyped(
 /** resolveComputeBindings 定义（契约与三类报错的口径见接口注释）。 */
 std::vector<std::pair<uint32_t, HeapSlot>> resolveComputeBindings(
 	const std::string& spvPath,
-	std::span<const std::pair<std::string_view, HeapSlot>> named) {
-	return resolveComputeBindingsTyped<HeapSlot>(spvPath, named);
+	std::span<const std::pair<std::string_view, HeapSlot>> named,
+	std::span<const RgComputeShaderBindings> extraTables) {
+	return resolveComputeBindingsTyped<HeapSlot>(spvPath, named, extraTables);
 }
 
 /** resolveComputeSamplerBindings 定义（契约见接口注释）。 */
 std::vector<std::pair<uint32_t, HeapSamplerSlot>> resolveComputeSamplerBindings(
 	const std::string& spvPath,
-	std::span<const std::pair<std::string_view, HeapSamplerSlot>> named) {
-	return resolveComputeBindingsTyped<HeapSamplerSlot>(spvPath, named);
+	std::span<const std::pair<std::string_view, HeapSamplerSlot>> named,
+	std::span<const RgComputeShaderBindings> extraTables) {
+	return resolveComputeBindingsTyped<HeapSamplerSlot>(spvPath, named, extraTables);
 }
 
 /** logComputeAccess 定义（四步契约见接口注释）。 */
 void logComputeAccess(const std::string& spvPath,
-	std::span<const std::pair<std::string_view, HeapSlot>> named, ComputeAccessLog& log) {
+	std::span<const std::pair<std::string_view, HeapSlot>> named, ComputeAccessLog& log,
+	std::span<const RgComputeShaderBindings> extraTables) {
 	const std::string shader = computeShaderKey(spvPath);
 	// 名字 → 方向（同 resolveComputeBindings 查的那张表，同源 ⟹ 名字一定查得到）。
 	// 查不到时按 none 记（两个 bool 都 false = 判据跳过这条）：这里**不**报错，因为「名字不在
 	// 表里」上一句 resolveComputeBindings 已经抛过了，走到这里查不到只可能是实现坏了，
 	// 而把它读成 hazard 会抛出一条指错方向的消息。真正的方向缺失在 compute_access.json 里可见。
-	const auto table = computeBindings(shader);
+	const auto table = computeBindingsForShader(shader, extraTables);
 	std::vector<RgComputeBindingDecl> decls;
 	decls.reserve(named.size());
 	for (const auto& [bindingName, heapSlot] : named) {

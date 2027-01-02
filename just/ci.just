@@ -50,3 +50,16 @@ velocity-check:
 # 门开冒烟 + GT 全链路判据（gates 第五步；要真设备）
 rtgi-gate-on:
     @python "{{ WORKSPACE }}/tools/rtgi_gate_on.py"
+
+# Stage 6（债-242）OFF 训练残留机器判据：OFF 编译器/契约 .so 的 strings/nm 训练残留必须双 0
+# （ON 侧 libkdxsub_training.so 作阳性锚，防工具失效/空扫描面假绿）。不进 gates 六步
+# （Stage 7 验收单独跑并记账）；无 OFF 构建目录时按 just config 同款参数 configure 后构建两目标。
+training-off-check:
+    @off="{{ WORKSPACE }}/build-training-off"; \
+    if [ ! -f "$off/build.ninja" ]; then \
+      python "{{ WORKSPACE }}/tools/configure.py" --build-dir "$off" --define KDX_TRAINING=OFF || exit 1; \
+    fi; \
+    cmake --build "$off" --target kdxsub_graph_compiler kdxsub_graph_contracts --parallel "{{ NPROC }}" || exit 1; \
+    anchor=""; \
+    if [ -d "{{ BUILD }}/kdx" ]; then anchor="--on-build-dir {{ BUILD }}"; fi; \
+    python "{{ WORKSPACE }}/tools/training_off_residual_check.py" --off-build-dir "$off" $anchor

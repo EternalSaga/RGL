@@ -2,7 +2,8 @@
 
 > 状态（2027-01-02）：**Stage 0 基线、Stage 1 类型/语义拆分、Stage 2 扩展注册与训练自持、
 > Stage 3 pass state / Lua 词表扩展化、Stage 4 view/recipe 目录与编译边界迁移、
-> Stage 5 buffer 屏障/附件规格/契约常量迁移 已完成并验收；Stage 6–7 未施工**。本文件 = 当前任务文档
+> Stage 5 buffer 屏障/附件规格/契约常量迁移、Stage 6 compute 生成物拆分/OFF 零残留判据
+> 已完成并验收；Stage 7 未施工**。本文件 = 当前任务文档
 > （进度 / 读数 / 分刀记录写在这里）；架构级重构完成后按 `kdx-doc-placement` 收成架构规范，
 > 或并入 `docs/引擎分层细化_规范.md`。
 >
@@ -512,6 +513,60 @@ push 打包、Vulkan 语义表、图哈希/编辑 op 机制。training 可经公
   `training_contract` 生成项与生成的 reflection_pairs.cmake glob 受 `KDX_TRAINING` 控制，
   再拆 `compute_*_generated` 的归属（或把 training 查询改成扩展注册）；否则 `just reflect`
   会把 training 数据重新写回 kdxbase。
+
+#### Stage 6 实施记录（2027-01-02）
+
+- 生成物按归属拆分（每枚 compute shader 只反射一次：基础与训练两批 disjoint 14 枚名单）：
+  - 基础 `compute_{push_types,exec_metadata,bindings}_generated` 与 JSON 仅含非训练 shader
+    （grep `training` 0 命中）；
+  - 训练自持 `training_compute_{push_types,exec_metadata,bindings}_generated` +
+    `training_compute_{exec_metadata,access}.json` 登记进 `KDX_SUB_TRAINING_BASE_MODULE_SOURCES`
+    （OFF 不编译）；符号带 `training*` 唯一前缀（表/查询函数/数组名不与非训练模块二义）；
+  - 值类型契约：`ComputePushField`/`ComputeShaderExecMeta` 迁 `base/core/compute_exec_contract.cppm`；
+    `RgComputeBinding`/`RgComputeShaderBindings` 并入 `compute_access_log.cppm`（自
+    `base/debug` 迁 `base/core` 满足 generated→契约 zone 方向；`shader.cppm` 已依赖该模块，
+    避免新增 import 的 121 单元闭包级联）；
+  - `cmake/KdxReflection.cmake` 支持 compute-access `SYMBOL_PREFIX=` 与 compute-push
+    `META_MODULE=`/`META_JSON=`/`SYMBOL_PREFIX=`；**反射产物始终全量生成**（不做
+    `KDX_TRAINING` gating，避免 ON/OFF reflection manifest write/check 集合漂移），OFF 只不编译
+    训练 `.cppm`；`just reflect` 二跑生成物 sha256 一致。
+- 编译器中性反射查询面：
+  - 新 `scene/math/compute_reflection_registry.cppm`（kdxsub_graph_compiler SHARED 单实例）：
+    `registerComputeReflectionExtension(id, execMeta, bindingTables)`（空/重复 id 抛）/
+    `unregister...` / 查询按「内建基础表 → 扩展注册序」；
+  - `graph_compiler_recipe_impl` 去两份生成物 import，改走 registry（拒绝码/顺序/描述字段不变）；
+  - `training_graph_extension_impl` 在 `onRegister` 登记训练 exec metadata + binding 表
+    （与 view/recipe 同 try/rollback），`onUnregister` 反序注销。
+- 运行时训练 binding 查询（不引入静态跨 `.so` 注册）：
+  - `shader` / `shader_impl` / `shader_compute` 的 compute 查表 API 增加末尾可选
+    `extraTables`（基础行 → extra 表行，未知名/重复名/方向查找统一合并）；
+  - `training_pass_shaders` 传 `trainingComputeBindingTableRows()`；训练专用 pass push 类型改
+    import `training_compute_push_types_generated`（`training_pass_impl/prev_out`、`fsr_own_oracle` 同步）；
+  - 测试拆 `test_training_compute_push_layout.cppm` / `test_training_compute_bindings.cppm`
+    （ON 专属；基础 `test_compute_push_layout` 57 锚 / `test_compute_bindings` 54 锚），
+    extraTables 查表正反锚（无 extra 报 unknown / 带 training 表解析成功）。
+- 工具与 OFF 机器判据：
+  - `rules_math_view.py` 合并读基础+训练 metadata JSON 与 bindings cppm（解析训练符号前缀），
+    `config.py` 增训练产物指针；`rules_text.py` 兼容只 `export import` 契约的生成物，
+    `generated_init` 19/19 保持；
+  - 新 `tools/training_off_residual_check.py`（stdlib-only：OFF 两 `.so` 的 `strings`/`nm`
+    训练命中必须双 0，ON `libkdxsub_training.so` 双 >0 阳性锚，缺目录/缺工具/空扫描面非零）
+    + `just training-off-check`（`tools/configure.py` 增可选 `--build-dir`/`--define`；
+    OFF 目录 `build-training-off/` 入 gitignore；不进 gates 六步）。
+- 验证：`just build` / `just gates` 六步全绿；`just reflect` 二跑无差异；`just test`
+  **2754 例 / 457014 断言**两轮一致（训练图哈希仍 `1569fc17e1b16854` / `adaade30ccafc31f`）；
+  `just checks --strict` 0 警告；`lua_graph_api.py --check` 67 条 + `--negctl` 18/18；
+  `fsr_own_oracle` 编译通过；OFF 两目标构建 + 残留脚本 PASS：
+  `libkdxsub_graph_compiler.so` sha256 `75d2c1cf7e7c1f9b87084d3e5c80e371c76344bb181083ae29270b826937fda8`
+  strings=0 / nm=0，`libkdxsub_graph_contracts.so` sha256
+  `f9a38366f59db29d5b3db80c3da83633ee2b9226a3e3877c3da55482558de587` strings=0 / nm=0；
+  ON 阳性锚 `libkdxsub_training.so` strings=698 / nm=243。闭包基线收账：新增
+  `compute_access_log`(2，自 debug 迁 core)/`compute_exec_contract`(3)/三个训练生成物
+  (3/4/3)/`compute_reflection_registry`(7)；存量仅 8 项上升：
+  `compute_bindings_generated 2→3`、`rt_gt_bindings_generated 2→3`、
+  `compute_exec_metadata_generated 3→4`、`graph_compiler_recipe_impl 22→25`、
+  `training_graph_extension_impl 48→54`、`training_pass_impl 63→65`、
+  `training_pass_prev_out 57→58`、`training_pass_shaders 60→61`（其余 0 变化）。
 
 ### Stage 7：收账、文档与门禁
 

@@ -110,7 +110,10 @@ from pathlib import Path
 
 from config import (FSR_SPEC_MD, MATH_OPS_JSON, MATH_OPS_SCHEMA, MATH_RECIPE_CATALOGS,
                     MATH_RECIPE_COMPUTE_BINDINGS_CPPM, MATH_RECIPE_CONSTANT_FILES,
-                    MATH_RECIPE_EXEC_METADATA_JSON, MATH_RECIPE_VIEW_CATALOGS, ROOT,
+                    MATH_RECIPE_EXEC_METADATA_JSON,
+                    MATH_RECIPE_TRAINING_COMPUTE_BINDINGS_CPPM,
+                    MATH_RECIPE_TRAINING_EXEC_METADATA_JSON, MATH_RECIPE_VIEW_CATALOGS,
+                    ROOT,
                     UPSCALE_GRAD_MANIFEST, UPSCALE_GRAD_MANIFEST_MD,
                     UPSCALE_PARAM_REGISTRY_BACKWARD, UPSCALE_PARAM_REGISTRY_IMPL,
                     UPSCALE_PUSH_CONTEXT_CPPM, UPSCALE_TYPES_CPPM)
@@ -1719,13 +1722,15 @@ _VALID_DIRECTIONS = ("input", "output")
 _VALID_USAGES = ("sampleRead", "storageRead", "storageImageWrite")
 
 
-def _parse_exec_metadata(text: str | None) -> tuple[dict[str, dict], str | None]:
+def _parse_exec_metadata(text: str | None,
+                         source: str = "compute_exec_metadata.json"
+                         ) -> tuple[dict[str, dict], str | None]:
     if text is None:
-        return {}, "读不到反射执行元数据（compute_exec_metadata.json）——push/entry/binding 面空跑"
+        return {}, f"读不到反射执行元数据（{source}）——push/entry/binding 面空跑"
     try:
         root = json.loads(text)
     except ValueError as exc:
-        return {}, f"反射执行元数据 JSON 解析失败：{exc}"
+        return {}, f"反射执行元数据 JSON 解析失败（{source}）：{exc}"
     if not isinstance(root, dict) or not isinstance(root.get("shaders"), list):
         return {}, "反射执行元数据缺 shaders 数组"
     if not root["shaders"]:
@@ -1742,13 +1747,17 @@ def _parse_exec_metadata(text: str | None) -> tuple[dict[str, dict], str | None]
     return out, None
 
 
-def _parse_compute_bindings(text: str | None) -> tuple[dict[str, list[dict]], str | None]:
+def _parse_compute_bindings(text: str | None, source: str = "compute_bindings_generated"
+                            ) -> tuple[dict[str, list[dict]], str | None]:
     if text is None:
-        return {}, "读不到 compute_bindings_generated.cppm——binding 覆盖面对账面空跑"
+        return {}, f"读不到 {source}.cppm——binding 覆盖面对账面空跑"
     arrays: dict[str, list[dict]] = {}
+    # Stage 6（债-242）起同名模板按 symbol prefix 产两族数组/表名：
+    #   基础 = kComputeBindings_* / kComputeBindingTables；
+    #   训练 = kTrainingComputeBindings_* / kTrainingComputeBindingTables。
     for m in re.finditer(
             r'inline\s+constexpr\s+std::array<RgComputeBinding,\s*\d+>\s+'
-            r'(kComputeBindings_\w+)\s*\{\{(.*?)\}\};', text, re.S):
+            r'(k(?:Training)?ComputeBindings_\w+)\s*\{\{(.*?)\}\};', text, re.S):
         rows: list[dict] = []
         for rm in re.finditer(
                 r'\{\s*"([^"]+)"\s*,\s*(\d+)\s*,\s*(true|false)\s*,\s*(true|false)\s*\}',
@@ -1757,23 +1766,23 @@ def _parse_compute_bindings(text: str | None) -> tuple[dict[str, list[dict]], st
                          "writable": rm.group(3) == "true",
                          "readable": rm.group(4) == "true"})
         arrays[m.group(1)] = rows
-    table_m = re.search(r'kComputeBindingTables\s*\{\{(.*?)\}\};', text, re.S)
+    table_m = re.search(r'(k(?:Training)?ComputeBindingTables)\s*\{\{(.*?)\}\};', text, re.S)
     if table_m is None:
-        return {}, "compute_bindings_generated 缺 kComputeBindingTables 表（形态变了？）"
+        return {}, f"{source} 缺 kComputeBindingTables 表（形态变了？）"
     out: dict[str, list[dict]] = {}
     for tm in re.finditer(
             r'\{\s*"([^"]+)"\s*,\s*std::span<const\s+RgComputeBinding>\(\s*'
-            r'(kComputeBindings_\w+)\s*\)\s*\}', table_m.group(1)):
+            r'(k(?:Training)?ComputeBindings_\w+)\s*\)\s*\}', table_m.group(2)):
         shader, arr = tm.group(1), tm.group(2)
         if arr not in arrays:
-            return {}, f"compute_bindings_generated 表引用了未知数组 {arr}"
+            return {}, f"{source} 表引用了未知数组 {arr}"
         out[shader] = arrays[arr]
     for tm in re.finditer(
             r'\{\s*"([^"]+)"\s*,\s*std::span<const\s+RgComputeBinding>\s*\{\s*\}\s*\}',
-            table_m.group(1)):
+            table_m.group(2)):
         out[tm.group(1)] = []
     if not out:
-        return {}, "compute_bindings_generated 解析不到任何 shader 表（扫描面为空）"
+        return {}, f"{source} 解析不到任何 shader 表（扫描面为空）"
     return out, None
 
 
@@ -2625,6 +2634,8 @@ def _reconcile_recipes(
         exec_metadata_rel: str = MATH_RECIPE_EXEC_METADATA_JSON,
         bindings_rel: str = MATH_RECIPE_COMPUTE_BINDINGS_CPPM,
         push_context_rel: str = UPSCALE_PUSH_CONTEXT_CPPM,
+        additional_exec_metadata: list[tuple[str | None, str]] | None = None,
+        additional_bindings: list[tuple[str | None, str]] | None = None,
 ) -> tuple[list[Warning], dict[str, int]]:
     ws: list[Warning] = []
     counts = {"recipes": 0, "ops": 0, "视图": 0, "动态视图": 0, "边界": 0, "边界锚": 0,
@@ -2665,9 +2676,32 @@ def _reconcile_recipes(
     metadata, meta_err = _parse_exec_metadata(exec_metadata_text)
     if meta_err:
         ws.append(_recipe_fail(exec_metadata_rel, 0, meta_err))
+    for extra_text, extra_rel in (additional_exec_metadata or []):
+        extra_meta, extra_err = _parse_exec_metadata(extra_text, Path(extra_rel).name)
+        if extra_err:
+            ws.append(_recipe_fail(extra_rel, 0, extra_err))
+            continue
+        for key, value in extra_meta.items():
+            if key in metadata:
+                ws.append(_recipe_fail(extra_rel, 0,
+                                       f"反射执行元数据 shader 键在多个来源重复：{key}"))
+                continue
+            metadata[key] = value
     bindings_map, bind_err = _parse_compute_bindings(bindings_text)
     if bind_err:
         ws.append(_recipe_fail(bindings_rel, 0, bind_err))
+    for extra_text, extra_rel in (additional_bindings or []):
+        source = Path(extra_rel).stem
+        extra_bindings, extra_err = _parse_compute_bindings(extra_text, source)
+        if extra_err:
+            ws.append(_recipe_fail(extra_rel, 0, extra_err))
+            continue
+        for key, value in extra_bindings.items():
+            if key in bindings_map:
+                ws.append(_recipe_fail(extra_rel, 0,
+                                       f"compute binding 表 shader 键在多个来源重复：{key}"))
+                continue
+            bindings_map[key] = value
     canonical_push, push_err = _parse_push_canonical(push_context_text, upscale_types_text)
     if push_err:
         ws.append(_recipe_fail(push_context_rel, 0, push_err))
@@ -3611,7 +3645,13 @@ def math_recipe_checks() -> list[Warning]:
         upscale_types_text=read_text(Path(ROOT) / UPSCALE_TYPES_CPPM),
         exec_metadata_rel=MATH_RECIPE_EXEC_METADATA_JSON,
         bindings_rel=MATH_RECIPE_COMPUTE_BINDINGS_CPPM,
-        push_context_rel=UPSCALE_PUSH_CONTEXT_CPPM)
+        push_context_rel=UPSCALE_PUSH_CONTEXT_CPPM,
+        additional_exec_metadata=[(
+            read_text(Path(ROOT) / MATH_RECIPE_TRAINING_EXEC_METADATA_JSON),
+            MATH_RECIPE_TRAINING_EXEC_METADATA_JSON)],
+        additional_bindings=[(
+            read_text(Path(ROOT) / MATH_RECIPE_TRAINING_COMPUTE_BINDINGS_CPPM),
+            MATH_RECIPE_TRAINING_COMPUTE_BINDINGS_CPPM)])
     RECIPE_SCAN.update(counts)
     ws.extend(found)
     return ws

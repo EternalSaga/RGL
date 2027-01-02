@@ -11,8 +11,7 @@ import math_recipe;
 import graph_compiler_recipe;
 import render_graph;               // kUpscaleDefaultExposureName / kUpscaleDefaultReactivityMaskName
 import pass_vocabulary;            // kTonemapState（反向段插入锚点）/ kUpscalePrepareInputsState
-import compute_bindings_generated; // binding 名 → 号 + 读写方向
-import compute_exec_metadata_generated;  // shader 键 → entry/stage/numthreads/push 字段
+import compute_reflection_registry;  // 中性反射查询面：内建基础表 + 扩展登记表（训练表经注册表查）
 import upscale_push_context;       // 规范帧常量上下文 + push 来源解析
 import upscale_types;              // UpscaleBinding / UpscaleParitySlots 枚举
 import upscale_params;             // upscaleParitySlots（相位槽单源）
@@ -93,10 +92,9 @@ bool selectPhaseView(const MathRecipePort& a, std::string_view viewA, std::strin
 	return false;
 }
 
-/** shader 键是否在 compute_bindings_generated 的 shader 表里。 */
+/** shader 键是否在 compute binding 表族里（内建基础表 + 已登记扩展表）。 */
 bool bindingShaderExists(std::string_view shaderKey) {
-	return std::ranges::any_of(computeShaderNames(),
-		[&](std::string_view name) { return name == shaderKey; });
+	return computeReflectionShaderKnown(shaderKey);
 }
 
 /** 外部槽端口的 viewName 必须等于对应契约常量。 */
@@ -185,7 +183,7 @@ bool fillEdgesAndSizeFrom(const MathRecipe& recipe, const MathRecipeGraphView& g
 bool fillShaderMeta(const MathRecipe& recipe, RgComputeExecutionDesc& desc,
 	MathRecipeCompileRefusal& refusal) {
 	const std::string prefix = "recipe '" + std::string{recipe.id} + "': ";
-	const ComputeShaderExecMeta* meta = findComputeShaderExecMeta(desc.shaderKey);
+	const ComputeShaderExecMeta* meta = computeReflectionFindExecMeta(desc.shaderKey);
 	if (meta == nullptr) {
 		refusal = detail::compilerRefuse(MathRecipeCompileError::reflectionMissing,
 			prefix + "no compute exec metadata for shader '" + desc.shaderKey + "'");
@@ -253,7 +251,7 @@ bool fillReflectionAndPush(const MathRecipe& recipe, RgComputeExecutionDesc& des
 	const std::string prefix = "recipe '" + std::string{recipe.id} + "': ";
 	if (!fillShaderMeta(recipe, desc, refusal))
 		return false;
-	const ComputeShaderExecMeta* meta = findComputeShaderExecMeta(desc.shaderKey);
+	const ComputeShaderExecMeta* meta = computeReflectionFindExecMeta(desc.shaderKey);
 	for (const ComputePushField& field : meta->pushFields)
 		if (!appendPushField(field, prefix, desc, refusal))
 			return false;
@@ -420,7 +418,7 @@ bool fillBindings(const MathRecipe& recipe, const MathRecipeGraphView& graph,
 			prefix + "shader '" + desc.shaderKey + "' not in compute_bindings_generated");
 		return false;
 	}
-	const auto bindings = computeBindings(desc.shaderKey);
+	const auto bindings = computeReflectionBindings(desc.shaderKey);
 	for (const RgComputeBinding& binding : bindings) {
 		RgComputeBindingDesc row;
 		if (!fillBindingForReflectionRow(recipe, binding, graph, prefix, row, refusal))

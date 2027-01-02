@@ -8,6 +8,9 @@
 // binding」，号在此查表。存在的理由 = 杀掉「手抄 binding 号」这条静默错——shader 改号而 C++
 // 不动时没有任何东西会响（无编译错、无反射校验、无 VVL 报错），只是往错的堆槽读数据。
 //
+// 类型（RgComputeBinding / RgComputeShaderBindings）来自中性契约模块
+// `compute_access_log`（基础/训练两批 disjoint 生成物共用同一类型身份；该模块同时承载 access log 与 binding 表值类型）。
+//
 // 收录范围 = 全部 descriptor-table-slot 型全局参数；`[[vk::push_constant]]` 不入表
 // （descriptor heap 下 push data 由 vkCmdPushDataEXT 自动供给，没有映射条目可映射）。
 //
@@ -23,18 +26,13 @@
 // 与 tests/test_compute_hazard.cppm 的双源对账（人工申报的 hazard 表拿它互锁）。
 export module rt_gt_bindings_generated;
 
+export import compute_access_log;
+
 import kdxstd;
 
 namespace Knodax {
 
-	// 一枚 binding：shader 里的 binding 变量名 + 它的 `[[vk::binding(N)]]` 号 + 读写方向
-	// （方向的编码表见本文件头；两个 bool 编码三态，none = 两个都 false）。
-	export struct RgComputeBinding {
-		std::string_view name;
-		uint32_t binding;
-		bool writable;
-		bool readable;
-	};
+	// 一枚 binding / 一张表的类型来自 compute_access_log（不在此重复定义）。
 
 	// rt_gt.trace.slang（3 个 descriptor-table-slot 参数）
 	inline constexpr std::array<RgComputeBinding, 3> kComputeBindings_rt_gt_trace_slang{{
@@ -85,11 +83,8 @@ namespace Knodax {
 		{"g_hits", 5, true, true},
 	}};
 
-	// 一张表 = shader 文件名（basename，与 SPV 同名只差后缀）+ 它的 binding 表。
-	struct RgComputeShaderBindings {
-		std::string_view shader;
-		std::span<const RgComputeBinding> bindings;
-	};
+	// 一张表 = shader 文件名（basename，与 SPV 同名只差后缀）+ 它的 binding 表
+	// （RgComputeShaderBindings 来自 compute_access_log）。
 
 	// 全部 compute 的接口表，按 shader 名升序（确定性排序：产物是已提交文件，
 	// 假 diff 教人跳过 diff，护栏就废了）。
@@ -122,6 +117,11 @@ namespace Knodax {
 	// 表里有哪些 shader（报错时列清单用）。
 	export inline std::span<const std::string_view> computeShaderNames() {
 		return kComputeShaderNames;
+	}
+
+	// 全部表行（编译器注册表 / 运行时扩展表消费；表序 = shader 名升序）。
+	export inline std::span<const RgComputeShaderBindings> computeBindingTableRows() {
+		return kComputeBindingTables;
 	}
 
 }  // namespace Knodax

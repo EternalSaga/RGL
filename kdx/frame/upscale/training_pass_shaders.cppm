@@ -26,6 +26,7 @@ import kdxstd;
 import kdxvk;
 import :runtime;              // TrainingRuntime（槽号/采样器槽/输出 `optional<ShaderEXT>`）
 import shader;                // makeMappedCompute / HeapSlot / HeapSamplerSlot
+import training_compute_bindings_generated;  // Stage 6：训练自持 binding 表（extraTables 显式传表）
 import compute_registry;      // ComputePassBody / ComputeRegistry
 import render_graph;          // CompiledRenderGraph / graphFsrInputs / RgAttachmentKind
 import render_target_cache;   // RenderTargetCache（按名解析 sampled/storage 槽）
@@ -52,7 +53,8 @@ void makeTrainingShader(vk::raii::Device& device, uint32_t descSize,
 	bindings.reserve(rows.size());
 	for (const auto& [name, slot] : rows)
 		bindings.emplace_back(name, HeapSlot{slot});
-	out.emplace(makeMappedCompute(device, spv, bindings, descSize, nullptr));
+	out.emplace(makeMappedCompute(device, spv, bindings, descSize, nullptr,
+		trainingComputeBindingTableRows()));
 }
 
 /** 阶段 4 切片 2/3a：时域形态的 7 枚 shader object（上传两枚复用 gt upload SPV；loss/dloss
@@ -241,7 +243,8 @@ vk::raii::ShaderEXT buildRecipeShader(const RgComputeExecutionDesc& desc, bool o
 			samplers.emplace_back(binding.name, sampler);
 	}
 	return makeMappedCompute(*ctx.device, desc.spvPath, resources, samplers,
-		ctx.resourceDescriptorSize, ctx.samplerDescriptorSize, nullptr);
+		ctx.resourceDescriptorSize, ctx.samplerDescriptorSize, nullptr,
+		trainingComputeBindingTableRows());
 }
 
 /** 通用 recipe 反向 pass 节点体：纯按 `RgComputeExecutionDesc` 驱动（无 pass 名特判）。 */

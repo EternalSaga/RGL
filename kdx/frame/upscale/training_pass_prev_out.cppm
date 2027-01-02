@@ -30,7 +30,7 @@ import :runtime;  // TrainingRuntime（槽号/输出分辨率/temporalActive 所
 import render_graph;      // RgPassPlan
 import training_graph_attachments;  // kTrainingTemporalPrevOut*PassName（Stage 5 训练自持）
 import compute_registry;  // ComputePassBody / ComputeRegistry
-import compute_push_types_generated;  // TrainingTemporalPrevOut*Push
+import training_compute_push_types_generated;  // Stage 6：TrainingTemporalPrevOut*Push（训练归属）
 
 namespace Knodax {
 

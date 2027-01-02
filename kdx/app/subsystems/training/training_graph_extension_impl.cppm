@@ -13,6 +13,9 @@ import training_buffer_registration;
 import training_buffer_barriers;
 import training_view_catalog;
 import training_recipe_catalog;
+import training_compute_exec_metadata_generated;
+import training_compute_bindings_generated;
+import compute_reflection_registry;
 import math_view_catalog;
 import math_recipe_catalog;
 import runtime_config;
@@ -152,12 +155,18 @@ RgGraphExtensionVocabulary trainingVocabulary(const void*) {
 	return trainingGraphExtensionVocabulary();
 }
 
-/** 注册期挂钩：登记训练自持 view / recipe 目录与图计划同步 buffer（即使 enabled=false，只要扩展被注册即登记）。 */
+/** 注册期挂钩：登记训练自持 view / recipe 目录、compute 反射表与图计划同步 buffer（即使 enabled=false，只要扩展被注册即登记）。 */
 void registerTrainingCatalogs(const void*) {
 	registerMathViewCatalogExtension(trainingViewCatalogExtension());
 	try {
 		registerMathRecipeCatalogExtension(trainingRecipeCatalogExtension());
+		// Stage 6（债-242）：训练 compute metadata/binding 表归训练目标；经中性注册面登记供
+		// 编译器查询「基础表 → 扩展注册序」（id 与图扩展同键，onUnregister 按同一键注销）。
+		registerComputeReflectionExtension(kTrainingGraphExtensionId,
+			trainingComputeShaderExecMetadata(), trainingComputeBindingTableRows());
 	} catch (...) {
+		unregisterComputeReflectionExtension(kTrainingGraphExtensionId);
+		unregisterMathRecipeCatalogExtension(kTrainingGraphExtensionId);
 		unregisterMathViewCatalogExtension(kTrainingGraphExtensionId);
 		throw;
 	}
@@ -166,9 +175,10 @@ void registerTrainingCatalogs(const void*) {
 	registerGraphPlanSyncedBuffer(kTrainingPrevOutDgradAccumName);
 }
 
-/** 清理期挂钩：按注册反序注销图计划同步 buffer 与训练 view / recipe 目录。 */
+/** 清理期挂钩：按注册反序注销图计划同步 buffer、训练 compute 反射表与 view / recipe 目录。 */
 void unregisterTrainingCatalogs(const void*) {
 	unregisterGraphPlanSyncedBuffer(kTrainingPrevOutDgradAccumName);
+	unregisterComputeReflectionExtension(kTrainingGraphExtensionId);
 	unregisterMathRecipeCatalogExtension(kTrainingGraphExtensionId);
 	unregisterMathViewCatalogExtension(kTrainingGraphExtensionId);
 }

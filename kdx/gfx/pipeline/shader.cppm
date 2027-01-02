@@ -7,7 +7,7 @@ import kdxfmt;
 import kdxstd;
 import kdxvk;
 import vkerror;
-import compute_access_log;  // B2-2：ComputeAccessLog（工厂在此追加访问记录；纯值模块，kdxbase）
+import compute_access_log;  // B2-2：ComputeAccessLog（工厂在此追加访问记录；纯值模块，kdxbase）+ Stage 6：RgComputeShaderBindings（extraTables 参数类型）
 import kdxlogger;  // 批 M：RenderPipeline 构造期 SPV 解析失败退回全烘的 warn 出声
 import diagnostics;  // gpuav_compat（VVL GPU-AV 与本引擎 shader object 的兼容开关，默认关）
 
@@ -59,7 +59,8 @@ export struct HeapSamplerSlot { uint32_t slot; };
  *         shader 里」是两类错、消息不同，分开报归调用方，见 resolveComputeBindings）
  */
 export [[nodiscard]] std::optional<uint32_t>
-resolveComputeBinding(std::string_view shader, std::string_view bindingName);
+resolveComputeBinding(std::string_view shader, std::string_view bindingName,
+	std::span<const RgComputeShaderBindings> extraTables = {});
 
 /**
  * fragment binding **变量名** → shader 里 `[[vk::binding(N)]]` 号（构建期接口表查表）。
@@ -133,7 +134,8 @@ export [[nodiscard]] std::string computeShaderKey(const std::string& spvPath);
  */
 export [[nodiscard]] std::vector<std::pair<uint32_t, HeapSlot>> resolveComputeBindings(
 	const std::string& spvPath,
-	std::span<const std::pair<std::string_view, HeapSlot>> named);
+	std::span<const std::pair<std::string_view, HeapSlot>> named,
+	std::span<const RgComputeShaderBindings> extraTables = {});
 
 /**
  * 与 `resolveComputeBindings` 同契约的 **sampler 槽**版本：把按名字给的 sampler 槽解析成
@@ -143,7 +145,8 @@ export [[nodiscard]] std::vector<std::pair<uint32_t, HeapSlot>> resolveComputeBi
  * resource heap 的 `HeapSlot` 混用。
  */
 export [[nodiscard]] std::vector<std::pair<uint32_t, HeapSamplerSlot>> resolveComputeSamplerBindings(
-	const std::string& spvPath, std::span<const std::pair<std::string_view, HeapSamplerSlot>> named);
+	const std::string& spvPath, std::span<const std::pair<std::string_view, HeapSamplerSlot>> named,
+	std::span<const RgComputeShaderBindings> extraTables = {});
 
 /**
  * 追加 compute 访问日志并与 hazard 表对账（B2-2；`makeMappedCompute` 的构造期后半）。
@@ -165,7 +168,8 @@ export [[nodiscard]] std::vector<std::pair<uint32_t, HeapSamplerSlot>> resolveCo
  * @throw std::runtime_error 存在未被 hazard 表覆盖的访问对（消息点名两侧 + 槽号 + 表名）
  */
 export void logComputeAccess(const std::string& spvPath,
-	std::span<const std::pair<std::string_view, HeapSlot>> named, ComputeAccessLog& log);
+	std::span<const std::pair<std::string_view, HeapSlot>> named, ComputeAccessLog& log,
+	std::span<const RgComputeShaderBindings> extraTables = {});
 
 /**
  * heap 映射的 compute shader object：binding→heap 槽一对一（**产品代码唯一入口**）。
@@ -191,7 +195,8 @@ export void logComputeAccess(const std::string& spvPath,
 export [[nodiscard]] vk::raii::ShaderEXT
 makeMappedCompute(vk::raii::Device& dev, const std::string& spvPath,
 	std::span<const std::pair<std::string_view, HeapSlot>> bindingToSlot,
-	uint32_t descriptorSize, ComputeAccessLog* log = nullptr);
+	uint32_t descriptorSize, ComputeAccessLog* log = nullptr,
+	std::span<const RgComputeShaderBindings> extraTables = {});
 
 /**
  * 混合映射版 `makeMappedCompute`：resource heap 绑定 + sampler heap 绑定各一表。
@@ -216,7 +221,8 @@ makeMappedCompute(vk::raii::Device& dev, const std::string& spvPath,
 	std::span<const std::pair<std::string_view, HeapSlot>> resourceBindings,
 	std::span<const std::pair<std::string_view, HeapSamplerSlot>> samplerBindings,
 	uint32_t resourceDescriptorSize, uint32_t samplerDescriptorSize,
-	ComputeAccessLog* log = nullptr);
+	ComputeAccessLog* log = nullptr,
+	std::span<const RgComputeShaderBindings> extraTables = {});
 
 /**
  * 按 **binding 号**直填的 heap 映射 compute shader object——🔴 **产品代码不要用**。

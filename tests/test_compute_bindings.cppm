@@ -640,13 +640,15 @@ TEST_CASE("ssgi_spatial 的 binding 名→号：g_ssgiTemp/g_ssgiGuide/g_ssgiFil
 	CHECK_FALSE(rows[1].writable);
 }
 
-TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 68 枚 shader，逐枚非空、按号升序") {
+TEST_CASE("空集合守卫 + 覆盖锚点：基础表里恰好 54 枚 shader，逐枚非空、按号升序") {
 	const auto shaders = computeShaderNames();
 	// 🔴 先断非空再遍历：空集合上的 for 断言恒真（假绿）。这条同时是"管线整条没跑"的探针。
 	REQUIRE_FALSE(shaders.empty());
-	REQUIRE(shaders.size() == 68u);
-	// 覆盖锚点：57 = 当前 compute-access 管线名单长度（cmake/KdxReflection.cmake 的
+	REQUIRE(shaders.size() == 54u);
+	// 覆盖锚点：54 = 当前基础 compute-access 管线名单长度（cmake/KdxReflection.cmake 的
 	// kdx_reflect_compute_access 参数；**名单本身是真相源**，这里的数只是它的读数：
+	// Stage 6（债-242）：训练 14 枚已按归属拆到 training_compute_bindings_generated，
+	// 其断言/覆盖锚点住 tests/test_training_compute_bindings.cppm：
 	// 2026-12-08 legacy RTGI 生产段退役后从 29 减少 4 枚（rtgi_trace / rtgi_temporal /
 	// rtgi_skynee / rtgi_history_fix），G1 加 bloom 三枚（bloom_prefilter / bloom_blur /
 	// bloom_apply），之后又陆续加入 rtgi_emissive_probe / rtgi_upsample / rtgi_surface_probe /
@@ -654,14 +656,6 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 68 枚 shader，逐枚�
 	// 8 个 pass 的占位 shader（upscale_prepare_inputs / luma_pyramid /
 	// shading_change_pyramid / shading_change / prepare_reactivity / luma_instability /
 	// accumulate_sharpen / rcas），阶段 3B-2a 加 dev-only 训练 loss 段 3 条 compute
-	// （training_gt_upload / training_loss / training_loss_reduce），阶段 3B-2b-1 再加
-	// rcas adjoint 与 dParams 归约两枚（training_rcas_adjoint / training_dparams_reduce），
-	// 阶段 3B-2b-2b 加 pass7 adjoint（training_accum_adjoint），阶段 3B-2b-2c 再加
-	// pass7 LR 转置与 pass5 4 旋钮 adjoint（training_accum_lr_adjoint /
-	// training_reactivity_adjoint），阶段 3B-2b-2d 再加 pass6 图内 adjoint
-	// （training_instability_adjoint）；阶段 4 切片 2/3a 再加 loss_temporal / temporal_dloss
-	// 与时间维 warp 转置 adjoint 三 pass（training_temporal_prev_out_clear / _adjoint /
-	// _finalize）。
 	// 各调用点涉及的 shader 都必须在表里：摘掉一枚 → 这里红（变异 ③）；产品侧同时抛
 	// "shader 不在接口表里"。节点体 `makeMappedCompute` 是按**文件名**查接口表的，
 	// 登记与门无关（门关时"登记了但没人调"）。
@@ -703,49 +697,8 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 68 枚 shader，逐枚�
 	         "stream_fanout.comp.slang", "meshlet_cull.comp.slang", "rtgi_probe.comp.slang",
 	         "rtgi_surface_probe.comp.slang", "rtgi_di_initial.comp.slang",
 	         "rtgi_di_temporal.comp.slang", "rtgi_di_spatial.comp.slang",
-	         "rtgi_di_final.comp.slang", "material_debug.comp.slang",
-	         "training_accum_adjoint.comp.slang",
-	         "training_accum_lr_adjoint.comp.slang",
-	         "training_instability_adjoint.comp.slang",
-	         "training_reactivity_adjoint.comp.slang",
-	         "training_loss_temporal.comp.slang",
-	         "training_temporal_dloss.comp.slang",
-	         "training_temporal_prev_out_clear.comp.slang",
-	         "training_temporal_prev_out_adjoint.comp.slang",
-	         "training_temporal_prev_out_finalize.comp.slang"})
+	         "rtgi_di_final.comp.slang", "material_debug.comp.slang"})
 		CHECK(contains(joined, need));
-}
-
-TEST_CASE("training_temporal_prev_out_{clear,adjoint,finalize} 的 binding 名→号（切片 3a）") {
-	// 出处 = kdx/shaders/training_temporal_prev_out_{clear,adjoint,finalize}.comp.slang。
-	// clear：g_accum @0；adjoint：diff/velocity/readout @0..2 + g_accum @3；
-	// finalize：g_accum @0 + g_lossReadout @1 + g_dgrad @2。
-	CHECK(*resolveComputeBinding("training_temporal_prev_out_clear.comp.slang", "g_accum") == 0u);
-	CHECK(*resolveComputeBinding("training_temporal_prev_out_adjoint.comp.slang", "g_temporalDiff") == 0u);
-	CHECK(*resolveComputeBinding("training_temporal_prev_out_adjoint.comp.slang", "g_velocity") == 1u);
-	CHECK(*resolveComputeBinding("training_temporal_prev_out_adjoint.comp.slang", "g_lossReadout") == 2u);
-	CHECK(*resolveComputeBinding("training_temporal_prev_out_adjoint.comp.slang", "g_accum") == 3u);
-	CHECK(*resolveComputeBinding("training_temporal_prev_out_finalize.comp.slang", "g_accum") == 0u);
-	CHECK(*resolveComputeBinding("training_temporal_prev_out_finalize.comp.slang", "g_lossReadout") == 1u);
-	CHECK(*resolveComputeBinding("training_temporal_prev_out_finalize.comp.slang", "g_dgrad") == 2u);
-	const auto bindings = computeBindings("training_temporal_prev_out_finalize.comp.slang");
-	REQUIRE(bindings.size() == 3u);
-	CHECK(bindings[2].name == "g_dgrad");
-	CHECK(bindings[2].writable);
-}
-
-TEST_CASE("training_instability_adjoint / training_reactivity_adjoint 的 binding 名→号（3B-2b-2d）") {
-	// 出处 = kdx/shaders/training_instability_adjoint.comp.slang（0..7）与
-	// training_reactivity_adjoint.comp.slang（新增 10 = g_instabilityDmask）。
-	CHECK(*resolveComputeBinding("training_instability_adjoint.comp.slang", "g_inputExposure") == 0u);
-	CHECK(*resolveComputeBinding("training_instability_adjoint.comp.slang", "g_dilatedReactiveMasks") == 1u);
-	CHECK(*resolveComputeBinding("training_instability_adjoint.comp.slang", "g_dilatedMotionVectors") == 2u);
-	CHECK(*resolveComputeBinding("training_instability_adjoint.comp.slang", "g_lumaHistorySrv") == 3u);
-	CHECK(*resolveComputeBinding("training_instability_adjoint.comp.slang", "g_currentLuma") == 4u);
-	CHECK(*resolveComputeBinding("training_instability_adjoint.comp.slang", "g_dseed") == 5u);
-	CHECK(*resolveComputeBinding("training_instability_adjoint.comp.slang", "g_dmask") == 6u);
-	CHECK(*resolveComputeBinding("training_instability_adjoint.comp.slang", "g_linearClampSampler") == 7u);
-	CHECK(*resolveComputeBinding("training_reactivity_adjoint.comp.slang", "g_instabilityDmask") == 10u);
 }
 
 TEST_CASE("di_tile_cull 的 binding 名→号：g_hiZ/g_diTileOut + scene/light 声明面") {

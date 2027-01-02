@@ -2,9 +2,13 @@
 //
 // compute shader 的**执行元数据**：shader 键（basename `.slang`）→ 入口名、stage、
 // `[numthreads]` 三轴、push struct 名/尺寸、push 字段表 `{name, offset, size, typeKind}`。
-// 与同一次 compute-push 编译遍历产出的 compute_push_types_generated.cppm /
+// 与同一次 compute-push 编译遍历产出的 compute_push_types_generated /
 // compute_exec_metadata.json 同源 ⟹ 三份产物不可能互不一致；新鲜度 = reflection_manifest
 // 的 SHA1 守卫。布局仍由 compute_push_types_generated 的 static_assert 双锁。
+//
+// 类型定义（ComputePushField / ComputeShaderExecMeta）已按归属迁到 kdxbase 中性契约模块
+// `compute_exec_contract`（基础与训练两批 disjoint 生成物共用同一类型身份，避免同 TU 二义）；
+// 本文件只携带表数据与按 symbol prefix 区分的查询函数。
 //
 // ## 非 compute 入口（如 rt_gt.*.trace.slang 的 raygen `main`）
 //   `stage` 非 compute、`hasThreadGroup = false`、`threadGroup = {0,0,0}`。**不是默认值**：
@@ -15,31 +19,11 @@
 //   对齐字节）；调用方按 pushSize 准备零初始化字节缓冲，逐字段写值，剩余/padding 字节恒 0。
 export module compute_exec_metadata_generated;
 
+export import compute_exec_contract;
 import kdxstd;
 import math_view;  // ComputePushFieldKind（封闭词表单一来源；不在此重复声明）
 
 namespace Knodax {
-
-	/** 一个 push 字段：名 + 编译器实查偏移/尺寸 + 类型档 + 是否显式 padding。 */
-	export struct ComputePushField {
-		std::string_view name;
-		uint32_t offset;
-		uint32_t size;
-		ComputePushFieldKind typeKind;
-		bool padding;
-	};
-
-	/** 一枚 shader 入口的执行元数据。 */
-	export struct ComputeShaderExecMeta {
-		std::string_view shader;
-		std::string_view entry;
-		std::string_view stage;
-		bool hasThreadGroup;
-		std::array<uint32_t, 3> threadGroup;
-		std::string_view pushStruct;
-		uint32_t pushSize;
-		std::span<const ComputePushField> pushFields;
-	};
 
 
 	// bloom_apply.comp.slang（3 字段，pushSize=12）
@@ -537,144 +521,6 @@ namespace Knodax {
 	}};
 
 
-	// training_accum_adjoint.comp.slang（11 字段，pushSize=68）
-	inline constexpr std::array<ComputePushField, 11> kComputePushFields_training_accum_adjoint_comp_slang{{
-		{.name = "width", .offset = 0u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "height", .offset = 4u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "renderSize", .offset = 8u, .size = 8u, .typeKind = ComputePushFieldKind::Ivec2, .padding = false},
-		{.name = "upscaleSize", .offset = 16u, .size = 8u, .typeKind = ComputePushFieldKind::Ivec2, .padding = false},
-		{.name = "previousFrameUpscaleSize", .offset = 24u, .size = 8u, .typeKind = ComputePushFieldKind::Ivec2, .padding = false},
-		{.name = "maxRenderSize", .offset = 32u, .size = 8u, .typeKind = ComputePushFieldKind::Ivec2, .padding = false},
-		{.name = "jitterOffset", .offset = 40u, .size = 8u, .typeKind = ComputePushFieldKind::Vec2, .padding = false},
-		{.name = "downscaleFactor", .offset = 48u, .size = 8u, .typeKind = ComputePushFieldKind::Vec2, .padding = false},
-		{.name = "deltaPreExposure", .offset = 56u, .size = 4u, .typeKind = ComputePushFieldKind::Float, .padding = false},
-		{.name = "frameIndex", .offset = 60u, .size = 4u, .typeKind = ComputePushFieldKind::Float, .padding = false},
-		{.name = "jitterPhaseCount", .offset = 64u, .size = 4u, .typeKind = ComputePushFieldKind::Float, .padding = false},
-	}};
-
-
-	// training_accum_lr_adjoint.comp.slang（6 字段，pushSize=40）
-	inline constexpr std::array<ComputePushField, 6> kComputePushFields_training_accum_lr_adjoint_comp_slang{{
-		{.name = "width", .offset = 0u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "height", .offset = 4u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "renderSize", .offset = 8u, .size = 8u, .typeKind = ComputePushFieldKind::Ivec2, .padding = false},
-		{.name = "upscaleSize", .offset = 16u, .size = 8u, .typeKind = ComputePushFieldKind::Ivec2, .padding = false},
-		{.name = "maxRenderSize", .offset = 24u, .size = 8u, .typeKind = ComputePushFieldKind::Ivec2, .padding = false},
-		{.name = "jitterOffset", .offset = 32u, .size = 8u, .typeKind = ComputePushFieldKind::Vec2, .padding = false},
-	}};
-
-
-	// training_dparams_reduce.comp.slang（4 字段，pushSize=16）
-	inline constexpr std::array<ComputePushField, 4> kComputePushFields_training_dparams_reduce_comp_slang{{
-		{.name = "width", .offset = 0u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "height", .offset = 4u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "renderWidth", .offset = 8u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "renderHeight", .offset = 12u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-	}};
-
-
-	// training_gt_upload.comp.slang（2 字段，pushSize=8）
-	inline constexpr std::array<ComputePushField, 2> kComputePushFields_training_gt_upload_comp_slang{{
-		{.name = "width", .offset = 0u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "height", .offset = 4u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-	}};
-
-
-	// training_instability_adjoint.comp.slang（8 字段，pushSize=52）
-	inline constexpr std::array<ComputePushField, 8> kComputePushFields_training_instability_adjoint_comp_slang{{
-		{.name = "width", .offset = 0u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "height", .offset = 4u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "renderSize", .offset = 8u, .size = 8u, .typeKind = ComputePushFieldKind::Ivec2, .padding = false},
-		{.name = "previousFrameRenderSize", .offset = 16u, .size = 8u, .typeKind = ComputePushFieldKind::Ivec2, .padding = false},
-		{.name = "maxRenderSize", .offset = 24u, .size = 8u, .typeKind = ComputePushFieldKind::Ivec2, .padding = false},
-		{.name = "jitterOffset", .offset = 32u, .size = 8u, .typeKind = ComputePushFieldKind::Vec2, .padding = false},
-		{.name = "previousFrameJitterOffset", .offset = 40u, .size = 8u, .typeKind = ComputePushFieldKind::Vec2, .padding = false},
-		{.name = "deltaPreExposure", .offset = 48u, .size = 4u, .typeKind = ComputePushFieldKind::Float, .padding = false},
-	}};
-
-
-	// training_loss.comp.slang（2 字段，pushSize=8）
-	inline constexpr std::array<ComputePushField, 2> kComputePushFields_training_loss_comp_slang{{
-		{.name = "width", .offset = 0u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "height", .offset = 4u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-	}};
-
-
-	// training_loss_reduce.comp.slang（4 字段，pushSize=16）
-	inline constexpr std::array<ComputePushField, 4> kComputePushFields_training_loss_reduce_comp_slang{{
-		{.name = "width", .offset = 0u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "height", .offset = 4u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "temporalActive", .offset = 8u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "temporalWeight", .offset = 12u, .size = 4u, .typeKind = ComputePushFieldKind::Float, .padding = false},
-	}};
-
-
-	// training_loss_temporal.comp.slang（5 字段，pushSize=20）
-	inline constexpr std::array<ComputePushField, 5> kComputePushFields_training_loss_temporal_comp_slang{{
-		{.name = "width", .offset = 0u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "height", .offset = 4u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "velocityWidth", .offset = 8u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "velocityHeight", .offset = 12u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "temporalActive", .offset = 16u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-	}};
-
-
-	// training_rcas_adjoint.comp.slang（2 字段，pushSize=8）
-	inline constexpr std::array<ComputePushField, 2> kComputePushFields_training_rcas_adjoint_comp_slang{{
-		{.name = "width", .offset = 0u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "height", .offset = 4u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-	}};
-
-
-	// training_reactivity_adjoint.comp.slang（8 字段，pushSize=60）
-	inline constexpr std::array<ComputePushField, 8> kComputePushFields_training_reactivity_adjoint_comp_slang{{
-		{.name = "width", .offset = 0u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "height", .offset = 4u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "renderSize", .offset = 8u, .size = 8u, .typeKind = ComputePushFieldKind::Ivec2, .padding = false},
-		{.name = "previousFrameRenderSize", .offset = 16u, .size = 8u, .typeKind = ComputePushFieldKind::Ivec2, .padding = false},
-		{.name = "maxRenderSize", .offset = 24u, .size = 8u, .typeKind = ComputePushFieldKind::Ivec2, .padding = false},
-		{.name = "deviceToViewDepth", .offset = 32u, .size = 16u, .typeKind = ComputePushFieldKind::Vec4, .padding = false},
-		{.name = "jitterOffset", .offset = 48u, .size = 8u, .typeKind = ComputePushFieldKind::Vec2, .padding = false},
-		{.name = "viewSpaceToMetersFactor", .offset = 56u, .size = 4u, .typeKind = ComputePushFieldKind::Float, .padding = false},
-	}};
-
-
-	// training_temporal_dloss.comp.slang（4 字段，pushSize=16）
-	inline constexpr std::array<ComputePushField, 4> kComputePushFields_training_temporal_dloss_comp_slang{{
-		{.name = "width", .offset = 0u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "height", .offset = 4u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "temporalActive", .offset = 8u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "temporalWeight", .offset = 12u, .size = 4u, .typeKind = ComputePushFieldKind::Float, .padding = false},
-	}};
-
-
-	// training_temporal_prev_out_adjoint.comp.slang（6 字段，pushSize=24）
-	inline constexpr std::array<ComputePushField, 6> kComputePushFields_training_temporal_prev_out_adjoint_comp_slang{{
-		{.name = "width", .offset = 0u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "height", .offset = 4u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "velocityWidth", .offset = 8u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "velocityHeight", .offset = 12u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "temporalActive", .offset = 16u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "temporalWeight", .offset = 20u, .size = 4u, .typeKind = ComputePushFieldKind::Float, .padding = false},
-	}};
-
-
-	// training_temporal_prev_out_clear.comp.slang（2 字段，pushSize=8）
-	inline constexpr std::array<ComputePushField, 2> kComputePushFields_training_temporal_prev_out_clear_comp_slang{{
-		{.name = "width", .offset = 0u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "height", .offset = 4u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-	}};
-
-
-	// training_temporal_prev_out_finalize.comp.slang（4 字段，pushSize=16）
-	inline constexpr std::array<ComputePushField, 4> kComputePushFields_training_temporal_prev_out_finalize_comp_slang{{
-		{.name = "width", .offset = 0u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "height", .offset = 4u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "temporalActive", .offset = 8u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
-		{.name = "temporalWeight", .offset = 12u, .size = 4u, .typeKind = ComputePushFieldKind::Float, .padding = false},
-	}};
-
-
 	// transmission_copy.comp.slang（4 字段，pushSize=16）
 	inline constexpr std::array<ComputePushField, 4> kComputePushFields_transmission_copy_comp_slang{{
 		{.name = "width", .offset = 0u, .size = 4u, .typeKind = ComputePushFieldKind::Uint32, .padding = false},
@@ -799,7 +645,7 @@ namespace Knodax {
 	}};
 
 
-	inline constexpr std::array<ComputeShaderExecMeta, 71> kComputeShaderExecMeta{{
+	inline constexpr std::array<ComputeShaderExecMeta, 57> kComputeShaderExecMeta{{
 		{.shader = "bloom_apply.comp.slang",
 		 .entry = "main",
 		 .stage = "compute",
@@ -1168,118 +1014,6 @@ namespace Knodax {
 		 .pushStruct = "FanoutPush",
 		 .pushSize = 4u,
 		 .pushFields = std::span<const ComputePushField>(kComputePushFields_stream_fanout_comp_slang)},
-		{.shader = "training_accum_adjoint.comp.slang",
-		 .entry = "main",
-		 .stage = "compute",
-		 .hasThreadGroup = true,
-		 .threadGroup = {16u, 16u, 1u},
-		 .pushStruct = "TrainingAccumAdjointPush",
-		 .pushSize = 68u,
-		 .pushFields = std::span<const ComputePushField>(kComputePushFields_training_accum_adjoint_comp_slang)},
-		{.shader = "training_accum_lr_adjoint.comp.slang",
-		 .entry = "main",
-		 .stage = "compute",
-		 .hasThreadGroup = true,
-		 .threadGroup = {8u, 8u, 1u},
-		 .pushStruct = "TrainingAccumLrAdjointPush",
-		 .pushSize = 40u,
-		 .pushFields = std::span<const ComputePushField>(kComputePushFields_training_accum_lr_adjoint_comp_slang)},
-		{.shader = "training_dparams_reduce.comp.slang",
-		 .entry = "main",
-		 .stage = "compute",
-		 .hasThreadGroup = true,
-		 .threadGroup = {1u, 1u, 1u},
-		 .pushStruct = "TrainingDparamsReducePush",
-		 .pushSize = 16u,
-		 .pushFields = std::span<const ComputePushField>(kComputePushFields_training_dparams_reduce_comp_slang)},
-		{.shader = "training_gt_upload.comp.slang",
-		 .entry = "main",
-		 .stage = "compute",
-		 .hasThreadGroup = true,
-		 .threadGroup = {8u, 8u, 1u},
-		 .pushStruct = "TrainingGtUploadPush",
-		 .pushSize = 8u,
-		 .pushFields = std::span<const ComputePushField>(kComputePushFields_training_gt_upload_comp_slang)},
-		{.shader = "training_instability_adjoint.comp.slang",
-		 .entry = "main",
-		 .stage = "compute",
-		 .hasThreadGroup = true,
-		 .threadGroup = {8u, 8u, 1u},
-		 .pushStruct = "TrainingInstabilityAdjointPush",
-		 .pushSize = 52u,
-		 .pushFields = std::span<const ComputePushField>(kComputePushFields_training_instability_adjoint_comp_slang)},
-		{.shader = "training_loss.comp.slang",
-		 .entry = "main",
-		 .stage = "compute",
-		 .hasThreadGroup = true,
-		 .threadGroup = {16u, 16u, 1u},
-		 .pushStruct = "TrainingLossPush",
-		 .pushSize = 8u,
-		 .pushFields = std::span<const ComputePushField>(kComputePushFields_training_loss_comp_slang)},
-		{.shader = "training_loss_reduce.comp.slang",
-		 .entry = "main",
-		 .stage = "compute",
-		 .hasThreadGroup = true,
-		 .threadGroup = {1u, 1u, 1u},
-		 .pushStruct = "TrainingLossReducePush",
-		 .pushSize = 16u,
-		 .pushFields = std::span<const ComputePushField>(kComputePushFields_training_loss_reduce_comp_slang)},
-		{.shader = "training_loss_temporal.comp.slang",
-		 .entry = "main",
-		 .stage = "compute",
-		 .hasThreadGroup = true,
-		 .threadGroup = {16u, 16u, 1u},
-		 .pushStruct = "TrainingLossTemporalPush",
-		 .pushSize = 20u,
-		 .pushFields = std::span<const ComputePushField>(kComputePushFields_training_loss_temporal_comp_slang)},
-		{.shader = "training_rcas_adjoint.comp.slang",
-		 .entry = "main",
-		 .stage = "compute",
-		 .hasThreadGroup = true,
-		 .threadGroup = {16u, 16u, 1u},
-		 .pushStruct = "TrainingRcasAdjointPush",
-		 .pushSize = 8u,
-		 .pushFields = std::span<const ComputePushField>(kComputePushFields_training_rcas_adjoint_comp_slang)},
-		{.shader = "training_reactivity_adjoint.comp.slang",
-		 .entry = "main",
-		 .stage = "compute",
-		 .hasThreadGroup = true,
-		 .threadGroup = {16u, 16u, 1u},
-		 .pushStruct = "TrainingReactivityAdjointPush",
-		 .pushSize = 60u,
-		 .pushFields = std::span<const ComputePushField>(kComputePushFields_training_reactivity_adjoint_comp_slang)},
-		{.shader = "training_temporal_dloss.comp.slang",
-		 .entry = "main",
-		 .stage = "compute",
-		 .hasThreadGroup = true,
-		 .threadGroup = {16u, 16u, 1u},
-		 .pushStruct = "TrainingTemporalDlossPush",
-		 .pushSize = 16u,
-		 .pushFields = std::span<const ComputePushField>(kComputePushFields_training_temporal_dloss_comp_slang)},
-		{.shader = "training_temporal_prev_out_adjoint.comp.slang",
-		 .entry = "main",
-		 .stage = "compute",
-		 .hasThreadGroup = true,
-		 .threadGroup = {16u, 16u, 1u},
-		 .pushStruct = "TrainingTemporalPrevOutAdjointPush",
-		 .pushSize = 24u,
-		 .pushFields = std::span<const ComputePushField>(kComputePushFields_training_temporal_prev_out_adjoint_comp_slang)},
-		{.shader = "training_temporal_prev_out_clear.comp.slang",
-		 .entry = "main",
-		 .stage = "compute",
-		 .hasThreadGroup = true,
-		 .threadGroup = {16u, 16u, 1u},
-		 .pushStruct = "TrainingTemporalPrevOutClearPush",
-		 .pushSize = 8u,
-		 .pushFields = std::span<const ComputePushField>(kComputePushFields_training_temporal_prev_out_clear_comp_slang)},
-		{.shader = "training_temporal_prev_out_finalize.comp.slang",
-		 .entry = "main",
-		 .stage = "compute",
-		 .hasThreadGroup = true,
-		 .threadGroup = {16u, 16u, 1u},
-		 .pushStruct = "TrainingTemporalPrevOutFinalizePush",
-		 .pushSize = 16u,
-		 .pushFields = std::span<const ComputePushField>(kComputePushFields_training_temporal_prev_out_finalize_comp_slang)},
 		{.shader = "transmission_copy.comp.slang",
 		 .entry = "main",
 		 .stage = "compute",

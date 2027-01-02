@@ -17,6 +17,11 @@ import kdxstd;
 // 两者一交就得到「同槽 + 至少一方写」的访问对——**不需要任何人记得申报**。而「这条 hazard 靠哪条
 // 边同步」仍是人工的半边，那张表住在 `offgraph_sync`（kdxgfx），由它做对账。
 //
+// 本模块同时承载 compute binding 反射表的**值类型**（`RgComputeBinding` /
+// `RgComputeShaderBindings`）：`shader.cppm` 本来就 import 本模块（日志参数类型），
+// 生成物（基础/训练两批 disjoint 表）只 `export import compute_access_log;` 即可共用同一
+// 类型身份；不另立契约模块 = 不给每个 import shader 的单元凭空 +1 闭包。
+//
 // ## 🔴 本模块**不**裁决「有没有边」
 //
 // kdxbase 不认识 `RgSyncEdgeId`（分层只向下：日志模块 import 不到 kdxgfx 的枚举）。`add()` 只
@@ -37,6 +42,26 @@ import kdxstd;
 // 这是 heap 语义的定义而不是本模块的约定。
 
 namespace Knodax {
+
+// @generated-types.begin
+/**
+ * 一枚 binding：shader 里的 binding 变量名 + 它的 `[[vk::binding(N)]]` 号 + 读写方向
+ * （两个 bool 编码三态，none = 两个都 false；编码表见 compute_bindings_generated 文件头）。
+ * 反射表值类型（基础/训练两批生成物共用，生成物只 `export import compute_access_log;`）。
+ */
+export struct RgComputeBinding {
+	std::string_view name;
+	uint32_t binding;
+	bool writable;
+	bool readable;
+};
+
+/** 一张表 = shader 文件名（basename，与 SPV 同名只差后缀）+ 它的 binding 表。 */
+export struct RgComputeShaderBindings {
+	std::string_view shader;
+	std::span<const RgComputeBinding> bindings;
+};
+// @generated-types.end
 
 /**
  * 一个 dispatch 实例里的一个绑定（`ComputeAccessLog::add` 的入参形态）。

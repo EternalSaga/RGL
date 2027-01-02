@@ -45,7 +45,8 @@ from config import (ALLOWED_CPP, AGENTS_DOC_INDEX_SECTION, AGENTS_FILE,
                     HOT_RELOAD_UPDATE_CMD,
                     HOT_RELOAD_WATCH_KEY, HOT_RELOAD_WIRING_FILE,
                     GENERATED_INIT_SCAN_DIRS, GENERATED_INIT_UPDATE_CMD,
-                    GENERATED_STRUCT_RE, GENERATED_TRUTH_DIR,
+                    GENERATED_CONTRACT_SOURCES, GENERATED_STRUCT_RE,
+                    GENERATED_TRUTH_DIR,
                     GRAPH_FACT_PREDICATE_RE, GRAPH_FACT_PREDICATE_SOURCE_FILE,
                     GRAPH_FACT_PROVIDER_FILES,
                     IMGQA_SELFTEST_CALL_RE, IMGQA_SELFTEST_CHK_TOKEN,
@@ -3073,12 +3074,9 @@ def _generated_struct_fields() -> tuple[dict[str, list[str]], str | None]:
         return {}, (f"生成物目录 {GENERATED_TRUTH_DIR}/ 读不到（改名 / 搬走了？"
                     "同步改 tools/checks/config.py 的 GENERATED_TRUTH_DIR）")
     fields: dict[str, list[str]] = {}
-    for path in sorted(base.glob("*.cppm")):
-        src = read_text(path)
-        if src is None:
-            continue
-        src = strip_comments(src)
-        file_structs = 0
+
+    def _parse_structs(src: str, out: dict[str, list[str]]) -> int:
+        count = 0
         for m in re.finditer(GENERATED_STRUCT_RE, src):
             body = _brace_body(src, m.end() - 1)
             names: list[str] = []
@@ -3086,12 +3084,39 @@ def _generated_struct_fields() -> tuple[dict[str, list[str]], str | None]:
                 fm = GENERATED_FIELD_RE.search(stmt.strip())
                 if fm:
                     names.append(fm.group(1))
-            fields[m.group(1)] = names
-            file_structs += 1
+            out[m.group(1)] = names
+            count += 1
+        return count
+
+    for path in sorted(base.glob("*.cppm")):
+        src = read_text(path)
+        if src is None:
+            continue
+        src = strip_comments(src)
+        file_structs = _parse_structs(src, fields)
         if file_structs == 0:
+            # Stage 6：类型迁到中性契约模块的生成物只 `export import <contract>;`，
+            # 自身没有 `export struct` 是预期形态（契约类型在下方 GENERATED_CONTRACT_SOURCES
+            # 里解析）；其余生成物解析 0 个仍是失效信号（反射管线空跑/形态变了）。
+            if re.search(r'export\s+import\s+\w+\s*;', src):
+                continue
             return {}, (f"生成物 {rel_posix(path)} 解析出 **0 个** `export struct`"
                         "（生成物形态变了 / 反射管线空跑？同步改 tools/checks/config.py 的 "
                         "GENERATED_STRUCT_RE，别让它静默空跑）")
+    for rel in GENERATED_CONTRACT_SOURCES:
+        src = read_text(Path(ROOT) / rel)
+        if src is None:
+            return {}, (f"读不到生成物类型契约模块 {rel}（GENERATED_CONTRACT_SOURCES）"
+                        "——类型名单不完整，本次未做任何对账")
+        # 契约模块若混有非生成物类型，用 `@generated-types.begin/end` 区段圈出生成物类型
+        # （compute_access_log 同时住 access log 的 RgComputeBindingDecl 等手写 struct）；
+        # 无区段标记则整份都是生成物类型真相源（compute_exec_contract）。
+        region = re.search(r'//\s*@generated-types\.begin\b(.*?)//\s*@generated-types\.end\b',
+                           src, re.S)
+        body = strip_comments(region.group(1) if region else src)
+        if _parse_structs(body, fields) == 0:
+            return {}, (f"生成物类型契约模块 {rel} 解析出 **0 个** `export struct`"
+                        "（契约形态变了？）")
     if not fields:
         return {}, (f"{GENERATED_TRUTH_DIR}/*.cppm 里解析出 **0 个** `export struct`"
                     f"（生成物形态变了？同步改 tools/checks/config.py 的 GENERATED_STRUCT_RE，"
@@ -3114,6 +3139,10 @@ def _generated_init_scan_files() -> tuple[list[str], str | None]:
                 continue
             rel = rel_posix(p)
             if rel.startswith(GENERATED_TRUTH_DIR + "/"):
+                continue
+            # Stage 6：生成物类型契约模块本身是类型真相源（同 generated/），不是消费点；
+            # 它文件里的 `export struct X {` 是定义不是位置聚合初始化，跳过扫描面。
+            if rel in GENERATED_CONTRACT_SOURCES:
                 continue
             out.append(rel)
     if not out:

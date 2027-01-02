@@ -57,6 +57,10 @@ def ninja_exe() -> str:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true", help="只打印 cmake 命令，不执行")
+    parser.add_argument("--build-dir", default=None,
+                        help="覆盖构建目录（默认仓库根 build/；如 build-training-off 用）")
+    parser.add_argument("--define", action="append", default=[], metavar="KEY=VALUE",
+                        help="追加 -DKEY=VALUE（可重复；如 --define KDX_TRAINING=OFF）")
     parser.add_argument("compiler", nargs="?", default="default")
     parser.add_argument("build_type", nargs="?", default="Release")
     args = parser.parse_args(argv)
@@ -77,8 +81,9 @@ def main(argv: list[str]) -> int:
         print("Error: vcpkg toolchain not found: %s (set VCPKG_ROOT or put vcpkg on PATH)" % fwd(toolchain))
         return 1
 
+    build_dir = Path(args.build_dir).resolve() if args.build_dir else BUILD
     cmake_cmd = [
-        "cmake", "-S", fwd(ROOT), "-B", fwd(BUILD),
+        "cmake", "-S", fwd(ROOT), "-B", fwd(build_dir),
         "-DCMAKE_TOOLCHAIN_FILE=" + fwd(toolchain),
         "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
         "-DVCPKG_MANIFEST_MODE=ON",
@@ -88,6 +93,7 @@ def main(argv: list[str]) -> int:
         "-DX_VCPKG_APPLOCAL_DEPS_INSTALL=ON",
         "-DVCPKG_VERBOSE=ON",
     ]
+    cmake_cmd += ["-D" + define for define in args.define]
 
     if os.name == "nt":
         if compiler == "msvc":

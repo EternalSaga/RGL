@@ -749,6 +749,10 @@ UPSCALE_PARAM_REGISTRY_BACKWARD = "kdx/base/upscale_training/upscale_param_regis
 # （与上采样帧常量契约）。
 MATH_RECIPE_EXEC_METADATA_JSON = "kdx/generated/compute_exec_metadata.json"
 MATH_RECIPE_COMPUTE_BINDINGS_CPPM = "kdx/generated/compute_bindings_generated.cppm"
+# Stage 6（债-242）：训练自持 compute 反射表（disjoint 名单，经训练扩展登记进编译器注册表；
+# 配方对账读基础+训练两份并合并 shader 字典）。
+MATH_RECIPE_TRAINING_EXEC_METADATA_JSON = "kdx/generated/training_compute_exec_metadata.json"
+MATH_RECIPE_TRAINING_COMPUTE_BINDINGS_CPPM = "kdx/generated/training_compute_bindings_generated.cppm"
 UPSCALE_PUSH_CONTEXT_CPPM = "kdx/base/upscale_training/upscale_push_context.cppm"
 UPSCALE_TYPES_CPPM = "kdx/base/upscale_training/upscale_types.cppm"
 
@@ -873,6 +877,15 @@ RG_ENUM_VOCAB_ENUMS = ("RgAttachmentKind", "RgUsage", "RgLoadOp", "RgStoreOp", "
 GENERATED_TRUTH_DIR = "kdx/generated"
 # 名单解析式（顺带取到 `{` 的位置——字段声明序要从体里读，打进 ERROR 让人不用翻生成物）。
 GENERATED_STRUCT_RE = r"export struct\s+(\w+)\s*\{"
+# Stage 6（债-242）：基础/训练两批 generated compute 表把值类型迁进已有底层模块
+# （binding 表类型住 `compute_access_log`，执行元数据类型住 `compute_exec_contract`；
+# 生成物只 `export import <module>;`）。这些模块是生成物类型名单的第二真相源位置
+# （手写、非 generated），`_generated_struct_fields` 会一并解析它们，并允许只 re-export
+# 类型、不含 `export struct` 的生成物模块（否则「解析 0 个 struct」会把它们误判成空跑）。
+GENERATED_CONTRACT_SOURCES = (
+    "kdx/base/core/compute_access_log.cppm",
+    "kdx/base/core/compute_exec_contract.cppm",
+)
 # 扫描面：真相源目录**之外**的这两棵树（`tools/` 不在内 = 生成器模板字符串里就写着
 # `export struct RgComputeBinding {`，`strip_comments` 不剥字符串字面量 ⟹ 必然误报）。
 GENERATED_INIT_SCAN_DIRS = ("kdx", "tests")

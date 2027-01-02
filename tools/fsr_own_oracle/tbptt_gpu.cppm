@@ -12,7 +12,7 @@ module;
 //
 // ## 绑定号/类型口径
 //
-//  · binding 号吃 `compute_bindings_generated` 的 `computeBindings(shader)`（按名字查，
+//  · binding 号吃 `training_compute_bindings_generated` 的 `trainingComputeBindings(shader)`（按名字查，
 //    不手抄号；shader 改名/改号 → 找不到资源即响亮抛）；
 //  · 类型由 binding 名归类：`g_linearClampSampler`=sampler；训练 buffer 契约名单
 //    （`g_gtBuffer`/`g_lossScalar`/`g_dparams`/`g_trainableParams`/`g_accum`）=storage buffer；
@@ -23,7 +23,7 @@ export module fsr_own_oracle_tbptt_gpu;
 
 import kdxstd;
 import file_io;
-import compute_bindings_generated;
+import training_compute_bindings_generated;
 import fsr_own_oracle_gpu;
 
 namespace Knodax {
@@ -130,9 +130,9 @@ std::vector<uint32_t> loadSpvFile(const std::string& path)
 
 std::vector<BindRow> bindRowsFromGenerated(std::string_view shaderFile)
 {
-	const auto rows = computeBindings(shaderFile);
+	const auto rows = trainingComputeBindings(shaderFile);
 	if (rows.empty())
-		throw std::runtime_error("fsr_own_tbptt: compute_bindings_generated 无此 shader: "
+		throw std::runtime_error("fsr_own_tbptt: training_compute_bindings_generated 无此 shader: "
 			+ std::string{shaderFile});
 	std::vector<BindRow> out;
 	out.reserve(rows.size());

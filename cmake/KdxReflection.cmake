@@ -84,21 +84,31 @@ function(kdx_reflect_compute_access product cppm_module)
     set(cppm "${GEN_SRC_DIR}/${cppm_module}.cppm")
     set(shader_args "")
     set(pair_ins "")
-    # 手动扫 ARGN：`STAGE=<x>` 取为 stage，其余按 shader 名单处理（缺省 compute）。
+    # 手动扫 ARGN：`STAGE=<x>` 取为 stage，`SYMBOL_PREFIX=<x>` 取为生成符号命名族前缀
+    # （空 = 内建基础名；training 等唯一前缀避免同一 TU 同时 import 两批表时二义），
+    # 其余按 shader 名单处理（缺省 compute）。
     set(stage compute)
+    set(symbol_prefix "")
     foreach(arg ${ARGN})
         if(arg MATCHES "^STAGE=(.+)$")
             set(stage "${CMAKE_MATCH_1}")
+        elseif(arg MATCHES "^SYMBOL_PREFIX=(.+)$")
+            set(symbol_prefix "${CMAKE_MATCH_1}")
         else()
             list(APPEND shader_args --shader "${CMAKE_CURRENT_SOURCE_DIR}/${arg}")
             list(APPEND pair_ins "${CMAKE_CURRENT_SOURCE_DIR}/${arg}")
         endif()
     endforeach()
+    set(prefix_args "")
+    if(NOT symbol_prefix STREQUAL "")
+        set(prefix_args --symbol-prefix ${symbol_prefix})
+    endif()
     add_custom_command(TARGET reflect PRE_BUILD
         COMMAND reflection_tool compute-access
                 ${shader_args}
                 --output ${json}
                 --output-cppm ${cppm} --module-name ${cppm_module}
+                ${prefix_args}
                 --flags "${SLANG_FLAGS_STR} -no-codegen -entry main -stage ${stage}"
                 --include "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
         VERBATIM)
@@ -131,16 +141,32 @@ function(kdx_reflect_compute_push module_name)
     set(cppm "${GEN_SRC_DIR}/${module_name}.cppm")
     # P4-B1 起同一次 compute-push 遍历再产「执行元数据」两份：cppm（C++ 编译器/运行期吃）
     # + JSON（Python checker 吃）。与 compute_push_types_generated 同源同次 ⇒ 三份不可能互不一致。
+    # 默认名 = 基础产物（既有调用零改动）；`META_MODULE=` / `META_JSON=` / `SYMBOL_PREFIX=`
+    # token 供训练自持第二批 disjoint 名单生成独立模块与符号族。
     set(meta_module "compute_exec_metadata_generated")
-    set(meta_cppm "${GEN_SRC_DIR}/${meta_module}.cppm")
-    set(meta_json "${GEN_SRC_DIR}/compute_exec_metadata.json")
-    set(meta_template "${CMAKE_SOURCE_DIR}/tools/templates/compute_exec_metadata_cppm.inja")
+    set(meta_json_name "compute_exec_metadata.json")
+    set(symbol_prefix "")
     set(shader_args "")
     set(pair_ins "")
     foreach(shard ${ARGN})
-        list(APPEND shader_args --shader "${CMAKE_CURRENT_SOURCE_DIR}/${shard}")
-        list(APPEND pair_ins "${CMAKE_CURRENT_SOURCE_DIR}/${shard}")
+        if(shard MATCHES "^META_MODULE=(.+)$")
+            set(meta_module "${CMAKE_MATCH_1}")
+        elseif(shard MATCHES "^META_JSON=(.+)$")
+            set(meta_json_name "${CMAKE_MATCH_1}")
+        elseif(shard MATCHES "^SYMBOL_PREFIX=(.+)$")
+            set(symbol_prefix "${CMAKE_MATCH_1}")
+        else()
+            list(APPEND shader_args --shader "${CMAKE_CURRENT_SOURCE_DIR}/${shard}")
+            list(APPEND pair_ins "${CMAKE_CURRENT_SOURCE_DIR}/${shard}")
+        endif()
     endforeach()
+    set(meta_cppm "${GEN_SRC_DIR}/${meta_module}.cppm")
+    set(meta_json "${GEN_SRC_DIR}/${meta_json_name}")
+    set(meta_template "${CMAKE_SOURCE_DIR}/tools/templates/compute_exec_metadata_cppm.inja")
+    set(prefix_args "")
+    if(NOT symbol_prefix STREQUAL "")
+        set(prefix_args --symbol-prefix ${symbol_prefix})
+    endif()
     # 工具端一枚 shader 一个 SlangContext（八枚都有全局 `push`/`main`，同批编译必炸），
     # 所以这里只是把名单传下去，不在 CMake 侧循环起进程。
     add_custom_command(TARGET reflect PRE_BUILD
@@ -150,6 +176,7 @@ function(kdx_reflect_compute_push module_name)
                 --output-metadata ${meta_cppm} --metadata-module-name ${meta_module}
                 --metadata-template ${meta_template}
                 --output-metadata-json ${meta_json}
+                ${prefix_args}
                 --flags "${SLANG_FLAGS_STR} -no-codegen"
                 --include "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
         VERBATIM)
@@ -262,9 +289,29 @@ kdx_reflect_slang(shaders/restir_gi_offsets.slang shaders/restir_gi_offsets_sche
 # 其中 spawn/simulate 的 binding 表与 push 布局在下面对应的 compute 管线名单里。
 kdx_reflect_slang(shaders/vfx_particles.slang shaders/vfx_particles_schema.lua vfx_particles_types_generated)
 
+# 训练（`upscale.train`）自持的 14 枚 compute shader 名单（Stage 6，债-242）：基础与训练两批
+# disjoint 名单（每枚 shader 只反射一次），训练产物走独立模块 + 唯一符号前缀（training*），
+# 编译进 kdxsub_training 归属；生成/护栏不按 KDX_TRAINING gating（ON/OFF configure 同一套
+# 产物/清单，避免 reflection_manifest write/check 集合漂移，OFF 只是不编译该模块）。
+set(KDX_TRAINING_COMPUTE_SHADERS
+    shaders/training_gt_upload.comp.slang
+    shaders/training_loss.comp.slang
+    shaders/training_loss_temporal.comp.slang
+    shaders/training_temporal_dloss.comp.slang
+    shaders/training_temporal_prev_out_clear.comp.slang
+    shaders/training_temporal_prev_out_adjoint.comp.slang
+    shaders/training_temporal_prev_out_finalize.comp.slang
+    shaders/training_loss_reduce.comp.slang
+    shaders/training_rcas_adjoint.comp.slang
+    shaders/training_accum_adjoint.comp.slang
+    shaders/training_accum_lr_adjoint.comp.slang
+    shaders/training_instability_adjoint.comp.slang
+    shaders/training_reactivity_adjoint.comp.slang
+    shaders/training_dparams_reduce.comp.slang)
+
 # compute binding 表（B2，git:docs/compute_调研.md §7.10/§7.11）——**一条管线两份产物**：
 # compute_access.json（binding × 方向）+ compute_bindings_generated.cppm（binding 名 → 号）。
-# 九枚按名字典序列出，与产物的 shaders 段同序（产物自己也会排一遍，这里同序只为 diff 好读）。
+# 基础名单（不含训练 14 枚：它们由下面第二条调用产 training_compute_* 自持表）。
 kdx_reflect_compute_access(compute_access.json compute_bindings_generated
     shaders/cull.comp.slang
     shaders/env_prefilter.comp.slang
@@ -347,27 +394,15 @@ kdx_reflect_compute_access(compute_access.json compute_bindings_generated
     shaders/upscale_prepare_reactivity.comp.slang
     shaders/upscale_luma_instability.comp.slang
     shaders/upscale_accumulate_sharpen.comp.slang
-    shaders/upscale_rcas.comp.slang
-    # 阶段 3B-2a dev-only 训练 loss 段（`upscale.train`）：3 条 compute 的 binding 名→号 +
-    # 读写方向（节点体按名烘 mapping 查的就是它）。
-    shaders/training_gt_upload.comp.slang
-    shaders/training_loss.comp.slang
-    shaders/training_loss_temporal.comp.slang
-    shaders/training_temporal_dloss.comp.slang
-    # 阶段 4 切片 3a：时间维 warp 转置 adjoint 三 pass（clear / scatter / finalize）的
-    # binding 名→号 + 读写方向 / push 布局唯一出处（8B / 24B / 16B）。
-    shaders/training_temporal_prev_out_clear.comp.slang
-    shaders/training_temporal_prev_out_adjoint.comp.slang
-    shaders/training_temporal_prev_out_finalize.comp.slang
-    shaders/training_loss_reduce.comp.slang
-    # 阶段 3B-2b-1/3B-2b-2b dev-only 训练反向段：rcas adjoint + pass7 adjoint + dParams
-    # 顺序归约（binding 名→号 / push 契约）。
-    shaders/training_rcas_adjoint.comp.slang
-    shaders/training_accum_adjoint.comp.slang
-    shaders/training_accum_lr_adjoint.comp.slang
-    shaders/training_instability_adjoint.comp.slang
-    shaders/training_reactivity_adjoint.comp.slang
-    shaders/training_dparams_reduce.comp.slang)
+    shaders/upscale_rcas.comp.slang)
+
+# 训练自持 compute binding 表（Stage 6）：与基础同一条 compute-access 管线、disjoint 名单，
+# 独立模块 + `TrainingCompute` 符号前缀（`kTrainingComputeBindings_*` / `trainingComputeBindings()`
+# / `trainingComputeBindingTableRows()`）；JSON/cppm 仍全量进 REFLECTION_PAIRS/KDX_GENERATED_CPPM，
+# 生成不按 KDX_TRAINING gating，cppm 只登记到训练清单（OFF 不编译）。
+kdx_reflect_compute_access(training_compute_access.json training_compute_bindings_generated
+    SYMBOL_PREFIX=training
+    ${KDX_TRAINING_COMPUTE_SHADERS})
 
 # GT 参考路径追踪刀 6-A：RT pipeline 的 raygen 入口 binding 表（`STAGE=raygeneration`）。
 #
@@ -507,27 +542,17 @@ kdx_reflect_compute_push(compute_push_types_generated
     shaders/upscale_shading_change.comp.slang
     shaders/upscale_prepare_reactivity.comp.slang
     shaders/upscale_luma_instability.comp.slang
-    shaders/upscale_accumulate_sharpen.comp.slang
-    # 阶段 3B-2a dev-only 训练 loss 段：3 条 compute push（TrainingGtUploadPush /
-    # TrainingLossPush / TrainingLossReducePush，均为 width/height 8B）。
-    shaders/training_gt_upload.comp.slang
-    shaders/training_loss.comp.slang
-    shaders/training_loss_temporal.comp.slang
-    shaders/training_temporal_dloss.comp.slang
-    # 阶段 4 切片 3a：时间维 warp 转置 adjoint 三 pass（clear / scatter / finalize）的
-    # binding 名→号 + 读写方向 / push 布局唯一出处（8B / 24B / 16B）。
-    shaders/training_temporal_prev_out_clear.comp.slang
-    shaders/training_temporal_prev_out_adjoint.comp.slang
-    shaders/training_temporal_prev_out_finalize.comp.slang
-    shaders/training_loss_reduce.comp.slang
-    # 阶段 3B-2b-1/3B-2b-2b dev-only 训练反向段：rcas adjoint + pass7 adjoint + dParams
-    # 顺序归约（binding 名→号 / push 契约）。
-    shaders/training_rcas_adjoint.comp.slang
-    shaders/training_accum_adjoint.comp.slang
-    shaders/training_accum_lr_adjoint.comp.slang
-    shaders/training_instability_adjoint.comp.slang
-    shaders/training_reactivity_adjoint.comp.slang
-    shaders/training_dparams_reduce.comp.slang)
+    shaders/upscale_accumulate_sharpen.comp.slang)
+
+# 训练自持 compute push 契约 + 执行元数据（Stage 6）：同一份 disjoint 14 枚名单，
+# 独立模块 `training_compute_{push_types,exec_metadata}_generated` + `TrainingCompute` 符号前缀
+# （`kTrainingComputePushFields_*` / `trainingComputeShaderExecMetadata()` /
+# `findTrainingComputeShaderExecMeta()`）+ `training_compute_exec_metadata.json`。
+kdx_reflect_compute_push(training_compute_push_types_generated
+    META_MODULE=training_compute_exec_metadata_generated
+    META_JSON=training_compute_exec_metadata.json
+    SYMBOL_PREFIX=training
+    ${KDX_TRAINING_COMPUTE_SHADERS})
 
 # 阶段 3B-1：可训练参数缓冲契约（`UpscaleTrainableParams`，scalar layout 36B；5 旋钮 +
 # rcasConfig）。字段偏移/C++ struct 由 C API 实查生成，shader 侧与主机打包共用同一 struct；

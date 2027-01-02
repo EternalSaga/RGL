@@ -38,7 +38,7 @@ import render_target_cache;   // RenderTargetCache
 import render_graph;          // kUpscale*State / graphHasPassState / RgPassPlan
 import training_graph_attachments;  // kTraining*PassName / kTraining*BufferName（Stage 5 训练自持）
 import compute_registry;      // ComputePassBody
-import compute_push_types_generated;  // 保留专用 pass 的 Training*Push
+import training_compute_push_types_generated;  // Stage 6：保留专用 pass 的 Training*Push（训练归属）
 import training_config;       // TrainingConfig（阶段 4b 自 runtime_config 迁出）
 import upscale_types;         // UpscaleFrameParityState（相位 + 常量快照；含 TrainingOptimizerKind）
 
