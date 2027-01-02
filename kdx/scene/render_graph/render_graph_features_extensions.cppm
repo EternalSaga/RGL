@@ -76,7 +76,7 @@ void registerGraphExtension(RgGraphExtensionDesc desc) {
 	}
 }
 
-/** 清空扩展注册表（测试隔离用；逆序回调 onUnregister + 同步清空扩展 state 词表）。 */
+/** 清空扩展注册表（测试隔离用；逆序回调 onUnregister + 同步清空扩展 state/同步 buffer 词表）。 */
 void clearGraphExtensionsForTests() {
 	auto& entries = registry().entries;
 	for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
@@ -90,6 +90,8 @@ void clearGraphExtensionsForTests() {
 	}
 	entries.clear();
 	clearGraphExtensionComputePassStatesForTests();
+	// 先例 = pass_states：扩展注销可能漏清时，测试隔离同步清空图计划同步 buffer 名册。
+	clearGraphPlanSyncedBuffersForTests();
 }
 
 /** 当前注册的扩展（注册序）。 */

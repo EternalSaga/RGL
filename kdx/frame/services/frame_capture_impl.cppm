@@ -122,15 +122,17 @@ consteval bool fixedAttachmentsBound() {
 }
 
 /**
- * ② debug 白名单三十四枚的**名字同源**（P0 读回通路 + P4 驱动量预飞行 + 矩对失配批，
- * `docs/denoiser_completion_plan.md` §2 / `docs/denoiser_replay_plan.md` §5.5 /
- * `docs/nrd_shape_math_review.md` F4）。白名单住
- * kdxbase（名单常量在那边，理由见 raw_image 文件头），而名字的真相源是这里的 `kRtgi*Name`。
- * 逐条绑死 = 图侧改名时 400 文案里那份名单不会静默变成"点了没人认的名字"。
- * 顺序即 raw_image 里那份数组的顺序（数组长度变了这里编译不过 ⟹ 漏绑一条不可能静默）。
+ * ② debug 白名单前二十枚的**名字同源**（P0 读回通路 + P4 驱动量预飞行 + 矩对失配批 +
+ * 阶段 1B 动态配对 + upscale_out，`docs/denoiser_completion_plan.md` §2 /
+ * `docs/denoiser_replay_plan.md` §5.5 / `docs/nrd_shape_math_review.md` F4）。
+ * 白名单住 kdxbase（名单常量在那边，理由见 raw_image 文件头），而名字的真相源是这里的
+ * `kRtgi*Name`。逐条绑死 = 图侧改名时 400 文案里那份名单不会静默变成"点了没人认的名字"。
+ * 顺序即 raw_image 里那份数组的顺序。第 21..34 枚（训练 14 枚）的常量已随 Stage 5 迁入
+ * 训练自持模块，其名字绑定与格式断言由 ON 测试 `tests/test_training_raw_readback.cppm`
+ * 承担（OFF 核心源码不再引用训练常量）。
  */
 consteval bool debugWhitelistNamesBound() {
-	constexpr std::array<std::string_view, kRawReadbackOptionalAttachments.size()> graphNames{
+	constexpr std::array<std::string_view, 20> graphNames{
 		kRtgiFixedName, kRtgiFixed2Name, kRtgiDenoiseRadianceName, kRtgiDenoiseAccumName,
 		kRtgiDiffuseName, kRtgiDiffuseFullName, kRtgiHitDistName,
 		// ── P4 驱动量预飞行（第九~十四枚）──
@@ -148,23 +150,8 @@ consteval bool debugWhitelistNamesBound() {
 		kGBufferEmissiveName, kSceneHdrName,
 		// 第十八枚（动态噪点排查）：ReSTIR DI 直出（rgba16_sfloat，全分辨率）。
 		kRtgiDiOutName,
-		// 第十八~十九枚（阶段 1B 动态配对序列）：主深度 + AO 后链头色。
-		kDepthName, kAoAppliedName,
-		// 第二十~二十三枚（阶段 3B-2a 训练 loss 段）：上采样输出 + GT + dL/dout + 1×1 loss 镜像。
-		kUpscaleOutName, kTrainingGtName, kTrainingDlossName, kTrainingLossReadoutName,
-		// 第二十四枚（阶段 3B-2b-1）：3×1 dParams 梯度镜像。
-		kTrainingDparamsReadoutName,
-		// 第二十五枚（阶段 3B-2b-2d）：pass6 adjoint 的 mask 邻接贡献（render 网格）。
-		kTrainingInstabilityDmaskName,
-		// 第二十六~二十八枚（阶段 4 切片 2，l2_temporal 形态）：prev-out history / prev GT /
-		// velocity 训练槽。
-		kTrainingPrevOutName, kTrainingPrevGtName, kTrainingVelocityName,
-		// 第二十九枚（阶段 4 切片 3a，l2_temporal 形态）：时间维 warp 转置 adjoint 的
-		// dL_temporal/d prev_out（K>1 TBPTT 历史 seed）。
-		kTrainingPrevOutDgradName,
-		// 第三十~三十四枚（数学视图阶段 2 第 1 步）：逐 pass 反向邻接/贡献图。
-		kTrainingRcasDinputName, kTrainingAccumDmaskLocalName, kTrainingAccumDlumaLocalName,
-		kTrainingAccumDmaskName, kTrainingAccumDlumaName};
+		// 第十九~二十枚（阶段 1B 动态配对序列 + 阶段 3B-2a 上采样输出）：主深度 + AO 后链头色 + upscale_out。
+		kDepthName, kAoAppliedName, kUpscaleOutName};
 	for (size_t i = 0; i < graphNames.size(); ++i)
 		if (kRawReadbackOptionalAttachments[i] != graphNames[i] || graphNames[i].empty())
 			return false;
@@ -188,37 +175,11 @@ consteval bool dynamicPairFormatsBound() {
 		&& rawImageFormatBytes(kAoAppliedFormat) == 8u;
 }
 
-/** 第二十~二十九枚（阶段 3B-2a/2d + 阶段 4 切片 2/3a）：upscale_out/prev_out 走
- *  rgba16_sfloat；训练七枚（含 prev GT/velocity/prev_out_dgrad）走 rgba32_sfloat（16 B/px）。 */
-consteval bool trainingFormatsBound() {
+/** 第二十枚 `upscale_out`：名字绑定 + rgba16_sfloat（8 B/px）。训练 14 枚（索引 20..33）
+ *  的格式字节数断言随其常量迁到 ON 测试 `tests/test_training_raw_readback.cppm`。 */
+consteval bool upscaleOutFormatBound() {
 	return kRawReadbackOptionalAttachments[19] == kUpscaleOutName
-		&& kUpscaleFormat == "rgba16_sfloat" && rawImageFormatBytes(kUpscaleFormat) == 8u
-		&& kRawReadbackOptionalAttachments[20] == kTrainingGtName
-		&& kRawReadbackOptionalAttachments[21] == kTrainingDlossName
-		&& kRawReadbackOptionalAttachments[22] == kTrainingLossReadoutName
-		&& kRawReadbackOptionalAttachments[23] == kTrainingDparamsReadoutName
-		&& kRawReadbackOptionalAttachments[24] == kTrainingInstabilityDmaskName
-		&& kRawReadbackOptionalAttachments[25] == kTrainingPrevOutName
-		&& rawImageFormatBytes("rgba16_sfloat") == 8u
-		&& kRawReadbackOptionalAttachments[26] == kTrainingPrevGtName
-		&& kRawReadbackOptionalAttachments[27] == kTrainingVelocityName
-		&& kRawReadbackOptionalAttachments[28] == kTrainingPrevOutDgradName
-		&& kTrainingGtFormat == "rgba32_sfloat"
-		&& rawImageFormatBytes(kTrainingGtFormat) == 16u;
-}
-
-/** 第三十~三十四枚（数学视图阶段 2）：逐 pass 反向邻接/贡献图三枚 rgba32_sfloat（16 B/px）
- *  + 两枚 r32_sfloat（4 B/px，单通道 luma 伴随）。名字那半已在第 ③ 道绑死；这里钉的是
- *  「容器认这两个格式档、字节数正是 16 与 4」。单独成函数是为了把 `debugWhitelistFormatsBound`
- *  的认知复杂度留在 15 护栏内。 */
-consteval bool sensitivityGradFormatsBound() {
-	return kRawReadbackOptionalAttachments[29] == kTrainingRcasDinputName
-		&& kRawReadbackOptionalAttachments[30] == kTrainingAccumDmaskLocalName
-		&& kRawReadbackOptionalAttachments[32] == kTrainingAccumDmaskName
-		&& kRawReadbackOptionalAttachments[31] == kTrainingAccumDlumaLocalName
-		&& kRawReadbackOptionalAttachments[33] == kTrainingAccumDlumaName
-		&& rawImageFormatBytes("rgba32_sfloat") == 16u
-		&& rawImageFormatBytes("r32_sfloat") == 4u;
+		&& kUpscaleFormat == "rgba16_sfloat" && rawImageFormatBytes(kUpscaleFormat) == 8u;
 }
 
 /**
@@ -266,13 +227,13 @@ consteval bool debugWhitelistFormatsBound() {
 	if (kRawReadbackOptionalAttachments[15] != kSceneHdrName
 		|| kSceneHdrFormat != "rgba16_sfloat" || rawImageFormatBytes("rgba16_sfloat") != 8u)
 		return false;
-	return diOutFormatBound() && dynamicPairFormatsBound() && trainingFormatsBound()
-		&& sensitivityGradFormatsBound();
+	return diOutFormatBound() && dynamicPairFormatsBound() && upscaleOutFormatBound();
 }
 
 /** raw 回读名单与引擎常量/契约表的编译期绑定（改名 = 编译不过，不留静默死判据）。 */
 consteval bool rawAttachmentNamesBound() {
-	return fixedAttachmentsBound() && debugWhitelistNamesBound()
+	return kRawReadbackOptionalAttachments.size() == 34u
+		&& fixedAttachmentsBound() && debugWhitelistNamesBound()
 		&& debugWhitelistFormatsBound();
 }
 
@@ -280,10 +241,10 @@ consteval bool rawAttachmentNamesBound() {
 
 static_assert(rawAttachmentNamesBound(),
 	"kRawReadbackAttachments 必须与 kAoName / kGBufferAttachments 的 position、normal 绑定，"
-	"而 kRawReadbackOptionalAttachments 的每一枚都必须能在图侧常量（kRtgi*Name）或"
-	"kGBufferAttachments 表里找到同一行、且它声明的格式被容器认识"
-	"（改任一处的名字或格式 = 编译不过，而不是留下会漂的第二份名单，"
-	"也不是留到落盘那一步才抛『容器不认这格式』）");
+	"kRawReadbackOptionalAttachments 总数保持 34 且前二十枚与图侧常量（kRtgi*Name）或"
+	"kGBufferAttachments 表同源、格式被容器认识（后十四枚训练项在 ON 测试"
+	" tests/test_training_raw_readback.cppm 对账；改任一处名字或格式 = 编译不过，"
+	"而不是留下会漂的第二份名单，也不是留到落盘那一步才抛『容器不认这格式』）");
 
 std::vector<uint64_t> rawSliceOffsets(std::span<const uint64_t> sizes, uint64_t align) {
 	if (align == 0)

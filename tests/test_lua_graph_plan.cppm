@@ -33,6 +33,7 @@ import render_graph_runtime_plan;  // builtinRuntimeResourcePlan（rg.entry 的�
 import pass_vocabulary;  // P3 recipe base：kUpscaleRcasState / kTonemapState
 #if KDX_TRAINING_ENABLED
 import training_pass_states;  // P4-B2 recipe 反向 pass state（训练自持）
+import training_graph_attachments;  // Stage 5：训练附件名常量（自 render_graph_contracts 迁出）
 import training_graph_extension;  // 训练扩展注册（其 onRegister 登记 recipe/view 目录）
 import training_config;
 import subsystem_identity;

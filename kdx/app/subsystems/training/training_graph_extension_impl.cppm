@@ -8,6 +8,9 @@ import render_graph_features;
 import render_graph;
 import training_pass_states;
 import training_graph_vocabulary;
+import training_graph_attachments;
+import training_buffer_registration;
+import training_buffer_barriers;
 import training_view_catalog;
 import training_recipe_catalog;
 import math_view_catalog;
@@ -149,7 +152,7 @@ RgGraphExtensionVocabulary trainingVocabulary(const void*) {
 	return trainingGraphExtensionVocabulary();
 }
 
-/** 注册期挂钩：登记训练自持 view / recipe 目录（即使 enabled=false，只要扩展被注册即登记）。 */
+/** 注册期挂钩：登记训练自持 view / recipe 目录与图计划同步 buffer（即使 enabled=false，只要扩展被注册即登记）。 */
 void registerTrainingCatalogs(const void*) {
 	registerMathViewCatalogExtension(trainingViewCatalogExtension());
 	try {
@@ -158,10 +161,14 @@ void registerTrainingCatalogs(const void*) {
 		unregisterMathViewCatalogExtension(kTrainingGraphExtensionId);
 		throw;
 	}
+	// 图计划同步 buffer：训练 accum 缓冲的图内写×读共享由图的 buffer 屏障计划负责
+	// （`isGraphPlanSyncedBuffer` 中性名册；Stage 5 起训练自登记）。
+	registerGraphPlanSyncedBuffer(kTrainingPrevOutDgradAccumName);
 }
 
-/** 清理期挂钩：按注册反序注销训练 view / recipe 目录。 */
+/** 清理期挂钩：按注册反序注销图计划同步 buffer 与训练 view / recipe 目录。 */
 void unregisterTrainingCatalogs(const void*) {
+	unregisterGraphPlanSyncedBuffer(kTrainingPrevOutDgradAccumName);
 	unregisterMathRecipeCatalogExtension(kTrainingGraphExtensionId);
 	unregisterMathViewCatalogExtension(kTrainingGraphExtensionId);
 }
@@ -203,6 +210,7 @@ RgGraphExtensionDesc trainingGraphExtension(std::shared_ptr<const void> context)
 		.planFunction = &trainingPlanFallback,
 		.onRegister = &registerTrainingCatalogs,
 		.onUnregister = &unregisterTrainingCatalogs,
+		.externalBufferBarriers = &trainingExternalBufferBarriers,
 	};
 }
 

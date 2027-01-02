@@ -67,4 +67,15 @@ export void registerTrainingBodies(ComputeRegistry& registry, DeviceContext& dev
 	uint32_t gtWidth, uint32_t gtHeight, std::vector<float> prevGtPixels,
 	std::vector<float> velocityPixels, uint32_t velocityWidth, uint32_t velocityHeight);
 
+/**
+ * 终图里是否存在训练 GT 上传 pass（`training_gt_upload`，compute）。
+ *
+ * 为什么经本接口而不是让装配层 import 训练名字常量：`training_feature_body` 闭包已贴
+ * 60 预算，主接口已 import `render_graph`（拿 `CompiledRenderGraph`），本谓词的实现住
+ * `training_pass:impl`（消费训练自持的 pass 名字），装配层零新增 import（Stage 5）。
+ * @param graph 编译后的终图
+ * @return true = 图里有 `training_gt_upload` compute pass（训练 loss 段已挂载）
+ */
+export bool trainingGraphHasGtUploadPass(const CompiledRenderGraph& graph);
+
 }  // namespace Knodax

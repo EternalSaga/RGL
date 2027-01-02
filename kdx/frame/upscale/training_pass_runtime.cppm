@@ -34,7 +34,8 @@ import VmaRaii;               // VmaBuffer（三枚训练 buffer 的 RAII 持有
 import vk_device;             // DeviceContext
 import vk_resources;          // Resources（descriptor heap / sampler heap / allocSlot）
 import render_target_cache;   // RenderTargetCache + defaultAttachmentSpec（训练图附件规格单源）
-import render_graph;          // trainingImageAttachmentDescs / resolveRgFormat / kTraining*Name / kUpscale*Name
+import render_graph;          // resolveRgFormat / buffer registry / kUpscale*Name
+import training_graph_attachments;  // trainingImageAttachmentDescs / kTraining*Name（Stage 5 训练自持）
 import upscale_types;         // UpscaleFrameParityState / UpscaleOptimizerState（共享状态）
 import vkerror;               // Error / ErrorCode
 

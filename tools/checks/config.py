@@ -734,9 +734,10 @@ MATH_RECIPE_VIEW_CATALOGS = ("kdx/scene/math/math_view_catalog_impl.cppm",
                               "kdx/app/subsystems/training/training_view_catalog.cppm")
 MATH_RECIPE_CONSTANT_FILES = ("kdx/scene/render_graph/render_graph_contracts.cppm",
                               "kdx/base/core/pass_vocabulary.cppm",
-                              # 训练 pass state 常量与数组来源（Stage 3 债-242 从 pass_vocabulary 迁出；
-                              # contracts 里 kTraining*Name 仍在，Stage 5 才搬）。
+                              # 训练 pass state 常量与数组来源（Stage 3 债-242 从 pass_vocabulary 迁出）。
                               "kdx/base/upscale_training/training_pass_states.cppm",
+                              # 训练附件/pass 名常量来源（Stage 5 债-242 从 contracts 迁出训练自持）。
+                              "kdx/frame/upscale/training_graph_attachments.cppm",
                               "kdx/base/core/gbuffer_contract.cppm",
                               "kdx/base/core/math_view.cppm",
                               "kdx/base/core/math_recipe.cppm")

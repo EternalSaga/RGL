@@ -456,9 +456,13 @@ void deriveLedgerSummary(RgBarrierLedger& ledger) {
 }  // namespace
 
 /**
- * 三组图外 buffer 屏障（DI 灯 copy→read / 上采样参数 hostWrite→read / 训练 GT 宿主上传
- * hostWrite→read）的**派生与合并**（拆出 = assembleGraph 认知复杂度红线；三组同属
- * 「图编译之前派生、随图编译进 pass 计划」同一时机，失效形态都是屏障无锚点 → RgRefusal）。
+ * 图外 buffer 屏障的**派生与合并**（拆出 = assembleGraph 认知复杂度红线）：
+ *  1. 两个内建规则：DI 灯 copy→read / 上采样参数 hostWrite→read；
+ *  2. 再按**注册序**调用每个已注册图扩展的非空 `externalBufferBarriers` 回调（Stage 5：
+ *     训练等子系统自持规则，编译器不硬编码任何训练名字），合并返回值。
+ * 全部同属「图编译之前派生、随图编译进 pass 计划」同一时机；失败 = 原样返回结构化拒绝
+ * （屏障无锚点），不吞不降级。回调顺序 = 注册序，保证同一扩展内（如 GT 上传 → accum 三跳）
+ * 的屏障顺序稳定。
  */
 std::expected<std::vector<RgExternalBufferBarrier>, RgRefusal> planAllExternalBufferBarriers(
 	const RgGraphDesc& desc, std::span<const std::string> activeFeatures) {
@@ -469,14 +473,15 @@ std::expected<std::vector<RgExternalBufferBarrier>, RgRefusal> planAllExternalBu
 	if (!upscale)
 		return std::unexpected(std::move(upscale.error()));
 	barriers->insert(barriers->end(), upscale->begin(), upscale->end());
-	auto training = planTrainingGtBufferBarrier(desc, activeFeatures);
-	if (!training)
-		return std::unexpected(std::move(training.error()));
-	barriers->insert(barriers->end(), training->begin(), training->end());
-	auto accum = planTrainingPrevOutAccumBarriers(desc, activeFeatures);
-	if (!accum)
-		return std::unexpected(std::move(accum.error()));
-	barriers->insert(barriers->end(), accum->begin(), accum->end());
+	for (const RgGraphExtensionDesc& extension : graphExtensions()) {
+		if (extension.externalBufferBarriers == nullptr)
+			continue;
+		auto extra = extension.externalBufferBarriers(desc, activeFeatures,
+			extension.context.get());
+		if (!extra)
+			return std::unexpected(std::move(extra.error()));
+		barriers->insert(barriers->end(), extra->begin(), extra->end());
+	}
 	return barriers;
 }
 
@@ -518,7 +523,7 @@ std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 		featureCompile.resolution.activeFeatures);
 	if (!externalMemoryBarriers)
 		return std::unexpected(std::move(externalMemoryBarriers.error()));
-	// P3b-BUF：DI 灯 / 上采样参数 / 训练 GT 三组外部 buffer 屏障（同一时机派生，门关 = 零条）。
+	// P3b-BUF：DI 灯 / 上采样参数内建规则 + 已注册扩展的外部 buffer 屏障（同一时机派生，门关 = 零条）。
 	auto externalBufferBarriers = planAllExternalBufferBarriers(
 		desc, featureCompile.resolution.activeFeatures);
 	if (!externalBufferBarriers)

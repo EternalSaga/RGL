@@ -18,8 +18,8 @@ module;
  *
  * clear/adjoint 是 bodyOwned（组数按 runtime 输出分辨率逐帧算：`ceil(W/16) × ceil(H/16)`，
  * 不缓存启动期尺寸）；finalize 是 imageExtent（`sizeFrom = training_prev_out_dgrad`）。
- * 三 pass 之间的 buffer 同步由图的外部 buffer 屏障派生（`planTrainingPrevOutAccumBarriers`）
- * 发出，本分区不私下发 barrier。数学/量程推导 → `training_math_temporal.slang` 头注释。
+ * 三 pass 之间的 buffer 同步由训练扩展的 externalBufferBarriers 回调（`training_buffer_barriers`）
+ * 派生，本分区不私下发 barrier。数学/量程推导 → `training_math_temporal.slang` 头注释。
  */
 
 export module training_pass:prev_out;
@@ -27,7 +27,8 @@ export module training_pass:prev_out;
 import kdxstd;
 import kdxvk;
 import :runtime;  // TrainingRuntime（槽号/输出分辨率/temporalActive 所需字段）
-import render_graph;      // kTrainingTemporalPrevOut*PassName / RgPassPlan
+import render_graph;      // RgPassPlan
+import training_graph_attachments;  // kTrainingTemporalPrevOut*PassName（Stage 5 训练自持）
 import compute_registry;  // ComputePassBody / ComputeRegistry
 import compute_push_types_generated;  // TrainingTemporalPrevOut*Push
 

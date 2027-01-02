@@ -49,7 +49,7 @@ module;
  *  M1 从 catalog 删 requiresCapabilities/requiresFeatures → 双闸拒绝用例红；
  *  M2 plan 复制前向 8 pass → 顺序/计数用例红；
  *  M3 plan 不插 insertion / 删 loss pass → shape 判据红（anti-anchor 用例自证敏感）；
- *  M4 去掉 planTrainingGtBufferBarrier 注入 → buffer barrier 用例红（l2 1 条 / temporal 3 条）；
+ *  M4 去掉训练 externalBufferBarriers 回调注入 → buffer barrier 用例红（l2 1 条 / temporal 3 条）；
  *  M5 训练激活时仍让交付图含训练节点 → 交付图零训练用例红；
  *  M6 前 4 pass 加参数缓冲边 / 训练 pass 写 history / 删 adjoint pass / 漏 dmask 边 →
  *     完备性判据（`trainingCompletenessMismatch`）必红（反锚 11–15 实测）；
@@ -75,6 +75,8 @@ import runtime_config;
 import shadow_config;
 import pass_vocabulary;
 import training_pass_states;
+import training_graph_attachments;  // kTraining*Name / trainingImageAttachmentDescs（Stage 5 训练自持）
+import training_buffer_registration;  // registerTrainingGraphAttachments
 import upscale_param_registry;
 import subsystem_identity;
 import training_config;

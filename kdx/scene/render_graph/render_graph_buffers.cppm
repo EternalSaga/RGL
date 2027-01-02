@@ -79,6 +79,22 @@ BufferHandleRegistry& handleRegistry() {
 	return instance;
 }
 
+/**
+ * 图计划同步 buffer 名册（Stage 5，债-242 中性注册面）：
+ * 扩展（如训练）在 `onRegister` 登记自己的「图内写×读共享由图的 `RgBufferBarrierPlan`
+ * 同步」buffer 名，`onUnregister` 注销；`isGraphPlanSyncedBuffer` 只查这张表，源码零具体
+ * 名字硬编码。用 `std::set` 保证遍历/日志序稳定（同 buffer/AS 表）。
+ */
+struct GraphPlanSyncedBufferRegistry {
+	std::set<std::string> names;
+};
+
+/** 进程级单例（启动期注册期写、图编译期读，不并发 ⟹ 不加锁）。 */
+GraphPlanSyncedBufferRegistry& planSyncedRegistry() {
+	static GraphPlanSyncedBufferRegistry instance;
+	return instance;
+}
+
 }  // namespace
 
 /**
@@ -139,15 +155,37 @@ std::optional<VkBuffer> bufferHandle(std::string_view name) {
 }
 
 /**
- * 图计划同步的 buffer 白名单（阶段 4 切片 3a；契约见 `render_graph.cppm` 的接口注释）。
- * 表体 = 纯名字数据；唯一成员 = 训练时间维 warp 转置的定点累加缓冲（P3b-BUF 图产 buffer
- * 屏障覆盖其图内 write×read 共享，不另开 OffGraphSync 边）。
+ * 登记一个「图计划同步」buffer 名（Stage 5 中性注册面；声明/契约见 `render_graph.cppm`）。
+ * 扩展（训练等）在 `onRegister` 调用；同名重复注册 = 幂等（集合语义）；空名 = 拒绝
+ * （响亮失败，不把空串塞进名册）。
+ * @param name buffer 附件名
+ */
+void registerGraphPlanSyncedBuffer(std::string_view name) {
+	if (name.empty())
+		throw std::runtime_error("render_graph: graph-plan-synced buffer name is empty");
+	planSyncedRegistry().names.insert(std::string(name));
+}
+
+/**
+ * 注销一个「图计划同步」buffer 名（与 `registerGraphPlanSyncedBuffer` 成对；未登记 = 空操作）。
+ * @param name buffer 附件名
+ */
+void unregisterGraphPlanSyncedBuffer(std::string_view name) {
+	planSyncedRegistry().names.erase(std::string(name));
+}
+
+/** 清空图计划同步 buffer 名册（测试隔离用；声明/契约见 `render_graph.cppm`）。 */
+void clearGraphPlanSyncedBuffersForTests() {
+	planSyncedRegistry().names.clear();
+}
+
+/**
+ * 图计划同步的 buffer 名册查询（阶段 4 切片 3a 立、Stage 5 改中性注册面；契约见
+ * `render_graph.cppm` 的接口注释）。表体 = 已注册名字集合（无任何硬编码成员）。
  */
 bool isGraphPlanSyncedBuffer(std::string_view name) {
-	constexpr std::array<std::string_view, 1> kNames{kTrainingPrevOutDgradAccumName};
-	return std::ranges::any_of(kNames, [&](std::string_view candidate) {
-		return candidate == name;
-	});
+	const auto& names = planSyncedRegistry().names;
+	return names.find(std::string(name)) != names.end();
 }
 
 /**

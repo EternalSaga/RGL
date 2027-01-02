@@ -309,15 +309,36 @@ export std::expected<void, Error> checkBufferWriteBound(std::string_view name,
 	vk::DeviceSize writeBound);
 
 /**
- * 阶段 4 切片 3a：该 buffer 的**图内写×读共享由图的 `RgBufferBarrierPlan`（P3b-BUF 外部
- * buffer 屏障）同步**（白名单；数据面在 `render_graph:buffers` 分区）。
+ * 登记一个「图计划同步」buffer 名（Stage 4 切片 3a 立、Stage 5 改中性注册面；数据面在
+ * `render_graph:buffers` 分区）。
  *
- * 为什么需要这条豁免：`reconcileAttachmentSyncEdges` 的正向规则默认「buffer 双声明 ⟹ 必须在
- * `kAttachmentSyncEdges` 里有一行 off-graph 边」，而 P3b-BUF 之后图计划自己也能发 buffer
- * 屏障（`RgPassPlan::bufferBarriers`，账本 `RgLedgerCoverage::graphPlan` 已支持）。名单内
- * 的附件跳过附件↔边表检查；**牙在装配账本**：`buildBarrierLedger` 逐枚要求编译产物里真的
- * 有覆盖它的图产 buffer 屏障，否则结构化拒绝（声明有同步而无屏障 = 拒）。
- * 目前唯一成员 = 时间维 warp 转置的定点累加缓冲（只在 l2_temporal 图形态出现）。
+ * 语义：被登记的 buffer 的**图内写×读共享由图的 `RgBufferBarrierPlan`（P3b-BUF 外部
+ * buffer 屏障）同步**。为什么需要这条豁免：`reconcileAttachmentSyncEdges` 的正向规则默认
+ * 「buffer 双声明 ⟹ 必须在 `kAttachmentSyncEdges` 里有一行 off-graph 边」，而 P3b-BUF 之后
+ * 图计划自己也能发 buffer 屏障（`RgPassPlan::bufferBarriers`，账本
+ * `RgLedgerCoverage::graphPlan` 已支持）。名册内的附件跳过附件↔边表检查；**牙在装配账本**：
+ * `buildBarrierLedger` 逐枚要求编译产物里真的有覆盖它的图产 buffer 屏障，否则结构化拒绝
+ * （声明有同步而无屏障 = 拒）。
+ *
+ * 编译器不硬编码任何具体 buffer 名：子系统扩展在 `onRegister` 登记、`onUnregister` 注销
+ * （重复登记 = 幂等；空名 = 抛 `std::runtime_error`）。
+ * @param name buffer 附件名
+ */
+export void registerGraphPlanSyncedBuffer(std::string_view name);
+
+/**
+ * 注销一个「图计划同步」buffer 名（与 `registerGraphPlanSyncedBuffer` 成对；未登记 = 空操作）。
+ * @param name buffer 附件名
+ */
+export void unregisterGraphPlanSyncedBuffer(std::string_view name);
+
+/**
+ * 清空图计划同步 buffer 名册（测试隔离用；生产启动期不调用）。
+ */
+export void clearGraphPlanSyncedBuffersForTests();
+
+/**
+ * 该 buffer 是否被扩展登记为「图计划同步」（名册查询，源码零具体名字硬编码）。
  * @param name 附件名
  * @return true = 该 buffer 的同步由图的 buffer 屏障计划负责
  */
@@ -925,39 +946,6 @@ export std::vector<RgUpscaleOwnAttachmentDesc> upscaleOwnAttachmentDescs();
  * `UpscaleTrainableParams` 的 sizeof）。句柄不在此处：owner 运行时构造时 registerBufferHandle。
  */
 export void registerUpscaleParamBufferAttachment();
-
-/**
- * 阶段 3B-2a/3B-2b-1/3B-2b-2b/3B-2b-2c/3B-2b-2d/阶段 4 切片 2：训练图（`upscale.train`）图属图像
- * 附件规格。基础 14 枚（GT `training_gt` / 梯度 `training_dloss` / 块部分和
- * `training_loss_partial` / rcas 邻接 `training_rcas_dinput` / dParams 块部分和
- * `training_dparams_partial` / pass7 adjoint 块部分和 `training_accum_partial` / pass7 HR 局部
- * 梯度 `training_accum_dmask_local` + `training_accum_dluma_local` / LR 邻接
- * `training_accum_dmask` + `training_accum_dluma` / pass6 mask 邻接贡献
- * `training_instability_dmask` / pass5 4 旋钮块部分和 `training_reactivity_partial`；除
- * render 网格那几枚与 r32_sfloat dluma 两枚外均为输出分辨率 rgba32_sfloat；
- * `training_loss_readout` 为 1×1、`training_dparams_readout` 为 3×1 镜像）。
- * `temporal=true`（`loss="l2_temporal"`）追加末尾 5 枚：`training_prev_out`（history
- * rgba16_sfloat、无 storage）、`training_prev_gt`、`training_velocity`（render 网格）、
- * `training_temporal_diff`、`training_prev_out_dgrad`（切片 3a：时间维 warp 转置 adjoint 的
- * dL/d prev_out，输出分辨率 rgba32_sfloat）。plan 侧由 Lua 声明；节点体构造期按本工厂 ensure
- * （同 `upscaleOutAttachmentDesc` 单源规矩）。
- * @param temporal 是否返回 l2_temporal 形态（末尾追加 5 枚；false = 既有 14 枚逐位不变）
- * @return 14 或 19 枚图像附件声明（前 14 枚顺序不变）
- */
-export std::vector<RgAttachmentDesc> trainingImageAttachmentDescs(bool temporal = false);
-
-/**
- * 阶段 3B-2a/3B-2b-1/3B-2b-2b/阶段 4 切片 2/3a：登记训练 graph 的 buffer 附件字节数
- * （`training_gt_buffer` / `training_prev_gt_buffer` = 输出分辨率 `rgba32_sfloat` 原始字节 =
- * W*H*16；`training_velocity_buffer` = render 网格 `rgba32_sfloat` 原始字节；
- * `training_prev_out_dgrad_accum` = 输出分辨率 × `sizeof(TrainingAccumCell)` 24B；
- * `training_loss_scalar` = 16B float4 标量；`training_dparams` = 生成契约
- * `sizeof(UpscaleTrainableParamGrads)` 36B）。
- * 首编译之前调用；句柄由 training 运行时构造期 registerBufferHandle。
- * @param outputExtent 上屏/输出分辨率（GT 必须与之同尺寸，构造期 fail-fast 校验）
- * @param renderExtent 渲染网格（velocity 上传缓冲字节数来源）
- */
-export void registerTrainingGraphAttachments(vk::Extent2D outputExtent, vk::Extent2D renderExtent);
 
 /**
  * 点光 EVSSM 深度图集的图属 RT 附件规格工厂（`point_evssm_depth`、depthOffscreen、

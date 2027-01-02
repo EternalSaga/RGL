@@ -711,6 +711,17 @@ export struct RgGraphExtensionDesc {
 	void (*onRegister)(const void* context) = nullptr;
 	/// 清理期挂钩（测试隔离；与 onRegister 成对；逆序调用，异常不阻断清理）。
 	void (*onUnregister)(const void* context) = nullptr;
+	/**
+	 * 外部 buffer 屏障规则回调（Stage 5，债-242）：扩展自持「图外 buffer 生产者 → 图内
+	 * 首个 reader」的 `RgExternalBufferBarrier` 派生。装配层在 DI / 上采样参数两个内建规则
+	 * 之后**按注册序**逐个调用非空回调并合并结果。
+	 *
+	 * 语义：返回空 vector = 本次不产屏障（门关/附件不在图里）；返回 `std::unexpected` =
+	 * 结构化拒绝（屏障无锚点等，装配层原样返回，不吞不降级）。
+	 */
+	std::expected<std::vector<RgExternalBufferBarrier>, RgRefusal> (*externalBufferBarriers)(
+		const RgGraphDesc& desc, std::span<const std::string> activeFeatures,
+		const void* context) = nullptr;
 };
 
 /**

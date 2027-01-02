@@ -13,7 +13,7 @@ module;
 // 交给 `training_graph_extension:impl` 在扩展注册期登记，查询/门牌按注册序排在内建
 // G-buffer/upscale 表之后（编号逐位不变）。
 //
-// 名字暂取 `render_graph` 契约的 `kTraining*Name` 常量（Stage 5 再随附件规格工厂迁入训练）。
+// 名字取自训练自持的 `training_graph_attachments` 的 `kTraining*Name` 常量（Stage 5 起）。
 //
 // ## 契约
 //
@@ -26,7 +26,7 @@ export module training_view_catalog;
 import kdxstd;
 import math_view;
 import math_view_catalog;
-import render_graph;  // kTraining*Name 契约名字 + 图附件规格表（对账独立来源）
+import training_graph_attachments;  // kTraining*Name 名字单源（Stage 5 自 contracts 迁入训练）
 
 namespace Knodax {
 namespace {

@@ -10,8 +10,10 @@
     `kdx/scene/render_graph/render_graph_formats.cppm` 的格式表。
   * **扩展词表**：训练子系统自持的扩展词表（`training_graph_vocabulary.cppm` 的
     `// @lua-graph-extension-vocabulary names|features` 与 `training_pass_states.cppm` 的
-    `// @lua-graph-extension-vocabulary states` 标记块）。只参与数据档 lint 的允许词表，
-    不写进内建生成物（防止训练词表回潮进 OFF 编译器用的 `lua_graph_vocabulary.gen.cppm`）。
+    `// @lua-graph-extension-vocabulary states` 标记块；names 的标识符常量来自训练自持
+    `training_graph_attachments.cppm`——Stage 5 起自 contracts 迁出）。只参与数据档 lint 的
+    允许词表，不写进内建生成物（防止训练词表回潮进 OFF 编译器用的
+    `lua_graph_vocabulary.gen.cppm`）。
   * **绑定语义**：lua_cpp 的 `apigen.py`（所有权注解、字符串政策、逐字节生成）。
 
 生成物（全部进仓库；`--check` 重新生成并逐字节比对）：
@@ -53,6 +55,7 @@ CONTRACTS = "kdx/scene/render_graph/render_graph_contracts.cppm"
 GBUFFER = "kdx/base/core/gbuffer_contract.cppm"
 STATES = "kdx/base/core/pass_vocabulary.cppm"
 TRAINING_STATES = "kdx/base/upscale_training/training_pass_states.cppm"
+TRAINING_NAMES = "kdx/frame/upscale/training_graph_attachments.cppm"
 TRAINING_VOCAB = "kdx/app/subsystems/training/training_graph_vocabulary.cppm"
 FORMATS = "kdx/scene/render_graph/render_graph_formats.cppm"
 API_HEADER = "tools/lua_graph_plan_api.hpp"
@@ -275,18 +278,25 @@ def parse_vocabulary():
 
     # ── 扩展词表（训练子系统自持，标记块解析）──
     training_states_src = _read(TRAINING_STATES)
+    training_names_src = _read(TRAINING_NAMES)
     training_vocab_src = _read(TRAINING_VOCAB)
     training_state_consts = {m.group(1): m.group(2)
                              for m in _CONST_RE.finditer(training_states_src)}
+    training_name_consts = {m.group(1): m.group(2)
+                            for m in _CONST_RE.finditer(training_names_src)}
     training_vocab_consts = {m.group(1): m.group(2)
                              for m in _CONST_RE.finditer(training_vocab_src)}
     if not training_state_consts:
         raise ApiError(f"{TRAINING_STATES}: 一条 `inline constexpr std::string_view k*` "
                        "都没解析到")
+    if not training_name_consts:
+        raise ApiError(f"{TRAINING_NAMES}: 一条 `inline constexpr std::string_view k*` "
+                       "都没解析到")
     if not training_vocab_consts:
         raise ApiError(f"{TRAINING_VOCAB}: 一条 `inline constexpr std::string_view k*` "
                        "都没解析到")
-    ext_consts = {**consts, **training_state_consts, **training_vocab_consts}
+    ext_consts = {**consts, **training_state_consts, **training_name_consts,
+                  **training_vocab_consts}
     # 跨两份扩展源文件核对：三种标记块各必须恰好出现一次（重复/缺失都判红）。
     marker_counts = {}
     for m in _EXT_MARKER_RE.finditer(training_states_src + "\n" + training_vocab_src):
@@ -358,7 +368,7 @@ def parse_vocabulary():
             raise ApiError(f"{STATES}: 锚点 {anchor!r} 不在 draw source 词表里（解析器失效？）")
 
     # 注解/数据档 lint 的常量查找面覆盖内建 + 扩展源文件的常量（训练 state/名字/特性 id）。
-    ext_const_map = {**training_state_consts, **training_vocab_consts}
+    ext_const_map = {**training_state_consts, **training_name_consts, **training_vocab_consts}
     return {
         "consts": {**consts, **ext_const_map},
         "state_consts": {**state_consts, **ext_const_map},

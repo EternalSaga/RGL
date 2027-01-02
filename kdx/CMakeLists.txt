@@ -899,7 +899,6 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/compute_push_types_generated.cppm"  # compute push 契约（无 schema；替换 evssm/izb 手写镜像 struct）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/compute_exec_metadata_generated.cppm"  # 阶段 4 P4-B1：compute-push 同源执行元数据（shader 键→entry/stage/numthreads/pushStruct/push 字段表；纯值零设备 ⟹ kdxbase；同次遍历的 JSON 副本供 Python checker）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/upscale_trainable_params_types_generated.cppm"  # 阶段 3B-1 可训练参数缓冲契约 UpscaleTrainableParams（36B scalar layout；upscale_params.slang 经反射生成，CPU 打包与 GPU StructuredBuffer 共用；纯值零设备 ⟹ kdxbase）
-    "${CMAKE_CURRENT_SOURCE_DIR}/generated/training_contract_types_generated.cppm"  # 阶段 3B-2a dev-only 训练 loss 段 buffer 元素契约（TrainingPixel/TrainingScalar，16B scalar layout；training_contract.slang 经反射生成，GPU StructuredBuffer 共用；纯值零设备 ⟹ kdxbase）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/compute_bindings_generated.cppm"    # compute binding 名 → 号 接口表（makeMappedCompute 的查表对象；纯查表无设备 ⟹ kdxbase）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/fragment_bindings_generated.cppm"   # 债-185：fragment 入口的 binding 名 → 号 表（STAGE=fragment；addRtaoEntry 经 resolveFragmentBinding 按名查 4/5/6/7，不再手抄）。名字带 Fragment 前缀 ⟹ 与 compute 表同 TU 共存不二义；纯查表无设备 ⟹ kdxbase
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/rt_gt_bindings_generated.cppm"      # GT 刀 6-A：RT raygen 入口的 binding 名 → 号 表（**单独一条 compute-access 管线**，STAGE=raygeneration；与 compute 那份互不 ODR——模块附着名不同）。GT 的**经典**描述符集布局由它填，号不手抄
@@ -1031,7 +1030,6 @@ set(KDX_SUB_GRAPH_CONTRACT_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_facts.cppm"  # 债-129 S1a：图事实查询面（:facts 分区，解 impl 的 500 代码行红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_moments.cppm"  # 批 1C 图属多 mip 附件规格工厂（:moments）：evssm/point_evssm/hi_z 的附件描述（每 mip storage + 全 mip sampled 描述符链）。缝 = 输入输出类型：本分区吃常量/布局吐 RgAttachmentDesc（规格错 = barrier/槽/布局链错），与 :facts 的「编译图查询谓词」（谓词错 = 选错输入/次序判错）不同轴；触发点 = 批 1C 给 hiZAttachmentDesc 加 import hi_z_math 后 :facts import 闭包 51→52 撞预算红线，按职责整体搬出（纯搬移 + 新增 hiZ 工厂，不登记基线）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_upscale_own.cppm"  # 阶段 3 小步 D 自家上采样 23 枚图属附件规格工厂（:upscale_own）：吃 upscale_tables 资源表吐 RgAttachmentDesc（含 spdMips 的 eTransferDst 位与 8-mip 描述符链）。缝 = 职责边界（自家上采样附件规格 vs :moments 的矩图/金字塔与 :facts 的查询面）；从 :moments 拆出的触发 = 加 upscale import 会把 :moments 闭包 51→54 撞基线，按职责搬出不登记新基线
-    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_training.cppm"  # 阶段 3B-2a 训练图附件规格工厂 + 两枚 buffer 附件字节数登记（:training 分区；声明在主接口，plan Lua/节点体共用同一份规格）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_formats.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_usage.cppm"  # B2-3：写/读角色 + 四个 kind 谓词（解 impl 的 500 代码行红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_usage_semantics.cppm"  # Stage 1b（债-242 前置）：usageInfo 实现分区（RgUsage→Vulkan 语义原子；查 offgraph_sync 单一事实表，不抬高 :usage 闭包）
@@ -1430,9 +1428,12 @@ set(KDX_SUB_PLAYGROUND_MODULE_SOURCES
 # 三份清单同属 kdxsub_training SHARED（KDX_TRAINING=ON 才建目标；OFF 仍登记 ⟹ 清单/唯一性/zone
 # 闸门保持）。为什么拆三份：base/frame/app 各自层根与 zone 表不同（KDX_DIR_LIST_PAIRS /
 # KDX_DIR_ZONE_PAIRS 逐清单映射），同层归属闸门与分层规则才能用同一份解析。训练配置/数据集/
-# 拆分从 kdxbase 移出、训练节点体从 kdxframe 移出、描述符从 main:training 独立成
-# subsystem_training；训练特征体登记再拆一模块 `training_feature_body`（守新单元闭包 ≤60）。
+# 拆分与训练契约生成物从 kdxbase 移出、训练节点体/附件规格工厂从 kdxframe 移出、描述符从
+# main:training 独立成 subsystem_training；训练特征体登记再拆一模块 `training_feature_body`
+# （守新单元闭包 ≤60）。Stage 5 起训练附件名/工厂（training_graph_attachments）与 buffer
+# 登记/屏障（training_buffer_registration / training_buffer_barriers）全归本库。
 set(KDX_SUB_TRAINING_BASE_MODULE_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/generated/training_contract_types_generated.cppm"  # 阶段 3B-2a dev-only 训练 loss 段 buffer 元素契约（TrainingPixel/TrainingScalar/TrainingAccumCell；training_contract.slang 经反射生成，GPU StructuredBuffer 共用；Stage 5 债-242 从 kdxbase 移入训练目标归属，文件仍住 kdx/generated，生成器不受 KDX_TRAINING 控制）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_training/training_dataset.cppm"  # dev-only 训练数据加载接口（gt-dynamic-seq-v1 manifest + KDXRAW01：GT 单帧/多帧窗口 + 四输入帧；kdxbase 零设备；拆的判据 = 值类型/声明 vs JSON/IO 解析体，解析住 :impl）。阶段 4b 起编入 kdxsub_training
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_training/training_dataset_impl.cppm"  # 同上实现分区（manifest 单次装载 + GT 单帧/窗口共享校验 + 输入帧规格表/半精度解码/有限 fail-fast；half→float 吃 raw_image::rawHalfToFloat 单源）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_training/training_split.cppm"  # dev-only 训练/留出划分列表接口（外置 gt-split-v1，不改 gt-dynamic-seq-v1 schema；kdxbase 零设备）：严格解析/归一化/留出隔离 + 查询 helper；拆的判据 = 值类型/声明 vs JSON 解析体
@@ -1441,6 +1442,7 @@ set(KDX_SUB_TRAINING_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/config/training_config_impl.cppm"  # 同上实现分区（training_config:impl）：严格解析体（Lua 角色/键白名单/值域/optimizer 跨键约束，逐字自 runtime_config:training 迁入）
 )
 set(KDX_SUB_TRAINING_FRAME_MODULE_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale/training_graph_attachments.cppm"  # Stage 5（债-242）：训练图自持附件名/格式常量 + pass 名常量 + 14/19 图像附件规格工厂（自 render_graph_contracts / render_graph_training 迁入；frame 层可被训练 app 向下 import，仅依赖 kdxstd+render_graph）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale/training_pass.cppm"  # 阶段 3B-2a/3B-2b-1/3B-2b-2b/阶段 4 dev-only 训练 loss+反向段节点体接口（只声明 registerTrainingBodies，装配层闭包零增长）：图里有 training_* pass 时登记节点体，门关 = 零构造
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale/training_pass_runtime.cppm"  # 同上（接口分区 :runtime）：训练运行时构造期装配（GT/prev GT/velocity 校验 + host-visible buffer + 切片 3a GPU-only 定点累加 buffer + 描述符槽 + 14/19 图附件 ensure + 线性 clamp sampler/参数缓冲只读槽）。P4-B2 删除 5 条 recipe 反向 pass 专属手抄槽（通用体按 desc 从 RT 缓存/图事实解析）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale/training_pass_shaders.cppm"  # 同上（接口分区 :shaders）：保留专用 pass 的 shader object 烘焙 + P4-B2 通用 RecipeBackwardBody（按 RgComputeExecutionDesc 解槽/建相位 shader/写反射 push + 从编译图展开活跃 recipe 反向体登记）。拆的判据 = 职责边界（shader 烘焙/通用反向体 vs 资源装配/保留专用节点体）
@@ -1453,6 +1455,8 @@ set(KDX_SUB_TRAINING_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/training/training_graph_extension.cppm"  # 同上（Stage 2，债-242）：训练图扩展注册薄接口（只声明 registerTrainingGraphExtensions；不把特性编译器闭包带进调用方）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/training/training_graph_extension_impl.cppm"  # 同上（实现分区 :impl）：训练自持图扩展描述符——upscale.train feature/loss schema/意图与 backprop 种子/资源登记/plan 脚本/命名能力位/词表
     "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/training/training_graph_vocabulary.cppm"  # 同上（Stage 3，债-242）：训练自持 Lua 图词表（附件/pass 名 + 特性 id；compute state 复用 training_pass_states），经扩展注册供 prelude 运行期追加
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/training/training_buffer_registration.cppm"  # Stage 5（债-242）：训练图 buffer 附件字节数登记（GT/prev GT/velocity/scalar/dparams/accum 6 枚；自 render_graph_training 迁入，读训练生成物 sizeof 单源）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/training/training_buffer_barriers.cppm"  # Stage 5（债-242）：训练图外部 buffer 屏障规则（GT/prev GT/velocity 上传 + accum 三跳；自 render_graph_assembly_buffers 迁入）+ 经 RgGraphExtensionDesc::externalBufferBarriers 注册的合并回调
     "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/training/training_view_catalog.cppm"  # Stage 4（债-242）：训练自持数学视图声明表（19 Image + 6 Buffer + temporal 两态 span）+ trainingViewCatalogExtension（经扩展 onRegister 登记进 math_view_catalog）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/training/training_recipe_catalog_rcas.cppm"  # 同上（训练 recipe 数据 1/3）：rcas 参考臂 5 条 BoundaryOpSpec + rcas recipe（门牌 1）+ 3 条 loss/reduction 声明（@recipe-data 标记区）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/training/training_recipe_catalog_mask.cppm"  # 同上（训练 recipe 数据 2/3）：pass5/6 遮罩 seed 链 reactivity / instability recipe（门牌 2/3）+ 13 条边界适配器

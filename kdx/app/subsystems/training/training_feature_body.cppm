@@ -35,7 +35,7 @@ import training_pass;       // registerTrainingBodies（训练 loss+反向段节
 import upscale_types;       // UpscaleFrameParityState / UpscaleOptimizerState（含 TrainingOptimizerKind）
 import compute_registry;
 import render_target_cache;
-import render_graph;        // CompiledRenderGraph / graphHasPassState / kUpscale*State / kTrainingGtUploadPassName
+import render_graph;        // CompiledRenderGraph / graphHasPassState / kUpscale*State
 import pass_vocabulary;     // kUpscalePrepareInputsState
 import vk_device;
 import vk_resources;
@@ -181,9 +181,8 @@ export void registerTrainingFeatureBodiesForGraph(ComputeRegistry& registry,
 	if (const auto* shared = sceneRegistry.ctx().find<std::shared_ptr<UpscaleOptimizerState>>())
 		optimizer = *shared;
 	TrainingFrameData frameData;
-	// 同值 state 名暂经契约 PassName 常量取（Stage 3 降闭包：本单元已贴 60 预算；
-	// Stage 4/5 训练 state 消费面迁入训练时再换 training_pass_states 自持常量）。
-	if (graphHasPassState(graph.passes, RgPassKind::compute, kTrainingGtUploadPassName))
+	// 训练 pass 名常量消费面留在 training_pass（本单元闭包已贴 60 预算，不能新增 import）。
+	if (trainingGraphHasGtUploadPass(graph))
 		frameData = loadTrainingFrameData(*config);
 	registerTrainingBodies(registry, device, resources, rtCache, graph, renderExtent,
 		upscaleExtent, config, optimizer, frameParity, std::move(frameData.gtPixels),

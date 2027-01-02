@@ -44,7 +44,8 @@ import file_io;
 import math_view;
 import math_view_catalog;
 import training_view_catalog;  // 训练自持视图表（新模块）
-import render_graph;  // trainingImageAttachmentDescs() / RgAttachmentDesc / kTraining* 契约名
+import training_graph_attachments;  // trainingImageAttachmentDescs() / kTraining*（Stage 5 训练自持）
+import render_graph;  // RgAttachmentDesc / kUpscaleParamBufferName
 import render_graph_features;  // clearGraphExtensionsForTests
 import subsystem_identity;
 import training_config;

@@ -35,13 +35,19 @@ import kdxvk;
 import vk_device;             // DeviceContext
 import vk_resources;          // Resources
 import render_target_cache;   // RenderTargetCache
-import render_graph;          // kTraining*PassName / kUpscale*State / graphHasPassState
+import render_graph;          // kUpscale*State / graphHasPassState / RgPassPlan
+import training_graph_attachments;  // kTraining*PassName / kTraining*BufferName（Stage 5 训练自持）
 import compute_registry;      // ComputePassBody
 import compute_push_types_generated;  // 保留专用 pass 的 Training*Push
 import training_config;       // TrainingConfig（阶段 4b 自 runtime_config 迁出）
 import upscale_types;         // UpscaleFrameParityState（相位 + 常量快照；含 TrainingOptimizerKind）
 
 namespace Knodax {
+
+/** 训练 GT 上传 pass 是否在终图里（声明/契约见主接口；消费训练自持常量名）。 */
+bool trainingGraphHasGtUploadPass(const CompiledRenderGraph& graph) {
+	return graphHasPassState(graph.passes, RgPassKind::compute, kTrainingGtUploadPassName);
+}
 
 namespace {
 

@@ -44,6 +44,7 @@ import math_recipe_catalog;
 import graph_compiler_recipe;  // MathRecipe 纯值图编译器公共入口
 import math_view_catalog;
 import training_view_catalog;  // 训练视图表（CatalogGraphView 解析训练视图用）
+import training_graph_attachments;  // kTraining*（Stage 5 训练自持）
 import render_graph;
 import pass_vocabulary;
 import training_pass_states;

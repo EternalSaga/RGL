@@ -28,7 +28,8 @@ import math_recipe;
 import math_recipe_catalog;
 import training_pass_states;  // kTrainingRcasAdjointState / kTrainingLossState 等自持 state
 import pass_vocabulary;      // kUpscaleRcasState
-import render_graph;         // kUpscale*Name / kTraining*Name 契约常量（Stage 5 迁出）
+import render_graph;         // kUpscale*Name 契约常量
+import training_graph_attachments;  // kTraining*Name 名字单源（Stage 5 自 contracts 迁入训练）
 
 namespace Knodax {
 namespace {

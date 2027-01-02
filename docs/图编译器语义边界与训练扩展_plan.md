@@ -1,8 +1,8 @@
 # 图编译器语义边界与训练扩展 plan
 
 > 状态（2027-01-02）：**Stage 0 基线、Stage 1 类型/语义拆分、Stage 2 扩展注册与训练自持、
-> Stage 3 pass state / Lua 词表扩展化、Stage 4 view/recipe 目录与编译边界迁移 已完成并验收；
-> Stage 5–7 未施工**。本文件 = 当前任务文档
+> Stage 3 pass state / Lua 词表扩展化、Stage 4 view/recipe 目录与编译边界迁移、
+> Stage 5 buffer 屏障/附件规格/契约常量迁移 已完成并验收；Stage 6–7 未施工**。本文件 = 当前任务文档
 > （进度 / 读数 / 分刀记录写在这里）；架构级重构完成后按 `kdx-doc-placement` 收成架构规范，
 > 或并入 `docs/引擎分层细化_规范.md`。
 >
@@ -53,7 +53,7 @@ push 打包、Vulkan 语义表、图哈希/编辑 op 机制。training 可经公
 
 ### 1.1 账本在册的 training 元数据（债-242）
 
-- `render_graph_training.cppm` 编入 `kdxsub_graph_contracts`：
+- `training_graph_attachments.cppm` 编入 `kdxsub_graph_contracts`：
   `trainingImageAttachmentDescs` / `registerTrainingGraphAttachments`；声明在
   `render_graph.cppm`；`render_graph_contracts.cppm` 的 `kTraining*Name` 常量组。
 - `training_view_catalog.cppm`（编译进 `kdxsub_graph_compiler`，由
@@ -317,7 +317,7 @@ push 打包、Vulkan 语义表、图哈希/编辑 op 机制。training 可经公
   OFF 构建 `kdx` 目标编译通过（单独 OFF 构建目录）。
 - 闭包读数：`main_subsystems` 因新增中性扩展接口传递导入 184→185（只此 1 模块；其余未动），
   已在 `import_closure_baseline.json` 登记并在此记账；`subsystem_training` 仍 ≤60。
-- 未动（按分刀）：`render_graph_training.cppm` / `kTraining*Name` 常量 / buffer 屏障 /
+- 未动（按分刀）：`training_graph_attachments.cppm` / `kTraining*Name` 常量 / buffer 屏障 /
   `isGraphPlanSyncedBuffer`（Stage 5）；`pass_vocabulary` 训练 state / Lua 词表（Stage 3）；
   `math_view_catalog_training` / recipe 目录 / rcas 反向段（Stage 4）；生成物（Stage 6）。
 
@@ -450,6 +450,53 @@ push 打包、Vulkan 语义表、图哈希/编辑 op 机制。training 可经公
   `training_contract_types_generated.cppm` 从 kdxbase 移至 training 目标（CMake 清单 +
   生成器/reflection 依赖核对）。
 - 验收：训练 ON 的 buffer barrier 计划与测试逐项一致；OFF 契约目标无训练符号/字符串。
+
+#### Stage 5 实施记录（2027-01-02）
+
+- 训练附件/名称自持：
+  - 新 `frame/upscale/training_graph_attachments.cppm`（进训练 frame 清单）持全部
+    `kTraining*Name` / `kTrainingGtFormat` / 训练 pass 名常量与 `trainingImageAttachmentDescs`
+    （14/19 枚逐位不变）；只 import `kdxstd` + `render_graph`（不拉生成物/上采样参数闭包）。
+  - 新 `app/subsystems/training/training_buffer_registration.cppm` 持
+    `registerTrainingGraphAttachments`（6 枚 buffer 字节登记，`upscale_trainable_params` /
+    `training_contract_types_generated` 的 sizeof 单源）。
+  - `render_graph_contracts.cppm` 删除全部训练常量块；`render_graph.cppm` 删除训练附件声明；
+    旧训练分区文件删除；CMake 契约清单与训练清单同步更新。
+  - `training_pass_runtime/impl/prev_out` 改经 `training_graph_attachments` 取名字；
+    `training_feature_body` 闭包满载不改 import，改经新增的
+    `training_pass::trainingGraphHasGtUploadPass` 判定图事实；其它训练目录/vocab/tests 同步。
+- 中性扩展面：
+  - `RgGraphExtensionDesc` 增加 `externalBufferBarriers` 窄函数指针；
+    `planAllExternalBufferBarriers` 在 DI/上采样内建规则后按注册序合并扩展回调（失败原样
+    拒绝、组内顺序稳定）；
+  - 新 `app/subsystems/training/training_buffer_barriers.cppm` 迁入 GT/prevGt/velocity 上传
+    屏障 + accum 三跳屏障（门/文案/拒绝码/顺序逐字保持），经扩展回调注册；
+  - `registerGraphPlanSyncedBuffer` / `unregisterGraphPlanSyncedBuffer` /
+    `clearGraphPlanSyncedBuffersForTests` 中性名册落 `render_graph:buffers`（共享库单份），
+    `isGraphPlanSyncedBuffer` 查表；训练扩展 `onRegister` 登记 accum buffer、`onUnregister`
+    注销，`clearGraphExtensionsForTests` 同步清空。
+- 生成物归属：`generated/training_contract_types_generated.cppm` 从 `KDX_BASE_MODULE_SOURCES`
+  移至 `KDX_SUB_TRAINING_BASE_MODULE_SOURCES`；`cmake/KdxReflection.cmake` 生成项不 gating
+  （保持 ON/OFF reflection manifest write/check 同集合，产物仍全量提交）。
+- 非训练边界：`frame_capture_impl` 白名单编译期对账缩到前 20 枚（保留 `size()==34`），
+  `test_raw_image` 去训练符号引用；新增 ON 专属 `test_training_raw_readback.cppm` 绑定训练
+  14 枚白名单名字/格式与 pass 名 ↔ `training_pass_states` 同值；`tools/lua_graph_api.py`
+  新增训练名字常量源 `training_graph_attachments.cppm`（并入扩展常量查找面），
+  `tools/checks/config.py` 的 `MATH_RECIPE_CONSTANT_FILES` 同步；4 份文档旧文件名指针最小替换。
+- 闭包基线：训练 4 单元各 +1（`training_pass_runtime` 39→40、`shaders` 59→60、
+  `impl` 62→63、`prev_out` 56→57，原因是自持名字模块 `training_graph_attachments` 新 import；
+  非训练单元零上升，另有 `math_recipe_catalog_impl` 15→5 / `math_view_catalog_impl` 13→12 /
+  `upscale_param_registry_impl` 9→8 / `subsystem_training` 60→59 下降；新训练单元
+  `training_graph_attachments=10` / `training_buffer_registration=19` /
+  `training_buffer_barriers=22`），基线已用 `--update-import-closure-baseline` 收账。
+- 验证：`just build` 通过；`just test` **2750 例 / 456965 断言**两轮一致（训练图哈希仍
+  `1569fc17e1b16854` / `adaade30ccafc31f`）；`just checks --strict` 0 警告；
+  `python3 tools/lua_graph_api.py --check` 67 条读数 + `--negctl` 18/18；`just reflect`
+  无差异；OFF 构建两目标通过：`libkdxsub_graph_contracts.so` `strings`/`nm` **0 训练残留**，
+  `libkdxsub_graph_compiler.so` 余 56 unique（14 shader 名 + 14 `Training*Push` 类型 +
+  28 生成符号，全部来自 compute metadata/bindings/push 生成物，Stage 6 范围）；OFF
+  `kdx_tests` 可编译。已知 OFF 测试 1 例失败（`test_render_feature_hooks` 的 hooked 清单仍含
+  `upscale.train` 而 OFF 不注册训练扩展）留 Stage 7 收口。
 
 ### Stage 6：生成物与 base 残留收口（按 Stage 0 读数裁剪）
 

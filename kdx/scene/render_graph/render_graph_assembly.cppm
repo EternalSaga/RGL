@@ -267,34 +267,6 @@ planUpscaleParamBufferBarrier(const RgGraphDesc& desc,
 	std::span<const std::string> activeFeatures);
 
 /**
- * 阶段 3B-2a：训练 GT 宿主上传缓冲（`training_gt_buffer`）的 **hostWrite→computeRead** 外部
- * buffer 屏障派生（实现住 `:buffers`）。门关（`upscale.train` 未生效）或附件不在图里 = 零条；
- * 有附件无 `storageRead` 读者 = 结构化拒绝（屏障无锚点）。锚点 = 首个 storageRead 读者
- * （`training_gt_upload`）。
- * @param desc           终图声明（featureCompile 之后、compileRenderGraph 之前）
- * @param activeFeatures 本次解析的生效特性 id
- * @return 外部 buffer 屏障；失败 = 结构化拒绝
- */
-export std::expected<std::vector<RgExternalBufferBarrier>, RgRefusal>
-planTrainingGtBufferBarrier(const RgGraphDesc& desc,
-	std::span<const std::string> activeFeatures);
-
-/**
- * 阶段 4 切片 3a：训练时间维 warp 转置的定点累加缓冲（`training_prev_out_dgrad_accum`）
- * 三段外部 buffer 屏障派生（实现住 `:buffers`）。惰性 buffer 不产生图布局链/barrier，三跳
- * 由本函数锚定到对应的三个 pass：clear 前（上一帧 finalize 读 → 本帧 clear 写，跨帧 WAR）、
- * adjoint 前（clear 写 → adjoint 原子读写）、finalize 前（adjoint 原子写 → finalize 读）。
- * 门关（`upscale.train` 未生效）或附件不在图里（l2 形态）= 零条；附件在而三 pass/边不齐 =
- * 结构化拒绝（屏障无锚点）。l2 形态零变化。
- * @param desc           终图声明（featureCompile 之后、compileRenderGraph 之前）
- * @param activeFeatures 本次解析的生效特性 id
- * @return 外部 buffer 屏障；失败 = 结构化拒绝
- */
-export std::expected<std::vector<RgExternalBufferBarrier>, RgRefusal>
-planTrainingPrevOutAccumBarriers(const RgGraphDesc& desc,
-	std::span<const std::string> activeFeatures);
-
-/**
  * 本次选路的 base 图求值（实现住 `:base` 分区，见该文件头）：从**空图**调 base plan 来源
  * （`provider.resolve(RgGraphState::preset)`）并套 `applyFeaturePlan`，每次调用重新求值
  * （不缓存求值结果）；shadow 参数（级联数 / map size / 列数 / 块边长 / 格式 / 名字）从

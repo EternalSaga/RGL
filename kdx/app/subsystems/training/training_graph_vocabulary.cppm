@@ -11,9 +11,9 @@ module;
 export module training_graph_vocabulary;
 
 import kdxstd;
-import render_graph;
 import render_graph_features;
 import training_pass_states;
+import training_graph_attachments;  // kTraining*Name 名字单源（Stage 5 自 contracts 迁入训练）
 
 namespace Knodax {
 
