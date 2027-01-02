@@ -57,6 +57,8 @@ from collections import deque
 
 from config import (GRAPH_COMPILER_BOUNDARY_DOC_ANCHOR,
                     GRAPH_COMPILER_FORBIDDEN_PREFIXES, GRAPH_COMPILER_OWN_LIST_VARS,
+                    GRAPH_COMPILER_TRAINING_ALLOWED_PREFIXES,
+                    GRAPH_COMPILER_TRAINING_LIST_VARS,
                     IMPORT_CLOSURE_BASELINE_COMMENT, IMPORT_CLOSURE_BASELINE_FILE,
                     IMPORT_CLOSURE_MAX_MODULES, IMPORT_CLOSURE_NEW_UNIT_BUDGET,
                     IMPORT_CLOSURE_UPDATE_CMD, LIB_LAYER_EXTRA_LIST_VARS,
@@ -874,10 +876,14 @@ def _cmake_list_files(cmake_text: str, var: str) -> set[str] | None:
     return out
 
 
-def _graph_compiler_banned_hits(files: dict[str, str]) -> tuple[list[Warning], int, int]:
+def _graph_compiler_banned_hits(files: dict[str, str],
+        allowed_prefixes: dict[str, tuple[str, ...]] | None = None) -> tuple[
+        list[Warning], int, int]:
     """纯扫描本体：{相对路径: 源码} → (warnings, 文件数, import 边数)。
 
     空扫描面 = 规则失效报 error（不许静默 0 命中）；合成夹具自检直接喂它。
+    `allowed_prefixes`（阶段 4b，可选）逐文件放行显式前缀（kdxsub_training 三份清单允许
+    `math_recipe_compiler`；其余禁名前缀照常红）。默认 None = 原口径全禁。
     """
     warnings: list[Warning] = []
     if not files:
@@ -887,12 +893,13 @@ def _graph_compiler_banned_hits(files: dict[str, str]) -> tuple[list[Warning], i
     edges = 0
     for rel in sorted(files):
         scan = parse_module_file(files[rel])
+        allowed = (allowed_prefixes or {}).get(rel, ())
         for imp, line in sorted(scan.imps.items()):
             base = imp.split(":")[0]
             edges += 1
             hit = next((p for p in GRAPH_COMPILER_FORBIDDEN_PREFIXES
                         if base.startswith(p)), None)
-            if hit is not None:
+            if hit is not None and not any(base.startswith(p) for p in allowed):
                 warnings.append(Warning(rel, line,
                     f"图编译器边界越界：非编译器模块 import 了编译器实现 '{base}'"
                     f"（禁名前缀 '{hit}'）。执行层/非编译器只准经中性图契约 "
@@ -922,6 +929,19 @@ def graph_compiler_boundary_checks() -> list[Warning]:
             own |= files
     if warnings:
         return warnings
+    training_files: set[str] = set()
+    for var in GRAPH_COMPILER_TRAINING_LIST_VARS:
+        files = _cmake_list_files(cmake, var)
+        if not files:
+            warnings.append(Warning("kdx/CMakeLists.txt", 0,
+                f"graph_compiler_boundary: 解析不到 {var}（训练清单变量改名/为空？）⟹ "
+                f"训练白名单归属失效，规则本次**未执行**", "error"))
+        else:
+            training_files |= files
+    if warnings:
+        return warnings
+    allowed_prefixes = {rel: GRAPH_COMPILER_TRAINING_ALLOWED_PREFIXES
+                        for rel in training_files}
     layer_of_file = parse_layer_of_file()
     if not layer_of_file:
         return [Warning("kdx/CMakeLists.txt", 0,
@@ -936,7 +956,7 @@ def graph_compiler_boundary_checks() -> list[Warning]:
                 "graph_compiler_boundary: 读不到已登记模块文件 ⟹ 边界扫描**不完整**", "error"))
             continue
         surface[rel] = src
-    ws, nfiles, edges = _graph_compiler_banned_hits(surface)
+    ws, nfiles, edges = _graph_compiler_banned_hits(surface, allowed_prefixes)
     warnings.extend(ws)
     if nfiles > 0:
         SCAN_GRAPH_COMPILER_BOUNDARY.update({
@@ -1001,5 +1021,31 @@ def graph_compiler_boundary_scope_checks() -> list[Warning]:
     if _cmake_list_files("set(OTHER_VAR x)\n", "KDX_SUB_GRAPH_COMPILER_MODULE_SOURCES") is not None:
         out.append(Warning("tools/checks/config.py", 0,
             "graph_compiler_boundary 锚点失效：缺失清单变量没有返回 None（失效被吞成空集）",
+            "error"))
+    # 阶段 4b 训练白名单锚点：显式允许的 math_recipe_compiler 放行、其它禁名前缀仍红；
+    # 不给白名单映射时同一条 import 仍红（默认口径未被放宽）。
+    if not GRAPH_COMPILER_TRAINING_ALLOWED_PREFIXES:
+        out.append(Warning("tools/checks/config.py", 0,
+            "graph_compiler_boundary 锚点失效：训练允许前缀表为空", "error"))
+    training_rel = "kdx/app/subsystems/training/training_feature_body.cppm"
+    training_allowed = {training_rel: GRAPH_COMPILER_TRAINING_ALLOWED_PREFIXES}
+    ws_tr_ok, _n, _e = _graph_compiler_banned_hits(
+        {training_rel: "module;\nexport module f;\nimport math_recipe_compiler;\n"},
+        training_allowed)
+    if any("越界" in w.msg for w in ws_tr_ok):
+        out.append(Warning(training_rel, 0,
+            f"graph_compiler_boundary 锚点失效：训练白名单 math_recipe_compiler 被误报"
+            f"（{ws_tr_ok[0].msg}）", "error"))
+    ws_tr_ban, _n, _e = _graph_compiler_banned_hits(
+        {training_rel: "module;\nexport module f;\nimport render_graph_compiler;\n"},
+        training_allowed)
+    if not any("越界" in w.msg for w in ws_tr_ban):
+        out.append(Warning(training_rel, 0,
+            "graph_compiler_boundary 锚点失效：训练白名单放过了其它禁名前缀", "error"))
+    ws_tr_default, _n, _e = _graph_compiler_banned_hits(
+        {training_rel: "module;\nexport module f;\nimport math_recipe_compiler;\n"})
+    if not any("越界" in w.msg for w in ws_tr_default):
+        out.append(Warning(training_rel, 0,
+            "graph_compiler_boundary 锚点失效：默认口径（无白名单）没有拦住 math_recipe_compiler",
             "error"))
     return out

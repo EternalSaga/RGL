@@ -28,6 +28,7 @@ export module upscale_types;
 
 import kdxstd;
 import runtime_config;  // FsrTuning：sharpness + 五枚运行期旋钮的默认值唯一真相源（UpscaleTunables 引用它）
+export import upscale_optimizer_contract;  // 阶段 4b：TrainingOptimizerKind/trainingOptimizerKindName 中性契约（UpscaleOptimizerState 字段类型）
 
 // upscale_types —— 自家上采样（阶段 3 `upscale.fsr_own`）的**纯值类型层**（kdxbase，零设备）。
 //

@@ -3,6 +3,7 @@ module;
 // 仅供 main 各分区按需 import；不要再让所有 main:* 分区 import 整个 main
 // （那会让每个分区的 import 闭包都背上主接口的全部依赖）。
 export module main:contract_pass_registration;
+import kdxentt;  // 阶段 4b：RgFeatureBodyCtx 带场景 registry（训练 hook 读写 config ctx/共享状态）
 import kdxvk;
 import kdxstd;
 import vk_device;
@@ -47,6 +48,8 @@ export struct RgFeatureBodyCtx {
 	MeshletCullService* meshletCullService;  ///< 逐簇剔除服务（nullptr = 门关/无产物；节点体只持非拥有引用）
 	bool materialDebugDecorated;           ///< 图事实：material_debug 是否落图（false = 零设备调用）
 	uint32_t materialDebugViewCode;        ///< 材质标定 debug 视图 push 编码（0=off；1..4）
+	entt::registry& registry;              ///< 场景 registry（阶段 4b：训练 hook 读写 SubsystemConfigs/共享状态）
+	vk::Extent2D upscaleExtent;            ///< 上屏/输出分辨率（阶段 4b：训练 hook 的 GT 尺寸口径）
 };
 
 /** 渲染特性节点体登记回调：吃窄服务上下文，返回即完成该特性的全部节点体登记。 */
@@ -119,6 +122,38 @@ export void registerMaterialDebugFeatureBodies(RgFeatureBodyCtx& ctx);
  * @param ctx 装配期窄服务上下文（节点体登记后即失效，不许存引用）
  */
 export void registerMeshletCullFeatureBodies(RgFeatureBodyCtx& ctx);
+
+/**
+ * upscale.train 的节点体登记（定义住 `main:subsystems` 的 app 侧薄包装；对应 catalog id
+ * `upscale.train`）。转调 `kdxsub_training` 导出的普通参数签名函数（不传 `RgFeatureBodyCtx`
+ * 跨 `.so`）；阶段 4b 起只做准备——训练激活时构造 `UpscaleFrameParityState` /
+ * `UpscaleOptimizerState` 并放进 registry ctx（训练节点体登记在 `registerFsrBody` 之后经
+ * `registerTrainingFeatureBodiesAfterUpscale` 完成，见该函数注释）。
+ * `KDX_TRAINING=OFF` 时本表项不挂（定义条件编译为空）。
+ * @param ctx 装配期窄服务上下文（节点体登记后即失效，不许存引用）
+ */
+export void registerTrainingFeatureBodies(RgFeatureBodyCtx& ctx);
+
+/**
+ * 阶段 4b：训练 loss+反向段节点体登记（定义住 `main:subsystems` 的 app 侧薄包装 → 转调
+ * `kdxsub_training` 的 `training_feature_body::registerTrainingFeatureBodiesForGraph`；
+ * `KDX_TRAINING=OFF` = 空操作）。必须在 `registerFsrBody` 之后调用（训练运行时依赖前向
+ * `upscale_own` 先建好 `upscale_param_buffer` 句柄）；图无 `upscale_prepare_inputs` = 零动作。
+ * 声明住本分片（而非 contract_render_backend）是为了不让 `main:subsystems` 为这一行
+ * 拉进 contract_render_backend 的整条 import 闭包（+33 模块）。
+ * @param registry       compute 条注册表
+ * @param sceneRegistry  场景 registry（读 `SubsystemConfigs` 与共享 frameParity/optimizer）
+ * @param device         设备层
+ * @param resources      资源层
+ * @param rtCache        RT 缓存
+ * @param graph          终图编译产物
+ * @param renderExtent   首建渲染网格
+ * @param upscaleExtent  首建上屏/输出分辨率
+ */
+export void registerTrainingFeatureBodiesAfterUpscale(ComputeRegistry& registry,
+	entt::registry& sceneRegistry, DeviceContext& device, Resources& resources,
+	RenderTargetCache& rtCache, const CompiledRenderGraph& graph, vk::Extent2D renderExtent,
+	vk::Extent2D upscaleExtent);
 
 
 /** A3d-1 材质标定 debug 视图片段装配（定义住分区 main:material_debug；门关 = 零设备调用）。 */

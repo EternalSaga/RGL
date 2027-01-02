@@ -1,8 +1,9 @@
 module;
 /**
  * training_pass:shaders —— 阶段 3B-2a/3B-2b-1/3B-2b-2b/阶段 4 切片 2/切片 3a dev-only 训练图
- * 特性（`upscale.train`）的训练 shader 烘焙 + **通用 recipe 反向节点体**分区（kdxframe；只在
- * 训练子系统声明且训练模式激活时由 `:impl` 在构造完 `TrainingRuntime` 后调用）。
+ * 特性（`upscale.train`）的训练 shader 烘焙 + **通用 recipe 反向节点体**分区（阶段 4b 编入
+ * `kdxsub_training` SHARED，文件仍住 frame/upscale zone；只在训练子系统声明且训练模式激活时
+ * 由 `:impl` 在构造完 `TrainingRuntime` 后调用）。
  *
  * ## 缝 = 职责边界（shader 烘焙/slot 解析 vs 资源装配/保留专用节点体）
  *
@@ -32,7 +33,7 @@ import vk_device;             // DeviceContext
 import vk_resources;          // Resources（descriptor heap 尺寸）
 import upscale_types;         // UpscaleConstants / UpscaleFrameParityState
 import math_view;             // Recipe* 角色/相位词表
-import graph_compiler_plans;  // 临时（4b 把 training_pass* 迁 kdxsub_training 后删这条例外）：RgComputeExecutionDesc / push 计划
+import math_recipe_compiler;  // 阶段 4b：RgComputeExecutionDesc / push 计划（training .so 显式链 kdxsub_graph_compiler）
 
 namespace Knodax {
 

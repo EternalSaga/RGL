@@ -232,6 +232,10 @@ LIB_LAYER_ORDER = ("kdxbase", "kdxgfx", "kdxscene", "kdxframe", "kdxgame", "kdxe
 LIB_LAYER_EXTRA_LIST_VARS = (
     ("KDX_SUB_CONTRACT_MODULE_SOURCES", 6),
     ("KDX_SUB_PLAYGROUND_MODULE_SOURCES", 6),
+    # 阶段 4b：training 子系统共享库三份清单（文件仍住 base/frame/app 原 zone；层归属按目录）
+    ("KDX_SUB_TRAINING_BASE_MODULE_SOURCES", 0),
+    ("KDX_SUB_TRAINING_FRAME_MODULE_SOURCES", 3),
+    ("KDX_SUB_TRAINING_APP_MODULE_SOURCES", 6),
     # 阶段 4c：图编译器两个独立共享库目标（文件仍住 scene zone；层归属 = kdxscene）
     ("KDX_SUB_GRAPH_CONTRACT_MODULE_SOURCES", 2),
     ("KDX_SUB_GRAPH_COMPILER_MODULE_SOURCES", 2),
@@ -254,6 +258,16 @@ GRAPH_COMPILER_FORBIDDEN_PREFIXES = (
     "lua_plan_provider",
     "render_graph_compiler",
 )
+# 阶段 4b：kdxsub_training 是子系统共享库，显式链接 kdxsub_graph_compiler 并消费 math recipe
+# 编译器类型（训练节点体的通用 recipe 反向体）；只有该目标三份模块清单允许 `math_recipe_compiler`
+# 前缀，其余禁名前缀对它照常生效（render_graph_compiler / lua_graph_plan / lua_plan_provider /
+# render_graph_feature_compiler 仍红）。训练文件仍进边界扫描面（不是"自己人跳过"）。
+GRAPH_COMPILER_TRAINING_LIST_VARS = (
+    "KDX_SUB_TRAINING_BASE_MODULE_SOURCES",
+    "KDX_SUB_TRAINING_FRAME_MODULE_SOURCES",
+    "KDX_SUB_TRAINING_APP_MODULE_SOURCES",
+)
+GRAPH_COMPILER_TRAINING_ALLOWED_PREFIXES = ("math_recipe_compiler",)
 GRAPH_COMPILER_BOUNDARY_DOC_ANCHOR = "docs/引擎分层细化_plan.md §3.6"
 
 # ─── 层内 zone（docs/引擎分层细化_plan.md §4 阶段 0/1；规则 = rules_zones.py）──────────

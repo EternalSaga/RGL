@@ -19,6 +19,7 @@ import scene_config;
 import runtime_scene;
 import sim_config;
 import runtime_config;
+import subsystem_identity;  // SubsystemConfigs（阶段 4b：不透明子系统配置仓储）
 import vulkan_window;
 
 namespace Knodax {
@@ -32,8 +33,9 @@ export struct StartupConfigs {
 	RuntimeConfig runtime;
 	SimTuning sim;  ///< T1a：sim.lua 的解析结果，装配物理/帧循环的唯一来源
 	std::optional<AudioConfig> audio;  ///< 仅当 subsystems.lua 声明 audio 且解析成功时非空；nullopt = 零挂载
-	/// dev-only training 子系统配置（仅当 subsystems.lua 声明 training 且 training.lua 解析成功时非空；nullopt = 零挂载/零特性）
-	std::optional<TrainingConfig> training;
+	/// 本次启动已声明子系统的已加载配置（阶段 4b：经 `loadSubsystemConfigs` 收集的中性
+	/// 不透明仓储；训练配置住其中 "training" blob，核心不 import `TrainingConfig`）
+	SubsystemConfigs subsystemConfigs;
 	std::vector<std::string> subsystems;  ///< subsystems.lua 声明的子系统名（保声明顺序；空 = 零挂载；供启动日志与后续挂载点消费）
 	std::string startupProfile;  ///< 启动 profile 名（子系统 profile 挂点给出；空 = 无 profile）
 	bool anchorProfile = false;  ///< 锚点 profile 标记（结构性关闭交互输入与 shader 热重载）

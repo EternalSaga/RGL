@@ -1,12 +1,13 @@
 # 引擎分层细化：层内 zone 目录 + 静态注册点
 
-> 状态（2027-01-02）：方案定稿（含子系统 shared library 拆分轨道）；阶段 0、1、2、3a、3b、4a、4c 已落地
+> 状态（2027-01-02）：方案定稿（含子系统 shared library 拆分轨道）；阶段 0、1、2、3a、3b、4a、4c、4b 已落地
 > （zone/SCC 检查与目录搬移；39 条跨 zone 越级边清零、4 个同层 SCC 清零，zone_baseline 空表无豁免；
 > 静态 `SubsystemHooks` 表 + manifest 对账 + 六个子系统目录归位 + 契约下沉独立模块；
 > 渲染特性/pass 节点体静态 hooks 表 + 覆盖对账 + P3c 登记迁移；
 > 全局 PIC + `kdxlogger` SHARED + `kdxsub_contracts`/`kdxsub_playground` 共享库试点；
-> **图编译器硬验收 `kdxsub_graph_compiler` + `kdxsub_graph_contracts` 两共享库**），
-> 阶段 4b（training）待开工。
+> **图编译器硬验收 `kdxsub_graph_compiler` + `kdxsub_graph_contracts` 两共享库**；
+> **`kdxsub_training` 共享库 + `KDX_TRAINING` ON/OFF 开关**），
+> 阶段 5（其余构建边界与文档收口）按需推进。
 > 执行时在 §8 逐段写实测读数与偏离，**不要另开一份进度文档**。
 > 相关：`AGENTS.md` 项目哲学第 1/2 条（单一来源、访问路径必须消费来源）、
 > `docs/架构.md`（目录职责 / 依赖方向）、`docs/编辑器运行时边界与API.md`（子系统边界 / §1.2
@@ -125,7 +126,7 @@
 
 - 代码约 4.4k 行：`kdx/frame/training_pass*.cppm`、`kdx/base/training_dataset*` /
   `training_split*` / `upscale_optimizer` / `upscale_param_registry*` /
-  `runtime_config_training.cppm`、`kdx/scene/math/math_view_catalog_training.cppm` /
+  `training_config.cppm`、`kdx/scene/math/math_view_catalog_training.cppm` /
   `math_recipe_catalog_training_*` / `render_graph_training.cppm`、`kdx/app/render_features/main_fsr_node.cppm`
   等；另有 17 个 `training_*` shader、`training_contract_types_generated`、
   `kdx/data/plans/upscale_train_plan.lua` 与 6 个训练单测/配套工具；
@@ -918,7 +919,7 @@ library 规则，不要求 C ABI、不做 dlopen）。源码仍按 `layer/zone` 
 
 **子系统描述符 / registry 退化**：
 
-- 新增 `kdx/app/subsystems/training/main_training.cppm`（`main:training`，closure 60）：
+- 新增 `kdx/app/subsystems/training/subsystem_training.cppm`（`main:training`，closure 60）：
   `trainingSubsystemHooks()`（旧训练日志逐字保留；`trainingActive` / `trainingTemporalLoss`
   读 `TrainingConfig` ctx）；`main:subsystems` 删 `runtime_config`/`kdxlogger` 与旧
   `wireTrainingSubsystem`。
@@ -971,7 +972,7 @@ library 规则，不要求 C ABI、不做 dlopen）。源码仍按 `layer/zone` 
   `main_cell_map_camera` 49→20（−29 直连契约）、`main_playground` 58→75（+17 hooks）、
   `main_audio` 25→70（+45 hooks）、`main_cell_map` 151→156（+5）等；无无解释上升。
 - 变异阳性锚点：临时删 `kHooks[]` 的 `audioSubsystemHooks(),` → `test_subsystem_hooks` 红
-  （`REQUIRE(3 == 4)`）；改 `main_training.cppm` `.id = "training"` → `"bogus"` → 集合对账红；
+  （`REQUIRE(3 == 4)`）；改 `subsystem_training.cppm` `.id = "training"` → `"bogus"` → 集合对账红；
   还原后均绿、无残留。
 - 工作树已在审阅后提交（3a 单 commit）；`zone_baseline.json` 保持空表未动。
 
@@ -1206,6 +1207,108 @@ library 规则，不要求 C ABI、不做 dlopen）。源码仍按 `layer/zone` 
 - `kdxsub_graph_compiler` 私链 kdxbase/kdxgfx 会带 lua_core/file_io/VmaRaii 等基础 helper 副本
   （无 renderer/execution 符号、无 shadowConfig/runtimeConfig 单例副本）；visibility 隐藏留后续；
 - 下一阶段 4b 按调研设计推进 `kdxsub_training` + `KDX_TRAINING` 开关。
+
+### 阶段 4b（2027-01-02：`kdxsub_training` 共享库 + `KDX_TRAINING` 开关）
+
+**配置契约与核心去训练化（按计划走 `SubsystemHooks::loadConfig`，非仅委托）**：
+
+- 新增 `kdx/base/config/training_config.cppm` + `training_config_impl.cppm`（`:impl` 分区）：
+  `TrainingConfig` / `loadTrainingConfig` 自 `runtime_config` / 原 runtime_config_training 分区
+  整体迁出；原 runtime_config_training 分区文件删除，`runtime_config` 删全部训练符号。
+- 新增中性 `kdx/base/core/upscale_optimizer_contract.cppm`（`TrainingOptimizerKind` /
+  `trainingOptimizerKindName`），`upscale_types` 再导出；frame 通用上采样路径不再依赖
+  `runtime_config` 训练符号，也不反向 import 训练模块。
+- `subsystem_identity` 增不透明配置仓储 `SubsystemConfigBlob` / `SubsystemConfigEntry` /
+  `SubsystemConfigs`；`SubsystemHooks` 增 `loadConfig` 回调（并把 import 从 `scene_config`
+  收窄到 `scene_config_types`，闭包 59→57）。`main_subsystems` 实现
+  `loadSubsystemConfigs(selection)` 遍历静态表调用 `loadConfig`；`main_startup` 删除
+  `loadTrainingConfigForSelection`，`StartupConfigs` 改持 `SubsystemConfigs`（核心不 import
+  `TrainingConfig`）；`main_scene_world` 把中性配置仓储放入 registry ctx（不再 emplace
+  `TrainingConfig`）。
+- 核心零训练 import：`rg` 仅命中 training `.so` 自身实现分区；用 kdxbase 编译命令编临时
+  `import training_pass;` TU → rc=1 `module 'training_pass' not found`（核心目标闭包无训练 BMI）。
+
+**`kdxsub_training`（SHARED）与调用倒置**：
+
+- 三份清单 `KDX_SUB_TRAINING_BASE/FRAME/APP_MODULE_SOURCES`（文件不搬家）：
+  base `training_dataset{,_impl}`、`training_split{,_impl}`、`training_config{,_impl}`；
+  frame `training_pass{,_runtime,_shaders,_prev_out,_impl}` 5 件；app `subsystem_training`
+  （原 main_training 分区改名独立模块）+ `training_feature_body`。`upscale_optimizer` 纯数学
+  与 `upscale_own_optimizer` 留 base/frame 作**中性上采样 host 优化器执行器**（不 import
+  `training_config`/训练实现）。`KDX_SUB_TRAINING_*` 纳入注册集/唯一性/目录/zone 闸门及
+  `config.py` 层映射。
+- `add_library(kdxsub_training SHARED)`，PUBLIC `kdxsub_contracts`，PRIVATE `kdxbase kdxgfx
+  kdxscene kdxframe kdxsub_graph_contracts kdxsub_graph_compiler`；`kdx`/`kdx_tests` ON 时
+  链接 + 依赖并得 `KDX_TRAINING_ENABLED`。
+- `subsystem_training` 导出 `trainingSubsystemHooks()`（afterRenderer 旧日志 / loadConfig /
+  trainingActive / trainingTemporalLoss）；配置从 `SubsystemConfigs` blob cast。
+- `main_fsr_node` 删除训练分支（`TrainingFrameData`/`loadTrainingFrameData`/`registerTrainingBodies`
+  /训练 imports），`registerFsrBody` 签名改为接收训练 hook 放入 ctx 的共享
+  `UpscaleFrameParityState`/`UpscaleOptimizerState`（缺失自行创建 frameParity，交付路径不变）。
+- `training_feature_body` 两阶段登记（偏离「hook 内一次登记」）：`upscale.train` 静态表项先
+  `prepareTrainingFeatureSharedStates` 构造共享状态放 ctx（在 `registerFsrBody` 前，因训练运行时
+  `setupParamBufferSlot` 依赖前向先建 `upscale_param_buffer` 句柄）；`registerFsrBody` 之后 app
+  侧薄包装 `registerTrainingFeatureBodiesAfterUpscale` 调 `kdxsub_training` 的
+  `registerTrainingFeatureBodiesForGraph` 做 GT 加载 + `registerTrainingBodies`。`RgFeatureBodyCtx`
+  增 `registry`/`upscaleExtent`；`upscale.train` 在 `render_feature_body_map` 从 legacy 移入
+  hooked（10 hooked / 7 legacy）。
+- `training_pass_shaders` 直接 import `math_recipe_compiler`（training `.so` 链接编译器目标）；
+  `graph_compiler_plans` 临时转出删除；`graph_compiler_boundary_checks` 仅对 training 三份清单
+  放行 `math_recipe_compiler`（其余禁名前缀仍红，合成夹具正反+默认口径锚点）。
+
+**`KDX_TRAINING` 开关（默认 ON）**：
+
+- 顶层 `option(KDX_TRAINING ... ON)`；`kdxbase PUBLIC KDX_TRAINING_ENABLED=$<BOOL:...>` 全链一致；
+  离线 spike 验证 clang 23 支持 `#if` 包 `import` 声明。
+- ON：建目标/链接、14 枚 training shader SPV（源码实际 14 条 entry）、拷 `upscale_train_plan.lua`、
+  训练测试与 `fsr_own_oracle` 进构建；OFF：不建目标/不链/不编 SPV/不拷 plan/不编训练测试
+  （清单登记保留），`supportedSubsystems()` 与 `kHooks[]`/`rendererFeatureHooks` 训练项条件裁掉；
+  `test_subsystem_manifest` 按 ON/OFF 自适应。
+
+**验收读数**：
+
+- ON：`cmake -B build` rc=0；`just gates` 六步全绿；`--only style --strict` rc=0 / 0 警告
+  （656 `.cppm`；图编译器边界 605 非编译器 / 4990 边 / 禁名 0）；`--only doc --strict` rc=0 /
+  0 警告（7740 声明）；`just reflect` rc=0（无 diff）；`just test` 两轮一致 **2739 用例 /
+  456047 断言**（相对 4c +47）；默认 `just smoke` rc=0（attachments=65）、零挂载冒烟 rc=0。
+- ON 训练行为冒烟：声明 training 但 enabled=false rc=0（日志 `training: mode=off`）；enabled=true
+  缺 dataset rc=1 硬失败；真 dataset l2 rc=0（attachments=106）与 l2_temporal rc=0
+  （attachments=114）；`tools/training_optimizer_check.py --selftest` rc=0。
+- 独立 `.so`：`libkdxsub_training.so` 6.8M，`ldd kdx` 在现场，`.so` 链
+  `libkdxsub_graph_compiler.so`/`contracts`/`kdxlogger`；compile_commands：训练模块只在
+  `kdxsub_training`（13 unit），`kdx` 不编；缺 `libkdxsub_training.so` → `./kdx` rc=127。
+- 闭包收账：679→682 单元，total 21416→**21526（+110）**；新单元闭包全部 ≤60：
+  `training_config=5`、`training_config:impl=9`、`upscale_optimizer_contract=2`、
+  `subsystem_training=60`、`training_feature_body=60`；49 个存量上升（`upscale_types` 再导出
+  契约 +1、`main_subsystems` +6、`main_scene` +3 等）、8 个下降（`subsystem_hooks` 59→57、
+  `training_pass_shaders` 68→59、`training_pass_impl` 70→62 等）；最大闭包
+  `main_scene_world`=208（<210）。
+- OFF（`cmake -S . -B build-training-off -DKDX_TRAINING=OFF`）：configure/build kdx+kdx_tests rc=0；
+  `--test-suite-exclude=gpu` 两轮一致 **2711 用例 / 454163 断言**（相对 ON −28 例 / −1884
+  断言，4 个 `test_training_*` 不编）；OFF 默认场景冒烟 rc=0；OFF 声明 training 启动 rc=255
+  `unknown subsystem 'training'`；产物无 `libkdxsub_training.so`/training SPV/training plan，
+  OFF compile_commands 训练 unit=0，`ldd`/`nm` 无训练库/`TrainingConfig`/`loadTrainingConfig`/
+  `registerTrainingBodies`/`trainingSubsystemHooks` 定义；清理 OFF 运行时 `.lua` 副本后
+  `main.py --build-dir build-training-off --only style/doc --strict` rc=0 / 0 警告。
+- 跨库六项：clang 23/`-std=c++23`/PIC/宏/`KDX_TRAINING_ENABLED` 一致；`SubsystemHooks`/
+  `SubsystemConfigs` 来自 `kdxsub_contracts`+kdxbase，`TrainingConfig` 仅在 training `.so` 内
+  跨边界只传不透明 blob/shared_ptr；KDXLogger 单例唯一，training `.so` 无
+  `shadowConfig()`/`runtimeConfig()` 定义；`unique_ptr<ComputePassBody>` 跨 `.so` 构造/由主程序
+  注册表虚析构删除（同工具链/同分配器/不卸载，已记录）；无新线程；默认 visibility 未隐藏。
+
+**偏离/风险**：
+
+- `training_feature_body` 额外模块 + 两阶段登记（前向 `upscale_param_buffer` 先建约束）；
+- 中性优化器枚举独立 `upscale_optimizer_contract`（避 base config→upscale_training 越级）；
+  `upscale_optimizer`/`upscale_own_optimizer` 留 base/frame 作中性 host 优化器执行器，未迁 training；
+- 图侧训练产物（`training_contract_types_generated`、training catalog/math view/recipe/
+  `render_graph_training`）仍随 kdxbase / `kdxsub_graph_compiler` 编译；训练 catalog 扩展注册点
+  尚未独立，training `.so` 显式链接编译器目标并直接 import `math_recipe_compiler`（规则仅对
+  training 三清单放行该前缀）；`render_graph_training` 的 attachment 调用仍留 app/编译器侧；
+- OFF 检查需直接跑 `main.py --build-dir build-training-off`（`just checks` 硬编码 `build`，
+  且 Lua 路径角色规则不忽略 `build-training-off/`，冒烟后清掉运行时 `.lua` 副本再跑）；
+- `just gates` 的 `rtgi-gate-on` 四画面哈希为 WARN（既有策略，非本次改动）；`shader_dep_check`
+  既有 R8 预处理配比 ERROR（未改 shader，非阻断）。
 
 **重开时机**：架构级重构完结时不删本文；若后续出现新的大层（编辑器/工具/资产）、
 现有 zone 列表无法表达新子系统边界、或注册点被第二套机制绕过，则重开本计划或升起新计划。

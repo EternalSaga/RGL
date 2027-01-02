@@ -31,8 +31,7 @@ module;
 export module upscale_optimizer;
 
 import kdxstd;
-import runtime_config;  // TrainingOptimizerKind
-import upscale_types;   // UpscaleTunables / UpscaleOptimizerState
+import upscale_types;   // UpscaleTunables / UpscaleOptimizerState（含 export import 的 TrainingOptimizerKind）
 import upscale_param_registry;    // UpscaleParamSpec（合法域唯一来源）
 
 namespace Knodax {

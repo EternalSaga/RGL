@@ -12,6 +12,10 @@ add_compile_options("$<$<C_COMPILER_ID:MSVC>:/utf-8>")
 # 项目代码警告面（仅本仓库 TU——第三方以预编译库 + SYSTEM 头进入，不产警告）。
 # 2026-09-24：第一方存量警告已清零，-Wall -Wextra + -Werror 默认打开。
 option(KDX_WERROR "Treat project warnings as errors (-Werror / MSVC /WX)" ON)
+# 阶段 4b：dev-only 训练子系统开关（默认 ON = 开发构建含 kdxsub_training / 训练 SPV / 训练
+# plan / 训练单测；OFF = 不建目标/不链/不编训练产物；模块清单登记保留，声明 training 的
+# subsystems.lua 解析期响亮失败）。选项住顶层 cache ⟹ kdx/ 与 tests/ 兄弟目录共同可见。
+option(KDX_TRAINING "Build dev-only training subsystem (kdxsub_training SHARED + training shaders/plan/tests)" ON)
 add_compile_options(
     "$<$<CXX_COMPILER_ID:Clang,GNU,AppleClang>:-Wall;-Wextra>"
     "$<$<CXX_COMPILER_ID:MSVC>:/W4>"

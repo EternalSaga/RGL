@@ -6,8 +6,8 @@ module;
  * 主路径（main:scene_world / main:wiring / main:scene_host / main:impl / main:assets /
  * main:rtgi_boot）只按固定阶段调用中性挂点函数，不再 import 任何子系统实现；本分区是
  * **唯一**遍历子系统静态描述符表的地方：
- *   - 唯一静态表 `subsystemHooksTable()` 汇总四个子系统的 `SubsystemHooks`（cellmap /
- *     shader_playground / training / audio；表序显式、无全局构造自注册）；
+ *   - 唯一静态表 `subsystemHooksTable()` 汇总受支持子系统的 `SubsystemHooks`（cellmap /
+ *     shader_playground / training（仅 `KDX_TRAINING=ON`）/ audio；表序显式、无全局构造自注册）；
  *   - 是否分发完全由 registry ctx 的 `ActiveSubsystems`（来自 subsystems.lua 声明）决定：
  *     轨迹 = 按表遍历 × `ActiveSubsystems::contains(h.id)` × 回调非空 → 调用；
  *   - 不再写任何子系统名字符串 `if`；各子系统在自己的 `kdx/app/subsystems/<id>/` 导出
@@ -31,15 +31,16 @@ module;
 module main:subsystems;
 import kdxentt;
 import kdxstd;
-import subsystem_identity;  // ActiveSubsystems / StartupProfileSelection / StartupProfileState
+import kdxvk;             // vk::Extent2D（阶段 4b 训练节点体登记形参）
+import subsystem_identity;  // ActiveSubsystems / StartupProfileSelection / SubsystemConfigs
 import config_path;        // configDir（启动 profile 回调入参）
-import subsystem_hooks;    // SubsystemHooks 静态描述符
+import subsystem_hooks;    // SubsystemHooks 静态描述符 / LoadConfigFn
 import subsystem_manifest; // supportedSubsystems / validateSubsystemHookIds / SubsystemSelection
 import vkerror;            // Error / ErrorCode
 
-import :subsystem_contract;   // resolveSubsystemStartupProfile / subsystemShaderHotReloadAllowed 声明（定义在本分区）
+import :subsystem_contract;   // resolveSubsystemStartupProfile / loadSubsystemConfigs 声明（定义在本分区）
 import :contract_subsystems;  // 通用阶段挂点与查询声明
-import :contract_pass_registration;  // 阶段 3b：RendererFeatureHooks / rendererFeatureHooks 声明
+import :contract_pass_registration;  // 阶段 3b/4b：RendererFeatureHooks / RgFeatureBodyCtx / 训练节点体登记声明
 import scene_config;  // SceneConfig
 import asset_table;   // AssetTable
 import vk_device;     // DeviceContext
@@ -47,9 +48,15 @@ import vk_resources;  // Resources
 import environment;   // Environment
 import vk_renderer;   // Renderer（后端阶段挂点形参类型，回调签名不消费）
 import shader_registry;  // ShaderRegistry（同上）
+import compute_registry;     // ComputeRegistry（阶段 4b 训练节点体登记形参）
+import render_target_cache;  // RenderTargetCache（同上）
+import render_graph;         // CompiledRenderGraph（同上）
 import :cell_map;     // cellMapSubsystemHooks
 import subsystem_playground;   // playgroundSubsystemHooks（阶段 4a 独立模块/kdxsub_playground）
-import :training;     // trainingSubsystemHooks
+#if KDX_TRAINING_ENABLED
+import subsystem_training;    // trainingSubsystemHooks（阶段 4b 独立模块/kdxsub_training）
+import training_feature_body; // 训练节点体登记（kdxsub_training）
+#endif
 import :audio;        // audioSubsystemHooks
 
 namespace Knodax {
@@ -80,13 +87,15 @@ namespace {
  *  - AfterRenderer：playground / training 无 ctx 交集（谁先谁后不影响结果）；
  *  - manifest 的默认清单顺序（audio, cellmap, shader_playground, training）只用于
  *    列出受支持子系统，不等于本遍历表序。
- * @return 静态表视图（含四个子系统描述符）
+ * @return 静态表视图（含受支持子系统描述符；training 视 `KDX_TRAINING_ENABLED`）
  */
 [[nodiscard]] std::span<const SubsystemHooks> subsystemHooksTable() {
 	static const SubsystemHooks kHooks[] = {
 		cellMapSubsystemHooks(),
 		playgroundSubsystemHooks(),
+#if KDX_TRAINING_ENABLED
 		trainingSubsystemHooks(),
+#endif
 		audioSubsystemHooks(),
 	};
 	return kHooks;
@@ -111,6 +120,23 @@ std::expected<std::optional<StartupProfileSelection>, Error> resolveSubsystemSta
 		return hook.startupProfile(*entry, configDir());
 	}
 	return std::optional<StartupProfileSelection>{};
+}
+
+/** 通用子系统配置装载挂点（契约见 main:subsystem_contract 声明处；阶段 4b）。 */
+std::expected<SubsystemConfigs, Error> loadSubsystemConfigs(const SubsystemSelection& selection) {
+	SubsystemConfigs configs;
+	for (const SubsystemHooks& hook : subsystemHooksTable()) {
+		if (hook.loadConfig == nullptr || !selection.contains(hook.id))
+			continue;
+		const SubsystemEntry* entry = selection.find(hook.id);
+		auto loaded = hook.loadConfig(*entry, configDir());
+		if (!loaded)
+			return std::unexpected(std::move(loaded.error()));
+		if (loaded->has_value())
+			configs.entries.push_back(SubsystemConfigEntry{.id = std::string{hook.id},
+				.blob = std::move(**loaded)});
+	}
+	return configs;
 }
 
 /** 实体注册之后、物理场景接线之前的通用子系统阶段挂点（契约见 contract_subsystems 声明处）。 */
@@ -254,8 +280,42 @@ std::span<const RendererFeatureHooks> rendererFeatureHooks() {
 		{.featureId = "di.raster", .registerBodies = &registerDiTileCullFeatureBodies},
 		{.featureId = "ao.gtao", .registerBodies = &registerGtaoTraceFeatureBodies},
 		{.featureId = "gi.ssgi", .registerBodies = &registerSsgiTraceFeatureBodies},
+		// 阶段 4b：upscale.train 节点体登记（表尾；表循环本身在 registerFsrBody 之前跑 ⟹
+		// 本回调先把共享 frameParity/optimizer 放进 ctx，registerFsrBody 取同一份给前向节点体）。
+		// 训练节点体本体登记在 registerFsrBody 之后由 app 侧 wrapper 调 training .so 完成。
+		// `KDX_TRAINING=OFF` 不挂本项（无训练库/模块，`upscale.train` 不落图）。
+#if KDX_TRAINING_ENABLED
+		{.featureId = "upscale.train", .registerBodies = &registerTrainingFeatureBodies},
+#endif
 	};
 	return kRendererFeatureHooks;
+}
+
+#if KDX_TRAINING_ENABLED
+/** upscale.train 静态钩子表项的 app 侧薄包装（阶段 4b；普通参数签名转调 kdxsub_training）。 */
+void registerTrainingFeatureBodies(RgFeatureBodyCtx& ctx) {
+	prepareTrainingFeatureSharedStates(ctx.registry, ctx.graph);
+}
+#endif
+
+/** 阶段 4b：训练节点体登记（registerFsrBody 之后调用；OFF 构建空操作）。 */
+void registerTrainingFeatureBodiesAfterUpscale(ComputeRegistry& registry,
+	entt::registry& sceneRegistry, DeviceContext& device, Resources& resources,
+	RenderTargetCache& rtCache, const CompiledRenderGraph& graph, vk::Extent2D renderExtent,
+	vk::Extent2D upscaleExtent) {
+#if KDX_TRAINING_ENABLED
+	registerTrainingFeatureBodiesForGraph(registry, sceneRegistry, device, resources, rtCache,
+		graph, renderExtent, upscaleExtent);
+#else
+	(void)registry;
+	(void)sceneRegistry;
+	(void)device;
+	(void)resources;
+	(void)rtCache;
+	(void)graph;
+	(void)renderExtent;
+	(void)upscaleExtent;
+#endif
 }
 
 }  // namespace Knodax

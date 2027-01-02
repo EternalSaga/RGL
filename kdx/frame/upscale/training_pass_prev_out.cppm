@@ -1,6 +1,7 @@
 module;
 /**
- * training_pass:prev_out —— 阶段 4 切片 3a dev-only 训练图特性（`upscale.train`）的**时间维
+ * training_pass:prev_out —— 阶段 4b 编入 `kdxsub_training` SHARED（文件仍住 frame/upscale zone）。
+ * 阶段 4 切片 3a dev-only 训练图特性（`upscale.train`）的**时间维
  * warp 转置 adjoint 三 pass 的节点体录制分区**（kdxframe；`training_pass:impl` 在
  * `registerTrainingBodies` 末尾调 `registerTrainingPrevOutBodies` 登记）。
  *

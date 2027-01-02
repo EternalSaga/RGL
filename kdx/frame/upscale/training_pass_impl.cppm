@@ -4,8 +4,9 @@ export module training_pass:impl;
 
 /**
  * training_pass:impl —— 阶段 3B-2a/3B-2b-1/3B-2b-2b/阶段 4 切片 2 dev-only 训练图特性
- * （`upscale.train`）的**保留专用节点体录制 + 反向段登记面**（kdxframe；只在训练子系统
- * 声明且训练模式激活时由 `registerFsrBody` 调用）。
+ * （`upscale.train`）的**保留专用节点体录制 + 反向段登记面**（阶段 4b 编入
+ * `kdxsub_training` SHARED，文件仍住 frame/upscale zone；只在训练子系统声明且训练模式
+ * 激活时由 `training_feature_body` 在 `registerFsrBody` 之后调用）。
  *
  * ## 缝 = 职责边界（P4-B2）
  *
@@ -37,8 +38,8 @@ import render_target_cache;   // RenderTargetCache
 import render_graph;          // kTraining*PassName / kUpscale*State / graphHasPassState
 import compute_registry;      // ComputePassBody
 import compute_push_types_generated;  // 保留专用 pass 的 Training*Push
-import runtime_config;        // TrainingConfig
-import upscale_types;         // UpscaleFrameParityState（相位 + 常量快照）
+import training_config;       // TrainingConfig（阶段 4b 自 runtime_config 迁出）
+import upscale_types;         // UpscaleFrameParityState（相位 + 常量快照；含 TrainingOptimizerKind）
 
 namespace Knodax {
 

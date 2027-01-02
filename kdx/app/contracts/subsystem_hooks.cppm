@@ -30,8 +30,10 @@ import kdxentt;
 import kdxstd;
 import vkerror;              // Error / ErrorCode
 import subsystem_manifest;  // SubsystemEntry
-import subsystem_identity;  // StartupProfileSelection
-import scene_config;        // SceneConfig
+import subsystem_identity;  // StartupProfileSelection / SubsystemConfigBlob
+// 只取纯值类型层 SceneConfig（scene_config 会再拖 scene_config 解析体/日志等 import；
+// 本契约只需 `const SceneConfig&` 形参类型，阶段 4b 收窄到 scene_config_types 守闭包）。
+import scene_config_types;  // SceneConfig
 import asset_table;         // AssetTable
 import vk_device;           // DeviceContext
 import vk_resources;        // Resources
@@ -95,6 +97,18 @@ export using StartupProfileFn = std::expected<std::optional<StartupProfileSelect
 	const SubsystemEntry& entry, std::string_view configDir);
 
 /**
+ * 子系统配置装载回调（阶段 4b）：核心启动流（`main:subsystems::loadSubsystemConfigs`）遍历
+ * 静态表，对**已声明**且有该回调的子系统调它；回调自行按 `entry.config` 拼路径、解析配置
+ * 并返回不透明 blob（核心不 import 具体配置类型）。
+ * @param entry manifest 中该子系统的声明条目（含相对配置路径 `config`）
+ * @param configDir 配置目录（不带尾分隔符）
+ * @return 空 optional = 该条目无配置对象；有值 = 成功产出的不透明配置 blob；失败 = Error
+ *         （消息由回调点名路径/键，启动期透传并失败）
+ */
+export using LoadConfigFn = std::expected<std::optional<SubsystemConfigBlob>, Error> (*)(
+	const SubsystemEntry& entry, std::string_view configDir);
+
+/**
  * 布尔查询回调（训练能力位/图形态位等）。
  * @param registry 场景 registry
  * @return true = 条件成立
@@ -119,6 +133,7 @@ export struct SubsystemHooks {
 	EffectiveEnvSourceFn effectiveEnvSource = nullptr;  ///< 生效环境来源投影（cellmap 风格环境）
 
 	StartupProfileFn startupProfile = nullptr;  ///< 启动 profile 选择（shader_playground）
+	LoadConfigFn loadConfig = nullptr;  ///< 子系统配置装载（阶段 4b：training 的 training.lua）
 	BoolFn trainingActive = nullptr;  ///< 训练能力位：声明 ∧ enabled
 	BoolFn trainingTemporalLoss = nullptr;  ///< 训练图形态位：激活 ∧ loss="l2_temporal"
 };

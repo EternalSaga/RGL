@@ -243,6 +243,8 @@ kdx_shader(upscale_rcas.comp UPSCALE_RCAS_SPV upscale_params upscale_common upsc
 # 阶段 3B-2a dev-only 训练 loss 段（`upscale.train`，只在训练子系统声明且训练模式激活时落图）：
 # GT 上传（buffer→GT 图）/ 占位线性 HDR RGB L2 loss（写 dL 与固定槽位块部分和）/ 固定顺序
 # 二段归约（→ 标量 buffer + 1×1 readout 镜像）。全部图内 compute、无外部依赖模块。
+# 阶段 4b：`KDX_TRAINING=OFF` 不编训练 SPV（训练子系统也不建/不链/不落图）。
+if(KDX_TRAINING)
 kdx_shader(training_gt_upload.comp TRAINING_GT_UPLOAD_SPV training_contract)
 kdx_shader(training_loss.comp TRAINING_LOSS_SPV)
 # 阶段 4 切片 2（loss="l2_temporal"）：空间 L2 + 时域 L1 warp 块和 + 时域 dloss。
@@ -264,6 +266,7 @@ kdx_shader(training_accum_lr_adjoint.comp TRAINING_ACCUM_LR_ADJOINT_SPV upscale_
 kdx_shader(training_instability_adjoint.comp TRAINING_INSTABILITY_ADJOINT_SPV upscale_params upscale_common upscale_math_instability training_math_transpose)
 kdx_shader(training_reactivity_adjoint.comp TRAINING_REACTIVITY_ADJOINT_SPV upscale_params upscale_common upscale_math_reactivity)
 kdx_shader(training_dparams_reduce.comp TRAINING_DPARAMS_REDUCE_SPV upscale_params)
+endif()
 # GTAO（docs/ssgi_gtao_plan.md 阶段 2）：半分辨率 trace（读 depth + 共享 hi_z + G-buffer 法线，
 # 写 gtao_raw）+ 全分辨率联合双边上采样（写 R8 ao 附件；数学层与 kdx/base/render_math/gtao_math.cppm 同式）
 kdx_shader(gtao_trace.comp GTAO_TRACE_SPV scene material_class)
@@ -738,10 +741,6 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/core/vkerror.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/core/gbuffer_contract.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/core/raw_image.cppm"  # 原始回读容器契约（纯 stdlib，引擎写 / tools/imgqa 读的同一份头格式）：头布局 + encode/parse + 唯一附件名单。拆的判据 = 消费方跨进程（工具侧也要 import 同一份），不能住 kdxframe 的 frame_capture 里
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_training/training_dataset.cppm"  # dev-only 训练数据加载接口（gt-dynamic-seq-v1 manifest + KDXRAW01：GT 单帧/多帧窗口 + 四输入帧；kdxbase 零设备；拆的判据 = 值类型/声明 vs JSON/IO 解析体，解析住 :impl）
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_training/training_dataset_impl.cppm"  # 同上实现分区（manifest 单次装载 + GT 单帧/窗口共享校验 + 输入帧规格表/半精度解码/有限 fail-fast；half→float 吃 raw_image::rawHalfToFloat 单源）
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_training/training_split.cppm"  # dev-only 训练/留出划分列表接口（外置 gt-split-v1，不改 gt-dynamic-seq-v1 schema；kdxbase 零设备）：严格解析/归一化/留出隔离 + 查询 helper；拆的判据 = 值类型/声明 vs JSON 解析体
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_training/training_split_impl.cppm"  # 同上实现分区（根键白名单/非空数组/相对路径/归一化去重/train-validation 重叠 fail-fast）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/core/slot_ledger.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/core/pending_evictions.cppm"  # B2-4③′ 债-124：frames-in-flight 逐出台账（纯逻辑，kdxgfx/kdxscene 两侧共用）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/debug/compute_access_log.cppm"  # B2-2：compute 访问日志 + hazard 派生（纯值 + 一次查表，零设备 ⟹ kdxbase；裁决在 kdxgfx 的 offgraph_sync）
@@ -751,6 +750,7 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/core/history_events.cppm"  # 渲染共享底座 B2：时域历史的**事件词表 + 失效策略 + generation 世代快照**（纯值零设备 ⟹ kdxbase）。拆的判据 = 职责边界：这里是「哪些事件算历史失效」的唯一策略点与世代精确比较，事件的**探测**（相机连续性阈值）仍住 taa_jitter 的 cameraJumps 唯一实现；scene_context（TaaState）与 rtgi 消费者都 import 本模块而不是各自手抄一份判据
     "${CMAKE_CURRENT_SOURCE_DIR}/base/render_math/taa_jitter.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_training/upscale_types.cppm"  # 阶段 3 自家上采样（upscale.fsr_own）纯值类型层（kdxbase，零设备）：资源角色/pass/动作枚举 + 常量/SPD/RCAS/表条目契约；可训练参数组 = UpscaleTunables（与离散常量分组，接缝留切片 4 反向 pass）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/core/upscale_optimizer_contract.cppm"  # 阶段 4b：上采样 host 优化器策略中性纯值契约（TrainingOptimizerKind / trainingOptimizerKindName；kdxbase core，零设备）。缝 = 职责边界：训练配置迁出核心后它仍被 neutral upscale_optimizer / upscale_types / frame 上采样路径消费，不许反向 import 训练模块；放 core zone（tier0）使 training_config(config zone) 与 upscale_types(upscale_training zone) 同向 import 不越级
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_training/upscale_trainable_params.cppm"  # 阶段 3B-1 自家上采样可训练参数缓冲主机面（kdxbase，零设备）：吃反射生成契约 UpscaleTrainableParams，吐 GPU 实际消费值的打包/字节数/逐位比较（与运行期唯一写者、oracle 夹具共用；拆的判据 = 输入输出类型 = 主机映射 vs 常量生产/纯值类型）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_training/upscale_optimizer.cppm"  # 阶段 3B-2b-4 dev-only host 优化器纯逻辑层（kdxbase，零设备）：语义梯度+语义参数→SGD/Adam 一步（Adam m/v/β^t 递推、域 clamp 现取 upscale_param_registry 单源、非有限守卫）+ 确定性候选参数文本；不碰 GPU/帧边界/文件（编排住 kdxframe 的 upscale_own:optimizer）；拆的判据 = 输入输出类型（纯值→纯值）+ 可测性（just test 零设备对拍）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_training/upscale_params.cppm"  # 阶段 3 自家上采样常量生产单源（kdxbase，零设备）：vendor 标量/SPD/RCAS/LUT/dispatch/相位槽公式移植 + 状态机；黄金值 = 阶段 2 vendor manifest（判据 = tests/test_upscale_params.cppm）
@@ -820,7 +820,6 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/render_math/rtgi_grid_bounds.cppm"  # RTGI 探针网格 AABB 自动推导（资产 sidecar aabb × 实体 rootTransformOf 并集 + padding；显式覆盖 > 推导 > runtime 默认）：引擎与 imgqa 共用的唯一公式，kdxbase 纯函数。
     "${CMAKE_CURRENT_SOURCE_DIR}/base/config/runtime_config.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/config/runtime_config_impl.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/config/runtime_config_training.cppm"  # dev-only training.lua 严格解析分区（训练子系统配置：enabled/dataset/frame_index/loss；声明在主接口、定义在此分区，消费者零新增 import）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/config/runtime_config_keys.cppm"  # 键名真相源 + 未知键 lint 分区（kRuntimeKeys / collectPresentKeys / lintUnknownRuntimeKeys / runtimeConfigKnownKeys），自 runtime_config_impl 拆出（拆前 481/500 代码行；判据 = 输入输出类型 + 消费方：本分区进出全是键名（std::string_view / RuntimeKeyTrace），**没有一处写 RuntimeConfig 字段**，且它同时是 tests 覆盖率断言与 gate_lint 读的对外名单——"改一个字段"与"改一份对外承诺的名单"不该落在同一个 diff 里；留下的装配函数恰好相反，存在理由就是"键 → 字段"）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/config/runtime_config_failfast.cppm"  # 「配置笔误不静默回落」那一族的键装配分区（aa / present_mode / meshlet 块 + readStrictBoolKey / readStrictIntKey），自 runtime_config_impl 拆出（同款 500 行红线；判据 = 错误处理契约，且这条缝是源码里已经写好的——applyFailFastKeys 头注本来就写着「新增 fail-fast 键 = 在此加一行」，本刀把那条注释指向一个文件；与留在 :impl 的宽容装配是**相反**契约（那边 ssr/wet 明写"原样透传，一条 warn 都不发"），两种刻意相反的契约混在一处最容易发生"顺手给 ssr 也补一句 clamp"）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/debug/diagnostics.cppm"
@@ -1037,7 +1036,7 @@ set(KDX_SUB_GRAPH_CONTRACT_MODULE_SOURCES
 set(KDX_SUB_GRAPH_COMPILER_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_compiler.cppm"  # 阶段 4c：图编译器主接口（5 条编译入口声明；原住 render_graph 主接口）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/graph_compiler.cppm"  # 阶段 4c：编译器窄公共入口·核心（render_graph zone：export import render_graph_compiler / render_graph_feature_compiler；zone tier0 不能拖 lua_plan/math）
-    "${CMAKE_CURRENT_SOURCE_DIR}/scene/lua_plan/graph_compiler_plans.cppm"  # 阶段 4c：编译器窄公共入口·plan/math 前端（lua_plan zone tier2：转出 graph_compiler + lua_plan_provider + math_recipe_compiler[临时]）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/lua_plan/graph_compiler_plans.cppm"  # 阶段 4c：编译器窄公共入口·plan 前端（lua_plan zone tier2：转出 graph_compiler + lua_plan_provider；阶段 4b 删除 math_recipe_compiler 临时转出，训练 .so 直接经 kdxsub_graph_compiler 消费）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/math/math_view_catalog.cppm"  # 阶段 1 第 2/3 小步：数学视图图附件声明目录接口（G-buffer 5 张 Image + upscale 23 物理附件 25 个逻辑视图 + 参数缓冲 + training 19 张 Image / 6 个 Buffer 的声明表与按 viewName 查询）。拆的判据 = 依赖方向（附件名唯一来源在 kdxscene 的 render_graph 契约；kdxbase 不能向上 import kdxscene，也不许复制名字 ⟹ 目录住 kdxscene，仅向下消费 math_view 纯类型）；判据 = tests/test_math_view_catalog.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/math/math_view_catalog_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = 接口瘦身：纯值类型/声明在接口，G-buffer/upscale 的静态声明表 + 查全表实现住本例）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/math/math_view_catalog_training.cppm"  # 同上（兄弟实现分区单元，与接口同登记 FILE_SET；拆的判据 = 职责边界：training 19 图/6 buffer 带 `temporal` 两态且对齐 trainingImageAttachmentDescs()，与 G-buffer/upscale 的静态表不同轴；拆出避免主实现文件贴 500 行上限；接口不 re-export 分区）
@@ -1230,11 +1229,6 @@ set(KDX_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale/upscale_own_shaders.cppm"  # 同上（实现分区 :shaders）：16 个 ping-pong shader object 烘焙（makeMappedCompute；:bindings 列表 → HeapSlot）；:shaders 不再拉生成物/资源表闭包，降到预算内
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale/upscale_own_record.cppm"  # 同上（实现分区 :record）：逐帧状态机推进（与 vendor 同源标量/reset/相位）+ 清命令（kdxbase upscale_actions 决策、GENERAL 布局 + General→General 自屏障）+ 8 pass push/dispatch 与节点体登记
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale/upscale_own_optimizer.cppm"  # 同上（实现分区 :optimizer）：阶段 3B-2b-4 dev-only host 优化器帧边界编排（waitIdle → invalidate training_dparams 映射 → 读 36B 梯度 + 当前参数缓冲 → 语义梯度 → upscale_optimizer 步进 → 原子写候选参数文件）；拆的判据 = 职责边界（host 读回/落盘链路 vs :record 的逐帧常量/清值/dispatch），纯数学步进住 kdxbase upscale_optimizer，缓冲写入复用 syncTrainableParams 单源
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale/training_pass.cppm"  # 阶段 3B-2a/3B-2b-1/3B-2b-2b/阶段 4 dev-only 训练 loss+反向段节点体接口（只声明 registerTrainingBodies，装配层闭包零增长）：图里有 training_* pass 时登记节点体，门关 = 零构造
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale/training_pass_runtime.cppm"  # 同上（接口分区 :runtime）：训练运行时构造期装配（GT/prev GT/velocity 校验 + host-visible buffer + 切片 3a GPU-only 定点累加 buffer + 描述符槽 + 14/19 图附件 ensure + 线性 clamp sampler/参数缓冲只读槽）。P4-B2 删除 5 条 recipe 反向 pass 专属手抄槽（通用体按 desc 从 RT 缓存/图事实解析）
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale/training_pass_shaders.cppm"  # 同上（接口分区 :shaders）：保留专用 pass 的 shader object 烘焙 + P4-B2 通用 RecipeBackwardBody（按 RgComputeExecutionDesc 解槽/建相位 shader/写反射 push + 从编译图展开活跃 recipe 反向体登记）。拆的判据 = 职责边界（shader 烘焙/通用反向体 vs 资源装配/保留专用节点体）
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale/training_pass_prev_out.cppm"  # 同上（接口分区 :prev_out）：切片 3a 时间维 warp 转置 adjoint 三 pass（clear/adjoint/finalize）节点体录制。拆的判据 = 职责边界（K>1 prev-out 历史 seed 的旁路数据流 vs :impl 的 K=1 反向链）+ :impl 行数余量
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale/training_pass_impl.cppm"  # 同上（导出分区 :impl）：保留专用节点体（upload/loss/reduce/dparams/temporal）录制 + 图事实判据/形态对账/登记装配；5 条 recipe 反向体在 :shaders 通用体。P4-B2 分区声明用 export module（不 import 主接口）守住 import 闭包 60 预算
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/passes/hi_z_body.cppm"  # 批 1D：`hi_z` 的 bodyOwned 节点体（共享 Hi-Z 深度金字塔）。缝 = dispatch/同步所有权那一半：图管 pass 位置 / 图属多 mip 金字塔附件 / depth→compute 布局链，本节点体持有 HiZBuilder 并录 mip0 init + 逐级降采样与 hi_z_chain 级间边
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/passes/gtao_body.cppm"  # 批 2B：`gtao_trace` compute 节点体（GTAO 半分辨率 trace，ao 单生产者槽的屏幕空间实现）。缝 = dispatch 所有权那一半：图管 pass 位置 / gtao_raw 附件 / depth+hi_z+normal→gtao_raw 布局链与组数，本节点体只绑 shader object + GtaoTracePush + dispatch；与 hi_z_body 分文件因为依赖面不同（本模块还要 SceneDataService 的 sceneHeader/sceneSsr 子区，不持金字塔数据层）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/passes/ssgi_body.cppm"  # 批 3B：`ssgi_trace` compute 节点体（SSGI 半分辨率 trace，gi 单生产者槽的屏幕空间实现）。缝 = dispatch 所有权那一半：图管 pass 位置 / ssgi_raw 附件 / scene_hdr+depth+hi_z+normal→ssgi_raw 布局链与组数，本节点体只绑 shader object + SsgiTracePush + dispatch；与 gtao_body 分文件因为依赖面不同（还要统一场 rtgiGrid0..8/rtgiEmissiveGrid0..8 + rtgiGridSampler 的 miss 回落）
@@ -1369,8 +1363,8 @@ set(KDX_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/runtime/main_scene.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/app/render_features/main_scene_fsr.cppm"  # main:scene_fsr —— FSR 装配接线（生效判据 / 申报 / 抖动 / 时域互斥）。缝 = 职责边界：本分区只回答「FSR 这一路接不接」，与 main:scene 的「按依赖序装配对象」不同轴；触发 = 主接口拆片后 main_scene.cppm 涨到 503/500 代码行，按职责拆出而非压行数（2026-12-28）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/render_features/main_scene_cull.cppm"  # main:scene_cull —— GPU 剔除候选表（registry 三组件 → 表）+ GpuCull 分配 + 静态 DGC 门/条目数快照。缝 = 职责边界：本分区回答「从 ECS 抽候选表并把剔除器/DGC 快照装配好」（失效 = 抽错/漏抽），与 main:scene 的「按依赖序装配设备对象」不同轴；触发 = 阶段 1 接入 upscale 节点后 assembleBackEnd 函数体 105 > 100 且 main_scene.cppm 贴 500 文件红线，按职责整体拆出而非压行数（2026-12-30）
-    "${CMAKE_CURRENT_SOURCE_DIR}/app/render_features/main_fsr_node.cppm"  # main:fsr_node —— 阶段 1 上采样节点的装配层接线（registerFsrBody：图事实 `upscale`/自家 8 pass → 节点体登记；阶段 3B-2b-2b 训练激活时装配层用 training_dataset 加载 GT 交 registerTrainingBodies）。缝 = 职责边界（节点接入 vs main:scene_fsr 的「FSR 接不接」判断），且不被 main:scene 显式 import（声明在 contract_render_backend，照 main:hi_z 先例），守住 main_scene/main_scene_fsr 的 import 闭包预算
-    "${CMAKE_CURRENT_SOURCE_DIR}/app/render_features/main_fsr_node_ensure.cppm"  # main:fsr_node_ensure —— ensureUpscaleOutSlot（tonemap 条目先领 upscale_out sampled 槽）。缝 = 职责边界（启动期 ensure 槽 vs 节点体登记）；触发 = main:fsr_node 闭包 60/60，阶段 3B-2b-2b 需 import training_dataset 而 graph_rt_spec 只属 ensure 槽，按既有两条职责拆出
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/render_features/main_fsr_node.cppm"  # main:fsr_node —— 阶段 1 上采样节点的装配层接线（registerFsrBody：图事实 `upscale`/自家 8 pass → 节点体登记；阶段 4b 起训练分支迁 kdxsub_training，本分区不 import 训练模块）。缝 = 职责边界（节点接入 vs main:scene_fsr 的「FSR 接不接」判断），且不被 main:scene 显式 import（声明在 contract_render_backend，照 main:hi_z 先例），守住 main_scene/main_scene_fsr 的 import 闭包预算
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/render_features/main_fsr_node_ensure.cppm"  # main:fsr_node_ensure —— ensureUpscaleOutSlot（tonemap 条目先领 upscale_out sampled 槽）。缝 = 职责边界（启动期 ensure 槽 vs 节点体登记）；触发 = main:fsr_node 闭包 60/60（阶段 3B-2b-2b 需加载 GT），graph_rt_spec 只属 ensure 槽，按既有两条职责拆出
     "${CMAKE_CURRENT_SOURCE_DIR}/app/render_features/main_ao.cppm"  # main:ao —— AO 单生产者槽装配接线（rtao / gtao_upsample 互斥条目 + GTAOTraceBody 登记）。缝 = 职责边界：本分区只回答「AO 两条互斥实现哪条落图、条目与节点体怎么接入」，与 main:scene 的「按依赖序装配后处理链与执行器」不同轴；触发 = 批 2B 接 GTAO 后 main_scene.cppm 实测 506/500 代码行，按职责拆出而非压行数（2026-12-29）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/render_features/main_ssgi.cppm"  # main:ssgi —— SSGI trace 节点体登记（registerSsgiTraceBody：图事实判据 + 按名领槽）。缝 = 职责边界：本分区只回答「gi.ssgi 落图后 SsgiTraceBody 怎么登记」，与 main:scene 的「按依赖序装配后处理链与执行器」不同轴；触发 = 批 3B 接线写进 main_scene.cppm 会顶破 500 行红线（实测 483/500），按职责拆出而非压行数（2026-12-29）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/render_features/main_di.cppm"  # main:di —— 光栅直接光 Tiled 剔除节点体登记（registerDiTileCullBody：图事实判据 + 按名领 Hi-Z 槽 + buffer active 态核对）。缝 = 职责边界：与 main:ssgi/main:ao 同一条拆法，只回答「di.raster 落图后 DiTileCullBody 怎么登记」，守住 main_scene.cppm 500 行红线（2026-12-29）
@@ -1394,7 +1388,6 @@ set(KDX_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/cellmap/main_cell_style.cppm"  # P5：CellMap 基础风格 doc → 渲染器运行期状态的唯一单向适配层（main:cell_style）——基线捕获 + hot 字段投影（SceneEnv/Light/SceneVisibilityPolicy）+ postCamera 隐藏槽位投影（HiddenObjectSlots）+ 环境来源切换 needsReload 归因；kdxapp 组合根，kdxscene/kdxgame 零互 import
     "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/cellmap/main_cell_map_probe.cppm"  # P2b-2b：CellMap 无头验收脚本（main:cell_map_probe）——KDX_EDITOR_PROBE 四段 cell-* 脚本 + 每步 doc/view 发布与验收日志；与旧网格探针互不依赖（不 import Probe/ProbeStep/driveProbe），P2b-2c 删旧时零牵动
     "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/play/main_play.cppm"  # P3-play：村庄试玩的**引擎接线**分区（main:play）——play.lua 存在性开关 + 严格解析、池槽→实体、挂 AnimationState、每帧写主角 Transform、E 交互换宝箱 clip、postCamera 帧槽（既有槽则串接不覆盖）。拆的判据 = 生命周期阶段 + 职责：规则住 kdxgame 的 mesh_play（纯值，可离线钉），本分区只做「配置→ECS 事实→帧槽」；失效形态是「接线时序/池认不出/组件没挂上/帧槽被占」，与「判错一格」不同轴。无 play.lua = 一行都不做（village / mesh_cell 旧锚逐字节不变就是这条的判据）
-    "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/training/main_training.cppm"  # 阶段 3a：training（dev-only 训练子系统）app 侧静态描述符（module main:training）：导出 trainingSubsystemHooks（afterRenderer 装配期回显 / trainingActive 能力位 / trainingTemporalLoss 图形态位；ActiveSubsystems 过滤由 main:subsystems 统一做）。缝 = 职责边界（子系统描述符住在自己的 subsystems/<id>/ 目录，阶段 4 迁 shared library 时连同描述符一起走）；imports 最小（kdxentt/kdxstd/kdxlogger/runtime_config/subsystem_hooks），闭包预算内
     "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/audio/main_audio.cppm"  # 音频生命周期挂载点分区（main:audio，阶段 3a 迁入 app/subsystems/audio/ 并导出 audioSubsystemHooks）：audio.lua 门关零副作用；经 audio_host 挂载动态库插件、把 GameEventQueue/AudioHost 放进 ctx 并把更新串到 postCamera 尾部（必须在 wirePlay 之后，同帧玩法事件→音频）。失效形态 = 动态库/设备/文件失败时回滚不挂载，不阻断游戏与渲染
     "${CMAKE_CURRENT_SOURCE_DIR}/app/runtime/main_rpc.cppm"  # RPC 生命周期分区（main:rpc）：app 持久的插件宿主 + 场景 provider 单槽 + /quit 分流；diagnostics.rpc 门关零 dlopen/零线程。从 main:scene_host 拆出 = 它已顶 500 行护栏，且这是独立职责（跨场景调试面 vs 场景记账/裁决）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/runtime/main_mode.cppm"  # 模式宿主（main:mode）：持 ModeStack + ControlDispatcher，帧边界 drain 协议的外壳模式命令（进入/停止试玩、返回编辑器）→ dispatcher 准入 → Start 前查已装载 PlayScript → 应用栈 → 发布模式观测 → 清本帧 InputActions → 退出试玩时 PlayScript::reset 丢弃运行态。拆的判据 = 职责（模式事实的接线 vs 编辑器交互驱动 main:cell_map_ui vs wx 控件 game/editor/editor_cell_panel）；无 EditorProtocol 的路径不创建它，行为不变
@@ -1427,6 +1420,32 @@ set(KDX_SUB_PLAYGROUND_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/playground/subsystem_playground.cppm"  # shader_playground 子系统实现模块（module subsystem_playground，阶段 4a 独立模块）：承接默认运行 profile 解析/投影（playground.lua → 场景档名/anchor/rtgi_di）+ `/camera` 相机命令语义（锚点 profile 下 409 且不注册交互相机 hook）（旧 debug_rpc_camera 整体迁入；rpcCameraPoseJson 唯一编码住 kdxbase camera_rpc，wirePlaygroundSubsystem 装配 CameraRpcService 并做 cellmap/playground 相机所有权过渡判据），由 main:subsystems 按声明名调用；清单驱动 shader 热重载机制在公共内核 kdxframe，本模块只承接开关/锚点约束
 )
 
+# ── 阶段 4b：training 子系统共享库编译清单（模块—目标边界拆出；文件仍住原 base/frame/app zone）──
+# 三份清单同属 kdxsub_training SHARED（KDX_TRAINING=ON 才建目标；OFF 仍登记 ⟹ 清单/唯一性/zone
+# 闸门保持）。为什么拆三份：base/frame/app 各自层根与 zone 表不同（KDX_DIR_LIST_PAIRS /
+# KDX_DIR_ZONE_PAIRS 逐清单映射），同层归属闸门与分层规则才能用同一份解析。训练配置/数据集/
+# 拆分从 kdxbase 移出、训练节点体从 kdxframe 移出、描述符从 main:training 独立成
+# subsystem_training；训练特征体登记再拆一模块 `training_feature_body`（守新单元闭包 ≤60）。
+set(KDX_SUB_TRAINING_BASE_MODULE_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_training/training_dataset.cppm"  # dev-only 训练数据加载接口（gt-dynamic-seq-v1 manifest + KDXRAW01：GT 单帧/多帧窗口 + 四输入帧；kdxbase 零设备；拆的判据 = 值类型/声明 vs JSON/IO 解析体，解析住 :impl）。阶段 4b 起编入 kdxsub_training
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_training/training_dataset_impl.cppm"  # 同上实现分区（manifest 单次装载 + GT 单帧/窗口共享校验 + 输入帧规格表/半精度解码/有限 fail-fast；half→float 吃 raw_image::rawHalfToFloat 单源）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_training/training_split.cppm"  # dev-only 训练/留出划分列表接口（外置 gt-split-v1，不改 gt-dynamic-seq-v1 schema；kdxbase 零设备）：严格解析/归一化/留出隔离 + 查询 helper；拆的判据 = 值类型/声明 vs JSON 解析体
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_training/training_split_impl.cppm"  # 同上实现分区（根键白名单/非空数组/相对路径/归一化去重/train-validation 重叠 fail-fast）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/config/training_config.cppm"  # 阶段 4b：dev-only `training.lua` 配置纯值类型 + loadTrainingConfig 声明（自 runtime_config/runtime_config_training 迁出；接口闭包不含 Lua 解析 → 描述符模块守 60 预算）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/config/training_config_impl.cppm"  # 同上实现分区（training_config:impl）：严格解析体（Lua 角色/键白名单/值域/optimizer 跨键约束，逐字自 runtime_config:training 迁入）
+)
+set(KDX_SUB_TRAINING_FRAME_MODULE_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale/training_pass.cppm"  # 阶段 3B-2a/3B-2b-1/3B-2b-2b/阶段 4 dev-only 训练 loss+反向段节点体接口（只声明 registerTrainingBodies，装配层闭包零增长）：图里有 training_* pass 时登记节点体，门关 = 零构造
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale/training_pass_runtime.cppm"  # 同上（接口分区 :runtime）：训练运行时构造期装配（GT/prev GT/velocity 校验 + host-visible buffer + 切片 3a GPU-only 定点累加 buffer + 描述符槽 + 14/19 图附件 ensure + 线性 clamp sampler/参数缓冲只读槽）。P4-B2 删除 5 条 recipe 反向 pass 专属手抄槽（通用体按 desc 从 RT 缓存/图事实解析）
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale/training_pass_shaders.cppm"  # 同上（接口分区 :shaders）：保留专用 pass 的 shader object 烘焙 + P4-B2 通用 RecipeBackwardBody（按 RgComputeExecutionDesc 解槽/建相位 shader/写反射 push + 从编译图展开活跃 recipe 反向体登记）。拆的判据 = 职责边界（shader 烘焙/通用反向体 vs 资源装配/保留专用节点体）
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale/training_pass_prev_out.cppm"  # 同上（接口分区 :prev_out）：切片 3a 时间维 warp 转置 adjoint 三 pass（clear/adjoint/finalize）节点体录制。拆的判据 = 职责边界（K>1 prev-out 历史 seed 的旁路数据流 vs :impl 的 K=1 反向链）+ :impl 行数余量
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale/training_pass_impl.cppm"  # 同上（导出分区 :impl）：保留专用节点体（upload/loss/reduce/dparams/temporal）录制 + 图事实判据/形态对账/登记装配；5 条 recipe 反向体在 :shaders 通用体。P4-B2 分区声明用 export module（不 import 主接口）守住 import 闭包 60 预算
+)
+set(KDX_SUB_TRAINING_APP_MODULE_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/training/subsystem_training.cppm"  # 阶段 4b：training 子系统 app 侧静态描述符（module subsystem_training，编入 kdxsub_training SHARED；自 main:training 分区独立）：trainingSubsystemHooks（afterRenderer 回显 / loadConfig 读 training.lua 产不透明 blob / trainingActive / trainingTemporalLoss）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/training/training_feature_body.cppm"  # 同上（独立模块，守新单元闭包 ≤60）：训练节点体登记面——prepareTrainingFeatureSharedStates（共享 parity/optimizer 进 ctx）+ registerTrainingFeatureBodiesForGraph（registerFsrBody 之后加载 GT 并 registerTrainingBodies）
+)
+
 # ── 归属完整性闸门（configure 期，违反即 FATAL_ERROR）────────────────────
 # 新增 .cppm 后若忘了登记到某个库，这里**点名报错**。刻意不用「GLOB 后减掉已登记」
 # 的老做法：那时新文件会静默落进 kdx，而现在 kdx 只该有 main* —— 静默落进去等于
@@ -1446,6 +1465,8 @@ set(KDX_REGISTERED_MODULE_FILES
     ${KDX_GAME_MODULE_SOURCES} ${KDX_EDITOR_MODULE_SOURCES}
     ${KDX_APP_MODULE_SOURCES}
     ${KDX_SUB_CONTRACT_MODULE_SOURCES} ${KDX_SUB_PLAYGROUND_MODULE_SOURCES}
+    ${KDX_SUB_TRAINING_BASE_MODULE_SOURCES} ${KDX_SUB_TRAINING_FRAME_MODULE_SOURCES}
+    ${KDX_SUB_TRAINING_APP_MODULE_SOURCES}
     ${KDX_SUB_GRAPH_CONTRACT_MODULE_SOURCES} ${KDX_SUB_GRAPH_COMPILER_MODULE_SOURCES})
 # ── 模块 → 目标唯一性闸门（configure 期，先于任何去重）────────────────────
 # 旧写法 list(REMOVE_DUPLICATES) 会把同一文件被两份清单登记**吞掉**——于是「一个模块只编
@@ -1455,6 +1476,8 @@ set(_kdx_module_list_vars
     KDX_BASE_MODULE_SOURCES KDX_GFX_MODULE_SOURCES KDX_SCENE_MODULE_SOURCES
     KDX_FRAME_MODULE_SOURCES KDX_GAME_MODULE_SOURCES KDX_EDITOR_MODULE_SOURCES
     KDX_APP_MODULE_SOURCES KDX_SUB_CONTRACT_MODULE_SOURCES KDX_SUB_PLAYGROUND_MODULE_SOURCES
+    KDX_SUB_TRAINING_BASE_MODULE_SOURCES KDX_SUB_TRAINING_FRAME_MODULE_SOURCES
+    KDX_SUB_TRAINING_APP_MODULE_SOURCES
     KDX_SUB_GRAPH_CONTRACT_MODULE_SOURCES KDX_SUB_GRAPH_COMPILER_MODULE_SOURCES)
 set(_kdx_seen_module_entries "")
 set(_kdx_duplicate_module_entries "")
@@ -1485,7 +1508,7 @@ endforeach()
 if(_unregistered)
     string(REPLACE ";" "\n    " _pretty "${_unregistered}")
     message(FATAL_ERROR
-        "以下 .cppm 未登记到任何引擎模块清单（kdxbase/kdxgfx/kdxscene/kdxframe/kdxgame/kdxeditor/kdx/kdxsub_contracts/kdxsub_playground/kdxsub_graph_contracts/kdxsub_graph_compiler）：\n"
+        "以下 .cppm 未登记到任何引擎模块清单（kdxbase/kdxgfx/kdxscene/kdxframe/kdxgame/kdxeditor/kdx/kdxsub_contracts/kdxsub_playground/kdxsub_training_base/kdxsub_training_frame/kdxsub_training_app/kdxsub_graph_contracts/kdxsub_graph_compiler）：\n"
         "    ${_pretty}\n"
         "请把它加进 kdx/CMakeLists.txt 中职责归属正确的那一份清单。新增模块时先问"
         "「它需不需要 Vulkan 设备」——不需要的进 kdxbase（该层保证无设备可测）。")
@@ -1514,6 +1537,9 @@ set(KDX_DIR_LIST_PAIRS
     "KDX_APP_MODULE_SOURCES=app"
     "KDX_SUB_CONTRACT_MODULE_SOURCES=app"
     "KDX_SUB_PLAYGROUND_MODULE_SOURCES=app"
+    "KDX_SUB_TRAINING_BASE_MODULE_SOURCES=base"
+    "KDX_SUB_TRAINING_FRAME_MODULE_SOURCES=frame"
+    "KDX_SUB_TRAINING_APP_MODULE_SOURCES=app"
     "KDX_SUB_GRAPH_CONTRACT_MODULE_SOURCES=scene"
     "KDX_SUB_GRAPH_COMPILER_MODULE_SOURCES=scene")
 set(_misplaced "")
@@ -1558,6 +1584,9 @@ set(KDX_DIR_ZONE_PAIRS
     "KDX_APP_MODULE_SOURCES=KDX_APP_ZONES"
     "KDX_SUB_CONTRACT_MODULE_SOURCES=KDX_APP_ZONES"
     "KDX_SUB_PLAYGROUND_MODULE_SOURCES=KDX_APP_ZONES"
+    "KDX_SUB_TRAINING_BASE_MODULE_SOURCES=KDX_BASE_ZONES"
+    "KDX_SUB_TRAINING_FRAME_MODULE_SOURCES=KDX_FRAME_ZONES"
+    "KDX_SUB_TRAINING_APP_MODULE_SOURCES=KDX_APP_ZONES"
     "KDX_SUB_GRAPH_CONTRACT_MODULE_SOURCES=KDX_SCENE_ZONES"
     "KDX_SUB_GRAPH_COMPILER_MODULE_SOURCES=KDX_SCENE_ZONES")
 set(_zone_misplaced "")
@@ -1708,7 +1737,11 @@ target_compile_features(kdxbase PUBLIC cxx_std_23)
 # 债-147）。此处**只引用不重列**——重列就是第二份会漂的副本，而宏不一致对 header-only 的
 # glm 不报错、只让某些 TU 静默不受管。
 # PUBLIC = 沿 kdxbase→kdxgfx→kdxscene→kdxframe 逐层传递。
-target_compile_definitions(kdxbase PUBLIC ${KDX_GLM_DEFINES})
+# KDX_TRAINING_ENABLED（阶段 4b）：1 = KDX_TRAINING ON（训练子系统/SPV/plan/测试进构建）；
+# 0 = OFF（清单登记保留，运行期 subsystems 清单不登记 training；PUBLIC 传递到 kdx/kdx_tests 与
+# kdxsub_* 目标，保证 `#if KDX_TRAINING_ENABLED` 各处取值一致）。
+target_compile_definitions(kdxbase PUBLIC ${KDX_GLM_DEFINES}
+    KDX_TRAINING_ENABLED=$<BOOL:${KDX_TRAINING}>)
 # 🔴 刀 4b-0：预设数据档的路径**不在这里定义**。本仓对运行期资源的惯例是"CWD 相对路径 +
 # 构建期 copy_if_different"（`cmake/KdxRuntimeAssets.cmake` 头部两行），configs / models /
 # skybox / env 全走那条，本档也走（→ 该文件里的 `copy_proc_preset_data`）。
@@ -1938,6 +1971,29 @@ target_link_libraries(kdxsub_playground
 target_compile_definitions(kdxsub_playground PRIVATE ${KDX_GLM_DEFINES})
 add_dependencies(kdxsub_playground reflection_check)
 
+# ── kdxsub_training：dev-only 训练子系统共享库（阶段 4b；KDX_TRAINING 默认 ON）─────────
+# 三份模块清单（base/frame/app，文件仍住原 zone 不搬家）+ KDX_TRAINING 构建开关。
+# 依赖方向：子系统库允许依赖 kdxsub_contracts（契约）与 kdxsub_graph_compiler（训练节点体
+# 的通用 recipe 反向体消费 math_recipe_compiler）；反向（核心/图编译器 import 训练模块）禁止。
+# SHARED（非 STATIC）的同 4a/4c 理由：跨 .so 只一份模块实现/类型身份，kdx/kdx_tests 直接链接
+# 并 import 同一份 BMI（不 dlopen、不设 C ABI 壳）。OFF：不建本目标（也不链/不编 SPV/plan/测试）。
+if(KDX_TRAINING)
+add_library(kdxsub_training SHARED)
+target_sources(kdxsub_training PUBLIC
+    FILE_SET CXX_MODULES
+    FILES ${KDX_SUB_TRAINING_BASE_MODULE_SOURCES}
+          ${KDX_SUB_TRAINING_FRAME_MODULE_SOURCES}
+          ${KDX_SUB_TRAINING_APP_MODULE_SOURCES}
+)
+target_compile_features(kdxsub_training PUBLIC cxx_std_23)
+target_compile_definitions(kdxsub_training PRIVATE ${KDX_GLM_DEFINES})
+target_link_libraries(kdxsub_training
+    PUBLIC kdxsub_contracts
+    PRIVATE kdxbase kdxgfx kdxscene kdxframe kdxsub_graph_contracts kdxsub_graph_compiler
+)
+add_dependencies(kdxsub_training reflection_check)
+endif()
+
 
 # kdx 可执行文件：vam_impl（VMA 编译单元）+ SPV 产物 + **剩余**模块（GLOB 减去 kdxcore）
 # ── kdx 可执行文件：SPV 产物 + 入口模块（main*，含 main()）─────────────────
@@ -1949,6 +2005,9 @@ target_sources(kdx PUBLIC
     FILES ${KDX_APP_MODULE_SOURCES}
 )
 target_link_libraries(kdx PRIVATE kdxframe kdxgame kdxeditor kdxsub_contracts kdxsub_playground kdxsub_graph_contracts kdxsub_graph_compiler kdxaudio_host kdxrpc_host)
+if(KDX_TRAINING)
+    target_link_libraries(kdx PRIVATE kdxsub_training)
+endif()
 target_compile_features(kdx PRIVATE cxx_std_23)
 if(KDX_WX_EDITOR_AVAILABLE)
     # wx::core / wx::base（vcpkg 的 wxWidgetsConfig.cmake）+ GTK3（只取 GDK X11 的 XID）
@@ -1961,6 +2020,9 @@ endif()
 
 add_dependencies(kdx reflection_check)
 add_dependencies(kdx kdxsub_graph_contracts kdxsub_graph_compiler)
+if(KDX_TRAINING)
+    add_dependencies(kdx kdxsub_training)
+endif()
 # shader DEP 表检查（批 12.3d-D1）：R1/R3 只读源树，R4（stride 对账）现场编探针，
 # 三者都不读已构建 SPV，与编译并行（挂法同 reflection_check，详见 cmake/KdxChecks.cmake 内注释）。
 add_dependencies(kdx shader_dep_check)

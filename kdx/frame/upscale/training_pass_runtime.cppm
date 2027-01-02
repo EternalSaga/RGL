@@ -4,8 +4,8 @@ export module training_pass:runtime;
 
 /**
  * training_pass:runtime —— 阶段 3B-2a/3B-2b-1/3B-2b-2b/3B-2b-2c/阶段 4 切片 2 dev-only 训练图特性
- * （`upscale.train`）的**训练运行时构造/资源装配面**（kdxframe；只在训练子系统声明且训练
- * 模式激活时构造）。
+ * （`upscale.train`）的**训练运行时构造/资源装配面**（阶段 4b 编入 `kdxsub_training` SHARED，
+ * 文件仍住 frame/upscale zone；只在训练子系统声明且训练模式激活时构造）。
  *
  * ## 缝 = 生命周期阶段（构造期装配 vs 逐帧节点体录制 vs shader 烘焙）
  *

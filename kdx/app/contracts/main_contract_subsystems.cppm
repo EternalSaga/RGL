@@ -108,7 +108,7 @@ export std::string subsystemEffectiveEnvSource(entt::registry& registry);
  * 才为真（声明子系统 ≠ 训练模式激活）。图能力快照
  * `RgCapabilityKey::upscaleTraining` 与训练图特性双闸共用这一条判据；未声明 = false
  * ⟹ 零注册/零缓冲/零帧钩子/零特性。
- * @param registry 场景 registry（读 ActiveSubsystems 与 TrainingConfig ctx）
+ * @param registry 场景 registry（读 ActiveSubsystems 与子系统的中性配置 ctx）
  * @return true = 训练子系统已声明且训练模式激活
  */
 export bool subsystemTrainingActive(entt::registry& registry);
@@ -118,7 +118,7 @@ export bool subsystemTrainingActive(entt::registry& registry);
  * 回调（`subsystemTrainingActive` 且 `training.lua` 的 `loss = "l2_temporal"` 才为真）。
  * 消费方 = 图装配（`builtinIntent` 的 `upscale.train` `loss` 参数）；
  * false = 既有 l2 形态（9 pass/17 附件逐位不变）。
- * @param registry 场景 registry（读 ActiveSubsystems 与 TrainingConfig ctx）
+ * @param registry 场景 registry（读 ActiveSubsystems 与子系统的中性配置 ctx）
  * @return true = 训练图走 l2_temporal 形态
  */
 export bool subsystemTrainingTemporalLoss(entt::registry& registry);

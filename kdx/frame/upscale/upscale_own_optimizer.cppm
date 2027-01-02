@@ -6,9 +6,8 @@ import upscale_own;  // 分区实现单元必须显式 import 主接口
 import :core;        // UpscaleOwnRuntime
 import kdxstd;
 import file_io;                  // 候选参数文件唯一合法写出口（writeTextAtomic）
-import upscale_types;            // UpscaleOptimizerState / UpscaleTunables
+import upscale_types;            // UpscaleOptimizerState / UpscaleTunables（含 TrainingOptimizerKind）
 import upscale_optimizer;        // 纯策略步进 + 候选文本
-import runtime_config;           // TrainingOptimizerKind
 
 // upscale_own:optimizer —— 阶段 3B-2b-4 dev-only host 优化器**帧边界编排**（kdxframe）。
 //

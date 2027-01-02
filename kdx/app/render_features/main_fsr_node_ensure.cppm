@@ -8,11 +8,12 @@ module;
  *
  * ## 为什么从 `main:fsr_node` 再拆一条缝（判据 = 职责边界 + 闭包预算，不是文件余量）
  *
- * `main_fsr_node` 原先同时装 ① 启动期 ensure 槽 ② 节点体登记。阶段 3B-2b-2b 让
+ * `main_fsr_node` 原先同时装 ① 启动期 ensure 槽 ② 节点体登记。阶段 3B-2b-2b 曾让
  * `registerFsrBody` 在装配层用 `training_dataset` 唯一入口加载 GT 帧（避免把数据解析
  * 依赖带进 `training_pass` 闭包），`main:fsr_node` 闭包实测 60/60 无余量；ensure 槽用的
  * `graph_rt_spec` 是它在节点体登记里唯一不用的依赖 ⟹ 按既有两条职责（先 ensure 槽、
- * 后登记节点体）拆出本分区，`main:fsr_node` 闭包回 59→加载 GT 后 60 仍合规。
+ * 后登记节点体）拆出本分区，`main:fsr_node` 闭包回 59。阶段 4b 起训练分支（GT 加载 /
+ * `registerTrainingBodies`）整体迁入 `kdxsub_training`，本分区仍只负责 ensure 槽。
  * 声明仍在 `contract_render_backend`（照 `main:hi_z` 先例），本分区不被显式 import。
  */
 module main:fsr_node_ensure;

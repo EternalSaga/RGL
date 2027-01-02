@@ -29,8 +29,7 @@ module;
 export module test_upscale_optimizer;
 
 import kdxstd;
-import runtime_config;
-import upscale_types;
+import upscale_types;  // 含 export import 的 upscale_optimizer_contract（TrainingOptimizerKind）
 import upscale_optimizer;
 import upscale_param_registry;
 

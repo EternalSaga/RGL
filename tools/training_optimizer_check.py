@@ -264,7 +264,7 @@ _ALLOWED_TRAINING_KEYS = {"enabled", "dataset", "frame_index", "loss", "optimize
 
 
 def validate_training_config_model(cfg: dict) -> list[str]:
-    """training.lua 字段模型（与 runtime_config_training.cppm 同判据；selftest 用）。"""
+    """training.lua 字段模型（与 training_config_impl.cppm 同判据；selftest 用）。"""
     errs: list[str] = []
     unknown = set(cfg) - _ALLOWED_TRAINING_KEYS
     if unknown:

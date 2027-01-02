@@ -39,6 +39,7 @@ import runtime_config;  // RtgiDenoiseTuning / RtgiDenoiseLive（assembleBackEnd
                         // 入参 = 启动期快照；本分区**在这里**把它装进活值载体、emplace 进
                         // registry.ctx()，再把 shared_ptr 递给 assembleRtgiTrace。不判值域、
                         // 不填默认值、不拷进节点体 → `RtgiDenoiseLive` 声明处）
+import upscale_types;   // 阶段 4b：训练 hook 放进 ctx 的 UpscaleFrameParityState / UpscaleOptimizerState
 import restir_window;   // 债-215：RestirHistoryLive（运动自适应窗的单一真相源载体）。
                         // 与 denoiseLive 同型：装配期 emplace 一次进 ctx，帧循环写位移、
                         // 节点体只读；静止档取本函数的 rtgiRestirHistory 入参，运动档派生
@@ -601,6 +602,25 @@ NodeBodies makeNodeBodies(DeviceContext& device, Resources& resources,
 }
 
 /**
+ * 阶段 4b：从 registry ctx 取训练 hook 放进来的共享上采样状态（缺失 = 空 shared_ptr，
+ * `registerFsrBody` 自行创建 frameParity / 优化器关，保持交付路径行为）。
+ * @param registry 场景 registry
+ * @return {frameParity, optimizer}（均为 shared_ptr，可空）
+ */
+std::pair<std::shared_ptr<UpscaleFrameParityState>, std::shared_ptr<UpscaleOptimizerState>>
+upscaleSharedStatesFromRegistry(entt::registry& registry) {
+	std::shared_ptr<UpscaleFrameParityState> frameParity;
+	if (const auto* shared
+		= registry.ctx().find<std::shared_ptr<UpscaleFrameParityState>>())
+		frameParity = *shared;
+	std::shared_ptr<UpscaleOptimizerState> optimizer;
+	if (const auto* shared
+		= registry.ctx().find<std::shared_ptr<UpscaleOptimizerState>>())
+		optimizer = *shared;
+	return {std::move(frameParity), std::move(optimizer)};
+}
+
+/**
  * 阶段 3b：渲染特性节点体静态登记表的一次执行（P3c 固定阶段）。
  *
  * 缝 = 职责边界（与 main:scene 的「按依赖序装配设备对象」不同轴）：本函数只回答
@@ -608,6 +628,8 @@ NodeBodies makeNodeBodies(DeviceContext& device, Resources& resources,
  * 各特性登记回调」；改动特性登记顺序/增删表项的人只碰这一处。抽函数 = `assembleBackEnd`
  * 函数体代码行红线（加表循环后 115/100），不改变任何行为（ctx 字段来源与原来直接传参一致）。
  * 表序契约（`hi_z` 必须先于 di/ao/ssgi 等）在 `rendererFeatureHooks()` 定义处说明。
+ * 阶段 4b：ctx 带场景 registry 与上屏 extent（`upscale.train` 表项据此读写 `SubsystemConfigs`
+ * 并放入共享 frameParity/optimizer）。
  * @param compute        compute 节点体注册表
  * @param nodeBodies     图内节点体共享件（graphics 注册表 + IZB 生命周期）
  * @param sync           图外同步发射账
@@ -623,13 +645,16 @@ NodeBodies makeNodeBodies(DeviceContext& device, Resources& resources,
  * @param meshletCullService 逐簇剔除服务（nullptr = 门关/无产物）
  * @param materialDebugDecorated 图事实：material_debug 是否落图
  * @param materialDebugViewCode 材质标定 debug 视图 push 编码
+ * @param registry       场景 registry（阶段 4b：训练 hook 读写 SubsystemConfigs/共享状态）
+ * @param upscaleExtent  上屏 extent（阶段 4b：训练 hook 的 GT 尺寸口径）
  */
 void registerHookedFeatureBodies(ComputeRegistry& compute, NodeBodies& nodeBodies,
 	OffGraphSync& sync, DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 	SceneDataService& sceneData, ShaderRegistry& pipelines, SamplerLibrary& samplers,
 	const CompiledRenderGraph& graph, vk::Extent2D renderExtent,
 	const std::optional<std::array<uint32_t, 5>>& gbSlots, MeshletCullService* meshletCullService,
-	bool materialDebugDecorated, uint32_t materialDebugViewCode) {
+	bool materialDebugDecorated, uint32_t materialDebugViewCode, entt::registry& registry,
+	vk::Extent2D upscaleExtent) {
 	RgFeatureBodyCtx featureCtx{
 		.compute = compute,
 		.graphics = *nodeBodies.graphicsRegistryRaw,
@@ -647,6 +672,8 @@ void registerHookedFeatureBodies(ComputeRegistry& compute, NodeBodies& nodeBodie
 		.meshletCullService = meshletCullService,
 		.materialDebugDecorated = materialDebugDecorated,
 		.materialDebugViewCode = materialDebugViewCode,
+		.registry = registry,
+		.upscaleExtent = upscaleExtent,
 	};
 	for (const RendererFeatureHooks& hooks : rendererFeatureHooks()) {
 		if (hooks.registerBodies != nullptr)
@@ -836,16 +863,20 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	registerHookedFeatureBodies(*computeRegistryRaw, nodeBodies, *syncRaw, device, resources,
 		rtCache, sceneData, pipelines, samplers, graphResult.graph, swapchain.getRenderExtent(),
 		gbSlots, meshletCullService, graphResult.materialDebugDecorated,
-		materialDebugViewShaderCode(diagnostics().materialDebug));
+		materialDebugViewShaderCode(diagnostics().materialDebug), registry, swapchain.getExtent());
 	// §P3a1/P3a2a：AS 资源名注册已上移到 main:impl 的 compileGraphOrThrow 之前（图编译先于本函数，
 	// 而注册是它的拒绝面前提；注册表进程级、幂等）。本函数只消费已注册的名字。
 	// 批 14.5 第七批：TAA 与 FSR 时域互斥（判据与理由见 `resolveFsrTemporal`）。
 	const bool temporal = resolveFsrTemporal(fsrUsable, fsrTemporal, taaDecorated);
 	// 上采样节点体登记（判据 = 图里有自家 8 pass 或对照 vendor `upscale`；门关不构造）。
-	// 阶段 3B-2a：训练子系统配置 ctx（未声明 = 空指针；图里有训练 pass 而配置缺失 = 硬失败）。
+	// 阶段 4b：共享 frameParity/optimizer 由训练 hook 放进 ctx（缺失 = 交付路径自行创建）；
+	// 训练 loss/反向段节点体在 registerFsrBody 之后登记（依赖前向先建好参数缓冲句柄）。
+	auto [frameParity, optimizer] = upscaleSharedStatesFromRegistry(registry);
 	registerFsrBody(*computeRegistryRaw, device, resources, rtCache, graphResult.graph,
 		swapchain.getRenderExtent(), swapchain.getExtent(), temporal, fsrTunablesLive,
-		registry.ctx().find<TrainingConfig>());
+		std::move(frameParity), std::move(optimizer));
+	registerTrainingFeatureBodiesAfterUpscale(*computeRegistryRaw, registry, device, resources,
+		rtCache, graphResult.graph, swapchain.getRenderExtent(), swapchain.getExtent());
 	return RenderBackEnd{std::move(cullAssembly.cull), std::move(dgc), std::move(dgcStatic),
 		std::move(sync), std::move(vfx.runtime), std::move(vfx.pool),
 		std::move(computeRegistry),

@@ -371,10 +371,9 @@ void wireStartupContexts(entt::registry& registry, StartupConfigs& configs,
 	registry.ctx().emplace<Camera>(std::move(configs.camera.camera));
 	// 本次启动声明的子系统名（通用挂点按名分发；清单子集校验已在 loadAllConfigs 完成）。
 	registry.ctx().emplace<ActiveSubsystems>(ActiveSubsystems{.names = configs.subsystems});
-	// dev-only 训练子系统配置 ctx（仅 subsystems.lua 声明 training 且 training.lua 解析成功时
-	// 非空；未声明 = 不入 ctx ⟹ subsystemTrainingActive 恒 false ⟹ 零注册/零特性）。
-	if (configs.training)
-		registry.ctx().emplace<TrainingConfig>(std::move(*configs.training));
+	// 阶段 4b：本次启动已声明子系统的已加载配置（中性不透明仓储；training 配置住其中
+	// "training" blob，子系统自己的 hooks/节点体登记按 id cast 取回；核心不 import 具体配置类型）。
+	registry.ctx().emplace<SubsystemConfigs>(std::move(configs.subsystemConfigs));
 	// 音频子系统生命周期输入（runtime 不 import 音频实现；audio 描述符的 FrameBoundary
 	// 回调从 ctx 读它并调 wireAudio；nullOutput 与旧调用同一来源 runtime.headless）。
 	registry.ctx().emplace<AudioMountRequest>(AudioMountRequest{

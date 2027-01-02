@@ -10,8 +10,8 @@ module;
  *
  * ## 被测
  *
- * `loadTrainingConfig(path)`（声明在 runtime_config 主接口、实现在 `runtime_config:training`
- * 分区）：角色校验（`--!role config engine`）、根键白名单（enabled/dataset/frame_index/loss +
+ * `loadTrainingConfig(path)`（阶段 4b 迁入独立模块 `training_config`，声明在主接口、实现在
+ * `training_config:impl` 分区）：角色校验（`--!role config engine`）、根键白名单（enabled/dataset/frame_index/loss +
  * 阶段 3B-2b-4 dev-only 优化器键 optimizer/learning_rate/steps/candidate_path）、类型错与值域错
  * fail-fast 点名、`enabled=true` 时 `dataset` 必填非空、optimizer 非 none 的跨键约束
  * （enabled/lr>0/candidate_path 非空且不得指向 runtime.lua）。
@@ -43,7 +43,8 @@ export module test_training_config;
 
 import kdxstd;
 import file_io;
-import runtime_config;
+import training_config;
+import upscale_optimizer_contract;  // TrainingOptimizerKind
 import vkerror;
 
 namespace Knodax {

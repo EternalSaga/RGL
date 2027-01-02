@@ -71,8 +71,7 @@ export module fsr_own_oracle_train;
 import kdxstd;
 import file_io;
 import vkerror;
-import runtime_config;
-import upscale_types;
+import upscale_types;  // 含 export import 的 upscale_optimizer_contract（TrainingOptimizerKind）
 import upscale_trainable_params;
 import upscale_param_registry;
 import upscale_optimizer;

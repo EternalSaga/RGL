@@ -134,13 +134,17 @@ target_sources(fsr_own_dump PRIVATE
 target_compile_features(fsr_own_dump PRIVATE cxx_std_23)
 target_link_libraries(fsr_own_dump PRIVATE kdxbase kdxstd)
 
+find_package(Vulkan REQUIRED)
+
+# 阶段 4b：fsr_own_oracle 依赖训练数据集/拆分模块（已迁 kdxsub_training）与训练 SPV；
+# KDX_TRAINING=OFF 不建（dev-only 训练夹具，无训练 shader/库产物）。
+if(KDX_TRAINING)
 # fsr_own_oracle：阶段 3 小步 E 的 **dev-only GPU oracle 夹具**（EXCLUDE_FROM_ALL，要真设备）。
 # 在同一 GPU 上用自家 shader SPV（build/kdx/generated_shaders/upscale_*.comp.spv）+ 自家
 # upscale_types/params/tables/actions 跑 8 pass 序列，产出同 schema `fsr-oracle-v1` 的
 # manifest + KDXRAW01 raw，供 `imgqa fsr-oracle` 与 `build/fsr_oracle_fp32` 对拍。不链
 # vendor 库、不调用 vendor 代码、不进交付构建、交付四库零 oracle 符号。
 # 依赖 8 枚自家 SPV（kdx 构建产物；显式挂文件依赖，改 shader 只重编这 8 枚）。
-find_package(Vulkan REQUIRED)
 set(FSR_OWN_ORACLE_SPVS
     "${CMAKE_BINARY_DIR}/kdx/generated_shaders/upscale_prepare_inputs.comp.spv"
     "${CMAKE_BINARY_DIR}/kdx/generated_shaders/upscale_luma_pyramid.comp.spv"
@@ -178,8 +182,10 @@ target_sources(fsr_own_oracle PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/fsr_own_oracle/train.cppm"
         "${CMAKE_CURRENT_SOURCE_DIR}/fsr_own_oracle/main.cppm")
 target_compile_features(fsr_own_oracle PRIVATE cxx_std_23)
-target_link_libraries(fsr_own_oracle PRIVATE kdxbase kdxstd Vulkan::Vulkan)
+target_link_libraries(fsr_own_oracle PRIVATE kdxbase kdxsub_training kdxstd Vulkan::Vulkan)
 add_dependencies(fsr_own_oracle fsr_own_oracle_spv)
+
+endif()
 
 # fsr_own_contract：阶段 3 小步 K 的 **dev-only 自家输入契约探针**（EXCLUDE_FROM_ALL，要真设备）。
 # 用自家 SPIR-V（prepare_inputs + luma_instability）+ 自家 upscale_params/tables/types 单源，

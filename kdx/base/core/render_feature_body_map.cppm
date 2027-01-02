@@ -31,7 +31,7 @@ namespace Knodax {
  * 阶段 3b 已迁入静态钩子表（`main:subsystems` 的 `kRendererFeatureHooks[]`）的目录 implementation id。
  * 顺序不承载装配契约（表序 = 原 main:scene 中这批注册的相对顺序，见 `rendererFeatureHooks` 定义）。
  */
-export inline constexpr std::array<std::string_view, 9> kHookedRenderFeatureIds{{
+export inline constexpr std::array<std::string_view, 10> kHookedRenderFeatureIds{{
 	"shadow.evssm",
 	"shadow.izb",
 	"point_shadows.evssm",
@@ -41,11 +41,13 @@ export inline constexpr std::array<std::string_view, 9> kHookedRenderFeatureIds{
 	"gi.ssgi",
 	"diagnostics.material_debug",
 	"meshlet_cull",
+	"upscale.train",
 }};
 
 /**
  * 仍由 `main:scene` 直接调 register* 的目录 implementation id（**已有节点体注册但本阶段不迁**）。
- * 这些不是"没有注册"，而是节点体登记尚未搬进静态钩子表；阶段 3b 只搬上表的那九项。
+ * 这些不是"没有注册"，而是节点体登记尚未搬进静态钩子表；阶段 3b 搬了九项，阶段 4b 把
+ * `upscale.train` 迁入 `kdxsub_training` 后也搬进静态钩子表（`kHookedRenderFeatureIds`）。
  *
  * 未列入本表 / 上表的 provider 说明（按实际核实）：
  *  - `point_shadows.hybrid` 与 `point_shadows.evssm` 共用同一对图内节点体（face graphics +
@@ -60,9 +62,8 @@ export inline constexpr std::array<std::string_view, 9> kHookedRenderFeatureIds{
  *    `gi.baked`、`shadow.*` 行为档等）不在本表——它们的 pass 走 ShaderRegistry 固定全屏条目 /
  *    drawMesh，不是 ComputeRegistry / GraphicsRegistry 的节点体登记。
  */
-export inline constexpr std::array<std::string_view, 8> kLegacyRenderFeatureIds{{
+export inline constexpr std::array<std::string_view, 7> kLegacyRenderFeatureIds{{
 	"aa.fsr",
-	"upscale.train",
 	"gi.realtime",
 	"di.restir",
 	"water",

@@ -181,8 +181,12 @@ add_custom_target(copy_audio_assets ALL DEPENDS ${AUDIO_ASSET_OUTPUTS})
 set(LUA_PLAN_SOURCES
     "${PROJECT_SOURCE_DIR}/kdx/data/plans/water_plan.lua"
     "${PROJECT_SOURCE_DIR}/kdx/data/plans/vfx_plan.lua"
-    "${PROJECT_SOURCE_DIR}/kdx/data/plans/upscale_own_plan.lua"
-    "${PROJECT_SOURCE_DIR}/kdx/data/plans/upscale_train_plan.lua")
+    "${PROJECT_SOURCE_DIR}/kdx/data/plans/upscale_own_plan.lua")
+# 阶段 4b：训练 plan 属 dev-only 训练子系统；KDX_TRAINING=OFF 不拷（训练子系统不进构建）。
+if(KDX_TRAINING)
+    list(APPEND LUA_PLAN_SOURCES
+        "${PROJECT_SOURCE_DIR}/kdx/data/plans/upscale_train_plan.lua")
+endif()
 kdx_copy_files(LUA_PLAN_OUTPUTS data/plans ${LUA_PLAN_SOURCES})
 # 基图 / 风格化图 plan（`plan base` / `plan stylized`）：显式选路后基图由 Lua plan 产出。
 # 目录可能暂时为空（stylized 尚未有生产档），GLOB 在 configure 时求值；新增档需 just config。

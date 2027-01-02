@@ -3,8 +3,9 @@ export module training_pass;
 
 /**
  * training_pass —— 阶段 3B-2a/3B-2b-1/3B-2b-2b/3B-2b-2c/3B-2b-2d dev-only 训练图特性（`upscale.train`）的
- * **图内 loss+反向段节点体**接口（kdxframe；实现住实现分区 `training_pass:impl`，构造期
- * 装配住接口分区 `training_pass:runtime`）。
+ * **图内 loss+反向段节点体**接口（阶段 4b 编入 `kdxsub_training` SHARED，文件仍住
+ * frame/upscale zone；实现住实现分区 `training_pass:impl`，构造期装配住接口分区
+ * `training_pass:runtime`）。
  *
  * 缝 = 接口瘦身：装配层（main:fsr_node）只需按图事实登记节点体，不应背训练运行时/
  * GT 读取/`shader` 工厂的整条 import 闭包（实测直接 import 实现会把 main_fsr_node 闭包
@@ -30,7 +31,7 @@ import vk_resources;         // Resources
 import render_target_cache;  // RenderTargetCache
 import render_graph;         // CompiledRenderGraph
 import compute_registry;     // ComputeRegistry
-import runtime_config;       // TrainingConfig
+import training_config;      // TrainingConfig（阶段 4b 自 runtime_config 迁出）
 import upscale_types;        // 阶段 3B-2b-1/3B-2b-2b：UpscaleFrameParityState（相位+常量共享）
 
 namespace Knodax {

@@ -60,6 +60,45 @@ export struct StartupProfileState {
 
 
 /**
+ * 子系统配置的**不透明值仓储**（中性类型，阶段 4b）：子系统实现（`SubsystemHooks::loadConfig`
+ * 回调）把解析好的配置对象放进 `std::shared_ptr<const void>`，核心只保存/转发该 blob，
+ * 不 import 具体配置模块（训练配置 `TrainingConfig` 因此不污染核心 import 闭包）。
+ * 生命期 = `shared_ptr` 的引用计数（复制到 registry ctx 后随配置仓储存活）。
+ */
+export struct SubsystemConfigBlob {
+	std::shared_ptr<const void> value;  ///< 不透明配置对象（消费者按同一具体类型 cast 取回；空 = 未产出）
+};
+
+/** `SubsystemConfigs::entries` 的一条：子系统 id + 它的不透明配置 blob。 */
+export struct SubsystemConfigEntry {
+	std::string id;                     ///< 子系统名（与 `SubsystemHooks::id` / manifest name 同源）
+	SubsystemConfigBlob blob;           ///< 该子系统 `loadConfig` 回调产出的不透明配置
+};
+
+/**
+ * 本次启动**所有声明子系统的已加载配置**（registry ctx；阶段 4b）：`main:subsystems` 的
+ * `loadSubsystemConfigs` 遍历静态 `SubsystemHooks` 表、对已声明且有 `loadConfig` 回调的
+ * 条目调用回调收集而成；`main_scene_world::wireStartupContexts` 把它放进 registry ctx，
+ * 子系统自己的能力查询/节点体登记从 `find(id)` 取回 blob 并 cast 成自己的配置类型。
+ * 核心主路径不认识任何具体配置类型；声明顺序 = 静态 hooks 表序。
+ */
+export struct SubsystemConfigs {
+	std::vector<SubsystemConfigEntry> entries;  ///< 已收集的配置条目（按 hooks 表序）
+
+	/**
+	 * 按子系统 id 查配置 blob。
+	 * @param id 子系统名（与 `SubsystemHooks::id` 精确匹配）
+	 * @return blob 指针；未收集到该子系统的配置 = nullptr
+	 */
+	[[nodiscard]] const SubsystemConfigBlob* find(std::string_view id) const {
+		for (const SubsystemConfigEntry& entry : entries)
+			if (entry.id == id)
+				return &entry.blob;
+		return nullptr;
+	}
+};
+
+/**
  * 本次场景声明激活的子系统名（registry ctx；由 `wireStartupContexts` 从
  * `StartupConfigs::subsystems` 装入）。通用挂点只按这个名字表分发，主路径不点名任何
  * 具体子系统；声明顺序保留在 `names` 里。

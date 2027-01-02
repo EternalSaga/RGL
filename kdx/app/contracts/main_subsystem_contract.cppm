@@ -41,6 +41,18 @@ export std::expected<std::optional<StartupProfileSelection>, Error> resolveSubsy
 	const SubsystemSelection& selection);
 
 /**
+ * 加载本次声明子系统的配置文件（定义在 `main:subsystems`，阶段 4b）：遍历静态
+ * `SubsystemHooks` 表，对**已声明**且有 `loadConfig` 回调的条目调用 `loadConfig(*entry,
+ * configDir())`，收集成中性 `SubsystemConfigs`（不透明 blob，核心不 import 具体配置类型）；
+ * 任一回调失败 = 透传其 `Error`（启动失败，消息由回调点名路径/键）。未声明/无回调的条目
+ * 零动作。
+ * @param selection `subsystems.lua` 校验后的子系统子集
+ * @return 已加载配置仓储；失败 = 第一个回调返回的 Error
+ */
+export std::expected<SubsystemConfigs, Error> loadSubsystemConfigs(
+	const SubsystemSelection& selection);
+
+/**
  * 当前启动 profile 是否允许 shader 热重载（中性查询，定义在 `main:subsystems`）：读
  * registry ctx 的 `StartupProfileState`，锚点 profile 返回 false；未声明 profile /
  * default profile 返回 true（仍由 `diagnostics.shader_reload` 门控制）。

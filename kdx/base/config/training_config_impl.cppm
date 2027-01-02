@@ -1,17 +1,19 @@
 module;
-/***
- * runtime_config:training —— `training.lua`（dev-only 训练子系统配置）的严格解析分区。
+/**
+ * training_config:impl —— `training.lua`（dev-only 训练子系统配置）的严格解析实现分区。
  *
- * 职责 = 只解析训练子系统的配置表（enabled / dataset / frame_index / loss + 阶段 3B-2b-4
- * 的 dev-only host 优化器键 optimizer / learning_rate / steps / candidate_path），与
- * runtime.lua 的键表/装配解耦；失效形态不同轴（config shape vs runtime config mapping）。
- * 核心启动流经 `runtime_config` 主接口调用 `loadTrainingConfig`（声明在主接口、定义在
- * 此分区），不产生新的模块 import 闭包。**不新增 `fsr.tunables` 键**。
+ * 阶段 4b 自 `runtime_config:training` 整体迁出：职责不变（只解析 `training.lua` 的
+ * enabled / dataset / frame_index / loss / temporal_weight + host 优化器键 optimizer /
+ * learning_rate / steps / candidate_path）；与运行期通用 `runtime_config` 的键表/装配解耦。
+ * 核心启动流不直接调用它：训练子系统经 `SubsystemHooks::loadConfig` 回调调用主接口声明
+ * `loadTrainingConfig`（定义在本分区），主接口的 import 闭包不含 lua_config / lua_roles。
+ * **不新增 `fsr.tunables` 键**。
  */
-module runtime_config:training;
+export module training_config:impl;
 import kdxfmt;
 
-import runtime_config;  // 分区实现单元必须显式 import 主接口
+import training_config;  // 分区实现单元必须显式 import 主接口
+import upscale_optimizer_contract;  // TrainingOptimizerKind（原住 runtime_config）
 import kdxstd;
 import vkerror;
 import lua_config;

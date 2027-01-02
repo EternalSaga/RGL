@@ -13,6 +13,7 @@ import :contract_rtgi;
 import :contract_pass_registration;
 import :contract_pipeline_setup;
 import runtime_config;
+import upscale_types;  // UpscaleFrameParityState / UpscaleOptimizerState（阶段 4b 训练共享状态）
 import restir_window;
 import vk_device;
 import vk_swapchain;
@@ -493,11 +494,16 @@ export std::optional<uint32_t> ensureUpscaleOutSlot(RenderTargetCache& rtCache,
 
 /**
  * 阶段 1：上采样节点体登记（定义住分区 main:fsr_node）。判据 = 终图里有 `upscale`
- * compute pass；门关 = 不构造 = 零分配零命令。
+ * compute pass（自家 `upscale_prepare_inputs` 或 vendor `upscale` 对照）；门关 = 不构造
+ * = 零分配零命令。阶段 4b 起训练分支已迁 `kdxsub_training`：本函数只消费训练 hook 放进
+ * registry ctx 的共享 `frameParity`/`optimizer`（缺失 = 自行创建 frameParity / 优化器关，
+ * 交付路径行为不变）。
  */
 export void registerFsrBody(ComputeRegistry& registry, DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, const CompiledRenderGraph& graph, vk::Extent2D renderExtent,
 	vk::Extent2D upscaleExtent, bool temporal,
-	std::shared_ptr<FsrTunablesLive> fsrTunablesLive, const TrainingConfig* training = nullptr);
+	std::shared_ptr<FsrTunablesLive> fsrTunablesLive,
+	std::shared_ptr<UpscaleFrameParityState> frameParity = nullptr,
+	std::shared_ptr<UpscaleOptimizerState> optimizer = nullptr);
 
 }  // namespace Knodax

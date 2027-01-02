@@ -428,6 +428,13 @@ set(KDX_TEST_SOURCES
     test_render_graph_lifetime.cppm  # 长程计划 §P4a（只分析）：生产装配（仓库 configs）下逐附件生命周期/首末 pass/读写者/字节估算 + 结构排除面 + 可别名分组（保守=同格式同尺寸 / 上限=同尺寸同 bpp）与理想/贪心上界；完整表经 KDX_RG_LIFETIME_OUT 落盘，日常只跑不变量
 )
 
+# 阶段 4b：`KDX_TRAINING=OFF` 不编训练测试（test_training_*.cppm 导入 kdxsub_training 模块，
+# OFF 无该目标）；`KDX_TEST_SOURCES` 全表保留给下方归属完整性闸门（磁盘文件仍登记）。
+set(KDX_TEST_BUILD_SOURCES ${KDX_TEST_SOURCES})
+if(NOT KDX_TRAINING)
+    list(FILTER KDX_TEST_BUILD_SOURCES EXCLUDE REGEX "^test_training_.*\\.cppm$")
+endif()
+
 # ── 测试归属完整性闸门（与 kdx/CMakeLists.txt 的引擎模块闸门同款理由）────────────
 # 磁盘上每个 `test_*.cppm` 必须**恰好登记一次**。漏登记**不会有人红**：那个文件只是不再
 # 编译，而 "663 passed" 与 "680 passed" 在门禁眼里一样绿 —— 少了东西同样让判据失效而
@@ -576,7 +583,7 @@ target_compile_definitions(kdx_test_support PUBLIC ${KDX_GLM_DEFINES})
 add_executable(kdx_tests)
 target_sources(kdx_tests PUBLIC
     FILE_SET CXX_MODULES
-    FILES ${KDX_TEST_SOURCES}
+    FILES ${KDX_TEST_BUILD_SOURCES}
 )
 target_compile_features(kdx_tests PRIVATE cxx_std_23)
 # 探针 SPV 挂进依赖（add_executable 之后；与 kdx 可执行挂 SPV 同款做法）
@@ -698,6 +705,11 @@ add_dependencies(kdx_tests kdx_audio_fake_plugin kdxaudio kdx_rpc_fake_plugin)
 # 阶段 4a：kdxsub_playground 是 SHARED 目标，测试 TU import subsystem_playground 模块
 # （BMI 来自共享库目标）；显式保构建顺序（先于 kdx_tests 编译/链接，先例 = 上面假插件依赖）。
 add_dependencies(kdx_tests kdxsub_playground kdxsub_contracts kdxsub_graph_contracts kdxsub_graph_compiler)
+if(KDX_TRAINING)
+    target_link_libraries(kdx_tests PUBLIC kdxsub_training)
+    add_dependencies(kdx_tests kdxsub_training)
+endif()
+target_compile_definitions(kdx_tests PRIVATE KDX_TRAINING_ENABLED=$<BOOL:${KDX_TRAINING}>)
 target_compile_definitions(kdx_tests PRIVATE
     KDX_FAKE_AUDIO_PLUGIN_PATH="$<TARGET_FILE:kdx_audio_fake_plugin>"
     KDX_REAL_AUDIO_PLUGIN_PATH="$<TARGET_FILE:kdxaudio>"

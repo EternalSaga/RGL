@@ -144,6 +144,8 @@ return {
 }
 )",
 		supportedSubsystems());
+#if KDX_TRAINING_ENABLED
+	// ON：生产清单登记 training ⟹ 合法档解析通过。
 	REQUIRE(result.has_value());
 	REQUIRE(result->entries.size() == 1u);
 	CHECK(result->entries[0].name == "training");
@@ -151,6 +153,10 @@ return {
 	CHECK(*result->entries[0].config == "training.lua");
 	CHECK(result->contains("training"));
 	CHECK(result->find("training") != nullptr);
+#else
+	// OFF：不登记 training ⟹ 声明 training 必须在解析期响亮失败（未知子系统）。
+	expectConfigError(result, {"training", "unknown subsystem"});
+#endif
 }
 
 TEST_CASE("subsystem_manifest：合法多条保序 + config 可选 + 嵌套相对路径") {
@@ -286,7 +292,11 @@ return { { name = "shader_playground" } }
 return { { name = "training" } }
 )",
 		supportedSubsystems());
+#if KDX_TRAINING_ENABLED
 	expectConfigError(trainingMissing, {"training", "requires key 'config'"});
+#else
+	expectConfigError(trainingMissing, {"training", "unknown subsystem"});
+#endif
 }
 
 TEST_CASE("subsystem_manifest：config 类型错与空串拒绝") {
@@ -343,7 +353,12 @@ return {
 TEST_CASE("subsystem_manifest：受支持子系统清单不重不漏（阳性锚点）") {
 	const auto catalog = supportedSubsystems();
 	// 期望值 = 当前真正实现并接线的子系统集合；新加子系统必须同时改清单与这里。
+#if KDX_TRAINING_ENABLED
 	REQUIRE(catalog.size() == 4u);
+#else
+	// 阶段 4b：KDX_TRAINING=OFF 不登记 training（声明即未知子系统）。
+	REQUIRE(catalog.size() == 3u);
+#endif
 	const SubsystemDesc* audio = nullptr;
 	const SubsystemDesc* cellmap = nullptr;
 	const SubsystemDesc* playground = nullptr;
@@ -367,10 +382,14 @@ TEST_CASE("subsystem_manifest：受支持子系统清单不重不漏（阳性锚
 	REQUIRE(playground != nullptr);
 	CHECK(playground->requiresConfig == true);
 	CHECK(playground->dependencies.empty());
+#if KDX_TRAINING_ENABLED
 	// 阶段 3B-2a dev-only 训练子系统：requiresConfig=true（training.lua 独立配置档），无依赖。
 	REQUIRE(training != nullptr);
 	CHECK(training->requiresConfig == true);
 	CHECK(training->dependencies.empty());
+#else
+	CHECK(training == nullptr);
+#endif
 	// 不重/不漏：名字非空且互不相同；每个依赖都能在清单里找到。
 	for (size_t i = 0; i < catalog.size(); ++i) {
 		CHECK_FALSE(catalog[i].name.empty());
@@ -394,8 +413,12 @@ TEST_CASE("subsystem_manifest：hooks 对账（合法全集 / 空集通过；阳
 	// 两侧都空 = 通过（不把空表误报成缺失/未知）。
 	CHECK_FALSE(validateSubsystemHookIds(std::span<const SubsystemDesc>{},
 		std::span<const std::string_view>{}).has_value());
-	// 生产清单与当前四子系统全集 = 通过（字段集漂移时这条先红）。
+	// 生产清单与当前子系统全集 = 通过（字段集漂移时这条先红）。
+#if KDX_TRAINING_ENABLED
 	constexpr std::string_view kProdIds[] = {"cellmap", "shader_playground", "training", "audio"};
+#else
+	constexpr std::string_view kProdIds[] = {"cellmap", "shader_playground", "audio"};
+#endif
 	CHECK_FALSE(validateSubsystemHookIds(supportedSubsystems(), kProdIds).has_value());
 }
 
