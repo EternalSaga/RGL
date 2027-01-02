@@ -3,7 +3,6 @@ module;
 // 仅供 main 各分区按需 import；不要再让所有 main:* 分区 import 整个 main
 // （那会让每个分区的 import 闭包都背上主接口的全部依赖）。
 export module main:contract_subsystems;
-import :contract_assets;
 import kdxstd;
 import kdxentt;
 import scene_config;
@@ -19,14 +18,12 @@ namespace Knodax {
 
 // ── 通用子系统生命周期挂点（定义在 main:subsystems；声明保持中性，不含任何子系统专属类型/名）──
 // 主路径只调用这些固定阶段函数；是否分发到某子系统完全由 registry ctx 的 ActiveSubsystems
-// （来自 subsystems.lua 声明）决定，且只有 main:subsystems 知道具体子系统实现。
-
-/**
- * 资产上传之后、实体注册之前的子系统阶段挂点。
- * @param registry 场景 registry（读 ActiveSubsystems；子系统可写 ctx）
- * @param assets 已上传资产（UploadedAssets 产物）
- */
-export void wireSubsystemsAfterAssets(entt::registry& registry, const UploadedAssets& assets);
+// （来自 subsystems.lua 声明）决定；main:subsystems 按静态 SubsystemHooks 表遍历分发，
+// 不再写任何子系统名字符串 if。主路径不认识具体子系统实现。
+//
+// ⚠ 阶段 3a 删除了 `wireSubsystemsAfterAssets`（全仓无调用点 = 死代码；且会把 UploadedAssets
+// 拖进独立契约 subsystem_hooks 导致闭包超预算）。`buildPlacementCatalogFromSidecars` 本体与
+// 测试保留，当前无接线，留待后续单独接线并做 A/B 画面锚。
 
 
 /**
@@ -68,9 +65,10 @@ export void wireSubsystemsAfterRtgiBake(entt::registry& registry, bool rtgiSkyFr
 
 /**
  * 渲染后端装配之后、帧循环之前的子系统阶段挂点（`assembleBackEnd` 之后由 `main:scene_world`
- * 调一次）。按 registry ctx 的 `ActiveSubsystems` 声明顺序分发；当前 = 声明了
- * `shader_playground` 时装配 `/camera` 相机命令服务（`CameraRpcService` 写入 registry ctx）。
- * `renderer` / `shaderRegistry` 预留给后续热重载挂点，本批服务不消费它们（只借引用，不持有）。
+ * 调一次）。按静态 `SubsystemHooks` 表遍历分发：`shader_playground` 装配 `/camera` 相机命令
+ * 服务（`CameraRpcService` 写入 registry ctx）、`training` 回显训练装配。
+ * `renderer` / `shaderRegistry` 保持形参以备后续热重载挂点，当前回调签名收窄为
+ * `void(*)(entt::registry&)`，不消费这两个参数。
  * @param registry 场景 registry（读 ActiveSubsystems；子系统写 ctx）
  * @param renderer 已装配的渲染器（调用序契约 = `assembleBackEnd` 之后）
  * @param shaderRegistry 已装配的管线表（同上）
@@ -105,8 +103,9 @@ export std::optional<std::string> precheckSubsystemsScene(const SceneConfig& sce
 export std::string subsystemEffectiveEnvSource(entt::registry& registry);
 
 /**
- * 训练子系统能力位（装配期查询，唯一定义在 main:subsystems）：本次启动声明了 `training`
- * 且 `training.lua` 的 enabled=true 才为真（声明子系统 ≠ 训练模式激活）。图能力快照
+ * 训练子系统能力位（装配期查询，唯一定义在 main:subsystems，按静态 SubsystemHooks 表遍历
+ * 调用 trainingActive 回调）：本次启动声明了 `training` 且 `training.lua` 的 enabled=true
+ * 才为真（声明子系统 ≠ 训练模式激活）。图能力快照
  * `RgCapabilityKey::upscaleTraining` 与训练图特性双闸共用这一条判据；未声明 = false
  * ⟹ 零注册/零缓冲/零帧钩子/零特性。
  * @param registry 场景 registry（读 ActiveSubsystems 与 TrainingConfig ctx）
@@ -115,9 +114,10 @@ export std::string subsystemEffectiveEnvSource(entt::registry& registry);
 export bool subsystemTrainingActive(entt::registry& registry);
 
 /**
- * 训练图形态位（阶段 4 切片 2）：`subsystemTrainingActive` 且 `training.lua` 的
- * `loss = "l2_temporal"` 才为真。消费方 = 图装配（`builtinIntent` 的 `upscale.train`
- * `loss` 参数）；false = 既有 l2 形态（9 pass/17 附件逐位不变）。
+ * 训练图形态位（阶段 4 切片 2）：按静态 SubsystemHooks 表遍历调用 trainingTemporalLoss
+ * 回调（`subsystemTrainingActive` 且 `training.lua` 的 `loss = "l2_temporal"` 才为真）。
+ * 消费方 = 图装配（`builtinIntent` 的 `upscale.train` `loss` 参数）；
+ * false = 既有 l2 形态（9 pass/17 附件逐位不变）。
  * @param registry 场景 registry（读 ActiveSubsystems 与 TrainingConfig ctx）
  * @return true = 训练图走 l2_temporal 形态
  */

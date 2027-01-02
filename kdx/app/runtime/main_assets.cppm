@@ -20,10 +20,11 @@ module;
 //            + 候选表 / GpuCull / DGC / Renderer（C3）。
 //   ⟹ 判据 = 烘出来的条目是"**画东西 / 打光**"的（本单元）还是"**后处理**"的（main:scene）。
 //
-// 摆放目录（sidecar `asset.size`/`groupId` → 子系统资产目录）已拆到子系统实现分区，并由
-// main:subsystems 的通用挂点 `wireSubsystemsAfterAssets` 按声明分发（本单元不再 import
-// 子系统实现；2026-12-13 拆出时加资产组使本单元实测 468/500 代码行，缝 = 产物只给子系统
-// 消费，与上传/烘焙的失效形态不同轴。判据与 asset id 口径 → 该文件头）。
+// 摆放目录（sidecar `asset.size`/`groupId` → 子系统资产目录）已拆到子系统实现分区
+// `main:placement_catalog`（本单元不 import 子系统实现；2026-12-13 拆出时加资产组使本单元
+// 实测 468/500 代码行，缝 = 产物只给子系统消费，与上传/烘焙的失效形态不同轴。判据与
+// asset id 口径 → 该文件头）。⚠ 阶段 3a 删除了全仓无调用点的 `wireSubsystemsAfterAssets`
+// 挂点：placement catalog 当前**无接线**（本体与测试保留，留待后续单独接线并做 A/B 画面锚）。
 //
 // ⚠ 一条**如实记下的不完美**：gBufferSlotsAndLightEntry 跟着搬过来了，而它吃两枚图形态标志
 //   （deferredMode / ssrDecorated）当**闸门**。上面那条"资产驱动 vs 图形态驱动"的缝对它只成立

@@ -54,8 +54,14 @@ export module main:cell_map;
 import kdxentt;
 import kdxfmt;
 import kdxglm;
-import :contract_common;
+import config_path;        // configDir（配置目录下脚本路径）
 import :contract_editor_session;
+import :cell_map_doc;      // doc 装载解析/预检（kCellMapPath / cellMapConfigPath / cellMapDocPresent / loadInitialCellMapAt / precheckCellMapDoc）
+import subsystem_hooks;    // SubsystemHooks（本子系统静态生命周期描述符）
+import asset_table;        // AssetTable（AfterEntities 回调形参类型）
+import vk_device;          // DeviceContext（同上）
+import vk_resources;       // Resources（同上）
+import environment;        // Environment（同上）
 
 import scene_config;      // SceneConfig（cellMapPath 来源）
 import :cell_map_ui;      // CellMapUiDriver（wx 面板/鼠标 → 会话命令）
@@ -65,19 +71,16 @@ import :cell_style;        // P5：基础风格 doc → SceneEnv/Light/SceneVisi
 import :mode;             // ModeHost（外壳模式命令 → 当前模式；有协议才创建）
 import play_script;        // P3-play：PlayProbeInput / PlayRequest / PlayScript（kdxgame 的宿主侧类型）
 import kdxstd;
-import file_io;           // 文件 IO 唯一出口（doc 探测器 / 整读）
 import ecs;               // appendConfigReloadHook（帧边界组合挂点）
 import editor_channel;    // EditorChannel / DocSnapshot / ApplyReport / ViewSnapshot
 import editor_ui_link;    // EditorUiLink（引擎内部 gizmo/状态面；只在 ctx 里有它时启用）
 import editor_protocol;   // EditorProtocol（wx 协议：资产表/观测/命令；面板的唯一控制面）
-import lua_config;
 import lua_roles_generated;        // parseLuaConfig（payload = Lua 源码文本）
 import camera;            // Camera（探针的视角回显）
 import :cell_map_camera;  // CellMap 相机输入控制权（CameraControlHook 注册分区）
 import scene_context;     // SelectedObject（view 选中 → objectSlot 的唯一落点）
 import mesh_cell_map;     // CellMap 类型（parseCellMap 的返回类型，io 分区不重导出）
 import mesh_cell_map_io;  // parseCellMap（CellMap wire format 的唯一裁决）+ readTerrainSource（分流判据）
-import mesh_terrain_io;   // P3-minimal：terrain sidecar 解析 + doc 合并 + mesh_hash 对账
 import mesh_cell_apply;   // PlacementAssetInfo / CellMapRuntime / buildCellMapRuntime / applyCellMap
 import mesh_cell_session; // CellMapSession（doc 权威副本 + 发布序号）
 import kdxlogger;
@@ -86,8 +89,7 @@ namespace Knodax {
 
 namespace {
 
-/** 配置目录下的 CellMap 文档缺省路径（单场景旧行为；场景档 `cell_map` 可覆盖）。 */
-constexpr std::string_view kCellMapPath = "data/cell_map.lua";
+
 
 /**
  * 本分区的**回落**原型资产表：装配期没有资产目录（ctx 里没有 `PlacementAssetCatalog` = 没有
@@ -130,136 +132,6 @@ std::string assetIdList(std::span<const PlacementAssetInfo> assets) {
 	return ids;
 }
 
-/** doc 完整路径 = 配置目录 + 场景档给的相对路径。 */
-std::string cellMapConfigPath(std::string_view relativePath) {
-	return configDir() + "/" + std::string{relativePath};
-}
-
-/** 唯一一份文档存在性检查（只在 cell_map 子系统内部用：声明了子系统就必须有可读 doc）。 */
-bool cellMapDocPresent(std::string_view relativePath) {
-	return file_io::readable(cellMapConfigPath(relativePath));
-}
-
-/**
- * terrain sidecar 的路径 = `<配置目录>/<doc 所在目录>/<doc 的 terrain_source 原值>`
- *（sidecar 跟着 doc 走）。🔴 与 `mesh` 键的口径**不同**：sidecar 按配置目录解析，
- * mesh 按 CWD（= `build/kdx/`）解析，与 scene.lua 的模型路径同口径。
- */
-std::string terrainSidecarPath(std::string_view docRelativePath, std::string_view fileName) {
-	const size_t slash = docRelativePath.find_last_of('/');
-	const std::string directory = slash == std::string_view::npos
-		? std::string{} : std::string{docRelativePath.substr(0, slash + 1)};
-	return configDir() + "/" + directory + std::string{fileName};
-}
-
-/** 装配期 warn（terrain 导入路径专用）。 */
-void warnTerrain(std::string_view message) {
-	if (auto* logger = KDXLogger::getInstance())
-		logger->warn("cell_map: {}", message);
-}
-
-/** 读配置目录下的 doc 源码；读不到 = warn + 错误串（声明了 cellmap 就是启动失败）。 */
-std::expected<std::string, std::string> readCellMapSource(const std::string& path) {
-	auto source = file_io::readText(path);
-	if (!source) {
-		if (auto* logger = KDXLogger::getInstance())
-			logger->warn("cell_map: 读不到 {}（cellmap 子系统已声明，需提供可读文档）", path);
-		return std::unexpected(fmt::format("读不到文档 {}", path));
-	}
-	return std::move(*source);
-}
-
-/**
- * terrain 导入链（P3-minimal 起，P2 起作为旧式 doc 的迁移入口）：doc 根表 + sidecar 两份文件
- * → 自包含整图。读 sidecar（配置目录/data/<name>）→ parseTerrainSidecar → mergeTerrainDoc
- * （表头对账 + doc 摆放叠加 + provenance 写回）→ verifyTerrainMeshHash（mesh 键**原值**，
- * CWD 相对 = `build/kdx/`）。
- * 任一步失败 = warn + nullopt：**不发布、不回落**。"回落到当普通 doc 解析"的结果是一张合法的
- * 全零整图（doc 里没有列），画面上是「地形没了但编辑器照常开」，比响亮失败难查一个量级。
- * 成功打一行读数（来源文件 / 格数 / links 条数 / 哈希核对）——排查"导入到哪一步"只看这一行。
- */
-std::expected<CellMap, std::string> importTerrainDoc(const LuaTable& docRoot,
-	std::string_view fileName, std::string_view docRelativePath) {
-	const std::string sidecarPath = terrainSidecarPath(docRelativePath, fileName);
-	const auto source = readCellMapSource(sidecarPath);
-	if (!source)
-		return std::unexpected(source.error());
-	auto sidecarRoot = parseLuaConfig(*source, sidecarPath, kLuaRoleSidecarTerrain);
-	if (!sidecarRoot) {
-		const std::string error = fmt::format("terrain sidecar {} 不是合法 Lua: {}",
-			sidecarPath, sidecarRoot.error());
-		warnTerrain(error + "（不发布）");
-		return std::unexpected(error);
-	}
-	auto sidecar = parseTerrainSidecar(*sidecarRoot);
-	if (!sidecar) {
-		const std::string error = fmt::format("terrain sidecar {} 不是合法 terrain sidecar: {}",
-			sidecarPath, sidecar.error().message);
-		warnTerrain(error + "（不发布）");
-		return std::unexpected(error);
-	}
-	auto merged = mergeTerrainDoc(docRoot, *sidecar);
-	if (!merged) {
-		const std::string error = fmt::format("doc 与 {} 合并失败: {}", sidecarPath,
-			merged.error().message);
-		warnTerrain(error + "（不发布）");
-		return std::unexpected(error);
-	}
-	if (auto hash = verifyTerrainMeshHash(sidecar->mesh, sidecar->meshHash); !hash) {
-		const std::string error = fmt::format("{} 的 mesh 对账失败: {}", sidecarPath,
-			hash.error().message);
-		warnTerrain(error + "（不发布）");
-		return std::unexpected(error);
-	}
-	if (auto* logger = KDXLogger::getInstance())
-		logger->info("cell_map: terrain 导入 {} ⟹ {}×{} = {} 格，links {} 条，摆放 {} 条，"
-			"mesh='{}' 哈希核对 ok（sha1={}）",
-			sidecarPath, merged->width, merged->height, merged->cellCount(),
-			merged->links.size(), merged->placements.size(), sidecar->mesh, sidecar->meshHash);
-	return std::move(*merged);
-}
-
-/**
- * 已装载的 doc 根表 → 整图 CellMap 的**分流点**（普通 doc 与 terrain doc 唯一分岔的这一处）。
- * 判据 = `terrain_source` 键在不在；读取与"非空串"校验住在 `mesh_cell_map_io::readTerrainSource`
- * （与 `parseCellMap` 的拒同一份实现）。键在场但值脏（非串/空串）⟹ 条件不成立、交回普通路径，
- * 由 `parseCellMap` 去点那条错：错误串的措辞只许有一处。
- */
-std::expected<CellMap, std::string> parseCellMapDoc(const LuaTable& root,
-	const std::string& path, std::string_view docRelativePath) {
-	if (auto fileName = readTerrainSource(root); fileName && fileName->has_value())
-		return importTerrainDoc(root, **fileName, docRelativePath);
-	auto map = parseCellMap(root);
-	if (!map) {
-		const std::string error = fmt::format("{} 不是合法 doc: {}", path, map.error().message);
-		if (auto* logger = KDXLogger::getInstance())
-			logger->warn("cell_map: {}（不发布）", error);
-		return std::unexpected(error);
-	}
-	return std::move(*map);
-}
-
-/** Lua 源码 → CellMap；解析两步任一步失败 = warn + 错误串（不发布半份 doc）。 */
-std::expected<CellMap, std::string> parseCellMapSource(const std::string& source,
-	const std::string& path, std::string_view docRelativePath) {
-	auto root = parseCellMapLuaRoot(source, path, CellMapParseLimits{}, kLuaRoleDocLevel);
-	if (!root) {
-		const std::string error = fmt::format("{} 解析失败: {}", path, root.error().message);
-		if (auto* logger = KDXLogger::getInstance())
-			logger->warn("cell_map: {}（不发布）", error);
-		return std::unexpected(error);
-	}
-	return parseCellMapDoc(*root, path, docRelativePath);
-}
-
-/** 按相对路径装载首版 doc：读源码 + 两步解析；失败返回错误串（调用方大声失败）。 */
-std::expected<CellMap, std::string> loadInitialCellMapAt(std::string_view relativePath) {
-	const std::string path = cellMapConfigPath(relativePath);
-	auto source = readCellMapSource(path);
-	if (!source)
-		return std::unexpected(source.error());
-	return parseCellMapSource(*source, path, relativePath);
-}
 
 
 /**
@@ -480,21 +352,6 @@ std::function<void()> makeCellMapDrain(entt::registry& registry,
 }
 
 }  // namespace
-
-/**
- * CellMap 文档的装载前预检（由 main:subsystems 的 `precheckSubsystemsScene` 在 cellmap 声明时调用）：
- * 复用首版 doc 的同一条解析链，不发布、不建池。文档缺失/解析失败 = 返回含路径与原因的可读错误串。
- */
-export std::optional<std::string> precheckCellMapDoc(std::string_view relativePath) {
-	const std::string path = cellMapConfigPath(relativePath);
-	if (!cellMapDocPresent(relativePath))
-		return fmt::format("cell_map 文档 '{}' 不存在（路径 {}；cellmap 子系统已声明）", relativePath,
-			path);
-	if (auto loaded = loadInitialCellMapAt(relativePath); !loaded)
-		return fmt::format("cell_map 文档 '{}' 解析失败（路径 {}）: {}", relativePath, path,
-			loaded.error());
-	return std::nullopt;
-}
 
 /**
  * 资产表发布一次（面板下拉 + 放置池容量预检的唯一来源）。
@@ -722,6 +579,68 @@ export void wireCellMapDrain(entt::registry& registry) {
 		state->catalog);
 	wirePlay(registry, state->session->doc(), *state->runtime, state->catalog);
 	appendConfigReloadHook(registry, makeCellMapDrain(registry, state, ui, protocol));
+}
+
+
+namespace {
+
+/** AfterEntities 回调：捕获 CellMap 风格基线（纯转发，签名严格匹配 AfterEntitiesFn）。 */
+void cellMapAfterEntitiesHook(entt::registry& registry, const SceneConfig& scene,
+	const AssetTable& assets, DeviceContext* device, Resources* resources,
+	Environment* environment) {
+	captureCellStyleBaseline(registry, scene, assets, device, resources, environment);
+}
+
+/** AfterPhysicsScene 回调：安装可见性投影（纯转发）。 */
+void cellMapAfterPhysicsSceneHook(entt::registry& registry) {
+	installCellStyleVisibilityProjection(registry);
+}
+
+/** BeforeRtgi 回调：RTGI 启动 pass 前就地应用首版 doc（纯转发）。 */
+void cellMapBeforeRtgiHook(entt::registry& registry, const SceneConfig& scene) {
+	wireCellMapStartup(registry, scene);
+}
+
+/** AfterRtgiBake 回调：冻结天空表标记（纯转发）。 */
+void cellMapAfterRtgiBakeHook(entt::registry& registry, bool rtgiSkyFrozen) {
+	setCellStyleRtgiSkyFrozen(registry, rtgiSkyFrozen);
+}
+
+/** FrameBoundary 回调：试玩接线 + 追加帧首 drain（纯转发）。 */
+void cellMapFrameBoundaryHook(entt::registry& registry) {
+	wireCellMapDrain(registry);
+}
+
+/** precheckScene 回调：换场前 CPU 预检（忽略 active 列表，保持旧逻辑）。 */
+std::optional<std::string> cellMapPrecheckSceneHook(const SceneConfig& scene,
+	const std::vector<std::string>&) {
+	return precheckCellMapDoc(scene.cellMapPath);
+}
+
+/** effectiveEnvSource 回调：当前生效环境来源投影（纯转发）。 */
+std::string cellMapEffectiveEnvSourceHook(entt::registry& registry) {
+	return cellStyleEnvSource(registry);
+}
+
+}  // namespace
+
+/**
+ * CellMap 子系统的静态生命周期描述符（id = manifest 的 "cellmap"）。
+ * 原先由 main:subsystems 按字符串 if 分发；阶段 3a 起由唯一静态表遍历 ×
+ * ActiveSubsystems::contains 分发。cellmap 原本没有 AfterRenderer 回调 ⟹ 该字段 nullptr。
+ * @return 描述符（函数指针全部指向本文件的纯转发包装）
+ */
+export SubsystemHooks cellMapSubsystemHooks() {
+	return SubsystemHooks{
+		.id = "cellmap",
+		.afterEntities = &cellMapAfterEntitiesHook,
+		.afterPhysicsScene = &cellMapAfterPhysicsSceneHook,
+		.beforeRtgi = &cellMapBeforeRtgiHook,
+		.afterRtgiBake = &cellMapAfterRtgiBakeHook,
+		.frameBoundary = &cellMapFrameBoundaryHook,
+		.precheckScene = &cellMapPrecheckSceneHook,
+		.effectiveEnvSource = &cellMapEffectiveEnvSourceHook,
+	};
 }
 
 }  // namespace Knodax

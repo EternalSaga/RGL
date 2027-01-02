@@ -40,8 +40,8 @@ export module main:play;
 import kdxentt;
 import kdxfmt;
 import kdxglm;
-import :contract_common;
-import :contract_startup;
+import config_path;  // configDir（配置目录下的脚本路径）
+import subsystem_camera_contract;  // FollowCameraState（契约下沉自 main:contract_startup）
 
 import kdxstd;
 import :mode;                // ModeHost（有外壳时：play 控制器只在 Playtest 跑）

@@ -63,7 +63,7 @@ constexpr std::array<ControllerDesc, 6> kControllers{{
 		.order = 10,
 		.modes = kEditorModeOnly,
 		.inputs = kEditorToolInputs,
-		.consumer = "CellMapUiDriver (kdx/app/subsystems/main_cell_map_ui.cppm) + mesh_cell_support "
+		.consumer = "CellMapUiDriver (kdx/app/subsystems/cellmap/main_cell_map_ui.cppm) + mesh_cell_support "
 			"(kdx/game/editor/cellmap/mesh_cell_support.cppm)：当前读 InputSnapshot 与 "
 			"EditorUiLink 面板计数；Ctrl+Z/Y 已走 InputActions 的 editor.undo/redo，"
 			"其余交互迁移后改读 editor.*",

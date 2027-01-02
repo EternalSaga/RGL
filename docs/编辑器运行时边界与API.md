@@ -37,13 +37,18 @@
 | `main:scene_world` | app（场景实例） | 单个场景世界的一次装配 + 帧循环；返回即整个场景世界析构 | 不跨场景保留状态（除经持久层传入的引用） |
 | `main:impl` | app（持久层） | 配置/窗口、Vulkan 实例/设备/交换链/Resources、`GpuProfiler`、编辑器协议宿主、`runSceneHost` 外层 | 不持有场景 registry / 渲染器 / 资产表 |
 | `scene_config` / `scene_config_profile` | kdxbase | `loadSceneConfigProfile(path, profileOverride)` 支持按名字覆盖场景档选择键 | 不改既有 `loadSceneConfig` 语义；不碰设备 |
-| `subsystem_manifest` | kdxbase | 受支持子系统完整清单 + `subsystems.lua` 子集/配置路径/依赖校验（纯 CPU，无文件 IO） | 不加载子系统实现、不碰 registry/设备 |
+| `subsystem_manifest` | kdxbase | 受支持子系统完整清单 + `subsystems.lua` 子集/配置路径/依赖校验 + `validateSubsystemHookIds`（manifest ↔ 静态 hooks 表集合对账；纯 CPU，无文件 IO） | 不加载子系统实现、不碰 registry/设备 |
+| `subsystem_identity` | kdxbase | 子系统身份值类型：`ActiveSubsystems` / `StartupProfileSelection` / `StartupProfileState`（纯值，零设备；阶段 3a 自 `main:subsystem_contract` 下沉，独立/外部模块可 import） | 不含实现/不认具体子系统；两个 profile 函数声明因模块归属规则留在 `main:subsystem_contract` |
+| `config_path` | kdxbase | 配置目录与路径唯一拼写点：`configDir()`（`KDX_CONFIG_DIR` 覆盖）/ `configPath(fileName)`（纯 CPU，零设备） | 不读文件、不认识具体配置文件名 |
+| `audio_mount` | kdxbase | runtime → audio 子系统的生命周期输入契约 `AudioMountRequest`（可选 `AudioConfig` + `nullOutput`；纯值，零设备） | 不挂载音频/不碰插件/不碰帧槽；挂载仍归 `main:audio` |
 | `playground_config` | kdxbase | `shader_playground` 配置 `playground.lua` 的纯值类型 + 严格解析/装载（`profile` → `scene_profile` + 可选 `anchor` / `rtgi_di`；纯 CPU） | 不加载子系统实现、不碰设备/相机/热重载状态 |
 | `camera_rpc` | kdxbase | 相机姿态快照的唯一编码 `rpcCameraPoseJson`（`/state` 与 `/camera` 共用）+ 中性 `CameraRpcService` 服务契约（registry ctx：`snapshot` / `apply`） | 不加载子系统实现、不认子系统名/相机所有权；`/camera` 命令语义归 `shader_playground` |
 | `camera` | kdxbase | 通用 `Camera` 数据、投影、fps/trackball 数学与动作消费纯函数 `applyCameraActions`（一份）+ 中性 `CameraControlHook` 挂点（registry ctx：`step(Camera&, entt::registry&, float dt)`；`cameraSystem` 只按 hook 调用，无 hook 不读 `InputActions`） | 不认子系统名/模式归属/输入回落；动作由当前相机 owner 的子系统 controller 决定消费 |
-| `main:subsystem_contract` | app（分区接口） | 子系统身份与启动 profile 契约：`ActiveSubsystems` / `StartupProfileSelection` / `StartupProfileState` + `resolveSubsystemStartupProfile` / `subsystemShaderHotReloadAllowed` 声明（由 `main.cppm` `export import` 转出口，既有 `import main` 零改动） | 不含实现/不认具体子系统；生命周期阶段分发仍在 `main:subsystems` |
-| `main:subsystems` | app（通用挂点） | 按 `ActiveSubsystems`（来自 `subsystems.lua`）在固定生命周期阶段分发到子系统实现；唯一知道子系统名与实现对应的分区（含启动期 profile 选择挂点 `resolveSubsystemStartupProfile`、热重载中性查询 `subsystemShaderHotReloadAllowed` 与后端装配后的阶段挂点） | 不定义子系统业务规则；主路径其它分区不 import 子系统实现 |
-| `main:playground` | app（子系统实现） | `shader_playground` 在 app 侧的实现分区：启动 profile 解析/投影（`resolvePlaygroundProfile`：scene_profile / profile 名 / anchor / rtgi_di）+ `/camera` 相机命令语义（请求解析、fps `target`→`cameraAimAt`、`yaw_at_frame` 锚点、`frameDolly`）；`wirePlaygroundSubsystem` 装配 `CameraRpcService` 与（非锚点 profile 且 `cellmap` 未声明时）`CameraControlHook`（锚点 profile 下不注册 hook 且 `/camera` 409；`cellmap` 声明在场时按既有过渡规则 409 且不注册 hook） | 未声明 `shader_playground` 一行不进；清单驱动 shader 热重载机制留公共内核 `kdxframe`（`ShaderHotReloader`），子系统只决定开关与锚点结构性约束 |
+| `subsystem_hooks` | app（contracts） | 子系统静态生命周期描述符 `SubsystemHooks`（窄函数指针字段；`id` 必填，其余默认 nullptr）：AfterEntities / AfterPhysicsScene / BeforeRtgi / AfterRtgiBake / AfterRenderer / FrameBoundary / precheckScene / effectiveEnvSource / startupProfile / trainingActive / trainingTemporalLoss | 不含实现/不 import 子系统实现；**不** import uploaded_assets / vk_renderer / shader_registry / audio_config（afterRenderer 收窄、AfterAssets 已删） |
+| `subsystem_camera_contract` | app（contracts） | 子系统与核心共用的相机所有权 ctx 契约：`CameraPoseTicketOwner` / `FollowCameraState`（阶段 3a 自 `main:contract_startup` 原样下沉） | 不含相机数学/owner 判据；仅值类型 |
+| `main:subsystem_contract` | app（分区接口） | 兼容 shim：`export import subsystem_identity` + `resolveSubsystemStartupProfile` / `subsystemShaderHotReloadAllowed` 声明（函数定义在 `main:subsystems`，同模块才合法；由 `main.cppm` `export import` 转出口，既有 importer 零改动） | 不含实现/不认具体子系统；生命周期阶段分发仍在 `main:subsystems` |
+| `main:subsystems` | app（通用挂点） | 唯一静态 `SubsystemHooks` 表（cellmap / shader_playground / training / audio）遍历 × `ActiveSubsystems::contains(h.id)` × 回调非空分发；启动期先经 `validateSubsystemHookIds` 与 manifest 集合对账；不再写子系统名字符串 `if`（含 `resolveSubsystemStartupProfile` / `subsystemShaderHotReloadAllowed` / 训练能力位查询） | 不定义子系统业务规则；主路径其它分区不 import 子系统实现 |
+| `main:playground` | app（子系统实现） | `shader_playground` 在 app 侧的实现分区（`kdx/app/subsystems/playground/`）：启动 profile 解析/投影（`resolvePlaygroundProfile`：scene_profile / profile 名 / anchor / rtgi_di）+ `/camera` 相机命令语义（请求解析、fps `target`→`cameraAimAt`、`yaw_at_frame` 锚点、`frameDolly`）；导出 `playgroundSubsystemHooks()`（startupProfile / afterRenderer），`wirePlaygroundSubsystem` 装配 `CameraRpcService` 与（非锚点 profile 且 `cellmap` 未声明时）`CameraControlHook`（锚点 profile 下不注册 hook 且 `/camera` 409；`cellmap` 声明在场时按既有过渡规则 409 且不注册 hook） | 未声明 `shader_playground` 一行不进；清单驱动 shader 热重载机制留公共内核 `kdxframe`（`ShaderHotReloader`），子系统只决定开关与锚点结构性约束 |
 | `vk_resources` | kdxgfx | `beginSceneScope` / `endSceneScope` 场景槽记账与回收；持久缓存槽走持久分配口 | 不回收持久槽；不在帧路径做批量回收 |
 | `ecs::renderSystem` | kdxframe | 新增可选 `frameBoundaryLeave` 帧边界退出判据（默认空 = 零变化） | 不认识场景宿主/场景档 |
 | `compute_access_log` | kdxbase | `clear()` 只在场景重建边界调用（槽号跨场景复用，避免旧记录派生假 hazard） | 不做每帧清空 |
@@ -281,11 +286,14 @@ int runSceneHost(AppContext&, DeviceContext&, Swapchain&, Resources&,
 - **子系统清单与生命周期挂点**：`StartupConfigs::subsystems` 保存 `subsystems.lua` 声明的子系统名（声明顺序），
   装配期以 `ActiveSubsystems` 放 registry ctx；主路径（`main:scene_world` / `main:wiring` / `main:scene_host` /
   `main:impl` / `main:assets` / `main:rtgi_boot`）只调用 `main.cppm` 声明的通用阶段挂点
-  （`wireSubsystemsAfterAssets` / `wireSubsystemsAfterEntities` / `wireSubsystemsAfterPhysicsScene` /
+  （`wireSubsystemsAfterEntities` / `wireSubsystemsAfterPhysicsScene` /
   `wireSubsystemsBeforeRtgi` / `wireSubsystemsAfterRtgiBake` / `wireSubsystemsAfterRenderer` /
   `wireSubsystemsFrameBoundary` / `precheckSubsystemsScene` / `subsystemEffectiveEnvSource`），
   不 import 任何具体子系统实现；分发只在
-  `main:subsystems` 进行，且按 `ActiveSubsystems` 判断。`subsystems.lua` 缺文件/语法错/未知名字/重复/缺依赖/缺声明配置 =
+  `main:subsystems` 的唯一静态 `SubsystemHooks` 表遍历进行（各子系统在自己的
+  `kdx/app/subsystems/<id>/` 导出描述符），且按 `ActiveSubsystems` 判断。
+  ⚠ 阶段 3a 删除了全仓无调用点的 `wireSubsystemsAfterAssets` 挂点：`buildPlacementCatalogFromSidecars`
+  当前无接线（本体与测试保留，留待后续单独接线并做 A/B 画面锚）。`subsystems.lua` 缺文件/语法错/未知名字/重复/缺依赖/缺声明配置 =
   启动失败并点名。
 - **CellMap 子系统（声明 `cellmap` 才挂载）**：`SceneConfig::cellMapPath`（场景档 `cell_map` 键，缺省
   `data/cell_map.lua`）给出文档路径，`wireCellMapStartup(registry, scene)` 直接从该值读取并在

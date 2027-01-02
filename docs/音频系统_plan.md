@@ -139,7 +139,7 @@ Camera ctx ──每帧取位置/前向/上方向──▶ main:audio ──▶ 
 
 ### 3.3 kdx/app：唯一挂载点 main:audio
 
-计划新增 kdx/app/runtime/main_audio.cppm（及必要实现分区），职责：
+计划新增 kdx/app/subsystems/audio/main_audio.cppm（及必要实现分区），职责：
 
 1. 从 `StartupConfigs` 拿到可选 AudioConfig；没有或 disabled 直接返回（零副作用）。
 2. 找插件路径（默认 `build/kdx/plugins/` 下按平台命名的 `kdxia_audio`，配置可留可选覆盖字段；

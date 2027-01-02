@@ -321,7 +321,7 @@ kdx/base/model/scene_context.cppm、kdx/base/physics/physics_types.cppm、kdx/ba
 |---|---|
 | `kdx/base/input/frame_hooks.cppm`（**新**） | `PreCameraHook` / `PostCameraHook` / `FrameHooks`（registry ctx）+ `ensureFrameHooks`（幂等）+ `framePhaseOrder`（帧序唯一真相源）。kdxbase，零设备、零物理类型，只有 entt 的 registry 类型 |
 | `kdx/frame/ecs/ecs_impl.cppm` | 删 `import physics_scene;`；system 表改为 `buildFrameSystems` 按 `framePhaseOrder` 生成；`FrameSystem::name` 改 `std::string_view`；无 `FrameHooks` ctx / 槽为空 = 不插对应 system。本分区自此不认识物理 |
-| `kdx/app/subsystems/main_physics.cppm` | 刚体世界与脚本都成功建立后，把 `physicsInputSystem` / `physicsSystem` 填进 `preCamera` / `postCamera`；profiler 名字仍是 `"physics_input"` / `"physics"`。无物理段 / `bodyCount == 0` = 一个槽都不填 |
+| `kdx/app/subsystems/physics/main_physics.cppm` | 刚体世界与脚本都成功建立后，把 `physicsInputSystem` / `physicsSystem` 填进 `preCamera` / `postCamera`；profiler 名字仍是 `"physics_input"` / `"physics"`。无物理段 / `bodyCount == 0` = 一个槽都不填 |
 | `tests/test_frame_hooks.cppm`（**新**） | 四种槽组合各钉一条完整相位序列（逐项比较，不查“包含”）+ `preCamera < camera < postCamera` 不等式 + 两条反向半边 + 槽可用性（空动作 = 没填）+ `ensureFrameHooks` 幂等 / 按 registry 隔离。纯 CPU |
 | `tools/checks/rules_layers.py` | 新增 `render_closure_checks` + `render_closure_readout`：从 kdxgfx / kdxframe 出发做传递闭包，**分区实现单元的 import 并入主模块**，`export import` 也算边；命中 `physics*` = error，每条坏边报一条并给最短链与 `文件:行号`；清单读不到 / 图空 / 某渲染层缺失 / 模块解析失败 = error 出声 |
 | `tools/checks/main.py` | 接线 `render_closure_checks()`，并在汇总里打印「渲染闭包对账」读数（模块基名 / 边 / 渲染起点 / 闭包内物理模块 / 越界边） |

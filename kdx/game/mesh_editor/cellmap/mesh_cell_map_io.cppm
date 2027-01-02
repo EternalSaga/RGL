@@ -156,7 +156,7 @@ constexpr std::string_view LegacyDoor = "door";
  * `terrain_source` 是**旧式地形导入/迁移键**（旧村庄 doc 用它指向同目录 terrain sidecar），
  * 但 `parseCellMap` 见到它**一律拒**并点名走导入路径：缺 runs/links 的 doc 若当普通 doc 解析，
  * 会得到一张全零地图（静默错），比报错难查一个量级。分流由上层导入入口负责
- * （`kdx/app/subsystems/main_cell_map.cppm` 的 parseCellMapSource），合并产物写回自包含 doc（无该键）。
+ * （`kdx/app/subsystems/cellmap/main_cell_map.cppm` 的 parseCellMapSource），合并产物写回自包含 doc（无该键）。
  */
 export constexpr std::string_view kCellMapKeys[]{
 	wire_keys::Version, wire_keys::Style, wire_keys::TerrainMesh, wire_keys::TerrainMeshHash,

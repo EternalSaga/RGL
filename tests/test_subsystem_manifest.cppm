@@ -32,6 +32,10 @@ module;
  *   requiresConfig=true、把 shader_playground 误标 requiresConfig=false →
  *   「生产清单接受 cellmap / shader_playground」与「requiresConfig 缺 config」用例红；
  *   把 audio 的 requiresConfig 改成 false →「requiresConfig 缺 config」用例红。
+ * M13 删 `validateSubsystemHookIds` 的任一条判据（重复 id / manifest 缺 hooks 描述符 /
+ *   hooks 未知 id）→「hooks 对账：重复 / 缺失 / 未知」对应用例红；把返回值改成恒 nullopt →
+ *   全部反例红；把 `supportedSubsystems()` 与生产 hooks id 全集的对账弄反（漏任一生产 id 或
+ *   多出未知 id）→「hooks 对账：生产全集通过（阳性锚点）」用例红。
  */
 export module test_subsystem_manifest;
 
@@ -381,6 +385,45 @@ TEST_CASE("subsystem_manifest：受支持子系统清单不重不漏（阳性锚
 				<< dependency << "' 不在受支持清单里");
 		}
 	}
+}
+
+TEST_CASE("subsystem_manifest：hooks 对账（合法全集 / 空集通过；阳性锚点）") {
+	// 自造 catalog 的完整 id 集（顺序任意）= 通过。
+	constexpr std::string_view kFullIds[] = {"c", "a", "b"};
+	CHECK_FALSE(validateSubsystemHookIds(testCatalog(), kFullIds).has_value());
+	// 两侧都空 = 通过（不把空表误报成缺失/未知）。
+	CHECK_FALSE(validateSubsystemHookIds(std::span<const SubsystemDesc>{},
+		std::span<const std::string_view>{}).has_value());
+	// 生产清单与当前四子系统全集 = 通过（字段集漂移时这条先红）。
+	constexpr std::string_view kProdIds[] = {"cellmap", "shader_playground", "training", "audio"};
+	CHECK_FALSE(validateSubsystemHookIds(supportedSubsystems(), kProdIds).has_value());
+}
+
+TEST_CASE("subsystem_manifest：hooks 对账拒绝重复 id（点名重复 id）") {
+	constexpr std::string_view kDupIds[] = {"a", "b", "c", "b"};
+	const auto result = validateSubsystemHookIds(testCatalog(), kDupIds);
+	REQUIRE(result.has_value());
+	CHECK(result->code == ErrorCode::ConfigLoadFailed);
+	CHECK(result->message.find("duplicate hook id") != std::string::npos);
+	CHECK(result->message.find("'b'") != std::string::npos);
+}
+
+TEST_CASE("subsystem_manifest：hooks 对账拒绝 manifest 有而 hooks 无（点名缺失子系统）") {
+	constexpr std::string_view kMissingIds[] = {"a", "b"};
+	const auto result = validateSubsystemHookIds(testCatalog(), kMissingIds);
+	REQUIRE(result.has_value());
+	CHECK(result->code == ErrorCode::ConfigLoadFailed);
+	CHECK(result->message.find("has no hooks descriptor") != std::string::npos);
+	CHECK(result->message.find("'c'") != std::string::npos);
+}
+
+TEST_CASE("subsystem_manifest：hooks 对账拒绝 hooks 有而 manifest 无（点名未知 id）") {
+	constexpr std::string_view kUnknownIds[] = {"a", "b", "c", "ghost"};
+	const auto result = validateSubsystemHookIds(testCatalog(), kUnknownIds);
+	REQUIRE(result.has_value());
+	CHECK(result->code == ErrorCode::ConfigLoadFailed);
+	CHECK(result->message.find("unknown hook id") != std::string::npos);
+	CHECK(result->message.find("'ghost'") != std::string::npos);
 }
 
 }  // namespace Knodax

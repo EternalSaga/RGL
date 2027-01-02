@@ -1,19 +1,22 @@
 module;
 /**
- * main:subsystem_contract —— 通用**子系统身份与启动 profile 契约**的分区接口单元。
+ * main:subsystem_contract —— 通用**子系统身份与启动 profile 契约**的分区接口单元（兼容 shim）。
  *
  * ## 这条缝是什么（职责，不是行数）
  *
- * 本分区只放「子系统身份值类型 + 启动 profile 选择/查询」这一族中性契约：
- *   - 值类型：`ActiveSubsystems` / `StartupProfileSelection` / `StartupProfileState`；
+ * 纯值类型 `ActiveSubsystems` / `StartupProfileSelection` / `StartupProfileState` 已下沉为
+ * 独立模块 `subsystem_identity`（kdxbase）——`main:*` 分区不能被独立/外部模块 import，
+ * 而阶段 3a 的 `subsystem_hooks` 与阶段 4 的子系统 shared library 都要认识它们。
+ * 本分区 `export import subsystem_identity;` 转出口，既有 importer 零改动，并保留两个
+ * **非值契约函数声明**（函数定义在 `main:subsystems`，同属模块 main；C++20 模块归属规则
+ * 不允许把声明放到独立模块再从 main 分区定义）：
  *   - 启动期 profile 选择：`resolveSubsystemStartupProfile`（定义在 `main:subsystems`）；
  *   - 锚点 profile 查询：`subsystemShaderHotReloadAllowed`（定义在 `main:subsystems`）。
  * 输入/输出方向 = 「子系统声明 + 配置/registry 事实 → 中性 profile 状态或开关判定」，
  * 与主接口其余启动流编排、生命周期挂点声明、渲染装配助手、编辑器/外壳 API 的失效形态不同轴。
- * 拆出的直接触发 = 主接口加 playground profile 字段后实测 506/500 代码行；拆完主接口只保留
- * `export import :subsystem_contract;`，既有 importer（`import main`）零改动。
  */
 export module main:subsystem_contract;
+export import subsystem_identity;
 import kdxentt;
 
 import kdxstd;
@@ -21,58 +24,6 @@ import subsystem_manifest;  // SubsystemSelection
 import vkerror;             // Error
 
 namespace Knodax {
-
-/**
- * 中性启动 profile 信息（定义在 `main:subsystems` 的启动期挂点返回值）。核心只承接这些
- * 字段并投影到 `StartupConfigs` / `StartupProfileState`，不认具体子系统。
- *
- * - `profileName` = 选定 profile 名；`sceneProfile` = 要装的场景档 override；
- * - `anchor` = 锚点 profile 标记（关闭交互相机输入 / `/camera` / shader 热重载）；
- * - `rtgiDi` = 可选 runtime.rtgiDi 覆盖（nullopt = 不覆盖）；
- * - `diProducer` / `giProducer` / `aoProducer` / `pointShadows` = 可选选路覆盖
- *   （nullopt = 不覆盖；启动期由 runtime_config / shadow_config 的单源解析器校验）。
- */
-export struct StartupProfileSelection {
-	std::string profileName;  ///< 选中的 profile 名（非空）
-	std::optional<std::string> sceneProfile;  ///< 默认场景档 override（空 = 不覆盖 scene.lua）
-	bool anchor = false;  ///< 锚点 profile
-	std::optional<bool> rtgiDi;  ///< 可选 runtime.rtgiDi 覆盖
-	std::optional<std::string> diProducer;  ///< 可选 runtime.diProducer 覆盖
-	std::optional<std::string> giProducer;  ///< 可选 runtime.giProducer 覆盖
-	std::optional<std::string> aoProducer;  ///< 可选 runtime.aoProducer 覆盖
-	std::optional<std::string> pointShadows;  ///< 可选 shadow.pointShadows 覆盖
-};
-
-/**
- * 本次启动 profile 的 registry ctx 状态（由 `wireStartupContexts` 从 `StartupConfigs`
- * 装入）。中性查询/挂点（如 `subsystemShaderHotReloadAllowed` 与相机输入 owner）读它。
- */
-export struct StartupProfileState {
-	std::string profileName;  ///< 启动 profile 名（空 = 无 profile/子系统未给）
-	bool anchor = false;  ///< 锚点 profile 标记
-};
-
-
-/**
- * 本次场景声明激活的子系统名（registry ctx；由 `wireStartupContexts` 从
- * `StartupConfigs::subsystems` 装入）。通用挂点只按这个名字表分发，主路径不点名任何
- * 具体子系统；声明顺序保留在 `names` 里。
- */
-export struct ActiveSubsystems {
-	std::vector<std::string> names;  ///< subsystems.lua 声明的子系统名（保声明顺序）
-
-	/**
-	 * 本次启动是否声明了某子系统。
-	 * @param name 子系统名（与 subsystems.lua 的 name 精确匹配）
-	 * @return true = 已声明
-	 */
-	[[nodiscard]] bool contains(std::string_view name) const {
-		for (const std::string& declared : names)
-			if (declared == name)
-				return true;
-		return false;
-	}
-};
 
 /**
  * 启动期 profile 选择的中性挂点（定义在 `main:subsystems`）：`shader_playground` 子系统

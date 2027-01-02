@@ -4,8 +4,9 @@ module;
  *
  * ## 职责
  *
- * ① 从 `StartupConfigs.audio` 取可选配置；没有配置或 `enabled = false` 第一行就返回
- *    （零 dlopen、零线程、零帧钩子、零事件队列，旧场景/旧截图逐位不变）；
+ * ① 从 registry ctx 的 `AudioMountRequest`（runtime 在 `wireStartupContexts` 写入）取可选
+ *    配置；没有配置或 `enabled = false` 第一行就返回（零 dlopen、零线程、零帧钩子、
+ *    零事件队列，旧场景/旧截图逐位不变）；
  * ② 经 audio_host 打开动态库插件、做 ABI 握手、建后端、加载 clips、启动循环 BGM；
  * ③ 把 `GameEventQueue` 与 `AudioHost` 放进 registry ctx，并把每帧更新**追加**到
  *    postCamera 帧槽（必须在 wireHotReload → wirePlay 之后调用，保证同帧「玩法发事件 →
@@ -27,10 +28,12 @@ import kdxstd;
 import audio_api;
 import audio_config;
 import audio_host;
+import audio_mount;   // AudioMountRequest（runtime → audio 的生命周期输入契约）
 import game_events;
 import camera;
 import frame_hooks;
 import frame_time;
+import subsystem_hooks;  // SubsystemHooks（本子系统静态描述符）
 import kdxlogger;
 
 namespace Knodax {
@@ -101,7 +104,7 @@ void registerAudioHook(entt::registry& rg) {
 }  // namespace
 
 /**
- * 装配音频（由 runEngine 在 wireFrameBoundaryServices 之后调用）。
+ * 装配音频（由 audio 子系统的 FrameBoundary 回调调用，排在 cellmap 的帧边界挂点之后）。
  * @param registry 场景 registry（成功时写 GameEventQueue / shared_ptr<AudioHost> ctx 与帧槽）
  * @param config 可选 audio.lua 解析结果（nullopt / enabled=false = 零操作）
  * @param nullOutput true = 使用 Null 后端（headless 仍解码/混音/消费事件）
@@ -130,6 +133,33 @@ export void wireAudio(entt::registry& registry, const std::optional<AudioConfig>
 			pluginPath, config->clips.size(), config->events.size(),
 			config->music.value_or("<none>"), nullOutput ? "true" : "false");
 	}
+}
+
+namespace {
+
+/**
+ * FrameBoundary 回调：从 registry ctx 读 runtime 写入的 AudioMountRequest 并调 wireAudio。
+ * 找不到请求 ctx = 未声明 audio（等价旧「无配置门关」）⟹ 一行都不做。
+ */
+void audioFrameBoundaryHook(entt::registry& registry) {
+	const auto* request = registry.ctx().find<AudioMountRequest>();
+	if (request == nullptr)
+		return;
+	wireAudio(registry, request->config, request->nullOutput);
+}
+
+}  // namespace
+
+/**
+ * audio 子系统的静态生命周期描述符（id = manifest 的 "audio"）。
+ * 挂载时机 = FrameBoundary 表中排在 cellmap 之后（同帧玩法事件 → 音频消费语义不变）。
+ * @return 描述符（frameBoundary 一个相位，其余 nullptr）
+ */
+export SubsystemHooks audioSubsystemHooks() {
+	return SubsystemHooks{
+		.id = "audio",
+		.frameBoundary = &audioFrameBoundaryHook,
+	};
 }
 
 }  // namespace Knodax

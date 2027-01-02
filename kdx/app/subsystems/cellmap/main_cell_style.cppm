@@ -31,7 +31,7 @@ export module main:cell_style;
 import kdxentt;
 import kdxglm;
 import kdxfmt;
-import :contract_startup;
+import subsystem_camera_contract;  // FollowCameraState（契约下沉自 main:contract_startup）
 
 import kdxstd;
 import scene_config;        // SceneConfig / EnvironmentConfig

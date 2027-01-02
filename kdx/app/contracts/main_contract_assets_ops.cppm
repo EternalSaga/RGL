@@ -94,9 +94,10 @@ export void applySceneDefaultsFromSidecars(SceneConfig& scene, const UploadedAss
  * 时序契约逐字相同 = uploadModelAssets 之后、wireHotReload 之前），**分开调就会有人只调一半**——
  * 少了 ① 是出厂 AO/曝光回默认（画面漂，看得见），少了 ② 是试玩静默不接（看不见）。
  * 次序在这里定死，调用点一行。
- * 子系统专属的派生事实（如可摆放资产目录）由 `main:subsystems` 的通用挂点
- * `wireSubsystemsAfterAssets` 接在 `uploadModelAssets` 之后、`registerSceneEntities` 之前；
- * 本接口不点名任何子系统。
+ * 子系统专属的派生事实（如可摆放资产目录 `buildPlacementCatalogFromSidecars`）当前
+ * **无接线**：阶段 3a 删除了全仓无调用点的 `wireSubsystemsAfterAssets` 挂点（本体与测试
+ * 保留，留待后续单独接线并做 A/B 画面锚）；届时其调用时序仍应在 `uploadModelAssets` 之后、
+ * `registerSceneEntities` 之前。本接口不点名任何子系统。
  * @note 两步各自的三态与失败口径（合并冲突 = 抛 / 无登记 = 不建）在各自的声明与定义处，
  *       本函数不加任何判据。
  */

@@ -9,7 +9,7 @@ module main:scene_world;
 import kdxentt;
 import kdxglm;
 import kdxfmt;
-import :subsystem_contract;
+import subsystem_identity;
 import :contract_common;
 import :contract_startup;
 import :contract_scene_io;
@@ -30,7 +30,7 @@ import :animation;  // 启动期动画预检（容量 + clip 存在性；本文�
 import :rtgi;  // RTGI 装配数据准备分区（实例颜色/几何表；2026-11-01 M1 拆出）
 import :tuning_contexts;  // 配置 → 每帧调参 ctx 映射分区（wireTuningContexts；方案 A 拆出守 500 行）
 import :shadow_resolve;  // S3d：启动期 shadow 解析 → 装配事实（在 ShaderRegistry 之前调用）
-import :audio;  // 音频生命周期挂载点（Runtime Host 分区；必须在 wireHotReload/wirePlay 之后接帧槽）
+import audio_mount;  // AudioMountRequest（runtime → audio 子系统的生命周期输入契约）
 import :imgui_wiring;  // ImGui 层钩子装配（调试面板 + 编辑器叠加层；自 main:impl 按职责拆出）
 import kdxstd;
 import kdxvk;  // vk::raii::CommandBuffer 等（imgui hook lambda 形参类型）
@@ -82,7 +82,6 @@ import editor_protocol; // EditorProtocol（wx 协议；普通路径为空、零
 import editor_ticket;   // EditorTicketChannel（F1 相机机位 / 性能汇总的帧边界票据通道）
 import param_bridge;    // ParamBridge（wx 参数弹窗值通道；普通路径为空、零行为变化）
 import runtime_config;  // 2026-09-08 env→配置：runtime.lua（headless/窗口模式）
-import audio_config;    // 可选 audio.lua 解析结果（wireFrameBoundaryServices 传给 main:audio）
 import diagnostics;      // diagnostics.lua 诊断单例（须先于一切 GPU 对象构造 setDiagnostics）
 import shadow_config;    // 批 N6a：configs/shadow.lua（阴影路线枚举）——本批**只回显不回灌**
 import profiler;         // Phase 9：帧循环 zone 收口 dump（git:docs/archive/phase9_plan.md 批 9.1）
@@ -375,6 +374,10 @@ void wireStartupContexts(entt::registry& registry, StartupConfigs& configs,
 	// 非空；未声明 = 不入 ctx ⟹ subsystemTrainingActive 恒 false ⟹ 零注册/零特性）。
 	if (configs.training)
 		registry.ctx().emplace<TrainingConfig>(std::move(*configs.training));
+	// 音频子系统生命周期输入（runtime 不 import 音频实现；audio 描述符的 FrameBoundary
+	// 回调从 ctx 读它并调 wireAudio；nullOutput 与旧调用同一来源 runtime.headless）。
+	registry.ctx().emplace<AudioMountRequest>(AudioMountRequest{
+		.config = configs.audio, .nullOutput = configs.runtime.headless});
 	// 本次启动 profile 状态（中性查询/挂点：相机 owner 与 shader 热重载结构性约束读它）。
 	registry.ctx().emplace<StartupProfileState>(StartupProfileState{
 		.profileName = configs.startupProfile, .anchor = configs.anchorProfile});
@@ -518,17 +521,18 @@ RgGraphServiceSeed completeGraphSeedResidency(RgGraphServiceSeed seed, const Rtg
  */
 FrameBoundaryServices wireFrameBoundaryServices(SceneWorldIo& io, entt::registry& registry,
 	ShaderRegistry& shaderRegistry, RenderBackEnd& backEnd, AssetTable& assetTable,
-	const RuntimeConfig& runtime, const std::optional<AudioConfig>& audio,
-	Resources& resources, RenderTargetCache& rts, RgGraphServiceSeed seed) {
+	const RuntimeConfig& runtime, Resources& resources, RenderTargetCache& rts,
+	RgGraphServiceSeed seed) {
 	FrameBoundaryServices out;
 	wireHotReload(registry);
 	// 帧边界票据：性能 tracker 入 ctx、F1 相机通道（owner = 当前相机子系统）与性能汇总 drain。
 	// 两者共用 ConfigReloadHook 组合链，排在 system 链之前；F1 owner handler 已在子系统阶段注册。
 	out.cameraTickets = wireSceneTicketChannels(io, registry);
+	// 音频现由 FrameBoundary 表中排在 cellmap 之后的 audio 回调挂载（wireSubsystemsFrameBoundary
+	// 内按静态表遍历）——顺序仍等价旧写法：wireHotReload → 子系统帧边界（cellmap drain → audio
+	// 挂载，必须在 wirePlay 装 postCamera 钩子之后，同帧玩法事件 → 音频消费）。没有 audio.lua /
+	// enabled=false 时 wireAudio 第一行返回（零副作用）。
 	wireSubsystemsFrameBoundary(registry);
-	// 音频挂载必须排在 wireHotReload（→ 子系统帧边界挂点 → wirePlay 装 postCamera 钩子）之后：
-	// 同帧玩法发事件 → 音频消费。没有 audio.lua / enabled=false 时 wireAudio 第一行返回（零副作用）。
-	wireAudio(registry, audio, runtime.headless);
 	wireParamPanel(registry, assetTable);
 	wireShaderHotReload(registry, shaderRegistry, backEnd);
 	// commit 的唯一写出点：借 Renderer（不持有、不延长其寿命）。服务只在帧边界 drain 里调
@@ -887,8 +891,9 @@ int runSceneWorld(SceneWorldIo& io) {
 	//    **之前**（那两步才是吃 environment 的人）。SceneEnv 的两枚 ctx 由它补写
 	//    （wireSceneEnvContexts 早于此处）——漏了就等于出厂 AO 强度回到引擎默认 0。
 	//    门关（无 sidecar scene 段）= 一条都不改。
-	// ② 子系统专属的派生事实（资产目录等）由通用子系统挂点分发：时序契约同样是
-	//    uploadModelAssets 之后、registerSceneEntities 之前；未声明子系统 = 挂点一行不执行。
+	// ② 子系统专属的派生事实（可摆放资产目录构建）当前 **无接线**：阶段 3a 删除了全仓
+	//    无调用点的 AfterAssets 挂点（保留本体与测试，留待后续单独接线并做 A/B 画面锚）；
+	//    届时时序仍应在 uploadModelAssets 之后、registerSceneEntities 之前。
 	applySidecarDerivedFacts(configs.scene, configs.runtime, assets, registry);
 	// RTGI 批 1 刀 5b：门开才真的建加速结构（门关一行都不执行）。这次真实调用是
 	// git:docs/rtgi批1_加速结构装配.md §6b 那条 M3 缺口的堵法——"扩展照 push 而特性结构不链"在
@@ -1072,7 +1077,7 @@ int runSceneWorld(SceneWorldIo& io) {
 	// S5b 第一刀：seed 的常驻快照在此补上应用事实（assembleBackEnd 已完成 ⟹ FSR 可信）。
 	// 用 helper 的返回值直接当实参，main() 代码行不增（仍 ≤120）。
 	auto frameServices = wireFrameBoundaryServices(io, registry, shaderRegistry, backEnd, assetTable,
-		configs.runtime, configs.audio, vkResources, rtCache, completeGraphSeedResidency(std::move(graphSeed), rtgiBake, backEnd.renderer));
+		configs.runtime, vkResources, rtCache, completeGraphSeedResidency(std::move(graphSeed), rtgiBake, backEnd.renderer));
 
 	return runFrameLoop(registry, backEnd, assetTable, shaderRegistry, vkResources,
 		configs, pre, options, io, frameServices);

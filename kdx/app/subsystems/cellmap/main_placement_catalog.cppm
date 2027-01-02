@@ -3,8 +3,9 @@ module;
  * 入口模块 main 的分区接口单元（export module main:placement_catalog;）——**资产 sidecar →
  * CellMap 摆放目录**这一族：把已上传模型的 `asset.size` / `asset.groupId` 翻成
  * `PlacementAssetInfo` 条目，emplace 进 registry.ctx()，并打一行启动读数。
- * 导出面只有 `buildPlacementCatalogFromSidecars`（由 main:subsystems 的通用挂点调用；
- * 主路径不 import 本分区）。
+ * 导出面只有 `buildPlacementCatalogFromSidecars`。⚠ 阶段 3a 删除了全仓无调用点的
+ * `wireSubsystemsAfterAssets` 挂点：本函数当前**无接线**（本体与测试保留，留待后续单独
+ * 接线并做 A/B 画面锚）；主路径不 import 本分区。
  *
  * ## 为什么从 main:assets 拆出来（判据 = 职责，不是行数）
  * main:assets 答「scene.lua 里的东西怎么进 GPU，以及按材质/光源烘哪些管线条目」；本单元答
@@ -109,9 +110,9 @@ void logPlacementCatalog(const std::vector<PlacementAssetInfo>& entries) {
 }  // namespace
 
 /**
- * buildPlacementCatalogFromSidecars 定义（由 main:subsystems 的通用挂点
- * `wireSubsystemsAfterAssets` 在 subsystems.lua 声明 cellmap 时调用：时序契约 =
- * uploadModelAssets 之后、实体注册与子系统首版应用之前）。
+ * buildPlacementCatalogFromSidecars 定义。⚠ 当前无接线（阶段 3a 删除了全仓无调用点的
+ * `wireSubsystemsAfterAssets` 挂点；留待后续单独接线并做 A/B 画面锚）；未来接线时序契约 =
+ * uploadModelAssets 之后、实体注册与子系统首版应用之前。
  *
  * ## 为什么这是一条独立的缝（不并进 applySceneDefaultsFromSidecars）
  * 那个函数答「这份资产在场时**场景**默认长什么样」，产物在装配期改写 SceneConfig；

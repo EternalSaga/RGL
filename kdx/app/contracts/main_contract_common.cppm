@@ -3,6 +3,7 @@ module;
 // 仅供 main 各分区按需 import；不要再让所有 main:* 分区 import 整个 main
 // （那会让每个分区的 import 闭包都背上主接口的全部依赖）。
 export module main:contract_common;
+export import config_path;  // configDir / configPath 已下沉为独立模块（阶段 3a）；此 shim 保持消费者零改动
 import kdxstd;
 import kdxfmt;
 
@@ -35,27 +36,8 @@ auto orThrow(Exp&& result, const char* what) {
 
 }  // export
 
-
-/**
- * 配置目录（相对 CWD）。**默认 `"configs"`**；环境变量 `KDX_CONFIG_DIR` 可覆盖为
- * 另一目录（绝对或相对 CWD 均可），供自动化测试把配置放到一次性目录里跑（现成使用者 =
- * `tools/smoke.py`，入口 `just smoke` / `just shot`；imgqa 的 profile 目录同款）。
- * 反面做法是改 `build/kdx/configs/` 副本：那份**不会**被下次 `just build` 自动复原
- * （`copy_if_different` 只在源更新时才覆盖，见 cmake/KdxRuntimeAssets.cmake），于是
- * 配置出现两个真相源且"忘复原"是静默的——本 env 覆盖正是为绕开它而存在。
- *
- * **只覆盖配置目录**：资产路径（`models/` `env/` `skybox/` `generated_shaders/`）
- * 仍按 CWD 相对解析，契约不变（见 AGENTS.md「CWD 必须是 build/kdx/」）。
- * @return 配置目录路径（不带尾分隔符；env 未设 = `"configs"`）
- */
-export std::string configDir();
-
-
-/**
- * 配置文件完整路径 = `configDir() + "/" + fileName`。
- * @param fileName 配置文件名（如 `"scene.lua"`）
- * @return 拼接后的路径字符串
- */
-export std::string configPath(const char* fileName);
+// configDir() / configPath(const char*) 的声明与定义已原样迁到独立模块 config_path
+//（kdx/base/config/config_path.cppm）；上方 `export import config_path;` 转出口，
+// 既有 `import :contract_common;` 消费者零改动。
 
 }  // namespace Knodax

@@ -1,8 +1,9 @@
 # 引擎分层细化：层内 zone 目录 + 静态注册点
 
-> 状态（2027-01-02）：方案定稿（含子系统 shared library 拆分轨道）；阶段 0、1、2 已落地
-> （zone/SCC 检查与目录搬移；39 条跨 zone 越级边清零、4 个同层 SCC 清零，zone_baseline 空表无豁免），
-> 阶段 3（静态注册点与 `main:*` 契约下沉）待开工。
+> 状态（2027-01-02）：方案定稿（含子系统 shared library 拆分轨道）；阶段 0、1、2、3a 已落地
+> （zone/SCC 检查与目录搬移；39 条跨 zone 越级边清零、4 个同层 SCC 清零，zone_baseline 空表无豁免；
+> 静态 `SubsystemHooks` 表 + manifest 对账 + 六个子系统目录归位 + 契约下沉独立模块），
+> 阶段 3b（渲染特性/pass 节点体注册点）待开工。
 > 执行时在 §8 逐段写实测读数与偏离，**不要另开一份进度文档**。
 > 相关：`AGENTS.md` 项目哲学第 1/2 条（单一来源、访问路径必须消费来源）、
 > `docs/架构.md`（目录职责 / 依赖方向）、`docs/编辑器运行时边界与API.md`（子系统边界 / §1.2
@@ -104,7 +105,7 @@
 
 **`shader_playground`（第一试点，小而清楚）**
 
-- 主要代码：`kdx/app/subsystems/main_playground.cppm`（298 行）、`kdx/base/config/playground_config.cppm`
+- 主要代码：`kdx/app/subsystems/playground/main_playground.cppm`（298 行）、`kdx/base/config/playground_config.cppm`
   （287 行）、`configs/playground.lua`、`tests/test_playground_config.cppm`（323 行）及其它
   `main_*` 中的启动/挂点接线；
 - 与核心的接触面：`main:subsystems` 的 `shader_playground` 名字判断与启动 profile 挂点、
@@ -340,14 +341,17 @@ kdxapp（7）:    contracts, render_features, runtime, subsystems, registry, she
 
 把现有固定相位挂点抽象为 `SubsystemHooks`：
 
-- 每个子系统在 `kdx/app/subsystems/<id>/` 导出 hooks 描述符；相位对应现有
-  `AfterAssets`、`AfterEntities`、`AfterPhysicsScene`、`BeforeRtgi`、`AfterRtgiBake`、
-  `AfterRenderer`、`FrameBoundary`、`precheckScene`、`effectiveEnvSource` 等固定生命周期；
+- 每个子系统在 `kdx/app/subsystems/<id>/` 导出 hooks 描述符；相位对应固定生命周期
+  `AfterEntities`、`AfterPhysicsScene`、`BeforeRtgi`、`AfterRtgiBake`、
+  `AfterRenderer`、`FrameBoundary`、`precheckScene`、`effectiveEnvSource` 等
+  （`AfterAssets` 阶段 3a 实测为全仓无调用点的死挂点，已删除，见 §8）；
 - `kdx/app/<registry>/` 中是唯一汇总表；`main:subsystems` 只遍历表、按 `ActiveSubsystems` 分发，
   不再写字符串 `if`；
 - id 与配置合法性仍以 `kdx/base/config/subsystem_manifest.cppm` 为唯一真相源；
   增加测试断言 manifest id 集合 == hooks 表集合；
-- 首个迁移对象：`cellmap`、`playground`、`training`、`audio`、`physics`、`play`。
+- 首个迁移对象：`cellmap`、`playground`、`training`、`audio`、`physics`、`play`
+  （前四个有 manifest 描述符/静态表条目；`physics`/`play` 是场景驱动而非 `subsystems.lua`
+  子系统，仅目录归位，见 §8）。
 
 ### 3.3 注册点 B：渲染特性 / pass 节点体（scene + frame + app）
 
@@ -881,6 +885,95 @@ library 规则，不要求 C ABI、不做 dlopen）。源码仍按 `layer/zone` 
 
 **偏离/备注**：2b 未改 `docs/引擎分层细化_plan.md`（本节由主 agent 回填）；工作树待主 agent
 审阅后与 2a 一并提交。
+
+### 阶段 3a（2027-01-02：静态子系统注册点 + 契约下沉 + 子系统目录归位）
+
+**契约独立模块（全部新单元闭包 ≤60）**：
+
+- `kdx/base/config/config_path.cppm`（closure 2）：`configDir()` / `configPath` 自 `main:startup`
+  原样搬出（`KDX_CONFIG_DIR` 覆盖逻辑逐字不变）；`main:contract_common` 改
+  `export import config_path;` 保消费者零改动。
+- `kdx/base/config/subsystem_identity.cppm`（closure 2）：`ActiveSubsystems` /
+  `StartupProfileSelection` / `StartupProfileState` 自 `main:subsystem_contract` 下沉；
+  **偏离**：两个 profile 函数声明（`resolveSubsystemStartupProfile` /
+  `subsystemShaderHotReloadAllowed`）因 C++20 模块归属规则（声明与定义须同属模块 main，
+  跨模块实测 clang 报错）留在 `main:subsystem_contract` 兼容 shim。
+- `kdx/base/audio/audio_mount.cppm`（closure 8）：`AudioMountRequest{config, nullOutput}`，
+  供 runtime 向 audio 子系统传生命周期输入（runtime 不再 import `:audio`）。
+- `kdx/app/contracts/subsystem_camera_contract.cppm`（closure 18）：`CameraPoseTicketOwner` /
+  `FollowCameraState` 自 `main:contract_startup` 原样搬出；contract_startup 再导出。
+- `kdx/app/contracts/subsystem_hooks.cppm`（closure 59）：`SubsystemHooks` 全函数指针窄描述符
+  （`id` + 11 个相位/查询回调，无 `std::function`、无全局构造自注册）。`afterRenderer` 收窄为
+  `void(*)(entt::registry&)`（现有 playground/training 都不消费 Renderer/ShaderRegistry），
+  避免契约拖入 `shader_registry`/`vk_renderer`。
+- **`AfterAssets` 死挂点删除（偏离）**：全仓实测 `wireSubsystemsAfterAssets` 无任何调用点；
+  按行为不变原则删除声明/定义/表字段并同步 docs/CMake/源码注释；
+  `buildPlacementCatalogFromSidecars` 本体与测试保留但当前无接线，记为后续单独接线（需 A/B
+  画面锚）。同时避免把 `UploadedAssets` 拖进 `subsystem_hooks` 使新单元闭包超 60。
+- `subsystem_manifest.cppm` 新增纯函数 `validateSubsystemHookIds`（重复/未知/缺失逐条点名）。
+
+**子系统描述符 / registry 退化**：
+
+- 新增 `kdx/app/subsystems/training/main_training.cppm`（`main:training`，closure 60）：
+  `trainingSubsystemHooks()`（旧训练日志逐字保留；`trainingActive` / `trainingTemporalLoss`
+  读 `TrainingConfig` ctx）；`main:subsystems` 删 `runtime_config`/`kdxlogger` 与旧
+  `wireTrainingSubsystem`。
+- `main_cell_map.cppm` 导出 `cellMapSubsystemHooks()`（afterEntities/afterPhysicsScene/
+  beforeRtgi/afterRtgiBake/frameBoundary/precheckScene/effectiveEnvSource 纯转发）；
+  `main_playground.cppm` 导出 `playgroundSubsystemHooks()`（startupProfile 文案/路径拼接逐字
+  等价旧实现 + afterRenderer）；`main_audio.cppm` 导出 `audioSubsystemHooks()`
+  （FrameBoundary 读 `AudioMountRequest` 调 `wireAudio`）。
+- `main:playground` / `main:cell_map_camera` / `main:cell_style` / `main:play` 改直连独立契约
+  （`subsystem_identity` / `subsystem_camera_contract` / `config_path`），不再从 main 分区取类型。
+- `main:subsystems` 唯一静态表 `kHooks[]` 表序 = cellmap → playground → training → audio
+  （FrameBoundary 保证 cellmap 的 play 钩子先于 audio；AfterRenderer 两消费者无 ctx 交集）；
+  所有相位改为「遍历表 × `ActiveSubsystems::contains` × 回调非空」；训练能力位按表回调；
+  resolve profile 先 `validateSubsystemHookIds` 对账再按表调 `startupProfile`。
+- **额外拆分**：`main_cell_map.cppm` 加描述符后 538/500 代码行，按职责拆出
+  `kdx/app/subsystems/cellmap/main_cell_map_doc.cppm`（closure 14：doc 读取/解析/换场预检，
+  行为逐字保留）。
+
+**目录归位与运行时接线**：
+
+- 搬移：cellmap 7 件 + 新 doc 1 件 → `app/subsystems/cellmap/`；play/physics/playground 各 1 →
+  对应 `<id>/`；audio 自 `app/runtime/` → `app/subsystems/audio/`；training 新建。`main:*`
+  模块名保持不变，分区 importer 零改动。
+- `main_scene_world`：删 `import :audio` / `audio_config` / 直调 `wireAudio`；在
+  `wireStartupContexts` emplace `AudioMountRequest{configs.audio, configs.runtime.headless}`；
+  `wireFrameBoundaryServices` 删 audio 形参；音频由 FrameBoundary 表中 cellmap 之后的 audio
+  回调挂载（同帧玩法事件→音频顺序不变）。
+- **说明**：`physics` / `play` 不是 manifest 子系统（分别 scene.lua 驱动、cellmap 内部调用），
+  只迁目录不造伪 descriptor；manifest ↔ hooks 表对账覆盖四个子系统。
+
+**测试与读数**：
+
+- 新增 `tests/test_subsystem_hooks.cppm`（源码树扫描 `kSupported[]` id ↔
+  `app/subsystems/**/*.cppm` `.id = "..."` 集合 + `kHooks[]` 恰好 4 个不重复 `*SubsystemHooks()`
+  调用且各有 export 定义；合成源码正反阳性锚点）；`tests/test_subsystem_manifest.cppm` 增
+  `validateSubsystemHookIds` 合法/空/重复/缺失/未知用例与 M13 红线。
+- `cmake -B build` rc=0；`just build` rc=0；`--only style --strict` rc=0 / 0 警告
+  （647 `.cppm` 缓存命中；673 单元 / 3868 边 / 最大闭包 203 / 超预算 0；zone 7 层/50 zone、
+  已迁移 648/673、SCC 0、越级 0、子系统边界命中 0 / 主路径 6/6）。
+- `--only doc --strict` rc=0 / 0 警告（7695 声明）。
+- `just test` rc=0（两轮一致）：**2735 用例 / 455831 断言**（87 skipped，0 失败）。
+  +7 用例来自 manifest/hooks 新用例；+176 断言 = 7 个新 `.cppm` × `test_render_mode` 15 条
+  = +105，加新用例断言 +71。既有用例/断言未改。
+- 闭包收账：666 单元 / total 22972 → **673 单元 / total 23190（+218）**；
+  新模块 `config_path=2`/`subsystem_identity=2`/`audio_mount=8`/`subsystem_camera_contract=18`/
+  `subsystem_hooks=59`/`main:training=60`/`main:cell_map_doc=14`。同路径上升 30 个（+1~+3，
+  全部为契约模块/`subsystem_hooks` 入闭包或 shim 传递），下降 3 个（`main_contract_subsystems`
+  110→96、`main_scene_host` 138→129、`main_scene_world` 206→203）；搬迁文件对比旧同源：
+  `main_cell_map_camera` 49→20（−29 直连契约）、`main_playground` 58→75（+17 hooks）、
+  `main_audio` 25→70（+45 hooks）、`main_cell_map` 151→156（+5）等；无无解释上升。
+- 变异阳性锚点：临时删 `kHooks[]` 的 `audioSubsystemHooks(),` → `test_subsystem_hooks` 红
+  （`REQUIRE(3 == 4)`）；改 `main_training.cppm` `.id = "training"` → `"bogus"` → 集合对账红；
+  还原后均绿、无残留。
+- 工作树已在审阅后提交（3a 单 commit）；`zone_baseline.json` 保持空表未动。
+
+**偏离/备注**：删除死挂点 `AfterAssets`；`afterRenderer` 回调签名收窄；两个 profile 函数声明
+留在 `main:subsystem_contract`（C++20 模块归属）；新增 `main_cell_map_doc` 守 500 行红线；
+`physics`/`play` 仅目录归位无 descriptor。下一阶段 3b 按调研边界先做覆盖对账量具与 P3c 节点体
+登记表（water/bloom/rtgi/di_chain/fsr 的局部产物链表驱动推迟到 4b/4c 前）。
 
 **重开时机**：架构级重构完结时不删本文；若后续出现新的大层（编辑器/工具/资产）、
 现有 zone 列表无法表达新子系统边界、或注册点被第二套机制绕过，则重开本计划或升起新计划。

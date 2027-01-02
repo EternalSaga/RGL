@@ -3,10 +3,10 @@ module;
 // 仅供 main 各分区按需 import；不要再让所有 main:* 分区 import 整个 main
 // （那会让每个分区的 import 闭包都背上主接口的全部依赖）。
 export module main:contract_startup;
+export import subsystem_camera_contract;  // CameraPoseTicketOwner / FollowCameraState 已下沉为独立契约（阶段 3a）
 import kdxstd;
 import kdxentt;
 import camera_config;
-import camera;
 import audio_config;
 import input_map;
 import editor_ui_link;
@@ -59,30 +59,6 @@ export struct EngineLaunchOptions {
 	int windowWidth = 0;                     ///< 包装窗口的像素宽（兜底/日志）
 	int windowHeight = 0;                    ///< 包装窗口的像素高（兜底/日志）
 	std::shared_ptr<ExternalViewport> externalViewport;  ///< 非空 = 外部 present surface（原生 Wayland）
-};
-
-
-/**
- * 当前相机 owner 子系统的 F1 机位回执处理器（registry ctx；owner 注册，核心运行时输入桥调用）。
- *
- * `execute` 只在引擎线程帧边界执行：读当前 Camera、写 `[camera_saved]` 日志、返回成功/拒绝。
- * 没有该 ctx = 当前没有相机 owner（例如未声明 shader_playground / cellmap）。
- */
-export struct CameraPoseTicketOwner {
-	std::string name;  ///< owner 名（"shader_playground" / "cellmap"；归因/测试用）
-	std::function<EditorResult(EditorTicket, const EditorOp&, const Camera&)> execute;
-};
-
-
-/**
- * 跟随相机 rig 的当前生效状态（registry ctx；场景档基线 → 子系统 style.camera 覆盖 →
- * 编辑器实时调整的唯一运行时值）。`enabled=false` = 不启用跟随（旧场景逐位不变）。
- * 实际姿态更新由 postCamera 尾部的跟随控制器执行，写 Camera 前经 ControlDispatcher 裁决。
- */
-export struct FollowCameraState {
-	bool enabled = false;            ///< 是否启用固定高度跟随 rig
-	CameraFollowRig rig;             ///< 高度/距离/方位/俯仰/可旋转（rotate 缺省来自 camera.lua）
-	std::string lastDecisionReason;  ///< 最近一次 dispatcher 裁决原因（拒绝/Drop 归因）
 };
 
 

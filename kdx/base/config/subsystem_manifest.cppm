@@ -27,6 +27,13 @@ module;
  *   无 `..` 路径段，**反斜杠直接拒绝**（不当作分隔符——配置路径只用 `/`，避免两平台
  *   语义分叉）；`config` 省略 = 该子系统无配置入口；
  * - catalog 条目的每个 dependency 必须都在本次 selection 里声明，缺失时点名缺少的子系统。
+ *
+ * ## 注册表对账（`validateSubsystemHookIds`，阶段 3a）
+ *
+ * app 侧静态 `SubsystemHooks` 表的 id 集合必须与 `supportedSubsystems()` 的 name 集合相等：
+ * 重复 hook id / manifest 有而 hooks 无 / hooks 有而 manifest 无都返回 `ConfigLoadFailed`
+ * 并点名具体 id。`main:subsystems::resolveSubsystemStartupProfile` 在启动期调用它做响亮失败，
+ * `tests/test_subsystem_hooks.cppm` 另在源码树侧做同样集合对账。
  */
 export module subsystem_manifest;
 import kdxfmt;
@@ -97,6 +104,21 @@ export std::span<const SubsystemDesc> supportedSubsystems();
  */
 export [[nodiscard]] std::expected<SubsystemSelection, Error> parseSubsystemManifest(
 	const LuaTable& root, std::span<const SubsystemDesc> catalog);
+
+/**
+ * 子系统静态 hooks 表 id 与 manifest 清单集合对账（`main:subsystems` 启动期调用）。
+ *
+ * 三条判据逐条响亮失败（ConfigLoadFailed，消息点名具体 id）：
+ *  - hookIds 有重复 → `duplicate hook id '<id>'`；
+ *  - catalog 有而 hookIds 无 → `manifest subsystem '<name>' has no hooks descriptor`；
+ *  - hookIds 有而 catalog 无 → `unknown hook id '<id>' (not in supportedSubsystems())`。
+ * 两侧都空 / 集合恰好相等 → nullopt（通过）。
+ * @param catalog 受支持子系统完整清单（调用方传 `supportedSubsystems()`；测试可传自造表）
+ * @param hookIds 静态 hooks 表收集到的子系统 id（保表序）
+ * @return nullopt = 集合相等且无重复；有值 = 第一处不匹配的可读错误
+ */
+export std::optional<Error> validateSubsystemHookIds(std::span<const SubsystemDesc> catalog,
+	std::span<const std::string_view> hookIds);
 
 namespace {
 
@@ -297,6 +319,60 @@ std::expected<SubsystemSelection, Error> parseSubsystemManifest(const LuaTable& 
 	if (auto error = checkDependencies(selection, catalog))
 		return std::unexpected(std::move(*error));
 	return selection;
+}
+
+namespace {
+
+/** 判据 1：hooks 表内是否出现重复 id（返回第一处重复的 ConfigLoadFailed）。 */
+[[nodiscard]] std::optional<Error> checkDuplicateHookIds(
+	std::span<const std::string_view> hookIds) {
+	for (size_t i = 0; i < hookIds.size(); ++i)
+		for (size_t j = 0; j < i; ++j)
+			if (hookIds[i] == hookIds[j])
+				return Error{ErrorCode::ConfigLoadFailed,
+					fmt::format("subsystems hooks: duplicate hook id '{}'", hookIds[i])};
+	return std::nullopt;
+}
+
+/** 判据 2：hooks 表是否出现 manifest 未登记的名字（未知 id）。 */
+[[nodiscard]] std::optional<Error> checkUnknownHookIds(std::span<const SubsystemDesc> catalog,
+	std::span<const std::string_view> hookIds) {
+	for (const std::string_view hookId : hookIds)
+		if (catalogEntryOf(catalog, hookId) == nullptr)
+			return Error{ErrorCode::ConfigLoadFailed,
+				fmt::format("subsystems hooks: unknown hook id '{}' (not in supportedSubsystems())",
+					hookId)};
+	return std::nullopt;
+}
+
+/** 判据 3：manifest 是否登记了却没有 hooks 描述符的子系统。 */
+[[nodiscard]] std::optional<Error> checkMissingHookIds(std::span<const SubsystemDesc> catalog,
+	std::span<const std::string_view> hookIds) {
+	for (const SubsystemDesc& desc : catalog) {
+		bool found = false;
+		for (const std::string_view hookId : hookIds)
+			if (hookId == desc.name) {
+				found = true;
+				break;
+			}
+		if (!found)
+			return Error{ErrorCode::ConfigLoadFailed,
+				fmt::format("subsystems hooks: manifest subsystem '{}' has no hooks descriptor",
+					desc.name)};
+	}
+	return std::nullopt;
+}
+
+}  // namespace
+
+/** 子系统静态 hooks 表 id 与 manifest 清单集合对账（接口语义见上方声明注释）。 */
+std::optional<Error> validateSubsystemHookIds(std::span<const SubsystemDesc> catalog,
+	std::span<const std::string_view> hookIds) {
+	if (auto error = checkDuplicateHookIds(hookIds))
+		return error;
+	if (auto error = checkUnknownHookIds(catalog, hookIds))
+		return error;
+	return checkMissingHookIds(catalog, hookIds);
 }
 
 }  // namespace Knodax

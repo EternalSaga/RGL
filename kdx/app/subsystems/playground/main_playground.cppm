@@ -23,9 +23,10 @@ import kdxentt;
 import kdxglm;
 import kdxxjson;
 import kdxfmt;
-import :subsystem_contract;
-import :contract_common;
-import :contract_startup;
+import subsystem_identity;        // StartupProfileSelection / ActiveSubsystems / StartupProfileState
+import subsystem_camera_contract;  // CameraPoseTicketOwner（契约下沉自 main:contract_startup）
+import subsystem_hooks;            // SubsystemHooks（本子系统静态描述符）
+import subsystem_manifest;         // SubsystemEntry（启动 profile 回调形参）
 
 import kdxstd;
 import playground_config;
@@ -293,6 +294,47 @@ export void wirePlaygroundSubsystem(entt::registry& registry) {
 			applyCameraActions(camera, *actions, dt, KDXLogger::getInstance());
 		},
 	});
+}
+
+namespace {
+
+/**
+ * 启动 profile 回调（原 main:subsystems 的 resolveSubsystemStartupProfile 里的
+ * shader_playground 分支原样搬来）：缺 config 的 ConfigLoadFailed 文案逐字不变；
+ * 路径拼接与旧 configPath 等价（dir 非空且末字符不是分隔符时加 '/'，再拼声明的 config）。
+ */
+std::expected<std::optional<StartupProfileSelection>, Error> playgroundStartupProfileHook(
+	const SubsystemEntry& entry, std::string_view configDir) {
+	if (!entry.config.has_value())
+		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+			"subsystems manifest: subsystem 'shader_playground' requires key 'config'"});
+	std::string path{configDir};
+	if (!path.empty() && path.back() != '/' && path.back() != '\\')
+		path.push_back('/');
+	path += *entry.config;
+	auto resolved = resolvePlaygroundProfile(path);
+	if (!resolved)
+		return std::unexpected(std::move(resolved.error()));
+	return std::optional<StartupProfileSelection>{std::move(*resolved)};
+}
+
+/** AfterRenderer 回调：装配 /camera 相机命令服务与相机输入控制挂点（纯转发）。 */
+void playgroundAfterRendererHook(entt::registry& registry) {
+	wirePlaygroundSubsystem(registry);
+}
+
+}  // namespace
+
+/**
+ * shader_playground 子系统的静态生命周期描述符（id = manifest 的 "shader_playground"）。
+ * @return 描述符（startupProfile / afterRenderer 两个相位，其余 nullptr）
+ */
+export SubsystemHooks playgroundSubsystemHooks() {
+	return SubsystemHooks{
+		.id = "shader_playground",
+		.afterRenderer = &playgroundAfterRendererHook,
+		.startupProfile = &playgroundStartupProfileHook,
+	};
 }
 
 }  // namespace Knodax

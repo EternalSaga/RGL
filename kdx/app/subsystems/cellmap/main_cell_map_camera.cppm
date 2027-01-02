@@ -16,7 +16,7 @@ module;
  */
 export module main:cell_map_camera;
 import kdxentt;
-import :contract_startup;
+import subsystem_camera_contract;  // CameraPoseTicketOwner（契约下沉自 main:contract_startup）
 
 import kdxstd;
 import camera;       // Camera / CameraControlHook / FollowRigActionGate / applyCameraActions

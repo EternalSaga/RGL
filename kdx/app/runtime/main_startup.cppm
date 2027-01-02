@@ -27,7 +27,7 @@ module;
 module main:startup;
 import kdxfmt;
 import :subsystem_contract;
-import :contract_common;
+import config_path;
 import :contract_startup;
 import :contract_graph;
 
@@ -50,20 +50,8 @@ import kdxlogger;
 
 namespace Knodax {
 
-/** 配置目录（KDX_CONFIG_DIR env 覆盖；契约见 main.cppm configDir 注释）。 */
-std::string configDir() {
-	const char* dir = std::getenv("KDX_CONFIG_DIR");  // std::getenv 经 import kdxstd（kdxstd.cppm 已导出）
-	return (dir && *dir) ? std::string(dir) : std::string("configs");
-}
-
-/** 配置文件路径拼接（configDir + 尾分隔符按需 + 文件名）。 */
-std::string configPath(const char* fileName) {
-	std::string dir = configDir();
-	if (!dir.empty() && dir.back() != '/' && dir.back() != '\\')
-		dir.push_back('/');
-	dir += fileName;
-	return dir;
-}
+// configDir / configPath 的定义已迁到独立模块 config_path（kdx/base/config/config_path.cppm）：
+// main:* 分区不能让独立/外部模块 import，而子系统与阶段 4 shared library 都要读配置目录。
 
 /**
  * 各份配置的公共「加载失败即日志并返回空」外壳。抽出的理由 = 同一段 if(!r){if(logger)...}
