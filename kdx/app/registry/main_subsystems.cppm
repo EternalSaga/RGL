@@ -18,6 +18,15 @@ module;
  *
  * 失效形态 = 声明了子系统却没分发（挂错名字/挂点时序错），或没声明却被分发；两者都由
  * `ActiveSubsystems::contains` 的单一判据决定，不在主路径各处写 `if`。
+ *
+ * ## 阶段 3b：registry zone 的第二张静态表
+ * 本分区（registry zone 唯一实现文件）今同时持两张静态表：
+ *   ① `subsystemHooksTable()` —— 子系统生命周期挂点（上节，按 `ActiveSubsystems` 分发）；
+ *   ② `rendererFeatureHooks()` —— 渲染特性节点体登记 hooks（对应 `main:contract_pass_registration`
+ *      声明的 `RendererFeatureHooks`；`main:scene` 的 `assembleBackEnd` 在构造 `Renderer` 之前的
+ *      固定阶段按表遍历调用 `registerBodies`）。
+ * 两表均**显式表序驱动、无全局构造自注册**；registry zone 不 import 任何 feature 实现分区
+ * （回调函数指针由 contract 声明、各 feature 分区定义）。
  */
 module main:subsystems;
 import kdxentt;
@@ -30,6 +39,7 @@ import vkerror;            // Error / ErrorCode
 
 import :subsystem_contract;   // resolveSubsystemStartupProfile / subsystemShaderHotReloadAllowed 声明（定义在本分区）
 import :contract_subsystems;  // 通用阶段挂点与查询声明
+import :contract_pass_registration;  // 阶段 3b：RendererFeatureHooks / rendererFeatureHooks 声明
 import scene_config;  // SceneConfig
 import asset_table;   // AssetTable
 import vk_device;     // DeviceContext
@@ -214,6 +224,38 @@ bool subsystemTrainingTemporalLoss(entt::registry& registry) {
 		return hook.trainingTemporalLoss(registry);
 	}
 	return false;
+}
+
+/**
+ * 渲染特性节点体登记静态表（阶段 3b；声明见 contract_pass_registration）。
+ *
+ * ## 表序契约（顺序显式，不是随意排列）
+ * 此序 = 原 `main:scene` 中这批注册的相对顺序（`registerShadowGraphBodies` 聚合内
+ * evssm → izb → point_evssm → hi_z → di → gtao → ssgi，加上树内 `material_debug` 与
+ * `meshlet_cull` 两处内联登记）：**`hi_z` 必须排在 `di.raster` / `ao.gtao` / `gi.ssgi` 之前**
+ * —— 三者按名领 `hi_z` 全 mip sampled 槽，违反会在各自 register 函数内 throw；
+ * 图落图先后由 `RgFeatureCatalog` 的 after/before 管，本表只管装配期节点体登记
+ * （固定阶段 P3c，全部在 Renderer 构造之前；与未迁的 legacy 注册无 preFrame 顺序依赖）。
+ *
+ * `point_shadows.hybrid` 与 `point_shadows.evssm` 共用同一两枚 body 状态 / 同一回调用
+ * `registerPointEvssmPasses` 按图事实登记 ⟹ 表只挂一条 evssm provider（同回调挂两条 =
+ * 第二次 add 重名 throw）；hybrid 复用该 provider，不重复登记。
+ * @return 静态表视图（每条 = catalog implementation id + 节点体登记回调）
+ */
+std::span<const RendererFeatureHooks> rendererFeatureHooks() {
+	static const RendererFeatureHooks kRendererFeatureHooks[] = {
+		{.featureId = "meshlet_cull", .registerBodies = &registerMeshletCullFeatureBodies},
+		{.featureId = "diagnostics.material_debug",
+			.registerBodies = &registerMaterialDebugFeatureBodies},
+		{.featureId = "shadow.evssm", .registerBodies = &registerEvssmFeatureBodies},
+		{.featureId = "shadow.izb", .registerBodies = &registerIzbFeatureBodies},
+		{.featureId = "point_shadows.evssm", .registerBodies = &registerPointEvssmFeatureBodies},
+		{.featureId = "hi_z", .registerBodies = &registerHiZFeatureBodies},
+		{.featureId = "di.raster", .registerBodies = &registerDiTileCullFeatureBodies},
+		{.featureId = "ao.gtao", .registerBodies = &registerGtaoTraceFeatureBodies},
+		{.featureId = "gi.ssgi", .registerBodies = &registerSsgiTraceFeatureBodies},
+	};
+	return kRendererFeatureHooks;
 }
 
 }  // namespace Knodax

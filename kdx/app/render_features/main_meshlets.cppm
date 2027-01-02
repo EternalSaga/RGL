@@ -10,11 +10,15 @@ module;
 // （wireClusterRangeTable 定义处，经 main.cppm 接口声明跨分区调用）。
 // **★M 阴影段真 MDI 行表**半区（载体接线 + 条目烘焙与回填）在 main:meshlet_mdi（同法经
 // main.cppm 跨分区调用，调用点仍在本文件的 wireMeshletPostRegistration 里按原顺序排第④⑤步）。
+// 阶段 3b：本分区兼持 `meshlet_cull` 图首节点体的静态登记包装
+// `registerMeshletCullFeatureBodies`（声明见 contract_pass_registration；原 main_scene.cppm
+// 内联 if 块原样搬入，服务非空才登记，语义/条目名逐位不变）。
 module main:meshlets;
 import kdxentt;
 import kdxfmt;
 import :contract_assets;
 import :contract_meshlet;
+import :contract_pass_registration;  // 阶段 3b：RgFeatureBodyCtx / registerMeshletCullFeatureBodies 声明
 
 import kdxstd;
 import kdxlogger;
@@ -32,6 +36,10 @@ import scene_data;     // kShadowMapSize（阴影图边长，与模型条目同�
 import meshlet_shadow_args;  // MeshletShadowArgsService（★M-1a：真 MDI 行表的 GPU 载体，装配层持有）
 import render_list;          // collectMeshletOverlay（叠加条目采集）+ MeshletMdiShadowActivation 生效标记的读侧（★M-1b 第⑤步 emplace，定义在 main:meshlet_mdi）
 import meshlet_cull_service;  // MeshletCullService（★1-a2-i 逐簇剔除的 GPU 侧载体，装配层构造）
+import meshlet_cull_body;     // 阶段 3b：MeshletCullBody（图首逐簇剔除节点体）
+import compute_registry;      // 阶段 3b：ComputeRegistry（节点体登记处）
+import offgraph_sync;         // 阶段 3b：OffGraphSync（节点体构造期申报边）
+import pass_vocabulary;       // 阶段 3b：kMeshletCullState（条目名 = pass state）
 import meshlet_cull_types_generated;  // kClusterStride（簇头表条数 = 剔除标志下标上界，★1-a2-i）
 import render_graph;   // ensureShadowMapSlot（幂等，按名缓存命中同槽）
 import gltf_loader;    // GltfModel/GltfPrimitive（逐 primitive 风格派生）
@@ -613,6 +621,18 @@ void wireMeshletPostRegistration(entt::registry& registry, const UploadedAssets&
 	// 整体仍在 assembleBackEnd 之前 → DGC/GpuCull 的 entries 快照含新条目，时序论证与三态
 	// 结论 → wireMeshletMdiShadowActivation 头注释。门关 = 零条目零 INFO 零 ctx）。
 	wireMeshletMdiShadowActivation(registry, pipelines, assetTable, assembly, cfg, device);
+}
+
+/**
+ * meshlet_cull 图首逐簇剔除节点体的静态登记包装（阶段 3b；声明见 contract_pass_registration；
+ * 表项在 main:subsystems）。服务为空 = 门关/无产物 ⟹ 不登记（原 main_scene 内联 if 同语义）。
+ * @param ctx 装配期窄服务上下文
+ */
+void registerMeshletCullFeatureBodies(RgFeatureBodyCtx& ctx) {
+	if (ctx.meshletCullService == nullptr)
+		return;
+	ctx.compute.add(std::make_unique<MeshletCullBody>(*ctx.meshletCullService, ctx.sync),
+		std::string{kMeshletCullState});
 }
 
 }  // namespace Knodax

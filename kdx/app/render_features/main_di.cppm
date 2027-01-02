@@ -10,6 +10,8 @@ module;
 // main_scene.cppm 500 行红线（不压行数）。
 module main:di;
 
+import :contract_pass_registration;
+
 import kdxstd;
 import render_graph;        // kHiZName / kDiTileCullPassName / graphHasPassState
 import pass_vocabulary;     // kDiTileCullState
@@ -55,6 +57,16 @@ void registerDiTileCullBody(ComputeRegistry& registry, DeviceContext& device,
 			"registerDiTileCullBody（di_tile_cull 从共享 Hi-Z mip4 取 tile 深度上界）");
 	registry.add(std::make_unique<DiTileCullBody>(device, resources, sceneData, sync, *hiZSlot),
 		std::string{kDiTileCullPassName});
+}
+
+/**
+ * di.raster 的 Tiled 剔除节点体静态登记包装（阶段 3b；声明见 contract_pass_registration；
+ * 表项在 main:subsystems，排在 hi_z 之后）。
+ * @param ctx 装配期窄服务上下文
+ */
+void registerDiTileCullFeatureBodies(RgFeatureBodyCtx& ctx) {
+	registerDiTileCullBody(ctx.compute, ctx.device, ctx.resources, ctx.rtCache, ctx.sceneData,
+		ctx.sync, ctx.graph);
 }
 
 }  // namespace Knodax

@@ -1,9 +1,10 @@
 # 引擎分层细化：层内 zone 目录 + 静态注册点
 
-> 状态（2027-01-02）：方案定稿（含子系统 shared library 拆分轨道）；阶段 0、1、2、3a 已落地
+> 状态（2027-01-02）：方案定稿（含子系统 shared library 拆分轨道）；阶段 0、1、2、3a、3b 已落地
 > （zone/SCC 检查与目录搬移；39 条跨 zone 越级边清零、4 个同层 SCC 清零，zone_baseline 空表无豁免；
-> 静态 `SubsystemHooks` 表 + manifest 对账 + 六个子系统目录归位 + 契约下沉独立模块），
-> 阶段 3b（渲染特性/pass 节点体注册点）待开工。
+> 静态 `SubsystemHooks` 表 + manifest 对账 + 六个子系统目录归位 + 契约下沉独立模块；
+> 渲染特性/pass 节点体静态 hooks 表 + 覆盖对账 + P3c 登记迁移），
+> 阶段 4a（`kdxsub_playground`）/ 4c（图编译器独立目标）待开工。
 > 执行时在 §8 逐段写实测读数与偏离，**不要另开一份进度文档**。
 > 相关：`AGENTS.md` 项目哲学第 1/2 条（单一来源、访问路径必须消费来源）、
 > `docs/架构.md`（目录职责 / 依赖方向）、`docs/编辑器运行时边界与API.md`（子系统边界 / §1.2
@@ -974,6 +975,73 @@ library 规则，不要求 C ABI、不做 dlopen）。源码仍按 `layer/zone` 
 留在 `main:subsystem_contract`（C++20 模块归属）；新增 `main_cell_map_doc` 守 500 行红线；
 `physics`/`play` 仅目录归位无 descriptor。下一阶段 3b 按调研边界先做覆盖对账量具与 P3c 节点体
 登记表（water/bloom/rtgi/di_chain/fsr 的局部产物链表驱动推迟到 4b/4c 前）。
+
+### 阶段 3b（2027-01-02：渲染特性/pass 节点体静态注册点 + 覆盖对账）
+
+**设计落点（复用现有文件守闭包预算）**：
+
+- 新增纯数据模块 `kdx/base/core/render_feature_body_map.cppm`（closure **2**，≤60）：
+  `kHookedRenderFeatureIds`（9 项：`shadow.evssm`/`shadow.izb`/`point_shadows.evssm`/`hi_z`/
+  `di.raster`/`ao.gtao`/`gi.ssgi`/`diagnostics.material_debug`/`meshlet_cull`）、
+  `kLegacyRenderFeatureIds`（8 项：仍由 `main_scene` 直接 register* 的 `aa.fsr`/`upscale.train`/
+  `gi.realtime`/`di.restir`/`water`/`bloom`/`vfx`/`material.transmission`）、
+  `kCatalogExemptStates`（`{"upscale"}`：vendor 单节点 legacy body，由 `main:fsr_node` 的
+  `registerFsrBody` 注册但目录 `aa.fsr` 只申报自家 8 段 `upscale_*`，非 plan-only；测试同时
+  断言豁免必须真无 catalog provider 防陈旧豁免）。`point_shadows.hybrid` 与 `point_shadows.evssm`
+  共用同一对 body/回调，不重复挂表。
+- 描述符类型与声明放 `kdx/app/contracts/main_contract_pass_registration.cppm`（避免新开
+  >60 闭包 app 单元）：`RgFeatureBodyCtx`（节点体登记阶段窄服务面：compute/graphics/sync/
+  device/resources/rtCache/sceneData/pipelines/samplers/izbService/graph/renderExtent/
+  gbSlots/meshletCullService/materialDebug 两位）、`RgFeatureBodyFn`、`RendererFeatureHooks`
+  （`featureId` + `registerBodies`）、9 个 `register*FeatureBodies` 声明与
+  `rendererFeatureHooks()` 声明。
+- 静态表定义放 `kdx/app/registry/main_subsystems.cppm`（registry zone 唯一现有文件；表 =
+  `kRendererFeatureHooks[]`，显式表序、函数内 static 无全局构造自注册）：表序 = 原 `main_scene`
+  中这批注册的相对顺序（meshlet_cull → material_debug → evssm → izb → point_evssm → hi_z →
+  di.raster → ao.gtao → gi.ssgi），`hi_z` 先于 di/ao/ssgi 的硬依赖由测试钉住；图落图先后仍由
+  `RgFeatureCatalog` after/before 管，本表只管装配期 P3c 固定阶段。
+
+**登记迁移（行为/错误串/日志逐字保留）**：
+
+- `main_scene.cppm` 的三个匿名 shadow register 函数（EVSSM 矩链 / IZB / 点光 EVSSM）原样搬入
+  `kdx/app/render_features/main_shadow_slots.cppm`（文件头补 shadow 节点体登记职责）并加 ctx 包装；
+  `hi_z`/`di`/`ao`/`ssgi`/`material_debug`/`meshlets` 各自加 `register*FeatureBodies(ctx)` 纯转发
+  （原 `register*` 函数保留，不动 tests/调用面）；`meshlet_cull` 原 `main_scene` 内联登记迁入
+  `main_meshlets` 包装。
+- `main_scene.cppm` 删 3 个匿名函数 + `registerShadowGraphBodies` 聚合 + meshlet_cull 内联 if +
+  material_debug 直接调用；新增文件内 helper `registerHookedFeatureBodies`（守 assembleBackEnd
+  ≤100 代码行）构造 `RgFeatureBodyCtx` 并遍历 `rendererFeatureHooks()`；删 5 个不再用的 body
+  imports。原始行 929→864、直接 import 51→46、检查器代码行 462→423（<500）。
+- 迁移边界（按调研）：`water`/`bloom`/`rtgi`/`di_chain`/`fsr` 与 `assembleHdrAoChain`/
+  `gBuffer`/烘焙槽等局部产物链强耦合，本阶段保持直接调用并在覆盖表显式标 legacy；留待 4b/4c
+  前产物链拆分后再表驱动。`main:fsr_node` 的训练污染仍归 4b。
+
+**测试与读数**：
+
+- 新增 `tests/test_render_feature_hooks.cppm`（2 用例 / 56 断言）：
+  ① 词表 `kComputePassStates`(57)+`kGraphicsPassStates`(3) ↔ `builtinFeatureCatalog()`
+  `providesPasses`/`providesPassPrefixes` ↔ hooked/legacy/exempt 覆盖对账（缺覆盖/未知 id/
+  重复/交集/陈旧清单/陈旧豁免/挂空钩子逐条红）；
+  ② 源码树扫描 `main_subsystems.cppm` 的 `kRendererFeatureHooks[]` `.featureId` 集合 ==
+  `kHookedRenderFeatureIds`，并断言 `hi_z` 顺序不变量；纯 helper 合成数据正反阳性锚点。
+- `cmake -B build` rc=0；`just build` rc=0；`--only style --strict` rc=0 / 0 警告
+  （648 `.cppm`；674 单元 / total 23396 / 最大闭包 203 / 超预算 0；zone 7/50、SCC 0、越级 0）；
+  `--only doc --strict` rc=0 / 0 警告（7717 声明）。
+- 闭包收账：673 单元 / 23190 → **674 单元 / 23396（+206）**；新模块 `render_feature_body_map=2`。
+  同路径上升：`main_contract_pass_registration` 67→84(+17，ctx 引入 6 个服务类型 imports)、
+  `main_subsystems` 172→178(+6，import contract_pass_registration)、`main_hi_z` 60→91(+31)、
+  `main_di` 57→87(+30)、`main_ao` 57→88(+31)、`main_ssgi` 58→89(+31)、`main_material_debug`
+  72→88(+16)、`main_meshlets` 133→137(+4)、`main_shadow_slots` 61→107(+46，搬入 shadow body
+  登记 imports)；`main_scene` 194→186(−8)。无新增 >60 单元，所有上升有归因。
+- `just test` rc=0 两轮一致：**2737 用例 / 455902 断言**（87 skipped，0 失败）。相对
+  2735/455831：+2 用例 / +71 断言 = 新测试 56 + 新 `.cppm` 触发 `test_render_mode` 15 条；
+  既有测试源码未改（仅 tests/CMakeLists 加一行登记）。
+- 变异阳性锚点（均还原并 sha256 校验）：删表 `di.raster` → 红（8 vs 9）；复制 `meshlet_cull`
+  → 红（重复/条数）；`hi_z` 移到 `di.raster` 后 → 红（顺序不变量）；`pass_vocabulary` 加
+  `"bogus_state"` → 红（点名未覆盖 state）。
+- 偏离/风险：为守 `assembleBackEnd` 100 行红线抽 `registerHookedFeatureBodies`；meshlet_cull /
+  material_debug 并表后相对非迁移注册位置迁移，但均无 preFrame 顺序依赖且在 Renderer 构造前；
+  中等闭包（84/90/107）来自共享 `RgFeatureBodyCtx` 服务面，已记录为后续 4c 边界清理可继续收缩项。
 
 **重开时机**：架构级重构完结时不删本文；若后续出现新的大层（编辑器/工具/资产）、
 现有 zone 列表无法表达新子系统边界、或注册点被第二套机制绕过，则重开本计划或升起新计划。

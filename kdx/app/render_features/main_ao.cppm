@@ -14,6 +14,7 @@ module;
 module main:ao;
 
 import :contract_common;
+import :contract_pass_registration;
 
 import kdxstd;
 import render_graph;        // kHiZName / kGBufferNormalName / kGtaoRawName / graphHasPassState
@@ -83,6 +84,16 @@ void registerGtaoTraceBody(ComputeRegistry& registry, DeviceContext& device, Res
 			"GTAO trace 落图但 gtao_raw 没有 STORAGE_IMAGE 槽——ensureGtaoRawSlot 必须先于本节点体");
 	registry.add(std::make_unique<GtaoTraceBody>(device, resources, sceneData, depthSlot,
 		*hiZSlot, *normalSlot, *gtaoRawStorageSlot), std::string{kGtaoTraceState});
+}
+
+/**
+ * ao.gtao 的 GTAO trace 节点体静态登记包装（阶段 3b；声明见 contract_pass_registration；
+ * 表项在 main:subsystems，排在 hi_z 之后）。
+ * @param ctx 装配期窄服务上下文
+ */
+void registerGtaoTraceFeatureBodies(RgFeatureBodyCtx& ctx) {
+	registerGtaoTraceBody(ctx.compute, ctx.device, ctx.resources, ctx.rtCache, ctx.sceneData,
+		ctx.graph);
 }
 
 }  // namespace Knodax

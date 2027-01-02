@@ -13,6 +13,7 @@ module;
 module main:ssgi;
 
 import :contract_common;
+import :contract_pass_registration;
 
 import kdxstd;
 import kdxvk;               // vk::Extent2D
@@ -110,6 +111,16 @@ void registerSsgiTraceBody(ComputeRegistry& registry, DeviceContext& device, Res
 	if (hasSpatial)
 		registry.add(std::make_unique<SsgiSpatialBody>(device, resources, slots.temp.sampled,
 			slots.guide.sampled, slots.filtered.storage), std::string{kSsgiSpatialState});
+}
+
+/**
+ * gi.ssgi 的 SSGI trace/temporal/spatial 节点体静态登记包装（阶段 3b；声明见
+ * contract_pass_registration；表项在 main:subsystems，排在 hi_z 之后）。
+ * @param ctx 装配期窄服务上下文
+ */
+void registerSsgiTraceFeatureBodies(RgFeatureBodyCtx& ctx) {
+	registerSsgiTraceBody(ctx.compute, ctx.device, ctx.resources, ctx.rtCache, ctx.sceneData,
+		ctx.samplers.ensureShared(), ctx.renderExtent, ctx.graph);
 }
 
 }  // namespace Knodax

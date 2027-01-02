@@ -49,4 +49,14 @@ void registerMaterialDebugPass(ComputeRegistry& registry, DeviceContext& device,
 		std::string{kMaterialDebugState});
 }
 
+/**
+ * diagnostics.material_debug 节点体的静态登记包装（阶段 3b；声明见 contract_pass_registration；
+ * 表项在 main:subsystems）。
+ * @param ctx 装配期窄服务上下文
+ */
+void registerMaterialDebugFeatureBodies(RgFeatureBodyCtx& ctx) {
+	registerMaterialDebugPass(ctx.compute, ctx.device, ctx.resources, ctx.rtCache, ctx.sceneData,
+		ctx.gbSlots, ctx.renderExtent, ctx.materialDebugDecorated, ctx.materialDebugViewCode);
+}
+
 }  // namespace Knodax

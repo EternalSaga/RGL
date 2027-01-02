@@ -15,6 +15,7 @@ module;
 module main:hi_z;
 
 import :contract_common;
+import :contract_pass_registration;
 
 import kdxstd;
 import kdxvk;
@@ -81,6 +82,16 @@ void registerHiZBody(ComputeRegistry& registry, DeviceContext& device, Resources
 	const RtAttachmentSpec spec = rtSpecFor(compiled);
 	registry.add(std::make_unique<HiZBody>(device, resources, rtCache, sync, depthSlot, spec,
 		renderExtent), std::string{kHiZState});
+}
+
+/**
+ * shared Hi-Z 节点体静态登记包装（阶段 3b；声明见 contract_pass_registration；表项在
+ * main:subsystems，必须排在 di.raster / ao.gtao / gi.ssgi 之前——三者按名领 hi_z 全 mip 槽）。
+ * @param ctx 装配期窄服务上下文
+ */
+void registerHiZFeatureBodies(RgFeatureBodyCtx& ctx) {
+	registerHiZBody(ctx.compute, ctx.device, ctx.resources, ctx.rtCache, ctx.sync, ctx.graph,
+		ctx.renderExtent);
 }
 
 }  // namespace Knodax
