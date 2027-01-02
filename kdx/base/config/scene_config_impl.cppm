@@ -15,7 +15,6 @@ import scene_context;
 import lua_config;
 import lua_roles_generated;
 import lua_read;  // 批 0（相对坐标计划）：readVec3 的唯一一份实现（这里与 camera_config_impl 曾各有一份逐行同构副本）
-import asset_profile;  // 债-161 批 B：applyUnitScale（rootTransformOf 的资产单位修正，恒等早退 = 门关逐位不变）
 import material_wiring;  // 材质接线收敛刀 2：从同目录 material_wiring.lua 覆盖 pipelines/两族风格表/pattern
 import gltf_material;  // P2b：isTransparentMaterial（透明段族判据的唯一 C++ 出处）
 
@@ -695,7 +694,7 @@ glm::dmat4 rootTransformOf(const SceneEntityDesc& ent, float unitScale) {
 	rs = glm::rotate(rs, glm::radians(ent.rotation.z), glm::vec3(0.0f, 0.0f, 1.0f));
 	// 均匀缩放 = 实例缩放 × 资产单位修正（债-161 批 B）。🔴 走 applyUnitScale 而不是直接乘：
 	// unitScale == 1.0f（无 sidecar / 键缺失 = 门关）时它**逐位返回 ent.scale**，
-	// 恒等由结构保证，不赌「乘 1.0 恰好不舍入」（纪律 → asset_profile::applyUnitScale 头注释）。
+	// 恒等由结构保证，不赌「乘 1.0 恰好不舍入」（纪律 → gltf_material::applyUnitScale 头注释）。
 	rs = glm::scale(rs, glm::vec3(applyUnitScale(ent.scale, unitScale)));
 	return glm::translate(glm::dmat4(1.0), ent.position) * glm::dmat4(rs);
 }

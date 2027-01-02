@@ -161,7 +161,6 @@ import kdxglm;
 import kdxstd;
 import test_support;       // testing::Lcg / expectNear
 import scene_context;      // buildShadowVolume / quantizeShadowDistance / ShadowVolume / Light / Bounds
-import scene_data;         // kActiveShadowCascades
 import render_graph;       // shadowAtlasColumns / shadowTileSize
 import render_list;        // computeCascadeSpheres / shadowTexelSize
 import coordinate_rebase;  // rebaseSnapGranularity / snapOriginToGranularity / toRelative

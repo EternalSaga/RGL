@@ -285,32 +285,6 @@ static_assert(static_cast<float>(static_cast<double>(kShadowDepthBiasWorld)
 	                                  / static_cast<double>(kShadowDepthBiasRefSpan))
 	          == 0.0015f);
 
-/**
- * 当前**生效**的级联数（与 scene data 区容量 kSceneShadowCascadeCount = 4 **分离**）。
- *
- * 为何分离：区容量是一次性预留（避免加级联时再动尾部基址），而本值是“本帧确实画出与采样
- * 哪些级”。切换 = 改这一行（图装饰插 N 个 pass + CPU 逐级剔除 + 采样端选级）。
- *
- * ## 实测定案（非计划；2026-09-29 5a-5 修复后重测）
- * 本机 GPU 侧余量约 **3.1 ms/帧**（Phase 9 判定）。bistro 阴影各级开销（GPU 时间戳，1280×720）：
- *
- * | 生效级数 | 各级 GPU 时间 | 合计 | 占 3.1 ms 余量 |
- * |---|---|---|---|
- * | 1 | 2.21 | **2.21 ms** | 71% |
- * | 2 | 2.11 + 1.91 | **4.02 ms** | 130%（超预算） |
- * | **4** | 1.10 + 2.17 + 1.91 + 1.91 | **7.10 ms** | **229%** |
- *
- * 逐级剔除：级 0 收益明显（近切片球小 → 1.10 ms），级 1-3 各 ≈ 单级全量——默认机位是**俯视
- * 微缩街景**，整个模型在视线方向上基本同一个深度带，远切片包围球又大 → 大多数对象落在每一级里。
- *
- * **定 4 级 = 画质优先的显式取舍**（2026-09-29 用户拍板：1 级 2048² 单块下投影分辨率不够，
- * 4 级近块 texel 尺寸减半）。代价 = gpu.frame 5.05 → 10.05 ms（帧率仍高于 vsync，实测无掉帧
- * 感知则接受）。换回 1 级 = 改这一行；机制（图集 + 逐级剔除 + 采样端选级）全部常驻。
- *
- * 定义放在本模块是为了让 render_list / render_list_impl / render_graph_rtslot 等不引入
- * scene_context（后者拉 entt，让纯资源模块依赖它不合适）。
- */
-export inline constexpr uint32_t kActiveShadowCascades = 4;
 
 export inline constexpr uint32_t kSceneShadowCascadeCount = 4;
 export inline constexpr uint32_t kSceneDataShadowMatrixOffset =

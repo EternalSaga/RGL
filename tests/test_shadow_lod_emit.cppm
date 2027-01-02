@@ -91,7 +91,6 @@ import test_support;                  // Lcg（写死种子，禁真随机）
 import render_list;                   // collectShadowCasters / emitShadowCasters / ShadowCandidate
 import frame_draw_list;               // DrawCall / ShadowDrawArgs / ShadowMeshletDrawArgs
 import scene_context;                 // ShadowVolume
-import scene_data;                    // kActiveShadowCascades
 import asset_table;                   // MeshAsset / MaterialAsset / kInvalidPipelineIndex
 import shadow_config;                 // ShadowConfig / ShadowMode / setShadowConfig（门两态）
 import meshlet_lod;                   // MeshletShadowLodTable

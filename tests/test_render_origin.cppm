@@ -77,7 +77,6 @@ import kdxglm;
 import kdxstd;
 import test_support;    // testing::Lcg
 import scene_context;   // RenderOrigin / SceneBounds / ViewProjection / Light / quantizeShadowDistance
-import scene_data;      // kActiveShadowCascades
 import render_graph;    // shadowAtlasColumns / shadowTileSize
 import render_list;     // rebaseOriginGranularity / computeCascadeSpheres / buildShadowVolumes 侧接缝
 import frame_draw_list;  // FrameDrawList（fillShadowData 的出参 = 粒度对账的另一条路径）

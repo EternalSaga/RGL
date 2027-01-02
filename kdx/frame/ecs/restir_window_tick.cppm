@@ -5,7 +5,6 @@ import kdxentt;
 import kdxglm;
 
 import kdxstd;
-import ecs;            // RenderExtent（全分辨率判据口径）
 import scene_context;  // ViewProjection / TaaState / SceneBounds / RenderOrigin
 import restir_window;  // reprojectionDisplacementPx / selectRestirHistoryWindow / RestirHistoryLive
 import coordinate_rebase;  // toRelative（绝对 → 渲染相对的唯一换算入口，不在这里重写减法）
@@ -29,12 +28,15 @@ namespace Knodax {
  * `restir_temporal.comp.slang:384` 逐字同形。静止机位两个矩阵逐位相同 ⟹
  * 位移恒 0 ⟹ 选静止档 ⟹ push 与改前逐位相同。
  *
- * @param rg      registry（读 ViewProjection / TaaState / SceneBounds / RenderOrigin /
- *                RenderExtent / RestirHistoryLive）
- * @param frame   帧号（只用于诊断日志；frame 0 的 prev* 是单位阵，强制位移 0）
- * @param diag    是否打诊断（= diagnostics.frame_stats > 0；每 60 帧一行）
+ * @param rg            registry（读 ViewProjection / TaaState / SceneBounds / RenderOrigin /
+ *                      RestirHistoryLive）
+ * @param frame         帧号（只用于诊断日志；frame 0 的 prev* 是单位阵，强制位移 0）
+ * @param diag          是否打诊断（= diagnostics.frame_stats > 0；每 60 帧一行）
+ * @param renderExtent  本帧渲染分辨率（全分辨率判据口径；阶段 2b 传参化以断 ecs ↔ 本模块环，
+ *                      调用方从 registry 的 RenderExtent ctx 取值传入）
  */
-export void updateRestirWindowLive(entt::registry& rg, uint64_t frame, bool diag) {
+export void updateRestirWindowLive(entt::registry& rg, uint64_t frame, bool diag,
+	glm::uvec2 renderExtent) {
 	auto* holder = rg.ctx().find<std::shared_ptr<RestirHistoryLive>>();
 	if (holder == nullptr || *holder == nullptr)
 		return;  // 门关/未装配 = 零写入；节点体也不会在门关时注册
@@ -47,7 +49,6 @@ export void updateRestirWindowLive(entt::registry& rg, uint64_t frame, bool diag
 	const auto& taa = rg.ctx().get<TaaState>();
 	const auto& bounds = rg.ctx().get<SceneBounds>();
 	const auto& origin = rg.ctx().get<RenderOrigin>();
-	const auto& extent = rg.ctx().get<RenderExtent>();
 
 	// SceneBounds::center 是绝对层，view/proj 吃的是渲染相对空间（cameraView 的口径）；
 	// 换算走 coordinate_rebase::toRelative —— 全仓唯一的「绝对 → 相对」入口，
@@ -57,7 +58,7 @@ export void updateRestirWindowLive(entt::registry& rg, uint64_t frame, bool diag
 	const glm::mat4 prevVP = taa.prevProjUnjittered * taa.prevView;
 	live.reprojectionPx = reprojectionDisplacementPx(curVP, prevVP, taa.payloadMotion,
 		vp.view, vp.projUnjittered[0][0], centerRel,
-		glm::vec2{static_cast<float>(extent.width), static_cast<float>(extent.height)});
+		glm::vec2{static_cast<float>(renderExtent.x), static_cast<float>(renderExtent.y)});
 
 	if (diag && frame % 60u == 0u) {
 		if (auto* logger = KDXLogger::getInstance())

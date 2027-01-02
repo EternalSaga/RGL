@@ -306,7 +306,7 @@ TEST_CASE("rtgi bake：SH 约定源树对账（三份副本必须逐字同；改
 	const std::string sh9 = readStripped(fs::path(kShadersDir) / "sh9.slang");
 	const std::string scene = readStripped(fs::path(kShadersDir) / "scene.slang");
 	const std::string envSh = readStripped(
-		fs::path(kShadersDir).parent_path() / "base/assets/env_sh.cppm");
+		fs::path(kShadersDir).parent_path() / "base/core/env_sh.cppm");
 	// 读不到源 = 对账空转（假绿），先钉住它。测试进程的 CWD 不固定，故从
 	// KDX_SHADER_SRC_DIR 的父目录（= kdx/）拼绝对路径；env_sh.cppm 现住 kdx/base/
 	// （2026-11-12 分层目录搬迁，目录 = 库），搬走它的人会被本条 REQUIRE 顶红。

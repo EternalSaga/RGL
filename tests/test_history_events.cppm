@@ -419,7 +419,7 @@ TEST_CASE("B2 接线源树契约：taaSystem 算一次事件，TAA/去噪/ReSTIR
 	REQUIRE_MESSAGE(denoiseImpl.size() > 1000u, "读不到 rtgi_denoise_impl.cppm");
 	CHECK(countOf(denoiseImpl, "historyEventSnapshot().materialEpochThisFrame") == 1u);
 	// 真实生产者接线：hot 镜像（water.* 值变才 bump）与参数页（材质 6 枚 + 水面颜色）。
-	const std::string mirror = stripComments(readSource("base/model/scene_param_mirror.cppm"));
+	const std::string mirror = stripComments(readSource("base/config/scene_param_mirror.cppm"));
 	REQUIRE_MESSAGE(mirror.size() > 1000u, "读不到 scene_param_mirror.cppm");
 	CHECK(countOf(mirror, "bumpMaterialEpoch(materialEpoch)") == 1u);
 	const std::string pages = stripComments(readSource("frame/debug/param_pages_impl.cppm"));

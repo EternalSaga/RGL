@@ -33,7 +33,7 @@ import kdxstd;
 import kdxlogger;         // KDXLogger（logShadowGeometry 的 INFO 回显）
 import frame_draw_list;  // FrameDrawList / SceneFrameData
 import scene_context;    // ShadowVolume / cascadeSplitDistance / forceShadowCascadeSplits
-import scene_data;       // kActiveShadowCascades / kShadowMapSize / kShadowDepthBiasWorld / kShadowNormalOffsetScale
+import scene_data;       // kSceneShadowCascadeCount / kShadowDepthBiasWorld / kShadowNormalOffsetScale（kActiveShadowCascades 已迁 scene_context）
 import render_graph;     // shadowAtlasColumns / shadowTileSize
 import vk_resources;     // kEvssmExponent（EVSSM 常量区 x 的唯一权威源）
 import evssm_shadow;     // kEvssmMipLevels（矩链级数；scene data w 从常量导出，禁双源写死）

@@ -56,7 +56,7 @@ import test_support;
 import render_list;    // fillShadowData（12.3d 接缝）/ shadowDepthBiasNdc（债-150 换算接缝）
 import frame_draw_list;  // FrameDrawList / SceneFrameData
 import scene_context;  // ShadowVolume / cascadeSplitDistance
-import scene_data;     // kActiveShadowCascades / kSceneShadowCascadeCount / kShadowNormalOffsetScale / kShadowDepthBiasWorld / kShadowDepthBiasRefSpan
+import scene_data;     // kSceneShadowCascadeCount / kShadowNormalOffsetScale / kShadowDepthBiasWorld / kShadowDepthBiasRefSpan（kActiveShadowCascades 已迁 scene_context）
 import render_graph;   // kShadowMapSize / shadowAtlasColumns / shadowTileSize
 import shadow_config;  // ShadowConfig / setShadowConfig（按档分立用例，N6b）
 

@@ -47,7 +47,7 @@ import kdxstd;
 import kdxvk;
 import render_graph;
 import vkerror;  // Error（compileRenderGraph 的 expected 失败侧）
-import scene_data;  // kActiveShadowCascades（render_graph 内部用它，但不 re-export）
+import scene_data;  // kSceneShadowCascadeCount（kActiveShadowCascades 已迁 scene_context）
 import pass_vocabulary;  // kAllPassStates / kMeshPassStates / kFullscreenPassStates / kAllDrawSources
 import scene_context;   // shadowPassName / shadowDrawSource（债-16 ⑤ 命名口径对账）
 import frame_draw_list;  // FrameDrawList / segmentSpan（段名词表的映射侧）

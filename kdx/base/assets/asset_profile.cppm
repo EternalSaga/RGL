@@ -8,6 +8,7 @@ import vkerror;
 import kdxlogger;
 import lua_config;
 import gltf_loader;  // GltfModel / GltfPrimitive（合并点与对账实得分的输入形态，见模块头）
+export import gltf_material;  // applyUnitScale 本单位修正纯函数的现住地（phase 2a 从本模块迁出，经此 re-export 保持既有消费者与 tests 零改动）
 export import render_mode;  // RenderMode：`AssetProfile::Material` 的公开数值通道
 export import material_lobes;  // WetFilmParams：`AssetProfile::Material` 的公开成员类型
                                // （sidecar `materials[].render_mode` / `wet_film` 的内存形态）⟹
@@ -35,7 +36,7 @@ export import asset_profile_scene;  // sidecar `scene` 段的 plain 类型 + 严
  * ## 消费者（批 B 起有生产接线）
  * `main_assets.cppm::uploadModelFile` = 装载点（模型解析后、顶点上传前）→ 本模块的
  * `loadAssetProfile` + `reconcileAssetCounts` + `applyProfileStyles`；`scene_config` 的
- * `rootTransformOf` 吃 `applyUnitScale`；`tests/test_asset_profile.cppm` 钉判据。
+ * `rootTransformOf` 吃 `applyUnitScale`（已迁至 gltf_material，经本模块 re-export）；`tests/test_asset_profile.cppm` 钉判据。
  * 出厂截图三锚逐位不变 = 批 B 的硬判据（读数 → docs/还债总账.md 债-161 行）。
  *
  * ## 合并点与查序（为什么 import gltf_loader）
@@ -354,27 +355,6 @@ export std::expected<void, Error> reconcileAssetAabb(const AssetProfile& profile
 			want.min.x, want.min.y, want.min.z, want.max.x, want.max.y, want.max.z,
 			got.min.x, got.min.y, got.min.z, got.max.x, got.max.y, got.max.z, worst,
 			kAssetAabbReconcileToleranceMeters)});
-}
-
-/**
- * 单位修正合成：实例缩放 × 资产单位修正（批 B 消费点 = entity rootTransform 的 scale 因子）。
- *
- * ## 🔴 恒等早退是结构保证，不是优化
- * `unitScale == 1.0f`（门关态 = 无 sidecar / 键缺失）⟹ **逐位返回 entityScale 本身**，
- * 不走乘法赌 IEEE 语义——与 coordinate_rebase::motionWithOriginShift「恒等早退为什么存在」
- * 同条纪律：门关逐位不变由**结构**保证，不靠「这条浮点表达式恰好舍回原值」那种要逐次重验的
- * 论证（那条先例守的是加法 `x + 0.0f` 洗掉 −0.0f；乘法对 ±0 保号、对 NaN 却可能改 payload，
- * 同族赌注同族不许）。判据 = tests/test_asset_profile.cppm「恒等早退」组（含 −0.0f/0.0f
- * 两枚逐位形态）。
- *
- * @param entityScale entities[].scale（实例缩放，> 0 由 scene_config 保证）
- * @param unitScale   profile.asset.unitScale（> 0 由装载期校验，同 entities.scale 先例）
- * @return 合成缩放（unitScale == 1.0f 时逐位 = entityScale）
- */
-export float applyUnitScale(float entityScale, float unitScale) {
-	if (unitScale == 1.0f)
-		return entityScale;  // 门关：逐位返回入参，不引入任何新舍入
-	return entityScale * unitScale;
 }
 
 /**

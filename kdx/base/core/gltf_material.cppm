@@ -154,4 +154,25 @@ export struct GltfVisibilityMeta {
 	bool operator==(const GltfVisibilityMeta&) const = default;
 };
 
+/**
+ * 单位修正合成：实例缩放 × 资产单位修正（批 B 消费点 = entity rootTransform 的 scale 因子）。
+ *
+ * ## 🔴 恒等早退是结构保证，不是优化
+ * `unitScale == 1.0f`（门关态 = 无 sidecar / 键缺失）⟹ **逐位返回 entityScale 本身**，
+ * 不走乘法赌 IEEE 语义——与 coordinate_rebase::motionWithOriginShift「恒等早退为什么存在」
+ * 同条纪律：门关逐位不变由**结构**保证，不靠「这条浮点表达式恰好舍回原值」那种要逐次重验的
+ * 论证（那条先例守的是加法 `x + 0.0f` 洗掉 −0.0f；乘法对 ±0 保号、对 NaN 却可能改 payload，
+ * 同族赌注同族不许）。判据 = tests/test_asset_profile.cppm「恒等早退」组（含 −0.0f/0.0f
+ * 两枚逐位形态）。
+ *
+ * @param entityScale entities[].scale（实例缩放，> 0 由 scene_config 保证）
+ * @param unitScale   profile.asset.unitScale（> 0 由装载期校验，同 entities.scale 先例）
+ * @return 合成缩放（unitScale == 1.0f 时逐位 = entityScale）
+ */
+export float applyUnitScale(float entityScale, float unitScale) {
+	if (unitScale == 1.0f)
+		return entityScale;  // 门关：逐位返回入参，不引入任何新舍入
+	return entityScale * unitScale;
+}
+
 }  // namespace Knodax

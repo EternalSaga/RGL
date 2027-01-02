@@ -36,7 +36,7 @@ import frame_time;  // FrameTime（stepsThisFrame = 本帧固定步数；T1b-1 �
 import physics;
 import physics_scene_types;  // PhysicsActions / PhysicsBallPool / PhysicsBallTemplate（物理自己的场景契约）
 import scene_context;
-import camera;  // Camera（三个批量 kernel 的入参；脚本 FFI 也复用同一批 kernel）
+export import physics_kernels;  // F/G/R 三个批量 kernel（阶段 2b 从本模块拆出；既有 import physics_scene 消费者零改动）
 
 namespace Knodax {
 
@@ -78,24 +78,5 @@ export void physicsInputSystem(entt::registry& rg);
  */
 export void physicsSystem(entt::registry& rg, const FrameTime& ft);
 
-/**
- * F 键的批量 kernel（从相机位置沿视线投出一枚球池里的球）。
- *
- * 暴露成独立函数是为了**脚本 FFI 复用同一批 kernel**：Lua 只决定"什么时候投"，
- * 逐刚体的查找/传送/速度设置仍在 C++（逐实体跨界是脚本层的禁区，见 lua_cpp FFI 手册 §1）。
- */
-export void physicsThrowBall(entt::registry& rg, PhysicsWorld& world, const Camera& camera);
-
-/**
- * G 键的批量 kernel（对全部动态刚体沿相机水平前向施加抬高冲量）。
- * 同一份 kernel 供 C++ 输入与 Lua `on_frame` 调用；不要在脚本里重写逐刚体循环。
- */
-export void physicsPushTower(entt::registry& rg, PhysicsWorld& world, const Camera& camera);
-
-/**
- * R 键的批量 kernel（全部动态刚体回注册位姿、球池休眠）。
- * 脚本 spawn 出来的刚体同样有 `RigidBody.initialAbsolute`，所以也被这条覆盖。
- */
-export void physicsReset(entt::registry& rg, PhysicsWorld& world);
 
 } // namespace Knodax

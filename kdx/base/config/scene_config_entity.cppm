@@ -21,7 +21,7 @@ export module scene_config_entity;
 import kdxglm;
 import kdxfmt;
 
-import scene_config;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
+import scene_config_types;  // SceneEntityDesc / PhysicsEntityDesc（阶段 2b 拆环：纯值类型叶子模块）
 import kdxstd;
 import vkerror;
 import physics_types;  // entities[].physics 的枚举值

@@ -15,7 +15,6 @@ import light_predicates;   // hitDirectLightsEmptyOf（与 rtgi_bake / restir_in
 import lights_types_generated;
 import scene_forward_types_generated;  // 前向头 SceneLight（C API 反射生成，替换原 LightDataGpu）
 import frame_draw_list;
-import scene_data;  // kShadowMapSize（阴影图边长；单向依赖）
 import vk_resources;
 import environment;  // Environment（irradianceSH，架构债务续账步骤 3）
 import env_sh;      // applyShBandGain（债-175 量具：三带增益的**唯一作用点**在下面 fillSceneData

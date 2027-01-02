@@ -15,7 +15,7 @@ ROOT = str((HERE / ".." / "..").resolve())
 
 # 检查排除项：生成物目录与 Vulkan 包装层不参与样式规则
 EXCLUDE_SUBDIRS = ("/kdx/generated/",)
-EXCLUDE_FILES = ("kdx/gfx/vk/kdxvk.cppm",)
+EXCLUDE_FILES = ("kdx/gfx/vk_api/kdxvk.cppm",)
 
 # 缓存版本：指标结构变化时 +1（自动失效旧缓存）。
 # v2→v3：函数指标 nesting → cognitive（认知复杂度替换嵌套深度）
@@ -422,7 +422,7 @@ RAW_VULKAN_BASELINE_COMMENT = (
     "豁免名单 VAM_WRAPPER_FILES 与判据参数 → tools/checks/config.py；提示 → skill kdx-vulkan。")
 
 # C++ 头仅 Vulkan 包装层可 include（其余走 import kdxvk；vulkan.h/vulkan_core.h 仍允许）
-VULKAN_HPP_INCLUDE_FILES = {"kdx/gfx/vk/kdxvk.cppm"}
+VULKAN_HPP_INCLUDE_FILES = {"kdx/gfx/vk_api/kdxvk.cppm"}
 
 # AGENTS.md 文档指针反查（rules_text.agents_doc_index_checks，§1.6）：
 # ⚠ 原 `AGENTS_INDEX_EXEMPT_DIRS`（正查的索引豁免目录）已随正查一起退役（2026-10-15，
@@ -617,7 +617,7 @@ NEW_DELETE_EXEMPT = {"kdx/gfx/vk/VmaBuffer.cppm", "kdx/app/shell/main_wx.cppm"}
 USING_NAMESPACE_EXEMPT = {"kdx/app/runtime/main_impl.cppm"}
 
 # export namespace 豁免（kdxvk 的 vk re-export 字典；且 kdxvk 在 EXCLUDE_FILES）
-EXPORT_NAMESPACE_EXEMPT = {"kdx/gfx/vk/kdxvk.cppm"}
+EXPORT_NAMESPACE_EXEMPT = {"kdx/gfx/vk_api/kdxvk.cppm"}
 
 # ─── 反射三方对账（债-12；规则 = rules_reflection.reflection_contract_checks）────
 # 对账面、与 reflection_check SHA1 护栏的分工、不覆盖面 → **rules_reflection.py 模块
@@ -701,8 +701,8 @@ MATH_RECIPE_VIEW_CATALOGS = ("kdx/scene/math/math_view_catalog_impl.cppm",
 MATH_RECIPE_CONSTANT_FILES = ("kdx/scene/render_graph/render_graph_contracts.cppm",
                               "kdx/base/core/pass_vocabulary.cppm",
                               "kdx/base/core/gbuffer_contract.cppm",
-                              "kdx/base/render_math/math_view.cppm",
-                              "kdx/base/render_math/math_recipe.cppm")
+                              "kdx/base/core/math_view.cppm",
+                              "kdx/base/core/math_recipe.cppm")
 UPSCALE_PARAM_REGISTRY_IMPL = "kdx/base/upscale_training/upscale_param_registry_impl.cppm"
 # P4-B1：反射执行元数据（compute-push 同源 JSON）+ compute binding 接口表 + push 规范上下文
 # （与上采样帧常量契约）。
@@ -959,7 +959,7 @@ HOT_RELOAD_FRAME_FILES = ("kdx/scene/scene_runtime/render_list_impl.cppm",
                           "kdx/scene/scene_runtime/render_list_scene_tail.cppm")
 # S5 参数面：scene.lua 回调里 hot 参数经 scene_param_mirror 的唯一映射写入（不是直接
 # `env.x =`）。护栏必须认出这条路径，否则「接了却被报没接」会诱导人去基线登记假理由。
-HOT_RELOAD_PARAM_MIRROR_FILE = "kdx/base/model/scene_param_mirror.cppm"
+HOT_RELOAD_PARAM_MIRROR_FILE = "kdx/base/config/scene_param_mirror.cppm"
 HOT_RELOAD_CTX_FILE = "kdx/base/model/scene_context.cppm"       # SceneEnv 字段声明 = 抽取结果的自检表
 HOT_RELOAD_CTX_STRUCT = "export struct SceneEnv {"
 HOT_RELOAD_BASELINE_FILE = "tools/checks/hot_reload_baseline.json"
@@ -986,8 +986,8 @@ WALLCLOCK_ALLOWED_FILES = {
     "kdx/frame/ecs/ecs_impl.cppm": "帧循环唯一采样点（循环前基准 + 每帧 advanceFrame 入参）；T0 单一时间入口",
     "kdx/frame/ecs/ecs_frame_diag.cppm": "FrameStatsTracker 帧尾时刻（SDL_GetTicksNS），只进帧时长统计",
     "kdx/game/editor/imgui/editor_imgui_impl.cppm": "ImGui 宿主帧间隔维护（外部 surface 路径），只服务 UI，不进画面/模拟决策",
-    "kdx/frame/services/capture_sink_impl.cppm": "system_clock 只用于截图落盘文件名去重（IO 命名）",
-    "kdx/frame/services/shader_hot_reload_impl.cppm": "steady_clock 只做临时目录唯一后缀（文件名防碰撞）",
+    "kdx/frame/renderer/capture_sink_impl.cppm": "system_clock 只用于截图落盘文件名去重（IO 命名）",
+    "kdx/frame/renderer/shader_hot_reload_impl.cppm": "steady_clock 只做临时目录唯一后缀（文件名防碰撞）",
     "kdx/base/debug/profiler.cppm": "profile zone 的时间单位是 steady_clock ns（观测通道的类型注释）",
     "kdx/base/debug/profiler_impl.cppm": "CPU zone 计时 + dump 文件命名（观测/IO，不进模拟）",
     "kdx/base/debug/blackbox.cppm": "黑匣子事件时间戳的单位/格式契约（观测通道）",

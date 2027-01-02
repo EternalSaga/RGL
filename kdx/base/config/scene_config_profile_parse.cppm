@@ -11,7 +11,7 @@ import kdxglm;
 import kdxfmt;
 
 import kdxstd;
-import scene_config;   // CameraPoseOverride / SceneCameraFollow / ScenePlayConfig
+import scene_config_types;  // CameraPoseOverride / SceneCameraFollow / ScenePlayConfig
 import scene_context;  // Light / LightMobility / LightOrbit / LightStep（lights[] 段）
 import lua_config;    // LuaTable / LuaValue
 import lua_read;      // readVec3

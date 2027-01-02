@@ -74,7 +74,6 @@ import kdxstd;
 import render_list;                   // emitShadowCasters / MdiShadowEmitContext / ShadowCandidate
 import frame_draw_list;               // DrawCall / MdiShadowSegment / ShadowMeshletDrawArgs
 import scene_context;                 // ShadowVolume
-import scene_data;                    // kActiveShadowCascades
 import asset_table;                   // kInvalidPipelineIndex
 import mdi_rows;                      // MdiShadowRow / kMdiShadowRowStride / kMdiShadowCommandBytes
 import meshlet_cull_types_generated;  // schema 侧的三枚生成常量（桥的另一端）

@@ -45,7 +45,7 @@
 --   · ssgi_spatial.comp.slang → SSGI 空间滤波纯数学自由函数（pass `ssgi_spatial`，nonDiff）。
 --
 -- ## diff / adjointEntry / boundaryOpIds 口径（按 upscale_grad_manifest.lua）
--- 求导方式四档（与 `kdx/base/render_math/math_view.cppm` DiffMode 同词表）：
+-- 求导方式四档（与 `kdx/base/core/math_view.cppm` DiffMode 同词表）：
 --   · `autoBwd`：无独立入口（`bwd_diff` 直接调叶子），`adjointEntry = ""`；
 --   · `autoBwdThinWrapper`：该 op 的 `bwd_diff` 目标静态薄包装在伴随入口单元
 --     （`adjointEntry` = 薄包装入口名，必须与引用 recipe 的 `adjoint.wrapperEntry` 一致；

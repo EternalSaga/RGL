@@ -613,13 +613,14 @@ set(KDX_BASE_ZONES
 )
 
 set(KDX_GFX_ZONES
-    vk                 # Vulkan 核心封装：kdxvk/VmaRaii/实例/设备/交换链/窗口/扩展与特性
+    vk_api             # Vulkan C++ 绑定包装（kdxvk 等最底层类型导出），供 generated/vk 及各层编译期依赖
+    generated          # 受控生成物叶区（现有 kdx/generated/ 例外，不迁入 zone 目录）
+    vk                 # Vulkan 核心封装：VmaRaii/实例/设备/交换链/窗口/扩展与特性/设备故障诊断
     resources          # GPU 资源持有：vk_resources、RT 缓存、资产表、meshlet GPU 几何
     sync               # 图外同步申报与发射（offgraph_sync）
-    pipeline           # 管线与着色器：shader 装载/状态、state_kit、sampler 库
-    backends           # GPU 后端实现：阴影/Hi-Z、光追与 RTGI 烘焙/GT、上采样 mip、VFX 粒子池（feature 子目录）
-    debug              # GPU 诊断：gpu_profiler、device_fault
-    generated          # 受控生成物叶区（现有 kdx/generated/ 例外，不迁入 zone 目录）
+    pipeline           # 管线与着色器：shader 装载/状态、state_kit、sampler 库、mip 生成
+    backends           # GPU 后端实现：阴影/Hi-Z、光追与 RTGI 烘焙/GT、VFX 粒子池（feature 子目录）
+    debug              # GPU 诊断：gpu_profiler
 )
 
 set(KDX_SCENE_ZONES
@@ -632,9 +633,9 @@ set(KDX_SCENE_ZONES
 )
 
 set(KDX_FRAME_ZONES
-    services           # 帧服务：picking、GPU 剔除/驱动、gpu_canary、shader 热重载、截图捕获、present timing
-    renderer           # 渲染执行器与注册表：vk_renderer*、compute/graphics registry、frame_session、shader_registry、图 RT 规格、DGC
-    gi                 # GI/阴影后端服务：RTGI 去噪/DI/实时/ReSTIR、shadow_blackbox、point_evssm_shadow、izb_service
+    services           # 帧服务：picking、gpu_cull、gpu_canary、frame_capture、present_timing
+    renderer           # 渲染执行器与注册表：vk_renderer*、compute/graphics registry、frame_session、shader_registry、图 RT 规格、DGC + 帧级工具/阴影服务（capture_sink/cull_driver/shader_hot_reload/izb_service/shadow_blackbox/point_evssm_shadow）
+    gi                 # GI 后端服务：RTGI 去噪/DI/实时/ReSTIR、rtgi_restir_offsets
     passes             # 通用与特性 pass 节点体（bloom/water/SSGI/DI/AO/Hi-Z/阴影/VFX/透射）
     upscale            # 上采样与训练图节点体：upscale_own*、training_pass*、fsr_body
     input              # SDL 设备翻译层（input_sdl）
@@ -643,8 +644,8 @@ set(KDX_FRAME_ZONES
 )
 
 set(KDX_GAME_ZONES
-    cellmap            # CellMap 数据/IO/doc/应用/地形导入/编辑器 VFX 预览
-    play               # 玩法脚本宿主与格子规则：play_script/entity_script/mesh_play_rules
+    cellmap            # CellMap 数据/IO/doc/应用/地形导入
+    play               # 玩法脚本宿主与格子规则：play_script/entity_script/mesh_play_rules + 编辑器 VFX 预览
     project            # 项目模型、健康检查与从地形创建项目
 )
 
@@ -659,8 +660,8 @@ set(KDX_EDITOR_ZONES
 set(KDX_APP_ZONES
     contracts          # app 中性契约分片：main_contract_* 与 main_subsystem_contract
     render_features    # 渲染特性 app 装配：rtgi/gi/ao/ssgi/hi_z/di/shadow/meshlets/vfx/fsr/material_debug/animation/cull
-    runtime            # 场景世界装配与帧循环：main_impl/startup/scene_host/scene_world/scene/wiring/assets/entities/mode/tuning/graph/imgui_wiring
-    subsystems         # 子系统 app 接线：cellmap/play/physics/audio/playground/rpc
+    runtime            # 场景世界装配与帧循环：main_impl/startup/scene_host/scene_world/scene/wiring/assets/entities/mode/tuning/graph/imgui_wiring + Runtime Host（main_audio/main_rpc）
+    subsystems         # 子系统 app 接线：cellmap/play/physics/audio/playground/rpc（生命周期挂点实现）
     registry           # 静态注册/通用分发表：main:subsystems 生命周期挂点分发
     shell              # wx 外壳与入口桥：main_wx、wx_input/project_create/ui_shot/wayland
     entry              # 进程入口与主接口聚合：main.cppm、main_entry
@@ -711,10 +712,10 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/vfx/vfx_runtime_impl.cppm"  # vfx_runtime 的实现分区 :impl（实例/槽位/表、描述符缓存、每帧推进、事件发射与上传视图；pimpl 状态住这里）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/input/game_events.cppm"  # 中性语义事件队列（游戏逻辑只发 play.* 事件，不认识音频；仅音频挂载时由组合根放进 ctx）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/model/overlay_primitives.cppm"  # 屏幕空间中性绘制原语（kdxbase，纯值、零 ImGui）：Line/Triangle/Circle/Text/OverlayFrame，kdxeditor 产原语、kdxframe 的通用 ImGui 叠加层消费（债-226：app 零 ImGui 依赖）
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/input/input_types.cppm"   # 规范化输入值层（零 SDL / 零设备）：Key/MouseButton/GamepadButton/GamepadAxis/InputSnapshot/ActionValue。拆的判据 = 输入输出类型：它是设备后端与动作层共用的**值**，既不属于 SDL 后端（kdxbase 不 link SDL）也不属于规则解析（input_map）。判据 = tests/test_input_map.cppm / test_camera_follow.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/core/input_types.cppm"   # 规范化输入值层（零 SDL / 零设备）：Key/MouseButton/GamepadButton/GamepadAxis/InputSnapshot/ActionValue。拆的判据 = 输入输出类型：它是设备后端与动作层共用的**值**，既不属于 SDL 后端（kdxbase 不 link SDL）也不属于规则解析（input_map）。判据 = tests/test_input_map.cppm / test_camera_follow.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/base/input/input_map.cppm"     # configs/input.lua 的解析 + 每帧 resolve（kdxbase，纯 CPU）。拆的判据 = 输入形态：input_types 吃设备值，本模块吃「源文件 + 快照」吐动作，失效形态不同轴（规则错 vs 设备翻译错）。判据 = tests/test_input_map.cppm
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/input/control_dispatch.cppm"  # 控制请求的纯裁决内核（kdxbase：零 SDL / 零 wx / 零 ECS / 零 GPU 类型，只 import kdxstd）：三层裁决（模式门 → 来源权威 → 目标域内重要度）+ 四态处置 + Routed<T> 准入凭据。拆的判据 = 输入输出类型与职责边界：它不认识设备事件、不搬 payload、不持业务状态，只吃请求元数据吐裁决；与 input_types/input_map（设备值与动作映射）失效形态不同轴（越权/冲突/遮挡 vs 翻译错）。判据 = tests/test_control_dispatch.cppm；设计稿 = docs/控制入口与编辑器协议_设计.md §1.1 / §4.2
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/input/control_dispatch_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = 接口瘦身——接口只留类型/策略形状/声明，裁决机制（策略表 + 三层算法 + 原因拼装）住本例）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/core/control_dispatch.cppm"  # 控制请求的纯裁决内核（kdxbase：零 SDL / 零 wx / 零 ECS / 零 GPU 类型，只 import kdxstd）：三层裁决（模式门 → 来源权威 → 目标域内重要度）+ 四态处置 + Routed<T> 准入凭据。拆的判据 = 输入输出类型与职责边界：它不认识设备事件、不搬 payload、不持业务状态，只吃请求元数据吐裁决；与 input_types/input_map（设备值与动作映射）失效形态不同轴（越权/冲突/遮挡 vs 翻译错）。判据 = tests/test_control_dispatch.cppm；设计稿 = docs/控制入口与编辑器协议_设计.md §1.1 / §4.2
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/core/control_dispatch_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = 接口瘦身——接口只留类型/策略形状/声明，裁决机制（策略表 + 三层算法 + 原因拼装）住本例）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/input/controller_registry.cppm"  # 控制器清单与元数据（kdxbase：零 SDL/wx/ECS/Vulkan，只 import kdxstd + control_dispatch 的 ControlMode）：ControllerDesc（域/后端/脚本/相位/显式序/模式集合/输入集合/消费者）+ 三个域（Native/Field/Legacy 统一兜底桶）+ 查询与校验。为什么单独一个模块（拆的判据 = 职责边界）：它是声明清单，不是调度器也不是裁决器；dispatcher 回答“这条请求能不能进”，注册表回答“有哪些控制器、元数据对不对”，失效形态不同轴（越权/冲突 vs 分类错/悬空引用）。不 import frame_hooks（带 entt）而自持相位词表，保持纯逻辑可单测。判据 = tests/test_control_registry.cppm；设计稿 = docs/控制入口与编辑器协议_设计.md §3.1/§3.2
     "${CMAKE_CURRENT_SOURCE_DIR}/base/input/controller_registry_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = 接口瘦身——接口只留类型/查询声明，清单数据表 + 校验机制住本例）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/input/mode_stack.cppm"  # 模式栈骨架（kdxbase，纯逻辑）：Editor 唯一底层的栈 + 背景策略声明（Continue 仅接口、未实现，push 拒绝）+ 外壳 Start/Stop/Return 命令与 dispatcher 请求构造。零 SDL/wx/ECS/Vulkan（只 import kdxstd + control_dispatch）。拆的判据 = 职责：dispatcher 裁决单条请求，本模块持“当前激活模式集合”这份表（设计稿 §3.3）；与 controller_registry 的清单也不同轴（有哪些控制器 vs 哪个模式激活）。判据 = tests/test_mode_stack.cppm；序列化/后台更新/wx 接线不在本批
@@ -755,10 +756,10 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_training/upscale_param_registry.cppm"  # 阶段 2 自家上采样参数注册表（kdxbase，零设备）：可训练 5 旋钮 + sharpness/enableSharpening 与 shader 编译期常量/内联数值的单一清单（名称/pass/默认/合法域/存储/可导分类/首期训练/源码锚）；阶段 3B-2b-3 反向完备性声明表（首期 6 项前向/反向/seed 链/readout 槽/结构性零）；不新增配置键、不改前向；判据 = tests/test_upscale_param_registry.cppm + tests/test_training_graph.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_training/upscale_param_registry_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = 接口瘦身：纯值类型/声明在接口，登记表数据本体 + 查表/域判定在本例）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/debug/sensitivity_report.cppm"  # 数学视图阶段 2 第 1 步：训练梯度附件的纯值敏感度分类（kdxbase，零设备/零文件 IO）：结构性零梯度声明 × 图 pass 可达性 × 实测 dParams readout → 状态分类 + 词表单一来源；拆的判据 = 职责边界（口径层纯值可注入改坏声明表做正反锚，读盘/JSON 归 tools/imgqa 的 sensitivity-report 仪器层）；判据 = tests/test_sensitivity_report.cppm
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/render_math/math_view.cppm"  # 阶段 1 数学视图声明层（kdxbase，零设备零 Vulkan/Slang）：Image/Buffer 物理分立的纯值类型（ExtentSpec 16B 平凡可复制 / StorageEncoding / ChannelSemantic / AdjointPolicy / ChannelSlice / ImageViewSpec / BufferViewSpec / FixedPointMode / MathEdgeRef / BoundaryOpSpec / MathOpSpec）+ 校验器与格式名推导声明；拆的判据 = 职责边界（声明层单一来源，不是第二个图 owner）；判据 = tests/test_math_view.cppm
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/render_math/math_view_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = 接口瘦身：纯值类型/声明在接口，校验器机制 + 格式名映射表住本例）
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/render_math/math_recipe.cppm"  # 阶段 3 P3 + 阶段 4 P4-B1：pass 级 MathRecipe 声明层（kdxbase，零设备零 Vulkan/Slang）：端口声明（shaderBinding/role/phaseRole/phaseGroup）+ 有序 op 归属 + adjoint 内核身份 + 校验器与 materialize 幂等/拒绝决策声明；拆的判据 = 职责边界（recipe 是装配单，math_view 是零件声明；不复制签名/默认值/源码锚）；判据 = tests/test_math_recipe.cppm
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/render_math/math_recipe_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = 接口瘦身：校验器本体与 decideRecipeMaterialize 住本例）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/core/math_view.cppm"  # 阶段 1 数学视图声明层（kdxbase，零设备零 Vulkan/Slang）：Image/Buffer 物理分立的纯值类型（ExtentSpec 16B 平凡可复制 / StorageEncoding / ChannelSemantic / AdjointPolicy / ChannelSlice / ImageViewSpec / BufferViewSpec / FixedPointMode / MathEdgeRef / BoundaryOpSpec / MathOpSpec）+ 校验器与格式名推导声明；拆的判据 = 职责边界（声明层单一来源，不是第二个图 owner）；判据 = tests/test_math_view.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/core/math_view_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = 接口瘦身：纯值类型/声明在接口，校验器机制 + 格式名映射表住本例）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/core/math_recipe.cppm"  # 阶段 3 P3 + 阶段 4 P4-B1：pass 级 MathRecipe 声明层（kdxbase，零设备零 Vulkan/Slang）：端口声明（shaderBinding/role/phaseRole/phaseGroup）+ 有序 op 归属 + adjoint 内核身份 + 校验器与 materialize 幂等/拒绝决策声明；拆的判据 = 职责边界（recipe 是装配单，math_view 是零件声明；不复制签名/默认值/源码锚）；判据 = tests/test_math_recipe.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/core/math_recipe_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = 接口瘦身：校验器本体与 decideRecipeMaterialize 住本例）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_training/upscale_push_context.cppm"  # 阶段 4 P4-B1：push 字段的规范帧常量上下文表（kdxbase，零设备）：UpscaleConstants 字段名/offset/size/typeKind（offsetof/sizeof static_assert 绑死） + 查找器；编译器/checker 按此解析 push 字段来源（不建每 pass 别名表）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/render_math/velocity_field.cppm"   # 批 14.4：逐像素速度场纯函数层（kdxbase，FSR 硬前置）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/render_math/hi_z_math.cppm"  # 共享 Hi-Z 深度金字塔纯数学层（docs/ssgi_gtao_plan.md 阶段 1）：mip 尺寸 + NPOT 保守 (minDepth,maxDepth) 降采样 CPU 参考（与后续 hi_z_* compute shader 同一数学定义，零设备 ⟹ kdxbase；判据 = tests/test_hi_z.cppm）
@@ -777,13 +778,13 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/render_math/rtgi_tlas_desc.cppm"  # 一枚 TLAS 实例的**输入描述**（objectSlot / assetId / 绝对空间 dmat4，三个字段，零设备零 Vulkan 零 entt ⟹ kdxbase）。为什么从 rt_assembly 搬出来：`frame_draw_list` 要把它装进逐帧绘制契约（RTGI 逐帧 refit，门 rtgi.dynamic_tlas），而那个模块的立身之本写在它自己文件头——「import 它即可表达契约，不必拖入整个 Renderer」；为一个纯值 struct 去 import 装配表 = 把 kdxvk + VmaRaii + vk_device + offgraph_sync + coordinate_rebase 塞进每个 import 绘制契约的 TU（含全部 tests/）。分层判据本身也站这边：它不需要 VkDevice 就能跑。rt_assembly 用 `export import` 重新导出，既有调用点零改动
     "${CMAKE_CURRENT_SOURCE_DIR}/base/debug/blas_accounting.cppm"  # 启动期 BLAS 工作集对账（纯值零设备 ⟹ kdxbase）：重复几何分组、压缩前后字节汇总与 top-N；判据 = tests/test_blas_accounting.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/base/model/light_predicates.cppm"  # 灯数组纯值判据（isDirectHitLight / hitDirectLightsEmptyOf；kdxbase 零设备）：render_list 与 rtgi_bake 共用同一份「命中面直接光是否为空」口径，供 restir_init 无灯特化选 SPV
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/assets/env_sh.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/assets/env_sh_impl.cppm"  # env_sh 的实现分区（均匀多面体天空表的几何/分箱；接口瘦身，先例 rtgi_bake:impl）  # 债-141 工作包 1：env SH 投影纯数学（自 texture_pool 匿名 namespace 逐字搬出 ⟹ 单测可达；判据 = sRGB 口径同源 + faces/HDR 同尺度，tests/test_env_sh.cppm）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/core/env_sh.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/core/env_sh_impl.cppm"  # env_sh 的实现分区（均匀多面体天空表的几何/分箱；接口瘦身，先例 rtgi_bake:impl）  # 债-141 工作包 1：env SH 投影纯数学（自 texture_pool 匿名 namespace 逐字搬出 ⟹ 单测可达；判据 = sRGB 口径同源 + faces/HDR 同尺度，tests/test_env_sh.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/model/scene_context.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/input/frame_hooks.cppm"  # 帧内两个**通用**扩展槽（preCamera / postCamera）+ 帧相顺序的唯一真相源（`framePhaseOrder`）。零设备、零物理类型、只有 entt 的类型（不需 VkDevice ⟹ kdxbase）。拆的判据 = **谁需要知道顺序**：阶段 2 之前 `ecs_impl` 用名字写死 `physics_input` / `physics` 两个 system ⟹ kdxframe 的 import 闭包直接认识 `physics_scene`（docs/物理模块化_plan.md §1.1 的「帧循环 import 物理胶水」）。顺序同时被两侧需要——插槽方要知道自己插哪个相位、帧循环要按它生成 system 表 ⟹ 必须住第三处：留 `ecs` = 组合根反过来问渲染侧顺序（正是要拆的边），放 `kdxframe` = 物理侧（kdxscene）得 import 渲染侧才能注册（方向反了）。判据 = tests/test_frame_hooks.cppm（逐序列钉四种组合）；机器护栏 = rules_layers.render_closure_checks
     "${CMAKE_CURRENT_SOURCE_DIR}/base/physics/physics_types.cppm"  # 刚体物理纯值层：位姿/形状/描述 + 刚体组件 `RigidBody` + absolute ↔ PhysicsPose 唯一换算点。零 Jolt、零 entt、零设备 ⟹ kdxbase（Jolt 头只进 physics:impl）。`RigidBody` 2026-11-20 从 scene_context 搬入（它一个 entt 类型都不用；原先住渲染契约里 ⟹ 渲染侧 import 场景契约就看见物理）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/physics/physics_scene_types.cppm"  # 物理的**场景契约层**：PhysicsActions / PhysicsBallTemplate / PhysicsMeshTemplate(s) / PhysicsBallPool。缝 = **需不需要 entt 类型才能表达**：需要 ⟹ 不能留在 physics_types（那层一个 entt 名字都没有），又不该留在 scene_context（那是渲染契约）。有 entt、零 Jolt、零设备 ⟹ kdxbase。同批从 scene_context 搬入（docs/物理模块化_plan.md §4 第 1 段）
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/physics/physics_presets.cppm"  # 程序化预设 → **碰撞形状**（physicsShapeOfPreset）。同层同档的两个出口按产物分家：procedural_presets 吐 GltfModel（渲染几何+外观），本模块吐 PhysicsShape；两者仍吃同一个 procPresets() 加载值 ⟹ 没有第二个真相源。拆的动机 = 让渲染侧的预设清单不再 import physics_types（物理可选化的前置）。零设备 ⟹ kdxbase
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/assets/physics_presets.cppm"  # 程序化预设 → **碰撞形状**（physicsShapeOfPreset）。同层同档的两个出口按产物分家：procedural_presets 吐 GltfModel（渲染几何+外观），本模块吐 PhysicsShape；两者仍吃同一个 procPresets() 加载值 ⟹ 没有第二个真相源。拆的动机 = 让渲染侧的预设清单不再 import physics_types（物理可选化的前置）。零设备 ⟹ kdxbase
     "${CMAKE_CURRENT_SOURCE_DIR}/base/physics/physics.cppm"        # 刚体物理世界（Jolt pimpl；固定步长 + 句柄表）。零设备，`just test` 可跑
     "${CMAKE_CURRENT_SOURCE_DIR}/base/physics/physics_impl.cppm"   # 同上（实现分区单元；Jolt 头的唯一 include 面）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/config/camera_config.cppm"
@@ -794,8 +795,9 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/config/material_wiring.cppm"  # 材质接线表（configs/material_wiring.lua）装载器 + 强 schema 校验 + 纯查询/dump。零设备（Lua 解析 + 查表）⟹ kdxbase。数据档把"哪几格、指向哪个 SPV"归一到一处，逻辑（blend 永不查 deferred）仍在 scene_config 结构上保证。判据 = tests/test_material_wiring.cppm + imgqa wiring dump
     "${CMAKE_CURRENT_SOURCE_DIR}/base/config/material_wiring_impl.cppm"  # 同上（实现分区单元；Lua 表 → MaterialWiring 的严格解析，未知键/重名/两族成对/spec 存在全在装载期拒）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/model/scene_param_defaults.cppm"  # 节点参数 schema 的五枚出厂默认值（TAA/AO）。拆的判据 = 职责边界：完整 scene_config 带 entities[].physics（物理侧），而 render_graph_features 只要这些标量种子；原先经目录让 kdxframe 的 RPC 接线把 physics_types 带进渲染闭包（docs/物理模块化_plan.md §3）。SceneConfig 成员初值直接引用本模块常量 = 仍是唯一真相源；先例 = scene_render_config
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/debug/param_value.cppm"  # RgParamValue 从 render_graph_features 下沉：hot 镜像表住 kdxbase，而镜像的入参就是这枚值；留在 kdxscene 会逼 kdxbase 反向 import kdxscene，打断「kdxbase 无设备依赖」的库边界。features 以 export import 重导出，既有调用点零改动
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/model/scene_param_mirror.cppm"  # S5 最后一刀：hot 参数 → SceneEnv/SsrTuning 的唯一映射（写入落点），零设备 ⟹ kdxbase。与 scene_param_defaults 的职责不同：那枚是出厂默认值的唯一源，本枚是运行期写入的唯一源；未知参数抛异常 = 目录新增 hot 参数而映射漏加时启动期/测试红
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/core/param_value.cppm"  # RgParamValue 从 render_graph_features 下沉：hot 镜像表住 kdxbase，而镜像的入参就是这枚值；留在 kdxscene 会逼 kdxbase 反向 import kdxscene，打断「kdxbase 无设备依赖」的库边界。features 以 export import 重导出，既有调用点零改动
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/config/scene_param_mirror.cppm"  # S5 最后一刀：hot 参数 → SceneEnv/SsrTuning 的唯一映射（写入落点），零设备 ⟹ kdxbase。与 scene_param_defaults 的职责不同：那枚是出厂默认值的唯一源，本枚是运行期写入的唯一源；未知参数抛异常 = 目录新增 hot 参数而映射漏加时启动期/测试红
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/config/scene_config_types.cppm"  # scene_config 的纯值类型层（阶段 2b 拆环：SceneConfig/SceneEntityDesc/PhysicsEntityDesc 等共享值类型下沉，打断 scene_config↔解析器五节点环；scene_config export import 再导出保持既有消费者零改动）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/config/scene_config.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/config/scene_config_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/config/scene_config_entity.cppm"  # entities 段单条目解析（物理子表让 :impl 越过 500 行红线后的职责拆分；键轨迹仍住 :impl）
@@ -810,7 +812,7 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/assets/asset_profile_impl.cppm"  # asset_profile 的装载实现单元（`module asset_profile:impl;`，2026-12-06 拆）。拆的判据 = **职责 + 生命周期阶段**（skill kdx-new-module 的既有 `*_impl` 形态，缝是 asset_profile 头注释早就画好的那条：类型+判据在接口 / 装载在实现）：接口答「一份 sidecar 长什么样、拿它怎么判」（六枚零 Lua 的纯判据函数），本单元答「Lua 文本怎么变成那个类型」（键表 + 键轨迹 + 未知键 lint + 四个段解析器）。触发时机 = 加 `asset.size` 键（CellMap 摆放盒的尺寸来源）时接口侧实测 480/500 代码行、新键约 30 行 ⟹ 必撞红线；键表与解析器的读键点必须同单元（覆盖率护栏判的就是两者同源，拆开必漂）。判据不变 = tests/test_asset_profile.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/base/assets/asset_profile_lua_read.cppm"  # W-A2：asset_profile 的通用 Lua 值读取分区（`module asset_profile:lua_read;`）。拆的判据 = **职责边界**：只答「LuaTable 的一个键怎么变成强类型值 / 可归因错误」（缺失判据 / 类型白话名 / 错误构造器 / number·计数·段表·必填串·可选串五枚读取器），不认识任何 sidecar 段；段解析错了只影响一段，读取层错了所有段的错误口径一起漂（不同轴的失效形态）。触发 = 加 surface_model/wet_film 前 :impl 实测 476/500 代码行（现算）。依赖单向 :impl → :lua_read、:material → :lua_read（非匿名 namespace = 跨分区 module 链接，先例 render_list:object_tables）。判据 = tests/test_asset_profile.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/base/assets/asset_profile_material.cppm"  # W-A2：materials 条目的字段语法与值域（`module asset_profile:material;`）。拆的判据 = **职责边界**：白名单 + name/style + 外观覆写 + 显式 surface_model（material_lobes 五名唯一映射）+ wet_film（在场即五字段全必填、值域/未知子键严格）+ parseMaterialEntry；不做数组遍历/重名检查/键轨迹（那是 :impl 的 parseMaterials：键表与读键点必须同单元）。与 asset_profile_scene 的区别：scene 段是独立类型与生命周期阶段的另一模块，本分区只是条目语法、属装载实现。判据 = tests/test_asset_profile.cppm
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/assets/asset_profile_scene.cppm"  # sidecar 的 `scene` 段（场景默认：环境/主光/曝光/AO 强度）的 plain 类型 + 严格解析。拆的判据 = **职责与生命周期阶段**：asset/materials/pack 三段答「这份资产自己是什么」，装载期当场并进 loader 产物；scene 段答「这份资产在场时场景默认长什么样」，要到装配期合并进 SceneConfig 才被消费（并入 asset_profile 还会把它顶过 500 行：拆前实测 380/500）。本模块**不认识** AssetProfile 也不许 import scene_config（后者经 scene_config:impl → asset_profile 回到本模块即成环）——合并住 scene_sidecar_defaults。判据 = tests/test_asset_profile.cppm 的 scene 组
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/config/asset_profile_scene.cppm"  # sidecar 的 `scene` 段（场景默认：环境/主光/曝光/AO 强度）的 plain 类型 + 严格解析。拆的判据 = **职责与生命周期阶段**：asset/materials/pack 三段答「这份资产自己是什么」，装载期当场并进 loader 产物；scene 段答「这份资产在场时场景默认长什么样」，要到装配期合并进 SceneConfig 才被消费（并入 asset_profile 还会把它顶过 500 行：拆前实测 380/500）。本模块**不认识** AssetProfile 也不许 import scene_config（后者经 scene_config:impl → asset_profile 回到本模块即成环）——合并住 scene_sidecar_defaults。判据 = tests/test_asset_profile.cppm 的 scene 组
     "${CMAKE_CURRENT_SOURCE_DIR}/base/render_math/rtgi_grid_bounds.cppm"  # RTGI 探针网格 AABB 自动推导（资产 sidecar aabb × 实体 rootTransformOf 并集 + padding；显式覆盖 > 推导 > runtime 默认）：引擎与 imgqa 共用的唯一公式，kdxbase 纯函数。
     "${CMAKE_CURRENT_SOURCE_DIR}/base/config/runtime_config.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/config/runtime_config_impl.cppm"
@@ -828,13 +830,13 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/assets/gltf_tangent.cppm"  # 切线数学的纯值层（frisvadTangent 退化回落 + resolveVertexTangents 的 UV 累加生成）。缝 = 输入输出类型：进出全是 vec/索引数组，零 tinygltf 零设备零 GltfPrimitive；gltf_loader `export import` 回主接口。拆的硬触发 = gltf_loader_impl 501/500 代码行（本次实测），纯函数不该随 tinygltf 重编译
     "${CMAKE_CURRENT_SOURCE_DIR}/base/assets/gltf_animation.cppm"  # 骨骼动画 A 批：tinygltf 的 skin/animation/JOINTS_0/WEIGHTS_0 解码（字节流 → gltf_skin 的值）。缝 = 数据流方向：它吃 accessor 字节、吐 Skeleton/AnimationClip/平行 joints+weights，不产 ModelVertex 不碰渲染；accessor 流定位与 node TRS 也从 gltf_loader_impl 搬到这里与 skin 解码共用，避免两份 TRS 公式漂移
     "${CMAKE_CURRENT_SOURCE_DIR}/base/model/scene_visibility.cppm"  # P3（docs/编辑器通用设计.md §6）：主相机剖视/可见性隐藏策略 + 纯函数（enabled/autoRule/manual groups/inward_normal 近墙规则）。零设备零编辑器类型 ⟹ kdxbase；render_list 与 P5 app 适配层/编辑器预览共用同一份规则
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/assets/gltf_material.cppm"  # P1（docs/编辑器通用设计.md §6）：标准材质/节点元数据的**纯值层**（GltfWrapMode/GltfFilter/GltfSampler/GltfTextureBinding/GltfMaterialExtensions/GltfMaterialMetadata/GltfVisibilityMeta）。缝 = 输入输出类型：进出全是 POD/值，零 tinygltf 零设备零 GltfPrimitive；`gltf_loader` export import 回主接口（GltfPrimitive 内嵌这些类型），解析本体在同名 _parse。拆的硬触发 = gltf_loader_impl 实测 487/500 代码行（P1 开工前现算），三块新解析压不进去
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/core/gltf_material.cppm"  # P1（docs/编辑器通用设计.md §6）：标准材质/节点元数据的**纯值层**（GltfWrapMode/GltfFilter/GltfSampler/GltfTextureBinding/GltfMaterialExtensions/GltfMaterialMetadata/GltfVisibilityMeta）。缝 = 输入输出类型：进出全是 POD/值，零 tinygltf 零设备零 GltfPrimitive；`gltf_loader` export import 回主接口（GltfPrimitive 内嵌这些类型），解析本体在同名 _parse。拆的硬触发 = gltf_loader_impl 实测 487/500 代码行（P1 开工前现算），三块新解析压不进去
     "${CMAKE_CURRENT_SOURCE_DIR}/base/assets/gltf_material_parse.cppm"  # P1：tinygltf 侧的元数据解析（textures[]→images[] 间接层 + samplers[] wrap/filter、KHR 材质扩展参数、节点 extras 可见性）。缝 = 数据流方向 + 失效形态：吃 tinygltf 的 extensions/extras/纹理表吐 gltf_material 的值；元数据字段坏 = 回落默认 + warn 一次（不整体失败），与几何坏数据的整体失败口径不同轴
     "${CMAKE_CURRENT_SOURCE_DIR}/base/assets/animation.cppm"  # 骨骼动画 B 批前置：clip 采样 → 逐节点局部矩阵 → 关节调色板（world·inverseBind，资产局部空间）。缝 = 数据流方向 + 生命周期：A 批三块是「字节 → 值 → 资产」，本模块是「值 → 值」（时间轴采样 + 父链合成），下游 animationSystem 才把 mat4[] 写进 scene data；进出全是 POD/值（mat4[]/vec4/TRS），零 tinygltf 零设备零 ECS ⟹ 纯函数能在 just test 里用合成骨架与闭式解直测。rest TRS 单一来源 = GltfNodeGraph（loader 装载期填，matrix 节点分解一次并 warn），不每帧分解 restLocal。判据 = tests/test_animation_eval.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/base/assets/gltf_loader.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/assets/gltf_loader_impl.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/assets/image_codec.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/assets/image_codec_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/core/image_codec.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/core/image_codec_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/assets/asset_cache.cppm"      # P2a 纹理解码（RGBA8）+ P2b 环境重投影（SH9+6 面 RGBA16F）的**磁盘缓存**。**缝 = 「一段源文件字节 ↔ 一份衍生产物」在磁盘上的存取与自校验**，失效形态 = 读到不该读的字节（键碰撞 / 文件截断 / 版本不符被静默当命中），与 texture_pool（解码调用序）、texture_upload（GPU 分配/barrier/提交）三者互不重叠，判据也各在一处。零设备（哈希 + 文件 IO）⟹ kdxbase，坏文件拒绝那条能在 `just test` 里毫秒级钉。拆成主接口 + 分区的判据 = BMI 暴露面：接口不吃 `<filesystem>`/`<fmt>` 的 GMF，先例 = rtgi_probe 的 readFileBytes
     "${CMAKE_CURRENT_SOURCE_DIR}/base/assets/asset_cache_disk.cppm"  # 同上（**磁盘容器原语**接口分区 `:disk`：小端字段 / fnvWords+payloadChecksum / say / 原子 tmp+rename / 写失败抑制 / 整读 / 汇总计数。拆的判据 = 「一只箱子装两种东西」——两类载荷共用箱子（任务书红线：校验和口径别新造第二套），`:impl` 与 `:env` 各 import :disk；箱子导出的名字主接口不 re-export，消费者一个都看不见）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/assets/asset_cache_impl.cppm"  # 同上（**纹理解码缓存**实现分区 `:impl`，与接口同登记 FILE_SET；只管 RGBA8 容器的头部布局与校验判据）
@@ -905,7 +907,7 @@ set(KDX_BASE_MODULE_SOURCES
 
 set(KDX_GFX_MODULE_SOURCES
     # ── Vulkan 抽象 + 实例 / 设备 / 交换链 / 资源 / 采样器 / 状态表 ──
-    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vk/kdxvk.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vk_api/kdxvk.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vk/VmaBuffer.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vk/utils.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/sync/offgraph_sync.cppm"        # 批次 B1b：图外同步申报即发射（usage 词表 + 发射账；零模块知识）
@@ -924,8 +926,8 @@ set(KDX_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/debug/gpu_profiler_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vk/vkinstance.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vk/vkdevice.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/debug/device_fault.cppm"      # GPU fault 诊断通路（要 VkDevice → kdxgfx；纯旁路）
-    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/debug/device_fault_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vk/device_fault.cppm"      # GPU fault 诊断通路（要 VkDevice → kdxgfx；纯旁路）
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vk/device_fault_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vk/vkswapchain.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vk/vk_offscreen.cppm"  # surface-less 的格式/伪 caps/内存类型（从 vkswapchain 拆出守 500 行护栏）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vk/vk_hdr_metadata.cppm"  # HDR 输出刻度 + VK_EXT_hdr_metadata（债-201；常量也被 /shot 回读复用；从 vkswapchain 拆出守 500 行护栏）
@@ -955,8 +957,8 @@ set(KDX_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/resources/render_target_cache.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/resources/render_target_cache_impl.cppm"  # 多描述符 ensure 的实现（partition :impl，接口 BMI 不含函数体）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/pipeline/sampler_library.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/backends/mip_gen.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/backends/mip_gen_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/pipeline/mip_gen.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/pipeline/mip_gen_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/resources/asset_table.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/resources/meshlet_geometry.cppm"   # ★1-a0：簇产物 4 段的 GPU 侧持有者（要 VkDevice → kdxgfx）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/resources/meshlet_geometry_impl.cppm"
@@ -1108,6 +1110,7 @@ set(KDX_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/assets/model_importer.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/assets/model_importer_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/assets/model_importer_blas.cppm"  # 索引化 BLAS 源上传分区 model_importer:blas（position-only + uint32 索引的共享 BDA 分块、源几何 hash、AssetTable 写回；从 :impl 按职责拆出，:impl 实测 572/500 代码行 + 认知复杂度 26；公开面零增长）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/physics/physics_kernels.cppm"    # 物理 F/G/R 三个批量 kernel（阶段 2b 拆环：从 physics_scene.cppm/:impl 下沉为叶子模块，打断 physics_scene ↔ physics_script 环；C++ 输入与 Lua FFI 共用）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/physics/physics_scene.cppm"       # ECS ↔ 刚体世界胶水（启动注册 + F/G/R 输入 + 每帧步进/位姿回写）。需 entt/registry + camera，但不需 VkDevice ⟹ kdxscene（同 render_list 的「要场景上下文、不要设备」先例）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/physics/physics_scene_impl.cppm"  # 同上（实现分区单元）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/physics/physics_script.cppm"      # 刚体物理的脚本 system：lua_cpp embed::State 装载 Lua，on_start/on_frame 经 FFI 调批量 kernel（脚本只编排，不逐实体跨界）
@@ -1147,8 +1150,8 @@ set(KDX_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/services/frame_capture_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/services/picking.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/services/picking_impl.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/services/cull_driver.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/services/cull_driver_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/renderer/cull_driver.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/renderer/cull_driver_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/services/gpu_cull.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/services/gpu_cull_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/services/gpu_canary.cppm"
@@ -1162,10 +1165,10 @@ set(KDX_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/renderer/vkrenderer_scene_staging.cppm"  # 骨骼动画 B1a：scene data staging 写入分区（:scene_staging，169 行非注释代码纯搬移自 :impl）。拆的判据 = 数据流与失效形态分家——本分区只把每帧 FrameDrawList.sceneData 变成 staging 字节（错位/越界/布局漂移，可用 scene_data/frame_draw_list 的无设备写端接缝单测），:impl 其余部分负责帧/pass 编舞与设备对象生命周期（命令流顺序/早析构）；触发点 = :impl 489/500 贴线 + B1a 又要在 staging 追加两张表。先例 = vkrenderer:draws 从 :passrec 拆出
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/renderer/vkrenderer_passrec.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/renderer/vkrenderer_draws.cppm"  # compute pass 档第一刀：图内 draw 执行原语分区（:draws，纯搬移自 :passrec；拆的判据 = 「帧/pass 循环编舞」vs「一条 pass 的 draw 怎么变成 vk 命令」的失效形态分家，触发点 = :passrec 497/500 贴线；先例 = render_list:mdi）
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/gi/shadow_blackbox.cppm"     # 债-140 A1 黑匣子的引擎侧接线（填帧记录；独立成模块是为了不把宿主顶过 500 行/复杂度红线）
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/gi/shadow_blackbox_impl.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/gi/point_evssm_shadow.cppm"  # I2 Phase 3b：点光 EVSSM 的数据层（深度图集 → 透视线性距离矩 mip 链）。住 kdxframe 而不是 kdxgfx（与 EvssmShadow 不同）的判据 = 依赖方向：它要 ShaderRegistry / StateKit / FrameDrawList 才能录制 face draw 与矩 dispatch，而 kdxgfx 不许 import kdxframe；失效形态 = 矩图错（半影偏亮/偏暗、面接缝），与方向光 EVSSM 的资源层不同轴
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/gi/point_evssm_shadow_impl.cppm"  # 同上：规格申报 / 一次性布局转移 / 每帧命令流
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/renderer/shadow_blackbox.cppm"     # 债-140 A1 黑匣子的引擎侧接线（填帧记录；独立成模块是为了不把宿主顶过 500 行/复杂度红线）
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/renderer/shadow_blackbox_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/renderer/point_evssm_shadow.cppm"  # I2 Phase 3b：点光 EVSSM 的数据层（深度图集 → 透视线性距离矩 mip 链）。住 kdxframe 而不是 kdxgfx（与 EvssmShadow 不同）的判据 = 依赖方向：它要 ShaderRegistry / StateKit / FrameDrawList 才能录制 face draw 与矩 dispatch，而 kdxgfx 不许 import kdxframe；失效形态 = 矩图错（半影偏亮/偏暗、面接缝），与方向光 EVSSM 的资源层不同轴
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/renderer/point_evssm_shadow_impl.cppm"  # 同上：规格申报 / 一次性布局转移 / 每帧命令流
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/renderer/vkrenderer_offgraph.cppm"  # 批 14.3：图外 compute 编舞（IZB/FSR；EVSSM 矩链已纳图）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/renderer/graph_rt_spec.cppm"  # W-D1：图属 RT 附件 → RT 缓存规格的唯一转换点（默认档 = 老四参规格；多 mip/usage/描述符；采样预发槽；显式描述符链要求预建条目的判据）。住 kdxframe 的判据 = 两个消费方（执行器 ensureOffscreenAttachments 与启动期 EVSSM ensure）都在 kdxframe，纯函数零设备
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/renderer/vkrenderer_point_evssm.cppm"  # vk_renderer 的点光阴影分区 :point_evssm（I2 Phase 3b 自 :offgraph 拆出）。缝 = 职责边界：:offgraph 是 IZB/方向光 EVSSM/FSR 的图外编舞，本分区是点光那一类（矩链懒构造 + point_shadow 前录制 + 可见度 SSBO 同步），共享同一条档位门与同一套 PointEvssmShadow 资源；失效形态「点光影子错」与其余三类不同轴。拆的直接触发 = :offgraph 519/500 代码行
@@ -1181,9 +1184,9 @@ set(KDX_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug/debug_rpc_graph.cppm"  # /graph 三个只读面的输出方向 JSON 投影 + 写操作结果正文（零 registry / 零设备可单测）。S5b-4 起输入 codec 与状态码策略按数据流方向拆到下面两模块；拆的判据 = 只读面投影 / JSON→值 / 结果→状态码 三种失效形态不同轴
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug/debug_rpc_graph_codec.cppm"  # S5b-4 REST 写请求输入 codec（嵌套 state/intent/orthogonal/param/override 的未知键、类型、必填 → 400）。缝 = 数据流方向：只吃已解析 JSON + 顶层字段名常量，只吐服务值类型或 400；不认 HTTP/service/ticket
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug/debug_rpc_graph_rest.cppm"  # S5b-4 REST 写面编排（收单 → 排队 → 跨帧句柄表 → 200/409/422/429/503）+ /graph 七路由分发。缝 = 生命周期阶段与职责：只回答「哪条队列命令」「结果翻成哪个状态」「这条路由怎么接」，解析/投影分别归 codec 与 debug_rpc_graph；HTTP 帧边界接线留 exec_impl。分发搬来触发点 = exec_impl 483/500 贴线
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/services/capture_sink.cppm"  # RPC 截图落盘出口（/shot、/shotburst、/readback 的写盘那一半）；2026-11-06 改名——旧名把「谁触发截图」写进「谁落盘」，而配置驱动的一次性自截模式已删，触发方不复存在
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/services/capture_sink_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET）
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/services/capture_sink_pixel.cppm"  # 2026-11-15（P0 debug 读回）：`capture_sink:pixel` = 「回读字节 → RGBA8 的映射档」接口分区（主接口不 re-export ⟹ 公开面零增长，形态逐字照 `rtgi_realtime:detail`）。缝 = 职责边界：本分区只回答「这枚附件的原字节画成 8-bit 该是什么样」（输入输出全在内存里，不认磁盘/路径/manifest），`:capture` 只回答「产物写到哪、写成什么文件」（建目录/文件名/容器编码/PNG 写盘/manifest 拼装）；改动原因也不同轴（图里多一种 RT 格式或多一枚数据语义 → 动这里；产物形态变 → 动那里）。分区内**两档映射故意不合并**：交付外观档 `toRgba8` 是 `imgqa readback` J2 工具侧独立投影的对拍对象，数据观察档 `toRgba8Viz` 按写死的 log2 尺度铺浮点辐亮度并把裁顶底/NaN 计数交回 manifest（同一把尺子才能三臂并排看）。触发点 = `:capture` 实测 446/500 代码行（加数据观察档之前 331）。交付外观档那批函数体**纯搬移**（逐字未动）
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/renderer/capture_sink.cppm"  # RPC 截图落盘出口（/shot、/shotburst、/readback 的写盘那一半）；2026-11-06 改名——旧名把「谁触发截图」写进「谁落盘」，而配置驱动的一次性自截模式已删，触发方不复存在
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/renderer/capture_sink_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET）
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/renderer/capture_sink_pixel.cppm"  # 2026-11-15（P0 debug 读回）：`capture_sink:pixel` = 「回读字节 → RGBA8 的映射档」接口分区（主接口不 re-export ⟹ 公开面零增长，形态逐字照 `rtgi_realtime:detail`）。缝 = 职责边界：本分区只回答「这枚附件的原字节画成 8-bit 该是什么样」（输入输出全在内存里，不认磁盘/路径/manifest），`:capture` 只回答「产物写到哪、写成什么文件」（建目录/文件名/容器编码/PNG 写盘/manifest 拼装）；改动原因也不同轴（图里多一种 RT 格式或多一枚数据语义 → 动这里；产物形态变 → 动那里）。分区内**两档映射故意不合并**：交付外观档 `toRgba8` 是 `imgqa readback` J2 工具侧独立投影的对拍对象，数据观察档 `toRgba8Viz` 按写死的 log2 尺度铺浮点辐亮度并把裁顶底/NaN 计数交回 manifest（同一把尺子才能三臂并排看）。触发点 = `:capture` 实测 446/500 代码行（加数据观察档之前 331）。交付外观档那批函数体**纯搬移**（逐字未动）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/renderer/shader_registry.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/renderer/shader_registry_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/renderer/shader_registry_fullscreen.cppm"
@@ -1216,7 +1219,7 @@ set(KDX_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/passes/ssgi_body.cppm"  # 批 3B：`ssgi_trace` compute 节点体（SSGI 半分辨率 trace，gi 单生产者槽的屏幕空间实现）。缝 = dispatch 所有权那一半：图管 pass 位置 / ssgi_raw 附件 / scene_hdr+depth+hi_z+normal→ssgi_raw 布局链与组数，本节点体只绑 shader object + SsgiTracePush + dispatch；与 gtao_body 分文件因为依赖面不同（还要统一场 rtgiGrid0..8/rtgiEmissiveGrid0..8 + rtgiGridSampler 的 miss 回落）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/passes/ssgi_temporal_body.cppm"  # 批 4B：`ssgi_temporal` / `ssgi_spatial` compute 节点体（SSGI 过滤阶段：时域重投影/累积 + à-trous 联合双边）。缝 = 与无状态 trace 分开的「带跨帧历史状态的过滤阶段」所有权：两张 history generation 基准 + dispatchedOnce + 历史事件判据住本模块；资源全借槽号，零自有 GPU 资源
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/passes/di_tile_body.cppm"  # 批 1B-2：`di_tile_cull` compute 节点体（光栅直接光 Tiled 光源剔除，bodyOwned）。缝 = dispatch + buffer 边所有权那一半：图管 pass 位置 / di_tile_lights 附件与逻辑依赖，本节点体绑 g_hiZ/g_diTileOut/sceneHeader/lightArray/diTileLightBuffer + DiTileCullPush + 按 tile 网格 dispatch，并在 dispatch 后发 di_tile_cull_to_readers buffer 边（buffer 档对图 plan-only）
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/gi/izb_service.cppm"  # 下一批收口第 2 刀：IZB 数据层生命周期（IzbShadow 懒构造 / extent 漂移重建 / 三枚 buffer 附件登记与写上界对账）。缝 = 生命周期所有权：节点体在 assembleBackEnd 构造、早于 Renderer，不能持 Renderer；服务被两者共享 ⟹ resize 重建后节点体每次 record 现取，无悬空/UAF
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/renderer/izb_service.cppm"  # 下一批收口第 2 刀：IZB 数据层生命周期（IzbShadow 懒构造 / extent 漂移重建 / 三枚 buffer 附件登记与写上界对账）。缝 = 生命周期所有权：节点体在 assembleBackEnd 构造、早于 Renderer，不能持 Renderer；服务被两者共享 ⟹ resize 重建后节点体每次 record 现取，无悬空/UAF
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/passes/izb_pass_bodies.cppm"  # 同上：IZB 的两个图内节点体（`izb_create` compute = create/prime/dump/mask 清零；`izb_mask` graphics = 零附件渲染 + shadow0 段重放）。缝 = 录制所有权那一半，位置/附件/边归图
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/passes/point_evssm_bodies.cppm"  # 下一批收口第 3 刀：点光 EVSSM 的两个图内节点体（`point_evssm_face` graphics = 深度图集逐面 tile；`point_evssm_moments` compute = 矩派生 + 降采样），共享同一个 PointEvssmShadow。缝 = 录制所有权那一半（同 izb_pass_bodies），位置/附件/边归图
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/gi/rtgi_realtime.cppm"        # 实时链共享去噪尾（à-trous ×3 + upsample）的节点体接口：`RtgiAtrous` / `RtgiUpsample`，另带 ReSTIR 生产段共用的射线远界常量 `kRtgiTraceTMaxPlaceholder`。2026-12-08 legacy 生产段（trace / skynee / temporal / history_fix，连同实现分区）退役后只剩这两类。缝 = compute_registry 头注释那条分工的 image 侧实例：图管位置/附件/布局/校验，本模块管绑 shader object + 填 push + 发 dispatch。资源全是**借来的槽号**（A/B/diffuse 归 RT 缓存、depth/normal/metalrough 采样槽归装配层）⟹ 零自有 GPU 资源
@@ -1230,8 +1233,8 @@ set(KDX_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/gi/rtgi_restir_offsets.cppm"  # 同上：ReSTIR GI spatial 的**邻居偏移表**（图案定义 + 本模块唯一一枚自有 GPU 资源）自 `rtgi_restir` 拆出。拆的判据 = 所有权方向 + 生命周期阶段，不是文件余量（虽然 `rtgi_restir_impl` 拆前 487/500 代码行也是事实）：① 其余四条 pass 节点体只**借**槽号（烘焙 traceSlots / RT 缓存 / 装配层采样槽），析构各只毁一枚 shader object，而本单元**创建并持有** VmaBuffer —— 那份文件头原本写的「零自有 GPU 资源」被规格 §2.7 邻居图案那一刀打破了，"借"和"有"混在一个文件头里，那条生命周期红线就只能对一半读者说话；② 本单元全部工作在构造期一次做完（生成 → memcpy → 写描述符），之后逐帧只读，节点体是每帧 record 的执行体，失效形态不同轴（图案/地址错 vs 合并代数错）；③ `makeRestirNeighborOffsets` 是纯函数（按 AGENTS 那条唯一判据今天就能在 `just test` 里测），`createRestirNeighborOffsetTable` 必须吃 device + resources —— 拆开之后"哪一半可测"由 import 面说，不再靠注释说。元素契约不在这里定义（住 `shaders/restir_gi_offsets.slang` → 生成物），本模块只消费
      "${CMAKE_CURRENT_SOURCE_DIR}/frame/gi/rtgi_denoise.cppm"        # denoise 形状去噪尾（门 `rtgi.denoise_shape`）三条 pass 的节点体：`rtgi_denoise_pack`（一入四出）+ `rtgi_denoise_temporal`（两出七入，第三刀起一阶矩与二阶矩共用同一条 EMA）+ `rtgi_denoise_unpack`（恒等出口）。为什么不并进 rtgi_realtime（拆的判据 = 门 + 失效形态，不是文件余量）：① 本模块**不引用 RtgiBake**，那个文件头承载的「必须先于 RtgiBake 析构」红线在这里根本不存在，抄进来就是让一条不适用的红线去解释这三个类；② 失效形态不同轴——其余节点错 = 画面糊/噪/拖影/平移半像素，本模块的错法是**接错图**（描述符指 A 而图边指 B，画面照动、compile 照过、VVL 照静默）与**历史闭环断了**（换代帧把已作废的旧图混进来）；③ 触发拆分的实测读数 = 当时的 rtgi 节点体实现分区拆前 449/500 代码行，两条节点体约 80 行，混住即超线（先例 = 上面 rtgi_restir 那次按「臂」拆）。资源全是借来的槽号（fixed/fixed2 采样槽、denoise 各图的存储槽、两张历史都归 RT 缓存）⟹ 零自有 GPU 资源、无生命周期红线
      "${CMAKE_CURRENT_SOURCE_DIR}/frame/gi/rtgi_denoise_impl.cppm"    # 同上：装配体（各 2 条 binding 映射 + 两条 record 的三行命令流）留在实现分区，接口 unit 不拉进 shader 工厂的整套声明。🔴 两枚 push 只吃 `resolvedRtExtent(..., kRtgiSignalScale, ...)` 这一对尺寸，与 à-trous / upsample **同一个口径**——不同口径的话尾部一列/一行静默留在上一帧值里，而本门的恒等锚不会红在正确的位置
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/services/shader_hot_reload.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/services/shader_hot_reload_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/renderer/shader_hot_reload.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/renderer/shader_hot_reload_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/ecs/ecs.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/input/input_sdl.cppm"     # 唯一的 SDL 设备翻译层（键盘/鼠标/手柄 → 规范化快照 + 遗留 InputEvents；手柄热插拔/轮询/径向死区）。拆的判据 = 输入输出类型与依赖方向：只有本 TU 认识 SDL_Gamepad/SDL_Event，而 kdxbase 的 input_types/input_map 零 SDL；换 wx 前端只换这一层。判据 = tests/test_input_map.cppm（规范化值 + 死区纯函数）+ 手柄合成快照驱动相机的单测
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/ecs/rigid_motion.cppm"  # D 批：逐帧刚性平移激励更新接缝（从 animationSystem 拆出，缝 = 姿态采样 vs 刚体位移）
@@ -1265,7 +1268,7 @@ set(KDX_GAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/cellmap/mesh_cell_apply_impl.cppm"  # mesh_cell_apply 的实现单元（`:impl`）：接口答类型与契约（目录条目/池/绑定/运行时快照 + 轴序映射 + 三份量拼写），本单元答 registry 执行（组实例发现、容量/健全性校验、组矩阵写入、绑定回填）。判据不变 = tests/test_mesh_cell_apply.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/cellmap/mesh_cell_convert.cppm"  # 场景实体 → Placement 纯换算（kdxgame，纯 CPU）：世界矩阵分解 + 占格/层/朝向/scale 吸附 + 偏差预览/越界与重叠拒绝 + 同 asset 整组计划；判据 = tests/test_mesh_cell_convert.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/play/mesh_play_rules.cppm"  # 试玩**格子规则查询层**（kdxgame，纯 CPU、零设备、不写日志、**不含状态机**）：cellWalkable（界内∧Walkable∧非Blocked∧placement==kNoPlacement）/ canStep（同层可站；跨层只认显式 link，双向命中都算；只许正交相邻一格）/ levelAt / flagsAt / placementAt / cellCenterWorld / levelSurfaceY / unitMeters / findPlacementByAsset / placementCenterWorld。只有查询：走格顺序/progress/朝向/E 射程判定全部住 kdx/data/scripts/play_demo.lua，这十一条同时是 PlayScript 的 FFI 面。判据 = tests/test_mesh_play_rules.cppm（M1–M6 变异红线）
-    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/cellmap/vfx_preview.cppm"  # 编辑器 VFX 预览纯值控制器（kdxgame，零设备零 ECS）：两格锚点换算（复用 mesh_play_rules 格心/表面 y）+ VfxPreviewSession 独立预览句柄（停旧/起新/Stop 清空/错误原样点名；不写 doc）；判据 = tests/test_vfx_preview.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/play/vfx_preview.cppm"  # 编辑器 VFX 预览纯值控制器（kdxgame，零设备零 ECS）：两格锚点换算（复用 mesh_play_rules 格心/表面 y）+ VfxPreviewSession 独立预览句柄（停旧/起新/Stop 清空/错误原样点名；不写 doc）；判据 = tests/test_vfx_preview.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/play/play_script_context.cppm"  # play_script 共享 FFI 上下文分区（非 export；PlayVec3/PlayError/Result 别名/PlayScriptContext/ready/vfxRuntime/handleFromDouble；拆出守 :impl 500 行护栏）
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/play/play_script_vfx_ffi.cppm"  # play_script VFX FFI 分区（非 export；play_vfx / vfx_duration / vfx_marker / vfx_cancel / vfx_skip / vfx_set_paused / vfx_set_time_scale 实现）
     "${CMAKE_CURRENT_SOURCE_DIR}/game/mesh_editor/play/play_script.cppm"  # 试玩控制器**宿主**接口（kdxgame）：PlayScript（持一台 lua_cpp embed::State + 两个入口句柄）+ PlayTargets（两枚实体/整图快照/尺度）+ PlayRequest（scene.lua 的 play 块经 ctx 送进来）+ PlayProbeInput（无头探针的输入替身）。住 kdxgame 而非 main:play = **测试要能链到真宿主**（tests 不链入口模块）；不能住 kdxscene = FFI 要调 mesh_play_rules 与游戏领域层（分层闸门禁内核 import 游戏层）。先例形态 = kdxscene 的 physics_script。🔴 宿主不含玩法
@@ -1370,8 +1373,8 @@ set(KDX_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/main_cell_style.cppm"  # P5：CellMap 基础风格 doc → 渲染器运行期状态的唯一单向适配层（main:cell_style）——基线捕获 + hot 字段投影（SceneEnv/Light/SceneVisibilityPolicy）+ postCamera 隐藏槽位投影（HiddenObjectSlots）+ 环境来源切换 needsReload 归因；kdxapp 组合根，kdxscene/kdxgame 零互 import
     "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/main_cell_map_probe.cppm"  # P2b-2b：CellMap 无头验收脚本（main:cell_map_probe）——KDX_EDITOR_PROBE 四段 cell-* 脚本 + 每步 doc/view 发布与验收日志；与旧网格探针互不依赖（不 import Probe/ProbeStep/driveProbe），P2b-2c 删旧时零牵动
     "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/main_play.cppm"  # P3-play：村庄试玩的**引擎接线**分区（main:play）——play.lua 存在性开关 + 严格解析、池槽→实体、挂 AnimationState、每帧写主角 Transform、E 交互换宝箱 clip、postCamera 帧槽（既有槽则串接不覆盖）。拆的判据 = 生命周期阶段 + 职责：规则住 kdxgame 的 mesh_play（纯值，可离线钉），本分区只做「配置→ECS 事实→帧槽」；失效形态是「接线时序/池认不出/组件没挂上/帧槽被占」，与「判错一格」不同轴。无 play.lua = 一行都不做（village / mesh_cell 旧锚逐字节不变就是这条的判据）
-    "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/main_audio.cppm"  # 音频生命周期挂载点分区（main:audio）：audio.lua 门关零副作用；经 audio_host 挂载动态库插件、把 GameEventQueue/AudioHost 放进 ctx 并把更新串到 postCamera 尾部（必须在 wirePlay 之后，同帧玩法事件→音频）。失效形态 = 动态库/设备/文件失败时回滚不挂载，不阻断游戏与渲染
-    "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/main_rpc.cppm"  # RPC 生命周期分区（main:rpc）：app 持久的插件宿主 + 场景 provider 单槽 + /quit 分流；diagnostics.rpc 门关零 dlopen/零线程。从 main:scene_host 拆出 = 它已顶 500 行护栏，且这是独立职责（跨场景调试面 vs 场景记账/裁决）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/runtime/main_audio.cppm"  # 音频生命周期挂载点分区（main:audio）：audio.lua 门关零副作用；经 audio_host 挂载动态库插件、把 GameEventQueue/AudioHost 放进 ctx 并把更新串到 postCamera 尾部（必须在 wirePlay 之后，同帧玩法事件→音频）。失效形态 = 动态库/设备/文件失败时回滚不挂载，不阻断游戏与渲染
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/runtime/main_rpc.cppm"  # RPC 生命周期分区（main:rpc）：app 持久的插件宿主 + 场景 provider 单槽 + /quit 分流；diagnostics.rpc 门关零 dlopen/零线程。从 main:scene_host 拆出 = 它已顶 500 行护栏，且这是独立职责（跨场景调试面 vs 场景记账/裁决）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/runtime/main_mode.cppm"  # 模式宿主（main:mode）：持 ModeStack + ControlDispatcher，帧边界 drain 协议的外壳模式命令（进入/停止试玩、返回编辑器）→ dispatcher 准入 → Start 前查已装载 PlayScript → 应用栈 → 发布模式观测 → 清本帧 InputActions → 退出试玩时 PlayScript::reset 丢弃运行态。拆的判据 = 职责（模式事实的接线 vs 编辑器交互驱动 main:cell_map_ui vs wx 控件 game/editor/editor_cell_panel）；无 EditorProtocol 的路径不创建它，行为不变
     "${CMAKE_CURRENT_SOURCE_DIR}/app/runtime/main_imgui_wiring.cppm"  # P2b-2d：编辑器 ImGui 宿主装配分区（main:imgui_wiring）——InputFilter.consume / Renderer 帧末钩子 / 编辑器叠加层绘制回调；宿主实现与三向箭头绘制在 game/editor 的 editor_imgui（editor::imgui），app 只接线、零 ImGui 类型
     "${CMAKE_CURRENT_SOURCE_DIR}/app/shell/main_wx.cppm"  # wxWidgets 外壳分区（wxFrame + 视口 + 操作面板 + 引擎线程）；无 wx 构建时退化成拒绝入口

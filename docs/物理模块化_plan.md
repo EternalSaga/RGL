@@ -226,7 +226,7 @@
 |---|---|---|
 | `kdx/base/physics/physics_types.cppm` | 刚体组件 `RigidBody` | `scene_context.cppm`（它零 entt 依赖，本就属纯值层） |
 | `kdx/base/physics/physics_scene_types.cppm`（**新**） | `PhysicsActions` / `PhysicsBallTemplate` / `PhysicsMeshTemplate` / `PhysicsMeshTemplates` / `PhysicsBallPool` | `scene_context.cppm`（这五枚要 entt，故与纯值层分格） |
-| `kdx/base/physics/physics_presets.cppm`（**新**） | `physicsShapeOfPreset` | `procedural_presets.cppm`（渲染预设清单自此不 import `physics_types`） |
+| `kdx/base/assets/physics_presets.cppm`（**新**） | `physicsShapeOfPreset` | `procedural_presets.cppm`（渲染预设清单自此不 import `physics_types`） |
 | `kdx/base/config/scene_render_config.cppm`（**新**） | `PipelineSpec` | `scene_config.cppm`，并 `export import` 回 `scene_config` ⟹ 既有消费者零改动 |
 
 `scene_context.cppm` 自此 **不 import 任何 `physics*` 模块**；`kdx/frame/` 与 `kdx/gfx/` 下
@@ -298,7 +298,7 @@ kdx/base/model/scene_context.cppm、kdx/base/physics/physics_types.cppm、kdx/ba
 1. **模块命名**：§4 第 1 段拟名 `procedural_presets_physics`，实际取 **`physics_presets`**。理由 =
    第 4 段要立的机器判据是「`kdxgfx`/`kdxframe` 的传递 import 闭包里不许出现 `physics*`」，名字带
    `physics` 前缀让那条规则按前缀就能认（不必维护一份"哪些模块算物理"的名单，名单 = 第二个真相源）。
-   代价：`kdx/base/physics/physics_presets.cppm` 的**内容**是物理侧的预设出口，不在"预设"命名族里，
+   代价：`kdx/base/assets/physics_presets.cppm` 的**内容**是物理侧的预设出口，不在"预设"命名族里，
    找它的人要先知道这件事（已写进文件头与 `docs/架构.md` 模块表）。
 2. **计划外动了护栏工具**（`tools/checks/config.py` + `rules_ecs.py`，见上）。这是"搬家必须带着
    扫描面走"，不是新增功能。

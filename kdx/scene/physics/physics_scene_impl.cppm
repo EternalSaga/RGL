@@ -10,6 +10,7 @@ import kdxentt;
 import kdxglm;
 
 import physics_scene; // clang 不给 partition impl unit 隐式 import 主接口——必须显式
+import physics_kernels;  // 三个批量 kernel（阶段 2b 从本分区拆出）
 import kdxstd;
 import physics;
 import physics_types;  // RigidBody（遍历 Transform+RigidBody 的那一步）
@@ -28,12 +29,6 @@ namespace {
 /** 运行时球池大小（F 键轮转；池化把对象矩阵槽的最坏情况钉在启动期）。 */
 constexpr uint32_t kPhysicsBallPoolSize = 8;
 
-/** 投球初速度（m/s；演示值，不是物理常量）。 */
-constexpr float kThrowSpeed = 12.0f;
-
-/** 推塔冲量系数（N·s / kg；演示值，按"箱塔 2~3 层能倒"标定）。 */
-constexpr float kPushImpulsePerKg = 2.0f;
-
 /**
  * 把物理位姿写回 ECS（动态刚体；静态刚体不写）。
  *
@@ -46,80 +41,6 @@ void syncDynamicTransforms(entt::registry& rg, PhysicsWorld& world) {
 			return;
 		tf.absolute = matrixOfPose(world.pose(rb.body));
 	});
-}
-
-/**
- * F 键：从相机位置沿视线投出一枚池球。
- *
- * 池球轮流复用（`next` 取模），不新建 entity / 刚体；没有池（场景没有动态球体模板）
- * 时 no-op（启动日志已点名原因，不在这里重复刷屏）。
- */
-void throwBall(entt::registry& rg, PhysicsWorld& world, const Camera& camera) {
-	auto* pool = rg.ctx().find<PhysicsBallPool>();
-	if (!pool || pool->entities.empty())
-		return;
-	const size_t index = static_cast<size_t>(pool->next) % pool->entities.size();
-	++pool->next;
-	auto& rb = rg.get<RigidBody>(pool->entities[index]);
-	if (rb.body == 0)
-		return;
-
-	const glm::vec3 forward = cameraForward(camera);
-	const glm::dvec3 spawn = camera.position + glm::dvec3(forward) * 1.5;
-	world.setPose(rb.body, PhysicsPose{spawn, glm::quat{1.0f, 0.0f, 0.0f, 0.0f}});
-	world.setLinearVelocity(rb.body, glm::dvec3(forward) * static_cast<double>(kThrowSpeed));
-	world.setActive(rb.body, true);
-}
-
-/**
- * G 键：对全部可见动态刚体沿视线水平方向施加冲量（作用点抬到质心上方，产生翻倒扭矩）。
- *
- * 冲量随质量与高度放大：轻箱子被推飞、重箱子推得动但不会瞬移；塔越高顶部越容易倒。
- * 池球（y = -50 待命）按"高度 < 0.05"跳过，不把隐藏球也推走。
- */
-void pushDynamicBodies(entt::registry& rg, PhysicsWorld& world, const Camera& camera) {
-	glm::vec3 direction = cameraForward(camera);
-	direction.y = 0.0f;
-	const float length = glm::length(direction);
-	if (length < 1e-4f)
-		return;
-	direction /= length;
-
-	rg.view<Transform, RigidBody>().each([&](const Transform&, const RigidBody& rb) {
-		if (rb.body == 0 || rb.motion != PhysicsMotion::dynamicBody || rb.poolBall)
-			return;
-		const PhysicsPose pose = world.pose(rb.body);
-		if (pose.position.y < 0.05)
-			return;
-		const float heightFactor = 0.5f + static_cast<float>(pose.position.y);
-		const float impulseMagnitude = rb.mass * kPushImpulsePerKg * heightFactor;
-		const float lever = (rb.shape.kind == PhysicsShapeKind::box
-				? rb.shape.halfExtents.y
-				: rb.shape.radius)
-			* 0.8f;
-		world.setActive(rb.body, true);
-		world.addImpulseAt(rb.body, direction * impulseMagnitude,
-			pose.position + glm::dvec3(0.0, static_cast<double>(lever), 0.0));
-	});
-}
-
-/**
- * R 键：全部动态刚体回到 `initialAbsolute`，清零速度，池球回到隐藏位姿并休眠。
- *
- * 池球 `initialAbsolute` = 隐藏位姿（y = -50 起），所以"重置"同时把飞出去的球收回来；
- * 场景刚体回注册时位姿。静态刚体不动（地面/墙本来就是不动的）。
- */
-void resetBodies(entt::registry& rg, PhysicsWorld& world) {
-	rg.view<Transform, RigidBody>().each([&](Transform& tf, RigidBody& rb) {
-		if (rb.body == 0 || rb.motion != PhysicsMotion::dynamicBody)
-			return;
-		world.setPose(rb.body, poseOfMatrix(rb.initialAbsolute));
-		world.clearVelocities(rb.body);
-		world.setActive(rb.body, !rb.poolBall);
-		tf.absolute = rb.initialAbsolute;
-	});
-	if (auto* pool = rg.ctx().find<PhysicsBallPool>())
-		pool->next = 0;
 }
 
 /**
@@ -208,18 +129,6 @@ PhysicsBallPool createBallPool(entt::registry& rg, PhysicsWorld& world,
 }
 
 } // namespace
-
-void physicsThrowBall(entt::registry& rg, PhysicsWorld& world, const Camera& camera) {
-	throwBall(rg, world, camera);
-}
-
-void physicsPushTower(entt::registry& rg, PhysicsWorld& world, const Camera& camera) {
-	pushDynamicBodies(rg, world, camera);
-}
-
-void physicsReset(entt::registry& rg, PhysicsWorld& world) {
-	resetBodies(rg, world);
-}
 
 uint32_t registerPhysicsBodies(entt::registry& rg, PhysicsWorld& world) {
 	if (rg.ctx().find<PhysicsActions>() != nullptr)

@@ -59,7 +59,7 @@ description: Vulkan 写法规范——资源生命周期只用 RAII（VmaBuffer 
   （出现 `RayTracingPipelineCreateInfoKHR`）的文件才放行经典描述符 / 管线布局 /
   push constants（`RT_BOUND_TOKENS`）；graphics / compute 管线创建、render pass、
   vertex input 即使在 RT 文件里也照样红。
-- Vulkan C++ 头 `vulkan/vulkan.hpp` / `vulkan_raii.hpp` 只允许 `kdx/gfx/vk/kdxvk.cppm`
+- Vulkan C++ 头 `vulkan/vulkan.hpp` / `vulkan_raii.hpp` 只允许 `kdx/gfx/vk_api/kdxvk.cppm`
   include，其他文件 `import kdxvk`。C 头 `vulkan.h` 仍可用（宏不随 import 走）。
 
 ## 3. 两条相邻纪律（别绕过 RAII 的另一半）

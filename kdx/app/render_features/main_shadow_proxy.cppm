@@ -23,7 +23,6 @@ import meshlet_ranges;  // MeshletRangeScan（invariant 1/2 的对照面）
 import shadow_proxy_types;  // ShadowProxyTable / buildShadowProxyTable / pinActive / kShadowProxyNoPrim
 import render_list;    // computeCascadeSpheres（texel 读数表与运行期同一套级联几何，N10 P2 抬成接缝）
 import render_graph;   // shadowAtlasColumns / shadowTileSize（纹素分母 = 图集单块边长）
-import scene_data;     // kActiveShadowCascades
 import camera;         // Camera ctx（texel 读数表的 fov / 配置 near）
 import ecs;            // RenderExtent ctx（texel 读数表的宽高比，与 projectionSystem 同源）
 

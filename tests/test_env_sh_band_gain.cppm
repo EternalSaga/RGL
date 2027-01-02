@@ -279,7 +279,7 @@ TEST_CASE("接线唯一（源树对账）：增益只作用在漫反射 SH 那�
 	// ⟹ 只能钉源码结构（先例 = tests/test_rtgi_bake.cppm 的 SH 约定源树对账）。
 	const fs::path dir = KDX_MODULE_SRC_DIR;
 	// 先自证读得到、且剥注释真的在剥（否则"零命中"会因为"根本没读到文件"而假绿）
-	const std::string envSh = readStripped(dir / "base/assets/env_sh.cppm");
+	const std::string envSh = readStripped(dir / "base/core/env_sh.cppm");
 	REQUIRE(envSh.size() > 4000u);
 	CHECK(envSh.find("applyShBandGain") != std::string::npos);  // 代码里的定义在
 	CHECK(envSh.find("受控偏差注入") == std::string::npos);      // 注释里的名字已被剥掉

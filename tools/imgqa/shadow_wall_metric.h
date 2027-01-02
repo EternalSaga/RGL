@@ -62,7 +62,7 @@
 
 namespace Knodax::imgqa {
 
-/// 级联数（= 引擎 `kActiveShadowCascades`，kdx/scene_data.cppm）。本层拿它当**尺子根数**：
+/// 级联数（= 引擎 `kActiveShadowCascades`，kdx/base/model/scene_context.cppm）。本层拿它当**尺子根数**：
 /// 钉级臂必须凑满 4 把，少一把就有一个索引读不出来（`pins.size()` 不符 ⟹ 抛）。
 inline constexpr size_t kWallCascadeCount = 4;
 

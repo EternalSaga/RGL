@@ -9,7 +9,7 @@ import kdxlogger;
 import vkerror;
 import vk_swapchain;
 import render_target_cache;
-import scene_data;  // kShadowMapSize（图集整幅 = 2·mapSize）
+import scene_context;  // kActiveShadowCascades（级联数）
 
 namespace Knodax {
 

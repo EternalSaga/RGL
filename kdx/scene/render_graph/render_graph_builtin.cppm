@@ -3,7 +3,6 @@ module render_graph:builtin;
 import kdxfmt;
 
 import render_graph;
-import scene_data;  // kActiveShadowCascades / kShadowMapSize（阴影切分级数与图集预算）
 import scene_context;  // shadowPassName / shadowDrawSource（阴影 pass 名与段名的单一来源）
 import kdxstd;
 import kdxvk;
@@ -194,7 +193,7 @@ void buildShadowBasePasses(RgGraphDesc& desc, uint32_t mapSize) {
 namespace {
 
 /** selfCheck 用的阴影图边长（**刻意不硬绑生产值**：本组断言验的是"独立尺寸从声明透传到
- *  编译产物"这条通路，填任何非零值都能验出；生产值 = scene_data::kShadowMapSize，由
+ *  编译产物"这条通路，填任何非零值都能验出；生产值 = kShadowMapSize（render_graph_contracts），由
  *  main_impl 传给 buildShadowBasePasses）。 */
 constexpr uint32_t kSelfCheckShadowSize = 1024u;
 

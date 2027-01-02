@@ -215,7 +215,7 @@ loadSceneConfig(configs/scene.lua)          ← 六枚显式标志在这里置�
 
 ## 8. 指针
 
-- 规则本体 `kdx/base/config/scene_sidecar_defaults.cppm` · 类型与解析 `kdx/base/assets/asset_profile_scene.cppm`
+- 规则本体 `kdx/base/config/scene_sidecar_defaults.cppm` · 类型与解析 `kdx/base/config/asset_profile_scene.cppm`
   · 装载器 `kdx/base/assets/asset_profile.cppm` · 标志置位 `kdx/base/config/scene_config_impl.cppm`
   · 接线与时序 `kdx/app/runtime/main_assets.cppm::applySceneDefaultsFromSidecars`
   · 热重载重放 `kdx/app/runtime/main_wiring.cppm`（scene.lua 回调）

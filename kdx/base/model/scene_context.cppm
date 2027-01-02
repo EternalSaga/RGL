@@ -702,14 +702,33 @@ export inline float quantizeShadowDistance(float d) {
 }
 
 /**
- * Phase 11 批 11.2：级联数量与当前生效级数。
+ * 当前**生效**的级联数（与 scene data 区容量 kSceneShadowCascadeCount = 4 **分离**）。
  *
- * **为何区分两个常量**：`kSceneShadowCascadeCount`（定义在 scene_data.cppm，**不在此复制**）
- * 是 **scene data 区容量**（一次性预留 4 槽，避免后续加级联时再动尾部基址）；
- * `kActiveShadowCascades`（定义在 scene_data.cppm，**不在此复制**）是**本帧实际渲染与采样用到的级数**。
- * 两者分离后，“预留 4 槽但只画 1 级”才是一行配置（详见 phase11_plan.md §10）。
+ * 为何分离：区容量是一次性预留（避免加级联时再动尾部基址），而本值是“本帧确实画出与采样
+ * 哪些级”。切换 = 改这一行（图装饰插 N 个 pass + CPU 逐级剔除 + 采样端选级）。
+ *
+ * ## 实测定案（非计划；2026-09-29 5a-5 修复后重测）
+ * 本机 GPU 侧余量约 **3.1 ms/帧**（Phase 9 判定）。bistro 阴影各级开销（GPU 时间戳，1280×720）：
+ *
+ * | 生效级数 | 各级 GPU 时间 | 合计 | 占 3.1 ms 余量 |
+ * |---|---|---|---|
+ * | 1 | 2.21 | **2.21 ms** | 71% |
+ * | 2 | 2.11 + 1.91 | **4.02 ms** | 130%（超预算） |
+ * | **4** | 1.10 + 2.17 + 1.91 + 1.91 | **7.10 ms** | **229%** |
+ *
+ * 逐级剔除：级 0 收益明显（近切片球小 → 1.10 ms），级 1-3 各 ≈ 单级全量——默认机位是**俯视
+ * 微缩街景**，整个模型在视线方向上基本同一个深度带，远切片包围球又大 → 大多数对象落在每一级里。
+ *
+ * **定 4 级 = 画质优先的显式取舍**（2026-09-29 用户拍板：1 级 2048² 单块下投影分辨率不够，
+ * 4 级近块 texel 尺寸减半）。代价 = gpu.frame 5.05 → 10.05 ms（帧率仍高于 vsync，实测无掉帧
+ * 感知则接受）。换回 1 级 = 改这一行；机制（图集 + 逐级剔除 + 采样端选级）全部常驻。
+ *
+ * 为什么定义在本模块（阶段 2a 从 scene_data.cppm 迁来）：render_graph 侧（builtin/rtslot/
+ * assembly_base 等）要消费本常量，而 render_graph 不得反向依赖 scene_runtime 的 scene_data；
+ * 迁到 scene_context（共享场景契约）后 render_graph 侧改为依赖 scene_context。已知债务：
+ * render_graph 侧依赖 scene_context 会在阶段 4c 图编译器边界清理中继续收敛。
  */
-// 当前生效级数 = scene_data::kActiveShadowCascades（定义在那里，不在此复制）
+export inline constexpr uint32_t kActiveShadowCascades = 4;
 
 /** 阴影 pass 名（图内通用名，不带分块号）。 */
 export inline std::string_view shadowPassName() { return "shadow"; }

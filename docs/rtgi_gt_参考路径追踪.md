@@ -153,7 +153,7 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
 | `kdx/scene/render_graph/render_graph_builtin.cppm` | 125–132 pass 序 `geometry→ao→light→transparent→tonemap` | AO 提前到 light 前 |
 | `kdx/frame/renderer/shader_registry_impl.cppm` | `addModelEntry` / `addLightEntry`：binding 36–45 + 共享 sampler | light + model（透明）条目映射 |
 | `kdx/base/config/scene_config_impl.cppm` | 598–604 `ao.in_lighting` 解析 | 配置面 |
-| `kdx/base/assets/env_sh.cppm` | 76 `shBasis`；97 `projectRadianceSH9`；385 `skyStratifiedSamples`；480 `skySamplesToSH9` | 天空 SH/采样 |
+| `kdx/base/core/env_sh.cppm` | 76 `shBasis`；97 `projectRadianceSH9`；385 `skyStratifiedSamples`；480 `skySamplesToSH9` | 天空 SH/采样 |
 | `kdx/shaders/rt_gt.trace.slang` | 34/44 push/payload；52–54 bindings；68/79/93 入口 | 6-A 三入口 |
 | `kdx/shaders/rt_gt_sky.trace.slang` | 32 push；44–49 bindings；57 payload；63/71/95 入口 | 天空项 |
 | `kdx/shaders/rt_gt_bounce.trace.slang` | 32 push；44–49 bindings；53 payload；59/66/89 入口 | 命中面项 |
@@ -185,7 +185,7 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
   `ao.in_lighting` 全退役）：旧读数留在 §2/§3 作历史。现行 AO 是单生产者槽（默认 RTAO，可切 GTAO），
   关法 = `--set scene:ao.strength=0`。
 - **AO 附件回读**（已存在的独立通道）：RPC `POST /shot {"attachment":"ao"}` → PNG；
-  r8_unorm 原字节直接灌进 RGB（不过 gamma），见 `kdx/frame/services/capture_sink_impl.cppm` 的 r8 分支。
+  r8_unorm 原字节直接灌进 RGB（不过 gamma），见 `kdx/frame/renderer/capture_sink_impl.cppm` 的 r8 分支。
 
 ## 5. 下一步（按依赖序）
 

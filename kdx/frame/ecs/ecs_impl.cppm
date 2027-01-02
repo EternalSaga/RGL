@@ -939,7 +939,9 @@ std::expected<void, Error> renderSystem(entt::registry& rg, Knodax::Renderer& re
 		// 债-215：systems 链之后、drawFrame 之前——此刻本帧 ViewProjection 与 TaaState 的
 		// prev* 簿记同在，是算「本帧重投影位移」的唯一合法时点（判据与阈值 → restir_window）。
 		// 门关（载体不在 ctx）时该函数零写入；静止机位位移恒 0 ⟹ 节点体选回出厂窗长。
-		updateRestirWindowLive(rg, ft.frameId, stats.n > 0);
+		const auto& restirExtent = rg.ctx().get<RenderExtent>();
+		updateRestirWindowLive(rg, ft.frameId, stats.n > 0,
+			glm::uvec2{restirExtent.width, restirExtent.height});
 
 		// texel 金丝雀（本帧 drawFrame 前，waitForIdle 已在函数内排空 in-flight）
 		texelCanaryOnce(canaryFired, canaryFrame, ft.frameId, renderer, assets);

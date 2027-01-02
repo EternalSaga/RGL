@@ -122,7 +122,7 @@ import kdxglm;
 import kdxstd;
 import test_support;        // testing::Lcg / expectNear（写死种子，禁真随机）
 import scene_context;       // Bounds / Light / ShadowVolume / ViewProjection / quantizeShadowDistance
-import scene_data;          // kActiveShadowCascades / kShadowDepthBiasWorld / kShadowDepthBiasRefSpan
+import scene_data;          // kShadowDepthBiasWorld / kShadowDepthBiasRefSpan（kActiveShadowCascades 已迁 scene_context）
 import render_graph;        // shadowAtlasColumns / shadowTileSize
 import render_list;         // 🔴 buildShadowVolumes（本批抬出的接缝）/ computeCascadeSpheres / ShadowCandidate / fillShadowData（② 段取实际下发的偏置）
 import frame_draw_list;     // DrawCall / ShadowDrawArgs / ShadowMeshletDrawArgs / FrameDrawList

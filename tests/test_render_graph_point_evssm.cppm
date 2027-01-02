@@ -467,7 +467,7 @@ TEST_CASE("D2a 源树契约：PointEvssmShadow 无本地规格/一次性布局�
 		REQUIRE_MESSAGE(text.has_value(), "读不到 " << rel);
 		return *text;
 	};
-	const std::string implSrc = read("frame/gi/point_evssm_shadow_impl.cppm");
+	const std::string implSrc = read("frame/renderer/point_evssm_shadow_impl.cppm");
 	CHECK(implSrc.find("runOnce") == std::string::npos);
 	CHECK(implSrc.find("depthLayout") == std::string::npos);
 	CHECK(implSrc.find("depthSpec()") == std::string::npos);

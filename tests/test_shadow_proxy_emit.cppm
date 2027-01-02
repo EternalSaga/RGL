@@ -71,7 +71,6 @@ import kdxstd;
 import render_list;   // collectShadowCasters / emitShadowCasters / ShadowCandidate / shadowTexelSize
 import frame_draw_list;  // DrawCall / ShadowDrawArgs / ShadowMeshletDrawArgs
 import scene_context;    // ShadowVolume
-import scene_data;       // kActiveShadowCascades
 import asset_table;      // MeshAsset / MaterialAsset / kInvalidPipelineIndex
 import shadow_config;    // ShadowConfig / ShadowMode / setShadowConfig（drawAtlas 门两态）
 import meshlet_lod;      // MeshletShadowLodTable

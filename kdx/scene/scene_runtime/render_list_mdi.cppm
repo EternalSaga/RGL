@@ -22,7 +22,7 @@ import kdxlogger;
 import scene_context;            // ShadowVolume + casterInShadowVolume（剔除判据与逐条形态同一条）
 import frame_draw_list;          // DrawCall / MdiShadowSegment / ShadowMeshletDrawArgs
 import asset_table;              // kInvalidPipelineIndex + numeric_limits 先例（kdxstd 已带）
-import scene_data;               // kActiveShadowCascades
+import scene_data;               // kSceneDataClusterRangeCapacity（kActiveShadowCascades 已随常量迁到 scene_context）
 import mdi_rows;                 // MdiShadowRow/RowLocation/buildMdiShadowRows + 容量算式（★M-0/M-1a）
 import shadow_proxy_types;       // pinActive / ShadowProxyTable::Entry（N10 P3 钉段行与逐条支路同一个门）
 import blackbox;                 // encodeSelfCheckPush（A2 自证界的打包 = 与 CPU 镜像同一份算式）

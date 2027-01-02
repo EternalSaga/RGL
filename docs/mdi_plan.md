@@ -297,7 +297,7 @@ uint objIdx = drawParamsBuffer.Load(slot * 16u + 12u);
 2. **NVIDIA Xid 13 家族（阶段 D）**：mesh 不带 NO_TASK bit + task 绑 null → 驱动查空指针 → engine
    reset（`docs/nvidia_compatibility_report.md` §十 根因）。VVL 查不出的原因是 `taskShader` feature
    当年没启用；现在该位已启用 ⟹ 这条 VVL 会管，但仍须三平台实跑。
-3. **对账契约要跟着改（阶段 C）**：`checkCullAlignment`（`kdx/frame/services/cull_driver_impl.cppm`）是
+3. **对账契约要跟着改（阶段 C）**：`checkCullAlignment`（`kdx/frame/renderer/cull_driver_impl.cppm`）是
    **顺序**比对（candidate 序 = CPU opaque 段序）。GPU 压紧后顺序变 ⟹ 该自检得降级成多重集
    （`reportReconcile` 本来就是多重集）。
 4. **`kCommandsPerDraw` 与 draw.count 口径**会变——CPU 账本靠它，改完不更新就是把"命令数下降"读成

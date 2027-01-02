@@ -23,7 +23,8 @@ module;
 export module scene_config_styles;
 import kdxfmt;
 
-import scene_config;    // SceneConfig / SceneKeyTrace / 两个规格名常量（export import render_mode）
+import scene_config_types;  // SceneConfig / SceneKeyTrace（阶段 2b 拆环：纯值类型叶子模块）
+import scene_render_config;  // PipelineSpec（原经 scene_config 的 export import 取得）
 import render_mode;    // RenderMode / renderModeFromName / renderModeList
 import kdxstd;           // std::expected 配套与通用工具
 import vkerror;         // Error / ErrorCode（配置加载失败码）

@@ -24,7 +24,7 @@ module;
 export module scene_config_profile;
 import kdxfmt;
 
-import scene_config;              // SceneEntityDesc / SceneConfig / CameraPoseOverride
+import scene_config_types;         // SceneEntityDesc / SceneConfig / CameraPoseOverride
 import scene_config_entity;       // parseEntityItem（entities 单条目解析，复用而非复制）
 import scene_config_profile_parse;  // camera/cell_map/play 三段严格解析（拆出守 500 行）
 import scene_context;             // Light（点光的落点类型）

@@ -1,8 +1,8 @@
 # 引擎分层细化：层内 zone 目录 + 静态注册点
 
-> 状态（2027-01-02）：方案定稿（含子系统 shared library 拆分轨道）；阶段 0、阶段 1 已落地
-> （zone/SCC 检查 + 阳性锚点 + 七张 zone 表 + 存量棘轮基线；639 个 `.cppm` 已搬入
-> `kdx/<layer>/<zone>/` 并启用目录↔zone 闸门与路径指针同步），阶段 2（消环/清零存量越级）待开工。
+> 状态（2027-01-02）：方案定稿（含子系统 shared library 拆分轨道）；阶段 0、1、2 已落地
+> （zone/SCC 检查与目录搬移；39 条跨 zone 越级边清零、4 个同层 SCC 清零，zone_baseline 空表无豁免），
+> 阶段 3（静态注册点与 `main:*` 契约下沉）待开工。
 > 执行时在 §8 逐段写实测读数与偏离，**不要另开一份进度文档**。
 > 相关：`AGENTS.md` 项目哲学第 1/2 条（单一来源、访问路径必须消费来源）、
 > `docs/架构.md`（目录职责 / 依赖方向）、`docs/编辑器运行时边界与API.md`（子系统边界 / §1.2
@@ -304,12 +304,13 @@ kdx/app/
 
 `kdx/CMakeLists.txt` 的七张 `KDX_*_ZONES` 表是 zone 列表与顺序的唯一真相源（下面只是读数摘要）；
 tier 从低到高排列，import 只能同 zone 或指向更低 tier。顺序取自阶段 0 实测 import 边的最小违例
-排序（见 §8）；当前仍有 39 条存量越级边，全部是阶段 2 的拆环/下沉目标，不做长期豁免。
+排序（见 §8）；阶段 2a 已把 39 条存量越级边全部清零、阶段 2b 清零 4 个同层 SCC（§8），
+`zone_baseline.json` 现为空表（无豁免），后续任何越级/环一律 error。
 
 ```text
 kdxbase（13）:   core, physics, generated, model, config, sim, assets, render_math,
                 vfx, upscale_training, audio, debug, input
-kdxgfx（7）:    vk, resources, sync, pipeline, backends, debug, generated
+kdxgfx（8）:    vk_api, generated, vk, resources, sync, pipeline, backends, debug
 kdxscene（6）:  render_graph, math, lua_plan, assets, scene_runtime, physics
 kdxframe（8）:  services, renderer, gi, passes, upscale, input, ecs, debug
 kdxgame（3）:   cellmap, play, project
@@ -321,21 +322,19 @@ kdxapp（7）:    contracts, render_features, runtime, subsystems, registry, she
 
 - **base 新增 `sim` zone**：`sim_config/sim_clock/sim_schedule/sim_hash` 组成确定性时间策略闭环；
   并入 `config` 会造成 core→config 的方向违例，因此独立成 zone。
+- **gfx 新增 `vk_api` 底层 zone（阶段 2a）**：`kdxvk` 住最底层，打破 `vk` 与 `generated` 的
+  双向依赖（`generated → kdxvk` 与 `vk → generated` 需要 `vk_api < generated < vk`）。
 - **`generated` 是受控叶区**：`kdx/generated/`（base 24 + gfx 1 个 `.cppm`）路径不动，zone 表里
   保留 `generated` 名，阶段 1 不迁进 `<zone>/` 目录。
 - **game/editor 的层根保持现状**：`kdx/game/mesh_editor/` 是 kdxgame 层根、`kdx/game/editor/` 是
-  kdxeditor 层根；阶段 1 的 zone 路径是 `kdx/game/mesh_editor/<zone>/` 与
-  `kdx/game/editor/<zone>/`，不把两层混进 `kdx/game/<zone>/`。
+  kdxeditor 层根；zone 路径是 `kdx/game/mesh_editor/<zone>/` 与 `kdx/game/editor/<zone>/`，
+  不把两层混进 `kdx/game/<zone>/`。
 - **app zone 规则按文件/分区粒度计算**：`main` 是单一模块基名、其 73 个文件分属 7 个 app zone，
   基名合并口径表达不了；因此 SCC 检查吃 `build_module_graph`（基名合并），zone 方向检查吃
   文件/分区单元图（相对导入 `:part` 解析到具体分区）。两者共用同一份层归属解析。
-- **阶段 0 实测存量 39 条越级边**（阶段 2 清零目标，按层）：base 12（config→assets 4、
-  model→assets 2、model→input 2、generated→render_math 1、model→config 1、model→debug 1、
-  physics→assets 1）；gfx 4（vk→debug 2、pipeline→backends 1、vk→generated 1）；scene 3
-  （render_graph→scene_runtime 3）；frame 17（services→renderer 13、renderer→gi 4）；game 1
-  （cellmap→play 1）；editor 0；app 2（runtime→subsystems 2）。此外各层还有跨 zone 的
-  zone-SCC（base 最大：{assets,config,debug,generated,input,model,physics,render_math,
-  upscale_training}），同样在阶段 2 处理。
+- **阶段 0 实测的 39 条存量越级边与 4 个同层 SCC 已在阶段 2 清零**（逐条归因见 §8）；base 的
+  跨 zone 大 SCC 通过把纯值模块下沉 core/config/assets、`applyUnitScale` 迁入 `gltf_material`、
+  `kActiveShadowCascades` 迁入 `scene_context` 消解；不再有跨 zone 环/越级边。
 
 ### 3.2 注册点 A：子系统生命周期（app）
 
@@ -705,8 +704,8 @@ library 规则，不要求 C ABI、不做 dlopen）。源码仍按 `layer/zone` 
 1. ~~每层 zone 的精确列表与 tier 顺序~~ → **已固化**（阶段 0，见 §3.1.1 与
    `kdx/CMakeLists.txt` 的 `KDX_*_ZONES`）；残留 39 条存量越级边是阶段 2 拆环目标。
 2. 同层规则的严格度：已定「有序 tier + 同 zone 无环」；zone 方向按文件/分区粒度（app 的 `main`
-   分区跨 zone），SCC 按主模块基名粒度。阶段 0 存量用 `tools/checks/zone_baseline.json` 棘轮
-   放行（4 个 SCC + 39 条越级边），**阶段 2 清零并删基线**，不退回"完全不管"。
+   分区跨 zone），SCC 按主模块基名粒度。阶段 2 已清零全部存量（4 个 SCC + 39 条越级边），
+   `zone_baseline.json` 为空表、无豁免；后续新增环/越级一律 error，不再退回基线放行。
 3. `shader_playground` / `training` 拆出后的契约模块命名与放置：合同类型统一放 `kdxbase`
    共享契约区还是独立 `kdx_*_contract` 模块；以「都能被内核与 `.so` 同时 import，且只有
    一份类型定义」为准，阶段 4 前定稿。
@@ -817,6 +816,71 @@ library 规则，不要求 C ABI、不做 dlopen）。源码仍按 `layer/zone` 
 **偏离/说明**：主 agent 后置回填 §8 与状态文字；搬移期间对 `docs/引擎分层细化_plan.md` 自身
 的 13 处旧路径串做了机械替换（否则 doc_pointer/风格检查必然悬空）；工作树尚未提交，按层/阶段
 的 commit 拆分待提交时整理（639 个搬移可一并对 rename 检测）。
+
+### 阶段 2（2027-01-02：39 条越级边清零 + 4 个同层 SCC 清零）
+
+**2a 跨 zone 越级清零（39 → 0，不改 SCC）**：
+
+- 搬移 36 个 `.cppm`：base→core 13（`env_sh`/`image_codec` 含 impl、`gltf_material`、
+  `input_types`、`control_dispatch` 含 impl、`param_value`、`math_view` 含 impl、`math_recipe`
+  含 impl）；base→config 2（`scene_param_mirror`、`asset_profile_scene`）；base→assets 1
+  （`physics_presets`）；gfx：`kdxvk`→新底层 `vk_api`、`device_fault` 含 impl→`vk`、
+  `mip_gen` 含 impl→`pipeline`；frame→renderer 12（`capture_sink`×3、`cull_driver`×2、
+  `shader_hot_reload`×2、`izb_service`、`shadow_blackbox`×2、`point_evssm_shadow`×2）；
+  game `vfx_preview`→play；app `main_rpc`/`main_audio`→runtime。
+- 依赖拆接：`applyUnitScale` 从 `asset_profile` 迁入 `gltf_material`（`asset_profile` re-export
+  保持调用点与 tests 零改动；`scene_config_impl` 已直连 `gltf_material`）；`kActiveShadowCascades`
+  从 `scene_data` 迁入 `scene_context`（附完整实测依据注释；消掉 scene 3 条）。
+- gfx zone 表改为 8 个（`vk_api → generated → vk → resources → sync → pipeline → backends → debug`），
+  总 zone 数 49→50；路径/基线键/测试源树路径同步（23 个文本文件 77 处 + 4 个测试相对路径）。
+- `zone_baseline.json` 的 `known_zone_violations` 置 `[]`（SCC 4 条保留待 2b）；
+  `layer_zone_checks()` 0 / observed=0 / new=0 / stale=0。
+- `just reflect` 更新 `reflection_manifest.txt`（仅注释路径哈希变化）；`cmake -B build` rc=0；
+  style/doc strict rc=0；`just test` rc=0（2728 / 455625；2b 前）。
+
+**2b 同层 SCC 清零（4 → 0）**：
+
+- 环 1 base `scene_config` 五节点环：新增叶子模块
+  `kdx/base/config/scene_config_types.cppm`（9 枚纯值类型自 `scene_config.cppm` 原样搬出），
+  `scene_config.cppm` `export import scene_config_types;` 保持消费者零改动；4 个解析/样式模块
+  改依赖 types；`scene_config_styles` 补 `import scene_render_config;`。
+- 环 2 scene `physics_scene ↔ physics_script`：新增叶子模块
+  `kdx/scene/physics/physics_kernels.cppm`（三个批量 kernel + 包装从 `physics_scene_impl` /
+  `physics_scene` 原样搬出）；`physics_scene` `export import physics_kernels;`，
+  `physics_script_impl` 改 import kernels。
+- 环 3 scene `render_list ↔ render_list_point_shadow`：`ShadowCandidate` 契约原样迁入
+  `render_list_point_shadow.cppm`；`render_list.cppm` 改为 `export import render_list_point_shadow;`
+  再导出（既有调用点/tests 零改动），point_shadow 删 `import render_list;`。
+- 环 4 frame `ecs ↔ restir_window_tick`：`updateRestirWindowLive` 末尾加 `glm::uvec2 renderExtent`
+  入参，`restir_window_tick` 删 `import ecs;`；`ecs_impl` 调用点先取 `RenderExtent` 再传参
+  （保留测试源码绊线子串 `updateRestirWindowLive(rg, ft.frameId`）。
+- 补回 `kActiveShadowCascades` 被 2a 删除的实测依据注释（GPU 时间/4 级拍板/分离理由），并注明
+  render_graph 侧经 `scene_context` 的依赖列为阶段 4c 图编译器边界收敛项。
+- `zone_baseline.json` 清为 `known_sccs: {}` / `known_zone_violations: []`（空表无豁免）；
+  `tools/checks/config.py` 无需路径常量改动（零现有文件搬移，仅新增两文件登记）。
+
+**读数与收账**：
+
+- 规则直调：`zone_scope_checks()` / `layer_zone_checks()` / `layer_scc_checks()` 均 0 条；
+  readout = `zone 表 7 层/50 zone / 已迁移 641/666 文件 / 同层 SCC 0 个（基线 0，新增 0）/
+  跨 zone 越级 0 条（基线 0 条，存量 0，已激活）`。
+- 阳性锚点：临时给 `physics_script_impl.cppm` 加回 `import physics_scene;` →
+  `layer_scc_checks()` 报 1 条 `层内 SCC 环 {physics_scene, physics_script}` error；还原后回绿。
+- import 闭包收账：666 单元 / total **22982 → 22972（−10）**；新叶子闭包
+  `scene_config_types=16`、`physics_kernels=18`；58 个存量单元上升（46 个 +1、8 个 +2、
+  4 个 +3，全部来自新叶子入闭包与 `render_list` 再导出 `point_shadow` 的结构性传递），
+  11 个单元下降（最大 `restir_window_tick` 99→15、`render_list_point_shadow` 71→61）；
+  最大闭包 206、超预算 0。按官方收账命令重写基线并逐单元归因（见工装日志）。
+- `just build` rc=0、`just build-tools` rc=0；`--only style --strict` rc=0（640 `.cppm` 缓存命中
+  640）；`--only doc --strict` rc=0（7676 声明）；`cmake -B build` rc=0。
+- `just test` rc=0：**2728 用例 / 455655 断言**（+30 = `test_render_mode` 递归源码护栏对新增
+  2 个 `.cppm` 各跑 15 条固定 CHECK；用例数/跳过数 87 不变，两轮一致）。
+- 说明：`ShadowCandidate` 采用「合并到 point_shadow + render_list 再导出」方案，因此
+  `render_list` 闭包 69→71、其部分上层消费者 +2；总体 total 仍净降 10。基线文件现为空表，
+  后续任何同层环/越级直接 error。
+
+**偏离/备注**：2b 未改 `docs/引擎分层细化_plan.md`（本节由主 agent 回填）；工作树待主 agent
+审阅后与 2a 一并提交。
 
 **重开时机**：架构级重构完结时不删本文；若后续出现新的大层（编辑器/工具/资产）、
 现有 zone 列表无法表达新子系统边界、或注册点被第二套机制绕过，则重开本计划或升起新计划。

@@ -372,5 +372,5 @@ VVL errors=0；`just regress` 相关锚不漂或重锚有记录；门禁 `just b
   `kdx/scene/render_graph/render_graph_feature_compiler_plans_point_shadows.cppm`、
   `kdx/scene/render_graph/render_graph_feature_compiler_plans.cppm`、`kdx/gfx/backends/evssm_shadow.cppm`、
   `kdx/gfx/backends/evssm_shadow_impl.cppm`、`kdx/frame/passes/evssm_moments_body.cppm`、`kdx/frame/passes/point_evssm_bodies.cppm`、
-  `kdx/frame/gi/point_evssm_shadow.cppm`、`kdx/frame/gi/point_evssm_shadow_impl.cppm`、`kdx/gfx/resources/render_target_cache.cppm`
+  `kdx/frame/renderer/point_evssm_shadow.cppm`、`kdx/frame/renderer/point_evssm_shadow_impl.cppm`、`kdx/gfx/resources/render_target_cache.cppm`
 - 判据/基线：`docs/rtao_plan.md`、`docs/rtgi_plan.md`、`docs/画面基线.md`、`docs/技术概念.md`

@@ -96,7 +96,6 @@ import kdxglm;
 import kdxstd;
 import test_support;      // testing::Lcg / expectNear
 import scene_context;     // frustumBoundingSphere / buildShadowVolume / extractFrustum / sphereInFrustum / Light / ViewProjection / Transform / CullSphere / AbsoluteSphere / absoluteCullSphereOf / worldScaleOf
-import scene_data;        // kActiveShadowCascades
 import render_graph;      // shadowAtlasColumns / shadowTileSize
 import render_list;       // computeCascadeSpheres / fillShadowData / shadowTexelSize
 import frame_draw_list;   // FrameDrawList（fillShadowData 的出参）

@@ -24,7 +24,6 @@ import kdxglm;
 import kdxstd;
 import test_support;
 import scene_context;
-import scene_data;  // kActiveShadowCascades（级联级数；本文件组 3 的同档判据要逐级走一遍）
 
 namespace Knodax {
 namespace {

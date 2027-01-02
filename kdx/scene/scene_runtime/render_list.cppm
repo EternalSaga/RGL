@@ -7,13 +7,13 @@ import kdxstd;
 import material_types_generated;  // Phase 4：统一 DrawArgs 超集（Phase 4 时 scalar 100B，Phase 7b+ 起 4B = 仅 objectIndex）
 import scene_forward_types_generated;  // 前向头 SceneLight + ObjectDraw（Phase 10 批 10.2a 单源化）
 import frame_draw_list;
+export import render_list_point_shadow;  // ShadowCandidate 契约住 point_shadow 模块（阶段 2b 拆环），此处再导出保持既有调用点/tests 零改动
 import mdi_rows;    // ★M-1b：MdiShadowRow/MdiShadowSegment（采集上下文的存储类型；kdxbase 纯 CPU）
 import vk_resources;
 import environment;  // Environment（irradianceSH，架构债务续账步骤 3）
 import asset_table;
 import scene_context;
 import coordinate_space;  // Origin<Tag> / Space*（债-219 刀B：原点身份进接缝签名）
-import scene_data;    // kActiveShadowCascades（阴影段清单的级数；阴影 draw 构造接缝入参）
 import meshlet_lod;   // MeshletShadowLodTable（★18-B2 阴影远级联 LOD 选级表，collectShadowCasters 入参）
 import meshlet_ranges;  // ClusterRangeTable（债-105 起 collectMeshletOverlay 抬为接缝，接口侧要这个入参类型）
 import shadow_proxy_types;  // ShadowProxyTable（N10 P3 钉段：collectShadowCasters 入参，kdxbase 纯 CPU）
@@ -270,53 +270,6 @@ export std::array<Bounds, kActiveShadowCascades> computeCascadeSpheres(
  * @return 吸附格距（2 的幂）；级联几何坏了 = NaN（不替调用方兜，见定义处注释）
  */
 export double rebaseOriginGranularity(const glm::mat4& proj, float nearPlane, float farPlane);
-
-/**
- * 阴影投影体候选（★18-B2 抬为可测接缝的契约类型；实体遍历内先攒，循环结束后才定光空间体）。
- *
- * 为何要两段：光空间盒的 Z 下界依赖**全部投影体**的 AABB，而剔除要用这个盒——顺序上必须
- * 先知道盒才能判"谁在盒内"。候选表只存标量，1591 个 primitive 也只有几十 KB。
- * 簇路径三字段（★18-B2）：`meshletPipeline == kInvalidPipelineIndex` = **本图元不切**（逐级都走
- * 旧 mesh 管线）。⚠ 2026-11-01 起**级号不再是判据**：可切就四级都切（含 c0）——级号参与判据
- * 会让同一块表面在两级得到不同答案（有影 / 没影），那就是随相机前后平移的级间硬缝。
- */
-export struct ShadowCandidate {
-	glm::vec3 center;     // 世界球心
-	float radius;         // 世界球半径
-	uint32_t objectSlot;  // = MeshRef.objectSlot（push.objectIndex）
-	uint32_t pipeline;    // = asset.shadowPipelineIndex（旧 mesh 管线：不可切 / 无簇产物回落用）
-	uint32_t groups;      // = asset.groupCount（旧管线的 task 数）
-	/** 🔴 **MASK cutout 的旧 mesh 管线**（= asset.shadowMaskPipelineIndex）。非 kInvalid 时
-	 *  `emitLegacyShadowDraw` 用它**取代** `pipeline`（同一条 draw、唯一差别 = frag 采 baseColor
-	 *  的 alpha 后 discard）。与级号无关：四级同源 ⟹ 同一块材质在每级得到同一个答案。 */
-	uint32_t maskPipeline = kInvalidPipelineIndex;
-	// ── 簇路径（★18-B2 远级联 LOD）：发射条件四条 → collectShadowCasters ──
-	uint32_t meshletPipeline = kInvalidPipelineIndex;  ///< = asset.shadowMeshletPipelineIndex（无效 = 不切）
-	/** ★M-1b：真 MDI 条目下标（= asset.shadowMeshletMdiPipelineIndex）。kInvalid = 本帧没有
-	 *  MDI 宿主（门关未烘 / 载体未建）⟹ emitShadowCasters 对可切候选继续走逐条簇 draw。 */
-	uint32_t meshletMdiPipeline = kInvalidPipelineIndex;
-	/** 🔴 **选级簇数**（LOD 表 bySlot[slot].count），**不是** task 数——×2 换算唯一真相源 =
-	 *  render_list_impl 的 meshletTaskCount（emitShadowCasters 消费点执行）。 */
-	uint32_t meshletGroups = 0;
-	uint32_t clusterStart = 0;  ///< 相对 ObjectClusterRange::base 的偏移（原样进 12B push）
-	// ── ★18-B2 近级（级联 c0）分立选级：emitShadowCasters 只在 **c0** 读这两个字段 ──
-	/** 🔴 **c0 用**的近级选级簇数（由 `MeshletShadowLodTable::Entry::nearCount` 搬运）。
-	 *  与上面 `meshletGroups`（= 远级 c1..c3 用）的差别只在**数值可以不同**，口径逐字同：
-	 *  存**簇数**而不是 task 数（×2 唯一真相源仍是 `meshletTaskCount`）。
-	 *  ⚠ 表里 `nearCount == 0` 是「未填 = 跟随远级」，那层回落**只在 `collectShadowCasters` 做一
-	 *  次**（填成远级值）⟹ 走到本结构的候选，凡 `meshletGroups > 0` 必有 `nearMeshletGroups > 0`；
-	 *  手搭候选的测试要自己填（否则 c0 发一条 task=0 的空 draw，那是测试的形态错、不是生产漏）。 */
-	uint32_t nearMeshletGroups = 0;
-	uint32_t nearClusterStart = 0;  ///< c0 用的 clusterStart（同 `clusterStart` 口径）
-	// ── N10 P3 阴影代理**钉段**（`ShadowProxyTable` 的搬运，四字段全 0 = 本候选没有钉段）──
-	// 🔴 表不存在（门关）= 装配层根本不建 = 这里全 0 = **一条 draw 都不多发**（"存在即生效"，
-	// 与上面 meshletPipeline 的 kInvalid 同构）。判据本体不在这里（`pinActive`，kdxbase 纯函数），
-	// 本结构只搬**事实**：产物局部半径 + 世界换算，不搬"该不该钉"的结论（结论逐级联变）。
-	uint32_t pinnedStart = 0;      ///< 相对 ObjectClusterRange::base（与 clusterStart 同口径）
-	uint32_t pinnedCount = 0;      ///< 被钉簇数（0 = 无钉段；≥1 才可能多发一条 c1..c3 的 draw）
-	float pinnedRadius = 0.0f;     ///< 被钉簇段的包围球半径（**产物局部单位**，未乘 worldScale）
-	float pinnedWorldScale = 0.0f;  ///< 产物局部单位 → 世界米（实体矩阵基向量长度，见 collect 侧）
-};
 
 /**
  * 收集阴影投影体候选（★18-B2 抬为可测接缝，fillShadowData 12.3d 先例：接口声明 export、

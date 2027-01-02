@@ -37,7 +37,7 @@ import lua.embed;
 import lua_config;
 import lua_roles_generated;
 import physics;
-import physics_scene;  // 三个批量 kernel（throw/push/reset）——脚本与 C++ 输入复用同一批
+import physics_kernels;  // 三个批量 kernel（throw/push/reset）——脚本与 C++ 输入复用同一批（阶段 2b 拆环）
 import physics_types;       // RigidBody（脚本 spawn 出来的实体要挂它；2026-11-20 起住纯值层）
 import physics_scene_types;  // PhysicsActions / PhysicsMeshTemplates（spawn 用的网格模板）
 import scene_context;

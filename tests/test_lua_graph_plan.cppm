@@ -31,7 +31,6 @@ import render_graph_feature_compiler;
 import render_graph_runtime_plan;  // builtinRuntimeResourcePlan（rg.entry 的独立见证）
 import pass_vocabulary;  // P3 recipe base：kUpscaleRcasState / kTonemapState
 import render_graph_editor_service;  // rgActiveGraphHash / rgAttachmentTableHash / rgDiffGraphs
-import scene_data;  // kActiveShadowCascades（shadow base 参数）
 import scene_context;  // shadowPassName（shadow pass 名单一来源）
 import lua_graph_plan;
 import lua_graph_plan_builder;  // P4-B2：GraphPlan materialize_recipe_adjoints 直接单测
