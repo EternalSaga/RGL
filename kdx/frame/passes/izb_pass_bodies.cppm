@@ -30,7 +30,6 @@ import izb_service;        // IzbService（对象生命周期与图附件注册�
 import izb_shadow;         // IzbShadow / IzbFrameInput
 import frame_draw_list;    // FrameDrawList / segmentSpan / ShadowDrawArgs
 import scene_data;         // SceneData 成员访问（skyInvViewProj / shadowViewProj）
-import scene_context;      // shadowDrawSource（段名单一来源）
 import shader;             // RenderState（StateKit::stateFor 的返回类型）
 import shader_registry;    // izbMaskEntryFor / entry
 import state_kit;          // applyDynamicState / StateKit

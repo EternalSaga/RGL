@@ -79,6 +79,9 @@ from rules_build import (build_flags_checks, build_flags_readout, build_scope_ch
                          pcm_budget_checks, pcm_budget_readout)
 from rules_layers import (IMPORT_CLOSURE_LAST_COUNTS, audio_closure_checks,
                           audio_closure_readout, audio_link_surface_checks,
+                          graph_compiler_boundary_checks,
+                          graph_compiler_boundary_readout,
+                          graph_compiler_boundary_scope_checks,
                           import_closure_checks, import_closure_readout,
                           import_closure_scan, import_closure_scope_checks,
                           lib_layering_checks, load_import_closure_baseline,
@@ -718,6 +721,10 @@ def main() -> None:
         text_warnings.extend(audio_link_surface_checks())
         # 子系统边界（主路径只经 main:subsystems 通用挂点，不直连 CellMap 实现/类型）
         text_warnings.extend(subsystem_boundary_checks())
+        # 图编译器边界（docs/引擎分层细化_plan.md §3.6 硬验收）：非编译器模块 import
+        # 编译器实现模块必须红；合成夹具自检证明规则会红也会绿
+        text_warnings.extend(graph_compiler_boundary_checks())
+        text_warnings.extend(graph_compiler_boundary_scope_checks())
         text_warnings.extend(reflection_contract_checks())
         # 数学视图 mathOps 清单对账（阶段 1 第 5 小步，docs/数学视图_规范.md；§28）：
         # schema ↔ JSON 逐字段 + 源码锚唯一性，规则自检锚点在函数开头跑
@@ -934,6 +941,9 @@ def main() -> None:
         sb_readout = subsystem_boundary_readout()
         print("[style-check] 子系统边界对账: "
               + (sb_readout if sb_readout else "**本次未执行**（规则没跑到）"))
+        gc_readout = graph_compiler_boundary_readout()
+        print("[style-check] 图编译器边界对账: "
+              + (gc_readout if gc_readout else "**本次未执行**（规则没跑到）"))
         # ECS 规范护栏的读数（债-14）：同覆盖量具的纪律——有读数才有「它今天跑了、
         # 覆盖面多大」的凭据（判据与盲区 → docs/风格检查规则.md §9）。
         # 🔴 收账守卫只看 R-EC4 自己的读数（ecs_global_readout），混不得（见 rules_ecs 注释）。

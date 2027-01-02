@@ -1,12 +1,12 @@
 module;
-export module render_graph:compute;
+export module render_graph_compiler:compute;
 import kdxfmt;
 
+import render_graph_compiler;  // 本模块主接口（编译入口声明；同模块分区须显式 import）
 import render_graph;  // clang 不给 partition 单元隐式 import 主接口——必须显式
 import kdxstd;
 import kdxvk;
 import vkerror;
-import :usage;  // 兄弟分区（usage 角色判据的同族；本分区不重查 usageInfo，只做 pass 级预检）
 
 // compute pass 的**图侧预检 + storage 三方匹配**（渲染图 compute pass 档第一刀，
 // docs/rtgi_plan.md §3.2 第 2/3 条）。

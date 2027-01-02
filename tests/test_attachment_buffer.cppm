@@ -72,6 +72,7 @@ import kdxstd;
 import file_io;
 import kdxvk;
 import render_graph;
+import render_graph_compiler;  // 编译入口（阶段 4c 独立模块）
 import render_graph_config;  // loadRenderGraphConfig（Lua 词表那组的入口）
 import vkerror;
 

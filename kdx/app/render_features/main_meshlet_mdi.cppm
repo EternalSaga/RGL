@@ -22,6 +22,7 @@ import kdxvk;  // vk::PhysicalDeviceMeshShaderPropertiesEXT（直派模拟的 gr
 import vk_device;  // DeviceContext（受影响平台判据 + 物理设备属性）
 import vk_resources;  // Resources（载体领槽与 VMA 分配）
 import scene_context;  // entt ctx 类型完整化（find<MeshletShadowLodTable>）
+import render_graph;  // kActiveShadowCascades（阶段 4c 自 scene_context 迁入契约分区）
 import runtime_config;  // RuntimeConfig + resolveMdiShadowDirectEmu（三态键解析）
 import diagnostics;  // diagnostics().shaderSelfcheck（自证与直派互斥的出声）
 import meshlet_lod;  // MeshletShadowLodTable（载体的生效事实与「每段行数上界」的来源）

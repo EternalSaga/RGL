@@ -55,7 +55,9 @@ import json
 import re
 from collections import deque
 
-from config import (IMPORT_CLOSURE_BASELINE_COMMENT, IMPORT_CLOSURE_BASELINE_FILE,
+from config import (GRAPH_COMPILER_BOUNDARY_DOC_ANCHOR,
+                    GRAPH_COMPILER_FORBIDDEN_PREFIXES, GRAPH_COMPILER_OWN_LIST_VARS,
+                    IMPORT_CLOSURE_BASELINE_COMMENT, IMPORT_CLOSURE_BASELINE_FILE,
                     IMPORT_CLOSURE_MAX_MODULES, IMPORT_CLOSURE_NEW_UNIT_BUDGET,
                     IMPORT_CLOSURE_UPDATE_CMD, LIB_LAYER_EXTRA_LIST_VARS,
                     LIB_LAYER_LIST_VARS, LIB_LAYER_ORDER, ROOT)
@@ -847,4 +849,157 @@ def import_closure_scope_checks() -> list[Warning]:
         if not want and ws:
             out.append(Warning(IMPORT_CLOSURE_BASELINE_FILE, 0,
                 f"import 闭包预算锚点失效：「{name}」误报——会把合规闭包判成超预算", "error"))
+    return out
+
+# ─── 图编译器边界（docs/引擎分层细化_plan.md §3.6 硬验收）──────────────────────────
+# 口径：全部已登记 kdx .cppm 减去图编译器两个目标自己的清单（contracts + compiler），
+# 即执行层 / 非编译器 scene / frame / app / base / gfx / game / editor；tests 不扫
+# （测试允许直接 import compiler 模块）。禁止 import 的模块基名前缀唯一真相源 =
+# config.GRAPH_COMPILER_FORBIDDEN_PREFIXES；中性契约（render_graph / render_graph_features /
+# graph_compiler 公共入口 / render_graph_rt_slots / runtime_plan / slot_compat）显式放行。
+# 失效必须出声：读不到 CMake、任一清单解析为空、扫描面为空都报 error（同本文件纪律）。
+SCAN_GRAPH_COMPILER_BOUNDARY: dict[str, str] = {}
+
+
+def _cmake_list_files(cmake_text: str, var: str) -> set[str] | None:
+    """抽 `set(<var> ...)` 的 .cppm 相对路径集合；变量缺失 = None（失效，不是空集）。"""
+    m = re.search(rf"set\(\s*{re.escape(var)}\b(.*?)\n\s*\)", cmake_text, re.S)
+    if not m:
+        return None
+    out: set[str] = set()
+    for line in m.group(1).splitlines():
+        entry = _CMAKE_LIST_ENTRY.match(line)
+        if entry:
+            out.add(f"kdx/{entry.group(1)}")
+    return out
+
+
+def _graph_compiler_banned_hits(files: dict[str, str]) -> tuple[list[Warning], int, int]:
+    """纯扫描本体：{相对路径: 源码} → (warnings, 文件数, import 边数)。
+
+    空扫描面 = 规则失效报 error（不许静默 0 命中）；合成夹具自检直接喂它。
+    """
+    warnings: list[Warning] = []
+    if not files:
+        return ([Warning("kdx/CMakeLists.txt", 0,
+            "graph_compiler_boundary: 扫描面为空（0 个非编译器 .cppm），"
+            "规则本次未执行——这条 error 不是边界通过", "error")], 0, 0)
+    edges = 0
+    for rel in sorted(files):
+        scan = parse_module_file(files[rel])
+        for imp, line in sorted(scan.imps.items()):
+            base = imp.split(":")[0]
+            edges += 1
+            hit = next((p for p in GRAPH_COMPILER_FORBIDDEN_PREFIXES
+                        if base.startswith(p)), None)
+            if hit is not None:
+                warnings.append(Warning(rel, line,
+                    f"图编译器边界越界：非编译器模块 import 了编译器实现 '{base}'"
+                    f"（禁名前缀 '{hit}'）。执行层/非编译器只准经中性图契约 "
+                    f"`render_graph` 或窄公共入口 `graph_compiler` 消费编译器，"
+                    f"不得直接 import 编译器实现/plan 模块"
+                    f"（{GRAPH_COMPILER_BOUNDARY_DOC_ANCHOR}）", "error"))
+    return warnings, len(files), edges
+
+
+def graph_compiler_boundary_checks() -> list[Warning]:
+    """§3.6 静态边界：非编译器模块 import 编译器实现模块必须红。"""
+    warnings: list[Warning] = []
+    SCAN_GRAPH_COMPILER_BOUNDARY.clear()
+    cmake = read_text(f"{ROOT}/kdx/CMakeLists.txt")
+    if cmake is None:
+        return [Warning("kdx/CMakeLists.txt", 0,
+            "graph_compiler_boundary: 读不到 kdx/CMakeLists.txt，规则本次**未执行**"
+            "——这条 error 不是边界通过", "error")]
+    own: set[str] = set()
+    for var in GRAPH_COMPILER_OWN_LIST_VARS:
+        files = _cmake_list_files(cmake, var)
+        if not files:
+            warnings.append(Warning("kdx/CMakeLists.txt", 0,
+                f"graph_compiler_boundary: 解析不到 {var}（清单变量改名/为空？）⟹ "
+                f"扫描面归属失效，规则本次**未执行**", "error"))
+        else:
+            own |= files
+    if warnings:
+        return warnings
+    layer_of_file = parse_layer_of_file()
+    if not layer_of_file:
+        return [Warning("kdx/CMakeLists.txt", 0,
+            "graph_compiler_boundary: 读不到库分层清单，规则本次**未执行**", "error")]
+    surface: dict[str, str] = {}
+    for rel in sorted(layer_of_file):
+        if rel in own:
+            continue
+        src = read_text(f"{ROOT}/{rel}")
+        if src is None:
+            warnings.append(Warning(rel, 0,
+                "graph_compiler_boundary: 读不到已登记模块文件 ⟹ 边界扫描**不完整**", "error"))
+            continue
+        surface[rel] = src
+    ws, nfiles, edges = _graph_compiler_banned_hits(surface)
+    warnings.extend(ws)
+    if nfiles > 0:
+        SCAN_GRAPH_COMPILER_BOUNDARY.update({
+            "扫描面": str(nfiles),
+            "排除编译器own": str(len(own)),
+            "import 边": str(edges),
+            "命中": str(sum(1 for w in ws if "越界" in w.msg)),
+        })
+    return warnings
+
+
+def graph_compiler_boundary_readout() -> str:
+    """图编译器边界扫描面读数；没跑过 = 空串（main.py 据此打「未执行」）。"""
+    if not SCAN_GRAPH_COMPILER_BOUNDARY:
+        return ""
+    d = SCAN_GRAPH_COMPILER_BOUNDARY
+    return (f"非编译器 .cppm {d['扫描面']} 个（排除编译器目标 {d['排除编译器own']} 个）/ "
+            f"import 边 {d['import 边']} 条 / 禁名命中 {d['命中']} 条")
+
+
+def graph_compiler_boundary_scope_checks() -> list[Warning]:
+    """§3.6 护栏的护栏：合成夹具证明禁名红、允许绿、规则失效 error。"""
+    out: list[Warning] = []
+    if not GRAPH_COMPILER_FORBIDDEN_PREFIXES:
+        out.append(Warning("tools/checks/config.py", 0,
+            "graph_compiler_boundary 锚点失效：禁名前缀表为空 → 规则恒绿", "error"))
+        return out
+    banned_cases = {
+        "kdx/frame/bad_feature.cppm":
+            "module;\nexport module f;\nimport render_graph_feature_compiler;\n",
+        "kdx/scene/bad_plan.cppm":
+            "module;\nexport module f;\nimport lua_graph_plan_builder;\n",
+        "kdx/app/bad_math.cppm":
+            "module;\nexport module f;\nimport math_recipe_compiler;\n",
+        "kdx/frame/bad_provider.cppm":
+            "module;\nexport module f;\nimport lua_plan_provider;\n",
+        "kdx/scene/bad_compiler.cppm":
+            "module;\nexport module f;\nimport render_graph_compiler;\n",
+    }
+    for rel, src in banned_cases.items():
+        ws, _n, _e = _graph_compiler_banned_hits({rel: src})
+        if not any("越界" in w.msg for w in ws):
+            out.append(Warning(rel, 0,
+                f"graph_compiler_boundary 锚点失效：禁名合成夹具 {rel} 没报红", "error"))
+    allowed_src = (
+        "module;\nexport module ok;\n"
+        "import render_graph;\n"
+        "import render_graph_features;\n"
+        "import graph_compiler;\n"
+        "import render_graph_rt_slots;\n"
+        "import render_graph_runtime_plan;\n"
+        "import render_graph_slot_compat;\n"
+    )
+    ws, _n, _e = _graph_compiler_banned_hits({"kdx/frame/ok.cppm": allowed_src})
+    if ws:
+        out.append(Warning("kdx/frame/ok.cppm", 0,
+            f"graph_compiler_boundary 锚点失效：允许的 import 被误报（{ws[0].msg}）", "error"))
+    ws_empty, _n, _e = _graph_compiler_banned_hits({})
+    if not any(w.severity == "error" for w in ws_empty):
+        out.append(Warning("kdx/CMakeLists.txt", 0,
+            "graph_compiler_boundary 锚点失效：空扫描面没有报 error（规则静默失效）", "error"))
+    if _cmake_list_files("set(OTHER_VAR x)\n", "KDX_SUB_GRAPH_COMPILER_MODULE_SOURCES") is not None:
+        out.append(Warning("tools/checks/config.py", 0,
+            "graph_compiler_boundary 锚点失效：缺失清单变量没有返回 None（失效被吞成空集）",
+            "error"))
     return out

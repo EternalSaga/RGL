@@ -66,6 +66,7 @@ import vk_indirect_commands;
 import vk_renderer;
 import vk_swapchain;
 import render_graph;
+import render_graph_rt_slots;  // 运行期 RT 槽装配（ensure*Slot；阶段 4c 拆出）
 import asset_table;
 import diagnostics;
 import kdxlogger;

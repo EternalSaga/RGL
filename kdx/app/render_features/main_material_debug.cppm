@@ -15,6 +15,7 @@ import vk_resources;
 import scene_data;
 import render_target_cache;
 import render_graph;
+import render_graph_rt_slots;  // 运行期 RT 槽装配（ensure*Slot；阶段 4c 拆出）
 import compute_registry;
 import material_debug_pass;
 import pass_vocabulary;

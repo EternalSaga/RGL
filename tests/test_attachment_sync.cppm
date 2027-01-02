@@ -56,6 +56,7 @@ import kdxstd;
 import kdxvk;
 import vkerror;
 import render_graph;
+import render_graph_compiler;  // 编译入口（阶段 4c 独立模块）
 import dynamic_render_graph;
 import offgraph_sync;
 import meshlet_cull_service;  // kMeshletVisibleFlagsAttachment（名字钉死的另一侧）

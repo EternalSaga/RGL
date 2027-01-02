@@ -24,6 +24,7 @@ import kdxglm;
 import kdxstd;
 import test_support;
 import scene_context;
+import render_graph;  // kActiveShadowCascades（阶段 4c 自 scene_context 迁入契约分区）
 
 namespace Knodax {
 namespace {

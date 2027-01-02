@@ -36,6 +36,7 @@ import kdxstd;
 import kdxvk;
 import hi_z_math;
 import render_graph;
+import render_graph_compiler;  // 编译入口（阶段 4c 独立模块）
 import render_graph_features;
 import render_graph_feature_compiler;
 import runtime_config;

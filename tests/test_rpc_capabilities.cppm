@@ -62,6 +62,7 @@ import kdxstd;
 import kdxvk;
 import vkerror;
 import render_graph;
+import render_graph_compiler;  // 编译入口（阶段 4c 独立模块）
 import render_graph_features;           // RgRefusal（ssr 门开半边落图要用的拒绝类型）
 import render_graph_feature_compiler;   // featurePlanFunction / applyFeaturePlan（P2-c 起 ssr 走 plan）
 import dynamic_render_graph;

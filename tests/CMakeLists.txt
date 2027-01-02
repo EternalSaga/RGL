@@ -614,7 +614,7 @@ target_sources(kdx_tests PRIVATE ${IZB_SPIKE_MESH_SPV} ${IZB_SPIKE_FRAG_SPV}
 # 不是 tag，也不是链接面。
 target_link_libraries(kdx_tests
     PUBLIC kdx_test_support kdxbase kdxgfx kdxscene kdxframe kdxgame kdxeditor
-           kdxsub_contracts kdxsub_playground kdxaudio_host kdxrpc_host
+           kdxsub_contracts kdxsub_playground kdxsub_graph_contracts kdxsub_graph_compiler kdxaudio_host kdxrpc_host
     PRIVATE Vulkan::Vulkan GPUOpen::VulkanMemoryAllocator SDL3::SDL3 imgui::imgui
             nlohmann_json::nlohmann_json)  # test_burst_protocol 的入参类型（kdxbase 里是 PRIVATE，不传递）
 # 图像编解码/tinygltf 随 kdxbase 传递（静态库 PRIVATE 链接经 $<LINK_ONLY:…> 保序），
@@ -697,7 +697,7 @@ add_dependencies(kdx_tests kdx)
 add_dependencies(kdx_tests kdx_audio_fake_plugin kdxaudio kdx_rpc_fake_plugin)
 # 阶段 4a：kdxsub_playground 是 SHARED 目标，测试 TU import subsystem_playground 模块
 # （BMI 来自共享库目标）；显式保构建顺序（先于 kdx_tests 编译/链接，先例 = 上面假插件依赖）。
-add_dependencies(kdx_tests kdxsub_playground kdxsub_contracts)
+add_dependencies(kdx_tests kdxsub_playground kdxsub_contracts kdxsub_graph_contracts kdxsub_graph_compiler)
 target_compile_definitions(kdx_tests PRIVATE
     KDX_FAKE_AUDIO_PLUGIN_PATH="$<TARGET_FILE:kdx_audio_fake_plugin>"
     KDX_REAL_AUDIO_PLUGIN_PATH="$<TARGET_FILE:kdxaudio>"

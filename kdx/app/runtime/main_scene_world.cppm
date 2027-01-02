@@ -59,6 +59,7 @@ import shader;  // 批 9.5：shaderObjectStats()（条目/句柄/创建耗时启
 import vk_renderer;
 import frame_draw_list;
 import render_graph;
+import render_graph_rt_slots;  // 运行期 RT 槽装配（ensure*Slot；阶段 4c 拆出）
 import render_graph_features;  // RgCapability（图编译的能力快照；S1 起 resolver 吃它）
 import render_graph_config;
 import render_graph_assembly;       // RgGraphServiceSeed（从 CompiledGraphResult 取基线种子）

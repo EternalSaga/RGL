@@ -33,6 +33,7 @@ import kdxvk;
 import vkerror;              // Error::describe()
 import render_target_cache;  // RenderTargetCache
 import render_graph;  // ensureRestirStorageSlot / ensureRtgiHistoryTarget / resolveRgFormat / kRtgi*
+import render_graph_rt_slots;  // 运行期 RT 槽装配（ensure*Slot；阶段 4c 拆出）
 
 namespace Knodax {
 

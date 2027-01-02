@@ -13,6 +13,7 @@ import vk_resources;
 import environment;  // Environment（irradianceSH，架构债务续账步骤 3）
 import asset_table;
 import scene_context;
+import render_graph;  // kActiveShadowCascades（阶段 4c 自 scene_context 迁入契约分区）
 import coordinate_space;  // Origin<Tag> / Space*（债-219 刀B：原点身份进接缝签名）
 import meshlet_lod;   // MeshletShadowLodTable（★18-B2 阴影远级联 LOD 选级表，collectShadowCasters 入参）
 import meshlet_ranges;  // ClusterRangeTable（债-105 起 collectMeshletOverlay 抬为接缝，接口侧要这个入参类型）

@@ -18,6 +18,7 @@ import :contract_pass_registration;
 import kdxstd;
 import kdxvk;               // vk::Extent2D
 import render_graph;        // kSsgi* / kHiZName / kSceneHdrName / kGBufferNormalName / kVelocityName /
+import render_graph_rt_slots;  // 运行期 RT 槽装配（ensure*Slot；阶段 4c 拆出）
                             // ensureSsgiRawSlot / ensureSsgiTemporalSlots / graphHasPassState
 import pass_vocabulary;     // kSsgiTraceState / kSsgiTemporalState / kSsgiSpatialState
 import compute_registry;    // ComputeRegistry（登记三个 Ssgi*Body）

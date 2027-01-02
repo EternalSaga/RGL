@@ -50,6 +50,7 @@ import kdxglm;
 import kdxstd;
 import di_tile_math;
 import render_graph;
+import render_graph_compiler;  // 编译入口（阶段 4c 独立模块）
 import render_graph_features;
 import render_graph_feature_compiler;
 import pass_vocabulary;

@@ -14,6 +14,7 @@ import kdxstd;
 import vk_device;
 import vk_resources;
 import render_graph;  // CompiledRenderGraph / graphHasPassState / k*BufferName / registerBufferHandle
+import render_graph_rt_slots;  // 运行期 RT 槽装配（ensure*Slot；阶段 4c 拆出）
 import compute_registry;
 import graphics_registry;
 import offgraph_sync;

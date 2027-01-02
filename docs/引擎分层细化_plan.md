@@ -1,11 +1,12 @@
 # 引擎分层细化：层内 zone 目录 + 静态注册点
 
-> 状态（2027-01-02）：方案定稿（含子系统 shared library 拆分轨道）；阶段 0、1、2、3a、3b、4a 已落地
+> 状态（2027-01-02）：方案定稿（含子系统 shared library 拆分轨道）；阶段 0、1、2、3a、3b、4a、4c 已落地
 > （zone/SCC 检查与目录搬移；39 条跨 zone 越级边清零、4 个同层 SCC 清零，zone_baseline 空表无豁免；
 > 静态 `SubsystemHooks` 表 + manifest 对账 + 六个子系统目录归位 + 契约下沉独立模块；
 > 渲染特性/pass 节点体静态 hooks 表 + 覆盖对账 + P3c 登记迁移；
-> 全局 PIC + `kdxlogger` SHARED + `kdxsub_contracts`/`kdxsub_playground` 共享库试点），
-> 阶段 4b（training）/ 4c（图编译器独立目标，硬验收）待开工。
+> 全局 PIC + `kdxlogger` SHARED + `kdxsub_contracts`/`kdxsub_playground` 共享库试点；
+> **图编译器硬验收 `kdxsub_graph_compiler` + `kdxsub_graph_contracts` 两共享库**），
+> 阶段 4b（training）待开工。
 > 执行时在 §8 逐段写实测读数与偏离，**不要另开一份进度文档**。
 > 相关：`AGENTS.md` 项目哲学第 1/2 条（单一来源、访问路径必须消费来源）、
 > `docs/架构.md`（目录职责 / 依赖方向）、`docs/编辑器运行时边界与API.md`（子系统边界 / §1.2
@@ -1114,6 +1115,97 @@ library 规则，不要求 C ABI、不做 dlopen）。源码仍按 `layer/zone` 
   shared library 是构建边界不是 C ABI 插件边界，运行期 dlopen 仍需单独审查」）、
   `docs/调试通道.md`、`docs/在飞帧_plan.md`、`docs/还债总账.md` 与相关源码注释同步；
   计划本文两处旧路径与 §8 黑话措辞已由主 agent 修正。
+
+### 阶段 4c（2027-01-02：图编译器独立共享库，硬验收）
+
+**spike 结论**：本仓 CMake 4.3 + Clang 23 支持 `SHARED`→`SHARED` 模块 import、
+`STATIC`（kdxscene）import `SHARED` 模块、可执行/测试 import `SHARED` 模块；但**跨模块 import
+分区**（`import M1:part;`）不合法（实测 clang 拒绝），因此契约分区必须经契约主接口导出；
+未使用 `extern "C"`/dlopen。
+
+**目标与文件划分（文件仍住 scene 层原 zone，不搬家）**：
+
+- `kdxsub_graph_contracts` **SHARED**（12 文件，模块名 `render_graph` 保持，152 条
+  `import render_graph;` 零改动）：`render_graph.cppm`（瘦身主接口）、`:contracts`、`:model`、
+  `:usage`、`:formats`、`:buffers`、`:facts`、`:moments`、`:training`、`:upscale_own` +
+  `offgraph_contract.cppm`/`offgraph_contract_impl.cppm`（编译器与执行层共消费的中性图外契约，
+  留 kdxscene 会成环）。为什么 SHARED：buffer/handle/AS 注册表是进程级可变状态，STATIC 会让
+  exe 与 compiler `.so` 各一份；验收 `nm -D` 证明 `registerBufferAttachment`/`registerBufferHandle`/
+  AS 注册定义只在 contracts `.so`，compiler/kdx 均 `U`。
+- `kdxsub_graph_compiler` **SHARED**（65 文件）：新 `render_graph_compiler.cppm`（5 条编译入口
+  `compileRenderGraph`/`materializeBarrier`/`renderGraphSelfCheck`/`deferredRenderGraphDesc`/
+  `buildShadowBasePasses`）+ 6 个实现分区改模块名 `render_graph_compiler:{impl,compute,precheck,
+  external,attachment_spec,builtin}` + `render_graph_features`×7（名不变）+
+  `render_graph_feature_compiler`×23 + `lua_graph_plan*`/`lua_plan_provider`×11 +
+  `math_recipe_compiler*`×5 + `render_graph_slot_compat` + `render_graph_runtime_plan`×2 +
+  `math_view_catalog*`×3 + `math_recipe_catalog*`×4（声明层随编译器走避免 CMake 环）+
+  `graph_compiler.cppm`/`graph_compiler_plans.cppm` 两公共入口模块。`KDX_SOURCE_ROOT` 宏随
+  `lua_plan_provider` 挂新目标。编译器目标不链 `kdxscene`/`kdxframe`/app、不依赖运行期对象。
+- **运行期对象解耦**：32 条 `ensure*Slot` 从编译核抽为执行侧模块 `render_graph_rt_slots`
+  （留 kdxscene，接口 + `:sampled`/`:storage` 2 分区共 3 文件守 500 行护栏），调用点 15 个 kdx 文件
+  + 1 测试加 import；`kActiveShadowCascades`/`shadowPassName`/`shadowDrawSource` 从 kdxbase
+  `scene_context` 迁入 `render_graph_contracts.cppm`（编译核不再依赖 `scene_context`）；
+  `render_graph.cppm` 删 `vk_swapchain`/`render_target_cache` imports。现状实测编译器范围内
+  `scene_data` 直读 0 条（旧 2 条已在 2b 消除）。
+- **公共入口**：按 zone tier 方向（`render_graph` 0 ← `math` 1 ← `lua_plan` 2）拆两模块：
+  `graph_compiler`（render_graph zone，转出 `render_graph_compiler` + `render_graph_feature_compiler`）
+  与 `graph_compiler_plans`（lua_plan zone，转出 `graph_compiler` + `lua_plan_provider` +
+  `math_recipe_compiler`）。非编译器/执行层只准经 `render_graph`/`render_graph_features` 中性契约
+  或两公共入口消费；直接 import `render_graph_compiler`/`render_graph_feature_compiler`/
+  `lua_plan_provider`/`math_recipe_compiler`/`lua_graph_plan` 会被静态规则拦截。
+  非编译器调用点：`render_graph_assembly*`、`dynamic_render_graph_impl`、`vkrenderer_passrec`、
+  `main_graph` 改经公共入口；`main_contract_graph` 删多余 import；31 个测试补
+  `import render_graph_compiler;` 等（无 TEST_CASE/断言改动）。
+
+**静态规则与工具**：
+
+- `tools/checks/config.py` 增两新清单映射到 scene(2)、`GRAPH_COMPILER_OWN_LIST_VARS`、
+  `GRAPH_COMPILER_FORBIDDEN_PREFIXES`（5 个禁名前缀）；`rules_layers.py` 增
+  `graph_compiler_boundary_checks`/readout/合成夹具自检（禁名红/允许绿/空扫描面 error/
+  缺清单变量 error），`main.py` style 组接入。
+- 规则读数：非编译器 `.cppm` 602 个（排除编译器目标 77 个）/ import 边 4960 条 / **禁名命中 0**；
+  真锚：临时给 `water_pass.cppm` 加 `import render_graph_feature_compiler;` → style rc=1 点名；
+  还原 rc=0。configure 唯一性正锚：临时把 `render_graph_impl.cppm` 双登记 → cmake FATAL；还原 rc=0。
+
+**验收门读数（§3.6 逐项）**：
+
+- 独立 `.so`：`libkdxsub_graph_compiler.so` 4.8M、`libkdxsub_graph_contracts.so` 372K；
+  `ldd build/kdx/kdx` 两者在场；compiler `.so` ldd 仅 contracts + kdxlogger；contracts 仅 kdxlogger。
+- 无双重编译：compile_commands 逐文件核对：contracts 12/12 只在 `kdxsub_graph_contracts`、
+  compiler 65/65 只在 `kdxsub_graph_compiler`、`kdxscene` 只编 19 个非编译器 graph/math/lua_plan
+  TU，mismatch=0；`nm --defined-only libkdxscene.a` 中编译入口/feature_compiler 实现符号 0。
+- 缺 `.so` 响亮失败：移走 `libkdxsub_graph_compiler.so` → `./kdx` rc=127（loader 报缺失），
+  还原 sha256 OK。
+- 跨库六项：工具链/标准/宏/PIC 与 4a 一致；元数据/注册表单宿主（contracts `.so`）；
+  KDXLogger 单例唯一；`shadowConfig()`/`runtimeConfig()` 在 compiler/contracts `.so` 0 定义/0 引用；
+  compiler `.so` 中执行层/运行期对象符号（`@vk_swapchain`/`@render_target_cache`/`@scene_context`/
+  `@scene_data`/`Renderer`/`RenderTargetCache`/`Swapchain`）定义 0、未定义 0；编译仍单线程、
+  `render_graph_editor_service` 留 kdxscene；内存归属为同工具链/同分配器进程期跨 `.so` 按值返回与
+  registry 持有（无卸载）；默认 visibility 未隐藏（后续可选收紧）。
+- 规则/构建：`cmake -B build` rc=0；`just build` rc=0；`just reflect` rc=0（生成物无 diff）；
+  `--only style --strict` rc=0 / 0 警告（653 `.cppm`；679 单元 / total 21416 / 最大闭包 206 /
+  超预算 0）；`--only doc --strict` rc=0 / 0 警告（7726 声明）；`just tools-check` rc=0；
+  `just gates` 六步全绿；默认 `just smoke` rc=0、零挂载冒烟 rc=0。
+- `just test` rc=0 两轮一致：**2739 用例 / 456000 断言**（87 skipped；相对 4a 455925 = +75，
+  来自 5 个新 `.cppm` 的 `test_render_mode` 每文件 15 CHECK；用例数不变）。
+- 闭包收账：674→679 单元，total 23396→**21416（−1980）**；新单元闭包：
+  `render_graph_compiler=10`、`graph_compiler=19`、`graph_compiler_plans=25`、
+  `render_graph_rt_slots=37`、`render_graph_rtslot_storage=38`（均 ≤60）；上升 38 个（含
+  `training_pass_shaders` +10、多个 ensure/契约消费者 +1~+5），下降 102 个（`render_graph`
+  契约 36→9，编译器分区普遍 −25~−32）。
+
+**偏离/备注**：
+
+- `render_graph:usage` 的 7 个函数 + `UsageInfo` 因跨模块分区不可 import，抬为契约主接口公开导出；
+- 契约库 12 文件含 `offgraph_contract*`（中性图外契约，编译器与执行层共用）；
+- `graph_compiler` 因 zone tier 不能同时 import math/lua，拆 `graph_compiler_plans`；
+- `render_graph_rt_slots` 按槽形态拆 3 文件守 500 行；
+- 阴影常量从 `scene_context` 迁入 `render_graph` 契约（消除编译核对 `scene_context` 的唯一依赖）；
+- **临时例外（4b 债）**：`frame/upscale/training_pass_shaders.cppm` 经 `graph_compiler_plans`
+  拿 `math_recipe_compiler`；4b 把 `training_pass*` 迁入 `kdxsub_training` 后删该转出；
+- `kdxsub_graph_compiler` 私链 kdxbase/kdxgfx 会带 lua_core/file_io/VmaRaii 等基础 helper 副本
+  （无 renderer/execution 符号、无 shadowConfig/runtimeConfig 单例副本）；visibility 隐藏留后续；
+- 下一阶段 4b 按调研设计推进 `kdxsub_training` + `KDX_TRAINING` 开关。
 
 **重开时机**：架构级重构完结时不删本文；若后续出现新的大层（编辑器/工具/资产）、
 现有 zone 列表无法表达新子系统边界、或注册点被第二套机制绕过，则重开本计划或升起新计划。

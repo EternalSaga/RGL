@@ -3,7 +3,6 @@ module render_graph:facts;
 import render_graph;  // clang 不给 partition 实现单元隐式 import 主接口——必须显式
 import kdxstd;
 import pass_vocabulary;  // kDeferredLightState（图事实判据的 state 名）
-import :usage;  // aspectOf / frameStartDiscards（编译附件视图与编译期同源）
 
 // 图事实查询面（债-129 S1a 自 render_graph_impl 拆出，解该文件 500 代码行红线；先例 =
 // :formats / :decorate / :usage / :rtslot 四次同款拆分）。

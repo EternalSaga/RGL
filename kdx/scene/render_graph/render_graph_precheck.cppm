@@ -1,12 +1,12 @@
 module;
-export module render_graph:precheck;
+export module render_graph_compiler:precheck;
 import kdxfmt;
 
+import render_graph_compiler;  // 本模块主接口（编译入口声明；同模块分区须显式 import）
 import render_graph;  // clang 不给 partition 单元隐式 import 主接口——必须显式
 import kdxstd;
 import kdxvk;
 import vkerror;
-import :usage;  // isWriteUsage（drawMesh 的写角色白名单）
 import :compute;  // precheckComputePass（compute 档预检，已先一步拆出）
 
 // pass 声明的**合法性预检**（S2c 外部消费者边界布局开工前置；2026-11-25）。

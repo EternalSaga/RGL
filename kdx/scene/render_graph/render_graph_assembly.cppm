@@ -3,7 +3,7 @@ export module render_graph_assembly;
 import kdxstd;
 import render_graph;            // RgGraphDesc / CompiledRenderGraph / RgHighlightPlan
 import render_graph_features;   // RgFeatureCatalog / RgResolutionReport / RgProvenance / RgRefusal
-import render_graph_feature_compiler;  // RgFeatureCompileResult（applied / highlightPlan）
+import graph_compiler;  // 编译器公共入口（applyFeaturePlan / compileRenderGraph）
 import render_graph_runtime_plan;      // RgRuntimeResourcePlan / selectVariantStates（S4.5）
 import offgraph_contract;       // RgOffGraphWorkDecl
 import offgraph_sync;           // RgSyncEdgeId（图外写账本行的证明边）

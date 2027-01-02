@@ -43,6 +43,7 @@ import kdxstd;
 import kdxvk;
 import vkerror;
 import render_graph;
+import render_graph_compiler;  // 编译入口（阶段 4c 独立模块）
 import render_target_cache;  // RtAttachmentSpec（转换器的返回类型）
 import graph_rt_spec;        // 被测者：rtSpecFor / needsPreCreatedRtEntry
 

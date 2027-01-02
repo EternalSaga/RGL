@@ -1,14 +1,14 @@
 module;
-module render_graph:impl;
+module render_graph_compiler:impl;
 import kdxfmt;
 
+import render_graph_compiler;  // 本模块主接口（编译入口声明；同模块分区须显式 import）
 import render_graph;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import kdxstd;
 import kdxvk;
 import vkerror;
 import vulkan_utils;  // createImageBarrier（物化用）
 import pass_vocabulary;  // kDeferredLightState
-import :usage;  // usageInfo / isWriteUsage / isReadUsage + 四个 kind 谓词（兄弟分区，B2-3 拆出）
 import :precheck;  // precheckPass：pass 申报合法性（兄弟分区，S2c 拆出解 478/500 贴线）
 import :external;  // validateExternalMemoryBarriers / validateExternalBufferBarriers（图外声明解析层）
 import :compute;  // precheckComputePass / validateUsageKindMatch（兄弟分区，compute pass 档第一刀拆出）

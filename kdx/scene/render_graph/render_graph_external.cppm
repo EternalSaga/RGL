@@ -1,7 +1,8 @@
 module;
-export module render_graph:external;
+export module render_graph_compiler:external;
 import kdxfmt;
 
+import render_graph_compiler;  // 本模块主接口（编译入口声明；同模块分区须显式 import）
 import render_graph;  // clang 不给 partition 单元隐式 import 主接口——必须显式
 import kdxstd;
 import kdxvk;

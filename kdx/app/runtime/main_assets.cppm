@@ -74,6 +74,7 @@ import play_script;      // P3-play：PlayRequest（scene.lua 的 play 块 → c
 import meshlet_asset;  // ★0-b2：loadMeshletAsset（产物读取侧，纯 CPU 无设备）
 import meshlet_geometry;  // ★1-a0：uploadMeshletGeometry（簇产物 4 段的 GPU 侧持有者，kdxgfx）
 import render_graph;
+import render_graph_rt_slots;  // 运行期 RT 槽装配（ensure*Slot；阶段 4c 拆出）
 import render_graph_runtime_plan;  // S4.5：变体矩阵的唯一声明（builtinRuntimeResourcePlan / RgPassRole）
 import diagnostics;
 import shadow_config;  // shadowConfig() + activeShadowFormPlan()（IZB mask 条目门，批 N6b）

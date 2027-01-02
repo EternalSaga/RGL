@@ -1257,4 +1257,24 @@ export inline constexpr std::string_view kShadowMapFormat = "d32_sfloat";
  * 2048 = 单级时的整幅（= 最高分辨率）；加级联后每块变细（见 shadowAtlasColumns）。
  */
 export inline constexpr uint32_t kShadowMapSize = 2048;
+
+/**
+ * 生效阴影级联数（阶段 4c 自 `scene_context` 迁入本契约分区：图编译器独立目标不该 import
+ * scene_context；阴影 pass 名 / 段名 / 级联数是图的契约，消费方 = render_graph 契约与执行层）。
+ */
+export inline constexpr uint32_t kActiveShadowCascades = 4;
+
+/** 阴影 pass 名（图内通用名，不带分块号；阶段 4c 自 scene_context 迁入）。 */
+export inline std::string_view shadowPassName() { return "shadow"; }
+
+/** 阴影 pass 的 drawSource（FrameDrawList 段名；与 pass 名同一编号口径）。
+ *  级 0 = shadow，级 ≥1 = shadow<cascade>；阶段 4c 自 scene_context 迁入本契约分区。
+ *  @param cascade 分块号
+ *  @return 段名
+ */
+export inline std::string shadowDrawSource(uint32_t cascade) {
+	if (cascade == 0)
+		return std::string{shadowPassName()};
+	return std::string{shadowPassName()} + std::to_string(cascade);
+}
 }  // namespace Knodax

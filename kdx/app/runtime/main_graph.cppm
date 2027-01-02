@@ -30,9 +30,8 @@ import render_graph;              // renderGraphSelfCheck / CompiledRenderGraph 
 import render_graph_config;       // loadRenderGraphConfig（configs/render_graph.lua → RgGraphDesc）
 import render_graph_assembly;     // S5a：纯图组装（base + 意图 + 能力 → 图与报告）
 import render_graph_features;     // builtinFeatureCatalog / builtinIntent / RgRefusal
-import render_graph_feature_compiler;  // RgPlanProvider（W2b：外部 Lua plan）
 import pass_vocabulary;           // kVfxSimState（VFX 落图事实的判据常量）
-import lua_plan_provider;         // LuaPlanProvider（W2b：水面 plan 的生产实现）
+import graph_compiler_plans;  // 编译器公共入口·plan 前端（renderGraphSelfCheck / RgPlanProvider / LuaPlanProvider）
 import vk_resources;              // diLightBufferBytesFor / diTileLightBufferBytesFor（owner = Resources）
 import vfx_graph_contracts;       // registerVfxGraphResources（VFX buffer 附件的唯一登记口径）
 import runtime_config;            // RuntimeConfig（四枚图形态开关的唯一来源）

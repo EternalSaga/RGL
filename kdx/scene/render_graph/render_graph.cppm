@@ -3,8 +3,6 @@ export module render_graph;
 import kdxstd;
 import kdxvk;
 import vkerror;
-import vk_swapchain;  // Swapchain&（rtslot 装配分区取 extent，架构债务续账步骤 2）
-import render_target_cache;  // RenderTargetCache&（G-buffer/scene_hdr 装配，架构债务续账步骤 2）
 
 // G-buffer 契约表转出口：表本体住在叶子模块 gbuffer_contract（纯 constexpr，无 Vulkan
 // 类型），本模块 `export import` 转出，使既有消费方（render_graph_* 分区 /
@@ -61,6 +59,62 @@ export import :model;
 // (transferWrite) 整幅拷贝（KDX_OFFSCREEN DIAG 转正的通路）。
 
 namespace Knodax {
+
+// ── usage 推导面（阶段 4c 起经契约主接口公开）────────────────────────────────────
+// 历史：本族七函数曾住在导出分区 `render_graph:usage`，主接口不声明（只给兄弟分区看）。
+// 阶段 4c 把编译实现整体迁进独立模块 `render_graph_compiler`（不同目标/不同模块）后，
+// C++ 分区只能被本模块内部 import，编译分区无法再 `import :usage`——而执行层与编译器
+// 都要用同一份 usage 推导表（失效形态 = 两处各抄一份且漂移）。所以声明抬进契约主接口，
+// 定义仍在 `render_graph:usage` 分区（同模块），编译模块经 `import render_graph;` 消费。
+
+/**
+ * usage 推导三元组：目标布局 + 管线 stage + access mask。
+ *
+ * 🔴 `layout` 是 **optional**，而 nullopt 有明确语义 = 「这个 usage 作用在**没有布局**的资源上」,
+ * 也就是 buffer/AS 档（`storageRead` / `storageWrite` / `asRead` / `asBuildWrite` /
+ * `asCopyWrite`）。这是把 plan-only 红线做成类型：拿到 nullopt 的 barrier 计划必须早退，
+ * 「非 image 资源出现在 image barrier 计划里」在代码路径上写不出来。
+ */
+export struct UsageInfo {
+	std::optional<vk::ImageLayout> layout;  ///< 目标布局；nullopt = 无布局资源（buffer/AS 档）
+	vk::PipelineStageFlags2 stage;          ///< 管线阶段掩码
+	vk::AccessFlags2 access;                ///< 访问掩码
+};
+
+/**
+ * usage → {layout, stage, access} 推导表（单一真相源；各 usage 的取值与理由见实现分区注释）。
+ * @param u 附件角色
+ * @return 推导三元组（枚举穷尽）
+ */
+export UsageInfo usageInfo(RgUsage u);
+/** 写角色判定（colorWrite/depthWrite/transferWrite/storageWrite/storageImageWrite/storageImageReadWrite/AS 写）。 */
+export bool isWriteUsage(RgUsage u);
+/** 读角色判定（sampleRead/transferRead/storageRead/storageImageRead/storageImageReadWrite/asRead）。 */
+export bool isReadUsage(RgUsage u);
+/**
+ * 附件 kind → aspect mask（深度两档 eDepth，颜色两档 eColor，buffer/AS 空 mask）。
+ * @param kind 附件种类
+ * @return 该附件全链（barrier / view / 描述符）使用的 aspect mask
+ */
+export vk::ImageAspectFlags aspectOf(RgAttachmentKind kind);
+/**
+ * 是否"图属 RT"（执行器按名 ensure 的两类：颜色 offscreen + 深度 depthOffscreen）。
+ * @param kind 附件种类
+ * @return true = 执行器按名 ensure 的图属 RT
+ */
+export bool isRtBackedKind(RgAttachmentKind kind);
+/**
+ * 是否深度类附件（主深度图 / 图属深度 RT）。
+ * @param kind 附件种类
+ * @return true = 走深度面（clearValue 用 depth、depthWrite 合法、blit 两端不得用）
+ */
+export bool isDepthKind(RgAttachmentKind kind);
+/**
+ * 帧首写是否走"内容丢弃"规则（swapchain/depth/depthOffscreen 丢弃；offscreen 追踪真实布局）。
+ * @param kind 附件种类
+ * @return true = 帧首写可丢弃旧布局
+ */
+export bool frameStartDiscards(RgAttachmentKind kind);
 
 /**
  * 颜色附件格式强类型枚举（阶段 3 P2，docs/数学视图_规范.md）：与 `DepthFormat` **分立**
@@ -619,17 +673,6 @@ export std::optional<RgFsrColorInput> graphFsrColorInput(
 export RgFsrInputs graphFsrInputs(std::span<const RgCompiledAttachment> attachments);
 
 /**
- * 物化：语义计划 + 执行器解析出的 image/oldLayout → ImageMemoryBarrier2
- *（oldLayout 由执行器按 plan.oldLayoutDiscard 给 eUndefined 或跨帧/帧内追踪值）。
- * @param plan 编译产出的语义 barrier 计划
- * @param image 目标 image 句柄（执行器按 slot 解析）
- * @param oldLayout 旧布局（执行器追踪值或 eUndefined）
- * @return 填好的 vk::ImageMemoryBarrier2（queue family 均 IGNORED）
- */
-export vk::ImageMemoryBarrier2 materializeBarrier(const RgBarrierPlan& plan, VkImage image,
-	vk::ImageLayout oldLayout);
-
-/**
  * 物化：buffer 屏障的语义计划 + 按名解析出的句柄 → BufferMemoryBarrier2
  *（句柄从 `registerBufferHandle` 的注册表取；未登记 / 空句柄 = Error，不静默跳过）。
  * offset/size 恒 0 / VK_WHOLE_SIZE（计划不带区间，整资源屏障）。
@@ -638,31 +681,6 @@ export vk::ImageMemoryBarrier2 materializeBarrier(const RgBarrierPlan& plan, VkI
  */
 export std::expected<vk::BufferMemoryBarrier2, Error> materializeBufferBarrier(
 	const RgBufferBarrierPlan& plan);
-
-/**
- * 校验 + 布局链推导 + barrier 计划生成（RgGraphDesc → CompiledRenderGraph）。
- * 失败返回带定位信息的 RenderGraphInvalid Error（名字引用、同 pass 读写冲突、
- * 读先于写、后续使用的写丢 store、swapchain 永不写等，见 impl）。
- *
- * `externalMemoryBarriers` = P3b 的**图外内存屏障声明**：每条把一组全局内存屏障掩码挂到
- * 一个 `beforePass` 锚点上，编译器把 plan 追加进该 pass 的 `RgPassPlan::memoryBarriers`
- * （执行器在图像 barrier 之后、pass 工作之前发）。`beforePass` 必须**恰好命中一个** pass。
- * 与上一条同款默认参数：既有调用点零改动。
- *
- * `externalBufferBarriers` = P3b-BUF 的**图外 buffer 屏障声明**：每条把一条带资源名的
- * buffer 屏障挂到一个 `beforePass` 锚点上，编译器把 plan 追加进该 pass 的
- * `RgPassPlan::bufferBarriers`（执行器在 image / memory barrier 之后物化发射，句柄按名
- * 向 `registerBufferHandle` 的注册表解析）。锚点规则与内存屏障**同一条**（恰好命中一个
- * pass），buffer 名不得为空。默认空 = 既有调用点逐位不变。
- * @param desc 渲染意图声明
- * @param externalMemoryBarriers 图外内存屏障声明（可空）
- * @param externalBufferBarriers 图外 buffer 屏障声明（可空）
- * @return 编译产物；校验失败返回 Error
- */
-export [[nodiscard]] std::expected<CompiledRenderGraph, Error> compileRenderGraph(
-	const RgGraphDesc& desc,
-	std::span<const RgExternalMemoryBarrier> externalMemoryBarriers = {},
-	std::span<const RgExternalBufferBarrier> externalBufferBarriers = {});
 
 /** 缺省图 = forward HDR 链（defaultRenderGraph / defaultRenderGraphDesc）已删
  *  （2026-10-18 图变体收敛刀②.2，`git:docs/archive/图变体收敛_plan.md` §5：选路只剩「文件有
@@ -675,43 +693,6 @@ export [[nodiscard]] std::expected<CompiledRenderGraph, Error> compileRenderGrap
  * scene_rt + composite blit 的呈现图全仓零使用者；blit **机制**保留——Lua 词表仍可
  * 声明 blit pass，自定义图是它的生产者。原图声明见 `git show HEAD~:本文件`）。
  */
-
-/**
- * Phase 7 D1（render_graph.lua variant="deferred"）：3-pass deferred 图——geometry pass
- * 把 opaque 段渲入 5 个 G-buffer RT（albedo rgba8_srgb / normal rg16_snorm oct /
- * worldPos rgba32_sfloat / metalRough rgba8_unorm / emissive rgba16_sfloat，显式格式见
- * kGBufferAttachments 词表）+ depth；light pass（drawLight kind）全屏采样 5 RT + 逐灯 GGX
- * 渲入 scene_hdr；
- * tonemap pass（drawLight，Phase 8 批次 ①）ACES 上屏 swapchain（present 由图派生）。
- * 本图为 exclusive 变体。静态单例。
- * @return deferred 图声明（引用）
- */
-export const RgGraphDesc& deferredRenderGraphDesc();
-
-/**
- * base 图 finalize（原 `decorateShadowPass`，§7 T10 改名并把定义搬进 `:builtin`）：
- * 追加 `shadow_map`（kind=depthOffscreen，格式 = kShadowMapFormat，边长 = 入参 mapSize）+
- * 每级一个 **depth-only** drawMesh pass（state="shadow"、drawSource="shadow"），插在**图首**
- * ——阴影深度不依赖相机深度，放最前使 barrier 推导最短，且保证它先于任何读阴影图的 pass。
- *
- * 🔴 **这是 base 图的构造，不是特性编辑**：永远没有 plan，也不进 `compileFeatures`。调用点 =
- * 装配层构造 base 图的无条件段（`finalizeBaseGraph`，与 reserved 附件同一段）；catalog 的
- * base 名字表与 builtin selfCheck 吃它当形状源（skill `kdx-render-feature` §0.4 不变量 2）。
- *
- * 阴影段（`drawSource="shadow"`）现在真的有 draw：载体 = `FrameDrawList::shadowCalls`
- * （逐 cascade 分段，边界数组 `shadowBoundaries`、取段 `shadowSegment(c)`；源几何与主视野
- * 不同 ⟹ 独立向量不拼进 calls，见 frame_draw_list.cppm 该字段注释）。
- *
- * 门控在**渲染侧** = `configs/shadow.lua` 的 `mode`（形态表 drawAtlas，唯一真相源见
- * docs/shadow_routes_plan.md）：`mode = "none"` 或无投影体 ⟹ 段内零 draw、只清深度（近乎免费）、
- * 图内全是 1.0 = 无遮挡 ⟹ 采样结果恒为全亮 ⟹ 成片逐位不变（D10 纪律换了落点，没换）。
- * @param desc 图声明（原地修改：追加 attachment + 图首插 pass）
- * @param mapSize 阴影图边长（调用方传入 scene_data::kShadowMapSize —— 图模块不认识 scene
- *        data 契约，故不做隐式依赖；分块 = shadowAtlasColumns / shadowTileSize / shadowTile）
- *        ⚠ 本函数**不校验它**：extent 用这个入参、分块尺寸却用常量 kShadowMapSize 推，
- *        两者只在 mapSize == kShadowMapSize 时自洽（判据 = tests 组 8 的隐式耦合用例）。
- */
-export void buildShadowBasePasses(RgGraphDesc& desc, uint32_t mapSize);
 
 // picking pass 装饰（`decoratePickingPass`）已随长程计划 §7 T8（2026-12-08）退场：
 // 定义、只服务它的那条 depth 写者谓词、本声明，以及 `PRODUCTION_DECORATOR_ALLOWLIST` 里那条
@@ -865,86 +846,7 @@ export std::array<uint32_t, 4> shadowTile(uint32_t c, uint32_t tileSize, uint32_
 // `borrowDepthFromPriorWriter`（`:decorate_helpers`）已删（T2）——plan 用 `priorDepthWriter`
 // 查前驱、再发 `patchStoreOp` 补 store。问者数 = `render_graph_facts.cppm` 段头（现算，别凭记忆）。
 
-
 /** G-buffer 附件契约条目 + 契约表（名字 + 格式串）——已移入叶子模块 gbuffer_contract。 */
-
-/**
- * 编译期自检（无 GPU）：构造合法/非法图样本跑 compileRenderGraph，返回全部
- * 失败描述（空 = 通过）。覆盖：默认/deferred/blit 拓扑、引用不存在、读先于写、
- * 同 pass feedback、DontCare 后使用、缺段名、blit 拓扑错误、swapchain 永不写、
- * 格式词表成员/映射 + 默认图结构断言。main 启动期 debug 日志通道消费。
- * @return 失败描述列表（空 = 全部通过）
- */
-export std::vector<std::string> renderGraphSelfCheck();
-
-/**
- * Phase 7 D1（架构债务续账步骤 2 自 Resources 搬入本模块——kGBufferAttachments 契约表
- * 的装配函数留在契约表本家）：确保 deferred G-buffer 5 个 offscreen RT 并返回其
- * SAMPLED_IMAGE 堆槽（[0]albedo [1]normal [2]position [3]metalrough [4]emissive）。
- * 名字/格式 = kGBufferAttachments 单一真相源（与 deferredRenderGraphDesc 共享）；
- * drawFrame 图循环对同名同格式 ensure 命中复用、堆槽跨 resize 复用，light 管线 baked
- * 有效。extent = 当前 swapchain。**调用序契约**：仍在装配后期、Renderer 前调用；RT
- * 采样槽走运行时段，不再插入几何/纹理契约段。
- * @param rts RT 缓存（ensure/heapSlot）
- * @param swapchain 交换链层（extent）
- * @return 5 个 heap 槽（kGBufferAttachments 序）；Error = RT 创建 / 槽分配失败
- */
-export std::expected<std::array<uint32_t, 5>, Error> ensureDeferredGBufferSlots(
-	RenderTargetCache& rts, Swapchain& swapchain);
-
-/**
- * Phase 8 批次 ①（架构债务续账步骤 2 自 Resources 搬入本模块）：确保 HDR 累加链
- * scene_hdr RT（名字/格式 = kSceneHdrName/kSceneHdrFormat 单一真相源，rgba16_sfloat
- * offscreen）并返回其 SAMPLED_IMAGE 堆槽（addTonemapEntry 烘焙 binding 4；tonemap pass
- * 采样）。调用时序同 ensureDeferredGBufferSlots——几何/纹理/env（deferred 还有
- * G-buffer）槽之后、Renderer 之前；drawFrame 图循环对同名同格式命中复用、堆槽跨
- * resize 不变。
- * @param rts RT 缓存（ensure/heapSlot）
- * @param swapchain 交换链层（extent）
- * @return scene_hdr 的 SAMPLED_IMAGE heap 槽；Error = RT 创建 / 槽分配失败
- */
-export std::expected<uint32_t, Error> ensureSceneHdrSlot(
-	RenderTargetCache& rts, Swapchain& swapchain);
-
-/**
- * 水面 v0（2026-12-09）：确保 `water_out` RT（名字/格式 = kWaterOutName/kWaterOutFormat 单一
- * 真相源，rgba16_sfloat offscreen、storageImage=true）并返回 **sampled + storage 双槽**。
- * 消费者 = WaterPass（storage 槽烘进 compute mapping）+ tonemap（sampled 槽由图附件表解析）+
- * planWater（图声明）。调用时序 = `assembleHdrAoChain` 之后、WaterPass 构造之前；门关
- * （water.enabled=false）时**不调用**（图里没有 water pass，不领 RT）。
- * @param rts RT 缓存
- * @param renderExtent 本帧渲染网格（全分辨率）
- * @return sampled/storage 槽 + generation；Error = RT 创建 / 槽缺失
- */
-export std::expected<RtgiStorageTarget, Error> ensureWaterOutSlot(
-	RenderTargetCache& rts, vk::Extent2D renderExtent);
-
-/**
- * VFX 合成图 `vfx_out`（见 kVfxOutName）：确保 RT（名字/格式 = kVfxOutName/kVfxOutFormat
- * 单一真相源，rgba16_sfloat offscreen、**非 storageImage**）并返回其 SAMPLED_IMAGE 堆槽。
- *
- * 消费者 = `tonemap_vfx` 变体条目（sampled 槽烘进 binding）+ plan（图声明：blit 写 /
- * graphics 写 / tonemap 采样读）。执行器 `ensureOffscreenAttachments` 之后按同名命中复用，
- * 所以这里先 ensure 的规格必须与图附件声明一致（默认 offscreen 档、全分辨率）。
- * 调用时序 = `assembleHdrAoChain` 内、`addTonemapEntry("tonemap_vfx")` 之前；门关
- * （图里没有 vfx pass）时**不调用**（不领 RT）。
- * @param rts RT 缓存
- * @param renderExtent 本帧渲染网格（全分辨率）
- * @return SAMPLED_IMAGE heap 槽；Error = RT 创建 / 槽缺失
- */
-export std::expected<uint32_t, Error> ensureVfxOutSlot(
-	RenderTargetCache& rts, vk::Extent2D renderExtent);
-
-/**
- * 水面跨帧历史附件 `water_hist`（见 kWaterHistName）：全分辨率 rgba16_sfloat、默认 sampled
- * 规格（history=true、无 storage；写者是帧末 `water_commit` blit）。返回 SAMPLED_IMAGE 堆槽。
- * 消费者 = WaterPass 构造期烘 `g_waterHist` binding；调用时序与 ensureWaterOutSlot 同段。
- * @param rts RT 缓存
- * @param renderExtent 本帧渲染网格（全分辨率）
- * @return SAMPLED_IMAGE heap 槽；Error = RT 创建 / 槽缺失
- */
-export std::expected<uint32_t, Error> ensureWaterHistorySlot(
-	RenderTargetCache& rts, vk::Extent2D renderExtent);
 
 /**
  * HDR bloom 链的四张 RT 的槽集合（G1；`ensureBloomSlots` 的返回）。
@@ -959,400 +861,6 @@ export struct BloomSlots {
 	RtgiStorageTarget blurV;        ///< `bloom_blur_v`（1/4）
 	RtgiStorageTarget out;          ///< `bloom_out`（全分辨率；tonemap 的色输入）
 };
-
-/**
- * HDR bloom（G1）：确保四张 RT（名字/格式 = `kBloom*Name` / `kBloomFormat` 单一真相源，
- * rgba16_sfloat offscreen、storageImage=true）并返回 **sampled + storage 双槽** 四枚。
- *
- * 消费者 = BloomPass 四个节点体（storage 槽烘进 compute mapping）+ `tonemap_bloom` 变体条目
- * （`out` 的 sampled 槽）+ planBloom（图声明）。调用时序 = `assembleHdrAoChain` 内、
- * `addTonemapEntry("tonemap_bloom")` 之前；门关（bloom.enabled=false）时**不调用**。
- * 🔴 规格必须与执行器逐帧 `ensureOffscreenAttachments` 对 storageImage 附件的那份逐项一致
- * （sampled 在前、storage 由 ensure 归一化追加），否则 `checkSpec` 当场报漂移。
- * @param rts RT 缓存
- * @param renderExtent 本帧渲染网格（全分辨率；1/4 档由本函数按 `kBloomScale` 算）
- * @return 四张图的 sampled/storage 槽 + generation；Error = RT 创建 / 槽缺失
- */
-export std::expected<BloomSlots, Error> ensureBloomSlots(
-	RenderTargetCache& rts, vk::Extent2D renderExtent);
-
-/**
- * 标准透射（P2b）：确保 `transmission_color` RT（名字/格式 = kTransmissionColorName/
- * kTransmissionColorFormat 单一真相源，rgba16_sfloat offscreen、storageImage=true）并返回
- * **sampled + storage 双槽**。
- *
- * 消费者 = TransmissionCopyPass（storage 槽烘进 compute mapping）+ 透明段材质条目
- * （sampled 槽烘进 binding 55）+ planMaterialTransmission（图声明）。
- * 🔴 调用时序 = **C1 烘焙之前**（`wirePreBakeConsumerSlots`）：槽号一经烘进 mapping 即终身
- * 有效，晚领不报错、只是条目指到另一张图。规格必须与执行器逐帧 `ensureOffscreenAttachments`
- * 对 storageImage 附件的那份逐项一致（sampled 在前、storage 由 ensure 归一化追加），否则
- * `checkSpec` 当场报漂移。
- * 特性关（场景无 transmission>0）= **不调用**：不建 RT、不多领槽、默认场景逐位不变。
- * @param rts RT 缓存
- * @param renderExtent 本帧渲染网格（全分辨率）
- * @return sampled/storage 槽 + generation；Error = RT 创建 / 槽缺失
- */
-export std::expected<RtgiStorageTarget, Error> ensureTransmissionColorSlot(
-	RenderTargetCache& rts, vk::Extent2D renderExtent);
-
-/**
- * A3d-1 材质标定 debug 视图：确保 `material_debug` RT（名字/格式 = kMaterialDebugAttachmentName/
- * kMaterialDebugFormat 单一真相源，rgba16_sfloat offscreen、storageImage=true）并返回
- * **sampled + storage 双槽**。消费者 = MaterialDebugPass（storage 槽烘进 compute mapping）+
- * planMaterialDebug（图声明）。门关（`material_debug = "off"`）= 不调用：不建 RT、不领槽。
- * @param rts RT 缓存
- * @param renderExtent 本帧渲染网格（全分辨率）
- * @return sampled/storage 槽 + generation；Error = RT 创建 / 槽缺失
- */
-export std::expected<RtgiStorageTarget, Error> ensureMaterialDebugSlot(
-	RenderTargetCache& rts, vk::Extent2D renderExtent);
-
-/**
- * Phase 11 批 11.4：确保 SSAO 遮蔽量 RT（名字/格式 = kAoName/kAoFormat 单一真相源，
- * r8_unorm offscreen）并返回其 SAMPLED_IMAGE 堆槽（addTonemapEntry 烘焙 binding 6）。
- * 调用时序同 ensureSceneHdrSlot（其后），且**必须早于** addTonemapEntry。
- * @param rts RT 缓存（ensure/heapSlot）
- * @param swapchain 交换链层（extent）
- * @return ao RT 的 SAMPLED_IMAGE heap 槽；Error = RT 创建 / 槽分配失败
- */
-export std::expected<uint32_t, Error> ensureAoSlot(
-	RenderTargetCache& rts, Swapchain& swapchain);
-
-/**
- * 债-178：确保接触阴影可见度 RT（名字/格式 = `kContactShadowName` / `kContactShadowFormat`
- * 单一真相源，r8_unorm offscreen，**渲染分辨率**）并返回其 SAMPLED_IMAGE 堆槽
- * （`addLightEntry` 烘 binding 17、`addContactShadowEntry` 写的那张图的采样侧）。
- * 调用时序同 `ensureAoSlot`，且**必须早于**两个 add*Entry（槽号一经烘进管线 binding 即终身
- * 有效，resize 换图只重写描述符内容）。
- *
- * 🔴 **门关不调用**（门 = configs/shadow.lua 顶层 `contact_shadow`，默认 false）：
- * 门关 = 不建附件、不建槽、图里没有这条 pass（**结构性**逐位不变，不是"有但旁路"），
- * 而 `light.frag` 的 binding 17 由调用点指向 1×1 白纹理（恒 1.0 = IEEE 精确旁路）。
- * @param rts RT 缓存（ensure/heapSlot）
- * @param swapchain 交换链层（extent）
- * @return contact_shadow RT 的 SAMPLED_IMAGE heap 槽；Error = RT 创建 / 槽分配失败
- */
-export std::expected<uint32_t, Error> ensureContactShadowSlot(
-	RenderTargetCache& rts, Swapchain& swapchain);
-
-/**
- * 前向点光硬阴影：确保 `point_shadow` 旧 RGBA8 可见度 RT（名字/格式 = `kPointShadowName` /
- * `kPointShadowFormat` 单一真相源，offscreen，**渲染分辨率**）并返回其 SAMPLED_IMAGE 堆槽
- * （`addPointShadowEntry` 写那张图；P2-I I1 起真实消费走 binding 63 可见度 storage buffer，
- * 本槽仅保留旧图形态/条目映射兼容）。调用时序同 `ensureContactShadowSlot`，且**必须早于**
- * `addLightEntry`（槽号一经烘进 mapping 即终身有效，resize 换图只重写描述符内容）。门关
- * 不调用（门关 = 不建附件/槽，header `pointShadowWords = 0` 精确旁路）。
- * @return point_shadow RT 的 SAMPLED_IMAGE heap 槽；Error = RT 创建 / 槽分配失败
- */
-export std::expected<uint32_t, Error> ensurePointShadowSlot(
-	RenderTargetCache& rts, Swapchain& swapchain);
-
-/**
- * 批 12.6 TAA：确保 taa_out / taa_hist 两块 RT（格式 = kTaaFormat 契约常量单一真相源，
- * rgba16_sfloat offscreen）并各领 SAMPLED_IMAGE 堆槽。
- * 调用时序同 ensureSceneHdrSlot，且**必须早于** addTaaEntry——槽号一经烘进管线 binding
- * 即终身有效，resize 换图只重写描述符内容（RenderTargetCache::ensure）。
- * 仅 TAA 开启时调用（门默认关 = 不领槽 = 堆槽布局与基线零差异）。
- * @param rts RT 缓存（ensure/heapSlot）
- * @param swapchain 交换链层（extent）
- * @return {taa_out 槽, taa_hist 槽}（addTaaEntry 的 binding 4/5）；Error = 建图失败
- */
-export std::expected<std::array<uint32_t, 2>, Error> ensureTaaSlots(
-	RenderTargetCache& rts, Swapchain& swapchain);
-
-/**
- * 批 14.5 第三批：确保 AO 施加专用 pass 的 RT（名字/格式 = `kAoAppliedName` /
- * `kAoAppliedFormat` 单一真相源，rgba16_sfloat offscreen，**渲染分辨率**——它是时域滤波器的
- * 输入，必须与 scene_hdr / taa_out 同尺寸）并返回其 SAMPLED_IMAGE 堆槽。
- *
- * 调用时序同 `ensureTaaSlots`，且**必须早于** `addAoApplyEntry`。仅
- * `CompiledGraphResult::aoApplyDecorated` 为真时调用（门关 = 不领槽 = 堆槽布局与基线零差异）。
- * @return ao_applied RT 的 SAMPLED_IMAGE heap 槽；Error = RT 创建 / 槽分配失败
- */
-export std::expected<uint32_t, Error> ensureAoAppliedSlot(
-	RenderTargetCache& rts, Swapchain& swapchain);
-
-/**
- * Phase 15 批 15.1 前半：确保 SSR apply pass 的 RT（名字/格式 = `kSsrAppliedName` /
- * `kSsrAppliedFormat` 单一真相源，rgba16_sfloat offscreen，**渲染分辨率**——它的消费者
- * （tonemap / taa / ao_apply / FSR）都在渲染网格上工作）并返回其 SAMPLED_IMAGE 堆槽。
- *
- * 调用时序同 `ensureAoAppliedSlot`，且**必须早于** `addSsrApplyEntry`。仅
- * `CompiledGraphResult::ssrDecorated` 为真时调用（门关 = 不领槽 = 堆槽布局与基线零差异）。
- * @return ssr_applied RT 的 SAMPLED_IMAGE heap 槽；Error = RT 创建 / 槽分配失败
- */
-export std::expected<uint32_t, Error> ensureSsrAppliedSlot(
-	RenderTargetCache& rts, Swapchain& swapchain);
-
-/**
- * Phase 15 批 15.3 子步 B：确保 SSR trace pass 的 RT（名字/格式/缩放 = `kSsrTraceName` /
- * `kSsrTraceFormat` / `kSsrTraceScale` 单一真相源，rgba16_sfloat offscreen，**半渲染分辨率**
- * ——march 本体跑在半分辨率网格上，成本随像素数走）并返回其 SAMPLED_IMAGE 堆槽。
- *
- * extent 计算与执行器逐帧装配共用 `scaleRtExtent`（两处各写一份 floor = 每帧重建 RT）。
- * 调用时序同 `ensureSsrAppliedSlot`，且**必须早于** `addSsrTraceEntry`（槽号烘进 binding）。
- * 仅 `CompiledGraphResult::ssrDecorated` 为真时调用（门关 = 不领槽 = 零差异）。
- * @return ssr_trace RT 的 SAMPLED_IMAGE heap 槽；Error = RT 创建 / 槽分配失败
- */
-export std::expected<uint32_t, Error> ensureSsrTraceSlot(
-	RenderTargetCache& rts, Swapchain& swapchain);
-
-/**
- * GTAO（`ao.gtao`，docs/ssgi_gtao_plan.md 阶段 2）：确保半分辨率 `gtao_raw` RT
- * （名字/格式/缩放 = `kGtaoRawName` / `kAoFormat`（r8_unorm）/ `kGtaoScale`，
- * storageImage=true）并返回 **sampled + storage 双槽**。
- *
- * 规格必须与 `planGtao` 的图附件声明逐项一致（执行器逐帧 `ensureOffscreenAttachments`
- * 从图声明派生；两侧漂了 `checkSpec` 当场报漂移/每帧重建）。extent 口径 = `scaleRtExtent`
- * （与执行器逐帧装配同一个函数）。
- * 消费者 = `GtaoTraceBody`（storage 槽写 `g_aoOut`）+ `addGtaoUpsampleEntry`（sampled 槽烘
- * `gtaoRawTex`）。仅在 `gtaoDecorated` 为真时调用（门关 = 不领 RT、不领槽）。
- * @param rtCache RT 缓存（ensure / heapSlot / storageSlot）
- * @param renderExtent 本帧渲染网格（全分辨率；半分辨率由 `scaleRtExtent(..., kGtaoScale)` 现算）
- * @return sampled/storage 槽 + generation；Error = RT 创建 / 槽缺失
- */
-export std::expected<RtgiStorageTarget, Error> ensureGtaoRawSlot(
-	RenderTargetCache& rtCache, vk::Extent2D renderExtent);
-
-/**
- * SSGI（`gi.ssgi`，docs/ssgi_gtao_plan.md 阶段 3）：确保半分辨率 `ssgi_raw` RT
- * （名字/格式/缩放 = `kSsgiRawName` / `kSsgiRawFormat`（rgba16_sfloat）/ `kSsgiScale`，
- * storageImage=true）并返回 **sampled + storage 双槽**。
- *
- * 规格必须与 `planSsgi` 的图附件声明逐项一致（执行器逐帧 `ensureOffscreenAttachments`
- * 从图声明派生；两侧漂了 `checkSpec` 当场报漂移/每帧重建）。extent 口径 = `scaleRtExtent`
- * （与执行器逐帧装配同一个函数）。
- * 消费者 = `SsgiTraceBody`（storage 槽写 `g_ssgiOut`）+ `addSsgiApplyEntry`（sampled 槽烘
- * `ssgiRawTex`）。仅在 `ssgiDecorated` 为真时调用（门关 = 不领 RT、不领槽）。
- * @param rtCache RT 缓存（ensure / heapSlot / storageSlot）
- * @param renderExtent 本帧渲染网格（全分辨率；半分辨率由 `scaleRtExtent(..., kSsgiScale)` 现算）
- * @return sampled/storage 槽 + generation；Error = RT 创建 / 槽缺失
- */
-export std::expected<RtgiStorageTarget, Error> ensureSsgiRawSlot(
-	RenderTargetCache& rtCache, vk::Extent2D renderExtent);
-
-/**
- * SSGI 阶段 4（批 4B）：确保时域/空间滤波链的五张半分辨率 `rgba16_sfloat` 附件：
- *  - `ssgi_temp` / `ssgi_guide` / `ssgi_filtered`：storage 双槽（compute 写）；
- *  - `ssgi_hist` / `ssgi_guide_hist`：history 单采样槽 + generation（帧末 commit blit 写）。
- * 规格必须与 `planSsgi` 的图附件声明逐项一致（storageImage / history 位），extent 口径 =
- * `scaleRtExtent(renderExtent, kSsgiScale)`（与 `ensureSsgiRawSlot` 同一口径）。
- * @param rtCache RT 缓存
- * @param renderExtent 本帧渲染网格（全分辨率；半分辨率由 `kSsgiScale` 现算）
- * @return 五张槽 + history generation；Error = RT 创建 / 槽缺失
- */
-export std::expected<SsgiTemporalSlots, Error> ensureSsgiTemporalSlots(
-	RenderTargetCache& rtCache, vk::Extent2D renderExtent);
-
-/**
- * ReSTIR DI 的直出图 `rtgi_di_out`（full-res RGBA16F，compute 写）。
- * 与全分辨率 storage 图同规格（不 scale），无门关占位：
- * 本图只在 `rtgi.di` 门开且 pass 落图时申报，调用方只有 `RtgiDiFinal` 一个。
- * @return 采样槽 + storage 槽 + generation；Error = RT 创建 / 描述符缺失
- */
-export std::expected<RtgiStorageTarget, Error> ensureRtgiDiOutSlot(
-	RenderTargetCache& rtCache, vk::Extent2D renderExtent);
-
-/**
- * ReSTIR DI 的 **full-res storage 图**通用 ensure（`rtgi_di_out` / reservoir / 表面历史共用）。
- * 与 `ensureRtgiDiOutSlot` 同规格（全分辨率、不 scale），格式名由调用方给（out/surf = signal、
- * reservoir = moment）。名字/格式必须与图侧附件行同值（否则执行器逐帧按图重建 ⟹ generation 漂）。
- * @param attName    附件名（吃 contracts 的 `kRtgiDi*Name`）
- * @param formatName 格式名（`kRtgiSignalFormat` / `kRtgiMomentFormat`）
- */
-export std::expected<RtgiStorageTarget, Error> ensureRtgiDiStorageSlot(
-	RenderTargetCache& rtCache, vk::Extent2D renderExtent, std::string_view attName,
-	std::string_view formatName);
-
-/**
- * ReSTIR DI 的**跨帧历史**附件（`rtgi_di_hist_res0/1` / `rtgi_di_surf_hist0/1`）：采样槽 +
- * generation。规格 = 默认 sampled 档（无 storage；写者是帧末 commit blit），逐字同
- * `ensureRtgiHistoryTarget`，只是把格式名解析收在本侧（不把它散到节点体）。
- * @param attName    附件名（吃 contracts 的 `kRtgiDiHist*Name` / `kRtgiDiSurfHist*Name`）
- * @param formatName 格式名（reservoir = `kRtgiMomentFormat`；surf = `kRtgiSignalFormat`）
- */
-export std::expected<RtgiHistoryTarget, Error> ensureRtgiDiHistorySlot(
-	RenderTargetCache& rtCache, vk::Extent2D renderExtent, std::string_view attName,
-	std::string_view formatName);
-
-/**
- * 实时 RTGI 去噪第一刀：取 à-trous **中间图**（`rtgi_atrous_a` / `rtgi_atrous_b`）的
- * **SAMPLED_IMAGE** 堆槽（下一轮的 `g_prev` 与上一轮的输出写槽）。
- *
- * 与共享 storage 图同规格（共用 `rtgiStorageSpec`），**按名参数化**：A/B 是**同一条
- * 契约的三个实例中的两个**（同格式、同缩放、同 storage+sampled 双 view，只有链上位置不同），
- * 与 signal/accum 那条「两条同值契约不合并」不冲突——那条的判据是「各自还要一份名字/格式
- * 常量」，这里格式与缩放**就是**共用的 `kRtgiSignalFormat`/`kRtgiSignalScale`，只有名字进来。
- * @param name 附件名（`kRtgiAtrousAName` / `kRtgiAtrousBName`；调用方只有装饰器拆出的节点体，
- *             门关 = 构造首行早退，无占位需求）
- * @return 该图的 SAMPLED_IMAGE 堆槽；Error = RT 创建 / 无采样描述符
- */
-export std::expected<RtgiStorageTarget, Error> ensureRtgiAtrousSlot(
-	RenderTargetCache& rtCache, vk::Extent2D renderExtent, std::string_view name);
-
-/**
- * 实时 RTGI：取 `rtgi_diffuse`（第 3 轮 à-trous 输出，**半分辨率链内部数据**）的
- * **SAMPLED_IMAGE** 堆槽——`rtgi_upsample` 的 `g_diffuse` 输入。
- *
- * 与 `ensureRtgiAtrousSlot` 同规格（同一契约的第三个实例）。全分辨率联合双边上采样那一刀
- * （§6 刀 7）之后消费者 binding 52 改指 `rtgi_diffuse_full`，本图退为链内部：只有 upsample
- * 读它，所以**没有 enabled 形参**（门关 = 所有调用方首行早退；占位描述符的需求跟着 binding 52
- * 挪到 `ensureRtgiDiffuseFullSlot`）。
- * @param rtCache     RT 缓存（ensure / heapSlot）
- * @param renderExtent 当前**渲染**网格（半分辨率由 `resolvedRtExtent` 现算）
- * @return `rtgi_diffuse` 的 SAMPLED_IMAGE 堆槽；Error = RT 创建 / 无采样描述符
- */
-export std::expected<RtgiStorageTarget, Error> ensureRtgiDiffuseSlot(
-	RenderTargetCache& rtCache, vk::Extent2D renderExtent);
-
-/**
- * 实时 RTGI 全分辨率联合双边上采样（§6 刀 7）：取 `rtgi_diffuse_full`（= 消费者 binding 52 的
- * **稳定名**）的 **SAMPLED_IMAGE** 堆槽。
- *
- * ## 两档
- *
- *  - `enabled = true`：全分辨率（跟随渲染网格）、`storageImage=true` + 一个全图 SAMPLED_IMAGE
- *    项（与 `rtgiStorageSpec` 同规格，extent 不同）；
- *  - `enabled = false`：ensure 一枚 1×1 `rtgi_diffuse_full_fallback`（默认 sampled 规格）并返回
- *    它的槽——binding 52 恒声明 ⟹ 恒要合法描述符（mapping 必须存在、内容门关不被观测；
- *    这条占位从前两代 `rtgi_accum_fallback` / 半分辨率 `rtgi_diffuse` 关档分支一路继承过来，
- *    消费者换指哪张图，占位就跟到哪儿）。
- *
- * 🔴 **调用时序 = `bakePipelineEntries` 之前**（transparent 条目要烘 binding 52，mapping 烘后
- * 不能换槽），且**必须早于** `addLightEntry`。resize 不换槽，启动期取一次终身有效。
- * @param rtCache     RT 缓存（ensure / heapSlot）
- * @param renderExtent 当前**渲染**网格（本图是全分辨率 ⟹ 直接用它，不再 scale）
- * @param enabled     实时链是否真的落图（= 图事实 `rtgiTraceDecorated`，不是配置意图）
- * @return binding 52 的 SAMPLED_IMAGE 堆槽；Error = RT 创建 / 无采样描述符
- */
-export std::expected<RtgiStorageTarget, Error> ensureRtgiDiffuseFullSlot(
-	RenderTargetCache& rtCache, vk::Extent2D renderExtent, bool enabled);
-
-/**
- * 实时 RTGI 的探针先验（history-fix）：`rtgi_fixed`（一阶矩，rgba16f）的采样 + storage 槽。
- * 与 `ensureRtgiAtrousSlot` 同一规格（同格式同缩放同 storage+sampled），第三个实例直接复用。
- * @param rtCache RT 缓存
- * @param renderExtent 当前**渲染**网格（半分辨率由 `resolvedRtExtent` 现算）
- * @return 采样槽 + storage 槽 + generation；Error = RT 创建 / 描述符缺失
- */
-export std::expected<RtgiStorageTarget, Error> ensureRtgiFixedSlot(
-	RenderTargetCache& rtCache, vk::Extent2D renderExtent);
-
-/**
- * 实时 RTGI 的探针先验（history-fix）：`rtgi_fixed2`（二阶矩，rgba32f）的采样 + storage 槽。
- * 与二阶矩图同规格（同 `kRtgiMomentFormat`、同半分辨率），只有名字不同。
- * @param rtCache RT 缓存
- * @param renderExtent 当前**渲染**网格
- * @return 采样槽 + storage 槽 + generation；Error = RT 创建 / 描述符缺失
- */
-export std::expected<RtgiStorageTarget, Error> ensureRtgiFixed2Slot(
-	RenderTargetCache& rtCache, vk::Extent2D renderExtent);
-
-/**
- * 实时 RTGI 的**跨帧历史**附件（`rtgi_hist` / `rtgi_hist2`）：取采样槽 + 当前 generation。
- * 规格 = 默认 sampled 档（aspect eColor + 一个全图 SAMPLED_IMAGE 项，**无 storage**）——
- * 写者是帧末 commit/commit2 blit，不是 compute。调用方按名传（各历史的规格只差名字与格式，格式由调用方给）。
- * @param rtCache RT 缓存
- * @param name    附件名
- * @param extent  该附件 extent（半分辨率，由 `resolvedRtExtent` 算）
- * @param format  该附件格式
- * @return 采样槽 + generation；Error = RT 创建 / 无采样描述符
- */
-export std::expected<RtgiHistoryTarget, Error> ensureRtgiHistoryTarget(
-	RenderTargetCache& rtCache, std::string_view name, vk::Extent2D extent,
-	vk::Format format);
-
-/**
- * ReSTIR GI 第 1 段（门 `rtgi.realtime`）的三张 reservoir 图：采样 + storage 槽 + generation。
- *
- * 就是 `ensureRtgiMomentSlot` 的**按名参数化薄壳**（同 `kRtgiMomentFormat`、同半分辨率、同
- * `rtgiStorageSpec`）。开这一个函数的理由不是新规格，是**格式名解析要收在 rtslot 这一侧**
- * （`resolveRgFormat` 散到第二个模块 = 两份格式真相源）。
- *
- * 🔴 三张图**必须全领到**：少一张 = 节点体拿 0 号槽烘 shader object，而"0 号槽恰好是别的图"
- * 时 VVL 不响、画面只是某个通道错。调用点因此是一个循环 + 一个失败出口，不是三段独立判空。
- * @param rtCache      RT 缓存（ensure / heapSlot / storageSlot）
- * @param renderExtent 当前**渲染**网格（半分辨率由 `resolvedRtExtent` 现算，不传半尺寸）
- * @param attName      附件名（吃 `kRestirReservoirNames`，不写字面量）
- * @return 采样槽 + storage 槽 + generation；Error = RT 创建 / 描述符缺失
- */
-export std::expected<RtgiStorageTarget, Error> ensureRestirStorageSlot(
-	RenderTargetCache& rtCache, vk::Extent2D renderExtent, std::string_view attName);
-
-/**
- * denoise 形状去噪尾（门 `rtgi.denoise_shape`）的**二阶矩档**附件：采样 + storage 槽 + generation。
- *
- * 与 `ensureRestirStorageSlot` 逐字同型——也是 `ensureRtgiMomentSlot` 的按名参数化薄壳
- * （同 `kRtgiMomentFormat`、同半分辨率、同 `rtgiStorageSpec`），**没有新规格**。
- *
- * 为什么不直接复用那个名字更长的（它功能完全相同）：那条链的接口注释钉的是
- * `kRestirScale == kRtgiSignalScale` 这条**它自己的**同值不变式，而本尾的缩放常量本来就是
- * `kRtgiSignalScale` 本体、不需要那条对账；更要紧的是**归属**——从去噪节点体里调一个叫
- * `ensureRestir*` 的函数，会让"这张 RT 属于哪条链"在代码里说不清，而排查 RT 漂移时那正是
- * 第一个要问的问题。多一个三行薄壳换一条清楚的归属，比省三行值。
- *
- * 🔴 用途只有三处，且都必须与图声明**同格式**（执行器 `ensureOffscreenAttachments` 的规格
- * 是从图上的 `att.format` 派生的，两侧不一致 `checkSpec` 的项数/规格对账当场报漂移）：
- *  ① `rtgi_denoise_accum2`（temporal 的第二条输出，storageImage=true）；
- *  ② à-trous 的 `g_m2` 两档（门关 `rtgi_fixed2` / 门开 `rtgi_denoise_accum2`）——两档同格式
- *    正是本刀把 accum2 从 rgba16f 改回 rgba32f 的**推论**，节点体因此只需按名领一次槽。
- *  ③ `rtgi_fixed_variance`（P2a 分通道档里 resolve 的第四条输出，同格式同缩放）——它顶掉的
- *    正是 ② 门关档那张 `rtgi_fixed2`，所以复用同一个规格是**构造性**的而不是顺手。
- * @param rtCache      RT 缓存（ensure / heapSlot / storageSlot）
- * @param renderExtent 当前**渲染**网格（半分辨率由 `resolvedRtExtent` 现算，不传半尺寸）
- * @param attName      附件名（吃 `kRtgiDenoiseAccum2Name` / `kRtgiFixed2Name`，不写字面量）
- * @return 采样槽 + storage 槽 + generation；Error = RT 创建 / 描述符缺失
- */
-export std::expected<RtgiStorageTarget, Error> ensureRtgiDenoiseMomentSlot(
-	RenderTargetCache& rtCache, vk::Extent2D renderExtent, std::string_view attName);
-
-/**
- * 去噪尾的**半分辨率 aux 图**（viewZ / normal+roughness / YCoCg / 去噪输出）的采样 + storage
- * 槽 + generation。与 `ensureRtgiDenoiseMomentSlot` 同型，只是格式名由调用方给（`kRtgiDenoise*Format`）。
- *
- * 🔴 格式名必须与图侧附件表的行同值：执行器逐帧装配吃 `att.format`，本函数吃调用方传的
- * `formatName`；两侧漂了 = 启动期按 A 建、逐帧按 B 重建 ⟹ generation 每帧变 ⟹ 历史/AI 判据
- * 恒失效。调用点因此**只准**传 contracts 里的 `kRtgiDenoise*Format`，不写字面量。
- * @param rtCache      RT 缓存
- * @param renderExtent 当前渲染网格（半分辨率由 `resolvedRtExtent` 现算）
- * @param attName      附件名（吃 contracts 里的 `kRtgiDenoise*Name`）
- * @param formatName   格式名（吃 contracts 里的 `kRtgiDenoise*Format`）
- * @return 采样槽 + storage 槽 + generation；Error = RT 创建 / 描述符缺失
- */
-export std::expected<RtgiStorageTarget, Error> ensureRtgiDenoiseAuxSlot(
-	RenderTargetCache& rtCache, vk::Extent2D renderExtent, std::string_view attName,
-	std::string_view formatName);
-
-/**
- * Phase 14 批 14.4：确保逐像素速度场 RT（名字/格式 = kVelocityName/kVelocityFormat
- * 单一真相源，rgba16_sfloat offscreen）并返回其 SAMPLED_IMAGE 堆槽。
- *
- * 调用时序同 ensureTaaSlots，且**必须早于** addVelocityEntry——堆槽号一经烘进管线 binding
- * 即终身有效（`RenderTargetCache` 跨 resize 复用槽号）。
- * 仅速度场开启时调用（门默认关 = 不领槽 = 堆槽布局与基线零差异）。
- * @param rts RT 缓存（ensure/heapSlot）
- * @param swapchain 交换链层（extent = **渲染**分辨率，批 14.3 起 ≠ 后缓冲）
- * @return velocity RT 的 SAMPLED_IMAGE heap 槽；Error = RT 创建 / 槽分配失败
- */
-export std::expected<uint32_t, Error> ensureVelocitySlot(
-	RenderTargetCache& rts, Swapchain& swapchain);
-
-/**
- * Phase 11 批 11.2：阴影图 RT（d32_sfloat depthOffscreen，aspect = eDepth）并返回其
- * SAMPLED_IMAGE 堆槽。extent = 2·mapSize（候逇 4 级 2×2 图集，切到 4 级时不需重建描述绑定）。
- *
- * **为何启动期必须建（而不是由 drawFrame 的 ensureOffscreenAttachments 顺手建）**：光照管线条目
- * 在启动期就把这个堆槽烘进 binding mapping，而堆槽号是 drawFrame 里首次 ensure 时才分配的——
- * 推荐顺序是先建实现。这与 ensureAoSlot / ensureSceneHdrSlot 同轴（启动期先领槽，每帧
- * ensure 命中缓存复用）。
- *
- * 消费方 = deferred light 条目（含 IZB/PCSS/EVSSM 变体）的 binding 12/13（forward 模型条目
- * 已随刀②.2 删除），与 shadow.slang 的声明成对。
- * @param rts RT 缓存（ensure/heapSlot）
- * @param mapSize 单块边长（图集整幅 = 2·mapSize）
- * @return 阴影图的 SAMPLED_IMAGE heap 槽；Error = RT 创建 / 槽分配失败
- */
-export std::expected<uint32_t, Error> ensureShadowMapSlot(RenderTargetCache& rts, uint32_t mapSize);
 
 /**
  * EVSSM 矩图的**图属 RT 附件规格工厂**（单一来源；plan 与节点体启动期 ensure 同吃这一份）。

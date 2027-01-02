@@ -32,6 +32,7 @@ import VmaRaii;
 import frame_draw_list;  // FrameDrawList（pass 循环与节点体的逐帧上下文）
 import features;
 import render_graph;
+import graph_compiler;  // materializeBarrier（图编译器独立目标公共入口）
 import compute_registry;  // compute pass 档第一刀：pass 循环的 compute 分支按 state 名取节点体
 import graphics_registry;  // graphics pass 档：节点体接口 + 图属目标解析（buildGraphicsPassTargets）
 import evssm_shadow;  // 批 11.6d-2：EvssmShadow（门控构造，make_unique 需完整类型）

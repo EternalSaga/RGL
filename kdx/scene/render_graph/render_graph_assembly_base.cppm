@@ -20,17 +20,16 @@ import render_graph_assembly;  // 主接口导出声明（本分区提供定义�
 import kdxstd;
 import render_graph;            // RgGraphDesc / kShadowMapSize / kShadowMapFormat / kShadowMapName
 import render_graph_features;   // RgBasePlanProvider / RgPlanInput / RgParamValue / RgRefusal
-import render_graph_feature_compiler;  // applyFeaturePlan
-import scene_context;           // shadowPassName
+import graph_compiler;  // 编译器公共入口（applyFeaturePlan / compileRenderGraph）
 
 namespace Knodax {
 
 /**
  * 求值本次选路的 base 图声明（空图 → plan → applyFeaturePlan）。
  *
- * 参数来源（单一真相源）：`kActiveShadowCascades`（scene_context）、`kShadowMapSize` /
+ * 参数来源（单一真相源）：`kActiveShadowCascades`（render_graph）、`kShadowMapSize` /
  * `kShadowMapFormat` / `kShadowMapName` / `shadowAtlasColumns` / `shadowTileSize`
- * （render_graph）、`shadowPassName`（scene_context）。provider 返回空 / plan 拒绝 /
+ * （render_graph）、`shadowPassName`（render_graph）。provider 返回空 / plan 拒绝 /
  * apply 拒绝 = 原样结构化拒绝（不回落 C++ 图）。
  *
  * @param provider base plan 来源（必须非空）

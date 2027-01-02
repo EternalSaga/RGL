@@ -42,6 +42,7 @@ import offgraph_sync;         // 阶段 3b：OffGraphSync（节点体构造期�
 import pass_vocabulary;       // 阶段 3b：kMeshletCullState（条目名 = pass state）
 import meshlet_cull_types_generated;  // kClusterStride（簇头表条数 = 剔除标志下标上界，★1-a2-i）
 import render_graph;   // ensureShadowMapSlot（幂等，按名缓存命中同槽）
+import render_graph_rt_slots;  // 运行期 RT 槽装配（ensure*Slot；阶段 4c 拆出）
 import gltf_loader;    // GltfModel/GltfPrimitive（逐 primitive 风格派生）
 import asset_table;    // AssetTable（纹理槽号 + bindMeshletToAsset 写回）
 import shader_registry;  // ShaderRegistry（addMeshletEntry / bindMeshletToAsset）

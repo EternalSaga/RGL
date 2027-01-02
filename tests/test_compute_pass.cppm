@@ -92,6 +92,7 @@ import kdxstd;
 import file_io;
 import kdxvk;
 import render_graph;
+import render_graph_compiler;  // 编译入口（阶段 4c 独立模块）
 import render_graph_config;  // loadRenderGraphConfig（Lua 词表那组的入口）
 import pass_vocabulary;      // kComputePassStates 与 StateKit 词表的**分表**判据
 import compute_registry;     // ComputeRegistry（fake body 的 add/find/重名拒绝）

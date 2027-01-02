@@ -1,4 +1,4 @@
-export module render_graph:usage;
+module render_graph:usage;
 
 import render_graph;  // clang 不给 partition 单元隐式 import 主接口——必须显式
 import kdxstd;
@@ -12,33 +12,16 @@ import kdxvk;
 // 全仓按 kind 或 usage 分派的地方最终都落到这七个函数上，把它们放在一个文件里，"加一档要
 // 回答哪几个问题"就是一次 grep 能问完的事。
 //
-// 为什么是**接口分区**（`export module`）而不是实现分区：这七个函数只被本模块的兄弟分区
-// （:impl）消费，主接口 `render_graph` 里没有它们的声明 ⟹ 外部模块 import 不到它们，
-// 公开面一个名字都没多（形态先例 = `ecs:frame_diag`）。写成实现分区就得把声明抬进主接口，
-// 那是为了搬文件而扩大 API。
+// 阶段 4c：这七个函数改为**契约主接口公开**（声明在 render_graph.cppm，定义仍在本分区）。
+// 原因 = 编译实现整体迁进独立模块 render_graph_compiler（独立共享库目标）：C++ 分区只能被
+// 本模块内部 import，编译分区再也不能 `import :usage`；而执行层与编译器共用这张表（一份
+// 来源，失效形态 = 两处各抄一份且漂）。
 //
 // 🔴 四个 kind 谓词必须保持**穷尽 switch、无 default**，`usageInfo` / `isWriteUsage` /
 // `isReadUsage` 同理。理由逐字写在下面的注释块里，一句话版：`-Wswitch` 只对「switch 缺
 // case」出声，写了 default 就永远不缺；兜底 = 新档静默按 image 走完全链（§7.10 点名的形态）。
 
 namespace Knodax {
-
-/**
- * usage 推导三元组：目标布局 + 管线 stage + access mask。
- *
- * 🔴 `layout` 是 **optional**，而 nullopt 有明确语义 = 「这个 usage 作用在**没有布局**的资源上」,
- * 也就是 buffer 档（`storageRead` / `storageWrite`）。这不是为了少写一个分支，而是把
- * **plan-only 红线做成类型**：`planBarrier` 与 `planBeginRenderingEntry` 拿到 nullopt 必须早退,
- * ⟹ "buffer 附件出现在 image barrier 计划里"这件事在代码路径上写不出来（判据 =
- * `tests/test_attachment_buffer.cppm`「buffer 档不进 barrier 计划」那条）。
- * 反过来的写法（layout 给个 `eUndefined` 兜底）会把这条红线降级成"记得写注释"——而 eUndefined
- * 作 newLayout 是**合法**的 Vulkan 值，VVL 不报，静默程度与 §7.10 那条 aspect 回落同级。
- */
-struct UsageInfo {
-	std::optional<vk::ImageLayout> layout;
-	vk::PipelineStageFlags2 stage;
-	vk::AccessFlags2 access;
-};
 
 /**
  * usage → {layout, stage, access} 推导表（接口注释速览的权威实现，单一真相源）：
@@ -78,7 +61,7 @@ struct UsageInfo {
  * @param u 附件角色
  * @return 推导三元组（枚举穷尽，末条 return 不可达）
  */
-export UsageInfo usageInfo(RgUsage u) {
+UsageInfo usageInfo(RgUsage u) {
 	using Stage = vk::PipelineStageFlagBits2;
 	using Acc = vk::AccessFlagBits2;
 	switch (u) {
@@ -156,7 +139,7 @@ export UsageInfo usageInfo(RgUsage u) {
 // 注释块）：把失效方向从"静默走错"换成"编译不过"。
 
 /** 写角色判定（colorWrite/depthWrite/transferWrite/storageWrite/storageImageWrite/storageImageReadWrite）。 */
-export bool isWriteUsage(RgUsage u) {
+bool isWriteUsage(RgUsage u) {
 	switch (u) {
 		case RgUsage::colorWrite: return true;
 		case RgUsage::depthWrite: return true;
@@ -184,7 +167,7 @@ export bool isWriteUsage(RgUsage u) {
 	return false;  // 不可达（穷尽），消 -Wreturn-type
 }
 /** 读角色判定（sampleRead/transferRead/storageRead/storageImageRead/storageImageReadWrite）。 */
-export bool isReadUsage(RgUsage u) {
+bool isReadUsage(RgUsage u) {
 	switch (u) {
 		case RgUsage::sampleRead: return true;
 		case RgUsage::transferRead: return true;
@@ -220,7 +203,7 @@ export bool isReadUsage(RgUsage u) {
  * @param kind 附件种类
  * @return 该附件全链（barrier / view / 描述符）使用的 aspect mask
  */
-export vk::ImageAspectFlags aspectOf(RgAttachmentKind kind) {
+vk::ImageAspectFlags aspectOf(RgAttachmentKind kind) {
 	switch (kind) {
 		case RgAttachmentKind::swapchain: return vk::ImageAspectFlagBits::eColor;
 		case RgAttachmentKind::depth: return vk::ImageAspectFlagBits::eDepth;
@@ -244,7 +227,7 @@ export vk::ImageAspectFlags aspectOf(RgAttachmentKind kind) {
  * @param kind 附件种类
  * @return true = 执行器按名 ensure 的图属 RT
  */
-export bool isRtBackedKind(RgAttachmentKind kind) {
+bool isRtBackedKind(RgAttachmentKind kind) {
 	switch (kind) {
 		case RgAttachmentKind::swapchain: return false;  // 后缓冲：imageIndex 录制期解析
 		case RgAttachmentKind::depth: return false;  // 主深度图：Resources 持有
@@ -265,7 +248,7 @@ export bool isRtBackedKind(RgAttachmentKind kind) {
  * @param kind 附件种类
  * @return true = 走深度面（clearValue 用 depth、depthWrite 合法、blit 两端不得用）
  */
-export bool isDepthKind(RgAttachmentKind kind) {
+bool isDepthKind(RgAttachmentKind kind) {
 	switch (kind) {
 		case RgAttachmentKind::swapchain: return false;
 		case RgAttachmentKind::depth: return true;
@@ -295,7 +278,7 @@ export bool isDepthKind(RgAttachmentKind kind) {
  * @param kind 附件种类
  * @return true = 帧首写可丢弃旧布局
  */
-export bool frameStartDiscards(RgAttachmentKind kind) {
+bool frameStartDiscards(RgAttachmentKind kind) {
 	switch (kind) {
 		case RgAttachmentKind::swapchain: return true;
 		case RgAttachmentKind::depth: return true;

@@ -7,6 +7,7 @@ import kdxstd;
 import kdxlogger;
 import vkerror;
 import render_graph;    // compileRenderGraph / bufferAttachmentBytes / RgGraphDesc
+import graph_compiler;  // compileRenderGraph（图编译器独立目标公共入口）
 import timing_util;     // steadyNowNs（重编译耗时读数；kdxbase 叶子，零设备依赖）
 import offgraph_sync;   // B2-4④′：attachmentSyncEdges / checkAttachmentSyncEdge（对账的表侧）
 

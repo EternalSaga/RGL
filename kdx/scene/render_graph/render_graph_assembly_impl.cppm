@@ -18,7 +18,7 @@ import render_graph_assembly;
 import kdxstd;
 import render_graph;
 import render_graph_features;
-import render_graph_feature_compiler;
+import graph_compiler;  // 编译器公共入口（applyFeaturePlan / compileRenderGraph）
 import render_graph_runtime_plan;
 import offgraph_contract;
 import offgraph_sync;  // syncUsageMasks：AS build→ray query 屏障掩码的唯一来源（见派生函数）；

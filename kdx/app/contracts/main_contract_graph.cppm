@@ -9,7 +9,6 @@ import kdxstd;
 import kdxentt;
 import kdxvk;
 import render_graph_features;
-import render_graph_feature_compiler;
 import runtime_config;
 import meshlet_cull_service;
 import vk_device;

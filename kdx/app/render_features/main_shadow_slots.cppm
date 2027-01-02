@@ -25,8 +25,8 @@ import kdxstd;
 import rtgi_bake;      // RtgiBake / RtgiTraceSlots（TLAS 槽的唯一来源 = traceSlots()）
 import shadow_config;  // ContactShadowMode / PointShadowMode / activeShadowFormPlan / shadowConfig()
 import :contract_common;
-import scene_context;  // kActiveShadowCascades
 import render_graph;   // CompiledRenderGraph / RgPassKind / graphHasPassState / ensureShadowMapSlot
+import render_graph_rt_slots;  // 运行期 RT 槽装配（ensure*Slot；阶段 4c 拆出）
 import pass_vocabulary;  // kEvssmMomentsState / kIzbCreateState / kIzbMaskState / kPointEvssm*State
 import compute_registry;
 import graphics_registry;

@@ -32,7 +32,6 @@ import kdxstd;
 import kdxlogger;
 import vkerror;           // Error::describe（违规出声的载体）
 import frame_draw_list;   // segmentSpan（izb mask 段是否真的录了 = 门位重算的输入）
-import scene_context;     // shadowDrawSource（段名单一来源）
 import render_graph;      // RgPassKind（申报锚点）+ graphHasPassState（帧末 EVSSM 同步门）
 import pass_vocabulary;   // kEvssmMomentsState（帧末同步门的图事实判据）
 import offgraph_contract; // RgOffGraphWorkDecl / RgOffGraphAnchor（申报表的条目与锚点类型）

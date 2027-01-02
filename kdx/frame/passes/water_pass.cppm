@@ -45,6 +45,7 @@ import environment;           // Environment（env cubemap 槽 + sky sampler 槽
 import frame_draw_list;       // FrameDrawList（逐帧帧号 → 确定性波纹时间）
 import render_target_cache;   // RenderTargetCache（water_out 双槽）
 import render_graph;          // kWaterOutName / ensureWaterOutSlot / ensureWaterHistorySlot / RgPassPlan
+import render_graph_rt_slots;  // 运行期 RT 槽装配（ensure*Slot；阶段 4c 拆出）
 import compute_registry;      // ComputePassBody
 import shader;                // makeMappedCompute / HeapSlot
 import compute_push_types_generated;  // WaterPush

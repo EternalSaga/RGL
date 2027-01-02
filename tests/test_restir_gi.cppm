@@ -247,6 +247,7 @@ import runtime_config;  // 第 6 刀：默认档对账要吃 RuntimeConfig{}
 import rtgi_restir_offsets;
 import kdxvk;        // vk::Extent2D（② 那组尺寸换算要现构渲染网格）
 import render_graph;  // kRtgiSignalScale / kRtgiSignalDownscale / scaleRtExtent（信号档的 CPU 侧真相源）
+import render_graph_rt_slots;  // 运行期 RT 槽装配（ensure*Slot；阶段 4c 拆出）
 import test_support;  // Lcg（固定种子采样器，本文件的确定性来源）
 
 namespace Knodax {

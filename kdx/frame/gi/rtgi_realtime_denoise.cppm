@@ -56,6 +56,7 @@ import vk_device;
 import vk_resources;
 import render_target_cache;
 import render_graph;  // kRtgi* / kRtgiDenoise* + resolvedRtExtent + kRtgiAtrousStages
+import render_graph_rt_slots;  // 运行期 RT 槽装配（ensure*Slot；阶段 4c 拆出）
                      // + ensureRtgiAtrousSlot / ensureRtgiFixedSlot / ensureRtgiDenoiseMomentSlot
                      // + ensureRtgiDiffuseFullSlot
 import scene_data;

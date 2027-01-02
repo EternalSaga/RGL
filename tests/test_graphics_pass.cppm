@@ -35,6 +35,7 @@ import kdxstd;
 import kdxvk;
 import vkerror;
 import render_graph;
+import render_graph_compiler;  // 编译入口（阶段 4c 独立模块）
 import graphics_registry;
 import frame_draw_list;
 import state_kit;        // record 签名的动态状态参数（fake 不读值）

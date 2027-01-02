@@ -38,6 +38,7 @@ import shadow_config;
 import runtime_config;  // 债-106：meshlet 块八枚键的申报 + runtimeConfigKnownKeys() 覆盖率输入
 import render_graph;
 
+import render_graph_compiler;  // 编译入口（阶段 4c 独立模块）
 namespace Knodax {
 
 namespace {

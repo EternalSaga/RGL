@@ -232,7 +232,29 @@ LIB_LAYER_ORDER = ("kdxbase", "kdxgfx", "kdxscene", "kdxframe", "kdxgame", "kdxe
 LIB_LAYER_EXTRA_LIST_VARS = (
     ("KDX_SUB_CONTRACT_MODULE_SOURCES", 6),
     ("KDX_SUB_PLAYGROUND_MODULE_SOURCES", 6),
+    # 阶段 4c：图编译器两个独立共享库目标（文件仍住 scene zone；层归属 = kdxscene）
+    ("KDX_SUB_GRAPH_CONTRACT_MODULE_SOURCES", 2),
+    ("KDX_SUB_GRAPH_COMPILER_MODULE_SOURCES", 2),
 )
+
+# ─── 图编译器边界（docs/引擎分层细化_plan.md §3.6 硬验收；规则 = rules_layers.graph_compiler_boundary_checks）──
+# 已登记 .cppm 里哪些清单 = 编译器两个目标自己（不参与「非编译器不得 import 编译器实现」扫描面）。
+GRAPH_COMPILER_OWN_LIST_VARS = (
+    "KDX_SUB_GRAPH_CONTRACT_MODULE_SOURCES",
+    "KDX_SUB_GRAPH_COMPILER_MODULE_SOURCES",
+)
+# 执行层/非编译器 scene/frame/app/base/gfx/game/editor 禁止 import 的模块基名前缀：
+# 编译器实现模块（含全部分区）只准经公共入口 graph_compiler / graph_compiler_plans 消费；中性图契约 render_graph /
+# render_graph_features / 运行期槽位 render_graph_rt_slots / 纯值计划 render_graph_runtime_plan /
+# render_graph_slot_compat 允许（§3.6 禁名单字面范围）。
+GRAPH_COMPILER_FORBIDDEN_PREFIXES = (
+    "render_graph_feature_compiler",
+    "math_recipe_compiler",
+    "lua_graph_plan",
+    "lua_plan_provider",
+    "render_graph_compiler",
+)
+GRAPH_COMPILER_BOUNDARY_DOC_ANCHOR = "docs/引擎分层细化_plan.md §3.6"
 
 # ─── 层内 zone（docs/引擎分层细化_plan.md §4 阶段 0/1；规则 = rules_zones.py）──────────
 # 与 LIB_LAYER_LIST_VARS 顺序对齐；每层一个有序 zone 表（低 tier → 高 tier），

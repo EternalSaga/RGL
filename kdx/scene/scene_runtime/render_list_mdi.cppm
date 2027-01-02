@@ -20,6 +20,7 @@ import render_list;  // clang 不给 partition impl unit 隐式 import 主接口
 import kdxstd;
 import kdxlogger;
 import scene_context;            // ShadowVolume + casterInShadowVolume（剔除判据与逐条形态同一条）
+import render_graph;  // kActiveShadowCascades（阶段 4c 自 scene_context 迁入契约分区）
 import frame_draw_list;          // DrawCall / MdiShadowSegment / ShadowMeshletDrawArgs
 import asset_table;              // kInvalidPipelineIndex + numeric_limits 先例（kdxstd 已带）
 import scene_data;               // kSceneDataClusterRangeCapacity（kActiveShadowCascades 已随常量迁到 scene_context）

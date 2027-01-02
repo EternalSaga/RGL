@@ -1,9 +1,9 @@
 module;
-module render_graph:builtin;
+module render_graph_compiler:builtin;
 import kdxfmt;
 
+import render_graph_compiler;  // 本模块主接口（编译入口声明；同模块分区须显式 import）
 import render_graph;
-import scene_context;  // shadowPassName / shadowDrawSource（阴影 pass 名与段名的单一来源）
 import kdxstd;
 import kdxvk;
 import vkerror;

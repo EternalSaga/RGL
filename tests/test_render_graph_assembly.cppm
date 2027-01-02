@@ -16,6 +16,7 @@ export module test_render_graph_assembly;
 import kdxstd;
 import kdxvk;  // vk::DeviceSize（灯 buffer 字节数注册）
 import render_graph;
+import render_graph_compiler;  // 编译入口（阶段 4c 独立模块）
 import render_graph_features;
 import render_graph_assembly;
 import lua_plan_provider;  // base plan 来源（LuaBasePlanProvider）

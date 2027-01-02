@@ -21,6 +21,7 @@ import vk_device;
 import vk_resources;
 import render_target_cache;
 import render_graph;  // kRestir* / kRtgiFixed* + resolvedRtExtent + ensure*Slot 一族
+import render_graph_rt_slots;  // 运行期 RT 槽装配（ensure*Slot；阶段 4c 拆出）
 import scene_data;
 import history_events;  // B2：historyGenerationAdvanced / invalidatesTemporalHistory（单一判据实现）
 import rtgi_bake;

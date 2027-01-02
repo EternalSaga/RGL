@@ -701,52 +701,8 @@ export inline float quantizeShadowDistance(float d) {
 	return std::ldexp(1.0f, mantissa == 0.5f ? exponent - 1 : exponent);
 }
 
-/**
- * 当前**生效**的级联数（与 scene data 区容量 kSceneShadowCascadeCount = 4 **分离**）。
- *
- * 为何分离：区容量是一次性预留（避免加级联时再动尾部基址），而本值是“本帧确实画出与采样
- * 哪些级”。切换 = 改这一行（图装饰插 N 个 pass + CPU 逐级剔除 + 采样端选级）。
- *
- * ## 实测定案（非计划；2026-09-29 5a-5 修复后重测）
- * 本机 GPU 侧余量约 **3.1 ms/帧**（Phase 9 判定）。bistro 阴影各级开销（GPU 时间戳，1280×720）：
- *
- * | 生效级数 | 各级 GPU 时间 | 合计 | 占 3.1 ms 余量 |
- * |---|---|---|---|
- * | 1 | 2.21 | **2.21 ms** | 71% |
- * | 2 | 2.11 + 1.91 | **4.02 ms** | 130%（超预算） |
- * | **4** | 1.10 + 2.17 + 1.91 + 1.91 | **7.10 ms** | **229%** |
- *
- * 逐级剔除：级 0 收益明显（近切片球小 → 1.10 ms），级 1-3 各 ≈ 单级全量——默认机位是**俯视
- * 微缩街景**，整个模型在视线方向上基本同一个深度带，远切片包围球又大 → 大多数对象落在每一级里。
- *
- * **定 4 级 = 画质优先的显式取舍**（2026-09-29 用户拍板：1 级 2048² 单块下投影分辨率不够，
- * 4 级近块 texel 尺寸减半）。代价 = gpu.frame 5.05 → 10.05 ms（帧率仍高于 vsync，实测无掉帧
- * 感知则接受）。换回 1 级 = 改这一行；机制（图集 + 逐级剔除 + 采样端选级）全部常驻。
- *
- * 为什么定义在本模块（阶段 2a 从 scene_data.cppm 迁来）：render_graph 侧（builtin/rtslot/
- * assembly_base 等）要消费本常量，而 render_graph 不得反向依赖 scene_runtime 的 scene_data；
- * 迁到 scene_context（共享场景契约）后 render_graph 侧改为依赖 scene_context。已知债务：
- * render_graph 侧依赖 scene_context 会在阶段 4c 图编译器边界清理中继续收敛。
- */
-export inline constexpr uint32_t kActiveShadowCascades = 4;
-
-/** 阴影 pass 名（图内通用名，不带分块号）。 */
-export inline std::string_view shadowPassName() { return "shadow"; }
-
-/** 阴影 pass 的 drawSource（FrameDrawList 段名；与 pass 名同一编号口径）。
- *  分块号进字符串而不是固定 4 个名字面量：执行器的拓扑校验与 segmentSpan 都走
- *  同一条“前缀匹配”路径，kActiveShadowCascades 从 1 改 4 时无需动任何词表。
- *  级 0 = shadow（与 `shadowPassName()` 同名，无后缀），级 ≥1 = shadow<cascade>；
- *  pass 名（`render_graph_builtin.cppm`）与本函数共用这一条口径——不再出现
- *  pass 叫 `shadow` 而段叫 `shadow0` 的两套编号（债-16 ⑤）。
- * @param cascade 分块号
- * @return 段名（小字符串，调用点在图编译/录制期即消耗）
- */
-export inline std::string shadowDrawSource(uint32_t cascade) {
-	if (cascade == 0)
-		return std::string{shadowPassName()};
-	return std::string{shadowPassName()} + std::to_string(cascade);
-}
+// 阶段 4c：kActiveShadowCascades / shadowPassName / shadowDrawSource 已迁入 render_graph
+// 契约分区（render_graph_contracts.cppm）——图编译器独立目标不 import scene_context。
 
 /**
  * Phase 11 批 11.2：**实用切分**与阴影矩阵构造。

@@ -67,6 +67,7 @@ export module test_attachment_kind;
 import kdxstd;
 import kdxvk;
 import render_graph;
+import render_graph_compiler;  // 编译入口（阶段 4c 独立模块）
 import vkerror;  // Error（compileRenderGraph 的 expected 失败侧）
 
 namespace Knodax {

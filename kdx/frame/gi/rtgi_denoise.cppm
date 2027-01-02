@@ -74,6 +74,7 @@ import scene_data;           // SceneDataService：pack 吃 headerSlot（scene.s
                              // temporal 吃 CPU 侧的 denoiseCamera().historyValid（相机跳切判据）
 import render_target_cache;  // RenderTargetCache（各枚槽的 ensure 入口 + record 期读 generation）
 import render_graph;         // kRtgiDenoise* / kRtgiFixedName / kRtgiDiffuseName + resolvedRtExtent
+import render_graph_rt_slots;  // 运行期 RT 槽装配（ensure*Slot；阶段 4c 拆出）
 import compute_registry;     // ComputePassBody（本模块三个类实现的接口）
 import runtime_config;       // RtgiDenoiseTuning（`rtgi.denoise` 九枚可热载调参的载体：本类的
                              // push 那三枚数值**只从它取**，不在本层留第二份默认值）
