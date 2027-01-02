@@ -112,9 +112,6 @@ export struct RgGraphAssemblyResult {
 	/// A3d-1 材质标定 debug 视图是否落图（diagnostics.lua `material_debug != "off"` 且
 	/// planMaterialDebug 未拒绝）。装配层据此领 material_debug RT + 构造 MaterialDebugPass。
 	bool materialDebugDecorated = false;
-	/// 阶段 3B-2a：dev-only 训练图特性是否落图（applied 含 `upscale.train`）。装配层据此在
-	/// 注册表校验后构造训练 loss 段节点体；false = 交付图无训练节点/资源。
-	bool trainingDecorated = false;
 };
 
 /**

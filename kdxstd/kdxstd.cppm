@@ -46,6 +46,7 @@ module;
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
+#include <variant>  // Stage 1a（债-242 前置）：分域资源/访问端口 variant（缺名补 kdxstd，不在调用点加头）
 #include <vector>
 export module kdxstd;
 
@@ -127,6 +128,10 @@ using std::mutex;
 using std::numeric_limits;
 using std::ofstream;
 using std::optional;
+using std::holds_alternative;  // Stage 1a：分域资源/访问端口 variant 分派
+using std::variant;            // Stage 1a：资源域/pass 域独立类型的 variant 承载
+using std::visit;              // Stage 1a：variant 适配器分派
+using std::get_if;             // Stage 1a：访问端口 typed 读取
 using std::out_of_range;
 using std::pair;
 using std::pow;

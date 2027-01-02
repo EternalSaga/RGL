@@ -1,10 +1,10 @@
 module render_graph:usage;
 
-import render_graph;  // clang 不给 partition 单元隐式 import 主接口——必须显式
+import render_graph;
 import kdxstd;
 import kdxvk;
 
-// usage 推导表 + 四个 kind 谓词（2026-10-15 批次 B2-3 自 render_graph_impl 拆出，解该文件
+// 写/读角色 + 四个 kind 谓词（2026-10-15 批次 B2-3 自 render_graph_impl 拆出，解该文件
 // 500 代码行红线；先例 = :formats / :decorate / :rtslot 三次同款拆分）。
 //
 // 为什么这一批**一起**搬而不是各搬各的：它们是同一条链的源头——`usageInfo` 决定 barrier 的
@@ -22,115 +22,6 @@ import kdxvk;
 // case」出声，写了 default 就永远不缺；兜底 = 新档静默按 image 走完全链（§7.10 点名的形态）。
 
 namespace Knodax {
-
-/**
- * usage → {layout, stage, access} 推导表（接口注释速览的权威实现，单一真相源）：
- * colorWrite→CAO/ColorAttachmentOutput/读+写；depthWrite→DSAO/读+写/Early+LateFragmentTests；
- * sampleRead→SRO/ShaderRead/AllGraphics|ComputeShader；transferRead→TsrcO/TransferRead/Transfer；
- * transferWrite→TdstO/TransferWrite/Transfer；
- * storageImageRead→General/ShaderRead/AllGraphics|ComputeShader；
- * storageImageWrite→General/ShaderWrite/AllGraphics|ComputeShader；
- * storageImageReadWrite→General/ShaderRead|ShaderWrite/AllGraphics|ComputeShader。
- *
- * 🔴 **colorWrite 的 access 是读+写**（P2b 实测补的，与 depthWrite 同形）：一个颜色附件
- *   在一个 pass 里既可能被 load（读，`LOAD_OP_LOAD`）又可能被 store/clear（写）。只给
- *   WRITE 时，若前一个使用者在别的布局（例：透射背景副本 sampleRead 之后），那条
- *   SRO→CAO 的布局转换会写图，而紧随其后的 `vkCmdBeginRendering` 以 LOAD 读它 →
- *   syncval 报 `READ_AFTER_WRITE ... must allow COLOR_ATTACHMENT_READ`（two_story +
- *   `--sync` 实测 10 条）。多给 READ 位只多一次无谓等待、不改像素，与 depthWrite 已经
- *   含 read 的口径一致。
- *
- * 🔴 **sampleRead 的 stage 必须是 AllGraphics | ComputeShader**（渲染图 compute pass 档
- * 第一刀改宽，此前只有 AllGraphics）：`VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT` **不包含**
- * compute 阶段（spec synchronization-pipeline-stages 的位定义），而 compute pass 以
- * sampleRead 采样深度/法线/G-buffer 是内建形态（rtgi_trace 读 G-buffer 就是这一档）。
- * dst 侧漏 compute ⟹ barrier 不覆盖 compute shader 的读 = **静默漏同步**（VVL syncval 对
- * "布局对、缺顺序"本就是实测盲区，§4/N3）；src 侧漏 compute ⟹ 上一档 usage 作 src 时
- * 同样漏。改宽的代价 = 图形-only 消费者的 barrier 宽一档（多一次跨阶段等待，无正确性
- * 影响、无像素变化）；本表同时喂 barrier 的 src 与 dst，两侧一起被修。
- *
- * 🔴 depthWrite 的 stage 必须是 **Early | Late 两段并集**（syncval 实测：只给 Early 时
- * VVL 报 `WRITE_AFTER_WRITE hazard ... layout transition ... previously written at the end
- * of the render pass instance by the attachment storeOp`）。依据 spec
- * `synchronization-pipeline-stages`：EARLY_FRAGMENT_TESTS 覆盖早期深度测试与该格式附件的
- * **load**（clear）操作，LATE_FRAGMENT_TESTS 覆盖晚期深度测试与该格式附件的 **store** 操作
- * ——本表同时当 barrier 的 src（上次 usage）与 dst（本次 usage）用，作 src 时漏掉 Late
- * 就等于"深度写入不需要等"，作 dst 时漏掉 Late 就等于"本 pass 不在晚期写深度"。
- * 两段并集是 spec 允许的最小覆盖（不是兜底 AllGraphics；IZB 图外 barrier 用 AllGraphics
- * 是另一条路径，见 izb_shadow_impl）。
- * @param u 附件角色
- * @return 推导三元组（枚举穷尽，末条 return 不可达）
- */
-UsageInfo usageInfo(RgUsage u) {
-	using Stage = vk::PipelineStageFlagBits2;
-	using Acc = vk::AccessFlagBits2;
-	switch (u) {
-		case RgUsage::colorWrite:
-			return {vk::ImageLayout::eColorAttachmentOptimal, Stage::eColorAttachmentOutput,
-				Acc::eColorAttachmentRead | Acc::eColorAttachmentWrite};
-		case RgUsage::depthWrite:
-			return {vk::ImageLayout::eDepthStencilAttachmentOptimal,
-				Stage::eEarlyFragmentTests | Stage::eLateFragmentTests,
-				Acc::eDepthStencilAttachmentRead | Acc::eDepthStencilAttachmentWrite};
-		case RgUsage::sampleRead:
-			// stage 为什么是两阶段并集 → 本函数头注释的 🔴 段（compute 采样 image 是内建形态，
-			// AllGraphics 不含 compute = 静默漏同步）。
-			return {vk::ImageLayout::eShaderReadOnlyOptimal,
-				Stage::eAllGraphics | Stage::eComputeShader, Acc::eShaderRead};
-		case RgUsage::transferRead:
-			return {vk::ImageLayout::eTransferSrcOptimal, Stage::eTransfer, Acc::eTransferRead};
-		case RgUsage::transferWrite:
-			return {vk::ImageLayout::eTransferDstOptimal, Stage::eTransfer, Acc::eTransferWrite};
-		// storage 两档：**layout 留 nullopt**（buffer 不在任何布局状态机里），stage/access 只
-		// 表达"谁在读写 storage"这一语义角色，供校验侧与日志归因用。
-		// 🔴 这两个 stage/access **刻意不物化成任何命令**：buffer 的 barrier 由归属模块经
-		// `offgraph_sync` 的边名发（plan-only 红线，`docs/compute_调研.md` §5.2）。图一旦拿它们
-		// 去发 barrier，模块就无从返回"我真实发了什么"，A 档 `layoutDrift` 那类对账对这类资源
-		// 会变成恒真——那正是 14.4b B 档被否决的形态。dst 侧给 AllGraphics 而不是 ComputeShader：
-		// buffer 的消费者在本项目里既有 compute（cull 写）也有 mesh/frag（标志表被 mesh shader
-		// 读），而图**不知道**具体是哪个 shader 阶段（那是模块的知识），给宽一档 + 不发命令，
-		// 比给一个看起来精确但可能错的档位诚实。
-		case RgUsage::storageRead:
-			return {std::nullopt, Stage::eAllGraphics, Acc::eShaderRead};
-		case RgUsage::storageWrite:
-			return {std::nullopt, Stage::eAllGraphics, Acc::eShaderWrite};
-		// storageImage 三档（compute pass 档第一刀 + 阶段 3 小步 B parity）：**有布局**
-		// （eGeneral = storage 读写 image 的唯一合法布局），与上面两档相反——它们作用在 image 上，
-		// 而 image 侧的布局转换**本来就是图发的**（plan-only 红线只管 buffer/图外侧，
-		// docs/compute_调研.md §6 定案）。pass-kind 校验放行 compute 与 graphics 两档（节点体自绑
-		// 描述符），故 stage 必须同时覆盖两阶段：只给 ComputeShader 时 graphics 消费者声明的
-		// storageImage* barrier 会漏掉图形阶段（同 buffer storage 两档给 AllGraphics 的理由）。
-		case RgUsage::storageImageRead:
-			return {vk::ImageLayout::eGeneral,
-				Stage::eAllGraphics | Stage::eComputeShader, Acc::eShaderRead};
-		case RgUsage::storageImageWrite:
-			return {vk::ImageLayout::eGeneral,
-				Stage::eAllGraphics | Stage::eComputeShader, Acc::eShaderWrite};
-		// storageImageReadWrite（阶段 3 小步 B parity）：一次引用同时读+写（eGeneral），
-		// access 必是 ShaderRead|ShaderWrite 的并集——barrier 同时给它当 src（上次读写的
-		// 依赖）与 dst（本次读写的等待），少任一半 = 读后写或写后读静默缺同步。
-		case RgUsage::storageImageReadWrite:
-			return {vk::ImageLayout::eGeneral,
-				Stage::eAllGraphics | Stage::eComputeShader,
-				Acc::eShaderRead | Acc::eShaderWrite};
-		// AS 两档（§P3a1）：**layout 留 nullopt**（加速结构不在任何 image 布局状态机里）⟹
-		// planBarrier / planBeginRenderingEntry 拿到它们直接早退，与 buffer 两档同一条
-		// plan-only 结构性护栏。stage/access 与 `offgraph_sync` 的同名原子逐位同源
-		// （`computeReadAs` = CS/AS_READ、`asBuildWrite` = AS_BUILD/AS_WRITE）：
-		// 图这一侧只做声明与校验，真正发 barrier 的仍是模块。
-		case RgUsage::asRead:
-			return {std::nullopt, Stage::eComputeShader, Acc::eAccelerationStructureReadKHR};
-		case RgUsage::asBuildWrite:
-			return {std::nullopt, Stage::eAccelerationStructureBuildKHR,
-				Acc::eAccelerationStructureWriteKHR};
-		// AS copy 目的写（P3a2c2）：与 `RgSyncUsage::asCopyWrite` 同源（AllCommands / AS_WRITE）。
-		// 阶段不给 AS_COPY：那一位要 rayTracingMaintenance1（本机 RADV 未启用，VVL 会点名），
-		// AllCommands 是跨机器唯一正确的那个（理由全文 → offgraph_sync 的宽档表）。
-		case RgUsage::asCopyWrite:
-			return {std::nullopt, Stage::eAllCommands, Acc::eAccelerationStructureWriteKHR};
-	}
-	return {std::nullopt, Stage::eTopOfPipe, Acc::eNone};  // 不可达（枚举穷尽）
-}
 
 // 写/读角色判定：storage 与 storageImage 四档各自归写/读，**穷尽 switch、不写 default**。
 // 🔴 为什么这里不许留 `||` 链：`||` 链对"新增一个 usage"是**静默**的——加一档而不改这里，

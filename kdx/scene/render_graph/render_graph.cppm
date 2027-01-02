@@ -68,29 +68,11 @@ namespace Knodax {
 // 定义仍在 `render_graph:usage` 分区（同模块），编译模块经 `import render_graph;` 消费。
 
 /**
- * usage 推导三元组：目标布局 + 管线 stage + access mask。
- *
- * 🔴 `layout` 是 **optional**，而 nullopt 有明确语义 = 「这个 usage 作用在**没有布局**的资源上」,
- * 也就是 buffer/AS 档（`storageRead` / `storageWrite` / `asRead` / `asBuildWrite` /
- * `asCopyWrite`）。这是把 plan-only 红线做成类型：拿到 nullopt 的 barrier 计划必须早退，
- * 「非 image 资源出现在 image barrier 计划里」在代码路径上写不出来。
- */
-export struct UsageInfo {
-	std::optional<vk::ImageLayout> layout;  ///< 目标布局；nullopt = 无布局资源（buffer/AS 档）
-	vk::PipelineStageFlags2 stage;          ///< 管线阶段掩码
-	vk::AccessFlags2 access;                ///< 访问掩码
-};
-
-/**
  * usage → {layout, stage, access} 推导表（单一真相源；各 usage 的取值与理由见实现分区注释）。
  * @param u 附件角色
  * @return 推导三元组（枚举穷尽）
  */
 export UsageInfo usageInfo(RgUsage u);
-/** 写角色判定（colorWrite/depthWrite/transferWrite/storageWrite/storageImageWrite/storageImageReadWrite/AS 写）。 */
-export bool isWriteUsage(RgUsage u);
-/** 读角色判定（sampleRead/transferRead/storageRead/storageImageRead/storageImageReadWrite/asRead）。 */
-export bool isReadUsage(RgUsage u);
 /**
  * 附件 kind → aspect mask（深度两档 eDepth，颜色两档 eColor，buffer/AS 空 mask）。
  * @param kind 附件种类
@@ -252,6 +234,31 @@ export bool isKnownDepthRgFormat(const std::string& name);
  * @param sizeOf 字节数的来源（`registerAttachment` / `bufferAttachmentBytes` 调用它）
  */
 export void registerBufferAttachment(std::string_view name, std::function<vk::DeviceSize()> sizeOf);
+
+/**
+ * 登记一组扩展声明的 compute pass state（由 `render_graph_features` 图扩展注册面转发；
+ * 声明映射见同文件 `:pass_states` 分区）。
+ * @param states 扩展词表 span（静态只读；重复值只登记一次）
+ */
+export void registerGraphExtensionComputePassStates(std::span<const std::string_view> states);
+
+/**
+ * 清空扩展 compute pass state 注册表（测试隔离用；生产启动期不调用）。
+ */
+export void clearGraphExtensionComputePassStatesForTests();
+
+/**
+ * compute pass state 是否被已注册词表承认（内置 `pass_vocabulary` + 扩展词表）。
+ * @param name pass.state 字符串
+ * @return true = 可作为 compute pass 的状态名
+ */
+export [[nodiscard]] bool isRegisteredComputePassState(std::string_view name);
+
+/**
+ * 收集已注册扩展声明的 compute pass state（按注册序 flatten）。
+ * @return 扩展词表（不含内置 `kComputePassStates`）
+ */
+export [[nodiscard]] std::vector<std::string_view> graphExtensionComputePassStates();
 
 /**
  * 名字是否已在注册表里 = `registerAttachment` 的拒绝判据（也是单测的"注册面非空"锚点）。

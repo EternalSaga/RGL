@@ -10,7 +10,7 @@ import render_graph;
 import render_graph_features;
 import render_graph_runtime_plan;  // builtinRuntimeResourcePlan（rg.entry 的单一来源）
 import math_view;               // ExtentSpec（prelude 工厂）/ ViewSpecId
-import pass_vocabulary;  // kAllPassStates / kComputePassStates（rg.state 的单一来源）
+import pass_vocabulary;  // kAllPassStates / kComputePassStates（rg.state 的内建单一来源；扩展词表经 render_graph_features 追加）
 import lua.embed;
 import lua_config;
 import lua_roles_generated;
@@ -204,6 +204,55 @@ void appendHandleVocabulary(std::string& out, bool& first, const std::vector<Ent
 	}
 }
 
+/** 把一段字符串词表按出现序并入 out（已存在不重复加）。 */
+template <class Range>
+void appendUniqueWords(std::vector<std::string_view>& out, const Range& words) {
+	for (const auto& word : words) {
+		const std::string_view view{word};
+		if (std::ranges::find(out, view) == out.end())
+			out.push_back(view);
+	}
+}
+
+/** 收集 rg.state：StateKit 全量 + 内建 compute 词表 + 已注册扩展词表（去重保值）。 */
+std::vector<std::string_view> collectPreludeStates() {
+	std::vector<std::string_view> out;
+	for (const RgStateName& entry : kAllPassStates)
+		if (std::ranges::find(out, entry.name) == out.end())
+			out.push_back(entry.name);
+	appendUniqueWords(out, kComputePassStates);
+	appendUniqueWords(out, graphExtensionComputePassStates());
+	return out;
+}
+
+/** 收集 rg.name：生成的内建常量 + 扩展名字 + 全部 state（去重保值）。 */
+std::vector<std::string_view> collectPreludeNames(
+	const std::vector<std::string_view>& states) {
+	std::vector<std::string_view> out;
+	appendUniqueWords(out, kRgNameVocabulary);
+	appendUniqueWords(out, graphExtensionVocabularyNames());
+	appendUniqueWords(out, states);
+	return out;
+}
+
+/** 收集 rg.feature：生成的内建特性 id + 已注册扩展声明 id（去重保值）。 */
+std::vector<std::string_view> collectPreludeFeatures() {
+	std::vector<std::string_view> out;
+	appendUniqueWords(out, kRgFeatureVocabulary);
+	appendUniqueWords(out, graphExtensionVocabularyFeatureIds());
+	return out;
+}
+
+/** 收集 rg.entry：已规划的 fullscreen 条目变体名（base 条目 = 空 entryState，不重复列）。 */
+std::vector<std::string> collectPreludeEntries() {
+	const RgRuntimeResourcePlan entryPlan = builtinRuntimeResourcePlan();
+	std::vector<std::string> out;
+	for (const RgEntryVariant& variant : entryPlan.entryVariants)
+		if (std::ranges::find(out, variant.stateName) == out.end())
+			out.push_back(variant.stateName);
+	return out;
+}
+
 /** 枚举 prelude：`global rg = { kind={...}, pass={...}, ... }`（独立 chunk，不偏移用户行号）。 */
 std::string makeEnumPrelude() {
 	const auto v = [](auto value) { return std::to_string(static_cast<int>(value)); };
@@ -268,36 +317,22 @@ std::string makeEnumPrelude() {
 	s += "    fixed = function(w, h) return rg_extent_fixed(w, h) end,\n";
 	s += "  },\n";
 	// rg.name / rg.state / rg.format：全部来自 C++ 单一来源。name = k*Name 常量 +
-	// state 名（pass 名与 state 同源）；state = pass 词表；format = 格式词表。
-	std::vector<std::string_view> states;
-	for (const RgStateName& entry : kAllPassStates)
-		states.push_back(entry.name);
-	for (std::string_view state : kComputePassStates)
-		states.push_back(state);
-	std::vector<std::string_view> uniqueStates;
-	for (std::string_view state : states)
-		if (std::ranges::find(uniqueStates, state) == uniqueStates.end())
-			uniqueStates.push_back(state);
-	std::vector<std::string_view> names;
-	for (std::string_view name : kRgNameVocabulary)
-		if (std::ranges::find(names, name) == names.end())
-			names.push_back(name);
-	for (std::string_view state : uniqueStates)
-		if (std::ranges::find(names, state) == names.end())
-			names.push_back(state);
-	// rg.entry：已规划的 fullscreen 条目变体名（base 条目 = 空 entryState，所以不重复列）。
-	// 名字只来自 builtinRuntimeResourcePlan()，命名规则仍只有 variantStateName 一份。
-	const RgRuntimeResourcePlan entryPlan = builtinRuntimeResourcePlan();
+	// state 名（pass 名与 state 同源）+ 已注册扩展词表；state = pass 词表 + 扩展词表；
+	// format = 格式词表；feature = 内置目录 id + 扩展声明 id。
+	const std::vector<std::string_view> states = collectPreludeStates();
+	const std::vector<std::string_view> names = collectPreludeNames(states);
+	const std::vector<std::string_view> features = collectPreludeFeatures();
+	const std::vector<std::string> entryNames = collectPreludeEntries();
 	std::vector<std::string_view> entries;
-	for (const RgEntryVariant& variant : entryPlan.entryVariants)
-		if (std::ranges::find(entries, variant.stateName) == entries.end())
-			entries.push_back(variant.stateName);
+	entries.reserve(entryNames.size());
+	for (const std::string& name : entryNames)
+		entries.push_back(name);
 	appendStringVocabulary(s, "name", names);
-	appendStringVocabulary(s, "state", uniqueStates);
+	appendStringVocabulary(s, "state", states);
 	appendStringVocabulary(s, "entry", entries);
 	appendEnumValueVocabulary(s, "image_format", "rg_image_format", kRgImageFormatVocabulary);
 	appendEnumValueVocabulary(s, "depth_format", "rg_depth_format", kRgDepthFormatVocabulary);
-	appendStringVocabulary(s, "feature", kRgFeatureVocabulary);
+	appendStringVocabulary(s, "feature", features);
 	appendStringVocabulary(s, "draw", kRgDrawVocabulary);
 	s += "}\n";
 	return s;

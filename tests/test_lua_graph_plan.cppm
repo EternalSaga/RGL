@@ -31,6 +31,7 @@ import render_graph_features;
 import render_graph_feature_compiler;
 import render_graph_runtime_plan;  // builtinRuntimeResourcePlan（rg.entry 的独立见证）
 import pass_vocabulary;  // P3 recipe base：kUpscaleRcasState / kTonemapState
+import training_pass_states;  // P4-B2 recipe 反向 pass state（训练自持）
 import render_graph_editor_service;  // rgActiveGraphHash / rgAttachmentTableHash / rgDiffGraphs
 import scene_context;  // shadowPassName（shadow pass 名单一来源）
 import lua_graph_plan;

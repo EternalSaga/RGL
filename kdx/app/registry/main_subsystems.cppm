@@ -232,24 +232,13 @@ bool subsystemShaderHotReloadAllowed(entt::registry& registry) {
 	return profile == nullptr || !profile->anchor;
 }
 
-/** 训练子系统能力位（契约见 contract_subsystems 声明处）：按表遍历 trainingActive 回调。 */
-bool subsystemTrainingActive(entt::registry& registry) {
+/** 启动期图扩展注册挂点（契约见 main:subsystem_contract）：按静态表遍历注册回调。 */
+void registerSubsystemGraphExtensions(const SubsystemConfigs& configs) {
 	for (const SubsystemHooks& hook : subsystemHooksTable()) {
-		if (hook.trainingActive == nullptr || !subsystemActive(registry, hook.id))
+		if (hook.registerGraphExtensions == nullptr)
 			continue;
-		return hook.trainingActive(registry);
+		hook.registerGraphExtensions(configs);
 	}
-	return false;
-}
-
-/** 训练图形态位（契约见 contract_subsystems 声明处）：按表遍历 trainingTemporalLoss 回调。 */
-bool subsystemTrainingTemporalLoss(entt::registry& registry) {
-	for (const SubsystemHooks& hook : subsystemHooksTable()) {
-		if (hook.trainingTemporalLoss == nullptr || !subsystemActive(registry, hook.id))
-			continue;
-		return hook.trainingTemporalLoss(registry);
-	}
-	return false;
 }
 
 /**

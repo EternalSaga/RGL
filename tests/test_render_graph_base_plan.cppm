@@ -17,7 +17,7 @@ module;
  *  ④ 运行期特效语义组合/重编译：经 `RgGraphEditorService` trial/commit 开关 water/vfx/taa、
  *     组合次序变化可重编译且能关回基线；trial 不提交；拒绝/坏选路保留旧 committed 图；
  *     选路（preset/stylized）切换重新求值，失败不回落；
- *  ⑤ `backprop` 单开关：`builtinIntent` 从 `trainingActive` 唯一种入、canonical state hash
+ *  ⑤ `backprop` 单开关：启动期图扩展种子 / canonical state hash
  *     纳入、base/feature plan 的 `RgPlanInput::backprop` 接线、默认推断图零训练节点/附件。
  */
 
@@ -625,12 +625,12 @@ TEST_CASE("P1 runtime recompile：preset 选路切换重新求值（stylized 达
 // ⑤ backprop 单开关
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("P1 backprop：builtinIntent 从 trainingActive 唯一种入，canonical hash 纳入") {
+TEST_CASE("P1 backprop：默认推断；图级开关 canonical hash 纳入") {
 	const RuntimeConfig runtime = baseRuntime();
 	const ShadowConfig shadow;
 	const RgGraphState infer = builtinIntent(runtime, shadow, false);
-	const RgGraphState train
-		= builtinIntent(runtime, shadow, false, false, false, /*trainingActive=*/true);
+	RgGraphState train = infer;
+	train.backprop = true;
 	CHECK_FALSE(infer.backprop);
 	CHECK(train.backprop);
 	CHECK(infer.preset == "builtin_deferred");
@@ -739,7 +739,7 @@ TEST_CASE("P1 backprop：运行期切换被 notRuntimeEditable 结构化拒绝�
 	CHECK(spy.calls == 0);
 	CHECK(r.refusal.code == RgRefusalCode::notRuntimeEditable);
 	CHECK(r.refusal.anchor == "backprop");
-	CHECK(r.refusal.message.find("trainingActive") != std::string::npos);
+	CHECK(r.refusal.message.find("seedIntent") != std::string::npos);
 	CHECK(service.state().snapshot.stateHash == baseline.stateHash);
 	CHECK(service.state().snapshot.activeGraphHash == baseline.activeGraphHash);
 	CHECK(service.state().snapshot.revision == baseline.revision);

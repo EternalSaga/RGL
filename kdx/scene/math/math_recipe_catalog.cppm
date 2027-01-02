@@ -5,9 +5,10 @@ module;
 //
 // ## 为什么住 kdxscene 而不是 kdxbase（拆的判据 = 依赖方向，不是文件余量）
 //
-// recipe 表数据里的 pass state / 视图 / 锚点名字全部取 `render_graph` 契约常量与
-// `pass_vocabulary` 单源（`kUpscaleRcasState` / `kTrainingRcasAdjointState` /
-// `kTrainingDlossName` 等）。`kdxbase` 不能向上 import kdxscene，也不许把名字另抄一份
+// recipe 表数据里的 pass state / 视图 / 锚点名字全部取 `render_graph` 契约常量、
+// `pass_vocabulary`（内置 upscale state）与 `training_pass_states`（训练自持 state；
+// 注：本目录训练段仍暂住 compiler，Stage 4 迁入训练扩展）单源。`kdxbase` 不能向上
+// import kdxscene，也不许把名字另抄一份
 // ⟹ 目录表住 kdxscene，仅向下消费 `math_recipe` / `math_view` 纯类型（先例 =
 // `math_view_catalog`）。
 //

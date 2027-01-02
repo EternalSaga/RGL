@@ -121,6 +121,64 @@ export struct RgSyncMasks {
 };
 
 /**
+ * 中立访问语义原子（图侧 usage 与图外同步 usage 的并集去重）。
+ *
+ * 本模块同时服务图内 barrier 推导与图外同步：图侧 `usageInfo` 与图外 `syncUsageMasks`
+ * 只把各自枚举映射到这些原子，`layout`/`stage`/`access` 的实际 Vulkan 取值只在
+ * `offgraph_sync_semantics.cppm` 的单一映射表出现一次。`layout` 只对 image 访问有意义，
+ * buffer/AS 原子返回 nullopt。
+ */
+export enum class VkAccessSemantic : uint8_t {
+	colorWrite,
+	depthWrite,
+	sampleRead,
+	transferRead,
+	transferWrite,
+	storageRead,
+	storageWrite,
+	storageImageRead,
+	storageImageWrite,
+	storageImageReadWrite,
+	asRead,
+	asBuildWrite,
+	asCopyWrite,
+	computeWrite,
+	computeRead,
+	computeReadWrite,
+	graphicsReadWrite,
+	hostRead,
+	hostWrite,
+	allCommandsWrite,
+	priorAccessWideCs,
+	priorAccessWideGfx,
+	heapReadWide,
+	priorAccessSceneData,
+	hostAndCopyWrite,
+	computeReadWithHeap,
+	priorAccessGfxCsReadWrite,
+	asBuildReadWrite,
+	asBuildInputRead,
+	asCopyRead,
+};
+
+/**
+ * 一条 Vulkan 访问语义事实：目标布局、管线阶段、访问掩码。
+ * `layout` 为 nullopt 表示该语义不作用在 image 布局链上（buffer/AS/图外原子）。
+ */
+export struct VkAccessSemantics {
+	std::optional<vk::ImageLayout> layout;
+	vk::PipelineStageFlags2 stage = {};
+	vk::AccessFlags2 access = {};
+};
+
+/**
+ * 访问语义 → Vulkan 事实的唯一映射表。
+ * @param semantic 语义原子
+ * @return 该原子的 layout/stage/access（实现见 offgraph_sync_semantics 分区）
+ */
+export VkAccessSemantics vkAccessSemantics(VkAccessSemantic semantic);
+
+/**
  * usage 词表（唯一真相源，实现见 `offgraph_sync_impl.cppm`）。
  *
  * 期望值出处 = 迁移前各模块代码里的**字面量**（`tests/test_offgraph_sync.cppm` 逐位钉死），

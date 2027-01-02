@@ -82,13 +82,17 @@ void validateFullscreenPassState(const RgPassPlan& pass, const ShaderRegistry& r
 		joinNames(kFullscreenPassStates)));
 }
 
-/** compute 分支：state 词表 = kComputePassStates（条目在场由 ctor 另核，不同轴）。 */
+/** compute 分支：state 词表 = 内置 kComputePassStates + 已注册扩展词表（条目在场由 ctor 另核）。 */
 void validateComputePassState(const RgPassPlan& pass) {
-	if (isComputePassState(pass.state))
+	if (isRegisteredComputePassState(pass.state))
 		return;
+	std::vector<std::string_view> expected(kComputePassStates.begin(),
+		kComputePassStates.end());
+	for (std::string_view state : graphExtensionComputePassStates())
+		expected.push_back(state);
 	throw std::runtime_error(fmt::format(
 		"Renderer: render graph compute pass '{}' has state '{}' (expected one of: {})",
-		pass.name, pass.state, joinNames(kComputePassStates)));
+		pass.name, pass.state, joinNames(expected)));
 }
 
 /** graphics 分支：state 词表 = graphicsPass 档（= GraphicsRegistry 条目名 = StateKit 状态名）。 */
@@ -119,7 +123,8 @@ void validateDrawMeshPass(const RgPassPlan& pass) {
  * 图必须恰好引用 swapchain/depth 各一次；draw pass 的 state/drawSource 名字可解析；
  * blit pass 必须两端齐（compileRenderGraph 已保证拓扑，此处防绕过）；
  * drawLight pass 的 state 必在 fullscreenPass 档；compute pass 的 state 必在
- * kComputePassStates 档（compute pass 档第一刀；条目是否在场由 ctor 另核，不同轴）。
+ * 已注册 compute 词表档（内置 `kComputePassStates` + 扩展词表；条目是否在场由 ctor
+ * 另核，不同轴）。
  * @param graph 编译渲染图（Renderer 构造入参）
  * @note 任一违例抛 runtime_error（"Renderer: …" 前缀，带 pass 名/实际值定位）
  */

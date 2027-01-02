@@ -12,8 +12,8 @@ module;
  *
  * ## 这份测试钉什么（两条对账 + 阳性锚点）
  *  ① **词表 ↔ 目录 ↔ 登记分类**覆盖对账：
- *     - 真相源 = `pass_vocabulary`（`kComputePassStates` / `kGraphicsPassStates`）与
- *       `render_graph_features::builtinFeatureCatalog()` 的 `providesPasses` / `providesPassPrefixes`；
+ *     - 真相源 = `pass_vocabulary` 内建词表 + 已注册扩展词表（`graphExtensionComputePassStates`）
+ *       与 `render_graph_features::builtinFeatureCatalog()` 的 `providesPasses` / `providesPassPrefixes`；
  *     - `render_feature_body_map` 只记「哪些 provider 已 hooked / 仍 legacy / 显式豁免」：
  *       `kHookedRenderFeatureIds` ∪ `kLegacyRenderFeatureIds` 必须覆盖每个 compute / graphics state
  *       （或在 `kCatalogExemptStates` 里显式豁免），否则点名缺失 state 红；
@@ -43,8 +43,14 @@ export module test_render_feature_hooks;
 import kdxstd;
 import file_io;
 import pass_vocabulary;
+import render_graph;
 import render_graph_features;
 import render_feature_body_map;
+#if KDX_TRAINING_ENABLED
+import training_graph_extension;
+import training_config;
+import subsystem_identity;
+#endif
 
 namespace Knodax {
 namespace {
@@ -254,6 +260,17 @@ std::vector<std::string> orderingViolations(const std::vector<std::string>& ids)
 }  // namespace
 
 TEST_CASE("render_feature_hooks：词表 state ↔ 目录 provides ↔ hooked/legacy/exempt 覆盖对账") {
+#if KDX_TRAINING_ENABLED
+	clearGraphExtensionsForTests();
+	{
+		auto config = std::make_shared<TrainingConfig>();
+		config->enabled = true;
+		SubsystemConfigs configs;
+		configs.entries.push_back(SubsystemConfigEntry{.id = "training",
+			.blob = SubsystemConfigBlob{.value = config}});
+		registerTrainingGraphExtensions(configs);
+	}
+#endif
 	const RgFeatureCatalog catalog = builtinFeatureCatalog();
 	REQUIRE(!catalog.implementations.empty());
 	std::vector<ProviderPasses> providers;
@@ -287,8 +304,12 @@ TEST_CASE("render_feature_hooks：词表 state ↔ 目录 provides ↔ hooked/le
 		"render_feature_body_map 列了目录里不存在的 id：" << (staleIds.empty() ? "" : staleIds[0]));
 
 	// 豁免名单只接受「真在词表且真无 catalog provider」的显式状态（陈旧豁免 = 把已覆盖状态藏起来）。
-	const std::vector<std::string_view> computeStates(kComputePassStates.begin(),
+	std::vector<std::string_view> computeStates(kComputePassStates.begin(),
 		kComputePassStates.end());
+	for (std::string_view state : graphExtensionComputePassStates())
+		if (std::find(computeStates.begin(), computeStates.end(), state)
+			== computeStates.end())
+			computeStates.push_back(state);
 	const std::vector<std::string_view> graphicsStates(kGraphicsPassStates.begin(),
 		kGraphicsPassStates.end());
 	for (const std::string& state : exempt) {
@@ -360,6 +381,10 @@ TEST_CASE("render_feature_hooks：词表 state ↔ 目录 provides ↔ hooked/le
 	REQUIRE(fakeCommon.size() == 1u);
 	CHECK(fakeCommon[0] == "交集:b");
 	CHECK(commonEntries({"a"}, {"b"}, "交集").empty());
+#if KDX_TRAINING_ENABLED
+	clearGraphExtensionsForTests();
+#endif
+
 }
 
 TEST_CASE("render_feature_hooks：main_subsystems kRendererFeatureHooks 表 featureId 集合 == hooked 清单 + 顺序不变量") {

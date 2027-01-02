@@ -102,25 +102,4 @@ export std::optional<std::string> precheckSubsystemsScene(const SceneConfig& sce
  */
 export std::string subsystemEffectiveEnvSource(entt::registry& registry);
 
-/**
- * 训练子系统能力位（装配期查询，唯一定义在 main:subsystems，按静态 SubsystemHooks 表遍历
- * 调用 trainingActive 回调）：本次启动声明了 `training` 且 `training.lua` 的 enabled=true
- * 才为真（声明子系统 ≠ 训练模式激活）。图能力快照
- * `RgCapabilityKey::upscaleTraining` 与训练图特性双闸共用这一条判据；未声明 = false
- * ⟹ 零注册/零缓冲/零帧钩子/零特性。
- * @param registry 场景 registry（读 ActiveSubsystems 与子系统的中性配置 ctx）
- * @return true = 训练子系统已声明且训练模式激活
- */
-export bool subsystemTrainingActive(entt::registry& registry);
-
-/**
- * 训练图形态位（阶段 4 切片 2）：按静态 SubsystemHooks 表遍历调用 trainingTemporalLoss
- * 回调（`subsystemTrainingActive` 且 `training.lua` 的 `loss = "l2_temporal"` 才为真）。
- * 消费方 = 图装配（`builtinIntent` 的 `upscale.train` `loss` 参数）；
- * false = 既有 l2 形态（9 pass/17 附件逐位不变）。
- * @param registry 场景 registry（读 ActiveSubsystems 与子系统的中性配置 ctx）
- * @return true = 训练图走 l2_temporal 形态
- */
-export bool subsystemTrainingTemporalLoss(entt::registry& registry);
-
 }  // namespace Knodax

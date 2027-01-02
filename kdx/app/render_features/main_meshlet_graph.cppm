@@ -55,33 +55,39 @@ bool meshletCullFinalGraphNeeded(const RuntimeConfig& runtime, entt::registry& r
  */
 void finalizeMeshletCullGraph(const RuntimeConfig& runtime, const RgCapability& capability,
 	entt::registry& registry, const MeshletCullService* cullService,
-	CompiledGraphResult& graphResult, bool trainingActive, bool trainingTemporalLoss) {
+	CompiledGraphResult& graphResult) {
 	if (!meshletCullFinalGraphNeeded(runtime, registry, cullService))
 		return;  // 门关 / 无项 / 无消费者：早图即终图（逐位不变的构造性保证）
 
 	// 保留早图的全部图事实到核对之后（C1 消费的那些字段不能被终图悄悄改掉）。
 	const bool earlyRtgiTrace = graphResult.rtgiTraceDecorated;
 	const bool earlyDeferred = graphResult.deferredMode;
-	const bool earlyTraining = graphResult.trainingDecorated;
+	const std::vector<std::string> earlyApplied = graphResult.appliedFeatures;
 	const size_t earlyPassCount = graphResult.graph.passes.size();
 
 	CompiledGraphResult finalResult = compileGraphOrThrow(
 		configPath("render_graph.lua").c_str(), runtime, capability, /*includeMeshletCull=*/true,
 		// 与早图同一份门/装载口径：终图重编也必须带上 Lua plan provider，否则 water/vfx
 		// 的 pass 会在终图里静默消失（早图有、终图没有，而图像 slot 核对只看附件不看 pass）。
-		loadPlanProviderOrThrow(runtime, trainingActive), graphResult.transmissionDecorated,
-		trainingActive, trainingTemporalLoss);
+		loadPlanProviderOrThrow(runtime), graphResult.transmissionDecorated);
 
 	// 硬判据：图像附件名→slot 必须逐项相同。终图只准追加 buffer 附件 + 图首 compute pass。
 	if (const auto compat = checkImageSlotCompatibility(graphResult.graph, finalResult.graph);
 		!compat.compatible)
 		throw std::runtime_error(fmt::format(
 			"S4b-3b 两段图编译不兼容——cull 终图不能改变早图的图像附件/slot：{}", compat.detail));
-	// 附带断言：cull 不应改变任何既有图事实；只多一条图首 pass、两张 buffer 附件。
+	// 附带断言：cull 不应改变任何既有图事实；只多一条图首 pass、两张 buffer 附件与
+	// `meshlet_cull` 扩展应用项（其余特性应用序必须一致）。
+	auto stableApplied = [](std::vector<std::string> ids) {
+		ids.erase(std::remove(ids.begin(), ids.end(), std::string{"meshlet_cull"}),
+			ids.end());
+		std::ranges::sort(ids);
+		return ids;
+	};
 	if (finalResult.rtgiTraceDecorated != earlyRtgiTrace || finalResult.deferredMode != earlyDeferred
-		|| finalResult.trainingDecorated != earlyTraining)
+		|| stableApplied(finalResult.appliedFeatures) != stableApplied(earlyApplied))
 		throw std::runtime_error(
-			"S4b-3b 两段图编译不兼容——cull 改变了 RTGI trace / deferred / training 图事实");
+			"S4b-3b 两段图编译不兼容——cull 改变了 RTGI trace / deferred / 特性应用集");
 	if (finalResult.graph.passes.size() != earlyPassCount + 1u)
 		throw std::runtime_error(fmt::format(
 			"S4b-3b 两段图编译不兼容——终图 pass 数 {} != 早图 {} + 1（只允许图首追加 cull pass）",

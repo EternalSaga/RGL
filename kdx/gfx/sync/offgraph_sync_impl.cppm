@@ -22,126 +22,40 @@ Error syncError(std::string message) {
 }  // namespace
 
 RgSyncMasks syncUsageMasks(RgSyncUsage usage) {
-	using Stage = vk::PipelineStageFlagBits2;
-	using Acc = vk::AccessFlagBits2;
+	VkAccessSemantic semantic = VkAccessSemantic::computeRead;
 	switch (usage) {
-	case RgSyncUsage::computeWrite:
-		return {Stage::eComputeShader, Acc::eShaderWrite};
-	case RgSyncUsage::computeRead:
-		return {Stage::eComputeShader, Acc::eShaderRead};
-	case RgSyncUsage::computeReadWrite:
-		return {Stage::eComputeShader, Acc::eShaderRead | Acc::eShaderWrite};
-	case RgSyncUsage::graphicsWrite:
-		return {Stage::eAllGraphics, Acc::eShaderWrite};
-	case RgSyncUsage::graphicsRead:
-		return {Stage::eAllGraphics, Acc::eShaderRead};
-	case RgSyncUsage::graphicsReadWrite:
-		return {Stage::eAllGraphics, Acc::eShaderRead | Acc::eShaderWrite};
-	case RgSyncUsage::transferRead:
-		return {Stage::eTransfer, Acc::eTransferRead};
-	case RgSyncUsage::transferWrite:
-		return {Stage::eTransfer, Acc::eTransferWrite};
-	case RgSyncUsage::hostRead:
-		return {Stage::eHost, Acc::eHostRead};
-	case RgSyncUsage::hostWrite:
-		// host 侧**写**：descriptor heap 的条目由 CPU 侧 `writeResourceDescriptorsEXT` 填进 heap
-		// （`GpuCull::writeHeapDescriptors`）。本层此前只有 hostRead（dump 读 mapped 内存），
-		// host 写侧是 cull 那条 heap 序才需要的第一个原子。
-		return {Stage::eHost, Acc::eHostWrite};
-	case RgSyncUsage::allCommandsWrite:
-		// 宽档：生产者是一条 `vkCmdFillBuffer`（IZB 的 head/mask 每帧清零）。清零是 API 命令、
-		// 不是 shader 访问，dst 侧要覆盖"接下来谁都可能先碰它"，所以 stage 给 AllCommands。
-		return {Stage::eAllCommands, Acc::eMemoryWrite};
-	case RgSyncUsage::priorAccessWideCs:
-		// 宽档（跨帧）：head 是**单份跨 frames-in-flight 共享**的 buffer，本帧的 FillBuffer
-		// 与上一帧对它的 compute 写 / mask pass frag 读 / dump 拷读之间必须有声明过的执行依赖
-		// （债-30 方案 C 暴露）。src 三档全给 = 上一帧最后的访问点取决于 dump 门开没开，
-		// 拿不准的一律纳入；代价 = 每帧一条 barrier，换"不靠上一帧恰好排空了"。
-		return {Stage::eAllGraphics | Stage::eComputeShader | Stage::eTransfer,
-			Acc::eShaderWrite | Acc::eShaderRead | Acc::eTransferRead};
-	case RgSyncUsage::priorAccessWideGfx:
-		// 同上，但 mask 位图**不经 compute**（frag 写 + 拷出读）⟹ 少 CS 一档。
-		// 这两条刻意分开：省掉的那一位正是"这个资源到底被谁碰过"。
-		return {Stage::eAllGraphics | Stage::eTransfer,
-			Acc::eShaderWrite | Acc::eShaderRead | Acc::eTransferRead};
-	case RgSyncUsage::heapReadWide:
-		// 宽档（dst 侧）：消费者是 **VK_EXT_descriptor_heap** 的堆对象。它是一个扩展对象、
-		// 不是本层能命名句柄的 buffer ⟹ 这条序**表达不成 buffer 档**，只能走无句柄执行序
-		// （`RgSyncScope::executionOrder`）。四个 access 各对应 heap 的一种读法：资源堆读 /
-		// 采样器堆读 / 把 heap 当拷贝源读 / 着色器经 heap 地址读——少给一位 = 那种读法失去排序。
-		return {Stage::eAllGraphics,
-			Acc::eResourceHeapReadEXT | Acc::eSamplerHeapReadEXT | Acc::eTransferRead
-				| Acc::eShaderRead};
+	case RgSyncUsage::computeWrite: semantic = VkAccessSemantic::computeWrite; break;
+	case RgSyncUsage::computeRead: semantic = VkAccessSemantic::computeRead; break;
+	case RgSyncUsage::computeReadWrite: semantic = VkAccessSemantic::computeReadWrite; break;
+	case RgSyncUsage::graphicsWrite: semantic = VkAccessSemantic::storageWrite; break;
+	case RgSyncUsage::graphicsRead: semantic = VkAccessSemantic::storageRead; break;
+	case RgSyncUsage::graphicsReadWrite: semantic = VkAccessSemantic::graphicsReadWrite; break;
+	case RgSyncUsage::transferRead: semantic = VkAccessSemantic::transferRead; break;
+	case RgSyncUsage::transferWrite: semantic = VkAccessSemantic::transferWrite; break;
+	case RgSyncUsage::hostRead: semantic = VkAccessSemantic::hostRead; break;
+	case RgSyncUsage::hostWrite: semantic = VkAccessSemantic::hostWrite; break;
+	case RgSyncUsage::allCommandsWrite: semantic = VkAccessSemantic::allCommandsWrite; break;
+	case RgSyncUsage::priorAccessWideCs: semantic = VkAccessSemantic::priorAccessWideCs; break;
+	case RgSyncUsage::priorAccessWideGfx: semantic = VkAccessSemantic::priorAccessWideGfx; break;
+	case RgSyncUsage::heapReadWide: semantic = VkAccessSemantic::heapReadWide; break;
 	case RgSyncUsage::priorAccessSceneData:
-		// 宽档（跨帧 + 跨命令缓冲）：scene data 是**单份**跨 frames-in-flight 共享的 buffer，
-		// 而每帧有**两个写者**（主 CB 的 recordFixedDataPath 与 cull CB 本处）⟹ 本帧 copy 与
-		// "上一帧对它的 shader 读 / 另一条 CB 的 TransferWrite"之间必须自建依赖。与
-		// `priorAccessWideCs` 的差别在 access 的**方向**：scene data 不被 shader 写、也不被
-		// 拷出读，但会被另一条 CB 拷写 ⟹ 少 SW|TR、多 TransferWrite。
-		return {Stage::eAllGraphics | Stage::eComputeShader | Stage::eTransfer,
-			Acc::eShaderRead | Acc::eTransferWrite};
-	case RgSyncUsage::hostAndCopyWrite:
-		// 宽档（src 侧，两个生产者）：meshlet 的 dispatch 之前，heap 描述符由 host 侧
-		// `writeResourceDescriptorsEXT` 写、scene data 由 `recordFixedDataPath` 的拷贝写，而
-		// 它们要挡的消费者是**同一个** dispatch ⟹ 一条序带两个源。为什么上游那两条 barrier 挡不住：
-		// 它们的 dstStageMask 只到 `eAllGraphics`，**不含 `eComputeShader`**（原注释逐字记着这件事）。
-		// 宽的代价 = host 写与拷贝写互相失去区分；换到的是"少一条命令"，这笔账写在边表行注释里。
-		return {Stage::eHost | Stage::eTransfer, Acc::eHostWrite | Acc::eTransferWrite};
-	case RgSyncUsage::computeReadWithHeap:
-		// 上一条的 dst 半边：同一个 compute dispatch 既经描述符堆拿描述符、又直接读 buffer。
-		// 少 `ResourceHeapReadEXT` = 放过描述符的 host 写（读到旧描述符 = 读错地址，比读旧数据坏）；
-		// 少 `ShaderRead` = 放过 scene data 的拷贝写（读到未初始化显存）。两位各挡一个源，不可并。
-		return {Stage::eComputeShader, Acc::eShaderRead | Acc::eResourceHeapReadEXT};
+		semantic = VkAccessSemantic::priorAccessSceneData;
+		break;
+	case RgSyncUsage::hostAndCopyWrite: semantic = VkAccessSemantic::hostAndCopyWrite; break;
+	case RgSyncUsage::computeReadWithHeap: semantic = VkAccessSemantic::computeReadWithHeap; break;
 	case RgSyncUsage::priorAccessGfxCsReadWrite:
-		// 宽档（跨帧）：可见标志表是**单份**跨 frames-in-flight 复用，上一帧被 mesh shader 读
-		// （binding 21 早退）也被 compute 写，本帧的 compute 写对这两者分别是 WAR 与 WAW
-		// ⟹ access 必须**同时**含读与写。与 `priorAccessWideCs` 的区别正是这个方向：那条只挡写与
-		// 拷读（head 只有一个写者、且被拷出读），这条要挡的是"上一帧的读"。
-		// pipeline barrier 的 first 作用域含同队列更早提交的命令（跨 submission），故一条补齐两帧。
-		return {Stage::eAllGraphics | Stage::eComputeShader,
-			Acc::eShaderRead | Acc::eShaderWrite};
-	// —— 以下 4 条 = TLAS 逐帧 refit（门 `rtgi.dynamic_tlas`）。掩码与 stage 的合法搭配见接口注释。
-	case RgSyncUsage::asBuildWrite:
-		// AS 构建**写** dst 加速结构 / 写 scratch。access 只给 WRITE：它是"生产者写完"那一侧，
-		// 给上 READ 就等于承认同一句里既是源又是汇，那条信息在源侧没有对应访问。
-		return {Stage::eAccelerationStructureBuildKHR, Acc::eAccelerationStructureWriteKHR};
-	case RgSyncUsage::asBuildReadWrite:
-		// scratch 复用：构建器**读**自己上一次留下的中间数据、也**写**它（`accelstructures.adoc`
-		// 的 [[acceleration-structure-scratch]] 明确要求 READ|WRITE 两个一起给）。少 WRITE 就是
-		// 放过一次 scratch 竞争，而它只在"下一次构建读到上一次的中间数据"时表现为随机坏 AS。
-		return {Stage::eAccelerationStructureBuildKHR,
-			Acc::eAccelerationStructureReadKHR | Acc::eAccelerationStructureWriteKHR};
-	case RgSyncUsage::asBuildInputRead:
-		// AS 构建**读输入 buffer**。🔴 这里**不是** AS_READ：规范把输入侧（vertexData / indexData /
-		// transformData / aabbs / **instances.data**）单独归一档，用 `SHADER_READ`；AS_READ 那两位
-		// 只管"被追的加速结构 + scratch"（`accelstructures.adoc` 三段连排的那三条 must）。
-		// 写成 AS_READ 不报错也不响——它挡住的是一类根本不发生的访问，于是 host 写实例数组那条序
-		// **静默不存在**。
-		return {Stage::eAccelerationStructureBuildKHR, Acc::eShaderRead};
-	case RgSyncUsage::computeReadAs:
-		// 宽档（dst 侧）：建好的 TLAS 对**调用 ray query 的那个 compute shader**可见。
-		// 阶段给 CS 而不是 RAY_TRACING_SHADER 的理由 = `-07946` 要 rayTracingPipeline 特性，
-		// 本路线只开 ray query（拍板 ⑤）；CS 这一档合法靠 `-03927` 里"rayQuery 启用时任意
-		// *_SHADER_BIT 皆可"那一句。与 `rt_assembly` 的 `emitBuildBarrier` 同一对掩码（那边
-		// 启动期一次性构建用它，本原子是同一件事进发射账的那一份）。
-		return {Stage::eComputeShader, Acc::eAccelerationStructureReadKHR};
-	// —— 以下 2 条 = C2a previous TLAS copy ring。access 逐字来自 `access_mask_2_common.adoc`
-	// 的 `-03927/-03928`；stage 选 AllCommands（不是 AS_COPY）的理由逐字写在接口词表的宽档表里。
-	case RgSyncUsage::asCopyRead:
-		// copy 的 src 是被读的加速结构（本处 = 本帧主 TLAS）。不能拿 `transferRead` 顶替——
-		// AS copy 不在 Transfer 阶段，那条 barrier 什么都不挡；也不能写 AS_COPY 阶段位
-		// （本机 RADV 没启用 rayTracingMaintenance1，VVL 实测直接点名）。
-		return {Stage::eAllCommands, Acc::eAccelerationStructureReadKHR};
-	case RgSyncUsage::asCopyWrite:
-		// copy 的 dst（previous ring 槽）。与 asCopyRead 只差 access 一位，刻意分两条边：
-		// 漏掉写侧会让"copy 完对后续 ray query 可见"这条序静默不存在。
-		return {Stage::eAllCommands, Acc::eAccelerationStructureWriteKHR};
-	default:
-		// 只可能是 `count`（遍历哨兵）。写出来而不是留空：新增原子忘了配掩码时，
-		// 这里会静默给出 eTopOfPipe/eNone = 一条**什么都不挡**的 barrier，那种错必须靠
-		// 单测「词表逐位」那条红抓住，而不是靠编译器（编译器只会给个 -Wswitch 警告）。
-		return {Stage::eTopOfPipe, Acc::eNone};
+		semantic = VkAccessSemantic::priorAccessGfxCsReadWrite;
+		break;
+	case RgSyncUsage::asBuildWrite: semantic = VkAccessSemantic::asBuildWrite; break;
+	case RgSyncUsage::asBuildReadWrite: semantic = VkAccessSemantic::asBuildReadWrite; break;
+	case RgSyncUsage::asBuildInputRead: semantic = VkAccessSemantic::asBuildInputRead; break;
+	case RgSyncUsage::computeReadAs: semantic = VkAccessSemantic::asRead; break;
+	case RgSyncUsage::asCopyRead: semantic = VkAccessSemantic::asCopyRead; break;
+	case RgSyncUsage::asCopyWrite: semantic = VkAccessSemantic::asCopyWrite; break;
+	case RgSyncUsage::count: break;
 	}
+	const VkAccessSemantics facts = vkAccessSemantics(semantic);
+	return {facts.stage, facts.access};
 }
 
 namespace {

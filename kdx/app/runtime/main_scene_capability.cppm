@@ -26,11 +26,9 @@ namespace Knodax {
  * S1 只填今天有消费者的项：RT 门、加速结构、GI 烘焙在场位、FSR 请求 + 阶段 3B-2a 训练能力。
  * @param device 设备上下文（rtgiEnabled = 设备 RT 能力；RT 是硬前置，能力不齐启动就失败）
  * @param runtime runtime.lua 产物（aa 三态）
- * @param trainingActive 训练子系统已声明且训练模式激活（`subsystemTrainingActive` 唯一判据）
- * @return 只读能力快照
+ * @return 只读能力快照（含已注册图扩展的命名能力位）
  */
-export RgCapability graphCapabilityOf(const DeviceContext& device, const RuntimeConfig& runtime,
-	bool trainingActive) {
+export RgCapability graphCapabilityOf(const DeviceContext& device, const RuntimeConfig& runtime) {
 	RgCapability capability;
 	capability.set(RgCapabilityKey::rayTracing, device.rtgiEnabled());
 	capability.set(RgCapabilityKey::accelerationStructure, device.rtgiEnabled());
@@ -40,9 +38,8 @@ export RgCapability graphCapabilityOf(const DeviceContext& device, const Runtime
 	// FsrPassBody）——设备缺 shaderFloat16/Int16 时节点体无法构造，把设备事实并进能力键，
 	// 让 resolver/compileFeatures 结构化拒绝（不静默降级）。
 	capability.set(RgCapabilityKey::fsrUpscaler, runtime.aaWantsFsr() && device.shader16Supported());
-	// 阶段 3B-2a：dev-only 训练能力位 = 子系统已声明 ∧ 训练模式激活（未声明/关档 = false
-	// ⟹ 训练图特性双闸之一关闭；图里零训练节点/资源）。
-	capability.set(RgCapabilityKey::upscaleTraining, trainingActive);
+	// 扩展命名能力位（训练等扩展自己声明可用性；未注册 = 零位）。
+	applyGraphExtensionCapabilities(capability);
 	return capability;
 }
 

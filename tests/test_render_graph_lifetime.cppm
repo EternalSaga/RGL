@@ -104,7 +104,7 @@ RgGraphAssemblyResult assembleProduction() {
 		.diagnosticsPicking = false};
 	const RgGraphState state =
 		builtinIntent(context.runtime, context.shadow, context.diagnosticsPicking, false, false,
-			false, false, selection->key());
+			selection->key());
 	auto assembled = assembleGraph(context, state, /*includeMeshletCull=*/true, {});
 	REQUIRE(assembled.has_value());
 	return std::move(*assembled);

@@ -10,7 +10,7 @@ module;
  * 全部是窄函数指针字段（无 `std::function`、无捕获、无全局构造函数自注册），
  * 相位对应固定生命周期（AfterEntities / AfterPhysicsScene / BeforeRtgi / AfterRtgiBake /
  * AfterRenderer / FrameBoundary / precheckScene / effectiveEnvSource / startupProfile /
- * trainingActive / trainingTemporalLoss）。
+ * loadConfig / registerGraphExtensions）。
  *
  * `id` = manifest id（`subsystem_manifest::supportedSubsystems()` 的 `name`），集合对账由
  * `tests/test_subsystem_hooks.cppm` 钉住；缺/重复由 `validateSubsystemHookIds` 拒绝。
@@ -109,11 +109,11 @@ export using LoadConfigFn = std::expected<std::optional<SubsystemConfigBlob>, Er
 	const SubsystemEntry& entry, std::string_view configDir);
 
 /**
- * 布尔查询回调（训练能力位/图形态位等）。
- * @param registry 场景 registry
- * @return true = 条件成立
+ * 子系统图扩展注册回调（中性：子系统在自己的模块里把自持的图扩展描述符注册进图编译器）；
+ * 由 `main:subsystems::registerSubsystemGraphExtensions` 在启动期按静态表遍历调用一次。
+ * @param configs 本次启动的子系统配置仓储（子系统按自己的 id 取 blob）
  */
-export using BoolFn = bool (*)(entt::registry& registry);
+export using RegisterGraphExtensionsFn = void (*)(const SubsystemConfigs& configs);
 
 /**
  * 一个子系统的静态生命周期描述符。字段全为函数指针（默认 nullptr），`id` 必填；
@@ -134,8 +134,7 @@ export struct SubsystemHooks {
 
 	StartupProfileFn startupProfile = nullptr;  ///< 启动 profile 选择（shader_playground）
 	LoadConfigFn loadConfig = nullptr;  ///< 子系统配置装载（阶段 4b：training 的 training.lua）
-	BoolFn trainingActive = nullptr;  ///< 训练能力位：声明 ∧ enabled
-	BoolFn trainingTemporalLoss = nullptr;  ///< 训练图形态位：激活 ∧ loss="l2_temporal"
+	RegisterGraphExtensionsFn registerGraphExtensions = nullptr;  ///< 注册子系统自持的图扩展（启动期）
 };
 
 }  // namespace Knodax

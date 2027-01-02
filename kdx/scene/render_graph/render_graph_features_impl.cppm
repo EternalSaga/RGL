@@ -151,7 +151,7 @@ const RgImplementationDesc* pickFirstAvailable(const RgIntentChoice& choice,
 	const RgFeatureCatalog& catalog, const RgCapability& capability) {
 	for (const auto& id : choice.implementations) {
 		const auto* impl = catalog.implementation(id);
-		if (impl && !missingCapability(*impl, capability))
+		if (impl && !missingCapabilityName(*impl, capability))
 			return impl;
 	}
 	return nullptr;
@@ -183,11 +183,9 @@ const RgImplementationDesc* pickOverride(const RgIntentSlot& slot,
 			fmt::format("'{}' 是 reload 档，运行期不能切（保存后重载）", requested->id));
 		return nullptr;
 	}
-	if (const auto missing = missingCapability(*requested, capability)) {
-		overrideRefusal = refusal(RgRefusalCode::capabilityMissing, requested->id,
-			std::string{capabilityKeyName(*missing)},
-			fmt::format("会话 override 到 '{}' 不可用：缺能力 {}", requested->id,
-				capabilityKeyName(*missing)));
+	if (const auto missing = missingCapabilityName(*requested, capability)) {
+		overrideRefusal = refusal(RgRefusalCode::capabilityMissing, requested->id, *missing,
+			fmt::format("会话 override 到 '{}' 不可用：缺能力 {}", requested->id, *missing));
 		return nullptr;
 	}
 	return requested;
@@ -200,11 +198,10 @@ RgRefusal unavailableRefusal(const RgIntentSlot& slot, const RgIntentChoice& cho
 	if (!first)
 		return refusal(RgRefusalCode::unknownFeature, choice.choice, slot.id,
 			"该语义档的候选实现都不在目录");
-	if (const auto missing = missingCapability(*first, capability))
-		return refusal(RgRefusalCode::capabilityMissing, first->id,
-			std::string{capabilityKeyName(*missing)},
+	if (const auto missing = missingCapabilityName(*first, capability))
+		return refusal(RgRefusalCode::capabilityMissing, first->id, *missing,
 			fmt::format("语义档 '{}' 在这台机器上没有可用实现：'{}' 缺能力 {}（不降级）",
-				choice.choice, first->id, capabilityKeyName(*missing)));
+				choice.choice, first->id, *missing));
 	return refusal(RgRefusalCode::capabilityMissing, first->id, slot.id,
 		fmt::format("语义档 '{}' 的候选实现均不可用", choice.choice));
 }
@@ -498,6 +495,18 @@ RgProvenance buildProvenance(const RgGraphDesc& desc, const RgFeatureCatalog& ca
 	return out;
 }
 
+/** 能力快照进 canonical 串（内置键按序 + 扩展命名键按 map 序；声明/契约见主接口）。 */
+void appendCapabilityHash(std::string& canonical, const RgCapability& capability) {
+	for (size_t i = 0; i < kRgCapabilityKeyCount; ++i) {
+		rgAppendCanonicalField(canonical, std::to_string(i));
+		rgAppendCanonicalField(canonical, capability.available[i] ? "1" : "0");
+	}
+	for (const auto& [key, value] : capability.extensionAvailable) {
+		rgAppendCanonicalField(canonical, key);
+		rgAppendCanonicalField(canonical, value ? "1" : "0");
+	}
+}
+
 std::string rgStateHash(const RgGraphState& state, const RgCapability& capability,
 	const RgResolutionReport& report) {
 	std::string canonical;
@@ -524,10 +533,7 @@ std::string rgStateHash(const RgGraphState& state, const RgCapability& capabilit
 		for (const auto& param : params)
 			appendParam(canonical, param);
 	}
-	for (size_t i = 0; i < kRgCapabilityKeyCount; ++i) {
-		rgAppendCanonicalField(canonical, std::to_string(i));
-		rgAppendCanonicalField(canonical, capability.available[i] ? "1" : "0");
-	}
+	appendCapabilityHash(canonical, capability);
 	auto resolutions = report.resolutions;
 	std::ranges::sort(resolutions, {}, &RgResolution::intentSlot);
 	for (const auto& resolution : resolutions) {

@@ -207,6 +207,8 @@ TEST_CASE("subsystem_hooks：manifest id 集合 == 子系统描述符 id 集合�
 		++scannedFiles;
 		const std::string src = stripComments(readFile(entry.path()));
 		REQUIRE(!src.empty());
+		if (src.find("export SubsystemHooks ") == std::string::npos)
+			continue;
 		const std::vector<std::string> ids = extractQuotedAfter(src, ".id = \"");
 		descriptorIds.insert(descriptorIds.end(), ids.begin(), ids.end());
 	}

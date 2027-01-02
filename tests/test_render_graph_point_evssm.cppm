@@ -110,7 +110,7 @@ RgGraphAssemblyResult assembleWithPointMode(PointShadowMode mode,
 		.diagnosticsPicking = false};
 	const RgGraphState state
 		= builtinIntent(context.runtime, context.shadow, context.diagnosticsPicking, false, false,
-			false, false, selection->key());
+			selection->key());
 	auto assembled = assembleGraph(context, state, /*includeMeshletCull=*/false, {});
 	if (!assembled.has_value())
 		FAIL("assembleGraph 拒绝：" << assembled.error().message);

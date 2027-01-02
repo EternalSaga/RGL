@@ -216,6 +216,8 @@ set(KDX_TEST_SOURCES
     test_render_graph_runtime_plan.cppm  # S4.5 资源预规划：reserved 附件/变体 state 选择/provenance 补主/requiresResidency 缺项
     test_render_graph_assembly.cppm  # S5a 第一刀：纯图组装（默认/taa/ssr/fsr 图事实、meshlet_cull 早终图差异、同输入确定性）
     test_render_graph_editor_service.cppm  # S5a 第二刀：编辑服务只读面无实现 id、trial 不改 committed、拒绝面、FIFO/并发队列与确定性
+    test_graph_extensions.cppm  # Stage 2/3（债-242）：中性图扩展注册面（显式注册/固定序/重复 id 响亮失败/清空隔离；目录/意图/能力/plan 脚本/资源回调/兜底/Lua prelude 扩展词表运行期追加与执行器 compute state 校验）
+    test_graph_resource_model.cppm  # Stage 1a（债-242 前置）：image/buffer/AS 分域资源 + render/compute 分体 pass + 访问端口 variant 保序 + 旧 desc 适配器（图哈希逐位不变）与非法组合拒绝面
     test_render_graph_diff.cppm  # S5b 第一刀：diff 三段（redirect/storeOp/reserved）+ 图/附件表摘要；从 editor 用例拆出的判据 = 职责边界（观察面 vs 队列语义），原文件 475 行已贴 500 行护栏
     test_render_graph_commit.cppm  # S5b-2：commit 写者契约（fake sink 的成功/拒绝/无 sink/常驻门先于写者/混合队列/取消/幂等/A→B→A）；按职责从 editor 用例拆出（事务时序 vs 队列副作用），原文件已贴 500 行护栏
     test_render_graph_params.cppm  # S5 最后一刀：参数面（hot-only / 图提交 / 无操作三分类，效果门与实现门，节点新激活全量同步）；fake sink 纯 CPU

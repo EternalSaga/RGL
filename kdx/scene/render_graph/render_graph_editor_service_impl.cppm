@@ -278,15 +278,15 @@ bool RgGraphEditorService::trialEdit(const QueuedCommand& command,
 		fillBaselineDiff(result.diff, committedDesc, baselineHash);
 		return false;
 	}
-	// 图级反向开关 `backprop` 只在启动期由 `trainingActive` 唯一种入（训练 buffer 附件注册与
-	// `upscale.train` plan provider 装载都在启动期按它决定）⟹ 运行期切换必须结构化拒绝，
-	// 不静默半切换（训练资源没配而图长出反向节点 = 坏图/缺附件）。
+	// 图级反向开关 `backprop` 只在启动期由注册的图扩展在 seedIntent 时种入（扩展资源登记与
+	// plan provider 装载都在启动期按它决定）⟹ 运行期切换必须结构化拒绝，不静默半切换
+	// （扩展资源没配而图长出反向节点 = 坏图/缺附件）。
 	if (trialState.backprop != committedState.backprop) {
 		result.refusal = RgRefusal{.code = RgRefusalCode::notRuntimeEditable,
 			.feature = "base_plan", .anchor = "backprop",
-			.message = "backprop 是图级反向单开关（启动期由 trainingActive 唯一种入；训练附件"
-				"注册与 upscale.train plan provider 装载只在启动期按它装配），运行期不可切换；"
-				"请重启进程并改 training.lua enabled / 子系统声明"};
+			.message = "backprop 是图级反向单开关（启动期由注册的图扩展在 seedIntent 时种入；"
+				"扩展资源注册与 plan provider 装载只在启动期按它装配），运行期不可切换；"
+				"请重启进程并修改对应子系统配置/声明"};
 		fillBaselineDiff(result.diff, committedDesc, baselineHash);
 		return false;
 	}

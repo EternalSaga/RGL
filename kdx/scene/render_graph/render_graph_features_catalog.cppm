@@ -524,59 +524,6 @@ void addDiagnosticImplementations(RgFeatureCatalog& catalog) {
 }
 
 /**
- * 阶段 3B-2a/3B-2b-1/3B-2b-2b/3B-2b-2c/3B-2b-2d/阶段 4 切片 2：dev-only 训练图特性
- * （`upscale.train`）——双闸之一。只追加 loss+反向段（GT 上传 / loss / 固定顺序归约 /
- * rcas adjoint / pass7 adjoint replay / LR 转置 / pass6 图内 adjoint / pass5 4 旋钮
- * adjoint / dParams 固定顺序归约；`loss="l2_temporal"` 再加时域输入上传、
- * temporal dloss 与 prev-out history commit），不复制 8 pass 前向；要求 `aa.fsr` 生效且
- * 训练能力位 `upscaleTraining`（子系统声明 ∧ 训练模式激活）在场，否则 resolver 结构化拒绝。
- * provides 是两种形态（l2 = 9 pass/17 附件；l2_temporal = 16 pass/25 附件）的并集超集
- * （`verifyProvides` 只查产出 ⊆ 申报，多报不落图无害）。
- * 交付 `aa=fsr` 图不激活本特性 ⟹ 无任何训练节点/资源。
- */
-void addTrainingImplementation(RgFeatureCatalog& catalog) {
-	catalog.implementations.push_back(RgImplementationDesc{.id = "upscale.train",
-		.switchCost = RgSwitchCost::graph,
-		.requiresCapabilities = {RgCapabilityKey::fsrUpscaler,
-			RgCapabilityKey::upscaleTraining},
-		.requiresFeatures = {"aa.fsr"}, .after = {"aa.fsr"},
-		.providesPasses = {std::string{kTrainingGtUploadState},
-			std::string{kTrainingLossState}, std::string{kTrainingLossReduceState},
-			std::string{kTrainingRcasAdjointState},
-			std::string{kTrainingAccumAdjointState},
-			std::string{kTrainingAccumLrAdjointState},
-			std::string{kTrainingInstabilityAdjointState},
-			std::string{kTrainingReactivityAdjointState},
-			std::string{kTrainingDparamsReduceState},
-			std::string{kTrainingPrevGtUploadState},
-			std::string{kTrainingVelocityUploadState},
-			std::string{kTrainingTemporalDlossState},
-			std::string{kTrainingTemporalPrevOutClearState},
-			std::string{kTrainingTemporalPrevOutAdjointState},
-			std::string{kTrainingTemporalPrevOutFinalizeState},
-			std::string{kTrainingPrevOutCommitPassName}},
-		.providesAttachments = {std::string{kTrainingGtName},
-			std::string{kTrainingDlossName}, std::string{kTrainingLossPartialName},
-			std::string{kTrainingLossReadoutName}, std::string{kTrainingRcasDinputName},
-			std::string{kTrainingDparamsPartialName},
-			std::string{kTrainingAccumPartialName},
-			std::string{kTrainingAccumDmaskLocalName},
-			std::string{kTrainingAccumDlumaLocalName},
-			std::string{kTrainingAccumDmaskName}, std::string{kTrainingAccumDlumaName},
-			std::string{kTrainingReactivityPartialName},
-			std::string{kTrainingDparamsReadoutName}, std::string{kTrainingGtBufferName},
-			std::string{kTrainingLossScalarBufferName},
-			std::string{kTrainingDparamsBufferName},
-			std::string{kTrainingInstabilityDmaskName},
-			std::string{kTrainingPrevOutName}, std::string{kTrainingPrevGtName},
-			std::string{kTrainingVelocityName}, std::string{kTrainingTemporalDiffName},
-			std::string{kTrainingPrevGtBufferName},
-			std::string{kTrainingVelocityBufferName},
-			std::string{kTrainingPrevOutDgradName},
-			std::string{kTrainingPrevOutDgradAccumName}}});
-}
-
-/**
  * S4b-3b：逐簇视锥剔除的正交特性。它与五个图外申报项**不同轴**——本特性拥有的是**图内**
  * 图首 buffer-only compute pass（dispatch=bodyOwned，组数由节点体按 nItems 定），所以没有
  * `offGraphWork`；两张 buffer 的名字直接吃 `pass_vocabulary` 的单一真相源（不抄字面量）。
@@ -617,7 +564,9 @@ RgFeatureCatalog builtinFeatureCatalog() {
 	addDiImplementations(catalog);
 	addDiagnosticImplementations(catalog);
 	addMeshletCullImplementation(catalog);
-	addTrainingImplementation(catalog);
+	for (const auto& extension : graphExtensions())
+		if (extension.addImplementations != nullptr)
+			extension.addImplementations(catalog, extension.context.get());
 	addNodeParamSchemas(catalog);
 	return catalog;
 }

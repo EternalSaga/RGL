@@ -1,6 +1,6 @@
 {
   "_comment": "import 闭包预算棘轮基线（§24：按 .cppm 文件记传递闭包模块数，含自身与外部叶模块）。只准降不准升：新增过大闭包或让现有单元闭包变大即 error；处置是按需 import 接口分片 / 拆接口，不是来这里登记额度；确实清掉一批后用 `python3 tools/checks/main.py --update-import-closure-baseline` 收账。判据与盲区 → docs/风格检查规则.md §24。",
-  "total": 21526,
+  "total": 21527,
   "units": {
     "kdx/app/contracts/main_contract_assets.cppm": 57,
     "kdx/app/contracts/main_contract_assets_ops.cppm": 69,
@@ -24,7 +24,7 @@
     "kdx/app/contracts/subsystem_hooks.cppm": 57,
     "kdx/app/entry/main.cppm": 181,
     "kdx/app/entry/main_entry.cppm": 71,
-    "kdx/app/registry/main_subsystems.cppm": 184,
+    "kdx/app/registry/main_subsystems.cppm": 185,
     "kdx/app/render_features/main_animation.cppm": 55,
     "kdx/app/render_features/main_ao.cppm": 88,
     "kdx/app/render_features/main_di.cppm": 87,

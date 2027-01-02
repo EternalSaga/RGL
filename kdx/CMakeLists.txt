@@ -746,6 +746,7 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/debug/compute_access_log.cppm"  # B2-2：compute 访问日志 + hazard 派生（纯值 + 一次查表，零设备 ⟹ kdxbase；裁决在 kdxgfx 的 offgraph_sync）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/debug/shutdown_ledger.cppm"  # 债-140③：诊断账注册表（纯逻辑零设备 ⟹ kdxbase）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/core/pass_vocabulary.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_training/training_pass_states.cppm"  # Stage 3（债-242）：训练图 compute pass state 词表（自持名字 + 纯数据；经扩展词表注册，不进 pass_vocabulary 内置表）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/core/render_feature_body_map.cppm"  # 阶段 3b：渲染特性/pass 节点体登记点的**覆盖分类表**（kdxbase core，纯数据）：已迁入静态钩子表的 implementation id / 仍 legacy 的 id / 显式 plan-only 豁免 state；供 tests/test_render_feature_hooks.cppm 做「pass_vocabulary ↔ builtinFeatureCatalog provides ↔ 登记分类」覆盖对账。拆的判据 = 纯数据叶子（只 import kdxstd，零设备），真相源仍是 pass_vocabulary 与 render_graph_features，本模块不是第二份 pass 名单
     "${CMAKE_CURRENT_SOURCE_DIR}/base/core/history_events.cppm"  # 渲染共享底座 B2：时域历史的**事件词表 + 失效策略 + generation 世代快照**（纯值零设备 ⟹ kdxbase）。拆的判据 = 职责边界：这里是「哪些事件算历史失效」的唯一策略点与世代精确比较，事件的**探测**（相机连续性阈值）仍住 taa_jitter 的 cameraJumps 唯一实现；scene_context（TaaState）与 rtgi 消费者都 import 本模块而不是各自手抄一份判据
     "${CMAKE_CURRENT_SOURCE_DIR}/base/render_math/taa_jitter.cppm"
@@ -759,6 +760,7 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_training/upscale_actions.cppm"  # 阶段 3 小步 D 自家上采样每帧清值决策纯逻辑（kdxbase，零设备）：吃 15 条动作表 + 首帧/reset/相位/深度反转换，吐 owning pass 的清命令（含整数格式 uint32 清值路径）；判据 = tests/test_upscale_actions.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_training/upscale_param_registry.cppm"  # 阶段 2 自家上采样参数注册表（kdxbase，零设备）：可训练 5 旋钮 + sharpness/enableSharpening 与 shader 编译期常量/内联数值的单一清单（名称/pass/默认/合法域/存储/可导分类/首期训练/源码锚）；阶段 3B-2b-3 反向完备性声明表（首期 6 项前向/反向/seed 链/readout 槽/结构性零）；不新增配置键、不改前向；判据 = tests/test_upscale_param_registry.cppm + tests/test_training_graph.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_training/upscale_param_registry_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = 接口瘦身：纯值类型/声明在接口，登记表数据本体 + 查表/域判定在本例）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/upscale_training/upscale_param_registry_backward.cppm"  # 同上（Stage 3，债-242：反向完备性声明表实现分区——训练 adjoint state 依赖独立成单元，:impl 闭包不吸收）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/debug/sensitivity_report.cppm"  # 数学视图阶段 2 第 1 步：训练梯度附件的纯值敏感度分类（kdxbase，零设备/零文件 IO）：结构性零梯度声明 × 图 pass 可达性 × 实测 dParams readout → 状态分类 + 词表单一来源；拆的判据 = 职责边界（口径层纯值可注入改坏声明表做正反锚，读盘/JSON 归 tools/imgqa 的 sensitivity-report 仪器层）；判据 = tests/test_sensitivity_report.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/base/core/math_view.cppm"  # 阶段 1 数学视图声明层（kdxbase，零设备零 Vulkan/Slang）：Image/Buffer 物理分立的纯值类型（ExtentSpec 16B 平凡可复制 / StorageEncoding / ChannelSemantic / AdjointPolicy / ChannelSlice / ImageViewSpec / BufferViewSpec / FixedPointMode / MathEdgeRef / BoundaryOpSpec / MathOpSpec）+ 校验器与格式名推导声明；拆的判据 = 职责边界（声明层单一来源，不是第二个图 owner）；判据 = tests/test_math_view.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/base/core/math_view_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = 接口瘦身：纯值类型/声明在接口，校验器机制 + 格式名映射表住本例）
@@ -913,7 +915,8 @@ set(KDX_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vk_api/kdxvk.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vk/VmaBuffer.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vk/utils.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/sync/offgraph_sync.cppm"        # 批次 B1b：图外同步申报即发射（usage 词表 + 发射账；零模块知识）
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/sync/offgraph_sync.cppm"        # 批次 B1b：图外同步申报即发射（usage 词表 + 发射账；零模块知识）；Stage 1b 起同时持有共享 Vulkan 语义原子/事实表声明
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/sync/offgraph_sync_semantics.cppm"  # Stage 1b（债-242 前置）：:semantics 实现分区——访问语义 → {layout?, stage, access} 唯一 Vulkan 事实表（图侧 usageInfo 与图外 syncUsageMasks 都查它）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/sync/offgraph_sync_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/sync/offgraph_sync_edges.cppm"  # 边表唯一真相源（RgSyncEdgeDesc 表 + syncEdgeDesc 访问器），自 :impl 拆出（C1 加三条边后 496/500 贴线；判据 = 数据面"申报本身对不对" vs :impl 的"发射/对账机制对不对"，两者修法与排查位置不同 → 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vk/sdl3window.cppm"
@@ -1021,14 +1024,19 @@ set(KDX_GFX_MODULE_SOURCES
 set(KDX_SUB_GRAPH_CONTRACT_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_contracts.cppm"  # 2026-11-10 纯结构拆分：把 render_graph 主接口的**契约常量**（TAA/commit/rtgi/restir/denoise/ssr/shadow 各族的 inline constexpr 名字·格式·缩放·pass/state 名 + 自带 static_assert）抽成**接口分区** :contracts。缝 = 职责边界：本分区只装「单一真相源」的纯名字/格式数据（失效形态 = 名字漂一处 = 「图说写 A、描述符指 B」那类静默错），与主接口吃 RgGraphDesc / 吐编译产物的图编译器逻辑（失效形态 = 布局链推错 / barrier 计划错）不同轴；先例 = :usage / :compute / :decorate 那几次按职责拆。触发点 = 主接口实测 485/500 代码行贴线、连续三刀都要往这里加契约常量——按职责拆，不压行数不找空位。与 :usage/:compute 的**唯一形态差别**：这里的名字本就是 render_graph 的公开 API（装饰器 / 节点体 / 执行器 / 测试全经 `import render_graph` 拿它们）⟹ 主接口 `export import :contracts;` 重新导出，消费方零改动（先例 = rtgi_bake:mask，分区**不** import 主接口以断环）。与类型强耦合的常量（RgHistoryCommit / RtgiAtrousStage 及其 kRestirCommits* / kRtgiAtrousStages / restirCommits / restirResolveImageNames）**刻意留主接口**——搬进本分区会逼它反过来 import 主接口而成环。**纯搬移**（非注释行多重集差 0，逐字不动）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_resource_model.cppm"  # Stage 1a（债-242 前置）：正交资源域/访问语义/pass 分体声明（独立模块，不并入 render_graph 主接口以免抬高全仓 import 闭包）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_resource_validate.cppm"  # 同上（实现分区 :validate）：分域字段/访问端口/pass 域校验（旧编译器仍为第二道闸）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_resource_adapter.cppm"  # 同上（实现分区 :adapter）：新声明 → 旧 RgGraphDesc 保序适配器 + 旧→新往返辅助
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_model.cppm"  # 2026-12-08 纯结构拆分（长程计划 §4 P1-b / §7 T2）：把 render_graph 主接口的**类型模型**（附件/pass/compute/整图/编译产物/计划这几组类型 + enum + 只吃这些类型和 :contracts 名字常量的 constexpr 布局与名字函数：scaleRtExtent / resolvedRtExtent / computeDispatchGroups / restirCommits / kRtgiAtrousStages 接线表 / rtgi*Name 一族）抽成**接口分区** :model。缝 = 职责边界：本分区只回答「图的声明形状是什么」（失效形态 = 字段/名字本身写错），主接口留下动词（compileRenderGraph / 图事实查询声明 / buffer 注册表 / 装饰器声明 / rtslot ensure* = 失效形态 = 布局链推错 / barrier 计划错 / 校验放过坏输入 / 堆槽号漂），与 :contracts 那次按职责拆同一条判据；触发点 = 主接口实测贴线（长程计划 §1.2 第 4 条），而注释不计阈值、拆类型才腾位。形态与 :contracts 同款：这里的类型本就是 render_graph 的公开 API（装配层 / 节点体 / 执行器 / 编辑器 / 测试全经 `import render_graph` 拿它们）⟹ 主接口 `export import :model;` 重新导出、消费方零改动，分区**不** import 主接口以断环。编辑/配方词表（RgStoreOpPatch / RgPassDeclaration / RgHighlightPlan / RgExternalRead / RgExternalConsumer）与全部函数声明**刻意留主接口**（P1-b/T3 的 :edit 裁决，不提前搬）。**纯搬移**（非注释非空行多重集差 0，逐字不动）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_facts.cppm"  # 债-129 S1a：图事实查询面（:facts 分区，解 impl 的 500 代码行红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_moments.cppm"  # 批 1C 图属多 mip 附件规格工厂（:moments）：evssm/point_evssm/hi_z 的附件描述（每 mip storage + 全 mip sampled 描述符链）。缝 = 输入输出类型：本分区吃常量/布局吐 RgAttachmentDesc（规格错 = barrier/槽/布局链错），与 :facts 的「编译图查询谓词」（谓词错 = 选错输入/次序判错）不同轴；触发点 = 批 1C 给 hiZAttachmentDesc 加 import hi_z_math 后 :facts import 闭包 51→52 撞预算红线，按职责整体搬出（纯搬移 + 新增 hiZ 工厂，不登记基线）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_upscale_own.cppm"  # 阶段 3 小步 D 自家上采样 23 枚图属附件规格工厂（:upscale_own）：吃 upscale_tables 资源表吐 RgAttachmentDesc（含 spdMips 的 eTransferDst 位与 8-mip 描述符链）。缝 = 职责边界（自家上采样附件规格 vs :moments 的矩图/金字塔与 :facts 的查询面）；从 :moments 拆出的触发 = 加 upscale import 会把 :moments 闭包 51→54 撞基线，按职责搬出不登记新基线
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_training.cppm"  # 阶段 3B-2a 训练图附件规格工厂 + 两枚 buffer 附件字节数登记（:training 分区；声明在主接口，plan Lua/节点体共用同一份规格）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_formats.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_usage.cppm"  # B2-3：usage 推导表 + 四个 kind 谓词（解 impl 的 500 代码行红线）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_usage.cppm"  # B2-3：写/读角色 + 四个 kind 谓词（解 impl 的 500 代码行红线）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_usage_semantics.cppm"  # Stage 1b（债-242 前置）：usageInfo 实现分区（RgUsage→Vulkan 语义原子；查 offgraph_sync 单一事实表，不抬高 :usage 闭包）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_buffers.cppm"  # B2-3 本体：buffer 附件的按名注册表（拒绝面 + 写上界对账的数据面）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_pass_states.cppm"  # Stage 3（债-242）：扩展 compute pass state 词表进程级注册表（共享库单份；内置词表仍住 pass_vocabulary；由图扩展注册面转发登记）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/offgraph_contract.cppm"    # 批次 B1：图外工作申报面（挂点/读写面 → 数据；零设备调用 → just test 可测）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/offgraph_contract_impl.cppm"
 )
@@ -1056,6 +1064,7 @@ set(KDX_SUB_GRAPH_COMPILER_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_external.cppm"  # 图外声明（外部内存屏障 / 外部 buffer 屏障）的**解析层** :external（阶段 1 起因 FSR 纳图删掉图外图像消费者声明 import 传参）。缝 = 数据流方向：输入是图外声明 + 编译图 pass 列表，输出是锚点下标与 plan 落盘；只读、不写布局链。失效形态 = 声明解析错（编译期拒）vs 主循环错（运行期布局错）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_builtin.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_features.cppm"  # S0 特性层地基：艺术意图/能力绑定/实现解析 + provenance（纯值 + 纯函数，零设备）；不改渲染行为
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_features_extensions.cppm"  # Stage 2（债-242）：图扩展注册表实现分区（显式 startup 注册/重复 id 响亮失败/固定注册序；不并入主接口以免抬高闭包）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_features_catalog.cppm"  # 目录数据面（语义槽 / 实现组 / 实现清单 / base 名字）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_features_catalog_config.cppm"  # 配置 → 图意图 + 节点参数 schema（从 catalog 按职责拆出：本分区是唯一吃 RuntimeConfig/ShadowConfig 的部分；触发点 = P2 图形侧加 VFX 条目后 :catalog 实测 498/500 代码行，不压行数）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_features_catalog_names.cppm"  # 目录枚举→可读串名称映射（从 catalog 拆出，纯输出映射）
@@ -1442,8 +1451,11 @@ set(KDX_SUB_TRAINING_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/upscale/training_pass_impl.cppm"  # 同上（导出分区 :impl）：保留专用节点体（upload/loss/reduce/dparams/temporal）录制 + 图事实判据/形态对账/登记装配；5 条 recipe 反向体在 :shaders 通用体。P4-B2 分区声明用 export module（不 import 主接口）守住 import 闭包 60 预算
 )
 set(KDX_SUB_TRAINING_APP_MODULE_SOURCES
-    "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/training/subsystem_training.cppm"  # 阶段 4b：training 子系统 app 侧静态描述符（module subsystem_training，编入 kdxsub_training SHARED；自 main:training 分区独立）：trainingSubsystemHooks（afterRenderer 回显 / loadConfig 读 training.lua 产不透明 blob / trainingActive / trainingTemporalLoss）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/training/subsystem_training.cppm"  # 阶段 4b：training 子系统 app 侧静态描述符（module subsystem_training，编入 kdxsub_training SHARED；自 main:training 分区独立）：trainingSubsystemHooks（afterRenderer/loadConfig/registerGraphExtensions 三个回调声明，实现住分区）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/training/training_feature_body.cppm"  # 同上（独立模块，守新单元闭包 ≤60）：训练节点体登记面——prepareTrainingFeatureSharedStates（共享 parity/optimizer 进 ctx）+ registerTrainingFeatureBodiesForGraph（registerFsrBody 之后加载 GT 并 registerTrainingBodies）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/training/training_graph_extension.cppm"  # 同上（Stage 2，债-242）：训练图扩展注册薄接口（只声明 registerTrainingGraphExtensions；不把特性编译器闭包带进调用方）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/training/training_graph_extension_impl.cppm"  # 同上（实现分区 :impl）：训练自持图扩展描述符——upscale.train feature/loss schema/意图与 backprop 种子/资源登记/plan 脚本/命名能力位/词表
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/training/training_graph_vocabulary.cppm"  # 同上（Stage 3，债-242）：训练自持 Lua 图词表（附件/pass 名 + 特性 id；compute state 复用 training_pass_states），经扩展注册供 prelude 运行期追加
 )
 
 # ── 归属完整性闸门（configure 期，违反即 FATAL_ERROR）────────────────────

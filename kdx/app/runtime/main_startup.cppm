@@ -424,6 +424,8 @@ std::optional<StartupConfigs> loadAllConfigs(bool editorInput) {
 		logger->info("sim: mode={} fixed_hz={:.3f} max_sub_steps={} frame_delta_clamp={:.3f}s",
 			simModeName(simResult->mode), simResult->fixedHz, simResult->maxSubSteps,
 			simResult->frameDeltaClampSeconds);
+	// Stage 2：子系统配置就绪后、任何图能力/图编译之前注册中性图扩展（训练等自持元数据）。
+	registerSubsystemGraphExtensions(subsystemConfigs);
 	StartupConfigs configs{.camera = std::move(*cameraResult),
 		.input = std::move(*inputResult), .scene = std::move(*sceneResult),
 		.runtime = std::move(*runtimeResult), .sim = std::move(*simResult),

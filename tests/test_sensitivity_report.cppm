@@ -45,6 +45,7 @@ export module test_sensitivity_report;
 
 import kdxstd;
 import pass_vocabulary;
+import training_pass_states;
 import sensitivity_report;
 import upscale_param_registry;
 import upscale_trainable_params;

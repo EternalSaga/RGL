@@ -37,7 +37,8 @@
 
 **不覆盖面（明写）**：不重新跑 Slang 反射（`just reflect` 才是反射对账面，本规则是纯文本；
 schema↔JSON 两侧可以一起陈旧）；不比 shader 里函数体数学表达式（那是梯度夹具/门的事）；
-不校验 `passState` 词表是否存在（那是 `kdx/base/core/pass_vocabulary.cppm` 的编译期/测试面）。
+不校验 `passState` 词表是否存在（那是 `kdx/base/core/pass_vocabulary.cppm` 与
+`kdx/base/upscale_training/training_pass_states.cppm` 的编译期/测试面）。
 
 ## severity 口径（照 rules_reflection / rules_rpc 的两档）
 
@@ -111,8 +112,8 @@ from config import (FSR_SPEC_MD, MATH_OPS_JSON, MATH_OPS_SCHEMA, MATH_RECIPE_CAT
                     MATH_RECIPE_COMPUTE_BINDINGS_CPPM, MATH_RECIPE_CONSTANT_FILES,
                     MATH_RECIPE_EXEC_METADATA_JSON, MATH_RECIPE_VIEW_CATALOGS, ROOT,
                     UPSCALE_GRAD_MANIFEST, UPSCALE_GRAD_MANIFEST_MD,
-                    UPSCALE_PARAM_REGISTRY_IMPL, UPSCALE_PUSH_CONTEXT_CPPM,
-                    UPSCALE_TYPES_CPPM)
+                    UPSCALE_PARAM_REGISTRY_BACKWARD, UPSCALE_PARAM_REGISTRY_IMPL,
+                    UPSCALE_PUSH_CONTEXT_CPPM, UPSCALE_TYPES_CPPM)
 from fs import read_text
 from models import Warning
 from rules_rpc import LuaParseError, parse_lua_table
@@ -2084,14 +2085,26 @@ def _check_port(ws, rel, rid, port, constants, views, boundary_ids, manifest_ids
     return out
 
 
-def _parse_pass_states(constants_text: str) -> set[str]:
-    """从 pass_vocabulary 常量文本提取已登记 pass state 名（kComputePassStates + kAllPassStates）。"""
+def _parse_pass_states(constants_text: str,
+                       constants: dict[str, str] | None = None) -> set[str]:
+    """从常量文本提取全部 `k*PassStates{{...}};` 数组里的 pass state 名。
+
+    arrays 涵盖内建 `kComputePassStates` / `kAllPassStates` 与训练扩展
+    `kTrainingComputePassStates`（training_pass_states）。数组项支持字符串字面量与常量标识符
+    （标识符用 constants map 解析；`RgStateScope::meshPass` 这类非常量标识符忽略）。
+    """
+    if constants is None:
+        constants = _parse_constants(constants_text)
     stripped = _strip_cpp_comments(constants_text)
     states: set[str] = set()
-    for name in ("kComputePassStates", "kAllPassStates"):
-        m = re.search(r'\b' + name + r'\s*\{\{(.*?)\}\}\s*;', stripped, re.S)
-        if m:
-            states.update(re.findall(r'"([^"]+)"', m.group(1)))
+    for m in re.finditer(r'\b(k\w*PassStates)\s*\{\{(.*?)\}\}\s*;', stripped, re.S):
+        inner = m.group(2)
+        states.update(re.findall(r'"([^"]+)"', inner))
+        no_strings = re.sub(r'"(?:[^"\\]|\\.)*"', '""', inner)
+        for ident in re.findall(r'\b([A-Za-z_]\w*)\b', no_strings):
+            resolved = constants.get(ident)
+            if resolved is not None:
+                states.add(resolved)
     return states
 
 
@@ -2119,7 +2132,7 @@ def _check_loss_reduction_ops(ws: list[Warning], specs: list, rel: str,
             pass_state = constants.get(raw_pass, raw_pass)
             if pass_state not in pass_states:
                 ws.append(_recipe_fail(rel, 0, f"lossReductionOps[{i}] passState="
-                                       f"{pass_state!r} 不在 pass_vocabulary 词表"))
+                                       f"{pass_state!r} 不在 pass state 词表"))
             if pass_state in seen:
                 ws.append(_recipe_fail(rel, 0,
                                        f"lossReductionOps passState 重复：{pass_state}"))
@@ -2418,15 +2431,19 @@ def _check_recipe(ws, rel, decl, constants, views, ops, boundary_ids, manifest_i
             ws.append(Warning(rel, 0, _RECIPE_PFX + f"recipe '{rid}' 的参数 '{ref}' 在 "
                               "upscale_param_registry 的反向完备性表里找不到", "warning"))
             continue
-        fwd_group = {tok.strip() for tok in hit.group(1).split(",") if tok.strip()}
-        adj_group = {tok.strip() for tok in hit.group(2).split(",") if tok.strip()}
-        if fwd_raw not in fwd_group:
+        # 符号别名（同一 state 常量名在契约与训练自持模块各有一枚）按解析后的字符串值比较。
+        def _resolved_group(raw: str) -> set[str]:
+            return {constants.get(tok.strip(), tok.strip())
+                    for tok in raw.split(",") if tok.strip()}
+        fwd_group = _resolved_group(hit.group(1))
+        adj_group = _resolved_group(hit.group(2))
+        if constants.get(fwd_raw, fwd_raw) not in fwd_group:
             ws.append(Warning(rel, 0, _RECIPE_PFX + f"参数 '{ref}' 的 forwardPasses 不含 recipe "
                               f"forwardPassState {fwd_raw}", "warning"))
         adj_raw = ""
         if isinstance(adj, dict) and isinstance(adj.get("adjointPassState"), str):
             adj_raw = adj["adjointPassState"]
-        if adj_raw not in adj_group:
+        if constants.get(adj_raw, adj_raw) not in adj_group:
             ws.append(Warning(rel, 0, _RECIPE_PFX + f"参数 '{ref}' 的 adjointPasses 不含 recipe "
                               f"adjointPassState {adj_raw}", "warning"))
 
@@ -2631,10 +2648,10 @@ def _reconcile_recipes(
     if not constants:
         return [_recipe_fail(constants_rel, 0,
                              "契约常量解析出 0 条（解析器失效）——本次未做任何对账")], counts
-    pass_states = _parse_pass_states(constants_text)
+    pass_states = _parse_pass_states(constants_text, constants)
     if not pass_states:
         ws.append(_recipe_fail(constants_rel, 0,
-                               "pass_vocabulary 词表解析出 0 条（解析器失效）"))
+                               "pass state 词表解析出 0 条（解析器失效）"))
     if view_catalog_text is None:
         return [_recipe_fail(view_catalog_rel, 0,
                              f"读不到视图目录（{view_catalog_rel}）——本次未做任何对账")], counts
@@ -2860,6 +2877,7 @@ export inline constexpr std::string_view kProbeAdjState2 = "probe_adj2";
 export inline constexpr std::string_view kProbePrereqState = "probe_prereq";
 export inline constexpr std::string_view kProbeAnchorState = "probe_tonemap";
 export inline constexpr std::string_view kProbeLossState = "probe_loss";
+export inline constexpr std::string_view kProbeTrainingState = "probe_training_state";
 export inline constexpr std::string_view kProbeInName = "probe_in";
 export inline constexpr std::string_view kProbeOutName = "probe_out";
 export inline constexpr std::string_view kProbePhase1Name = "probe_phase_1";
@@ -2874,6 +2892,9 @@ export inline constexpr std::string_view kRecipeChainColorInputRole = "chain_col
 export inline constexpr std::string_view kRecipeSamplerRoleName = "sampler_linear_clamp";
 export inline constexpr std::array<std::string_view, 3> kComputePassStates{{
     "probe_loss", "probe_fwd", "probe_adj",
+}};
+export inline constexpr std::array<std::string_view, 1> kTrainingComputePassStates{{
+    kProbeTrainingState,
 }};
 """
 
@@ -3461,10 +3482,14 @@ _RECIPE_ANCHORS: tuple[tuple[str, dict, tuple[tuple[str, str], ...]], ...] = (
     ("mathOp 带 adjointEntry 但无 recipe 引用 → 报孤儿（warning）",
      {"ops": _ANCHOR_RECIPE_MATH_OPS_ORPHAN},
      (("未被任何 recipe 引用（孤儿）", "warning"),)),
-    ("lossReductionOps passState 不在 pass_vocabulary 词表 → 报 error",
+    ("lossReductionOps passState 不在 pass state 词表 → 报 error",
      {"catalog": _probe_recipe_catalog(loss_reduction=_PROBE_LOSS_REDUCTION.replace(
          ".passState = kProbeLossState", '.passState = "probe_unknown_pass"'))},
-     (("不在 pass_vocabulary 词表", "error"),)),
+     (("不在 pass state 词表", "error"),)),
+    ("训练扩展 kTraining*PassStates 数组标识符解析 → 合法（阳性变体，0 条）",
+     {"catalog": _probe_recipe_catalog(loss_reduction=_PROBE_LOSS_REDUCTION.replace(
+         ".passState = kProbeLossState", ".passState = kProbeTrainingState"))},
+     ()),
     ("lossReductionOps 锚漂（anchor 出现 0 次）→ 报 warning",
      {"catalog": _probe_recipe_catalog(loss_reduction=_PROBE_LOSS_REDUCTION.replace(
          '.sourceAnchor = "probeOp"', '.sourceAnchor = "probeMissingAnchor"'))},
@@ -3576,7 +3601,8 @@ def math_recipe_checks() -> list[Warning]:
         read_text(Path(ROOT) / MATH_OPS_JSON),
         read_text(Path(ROOT) / UPSCALE_GRAD_MANIFEST),
         view_text, constants_text,
-        read_text(Path(ROOT) / UPSCALE_PARAM_REGISTRY_IMPL),
+        "\n".join(read_text(Path(ROOT) / rel) or ""
+                  for rel in (UPSCALE_PARAM_REGISTRY_IMPL, UPSCALE_PARAM_REGISTRY_BACKWARD)),
         load_source,
         catalog_rels=MATH_RECIPE_CATALOGS,
         exec_metadata_text=read_text(Path(ROOT) / MATH_RECIPE_EXEC_METADATA_JSON),

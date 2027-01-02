@@ -5,7 +5,6 @@ module;
 export module upscale_param_registry:impl;
 
 import kdxstd;
-import pass_vocabulary;
 import upscale_param_registry;
 import upscale_types;
 
@@ -93,39 +92,6 @@ constexpr std::array<UpscaleParamSpec, 7> kTunables{{
 		"bool enableSharpening = true;", "",
 		"UpscaleTunables.enableSharpening → buildPassDispatches（RCAS 组数 0/1；宿主硬门，"
 		"不进参数缓冲）"),
-}};
-
-// 阶段 3B-2b-3：首期 6 参数的反向完备性声明（集合与 kTunables 的 firstPhaseTrainable
-// 一一对应）。前向消费 pass = 图事实（`upscale_param_buffer` storageRead 读者 = prepare_reactivity
-// / accumulate_sharpen / rcas）；adjointPasses 只列**直接写该参数梯度**的 pass，上游 seed 链
-// 另列 adjointSeedPasses（pass5 4 旋钮 seed = pass7 LR 转置 + pass6 adjoint 的 dmask 合流）。
-// gradFieldIndex = `training_dparams_readout` 语义字段槽（0..5）：velocity=0..minDisocc=4，
-// sharpness=5（readout[5] = rcasConfigGrad[0]，经主机链式法则换算 dL/dsharpness）；
-// rcasConfigGrad[1..3]（readout[6..8]）与 readout[9..11] padding 无首期参数映射。
-// enableSharpening 是 hostDispatch/hardGate、不产生 dParams 梯度，不在本表。
-constexpr std::array<UpscaleBackwardCompletenessSpec, 6> kBackward{{
-	{"velocity_factor", {kUpscaleAccumulateSharpenState}, {kTrainingAccumAdjointState},
-		{kTrainingRcasAdjointState}, 0u, UpscaleStructuralZeroKind::none, ""},
-	{"reactiveness_scale", {kUpscalePrepareReactivityState}, {kTrainingReactivityAdjointState},
-		{kTrainingAccumLrAdjointState, kTrainingInstabilityAdjointState}, 1u,
-		UpscaleStructuralZeroKind::defaultZeroInput,
-		"默认反应性遮罩 = upscale_default_reactivity_mask（1×1 r8_unorm 清 0）⟹ 0*scale=0，解析梯度恒 0"},
-	{"shading_change_scale", {kUpscalePrepareReactivityState}, {kTrainingReactivityAdjointState},
-		{kTrainingAccumLrAdjointState, kTrainingInstabilityAdjointState}, 2u,
-		UpscaleStructuralZeroKind::none, ""},
-	{"accumulation_added_per_frame", {kUpscalePrepareReactivityState},
-		{kTrainingReactivityAdjointState},
-		{kTrainingAccumLrAdjointState, kTrainingInstabilityAdjointState}, 3u,
-		UpscaleStructuralZeroKind::k1NextFrameOnly,
-		"只写下一帧状态 accumulation.y；mask.a 不含 +added ⟹ K=1 history detach 当帧解析梯度恒 0"},
-	{"min_disocclusion_accumulation", {kUpscalePrepareReactivityState},
-		{kTrainingReactivityAdjointState},
-		{kTrainingAccumLrAdjointState, kTrainingInstabilityAdjointState}, 4u,
-		UpscaleStructuralZeroKind::none,
-		"条件零：仅 disocclusion>0 像素经 lerp(A1,min(minDisOcc,A1),disocclusion) 有梯度（夹具运动激发）"},
-	{"sharpness", {kUpscaleRcasState}, {kTrainingRcasAdjointState}, {kTrainingLossState}, 5u,
-		UpscaleStructuralZeroKind::none,
-		"readout[5] = rcasConfigGrad[0]；语义 dL/dsharpness 经主机链式法则 * 2*ln2*s（rcasConfigGrad[1..3]/readout[9..11] 恒 0）"},
 }};
 
 // 共享编译期常量（shader static const；未来候选参数缓冲）。
@@ -364,18 +330,6 @@ std::span<const UpscaleParamSpec> upscaleParamSpecs() {
 
 const UpscaleParamSpec* findUpscaleParam(std::string_view name) {
 	for (const auto& spec : kAll) {
-		if (spec.name == name)
-			return &spec;
-	}
-	return nullptr;
-}
-
-std::span<const UpscaleBackwardCompletenessSpec> upscaleBackwardCompletenessSpecs() {
-	return kBackward;
-}
-
-const UpscaleBackwardCompletenessSpec* findUpscaleBackwardCompleteness(std::string_view name) {
-	for (const auto& spec : kBackward) {
 		if (spec.name == name)
 			return &spec;
 	}

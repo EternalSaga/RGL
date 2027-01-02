@@ -36,8 +36,8 @@ import kdxstd;
 import math_view;
 import math_recipe;
 import math_recipe_catalog;
-import render_graph;     // kUpscale*Name / kTraining*Name 契约常量
-import pass_vocabulary;  // kUpscalePrepareReactivityState / kTrainingReactivityAdjointState ...
+import render_graph;     // kUpscale*Name / kTraining*Name 契约常量（训练 state 等价名暂用 PassName，Stage 4 迁出时换 training_pass_states）
+import pass_vocabulary;  // kUpscalePrepareReactivityState / kUpscaleLumaInstabilityState
 
 namespace Knodax {
 namespace {
@@ -283,7 +283,7 @@ const std::array<MathRecipeDecl, 2> kTrainingMaskRecipeDecls{{
 			.ops = kReactivityOps,
 			.adjoint = MathRecipeAdjoint{
 				.kind = RecipeAdjointKind::autoBwdThinWrapper,
-				.adjointPassState = kTrainingReactivityAdjointState,
+				.adjointPassState = kTrainingReactivityAdjointPassName,
 				.wrapperEntry = "trainingReactivityReplay",
 				.sourceModule = "kdx/shaders/training_reactivity_adjoint.comp.slang",
 				.note = "静态薄包装 trainingReactivityReplay 调 [Differentiable] "
@@ -301,7 +301,7 @@ const std::array<MathRecipeDecl, 2> kTrainingMaskRecipeDecls{{
 			.ops = kInstabilityOps,
 			.adjoint = MathRecipeAdjoint{
 				.kind = RecipeAdjointKind::autoBwdThinWrapper,
-				.adjointPassState = kTrainingInstabilityAdjointState,
+				.adjointPassState = kTrainingInstabilityAdjointPassName,
 				.wrapperEntry = "trainingInstabilityWeightedReplay",
 				.sourceModule = "kdx/shaders/training_instability_adjoint.comp.slang",
 				.note = "静态薄包装 trainingInstabilityWeightedReplay 调 [Differentiable] "

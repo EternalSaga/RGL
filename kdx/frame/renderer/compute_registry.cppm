@@ -125,7 +125,7 @@ export inline bool bodyOwnsDispatchFor(const RgPassPlan& pass, const ComputePass
  * @see ComputeRegistry
  */
 export struct ComputeEntry {
-	std::string name;                       ///< = pass.state 名（pass_vocabulary::kComputePassStates）
+	std::string name;                       ///< = pass.state 名（内建 kComputePassStates 或已注册扩展词表）
 	std::unique_ptr<ComputePassBody> body;  ///< 节点体所有权在注册表（随注册表析构）
 };
 
@@ -144,7 +144,7 @@ public:
 	 * 「看起来已接线」形态。buffer 附件注册表的同名替换是**尺寸漂移的正常路径**（契约④），
 	 * 语义不同轴，别照抄那边的宽松。
 	 * @param body 节点体所有权（nullptr = 装配错，抛）
-	 * @param name state 名（须 ∈ pass_vocabulary::kComputePassStates；本表**不查**词表——
+	 * @param name state 名（须 ∈ 内建 kComputePassStates 或已注册扩展词表；本表**不查**词表——
 	 *             词表判在 validateRenderGraphForExecutor（图侧）与构造期缺条目核对（表侧），
 	 *             这里再查一遍就是第三个判定点）
 	 */

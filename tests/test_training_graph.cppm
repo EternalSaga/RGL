@@ -74,7 +74,11 @@ import lua_plan_provider;
 import runtime_config;
 import shadow_config;
 import pass_vocabulary;
+import training_pass_states;
 import upscale_param_registry;
+import subsystem_identity;
+import training_config;
+import training_graph_extension;
 
 namespace Knodax {
 namespace {
@@ -111,8 +115,27 @@ RgCapability allCapabilities() {
 	RgCapability capability;
 	for (uint8_t i = 0; i < static_cast<uint8_t>(RgCapabilityKey::count); ++i)
 		capability.set(static_cast<RgCapabilityKey>(i), true);
+	capability.setExtension("upscaleTraining", true);
 	return capability;
 }
+
+/** 测试隔离：清空图扩展表并按 (enabled, loss) 注册训练扩展；析构时清空。 */
+class TrainingExtensionGuard {
+  public:
+	explicit TrainingExtensionGuard(bool enabled, std::string loss = "l2") {
+		clearGraphExtensionsForTests();
+		auto config = std::make_shared<TrainingConfig>();
+		config->enabled = enabled;
+		config->loss = std::move(loss);
+		SubsystemConfigs configs;
+		configs.entries.push_back(SubsystemConfigEntry{.id = "training",
+			.blob = SubsystemConfigBlob{.value = config}});
+		registerTrainingGraphExtensions(configs);
+	}
+	TrainingExtensionGuard(const TrainingExtensionGuard&) = delete;
+	TrainingExtensionGuard& operator=(const TrainingExtensionGuard&) = delete;
+	~TrainingExtensionGuard() { clearGraphExtensionsForTests(); }
+};
 
 RuntimeConfig legalBaseRuntime() {
 	RuntimeConfig runtime;
@@ -802,7 +825,29 @@ std::string replaceOnce(std::string text, std::string_view old, std::string_view
 
 }  // namespace
 
+TEST_CASE("Stage 3：训练 pass state 词表经扩展自持注册，内置 compute 词表零训练项") {
+	CHECK_FALSE(isComputePassState(kTrainingLossState));
+	CHECK_FALSE(isRegisteredComputePassState(kTrainingLossState));
+	CHECK(graphExtensionComputePassStates().empty());
+	const TrainingExtensionGuard extension(true, "l2");
+	CHECK_FALSE(isComputePassState(kTrainingLossState));
+	CHECK(isRegisteredComputePassState(kTrainingLossState));
+	CHECK(isRegisteredComputePassState(kTrainingGtUploadState));
+	CHECK(isRegisteredComputePassState(kTrainingTemporalPrevOutFinalizeState));
+	const auto states = graphExtensionComputePassStates();
+	CHECK(states.size() == kTrainingComputePassStates.size());
+	for (std::string_view state : kTrainingComputePassStates)
+		CHECK(std::ranges::find(states, state) != states.end());
+	const auto names = graphExtensionVocabularyNames();
+	CHECK(std::ranges::find(names, kTrainingGtName) != names.end());
+	CHECK(std::ranges::find(names, kTrainingPrevOutDgradAccumName) != names.end());
+	const auto features = graphExtensionVocabularyFeatureIds();
+	REQUIRE(features.size() == 1u);
+	CHECK(features[0] == "upscale.train");
+}
+
 TEST_CASE("阶段 3B-2a：catalog 双闸 + provides + 静态回退不静默跳过") {
+	const TrainingExtensionGuard extension(true);
 	const RgFeatureCatalog catalog = builtinFeatureCatalog();
 	const RgImplementationDesc* impl = catalog.implementation("upscale.train");
 	REQUIRE(impl != nullptr);
@@ -810,8 +855,8 @@ TEST_CASE("阶段 3B-2a：catalog 双闸 + provides + 静态回退不静默跳�
 		!= impl->requiresFeatures.end());
 	CHECK(std::ranges::find(impl->requiresCapabilities, RgCapabilityKey::fsrUpscaler)
 		!= impl->requiresCapabilities.end());
-	CHECK(std::ranges::find(impl->requiresCapabilities, RgCapabilityKey::upscaleTraining)
-		!= impl->requiresCapabilities.end());
+	CHECK(std::ranges::find(impl->requiresExtensionCapabilities, std::string{"upscaleTraining"})
+		!= impl->requiresExtensionCapabilities.end());
 	CHECK(std::ranges::find(impl->after, std::string{"aa.fsr"}) != impl->after.end());
 	CHECK(impl->providesPasses.size() == 16u);
 	CHECK(impl->providesAttachments.size() == 25u);
@@ -839,6 +884,7 @@ TEST_CASE("阶段 3B-2a：catalog 双闸 + provides + 静态回退不静默跳�
 }
 
 TEST_CASE("阶段 3B-2a：生产 Lua plan 落图形状（只追加 loss 段、顺序/边/屏障/附件规格）") {
+	const TrainingExtensionGuard extension(true, "l2");
 	// 图编译校验 buffer 附件名已注册（尺寸来源 = 输出分辨率）。
 	registerTrainingGraphAttachments(vk::Extent2D{320u, 180u}, vk::Extent2D{320u, 180u});
 	auto provider = loadTrainingProvider();
@@ -847,14 +893,13 @@ TEST_CASE("阶段 3B-2a：生产 Lua plan 落图形状（只追加 loss 段、�
 	runtime.velocityField = true;
 	const RgCapability capability = allCapabilities();
 	const RgGraphAssemblyContext context = makeContext(runtime, capability, provider);
-	const RgGraphState state
-		= builtinIntent(runtime, ShadowConfig{}, false, false, false, /*trainingActive=*/true);
+	const RgGraphState state = builtinIntent(runtime, ShadowConfig{});
 	auto assembled = assembleGraph(context, state, false, {});
 	REQUIRE_MESSAGE(assembled.has_value(), assembled.error().message);
 	const RgGraphAssemblyResult& a = *assembled;
 	CHECK(contains(a.applied, "aa.fsr"));
 	CHECK(contains(a.applied, "upscale.train"));
-	CHECK(a.trainingDecorated);
+	CHECK(contains(a.applied, "upscale.train"));
 	const std::string mismatch = trainingShapeMismatch(a.desc, false);
 	CHECK_MESSAGE(mismatch.empty(), mismatch);
 	// 阶段 3B-2b-3 反向完备性判据（与参数注册表声明表对账）：现图必绿。
@@ -927,6 +972,7 @@ TEST_CASE("阶段 3B-2a：生产 Lua plan 落图形状（只追加 loss 段、�
 }
 
 TEST_CASE("阶段 4 切片 2/3a：l2_temporal 落图形状（16 pass/25 附件、时域+转置边、history prev-out、屏障）") {
+	const TrainingExtensionGuard extension(true, "l2_temporal");
 	registerTrainingGraphAttachments(vk::Extent2D{320u, 180u}, vk::Extent2D{240u, 135u});
 	auto provider = loadTrainingProvider();
 	RuntimeConfig runtime = legalBaseRuntime();
@@ -934,14 +980,13 @@ TEST_CASE("阶段 4 切片 2/3a：l2_temporal 落图形状（16 pass/25 附件�
 	runtime.velocityField = true;
 	const RgCapability capability = allCapabilities();
 	const RgGraphAssemblyContext context = makeContext(runtime, capability, provider);
-	const RgGraphState state = builtinIntent(runtime, ShadowConfig{}, false, false, false,
-		/*trainingActive=*/true, /*trainingTemporalLoss=*/true);
+	const RgGraphState state = builtinIntent(runtime, ShadowConfig{});
 	auto assembled = assembleGraph(context, state, false, {});
 	REQUIRE_MESSAGE(assembled.has_value(), assembled.error().message);
 	const RgGraphAssemblyResult& a = *assembled;
 	CHECK(contains(a.applied, "aa.fsr"));
 	CHECK(contains(a.applied, "upscale.train"));
-	CHECK(a.trainingDecorated);
+	CHECK(contains(a.applied, "upscale.train"));
 	CHECK(trainingShapeMismatch(a.desc, true).empty());
 	CHECK(trainingCompletenessMismatch(a.desc, true).empty());
 	// 计数：16 pass / 25 附件（14 基础图 + 5 时域图 + 3 基础 buffer + 3 时域 buffer）。
@@ -1038,6 +1083,7 @@ TEST_CASE("阶段 4 切片 2/3a：l2_temporal 落图形状（16 pass/25 附件�
 }
 
 TEST_CASE("阶段 3B-2a：交付 aa=fsr 图（trainingActive=false）零训练节点/资源") {
+	const TrainingExtensionGuard extension(false, "l2");
 	registerTrainingGraphAttachments(vk::Extent2D{320u, 180u}, vk::Extent2D{320u, 180u});
 	auto provider = loadTrainingProvider();
 	RuntimeConfig runtime = legalBaseRuntime();
@@ -1051,7 +1097,7 @@ TEST_CASE("阶段 3B-2a：交付 aa=fsr 图（trainingActive=false）零训练�
 	REQUIRE_MESSAGE(assembled.has_value(), assembled.error().message);
 	CHECK(contains(assembled->applied, "aa.fsr"));
 	CHECK_FALSE(contains(assembled->applied, "upscale.train"));
-	CHECK_FALSE(assembled->trainingDecorated);
+	CHECK_FALSE(contains(assembled->applied, "upscale.train"));
 	const std::string mismatch = trainingShapeMismatch(assembled->desc);
 	CHECK_FALSE(mismatch.empty());  // 形状判据必须对交付图判「不合格」（反锚）
 	// 反向完备性判据同样必须对交付图判「不合格」（缺全部训练 adjoint pass）。
@@ -1067,18 +1113,18 @@ TEST_CASE("阶段 3B-2a：交付 aa=fsr 图（trainingActive=false）零训练�
 }
 
 TEST_CASE("阶段 3B-2a 双闸：训练能力缺 → capabilityMissing；aa != fsr → missingFeature") {
+	const TrainingExtensionGuard extension(true, "l2");
 	registerTrainingGraphAttachments(vk::Extent2D{320u, 180u}, vk::Extent2D{320u, 180u});
 	auto provider = loadTrainingProvider();
 	RuntimeConfig runtime = legalBaseRuntime();
 	runtime.aa = AaMode::fsr;
 	runtime.velocityField = true;
-	const RgGraphState state
-		= builtinIntent(runtime, ShadowConfig{}, false, false, false, /*trainingActive=*/true);
+	const RgGraphState state = builtinIntent(runtime, ShadowConfig{});
 
 	// 闸 1：训练模式激活但没有 upscaleTraining 能力（子系统未声明/未激活）→ 结构化拒绝。
 	{
 		RgCapability capability = allCapabilities();
-		capability.set(RgCapabilityKey::upscaleTraining, false);
+		capability.setExtension("upscaleTraining", false);
 		const RgGraphAssemblyContext context = makeContext(runtime, capability, provider);
 		auto assembled = assembleGraph(context, state, false, {});
 		REQUIRE_FALSE(assembled.has_value());
@@ -1093,7 +1139,7 @@ TEST_CASE("阶段 3B-2a 双闸：训练能力缺 → capabilityMissing；aa != f
 		const RgGraphAssemblyContext context
 			= makeContext(noFsr, allCapabilities(), provider);
 		const RgGraphState badState
-			= builtinIntent(noFsr, ShadowConfig{}, false, false, false, true);
+			= builtinIntent(noFsr, ShadowConfig{});
 		auto assembled = assembleGraph(context, badState, false, {});
 		REQUIRE_FALSE(assembled.has_value());
 		CHECK_MESSAGE(assembled.error().code == RgRefusalCode::missingFeature,
@@ -1104,14 +1150,14 @@ TEST_CASE("阶段 3B-2a 双闸：训练能力缺 → capabilityMissing；aa != f
 }
 
 TEST_CASE("阶段 3B-2a 反锚：训练 plan 删掉 loss pass 插入后图不再满足形状判据") {
+	const TrainingExtensionGuard extension(true, "l2");
 	registerTrainingGraphAttachments(vk::Extent2D{320u, 180u}, vk::Extent2D{320u, 180u});
 	auto provider = loadTrainingProvider();
 	RuntimeConfig runtime = legalBaseRuntime();
 	runtime.aa = AaMode::fsr;
 	runtime.velocityField = true;
 	const RgCapability capability = allCapabilities();
-	const RgGraphState state
-		= builtinIntent(runtime, ShadowConfig{}, false, false, false, true);
+	const RgGraphState state = builtinIntent(runtime, ShadowConfig{});
 
 	// 阳性锚：未变异脚本必须满足形状判据（否则下面反锚红得没有意义）。
 	{
@@ -1379,9 +1425,9 @@ TEST_CASE("阶段 3B-2a 反锚：训练 plan 删掉 loss pass 插入后图不再
 	// ── 阶段 4 切片 2 反锚 18–23（时域槽/prev-out detach/l2 零挂载）──────────────────
 	RgGraphDesc temporalBase;
 	{
+		const TrainingExtensionGuard temporalExtension(true, "l2_temporal");
 		const RgGraphAssemblyContext temporalContext = makeContext(runtime, capability, provider);
-		const RgGraphState temporalState = builtinIntent(runtime, ShadowConfig{}, false, false,
-			false, /*trainingActive=*/true, /*trainingTemporalLoss=*/true);
+		const RgGraphState temporalState = builtinIntent(runtime, ShadowConfig{});
 		auto assembled = assembleGraph(temporalContext, temporalState, false, {});
 		REQUIRE(assembled.has_value());
 		temporalBase = assembled->desc;
@@ -1518,6 +1564,7 @@ TEST_CASE("阶段 3B-2a 反锚：训练 plan 删掉 loss pass 插入后图不再
 }
 
 TEST_CASE("阶段 4 P4-B2 唯一生产路径：高层展开图哈希/附件/边/顺序逐位 + 旧开关/旧写法退役") {
+	const TrainingExtensionGuard extension(true, "l2");
 	registerTrainingGraphAttachments(vk::Extent2D{320u, 180u}, vk::Extent2D{320u, 180u});
 	auto provider = loadTrainingProvider();
 	RuntimeConfig runtime = legalBaseRuntime();
@@ -1553,13 +1600,12 @@ TEST_CASE("阶段 4 P4-B2 唯一生产路径：高层展开图哈希/附件/边/
 		CHECK(source.find("emitReactivityAdjointHandwritten") == std::string::npos);
 	}
 
-	const RgGraphState defaultState = builtinIntent(runtime, ShadowConfig{}, false, false,
-		false, /*trainingActive=*/true);
+	const RgGraphState defaultState = builtinIntent(runtime, ShadowConfig{});
 	auto assembled = assembleGraph(context, defaultState, false, {});
 	REQUIRE_MESSAGE(assembled.has_value(), assembled.error().message);
 	CHECK(contains(assembled->applied, "aa.fsr"));
 	CHECK(contains(assembled->applied, "upscale.train"));
-	CHECK(assembled->trainingDecorated);
+	CHECK(contains(assembled->applied, "upscale.train"));
 	const RgGraphDesc& graph = assembled->desc;
 	CHECK(trainingShapeMismatch(graph, false).empty());
 	CHECK(trainingCompletenessMismatch(graph, false).empty());
@@ -1603,6 +1649,7 @@ TEST_CASE("阶段 4 P4-B2 唯一生产路径：高层展开图哈希/附件/边/
 
 	// 默认交付图（trainingActive=false）零训练节点/附件。
 	{
+		const TrainingExtensionGuard deliveryExtension(false, "l2");
 		const RgGraphState deliveryState = builtinIntent(runtime, ShadowConfig{});
 		auto delivered = assembleGraph(context, deliveryState, false, {});
 		REQUIRE_MESSAGE(delivered.has_value(), delivered.error().message);

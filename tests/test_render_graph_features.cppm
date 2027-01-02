@@ -186,7 +186,7 @@ TEST_CASE("builtinIntent：配置枚举映射成语义档，且不出现实现�
 	ShadowConfig shadow;
 	auto state = builtinIntent(runtime, shadow);
 	CHECK(state.preset == "builtin_deferred");
-	CHECK_FALSE(state.backprop);  // 推断默认：backprop 由 trainingActive 唯一种入
+	CHECK_FALSE(state.backprop);  // 推断默认：backprop 由图扩展 seedIntent 种入
 
 	const auto choiceOf = [&](std::string_view slot) -> std::string {
 		const auto it = std::ranges::find_if(state.intent,
@@ -958,7 +958,7 @@ TEST_CASE("S1b 节点参数目录：宿主合法、名字唯一、范围有序�
 	const ShadowConfig shadowDefaults;
 	const SceneConfig sceneDefaults;
 	const RuntimeConfig runtimeDefaults;
-	CHECK(catalog.nodeParams.size() == 6);
+	CHECK(catalog.nodeParams.size() == 5);
 	for (const auto& schema : catalog.nodeParams) {
 		const bool knownHost = catalog.intentSlot(schema.node) != nullptr
 			? true : catalog.implementation(schema.node) != nullptr;
@@ -1005,15 +1005,7 @@ TEST_CASE("S1b 节点参数目录：宿主合法、名字唯一、范围有序�
 	CHECK(schemaParam(ssr, "thickness_px")->defaultValue == runtimeDefaults.ssr.thicknessPx);
 	CHECK(schemaParam(ssr, "bias_px")->defaultValue == runtimeDefaults.ssr.biasPx);
 	CHECK(schemaParam(ssr, "blur_scale")->defaultValue == runtimeDefaults.ssr.blurScale);
-	// 阶段 4 切片 2：upscale.train 的形态参数 loss = enumeration（l2 / l2_temporal，缺省 l2）。
-	const auto& train = *catalog.nodeParamSchema("upscale.train");
-	CHECK(train.slot.empty());
-	CHECK(train.effect == RgParamEffect::graph);
-	const auto* lossParam = schemaParam(train, "loss");
-	REQUIRE(lossParam != nullptr);
-	CHECK(lossParam->type == RgParamType::enumeration);
-	CHECK(lossParam->defaultText == "l2");
-	CHECK(lossParam->choices == std::vector<std::string>{"l2", "l2_temporal"});
+
 }
 
 TEST_CASE("S1b nodeParamValue：未设值取默认，写入后取存值，未知参数 nullopt") {

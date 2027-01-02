@@ -440,8 +440,8 @@ void wireStartupContexts(entt::registry& registry, StartupConfigs& configs,
  * 收成一行调用）。能力快照本身住 `main:scene_capability`，这里只串「训练能力位判据 →
  * 快照 → `setResolvedShadowModeFromAssembly`」这一条启动期求值序。
  */
-RgCapability prepareSceneGraphCapability(entt::registry& registry, const DeviceContext& device, const RuntimeConfig& runtime) {
-	RgCapability capability = graphCapabilityOf(device, runtime, subsystemTrainingActive(registry));
+RgCapability prepareSceneGraphCapability(const DeviceContext& device, const RuntimeConfig& runtime) {
+	RgCapability capability = graphCapabilityOf(device, runtime);
 	setResolvedShadowModeFromAssembly(capability, runtime);
 	return capability;
 }
@@ -723,11 +723,9 @@ void wireAfterBackEndStages(entt::registry& registry, Renderer& renderer,
  */
 CompiledGraphResult compileEarlyWorldGraph(const RuntimeConfig& runtime, const SceneConfig& scene,
 	const RgCapability& capability, DeviceContext& device, Resources& resources,
-	const UploadedAssets& assets, uint32_t lightCapacity, Swapchain& swapchain,
-	entt::registry& registry) {
+	const UploadedAssets& assets, uint32_t lightCapacity, Swapchain& swapchain) {
 	auto graphResult = compileEarlyGraph(runtime, capability, device, assets, lightCapacity,
-		swapchain.getRenderExtent(), swapchain.getExtent(), subsystemTrainingActive(registry),
-		subsystemTrainingTemporalLoss(registry));
+		swapchain.getRenderExtent(), swapchain.getExtent());
 	ensurePointVisibilityStorage(resources, swapchain, lightCapacity, scene, runtime.vfx.enabled,
 		graphResult.rtgiDiDecorated, graphResult.pointShadowDecorated,
 		graphResult.diRasterDecorated);
@@ -840,7 +838,7 @@ int runSceneWorld(SceneWorldIo& io) {
 	// ShaderRegistry 构造期就会读这张表，所以必须在它之前把解析结果变成装配事实
 	// （具体判据/日志在 :shadow_resolve）；同一份能力快照也给下面的 compileGraphOrThrow。
 	const RgCapability graphCapability
-		= prepareSceneGraphCapability(registry, vkDevice, configs.runtime);
+		= prepareSceneGraphCapability(vkDevice, configs.runtime);
 	// 管线表（Phase 4 批次 2：ShaderRegistry，零 entt）：规格来自 configs/scene.lua；
 	// 条目全按需建（画不画 = entity 有无，数据驱动）——模型 / proc_* 预设条目 C1 期
 	// addModelEntry、天空盒/光源条目各自前提满足时建。
@@ -872,7 +870,7 @@ int runSceneWorld(SceneWorldIo& io) {
 	const uint32_t lightCapacity = ensureForwardLightStorage(vkResources, configs.scene, configs.runtime.vfx.enabled);
 	// 早图（资源名注册 / 训练图 buffer 附件登记 / water plan / 门组合自检）+ 点光可见度槽位。
 	auto graphResult = compileEarlyWorldGraph(configs.runtime, configs.scene, graphCapability,
-		vkDevice, vkResources, assets, lightCapacity, vkSwapchain, registry);
+		vkDevice, vkResources, assets, lightCapacity, vkSwapchain);
 	// Renderer 构造下移至 deferred G-buffer RT / light 管线就绪之后（deferred 模式需在构造前
 	// addLightEntry 供 Renderer 取 light 管线下标）；compiledGraph 此时保持存活（下方 move 进 Renderer）
 
@@ -956,8 +954,7 @@ int runSceneWorld(SceneWorldIo& io) {
 	// S4b-3b 两段编译收口：items 已上传、buffer 已登记、取代生效事实已在 registry ctx；
 	// 此时才重编含图首 cull pass 的终图并核对早图图像 slot（门关 = 原地不动）。
 	finalizeMeshletCullGraph(configs.runtime, graphCapability, registry,
-		meshletAssembly.cullService.get(), graphResult, subsystemTrainingActive(registry),
-		subsystemTrainingTemporalLoss(registry));
+		meshletAssembly.cullService.get(), graphResult);
 
 	// 子系统首版数据必须在下面这串 RT 启动 pass **之前**就地应用。
 	// 为什么是这里（而不是更早/更晚）：更早会波及与 RT 无关的启动消费者（物理刚体、阴影

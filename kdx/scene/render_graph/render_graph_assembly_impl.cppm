@@ -297,7 +297,6 @@ struct GraphFlags {
 	bool taa = false, aoApply = false, water = false, transmission = false;
 	bool bloom = false;
 	bool materialDebug = false;
-	bool training = false;
 };
 
 /**
@@ -320,8 +319,7 @@ GraphFlags flagsFromApplied(const std::vector<std::string>& applied) {
 		.ssr = has("ssr"), .velocity = has("velocity"),
 		.taa = has("aa.taa"), .aoApply = has("ao_apply"), .water = has("water"),
 		.transmission = has("material.transmission"), .bloom = has("bloom"),
-		.materialDebug = has("diagnostics.material_debug"),
-		.training = has("upscale.train")};
+		.materialDebug = has("diagnostics.material_debug")};
 }
 
 // ── P3a2c2：启动期 image / buffer / AS 期望账本 ────────────────────────────────────────────
@@ -588,7 +586,6 @@ std::expected<RgGraphAssemblyResult, RgRefusal> assembleGraph(
 	out.bloomDecorated = flags.bloom;
 	out.transmissionDecorated = flags.transmission;
 	out.materialDebugDecorated = flags.materialDebug;
-	out.trainingDecorated = flags.training;
 	return out;
 }
 

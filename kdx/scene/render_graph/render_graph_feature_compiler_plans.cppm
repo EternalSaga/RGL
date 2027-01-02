@@ -394,6 +394,21 @@ RgFeaturePlan planRtao(const RgGraphDesc& desc, const RgPlanInput&) {
 }
 
 /**
+ * 扩展自持 plan 查表（按注册序；扩展返回空 = 不接管该 id）。
+ * @param featureId 特性 id
+ * @return 扩展 plan 函数或空
+ */
+RgFeaturePlanFn extensionPlanFunction(std::string_view featureId) {
+	for (const auto& extension : graphExtensions()) {
+		if (extension.planFunction == nullptr)
+			continue;
+		if (auto fn = extension.planFunction(featureId, extension.context.get()))
+			return fn;
+	}
+	return nullptr;
+}
+
+/**
  * 产出 compute pass 的 plan 查表（GI trace / DI / 逐簇剔除 / 透射 / bloom / EVSSM 矩链）。
  * 与图形族的区别 = 它们的 plan 都产出 compute pass（attach/buffer/后处理链），
  * 分开是为了让两支的 if 链各自短到能一眼核对（认知复杂度护栏）。
@@ -425,20 +440,7 @@ RgFeaturePlanFn computeChainPlanFunction(std::string_view featureId) {
 		return planSsgi;  // docs/ssgi_gtao_plan.md 阶段 3：GI 单生产者槽的屏幕空间 SSGI
 	if (featureId == "di.raster")
 		return planDiRaster;  // docs/raster_di_plan.md 阶段 1 批 1B-1：Tiled 光源剔除接线
-	return nullptr;
-}
-
-/**
- * 阶段 3B-2a：`upscale.train` 只有 Lua plan owner（`upscale_train_plan.lua`）；静态表里
- * 不留 C++ 前向/训练 plan 副本，但保留这条**结构化拒绝**兜底——特性生效而 provider 没装载时
- * 必须响亮拒绝（`legacyNotPlanned`），不能静默跳过变成「看起来开了训练其实没落图」。
- */
-RgFeaturePlan planUpscaleTrainProviderRequired(const RgGraphDesc&, const RgPlanInput&) {
-	RgFeaturePlan plan;
-	plan.refusal = featureRefusal(RgRefusalCode::legacyNotPlanned, "upscale.train", "plan",
-		"训练图特性 'upscale.train' 的 plan owner 是 Lua 脚本 upscale_train_plan.lua；"
-		"当前没有挂载其 LuaPlanProvider（训练子系统未声明/未装载，或 provider 装载失败）");
-	return plan;
+	return extensionPlanFunction(featureId);
 }
 
 /** 诊断特性的 plan 查表（picking / highlight / material_debug；拆出守认知复杂度阈值）。 */
@@ -449,8 +451,6 @@ RgFeaturePlanFn diagnosticFeaturePlanFunction(std::string_view featureId) {
 		return planDiagnosticsHighlight;  // T9b：同门，次序由目录 after/before 承担
 	if (featureId == "diagnostics.material_debug")
 		return planMaterialDebug;  // A3d-1：材质标定 debug 视图（light 前独立 compute pass）
-	if (featureId == "upscale.train")
-		return planUpscaleTrainProviderRequired;  // 阶段 3B-2a：Lua provider 未装载 = 结构化拒绝
 	return nullptr;
 }
 

@@ -48,6 +48,7 @@ import math_recipe_compiler;
 import math_view_catalog;
 import render_graph;
 import pass_vocabulary;
+import training_pass_states;
 import upscale_types;
 import upscale_push_context;
 import file_io;

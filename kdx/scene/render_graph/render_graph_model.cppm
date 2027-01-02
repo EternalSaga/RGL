@@ -235,6 +235,33 @@ export inline constexpr std::string_view rgUsageName(RgUsage usage) {
 	return "?";  // 不可达（穷尽），消 -Wreturn-type
 }
 
+/**
+ * usage 推导三元组：目标布局 + 管线 stage + access mask。
+ *
+ * 🔴 `layout` 是 **optional**，而 nullopt 有明确语义 = 「这个 usage 作用在**没有布局**的资源上」,
+ * 也就是 buffer/AS 档（`storageRead` / `storageWrite` / `asRead` / `asBuildWrite` /
+ * `asCopyWrite`）。这是把 plan-only 红线做成类型：拿到 nullopt 的 barrier 计划必须早退，
+ * 「非 image 资源出现在 image barrier 计划里」在代码路径上写不出来。
+ */
+export struct UsageInfo {
+	std::optional<vk::ImageLayout> layout;  ///< 目标布局；nullopt = 无布局资源（buffer/AS 档）
+	vk::PipelineStageFlags2 stage;          ///< 管线阶段掩码
+	vk::AccessFlags2 access;                ///< 访问掩码
+};
+
+/**
+ * 写角色判定（colorWrite/depthWrite/transferWrite/storageWrite/storageImageWrite/storageImageReadWrite/AS 写）。
+ * @param u 附件角色
+ * @return true = 写角色
+ */
+export bool isWriteUsage(RgUsage u);
+/**
+ * 读角色判定（sampleRead/transferRead/storageRead/storageImageRead/storageImageReadWrite/asRead）。
+ * @param u 附件角色
+ * @return true = 读角色
+ */
+export bool isReadUsage(RgUsage u);
+
 /** @brief `rgUsageName` 同族的加载档拼写。 @param loadOp 加载操作 @return 可读名 */
 export inline constexpr std::string_view rgLoadOpName(RgLoadOp loadOp) {
 	switch (loadOp) {

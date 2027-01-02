@@ -41,8 +41,8 @@ import kdxstd;
 import math_view;
 import math_recipe;
 import math_recipe_catalog;
-import render_graph;     // kUpscale*Name / kTraining*Name 契约常量
-import pass_vocabulary;  // kUpscaleAccumulateSharpenState / kTrainingAccum*AdjointState
+import render_graph;     // kUpscale*Name / kTraining*Name 契约常量（训练 state 等价名暂用 PassName，Stage 4 迁出时换 training_pass_states）
+import pass_vocabulary;  // kUpscaleAccumulateSharpenState
 
 namespace Knodax {
 namespace {
@@ -239,7 +239,7 @@ const std::array<MathRecipeDecl, 2> kTrainingAccumRecipeDecls{{
 			.ops = kAccumOps,
 			.adjoint = MathRecipeAdjoint{
 				.kind = RecipeAdjointKind::autoBwdThinWrapper,
-				.adjointPassState = kTrainingAccumAdjointState,
+				.adjointPassState = kTrainingAccumAdjointPassName,
 				.wrapperEntry = "trainingAccumReplay",
 				.sourceModule = "kdx/shaders/training_accum_adjoint.comp.slang",
 				.note = "静态薄包装 trainingAccumReplay 调 [Differentiable] upscale_math_accumulate "
@@ -256,7 +256,7 @@ const std::array<MathRecipeDecl, 2> kTrainingAccumRecipeDecls{{
 			.ops = kAccumLrOps,
 			.adjoint = MathRecipeAdjoint{
 				.kind = RecipeAdjointKind::manualEntry,
-				.adjointPassState = kTrainingAccumLrAdjointState,
+				.adjointPassState = kTrainingAccumLrAdjointPassName,
 				.entry = "main",
 				.sourceModule = "kdx/shaders/training_accum_lr_adjoint.comp.slang",
 				.note = "手写确定性 gather 转置（硬件双线性采样的精确转置，无 bwd_diff）；"

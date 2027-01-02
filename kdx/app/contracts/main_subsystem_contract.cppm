@@ -53,6 +53,15 @@ export std::expected<SubsystemConfigs, Error> loadSubsystemConfigs(
 	const SubsystemSelection& selection);
 
 /**
+ * 启动期图扩展注册挂点（定义在 `main:subsystems`，Stage 2 债-242）：遍历静态
+ * `SubsystemHooks` 表，对带 `registerGraphExtensions` 回调的子系统调用它（子系统按自己的
+ * id 从 `SubsystemConfigs` 取 blob 并注册自持的图扩展）。调用点 = `main:startup` 配置加载
+ * 之后、任何图能力快照/图编译之前。
+ * @param configs 本次启动的子系统配置仓储
+ */
+export void registerSubsystemGraphExtensions(const SubsystemConfigs& configs);
+
+/**
  * 当前启动 profile 是否允许 shader 热重载（中性查询，定义在 `main:subsystems`）：读
  * registry ctx 的 `StartupProfileState`，锚点 profile 返回 false；未声明 profile /
  * default profile 返回 true（仍由 `diagnostics.shader_reload` 门控制）。

@@ -37,8 +37,8 @@ import math_recipe;
 import math_recipe_catalog;
 import :training_mask;   // 兄弟实现分区：pass5/6 遮罩 seed 链 recipe + 边界 + 共享转置边界
 import :training_accum;  // 兄弟实现分区：pass7 accum / accum_lr 双伴随 recipe + 边界
-import render_graph;       // kUpscale*/kTraining*/kTonemap 契约常量
-import pass_vocabulary;    // kUpscaleRcasState / kTrainingRcasAdjointState
+import render_graph;       // kUpscale*/kTraining*PassName*/kTonemap 契约常量（训练 state 等价名暂用 PassName，Stage 4 迁出时换 training_pass_states）
+import pass_vocabulary;    // kUpscaleRcasState
 
 // 兄弟实现分区暴露的 accessor（非 export：模块内 linkage；接口不 re-export 分区）。
 namespace Knodax {
@@ -170,7 +170,7 @@ const std::array<MathRecipeDecl, 1> kRecipeDecls{{
 			.ops = kRcasOps,
 			.adjoint = MathRecipeAdjoint{
 				.kind = RecipeAdjointKind::autoBwdThinWrapper,
-				.adjointPassState = kTrainingRcasAdjointState,
+				.adjointPassState = kTrainingRcasAdjointPassName,
 				.wrapperEntry = "trainingRcasFilter",
 				.sourceModule = "kdx/shaders/training_rcas_adjoint.comp.slang",
 				.note = "静态薄包装 trainingRcasFilter 调 [Differentiable] upscaleRcasFilterColors"
@@ -182,17 +182,17 @@ const std::array<MathRecipeDecl, 1> kRecipeDecls{{
 
 // @recipe-data.begin lossReductionOps
 const std::array<MathReductionOpSpec, 3> kLossReductionOps{{
-	{.passState = kTrainingLossState,
+	{.passState = kTrainingLossPassName,
 		.sourceFile = "kdx/shaders/training_loss.comp.slang",
 		.sourceAnchor = "const float invNormalizer = 1.0 / (3.0 * float(push.width) * float(push.height));",
 		.role = MathReductionOpRole::loss,
 		.note = "L2 占位 loss + dL/dout；块内 groupshared 固定 stride 128→1 归约（第一段固定顺序）"},
-	{.passState = kTrainingLossReduceState,
+	{.passState = kTrainingLossReducePassName,
 		.sourceFile = "kdx/shaders/training_loss_reduce.comp.slang",
 		.sourceAnchor = "g_lossScalar[0] = scalar;",
 		.role = MathReductionOpRole::lossReduce,
 		.note = "单线程固定遍历顺序二段归约（无 float 原子；l2/l2_temporal 共用）"},
-	{.passState = kTrainingDparamsReduceState,
+	{.passState = kTrainingDparamsReducePassName,
 		.sourceFile = "kdx/shaders/training_dparams_reduce.comp.slang",
 		.sourceAnchor = "grads.velocityFactor = gAcc.x + accumVelocity;",
 		.role = MathReductionOpRole::dparamsReduce,

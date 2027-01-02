@@ -4,9 +4,9 @@ module;
  *
  * ## 这条职责是什么（不是第二份 pass 名单）
  *
- * state / pass 名的**真相源** = `pass_vocabulary`（`kComputePassStates` / `kGraphicsPassStates`）
- * 与 `render_graph_features` 的目录函数 `builtinFeatureCatalog()`（每个 implementation 的
- * `providesPasses` / `providesPassPrefixes`）。本模块**只**记录一件事：
+ * state / pass 名的**真相源** = `pass_vocabulary`（内建 `kComputePassStates` / `kGraphicsPassStates`）
+ * + 已注册扩展词表（`graphExtensionComputePassStates`）与 `render_graph_features` 的目录函数
+ * `builtinFeatureCatalog()`（每个 implementation 的 `providesPasses` / `providesPassPrefixes`）。本模块**只**记录一件事：
  *   「目录里的这枚 provider 的节点体登记，阶段 3b 是已经接进静态钩子表，还是仍由 main:scene
  *     直接调 register*，抑或该 state 是目录未申报但显式登记的豁免状态」。
  * 供 `tests/test_render_feature_hooks.cppm` 做「词表 ↔ 目录 ↔ 登记分类」覆盖对账：

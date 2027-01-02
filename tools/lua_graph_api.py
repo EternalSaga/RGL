@@ -8,6 +8,10 @@
     `kdx/base/core/gbuffer_contract.cppm` 的 G-buffer 通道名、
     `kdx/base/core/pass_vocabulary.cppm` 的 `kAllPassStates` / `kComputePassStates`、
     `kdx/scene/render_graph/render_graph_formats.cppm` 的格式表。
+  * **扩展词表**：训练子系统自持的扩展词表（`training_graph_vocabulary.cppm` 的
+    `// @lua-graph-extension-vocabulary names|features` 与 `training_pass_states.cppm` 的
+    `// @lua-graph-extension-vocabulary states` 标记块）。只参与数据档 lint 的允许词表，
+    不写进内建生成物（防止训练词表回潮进 OFF 编译器用的 `lua_graph_vocabulary.gen.cppm`）。
   * **绑定语义**：lua_cpp 的 `apigen.py`（所有权注解、字符串政策、逐字节生成）。
 
 生成物（全部进仓库；`--check` 重新生成并逐字节比对）：
@@ -48,6 +52,8 @@ BUILD = ROOT / "build"
 CONTRACTS = "kdx/scene/render_graph/render_graph_contracts.cppm"
 GBUFFER = "kdx/base/core/gbuffer_contract.cppm"
 STATES = "kdx/base/core/pass_vocabulary.cppm"
+TRAINING_STATES = "kdx/base/upscale_training/training_pass_states.cppm"
+TRAINING_VOCAB = "kdx/app/subsystems/training/training_graph_vocabulary.cppm"
 FORMATS = "kdx/scene/render_graph/render_graph_formats.cppm"
 API_HEADER = "tools/lua_graph_plan_api.hpp"
 APIGEN = "third_party/lua_cpp/tools/ffi/apigen.py"
@@ -82,9 +88,143 @@ _DRAW_ENTRY_RE = re.compile(r'\{\s*"([^"]+)",\s*RgDrawSourceMatch::')
 _QUOTED_RE = re.compile(r'"([^"]+)"')
 CATALOG = "kdx/scene/render_graph/render_graph_features_catalog.cppm"
 
+# 扩展词表标记块（训练子系统自持；只有被标记块认领的训练项才允许从内建生成物排除）。
+_EXT_MARKER_RE = re.compile(
+    r"^[ \t]*//[ \t]*@lua-graph-extension-vocabulary[ \t]+(\w+)[ \t]*$", re.M)
+_EXT_ARRAY_RE = re.compile(
+    r"std::array\s*<[^>]*>\s*(k\w+)\s*\{\{(.*?)\}\}\s*;", re.S)
+_EXT_KINDS = ("names", "states", "features")
+_EXT_LITERAL_RE = re.compile(r'^"((?:[^"\\]|\\.)*)"$')
+_EXT_IDENT_RE = re.compile(r"^[A-Za-z_]\w*$")
+
 
 def _read(rel):
     return (ROOT / rel).read_text(encoding="utf-8")
+
+
+def _strip_cpp_comments(text):
+    """剥 // 与 /* */ 注释（保留字符串字面量与换行）——扩展标记块解析用。"""
+    out = []
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            out.append(text[i:j])
+            i = j
+            continue
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            if j < 0:
+                break
+            i = j
+            continue
+        if text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            end = n if j < 0 else j + 2
+            out.append("\n" * text.count("\n", i, end))
+            i = end
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _split_ext_items(inner):
+    """按顶层逗号切扩展数组项（尊重字符串与括号；返回去掉空项的原文片段）。"""
+    items, depth, start, i = [], 0, 0, 0
+    n = len(inner)
+    while i < n:
+        ch = inner[i]
+        if ch == '"':
+            j = i + 1
+            while j < n:
+                if inner[j] == "\\":
+                    j += 2
+                    continue
+                if inner[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            i = j
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            items.append(inner[start:i])
+            start = i + 1
+        i += 1
+    items.append(inner[start:])
+    return [it.strip() for it in items if it.strip()]
+
+
+def parse_extension_block(text, kind, consts):
+    """解析 `// @lua-graph-extension-vocabulary <kind>` 标记块 → (标识符列表, 值列表)。
+
+    数组项可为常量标识符（用 consts 解析）或字符串字面量。标记缺失 / 重复 / 种类未知、
+    标记后缺数组、空列表、未知标识符、无法解析的项 = ApiError（不许静默空跑）。
+    可直接喂合成文本（负对照用）。
+    """
+    if kind not in _EXT_KINDS:
+        raise ApiError(f"未知扩展词表标记种类 {kind!r}")
+    markers = [(m.group(1), m.start(), m.end()) for m in _EXT_MARKER_RE.finditer(text)]
+    counts = {}
+    for k, _s, _e in markers:
+        if k not in _EXT_KINDS:
+            raise ApiError(f"扩展词表标记种类 {k!r} 未知（合法：{', '.join(_EXT_KINDS)}）")
+        counts[k] = counts.get(k, 0) + 1
+    for k, c in counts.items():
+        if c > 1:
+            raise ApiError(f"扩展词表标记 `{k}` 出现 {c} 次（每个标记块只允许一次）")
+    hits = [(s, e) for k, s, e in markers if k == kind]
+    if not hits:
+        raise ApiError(f"找不到扩展词表标记 `// @lua-graph-extension-vocabulary {kind}`")
+    start, end = hits[0]
+    nxt = min((s for _k, s, _e in markers if s > start), default=len(text))
+    tail = _strip_cpp_comments(text[end:nxt])
+    m = _EXT_ARRAY_RE.search(tail)
+    if m is None:
+        raise ApiError(f"扩展词表标记 `{kind}` 后没有 `std::array<...> k...{{{{...}}}};` 数组")
+    array_name, inner = m.group(1), m.group(2)
+    items = _split_ext_items(inner)
+    if not items:
+        raise ApiError(f"扩展词表 `{kind}` 数组 {array_name} 为空")
+    syms, values = [], []
+    for item in items:
+        lm = _EXT_LITERAL_RE.match(item)
+        if lm:
+            values.append(lm.group(1).replace('\\"', '"').replace("\\\\", "\\"))
+            continue
+        if not _EXT_IDENT_RE.match(item):
+            raise ApiError(f"扩展词表 `{kind}` 数组 {array_name} 的项 {item!r} 无法解析")
+        val = consts.get(item)
+        if val is None:
+            raise ApiError(f"扩展词表 `{kind}` 数组 {array_name} 引用未知标识符 {item}")
+        syms.append(item)
+        values.append(val)
+    return syms, values
+
+
+def _looks_training_name_const(name, value):
+    return name.startswith("kTraining") or value.startswith("training_")
+
+
+def _looks_training_state(value):
+    return value.startswith("training_")
+
+
+def _looks_training_feature(value):
+    return value == "upscale.train" or value.startswith("training.")
 
 
 def _dedupe(items):
@@ -133,11 +273,69 @@ def parse_vocabulary():
         raise ApiError(f"{STATES}: 解析不到 kAllDrawSources")
     draw_values = _dedupe(_DRAW_ENTRY_RE.findall(draw_block.group(1)))
 
+    # ── 扩展词表（训练子系统自持，标记块解析）──
+    training_states_src = _read(TRAINING_STATES)
+    training_vocab_src = _read(TRAINING_VOCAB)
+    training_state_consts = {m.group(1): m.group(2)
+                             for m in _CONST_RE.finditer(training_states_src)}
+    training_vocab_consts = {m.group(1): m.group(2)
+                             for m in _CONST_RE.finditer(training_vocab_src)}
+    if not training_state_consts:
+        raise ApiError(f"{TRAINING_STATES}: 一条 `inline constexpr std::string_view k*` "
+                       "都没解析到")
+    if not training_vocab_consts:
+        raise ApiError(f"{TRAINING_VOCAB}: 一条 `inline constexpr std::string_view k*` "
+                       "都没解析到")
+    ext_consts = {**consts, **training_state_consts, **training_vocab_consts}
+    # 跨两份扩展源文件核对：三种标记块各必须恰好出现一次（重复/缺失都判红）。
+    marker_counts = {}
+    for m in _EXT_MARKER_RE.finditer(training_states_src + "\n" + training_vocab_src):
+        marker_counts[m.group(1)] = marker_counts.get(m.group(1), 0) + 1
+    for kind in _EXT_KINDS:
+        if marker_counts.get(kind, 0) != 1:
+            raise ApiError(
+                f"扩展词表标记 `{kind}` 出现 {marker_counts.get(kind, 0)} 次"
+                "（names/states/features 各必须恰好一次；检查两个扩展源文件）")
+    ext_name_syms, ext_names = parse_extension_block(training_vocab_src, "names", ext_consts)
+    _ext_state_syms, ext_states = parse_extension_block(
+        training_states_src, "states", ext_consts)
+    _ext_feature_syms, ext_features = parse_extension_block(
+        training_vocab_src, "features", ext_consts)
+    ext_names = _dedupe(ext_names)
+    ext_states = _dedupe(ext_states)
+    ext_features = _dedupe(ext_features)
+
     name_consts = {k: v for k, v in consts.items() if k.endswith("Name")}
     if not name_consts:
         raise ApiError(f"{CONTRACTS}: 没有 k*Name 常量")
+
+    # 防回潮：内建词表不得出现训练项；出现即必须被扩展标记块认领（认领后从内建生成物排除）。
+    ext_name_sym_set = set(ext_name_syms)
+    for k, v in name_consts.items():
+        if _looks_training_name_const(k, v) and k not in ext_name_sym_set:
+            raise ApiError(f"{CONTRACTS}: 训练名常量 {k}={v!r} 未被扩展 names 标记块认领"
+                           "（训练词表不得回潮进内建生成物）")
+    name_consts = {k: v for k, v in name_consts.items() if k not in ext_name_sym_set}
+
+    ext_state_set = set(ext_states)
+    for s in state_values:
+        if _looks_training_state(s) and s not in ext_state_set:
+            raise ApiError(f"{STATES}: 训练 state {s!r} 未被扩展 states 标记块认领"
+                           "（训练词表不得回潮进内建生成物）")
+    state_values = [s for s in state_values if s not in ext_state_set]
+
+    ext_feature_set = set(ext_features)
+    for f in feature_values:
+        if _looks_training_feature(f) and f not in ext_feature_set:
+            raise ApiError(f"{CATALOG}: 训练 feature {f!r} 未被扩展 features 标记块认领"
+                           "（训练词表不得回潮进内建生成物）")
+    feature_values = [f for f in feature_values if f not in ext_feature_set]
+
     # rg.name = 图里能出现的名字：附件名（k*Name）+ pass 名（与 state 名同源）。
     name_values = _dedupe([v for v in name_consts.values()] + state_values)
+    leaked = [v for v in name_values if _looks_training_state(v)]
+    if leaked:
+        raise ApiError(f"内建名字词表仍含训练项：{leaked}（防回潮检查泄漏）")
 
     # 锚点：解析器必须真的看见了生产文件里的东西（换写法会让正则静默变空）。
     for anchor in ("scene_hdr", "depth", "water_out", "gbuffer_normal"):
@@ -159,9 +357,11 @@ def parse_vocabulary():
         if anchor not in draw_values:
             raise ApiError(f"{STATES}: 锚点 {anchor!r} 不在 draw source 词表里（解析器失效？）")
 
+    # 注解/数据档 lint 的常量查找面覆盖内建 + 扩展源文件的常量（训练 state/名字/特性 id）。
+    ext_const_map = {**training_state_consts, **training_vocab_consts}
     return {
-        "consts": consts,
-        "state_consts": state_consts,
+        "consts": {**consts, **ext_const_map},
+        "state_consts": {**state_consts, **ext_const_map},
         "name_consts": name_consts,
         "name_values": name_values,
         "state_values": state_values,
@@ -171,6 +371,11 @@ def parse_vocabulary():
         "depth_format_values": [name for _member, name in depth_formats],
         "feature_values": feature_values,
         "draw_values": draw_values,
+        "extension": {
+            "names": ext_names,
+            "states": ext_states,
+            "features": ext_features,
+        },
     }
 
 
@@ -340,7 +545,7 @@ def check_identifier_annotations(sig, vocab):
         elif detail not in vocab["consts"] and detail not in vocab["state_consts"]:
             errors.append(
                 f"{pos}: {where} '{target}': string:identifier 指向的 C++ 常量 "
-                f"{detail} 不存在（{CONTRACTS} / {STATES} 里都没有）")
+                f"{detail} 不存在（{CONTRACTS} / {STATES} / 训练扩展常量源里都没有）")
     return errors
 
 
@@ -476,14 +681,15 @@ def literal_value(arg):
 
 
 def _allowed_set(detail, vocab):
+    ext = vocab["extension"]
     if detail == "rg.name":
-        return set(vocab["name_values"])
+        return (set(vocab["name_values"]) | set(ext["names"]) | set(ext["states"]))
     if detail == "rg.state":
-        return set(vocab["state_values"])
+        return set(vocab["state_values"]) | set(ext["states"])
     if detail == "rg.entry":
         return DYNAMIC_TABLE
     if detail == "rg.feature":
-        return set(vocab["feature_values"])
+        return set(vocab["feature_values"]) | set(ext["features"])
     if detail == "rg.draw":
         return set(vocab["draw_values"])
     if detail in vocab["consts"]:
@@ -673,6 +879,9 @@ def check():
         print(f"[data-lint] ✗ {e}")
         failures.append(e)
 
+    ext = vocab["extension"]
+    print(f"  扩展词表：names {len(ext['names'])} / states {len(ext['states'])}"
+          f" / features {len(ext['features'])}")
     for f in failures:
         print("  ✗ " + f)
     if failures:
@@ -685,8 +894,11 @@ def check():
 # ---------------------------------------------------------------- 负对照
 def negctl():
     fails = []
+    total = 0
 
     def cell(tag, ok):
+        nonlocal total
+        total += 1
         print(f"  {'✓' if ok else '✗'} {tag}")
         if not ok:
             fails.append(tag)
@@ -769,10 +981,35 @@ def negctl():
     errs, _ = lint_enum_refs("local f = rg.format.rgba16_sfloat\n", vocab)
     cell("N13 旧 rg.format 引用必须报", bool(errs))
 
+    # 扩展词表标记块解析（合成文本直喂 parse_extension_block，不碰磁盘）
+    synth_consts = {"kSynthAName": "training_a", "kSynthBName": "training_b"}
+    synth_block = (
+        "// @lua-graph-extension-vocabulary names\n"
+        "constexpr std::array<std::string_view, 2> kSynthNames{{\n"
+        "\tkSynthAName,\n\tkSynthBName,\n}};\n")
+
+    def ext_parse(text, kind="names"):
+        try:
+            return parse_extension_block(text, kind, synth_consts)
+        except ApiError:
+            return None
+
+    got = ext_parse(synth_block)
+    cell("N14 合法扩展标记块（标识符解析）通过",
+         got is not None and got[1] == ["training_a", "training_b"])
+    cell("N15 缺扩展标记必须报",
+         ext_parse("constexpr std::array<std::string_view, 1> kX{{ kSynthAName }};\n") is None)
+    cell("N16 扩展数组未知标识符必须报",
+         ext_parse(synth_block.replace("kSynthBName", "kNoSuchConst")) is None)
+    cell("N17 扩展数组为空必须报",
+         ext_parse("// @lua-graph-extension-vocabulary names\n"
+                   "constexpr std::array<std::string_view, 0> kSynthNames{{}};\n") is None)
+    cell("N18 扩展标记重复必须报", ext_parse(synth_block + synth_block) is None)
+
     if fails:
-        print(f"== lua_graph_api 负对照：{len(fails)} 格不符 ==")
+        print(f"== lua_graph_api 负对照：{len(fails)} 格不符（共 {total} 格） ==")
         return 1
-    print("== lua_graph_api 负对照：13/13 判定正确 ==")
+    print(f"== lua_graph_api 负对照：{total}/{total} 判定正确 ==")
     return 0
 
 

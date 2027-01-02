@@ -37,8 +37,7 @@ TEST_CASE("subsystem_playground：导出 hooks 描述符 id 与回调集合") {
 	CHECK(hooks.frameBoundary == nullptr);
 	CHECK(hooks.precheckScene == nullptr);
 	CHECK(hooks.effectiveEnvSource == nullptr);
-	CHECK(hooks.trainingActive == nullptr);
-	CHECK(hooks.trainingTemporalLoss == nullptr);
+	CHECK(hooks.registerGraphExtensions == nullptr);
 }
 
 TEST_CASE("subsystem_playground：startupProfile 钩子缺 config 响亮失败/真配置投影") {

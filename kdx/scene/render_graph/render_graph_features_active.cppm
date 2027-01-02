@@ -52,7 +52,7 @@ std::vector<std::string> activationCandidates(const RgGraphState& state,
 /** 一项候选是否已可加入：目录存在 + 能力齐 + 每个前置已在 satisfied 里。 */
 bool satisfiedNow(const RgImplementationDesc& impl, const RgCapability& capability,
 	const std::vector<std::string>& satisfied) {
-	if (missingCapability(impl, capability))
+	if (missingCapabilityName(impl, capability))
 		return false;
 	return std::ranges::all_of(impl.requiresFeatures,
 		[&](const std::string& required) { return containsId(satisfied, required); });
@@ -116,7 +116,6 @@ std::string_view capabilityKeyName(RgCapabilityKey key) {
 		case RgCapabilityKey::accelerationStructure: return "accelerationStructure";
 		case RgCapabilityKey::rtgiBake: return "rtgiBake";
 		case RgCapabilityKey::fsrUpscaler: return "fsrUpscaler";
-		case RgCapabilityKey::upscaleTraining: return "upscaleTraining";
 		case RgCapabilityKey::count: return "count";
 	}
 	return "?";
@@ -154,11 +153,14 @@ std::optional<RgResidencyKey> missingResidency(const RgImplementationDesc& impl,
 	return std::nullopt;
 }
 
-/** 缺的第一项能力（声明/契约见主接口）。 */
-std::optional<RgCapabilityKey> missingCapability(const RgImplementationDesc& impl,
+/** 缺的第一项能力名（声明/契约见主接口；内置键优先，再查扩展命名键）。 */
+std::optional<std::string> missingCapabilityName(const RgImplementationDesc& impl,
 	const RgCapability& capability) {
 	for (const auto key : impl.requiresCapabilities)
 		if (!capability.has(key))
+			return std::string{capabilityKeyName(key)};
+	for (const auto& key : impl.requiresExtensionCapabilities)
+		if (!capability.hasExtension(key))
 			return key;
 	return std::nullopt;
 }
@@ -166,15 +168,14 @@ std::optional<RgCapabilityKey> missingCapability(const RgImplementationDesc& imp
 /** 不可用原因的唯一口径（声明/契约见主接口）。 */
 RgRefusal featureRefusalFor(const RgImplementationDesc& impl, const RgCapability& capability,
 	std::string_view required) {
-	if (const auto missing = missingCapability(impl, capability)) {
-		if (impl.id == "di.restir" && *missing == RgCapabilityKey::rtgiBake)
+	if (const auto missing = missingCapabilityName(impl, capability)) {
+		if (impl.id == "di.restir" && *missing == "rtgiBake")
 			return makeRefusal(RgRefusalCode::capabilityMissing, impl.id, "rtgiBake",
 				"特性 'di.restir' 缺能力 rtgiBake（DI 的初始可见性射线要 TLAS）："
 				"改用 di_producer=\"raster\" 或检查 RT 烘焙是否在场");
-		return makeRefusal(RgRefusalCode::capabilityMissing, impl.id,
-			capabilityKeyName(*missing),
+		return makeRefusal(RgRefusalCode::capabilityMissing, impl.id, *missing,
 			fmt::format("特性 '{}' 缺能力 {}（补齐设备/装配能力，或关掉该特性）",
-				impl.id, capabilityKeyName(*missing)));
+				impl.id, *missing));
 	}
 	return makeRefusal(RgRefusalCode::missingFeature, impl.id, required,
 		fmt::format("特性 '{}' 需要 '{}' 同时生效（先打开/满足 '{}'，或关掉 '{}'）",

@@ -871,6 +871,9 @@ TEST_CASE("kComputePassStates 独立于 kAllPassStates：compute 档的 state �
 	// ——三条 pass 的名字是三个具名常量拼不出来的形态，注册表按名核对才拦得住接错线。
 	CHECK_FALSE(isComputePassState("rtgi_atrous"));
 	CHECK_FALSE(isComputePassState("rtgi_atrous01"));
+	// Stage 3（债-242）：子系统扩展自持的 compute state 不进内置词表（由扩展词表注册面提供）。
+	CHECK_FALSE(isComputePassState("training_loss"));
+	CHECK_FALSE(isComputePassState("training_rcas_adjoint"));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

@@ -100,9 +100,6 @@ export enum class RgCapabilityKey : uint8_t {
 	accelerationStructure,   ///< TLAS/BLAS 已在场
 	rtgiBake,                ///< SH9 探针场烘焙产物在场
 	fsrUpscaler,             ///< FSR 3.1 上采样模块可用
-	/// 阶段 3B-2a：dev-only 训练子系统已声明且训练模式激活（main:subsystems 的
-	/// `subsystemTrainingActive` 唯一判据；未声明/关档 = 缺它 = 训练图特性结构化拒绝）。
-	upscaleTraining,
 	// S3d：evssmShadow 已删——EVSSM 是 shader 变体，全仓没有该能力生产者；留着会让
 	// shadow.quality=very_soft 恒 unavailable（幽灵键）。加新键必须同时有装配层生产者。
 	count,                   ///< 哨兵（数组长度；不是能力）
@@ -190,6 +187,28 @@ export struct RgCapability {
 	[[nodiscard]] bool has(RgCapabilityKey key) const {
 		return available[static_cast<size_t>(key)];
 	}
+
+	/**
+	 * 置位/清零一项扩展注册的能力（名字键由扩展 descriptor 提供）。
+	 * @param key 扩展能力名
+	 * @param value true = 可用
+	 */
+	void setExtension(std::string_view key, bool value = true) {
+		extensionAvailable[std::string{key}] = value;
+	}
+
+	/**
+	 * 查询一项扩展能力。
+	 * @param key 扩展能力名
+	 * @return 是否可用（未注册/未置位 = false）
+	 */
+	[[nodiscard]] bool hasExtension(std::string_view key) const {
+		const auto it = extensionAvailable.find(key);
+		return it != extensionAvailable.end() && it->second;
+	}
+
+	/// 扩展能力快照（按名字排序，确定性哈希/观测面用）。
+	std::map<std::string, bool, std::less<>> extensionAvailable{};
 };
 
 /** 拒绝码（S0 只收 resolver / 编辑事务今天真的会产出的码；装饰器锚点码随 S1/S2 迁移）。 */
@@ -308,9 +327,8 @@ export struct RgPlanInput {
 	/// 编译期快照；`planPointShadowEvssm/Hybrid` 据此声明矩图/深度图集的 extent/mip）。
 	uint32_t pointEvssmMaxLights = kPointShadowPolicyDefaultEvssmMaxLights;
 	uint32_t pointEvssmFaceResolution = kPointShadowPolicyDefaultEvssmFaceResolution;
-	/// 图级反向开关（单开关 = `RgGraphState::backprop`，由 `trainingActive` 唯一种入）。
-	/// 默认 false = 推断（只前向）；true = 允许 plan 按反向形态增补节点。过渡期
-	/// `upscale_train_plan.lua` 仍按既有 `upscale.train` 门装载，本字段只做脚本分支面。
+	/// 图级反向开关（中性机制：由注册的图扩展在 seedIntent 时种入）。
+	/// 默认 false = 推断（只前向）；true = 允许 plan 按反向形态增补节点。
 	bool backprop = false;
 };
 
@@ -435,9 +453,9 @@ export struct RgGraphState {
 	 * `stylized/<name>` = plan stylized；空 = 未选（装配期结构化拒绝，不回落 C++ 图）。
 	 */
 	std::string preset = "builtin_deferred";
-	/// 图级反向开关（单开关）：由 `builtinIntent` 从 `trainingActive` 唯一种入。
-	/// false = 推断（只前向，编译期不落训练节点/附件）；true = 训练反向子图。
-	/// 运行期切换由编辑服务结构化拒绝（训练附件/plan provider 只在启动期按它装配）。
+	/// 图级反向开关（单开关）：中性机制，由注册的图扩展在 `builtinIntent` 时种入。
+	/// false = 推断（只前向）；true = 反向子图。运行期切换由编辑服务结构化拒绝
+	/// （扩展资源/plan provider 只在启动期按它装配）。
 	bool backprop = false;
 	std::vector<RgIntentSlotState> intent;    ///< 语义槽状态（持久）
 	// 🔴 `orthogonal` 里 `diagnostics.*` 是**进程级注入、不落盘**（S1b）：序列化按 id 前缀过滤；
@@ -469,6 +487,8 @@ export struct RgImplementationDesc {
 	RgNodeImplementationKind implementationKind = RgNodeImplementationKind::ownedPasses;
 	RgNodeCapabilities capabilities;                 ///< 节点能力描述（默认全 false）
 	std::vector<RgCapabilityKey> requiresCapabilities;  ///< 设备/装配前置
+	/// 扩展注册的命名能力前置（由 `RgGraphExtensionDesc::capabilityKey` 声明）。
+	std::vector<std::string> requiresExtensionCapabilities;
 	std::vector<std::string> requiresFeatures;       ///< 图内特性前置（例：aa.fsr 要 velocity）
 	std::vector<std::string> after;                  ///< 显式次序：本特性排在这些之后
 	std::vector<std::string> before;                 ///< 显式次序：本特性排在这些之前
@@ -646,6 +666,93 @@ export struct RgGraphEdit {
 };
 
 /**
+ * 一个扩展要挂载的 plan 脚本声明：feature id → `data/plans/<file>`。
+ * plan 由 app 的 LuaPlanProvider 装载（编译器不 import Lua）。
+ */
+export struct RgGraphExtensionPlanScript {
+	std::string featureId;   ///< 实现/特性 id（plan 表键）
+	std::string scriptFile;  ///< 相对 `data/plans/` 的脚本文件名
+};
+
+/**
+ * 扩展自持词表（Stage 3，债-242）：Lua prelude 的运行期补充 + 执行器 compute state 校验面。
+ * spans 指向扩展所有的静态数组（注册期上报，之后只读）；空 span = 该档无扩展词表。
+ */
+export struct RgGraphExtensionVocabulary {
+	std::span<const std::string_view> names{};             ///< 附件/pass 名（rg.name 补充）
+	std::span<const std::string_view> computePassStates{}; ///< compute pass state（rg.state/校验）
+	std::span<const std::string_view> featureIds{};        ///< 特性 id（rg.feature 补充）
+};
+
+/**
+ * 一个**中性图扩展**的显式注册描述符（typed struct + 窄函数指针；无全局构造自注册）。
+ *
+ * 图编译器只认识图与这些机制，不认识具体子系统；扩展（如训练）自持 feature 目录项、
+ * 节点参数 schema、意图种子、资源登记、plan 脚本声明、词表与命名能力位。注册发生在启动期
+ * `loadSubsystemConfigs` 之后、`prepareSceneGraphCapability` / `compileEarlyGraph` 之前。
+ * 固定表序 = 注册序；重复 id 响亮失败（`std::runtime_error`）。
+ */
+export struct RgGraphExtensionDesc {
+	std::string_view id;                          ///< 扩展唯一 id（重复注册拒绝）
+	std::shared_ptr<const void> context;          ///< 扩展私有上下文（由扩展自己解释；引用计数保活）
+	void (*addImplementations)(RgFeatureCatalog&, const void* context) = nullptr;
+	void (*addNodeParamSchemas)(RgFeatureCatalog&, const void* context) = nullptr;
+	void (*seedIntent)(RgGraphState&, const void* context) = nullptr;
+	std::vector<RgGraphExtensionPlanScript> (*planScripts)(
+		const void* context, const RuntimeConfig& runtime) = nullptr;
+	void (*registerResources)(const void* context, std::array<uint32_t, 2> outputExtent,
+		std::array<uint32_t, 2> renderExtent) = nullptr;
+	RgGraphExtensionVocabulary (*vocabulary)(const void* context) = nullptr;
+	std::string_view capabilityKey{};             ///< 非空 = 扩展声明一枚命名能力位
+	bool (*capabilityAvailable)(const void* context) = nullptr;
+	/// 无 provider/静态表接管时的结构化兜底 plan 函数（按 featureId 返回；空 = 不提供）。
+	RgFeaturePlanFn (*planFunction)(std::string_view featureId, const void* context) = nullptr;
+};
+
+/**
+ * 注册一个图扩展描述符（启动期显式调用；重复 id 抛 std::runtime_error）。
+ * @param desc 扩展描述符（值拷贝；context 的 shared_ptr 随注册表保活）
+ */
+export void registerGraphExtension(RgGraphExtensionDesc desc);
+
+/**
+ * 清空图扩展注册表（测试隔离用；生产启动期不调用）。
+ */
+export void clearGraphExtensionsForTests();
+
+/**
+ * 当前已注册图扩展（注册序；只读）。
+ * @return 扩展描述符视图
+ */
+export [[nodiscard]] std::span<const RgGraphExtensionDesc> graphExtensions();
+
+/**
+ * 收集所有已注册扩展当前要装载的 plan 脚本（按注册序/flatten）。
+ * @param runtime 运行配置（扩展按 gate 决定是否声明脚本）
+ * @return plan 脚本声明列表
+ */
+export [[nodiscard]] std::vector<RgGraphExtensionPlanScript> graphExtensionPlanScripts(
+	const RuntimeConfig& runtime);
+
+/**
+ * 把所有已注册扩展的命名能力位写进能力快照（`capabilityAvailable` 决定值）。
+ * @param capability 目标能力快照（就地更新）
+ */
+export void applyGraphExtensionCapabilities(RgCapability& capability);
+
+/**
+ * 收集已注册扩展声明的附件/pass 名（按注册序 flatten，供 Lua prelude 补 rg.name）。
+ * @return 扩展名字词表
+ */
+export [[nodiscard]] std::vector<std::string_view> graphExtensionVocabularyNames();
+
+/**
+ * 收集已注册扩展声明的特性 id（按注册序 flatten，供 Lua prelude 补 rg.feature）。
+ * @return 扩展特性 id 词表
+ */
+export [[nodiscard]] std::vector<std::string_view> graphExtensionVocabularyFeatureIds();
+
+/**
  * 内建 deferred 预设的 S0 目录（语义槽 / 实现组 / 实现）。
  * `basePasses` / `baseAttachments` 留空：装配层在本次实际求值的 base desc 上调用
  * `fillCatalogBaseNames` 补填（不再从 C++ oracle 抄名单；单独用目录做解析的测试不依赖它们）。
@@ -690,17 +797,13 @@ export [[nodiscard]] std::vector<RgOffGraphWorkDecl> offGraphWorkDecls(
  * @param sceneHasTransmission 场景事实：任意 primitive 的 transmissionFactor > 0（P2b）。
  *        true = 正交特性 `material.transmission` 进意图（自动激活，无强制关门）；
  *        默认 false ⟹ 既有调用/测试语义不变、无透射场景不插 pass。
- * @param trainingTemporalLoss 仅 `trainingActive` 时有意义：true = 训练图走
- *        `loss="l2_temporal"` 形态（`upscale.train` 参数 `loss` = `"l2_temporal"`）；默认 false =
- *        `loss="l2"` 形态（既有 9 pass/17 附件逐位不变）。
  * @param preset base 选路 key（`builtin_deferred` / `stylized/<name>`；来自 render_graph.lua 显式
- *        选路，默认 `builtin_deferred`）。`backprop` 由 `trainingActive` 唯一种入（false = 推断）。
+ *        选路，默认 `builtin_deferred`）。扩展状态/backprop 由已注册的图扩展 seedIntent 注入。
  * @return 内建预设的持久意图
  */
 export RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& shadow,
 	bool diagnosticsPicking = false, bool sceneHasTransmission = false,
-	bool diagnosticsMaterialDebug = false, bool trainingActive = false,
-	bool trainingTemporalLoss = false, std::string preset = "builtin_deferred");
+	bool diagnosticsMaterialDebug = false, std::string preset = "builtin_deferred");
 
 /**
  * 纯函数解析：语义档 + 能力 + 会话 override → 每个实现组选一个实现。
@@ -923,12 +1026,12 @@ export [[nodiscard]] std::optional<RgResidencyKey> missingResidency(
 	const RgImplementationDesc& impl, const RgResidency& residency);
 
 /**
- * 候选实现缺的第一项能力（全齐 = nullopt）。
+ * 候选实现缺的第一项能力名（内置键或扩展命名键；全齐 = nullopt）。
  * @param impl 实现描述
  * @param capability 能力快照
- * @return 缺的第一项；nullopt = 可用
+ * @return 缺的第一项能力名；nullopt = 可用
  */
-export [[nodiscard]] std::optional<RgCapabilityKey> missingCapability(
+export [[nodiscard]] std::optional<std::string> missingCapabilityName(
 	const RgImplementationDesc& impl, const RgCapability& capability);
 
 /**

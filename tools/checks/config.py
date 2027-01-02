@@ -743,10 +743,16 @@ MATH_RECIPE_VIEW_CATALOGS = ("kdx/scene/math/math_view_catalog_impl.cppm",
                               "kdx/scene/math/math_view_catalog_training.cppm")
 MATH_RECIPE_CONSTANT_FILES = ("kdx/scene/render_graph/render_graph_contracts.cppm",
                               "kdx/base/core/pass_vocabulary.cppm",
+                              # 训练 pass state 常量与数组来源（Stage 3 债-242 从 pass_vocabulary 迁出；
+                              # contracts 里 kTraining*Name 仍在，Stage 5 才搬）。
+                              "kdx/base/upscale_training/training_pass_states.cppm",
                               "kdx/base/core/gbuffer_contract.cppm",
                               "kdx/base/core/math_view.cppm",
                               "kdx/base/core/math_recipe.cppm")
 UPSCALE_PARAM_REGISTRY_IMPL = "kdx/base/upscale_training/upscale_param_registry_impl.cppm"
+# Stage 3（债-242）：反向完备性声明表从 :impl 拆到独立实现分区（训练 state 依赖不污染 :impl 闭包）；
+# 参数名扫描仍读 :impl，反向表对账读本分区，两条口径拼成同一份 param_registry_text。
+UPSCALE_PARAM_REGISTRY_BACKWARD = "kdx/base/upscale_training/upscale_param_registry_backward.cppm"
 # P4-B1：反射执行元数据（compute-push 同源 JSON）+ compute binding 接口表 + push 规范上下文
 # （与上采样帧常量契约）。
 MATH_RECIPE_EXEC_METADATA_JSON = "kdx/generated/compute_exec_metadata.json"
