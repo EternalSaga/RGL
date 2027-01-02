@@ -231,7 +231,7 @@ const std::array<std::string_view, 8> kTemporalTrainingAttachmentNames{kTraining
  * K=1 history detach 的 7 枚状态/history 资源（训练反向 pass 只能 sampleRead、不得写）。
  * 交叉引用：显式边策略 `RecipeEdgePolicy::historyDetach`（`math_view.cppm`；3 对 recipe 端口
  * 共 6 条边）标的是其中 6 枚历史读视图；`new_locks` 尚无 recipe 端口（未来 K>1 / alpha
- * 消费挂载点，见 `math_recipe_catalog_training_accum.cppm`）。本判定是图级不变式，保留。
+ * 消费挂载点，见 `training_recipe_catalog_accum.cppm`）。本判定是图级不变式，保留。
  */
 const std::array<std::string_view, 7> kDetachedHistoryNames{kUpscaleInternalUpscaled1Name,
 	kUpscaleInternalUpscaled2Name, kUpscaleLumaHistory1Name, kUpscaleLumaHistory2Name,

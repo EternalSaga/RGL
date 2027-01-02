@@ -1,16 +1,16 @@
 module;
 // This file is part of the Knodax math view declaration layer.
 //
-// math_recipe_compiler 的实现分区（`math_recipe_compiler:impl`）：图视图解析 + 反射元数据/
+// graph_compiler_recipe 的实现分区（`graph_compiler_recipe:impl`）：图视图解析 + 反射元数据/
 // binding 表/push 规范上下文校验 + 端口依赖 DAG 逆拓扑排序；接口 BMI 只留纯值类型与声明。
-module math_recipe_compiler:impl;
+module graph_compiler_recipe:impl;
 
 import kdxstd;
 import math_view;
 import math_recipe;
-import math_recipe_compiler;
+import graph_compiler_recipe;
 import render_graph;               // kUpscaleDefaultExposureName / kUpscaleDefaultReactivityMaskName
-import pass_vocabulary;            // kTonemapState（训练反向段锚点）/ kUpscalePrepareInputsState
+import pass_vocabulary;            // kTonemapState（反向段插入锚点）/ kUpscalePrepareInputsState
 import compute_bindings_generated; // binding 名 → 号 + 读写方向
 import compute_exec_metadata_generated;  // shader 键 → entry/stage/numthreads/push 字段
 import upscale_push_context;       // 规范帧常量上下文 + push 来源解析

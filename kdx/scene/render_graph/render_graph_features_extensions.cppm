@@ -32,6 +32,13 @@ RgGraphExtensionVocabulary vocabularyOf(const RgGraphExtensionDesc& entry) {
 	return entry.vocabulary(entry.context.get());
 }
 
+/** 按当前注册表重建扩展 compute pass state 词表（回滚后保证无残留）。 */
+void rebuildExtensionPassStates() {
+	clearGraphExtensionComputePassStatesForTests();
+	for (const auto& entry : registry().entries)
+		registerGraphExtensionComputePassStates(vocabularyOf(entry).computePassStates);
+}
+
 /** 收集扩展词表某一档（按注册序 flatten）。 */
 template <class Pick>
 std::vector<std::string_view> collectExtensionWords(Pick pick) {
@@ -56,14 +63,32 @@ void registerGraphExtension(RgGraphExtensionDesc desc) {
 				+ std::string{desc.id} + "'");
 	entries.push_back(std::move(desc));
 	const auto& entry = entries.back();
-	if (entry.vocabulary != nullptr)
-		registerGraphExtensionComputePassStates(
-			entry.vocabulary(entry.context.get()).computePassStates);
+	try {
+		if (entry.onRegister != nullptr)
+			entry.onRegister(entry.context.get());
+		if (entry.vocabulary != nullptr)
+			registerGraphExtensionComputePassStates(
+				entry.vocabulary(entry.context.get()).computePassStates);
+	} catch (...) {
+		entries.pop_back();
+		rebuildExtensionPassStates();
+		throw;
+	}
 }
 
-/** 清空扩展注册表（测试隔离用；同步清空契约共享库里的扩展 state 词表）。 */
+/** 清空扩展注册表（测试隔离用；逆序回调 onUnregister + 同步清空扩展 state 词表）。 */
 void clearGraphExtensionsForTests() {
-	registry().entries.clear();
+	auto& entries = registry().entries;
+	for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
+		if (it->onUnregister == nullptr)
+			continue;
+		try {
+			it->onUnregister(it->context.get());
+		} catch (...) {
+			// 清理期异常不阻断其余扩展注销与注册表清空。
+		}
+	}
+	entries.clear();
 	clearGraphExtensionComputePassStatesForTests();
 }
 

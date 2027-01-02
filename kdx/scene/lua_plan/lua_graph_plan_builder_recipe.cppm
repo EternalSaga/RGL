@@ -1,5 +1,5 @@
 /**
- * lua_graph_plan_builder:recipe —— 从 `math_recipe_catalog` + `math_recipe_compiler` 单源
+ * lua_graph_plan_builder:recipe —— 从 `math_recipe_catalog` + `graph_compiler_recipe` 单源
  * 一次展开全部活跃 recipe 反向 pass（`GraphPlan::materialize_recipe_adjoints`）。
  *
  * ## 为什么是一条独立缝（判据 = 职责边界，不是文件余量）
@@ -7,7 +7,7 @@
  * 活跃前向 pass 编译整套反向段 → 逐条伴随 pass 的 op 排队」（走既有 builder 原语
  * `new_pass` / 边方法 / `insert_before`，再交 `applyFeaturePlan`）。两者输入契约与失效形态
  * 不同轴（附件规格错 vs recipe 编译/前置/backprop/幂等拒绝）；同时把 `math_recipe` /
- * `math_recipe_catalog` / `math_recipe_compiler` 的 import 关在实现分区里。
+ * `math_recipe_catalog` / `graph_compiler_recipe` 的 import 关在实现分区里。
  *
  * ## P4-B2：唯一生产路径（Lua 不再枚举 recipe id/开关）
  * 不按 recipe id / pass state 手抄表：编译器按图视图选活跃 recipe、逆拓扑排序并产
@@ -25,7 +25,7 @@ import render_graph_features;   // RgRefusalCode
 import math_view;               // MathEdgeRef / MathResourceKind
 import math_recipe;             // MathRecipe / decideRecipeMaterialize
 import math_recipe_catalog;     // recipe 声明表 + 门牌词表
-import math_recipe_compiler;    // 纯值反向执行描述推导
+import graph_compiler_recipe;    // 纯值反向执行描述推导
 import math_view_catalog;       // 逻辑视图 → 物理图附件（spec.name）映射
 import pass_vocabulary;         // kUpscalePrepareInputsState（动态色链头图事实解析）
 

@@ -1,19 +1,19 @@
 module;
-// This file is part of the Knodax math view declaration layer.
+// This file is part of the Knodax training subsystem.
 //
-// math_recipe_catalog:training_accum —— pass7（accumulate_sharpen）的**双伴随** MathRecipe
+// training_recipe_catalog_accum —— pass7（accumulate_sharpen）的**双伴随** MathRecipe
 // （`accum` = 高分辨率重放局部梯度 + velocity 参数梯度；`accum_lr` = 低分辨率输入确定性
-// gather 转置）+ 它们的边界适配器声明表（实现分区，零设备）。
+// gather 转置）+ 它们的边界适配器声明表（训练自持数据，零设备）。
 //
 // ## 拆的判据（职责边界，不是文件余量）
 //
 // pass7 同一前向有**两条**独立伴随 pass（`training_accum_adjoint` 写 HR 局部梯度与
 // velocity 块部分和；`training_accum_lr_adjoint` 把 HR 局部梯度确定性转置成 LR mask/luma
 // 邻接），`accum_lr` 消费 `accum` 产出的局部梯度视图（依赖由编译器端口 DAG 派生）。
-// 它与 pass5/pass6 的遮罩 seed 链（`math_recipe_catalog:training_mask`）在**端口形态、
+// 它与 pass5/pass6 的遮罩 seed 链（`training_recipe_catalog_mask`）在**端口形态、
 // 相位对数（1 对 vs 2 对）、边界适配器集合与参数引用**上不同轴；单文件装全部 recipe +
-// BoundaryOpSpec 会越过 500 代码行上限 ⟹ 按职责拆成两分区（先例 = `math_view_catalog:training`）；
-// 接口仍是唯一 export 模块（不 re-export 分区）。
+// BoundaryOpSpec 会越过 500 代码行上限 ⟹ 按职责拆成 mask / accum 两份数据文件（先例 =
+// `training_view_catalog`）；顶层 `training_recipe_catalog` 按 rcas → mask → accum 拼表。
 //
 // ## 动态链头色输入（`colorInput`）
 //
@@ -35,14 +35,14 @@ module;
 // K>1 / alpha 消费需要时在此增端口（若跨越帧则该端口同样标 `edgePolicy = historyDetach`），
 // 不提前实现 K>1。
 
-module math_recipe_catalog:training_accum;
+export module training_recipe_catalog_accum;
 
 import kdxstd;
 import math_view;
-import math_recipe;
 import math_recipe_catalog;
-import render_graph;     // kUpscale*Name / kTraining*Name 契约常量（训练 state 等价名暂用 PassName，Stage 4 迁出时换 training_pass_states）
-import pass_vocabulary;  // kUpscaleAccumulateSharpenState
+import training_pass_states;  // kTrainingAccumAdjointState / kTrainingAccumLrAdjointState
+import pass_vocabulary;      // kUpscaleAccumulateSharpenState
+import render_graph;         // kUpscale*Name / kTraining*Name 契约常量（Stage 5 迁出）
 
 namespace Knodax {
 namespace {
@@ -239,7 +239,7 @@ const std::array<MathRecipeDecl, 2> kTrainingAccumRecipeDecls{{
 			.ops = kAccumOps,
 			.adjoint = MathRecipeAdjoint{
 				.kind = RecipeAdjointKind::autoBwdThinWrapper,
-				.adjointPassState = kTrainingAccumAdjointPassName,
+				.adjointPassState = kTrainingAccumAdjointState,
 				.wrapperEntry = "trainingAccumReplay",
 				.sourceModule = "kdx/shaders/training_accum_adjoint.comp.slang",
 				.note = "静态薄包装 trainingAccumReplay 调 [Differentiable] upscale_math_accumulate "
@@ -256,7 +256,7 @@ const std::array<MathRecipeDecl, 2> kTrainingAccumRecipeDecls{{
 			.ops = kAccumLrOps,
 			.adjoint = MathRecipeAdjoint{
 				.kind = RecipeAdjointKind::manualEntry,
-				.adjointPassState = kTrainingAccumLrAdjointPassName,
+				.adjointPassState = kTrainingAccumLrAdjointState,
 				.entry = "main",
 				.sourceModule = "kdx/shaders/training_accum_lr_adjoint.comp.slang",
 				.note = "手写确定性 gather 转置（硬件双线性采样的精确转置，无 bwd_diff）；"
@@ -268,10 +268,20 @@ const std::array<MathRecipeDecl, 2> kTrainingAccumRecipeDecls{{
 
 }  // namespace
 
-/** 本分区边界适配器表（pass7 accum 的 STE/曝光/有限归零/归约/量化门/历史 detach）。 */
-std::span<const BoundaryOpSpec> trainingAccumBoundaryOps() { return kTrainingAccumBoundaryOps; }
+/**
+ * 本数据模块的边界适配器表（pass7 accum 的 STE/曝光/有限归零/归约/量化门/历史 detach）。
+ * @return 边界声明 span
+ */
+export std::span<const BoundaryOpSpec> trainingAccumBoundaryOps() {
+	return kTrainingAccumBoundaryOps;
+}
 
-/** 本分区 recipe 声明表（门牌 4 accum / 5 accum_lr）。 */
-std::span<const MathRecipeDecl> trainingAccumRecipeDecls() { return kTrainingAccumRecipeDecls; }
+/**
+ * 本数据模块的 recipe 声明表（门牌 4 accum / 5 accum_lr）。
+ * @return recipe 声明 span
+ */
+export std::span<const MathRecipeDecl> trainingAccumRecipeDecls() {
+	return kTrainingAccumRecipeDecls;
+}
 
 }  // namespace Knodax

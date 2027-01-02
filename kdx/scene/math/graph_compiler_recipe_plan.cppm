@@ -1,17 +1,17 @@
 module;
 // This file is part of the Knodax math view declaration layer.
 //
-// math_recipe_compiler:plan —— 编译器的**反向段 DAG 排序**兄弟实现分区（零设备）：
+// graph_compiler_recipe:plan —— 编译器的**反向段 DAG 排序**兄弟实现分区（零设备）：
 // 按图视图选活跃 recipe → 端口生产/消费关系建依赖 → 逆拓扑 + 稳定次序（同层按 catalog 顺序）
 // → 逐条调 compileMathRecipeAdjoint 产 desc。拆出的判据 = 职责边界（多 recipe 图级编排 vs
 // 单 recipe 执行描述编译），也避免单文件越过 500 代码行上限。
-module math_recipe_compiler:plan;
+module graph_compiler_recipe:plan;
 
 import kdxstd;
 import math_view;
 import math_recipe;
 import math_recipe_catalog;  // 目录单源（默认活跃 recipe 集合）
-import math_recipe_compiler;
+import graph_compiler_recipe;
 import :graph;  // 共享图视图解析（兄弟实现分区）
 
 namespace Knodax {

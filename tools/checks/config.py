@@ -248,26 +248,16 @@ GRAPH_COMPILER_OWN_LIST_VARS = (
     "KDX_SUB_GRAPH_COMPILER_MODULE_SOURCES",
 )
 # 执行层/非编译器 scene/frame/app/base/gfx/game/editor 禁止 import 的模块基名前缀：
-# 编译器实现模块（含全部分区）只准经公共入口 graph_compiler / graph_compiler_plans 消费；中性图契约 render_graph /
-# render_graph_features / 运行期槽位 render_graph_rt_slots / 纯值计划 render_graph_runtime_plan /
-# render_graph_slot_compat 允许（§4.3 禁名单字面范围）。
+# 编译器实现模块（含全部分区）只准经公共入口 graph_compiler / graph_compiler_plans /
+# graph_compiler_recipe 消费；中性图契约 render_graph / render_graph_features / 运行期槽位
+# render_graph_rt_slots / 纯值计划 render_graph_runtime_plan / render_graph_slot_compat 允许
+# （§4.3 禁名单字面范围）。Stage 4 起无训练白名单：所有非编译器模块（含子系统库）一视同仁。
 GRAPH_COMPILER_FORBIDDEN_PREFIXES = (
     "render_graph_feature_compiler",
-    "math_recipe_compiler",
     "lua_graph_plan",
     "lua_plan_provider",
     "render_graph_compiler",
 )
-# 阶段 4b：kdxsub_training 是子系统共享库，显式链接 kdxsub_graph_compiler 并消费 math recipe
-# 编译器类型（训练节点体的通用 recipe 反向体）；只有该目标三份模块清单允许 `math_recipe_compiler`
-# 前缀，其余禁名前缀对它照常生效（render_graph_compiler / lua_graph_plan / lua_plan_provider /
-# render_graph_feature_compiler 仍红）。训练文件仍进边界扫描面（不是"自己人跳过"）。
-GRAPH_COMPILER_TRAINING_LIST_VARS = (
-    "KDX_SUB_TRAINING_BASE_MODULE_SOURCES",
-    "KDX_SUB_TRAINING_FRAME_MODULE_SOURCES",
-    "KDX_SUB_TRAINING_APP_MODULE_SOURCES",
-)
-GRAPH_COMPILER_TRAINING_ALLOWED_PREFIXES = ("math_recipe_compiler",)
 GRAPH_COMPILER_BOUNDARY_DOC_ANCHOR = "docs/引擎分层细化_规范.md §4.3"
 
 # ─── 层内 zone（docs/引擎分层细化_规范.md §2；规则 = rules_zones.py）──────────
@@ -731,16 +721,17 @@ FSR_SPEC_MD = "docs/FSR纳入自身_规范.md"
 
 # ─── MathRecipe 目录对账（阶段 3 P3 + 阶段 4 P4-A，docs/数学视图_规范.md；规则 =
 # rules_math_view.math_recipe_checks，判据全景 → docs/风格检查规则.md §30）─────────────
-# recipe 表数据（含 BoundaryOpSpec 注册表）住 kdxscene 的 math_recipe_catalog 三份文件
-# 的 `@recipe-data` 标记区（impl = rcas 参考臂；training_mask = pass5/6 遮罩 seed 链；
-# training_accum = pass7 双伴随）；对账面 = math_ops.json / upscale_grad_manifest.lua /
-# math_view_catalog 两个实现分区 / 契约常量文件（含 math_recipe.cppm 的角色占位名）/
-# 参数注册表实现分区。三份文件的常量表并成一个数据面（数组名全局唯一、可跨文件引用）。
-MATH_RECIPE_CATALOGS = ("kdx/scene/math/math_recipe_catalog_impl.cppm",
-                        "kdx/scene/math/math_recipe_catalog_training_mask.cppm",
-                        "kdx/scene/math/math_recipe_catalog_training_accum.cppm")
+# recipe 表数据（含 BoundaryOpSpec 注册表）住训练自持三份数据文件（Stage 4 债-242 迁出
+# 图编译器）的 `@recipe-data` 标记区（rcas = rcas 参考臂 + loss/reduction 声明；mask =
+# pass5/6 遮罩 seed 链；accum = pass7 双伴随）；对账面 = math_ops.json /
+# upscale_grad_manifest.lua / 视图目录（内建 impl + 训练 view 表）/ 契约常量文件（含
+# math_recipe.cppm 的角色占位名）/ 参数注册表实现分区。三份文件的常量表并成一个数据面
+# （数组名全局唯一、可跨文件引用）。
+MATH_RECIPE_CATALOGS = ("kdx/app/subsystems/training/training_recipe_catalog_rcas.cppm",
+                        "kdx/app/subsystems/training/training_recipe_catalog_mask.cppm",
+                        "kdx/app/subsystems/training/training_recipe_catalog_accum.cppm")
 MATH_RECIPE_VIEW_CATALOGS = ("kdx/scene/math/math_view_catalog_impl.cppm",
-                              "kdx/scene/math/math_view_catalog_training.cppm")
+                              "kdx/app/subsystems/training/training_view_catalog.cppm")
 MATH_RECIPE_CONSTANT_FILES = ("kdx/scene/render_graph/render_graph_contracts.cppm",
                               "kdx/base/core/pass_vocabulary.cppm",
                               # 训练 pass state 常量与数组来源（Stage 3 债-242 从 pass_vocabulary 迁出；

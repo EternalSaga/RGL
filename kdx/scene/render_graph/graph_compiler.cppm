@@ -16,7 +16,7 @@ export import render_graph_feature_compiler;
 //                                     RgFeatureCompileResult / RgPlanProvider；本身
 //                                     export import render_graph_features）
 //
-// 为什么不把 lua_plan_provider / math_recipe_compiler 一起转出：scene 层内 zone 有严格
+// 为什么不把 lua_plan_provider / graph_compiler_recipe 一起转出：scene 层内 zone 有严格
 // tier 方向（render_graph tier0 ← math tier1 ← lua_plan tier2），本模块住最底层不能 import
 // 上层；需要 plan 前端/math recipe 的调用方走同目标的 `graph_compiler_plans`（住 lua_plan
-// zone，转出本模块 + lua_plan_provider + math_recipe_compiler）。
+// zone，转出本模块 + lua_plan_provider + graph_compiler_recipe）。

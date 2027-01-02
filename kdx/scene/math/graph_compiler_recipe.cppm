@@ -1,7 +1,14 @@
 module;
 // This file is part of the Knodax math view declaration layer.
 //
-// math_recipe_compiler —— MathRecipe 的**纯值图编译器**（kdxscene，零设备、零 Vulkan/Slang）。
+// graph_compiler_recipe —— MathRecipe 的**纯值图编译器**（kdxscene，零设备、零 Vulkan/Slang）。
+//
+// ## 公共入口定位
+//
+// 本模块是 `kdxsub_graph_compiler` 共享库的对外公共入口之一（与 `graph_compiler` /
+// `graph_compiler_plans` 并列）：只暴露中性的 MathRecipe 编译/打包机制（纯值类型 +
+// 纯函数），不承载任何具体子系统的 recipe 数据或特性语义；子系统（例如训练）可经公共
+// 入口消费本机制，不再直接 import 编译器实现分区。
 //
 // ## 为什么单独一个模块（拆的判据 = 职责边界，不是文件余量）
 //
@@ -19,7 +26,7 @@ module;
 // 缺导数入口 / 缺主输出 / 缺生产者 / 端口依赖成环 → 结构化 `MathRecipeCompileRefusal`，
 // 不回落手写表、不留默认值。
 
-export module math_recipe_compiler;
+export module graph_compiler_recipe;
 
 import kdxstd;
 export import math_view;  // MathRecipe 声明层类型 + ComputePushFieldKind / UpscalePushSourceKind
@@ -159,7 +166,7 @@ export struct MathRecipeBackwardPlan {
 	std::vector<RgComputeExecutionDesc> descs;
 };
 
-/** 训练反向段统一插入锚点（由训练段模块锚点给出；recipe 不再逐条手写）。 */
+/** MathRecipe 反向段统一插入锚点（由图计划锚点给出；recipe 不再逐条手写）。 */
 export std::string_view mathRecipeAdjointAnchorPass();
 
 /**

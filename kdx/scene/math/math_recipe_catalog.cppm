@@ -6,37 +6,22 @@ module;
 // ## 为什么住 kdxscene 而不是 kdxbase（拆的判据 = 依赖方向，不是文件余量）
 //
 // recipe 表数据里的 pass state / 视图 / 锚点名字全部取 `render_graph` 契约常量、
-// `pass_vocabulary`（内置 upscale state）与 `training_pass_states`（训练自持 state；
-// 注：本目录训练段仍暂住 compiler，Stage 4 迁入训练扩展）单源。`kdxbase` 不能向上
-// import kdxscene，也不许把名字另抄一份
-// ⟹ 目录表住 kdxscene，仅向下消费 `math_recipe` / `math_view` 纯类型（先例 =
-// `math_view_catalog`）。
+// `pass_vocabulary`（内置 upscale state）与扩展自持的 state 常量单源。`kdxbase` 不能
+// 向上 import kdxscene，也不许把名字另抄一份 ⟹ 目录表住 kdxscene，仅向下消费
+// `math_recipe` / `math_view` 纯类型（先例 = `math_view_catalog`）。
 //
-// ## 覆盖口径（阶段 3 P3）
+// ## 目录模型（内建表 + 扩展注册表）
 //
-// · BoundaryOpSpec 注册表 5 条（`rcas.store_ste` / `rcas.bitcast_config` /
-//   `rcas.exposure_fallback` / `rcas.finite_or_zero` / `rcas.fixed_order_reduction`）；
-// · rcas recipe 1 条（`rcas`）：前向 pass `upscale_rcas`、伴随 pass
-//   `training_rcas_adjoint`、16×16×1、sizeFrom `training_rcas_dinput`、insert_before
-//   `tonemap`；绑定 = training_dloss + 双相位 internal_upscaled_1/2 + param_buffer 读 +
-//   dinput/dparams_partial 写 + external 槽 exposure（不画图边）；op 序列引用 math_ops 7 个
-//   纯函数；固定梯度 manifest 行 id 引用 grad_51..55 + grad_58；参数引用 `sharpness`。
-// 表数据只存 id/名字引用（不复制签名/默认值/源码锚；各自真相源单处）。
-//
-// ## 阶段 4 P4-C 收口
-//
-// · `BoundaryOpSpec` 全表 24 条（含 `reactivity.history_detach` / `instability.history_detach`
-//   两条 historyDetach 边界；`accum.history_detach` 保留），3 对历史读端口显式
-//   `edgePolicy = historyDetach`（共 6 条边）；
-// · `lossReductionOps` 标记区（住 `math_recipe_catalog_impl.cppm`）登记 3 条保留的
-//   loss/reduction 专用节点声明（training_loss / training_loss_reduce /
-//   training_dparams_reduce），由 `mathReductionOpDecls()` 导出；不重写节点体、不新增 recipe。
+// 编译器对具体子系统的 recipe 零假设：内建目录为空；子系统（例如训练反向段）经
+// `registerMathRecipeCatalogExtension` 在启动期登记自己的 recipe / BoundaryOpSpec /
+// loss-reduction 声明表。查询与门牌按**注册序**拼成连续表（门牌序 = 声明序），
+// 注销时重建缓存并恢复空目录。
 //
 // ## 契约
 //
-// 判据 = tests/test_math_recipe_catalog.cppm（全表校验器通过 / view 引用在 catalog 存在 /
-// op 引用在 math_ops 存在 / 边界 id 唯一 / 与手写训练图 pass 形状一致性由 test_training_graph
-// 双轨对拍覆盖）；Python 检查器 = `rules_math_view` 的 recipe 对账。
+// 判据 = 对应子系统测试（全表校验器通过 / view 引用在 catalog 存在 / op 引用在 math_ops
+// 存在 / 边界 id 唯一 / 与图 pass 形状一致性）；Python 检查器 = `rules_math_view` 的
+// recipe 对账（解析扩展源文件里的 `@recipe-data` 标记区）。
 
 export module math_recipe_catalog;
 
@@ -53,8 +38,31 @@ export struct MathRecipeDecl {
 };
 
 /**
- * 全部 recipe 声明（声明序 = 门牌序；当前 1 条 rcas）。
- * @return recipe 声明 span
+ * 一个外部子系统登记的 recipe 目录扩展描述。
+ * `id` 是登记键（非空、唯一）；表数据由调用方保活（目录注册表只存 span，不复制表项）。
+ */
+export struct MathRecipeCatalogExtensionDesc {
+	std::string_view id;                                ///< 扩展唯一 id（非空；重复注册拒绝）
+	std::span<const MathRecipeDecl> recipes{};          ///< recipe 声明表（门牌序 = 声明序）
+	std::span<const BoundaryOpSpec> boundaryOps{};      ///< 边界适配器声明表
+	std::span<const MathReductionOpSpec> reductionOps{};  ///< loss/reduction 专用节点声明表
+};
+
+/**
+ * 登记一个 recipe 目录扩展（启动期显式调用；登记键为空/重复都抛 std::runtime_error）。
+ * @param desc 扩展描述（表数据 span 由调用方保活到注销）
+ */
+export void registerMathRecipeCatalogExtension(MathRecipeCatalogExtensionDesc desc);
+
+/**
+ * 注销一个 recipe 目录扩展（按登记键；未登记 = 无操作）。
+ * @param id 原登记键
+ */
+export void unregisterMathRecipeCatalogExtension(std::string_view id);
+
+/**
+ * 全部 recipe 声明（内建为空；扩展表按注册序拼接，门牌序 = 声明序）。
+ * @return recipe 声明 span（无扩展时为空）
  */
 export std::span<const MathRecipeDecl> mathRecipeDecls();
 
@@ -73,7 +81,7 @@ export const MathRecipeDecl* findMathRecipeDecl(std::string_view id);
 export const MathRecipeDecl* mathRecipeDeclById(RecipeId id);
 
 /**
- * 全部边界适配器声明表（BoundaryOpSpec）。
+ * 全部边界适配器声明表（内建为空；扩展表按注册序拼接）。
  * @return 边界声明 span
  */
 export std::span<const BoundaryOpSpec> boundaryOpDecls();
@@ -86,15 +94,14 @@ export std::span<const BoundaryOpSpec> boundaryOpDecls();
 export const BoundaryOpSpec* findBoundaryOpDecl(std::string_view id);
 
 /**
- * 全部保留的 loss/reduction 专用节点声明（training_loss / training_loss_reduce /
- * training_dparams_reduce；声明保留，不新增 recipe/不改节点体）。
+ * 全部保留的 loss/reduction 专用节点声明（内建为空；扩展表按注册序拼接）。
  * @return 声明 span
  */
 export std::span<const MathReductionOpSpec> mathReductionOpDecls();
 
 /**
  * 按 passState 名查 loss/reduction 专用节点声明。
- * @param passState 契约 pass state 名（如 "training_loss"）
+ * @param passState 契约 pass state 名
  * @return 命中项指针；未命中返回 nullptr
  */
 export const MathReductionOpSpec* findMathReductionOpDecl(std::string_view passState);

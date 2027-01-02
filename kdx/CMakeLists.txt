@@ -1044,19 +1044,16 @@ set(KDX_SUB_GRAPH_CONTRACT_MODULE_SOURCES
 set(KDX_SUB_GRAPH_COMPILER_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_compiler.cppm"  # 阶段 4c：图编译器主接口（5 条编译入口声明；原住 render_graph 主接口）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/graph_compiler.cppm"  # 阶段 4c：编译器窄公共入口·核心（render_graph zone：export import render_graph_compiler / render_graph_feature_compiler；zone tier0 不能拖 lua_plan/math）
-    "${CMAKE_CURRENT_SOURCE_DIR}/scene/lua_plan/graph_compiler_plans.cppm"  # 阶段 4c：编译器窄公共入口·plan 前端（lua_plan zone tier2：转出 graph_compiler + lua_plan_provider；阶段 4b 删除 math_recipe_compiler 临时转出，训练 .so 直接经 kdxsub_graph_compiler 消费）
-    "${CMAKE_CURRENT_SOURCE_DIR}/scene/math/math_view_catalog.cppm"  # 阶段 1 第 2/3 小步：数学视图图附件声明目录接口（G-buffer 5 张 Image + upscale 23 物理附件 25 个逻辑视图 + 参数缓冲 + training 19 张 Image / 6 个 Buffer 的声明表与按 viewName 查询）。拆的判据 = 依赖方向（附件名唯一来源在 kdxscene 的 render_graph 契约；kdxbase 不能向上 import kdxscene，也不许复制名字 ⟹ 目录住 kdxscene，仅向下消费 math_view 纯类型）；判据 = tests/test_math_view_catalog.cppm
-    "${CMAKE_CURRENT_SOURCE_DIR}/scene/math/math_view_catalog_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = 接口瘦身：纯值类型/声明在接口，G-buffer/upscale 的静态声明表 + 查全表实现住本例）
-    "${CMAKE_CURRENT_SOURCE_DIR}/scene/math/math_view_catalog_training.cppm"  # 同上（兄弟实现分区单元，与接口同登记 FILE_SET；拆的判据 = 职责边界：training 19 图/6 buffer 带 `temporal` 两态且对齐 trainingImageAttachmentDescs()，与 G-buffer/upscale 的静态表不同轴；拆出避免主实现文件贴 500 行上限；接口不 re-export 分区）
-    "${CMAKE_CURRENT_SOURCE_DIR}/scene/math/math_recipe_catalog.cppm"  # 阶段 3 P3：recipe/BoundaryOpSpec 声明目录接口（kdxscene，零设备）。拆的判据 = 依赖方向（pass state/视图/锚点名字取 render_graph 契约常量与 pass_vocabulary 单源；kdxbase 不能向上 import kdxscene ⟹ 目录住 kdxscene，仅向下消费 math_recipe/math_view；先例 = math_view_catalog）；判据 = tests/test_math_recipe_catalog.cppm + rules_math_view recipe 对账
-    "${CMAKE_CURRENT_SOURCE_DIR}/scene/math/math_recipe_catalog_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = 接口瘦身：rcas 参考臂的 BoundaryOpSpec 注册表 + rcas recipe 静态声明表 + 全表合并查表住本例；数据只存 id/名字引用）
-    "${CMAKE_CURRENT_SOURCE_DIR}/scene/math/math_recipe_catalog_training_mask.cppm"  # 阶段 4 P4-A：math_recipe_catalog 的兄弟实现分区 :training_mask——pass5 reactivity / pass6 instability 两条遮罩 seed 链 recipe + 它们的边界适配器 + 与 pass7 低分辨率转置共用的 transpose.* 边界。拆的判据 = 职责边界（遮罩 seed 链 vs pass7 颜色/低分辨率邻接链：前置依赖形态/相位对数/边界集合不同轴；4 条 recipe + 17 条 BoundaryOpSpec 装一个文件会越过 500 代码行上限）；接口不 re-export 分区
-    "${CMAKE_CURRENT_SOURCE_DIR}/scene/math/math_recipe_catalog_training_accum.cppm"  # 同上（兄弟实现分区 :training_accum——pass7 双伴随 accum / accum_lr recipe + 边界；accum_lr 前置 pass = accum；动态色链头绑定走 RecipeBindingSource::chainColorInput）
-    "${CMAKE_CURRENT_SOURCE_DIR}/scene/math/math_recipe_compiler.cppm"  # 阶段 4 P4-B1：MathRecipe 纯值图编译器接口（kdxscene，零设备）：输入图视图 + recipe + 反射元数据 → RgComputeExecutionDesc（纯值：pass/shader/entry/SPV、反射序 binding 表、push 字段来源表、workgroup、sizeFrom、相位变体、端口 DAG/逆拓扑排序）；拆的判据 = 职责边界（编译器只推导不落图/不碰设备，落图仍归 lua_graph_plan_builder_recipe）
-    "${CMAKE_CURRENT_SOURCE_DIR}/scene/math/math_recipe_compiler_impl.cppm"  # 同上（实现分区单元：单 recipe 执行描述编译 = 图边/sizeFrom + 反射元数据/push 规范上下文 + binding 表校验；接口 BMI 瘦身、builder 导入闭包只 +1）
-    "${CMAKE_CURRENT_SOURCE_DIR}/scene/math/math_recipe_compiler_graph.cppm"  # 同上（兄弟实现分区 :graph：图视图解析共享细节；拆的判据 = 职责边界 + 单文件代码行上限）
-    "${CMAKE_CURRENT_SOURCE_DIR}/scene/math/math_recipe_compiler_plan.cppm"  # 同上（兄弟实现分区 :plan：多 recipe 端口 DAG 逆拓扑排序与活跃 recipe 选择；与单 recipe 编译不同轴）
-    "${CMAKE_CURRENT_SOURCE_DIR}/scene/math/math_recipe_compiler_push.cppm"  # 同上（实现分区 :push：执行描述 push 字节计划校验/打包（纯值零设备，构造期硬拒绝 + 无 GPU 单测可跑）；拆的判据 = 职责边界（字节计划与写入 vs 图视图编译/描述符装配））
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/lua_plan/graph_compiler_plans.cppm"  # 阶段 4c：编译器窄公共入口·plan 前端（lua_plan zone tier2：转出 graph_compiler + lua_plan_provider）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/math/math_view_catalog.cppm"  # 阶段 1 第 2/3 小步 + Stage 4（债-242）：数学视图图附件声明目录接口（内建 G-buffer 5 张 Image + upscale 23 物理附件 25 个逻辑视图 + 参数缓冲；外部子系统经 MathViewCatalogExtensionDesc 显式登记自有表，查询/门牌按「内建表 → 注册序」拼接）。拆的判据 = 依赖方向（附件名唯一来源在 kdxscene 的 render_graph 契约；kdxbase 不能向上 import kdxscene，也不许复制名字 ⟹ 目录住 kdxscene，仅向下消费 math_view 纯类型）；判据 = tests/test_math_view_catalog.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/math/math_view_catalog_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = 接口瘦身：纯值类型/声明在接口，G-buffer/upscale 静态表 + 扩展注册表（存 span/注册序）+ 查全表实现住本例）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/math/math_recipe_catalog.cppm"  # 阶段 3 P3 + Stage 4（债-242）：recipe/BoundaryOpSpec 声明目录接口（kdxscene，零设备；内建为空，子系统经 MathRecipeCatalogExtensionDesc 显式登记）。拆的判据 = 依赖方向（pass state/视图/锚点名字取契约常量与子系统自持 state 单源；kdxbase 不能向上 import kdxscene ⟹ 目录住 kdxscene，仅向下消费 math_recipe/math_view；先例 = math_view_catalog）；判据 = rules_math_view recipe 对账 + 子系统测试
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/math/math_recipe_catalog_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = 接口瘦身：外部扩展注册表 + 按注册序重建的合并缓存 + 按 id/门牌查表住本例）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/math/graph_compiler_recipe.cppm"  # 阶段 4 P4-B1 + Stage 4（债-242）：MathRecipe 纯值图编译器接口 / kdxsub_graph_compiler 公共入口之一（与 graph_compiler / graph_compiler_plans 并列；kdxscene，零设备）：输入图视图 + recipe + 反射元数据 → RgComputeExecutionDesc（纯值：pass/shader/entry/SPV、反射序 binding 表、push 字段来源表、workgroup、sizeFrom、相位变体、端口 DAG/逆拓扑排序）；拆的判据 = 职责边界（编译器只推导不落图/不碰设备，落图仍归 lua_graph_plan_builder_recipe）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/math/graph_compiler_recipe_impl.cppm"  # 同上（实现分区单元：单 recipe 执行描述编译 = 图边/sizeFrom + 反射元数据/push 规范上下文 + binding 表校验；接口 BMI 瘦身、builder 导入闭包只 +1）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/math/graph_compiler_recipe_graph.cppm"  # 同上（兄弟实现分区 :graph：图视图解析共享细节；拆的判据 = 职责边界 + 单文件代码行上限）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/math/graph_compiler_recipe_plan.cppm"  # 同上（兄弟实现分区 :plan：多 recipe 端口 DAG 逆拓扑排序与活跃 recipe 选择；与单 recipe 编译不同轴）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/math/graph_compiler_recipe_push.cppm"  # 同上（实现分区 :push：执行描述 push 字节计划校验/打包（纯值零设备，构造期硬拒绝 + 无 GPU 单测可跑）；拆的判据 = 职责边界（字节计划与写入 vs 图视图编译/描述符装配））
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_compute.cppm"  # compute pass 档第一刀：compute 预检 + storage 三方匹配（:compute 接口分区；拆的判据 = 职责边界「compute 申报合法性」vs「布局链推导主循环」，触发点 = 加 storageImage 两档后 :impl 实测 462/500 贴线再 +55 破线；先例 = :usage/:decorate/:rtslot 三次同款）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph/render_graph_attachment_spec.cppm"  # 多 mip/多描述符能力单元（W-D1）：图属 RT 规格声明合法性（:attachment_spec 接口分区；拆的判据 = 职责边界「一张 RT 的规格自不自洽」vs「布局链推导主循环」，输入只有 RgAttachmentDesc、不碰游标；触发点 = :impl 实测 483/500 代码行，本刀再加一条校验链）
@@ -1456,6 +1453,11 @@ set(KDX_SUB_TRAINING_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/training/training_graph_extension.cppm"  # 同上（Stage 2，债-242）：训练图扩展注册薄接口（只声明 registerTrainingGraphExtensions；不把特性编译器闭包带进调用方）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/training/training_graph_extension_impl.cppm"  # 同上（实现分区 :impl）：训练自持图扩展描述符——upscale.train feature/loss schema/意图与 backprop 种子/资源登记/plan 脚本/命名能力位/词表
     "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/training/training_graph_vocabulary.cppm"  # 同上（Stage 3，债-242）：训练自持 Lua 图词表（附件/pass 名 + 特性 id；compute state 复用 training_pass_states），经扩展注册供 prelude 运行期追加
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/training/training_view_catalog.cppm"  # Stage 4（债-242）：训练自持数学视图声明表（19 Image + 6 Buffer + temporal 两态 span）+ trainingViewCatalogExtension（经扩展 onRegister 登记进 math_view_catalog）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/training/training_recipe_catalog_rcas.cppm"  # 同上（训练 recipe 数据 1/3）：rcas 参考臂 5 条 BoundaryOpSpec + rcas recipe（门牌 1）+ 3 条 loss/reduction 声明（@recipe-data 标记区）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/training/training_recipe_catalog_mask.cppm"  # 同上（训练 recipe 数据 2/3）：pass5/6 遮罩 seed 链 reactivity / instability recipe（门牌 2/3）+ 13 条边界适配器
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/training/training_recipe_catalog_accum.cppm"  # 同上（训练 recipe 数据 3/3）：pass7 双伴随 accum / accum_lr recipe（门牌 4/5）+ 6 条边界适配器
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/training/training_recipe_catalog.cppm"  # 同上（训练 recipe 目录顶层组合）：按 rcas → mask → accum 拼成 trainingRecipeCatalogExtension（经扩展 onRegister 登记进 math_recipe_catalog）
 )
 
 # ── 归属完整性闸门（configure 期，违反即 FATAL_ERROR）────────────────────
@@ -1840,9 +1842,9 @@ add_dependencies(kdxsub_graph_contracts reflection_check)
 
 # ── kdxsub_graph_compiler：图编译器独立共享库（阶段 4c，规范 §4.3 硬验收）──────────────
 # 模块清单 = KDX_SUB_GRAPH_COMPILER_MODULE_SOURCES（编译核 + 特性编译器 + plan 前端 +
-# math recipe/view 目录 + 图编译器窄公共入口 graph_compiler / graph_compiler_plans）。文件仍按 scene zone 归属，目标只是
+# math recipe/view 目录 + 图编译器窄公共入口 graph_compiler / graph_compiler_plans / graph_compiler_recipe）。文件仍按 scene zone 归属，目标只是
 # 编译清单聚合（每模块恰好进一个目标，configure 期唯一性闸门覆盖）。不链 kdxscene/kdxframe/app：
-# 执行层只能经中性契约（render_graph）或窄公共入口（graph_compiler / graph_compiler_plans）消费编译器，不得反向被依赖。
+# 执行层只能经中性契约（render_graph）或窄公共入口（graph_compiler / graph_compiler_plans / graph_compiler_recipe）消费编译器，不得反向被依赖。
 # KDX_SOURCE_ROOT：lua_plan_provider 的 Lua plan 源树路径（开发态 data/plans/...），原挂 kdxscene，
 # 随模块迁入必须同挂本目标，否则源树路径静默失效。
 add_library(kdxsub_graph_compiler SHARED)
@@ -1986,7 +1988,7 @@ add_dependencies(kdxsub_playground reflection_check)
 # ── kdxsub_training：dev-only 训练子系统共享库（阶段 4b；KDX_TRAINING 默认 ON）─────────
 # 三份模块清单（base/frame/app，文件仍住原 zone 不搬家）+ KDX_TRAINING 构建开关。
 # 依赖方向：子系统库允许依赖 kdxsub_contracts（契约）与 kdxsub_graph_compiler（训练节点体
-# 的通用 recipe 反向体消费 math_recipe_compiler）；反向（核心/图编译器 import 训练模块）禁止。
+# 的通用 recipe 反向体消费 graph_compiler_recipe 公共入口）；反向（核心/图编译器 import 训练模块）禁止。
 # SHARED（非 STATIC）的同 4a/4c 理由：跨 .so 只一份模块实现/类型身份，kdx/kdx_tests 直接链接
 # 并 import 同一份 BMI（不 dlopen、不设 C ABI 壳）。OFF：不建本目标（也不链/不编 SPV/plan/测试）。
 if(KDX_TRAINING)

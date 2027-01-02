@@ -8,6 +8,10 @@ import render_graph_features;
 import render_graph;
 import training_pass_states;
 import training_graph_vocabulary;
+import training_view_catalog;
+import training_recipe_catalog;
+import math_view_catalog;
+import math_recipe_catalog;
 import runtime_config;
 import training_config;
 import subsystem_identity;
@@ -145,6 +149,23 @@ RgGraphExtensionVocabulary trainingVocabulary(const void*) {
 	return trainingGraphExtensionVocabulary();
 }
 
+/** 注册期挂钩：登记训练自持 view / recipe 目录（即使 enabled=false，只要扩展被注册即登记）。 */
+void registerTrainingCatalogs(const void*) {
+	registerMathViewCatalogExtension(trainingViewCatalogExtension());
+	try {
+		registerMathRecipeCatalogExtension(trainingRecipeCatalogExtension());
+	} catch (...) {
+		unregisterMathViewCatalogExtension(kTrainingGraphExtensionId);
+		throw;
+	}
+}
+
+/** 清理期挂钩：按注册反序注销训练 view / recipe 目录。 */
+void unregisterTrainingCatalogs(const void*) {
+	unregisterMathRecipeCatalogExtension(kTrainingGraphExtensionId);
+	unregisterMathViewCatalogExtension(kTrainingGraphExtensionId);
+}
+
 /** provider 未装载时的结构化拒绝兜底（仅训练特性；其它 feature id 返回空不接管）。 */
 RgFeaturePlanFn trainingPlanFallback(std::string_view featureId, const void*) {
 	if (featureId != kTrainingGraphFeatureId)
@@ -180,6 +201,8 @@ RgGraphExtensionDesc trainingGraphExtension(std::shared_ptr<const void> context)
 		.capabilityKey = kTrainingCapabilityKey,
 		.capabilityAvailable = &trainingCapabilityAvailable,
 		.planFunction = &trainingPlanFallback,
+		.onRegister = &registerTrainingCatalogs,
+		.onUnregister = &unregisterTrainingCatalogs,
 	};
 }
 

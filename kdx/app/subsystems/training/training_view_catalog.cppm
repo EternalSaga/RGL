@@ -1,25 +1,27 @@
 module;
-// This file is part of the Knodax math view declaration layer.
+// This file is part of the Knodax training subsystem.
 //
-// math_view_catalog:training —— 训练图 `upscale.train` 的声明表实现分区（19 张 Image +
-// 6 个 Buffer 的静态表与 `temporal` 两态 span 函数）。
+// training_view_catalog —— 训练图 `upscale.train` 的逻辑视图声明表（19 张 Image +
+// 6 个 Buffer 的静态表与 `temporal` 两态 span 函数）+ 视图目录扩展描述。
 //
 // ## 拆的判据（职责边界，不是文件余量）
 //
-// 训练图与 G-buffer/upscale 的目录表在**输入契约与生命周期**上不同轴：本分区的每一项都
-// 对齐 `trainingImageAttachmentDescs(bool temporal)`（基础 14 图/3 buffer + temporal 追加
-// 5 图/3 buffer，末尾追加不动既有槽号），名字全部取 `render_graph` 的 `kTraining*Name`
-// 契约常量；G-buffer/upscale 表无 `temporal` 两态且各自对齐 `kGBufferAttachments` /
-// `upscaleOwnAttachmentDescs()`。拆出后接口仍是唯一 export 模块（不 re-export 分区），
-// 两个分区文件各自远低于 500 代码行上限。
+// 训练图视图表是训练语义（对齐 `trainingImageAttachmentDescs(bool temporal)`：基础 14 图 /
+// 3 buffer + temporal 追加 5 图 / 3 buffer，末尾追加不动既有槽号），必须随训练子系统
+// 自持；编译器只提供中性视图目录扩展注册面（`math_view_catalog` 的
+// `MathViewCatalogExtensionDesc`）。本模块经 `trainingViewCatalogExtension()` 把全量表
+// 交给 `training_graph_extension:impl` 在扩展注册期登记，查询/门牌按注册序排在内建
+// G-buffer/upscale 表之后（编号逐位不变）。
+//
+// 名字暂取 `render_graph` 契约的 `kTraining*Name` 常量（Stage 5 再随附件规格工厂迁入训练）。
 //
 // ## 契约
 //
-// 判据 = tests/test_math_view_catalog.cppm（全表过校验器 / 与
+// 判据 = tests/test_training_math_view_catalog.cppm（全表过校验器 / 与
 // `trainingImageAttachmentDescs(false/true)` 逐字段对账 / Buffer 字段独立期望 /
-// `fixedPointAnchor` 源码锚正例 / 变异红线 M10 见该文件头）。
+// `fixedPointAnchor` 源码锚正例 / 注册-注销门牌恢复）。
 
-module math_view_catalog:training;
+export module training_view_catalog;
 
 import kdxstd;
 import math_view;
@@ -72,7 +74,7 @@ constexpr size_t kTrainingImageBaseCount = 14u;
 /** 基础图（temporal=false）的 Buffer 槽位数。 */
 constexpr size_t kTrainingBufferBaseCount = 3u;
 
-// 表 3a：训练图 19 张 Image（前 14 = 基础图，后 5 = temporal 追加；顺序 = 图附件工厂顺序）。
+// 表：训练图 19 张 Image（前 14 = 基础图，后 5 = temporal 追加；顺序 = 图附件工厂顺序）。
 // 梯度侧资源通道语义连续但 differentiable=false、adjoint=nonDiff——自身即终端伴随/读数。
 constexpr std::array<ImageViewDecl, 19> kTrainingImageDecls{{
 	{.viewName = kTrainingGtName,
@@ -184,7 +186,7 @@ constexpr std::array<ImageViewDecl, 19> kTrainingImageDecls{{
 			AdjointPolicy::nonDiff)},
 }};
 
-// 表 3b：训练图 6 个 Buffer（前 3 = 基础图，后 3 = temporal 追加）。
+// 表：训练图 6 个 Buffer（前 3 = 基础图，后 3 = temporal 追加）。
 constexpr std::array<BufferViewDecl, 6> kTrainingBufferDecls{{
 	{.viewName = kTrainingGtBufferName,
 		.spec = BufferViewSpec{.name = kTrainingGtBufferName,
@@ -237,16 +239,34 @@ constexpr std::array<BufferViewDecl, 6> kTrainingBufferDecls{{
 
 }  // namespace
 
-/** 训练图 Image 声明表（基础 14 张；temporal=true 返回全量 19 张）。 */
-std::span<const ImageViewDecl> trainingImageViewDecls(bool temporal) {
+/**
+ * 训练图 Image 声明表（基础 14 张；`temporal=true` 返回全量 19 张）。
+ * @param temporal false = 基础 14 图；true = 基础 + temporal 追加项（19 图）
+ * @return training Image 视图声明 span（每项 viewName == spec.name）
+ */
+export std::span<const ImageViewDecl> trainingImageViewDecls(bool temporal) {
 	const size_t count = temporal ? kTrainingImageDecls.size() : kTrainingImageBaseCount;
 	return std::span<const ImageViewDecl>{kTrainingImageDecls.data(), count};
 }
 
-/** 训练图 Buffer 声明表（基础 3 枚；temporal=true 返回全量 6 枚）。 */
-std::span<const BufferViewDecl> trainingBufferViewDecls(bool temporal) {
+/**
+ * 训练图 Buffer 声明表（基础 3 枚；`temporal=true` 返回全量 6 枚）。
+ * @param temporal false = 基础 3 buffer；true = 基础 + temporal 追加项（6 buffer）
+ * @return training Buffer 视图声明 span（每项 viewName == spec.name）
+ */
+export std::span<const BufferViewDecl> trainingBufferViewDecls(bool temporal) {
 	const size_t count = temporal ? kTrainingBufferDecls.size() : kTrainingBufferBaseCount;
 	return std::span<const BufferViewDecl>{kTrainingBufferDecls.data(), count};
+}
+
+/**
+ * 训练视图目录扩展描述（供启动期登记进 `math_view_catalog`）。
+ * @return 扩展描述（id="training"，Image/Buffer 均为全量表）
+ */
+export MathViewCatalogExtensionDesc trainingViewCatalogExtension() {
+	return MathViewCatalogExtensionDesc{.id = "training",
+		.imageDecls = trainingImageViewDecls(true),
+		.bufferDecls = trainingBufferViewDecls(true)};
 }
 
 }  // namespace Knodax

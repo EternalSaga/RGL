@@ -9,6 +9,7 @@ export import lua_plan_provider;
 // LuaPlanProvider）经本模块拿齐，不直接 import 编译器实现模块（静态规则
 // `graph_compiler_boundary_checks` 拦截）。
 //
-// 阶段 4b：原临时转出 `math_recipe_compiler` 的例外已删除——训练节点体迁入
-// `kdxsub_training` 后由该子系统共享库直接链 `kdxsub_graph_compiler` 并 import
-// `math_recipe_compiler`（静态规则把训练三份清单显式允许该前缀，详见 config.py）。
+// `graph_compiler_recipe` 是同级窄公共入口（MathRecipe 纯值编译机制，非实现模块），
+// 需要 recipe 编译机制的子系统（如 `kdxsub_training` 的通用 recipe 反向体）直接用
+// `import graph_compiler_recipe`；实现分区/内部模块仍由 `graph_compiler_boundary_checks`
+// 禁名拦截（公共入口 = `graph_compiler` / `graph_compiler_plans` / `graph_compiler_recipe`）。

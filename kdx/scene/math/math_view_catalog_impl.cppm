@@ -2,9 +2,8 @@ module;
 // This file is part of the Knodax math view declaration layer.
 //
 // math_view_catalog 的实现分区（`math_view_catalog:impl`）：G-buffer/upscale 的静态声明表
-// + 按 viewName 查表（查全部 G-buffer / upscale / training 表）；接口 BMI
-// （math_view_catalog.cppm）只留纯值类型与声明。训练图表住兄弟实现分区
-// `math_view_catalog:training`（拆的判据 = `temporal` 两态契约与 G-buffer/upscale 不同轴）。
+// + 外部子系统视图目录扩展注册表 + 按 viewName/门牌查表；接口 BMI（math_view_catalog.cppm）
+// 只留纯值类型与声明。
 //
 // ## 名字单一来源
 //
@@ -24,17 +23,24 @@ module;
 //    `r16_sfloat` 物理附件是帧内双角色别名（`upscale_tables.cppm:362-364` 把
 //    `farthestDepth` 与 `lumaInstability` 两个逻辑绑定都解析到 `intermediateFp16x1`）。
 //
+// ## 扩展表（中性目录扩展）
+//
+// 内建表之外的逻辑视图由子系统经 `registerMathViewCatalogExtension` 显式登记；注册表是
+// 进程级单例（函数内 static，无全局构造顺序问题），存 span（调用方保活），固定表序 =
+// 注册序。查询/门牌/词表一律「内建表 → 注册扩展表」，门牌编号保持该声明序；
+// `unregisterMathViewCatalogExtension` 移除扩展后门牌恢复为仅内建表。
+//
 // ## 契约
 //
 // 判据 = tests/test_math_view_catalog.cppm（每个 spec 过校验器 / viewName 全局唯一 /
-// 与 `kGBufferAttachments` 及 `upscaleOwnAttachmentDescs()` 逐字段对账 / 多视图断言）。
+// 与 `kGBufferAttachments` 及 `upscaleOwnAttachmentDescs()` 逐字段对账 / 多视图断言 /
+// 扩展注册面正反锚）。
 
 module math_view_catalog:impl;
 
 import kdxstd;
 import math_view;
 import math_view_catalog;
-import :training;     // 兄弟实现分区：training 表（find* 搜全量含 temporal）
 import render_graph;  // kGBuffer* / kUpscale*Name / kUpscaleParamBufferName 契约名字
 
 namespace Knodax {
@@ -275,6 +281,60 @@ constexpr std::array<BufferViewDecl, 1> kUpscaleBufferDecls{{
 
 }  // namespace
 
+namespace {
+
+/** 一条已登记视图目录扩展（存 span；表数据由调用方保活）。 */
+struct ViewCatalogExtensionEntry {
+	std::string_view id;
+	std::span<const ImageViewDecl> imageDecls;
+	std::span<const BufferViewDecl> bufferDecls;
+};
+
+/** 视图目录扩展注册表本体（函数内 static = 无全局构造顺序问题）。 */
+struct ViewCatalogExtensionRegistry {
+	std::vector<ViewCatalogExtensionEntry> entries;
+};
+
+/** 进程级扩展注册表单例（启动期单线程写、之后只读；固定表序 = 注册序）。 */
+ViewCatalogExtensionRegistry& extensionRegistry() {
+	static ViewCatalogExtensionRegistry instance;
+	return instance;
+}
+
+/** Image 门牌（0-based，内建 gbuffer/upscale 后接扩展注册序）寻址。 */
+const ImageViewDecl* imageDeclAt(uint32_t index) {
+	const auto gbuffer = gbufferImageViewDecls();
+	if (index < gbuffer.size())
+		return &gbuffer[index];
+	index -= static_cast<uint32_t>(gbuffer.size());
+	const auto upscale = upscaleImageViewDecls();
+	if (index < upscale.size())
+		return &upscale[index];
+	index -= static_cast<uint32_t>(upscale.size());
+	for (const auto& entry : extensionRegistry().entries) {
+		if (index < entry.imageDecls.size())
+			return &entry.imageDecls[index];
+		index -= static_cast<uint32_t>(entry.imageDecls.size());
+	}
+	return nullptr;
+}
+
+/** Buffer 门牌（0-based，内建 upscale 后接扩展注册序）寻址。 */
+const BufferViewDecl* bufferDeclAt(uint32_t index) {
+	const auto upscale = upscaleBufferViewDecls();
+	if (index < upscale.size())
+		return &upscale[index];
+	index -= static_cast<uint32_t>(upscale.size());
+	for (const auto& entry : extensionRegistry().entries) {
+		if (index < entry.bufferDecls.size())
+			return &entry.bufferDecls[index];
+		index -= static_cast<uint32_t>(entry.bufferDecls.size());
+	}
+	return nullptr;
+}
+
+}  // namespace
+
 std::span<const ImageViewDecl> gbufferImageViewDecls() {
 	return kGBufferImageDecls;
 }
@@ -287,6 +347,26 @@ std::span<const BufferViewDecl> upscaleBufferViewDecls() {
 	return kUpscaleBufferDecls;
 }
 
+void registerMathViewCatalogExtension(MathViewCatalogExtensionDesc desc) {
+	if (desc.id.empty())
+		throw std::runtime_error("math_view_catalog: view catalog extension id is empty");
+	auto& entries = extensionRegistry().entries;
+	for (const auto& entry : entries)
+		if (entry.id == desc.id)
+			throw std::runtime_error("math_view_catalog: duplicate view catalog extension '"
+				+ std::string{desc.id} + "'");
+	entries.push_back(ViewCatalogExtensionEntry{.id = desc.id,
+		.imageDecls = desc.imageDecls, .bufferDecls = desc.bufferDecls});
+}
+
+void unregisterMathViewCatalogExtension(std::string_view id) {
+	auto& entries = extensionRegistry().entries;
+	const auto it = std::ranges::find_if(entries,
+		[&](const ViewCatalogExtensionEntry& entry) { return entry.id == id; });
+	if (it != entries.end())
+		entries.erase(it);
+}
+
 const ImageViewDecl* findImageViewDecl(std::string_view viewName) {
 	for (const auto& decl : kGBufferImageDecls)
 		if (decl.viewName == viewName)
@@ -294,9 +374,10 @@ const ImageViewDecl* findImageViewDecl(std::string_view viewName) {
 	for (const auto& decl : kUpscaleImageDecls)
 		if (decl.viewName == viewName)
 			return &decl;
-	for (const auto& decl : trainingImageViewDecls(true))
-		if (decl.viewName == viewName)
-			return &decl;
+	for (const auto& entry : extensionRegistry().entries)
+		for (const auto& decl : entry.imageDecls)
+			if (decl.viewName == viewName)
+				return &decl;
 	return nullptr;
 }
 
@@ -304,43 +385,12 @@ const BufferViewDecl* findBufferViewDecl(std::string_view viewName) {
 	for (const auto& decl : kUpscaleBufferDecls)
 		if (decl.viewName == viewName)
 			return &decl;
-	for (const auto& decl : trainingBufferViewDecls(true))
-		if (decl.viewName == viewName)
-			return &decl;
+	for (const auto& entry : extensionRegistry().entries)
+		for (const auto& decl : entry.bufferDecls)
+			if (decl.viewName == viewName)
+				return &decl;
 	return nullptr;
 }
-
-namespace {
-
-/** Image 门牌（1-based）的三表寻址（声明序与 imageViewDeclById/vocabulary 共用）。 */
-const ImageViewDecl* imageDeclAt(uint32_t index) {
-	const auto gbuffer = gbufferImageViewDecls();
-	const auto upscale = upscaleImageViewDecls();
-	const auto training = trainingImageViewDecls(true);
-	if (index < gbuffer.size())
-		return &gbuffer[index];
-	index -= static_cast<uint32_t>(gbuffer.size());
-	if (index < upscale.size())
-		return &upscale[index];
-	index -= static_cast<uint32_t>(upscale.size());
-	if (index < training.size())
-		return &training[index];
-	return nullptr;
-}
-
-/** Buffer 门牌索引（0-based）的两表寻址。 */
-const BufferViewDecl* bufferDeclAt(uint32_t index) {
-	const auto upscale = upscaleBufferViewDecls();
-	const auto training = trainingBufferViewDecls(true);
-	if (index < upscale.size())
-		return &upscale[index];
-	index -= static_cast<uint32_t>(upscale.size());
-	if (index < training.size())
-		return &training[index];
-	return nullptr;
-}
-
-}  // namespace
 
 const ImageViewDecl* imageViewDeclById(ViewSpecId id) {
 	const uint32_t raw = static_cast<uint32_t>(id);
@@ -365,7 +415,8 @@ std::vector<std::pair<std::string_view, ViewSpecId>> imageViewSpecVocabulary() {
 	};
 	append(gbufferImageViewDecls());
 	append(upscaleImageViewDecls());
-	append(trainingImageViewDecls(true));
+	for (const auto& entry : extensionRegistry().entries)
+		append(entry.imageDecls);
 	return out;
 }
 
@@ -378,7 +429,8 @@ std::vector<std::pair<std::string_view, ViewSpecId>> bufferViewSpecVocabulary() 
 					+ static_cast<uint32_t>(out.size()) + 1u));
 	};
 	append(upscaleBufferViewDecls());
-	append(trainingBufferViewDecls(true));
+	for (const auto& entry : extensionRegistry().entries)
+		append(entry.bufferDecls);
 	return out;
 }
 

@@ -1,8 +1,8 @@
 module;
-// This file is part of the Knodax math view declaration layer.
+// This file is part of the Knodax training subsystem.
 //
-// math_recipe_catalog:training_mask —— pass5（reactivity）/ pass6（instability）两条**遮罩链**
-// MathRecipe + 它们与 pass7 低分辨率转置共用的边界适配器声明表（实现分区，零设备）。
+// training_recipe_catalog_mask —— pass5（reactivity）/ pass6（instability）两条**遮罩链**
+// MathRecipe + 它们与 pass7 低分辨率转置共用的边界适配器声明表（训练自持数据，零设备）。
 //
 // ## 拆的判据（职责边界，不是文件余量）
 //
@@ -11,13 +11,14 @@ module;
 // 把两条 mask 邻接贡献固定顺序相加作 4 旋钮参数梯度的 seed）；pass7 的 `accum` /
 // `accum_lr` 是**颜色+低分辨率邻接链**（HR 局部梯度 + 确定性 gather 转置）。两组的前置依赖、
 // 阶段相位对数量与边界适配器集合不同轴，且单文件装全部 4 条 recipe + 17 条 BoundaryOpSpec
-// 会越过 500 代码行上限 ⟹ 按职责拆成 `:training_mask` / `:training_accum`（先例 =
-// `math_view_catalog:training`）；接口仍是唯一 export 模块（不 re-export 分区）。
+// 会越过 500 代码行上限 ⟹ 按职责拆成 mask / accum 两份数据文件（先例 =
+// `training_view_catalog` / `math_view_catalog:training`）；顶层 `training_recipe_catalog`
+// 按 rcas → mask → accum 声明序拼成扩展表的单一视图。
 //
 // ## 声明形状（P4-B1 + P4-C）
 //
 // 端口带 shaderBinding/role/phaseRole/phaseGroup，op 带边界/梯度/参数归属；前置依赖/反向
-// 边/相位槽选择由 `math_recipe_compiler` 从端口生产消费关系与反射元数据派生。
+// 边/相位槽选择由 `graph_compiler_recipe` 从端口生产消费关系与反射元数据派生。
 // historyDetach 显式边策略（P4-C）：`reactivity.g_accumulationSrv` 与
 // `instability.g_lumaHistorySrv` 两对相位读标 `edgePolicy = historyDetach`（K=1
 // stop-grad）；对应边界 id 挂相位对 phaseA 端口，相位对两端 policy 一致。不标
@@ -25,19 +26,19 @@ module;
 //
 // ## 解析锚（Python 检查器 `rules_math_view` 的机器面）
 //
-// `@recipe-data.begin/end` 之间的常量表是唯一机器面；`tools/checks/rules_math_view.py`
-// 解析三份目录文件（impl + training_mask + training_accum）的标记区并与 math_ops.json /
-// upscale_grad_manifest.lua / math_view_catalog / 参数注册表 / 反射执行元数据对账。改数据
-// 不改标记 = 检查器解析不到而报错（不会静默变绿）。
+// `@recipe-data.begin/end` 之间的常量表是唯一机器面；`rules_math_view` 解析三份训练
+// 数据文件的标记区并与 math_ops.json / upscale_grad_manifest.lua / math_view_catalog /
+// 参数注册表 / 反射执行元数据对账。改数据不改标记 = 检查器解析不到而报错（不会静默变绿）。
 
-module math_recipe_catalog:training_mask;
+export module training_recipe_catalog_mask;
 
 import kdxstd;
 import math_view;
 import math_recipe;
 import math_recipe_catalog;
-import render_graph;     // kUpscale*Name / kTraining*Name 契约常量（训练 state 等价名暂用 PassName，Stage 4 迁出时换 training_pass_states）
-import pass_vocabulary;  // kUpscalePrepareReactivityState / kUpscaleLumaInstabilityState
+import training_pass_states;  // kTrainingReactivityAdjointState / kTrainingInstabilityAdjointState
+import pass_vocabulary;      // kUpscalePrepareReactivityState / kUpscaleLumaInstabilityState
+import render_graph;         // kUpscale*Name / kTraining*Name 契约常量（Stage 5 迁出）
 
 namespace Knodax {
 namespace {
@@ -283,7 +284,7 @@ const std::array<MathRecipeDecl, 2> kTrainingMaskRecipeDecls{{
 			.ops = kReactivityOps,
 			.adjoint = MathRecipeAdjoint{
 				.kind = RecipeAdjointKind::autoBwdThinWrapper,
-				.adjointPassState = kTrainingReactivityAdjointPassName,
+				.adjointPassState = kTrainingReactivityAdjointState,
 				.wrapperEntry = "trainingReactivityReplay",
 				.sourceModule = "kdx/shaders/training_reactivity_adjoint.comp.slang",
 				.note = "静态薄包装 trainingReactivityReplay 调 [Differentiable] "
@@ -301,7 +302,7 @@ const std::array<MathRecipeDecl, 2> kTrainingMaskRecipeDecls{{
 			.ops = kInstabilityOps,
 			.adjoint = MathRecipeAdjoint{
 				.kind = RecipeAdjointKind::autoBwdThinWrapper,
-				.adjointPassState = kTrainingInstabilityAdjointPassName,
+				.adjointPassState = kTrainingInstabilityAdjointState,
 				.wrapperEntry = "trainingInstabilityWeightedReplay",
 				.sourceModule = "kdx/shaders/training_instability_adjoint.comp.slang",
 				.note = "静态薄包装 trainingInstabilityWeightedReplay 调 [Differentiable] "
@@ -314,10 +315,20 @@ const std::array<MathRecipeDecl, 2> kTrainingMaskRecipeDecls{{
 
 }  // namespace
 
-/** 本分区边界适配器表（pass5 reactivity + pass6 instability + 共享转置边界）。 */
-std::span<const BoundaryOpSpec> trainingMaskBoundaryOps() { return kTrainingMaskBoundaryOps; }
+/**
+ * 本数据模块的边界适配器表（pass5 reactivity + pass6 instability + 共享转置边界）。
+ * @return 边界声明 span
+ */
+export std::span<const BoundaryOpSpec> trainingMaskBoundaryOps() {
+	return kTrainingMaskBoundaryOps;
+}
 
-/** 本分区 recipe 声明表（门牌 2 reactivity / 3 instability）。 */
-std::span<const MathRecipeDecl> trainingMaskRecipeDecls() { return kTrainingMaskRecipeDecls; }
+/**
+ * 本数据模块的 recipe 声明表（门牌 2 reactivity / 3 instability）。
+ * @return recipe 声明 span
+ */
+export std::span<const MathRecipeDecl> trainingMaskRecipeDecls() {
+	return kTrainingMaskRecipeDecls;
+}
 
 }  // namespace Knodax

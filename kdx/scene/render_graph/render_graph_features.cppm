@@ -707,16 +707,24 @@ export struct RgGraphExtensionDesc {
 	bool (*capabilityAvailable)(const void* context) = nullptr;
 	/// 无 provider/静态表接管时的结构化兜底 plan 函数（按 featureId 返回；空 = 不提供）。
 	RgFeaturePlanFn (*planFunction)(std::string_view featureId, const void* context) = nullptr;
+	/// 注册期挂钩：扩展登记自己的进程级查询表（如 view/recipe 目录；抛异常 = 注册回滚）。
+	void (*onRegister)(const void* context) = nullptr;
+	/// 清理期挂钩（测试隔离；与 onRegister 成对；逆序调用，异常不阻断清理）。
+	void (*onUnregister)(const void* context) = nullptr;
 };
 
 /**
  * 注册一个图扩展描述符（启动期显式调用；重复 id 抛 std::runtime_error）。
+ * 推入描述符后依次调用 `onRegister`（失败则回滚本轮登记并重抛）与 `vocabulary`
+ * 的 compute pass state 转发；注册表固定表序 = 注册序。
  * @param desc 扩展描述符（值拷贝；context 的 shared_ptr 随注册表保活）
  */
 export void registerGraphExtension(RgGraphExtensionDesc desc);
 
 /**
  * 清空图扩展注册表（测试隔离用；生产启动期不调用）。
+ * 先按注册逆序调用各扩展的 `onUnregister`（单个异常被吞掉不阻断清理），再清空扩展表与
+ * 扩展 compute pass state 词表。
  */
 export void clearGraphExtensionsForTests();
 

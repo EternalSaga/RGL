@@ -22,8 +22,8 @@ module;
 //
 // 判据 = tests/test_math_view.cppm（ExtentSpec 16B 平凡可复制 static_assert + formatNameFor
 // 正反例 + 六个校验器正反锚 + 变异红线 M1..M10）。阶段 1 第 1 小步落本类型层；gbuffer /
-// upscale / training 声明表已落 kdx/scene/math/math_view_catalog.cppm（training 表在实现分区
-// math_view_catalog_training.cppm）；Slang 自由函数反射 spike 是后续步骤，见
+// upscale 声明表已落 kdx/scene/math/math_view_catalog.cppm（子系统扩展表自持，如训练视图表
+// 在 training_view_catalog.cppm）；Slang 自由函数反射 spike 是后续步骤，见
 // docs/数学视图_规范.md §2 与 §3。
 
 export module math_view;

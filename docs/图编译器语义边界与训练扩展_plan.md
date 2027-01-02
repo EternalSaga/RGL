@@ -1,7 +1,8 @@
 # 图编译器语义边界与训练扩展 plan
 
 > 状态（2027-01-02）：**Stage 0 基线、Stage 1 类型/语义拆分、Stage 2 扩展注册与训练自持、
-> Stage 3 pass state / Lua 词表扩展化 已完成并验收；Stage 4–7 未施工**。本文件 = 当前任务文档
+> Stage 3 pass state / Lua 词表扩展化、Stage 4 view/recipe 目录与编译边界迁移 已完成并验收；
+> Stage 5–7 未施工**。本文件 = 当前任务文档
 > （进度 / 读数 / 分刀记录写在这里）；架构级重构完成后按 `kdx-doc-placement` 收成架构规范，
 > 或并入 `docs/引擎分层细化_规范.md`。
 >
@@ -55,10 +56,10 @@ push 打包、Vulkan 语义表、图哈希/编辑 op 机制。training 可经公
 - `render_graph_training.cppm` 编入 `kdxsub_graph_contracts`：
   `trainingImageAttachmentDescs` / `registerTrainingGraphAttachments`；声明在
   `render_graph.cppm`；`render_graph_contracts.cppm` 的 `kTraining*Name` 常量组。
-- `math_view_catalog_training.cppm`（编译进 `kdxsub_graph_compiler`，由
+- `training_view_catalog.cppm`（编译进 `kdxsub_graph_compiler`，由
   `math_view_catalog_impl.cppm` 的 `findImageViewDecl` / `imageViewDeclById` /
   `imageViewSpecVocabulary` 消费）。
-- `math_recipe_catalog_training_mask.cppm` / `math_recipe_catalog_training_accum.cppm`
+- `training_recipe_catalog_mask.cppm` / `training_recipe_catalog_accum.cppm`
   及 `math_recipe_catalog_impl.cppm` 的合并查表。
 - `render_graph_features_catalog.cppm::addTrainingImplementation`（`upscale.train`
   16 pass / 25 附件 provides）、`render_graph_features_catalog_config.cppm` 的
@@ -86,7 +87,7 @@ push 打包、Vulkan 语义表、图哈希/编辑 op 机制。training 可经公
 - **生成的 compute 反射数据带 training**：
   `generated/compute_exec_metadata_generated.cppm` 与
   `generated/compute_bindings_generated.cppm` 含全部 `training_*` shader 的元数据/绑定；
-  `math_recipe_compiler_impl.cppm` 直接 import 前者并查后者 ⟹ 即使手写 training 文件全
+  `graph_compiler_recipe_impl.cppm` 直接 import 前者并查后者 ⟹ 即使手写 training 文件全
   搬走，编译器 `.so` 的 `strings` 仍会命中。`generated/compute_push_types_generated.cppm`
   也含 `Training*Push` 结构体（先在 Stage 0 量 OFF 产物实际残留面，再定拆法）。
 - **`math_recipe_catalog_impl.cppm` 的 rcas 反向段**：`rcas` recipe 本身、5 条 `rcas.*`
@@ -127,7 +128,7 @@ push 打包、Vulkan 语义表、图哈希/编辑 op 机制。training 可经公
   `math_recipe_catalog`（`materialize_recipe_adjoints`）⟹ 这些查询面都要能看见已注册
   扩展；且注册顺序必须确定性（固定相位/表序，无全局构造自注册，重复注册响亮失败）。
 - `math_recipe_compiler` 的 `compileMathRecipeBackwardPlanForGraphView` 由
-  `training_pass_shaders.cppm` 调用；返回类型/desc 定义现住 `math_recipe_compiler.cppm`
+  `training_pass_shaders.cppm` 调用；返回类型/desc 定义现住 `graph_compiler_recipe.cppm`
   （编译器实现模块，受边界禁用）。
 - `render_graph_buffers.cppm` 的 buffer 注册表与 `render_graph:buffers` 已是
   `kdxsub_graph_contracts` SHARED 单宿主进程级注册表先例（显式 startup 写、运行期只读）。
@@ -395,6 +396,49 @@ push 打包、Vulkan 语义表、图哈希/编辑 op 机制。training 可经公
   拆成「基础目录」与「training 扩展」两组断言；防止校验器漏扫扩展数据。
 - 验收：`rules_math_view` 对账/正向锚点全绿；training graph 形态与 recipe 编译结果
   逐位不变；OFF 编译产物无 training 视图/recipe 名。
+
+#### Stage 4 实施记录（2027-01-02）
+
+- 中性目录扩展注册面（kdxsub_graph_compiler 共享库）：
+  - `math_view_catalog` 删训练表声明/实现，新增 `MathViewCatalogExtensionDesc` +
+    `registerMathViewCatalogExtension` / `unregisterMathViewCatalogExtension`（进程级注册表，
+    空/重复 id 抛 `std::runtime_error`）；查询/门牌/词表按「内建 G-buffer/upscale → 注册序」
+    拼接，Image 门牌 1..N、Buffer 段 1024 起不变（内建 30 Image / 1 Buffer 之后接扩展）；
+  - `math_recipe_catalog` 删内建 rcas/边界/lossReduction 数据（内建目录为空），新增
+    `MathRecipeCatalogExtensionDesc` + `registerMathRecipeCatalogExtension` /
+    `unregisterMathRecipeCatalogExtension`；登记/注销后按注册序重建合并缓存，原查询 API
+    与 1-based 门牌语义保持。
+- 训练自持目录（`app/subsystems/training/`，进 `KDX_SUB_TRAINING_APP_MODULE_SOURCES`）：
+  - `training_view_catalog.cppm`：19 Image / 6 Buffer + temporal 两态 span +
+    `trainingViewCatalogExtension()`；
+  - `training_recipe_catalog_rcas.cppm` / `_mask.cppm` / `_accum.cppm` 三份数据模块
+    （保留 `@recipe-data` 标记区与全部数据；pass state 换 `training_pass_states` 自持常量）
+    + 顶层 `training_recipe_catalog.cppm` 按 rcas(1)→reactivity(2)→instability(3)→
+    accum(4)→accum_lr(5) / 边界 24（5+13+6）/ reduction 3 拼成扩展描述；
+  - 旧三份训练视图/recipe 目录文件删除；数据区逐字核对无损（仅常量换名）。
+- 扩展生命周期：`RgGraphExtensionDesc` 增加 `onRegister` / `onUnregister`；
+  `registerGraphExtension` 推入后依次调 `onRegister` 与词表转发（异常回滚条目并重建扩展
+  state 词表）；`clearGraphExtensionsForTests` 逆序调 `onUnregister`（异常不阻断）后清表。
+  训练扩展在 onRegister 登记 view/recipe 目录（enabled=false 也登记），onUnregister 反序注销。
+- 编译边界公共入口：`math_recipe_compiler*` 模块改名并定位为中性公共入口
+  `graph_compiler_recipe`（主接口 + `:impl/:graph/:plan/:push`；文件
+  `scene/math/graph_compiler_recipe*.cppm`）；`training_pass_shaders` 与
+  `lua_graph_plan_builder_recipe` 改 import 公共入口；删除
+  `GRAPH_COMPILER_TRAINING_ALLOWED_PREFIXES` 与 `rules_layers` 的训练白名单分支；
+  `tools/checks/config.py` 目录指针更新到训练自持三份数据文件与 `training_view_catalog.cppm`。
+- 测试拆分：`test_math_view_catalog.cppm` / `test_math_recipe.cppm` 只留内建表/纯校验器
+  （OFF 可编译）；新增 `test_training_math_view_catalog.cppm` /
+  `test_training_math_recipe.cppm` 显式注册训练扩展并保留全部训练断言（门牌 31/1026、
+  5 recipe/24 边界/3 reduction、编译器逆拓扑与逐项描述）；`test_lua_graph_plan.cppm` 的
+  recipe 用例按 `KDX_TRAINING_ENABLED` 守卫并加注册夹具；`test_graph_extensions.cppm` 新增
+  生命周期正反锚。
+- 验证：`just build` 通过；`just test` **2748 例 / 456927 断言**两轮一致（训练图哈希仍
+  `1569fc17e1b16854` / `adaade30ccafc31f`）；`just checks --strict` 0 警告；
+  `python3 tools/lua_graph_api.py --check` 67 条读数通过；`just reflect` 无差异；
+  `import_closure` 超预算 0（`training_pass_shaders` 保持 59、
+  `training_graph_extension_impl` 38）；ON 编译器 `.so` 目录/视图/recipe/state token 清零，
+  余 56 个唯一 training token 均来自 compute metadata/bindings/push 生成物（Stage 6 范围）。
+  5 份文档旧文件指针随本刀替换为新路径（仅指针，不改语义）。
 
 ### Stage 5：buffer 屏障规则、图外注册表与零碎硬编码
 

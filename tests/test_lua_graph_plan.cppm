@@ -31,7 +31,12 @@ import render_graph_features;
 import render_graph_feature_compiler;
 import render_graph_runtime_plan;  // builtinRuntimeResourcePlan（rg.entry 的独立见证）
 import pass_vocabulary;  // P3 recipe base：kUpscaleRcasState / kTonemapState
+#if KDX_TRAINING_ENABLED
 import training_pass_states;  // P4-B2 recipe 反向 pass state（训练自持）
+import training_graph_extension;  // 训练扩展注册（其 onRegister 登记 recipe/view 目录）
+import training_config;
+import subsystem_identity;
+#endif
 import render_graph_editor_service;  // rgActiveGraphHash / rgAttachmentTableHash / rgDiffGraphs
 import scene_context;  // shadowPassName（shadow pass 名单一来源）
 import lua_graph_plan;
@@ -1480,6 +1485,24 @@ return { plan = plan }
 	CHECK_FALSE(error.empty());
 }
 
+#if KDX_TRAINING_ENABLED
+/** 测试隔离：注册训练扩展（其 onRegister 登记 recipe/view 目录）；析构清空。 */
+class TrainingExtensionGuard {
+  public:
+	TrainingExtensionGuard() {
+		clearGraphExtensionsForTests();
+		auto config = std::make_shared<TrainingConfig>();
+		config->enabled = true;
+		SubsystemConfigs configs;
+		configs.entries.push_back(SubsystemConfigEntry{.id = "training",
+			.blob = SubsystemConfigBlob{.value = config}});
+		registerTrainingGraphExtensions(configs);
+	}
+	TrainingExtensionGuard(const TrainingExtensionGuard&) = delete;
+	TrainingExtensionGuard& operator=(const TrainingExtensionGuard&) = delete;
+	~TrainingExtensionGuard() { clearGraphExtensionsForTests(); }
+};
+
 /** P4-B2 recipe materializer 夹具：rcas 单 recipe 的最小图骨架。 */
 RgGraphDesc makeRcasRecipeBase() {
 	RgGraphDesc desc;
@@ -1548,6 +1571,7 @@ void addRecipePass(RgGraphDesc& desc, std::string_view state) {
 }
 
 TEST_CASE("P4-B2 GraphPlan materializer：高层展开唯一路径（rcas 正锚/幂等/backprop/缺前置/无旧 API）") {
+	const TrainingExtensionGuard extension;
 	const RgGraphDesc base = makeRcasRecipeBase();
 	RgPlanInput backpropInput;
 	backpropInput.backprop = true;
@@ -1670,6 +1694,7 @@ return { plan = plan }
 }
 
 TEST_CASE("P4-B2 GraphPlan 高层展开：多 recipe 动态色链头/前置依赖/多伴随/幂等/部分已落图") {
+	const TrainingExtensionGuard extension;
 	RgPlanInput backpropInput;
 	backpropInput.backprop = true;
 
@@ -1802,5 +1827,6 @@ TEST_CASE("P4-B2 GraphPlan 高层展开：多 recipe 动态色链头/前置依�
 		CHECK(out.ops.empty());
 	}
 }
+#endif  // KDX_TRAINING_ENABLED
 
 }  // namespace Knodax

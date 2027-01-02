@@ -33,7 +33,7 @@ import vk_device;             // DeviceContext
 import vk_resources;          // Resources（descriptor heap 尺寸）
 import upscale_types;         // UpscaleConstants / UpscaleFrameParityState
 import math_view;             // Recipe* 角色/相位词表
-import math_recipe_compiler;  // 阶段 4b：RgComputeExecutionDesc / push 计划（training .so 显式链 kdxsub_graph_compiler）
+import graph_compiler_recipe;  // 阶段 4b：RgComputeExecutionDesc / push 计划（training .so 显式链 kdxsub_graph_compiler）
 
 namespace Knodax {
 

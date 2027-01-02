@@ -122,6 +122,40 @@ RgGraphExtensionDesc makeFakeExtension(std::shared_ptr<FakeContext> context) {
 	};
 }
 
+/** 生命周期回调测试上下文：记录事件顺序、可按需在回调里抛异常。 */
+struct LifecycleContext {
+	std::string id;
+	std::vector<std::string>* events = nullptr;
+	bool throwOnRegister = false;
+	bool throwOnUnregister = false;
+};
+
+void lifecycleOnRegister(const void* context) {
+	const auto* ctx = static_cast<const LifecycleContext*>(context);
+	if (ctx->events != nullptr)
+		ctx->events->push_back("reg:" + ctx->id);
+	if (ctx->throwOnRegister)
+		throw std::runtime_error("lifecycle register failure");
+}
+
+void lifecycleOnUnregister(const void* context) {
+	const auto* ctx = static_cast<const LifecycleContext*>(context);
+	if (ctx->events != nullptr)
+		ctx->events->push_back("unreg:" + ctx->id);
+	if (ctx->throwOnUnregister)
+		throw std::runtime_error("lifecycle unregister failure");
+}
+
+RgGraphExtensionDesc makeLifecycleExtension(std::shared_ptr<LifecycleContext> context) {
+	std::shared_ptr<const void> erased = context;
+	return RgGraphExtensionDesc{
+		.id = context->id,
+		.context = std::move(erased),
+		.onRegister = &lifecycleOnRegister,
+		.onUnregister = &lifecycleOnUnregister,
+	};
+}
+
 /** 临时 Lua 档（测试扩展词表 prelude；析构删除）。 */
 class TempLuaFile {
   public:
@@ -285,6 +319,55 @@ TEST_CASE("图扩展：固定注册序（脚本收集按注册序 flatten）") {
 	const auto scripts = graphExtensionPlanScripts(fsr);
 	REQUIRE(scripts.size() == 1u);
 	CHECK(scripts[0].featureId == "fake.feature");
+}
+
+TEST_CASE("图扩展：onRegister/onUnregister 生命周期（逆序清理 + onRegister 抛异常回滚无残留）") {
+	ExtensionCleanup cleanup;
+	std::vector<std::string> events;
+
+	// 正锚：注册序调 onRegister；清理逆序调 onUnregister（单个异常不阻断清理）。
+	auto first = std::make_shared<LifecycleContext>();
+	first->id = "a";
+	first->events = &events;
+	auto second = std::make_shared<LifecycleContext>();
+	second->id = "b";
+	second->events = &events;
+	registerGraphExtension(makeLifecycleExtension(first));
+	registerGraphExtension(makeLifecycleExtension(second));
+	CHECK(events == std::vector<std::string>{"reg:a", "reg:b"});
+	REQUIRE(graphExtensions().size() == 2u);
+	second->throwOnUnregister = true;
+	CHECK_NOTHROW(clearGraphExtensionsForTests());
+	CHECK(events == std::vector<std::string>{"reg:a", "reg:b", "unreg:b", "unreg:a"});
+	CHECK(graphExtensions().empty());
+
+	// 反锚：onRegister 抛异常 → 本轮登记回滚（不残留条目），剩余扩展的 state 词表重建无残留。
+	events.clear();
+	auto good = std::make_shared<LifecycleContext>();
+	good->id = "good";
+	good->events = &events;
+	RgGraphExtensionDesc goodDesc = makeLifecycleExtension(good);
+	goodDesc.vocabulary = &fakeVocabulary;
+	registerGraphExtension(std::move(goodDesc));
+	REQUIRE(graphExtensions().size() == 1u);
+	CHECK(isRegisteredComputePassState("fake_state"));
+	events.clear();
+
+	auto bad = std::make_shared<LifecycleContext>();
+	bad->id = "bad";
+	bad->events = &events;
+	bad->throwOnRegister = true;
+	RgGraphExtensionDesc badDesc = makeLifecycleExtension(bad);
+	badDesc.vocabulary = &fakeVocabulary;
+	CHECK_THROWS_AS(registerGraphExtension(std::move(badDesc)), std::runtime_error);
+	CHECK(events == std::vector<std::string>{"reg:bad"});
+	REQUIRE(graphExtensions().size() == 1u);
+	CHECK(graphExtensions()[0].id == "good");
+	CHECK(isRegisteredComputePassState("fake_state"));
+	CHECK_NOTHROW(clearGraphExtensionsForTests());
+	CHECK(graphExtensions().empty());
+	CHECK_FALSE(isRegisteredComputePassState("fake_state"));
+	CHECK(events == std::vector<std::string>{"reg:bad", "unreg:good"});
 }
 
 }  // namespace Knodax

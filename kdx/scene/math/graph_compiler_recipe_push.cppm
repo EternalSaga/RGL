@@ -1,14 +1,14 @@
 module;
 // This file is part of the Knodax math view declaration layer.
 //
-// math_recipe_compiler:push —— 执行描述 push 写入的**纯值**校验/打包分区（零设备）：
+// graph_compiler_recipe:push —— 执行描述 push 写入的**纯值**校验/打包分区（零设备）：
 // 校验反射字段表与规范帧常量契约一致（类型/尺寸/边界），按反射偏移把 width/height 与
 // 帧常量写成对齐字节缓冲（先清零含 padding）。拆出的判据 = 职责边界（字节计划与写入 vs
 // 图视图编译/描述符装配），也让通用节点体的构造期硬拒绝在无 GPU 单测里可跑。
-module math_recipe_compiler:push;
+module graph_compiler_recipe:push;
 
 import kdxstd;
-import math_recipe_compiler;  // 执行描述类型（分区实现单元必须显式 import 主接口）
+import graph_compiler_recipe;  // 执行描述类型（分区实现单元必须显式 import 主接口）
 
 namespace Knodax {
 namespace {

@@ -1,16 +1,16 @@
 module;
 // This file is part of the Knodax math view declaration layer.
 //
-// math_recipe_compiler:graph —— 编译器共享的**图视图解析细节**（兄弟实现分区）：
+// graph_compiler_recipe:graph —— 编译器共享的**图视图解析细节**（兄弟实现分区）：
 // 查询附件/pass、逻辑视图→物理图附件、端口→物理附件解析。拆出的判据 = 职责边界
 // （「图视图怎么查」vs「怎么编执行描述 / 怎么排 DAG」），避免单文件越过 500 代码行上限；
 // 接口不 re-export 分区（只有 :impl / :plan 两个兄弟分区 import）。
-export module math_recipe_compiler:graph;
+export module graph_compiler_recipe:graph;
 
 import kdxstd;
 import math_view;
 import math_recipe;
-import math_recipe_compiler;
+import graph_compiler_recipe;
 import math_view_catalog;
 import pass_vocabulary;
 
