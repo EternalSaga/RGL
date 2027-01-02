@@ -83,7 +83,7 @@
     "kdx/app/subsystems/cellmap/main_placement_catalog.cppm": 65,
     "kdx/app/subsystems/physics/main_physics.cppm": 85,
     "kdx/app/subsystems/play/main_play.cppm": 57,
-    "kdx/app/subsystems/playground/main_playground.cppm": 75,
+    "kdx/app/subsystems/playground/subsystem_playground.cppm": 75,
     "kdx/app/subsystems/training/main_training.cppm": 60,
     "kdx/base/assets/aa_target.cppm": 13,
     "kdx/base/assets/animation.cppm": 4,

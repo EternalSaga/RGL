@@ -121,7 +121,7 @@ return {
         {
             id = "camera", method = "POST", path = "/camera", timeout_ms = 2000,
             summary = "写相机姿态（任意子集，缺字段不改；角度一律度）",
-            -- 顺序 = main:playground 相机命令（旧 rpcHandleCamera 已迁入）的套用顺序
+            -- 顺序 = subsystem_playground 相机命令（旧 rpcHandleCamera 已迁入）的套用顺序
             -- （position 必须先于 target：fps 下的朝向反推要用到新 position）。yaw_at_frame 的
             -- **状态**判据（frame_yaw 为 0 无从钉、锚点已过 = 409）不在这里——那是运行期快照，
             -- 不是请求形状。
@@ -142,7 +142,7 @@ return {
                 { name = "yaw_at_frame", kind = "integer", min = 1, max = 4294967295,
                   error = "'yaw_at_frame' must be an integer in [1, 2^32)" },
             } },
-            -- 回包本体 = main:playground 相机命令（成功路径）。
+            -- 回包本体 = subsystem_playground 相机命令（成功路径）。
             response = { fields = {
                 { name = "ok", kind = "boolean", note = "恒 true" },
                 { name = "camera", kind = "object", shape = "camera",

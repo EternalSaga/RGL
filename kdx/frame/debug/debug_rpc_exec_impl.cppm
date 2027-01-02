@@ -119,7 +119,7 @@ nlohmann::json rpcCameraSnapshotJson(RpcWiring& w) {
 /**
  * POST /camera：查 registry ctx 的 `CameraRpcService`。缺服务（未声明/未装配
  * shader_playground）= 明确 409 + 原因（不静默写通用 Camera）；有服务则把命令体交给
- * 当前相机所有者子系统（shader_playground 的命令语义在 main:playground；CameraRpcService
+ * 当前相机所有者子系统（shader_playground 的命令语义在 subsystem_playground；CameraRpcService
  * 存在但相机归其它编辑器拥有时由 apply 内部再按所有权明确拒绝）。
  * @param w 装配态
  * @param body 请求体对象（已过形状校验）

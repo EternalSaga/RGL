@@ -48,7 +48,7 @@ import environment;   // Environment
 import vk_renderer;   // Renderer（后端阶段挂点形参类型，回调签名不消费）
 import shader_registry;  // ShaderRegistry（同上）
 import :cell_map;     // cellMapSubsystemHooks
-import :playground;   // playgroundSubsystemHooks
+import subsystem_playground;   // playgroundSubsystemHooks（阶段 4a 独立模块/kdxsub_playground）
 import :training;     // trainingSubsystemHooks
 import :audio;        // audioSubsystemHooks
 

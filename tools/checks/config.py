@@ -226,6 +226,13 @@ LIB_LAYER_LIST_VARS = (
 # game 只许 import 内核层/kdxbase；editor 可 import game + 内核；内核与 game 不得反向 import 上层。
 # RENDER_CLOSURE_LAYERS 写死的下标 1(kdxgfx)/3(kdxframe) 不受影响（新层加在 kdxgame 之后）。
 LIB_LAYER_ORDER = ("kdxbase", "kdxgfx", "kdxscene", "kdxframe", "kdxgame", "kdxeditor", "kdx")
+# 阶段 4a：从七份层清单拆出的子系统共享目标清单（文件仍在 app zone，编译归属到独立目标
+# kdxsub_contracts / kdxsub_playground）。显式登记层归属；不纳入这里 = parse_layer_of_file
+# 只认七份旧清单，这两个清单里的模块会被静默跳过（分层/zone/闭包全部失明 = 假绿）。
+LIB_LAYER_EXTRA_LIST_VARS = (
+    ("KDX_SUB_CONTRACT_MODULE_SOURCES", 6),
+    ("KDX_SUB_PLAYGROUND_MODULE_SOURCES", 6),
+)
 
 # ─── 层内 zone（docs/引擎分层细化_plan.md §4 阶段 0/1；规则 = rules_zones.py）──────────
 # 与 LIB_LAYER_LIST_VARS 顺序对齐；每层一个有序 zone 表（低 tier → 高 tier），

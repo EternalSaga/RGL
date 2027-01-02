@@ -57,8 +57,8 @@ from collections import deque
 
 from config import (IMPORT_CLOSURE_BASELINE_COMMENT, IMPORT_CLOSURE_BASELINE_FILE,
                     IMPORT_CLOSURE_MAX_MODULES, IMPORT_CLOSURE_NEW_UNIT_BUDGET,
-                    IMPORT_CLOSURE_UPDATE_CMD, LIB_LAYER_LIST_VARS, LIB_LAYER_ORDER,
-                    ROOT)
+                    IMPORT_CLOSURE_UPDATE_CMD, LIB_LAYER_EXTRA_LIST_VARS,
+                    LIB_LAYER_LIST_VARS, LIB_LAYER_ORDER, ROOT)
 from fs import kdx_cppm_files, read_text
 from models import Warning
 from rules_text import parse_module_file, strip_comments
@@ -82,7 +82,9 @@ def parse_layer_of_file() -> dict[str, int]:
     if cmake is None:
         return {}
     layer_of_file: dict[str, int] = {}
-    for layer, var in enumerate(LIB_LAYER_LIST_VARS):
+    list_layers = [(var, layer) for layer, var in enumerate(LIB_LAYER_LIST_VARS)]
+    list_layers.extend(LIB_LAYER_EXTRA_LIST_VARS)
+    for var, layer in list_layers:
         # 抓 set(VAR ... ) 整块（允许内部有注释与空行）
         m = re.search(rf"set\(\s*{var}\b(.*?)\n\s*\)", cmake, re.S)
         if not m:

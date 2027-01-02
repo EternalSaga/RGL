@@ -699,7 +699,7 @@ set(KDX_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/audio/audio_config_impl.cppm"  # audio_config 实现分区（未知键/类型/引用校验与根表编排；GMF 只在这里含 fmt）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/config/subsystem_manifest.cppm"  # 受支持子系统完整清单 + subsystems.lua 子集校验（kdxbase，纯 CPU、零设备、零文件 IO；拆的判据 = 输入是内存 Lua 表而非磁盘，与 audio_config 同族但管“加载谁”而不是“某子系统怎么配”；新增子系统必须同时登记实现与清单，判据 = tests/test_subsystem_manifest.cppm）+ 阶段 3a 的 validateSubsystemHookIds（manifest ↔ 静态 SubsystemHooks 表集合对账）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/config/config_path.cppm"  # 阶段 3a：配置目录与配置文件路径的唯一拼写点（configDir/configPath；KDX_CONFIG_DIR env 覆盖逻辑原样自 main:startup 搬出）。缝 = 职责边界（纯路径拼接 vs 启动流编排）+ 契约下沉（main:* 分区不能被独立/外部模块 import，而子系统与阶段 4 shared library 都要读配置目录）；对外面 = configDir/configPath，消费方 = main:startup / main:subsystems / main:cell_map / main:play / contract_common shim
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/config/subsystem_identity.cppm"  # 阶段 3a：子系统身份值类型（StartupProfileSelection / StartupProfileState / ActiveSubsystems）独立模块（kdxbase 纯值零设备）。缝 = 契约下沉（main:* 分区不能被独立模块 import，subsystem_hooks 与阶段 4 shared library 要认识这些类型）；对外面 = 三个值类型，消费方 = main:subsystem_contract shim / main:subsystems / main:scene_world / main:playground / subsystem_hooks。⚠ 两个函数声明因 C++20 模块归属规则留在 main:subsystem_contract（同模块 main 才能定义在 main:subsystems）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/config/subsystem_identity.cppm"  # 阶段 3a：子系统身份值类型（StartupProfileSelection / StartupProfileState / ActiveSubsystems）独立模块（kdxbase 纯值零设备）。缝 = 契约下沉（main:* 分区不能被独立模块 import，subsystem_hooks 与阶段 4 shared library 要认识这些类型）；对外面 = 三个值类型，消费方 = main:subsystem_contract shim / main:subsystems / main:scene_world / subsystem_playground / subsystem_hooks。⚠ 两个函数声明因 C++20 模块归属规则留在 main:subsystem_contract（同模块 main 才能定义在 main:subsystems）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/config/shader_manifest.cppm"  # shader 编译配方清单 shader_manifest.tsv 的纯解析器（kdxbase，纯 CPU、零设备、零文件 IO）：输入文本 → ShaderRecipe 列表，文件 IO 留给后续热重载器；拆的判据 = 输入是构建期生成的 TSV 文本而非 CMake 状态，与 subsystem_manifest 同族（清单解析）；判据 = tests/test_shader_manifest.cppm，生成源 = cmake/KdxSlang.cmake + tools/gen_shader_manifest.py
     "${CMAKE_CURRENT_SOURCE_DIR}/base/config/playground_config.cppm"  # shader_playground 配置 playground.lua 的纯值类型 + 严格解析/装载（kdxbase，零设备；吃已执行好的 Lua 表，文件 IO 收在 loadPlaygroundConfig；默认运行 profile 的选择归子系统，核心只承接它投影的场景档名；判据 = tests/test_playground_config.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/vfx/vfx_descriptor.cppm"  # VFX 运行时描述（导出产物 vfx/export/<id>.kdx.lua）的纯值类型 + 严格解析/校验 + 曲线/轨迹采样纯数学（kdxbase，零设备零文件 IO 副作用；判据 = tests/test_vfx_descriptor.cppm）
@@ -1332,8 +1332,6 @@ set(KDX_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/contracts/main_contract_subsystems.cppm"  # main 接口分片 main:contract_subsystems（按用途拆分主接口；各分区按需 import，降低 import 闭包）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/contracts/main_contract_meshlet.cppm"  # main 接口分片 main:contract_meshlet（按用途拆分主接口；各分区按需 import，降低 import 闭包）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/contracts/main_contract_render_backend.cppm"  # main 接口分片 main:contract_render_backend（按用途拆分主接口；各分区按需 import，降低 import 闭包）
-    "${CMAKE_CURRENT_SOURCE_DIR}/app/contracts/subsystem_camera_contract.cppm"  # 阶段 3a：子系统与核心相机所有权交互的纯契约（CameraPoseTicketOwner / FollowCameraState；自 main:contract_startup 原样搬出）。缝 = 契约下沉（main:* 分区不能被独立/外部模块 import，而 main:playground / main:cell_map_camera / main:cell_style / main:play 都要认识这两枚 ctx 类型）；对外面 = 两枚 struct，消费方 = 上述子系统 + main:scene_world / main:mode / main:wiring（经 contract_startup shim 零改动）
-    "${CMAKE_CURRENT_SOURCE_DIR}/app/contracts/subsystem_hooks.cppm"  # 阶段 3a：子系统静态生命周期描述符 SubsystemHooks（全部窄函数指针字段、无 std::function/无全局构造自注册；id 必填，其余默认 nullptr）。缝 = 契约下沉 + 注册点类型化（main:subsystems 从字符串 if 退化为静态表遍历）；对外面 = SubsystemHooks 及各回调别名，消费方 = 各子系统描述符导出 + main:subsystems 唯一静态表 + tests/test_subsystem_hooks.cppm；不 import uploaded_assets/vk_renderer/shader_registry/audio_config（afterRenderer 收窄、AfterAssets 删除，守闭包 ≤60）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/runtime/main_impl.cppm"  # 进程层（module main:impl）：持久层（实例/设备/交换链/Resources/GPU profiler）+ runEngine 外层循环；单个场景世界住 main:scene_world
     "${CMAKE_CURRENT_SOURCE_DIR}/app/runtime/main_scene_world.cppm"  # 单个场景世界的一次装配 + 帧循环（module main:scene_world）：从原 main:impl 的 runEngine try 块按「进程活得久 vs 场景重建」这条生命周期缝整体搬出（声明序 = 析构序契约逐字保留）；返回即世界析构，换场/卸载的下一个动作才安全
     "${CMAKE_CURRENT_SOURCE_DIR}/app/runtime/main_scene_capability.cppm"  # 启动期图编译能力快照纯值构造分区（graphCapabilityOf；阶段 3B-2a 加 upscaleTraining 后 main:scene_world 508/500、runSceneWorld 104/100，按职责拆出：只吃设备/配置/训练位吐 RgCapability，零设备调用零 GPU 资源）
@@ -1370,12 +1368,11 @@ set(KDX_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/render_features/main_gi.cppm"  # GI 链节点体登记与装配分区（对照臂四条 / 实验臂 restir 四条），自 main:scene 拆出（该文件 465/500，而 ReSTIR 第 3 段要往 registerRestirProduction 再加一条节点体登记；缝 = **被测对象是不是 GI 的时域/探针语义**——本单元每个 throw 都判 GI 的蕴含关系，main:scene 的每个 throw 判后端装配顺序，两类失败无一条重合；判据 → main_gi.cppm 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/contracts/main_subsystem_contract.cppm"  # 通用子系统身份与启动 profile 契约分区接口（ActiveSubsystems / StartupProfileSelection / StartupProfileState / resolveSubsystemStartupProfile / subsystemShaderHotReloadAllowed）；从 main.cppm 拆出，缝 = 子系统身份+启动 profile 选择/查询这一族中性契约 vs 启动流/挂点/渲染/编辑器 API；直接触发 = main.cppm 加 playground profile 字段后实测 506/500 代码行，拆完主接口 export import 转出口、既有 importer 零改动
     "${CMAKE_CURRENT_SOURCE_DIR}/app/registry/main_subsystems.cppm"  # 通用子系统生命周期挂点分区（module main:subsystems）：主路径只调中性阶段函数，阶段 3a 起唯一汇总静态 SubsystemHooks 表（cellmap/playground/training/audio），按 registry ctx 的 ActiveSubsystems 分发（按表遍历 × contains × 回调非空，不再写字符串 if）；启动期 profile 选择先经 validateSubsystemHookIds 对账再按表调 startupProfile。拆的判据 = 职责边界（通用注册表/挂点分发 vs 各子系统的业务实现），只允许本分区 import 子系统实现分区。阶段 3b 起 registry zone 同时持第二张静态表 kRendererFeatureHooks[]（渲染特性节点体登记 hooks，定义 rendererFeatureHooks()），均显式表序驱动、无全局构造自注册
-    "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/playground/main_playground.cppm"  # shader_playground 子系统实现分区（module main:playground）：承接默认运行 profile 解析/投影（playground.lua → 场景档名/anchor/rtgi_di）+ `/camera` 相机命令语义（锚点 profile 下 409 且不注册交互相机 hook）（旧 debug_rpc_camera 整体迁入；rpcCameraPoseJson 唯一编码住 kdxbase camera_rpc，wirePlaygroundSubsystem 装配 CameraRpcService 并做 cellmap/playground 相机所有权过渡判据），由 main:subsystems 按声明名调用；清单驱动 shader 热重载机制在公共内核 kdxframe，本分区只承接开关/锚点约束
     "${CMAKE_CURRENT_SOURCE_DIR}/app/runtime/main_wiring.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/cellmap/main_cell_map.cppm"  # P2b-2c：CellMap 编辑器的**唯一**引擎侧接线（main:cell_map）——旧 4×4 编辑器路径已删除；缝 = 接线（通道/首版/帧首 drain/view 选中投影）vs 交互驱动（main:cell_map_ui）vs 无头脚本（main:cell_map_probe）vs wx 控件（game/editor/editor_cell_panel），失效形态不同轴。driver/probe/静态三形态共用帧首 drain；声明 cellmap 子系统才由 main:subsystems 的通用挂点分发，文档缺失/解析失败启动期响亮报错
     "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/cellmap/main_cell_map_doc.cppm"  # 阶段 3a：CellMap 文档读取/解析/换场预检分区（module main:cell_map_doc；kCellMapPath / cellMapConfigPath / cellMapDocPresent / loadInitialCellMapAt / precheckCellMapDoc，纯 CPU）。缝 = 职责边界（doc 装载解析/预检 vs main:cell_map 的会话/池/drain 接线 vs main:cell_style 的渲染投影；触发 = main_cell_map 加 SubsystemHooks 描述符后实测 538/500 代码行，按职责拆出而非压行数）；行为逐位保留，判据 = test_subsystem_hooks 源码树对账 + 既有 cellmap 测试
     "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/cellmap/main_cell_map_ui.cppm"  # P2b-2b：CellMap 交互驱动（main:cell_map_ui）——把 wx 面板命令与鼠标射线翻成 CellMapSession 命令并发布 doc/view；与 main:cell_map 的「通道接线」、main:cell_map_probe 的「无头脚本」失效形态不同轴（命令没到 vs 通道断 vs 帧号写错），不 import 待删的旧网格探针
-    "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/cellmap/main_cell_map_camera.cppm"  # main:cell_map_camera：CellMap 编辑器的相机输入控制权分区（声明 cellmap 时注册 CameraControlHook，读 InputActions 经通用 applyCameraActions 消费、FollowRigActionGate active 时让位给试玩跟随 rig）。拆的判据 = 职责边界（相机输入 owner 注册 vs 文档/会话/风格/驱动接线；与 main:playground 的 hook 同构互斥），直接触发 = main_cell_map.cppm 加 hook 后实测 505/500 代码行
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/cellmap/main_cell_map_camera.cppm"  # main:cell_map_camera：CellMap 编辑器的相机输入控制权分区（声明 cellmap 时注册 CameraControlHook，读 InputActions 经通用 applyCameraActions 消费、FollowRigActionGate active 时让位给试玩跟随 rig）。拆的判据 = 职责边界（相机输入 owner 注册 vs 文档/会话/风格/驱动接线；与 subsystem_playground 的 hook 同构互斥），直接触发 = main_cell_map.cppm 加 hook 后实测 505/500 代码行
     "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/cellmap/main_cell_map_control.cppm"  # main:cell_map_control：交互驱动的**控制车道**分区（意图/命令/会话操作/观测发布）。拆的判据 = 职责边界（控制准入与执行 vs 鼠标/gizmo/拾取交互），直接触发 = main_cell_map_ui 实测 537/500 代码行；成员定义住同模块另一分区，类声明仍在 main:cell_map_ui
     "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/cellmap/main_cell_style.cppm"  # P5：CellMap 基础风格 doc → 渲染器运行期状态的唯一单向适配层（main:cell_style）——基线捕获 + hot 字段投影（SceneEnv/Light/SceneVisibilityPolicy）+ postCamera 隐藏槽位投影（HiddenObjectSlots）+ 环境来源切换 needsReload 归因；kdxapp 组合根，kdxscene/kdxgame 零互 import
     "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/cellmap/main_cell_map_probe.cppm"  # P2b-2b：CellMap 无头验收脚本（main:cell_map_probe）——KDX_EDITOR_PROBE 四段 cell-* 脚本 + 每步 doc/view 发布与验收日志；与旧网格探针互不依赖（不 import Probe/ProbeStep/driveProbe），P2b-2c 删旧时零牵动
@@ -1400,6 +1397,19 @@ set(KDX_APP_MODULE_SOURCES
 )
 
 
+# ── 阶段 4a：子系统 shared library 编译清单（模块—目标边界拆出；文件仍在 app zone）──
+# 两份清单各对应一个独立 CMake 目标：静态契约库 kdxsub_contracts（纯类型、零 out-of-line
+# 符号）与共享库 kdxsub_playground（shader_playground 实现模块）。缝 = 模块—目标边界：
+# 可被独立/外部模块 import 的契约与子系统实现必须脱离 main:* 分区；文件仍住原目录，
+# 按下方 KDX_DIR_LIST_PAIRS / KDX_DIR_ZONE_PAIRS 登记层根与 zone 表（不搬家）。
+set(KDX_SUB_CONTRACT_MODULE_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/contracts/subsystem_camera_contract.cppm"  # 阶段 3a：子系统与核心相机所有权交互的纯契约（CameraPoseTicketOwner / FollowCameraState；自 main:contract_startup 原样搬出）。缝 = 契约下沉（main:* 分区不能被独立/外部模块 import，而 subsystem_playground / main:cell_map_camera / main:cell_style / main:play 都要认识这两枚 ctx 类型）；对外面 = 两枚 struct，消费方 = 上述子系统 + main:scene_world / main:mode / main:wiring（经 contract_startup shim 零改动）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/contracts/subsystem_hooks.cppm"  # 阶段 3a：子系统静态生命周期描述符 SubsystemHooks（全部窄函数指针字段、无 std::function/无全局构造自注册；id 必填，其余默认 nullptr）。缝 = 契约下沉 + 注册点类型化（main:subsystems 从字符串 if 退化为静态表遍历）；对外面 = SubsystemHooks 及各回调别名，消费方 = 各子系统描述符导出 + main:subsystems 唯一静态表 + tests/test_subsystem_hooks.cppm；不 import uploaded_assets/vk_renderer/shader_registry/audio_config（afterRenderer 收窄、AfterAssets 删除，守闭包 ≤60）
+)
+set(KDX_SUB_PLAYGROUND_MODULE_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/subsystems/playground/subsystem_playground.cppm"  # shader_playground 子系统实现模块（module subsystem_playground，阶段 4a 独立模块）：承接默认运行 profile 解析/投影（playground.lua → 场景档名/anchor/rtgi_di）+ `/camera` 相机命令语义（锚点 profile 下 409 且不注册交互相机 hook）（旧 debug_rpc_camera 整体迁入；rpcCameraPoseJson 唯一编码住 kdxbase camera_rpc，wirePlaygroundSubsystem 装配 CameraRpcService 并做 cellmap/playground 相机所有权过渡判据），由 main:subsystems 按声明名调用；清单驱动 shader 热重载机制在公共内核 kdxframe，本模块只承接开关/锚点约束
+)
+
 # ── 归属完整性闸门（configure 期，违反即 FATAL_ERROR）────────────────────
 # 新增 .cppm 后若忘了登记到某个库，这里**点名报错**。刻意不用「GLOB 后减掉已登记」
 # 的老做法：那时新文件会静默落进 kdx，而现在 kdx 只该有 main* —— 静默落进去等于
@@ -1417,8 +1427,35 @@ set(KDX_REGISTERED_MODULE_FILES
     ${KDX_BASE_MODULE_SOURCES} ${KDX_GFX_MODULE_SOURCES}
     ${KDX_SCENE_MODULE_SOURCES} ${KDX_FRAME_MODULE_SOURCES}
     ${KDX_GAME_MODULE_SOURCES} ${KDX_EDITOR_MODULE_SOURCES}
-    ${KDX_APP_MODULE_SOURCES})
-list(REMOVE_DUPLICATES KDX_REGISTERED_MODULE_FILES)
+    ${KDX_APP_MODULE_SOURCES}
+    ${KDX_SUB_CONTRACT_MODULE_SOURCES} ${KDX_SUB_PLAYGROUND_MODULE_SOURCES})
+# ── 模块 → 目标唯一性闸门（configure 期，先于任何去重）────────────────────
+# 旧写法 list(REMOVE_DUPLICATES) 会把同一文件被两份清单登记**吞掉**——于是「一个模块只编
+# 进一个目标」只能靠人看清单（阶段 4 shared library 的硬前提）。逐文件在全部清单来源里数
+# 出现次数，>1 即 FATAL 点名（同一清单内重复也算）。
+set(_kdx_module_list_vars
+    KDX_BASE_MODULE_SOURCES KDX_GFX_MODULE_SOURCES KDX_SCENE_MODULE_SOURCES
+    KDX_FRAME_MODULE_SOURCES KDX_GAME_MODULE_SOURCES KDX_EDITOR_MODULE_SOURCES
+    KDX_APP_MODULE_SOURCES KDX_SUB_CONTRACT_MODULE_SOURCES KDX_SUB_PLAYGROUND_MODULE_SOURCES)
+set(_kdx_seen_module_entries "")
+set(_kdx_duplicate_module_entries "")
+foreach(_mod_listvar IN LISTS _kdx_module_list_vars)
+    foreach(_f IN LISTS ${_mod_listvar})
+        string(FIND "|${_kdx_seen_module_entries}|" "|${_f}|" _seen_pos)
+        if(NOT _seen_pos EQUAL -1)
+            list(APPEND _kdx_duplicate_module_entries "${_f}（重复登记于 ${_mod_listvar}）")
+        else()
+            string(APPEND _kdx_seen_module_entries "|${_f}")
+        endif()
+    endforeach()
+endforeach()
+if(_kdx_duplicate_module_entries)
+    string(REPLACE ";" "\n    " _pretty_dups "${_kdx_duplicate_module_entries}")
+    message(FATAL_ERROR
+        "同一 .cppm 被多份模块清单重复登记（每个模块必须恰好属于一个目标/库）：\n"
+        "    ${_pretty_dups}\n"
+        "请只保留职责归属正确的那一处；模块→目标唯一性是阶段 4 shared library 的前提。")
+endif()
 set(_unregistered "")
 foreach(_f IN LISTS KDX_ALL_MODULE_FILES)
     get_filename_component(_abs "${_f}" ABSOLUTE)
@@ -1429,7 +1466,7 @@ endforeach()
 if(_unregistered)
     string(REPLACE ";" "\n    " _pretty "${_unregistered}")
     message(FATAL_ERROR
-        "以下 .cppm 未登记到任何引擎库（kdxbase/kdxgfx/kdxscene/kdxframe/kdxgame/kdxeditor/kdx）：\n"
+        "以下 .cppm 未登记到任何引擎模块清单（kdxbase/kdxgfx/kdxscene/kdxframe/kdxgame/kdxeditor/kdx/kdxsub_contracts/kdxsub_playground）：\n"
         "    ${_pretty}\n"
         "请把它加进 kdx/CMakeLists.txt 中职责归属正确的那一份清单。新增模块时先问"
         "「它需不需要 Vulkan 设备」——不需要的进 kdxbase（该层保证无设备可测）。")
@@ -1455,7 +1492,9 @@ set(KDX_DIR_LIST_PAIRS
     "KDX_FRAME_MODULE_SOURCES=frame"
     "KDX_GAME_MODULE_SOURCES=game/mesh_editor"
     "KDX_EDITOR_MODULE_SOURCES=game/editor"
-    "KDX_APP_MODULE_SOURCES=app")
+    "KDX_APP_MODULE_SOURCES=app"
+    "KDX_SUB_CONTRACT_MODULE_SOURCES=app"
+    "KDX_SUB_PLAYGROUND_MODULE_SOURCES=app")
 set(_misplaced "")
 foreach(_pair IN LISTS KDX_DIR_LIST_PAIRS)
     string(REPLACE "=" ";" _kv "${_pair}")
@@ -1495,7 +1534,9 @@ set(KDX_DIR_ZONE_PAIRS
     "KDX_FRAME_MODULE_SOURCES=KDX_FRAME_ZONES"
     "KDX_GAME_MODULE_SOURCES=KDX_GAME_ZONES"
     "KDX_EDITOR_MODULE_SOURCES=KDX_EDITOR_ZONES"
-    "KDX_APP_MODULE_SOURCES=KDX_APP_ZONES")
+    "KDX_APP_MODULE_SOURCES=KDX_APP_ZONES"
+    "KDX_SUB_CONTRACT_MODULE_SOURCES=KDX_APP_ZONES"
+    "KDX_SUB_PLAYGROUND_MODULE_SOURCES=KDX_APP_ZONES")
 set(_zone_misplaced "")
 foreach(_zpair IN LISTS KDX_DIR_ZONE_PAIRS)
     string(REPLACE "=" ";" _zkv "${_zpair}")
@@ -1796,6 +1837,44 @@ if(KDX_WX_EDITOR_AVAILABLE)
 endif()
 add_dependencies(kdxeditor reflection_check)
 
+# ── kdxsub_contracts：子系统共享契约静态库（阶段 4a；纯类型、零 out-of-line 符号）──
+# 模块清单 = KDX_SUB_CONTRACT_MODULE_SOURCES（文件仍住 app/contracts zone，不搬家）。
+# 为什么独立 STATIC 目标：kdx 可执行与 kdxsub_playground (SHARED) 都要 import 同一份契约
+# 模块（SubsystemHooks / CameraPoseTicketOwner / FollowCameraState）——拷第二份或把契约
+# 编进 .so 都会制造跨库类型身份分裂。静态库链进 .so 只带 BMI 身份与被引用对象，纯类型
+# 模块零 out-of-line 符号（不产生双份定义）。链接面按模块实际 import 补全：
+# subsystem_hooks imports base/gfx/scene 模块，subsystem_camera_contract imports
+# editor_ticket（kdxeditor，纯 CPU 契约、不拖 imgui/wx）。
+add_library(kdxsub_contracts STATIC)
+target_sources(kdxsub_contracts PUBLIC
+    FILE_SET CXX_MODULES
+    FILES ${KDX_SUB_CONTRACT_MODULE_SOURCES}
+)
+target_compile_features(kdxsub_contracts PUBLIC cxx_std_23)
+target_link_libraries(kdxsub_contracts PUBLIC kdxbase kdxgfx kdxscene kdxeditor)
+target_compile_definitions(kdxsub_contracts PUBLIC ${KDX_GLM_DEFINES})
+add_dependencies(kdxsub_contracts reflection_check)
+
+# ── kdxsub_playground：shader_playground 子系统共享库（阶段 4a 第一试点）──────────
+# 模块清单 = KDX_SUB_PLAYGROUND_MODULE_SOURCES（文件仍住 app/subsystems/playground/）。
+# 构建边界不是 C ABI 插件边界：同工具链、同标准/宏/PIC，kdx 可执行直接链接并 import
+# 模块 BMI（不 dlopen、不卸载、不设 C ABI 壳）。引用它的主路径仍只有 main:subsystems
+# （静态表里调用 playgroundSubsystemHooks()）；未声明 shader_playground 时零挂载行为不变。
+# kdxeditor 的依赖只来自 editor_ticket / editor_camera_pose 两个纯 CPU 契约模块（不 import
+# imgui/wx，.so 不拖 UI）。
+add_library(kdxsub_playground SHARED)
+target_sources(kdxsub_playground PUBLIC
+    FILE_SET CXX_MODULES
+    FILES ${KDX_SUB_PLAYGROUND_MODULE_SOURCES}
+)
+target_compile_features(kdxsub_playground PUBLIC cxx_std_23)
+target_link_libraries(kdxsub_playground
+    PUBLIC kdxsub_contracts
+    PRIVATE kdxbase kdxgfx kdxscene kdxeditor
+)
+target_compile_definitions(kdxsub_playground PRIVATE ${KDX_GLM_DEFINES})
+add_dependencies(kdxsub_playground reflection_check)
+
 
 # kdx 可执行文件：vam_impl（VMA 编译单元）+ SPV 产物 + **剩余**模块（GLOB 减去 kdxcore）
 # ── kdx 可执行文件：SPV 产物 + 入口模块（main*，含 main()）─────────────────
@@ -1806,7 +1885,7 @@ target_sources(kdx PUBLIC
     FILE_SET CXX_MODULES
     FILES ${KDX_APP_MODULE_SOURCES}
 )
-target_link_libraries(kdx PRIVATE kdxframe kdxgame kdxeditor kdxaudio_host kdxrpc_host)
+target_link_libraries(kdx PRIVATE kdxframe kdxgame kdxeditor kdxsub_contracts kdxsub_playground kdxaudio_host kdxrpc_host)
 target_compile_features(kdx PRIVATE cxx_std_23)
 if(KDX_WX_EDITOR_AVAILABLE)
     # wx::core / wx::base（vcpkg 的 wxWidgetsConfig.cmake）+ GTK3（只取 GDK X11 的 XID）

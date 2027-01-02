@@ -42,8 +42,9 @@ from collections import defaultdict
 from pathlib import Path
 from typing import NamedTuple
 
-from config import (LIB_LAYER_LIST_VARS, LIB_LAYER_ORDER, LIB_LAYER_ZONE_VARS,
-                    ROOT, ZONE_BASELINE_FILE, ZONE_FORBIDDEN_NAMES)
+from config import (LIB_LAYER_EXTRA_LIST_VARS, LIB_LAYER_LIST_VARS, LIB_LAYER_ORDER,
+                    LIB_LAYER_ZONE_VARS, ROOT, ZONE_BASELINE_FILE,
+                    ZONE_FORBIDDEN_NAMES)
 from fs import read_text
 from models import Warning
 from rules_layers import build_module_graph, parse_layer_of_file
@@ -116,6 +117,7 @@ def parse_layer_roots(cmake_text: str) -> tuple[dict[int, str], list[str]]:
     if not m:
         return {}, ["层根解析：kdx/CMakeLists.txt 缺少 set(KDX_DIR_LIST_PAIRS ...)"]
     var_to_layer = {v: i for i, v in enumerate(LIB_LAYER_LIST_VARS)}
+    var_to_layer.update({v: layer for v, layer in LIB_LAYER_EXTRA_LIST_VARS})
     for var, root in _DIR_PAIR_ENTRY_RX.findall(m.group(1)):
         if var in var_to_layer:
             roots[var_to_layer[var]] = root

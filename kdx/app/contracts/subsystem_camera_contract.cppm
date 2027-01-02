@@ -5,7 +5,7 @@ module;
  *
  * ## 这条缝是什么（职责，不是行数）
  *
- * 从 `main:contract_startup` 原样搬出两枚被子系统（`main:playground` / `main:cell_map_camera` /
+ * 从 `main:contract_startup` 原样搬出两枚被子系统（`subsystem_playground` / `main:cell_map_camera` /
  * `main:cell_style` / `main:play` / `main:mode`）与核心（`main:scene_world` / `main:wiring`）
  * 共用的 registry ctx 契约类型：
  *   - `CameraPoseTicketOwner`：当前相机 owner 子系统的 F1 机位回执处理器；

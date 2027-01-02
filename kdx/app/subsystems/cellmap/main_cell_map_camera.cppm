@@ -7,7 +7,7 @@ module;
  * 在 registry ctx 注册中性 `CameraControlHook`。hook 内检查 `FollowRigActionGate`（试玩跟随
  * rig 接管时让位），然后调用公共层一份 `applyCameraActions` 消费 `InputActions`。
  *
- * 为什么独立于 `main:cell_map`（文档/会话/风格/驱动接线）与 `main:playground`（另一 owner）：
+ * 为什么独立于 `main:cell_map`（文档/会话/风格/驱动接线）与 `subsystem_playground`（另一 owner）：
  *   - 失效形态不同轴：这里错 = 相机输入被错误 owner 消费/没人消费（视口拖不动或抢键）；
  *     `main:cell_map` 错 = doc 没装载/摆放没应用；两者排查路径不重叠。
  *   - 与 playground 的 hook 同构、互斥（联合配置按过渡判据 cellmap 优先）：所有权注册应能

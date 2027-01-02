@@ -44,11 +44,11 @@
 | `playground_config` | kdxbase | `shader_playground` 配置 `playground.lua` 的纯值类型 + 严格解析/装载（`profile` → `scene_profile` + 可选 `anchor` / `rtgi_di`；纯 CPU） | 不加载子系统实现、不碰设备/相机/热重载状态 |
 | `camera_rpc` | kdxbase | 相机姿态快照的唯一编码 `rpcCameraPoseJson`（`/state` 与 `/camera` 共用）+ 中性 `CameraRpcService` 服务契约（registry ctx：`snapshot` / `apply`） | 不加载子系统实现、不认子系统名/相机所有权；`/camera` 命令语义归 `shader_playground` |
 | `camera` | kdxbase | 通用 `Camera` 数据、投影、fps/trackball 数学与动作消费纯函数 `applyCameraActions`（一份）+ 中性 `CameraControlHook` 挂点（registry ctx：`step(Camera&, entt::registry&, float dt)`；`cameraSystem` 只按 hook 调用，无 hook 不读 `InputActions`） | 不认子系统名/模式归属/输入回落；动作由当前相机 owner 的子系统 controller 决定消费 |
-| `subsystem_hooks` | app（contracts） | 子系统静态生命周期描述符 `SubsystemHooks`（窄函数指针字段；`id` 必填，其余默认 nullptr）：AfterEntities / AfterPhysicsScene / BeforeRtgi / AfterRtgiBake / AfterRenderer / FrameBoundary / precheckScene / effectiveEnvSource / startupProfile / trainingActive / trainingTemporalLoss | 不含实现/不 import 子系统实现；**不** import uploaded_assets / vk_renderer / shader_registry / audio_config（afterRenderer 收窄、AfterAssets 已删） |
-| `subsystem_camera_contract` | app（contracts） | 子系统与核心共用的相机所有权 ctx 契约：`CameraPoseTicketOwner` / `FollowCameraState`（阶段 3a 自 `main:contract_startup` 原样下沉） | 不含相机数学/owner 判据；仅值类型 |
+| `subsystem_hooks` | app（contracts，`kdxsub_contracts` 静态契约库） | 子系统静态生命周期描述符 `SubsystemHooks`（窄函数指针字段；`id` 必填，其余默认 nullptr）：AfterEntities / AfterPhysicsScene / BeforeRtgi / AfterRtgiBake / AfterRenderer / FrameBoundary / precheckScene / effectiveEnvSource / startupProfile / trainingActive / trainingTemporalLoss | 不含实现/不 import 子系统实现；**不** import uploaded_assets / vk_renderer / shader_registry / audio_config（afterRenderer 收窄、AfterAssets 已删） |
+| `subsystem_camera_contract` | app（contracts，`kdxsub_contracts` 静态契约库） | 子系统与核心共用的相机所有权 ctx 契约：`CameraPoseTicketOwner` / `FollowCameraState`（阶段 3a 自 `main:contract_startup` 原样下沉） | 不含相机数学/owner 判据；仅值类型 |
 | `main:subsystem_contract` | app（分区接口） | 兼容 shim：`export import subsystem_identity` + `resolveSubsystemStartupProfile` / `subsystemShaderHotReloadAllowed` 声明（函数定义在 `main:subsystems`，同模块才合法；由 `main.cppm` `export import` 转出口，既有 importer 零改动） | 不含实现/不认具体子系统；生命周期阶段分发仍在 `main:subsystems` |
 | `main:subsystems` | app（通用挂点） | 唯一静态 `SubsystemHooks` 表（cellmap / shader_playground / training / audio）遍历 × `ActiveSubsystems::contains(h.id)` × 回调非空分发；启动期先经 `validateSubsystemHookIds` 与 manifest 集合对账；不再写子系统名字符串 `if`（含 `resolveSubsystemStartupProfile` / `subsystemShaderHotReloadAllowed` / 训练能力位查询） | 不定义子系统业务规则；主路径其它分区不 import 子系统实现 |
-| `main:playground` | app（子系统实现） | `shader_playground` 在 app 侧的实现分区（`kdx/app/subsystems/playground/`）：启动 profile 解析/投影（`resolvePlaygroundProfile`：scene_profile / profile 名 / anchor / rtgi_di）+ `/camera` 相机命令语义（请求解析、fps `target`→`cameraAimAt`、`yaw_at_frame` 锚点、`frameDolly`）；导出 `playgroundSubsystemHooks()`（startupProfile / afterRenderer），`wirePlaygroundSubsystem` 装配 `CameraRpcService` 与（非锚点 profile 且 `cellmap` 未声明时）`CameraControlHook`（锚点 profile 下不注册 hook 且 `/camera` 409；`cellmap` 声明在场时按既有过渡规则 409 且不注册 hook） | 未声明 `shader_playground` 一行不进；清单驱动 shader 热重载机制留公共内核 `kdxframe`（`ShaderHotReloader`），子系统只决定开关与锚点结构性约束 |
+| `subsystem_playground` | app（子系统实现，`kdxsub_playground` SHARED） | `shader_playground` 在 app 侧的实现模块（`kdx/app/subsystems/playground/`，阶段 4a 自 `main:playground` 分区独立）：启动 profile 解析/投影（`resolvePlaygroundProfile`：scene_profile / profile 名 / anchor / rtgi_di）+ `/camera` 相机命令语义（请求解析、fps `target`→`cameraAimAt`、`yaw_at_frame` 锚点、`frameDolly`）；导出 `playgroundSubsystemHooks()`（startupProfile / afterRenderer），`wirePlaygroundSubsystem` 装配 `CameraRpcService` 与（非锚点 profile 且 `cellmap` 未声明时）`CameraControlHook`（锚点 profile 下不注册 hook 且 `/camera` 409；`cellmap` 声明在场时按既有过渡规则 409 且不注册 hook） | 未声明 `shader_playground` 一行不进；清单驱动 shader 热重载机制留公共内核 `kdxframe`（`ShaderHotReloader`），子系统只决定开关与锚点结构性约束 |
 | `vk_resources` | kdxgfx | `beginSceneScope` / `endSceneScope` 场景槽记账与回收；持久缓存槽走持久分配口 | 不回收持久槽；不在帧路径做批量回收 |
 | `ecs::renderSystem` | kdxframe | 新增可选 `frameBoundaryLeave` 帧边界退出判据（默认空 = 零变化） | 不认识场景宿主/场景档 |
 | `compute_access_log` | kdxbase | `clear()` 只在场景重建边界调用（槽号跨场景复用，避免旧记录派生假 hazard） | 不做每帧清空 |
@@ -58,10 +58,12 @@
 
 ### 1.2 内部子系统不设计 C API / ABI
 
-**Knodax 里所有自己写的代码一起编译，子系统之间永远不需要 C API / ABI。** 内部边界只经 C++ 模块
-和值类型/接口表达，不为「以后可能动态加载」预先造 `extern "C"` 壳、稳定结构体或函数表。
-早先有过“动态库 ABI 成本高”的否决理由，已撤回——**不是压缩 ABI 成本，而是根本不需要 ABI**：
-`CellMap`、`shader_playground` 与核心运行时一起编译。
+**Knodax 里所有自己写的代码一起构建、同工具链、同标准/宏/PIC，子系统之间永远不需要 C API / ABI。**
+内部边界只经 C++ 模块和值类型/接口表达，不为「以后可能动态加载」预先造 `extern "C"` 壳、稳定结构体
+或函数表。早先有过“动态库 ABI 成本高”的否决理由，已撤回——**不是压缩 ABI 成本，而是根本不需要 ABI**：
+`CellMap` 与核心运行时一起构建；`shader_playground` 已拆成独立 `shared library`（`kdxsub_playground`），
+但它是**构建边界不是 C ABI 插件边界**：同一次构建、直接链接并 import 模块 BMI，不设 `extern "C"` 壳、
+不 dlopen、不卸载（运行期 dlopen 的插件边界仍需单独审查）。
 
 唯一要单独过问的是**跨 shared library 的多线程**：数据跨库、跨线程时，生命周期、内存归属与同步
 责任必须明确。已有的独立插件边界（音频后端 `plugins/audio`、RPC 插件 `plugins/rpc`）继续单独审查，
@@ -260,7 +262,7 @@ int runSceneHost(AppContext&, DeviceContext&, Swapchain&, Resources&,
 - `resolveSubsystemStartupProfile(selection)`（`main.cppm` 声明 / `main:subsystems` 定义）：
   中性启动期 profile 挂点，返回 `StartupProfileSelection`（`profileName` / `sceneProfile` override /
   `anchor` / 可选 `rtgiDi`）。声明 `shader_playground` 时按声明的 `config` 路径调
-  `main:playground` 的 `resolvePlaygroundProfile`（`playground_config::loadPlaygroundConfig`
+  `subsystem_playground` 的 `resolvePlaygroundProfile`（`playground_config::loadPlaygroundConfig`
   解析 `playground.lua`，按当前 `profile` 取 `profiles[profile]` 的 `scene_profile` / `anchor` /
   `rtgi_di`）；`main:startup` 用它走 `loadSceneConfigProfile`，并在 `RuntimeConfig` 解析成功后
   把 `rtgi_di` 写进 `runtime.rtgiDi`，同时把 profile 名与 anchor 存入 `StartupConfigs`

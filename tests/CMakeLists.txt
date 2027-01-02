@@ -95,6 +95,7 @@ set(KDX_TEST_SOURCES
     test_audio_config.cppm      # 独立音频配置 audio.lua 的严格解析（kdxbase，零设备）：合法档逐字段 + 缺省值（省略 enabled=true、spatial=false、volume=1）+ enabled=false 合法但仍校验 + 未知根/clip 键 + listener 只认 camera + 音量非负有限（负值/NaN）+ events/music 引用不存在 clip + 类型错与空串逐项点名；M1–M7 变异红线
     test_subsystem_manifest.cppm  # 受支持子系统完整清单 + subsystems.lua 子集校验（kdxbase，纯 CPU 零设备）：合法单条/多条保序/空表 + 未知名字/重复/非数组根/非表元素/未知键/缺 name/缺或空 config/非法相对路径/依赖缺失逐条拒绝 + requiresConfig 与依赖用自造 catalog + supportedSubsystems 不重不漏阳性锚点 + validateSubsystemHookIds 对账（合法全集/空集通过、重复/缺失/未知逐条点名拒绝）；M1–M13 变异红线见文件头
     test_subsystem_hooks.cppm      # 阶段 3a 子系统静态注册表源码树对账（纯 CPU 零设备）：manifest kSupported[] id 集合 == 子系统描述符 .id 集合（不重不漏、剥注释）+ main:subsystems kHooks[] 静态表恰好 4 个不重复 *SubsystemHooks() 调用且每个都有 export 定义 + 提取/对账纯函数合成源码正反阳性锚点
+    test_subsystem_playground.cppm # 阶段 4a shader_playground 独立模块/共享库导出面（纯 CPU 零设备）：playgroundSubsystemHooks() id/回调集合 + startupProfile 缺 config 响亮失败/真 configs/playground.lua 投影 default profile（链接 kdxsub_playground，不重编源码）
     test_render_feature_hooks.cppm  # 阶段 3b 渲染特性/pass 节点体静态注册表覆盖对账（纯 CPU 零设备）：pass_vocabulary state ↔ builtinFeatureCatalog providesPasses/前缀 ↔ render_feature_body_map 的 hooked/legacy/exempt 覆盖（缺覆盖/未知 id/重复/交集/陈旧豁免逐条红）+ main:subsystems kRendererFeatureHooks[] 的 .featureId 集合 == hooked 清单（剥注释、对称差空）+ hi_z 前置顺序不变量 + 覆盖/提取/排序纯 helper 合成数据正反阳性锚点
     test_training_config.cppm    # 阶段 3B-2a dev-only training.lua 严格解析（kdxbase，纯 CPU）：合法基线 + 缺省值 + 未知键/类型错/负 frame_index/enabled=true 缺 dataset/非 l2 loss/角色错逐项点名；M1–M5 变异红线见文件头
     test_training_dataset.cppm   # 阶段 3B-2a/阶段 4 切片 1 gt-dynamic-seq-v1 GT 单帧/多帧窗口 + 四输入帧读取/校验（kdxbase，纯 CPU）：合法 manifest+KDXRAW01 往返 + schema 不符/帧越界/格式错/尺寸不符/容器损坏/非有限值/缺 manifest + 窗口往返/count=0/start 越界/窗口越界/uint32 溢出/窗内尺寸不一致 + 输入四键齐/格式/尺寸/相对路径/bytesPerPixel/manifest bytes/半精度解码/非有限逐项拒绝 + raw_image half↔float 全 65536 位模式对拍；M1–M14 变异红线见文件头
@@ -612,7 +613,8 @@ target_sources(kdx_tests PRIVATE ${IZB_SPIKE_MESH_SPV} ${IZB_SPIKE_FRAG_SPV}
 # 判别 = doctest 测试套件（本构建 TEST_CASE 宏只接受一个参数，tag 形态不存在），
 # 不是 tag，也不是链接面。
 target_link_libraries(kdx_tests
-    PUBLIC kdx_test_support kdxbase kdxgfx kdxscene kdxframe kdxgame kdxeditor kdxaudio_host kdxrpc_host
+    PUBLIC kdx_test_support kdxbase kdxgfx kdxscene kdxframe kdxgame kdxeditor
+           kdxsub_contracts kdxsub_playground kdxaudio_host kdxrpc_host
     PRIVATE Vulkan::Vulkan GPUOpen::VulkanMemoryAllocator SDL3::SDL3 imgui::imgui
             nlohmann_json::nlohmann_json)  # test_burst_protocol 的入参类型（kdxbase 里是 PRIVATE，不传递）
 # 图像编解码/tinygltf 随 kdxbase 传递（静态库 PRIVATE 链接经 $<LINK_ONLY:…> 保序），
@@ -693,6 +695,9 @@ add_dependencies(kdx_tests kdx)
 # 音频宿主测试用假插件（不碰声卡；动态库目标 EXCLUDE_FROM_ALL，靠依赖随 kdx_tests 构建）。
 # 真插件也必须先建好：真 miniaudio 插件测试用 Null 后端加载 WAV/MP3，不依赖声卡。
 add_dependencies(kdx_tests kdx_audio_fake_plugin kdxaudio kdx_rpc_fake_plugin)
+# 阶段 4a：kdxsub_playground 是 SHARED 目标，测试 TU import subsystem_playground 模块
+# （BMI 来自共享库目标）；显式保构建顺序（先于 kdx_tests 编译/链接，先例 = 上面假插件依赖）。
+add_dependencies(kdx_tests kdxsub_playground kdxsub_contracts)
 target_compile_definitions(kdx_tests PRIVATE
     KDX_FAKE_AUDIO_PLUGIN_PATH="$<TARGET_FILE:kdx_audio_fake_plugin>"
     KDX_REAL_AUDIO_PLUGIN_PATH="$<TARGET_FILE:kdxaudio>"

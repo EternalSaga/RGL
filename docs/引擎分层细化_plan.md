@@ -1,10 +1,11 @@
 # 引擎分层细化：层内 zone 目录 + 静态注册点
 
-> 状态（2027-01-02）：方案定稿（含子系统 shared library 拆分轨道）；阶段 0、1、2、3a、3b 已落地
+> 状态（2027-01-02）：方案定稿（含子系统 shared library 拆分轨道）；阶段 0、1、2、3a、3b、4a 已落地
 > （zone/SCC 检查与目录搬移；39 条跨 zone 越级边清零、4 个同层 SCC 清零，zone_baseline 空表无豁免；
 > 静态 `SubsystemHooks` 表 + manifest 对账 + 六个子系统目录归位 + 契约下沉独立模块；
-> 渲染特性/pass 节点体静态 hooks 表 + 覆盖对账 + P3c 登记迁移），
-> 阶段 4a（`kdxsub_playground`）/ 4c（图编译器独立目标）待开工。
+> 渲染特性/pass 节点体静态 hooks 表 + 覆盖对账 + P3c 登记迁移；
+> 全局 PIC + `kdxlogger` SHARED + `kdxsub_contracts`/`kdxsub_playground` 共享库试点），
+> 阶段 4b（training）/ 4c（图编译器独立目标，硬验收）待开工。
 > 执行时在 §8 逐段写实测读数与偏离，**不要另开一份进度文档**。
 > 相关：`AGENTS.md` 项目哲学第 1/2 条（单一来源、访问路径必须消费来源）、
 > `docs/架构.md`（目录职责 / 依赖方向）、`docs/编辑器运行时边界与API.md`（子系统边界 / §1.2
@@ -106,7 +107,8 @@
 
 **`shader_playground`（第一试点，小而清楚）**
 
-- 主要代码：`kdx/app/subsystems/playground/main_playground.cppm`（298 行）、`kdx/base/config/playground_config.cppm`
+- 主要代码：`kdx/app/subsystems/playground/subsystem_playground.cppm`（298 行，阶段 4a 前
+  是 main:playground 分区文件）、`kdx/base/config/playground_config.cppm`
   （287 行）、`configs/playground.lua`、`tests/test_playground_config.cppm`（323 行）及其它
   `main_*` 中的启动/挂点接线；
 - 与核心的接触面：`main:subsystems` 的 `shader_playground` 名字判断与启动 profile 挂点、
@@ -921,7 +923,8 @@ library 规则，不要求 C ABI、不做 dlopen）。源码仍按 `layer/zone` 
   `wireTrainingSubsystem`。
 - `main_cell_map.cppm` 导出 `cellMapSubsystemHooks()`（afterEntities/afterPhysicsScene/
   beforeRtgi/afterRtgiBake/frameBoundary/precheckScene/effectiveEnvSource 纯转发）；
-  `main_playground.cppm` 导出 `playgroundSubsystemHooks()`（startupProfile 文案/路径拼接逐字
+  `subsystem_playground.cppm`（阶段 4a 前为 main:playground 分区文件）导出 `playgroundSubsystemHooks()`
+  （startupProfile 文案/路径拼接逐字
   等价旧实现 + afterRenderer）；`main_audio.cppm` 导出 `audioSubsystemHooks()`
   （FrameBoundary 读 `AudioMountRequest` 调 `wireAudio`）。
 - `main:playground` / `main:cell_map_camera` / `main:cell_style` / `main:play` 改直连独立契约
@@ -978,7 +981,7 @@ library 规则，不要求 C ABI、不做 dlopen）。源码仍按 `layer/zone` 
 
 ### 阶段 3b（2027-01-02：渲染特性/pass 节点体静态注册点 + 覆盖对账）
 
-**设计落点（复用现有文件守闭包预算）**：
+**设计选择（复用现有文件守闭包预算）**：
 
 - 新增纯数据模块 `kdx/base/core/render_feature_body_map.cppm`（closure **2**，≤60）：
   `kHookedRenderFeatureIds`（9 项：`shadow.evssm`/`shadow.izb`/`point_shadows.evssm`/`hi_z`/
@@ -1042,6 +1045,75 @@ library 规则，不要求 C ABI、不做 dlopen）。源码仍按 `layer/zone` 
 - 偏离/风险：为守 `assembleBackEnd` 100 行红线抽 `registerHookedFeatureBodies`；meshlet_cull /
   material_debug 并表后相对非迁移注册位置迁移，但均无 preFrame 顺序依赖且在 Renderer 构造前；
   中等闭包（84/90/107）来自共享 `RgFeatureBodyCtx` 服务面，已记录为后续 4c 边界清理可继续收缩项。
+
+### 阶段 4a（2027-01-02：`kdxsub_playground` 共享库 + 共用前置）
+
+**P0 先验（能力验证，先做）**：在临时 spike 目录最小复现验证 Clang 23.1.6 + CMake 4.3.6
+支持「可执行/测试 import `SHARED` 目标内 C++20 named module」，且 STATIC 契约/基础库链进 `.so`
+可运行（输出 5/7，`nm -D libsharedmod.so` 导出 `sh::run`）；spdlog/fmt 静态库链 `.so` 亦通过。
+结论 = 4a 形态可行，不改成 dlopen/不造 C ABI。
+
+**共用前置（后续 4b/4c 复用）**：
+
+- **PIC**：顶层 `CMakeLists.txt` 在全部 `add_subdirectory` 前 `set(CMAKE_POSITION_INDEPENDENT_CODE ON)`；
+  全量重编一次（675 个 kdx `.cppm` 全部 `-fPIC`/`-fPIE`，`.so`/静态库 `-fPIC`，可执行/测试 `-fPIE`）。
+- **`kdxlogger` SHARED**：`logger/CMakeLists.txt` 改为 `SHARED`（默认 `build/logger/`）；解决
+  `.so` 静态拉入 `KDXLogger` 第二份单例（§3.5.4）。`nm -D` 证明定义只在 `libkdxlogger.so`，
+  `kdx` 与 `libkdxsub_playground.so` 均只 `U` 同一 `getInstance`，`ldd` 共享同一 `.so`。
+- **`kdxsub_contracts` STATIC**：把 `app/contracts/subsystem_hooks.cppm` +
+  `subsystem_camera_contract.cppm` 从 `KDX_APP_MODULE_SOURCES` 移入新清单
+  `KDX_SUB_CONTRACT_MODULE_SOURCES`（文件仍在 `app/contracts` zone）；PUBLIC 链
+  `kdxbase kdxgfx kdxscene kdxeditor`；`kdx`/`kdxsub_playground`/`kdx_tests` 共同链接。
+  纯类型模块零 out-of-line 符号（契约类型身份两侧同源）。
+- **模块→目标唯一性闸门**：`kdx/CMakeLists.txt` configure 期新增逐文件清单来源计数，同一 `.cppm`
+  重复登记 >1 即 FATAL 并点名清单（补上原 `REMOVE_DUPLICATES` 盲区）；新清单纳入
+  `KDX_REGISTERED_MODULE_FILES` / `KDX_DIR_LIST_PAIRS` / `KDX_DIR_ZONE_PAIRS`（app contracts/subsystems
+  zone）。阳性锚点：临时把 `subsystem_hooks.cppm` 再加进 `KDX_SUB_PLAYGROUND_MODULE_SOURCES`
+  → configure rc=1 FATAL 点名，还原 rc=0。
+- **tools/checks 同步**：`config.py` 增 `LIB_LAYER_EXTRA_LIST_VARS`、`rules_layers.py` /
+  `rules_zones.py` 解析新清单并映射到 app 层（防未登记模块被静默跳过）；`import_closure_baseline`
+  仅键改名（main_playground 旧名 → `subsystem_playground.cppm`；75，total/单元数不变）。
+
+**4a 本体**：
+
+- 原 main:playground 分区文件改名为 `kdx/app/subsystems/playground/subsystem_playground.cppm`，模块名
+  `main:playground` → `subsystem_playground`（导出符号/行为/日志/错误串逐字不变）；新增
+  `add_library(kdxsub_playground SHARED)`（FILE_SET CXX_MODULES，PUBLIC `kdxsub_contracts`，
+  PRIVATE `kdxbase kdxgfx kdxscene kdxeditor`）；`kdx` 与 `kdx_tests` 链接该目标并加依赖；
+  `main:subsystems` 改 `import subsystem_playground;`（表调用不变）。
+- **澄清**：`playground_config` 在 3a 前已是独立 kdxbase 模块，无需迁移（保 `test_playground_config`
+  链接面）；`subsystemShaderHotReloadAllowed` 是中性查询（读 `StartupProfileState::anchor`），
+  不属于 playground 描述符，未改 `SubsystemHooks` 接口。
+- 新增 `tests/test_subsystem_playground.cppm`（2 例 / 23 断言）：共享库 hooks id/回调集合、
+  startupProfile 缺 config 响亮失败 + 真 `configs/playground.lua` 投影，并自证链到 `.so` 而非重编。
+- `kdx/rpc_schema.lua` 路径注释更新触发 `just reflect`（仅 `reflection_manifest.txt` 3 行哈希变，
+  生成码未变）。
+
+**验收读数**：
+
+- `cmake -B build` rc=0；`just build` rc=0；`just reflect` rc=0；`--only doc --strict` rc=0 / 0 警告
+  （7717 声明 / 648 `.cppm`）；`--only style --strict` 修完 plan 旧路径/黑话后 rc=0 / 0 警告。
+- `just test` rc=0 两轮一致：**2739 用例 / 455925 断言**（87 skipped；相对 3b 2737/455902
+  = +2 用例 / +23 断言，全部来自新测试）。
+- 闭包/规则：674 单元 / total 23396 不变；仅 `subsystem_playground.cppm=75` 换键；
+  渲染/音频闭包 344→345 基名、2525→2541 边、0 越界；zone 已迁移 649/674、SCC 0、越级 0；
+  子系统边界命中 0。
+- 缺 `.so` 响亮失败：临时移走 `build/kdx/libkdxsub_playground.so` → `./kdx` rc=127，loader 报
+  `libkdxsub_playground.so: cannot open shared object file`；还原后 sha256 一致。
+- 共享库验收：`ldd build/kdx/kdx | grep kdxsub_playground` 在场；`nm -D` 导出
+  `playgroundSubsystemHooks`；`compile_commands`/链接行证明 `subsystem_playground.cppm` 仅
+  `kdxsub_playground` 编译一次、契约模块仅 `kdxsub_contracts` 一次、`kdx` 不重编；
+  `nm -D libkdxsub_playground.so | grep -iE 'imgui|wx'` = 0（未拉 UI 符号）；默认 visibility
+  未隐藏（后续可选收紧）。
+- §3.5 六项：工具链/标准/宏/PIC 一致；跨库类型全部来自同一契约/基础模块目标；回调捕获均为
+  指针/小值（8/16/0B，无跨库堆 new/delete，`.so` 直接链接不卸载）；KDXLogger 单例唯一；无新线程，
+  hook/RPC/帧边界线程语义不变；符号与双编译读数如上。
+- 行为：`just smoke` rc=0（日志含 `subsystems: shader_playground` + profile default 行）；
+  零挂载配置冒烟 rc=0（`subsystems: <none>`，无 playground profile 行）。
+- 文档：`docs/架构.md`、`docs/编辑器运行时边界与API.md` §1.1/§1.2（「一起构建、同工具链；
+  shared library 是构建边界不是 C ABI 插件边界，运行期 dlopen 仍需单独审查」）、
+  `docs/调试通道.md`、`docs/在飞帧_plan.md`、`docs/还债总账.md` 与相关源码注释同步；
+  计划本文两处旧路径与 §8 黑话措辞已由主 agent 修正。
 
 **重开时机**：架构级重构完结时不删本文；若后续出现新的大层（编辑器/工具/资产）、
 现有 zone 列表无法表达新子系统边界、或注册点被第二套机制绕过，则重开本计划或升起新计划。

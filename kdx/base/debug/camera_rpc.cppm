@@ -46,7 +46,7 @@ export nlohmann::json rpcCameraPoseJson(const Camera& cam) {
  * 场景 RPC 层（`debug_rpc_exec_impl`）只应认「有没有相机命令服务」这一条通用契约：
  * `snapshot` 供 `/state` 的 `camera` 段（未装配时回落 `rpcCameraPoseJson`，两份走同一
  * 编码），`apply` 承接 `/camera` 的完整命令语义。具体命令语义归 `shader_playground`
- * （`main:playground`）；本模块不 import kdxframe/app，也不认任何子系统名。
+ * （`subsystem_playground`）；本模块不 import kdxframe/app，也不认任何子系统名。
  *
  * 失效形态 = 未装配（未声明 playground）= `/camera` 明确拒绝（409 + 原因），不静默写
  * `Camera`；装配了但相机归别的编辑器拥有 = 由实现在 `apply` 内明确拒绝并给原因。

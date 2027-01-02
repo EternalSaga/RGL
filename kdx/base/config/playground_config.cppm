@@ -22,7 +22,7 @@ module;
  * - 未知键、非字符串键、类型错、空名字、空串、空 `profiles`、`profile` 指向不存在的
  *   档位一律拒绝；枚举合法值由启动期单源解析器拒绝（不在本模块判）。
  *
- * `anchor` = 锚点 profile 标记（结构性关闭交互输入与热重载，见 main:playground /
+ * `anchor` = 锚点 profile 标记（结构性关闭交互输入与热重载，见 subsystem_playground /
  * main:startup / main:subsystems）；`rtgi_di` = 可选 runtime.rtgiDi 覆盖（今天仅
  * anchor_int 需要，启动流把它真正写进 RuntimeConfig，不是假字段）。四个 producer/阴影
  * 键是纯光栅 profile 的显式覆盖（逐字段写入 RuntimeConfig/ShadowConfig，不新建全局 tier

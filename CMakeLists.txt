@@ -89,6 +89,13 @@ set(KDX_GLM_DEFINES
     GLM_FORCE_RADIANS
     GLM_FORCE_EXPLICIT_CTOR)
 
+# ─── 位置无关代码（阶段 4a：内部子系统 shared library）──────────────────────────
+# kdxsub_playground (SHARED) 会拉入 kdxbase/kdxgfx/kdxscene/kdxeditor/kdxstd/kdxlogger/
+# lua_core 及桥接库的静态对象；静态库默认不带 -fPIC ⟹ 非 PIC 对象进 .so 会链接失败
+# （R_X86_64_PC32 relocation）。在此统一开启，所有会被 .so 拉入的目标同一口径，不逐库漏。
+# 在全部 add_subdirectory 之前设置；会触发一次全量重编（一次性成本）。
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
 add_subdirectory(kdxstd)
 add_subdirectory("./logger")
 # 姊妹项目 lua_cpp（git submodule）——配置层 Lua 的唯一 VM。

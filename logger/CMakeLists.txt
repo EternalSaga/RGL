@@ -1,4 +1,9 @@
-add_library(kdxlogger)
+# SHARED（阶段 4a）：kdxsub_playground 共享库与 kdx 可执行都要用 KDXLogger::getInstance()
+# 同一份进程级单例（§3.5.4）。若保持 STATIC，.so 会链入第二份 KDXLogger 静态数据与
+# once_flag/unique_ptr（双单例：initialize 与 getInstance 各认一份）。改 SHARED 后定义只在
+# libkdxlogger.so 一份，kdx/.so 经构建树 RPATH 链接到同一份。输出留默认构建树（build/logger/）。
+# spdlog::spdlog / fmt 静态库测过可链进共享库（vcpkg 的 .a 带 PIC，实测 -shared 链接成功）。
+add_library(kdxlogger SHARED)
 
 target_sources(kdxlogger PUBLIC
     FILE_SET CXX_MODULES FILES kdxlogger.cppm
