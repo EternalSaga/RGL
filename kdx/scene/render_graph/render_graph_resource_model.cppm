@@ -4,7 +4,7 @@ import kdxstd;
 import kdxvk;
 import render_graph;
 
-// 图的**正交资源/访问/pass 声明**（Stage 1a，`docs/图编译器语义边界与训练扩展_plan.md`）。
+// 图的**正交资源/访问/pass 声明**（长期规范见 `docs/引擎分层细化_规范.md §4.3`）。
 //
 // ## 为什么另起独立模块而不是继续胀 `RgAttachmentDesc` / `RgPassDesc`
 //

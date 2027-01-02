@@ -54,8 +54,10 @@
 --   · `nonDiff`：不可微（无入口）。
 -- 固定梯度代理（近似倒数中心差分载体、折点次梯度/所走分支、除法奇点 `finiteOrZero`、
 -- 输出存储 STE、量化门 `no_diff(round)`）已**写在函数体里的 no_diff/straight-through
--- 或反向入口里**；BoundaryOpSpec 注册表住 `kdx/scene/math/math_recipe_catalog_impl.cppm` /
--- `math_recipe_catalog_training_*.cppm`。
+-- 或反向入口里**；BoundaryOpSpec 注册表由内建 `kdx/scene/math/math_recipe_catalog.cppm` /
+-- `_impl.cppm` 的空白注册面承载，训练自持数据住
+-- `kdx/app/subsystems/training/training_recipe_catalog_{rcas,mask,accum}.cppm`
+-- （rcas 文件含 loss/reduction 声明），启动期经扩展注册面登记。
 -- 例外：accum 的 13 条 ops 保持 `autoBwd` 空（`trainingAccumReplay` 是 pass 级重放薄包装，
 -- 归 recipe 级 `adjoint.wrapperEntry`）；accum_lr 保持 recipe 级 `manualEntry` / `main`，
 -- 不把 `main` 登记为 mathOp。

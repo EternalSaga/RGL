@@ -57,7 +57,8 @@ rtgi-gate-on:
 training-off-check:
     @off="{{ WORKSPACE }}/build-training-off"; \
     if [ ! -f "$off/build.ninja" ]; then \
-      python "{{ WORKSPACE }}/tools/configure.py" --build-dir "$off" --define KDX_TRAINING=OFF || exit 1; \
+      python "{{ WORKSPACE }}/tools/configure.py" --build-dir "$off" --define KDX_TRAINING=OFF \
+        --define CMAKE_BUILD_RPATH_USE_ORIGIN=ON || exit 1; \
     fi; \
     cmake --build "$off" --target kdxsub_graph_compiler kdxsub_graph_contracts --parallel "{{ NPROC }}" || exit 1; \
     anchor=""; \

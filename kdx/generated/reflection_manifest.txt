@@ -2425,7 +2425,7 @@ fea0e63159ed3d6408becc02a00516c118fac5da  kdx/shaders/upscale_luma_instability.c
 0459307682853b8f877e9f2b80ac5b72fc9bf6aa  kdx/shaders/ssgi_trace.comp.slang
 c73a0805d92509557a5da74ad1998d62dd6ca492  kdx/shaders/ssgi_temporal.comp.slang
 544a2a9772e0ebc52f1c7d2429a3f4b4b9e5be47  kdx/shaders/ssgi_spatial.comp.slang
-3a6456bd41531edd47c962ed6c1b0bceb062ecae  kdx/shaders/math_ops_schema.lua
+b79d79f1cfde8d92e9d6413c825f3d9c33dcd675  kdx/shaders/math_ops_schema.lua
 9f2aeff39909cc10196a368b8f23182c1e6da2c7  kdx/shaders/ao_apply.frag.slang
 3d8f160c883d35d7ca221ec3f73e7ebfc974b952  kdx/shaders/bloom_apply.comp.slang
 014e6b4341d089a0883295aa1f452dbebc22d39a  kdx/shaders/bloom_blur.comp.slang

@@ -38,6 +38,19 @@ module;
  *
  * 阳性锚点：提取/剥注释/排序检查/覆盖判定全部是纯 helper，另喂合成数据做正反自检，确保测试本体
  * 不是恒真；生产扫描面先自证非空（文件存在、块非空、id 列表非 0）。
+ *
+ * ## `KDX_TRAINING=OFF` 分支口径（为什么过滤一枚 id + 阳性锚）
+ * `render_feature_body_map` 是产品侧静态数据（两构建同一份），`kHookedRenderFeatureIds` 仍列
+ * `upscale.train`（钩子源码表在 OFF 下也保留该行，TEST_CASE 2 的源码扫描不按宏剥）；但 OFF 构建
+ * 不注册训练图扩展，`builtinFeatureCatalog()` 里没有 `upscale.train` 目录项。于是 TEST_CASE 1
+ * 在 `#if !KDX_TRAINING_ENABLED` 下只从**测试工作清单**滤除这一枚训练 id：
+ *   - 阳性锚 1：OFF 的 `knownIds` 目录里确实**没有** `upscale.train`（过滤有真实前提）；
+ *   - 阳性锚 2：过滤前的 hooked 清单确实**包含** `upscale.train`，且滤后恰少一项（不是把
+ *     空清单/更多项静默吃掉，也不是通用口袋——只准删这一个字面 id）；
+ *   - ON 构建不进入该分支，逐位同旧口径；产品数据与 TEST_CASE 2 的源码扫描期望均不改。
+ * 变异红线补充：OFF 下拿掉该过滤 → `staleIds`/`providesBodyState` 红；把过滤删成"滤掉任意
+ * 一项"或 OFF 目录里补出 `upscale.train` → 阳性锚红；ON 下把 `upscale.train` 从目录/清单删掉
+ * → 集合对账红。
  */
 export module test_render_feature_hooks;
 import kdxstd;
@@ -284,11 +297,19 @@ TEST_CASE("render_feature_hooks：词表 state ↔ 目录 provides ↔ hooked/le
 	REQUIRE(catalog.implementation("shadow.evssm") != nullptr);
 	REQUIRE(catalog.implementation("gi.ssgi") != nullptr);
 
-	const std::vector<std::string> hooked = toList(kHookedRenderFeatureIds);
+	std::vector<std::string> hooked = toList(kHookedRenderFeatureIds);
 	const std::vector<std::string> legacy = toList(kLegacyRenderFeatureIds);
 	const std::vector<std::string> exempt = toList(kCatalogExemptStates);
 	REQUIRE(!hooked.empty());
 	REQUIRE(!legacy.empty());
+#if !KDX_TRAINING_ENABLED
+	// OFF：目录里没有训练扩展（阳性锚），但静态分类表仍含 upscale.train；只滤这一枚训练 id。
+	REQUIRE(std::find(knownIds.begin(), knownIds.end(), "upscale.train") == knownIds.end());
+	REQUIRE(std::find(hooked.begin(), hooked.end(), "upscale.train") != hooked.end());
+	const size_t hookedBeforeFilter = hooked.size();
+	hooked.erase(std::remove(hooked.begin(), hooked.end(), "upscale.train"), hooked.end());
+	REQUIRE(hooked.size() + 1u == hookedBeforeFilter);
+#endif
 
 	// 清单自身卫生：无重复、无交集；每个列出的 id 都在目录里（防陈旧清单）。
 	CHECK(duplicateEntries(hooked).empty());
